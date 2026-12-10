@@ -69,7 +69,7 @@ layer 4   harness        client
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
 | `audio` | `sim` (event and stats types), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
-| `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`; `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
+| `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`, `serde_json` (UI suite files, JSON-RPC); `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
 | `relay` | `proto`, `tokio`, `axum` | `sim` logic, `content`, Bevy |
 | `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set | — |
 

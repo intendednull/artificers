@@ -3184,6 +3184,7 @@ dependencies = [
  "net",
  "proto",
  "reqwest",
+ "serde_json",
  "sim",
  "tokio",
  "ui",
