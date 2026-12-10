@@ -28,6 +28,8 @@ PM-maintained. Newest state at the top of each section.
 | D2 bevy_ui view + theme + browser bridge/walker | `a7715d3e-000e-44e4-b806-21a5f5e50fd0` | `../spellpaint-d2` / `d2-ui-view` |
 | A3 spell compiler + statuses + golden replays | `7c56c54c-2b8e-405b-aeb1-786f7a26ebe5` | `../spellpaint-a3` / `a3-spells` |
 | E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | `../spellpaint-e1` / `e1-agent` |
+| C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | `../spellpaint-c3` / `c3-light-juice` |
+| G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | `../spellpaint-g2` / `g2-webaudio` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
