@@ -6,12 +6,15 @@
 //! work, never panic on input). `clippy.toml` next to this crate's manifest enforces the bans
 //! that lints can see.
 //!
-//! # Status (A1)
+//! # Status (A2)
 //!
 //! The public types here are the **shared contract** the parallel tracks build against (tech §7).
 //! A1 landed the grid, the cellular automaton, reaction effects (`Explode`, `Conduct`), the
-//! incremental hash and snapshots, and the scenario-fixture runner ([`fixture`]). Wizards,
-//! bodies, the turn machine and spells (A2/A3) are still a stand-in behind the same signatures.
+//! incremental hash and snapshots, and the scenario-fixture runner ([`fixture`]). A2 landed
+//! wizards and projectile bodies (walk, auto-step, hover, gravity, knockback, fall damage,
+//! ring-out, stains and contact damage), the five-phase turn machine, one-delivery wands, and
+//! the read views in [`view`]. The general spell compiler (triggers, payloads), swift
+//! utilities, status damage, tombstones and the other calamities are A3.
 //!
 //! Contract changes go through the PM (tech §7, AGENTS.md).
 
@@ -27,6 +30,7 @@ mod sim;
 mod spellbook;
 mod start;
 pub mod tables;
+mod trig;
 pub mod view;
 
 pub use cell::{Cell, CellFlags, MatId, Phase};
@@ -58,7 +62,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 2;
+pub const SIM_VERSION: u32 = 3;
 
 /// Pixels a grounded wizard walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

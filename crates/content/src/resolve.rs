@@ -1,16 +1,25 @@
 //! `resolve`: logged [`MatchStart`] + blobs → decoded [`MatchInit`] (tech §4.4).
 //!
 //! The single start path: live matches, local matches, the harness and replays all build a
-//! `MatchStart` plus blobs and call [`resolve`]. Every peer runs it on the same inputs and so
-//! gets the same `MatchInit`.
+//! `MatchStart` plus blobs and call [`resolve`] ([`local_start`] builds them locally). Every peer
+//! runs it on the same inputs and so gets the same `MatchInit`.
 
 use std::collections::BTreeMap;
 
-use sim::{BlobHash, MatchInit, MatchStart, Tables};
+use sim::{
+    BlobHash, MatchConfig, MatchInit, MatchStart, SeatInit, SeatStart, Sim, Spellbook, Tables,
+    TeamId, TombstoneMask, validate_spellbook,
+};
+
+use crate::level::{LevelCodecError, LevelData, LevelRule};
+use crate::skin::{Skin, SkinCodecError};
 
 /// Blobs available to a peer, by content address. Bytes are the canonical form (`LevelBlob`,
 /// skin), already checked against their hash on receipt.
 pub type Blobs = BTreeMap<BlobHash, Vec<u8>>;
+
+/// Most seats in a match (UA lobby: 2–6 players; Sandbox 1).
+pub const MAX_SEATS: usize = 6;
 
 /// Why a `MatchStart` could not be resolved.
 ///
@@ -24,106 +33,144 @@ pub enum ResolveError {
     /// The bytes in `blobs` do not hash to their key.
     HashMismatch(BlobHash),
     /// The level blob does not decode (deflate, postcard, RLE, size, metadata).
-    CorruptLevel,
-    /// The level decodes but breaks the level rules of CD §4.2.
+    CorruptLevel(LevelCodecError),
+    /// The level decodes but breaks the level rules of CD §4.2 (distinct rules, sorted).
     InvalidLevel(Vec<LevelRule>),
     /// The level has a material id that is not in `tables`.
     UnknownMaterial(u8),
-    /// Seat count outside 1..=6, a seat with 0 wizards, or more wizards than spawns.
+    /// Seat count outside 1..=6, a seat with 0 wizards, more than `Sim::MAX_WIZARDS` wizards,
+    /// or more wizards than spawns.
     BadSeats,
     /// `tables.default_spellbook` itself is invalid (a content bug, caught at compile time).
     BadDefaultSpellbook,
-    /// U0 stub: the level codec is track B2's.
-    NotYetImplemented,
-}
-
-/// The level rules of CD §4.2. Each maps to a `err.canvas.<rule>` UI id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum LevelRule {
-    /// 2..=6 spawns (`err.canvas.spawns`).
-    Spawns,
-    /// 16×22 headroom at every spawn (`err.canvas.spawn_clearance`).
-    SpawnClearance,
-    /// No spawn over Lava or Acid (`err.canvas.safe_footing`).
-    SafeFooting,
-    /// Terrain density 12–72 % (`err.canvas.terrain_density`).
-    TerrainDensity,
-}
-
-impl LevelRule {
-    /// The `err.canvas.<rule>` suffix.
-    pub const fn ui_suffix(self) -> &'static str {
-        match self {
-            LevelRule::Spawns => "spawns",
-            LevelRule::SpawnClearance => "spawn_clearance",
-            LevelRule::SafeFooting => "safe_footing",
-            LevelRule::TerrainDensity => "terrain_density",
-        }
-    }
 }
 
 /// Resolves a logged match start on this peer (tech §4.4):
 ///
 /// 1. fetch the level blob by hash and check the hash;
-/// 2. decode it into cells and spawns, and validate the level rules;
-/// 3. validate each seat's spellbook with [`sim::validate_spellbook`] and replace an invalid one
+/// 2. decode it into cells and spawns, check every material exists, validate the level rules;
+/// 3. check seat and wizard counts;
+/// 4. validate each seat's spellbook with [`validate_spellbook`] and replace an invalid one
 ///    with `tables.default_spellbook` (deterministic: depends only on the inputs);
-/// 4. build the [`MatchInit`] (`seats[i].team`, `wizards`, `tombstone` carried over; skins
-///    stay out of the sim).
+/// 5. build the [`MatchInit`] (`team`, `wizards`, `tombstone` carried over; skins stay out of
+///    the sim, so skin blobs are not needed here).
 ///
 /// Pure: no I/O, no clock. Never panics on any input.
-///
-/// U0 stub: performs step 1, then returns [`ResolveError::NotYetImplemented`].
 pub fn resolve(
     start: &MatchStart,
     blobs: &Blobs,
     tables: &Tables,
 ) -> Result<MatchInit, ResolveError> {
-    let _ = tables;
-    let Some(level) = blobs.get(&start.level) else {
+    let Some(blob) = blobs.get(&start.level) else {
         return Err(ResolveError::MissingBlob(start.level));
     };
-    if BlobHash::of(level) != start.level {
+    if BlobHash::of(blob) != start.level {
         return Err(ResolveError::HashMismatch(start.level));
     }
-    Err(ResolveError::NotYetImplemented)
+    let level = LevelData::from_blob(blob).map_err(ResolveError::CorruptLevel)?;
+    if let Some(m) = level.cells.iter().find(|m| tables.mat(**m).is_none()) {
+        return Err(ResolveError::UnknownMaterial(m.0));
+    }
+    let report = level.validate(tables);
+    if !report.ok() {
+        return Err(ResolveError::InvalidLevel(report.rules()));
+    }
+
+    let wizards: u32 = start.seats.iter().map(|s| u32::from(s.wizards)).sum();
+    if start.seats.is_empty()
+        || start.seats.len() > MAX_SEATS
+        || start.seats.iter().any(|s| s.wizards == 0)
+        || wizards > u32::from(Sim::MAX_WIZARDS)
+        || wizards as usize > level.meta.spawns.len()
+    {
+        return Err(ResolveError::BadSeats);
+    }
+
+    if validate_spellbook(tables, &tables.default_spellbook).is_err() {
+        return Err(ResolveError::BadDefaultSpellbook);
+    }
+    let seats = start
+        .seats
+        .iter()
+        .map(|s| SeatInit {
+            team: s.team,
+            wizards: s.wizards,
+            spellbook: if validate_spellbook(tables, &s.spellbook).is_ok() {
+                s.spellbook.clone()
+            } else {
+                tables.default_spellbook.clone()
+            },
+            tombstone: s.tombstone,
+        })
+        .collect();
+
+    Ok(MatchInit {
+        seed: start.seed,
+        config: start.config.clone(),
+        level: level.to_sim(),
+        seats,
+    })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sim::{MatchConfig, SeatStart, TeamId, TombstoneMask};
+/// One seat of a local match, harness run or replay setup.
+#[derive(Clone, Debug)]
+pub struct LocalSeat {
+    pub team: TeamId,
+    pub spellbook: Spellbook,
+    /// `None`: no skin blob and a solid tombstone.
+    pub skin: Option<Skin>,
+}
 
-    #[test]
-    fn missing_or_tampered_level_blob_is_reported() {
-        let tables = Tables::minimal();
-        let seat = SeatStart {
-            team: TeamId(0),
-            wizards: 1,
-            spellbook: tables.default_spellbook.clone(),
-            tombstone: TombstoneMask::SOLID,
-            skin: None,
+/// Why [`local_start`] could not build a start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalStartError {
+    Level(LevelCodecError),
+    Skin(SkinCodecError),
+}
+
+/// Builds the `MatchStart` and blobs for a local match, the harness or a replay, the way the
+/// sequencer would for a room (tech §4.4): wizards per seat from `config.mode`, tombstone masks
+/// from the skins, level and skins as canonical blobs. Feed the result to [`resolve`].
+///
+/// Nothing is validated here; `resolve` does that, exactly as for an online match.
+pub fn local_start(
+    seed: u64,
+    config: MatchConfig,
+    level: &LevelData,
+    seats: &[LocalSeat],
+) -> Result<(MatchStart, Blobs), LocalStartError> {
+    let mut blobs = Blobs::new();
+    let level_blob = level.to_blob().map_err(LocalStartError::Level)?;
+    let level_hash = BlobHash::of(&level_blob);
+    blobs.insert(level_hash, level_blob);
+    let n = u8::try_from(seats.len()).unwrap_or(u8::MAX);
+    let wizards = config.mode.wizards_per_seat(n);
+    let mut starts = Vec::with_capacity(seats.len());
+    for s in seats {
+        let (tombstone, skin) = match &s.skin {
+            None => (TombstoneMask::SOLID, None),
+            Some(skin) => {
+                let bytes = skin.to_canonical().map_err(LocalStartError::Skin)?;
+                let hash = BlobHash::of(&bytes);
+                blobs.insert(hash, bytes);
+                (skin.tombstone_mask(), Some(hash))
+            }
         };
-        let start = MatchStart {
-            seed: 1,
-            config: MatchConfig::duel(),
-            level: BlobHash::of(b"level"),
-            seats: vec![
-                seat.clone(),
-                SeatStart {
-                    team: TeamId(1),
-                    ..seat
-                },
-            ],
-        };
-        assert_eq!(
-            resolve(&start, &Blobs::new(), &tables),
-            Err(ResolveError::MissingBlob(start.level))
-        );
-        let tampered = Blobs::from([(start.level, b"other".to_vec())]);
-        assert_eq!(
-            resolve(&start, &tampered, &tables),
-            Err(ResolveError::HashMismatch(start.level))
-        );
+        starts.push(SeatStart {
+            team: s.team,
+            wizards,
+            spellbook: s.spellbook.clone(),
+            tombstone,
+            skin,
+        });
     }
+    Ok((
+        MatchStart {
+            seed,
+            config,
+            level: level_hash,
+            seats: starts,
+        },
+        blobs,
+    ))
 }

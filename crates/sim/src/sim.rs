@@ -1,12 +1,14 @@
 //! [`Sim`]: the state, its hash and snapshots, and the tick pipeline of tech §2.6.
 //!
-//! Track A1 implements the grid, the cellular automaton (`ca`), the reaction-driven effects
-//! (`Explode`, `Conduct`) and the scenario-fixture runner (`fixture`). Wizards, bodies, the turn
-//! machine and spells (A2/A3) are still the U0 stand-in: every tick is interactive for seat 0 and
-//! inputs are folded into a digest so the hash depends on the input log.
+//! A1: the grid, the cellular automaton (`ca`), the reaction-driven effects (`Explode`,
+//! `Conduct`) and the scenario-fixture runner (`fixture`). A2: wizards and projectile bodies
+//! (`actors`) and the turn machine (`turn`). The general spell compiler, swift utilities,
+//! status damage and the other calamities are A3.
 
+mod actors;
 mod ca;
 pub mod fixture;
+mod turn;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -15,11 +17,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::spellbook::validate_spellbook;
 use crate::{
-    Cell, InitError, MatchInit, Needs, RestoreError, SIM_VERSION, SeatId, SimEvent, Tables,
-    TickInput, TickStats,
+    BodyId, BodyKind, BodyView, Cell, Facing, InitError, MatchConfig, MatchInit, Needs,
+    RestoreError, SIM_VERSION, SeatId, SimEvent, Spellbook, Tables, TeamId, TickInput, TickStats,
+    TurnPhase, TurnView, WizardId, WizardView,
 };
 
+use actors::{Body, NO_SEAT, Wizard};
 use ca::{Effect, MatInfo, Span};
+use turn::{NONE, TurnState};
 
 /// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
 const CHUNK: u16 = 32;
@@ -80,9 +85,16 @@ struct State {
     awake: Vec<Span>,
     /// Pending effects, first-in first-out (tech §2.6 step 4).
     effects: VecDeque<Effect>,
-    /// Stand-in for wizards, bodies and the turn machine: a running digest of every input applied
-    /// and every seat removed, so the hash depends on the input log.
-    input_digest: u64,
+    /// The lobby's choices (mode, HP, phase lengths, gravity, wind, sudden death).
+    config: MatchConfig,
+    /// Spellbooks by seat.
+    books: Vec<Spellbook>,
+    /// Ascending id.
+    wizards: Vec<Wizard>,
+    /// Ascending id.
+    bodies: Vec<Body>,
+    next_body: u32,
+    turn: TurnState,
 }
 
 /// Snapshot envelope.
@@ -134,14 +146,32 @@ impl Sim {
                 });
             }
         }
-        Ok(Sim::from_grid(
+        let mut sim = Sim::from_grid(
             tables,
             init.seed,
             w,
             h,
             &level.cells,
             seats as u8, // checked <= MAX_SEATS above
-        ))
+        );
+        sim.state.config = init.config.clone();
+        sim.state.books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        let mut id = 0u8;
+        for (si, seat) in init.seats.iter().enumerate() {
+            for _ in 0..seat.wizards {
+                let spawn = level.spawns[usize::from(id)];
+                sim.state.wizards.push(Wizard::new(
+                    id,
+                    si as u8, // < MAX_SEATS
+                    seat.team.0,
+                    spawn,
+                    init.config.hp,
+                ));
+                id += 1; // ≤ MAX_WIZARDS
+            }
+        }
+        sim.start_turns();
+        Ok(sim)
     }
 
     /// A fresh state over a validated grid of materials: every cell initialised by its material
@@ -165,7 +195,15 @@ impl Sim {
             wind: 0,
             awake: vec![Span::EMPTY; chunks],
             effects: VecDeque::new(),
-            input_digest: 0,
+            config: MatchConfig {
+                mode: crate::MatchMode::Sandbox,
+                ..MatchConfig::duel()
+            },
+            books: Vec::new(),
+            wizards: Vec::new(),
+            bodies: Vec::new(),
+            next_body: 0,
+            turn: TurnState::sandbox(),
         };
         let mut sim = Sim::from_state(tables, state);
         let key = ca::tick_key(seed, u32::MAX, ca::SALT_INIT);
@@ -199,29 +237,45 @@ impl Sim {
         }
     }
 
-    /// What the next tick needs (tech §4.2).
-    ///
-    /// Stand-in until A2: seat 0 is always active and every tick is interactive; the match never
-    /// finishes.
+    /// What the next tick needs (tech §4.2): the active seat's input in `Action`, `Retreat`
+    /// and `Sandbox`; nothing in the timed non-interactive phases, or when the active seat was
+    /// removed (the machine then ends the phase itself); `Finished` once the match is over.
     pub fn needs(&self) -> Needs {
-        Needs::Input(SeatId(0))
+        self.needs_now()
     }
 
     /// Advances exactly one tick (tech §2.6). Pass `TickInput::default()` when
-    /// [`Sim::needs`] is `Nothing`. Discrete happenings are appended to `out`.
+    /// [`Sim::needs`] is `Nothing`. Discrete happenings are appended to `out`. Once the match
+    /// is finished, ticks are no-ops.
     pub fn tick(&mut self, input: TickInput, out: &mut Vec<SimEvent>) {
         let needs = self.needs();
-        self.stats = TickStats::default();
-
-        // 1. Input: applied only on interactive ticks. (2–3: wizards and bodies are A2.)
-        if let Needs::Input(_) = needs {
-            let s = &mut self.state;
-            s.input_digest = fold_input(s.input_digest, s.tick, &input);
+        if let Needs::Finished(_) = needs {
+            return;
         }
+        self.stats = TickStats::default();
+        self.announce(out);
 
-        // 4. Effects, up to budget; 5. the automaton (its reactions queue effects for next tick).
+        // 1. Input: applied only on interactive ticks.
+        let intent = match needs {
+            Needs::Input(_) => self.apply_input(&input, out),
+            _ => 0,
+        };
+        let active = match self.state.turn.phase {
+            TurnPhase::Action | TurnPhase::Retreat | TurnPhase::Sandbox => {
+                Some(self.state.turn.active_wizard).filter(|&w| w != NONE)
+            }
+            _ => None,
+        };
+        let panic = self.state.turn.phase == TurnPhase::Retreat;
+
+        // 2. Wizards; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
+        // effects for next tick); 6. wizard–world contact; 7. the turn machine.
+        self.step_wizards(active, intent, panic, out);
+        self.step_bodies(out);
         self.run_effects(out);
         self.ca_step();
+        self.contact_wizards(out);
+        self.step_turn(out);
 
         self.state.tick = self.state.tick.wrapping_add(1);
     }
@@ -254,14 +308,23 @@ impl Sim {
                 buf.extend_from_slice(&self.chunk_hash[ci].to_le_bytes());
             }
         }
-        // Non-grid state, in canonical order. (Bodies, wizards and turn state join here in A2.)
+        // Non-grid state, in canonical order: bodies, wizards, effects, turn state, tick.
         buf.extend_from_slice(&s.seed.to_le_bytes());
         buf.push(s.seats);
         buf.push(s.wind as u8);
         // Serialising plain owned data into a Vec cannot fail.
-        let rest = postcard::to_allocvec(&(&s.awake, &s.effects)).unwrap_or_default();
+        let rest = postcard::to_allocvec(&(
+            &s.awake,
+            &s.bodies,
+            s.next_body,
+            &s.wizards,
+            &s.effects,
+            &s.turn,
+            &s.config,
+            &s.books,
+        ))
+        .unwrap_or_default();
         buf.extend_from_slice(&rest);
-        buf.extend_from_slice(&s.input_digest.to_le_bytes());
         buf.extend_from_slice(&s.tick.to_le_bytes());
         xxhash_rust::xxh3::xxh3_64(&buf)
     }
@@ -297,6 +360,9 @@ impl Sim {
             || s.h > MAX_H
             || s.cells.len() != usize::from(s.w) * usize::from(s.h)
             || s.awake.len() != usize::from(s.w.div_ceil(CHUNK)) * usize::from(s.h.div_ceil(CHUNK))
+            || s.wizards.len() > 16
+            || s.bodies.len() > actors::MAX_BODIES
+            || usize::from(s.seats) > MAX_SEATS
         {
             return Err(RestoreError::Malformed);
         }
@@ -335,37 +401,111 @@ impl Sim {
     }
 
     /// Every wizard in ascending id, dead ones included.
-    ///
-    /// Stand-in until A2: no wizards.
-    pub fn wizards(&self) -> Vec<crate::WizardView> {
-        Vec::new()
+    pub fn wizards(&self) -> Vec<WizardView> {
+        self.state
+            .wizards
+            .iter()
+            .map(|w| {
+                let (px, py) = w.px();
+                WizardView {
+                    id: WizardId(w.id),
+                    seat: (w.seat != NO_SEAT).then_some(SeatId(w.seat)),
+                    team: TeamId(w.team),
+                    pos: w.centre(),
+                    vx: w.vx,
+                    vy: w.vy,
+                    facing: if w.facing_left {
+                        Facing::Left
+                    } else {
+                        Facing::Right
+                    },
+                    hp: w.hp,
+                    max_hp: w.max_hp,
+                    mana: w.mana,
+                    hover: u8::try_from(w.hover / 100).unwrap_or(100),
+                    stains: w.stains,
+                    grounded: w.grounded,
+                    hovering: w.hovering,
+                    alive: w.alive,
+                    standing_on: if w.grounded {
+                        self.support_mat(px, py)
+                    } else {
+                        None
+                    },
+                    cooldowns: w.cooldowns,
+                    swift_cooldown: w.swift_cd,
+                }
+            })
+            .collect()
     }
 
     /// Every live body in ascending id.
-    ///
-    /// Stand-in until A2: no bodies.
-    pub fn bodies(&self) -> Vec<crate::BodyView> {
-        Vec::new()
+    pub fn bodies(&self) -> Vec<BodyView> {
+        self.state
+            .bodies
+            .iter()
+            .map(|b| BodyView {
+                id: BodyId(b.id),
+                kind: BodyKind::Projectile { module: b.module },
+                owner: WizardId(b.owner),
+                pos: crate::Px {
+                    x: b.x >> 8,
+                    y: b.y >> 8,
+                },
+                vx: b.vx,
+                vy: b.vy,
+            })
+            .collect()
     }
 
     /// The turn machine's state.
-    ///
-    /// Stand-in until A2: an endless `Action` for seat 0.
-    pub fn turn(&self) -> crate::TurnView {
-        crate::TurnView {
-            phase: crate::TurnPhase::Action,
-            turn: 0,
-            round: 1,
-            active_seat: Some(SeatId(0)),
-            active_wizard: None,
-            ticks_left: None,
-            ticks_in_phase: self.state.tick,
+    pub fn turn(&self) -> TurnView {
+        let t = &self.state.turn;
+        let sandbox = t.phase == TurnPhase::Sandbox;
+        TurnView {
+            phase: t.phase,
+            turn: t.turn,
+            round: t.round,
+            active_seat: (!sandbox || !self.state.wizards.is_empty())
+                .then_some(SeatId(t.active_seat)),
+            active_wizard: (t.active_wizard != NONE).then_some(WizardId(t.active_wizard)),
+            ticks_left: self.ticks_left(),
+            ticks_in_phase: t.ticks_in_phase,
             wind: self.state.wind,
-            cast_this_turn: false,
-            swift_used: false,
-            sudden_death: false,
-            outcome: None,
+            cast_this_turn: t.cast,
+            swift_used: t.swift_used,
+            sudden_death: t.sudden_death,
+            outcome: t.outcome,
         }
+    }
+
+    /// INV-5, INV-6 and INV-8 (tech §5.5): HP, mana, hover and stain gauges within bounds; no
+    /// living wizard inside terrain for over 30 ticks; at most 256 bodies. Returns the first violation.
+    pub fn check_actors(&self) -> Result<(), &'static str> {
+        for w in &self.state.wizards {
+            if w.hp > w.max_hp {
+                return Err("hp above max");
+            }
+            if w.mana > 100 {
+                return Err("mana above 100");
+            }
+            if w.hover > actors::HOVER_FULL {
+                return Err("hover above full");
+            }
+            if w.stains.iter().any(|&g| g > 100) {
+                return Err("stain gauge above 100");
+            }
+            if !w.alive && w.hp > 0 {
+                return Err("dead wizard with hp");
+            }
+            if w.alive && w.stuck > 30 {
+                return Err("INV-6: wizard inside terrain for over 30 ticks");
+            }
+        }
+        if self.state.bodies.len() > actors::MAX_BODIES {
+            return Err("too many bodies");
+        }
+        Ok(())
     }
 
     /// The current tick (ticks applied since `new`).
@@ -388,24 +528,20 @@ impl Sim {
         &self.tables
     }
 
-    /// Takes `seat` out of the match (tech §4.3 `Ctl::SeatLeft` / `Ctl::Concede`): its wizards
-    /// are removed at the next `TurnResolve`, and it is never active again. If it is the active
-    /// seat, its turn is not ended here: `proto::Lockstep` feeds `Act::EndTurn` for that.
+    /// Takes `seat` out of the match (tech §4.3 `Ctl::SeatLeft` / `Ctl::Concede`). This is the
+    /// whole instruction: `proto::Lockstep` must not also feed `EndTurn`.
     ///
-    /// `proto::Lockstep` calls this at a point fixed by the log (when it reads the entry), at
-    /// most once per seat. An out-of-range seat is ignored; never panics.
+    /// The seat stops counting for the win check at once and is never active again; its
+    /// wizards stay in the world, inert, until the next `TurnResolve` removes them. If the seat
+    /// is active in `Action` or `Retreat`, [`Sim::needs`] turns to `Nothing` and the machine
+    /// ends the phase on the next tick (`Action` → `TurnResolve`, `Retreat` → `Chaos`). If the
+    /// removal leaves at most one team in play, any `Action` phase ends the same way, whoever's
+    /// turn it is.
     ///
-    /// Stand-in until A2: folds the removal into the input digest, so the hash depends on it.
+    /// Legal at any tick; `proto::Lockstep` calls it at a point fixed by the log, at most once
+    /// per seat. An out-of-range seat is ignored; never panics.
     pub fn remove_seat(&mut self, seat: SeatId) {
-        let s = &mut self.state;
-        if seat.0 >= s.seats {
-            return;
-        }
-        let mut bytes = [0u8; 13];
-        bytes[..8].copy_from_slice(&s.input_digest.to_le_bytes());
-        bytes[8..12].copy_from_slice(&s.tick.to_le_bytes());
-        bytes[12] = seat.0;
-        s.input_digest = xxhash_rust::xxh3::xxh3_64(&bytes);
+        self.remove_seat_now(seat);
     }
 
     /// INV-4 (tech §5.5): every cell has a valid material, an `aux` in range for its role and
@@ -452,28 +588,6 @@ pub struct CellViolation {
     pub y: u16,
     pub cell: Cell,
     pub why: &'static str,
-}
-
-fn fold_input(digest: u64, tick: u32, input: &TickInput) -> u64 {
-    use crate::Act;
-    let (tag, a, b, c) = match input.act {
-        None => (0u8, 0u8, 0u8, 0u8),
-        Some(Act::Cast {
-            wand,
-            power,
-            overcast,
-        }) => (1, wand, power, u8::from(overcast)),
-        Some(Act::Swift { power }) => (2, 0, power, 0),
-        Some(Act::EndTurn) => (3, 0, 0, 0),
-        Some(Act::Sandbox(_)) => (4, 0, 0, 0),
-    };
-    let mut bytes = [0u8; 20];
-    bytes[..8].copy_from_slice(&digest.to_le_bytes());
-    bytes[8..12].copy_from_slice(&tick.to_le_bytes());
-    bytes[12] = input.buttons;
-    bytes[13..15].copy_from_slice(&input.aim.to_le_bytes());
-    bytes[15..19].copy_from_slice(&[tag, a, b, c]);
-    xxhash_rust::xxh3::xxh3_64(&bytes)
 }
 
 #[cfg(test)]
@@ -524,8 +638,11 @@ mod tests {
     fn inputs_change_the_hash() {
         let tables = Arc::new(Tables::minimal());
         let mut a = Sim::new(tables.clone(), &init(1)).unwrap();
-        let mut b = Sim::new(tables, &init(1)).unwrap();
         let mut out = Vec::new();
+        while a.needs() == Needs::Nothing {
+            a.tick(TickInput::default(), &mut out);
+        }
+        let mut b = a.clone();
         a.tick(TickInput::default(), &mut out);
         b.tick(
             TickInput {

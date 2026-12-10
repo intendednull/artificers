@@ -1,0 +1,832 @@
+//! A2 scenario tests: wizards, bodies and the turn machine through the public API only.
+//!
+//! Tables: the Phase 1 stub plus a lobbed bomb (CD §3.3 numbers, B1's `bomb` blast) and a Wet
+//! stain on water, so these run without `content`. `crates/content/tests/a2_scenarios.rs`
+//! repeats the key ones on the shipped content.
+
+use std::sync::Arc;
+
+use sim::tables::{
+    BlastProps, DeliveryKind, ModuleKind, ModuleProps, ModuleStats, StainProps, StatusKind,
+};
+use sim::{
+    Act, DamageKind, FX_ONE, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef, Needs,
+    Outcome, PhaseTicks, RejectReason, SandboxOp, SeatId, SeatInit, Sim, SimEvent, Spellbook,
+    Tables, TeamId, TickInput, TombstoneMask, TurnPhase, UtilityId, WandRef, WizardId, buttons,
+};
+
+const BEDROCK: MatId = MatId(1);
+const STONE: MatId = MatId(2);
+const WATER: MatId = MatId(9);
+const W: u16 = 512;
+const H: u16 = 288;
+/// `first_seat(2, 2) == 0`: seat 0 moves first.
+const SEED: u64 = 2;
+
+fn tables() -> Arc<Tables> {
+    let mut t = Tables::phase1_stub();
+    t.blasts.push(BlastProps {
+        name: "bomb".into(),
+        radius: 9,
+        power: 120,
+        damage: 12,
+        impulse: 4 * FX_ONE,
+        debris: None,
+    });
+    t.modules.push(ModuleProps {
+        id: "lobbed_bomb".into(),
+        kind: ModuleKind::Delivery(DeliveryKind::Lob),
+        pts: 3,
+        mana: 25,
+        stats: ModuleStats {
+            damage: 24,
+            speed: 1408, // 5.5 px/tick
+            gravity_pct: 100,
+            wind_pct: 100,
+            blast: Some(1),
+            ..ModuleStats::default()
+        },
+        mods: Vec::new(),
+        behaviours: Vec::new(),
+        materials: Vec::new(),
+    });
+    let mut heavy = t.modules[1].clone();
+    heavy.id = "heavy_bomb".into();
+    heavy.mana = 85;
+    t.modules.push(heavy);
+    t.materials[usize::from(WATER.0)].stain = Some(StainProps {
+        kind: StatusKind::Wet,
+        rate: 10,
+    });
+    t.default_spellbook = book();
+    Arc::new(t)
+}
+
+/// Wand 0: lobbed bomb (25 mana); wand 2: a heavy bomb (85 mana); wands 1, 3: spark bolt
+/// (10 mana).
+fn book() -> Spellbook {
+    let m = |module| {
+        WandRef(vec![ModuleRef {
+            module,
+            material: None,
+        }])
+    };
+    Spellbook {
+        name: "Test".into(),
+        wands: [m(1), m(0), m(2), m(0)],
+        swift: UtilityId(0),
+    }
+}
+
+fn config(hp: u16, action: u32) -> MatchConfig {
+    MatchConfig {
+        hp,
+        phase_ticks: PhaseTicks {
+            action: Some(action),
+            ..PhaseTicks::default()
+        },
+        sudden_death: sim::SuddenDeath {
+            calamity: None,
+            start_round: 8,
+        },
+        wind: sim::WindPreset::Calm,
+        ..MatchConfig::duel()
+    }
+}
+
+/// A flat level (bedrock floor on the last row) with the given spawns (feet positions).
+fn level(spawns: Vec<(u16, u16)>) -> Level {
+    Level {
+        spawns,
+        ..Level::flat(W, H)
+    }
+}
+
+fn set(level: &mut Level, x0: u16, y0: u16, x1: u16, y1: u16, mat: MatId) {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            level.cells[usize::from(y) * usize::from(W) + usize::from(x)] = mat;
+        }
+    }
+}
+
+fn duel(level: Level, cfg: MatchConfig) -> Sim {
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: cfg,
+        level,
+        seats: vec![seat(0), seat(1)],
+    };
+    Sim::new(tables(), &init).expect("valid init")
+}
+
+fn press(b: u8) -> TickInput {
+    TickInput {
+        buttons: b,
+        ..TickInput::default()
+    }
+}
+
+fn act(a: Act, aim: u16) -> TickInput {
+    TickInput {
+        buttons: 0,
+        aim,
+        act: Some(a),
+    }
+}
+
+/// Ticks with `input` on interactive ticks (default otherwise) until `done` or `max` ticks.
+/// Returns every event. Checks INV-4/5 every tick.
+fn run(
+    sim: &mut Sim,
+    max: u32,
+    mut input: impl FnMut(&Sim) -> TickInput,
+    mut done: impl FnMut(&Sim, &[SimEvent]) -> bool,
+) -> Vec<SimEvent> {
+    let mut all = Vec::new();
+    for _ in 0..max {
+        let i = match sim.needs() {
+            Needs::Input(_) => input(sim),
+            Needs::Nothing => TickInput::default(),
+            Needs::Finished(_) => break,
+        };
+        let mut out = Vec::new();
+        sim.tick(i, &mut out);
+        sim.check_cells().expect("INV-4");
+        sim.check_actors().expect("INV-5");
+        let stop = done(sim, &out);
+        all.extend(out);
+        if stop {
+            break;
+        }
+    }
+    all
+}
+
+fn cast(wand: u8, power: u8, aim: u16) -> TickInput {
+    act(
+        Act::Cast {
+            wand,
+            power,
+            overcast: false,
+        },
+        aim,
+    )
+}
+
+fn to_action(sim: &mut Sim) {
+    run(
+        sim,
+        600,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::Action,
+    );
+    assert_eq!(sim.turn().phase, TurnPhase::Action);
+}
+
+fn wiz(sim: &Sim, id: u8) -> sim::WizardView {
+    sim.wizards()[usize::from(id)]
+}
+
+fn settle(sim: &mut Sim) {
+    // Lets wizards land during TurnIntro.
+    to_action(sim);
+    assert!(wiz(sim, 0).grounded, "wizard 0 landed");
+}
+
+#[test]
+fn turn_order_starts_at_first_seat() {
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 120));
+    let t = sim.turn();
+    assert_eq!(t.phase, TurnPhase::TurnIntro);
+    assert_eq!(t.active_seat, Some(sim::first_seat(SEED, 2)));
+    assert_eq!(sim.needs(), Needs::Nothing);
+    let ev = run(&mut sim, 1, |_| TickInput::default(), |_, _| false);
+    assert!(ev.contains(&SimEvent::TurnBegan {
+        seat: SeatId(0),
+        wizard: WizardId(0)
+    }));
+    to_action(&mut sim);
+    assert_eq!(sim.turn().ticks_in_phase, 0);
+    assert_eq!(sim.needs(), Needs::Input(SeatId(0)));
+}
+
+#[test]
+fn walk_off_a_ledge_takes_fall_damage() {
+    let mut lv = level(vec![(120, 149), (400, 286)]);
+    set(&mut lv, 100, 150, 140, 160, STONE);
+    let mut sim = duel(lv, config(120, 1200));
+    settle(&mut sim);
+    let y0 = wiz(&sim, 0).pos.y;
+    let ev = run(
+        &mut sim,
+        600,
+        |_| press(buttons::RIGHT),
+        |s, _| wiz(s, 0).grounded && wiz(s, 0).pos.y > 200,
+    );
+    let w = wiz(&sim, 0);
+    assert!(w.pos.y - y0 > 70, "fell {} px", w.pos.y - y0);
+    // 137 px drop: 8 + 67 / 5 = 21, capped at 20 (CD §1.2: 8–20 HP).
+    assert!(ev.contains(&SimEvent::Damage {
+        wizard: WizardId(0),
+        amount: 20,
+        kind: DamageKind::Impact,
+        at: w.pos
+    }));
+    assert_eq!(w.hp, 100);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Footstep { mat, .. } if *mat == STONE))
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Landed { mat, .. } if *mat == BEDROCK))
+    );
+}
+
+#[test]
+fn short_drops_do_not_hurt_and_bumps_are_climbed() {
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    // A 3 px bump, then a 4 px wall the wizard cannot auto-step.
+    set(&mut lv, 110, 284, 130, 286, STONE);
+    set(&mut lv, 160, 280, 170, 286, STONE);
+    let mut sim = duel(lv, config(120, 1200));
+    settle(&mut sim);
+    run(&mut sim, 200, |_| press(buttons::RIGHT), |_, _| false);
+    let w = wiz(&sim, 0);
+    assert_eq!(w.hp, 120, "no damage from 3 px steps");
+    // Stopped against the 7 px wall at x = 160: hitbox right edge at 159.
+    assert_eq!(w.pos.x, 160 - 4);
+    assert!(w.grounded);
+}
+
+#[test]
+fn hover_gauge_depletes_and_refills_next_turn() {
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 300));
+    settle(&mut sim);
+    let y0 = wiz(&sim, 0).pos.y;
+    let mut hovering = 0;
+    let ev = run(
+        &mut sim,
+        300,
+        |_| press(buttons::HOVER),
+        |s, _| {
+            hovering += s.stats().hover.count;
+            wiz(s, 0).hover == 0
+        },
+    );
+    let w = wiz(&sim, 0);
+    assert_eq!(w.hover, 0);
+    assert!(y0 - w.pos.y > 40, "rose {} px", y0 - w.pos.y);
+    assert!(
+        (100..=130).contains(&hovering),
+        "{hovering} ticks of thrust"
+    );
+    assert!(!ev.iter().any(|e| matches!(e, SimEvent::Damage { .. })));
+    // Pass; seat 1's turn times out; seat 0's next intro refills the gauge.
+    run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
+    run(
+        &mut sim,
+        2000,
+        |_| TickInput::default(),
+        |s, _| s.turn().turn == 2,
+    );
+    assert_eq!(sim.turn().active_seat, Some(SeatId(0)));
+    assert_eq!(sim.turn().round, 2);
+    assert_eq!(wiz(&sim, 0).hover, 100);
+    // Fuel ran out at the apex, well over 70 px up: the fall from there hurts (8–20 HP).
+    assert_eq!(wiz(&sim, 0).hp, 100);
+}
+
+#[test]
+fn retreat_gives_panic_sprint_and_a_hover_burst() {
+    let mut sim = duel(level(vec![(100, 286), (450, 286)]), config(120, 1200));
+    settle(&mut sim);
+    // Drain the gauge on the spot, then land.
+    run(
+        &mut sim,
+        300,
+        |_| press(buttons::HOVER),
+        |s, _| wiz(s, 0).hover == 0,
+    );
+    run(
+        &mut sim,
+        300,
+        |_| TickInput::default(),
+        |s, _| wiz(s, 0).grounded,
+    );
+    let x0 = wiz(&sim, 0).pos.x;
+    run(&mut sim, 40, |_| press(buttons::RIGHT), |_, _| false);
+    let action_px = wiz(&sim, 0).pos.x - x0;
+    // Cast a spark bolt straight up: Action → Retreat.
+    let ev = run(
+        &mut sim,
+        1,
+        |_| {
+            act(
+                Act::Cast {
+                    wand: 1,
+                    power: 100,
+                    overcast: false,
+                },
+                0x4000,
+            )
+        },
+        |_, _| true,
+    );
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::PhaseChanged {
+            phase: TurnPhase::Retreat,
+            ..
+        }
+    )));
+    assert_eq!(wiz(&sim, 0).hover, 30, "+30 burst on an empty gauge");
+    let x1 = wiz(&sim, 0).pos.x;
+    run(&mut sim, 40, |_| press(buttons::RIGHT), |_, _| false);
+    let retreat_px = wiz(&sim, 0).pos.x - x1;
+    assert_eq!(action_px, 40);
+    assert_eq!(retreat_px, 50, "+25 % walk speed");
+    // Casting again in Retreat is refused.
+    let ev = run(
+        &mut sim,
+        1,
+        |_| {
+            act(
+                Act::Cast {
+                    wand: 1,
+                    power: 50,
+                    overcast: false,
+                },
+                0,
+            )
+        },
+        |_, _| true,
+    );
+    assert!(ev.contains(&SimEvent::InputRejected {
+        seat: SeatId(0),
+        reason: RejectReason::CannotCast
+    }));
+}
+
+#[test]
+fn timer_expiry_resolves_with_consolation_mana() {
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 60));
+    settle(&mut sim);
+    // Turn 1: an 85-mana bomb thrown far away: 100 → 15.
+    run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
+    assert_eq!(wiz(&sim, 0).mana, 15);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0], "3 pts: no cooldown");
+    // Seat 1 times out; seat 0's intro: 15 + 25 = 40.
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
+    );
+    assert_eq!(wiz(&sim, 0).mana, 40);
+    assert_eq!(sim.turn().round, 2);
+    // Seat 0's Action times out: straight to TurnResolve with +10.
+    let ev = run(
+        &mut sim,
+        100,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::TurnResolve,
+    );
+    let phases: Vec<TurnPhase> = ev
+        .iter()
+        .filter_map(|e| match e {
+            SimEvent::PhaseChanged { phase, .. } => Some(*phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(phases, [TurnPhase::TurnResolve], "no Retreat or Chaos");
+    assert_eq!(sim.turn().ticks_in_phase, 0);
+    assert_eq!(wiz(&sim, 0).mana, 50);
+    // Not enough mana for the 85 wand now, and overcast is limited to 20 short.
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
+    );
+    assert_eq!(wiz(&sim, 0).mana, 75);
+    let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
+    assert!(ev.contains(&SimEvent::InputRejected {
+        seat: SeatId(0),
+        reason: RejectReason::NotEnoughMana { short_by: 10 }
+    }));
+    // Overcast within 20: mana 0, 10 backfire damage, Burning stain.
+    let ev = run(
+        &mut sim,
+        1,
+        |_| {
+            act(
+                Act::Cast {
+                    wand: 2,
+                    power: 100,
+                    overcast: true,
+                },
+                0x2000,
+            )
+        },
+        |_, _| true,
+    );
+    let w = wiz(&sim, 0);
+    assert_eq!(w.mana, 0);
+    assert_eq!(w.hp, 110);
+    assert_eq!(w.stains[StatusKind::Burning as usize], 100);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Cast { overcast: true, .. }))
+    );
+}
+
+fn phases(ev: &[SimEvent]) -> Vec<TurnPhase> {
+    ev.iter()
+        .filter_map(|e| match e {
+            SimEvent::PhaseChanged { phase, .. } => Some(*phase),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_bomb_kills_a_wizard_and_the_match_is_won() {
+    // Seat 1 stands 40 px to the right; a flat full-power lob hits it directly.
+    let mut sim = duel(level(vec![(100, 286), (140, 286)]), config(20, 1200));
+    settle(&mut sim);
+    let ev = run(&mut sim, 1, |_| cast(0, 100, 0), |_, _| true);
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::BodySpawned { .. })));
+    assert_eq!(sim.bodies().len(), 1);
+    let ev = run(&mut sim, 2000, |_| TickInput::default(), |_, _| false);
+    assert!(ev.contains(&SimEvent::Damage {
+        wizard: WizardId(1),
+        amount: 24,
+        kind: DamageKind::Impact,
+        at: sim::Px { x: 140, y: 280 }
+    }));
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::Knockout {
+            wizard: WizardId(1),
+            ..
+        }
+    )));
+    assert_eq!(
+        phases(&ev),
+        [TurnPhase::Chaos, TurnPhase::TurnResolve],
+        "Retreat → Chaos → TurnResolve"
+    );
+    assert!(ev.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(0))
+    }));
+    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(0))));
+    assert_eq!(wiz(&sim, 0).hp, 20, "the caster was out of reach");
+    assert!(!wiz(&sim, 1).alive);
+    // Finished: ticks are no-ops.
+    let (t, h) = (sim.tick_count(), sim.state_hash());
+    sim.tick(TickInput::default(), &mut Vec::new());
+    assert_eq!((sim.tick_count(), sim.state_hash()), (t, h));
+}
+
+#[test]
+fn chaos_ends_on_quiescence_after_its_minimum() {
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 1200));
+    settle(&mut sim);
+    // Spark bolt into the floor right in front: everything is quiet long before the cap.
+    run(&mut sim, 1, |_| cast(1, 100, 0xE000), |_, _| true);
+    run(
+        &mut sim,
+        400,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::Chaos,
+    );
+    let mut chaos_ticks = 0u32;
+    run(
+        &mut sim,
+        600,
+        |_| TickInput::default(),
+        |s, _| {
+            chaos_ticks += 1;
+            s.turn().phase == TurnPhase::TurnResolve
+        },
+    );
+    // Default chaos_min 90, cap 480: quiet well before the cap.
+    assert!(
+        (90..200).contains(&chaos_ticks),
+        "{chaos_ticks} ticks of Chaos"
+    );
+    assert_eq!(sim.turn().phase, TurnPhase::TurnResolve);
+    assert!(sim.bodies().is_empty());
+}
+
+#[test]
+fn explosions_hurt_and_launch_wizards() {
+    let mut sim = sandbox(level(vec![(100, 286)]));
+    run(&mut sim, 30, |_| TickInput::default(), |_, _| false);
+    assert!(wiz(&sim, 0).grounded);
+    // A bomb straight down at the caster's feet.
+    let ev = run(
+        &mut sim,
+        30,
+        |_| cast(0, 100, 0xC000),
+        |s, _| s.bodies().is_empty(),
+    );
+    let ev2 = run(&mut sim, 2, |_| TickInput::default(), |_, _| false);
+    let all: Vec<SimEvent> = ev.into_iter().chain(ev2).collect();
+    assert!(all.iter().any(|e| matches!(
+        e,
+        SimEvent::Damage {
+            wizard: WizardId(0),
+            kind: DamageKind::Blast,
+            ..
+        }
+    )));
+    assert!(wiz(&sim, 0).vy < 0 || !wiz(&sim, 0).grounded, "launched");
+    assert!(wiz(&sim, 0).hp < 120);
+}
+
+fn sandbox(level: Level) -> Sim {
+    let init = MatchInit {
+        seed: SEED,
+        config: MatchConfig {
+            mode: MatchMode::Sandbox,
+            ..config(120, 1200)
+        },
+        level,
+        seats: vec![SeatInit {
+            team: TeamId(0),
+            wizards: 1,
+            spellbook: book(),
+            tombstone: TombstoneMask::SOLID,
+        }],
+    };
+    Sim::new(tables(), &init).expect("valid init")
+}
+
+#[test]
+fn ring_out_is_instant_and_wins() {
+    // Seat 1 spawns over a hole in the floor.
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    set(&mut lv, 380, 287, 420, 287, MatId::AIR);
+    let mut sim = duel(lv, config(120, 120));
+    let ev = run(
+        &mut sim,
+        200,
+        |_| TickInput::default(),
+        |s, _| !wiz(s, 1).alive,
+    );
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::RingOut {
+            wizard: WizardId(1),
+            ..
+        }
+    )));
+    assert_eq!(wiz(&sim, 1).hp, 0);
+    let ev = run(&mut sim, 2000, |_| TickInput::default(), |_, _| false);
+    assert!(ev.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(0))
+    }));
+}
+
+#[test]
+fn remove_seat_mid_turn_ends_the_turn_and_the_match() {
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 1200));
+    settle(&mut sim);
+    run(&mut sim, 10, |_| press(buttons::RIGHT), |_, _| false);
+    sim.remove_seat(SeatId(0));
+    sim.remove_seat(SeatId(9)); // out of range: ignored
+    assert_eq!(sim.needs(), Needs::Nothing);
+    let ev = run(&mut sim, 1, |_| TickInput::default(), |_, _| true);
+    assert_eq!(phases(&ev), [TurnPhase::TurnResolve]);
+    let ev = run(&mut sim, 200, |_| TickInput::default(), |_, _| false);
+    assert!(ev.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(1))
+    }));
+    assert!(!wiz(&sim, 0).alive);
+}
+
+#[test]
+fn remove_seat_at_any_tick_is_legal() {
+    // Removing the inactive seat during Chaos: the turn finishes, then seat 0 wins.
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 1200));
+    settle(&mut sim);
+    run(&mut sim, 1, |_| cast(1, 100, 0x4000), |_, _| true);
+    run(
+        &mut sim,
+        400,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::Chaos,
+    );
+    sim.remove_seat(SeatId(1));
+    let ev = run(&mut sim, 2000, |_| TickInput::default(), |_, _| false);
+    assert!(ev.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(0))
+    }));
+}
+
+#[test]
+fn conceding_while_not_active_ends_the_opponents_action() {
+    // Unlimited Action: without the rule the result would wait forever.
+    let mut cfg = config(120, 1200);
+    cfg.phase_ticks.action = None;
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), cfg);
+    settle(&mut sim);
+    assert_eq!(sim.needs(), Needs::Input(SeatId(0)));
+    sim.remove_seat(SeatId(1));
+    assert_eq!(sim.needs(), Needs::Nothing);
+    let ev = run(&mut sim, 200, |_| TickInput::default(), |_, _| false);
+    assert_eq!(phases(&ev), [TurnPhase::TurnResolve]);
+    assert!(ev.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(0))
+    }));
+}
+
+#[test]
+fn sandbox_tools_work_only_in_sandbox() {
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 1200));
+    settle(&mut sim);
+    let ev = run(
+        &mut sim,
+        1,
+        |_| act(Act::Sandbox(SandboxOp::InfiniteMana(true)), 0),
+        |_, _| true,
+    );
+    assert!(ev.contains(&SimEvent::InputRejected {
+        seat: SeatId(0),
+        reason: RejectReason::NotSandbox
+    }));
+
+    let mut sim = sandbox(level(vec![(100, 286)]));
+    assert_eq!(sim.turn().phase, TurnPhase::Sandbox);
+    let ops = [
+        SandboxOp::InfiniteMana(true),
+        SandboxOp::SpawnDummy { x: 200, y: 286 },
+        SandboxOp::Paint {
+            x: 100,
+            y: 280,
+            mat: WATER,
+            radius: 6,
+        },
+        SandboxOp::Paint {
+            x: 600,
+            y: 0,
+            mat: WATER,
+            radius: 1,
+        },
+    ];
+    let mut k = 0;
+    let ev = run(
+        &mut sim,
+        4,
+        |_| {
+            k += 1;
+            act(Act::Sandbox(ops[k - 1]), 0)
+        },
+        |_, _| false,
+    );
+    assert_eq!(sim.wizards().len(), 2);
+    assert_eq!(sim.wizards()[1].seat, None);
+    assert!(ev.contains(&SimEvent::InputRejected {
+        seat: SeatId(0),
+        reason: RejectReason::BadTarget
+    }));
+    // Standing in painted water stains the wizard Wet.
+    run(&mut sim, 20, |_| TickInput::default(), |_, _| false);
+    assert!(wiz(&sim, 0).stains[StatusKind::Wet as usize] > 0);
+    // Infinite mana: casts are free and set no cooldown; the sandbox never leaves its phase.
+    for _ in 0..5 {
+        run(&mut sim, 1, |_| cast(2, 100, 0x4000), |_, _| true);
+    }
+    assert_eq!(wiz(&sim, 0).mana, 100);
+    assert_eq!(sim.turn().phase, TurnPhase::Sandbox);
+    // Hand control to the dummy and walk it.
+    run(
+        &mut sim,
+        1,
+        |_| {
+            act(
+                Act::Sandbox(SandboxOp::Control {
+                    wizard: WizardId(1),
+                }),
+                0,
+            )
+        },
+        |_, _| true,
+    );
+    let x = wiz(&sim, 1).pos.x;
+    run(&mut sim, 20, |_| press(buttons::LEFT), |_, _| false);
+    assert!(wiz(&sim, 1).pos.x < x);
+}
+
+/// INV-1 and INV-3 with wizards walking and a bomb in flight.
+#[test]
+fn replay_and_snapshot_with_actors() {
+    let script = |s: &Sim| -> TickInput {
+        let t = s.turn();
+        match (t.phase, t.ticks_in_phase) {
+            (TurnPhase::Action, 30) => cast(0, 80, 0x2800),
+            (TurnPhase::Action, _) => {
+                press(buttons::RIGHT | (buttons::HOVER * u8::from(t.turn % 2 == 1)))
+            }
+            (_, _) => press(buttons::LEFT),
+        }
+    };
+    let play = |n: u32| {
+        let mut sim = duel(level(vec![(100, 286), (300, 286)]), config(120, 300));
+        let mut hashes = Vec::new();
+        for _ in 0..n {
+            let i = match sim.needs() {
+                Needs::Input(_) => script(&sim),
+                _ => TickInput::default(),
+            };
+            sim.tick(i, &mut Vec::new());
+            hashes.push(sim.state_hash());
+        }
+        (sim, hashes)
+    };
+    let (_, a) = play(900);
+    let (_, b) = play(900);
+    assert_eq!(a, b, "INV-1");
+
+    let (mut sim, _) = play(0);
+    run(&mut sim, 2000, script, |s, _| !s.bodies().is_empty());
+    assert!(!sim.bodies().is_empty(), "a bomb is in flight");
+    let mut restored = Sim::restore(sim.tables().clone(), &sim.snapshot()).expect("restores");
+    assert_eq!(restored.state_hash(), sim.state_hash(), "INV-3");
+    for _ in 0..600 {
+        let i = match sim.needs() {
+            Needs::Input(_) => script(&sim),
+            _ => TickInput::default(),
+        };
+        sim.tick(i, &mut Vec::new());
+        restored.tick(i, &mut Vec::new());
+        assert_eq!(restored.state_hash(), sim.state_hash());
+    }
+}
+
+/// INV-9 in miniature: arbitrary inputs (bad wands, powers, sandbox ops outside the sandbox,
+/// every button) never panic and keep INV-4/5/6.
+#[test]
+fn arbitrary_inputs_never_panic() {
+    for seed in 0..4u64 {
+        let mut lv = level(vec![(100, 286), (300, 286), (200, 286), (400, 286)]);
+        set(&mut lv, 150, 200, 350, 210, STONE);
+        let seat = |team| SeatInit {
+            team: TeamId(team),
+            wizards: 1,
+            spellbook: book(),
+            tombstone: TombstoneMask::SOLID,
+        };
+        let init = MatchInit {
+            seed,
+            config: config(60, 200),
+            level: lv,
+            seats: vec![seat(0), seat(1), seat(2), seat(0)],
+        };
+        let mut sim = Sim::new(tables(), &init).expect("valid");
+        let mut t = 0u32;
+        run(
+            &mut sim,
+            6000,
+            |_| {
+                t += 1;
+                let r = sim::rng::rng(seed, t, 0, 0, 9);
+                let act = match r >> 28 {
+                    0 => Some(Act::Cast {
+                        wand: (r & 7) as u8,
+                        power: (r >> 8) as u8,
+                        overcast: r & 8 != 0,
+                    }),
+                    1 => Some(Act::Swift { power: 50 }),
+                    2 => Some(Act::EndTurn),
+                    3 => Some(Act::Sandbox(SandboxOp::Paint {
+                        x: 10,
+                        y: 10,
+                        mat: WATER,
+                        radius: 3,
+                    })),
+                    _ => None,
+                };
+                TickInput {
+                    buttons: (r >> 3) as u8,
+                    aim: (r >> 12) as u16,
+                    act,
+                }
+            },
+            |_, _| false,
+        );
+        if seed == 1 {
+            sim.remove_seat(SeatId(2));
+        }
+    }
+}
