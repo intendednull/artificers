@@ -209,6 +209,11 @@ pub struct Render {
     pub edge: Option<Name>,
     #[serde(default)]
     pub anim: Option<Name>,
+    /// Micro-pattern distributing the tones over the body (`Coarse`, `Planks`, `Panels`,
+    /// `Ripple`, `Clumps`); `None` = per-cell 1×1 grain from `shade`. A free name like
+    /// `edge` and `anim`.
+    #[serde(default)]
+    pub pattern: Option<Name>,
 }
 
 fn full_alpha() -> u8 {

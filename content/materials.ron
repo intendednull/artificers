@@ -25,7 +25,7 @@
     phase: Solid, density: 255, hardness: 255,
     tags: [Anchor],
     surface: Some((friction: 20, bounce: 0)),        // TUNE(neon)
-    render: (palette: ["#0F0D15", "#181422", "#262036"], edge: Runes),
+    render: (palette: ["#0F0D15", "#181422", "#262036"], edge: Runes, pattern: Coarse),
     obs: (priority: 2),
   ),
   Material(
@@ -33,7 +33,7 @@
     phase: Solid, density: 255, hardness: 120,        // TUNE(neon) "high blast resistance"
     tags: [Corrodible],
     surface: Some((friction: 20, bounce: 0)),         // TUNE(neon)
-    render: (palette: ["#2B2E3B", "#3B3F50", "#52586E"], edge: Hard),
+    render: (palette: ["#2B2E3B", "#3B3F50", "#52586E"], edge: Hard, pattern: Coarse),
     obs: (priority: 3),
   ),
   Material(
@@ -51,7 +51,7 @@
     tags: [Flammable, Corrodible, Soft],
     surface: Some((friction: 20, bounce: 0)),         // TUNE(neon)
     burn: Some((ticks: (150, 240), becomes: Ember, flame: 0.06, smoke: (Smoke, 0.03))), // TUNE(neon)
-    render: (palette: ["#472D1C", "#634028", "#805536"], edge: Hard, anim: Planks),
+    render: (palette: ["#472D1C", "#634028", "#805536"], edge: Hard, anim: Planks, pattern: Planks),
     obs: (priority: 5),
   ),
   Material(
@@ -59,7 +59,7 @@
     phase: Solid, density: 255, hardness: 200,        // TUNE(neon) "blast-resistant"
     tags: [Conductive, Corrodible],
     surface: Some((friction: 16, bounce: 0)),         // TUNE(neon)
-    render: (palette: ["#3C4148", "#5A5E63", "#8A7B64"], edge: Hard, anim: Glint),
+    render: (palette: ["#3C4148", "#5A5E63", "#8A7B64"], edge: Hard, anim: Glint, pattern: Panels),
     obs: (priority: 5),
   ),
   Material(
@@ -139,7 +139,7 @@
     phase: Liquid, density: 100, flow: 6,             // flow TUNE(neon)
     tags: [Conductive],
     stain: Some((kind: Wet, rate: 10)),               // TUNE(neon)
-    render: (palette: ["#1A3B5C", "#285D8A", "#5BA4CF"], alpha: 78, anim: Meniscus),
+    render: (palette: ["#1A3B5C", "#285D8A", "#5BA4CF"], alpha: 78, anim: Meniscus, pattern: Ripple),
     obs: (priority: 6),
   ),
   Material(
@@ -150,7 +150,7 @@
     // TUNE(neon): CD says burning oil vents OilVapor; venting it next to its own flames would
     // flash-chain every oil fire, so the smoke here is Smoke until that is designed.
     burn: Some((ticks: (60, 120), becomes: Air, flame: 0.15, smoke: (Smoke, 0.05), dousable: false)), // burns to the waterline (CD "Napalm Pond")
-    render: (palette: ["#110D17", "#1E1729", "#38284D"], anim: Sheen),
+    render: (palette: ["#110D17", "#1E1729", "#38284D"], anim: Sheen, pattern: Ripple),
     obs: (priority: 7, hazard: Burn),
   ),
   Material(
@@ -160,7 +160,7 @@
     aux: Budget(4),                                   // CD: "~3–4 solid cells per acid cell"
     stain: Some((kind: Corroding, rate: 12)),
     contact_damage: Some((hp_per_second: 4, kind: Corrode)), // TUNE(neon): CD says "4 HP/tick" (= 240/s); tech example uses 4/s
-    render: (palette: ["#3A8C18", "#6CE026", "#C7FF66"], glow: "#80FF33", emissive: 85, edge: Soft, anim: Bubble),
+    render: (palette: ["#3A8C18", "#6CE026", "#C7FF66"], glow: "#80FF33", emissive: 85, edge: Soft, anim: Bubble, pattern: Clumps),
     obs: (priority: 8, hazard: Corrode),
   ),
   Material(
@@ -169,25 +169,25 @@
     tags: [Igniter, Hazard],
     stain: Some((kind: Burning, rate: 40)),           // TUNE(neon)
     contact_damage: Some((hp_per_second: 30, kind: Burn)), // TUNE(neon) "heavy burn damage"
-    render: (palette: ["#A31B0B", "#E84C14", "#FFBF36"], glow: "#FF5514", emissive: 100, anim: Crust),
+    render: (palette: ["#A31B0B", "#E84C14", "#FFBF36"], glow: "#FF5514", emissive: 100, anim: Crust, pattern: Clumps),
     obs: (priority: 10, hazard: Burn),
   ),
   Material(
     id: 19, name: "Slime", glyph: "l",
     phase: Liquid, density: 140, flow: 1,             // "clings sluggishly"; flow TUNE(neon)
-    render: (palette: ["#3B6B2E", "#649E3C", "#A862C9"], glow: "#7BE048", emissive: 40, anim: Marble),
+    render: (palette: ["#3B6B2E", "#649E3C", "#A862C9"], glow: "#7BE048", emissive: 40, anim: Marble, pattern: Ripple),
     obs: (priority: 7),
   ),
   Material(
     id: 20, name: "ArcaneFlux", glyph: "x",
     phase: Liquid, density: 90, flow: 5,              // flow TUNE(neon)
-    render: (palette: ["#2B6CB8", "#46E0D8", "#D658FF"], glow: "#5CF2FF", emissive: 90, anim: Static),
+    render: (palette: ["#2B6CB8", "#46E0D8", "#D658FF"], glow: "#5CF2FF", emissive: 90, anim: Static, pattern: Ripple),
     obs: (priority: 8),
   ),
   Material(
     id: 21, name: "HexOoze", glyph: "h",
     phase: Liquid, density: 110, flow: 3,             // flow TUNE(neon)
-    render: (palette: ["#7A1F5C", "#C93898", "#FF85D4"], glow: "#F542B3", emissive: 80, anim: Bubble),
+    render: (palette: ["#7A1F5C", "#C93898", "#FF85D4"], glow: "#F542B3", emissive: 80, anim: Bubble, pattern: Ripple),
     obs: (priority: 8),
   ),
 
