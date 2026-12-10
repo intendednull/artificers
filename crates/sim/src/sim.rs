@@ -1,20 +1,25 @@
-//! [`Sim`]: the public signatures of tech §2.3 over a trivial U0 stand-in.
+//! [`Sim`]: the state, its hash and snapshots, and the tick pipeline of tech §2.6.
 //!
-//! The stand-in keeps a real grid, chunked incremental hashing and canonical snapshots, so INV-1
-//! (same inputs → same hashes), INV-2 (native = wasm32) and INV-3 (snapshot round trip) are
-//! meaningful from day one. Its "physics" is a placeholder: each tick it re-shades a few
-//! rng-chosen cells and folds the input into a digest. Track A replaces the internals.
+//! Track A1 implements the grid, the cellular automaton (`ca`), the reaction-driven effects
+//! (`Explode`, `Conduct`) and the scenario-fixture runner (`fixture`). Wizards, bodies, the turn
+//! machine and spells (A2/A3) are still the U0 stand-in: every tick is interactive for seat 0 and
+//! inputs are folded into a digest so the hash depends on the input log.
 
+mod ca;
+pub mod fixture;
+
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::rng::rng;
 use crate::spellbook::validate_spellbook;
 use crate::{
-    Cell, CellFlags, InitError, MatchInit, Needs, RestoreError, SIM_VERSION, SeatId, SimEvent,
-    Tables, TickInput, TickStats,
+    Cell, InitError, MatchInit, Needs, RestoreError, SIM_VERSION, SeatId, SimEvent, Tables,
+    TickInput, TickStats,
 };
+
+use ca::{Effect, MatInfo, Span};
 
 /// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
 const CHUNK: u16 = 32;
@@ -22,24 +27,27 @@ const MAX_W: u16 = 1024;
 const MAX_H: u16 = 576;
 const MAX_SEATS: usize = 6;
 
-/// rng streams used by the stand-in.
-const STREAM_SHADE: u8 = 0;
-const STREAM_CHURN_X: u8 = 1;
-const STREAM_CHURN_Y: u8 = 2;
-/// Cells re-shaded per tick by the stand-in (bounded work, tech §2.2 rule 5).
-const CHURN_PER_TICK: u16 = 4;
-
 /// The whole simulation: plain data, `Clone`; a clone is a snapshot (tech §2.3).
 #[derive(Clone, Debug)]
 pub struct Sim {
     state: State,
     tables: Arc<Tables>,
+    /// Per-material properties decoded for the automaton, 256 entries. Not state.
+    mats: Arc<[MatInfo]>,
+    /// Chunks per row. Not state.
+    cw: u16,
     /// Cached per-chunk hashes, row-major over chunks. Not state.
     chunk_hash: Vec<u64>,
     /// Chunks whose cached hash is stale. Not state.
     chunk_dirty: Vec<bool>,
     /// Chunks changed since the last [`Sim::drain_render_dirty`]. Not state.
     render_dirty: Vec<bool>,
+    /// The dirty rectangles being scanned this tick (taken from `state.awake`). Scratch.
+    cur: Vec<Span>,
+    /// Scan position while the automaton runs; `None` outside the scan. Scratch.
+    scan: Option<ca::ScanPos>,
+    /// Flood-fill queue. Scratch.
+    flood: Vec<(u16, u16)>,
     /// Continuous activity of the last tick. Not state.
     stats: TickStats,
 }
@@ -64,8 +72,16 @@ struct State {
     h: u16,
     cells: Vec<Cell>,
     seats: u8,
-    /// Stand-in for wizards, bodies, effects and the turn machine: a running digest of every
-    /// input applied, so the hash depends on the input log.
+    /// Wind in signed percent of the preset's maximum (`-100..=100`). The turn machine (A2)
+    /// draws it per turn; until then it stays 0 outside fixtures.
+    wind: i8,
+    /// Per chunk, the dirty rectangle to scan next tick (tech §2.3). State, because which cells
+    /// are updated is behaviour.
+    awake: Vec<Span>,
+    /// Pending effects, first-in first-out (tech §2.6 step 4).
+    effects: VecDeque<Effect>,
+    /// Stand-in for wizards, bodies and the turn machine: a running digest of every input applied
+    /// and every seat removed, so the hash depends on the input log.
     input_digest: u64,
 }
 
@@ -118,49 +134,75 @@ impl Sim {
                 });
             }
         }
-
-        let mut cells = Vec::with_capacity(n_cells);
-        for y in 0..h {
-            for x in 0..w {
-                let mat = level.cells[usize::from(y) * usize::from(w) + usize::from(x)];
-                let shade = (rng(init.seed, 0, x, y, STREAM_SHADE) & 3) as u8;
-                cells.push(Cell {
-                    mat,
-                    aux: 0,
-                    flags: CellFlags::empty(),
-                    shade,
-                });
-            }
-        }
-        let state = State {
-            tick: 0,
-            seed: init.seed,
+        Ok(Sim::from_grid(
+            tables,
+            init.seed,
             w,
             h,
-            cells,
-            seats: seats as u8, // checked <= MAX_SEATS above
+            &level.cells,
+            seats as u8, // checked <= MAX_SEATS above
+        ))
+    }
+
+    /// A fresh state over a validated grid of materials: every cell initialised by its material
+    /// (`aux` by role, shade by rng), every chunk awake.
+    fn from_grid(
+        tables: Arc<Tables>,
+        seed: u64,
+        w: u16,
+        h: u16,
+        mats: &[crate::MatId],
+        seats: u8,
+    ) -> Sim {
+        let chunks = usize::from(w.div_ceil(CHUNK)) * usize::from(h.div_ceil(CHUNK));
+        let state = State {
+            tick: 0,
+            seed,
+            w,
+            h,
+            cells: vec![Cell::AIR; usize::from(w) * usize::from(h)],
+            seats,
+            wind: 0,
+            awake: vec![Span::EMPTY; chunks],
+            effects: VecDeque::new(),
             input_digest: 0,
         };
-        Ok(Sim::from_state(tables, state))
+        let mut sim = Sim::from_state(tables, state);
+        let key = ca::tick_key(seed, u32::MAX, ca::SALT_INIT);
+        for y in 0..h {
+            for x in 0..w {
+                let i = usize::from(y) * usize::from(w) + usize::from(x);
+                let r = ca::cell_rng(key, x, y);
+                sim.state.cells[i] = sim.new_cell(mats[i], r);
+            }
+        }
+        sim.wake_all();
+        sim
     }
 
     fn from_state(tables: Arc<Tables>, state: State) -> Sim {
-        let chunks = usize::from(state.w.div_ceil(CHUNK)) * usize::from(state.h.div_ceil(CHUNK));
+        let cw = state.w.div_ceil(CHUNK);
+        let chunks = usize::from(cw) * usize::from(state.h.div_ceil(CHUNK));
         Sim {
+            mats: ca::mat_infos(&tables),
             state,
             tables,
+            cw,
             chunk_hash: vec![0; chunks],
             chunk_dirty: vec![true; chunks],
             // Everything is new to the renderer.
             render_dirty: vec![true; chunks],
+            cur: Vec::with_capacity(chunks),
+            scan: None,
+            flood: Vec::new(),
             stats: TickStats::default(),
         }
     }
 
     /// What the next tick needs (tech §4.2).
     ///
-    /// U0 stand-in: seat 0 is always active and every tick is interactive; the match never
-    /// finishes. Track A2 implements the turn machine of tech §3.5.
+    /// Stand-in until A2: seat 0 is always active and every tick is interactive; the match never
+    /// finishes.
     pub fn needs(&self) -> Needs {
         Needs::Input(SeatId(0))
     }
@@ -168,31 +210,20 @@ impl Sim {
     /// Advances exactly one tick (tech §2.6). Pass `TickInput::default()` when
     /// [`Sim::needs`] is `Nothing`. Discrete happenings are appended to `out`.
     pub fn tick(&mut self, input: TickInput, out: &mut Vec<SimEvent>) {
-        let _ = out; // The stand-in emits no events.
         let needs = self.needs();
-        let s = &mut self.state;
         self.stats = TickStats::default();
 
-        // 1. Input: applied only on interactive ticks.
+        // 1. Input: applied only on interactive ticks. (2–3: wizards and bodies are A2.)
         if let Needs::Input(_) = needs {
+            let s = &mut self.state;
             s.input_digest = fold_input(s.input_digest, s.tick, &input);
         }
 
-        // 5. "CA step" stand-in: re-shade a bounded number of rng-chosen cells.
-        for k in 0..CHURN_PER_TICK {
-            let x = (rng(s.seed, s.tick, k, 0, STREAM_CHURN_X) % u32::from(s.w)) as u16;
-            let y = (rng(s.seed, s.tick, k, 0, STREAM_CHURN_Y) % u32::from(s.h)) as u16;
-            let i = usize::from(y) * usize::from(s.w) + usize::from(x);
-            s.cells[i].shade = (s.cells[i].shade.wrapping_add(1)) & 3;
-            let cw = usize::from(s.w.div_ceil(CHUNK));
-            let ci = usize::from(y / CHUNK) * cw + usize::from(x / CHUNK);
-            self.chunk_dirty[ci] = true;
-            self.render_dirty[ci] = true;
-            self.stats.record(0, x);
-        }
-        self.stats.awake_chunks = CHURN_PER_TICK;
+        // 4. Effects, up to budget; 5. the automaton (its reactions queue effects for next tick).
+        self.run_effects(out);
+        self.ca_step();
 
-        s.tick = s.tick.wrapping_add(1);
+        self.state.tick = self.state.tick.wrapping_add(1);
     }
 
     /// `xxh3_64` over chunk hashes (row-major), then the serialised non-grid state, then the
@@ -201,7 +232,7 @@ impl Sim {
         let s = &self.state;
         let cw = s.w.div_ceil(CHUNK);
         let ch = s.h.div_ceil(CHUNK);
-        let mut buf: Vec<u8> = Vec::with_capacity(usize::from(cw) * usize::from(ch) * 8 + 32);
+        let mut buf: Vec<u8> = Vec::with_capacity(usize::from(cw) * usize::from(ch) * 8 + 64);
         let mut row_bytes: Vec<u8> =
             Vec::with_capacity(usize::from(CHUNK) * usize::from(CHUNK) * 4);
         for cy in 0..ch {
@@ -223,9 +254,13 @@ impl Sim {
                 buf.extend_from_slice(&self.chunk_hash[ci].to_le_bytes());
             }
         }
-        // Non-grid state, in canonical order. (Bodies, wizards, effects and turn state go here.)
+        // Non-grid state, in canonical order. (Bodies, wizards and turn state join here in A2.)
         buf.extend_from_slice(&s.seed.to_le_bytes());
         buf.push(s.seats);
+        buf.push(s.wind as u8);
+        // Serialising plain owned data into a Vec cannot fail.
+        let rest = postcard::to_allocvec(&(&s.awake, &s.effects)).unwrap_or_default();
+        buf.extend_from_slice(&rest);
         buf.extend_from_slice(&s.input_digest.to_le_bytes());
         buf.extend_from_slice(&s.tick.to_le_bytes());
         xxhash_rust::xxh3::xxh3_64(&buf)
@@ -261,16 +296,19 @@ impl Sim {
             || s.w > MAX_W
             || s.h > MAX_H
             || s.cells.len() != usize::from(s.w) * usize::from(s.h)
+            || s.awake.len() != usize::from(s.w.div_ceil(CHUNK)) * usize::from(s.h.div_ceil(CHUNK))
         {
             return Err(RestoreError::Malformed);
         }
-        Ok(Sim::from_state(tables, snap.state))
+        let sim = Sim::from_state(tables, snap.state);
+        if sim.check_cells().is_err() || !sim.spans_in_bounds() {
+            return Err(RestoreError::Malformed);
+        }
+        Ok(sim)
     }
 
     /// Continuous activity of the last tick: per-audio-class counters and centroids (tech §2.6).
     /// Not state; reset at the start of every tick.
-    ///
-    /// U0 stand-in: counts its churned cells under class 0.
     pub fn stats(&self) -> &TickStats {
         &self.stats
     }
@@ -323,7 +361,7 @@ impl Sim {
     /// `proto::Lockstep` calls this at a point fixed by the log (when it reads the entry), at
     /// most once per seat. An out-of-range seat is ignored; never panics.
     ///
-    /// U0 stand-in: folds the removal into the input digest, so the hash depends on it.
+    /// Stand-in until A2: folds the removal into the input digest, so the hash depends on it.
     pub fn remove_seat(&mut self, seat: SeatId) {
         let s = &mut self.state;
         if seat.0 >= s.seats {
@@ -335,6 +373,51 @@ impl Sim {
         bytes[12] = seat.0;
         s.input_digest = xxhash_rust::xxh3::xxh3_64(&bytes);
     }
+
+    /// INV-4 (tech §5.5): every cell has a valid material, an `aux` in range for its role and
+    /// flags legal for its material, and no `MOVED` flag (checked between ticks). Returns the
+    /// first offending cell.
+    pub fn check_cells(&self) -> Result<(), CellViolation> {
+        let w = self.state.w;
+        for (i, c) in self.state.cells.iter().enumerate() {
+            if let Some(why) = self.cell_violation(*c) {
+                let i = i as u32; // at most 1024 × 576 cells
+                return Err(CellViolation {
+                    x: (i % u32::from(w)) as u16,
+                    y: (i / u32::from(w)) as u16,
+                    cell: *c,
+                    why,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn spans_in_bounds(&self) -> bool {
+        let (w, h) = (self.state.w, self.state.h);
+        self.state.awake.iter().enumerate().all(|(ci, sp)| {
+            if sp.is_empty() {
+                return true;
+            }
+            let ci = ci as u16; // at most 32 × 18 chunks
+            let (bx, by) = ((ci % self.cw) * CHUNK, (ci / self.cw) * CHUNK);
+            sp.x0 <= sp.x1
+                && sp.y0 <= sp.y1
+                && bx + u16::from(sp.x1) < w
+                && by + u16::from(sp.y1) < h
+                && sp.x1 < CHUNK as u8
+                && sp.y1 < CHUNK as u8
+        })
+    }
+}
+
+/// An INV-4 failure: where, what, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellViolation {
+    pub x: u16,
+    pub y: u16,
+    pub cell: Cell,
+    pub why: &'static str,
 }
 
 fn fold_input(digest: u64, tick: u32, input: &TickInput) -> u64 {
@@ -522,9 +605,12 @@ mod tests {
         rects.clear();
         sim.drain_render_dirty(&mut rects);
         assert!(rects.is_empty(), "drain clears");
+        // A settled world: the first tick scans everything and changes nothing; then it sleeps.
         sim.tick(TickInput::default(), &mut Vec::new());
+        assert_eq!(sim.stats().awake_chunks, 16 * 9);
         sim.drain_render_dirty(&mut rects);
-        assert!(!rects.is_empty() && rects.len() <= usize::from(CHURN_PER_TICK));
-        assert_eq!(sim.stats().classes[0].count, u32::from(CHURN_PER_TICK));
+        assert!(rects.is_empty(), "nothing moved");
+        sim.tick(TickInput::default(), &mut Vec::new());
+        assert_eq!(sim.stats().awake_chunks, 0);
     }
 }

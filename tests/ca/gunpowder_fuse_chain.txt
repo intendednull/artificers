@@ -1,0 +1,12 @@
+// "The Fuse": a gunpowder line lit at one end detonates cell by cell to the far end.
+seed 10
+B..............................B
+B..............................B
+Bfgggggggggggggggggggggggggggg.B
+B##############################B
+B##############################B
+BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+ticks 300
+expect count(Gunpowder) == 0
+expect explosions >= 4
+expect count(Bedrock) == 42

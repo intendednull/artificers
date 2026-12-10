@@ -1,0 +1,14 @@
+// Gas rises to the ceiling, then decays away over a few seconds (AuxRole::Decay).
+seed 14
+BBBBBBBBB
+B.......B
+B.......B
+B.......B
+B.......B
+B.......B
+B..^^^..B
+BBBBBBBBB
+ticks 30
+expect count(Steam, 1..3) >= 2
+ticks 3000
+expect count(Steam) == 0

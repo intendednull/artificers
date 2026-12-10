@@ -1,0 +1,15 @@
+// A column of powder on a one-cell post slides off it diagonally and heaps on the floor.
+seed 3
+B.........B
+B....g....B
+B....g....B
+B....g....B
+B....g....B
+B.........B
+B....#....B
+B.........B
+BBBBBBBBBBB
+ticks 60
+expect count(Gunpowder) == 4
+expect count(Gunpowder, 0..6) == 0
+expect count(Gunpowder, 7..8) >= 2
