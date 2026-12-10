@@ -305,6 +305,7 @@ impl Sim {
     }
 
     /// Marks the cells `x0..=x1 × y0..=y1` (on the grid) dirty for the next tick.
+    #[inline]
     fn wake_rect(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {
         for cy in (y0 / CHUNK)..=(y1 / CHUNK) {
             for cx in (x0 / CHUNK)..=(x1 / CHUNK) {
@@ -321,7 +322,16 @@ impl Sim {
     }
 
     /// Marks `(x, y)` and its 8 neighbours dirty for the next tick.
+    #[inline]
     fn wake(&mut self, x: u16, y: u16) {
+        let (lx, ly) = (x % CHUNK, y % CHUNK);
+        if (1..CHUNK - 1).contains(&lx) && (1..CHUNK - 1).contains(&ly) {
+            // Interior of one chunk (and so of the grid): one rectangle, no clipping.
+            let ci = self.chunk_of(x, y);
+            let (lx, ly) = (lx as u8, ly as u8);
+            self.state.awake[ci].include(lx - 1, ly - 1, lx + 1, ly + 1);
+            return;
+        }
         let (w, h) = (self.state.w, self.state.h);
         self.wake_rect(
             x.saturating_sub(1),
@@ -352,13 +362,8 @@ impl Sim {
 
     /// Writes `cell` at `(x, y)`, sets or clears `MOVED` by [`Sim::ahead`], and wakes the 3×3
     /// neighbourhood.
-    fn put(&mut self, x: u16, y: u16, mut cell: Cell) {
-        cell.flags.set(CellFlags::MOVED, self.ahead(x, y));
-        let i = self.idx(x, y);
-        if self.state.cells[i] != cell {
-            self.state.cells[i] = cell;
-            self.mark_changed(x, y);
-        }
+    fn put(&mut self, x: u16, y: u16, cell: Cell) {
+        self.put_quiet(x, y, cell);
         self.wake(x, y);
     }
 
@@ -372,11 +377,31 @@ impl Sim {
         self.keep_awake(x, y);
     }
 
+    /// Writes without waking; the caller wakes.
+    #[inline]
+    fn put_quiet(&mut self, x: u16, y: u16, mut cell: Cell) {
+        cell.flags.set(CellFlags::MOVED, self.ahead(x, y));
+        let i = self.idx(x, y);
+        if self.state.cells[i] != cell {
+            self.state.cells[i] = cell;
+            self.mark_changed(x, y);
+        }
+    }
+
+    /// Exchanges two cells at most `flow` apart in a row, or neighbours; wakes the union of
+    /// their neighbourhoods once.
     fn swap(&mut self, x: u16, y: u16, nx: u16, ny: u16) {
         let a = self.state.cells[self.idx(x, y)];
         let b = self.state.cells[self.idx(nx, ny)];
-        self.put(nx, ny, a);
-        self.put(x, y, b);
+        self.put_quiet(nx, ny, a);
+        self.put_quiet(x, y, b);
+        let (w, h) = (self.state.w, self.state.h);
+        self.wake_rect(
+            x.min(nx).saturating_sub(1),
+            y.min(ny).saturating_sub(1),
+            (x.max(nx) + 1).min(w - 1),
+            (y.max(ny) + 1).min(h - 1),
+        );
     }
 
     // ---------------------------------------------------------------- automaton
@@ -566,6 +591,12 @@ impl Sim {
         };
         let a = self.state.cells[self.idx(x, y)];
         let b = self.state.cells[self.idx(nx, ny)];
+        // Fast path: no rule for any combination of the pair and its stand-ins.
+        let sa = stand_in(a, t).map_or(0, |(s, _)| self.info(s).row);
+        let sb = stand_in(b, t).map_or(0, |(s, _)| bit(s));
+        if (self.info(a.mat).row | sa) & (bit(b.mat) | sb) == 0 {
+            return false;
+        }
         let Some((rule, av, bv)) = lookup(t, a, b) else {
             return false;
         };

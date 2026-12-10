@@ -287,7 +287,11 @@ impl Tables {
         }
         // ... and igniters set them alight from their own side (a burning cell counts as Fire,
         // so this is also how fire spreads along a beam).
-        for (ig, wood, oil) in [(FIRE, 3000, 10_000), (EMBER, 1000, 5000), (LAVA, 2000, 10_000)] {
+        for (ig, wood, oil) in [
+            (FIRE, 3000, 10_000),
+            (EMBER, 1000, 5000),
+            (LAVA, 2000, 10_000),
+        ] {
             for (b, per10k) in [(WOOD, wood), (OIL, oil)] {
                 set(
                     ig,

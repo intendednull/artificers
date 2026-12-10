@@ -54,7 +54,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 1;
+pub const SIM_VERSION: u32 = 2;
 
 /// The simulation rate. Every duration in the sim is a tick count (tech D6).
 pub const TICKS_PER_SECOND: u32 = 60;
