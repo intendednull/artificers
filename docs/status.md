@@ -18,7 +18,7 @@ PM-maintained. Newest state at the top of each section.
 | A1 sim grid + CA | `55340b0a-0011-444b-bdf5-39ee8d3be1ef` | **merged 24e70f5** (handoff: `docs/handoff/a1-sim-ca.md`) |
 | B1 content + RON | `752fcbb9-84b3-43f7-884e-85173903bb0b` | **merged 2a67994** (handoff: `docs/handoff/b1-content.md`) |
 | C1 render spike | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | **merged 45adfbd** |
-| C2 world pass + client shell | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | `../spellpaint-c2` / `c2-world-pass` |
+| C2 world pass + client shell | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | **merged 679184b** (handoff: `docs/handoff/c2-world-pass.md`) |
 | D1 UI model + headless walker | `f16168fa-5015-4e61-86b2-06a5164d974d` | **merged e1ba6d9** (handoff: `docs/handoff/d1-ui-model.md`) |
 | F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | **merged cc551d4** (handoff: `docs/handoff/f1-netcode.md`) |
 | A2 wizards + turn machine | `1d25b8d5-3913-45f1-97d6-f39b0868d365` | **merged** (handoff: `docs/handoff/a2-wizards-turns.md`) |
