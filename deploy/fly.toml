@@ -1,0 +1,31 @@
+# Brimstroke relay + static client: ONE Fly app (tech §4.5, docs/deploy-conventions.md).
+# `app` is deliberately NOT set: deploy/deploy.sh passes --app "$FLY_APP". No org is named
+# anywhere. Nothing here may be deployed until the deploy gate is open.
+primary_region = "sjc"
+kill_signal = "SIGTERM"
+# Draining: rooms run to completion (the relay exits once no match is running).
+kill_timeout = 300
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  RELAY_ADDR = "0.0.0.0:8080"
+  RELAY_STATIC_DIR = "/dist"
+  # The private listener for sibling lookups binds fly-local-6pn:8081 by default when
+  # FLY_APP_NAME is set; siblings are found through <app>.internal.
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 1500
+    hard_limit = 2500

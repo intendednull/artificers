@@ -125,3 +125,40 @@ fn ctl_during_free_run_applies_at_next_interactive_tick() {
     // ...and it did apply before turn 1 went on.
     assert_ne!(hash(&early), hash(&without));
 }
+
+/// tech §4.3 (Fable's ruling): `SeatLeft`/`Concede` call `remove_seat` and nothing else. The
+/// sim ends the removed active seat's phase itself; no `EndTurn` is fed (unlike `Forfeit`).
+#[test]
+fn seat_left_feeds_no_end_turn() {
+    let left = [
+        input(0, 0, 3, false),
+        LogEntry::Ctl(Ctl::SeatLeft(SeatId(0))),
+        input(1, 1, 8, false),
+    ];
+    let forfeit_then_left = [
+        input(0, 0, 3, false),
+        LogEntry::Ctl(Ctl::Forfeit(SeatId(0))),
+        LogEntry::Ctl(Ctl::SeatLeft(SeatId(0))),
+        input(1, 1, 8, false),
+    ];
+    let (a, b) = (run(&left, 3), run(&forfeit_then_left, 3));
+    // Both end the turn after one more tick, but only the forfeit folds an EndTurn input.
+    assert_eq!(a.sim().tick_count(), b.sim().tick_count());
+    assert_eq!(a.turn(), 1);
+    assert_ne!(hash(&a), hash(&b));
+}
+
+/// With at most one team left, `Action` ends at once whoever's turn it is: a duel where the
+/// waiting seat leaves shows the result without the active seat ending its turn.
+#[test]
+fn removal_leaving_one_team_ends_action_at_once() {
+    let ls = run(
+        &[
+            input(0, 0, 3, false),
+            LogEntry::Ctl(Ctl::Concede(SeatId(1))),
+        ],
+        2,
+    );
+    assert_eq!(ls.outcome(), Some(sim::Outcome::Win(TeamId(0))));
+    assert!(ls.caught_up());
+}

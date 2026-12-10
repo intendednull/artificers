@@ -4,7 +4,10 @@
 //!
 //! Turn `n`: `TurnIntro` (non-interactive), `Action` (interactive; `Cast` goes to `Retreat`,
 //! `EndTurn` or the timer to `TurnResolve`), `Retreat` (interactive), `Chaos`
-//! (non-interactive), `TurnResolve` (non-interactive). Exiting `TurnResolve` applies seat
+//! (non-interactive), `TurnResolve` (non-interactive). Like the real sim (tech §4.3), a removed
+//! active seat stops needing input and its `Action` (→ `TurnResolve`) or `Retreat` (→ `Chaos`)
+//! ends on the next tick; with at most one team left in play, `Action` ends that way whoever's
+//! turn it is. Exiting `TurnResolve` applies seat
 //! removals, checks for a winner and the turn limit, and passes the turn to the next seat still
 //! in play. Turn 0 belongs to `sim::first_seat(seed, seats)`. Every input, removal and tick folds into a digest.
 
@@ -93,6 +96,25 @@ impl FakeSim {
         self.phase
     }
 
+    /// The sim ends the current interactive phase on its next tick (tech §4.3): the active seat
+    /// was removed, or (in `Action`) at most one team is left in play.
+    fn phase_ending(&self) -> bool {
+        let in_play = self.alive & !self.leaving;
+        match self.phase {
+            TurnPhase::Retreat => in_play & (1 << self.active.0) == 0,
+            TurnPhase::Action => {
+                let mut teams: Vec<TeamId> = (0..self.teams.len())
+                    .filter(|&i| in_play & (1 << i) != 0)
+                    .map(|i| self.teams[i])
+                    .collect();
+                teams.sort();
+                teams.dedup();
+                in_play & (1 << self.active.0) == 0 || teams.len() <= 1
+            }
+            _ => false,
+        }
+    }
+
     fn fold(&mut self, x: u64) {
         self.digest = mix(self.digest ^ x);
     }
@@ -154,6 +176,7 @@ impl LockstepSim for FakeSim {
             return Needs::Finished(o);
         }
         match self.phase {
+            TurnPhase::Action | TurnPhase::Retreat if self.phase_ending() => Needs::Nothing,
             TurnPhase::Action | TurnPhase::Retreat | TurnPhase::Sandbox => {
                 Needs::Input(self.active)
             }
@@ -165,8 +188,9 @@ impl LockstepSim for FakeSim {
         if self.finished.is_some() {
             return;
         }
+        let ending = self.phase_ending();
         let interactive = matches!(self.phase, TurnPhase::Action | TurnPhase::Retreat);
-        if interactive {
+        if interactive && !ending {
             let act = match input.act {
                 None => 0,
                 Some(Act::Cast { wand, power, .. }) => {
@@ -184,6 +208,8 @@ impl LockstepSim for FakeSim {
         self.fold(u64::from(self.tick));
         let r = self.rules;
         match self.phase {
+            TurnPhase::Action if ending => self.enter(TurnPhase::TurnResolve, out),
+            TurnPhase::Retreat if ending => self.enter(TurnPhase::Chaos, out),
             TurnPhase::TurnIntro if self.in_phase >= r.intro => self.enter(TurnPhase::Action, out),
             TurnPhase::Action => match input.act {
                 Some(Act::Cast { .. }) => self.enter(TurnPhase::Retreat, out),
