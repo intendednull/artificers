@@ -1028,9 +1028,12 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
     // a timed-out turn (40 + 10), then 75: overcast the 85 wand, 10 backfire and Burning.
     run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     run(&mut sim, 3000, |_| TickInput::default(), to_seat0_action);
-    run(&mut sim, 3000, |_| TickInput::default(), |s, _| {
-        s.turn().phase == TurnPhase::TurnResolve
-    });
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::TurnResolve,
+    );
     run(&mut sim, 3000, |_| TickInput::default(), to_seat0_action);
     run(
         &mut sim,
@@ -1076,7 +1079,15 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
     )));
     let ko = ev
         .iter()
-        .position(|e| matches!(e, SimEvent::Knockout { wizard: WizardId(0), .. }))
+        .position(|e| {
+            matches!(
+                e,
+                SimEvent::Knockout {
+                    wizard: WizardId(0),
+                    ..
+                }
+            )
+        })
         .expect("knocked out");
     let won = ev
         .iter()
