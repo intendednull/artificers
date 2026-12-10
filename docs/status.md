@@ -38,6 +38,7 @@ PM-maintained. Newest state at the top of each section.
 | QA1 multi-model LLM playtest coordinator (Sonnet 5.5): Haiku, Sonnet, Gemini Neon seats | `abe99749-d824-4a83-afd6-a62eedf440fd` | **merged aba1ffd** — gate PASS (4/4 complete, 0 crashes/violations, replay ok); 18 findings in `docs/playtest/qa-report-1.md` |
 | P2a agent/CLI feedback fixes (QA1 F2,F3,F7–F9,F11–F18, E2 move-then-cast guard) | `24387a51-1a27-4aba-b767-881477872e38` | **merged** |
 | P2b sim QA fixes (F1 softlock, damage attribution, F6, F10) + Neon rulings: bottom-only ring-out, lob range, both maps redesigned | `bf21dfac-1ef0-4e8f-bb7b-7924642fab9f` | **merged 70231d9** (SIM_VERSION 8); served build at :8090 rebuilt |
+| QA2 LLM playtest round 2 coordinator (Sonnet 5.5) | `47a6bd76-13cf-4b83-97a6-87f0f28dd6e4` | `../spellpaint-qa2` / `qa2-llm-playtest` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
