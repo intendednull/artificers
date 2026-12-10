@@ -93,6 +93,8 @@
       const s = g.state();
       const winner = node('readout.post.winner')?.value;
       console.log(`INT1 RESULT map="${map}" result=${JSON.stringify(s.outcome)} winner="${winner}" ticks=${s.tick} round=${s.round} human_casts=${casts} sim_ms_fast_forwarded=${ms}`);
+      const hl = Object.entries(ui.snapshot().nodes).find(([k]) => k === 'badge.post.highlight');
+      console.log(`INT1 STATS map="${map}" ${node('list.post.stats')?.value} | highlight="${hl ? hl[1].label : ''}"`);
       await shot(`05-post-match-${mi}`);
       if (!modals().includes('modal.post_match')) throw new Error('no post-match');
       ui.act({ Click: 'btn.post.main_menu' });
