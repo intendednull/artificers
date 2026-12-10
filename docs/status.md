@@ -37,7 +37,7 @@ PM-maintained. Newest state at the top of each section.
 | P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | **merged 09760dd** (SIM_VERSION 6); worktree `../spellpaint-p1` kept warm |
 | QA1 multi-model LLM playtest coordinator (Sonnet 5.5): Haiku, Sonnet, Gemini Neon seats | `abe99749-d824-4a83-afd6-a62eedf440fd` | **merged aba1ffd** — gate PASS (4/4 complete, 0 crashes/violations, replay ok); 18 findings in `docs/playtest/qa-report-1.md` |
 | P2a agent/CLI feedback fixes (QA1 F2,F3,F7–F9,F11–F18, E2 move-then-cast guard) | `24387a51-1a27-4aba-b767-881477872e38` | `../spellpaint-p2a` / `p2a-agent-feedback` |
-| P2b sim QA fixes (F1 boxed-in softlock, damage attribution, F6, F4 edge consistency, F10) | `bf21dfac-1ef0-4e8f-bb7b-7924642fab9f` | `../spellpaint-p2b` / `p2b-sim-qa-fixes` |
+| P2b sim QA fixes (F1 softlock, damage attribution, F6, F10) + Neon rulings: bottom-only ring-out, lob range, both maps redesigned | `bf21dfac-1ef0-4e8f-bb7b-7924642fab9f` | `../spellpaint-p2b` / `p2b-sim-qa-fixes` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -146,6 +146,13 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   counts as the bot's "env" damage) — hazard damage should be unattributed; int1-duel's scripted human still
   deals 0 damage (doesn't prove the bot can be hurt). Neon to confirm: spark bolt cast point-blank into your
   own feet fizzles; trail grace 14 px (TUNE).
+- **Neon QA1 fun review + rulings (2026-12-10):** fun = chain reactions (delayed gunpowder kegs, sniped
+  lanterns, shelves burned out from under opponents, lava tide breaking stalemates); not fun = dead turn-1
+  geometry (F5), stubby lob range (90–130 px), opaque burn spikes. Rulings, all assigned to P2b: **only the
+  bottom edge is lethal** (left/right clamp wizards; projectiles despawn off-map; top open for projectiles);
+  heavy_mortar gravity 150 → ~125 % and faster lobs (240–320 px); full map redesign spec for both maps
+  (Wood ropes instead of Metal chains, lowered centre structures, flush drain pipe, duel spawns 288 / 228 px
+  apart). Neon's own content tuning pass follows once P2 lands (fire contact 12 HP/s vs Chaos burn).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
