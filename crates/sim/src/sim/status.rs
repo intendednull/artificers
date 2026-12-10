@@ -155,8 +155,7 @@ pub(super) fn stain(
     let wet = rates[StatusKind::Wet as usize] > 0 || active(t, w, StatusKind::Wet);
     let fire = rates[StatusKind::Burning as usize] > 0 && !wet;
     for (k, (g, &r)) in w.stains.iter_mut().zip(rates).enumerate() {
-        if (wet && k == StatusKind::Burning as usize) || (fire && k == StatusKind::Oiled as usize)
-        {
+        if (wet && k == StatusKind::Burning as usize) || (fire && k == StatusKind::Oiled as usize) {
             continue;
         }
         *g = g.saturating_add(r).min(100);

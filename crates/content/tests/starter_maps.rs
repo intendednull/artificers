@@ -128,7 +128,9 @@ fn noise(x: i32, y: i32, salt: u32, n: i32) -> i32 {
 /// (seat by seat), so a duel takes the first pair and every 2-seat or 2-team match takes whole
 /// mirrored pairs: one wizard on each half.
 fn mirrored_spawns(left: &[[u16; 2]]) -> Vec<[u16; 2]> {
-    left.iter().flat_map(|&[x, y]| [[x, y], [512 - x, y]]).collect()
+    left.iter()
+        .flat_map(|&[x, y]| [[x, y], [512 - x, y]])
+        .collect()
 }
 
 fn level(
@@ -412,7 +414,11 @@ fn maps_are_stable_for_ten_seconds() {
             wz[0].pos,
             wz[1].pos
         );
-        assert_eq!(wz[0].pos.x + wz[1].pos.x, W, "{id}: duel spawns not mirrored");
+        assert_eq!(
+            wz[0].pos.x + wz[1].pos.x,
+            W,
+            "{id}: duel spawns not mirrored"
+        );
         let count = |sim: &Sim| {
             let mut n = [0u32; 64];
             for c in sim.cells() {

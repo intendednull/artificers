@@ -762,8 +762,10 @@ fn napalm_at_own_feet_bursts_into_inferno_once() {
     let bursts = lab
         .ev
         .iter()
-        .filter(|e| matches!(e, SimEvent::Damage { wizard, kind: DamageKind::Burn, amount, .. }
-            if *wizard == ME && *amount >= 20))
+        .filter(|e| {
+            matches!(e, SimEvent::Damage { wizard, kind: DamageKind::Burn, amount, .. }
+            if *wizard == ME && *amount >= 20)
+        })
         .count();
     let oiled = lab
         .ev
@@ -780,9 +782,15 @@ fn napalm_at_own_feet_bursts_into_inferno_once() {
         w.stains
     );
     assert!(most_burning > 0, "the napalm lit");
-    assert!(w.stains[StatusKind::Oiled as usize] > 0 || oiled > 0, "the caster was oiled");
+    assert!(
+        w.stains[StatusKind::Oiled as usize] > 0 || oiled > 0,
+        "the caster was oiled"
+    );
     assert_eq!(bursts, 1, "one Inferno burst per ignition");
-    assert!(oiled <= 2, "Oiled announced {oiled}× (burning oil re-coating)");
+    assert!(
+        oiled <= 2,
+        "Oiled announced {oiled}× (burning oil re-coating)"
+    );
     // One burst (12, doubled) + fire contact ≤ 2 × 12 HP/s (sandbox: no turn starts).
     let bound = 24 + 2 * 12 * TICKS / 60;
     assert!(burn <= bound, "burn {burn} > {bound}");
