@@ -1,0 +1,17 @@
+[package]
+name = "proto"
+description = "Wire messages, codec, replay format, RoomCore, Lockstep (tech §4)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim.workspace = true
+serde.workspace = true
+postcard.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+

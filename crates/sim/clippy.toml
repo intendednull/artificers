@@ -1,0 +1,16 @@
+# Determinism bans for the sim (tech §1, §2.2). `rand` is kept out by scripts/check-deps.sh.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order is not deterministic; use BTreeMap or a Vec" },
+    { path = "std::collections::HashSet", reason = "iteration order is not deterministic; use BTreeSet or a Vec" },
+    { path = "std::time::Instant", reason = "no wall clock in the sim (tech §2.2 rule 6)" },
+    { path = "std::time::SystemTime", reason = "no wall clock in the sim (tech §2.2 rule 6)" },
+    { path = "std::time::Duration", reason = "time is measured in sim ticks (tech D6)" },
+    { path = "f32", reason = "no floating point in the sim (tech §2.2 rule 1); use Fx" },
+    { path = "f64", reason = "no floating point in the sim (tech §2.2 rule 1); use Fx" },
+]
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "no wall clock in the sim" },
+    { path = "std::time::SystemTime::now", reason = "no wall clock in the sim" },
+    { path = "std::thread::spawn", reason = "no threads in the sim" },
+    { path = "std::env::var", reason = "no ambient inputs in the sim" },
+]

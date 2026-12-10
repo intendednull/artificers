@@ -1,0 +1,433 @@
+//! The RON authoring form of `content/*.ron` (tech §3.1–§3.4, §3.6).
+//!
+//! Names refer to other rows by [`Name`] (a bare RON identifier such as `Acid`, or a string).
+//! Closed sets that are code (phases, status kinds, delivery and trigger kinds, damage kinds,
+//! calamities) are the sim's own enums, so the data cannot name a verb the sim lacks (D10).
+//! Optional fields default to empty/`None`; read every file with [`crate::ron_options`].
+
+use serde::{Deserialize, Deserializer, Serialize};
+use sim::tables::{ModuleKind, StatusKind, StatusMod};
+use sim::{Calamity, DamageKind, GravityPreset, Phase, WindPreset};
+
+/// A reference to a material (or other closed-by-data name) written as a bare RON identifier:
+/// `Mat(Acid)`, `b_becomes: Air`, `edge: Soft`.
+///
+/// RON cannot accept both forms in one field (`deserialize_any` turns a bare identifier into a
+/// unit value), so blast names stay strings as the spec writes them (`blast: "bomb"`). Formats
+/// without identifiers (JSON) accept a string here.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct Name(pub String);
+
+impl<'de> Deserialize<'de> for Name {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Name, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = Name;
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("a name (identifier or string)")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Name, E> {
+                Ok(Name(v.to_owned()))
+            }
+        }
+        d.deserialize_identifier(V)
+    }
+}
+
+/// Every authored table, as loaded from `content/`. Input to [`crate::compile`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ContentSet {
+    pub materials: Vec<Material>,
+    pub reactions: Vec<Reaction>,
+    pub statuses: Vec<Status>,
+    pub modules: Vec<Module>,
+    pub utilities: Vec<Utility>,
+    pub blasts: Vec<Blast>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// §3.1 Materials
+
+/// One material (tech §3.1). `id` is the stable material id (CD §2.1: 0 = Air … 27).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Material")]
+pub struct Material {
+    pub id: u8,
+    pub name: String,
+    /// One ASCII character, shared by test fixtures and the LLM map.
+    pub glyph: String,
+    pub phase: Phase,
+    #[serde(default)]
+    pub density: u8,
+    #[serde(default)]
+    pub flow: u8,
+    #[serde(default)]
+    pub wind: u8,
+    /// Blast resistance; 255 = indestructible.
+    #[serde(default)]
+    pub hardness: u8,
+    #[serde(default)]
+    pub tags: Vec<Tag>,
+    #[serde(default)]
+    pub aux: Aux,
+    /// Solids only.
+    #[serde(default)]
+    pub surface: Option<Surface>,
+    #[serde(default)]
+    pub stain: Option<Stain>,
+    #[serde(default)]
+    pub contact_damage: Option<ContactDamage>,
+    #[serde(default)]
+    pub rubble: Option<Name>,
+    #[serde(default)]
+    pub collapses: bool,
+    pub render: Render,
+    pub obs: Obs,
+}
+
+/// Material tags. Compiled to `sim::tables::MatTags`; reaction rules over tags are expanded into
+/// the dense pair table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Tag {
+    Flammable,
+    Igniter,
+    Conductive,
+    Corrosive,
+    Corrodible,
+    Hazard,
+    Meltable,
+    Explosive,
+    Slippery,
+    Bouncy,
+    Anchor,
+    Soft,
+}
+
+/// `aux` role: `None | Lifetime(min, max, on_expire: Mat) | Budget(n)` (tech §3.1).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Aux {
+    #[default]
+    None,
+    Lifetime(u8, u8, Name),
+    Budget(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Surface {
+    pub friction: u8,
+    pub bounce: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stain {
+    pub kind: StatusKind,
+    /// Gauge points per contact tick.
+    pub rate: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactDamage {
+    pub hp_per_second: u16,
+    pub kind: DamageKind,
+}
+
+/// Presentation of a material (tech §11.1). Never reaches the sim or `content_hash`.
+///
+/// `edge` and `anim` are free names until Neon and track C fix their closed sets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Render {
+    /// `#RRGGBB` tones, selected by the cell's `shade`.
+    pub palette: Vec<String>,
+    #[serde(default)]
+    pub emissive: u8,
+    #[serde(default)]
+    pub edge: Option<Name>,
+    #[serde(default)]
+    pub anim: Option<Name>,
+}
+
+/// LLM observation hints (tech §5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obs {
+    pub priority: u8,
+    #[serde(default)]
+    pub hazard: Option<DamageKind>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// §3.2 Reactions
+
+/// One reaction rule (tech §3.2). Unset outcomes leave that side unchanged.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Reaction")]
+pub struct Reaction {
+    pub a: Reagent,
+    pub b: Reagent,
+    /// Probability per sample, `0.0..=1.0`.
+    pub p: f64,
+    #[serde(default)]
+    pub a_becomes: Option<Name>,
+    #[serde(default)]
+    pub b_becomes: Option<Name>,
+    #[serde(default)]
+    pub a_flag: Option<FlagOp>,
+    #[serde(default)]
+    pub b_flag: Option<FlagOp>,
+    #[serde(default)]
+    pub a_aux: i8,
+    #[serde(default)]
+    pub b_aux: i8,
+    /// `(material, where, probability)`.
+    #[serde(default)]
+    pub spawn: Vec<(Name, sim::tables::SpawnAt, f64)>,
+    #[serde(default)]
+    pub effect: Option<Effect>,
+    /// Audio class name counted in `TickStats` (UA §2.1).
+    #[serde(default)]
+    pub sfx: Option<Name>,
+}
+
+/// A reagent: one material or every material with a tag.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Reagent {
+    Mat(Name),
+    Tag(Tag),
+}
+
+/// `Set(BURNING)` / `Clear(CHARGED)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlagOp {
+    Set(CellFlag),
+    Clear(CellFlag),
+}
+
+/// Cell flags that data may set or clear (`MOVED` and `DECAL` are code-only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CellFlag {
+    #[serde(rename = "BURNING")]
+    Burning,
+    #[serde(rename = "CHARGED")]
+    Charged,
+}
+
+/// Non-local outcome, by named parameter block in `blasts` (tech §3.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Effect {
+    /// Blast name, e.g. `Explode("gunpowder_cell")`.
+    Explode(String),
+    Conduct,
+    FlashFill(String),
+    Warp,
+    Polymorph,
+}
+
+/// A named blast parameter block (`blasts.ron`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Blast")]
+pub struct Blast {
+    pub name: String,
+    pub radius: u16,
+    pub power: u8,
+    pub damage: u16,
+    /// Impulse in px/tick; converted to `Fx`.
+    pub impulse: f64,
+    #[serde(default)]
+    pub debris: Option<Name>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// §3.3 Statuses
+
+/// One status (tech §3.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename = "Status")]
+pub struct Status {
+    pub kind: StatusKind,
+    /// Stain gauge (0..=100) at which the status takes hold.
+    pub threshold: u8,
+    pub duration_turns: u8,
+    #[serde(default)]
+    pub modifiers: Vec<StatusMod>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// §3.4 Spells and wands
+
+/// One spell module (tech §3.4).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Module")]
+pub struct Module {
+    /// Stable id, e.g. `"lobbed_bomb"`. Also the `card.forge.module.<id>` UI id suffix.
+    pub id: String,
+    pub kind: ModuleKind,
+    pub pts: u8,
+    pub mana: u8,
+    #[serde(default)]
+    pub param: Option<Param>,
+    #[serde(default)]
+    pub stats: Option<Stats>,
+    #[serde(default)]
+    pub mods: Vec<StatMod>,
+    #[serde(default)]
+    pub behaviours: Vec<Behaviour>,
+}
+
+/// A module's parameter: the materials a player may bind (`Material([Water, Oil, …])`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Param {
+    Material(Vec<Name>),
+}
+
+/// Delivery stats in authoring units (decimals where the spec uses them).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stats {
+    pub damage: u16,
+    /// px/tick at full power; converted to `Fx`.
+    pub speed: f64,
+    pub gravity_pct: u16,
+    pub wind_pct: u16,
+    /// Blast name, e.g. `blast: "bomb"`.
+    pub blast: Option<String>,
+    pub bounces: u8,
+    pub cells: u16,
+    pub range: u16,
+}
+
+/// Stat modifiers as authored (tech §3.4). `SpreadDeg` is converted to a binary angle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StatMod {
+    Copies(u8),
+    SpreadDeg(u16),
+    DamagePct(u16),
+    ImpulsePct(u16),
+    GravityPct(u16),
+    CraterPct(u16),
+    Bounces(u8),
+    CellsPct(u16),
+}
+
+/// Behaviour modifiers (closed in code, tech §3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Behaviour {
+    /// Material from the module's bound parameter.
+    Trail,
+    Cryo,
+    Dig,
+    Homing {
+        radius: u16,
+    },
+}
+
+/// One swift utility (CD §3.3 D). Its verb is a closed kind in code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename = "Utility")]
+pub struct Utility {
+    /// Stable id, e.g. `"blink_step"`. Also the `btn.forge.util.<id>` UI id suffix.
+    pub id: String,
+    pub kind: sim::tables::UtilityKind,
+    pub mana: u8,
+    pub cooldown_turns: u8,
+    #[serde(default)]
+    pub range: u16,
+    #[serde(default)]
+    pub material: Option<Name>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// §3.6 UGC metadata
+
+/// Level metadata carried in the PNG's `spLv` chunk and in `LevelBlob` (tech §3.6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LevelMeta {
+    pub format: u16,
+    pub title: String,
+    pub author: String,
+    /// Backdrop theme id (cosmetic).
+    pub theme: String,
+    pub gravity: GravityPreset,
+    pub wind: WindPreset,
+    /// Suggested sudden death; the lobby may override.
+    pub sudden_death: Option<Calamity>,
+    pub spawns: Vec<[u16; 2]>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::tables::TriggerKind;
+
+    fn parse<T: serde::de::DeserializeOwned>(s: &str) -> T {
+        crate::ron_options()
+            .from_str(s)
+            .unwrap_or_else(|e| panic!("{e}\n{s}"))
+    }
+
+    /// The tech §3.1 example parses as written.
+    #[test]
+    fn material_example_parses() {
+        let m: Material = parse(
+            r##"Material(
+              id: 17, name: "Acid", glyph: "a",
+              phase: Liquid, density: 120, flow: 4, wind: 0,
+              hardness: 0,
+              tags: [Corrosive, Hazard],
+              aux: Budget(4),
+              surface: None,
+              stain: Some((kind: Corroding, rate: 12)),
+              contact_damage: Some((hp_per_second: 4, kind: Corrode)),
+              rubble: None, collapses: false,
+              render: (palette: ["#7CFC00", "#66E000", "#93FF2B", "#58C800"], emissive: 40, edge: Soft, anim: Bubble),
+              obs: (priority: 8, hazard: Corrode),
+            )"##,
+        );
+        assert_eq!(m.aux, Aux::Budget(4));
+        assert_eq!(m.render.edge, Some(Name("Soft".into())));
+        assert_eq!(m.obs.hazard, Some(DamageKind::Corrode));
+    }
+
+    /// Every tech §3.2 example parses as written.
+    #[test]
+    fn reaction_examples_parse() {
+        let rs: Vec<Reaction> = parse(
+            r#"[
+            Reaction(a: Mat(Acid),      b: Tag(Corrodible), p: 0.08, a_aux: -1, b_becomes: Air, spawn: [(Smoke, Above, 0.1)]),
+            Reaction(a: Mat(Acid),      b: Mat(Metal),      p: 0.20, a_aux: -1, b_becomes: ToxicGas),
+            Reaction(a: Mat(Lava),      b: Mat(Water),      p: 0.50, a_becomes: Stone, b_becomes: Steam),
+            Reaction(a: Tag(Flammable), b: Tag(Igniter),    p: 0.04, a_flag: Set(BURNING)),
+            Reaction(a: Mat(Gunpowder), b: Tag(Igniter),    p: 1.00, a_becomes: Air, effect: Explode("gunpowder_cell")),
+            ]"#,
+        );
+        assert_eq!(rs.len(), 5);
+        assert_eq!(rs[0].b_becomes, Some(Name("Air".into())));
+        assert_eq!(rs[3].a_flag, Some(FlagOp::Set(CellFlag::Burning)));
+        assert_eq!(rs[4].effect, Some(Effect::Explode("gunpowder_cell".into())));
+    }
+
+    /// Every tech §3.4 example parses as written.
+    #[test]
+    fn module_examples_parse() {
+        let ms: Vec<Module> = parse(
+            r#"[
+            Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3, mana: 25,
+                   stats: (damage: 24, speed: 5.5, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)),
+            Module(id: "flask", kind: Delivery(Flask), pts: 2, mana: 15, param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
+                   stats: (damage: 6, cells: 90)),
+            Module(id: "on_impact", kind: Trigger(OnImpact), pts: 2, mana: 10),
+            Module(id: "timed_fuse", kind: Trigger(Timer(ticks: 90)), pts: 1, mana: 5),
+            Module(id: "triple_cast", kind: Modifier, pts: 3, mana: 20,
+                   mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(60)]),
+            Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct(70), ImpulsePct(185)]),
+            ]"#,
+        );
+        assert_eq!(
+            ms[3].kind,
+            ModuleKind::Trigger(TriggerKind::Timer { ticks: 90 })
+        );
+        assert_eq!(
+            ms[0].stats.as_ref().and_then(|s| s.blast.clone()),
+            Some("bomb".to_string())
+        );
+    }
+}

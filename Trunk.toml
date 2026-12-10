@@ -1,0 +1,11 @@
+# trunk build                                   dev wasm build into dist/
+# trunk build --release --cargo-profile web     shipped build (tech §6 [profile.web])
+[build]
+target = "web/index.html"
+dist = "dist"
+
+# Trunk's downloaded tool binaries do not run on NixOS: use the ones on PATH from the flake.
+# These must equal `wasm-bindgen --version` / `wasm-opt --version` (scripts/check-wasm-bindgen.sh).
+[tools]
+wasm_bindgen = "0.2.126"
+wasm_opt = "version_129"

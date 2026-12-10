@@ -1,0 +1,263 @@
+//! The QA id registry (tech §10.1, UA Part III).
+//!
+//! Every `UiQaId` in UA Part III is declared exactly once, in [`registry`]: fixed ids as
+//! [`FixedId`] constants, indexed and named families (`btn.hud.wand.<0..3>`,
+//! `tab.wardrobe.slot.<hat|robe|wand|tombstone>`) as [`FamilyId`] constants. The only ways to
+//! build a [`QaId`] go through them (or [`QaId::parse`], which checks against them), so an
+//! undeclared id cannot be constructed. The registry is also the denominator for coverage (UI-2).
+
+mod registry;
+
+pub use registry::*;
+
+use serde::{Deserialize, Serialize};
+
+/// A validated, dot-delimited UI QA id such as `btn.title.quick_duel` or `btn.hud.wand.2`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct QaId(String);
+
+impl QaId {
+    /// Parses and validates against the registry.
+    pub fn parse(s: &str) -> Option<QaId> {
+        if FIXED.iter().any(|f| f.0 == s) || FAMILIES.iter().any(|f| f.matches(s)) {
+            Some(QaId(s.to_owned()))
+        } else {
+            None
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::fmt::Display for QaId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for QaId {
+    type Error = UnknownQaId;
+    fn try_from(s: String) -> Result<QaId, UnknownQaId> {
+        QaId::parse(&s).ok_or(UnknownQaId(s))
+    }
+}
+
+impl From<QaId> for String {
+    fn from(id: QaId) -> String {
+        id.0
+    }
+}
+
+/// A string that is not a registered QA id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownQaId(pub String);
+
+impl core::fmt::Display for UnknownQaId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "unregistered UI QA id `{}`", self.0)
+    }
+}
+
+/// A single declared id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FixedId(pub &'static str);
+
+impl FixedId {
+    pub fn id(self) -> QaId {
+        QaId(self.0.to_owned())
+    }
+}
+
+impl From<FixedId> for QaId {
+    fn from(f: FixedId) -> QaId {
+        f.id()
+    }
+}
+
+/// A declared family of ids: `prefix.<slot>` or `prefix.<slot>.suffix`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FamilyId {
+    pub prefix: &'static str,
+    /// Empty when the slot is last.
+    pub suffix: &'static str,
+    pub family: Family,
+}
+
+/// What may fill a family's slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    /// Integers in `lo..hi`.
+    Indexed(u16, u16),
+    /// Exactly these names.
+    Named(&'static [&'static str]),
+    /// Any `[a-z0-9_]+` (ids that come from content data, e.g. module ids).
+    Open,
+}
+
+impl FamilyId {
+    /// The id for index `i`, if this is an indexed family and `i` is in range.
+    pub fn at(self, i: u16) -> Option<QaId> {
+        match self.family {
+            Family::Indexed(lo, hi) if (lo..hi).contains(&i) => Some(self.build(&i.to_string())),
+            _ => None,
+        }
+    }
+
+    /// The id for `name`, if this is a named family listing it or an open family.
+    pub fn named(self, name: &str) -> Option<QaId> {
+        self.slot_ok_named(name).then(|| self.build(name))
+    }
+
+    /// Every concrete id of a closed family (empty for `Open`). For coverage reports.
+    pub fn all(self) -> Vec<QaId> {
+        match self.family {
+            Family::Indexed(lo, hi) => (lo..hi).map(|i| self.build(&i.to_string())).collect(),
+            Family::Named(names) => names.iter().map(|n| self.build(n)).collect(),
+            Family::Open => Vec::new(),
+        }
+    }
+
+    /// The family's pattern, e.g. `hud.wizard.<0..6>.hp`.
+    pub fn pattern(self) -> String {
+        let slot = match self.family {
+            Family::Indexed(lo, hi) => format!("<{lo}..{hi}>"),
+            Family::Named(names) => format!("<{}>", names.join("|")),
+            Family::Open => "<id>".to_owned(),
+        };
+        self.build(&slot).0
+    }
+
+    fn build(self, slot: &str) -> QaId {
+        if self.suffix.is_empty() {
+            QaId(format!("{}.{slot}", self.prefix))
+        } else {
+            QaId(format!("{}.{slot}.{}", self.prefix, self.suffix))
+        }
+    }
+
+    fn slot_ok_named(self, s: &str) -> bool {
+        match self.family {
+            Family::Named(names) => names.contains(&s),
+            Family::Open => {
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            }
+            Family::Indexed(..) => false,
+        }
+    }
+
+    fn matches(self, s: &str) -> bool {
+        let Some(rest) = s
+            .strip_prefix(self.prefix)
+            .and_then(|r| r.strip_prefix('.'))
+        else {
+            return false;
+        };
+        let slot = if self.suffix.is_empty() {
+            rest
+        } else {
+            match rest
+                .strip_suffix(self.suffix)
+                .and_then(|r| r.strip_suffix('.'))
+            {
+                Some(slot) => slot,
+                None => return false,
+            }
+        };
+        match self.family {
+            Family::Indexed(lo, hi) => {
+                // Canonical decimal only: no sign, no leading zeros.
+                slot.parse::<u16>()
+                    .is_ok_and(|i| (lo..hi).contains(&i) && i.to_string() == slot)
+            }
+            _ => self.slot_ok_named(slot),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_has_no_duplicates_or_overlaps() {
+        let mut seen = std::collections::BTreeSet::new();
+        for f in FIXED {
+            assert!(seen.insert(f.0.to_owned()), "duplicate fixed id {}", f.0);
+            assert!(
+                f.0.split('.').count() >= 2
+                    && f.0.bytes().all(|b| b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || b == b'_'
+                        || b == b'.'),
+                "malformed id {}",
+                f.0
+            );
+            // A fixed id must not also be claimed by a family.
+            assert!(
+                !FAMILIES.iter().any(|fam| fam.matches(f.0)),
+                "{} is also a family member",
+                f.0
+            );
+        }
+        for fam in FAMILIES {
+            for id in fam.all() {
+                assert!(seen.insert(id.0.clone()), "duplicate id {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn families_build_and_parse() {
+        assert_eq!(BTN_HUD_WAND.at(3).unwrap().as_str(), "btn.hud.wand.3");
+        assert_eq!(BTN_HUD_WAND.at(4), None);
+        assert_eq!(HUD_WIZARD_HP.at(1).unwrap().as_str(), "hud.wizard.1.hp");
+        assert_eq!(
+            TAB_WARDROBE_SLOT.named("robe").unwrap().as_str(),
+            "tab.wardrobe.slot.robe"
+        );
+        assert_eq!(TAB_WARDROBE_SLOT.named("cape"), None);
+        assert_eq!(
+            CARD_FORGE_MODULE.named("lobbed_bomb").unwrap().as_str(),
+            "card.forge.module.lobbed_bomb"
+        );
+        assert_eq!(
+            PALETTE_CANVAS_MAT.at(0),
+            None,
+            "Air is not a palette swatch"
+        );
+        assert_eq!(HUD_WIZARD_STAIN.pattern(), "hud.wizard.<0..6>.stain");
+
+        for ok in [
+            "btn.title.quick_duel",
+            "btn.hud.wand.0",
+            "hud.wizard.5.danger",
+            "err.canvas.safe_footing",
+            "btn.forge.util.gust_wave",
+        ] {
+            assert!(QaId::parse(ok).is_some(), "{ok}");
+        }
+        for bad in [
+            "btn.title.nope",
+            "btn.hud.wand.4",
+            "btn.hud.wand.01",
+            "hud.wizard.1",
+            "hud.wizard.x.hp",
+            "card.forge.module.",
+            "card.forge.module.Bad",
+        ] {
+            assert!(QaId::parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn serde_rejects_unregistered_ids() {
+        let ok: QaId = serde_json::from_str("\"screen.title\"").unwrap();
+        assert_eq!(ok, SCREEN_TITLE.id());
+        assert!(serde_json::from_str::<QaId>("\"screen.nowhere\"").is_err());
+    }
+}

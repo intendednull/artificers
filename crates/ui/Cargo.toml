@@ -1,0 +1,18 @@
+[package]
+name = "ui"
+description = "Bevy-free UI model: screens, modals, forms, UiSnapshot, QA id registry (tech §10)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim.workspace = true
+content.workspace = true
+proto.workspace = true
+agent.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

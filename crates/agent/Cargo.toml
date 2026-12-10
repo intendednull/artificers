@@ -1,0 +1,18 @@
+[package]
+name = "agent"
+description = "LLM/bot observation and action surface, controllers, aim preview (tech §5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim.workspace = true
+content.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+

@@ -1,0 +1,41 @@
+[package]
+name = "client"
+description = "Bevy app: render, input, UI view, audio, storage, JS bridges (tech §1, §2.8)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Native iteration only: `cargo client-dyn` (see .cargo/config.toml). Never for wasm or release.
+dynamic_linking = ["bevy/dynamic_linking"]
+
+[dependencies]
+sim.workspace = true
+content.workspace = true
+proto.workspace = true
+net.workspace = true
+agent.workspace = true
+ui.workspace = true
+# Minimal 2D set (tech §6): app, 2D sprites, bevy_ui + text + picking, PNG, WebGL2, a native
+# window for dev. No Bevy audio: the shipped backend is WebAudio via web-sys and the native client
+# stays silent (tech §11.2). No 3D, gltf, gamepad, scenes.
+bevy = { workspace = true, features = [
+    "std",
+    "default_app",
+    "2d_bevy_render",
+    "ui_bevy_render",
+    "ui_picking",
+    "default_font",
+    "png",
+    "bevy_winit",
+    "bevy_window",
+    "webgl2",
+    "x11",
+    "wayland",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Pinned with `=` to match the wasm-bindgen-cli attribute in flake.nix (scripts/check-wasm-bindgen.sh).
+wasm-bindgen = "=0.2.126"

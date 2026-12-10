@@ -1,0 +1,76 @@
+//! Deterministic, integer-only simulation core (tech §2).
+//!
+//! This crate is layer 0: it depends only on `serde`, `postcard`, `xxhash-rust` and `bitflags`,
+//! and every line of it is bound by the determinism rules of tech §2.2 (no floats, no hash maps,
+//! no clocks, no threads, no `usize` reaching state, hashes or serialisation, bounded per-tick
+//! work, never panic on input). `clippy.toml` next to this crate's manifest enforces the bans
+//! that lints can see.
+//!
+//! # Status (U0)
+//!
+//! The public types here are the **shared contract** the parallel tracks build against (tech §7).
+//! The [`Sim`] behaviour behind them is a deliberately trivial stand-in that satisfies INV-1 and
+//! INV-2 (tech §5.5) and nothing else: no automaton, bodies, wizards or turn machine yet. Track A
+//! replaces the internals without changing the signatures.
+//!
+//! Contract changes go through the PM (tech §7, AGENTS.md).
+
+pub mod cell;
+pub mod config;
+pub mod event;
+pub mod fixed;
+pub mod init;
+pub mod input;
+pub mod rng;
+mod sim;
+pub mod tables;
+
+pub use cell::{Cell, CellFlags, MatId, Phase};
+pub use config::{
+    Calamity, GravityPreset, MatchConfig, MatchMode, PhaseTicks, SuddenDeath, WindPreset,
+};
+pub use event::{
+    DamageKind, InitError, Needs, Outcome, RejectReason, RestoreError, SfxClass, SfxStat, SimEvent,
+    TickStats, TurnPhase,
+};
+pub use fixed::{Angle, FX_ONE, Fx, Px};
+pub use init::{
+    Level, MatchInit, ModuleRef, SeatInit, Spellbook, TombstoneMask, UtilityId, WandRef,
+};
+pub use input::{Act, TickInput, buttons};
+pub use sim::Sim;
+pub use tables::Tables;
+
+use serde::{Deserialize, Serialize};
+
+/// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
+///
+/// Peers and replays with a different `sim_id` cannot play together.
+pub const SIM_VERSION: u32 = 1;
+
+/// The simulation rate. Every duration in the sim is a tick count (tech D6).
+pub const TICKS_PER_SECOND: u32 = 60;
+
+/// Identifies one seat in a match (0-based; at most 6 per room, tech §4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct SeatId(pub u8);
+
+/// Identifies one team. Seats with the same team are allies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct TeamId(pub u8);
+
+/// Identifies one wizard. Wizards are iterated in ascending id (tech §2.2 rule 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct WizardId(pub u8);
+
+/// Identifies one body (projectile, flask, mine, prop). Stable and ascending for the body's life.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct BodyId(pub u32);
+
+/// `sim_id = hash(SIM_VERSION, content_hash)`: gates rooms and replays (tech §2.2 rule 9, §4.4).
+pub fn sim_id(content_hash: u64) -> u64 {
+    let mut bytes = [0u8; 12];
+    bytes[..4].copy_from_slice(&SIM_VERSION.to_le_bytes());
+    bytes[4..].copy_from_slice(&content_hash.to_le_bytes());
+    xxhash_rust::xxh3::xxh3_64(&bytes)
+}

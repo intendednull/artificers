@@ -1,0 +1,426 @@
+//! [`Sim`]: the public signatures of tech §2.3 over a trivial U0 stand-in.
+//!
+//! The stand-in keeps a real grid, chunked incremental hashing and canonical snapshots, so INV-1
+//! (same inputs → same hashes), INV-2 (native = wasm32) and INV-3 (snapshot round trip) are
+//! meaningful from day one. Its "physics" is a placeholder: each tick it re-shades a few
+//! rng-chosen cells and folds the input into a digest. Track A replaces the internals.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::rng::rng;
+use crate::{
+    Cell, CellFlags, InitError, MatchInit, Needs, RestoreError, SIM_VERSION, SeatId, SimEvent,
+    Tables, TickInput,
+};
+
+/// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
+const CHUNK: u16 = 32;
+const MAX_W: u16 = 1024;
+const MAX_H: u16 = 576;
+const MAX_SEATS: usize = 6;
+
+/// rng streams used by the stand-in.
+const STREAM_SHADE: u8 = 0;
+const STREAM_CHURN_X: u8 = 1;
+const STREAM_CHURN_Y: u8 = 2;
+/// Cells re-shaded per tick by the stand-in (bounded work, tech §2.2 rule 5).
+const CHURN_PER_TICK: u16 = 4;
+
+/// The whole simulation: plain data, `Clone`; a clone is a snapshot (tech §2.3).
+#[derive(Clone, Debug)]
+pub struct Sim {
+    state: State,
+    tables: Arc<Tables>,
+    /// Cached per-chunk hashes, row-major over chunks. Not state.
+    chunk_hash: Vec<u64>,
+    /// Chunks whose cached hash is stale. Not state.
+    chunk_dirty: Vec<bool>,
+}
+
+/// Everything that is state: serialised by snapshots, covered by the hash.
+/// Field order is the canonical serialisation order (tech §2.2 rule 8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct State {
+    tick: u32,
+    seed: u64,
+    w: u16,
+    h: u16,
+    cells: Vec<Cell>,
+    seats: u8,
+    /// Stand-in for wizards, bodies, effects and the turn machine: a running digest of every
+    /// input applied, so the hash depends on the input log.
+    input_digest: u64,
+}
+
+/// Snapshot envelope.
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    sim_version: u32,
+    content_hash: u64,
+    state: State,
+}
+
+impl Sim {
+    /// Builds the initial state. Validates the `MatchInit` against `tables`; never panics.
+    pub fn new(tables: Arc<Tables>, init: &MatchInit) -> Result<Sim, InitError> {
+        let level = &init.level;
+        let (w, h) = (level.w, level.h);
+        let n_cells = usize::from(w) * usize::from(h);
+        if w == 0 || h == 0 || w > MAX_W || h > MAX_H || level.cells.len() != n_cells {
+            return Err(InitError::BadLevelSize {
+                w,
+                h,
+                cells: u32::try_from(level.cells.len()).unwrap_or(u32::MAX),
+            });
+        }
+        if let Some(&mat) = level.cells.iter().find(|m| tables.mat(**m).is_none()) {
+            return Err(InitError::UnknownMaterial { mat });
+        }
+        let seats = init.seats.len();
+        if seats == 0 || seats > MAX_SEATS || seats != init.config.teams.len() {
+            return Err(InitError::BadSeats {
+                seats: u8::try_from(seats).unwrap_or(u8::MAX),
+                teams: u8::try_from(init.config.teams.len()).unwrap_or(u8::MAX),
+            });
+        }
+        if level.spawns.iter().any(|&(x, y)| x >= w || y >= h) {
+            return Err(InitError::BadSpawns);
+        }
+
+        let mut cells = Vec::with_capacity(n_cells);
+        for y in 0..h {
+            for x in 0..w {
+                let mat = level.cells[usize::from(y) * usize::from(w) + usize::from(x)];
+                let shade = (rng(init.seed, 0, x, y, STREAM_SHADE) & 3) as u8;
+                cells.push(Cell {
+                    mat,
+                    aux: 0,
+                    flags: CellFlags::empty(),
+                    shade,
+                });
+            }
+        }
+        let state = State {
+            tick: 0,
+            seed: init.seed,
+            w,
+            h,
+            cells,
+            seats: seats as u8, // checked <= MAX_SEATS above
+            input_digest: 0,
+        };
+        Ok(Sim::from_state(tables, state))
+    }
+
+    fn from_state(tables: Arc<Tables>, state: State) -> Sim {
+        let chunks = usize::from(state.w.div_ceil(CHUNK)) * usize::from(state.h.div_ceil(CHUNK));
+        Sim {
+            state,
+            tables,
+            chunk_hash: vec![0; chunks],
+            chunk_dirty: vec![true; chunks],
+        }
+    }
+
+    /// What the next tick needs (tech §4.2).
+    ///
+    /// U0 stand-in: seat 0 is always active and every tick is interactive; the match never
+    /// finishes. Track A2 implements the turn machine of tech §3.5.
+    pub fn needs(&self) -> Needs {
+        Needs::Input(SeatId(0))
+    }
+
+    /// Advances exactly one tick (tech §2.6). Pass `TickInput::default()` when
+    /// [`Sim::needs`] is `Nothing`. Discrete happenings are appended to `out`.
+    pub fn tick(&mut self, input: TickInput, out: &mut Vec<SimEvent>) {
+        let _ = out; // The stand-in emits no events.
+        let needs = self.needs();
+        let s = &mut self.state;
+
+        // 1. Input: applied only on interactive ticks.
+        if let Needs::Input(_) = needs {
+            s.input_digest = fold_input(s.input_digest, s.tick, &input);
+        }
+
+        // 5. "CA step" stand-in: re-shade a bounded number of rng-chosen cells.
+        for k in 0..CHURN_PER_TICK {
+            let x = (rng(s.seed, s.tick, k, 0, STREAM_CHURN_X) % u32::from(s.w)) as u16;
+            let y = (rng(s.seed, s.tick, k, 0, STREAM_CHURN_Y) % u32::from(s.h)) as u16;
+            let i = usize::from(y) * usize::from(s.w) + usize::from(x);
+            s.cells[i].shade = (s.cells[i].shade.wrapping_add(1)) & 3;
+            let cw = usize::from(s.w.div_ceil(CHUNK));
+            self.chunk_dirty[usize::from(y / CHUNK) * cw + usize::from(x / CHUNK)] = true;
+        }
+
+        s.tick = s.tick.wrapping_add(1);
+    }
+
+    /// `xxh3_64` over chunk hashes (row-major), then the serialised non-grid state, then the
+    /// tick (tech §2.7). Only hash-dirty chunks are recomputed; hence `&mut self`.
+    pub fn state_hash(&mut self) -> u64 {
+        let s = &self.state;
+        let cw = s.w.div_ceil(CHUNK);
+        let ch = s.h.div_ceil(CHUNK);
+        let mut buf: Vec<u8> = Vec::with_capacity(usize::from(cw) * usize::from(ch) * 8 + 32);
+        let mut row_bytes: Vec<u8> =
+            Vec::with_capacity(usize::from(CHUNK) * usize::from(CHUNK) * 4);
+        for cy in 0..ch {
+            for cx in 0..cw {
+                let ci = usize::from(cy) * usize::from(cw) + usize::from(cx);
+                if self.chunk_dirty[ci] {
+                    row_bytes.clear();
+                    let x0 = cx * CHUNK;
+                    let x1 = (x0 + CHUNK).min(s.w);
+                    for y in (cy * CHUNK)..((cy * CHUNK + CHUNK).min(s.h)) {
+                        let row = usize::from(y) * usize::from(s.w);
+                        for c in &s.cells[row + usize::from(x0)..row + usize::from(x1)] {
+                            row_bytes.extend_from_slice(&c.to_bytes());
+                        }
+                    }
+                    self.chunk_hash[ci] = xxhash_rust::xxh3::xxh3_64(&row_bytes);
+                    self.chunk_dirty[ci] = false;
+                }
+                buf.extend_from_slice(&self.chunk_hash[ci].to_le_bytes());
+            }
+        }
+        // Non-grid state, in canonical order. (Bodies, wizards, effects and turn state go here.)
+        buf.extend_from_slice(&s.seed.to_le_bytes());
+        buf.push(s.seats);
+        buf.extend_from_slice(&s.input_digest.to_le_bytes());
+        buf.extend_from_slice(&s.tick.to_le_bytes());
+        xxhash_rust::xxh3::xxh3_64(&buf)
+    }
+
+    /// Canonical `postcard` snapshot (tech §2.2 rule 8). Tables are identified by hash only.
+    pub fn snapshot(&self) -> Vec<u8> {
+        let snap = Snapshot {
+            sim_version: SIM_VERSION,
+            content_hash: self.tables.content_hash,
+            state: self.state.clone(),
+        };
+        // Serialising plain owned data into a Vec cannot fail.
+        postcard::to_allocvec(&snap).unwrap_or_default()
+    }
+
+    /// Inverse of [`Sim::snapshot`]: `restore(snapshot(s))` hashes identically to `s` (INV-3).
+    pub fn restore(tables: Arc<Tables>, bytes: &[u8]) -> Result<Sim, RestoreError> {
+        let snap: Snapshot = postcard::from_bytes(bytes).map_err(|_| RestoreError::Malformed)?;
+        if snap.sim_version != SIM_VERSION {
+            return Err(RestoreError::SimVersion {
+                found: snap.sim_version,
+            });
+        }
+        if snap.content_hash != tables.content_hash {
+            return Err(RestoreError::ContentHash {
+                found: snap.content_hash,
+            });
+        }
+        let s = &snap.state;
+        if s.w == 0
+            || s.h == 0
+            || s.w > MAX_W
+            || s.h > MAX_H
+            || s.cells.len() != usize::from(s.w) * usize::from(s.h)
+        {
+            return Err(RestoreError::Malformed);
+        }
+        Ok(Sim::from_state(tables, snap.state))
+    }
+
+    /// The current tick (ticks applied since `new`).
+    pub fn tick_count(&self) -> u32 {
+        self.state.tick
+    }
+
+    /// Grid size `(w, h)` in cells.
+    pub fn size(&self) -> (u16, u16) {
+        (self.state.w, self.state.h)
+    }
+
+    /// The flat row-major cell array; also the GPU texture's bytes (tech §2.8).
+    pub fn cells(&self) -> &[Cell] {
+        &self.state.cells
+    }
+
+    /// The tables this sim runs on.
+    pub fn tables(&self) -> &Arc<Tables> {
+        &self.tables
+    }
+}
+
+fn fold_input(digest: u64, tick: u32, input: &TickInput) -> u64 {
+    use crate::Act;
+    let (tag, a, b, c) = match input.act {
+        None => (0u8, 0u8, 0u8, 0u8),
+        Some(Act::Cast {
+            wand,
+            power,
+            overcast,
+        }) => (1, wand, power, u8::from(overcast)),
+        Some(Act::Swift { power }) => (2, 0, power, 0),
+        Some(Act::EndTurn) => (3, 0, 0, 0),
+    };
+    let mut bytes = [0u8; 20];
+    bytes[..8].copy_from_slice(&digest.to_le_bytes());
+    bytes[8..12].copy_from_slice(&tick.to_le_bytes());
+    bytes[12] = input.buttons;
+    bytes[13..15].copy_from_slice(&input.aim.to_le_bytes());
+    bytes[15..19].copy_from_slice(&[tag, a, b, c]);
+    xxhash_rust::xxh3::xxh3_64(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Act, Level, MatchConfig, SeatInit, Spellbook, TombstoneMask, UtilityId, WandRef};
+
+    fn init(seed: u64) -> MatchInit {
+        let book = Spellbook {
+            name: "Test".into(),
+            wands: [
+                WandRef(vec![]),
+                WandRef(vec![]),
+                WandRef(vec![]),
+                WandRef(vec![]),
+            ],
+            swift: UtilityId(0),
+        };
+        let seat = SeatInit {
+            spellbook: book,
+            tombstone: TombstoneMask::SOLID,
+        };
+        MatchInit {
+            seed,
+            config: MatchConfig::duel(),
+            level: Level::flat(512, 288),
+            seats: vec![seat.clone(), seat],
+        }
+    }
+
+    fn input_for(tick: u32) -> TickInput {
+        TickInput {
+            buttons: (tick % 7) as u8,
+            aim: (tick.wrapping_mul(977) & 0xFFFF) as u16,
+            act: if tick % 50 == 49 {
+                Some(Act::Cast {
+                    wand: 1,
+                    power: 60,
+                    overcast: false,
+                })
+            } else {
+                None
+            },
+        }
+    }
+
+    fn run(seed: u64, ticks: u32) -> Vec<u64> {
+        let mut sim = Sim::new(Arc::new(Tables::minimal()), &init(seed)).unwrap();
+        let mut out = Vec::new();
+        (0..ticks)
+            .map(|t| {
+                sim.tick(input_for(t), &mut out);
+                sim.state_hash()
+            })
+            .collect()
+    }
+
+    /// INV-1: same inputs, same build → identical hashes.
+    #[test]
+    fn inv1_replay_is_reproducible() {
+        assert_eq!(run(7, 200), run(7, 200));
+        assert_ne!(run(7, 200), run(8, 200), "the seed must matter");
+    }
+
+    /// The hash depends on the input log, not just the seed.
+    #[test]
+    fn inputs_change_the_hash() {
+        let tables = Arc::new(Tables::minimal());
+        let mut a = Sim::new(tables.clone(), &init(1)).unwrap();
+        let mut b = Sim::new(tables, &init(1)).unwrap();
+        let mut out = Vec::new();
+        a.tick(TickInput::default(), &mut out);
+        b.tick(
+            TickInput {
+                buttons: crate::buttons::LEFT,
+                ..TickInput::default()
+            },
+            &mut out,
+        );
+        assert_ne!(a.state_hash(), b.state_hash());
+    }
+
+    /// The incremental hash equals a from-scratch hash.
+    #[test]
+    fn incremental_hash_matches_fresh_hash() {
+        let tables = Arc::new(Tables::minimal());
+        let mut sim = Sim::new(tables.clone(), &init(3)).unwrap();
+        let mut out = Vec::new();
+        for t in 0..100 {
+            sim.tick(input_for(t), &mut out);
+            let _ = sim.state_hash();
+        }
+        let mut fresh = Sim::from_state(tables, sim.state.clone());
+        assert_eq!(sim.state_hash(), fresh.state_hash());
+    }
+
+    /// INV-3: `restore(snapshot(s))` hashes equal to `s`, and continues identically.
+    #[test]
+    fn inv3_snapshot_round_trip() {
+        let tables = Arc::new(Tables::minimal());
+        let mut sim = Sim::new(tables.clone(), &init(5)).unwrap();
+        let mut out = Vec::new();
+        for t in 0..60 {
+            sim.tick(input_for(t), &mut out);
+        }
+        let mut restored = Sim::restore(tables, &sim.snapshot()).unwrap();
+        assert_eq!(restored.state_hash(), sim.state_hash());
+        for t in 60..120 {
+            sim.tick(input_for(t), &mut out);
+            restored.tick(input_for(t), &mut out);
+        }
+        assert_eq!(restored.state_hash(), sim.state_hash());
+    }
+
+    #[test]
+    fn restore_rejects_garbage_and_other_content() {
+        let tables = Arc::new(Tables::minimal());
+        assert_eq!(
+            Sim::restore(tables.clone(), &[1, 2, 3]).unwrap_err(),
+            RestoreError::Malformed
+        );
+        let snap = Sim::new(tables, &init(1)).unwrap().snapshot();
+        let other = Arc::new(Tables {
+            content_hash: 99,
+            ..Tables::minimal()
+        });
+        assert_eq!(
+            Sim::restore(other, &snap).unwrap_err(),
+            RestoreError::ContentHash { found: 0 }
+        );
+    }
+
+    #[test]
+    fn new_rejects_bad_init_without_panicking() {
+        let tables = Arc::new(Tables::minimal());
+        let mut bad = init(1);
+        bad.level.cells.pop();
+        assert!(matches!(
+            Sim::new(tables.clone(), &bad),
+            Err(InitError::BadLevelSize { .. })
+        ));
+        let mut bad = init(1);
+        bad.level.cells[0] = crate::MatId(63);
+        assert!(matches!(
+            Sim::new(tables.clone(), &bad),
+            Err(InitError::UnknownMaterial { .. })
+        ));
+        let mut bad = init(1);
+        bad.seats.pop();
+        assert!(matches!(
+            Sim::new(tables, &bad),
+            Err(InitError::BadSeats { .. })
+        ));
+    }
+}

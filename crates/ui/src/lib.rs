@@ -1,0 +1,263 @@
+//! Bevy-free UI model (tech §10, D11): screens, modals, forms and validation as plain data, a
+//! pure `update(action) -> effects`, and a pure `view() -> UiSnapshot` that the Bevy view draws
+//! and the UI walkers (headless, browser, crawler) read.
+//!
+//! No Bevy, sockets, storage or clocks here: time arrives as [`UiAction::Tick`], service results
+//! as actions, and everything with a side effect leaves as a [`UiEffect`] for the shell.
+//!
+//! # Status (U0)
+//!
+//! The snapshot, action and effect types and the [`ids`] registry are the contract. `UiModel`
+//! itself (screens, modals, forms) is track D1's.
+
+pub mod ids;
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+pub use ids::QaId;
+
+/// Everything a walker can see (tech §10.1). Also what `window.__brimstroke_ui.snapshot()`
+/// returns, as JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiSnapshot {
+    /// The current `screen.*` id.
+    pub active_screen: QaId,
+    /// Open `modal.*` ids, bottom to top.
+    pub open_modals: Vec<QaId>,
+    /// Visible nodes only.
+    pub nodes: BTreeMap<QaId, UiNode>,
+    /// No transition, pending effect or toast timer outstanding. Walkers wait on this, never on
+    /// sleeps.
+    pub settled: bool,
+}
+
+/// One visible node.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiNode {
+    pub role: Role,
+    pub label: String,
+    pub enabled: bool,
+    /// Selected tab, toggled toggle, chosen option, active tool.
+    pub selected: bool,
+    /// Current value of inputs, selects, sliders, meters, readouts.
+    pub value: Option<String>,
+    /// For `err.*` nodes and nodes carrying a validation message.
+    pub error_text: Option<String>,
+    /// Filled in by the Bevy view; `None` in headless. Ignored by UI-7's snapshot comparison.
+    pub bounds: Option<Rect>,
+}
+
+impl UiNode {
+    /// An enabled, unselected node with no value.
+    pub fn new(role: Role, label: impl Into<String>) -> UiNode {
+        UiNode {
+            role,
+            label: label.into(),
+            enabled: true,
+            selected: false,
+            value: None,
+            error_text: None,
+            bounds: None,
+        }
+    }
+}
+
+/// Node role, from the UA tables' "Role" column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Role {
+    Screen,
+    Modal,
+    Button,
+    Toggle,
+    Tab,
+    TextInput,
+    Select,
+    Slider,
+    /// Drag/click slot (cast-chain rail).
+    Slot,
+    /// Draggable/clickable module card, preset card.
+    Card,
+    /// Colour or material swatch.
+    Swatch,
+    /// Painter tool radio or prefab stamp.
+    Tool,
+    /// Coordinate-addressed canvas (tech §10.1).
+    Canvas,
+    Meter,
+    Readout,
+    Badge,
+    List,
+    Panel,
+    Toast,
+    /// `err.*` nodes.
+    Error,
+    /// HUD widgets that are read, not clicked.
+    Hud,
+}
+
+/// Viewport rectangle in logical pixels, origin top-left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// The only way UI state changes (tech §10.1): `UiModel::update(&mut self, UiAction) ->
+/// Vec<UiEffect>`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiAction {
+    // --- Input, addressed by QA id (UA §3.1 semantic actions).
+    Click(QaId),
+    Hover(QaId),
+    /// Replace the text of an input.
+    Type {
+        id: QaId,
+        text: String,
+    },
+    Select {
+        id: QaId,
+        option: String,
+    },
+    /// A named key, e.g. `"Escape"`, `"Enter"`, `"KeyQ"`, `"Digit1"` (DOM `KeyboardEvent.code`).
+    Key(String),
+    Drag {
+        from: QaId,
+        to: QaId,
+    },
+    /// Coordinate-addressed input on a `Role::Canvas` node, in the canvas's own pixel space.
+    Canvas {
+        id: QaId,
+        op: CanvasOp,
+    },
+
+    // --- Time.
+    /// Milliseconds since the last tick. The model never reads a clock.
+    Tick {
+        dt_ms: u32,
+    },
+
+    // --- Service results, fed back by the shell.
+    RoomJoined {
+        lobby: Box<proto::LobbyState>,
+        seat: Option<sim::SeatId>,
+    },
+    LobbyChanged(Box<proto::LobbyState>),
+    JoinFailed(proto::ErrorCode),
+    /// The network transport changed (UA `badge.lobby.transport`, `hud.net.transport`).
+    Transport(TransportState),
+    Saved {
+        key: String,
+    },
+    Loaded {
+        key: String,
+        bytes: Option<Vec<u8>>,
+    },
+    ClipboardFailed,
+    /// Facts derived from the sim each frame, so the HUD is walked like a menu.
+    HudFacts(Box<HudFacts>),
+}
+
+/// Coordinate-addressed canvas operations (tech §10.1).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CanvasOp {
+    Paint { x: i32, y: i32 },
+    ClickAt { x: i32, y: i32 },
+    DragPath(Vec<(i32, i32)>),
+}
+
+/// Network transport state for the badges (tech §4.6: relay first, P2P as fallback).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransportState {
+    Relay { rtt_ms: u16 },
+    P2p { rtt_ms: u16 },
+    Local,
+    Reconnecting,
+}
+
+/// HUD facts derived from the sim each frame (tech §10.1). Filled by the shell; the model turns
+/// them into `hud.*` nodes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HudFacts {
+    pub phase: Option<sim::TurnPhase>,
+    pub turn: u32,
+    pub round: u16,
+    /// Ticks left in the current phase, if timed.
+    pub ticks_left: Option<u32>,
+    pub wind_pct: i8,
+    pub active_seat: Option<sim::SeatId>,
+    pub wizards: Vec<HudWizard>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HudWizard {
+    pub id: sim::WizardId,
+    pub team: sim::TeamId,
+    pub hp: u16,
+    pub mana: u8,
+    pub hover: u8,
+    pub stain: Option<(sim::tables::StatusKind, u8)>,
+    pub danger: bool,
+}
+
+/// Side effects, executed by the shell (browser: real services; headless: in-memory storage,
+/// `Loopback` `RoomCore`, a scripted fake relay, the null audio backend). Results come back as
+/// [`UiAction`]s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiEffect {
+    CreateRoom {
+        name: String,
+    },
+    JoinRoom {
+        code: proto::RoomCode,
+        name: String,
+    },
+    Lobby(proto::LobbyOp),
+    LeaveRoom,
+    /// Start a local match (Quick Duel, Alchemy Lab) with no network.
+    StartLocal(Box<sim::MatchInit>),
+    Storage(StorageOp),
+    CopyToClipboard(String),
+    /// A UI sound cue by name (`audio.ron`, tech §11.2).
+    Sfx(String),
+    /// Apply settings (volumes, toggles, scale) to the shell.
+    ApplySettings,
+}
+
+/// Persistence: `localStorage`/IndexedDB on the web, a directory natively, a map in tests.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StorageOp {
+    Save { key: String, bytes: Vec<u8> },
+    Load { key: String },
+    Delete { key: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_serialises_to_json_with_string_ids() {
+        let mut nodes = BTreeMap::new();
+        nodes.insert(
+            ids::BTN_TITLE_QUICK_DUEL.id(),
+            UiNode::new(Role::Button, "Quick Duel"),
+        );
+        let snap = UiSnapshot {
+            active_screen: ids::SCREEN_TITLE.id(),
+            open_modals: vec![],
+            nodes,
+            settled: true,
+        };
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(
+            json.contains("\"active_screen\":\"screen.title\""),
+            "{json}"
+        );
+        assert!(json.contains("\"btn.title.quick_duel\":{"), "{json}");
+        assert_eq!(serde_json::from_str::<UiSnapshot>(&json).unwrap(), snap);
+    }
+}

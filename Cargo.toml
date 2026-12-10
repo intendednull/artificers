@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "UNLICENSED"
+publish = false
+
+# Versions live here so `Cargo.lock` changes are serialised on `main` (tech §7).
+# Crates opt in with `dep.workspace = true`; which crate may use what is tech §1's table,
+# enforced by scripts/check-deps.sh.
+[workspace.dependencies]
+sim = { path = "crates/sim" }
+content = { path = "crates/content" }
+proto = { path = "crates/proto" }
+net = { path = "crates/net" }
+agent = { path = "crates/agent" }
+ui = { path = "crates/ui" }
+
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+bitflags = { version = "2", features = ["serde"] }
+ron = "0.12"
+png = "0.18"
+miniz_oxide = "0.9"
+base64 = "0.23"
+serde_json = "1"
+tokio = { version = "1", default-features = false }
+tokio-tungstenite = { version = "0.30", default-features = false }
+web-sys = "0.3"
+axum = { version = "0.8", default-features = false }
+reqwest = { version = "0.13", default-features = false }
+bevy = { version = "=0.20.1", default-features = false }
+
+[profile.dev]
+opt-level = 1
+
+# Dependencies (Bevy included) are fast even in dev builds.
+[profile.dev.package."*"]
+opt-level = 3
+
+# The sim is hot and must overflow identically on every target (tech §2.2 rule 2).
+[profile.dev.package.sim]
+opt-level = 3
+overflow-checks = true
+
+[profile.release.package.sim]
+overflow-checks = true
+
+[profile.test.package.sim]
+overflow-checks = true
+
+# Web release: `trunk build --release --cargo-profile web`, then wasm-opt and brotli (tech §6).
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.web.package.sim]
+overflow-checks = true

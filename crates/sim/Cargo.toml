@@ -1,0 +1,23 @@
+[package]
+name = "sim"
+description = "Deterministic integer-only simulation core (tech §2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true
+xxhash-rust.workspace = true
+bitflags.workspace = true
+
+# tech §1 + §2.2. Banned types and methods are listed in clippy.toml next to this file.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+float_arithmetic = "deny"
+disallowed_types = "deny"
+disallowed_methods = "deny"

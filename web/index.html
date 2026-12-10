@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Brimstroke</title>
+    <!-- wasm-opt runs in release builds only. Rust's wasm32 target emits these features by
+         default; binaryen must be told, or it rejects the module. -->
+    <link data-trunk rel="rust" href="../crates/client/Cargo.toml" data-bin="client"
+          data-wasm-opt="s"
+          data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0a0d; overflow: hidden; }
+      canvas#brimstroke { display: block; width: 100%; height: 100%; outline: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="brimstroke"></canvas>
+  </body>
+</html>

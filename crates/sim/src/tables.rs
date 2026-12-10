@@ -1,0 +1,422 @@
+//! Compiled, integer-only content tables (tech §3, D10).
+//!
+//! `Tables` is defined here, in layer 0, because [`crate::Sim::new`] takes `Arc<Tables>` and the
+//! sim may not depend on `content`. The `content` crate parses and validates the RON authoring
+//! form, converts every decimal to fixed point once, and builds this struct; it re-exports it as
+//! `content::Tables`.
+//!
+//! Data tunes numbers and composition; **new verbs need code** (D10). The closed sets here
+//! (phases, tags, status kinds, delivery/trigger/behaviour kinds, effects, utilities) are code;
+//! adding a variant is a sim change and bumps `SIM_VERSION`.
+//!
+//! Names (`name` fields) are for events, the LLM interface and errors. The sim never branches on
+//! them.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Angle, CellFlags, DamageKind, Fx, MatId, Phase, SfxClass};
+
+/// All compiled content the sim runs on. Not part of snapshots; identified by `content_hash`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tables {
+    /// Hash of the compiled tables (computed by `content`). Feeds [`crate::sim_id`].
+    pub content_hash: u64,
+    /// Indexed by `MatId.0`; `materials[0]` is `Air`. At most [`MatId::LIMIT`] entries.
+    pub materials: Vec<MatProps>,
+    pub reactions: ReactionTable,
+    /// Indexed by `StatusKind as usize`; one row per kind.
+    pub statuses: Vec<StatusProps>,
+    /// Indexed by `ModuleRef.module`.
+    pub modules: Vec<ModuleProps>,
+    /// Indexed by `UtilityId.0`.
+    pub utilities: Vec<UtilityProps>,
+    /// Named parameter blocks for `Explode` / `FlashFill` (tech §3.2 `blasts.ron`), by index.
+    pub blasts: Vec<BlastProps>,
+}
+
+impl Tables {
+    /// Properties of `mat`, or `None` if the id is out of range.
+    pub fn mat(&self, mat: MatId) -> Option<&MatProps> {
+        self.materials.get(usize::from(mat.0))
+    }
+
+    /// Minimal tables: `Air` (0) and an indestructible solid `Bedrock` (1). For tests and stubs.
+    pub fn minimal() -> Tables {
+        let air = MatProps {
+            name: "Air".into(),
+            glyph: b'.',
+            phase: Phase::Gas,
+            density: 0,
+            flow: 0,
+            wind: 0,
+            hardness: 0,
+            tags: MatTags::empty(),
+            aux: AuxRole::None,
+            surface: None,
+            stain: None,
+            contact_damage: None,
+            rubble: None,
+            collapses: false,
+            obs_priority: 0,
+        };
+        let bedrock = MatProps {
+            name: "Bedrock".into(),
+            glyph: b'B',
+            phase: Phase::Solid,
+            density: 255,
+            hardness: 255,
+            tags: MatTags::ANCHOR,
+            surface: Some(Surface {
+                friction: 20,
+                bounce: 0,
+            }),
+            obs_priority: 1,
+            ..air.clone()
+        };
+        Tables {
+            content_hash: 0,
+            materials: vec![air, bedrock],
+            reactions: ReactionTable::empty(2),
+            statuses: Vec::new(),
+            modules: Vec::new(),
+            utilities: Vec::new(),
+            blasts: Vec::new(),
+        }
+    }
+}
+
+/// One material, compiled (tech §3.1).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatProps {
+    pub name: String,
+    /// ASCII glyph shared by CA test fixtures and the LLM map (tech §5.2).
+    pub glyph: u8,
+    pub phase: Phase,
+    /// Heavier displaces lighter by swapping.
+    pub density: u8,
+    /// Liquids: max sideways spread per tick, in cells.
+    pub flow: u8,
+    /// Wind response; 0 = ignores wind.
+    pub wind: u8,
+    /// Blast resistance; 255 = indestructible.
+    pub hardness: u8,
+    pub tags: MatTags,
+    pub aux: AuxRole,
+    /// Solids: footing properties.
+    pub surface: Option<Surface>,
+    /// Stain applied to wizards in contact.
+    pub stain: Option<StainProps>,
+    pub contact_damage: Option<ContactDamage>,
+    /// Phase 2 collapse: what this solid crumbles into when unsupported.
+    pub rubble: Option<MatId>,
+    pub collapses: bool,
+    /// Downsampling priority for the LLM map; higher wins a block (tech §5.2).
+    pub obs_priority: u8,
+}
+
+bitflags::bitflags! {
+    /// Compiled material tags. Reaction rules over tags are expanded into the pair table at
+    /// compile time; the sim reads tags only where code needs a class (conduction, anchors …).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[repr(transparent)]
+    pub struct MatTags: u32 {
+        const FLAMMABLE   = 1 << 0;
+        const IGNITER     = 1 << 1;
+        const CONDUCTIVE  = 1 << 2;
+        const CORROSIVE   = 1 << 3;
+        const CORRODIBLE  = 1 << 4;
+        const HAZARD      = 1 << 5;
+        const MELTABLE    = 1 << 6;
+        const EXPLOSIVE   = 1 << 7;
+        const SLIPPERY    = 1 << 8;
+        const BOUNCY      = 1 << 9;
+        /// Collapse anchor (Bedrock, tech §2.5).
+        const ANCHOR      = 1 << 10;
+        /// Solid that projectiles with the `Dig` behaviour pass through.
+        const SOFT        = 1 << 11;
+    }
+}
+
+/// What a cell's `aux` byte means for this material (tech §2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AuxRole {
+    None,
+    /// Remaining lifetime in ticks, drawn in `min..=max` at creation; becomes `on_expire` at 0.
+    Lifetime {
+        min: u8,
+        max: u8,
+        on_expire: MatId,
+    },
+    /// Corrosion budget: reactions with `a_aux: -1` spend it; the cell becomes `Air` at 0.
+    Budget(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Surface {
+    pub friction: u8,
+    pub bounce: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StainProps {
+    pub kind: StatusKind,
+    /// Gauge points per contact tick.
+    pub rate: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactDamage {
+    pub hp_per_second: u16,
+    pub kind: DamageKind,
+}
+
+/// The dense `N×N` reaction pair table (tech §2.4, §3.2). Entry `(a, b)` applies when a cell of
+/// `a` samples a neighbour of `b`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionTable {
+    /// `N`: the number of materials.
+    pub n: u8,
+    /// `n * n` entries, row-major by `a`.
+    pub rules: Vec<Option<ReactionRule>>,
+}
+
+impl ReactionTable {
+    pub fn empty(n: u8) -> ReactionTable {
+        ReactionTable {
+            n,
+            rules: vec![None; usize::from(n) * usize::from(n)],
+        }
+    }
+
+    /// The rule for `(a, b)`, or `None` (also for out-of-range ids).
+    pub fn get(&self, a: MatId, b: MatId) -> Option<&ReactionRule> {
+        if a.0 >= self.n || b.0 >= self.n {
+            return None;
+        }
+        self.rules
+            .get(usize::from(a.0) * usize::from(self.n) + usize::from(b.0))?
+            .as_ref()
+    }
+}
+
+/// One compiled reaction (tech §3.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionRule {
+    /// Probability per sample as a threshold out of 65 536: fires when `rng & 0xFFFF < p`.
+    /// `p = 65 535` is treated as certain (`1.00` in RON).
+    pub p: u16,
+    pub a_becomes: Option<MatId>,
+    pub b_becomes: Option<MatId>,
+    pub a_flag: Option<FlagOp>,
+    pub b_flag: Option<FlagOp>,
+    /// Added to the cell's `aux` (e.g. `-1` spends one unit of corrosion budget).
+    pub a_aux: i8,
+    pub b_aux: i8,
+    pub spawn: Vec<SpawnRule>,
+    pub effect: Option<ReactionEffect>,
+    /// Audio class counted in `TickStats` when this fires.
+    pub sfx: Option<SfxClass>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlagOp {
+    Set(CellFlags),
+    Clear(CellFlags),
+}
+
+/// A by-product cell spawned by a reaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpawnRule {
+    pub mat: MatId,
+    pub at: SpawnAt,
+    /// Probability threshold out of 65 536, as [`ReactionRule::p`].
+    pub p: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpawnAt {
+    Above,
+    Below,
+    /// The first `Air` 4-neighbour in a fixed order.
+    Adjacent,
+}
+
+/// The closed effect set a reaction may enqueue (tech §2.6 step 4). Parameters by index into
+/// [`Tables::blasts`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReactionEffect {
+    Explode {
+        blast: u8,
+    },
+    /// Flood current through connected conductive cells, within caps.
+    Conduct,
+    /// Ignite a connected gas cloud at once.
+    FlashFill {
+        blast: u8,
+    },
+    Warp,
+    Polymorph,
+}
+
+/// A named blast parameter block (tech §3.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlastProps {
+    pub name: String,
+    /// Crater radius in pixels.
+    pub radius: u16,
+    /// Compared against material `hardness`.
+    pub power: u8,
+    pub damage: u16,
+    pub impulse: Fx,
+    /// Powder left at crater rims, if any.
+    pub debris: Option<MatId>,
+}
+
+/// Wizard statuses and stains (CD §2.3). Closed: polymorph's hitbox and input restriction are
+/// code keyed off the kind (tech §3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum StatusKind {
+    Wet,
+    Oiled,
+    Burning,
+    Corroding,
+    Slimed,
+    Choking,
+    Chilled,
+    Shocked,
+    Polymorphed,
+}
+
+/// One status, compiled (tech §3.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusProps {
+    pub kind: StatusKind,
+    /// Stain gauge (0..=100) at which the status takes hold.
+    pub threshold: u8,
+    pub duration_turns: u8,
+    pub modifiers: Vec<StatusMod>,
+}
+
+/// Closed list of status modifiers (tech §3.3). Percentages are signed deltas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StatusMod {
+    MoveSpeedPct(i16),
+    HoverEfficiencyPct(i16),
+    DamageTakenPct {
+        kind: DamageKind,
+        pct: i16,
+    },
+    StartOfTurnDamage(u16),
+    /// The status ends after taking at least this much damage in one hit.
+    BreaksOnDamage(u16),
+    /// Immune to re-application for this many turns after it ends.
+    ImmunityAfter(u8),
+}
+
+/// One spell module, compiled (tech §3.4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleProps {
+    /// Stable data id, e.g. `"lobbed_bomb"`.
+    pub id: String,
+    pub kind: ModuleKind,
+    /// Complexity points.
+    pub pts: u8,
+    pub mana: u8,
+    pub stats: ModuleStats,
+    pub mods: Vec<StatMod>,
+    pub behaviours: Vec<Behaviour>,
+    /// Allowed bound materials; empty = the module takes no material parameter.
+    pub materials: Vec<MatId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModuleKind {
+    Delivery(DeliveryKind),
+    Trigger(TriggerKind),
+    Modifier,
+}
+
+/// Closed set of delivery kinds (tech §3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeliveryKind {
+    Bolt,
+    Lob,
+    Flask,
+    Brush,
+    Arc,
+    Saw,
+    Drill,
+    Mine,
+}
+
+/// Closed set of trigger kinds (tech §3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TriggerKind {
+    OnImpact,
+    Timer { ticks: u16 },
+    Apex,
+}
+
+/// Delivery stats. Fields a kind does not use are 0 / `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleStats {
+    pub damage: u16,
+    /// Launch speed at full power, px/tick in [`Fx`].
+    pub speed: Fx,
+    pub gravity_pct: u16,
+    pub wind_pct: u16,
+    pub blast: Option<u8>,
+    pub bounces: u8,
+    /// Cells released (Flask, Brush).
+    pub cells: u16,
+    /// Reach in pixels (Arc, Drill, Mine trigger radius).
+    pub range: u16,
+}
+
+/// Data-open stat modifiers (tech §3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StatMod {
+    Copies(u8),
+    /// Total fan spread across all copies.
+    Spread(Angle),
+    DamagePct(u16),
+    ImpulsePct(u16),
+    GravityPct(u16),
+    CraterPct(u16),
+    Bounces(u8),
+    CellsPct(u16),
+}
+
+/// Closed set of behaviour modifiers (tech §3.4). `Trail` takes its material from the
+/// module's `ModuleRef.material`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Behaviour {
+    Trail,
+    Cryo,
+    Dig,
+    Homing { radius: u16 },
+}
+
+/// One swift utility, compiled (CD §3.3 D).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UtilityProps {
+    pub id: String,
+    pub kind: UtilityKind,
+    pub mana: u8,
+    pub cooldown_turns: u8,
+    /// Reach or size in pixels, per kind.
+    pub range: u16,
+    /// Material painted (Painter's Bridge). The spellbook wire form has no material slot for
+    /// the swift utility, so Wood and Ice bridges are two utility rows.
+    pub material: Option<MatId>,
+}
+
+/// Closed set of utility verbs (CD §3.3 D).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UtilityKind {
+    Blink,
+    Bridge,
+    Grapple,
+    Gust,
+    Cleanse,
+}

@@ -1,0 +1,20 @@
+[package]
+name = "content"
+description = "Data schemas, RON loading, validation, compile to sim tables, UGC codecs (tech §3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim.workspace = true
+serde.workspace = true
+ron.workspace = true
+png.workspace = true
+miniz_oxide.workspace = true
+base64.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+

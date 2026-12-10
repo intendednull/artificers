@@ -1,0 +1,29 @@
+[package]
+name = "harness"
+description = "Headless match runner and the sp CLI (tech §5.4)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sp"
+path = "src/main.rs"
+
+[features]
+default = []
+# Headless lockstep client in a live relay room (`sp join`).
+online = ["dep:net"]
+# OpenAI-compatible chat-completions seat adapter.
+llm = ["dep:tokio", "dep:reqwest"]
+
+[dependencies]
+sim.workspace = true
+content.workspace = true
+proto.workspace = true
+agent.workspace = true
+ui.workspace = true
+net = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "macros"] }
+reqwest = { workspace = true, optional = true, features = ["json", "rustls"] }

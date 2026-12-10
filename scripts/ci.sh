@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Local CI (tech §6, §7 U0). Runs from any shell: re-enters the flake's default dev shell if it
+# is not already inside one.
+#
+#   scripts/ci.sh                    full run
+#   CI_WEB_RELEASE=1 scripts/ci.sh   wasm client with the shipped [profile.web] (slow: fat LTO)
+#   CI_JOBS=4 scripts/ci.sh          cargo parallelism (default 8; shared box, keep load < ~12)
+#
+# Steps: fmt, dependency table, wasm-bindgen pin, clippy -D warnings (workspace incl. native
+# client, plus optional harness/net features), nextest + doctests on the headless crates, wasm
+# client build (trunk), INV-2 cross-target determinism (native vs wasm32-wasip1 under wasmtime).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ -z ${IN_NIX_SHELL:-} ]] || ! command -v trunk >/dev/null; then
+  exec nix develop --command "$0" "$@"
+fi
+
+export CARGO_BUILD_JOBS=${CI_JOBS:-8}
+# No network update check from trunk; the toolchain is pinned by the flake.
+export TRUNK_SKIP_VERSION_CHECK=true
+HEADLESS=(-p sim -p content -p proto -p net -p agent -p ui -p harness -p relay)
+
+step() { printf '\n=== %s\n' "$*"; }
+load=$(cut -d' ' -f1 /proc/loadavg)
+echo "ci: $(rustc --version); jobs=$CARGO_BUILD_JOBS; 1-min load=$load"
+if awk -v l="$load" 'BEGIN { exit !(l > 12) }'; then
+  echo "ci: WARNING: load is above 12 on a shared machine; consider CI_JOBS=4 or waiting" >&2
+fi
+
+step "fmt"
+cargo fmt --all --check
+
+step "dependency table (tech §1)"
+scripts/check-deps.sh
+
+step "wasm-bindgen pin (tech §6)"
+scripts/check-wasm-bindgen.sh
+
+step "clippy -D warnings (workspace, native client included)"
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p harness -p net --all-features --all-targets -- -D warnings
+
+step "tests (headless crates)"
+cargo nextest run "${HEADLESS[@]}"
+cargo test --doc "${HEADLESS[@]}"
+
+step "wasm client (trunk)"
+if [[ -n ${CI_WEB_RELEASE:-} ]]; then
+  trunk build --release --cargo-profile web
+else
+  trunk build
+fi
+ls -l dist/*.wasm
+
+step "INV-2: native vs wasm32-wasip1 (wasmtime)"
+cargo build -q -p harness --bin sp
+cargo build -q -p harness --bin sp --target wasm32-wasip1
+for seed in 1 7 42; do
+  native=$(target/debug/sp hash-trail --seed "$seed" --ticks 1200 --every 60)
+  wasm=$(wasmtime run target/wasm32-wasip1/debug/sp.wasm hash-trail --seed "$seed" --ticks 1200 --every 60)
+  if [[ "$native" != "$wasm" ]]; then
+    echo "INV-2 FAILED for seed $seed:" >&2
+    diff <(echo "$native") <(echo "$wasm") >&2 || true
+    exit 1
+  fi
+  echo "seed $seed: $(wc -l <<<"$native") samples identical, final $(tail -1 <<<"$native")"
+done
+
+step "ci: all green"
