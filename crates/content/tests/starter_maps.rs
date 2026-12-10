@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use content::level::{LevelData, LevelMeta, LevelTheme, SuddenDeathDefault, WindProfile};
 use content::{LocalSeat, Tables, level_palette, local_start, resolve};
-use sim::{MatId, MatchConfig, Sim, TeamId, TickInput};
+use sim::{MatId, MatchConfig, Needs, PreviewHit, ShotPreview, Sim, TeamId, TickInput, WizardId};
 
 const W: i32 = 512;
 const H: i32 = 288;
@@ -157,23 +157,24 @@ fn level(
     }
 }
 
-/// *The Drowned Apothecary*: stone-and-timber lab shelves hung on iron chains over twin basins
-/// of Water under a slick of Oil, lined with Crystal flasks of Acid and Oil. A Metal catwalk
-/// crowns the central stone column and a Metal drain pipe runs from it into each basin, so a
-/// shock on the catwalk lights both pools.
+/// *The Drowned Apothecary*: stone-and-timber lab shelves hung on burnable Wood ropes over twin
+/// basins of Water under a slick of Oil, lined with Crystal flasks of Acid and Oil. A Metal
+/// catwalk crowns the central stone column and a Metal drain pipe runs flush down its face into
+/// each basin, so a shock on the catwalk lights both pools. A 108 px air shaft between the upper
+/// shelves keeps the centre open (P2b, Neon's F5 redesign).
 fn drowned_apothecary() -> LevelData {
     let mut c = Canvas::new();
 
-    // Vaulted ceiling with drips of stone.
+    // Thin vaulted ceiling with short drips of stone (to y 12 at most).
     c.rect(0, 0, 256, 3, BEDROCK);
-    c.rect(0, 3, 256, 10, STONE);
+    c.rect(0, 3, 256, 8, STONE);
     for x in 0..256 {
         let drip = if x % 23 < 5 {
-            4 + noise(x / 23, 0, 1, 8)
+            1 + noise(x / 23, 0, 1, 4)
         } else {
-            noise(x, 0, 2, 3)
+            noise(x, 0, 2, 2)
         };
-        c.rect(x, 10, x + 1, 10 + drip, STONE);
+        c.rect(x, 8, x + 1, 8 + drip, STONE);
     }
 
     // Outer cliff: stone under a dirt crust, its inner face the basin's outer wall.
@@ -185,43 +186,40 @@ fn drowned_apothecary() -> LevelData {
     // Footing ledge for the cliff spawn stays flat.
     c.rect(4, 170, 46, 176, DIRT);
     // Blastable parapet on the outer corner (cover for the cliff spawn).
-    c.rect(0, 154, 8, 170, STONE);
+    c.rect(0, 158, 8, 170, STONE);
     c.rect(0, 272, 256, H, BEDROCK);
 
-    // Central column with a Metal catwalk cap (mirrors to x 230..282).
-    c.rect(232, 150, 256, 272, STONE);
-    c.rect(214, 145, 256, 150, METAL);
-    // Stone parapet on the catwalk.
-    c.rect(218, 133, 226, 145, STONE);
+    // Central column with a Metal catwalk cap (mirrors to x 236..276), low Wood crates on it.
+    c.rect(236, 180, 256, 272, STONE);
+    c.rect(220, 175, 256, 180, METAL);
+    c.rect(224, 169, 230, 175, WOOD);
 
-    // Basin: ~30 px of Water under an 8 px slick of Oil, rim at y 196.
-    c.rect(54, 242, 232, 272, WATER);
-    c.rect(54, 234, 232, 242, OIL);
-    // Drain pipe from the catwalk through the Oil into the Water (painted after the liquids),
-    // so a shock on the catwalk reaches the pool.
-    c.rect(222, 150, 226, 255, METAL);
+    // Basin: ~30 px of Water under an 8 px slick of Oil.
+    c.rect(54, 242, 236, 272, WATER);
+    c.rect(54, 234, 236, 242, OIL);
+    // Drain pipe flush against the column face, from the catwalk through the Oil into the
+    // Water (painted after the liquids): a shock on the catwalk reaches the pool, and no gap
+    // between pipe and column can trap a wizard (QA1 F1).
+    c.rect(232, 180, 236, 255, METAL);
     // Stone stepping stone in the basin (cover from the column, a perch over the oil).
-    c.rect(118, 202, 146, 272, STONE);
-    c.rect(118, 200, 146, 202, DIRT);
+    c.rect(118, 204, 146, 272, STONE);
+    c.rect(118, 202, 146, 204, DIRT);
 
-    // Lower shelf, hung on two chains.
-    c.rect(66, 120, 180, 124, WOOD);
-    c.rect(66, 124, 74, 130, STONE); // stone brackets
-    c.rect(172, 124, 180, 130, STONE);
-    for &x in &[70, 176] {
-        c.fill_air(x - 1, 13, x + 1, 120, METAL);
-    }
-    // Cover on the lower shelf: a stone bookcase.
-    c.rect(150, 104, 160, 120, STONE);
-    c.flask(84, 119, ACID);
-    c.flask(166, 119, OIL);
+    // Lower shelf on stone brackets, hung from the ceiling by one outer Wood rope.
+    c.rect(76, 128, 168, 132, WOOD);
+    c.rect(76, 132, 82, 136, STONE);
+    c.rect(162, 132, 168, 136, STONE);
+    c.fill_air(78, 12, 80, 128, WOOD);
+    // Cover on the lower shelf: a short stone bookcase.
+    c.rect(148, 118, 156, 128, STONE);
+    c.flask(90, 127, ACID);
+    c.flask(162, 127, OIL);
 
-    // Upper shelf toward the centre, hung from the ceiling.
-    c.rect(146, 70, 210, 74, WOOD);
-    c.rect(202, 74, 210, 80, STONE);
-    c.fill_air(205, 13, 207, 70, METAL);
-    c.flask(160, 69, OIL);
-    c.flask(194, 69, ACID);
+    // Upper shelf toward the centre, hung by its outer Wood rope.
+    c.rect(144, 78, 202, 82, WOOD);
+    c.fill_air(148, 12, 150, 78, WOOD);
+    c.flask(158, 77, OIL);
+    c.flask(188, 77, ACID);
 
     c.mirror();
     level(
@@ -229,18 +227,20 @@ fn drowned_apothecary() -> LevelData {
         LevelTheme::DrownedApothecary,
         WindProfile::Calm,
         c,
-        mirrored_spawns(&[[34, 169], [116, 119]]),
+        // Duel on the lower shelves, 288 px apart; then the cliffs.
+        mirrored_spawns(&[[112, 127], [40, 169]]),
     )
 }
 
 /// *Gallows Bridges*: five stone spires over the abyss, linked by sagging Wood bridges. The
-/// central spire carries a timber gallows; Gunpowder kegs sit under the inner bridges, Crystal
-/// oil lanterns hang under the outer ones, and a Water trough with an iron chain hangs on each inner spire's flank.
+/// lowered central spire carries a timber gallows with an oil lantern; Gunpowder kegs sit under
+/// the inner bridges, Crystal oil lanterns hang under the outer ones, and a Water trough with an
+/// iron rod hangs on each inner spire's flank (P2b, Neon's F5 redesign).
 fn gallows_bridges() -> LevelData {
     let mut c = Canvas::new();
 
     // (centre x, top y, top half-width) for the left spires; the central one straddles 256.
-    let spires = [(36, 150, 20), (140, 124, 16), (256, 98, 23)];
+    let spires = [(40, 144, 22), (142, 126, 18), (256, 118, 20)];
     for (i, &(cx, top, hw)) in spires.iter().enumerate() {
         for y in top..H {
             let depth = y - top;
@@ -267,45 +267,44 @@ fn gallows_bridges() -> LevelData {
     }
 
     // Bridges (top surface flush with the spire tops at each end).
-    c.plank(56, 150, 124, 124, 10, 3, WOOD);
-    c.plank(156, 124, 233, 98, 12, 3, WOOD);
+    c.plank(62, 144, 124, 126, 9, 3, WOOD);
+    c.plank(160, 126, 236, 118, 10, 3, WOOD);
     // Under-bridge Gunpowder keg on the inner spire's shoulder.
-    c.rect(154, 140, 166, 152, WOOD);
-    c.rect(156, 142, 164, 150, GUNPOWDER);
+    c.rect(156, 142, 168, 154, WOOD);
+    c.rect(158, 144, 166, 152, GUNPOWDER);
     // Oil lantern hung under the outer bridge on a short chain.
     c.fill_air(79, 146, 81, 158, METAL);
     c.flask(80, 168, OIL);
-    // Water trough on the inner spire's outer flank, an iron chain dipping into it.
+    // Water trough on the inner spire's outer flank, an iron rod dipping into it.
     c.rect(96, 176, 124, 179, STONE);
     c.rect(96, 168, 99, 176, STONE);
     c.rect(98, 170, 118, 176, WATER);
-    // Its iron rod runs up through the outer bridge and pokes 2 px above the deck: a
-    // lightning-rod post (painted after the bridge).
+    // Its iron rod runs up through the outer bridge to the deck, flush with it: a
+    // lightning-rod post that walkers do not trip on (painted after the bridge).
     let deck = (100..H).find(|&y| c.get(106, y) == WOOD).unwrap_or(152);
-    c.rect(106, deck - 2, 108, 174, METAL);
-    // Blastable cover on the outer shoulders: a Stone cairn on the outer spire, a Wood crate
-    // on the inner one.
-    c.rect(16, 136, 26, 150, STONE);
-    c.rect(124, 114, 132, 124, WOOD);
-    // The gallows on the central spire: post, beam and brace.
-    c.rect(236, 62, 240, 98, WOOD);
-    c.rect(236, 62, 256, 65, WOOD);
-    c.plank(240, 80, 252, 65, 0, 2, WOOD);
+    c.rect(106, deck, 108, 174, METAL);
+    // Blastable cover on the outer spire: a Stone cairn.
+    c.rect(18, 134, 26, 144, STONE);
+    // The gallows on the central spire: post, beam and brace (left half; see below).
+    c.rect(238, 84, 241, 118, WOOD);
+    c.rect(238, 84, 256, 87, WOOD);
+    c.plank(241, 98, 252, 87, 0, 2, WOOD);
 
     c.mirror();
-    // Undo the mirrored gallows: one post on the left, beam reaching right, a noose-chain.
-    c.rect(256, 62, 280, 98, AIR);
-    c.rect(256, 62, 276, 65, WOOD);
-    // A Crystal flask of Oil hangs from the beam over the spire's centre line (high enough
-    // to walk under), so it is equally far from both sides.
-    c.rect(255, 65, 257, 68, METAL);
-    c.flask(256, 78, OIL);
+    // Undo the mirrored gallows: one post on the left, the beam reaching right.
+    c.rect(256, 84, 280, 118, AIR);
+    c.rect(256, 84, 272, 87, WOOD);
+    // A Crystal flask of Oil hangs from the beam over the spire's centre line on a short chain,
+    // 20 px over the deck, so it is equally far from both sides.
+    c.rect(255, 87, 257, 89, METAL);
+    c.flask(256, 98, OIL);
     level(
         "Gallows Bridges",
         LevelTheme::GallowsBridges,
         WindProfile::Gusty,
         c,
-        mirrored_spawns(&[[36, 149], [140, 123]]),
+        // Duel on the inner spires, 228 px apart; then the outer spires.
+        mirrored_spawns(&[[142, 125], [42, 143]]),
     )
 }
 
@@ -479,6 +478,66 @@ fn maps_are_stable_for_ten_seconds() {
         };
         let report = settled.validate(&tables);
         assert!(report.ok(), "{id} after 10 s: {:?}", report.failures);
+    }
+}
+
+/// Neon's F5 redesign: in a duel on either map the first wizard has a viable shot on turn 1:
+/// some wand, at some aim and power, hits the other wizard or lands within 16 px of it (aim
+/// preview from the spawn, Calm wind).
+#[test]
+fn duels_have_a_turn_one_shot() {
+    let (tables, _) = tables_and_palette();
+    let tables = Arc::new(tables);
+    for (id, level) in maps() {
+        let seats: Vec<LocalSeat> = (0..2)
+            .map(|t| LocalSeat {
+                team: TeamId(t),
+                spellbook: tables.default_spellbook.clone(),
+                skin: None,
+            })
+            .collect();
+        let config = MatchConfig {
+            wind: sim::WindPreset::Calm,
+            ..MatchConfig::duel()
+        };
+        let (start, blobs) = local_start(7, config, &level, &seats).unwrap();
+        let init = resolve(&start, &blobs, &tables).unwrap();
+        let mut sim = Sim::new(tables.clone(), &init).unwrap();
+        let mut out = Vec::new();
+        while !matches!(sim.needs(), Needs::Input(_)) {
+            sim.tick(TickInput::default(), &mut out);
+        }
+        let me = sim.turn().active_wizard.expect("someone acts");
+        let foe = sim.wizards().into_iter().find(|w| w.id != me).unwrap();
+        let mut p = ShotPreview::default();
+        let mut best: Option<(i32, u8, i32, u8)> = None;
+        for wand in 0..4u8 {
+            for deg in (-30..=150i32).step_by(2) {
+                let aim = (deg.rem_euclid(360) * 65_536 / 360) as u16;
+                for power in [40u8, 55, 70, 85, 100] {
+                    if sim.preview_shot(me, wand, aim, power, 600, &mut p).is_err() {
+                        continue;
+                    }
+                    let Some(i) = p.impact else { continue };
+                    let d = match i.hit {
+                        PreviewHit::Wizard(w) if w == foe.id => 0,
+                        PreviewHit::Wizard(WizardId(_)) | PreviewHit::OutOfBounds => continue,
+                        PreviewHit::Terrain(_) => {
+                            (i.at.x - foe.pos.x).abs().max((i.at.y - foe.pos.y).abs())
+                        }
+                    };
+                    if best.is_none_or(|b| d < b.0) {
+                        best = Some((d, wand, deg, power));
+                    }
+                }
+            }
+        }
+        eprintln!("{id}: best turn-1 shot (miss px, wand, aim°, power%) = {best:?}");
+        let (d, ..) = best.expect("some shot lands");
+        assert!(
+            d <= 16,
+            "{id}: nearest turn-1 shot lands {d} px from the foe"
+        );
     }
 }
 
