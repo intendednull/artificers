@@ -482,6 +482,37 @@ fn rehearsed_cast_position_is_the_real_one() {
     assert_eq!(checked, 40);
 }
 
+/// QA2 N8: `retreat {"to": [x, y]}` holds its target; a mid-air target becomes the footing
+/// under it (said in the cast's note) instead of a hover that bobs and drops back.
+#[test]
+fn retreat_to_holds_its_target() {
+    for (dx, dy, midair) in [(16, 0, false), (8, 0, false), (12, -30, true)] {
+        let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
+        let me = sim.turn().active_wizard.expect("w");
+        let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+        // Towards the middle of the map, along the spawn platform.
+        let inward = if w.pos.x < i32::from(sim.size().0) / 2 { 1 } else { -1 };
+        let (tx, ty) = (w.pos.x + inward * dx, w.pos.y + dy);
+        let plan = TurnPlan::from_json(&format!(
+            r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "allow_self_blast": true, "retreat": {{"to": [{tx}, {ty}]}}}}}}]"#
+        ))
+        .expect("parses");
+        let ctl = run_plan(&mut sim, &info, &plan);
+        let end = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+        let note = ctl.reports()[0].note.clone().unwrap_or_default();
+        assert_eq!(note.contains("mid-air"), midair, "{note}");
+        assert!(
+            (end.pos.x - tx).abs() <= 2 && end.grounded,
+            "to [{tx}, {ty}]: ended at {:?} grounded {}",
+            end.pos,
+            end.grounded
+        );
+        if !midair {
+            assert!((end.pos.y - ty).abs() <= 10, "to [{tx}, {ty}]: ended at {:?}", end.pos);
+        }
+    }
+}
+
 /// The local map's reported top-left is a rendered pixel (clamped to the grid), and the skyline
 /// only lists surfaces a wizard could stand on.
 #[test]

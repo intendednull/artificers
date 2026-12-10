@@ -157,3 +157,19 @@ pub fn line_of_sight(sim: &Sim, a: Px, b: Px) -> Option<(Px, MatId)> {
     }
     None
 }
+
+/// Where a wizard whose hitbox centre is `(x, y)` comes to stand: the centre `y` of the first
+/// free hitbox at or below it with blocking footing under it. `None` over the abyss (or when
+/// `(x, y)` is off the grid). A centre already standing (within 10 px above footing, the
+/// arrival tolerance of `move_to`) maps to itself.
+pub fn stand_below(sim: &Sim, x: i32, y: i32) -> Option<i32> {
+    let (_, gh) = sim.size();
+    let px = x - W / 2;
+    let start = y - H / 2;
+    if mat_at(sim, x, y).is_none() {
+        return None;
+    }
+    let py = (start..i32::from(gh)).find(|&py| free(sim, px, py) && support(sim, px, py).is_some())?;
+    let cy = py + H / 2;
+    Some(if cy - y <= 10 { y } else { cy })
+}

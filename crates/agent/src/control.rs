@@ -375,7 +375,29 @@ impl Controller {
                     };
                     match guard.and_then(|()| check_cast(sim, info, wizard, wand, overcast)) {
                         Ok(()) => {
-                            let i = self.report(&step, true, None, me);
+                            // QA2 N8: a mid-air retreat target cannot be held once the fuel and
+                            // the window run out: go to the footing under it, and say so.
+                            let (retreat, note) = match retreat {
+                                Retreat::To([x, y]) => match crate::world::stand_below(sim, x, y) {
+                                    Some(sy) if sy != y => (
+                                        Retreat::To([x, sy]),
+                                        Some(format!(
+                                            "retreat target [{x}, {y}] is mid-air; retreating to \
+                                             the footing under it at [{x}, {sy}]"
+                                        )),
+                                    ),
+                                    Some(_) => (retreat, None),
+                                    None => (
+                                        retreat,
+                                        Some(format!(
+                                            "retreat target [{x}, {y}] has no footing under it \
+                                             (the abyss): you will fall once the fuel runs out"
+                                        )),
+                                    ),
+                                },
+                                r => (r, None),
+                            };
+                            let i = self.push_report(&step, true, false, None, note, me);
                             self.pending_act = Some(i);
                             self.finished = true;
                             self.retreat = Some(RetreatRun {
