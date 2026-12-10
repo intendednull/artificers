@@ -5,7 +5,7 @@
 //! per wizard and kind within a turn, so a burning wizard reads as `T8 W1 took 12 Burn` rather
 //! than twelve lines.
 
-use sim::{DamageKind, Outcome, SimEvent, Tables, TurnPhase, WizardId};
+use sim::{DamageCause, DamageKind, Outcome, SeatId, SimEvent, Tables, TurnPhase, WizardId};
 
 use crate::{decideg_from_angle, team_label, wizard_label};
 
@@ -14,7 +14,7 @@ struct Entry {
     turn: u32,
     text: String,
     /// For merging damage lines within a turn: wizard, label, total.
-    damage: Option<(WizardId, &'static str, u32)>,
+    damage: Option<(WizardId, String, u32)>,
     /// For merging chain explosions within a turn: count, radius range, bbox.
     chain: Option<Chain>,
 }
@@ -29,27 +29,46 @@ struct Chain {
 
 /// What a tick's events say about its impacts and landings, for labelling.
 struct TickCtx {
-    landed: Vec<WizardId>,
     /// Projectile impacts this tick (`Impact` events).
     impacts: Vec<sim::Px>,
     /// Direct-hit damage this tick: the wizard and where it stood.
     hits: Vec<(WizardId, sim::Px)>,
 }
 
-fn damage_label(kind: DamageKind, wizard: WizardId, ctx: &TickCtx) -> &'static str {
-    match kind {
-        DamageKind::Impact if ctx.landed.contains(&wizard) => {
-            "Fall (landed after a drop over 70 px)"
+/// `Burn (contact: Lava)`, `Blast (chain reaction)`, `Hit (by seat 2)`: the damage kind and
+/// its cause from the sim (`by: None` is the environment).
+fn damage_label(
+    tables: &Tables,
+    kind: DamageKind,
+    cause: DamageCause,
+    by: Option<SeatId>,
+) -> String {
+    let who = || {
+        by.map_or("environment".to_string(), |s| {
+            format!("by seat {}", s.0 + 1)
+        })
+    };
+    let why = match cause {
+        DamageCause::Hit => format!("direct hit, {}", who()),
+        DamageCause::Blast if by.is_none() => "chain reaction blast".into(),
+        DamageCause::Blast => format!("blast, {}", who()),
+        DamageCause::Arc => format!("lightning arc, {}", who()),
+        DamageCause::Status { stain } => {
+            format!("{} status", crate::obs::stain_name(usize::from(stain)))
         }
-        DamageKind::Impact if ctx.impacts.is_empty() => "Slam (hit a wall fast)",
-        DamageKind::Impact => "Hit (direct hit)",
-        DamageKind::Blast => "Blast",
-        DamageKind::Burn => "Burn",
-        DamageKind::Corrode => "Corrode",
-        DamageKind::Shock => "Shock",
-        DamageKind::Choke => "Choke",
-        DamageKind::Backfire => "Backfire (overcast)",
-    }
+        DamageCause::Inferno => "Inferno: fire on an Oiled coat".into(),
+        DamageCause::Contact { mat } => format!(
+            "touching {}",
+            tables
+                .mat(mat)
+                .map_or_else(|| format!("Mat{}", mat.0), |p| p.name.clone())
+        ),
+        DamageCause::Tide => "lava tide".into(),
+        DamageCause::Fall => "fall".into(),
+        DamageCause::Slam => "slammed into a wall".into(),
+        DamageCause::Backfire => "overcast backfire".into(),
+    };
+    format!("{kind:?} ({why})")
 }
 
 /// An append-only log of agent-facing event lines.
@@ -87,25 +106,21 @@ impl EventLog {
     pub fn push(&mut self, tables: &Tables, turn: u32, events: &[SimEvent]) {
         self.turn = self.turn.max(turn);
         let mut ctx = TickCtx {
-            landed: Vec::new(),
             impacts: Vec::new(),
             hits: Vec::new(),
         };
         for ev in events {
-            match *ev {
-                SimEvent::Landed { wizard, .. } => ctx.landed.push(wizard),
-                SimEvent::Impact { at, .. } => ctx.impacts.push(at),
-                _ => {}
+            if let SimEvent::Impact { at, .. } = *ev {
+                ctx.impacts.push(at);
             }
         }
         for ev in events {
             if let SimEvent::Damage {
                 wizard,
-                kind: DamageKind::Impact,
+                cause: DamageCause::Hit,
                 at,
                 ..
             } = *ev
-                && !ctx.landed.contains(&wizard)
             {
                 ctx.hits.push((wizard, at));
             }
@@ -253,21 +268,27 @@ impl EventLog {
                 wizard,
                 amount,
                 kind,
+                cause,
+                by,
                 ..
             } => {
-                let kind = damage_label(kind, wizard, ctx);
+                let kind = damage_label(tables, kind, cause, by);
                 let turn = self.turn;
                 let open = self
                     .entries
                     .iter_mut()
                     .rev()
                     .take_while(|e| e.turn == turn)
-                    .find(|e| e.damage.is_some_and(|(w, k, _)| w == wizard && k == kind));
+                    .find(|e| {
+                        e.damage
+                            .as_ref()
+                            .is_some_and(|(w, k, _)| *w == wizard && *k == kind)
+                    });
                 match open {
                     Some(e) => {
-                        let total = e.damage.map_or(0, |d| d.2) + u32::from(amount);
-                        e.damage = Some((wizard, kind, total));
+                        let total = e.damage.as_ref().map_or(0, |d| d.2) + u32::from(amount);
                         e.text = format!("T{t} {} took {total} {kind}", wizard_label(wizard));
+                        e.damage = Some((wizard, kind, total));
                     }
                     None => self.entries.push(Entry {
                         turn,
@@ -354,6 +375,8 @@ mod tests {
                     amount: 12,
                     kind: DamageKind::Impact,
                     at,
+                    cause: DamageCause::Hit,
+                    by: Some(SeatId(0)),
                 },
                 SimEvent::Impact {
                     body: BodyId(3),
@@ -377,6 +400,8 @@ mod tests {
                     amount: 9,
                     kind: DamageKind::Impact,
                     at,
+                    cause: DamageCause::Fall,
+                    by: None,
                 },
             ],
         );
@@ -386,11 +411,13 @@ mod tests {
             "{lines:?}"
         );
         assert!(
-            lines.iter().any(|l| l.contains("W2 took 12 Hit")),
+            lines
+                .iter()
+                .any(|l| l == "T1 W2 took 12 Impact (direct hit, by seat 1)"),
             "{lines:?}"
         );
         assert!(
-            lines.iter().any(|l| l.contains("W2 took 9 Fall")),
+            lines.iter().any(|l| l == "T1 W2 took 9 Impact (fall)"),
             "{lines:?}"
         );
     }

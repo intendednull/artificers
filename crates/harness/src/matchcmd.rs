@@ -1058,5 +1058,34 @@ fn cmd_summarize(args: &[String]) -> Result<u8, Usage> {
         };
         println!("{row}");
     }
+    // Who hurt whom (the sim's damage attribution; environment = hazards, chains, falls, DoT).
+    println!("\nDamage taken, by source:");
+    for d in args {
+        if let Ok(live) = Live::load(Path::new(d)) {
+            let mut ws: Vec<sim::WizardId> = live.damage.iter().map(|x| x.0).collect();
+            ws.sort();
+            ws.dedup();
+            let parts: Vec<String> = ws
+                .iter()
+                .map(|w| {
+                    let mut src: Vec<&(sim::WizardId, String, u32)> =
+                        live.damage.iter().filter(|x| x.0 == *w).collect();
+                    src.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
+                    let total: u32 = src.iter().map(|x| x.2).sum();
+                    let list: Vec<String> =
+                        src.iter().map(|x| format!("{} {}", x.2, x.1)).collect();
+                    format!("{} {total} ({})", agent::wizard_label(*w), list.join(", "))
+                })
+                .collect();
+            println!(
+                "- {d}: {}",
+                if parts.is_empty() {
+                    "none".into()
+                } else {
+                    parts.join("; ")
+                }
+            );
+        }
+    }
     Ok(u8::from(bad > 0))
 }

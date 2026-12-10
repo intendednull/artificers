@@ -222,6 +222,9 @@ pub struct Live {
     pub last_reports: Vec<StepReport>,
     /// The active wizard and where it stood when its `Action` phase began.
     action_from: Option<(sim::WizardId, [i32; 2])>,
+    /// Damage taken over the match: wizard, source (`seat 2`, `self: blast`, `lava tide`, …),
+    /// total. For `sp match summarize`.
+    pub damage: Vec<(sim::WizardId, String, u32)>,
 }
 
 /// Why [`Live::drive`] stopped.
@@ -407,6 +410,7 @@ impl Live {
             events: EventLog::new(),
             last_reports: Vec::new(),
             action_from: None,
+            damage: Vec::new(),
         };
         // Replay the log tick by tick, rebuilding the event lines.
         let mut ev = Vec::new();
@@ -530,6 +534,40 @@ impl Live {
     /// and `Chaos`: falls included).
     fn record(&mut self, turn_before: u32, events: &[sim::SimEvent]) {
         self.events.push(&self.tables, turn_before, events);
+        for e in events {
+            if let sim::SimEvent::Damage {
+                wizard,
+                amount,
+                cause,
+                by,
+                ..
+            } = *e
+            {
+                let own = self
+                    .ls
+                    .sim()
+                    .wizards()
+                    .iter()
+                    .find(|w| w.id == wizard)
+                    .and_then(|w| w.seat);
+                let what = match cause {
+                    sim::DamageCause::Status { stain } => {
+                        format!("{} status", agent::obs::stain_name(usize::from(stain)))
+                    }
+                    sim::DamageCause::Contact { mat } => format!("touching {}", self.mat_name(mat)),
+                    c => format!("{c:?}").to_lowercase(),
+                };
+                let src = match by {
+                    Some(s) if Some(s) == own => format!("self ({what})"),
+                    Some(s) => format!("seat {} ({what})", s.0 + 1),
+                    None => what,
+                };
+                match self.damage.iter_mut().find(|d| d.0 == wizard && d.1 == src) {
+                    Some(d) => d.2 += u32::from(amount),
+                    None => self.damage.push((wizard, src, u32::from(amount))),
+                }
+            }
+        }
         let label = |p: [i32; 2]| format!("[{}, {}]", p[0], p[1]);
         for e in events {
             let (phase, turn) = match *e {

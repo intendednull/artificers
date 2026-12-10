@@ -299,7 +299,7 @@ pub fn observe(
     }
 }
 
-fn stain_name(i: usize) -> &'static str {
+pub fn stain_name(i: usize) -> &'static str {
     const NAMES: [&str; sim::STATUS_KINDS] = [
         "Wet",
         "Oiled",
