@@ -993,3 +993,173 @@ fn projectiles_despawn_off_the_side_edges() {
     assert!(sim.bodies().is_empty(), "the bolt left the map");
     assert!(!ev.iter().any(|e| matches!(e, SimEvent::Impact { .. })));
 }
+
+/// QA2 N2: a wizard whose own turn-start Burning tick takes it to 0 HP is knocked out before
+/// the turn is handed to it: no `Input` is ever asked of its seat, and with one team left the
+/// match is won at once (it used to get an Action phase at 0 HP and the match ended only after
+/// that turn).
+#[test]
+fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
+    let mut t = (*tables()).clone();
+    t.statuses = vec![sim::tables::StatusProps {
+        kind: StatusKind::Burning,
+        threshold: 40,
+        duration_turns: 2,
+        modifiers: vec![sim::tables::StatusMod::StartOfTurnDamage(10)],
+    }];
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(20, 60),
+        level: level(vec![(100, 286), (400, 286)]),
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    settle(&mut sim);
+    let to_seat0_action = |s: &Sim, _: &[SimEvent]| {
+        s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action
+    };
+    // Mana as in `timer_expiry_resolves_with_consolation_mana`: 85-mana bomb far away (15),
+    // a timed-out turn (40 + 10), then 75: overcast the 85 wand, 10 backfire and Burning.
+    run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
+    run(&mut sim, 3000, |_| TickInput::default(), to_seat0_action);
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::TurnResolve,
+    );
+    run(&mut sim, 3000, |_| TickInput::default(), to_seat0_action);
+    run(
+        &mut sim,
+        1,
+        |_| {
+            act(
+                Act::Cast {
+                    wand: 2,
+                    power: 100,
+                    overcast: true,
+                },
+                0x2000,
+            )
+        },
+        |_, _| true,
+    );
+    assert_eq!(wiz(&sim, 0).hp, 10);
+    assert_eq!(wiz(&sim, 0).stains[StatusKind::Burning as usize], 100);
+    // Seat 1 times out; seat 0's turn starts with a 10 Burn tick: KO, and team 1 has won.
+    let overcast_turn = sim.turn().turn;
+    let mut asked_dead_seat = false;
+    let ev = run(
+        &mut sim,
+        5000,
+        |s| {
+            asked_dead_seat |=
+                s.turn().active_seat == Some(SeatId(0)) && s.turn().turn > overcast_turn;
+            TickInput::default()
+        },
+        |_, _| false,
+    );
+    assert!(!asked_dead_seat, "the KO'd wizard's seat was asked to act");
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::Damage {
+            wizard: WizardId(0),
+            amount: 10,
+            kind: DamageKind::Burn,
+            cause: DamageCause::Status { .. },
+            by: None,
+            ..
+        }
+    )));
+    let ko = ev
+        .iter()
+        .position(|e| {
+            matches!(
+                e,
+                SimEvent::Knockout {
+                    wizard: WizardId(0),
+                    ..
+                }
+            )
+        })
+        .expect("knocked out");
+    let won = ev
+        .iter()
+        .position(|e| {
+            *e == SimEvent::MatchEnded {
+                outcome: Outcome::Win(TeamId(1)),
+            }
+        })
+        .expect("team 1 wins");
+    assert!(ko < won);
+    assert!(
+        !ev[ko..].iter().any(|e| matches!(
+            e,
+            SimEvent::TurnBegan { .. } | SimEvent::PhaseChanged { .. }
+        )),
+        "nothing more happens after the KO: {:?}",
+        &ev[ko..]
+    );
+    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(1))));
+}
+
+/// P3b (Neon's F6/N4 ruling): contact damage from a material with a `turn_cap` stops at the cap
+/// for the rest of the turn and starts again at the next turn start; uncapped contact damage
+/// (Lava) is not limited.
+#[test]
+fn capped_contact_damage_stops_at_the_cap_each_turn() {
+    const HOT: MatId = MatId(1); // Bedrock, made a capped 6 HP/s hot plate
+    const LAVA: MatId = MatId(2); // Stone, an uncapped 6 HP/s one
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(HOT.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: Some(20),
+    });
+    t.materials[usize::from(LAVA.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    // Wizard 1 stands on uncapped Stone instead of the (capped) bedrock floor.
+    set(&mut lv, 380, 287, 420, 287, LAVA);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(120, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Seat 0's whole turn (5 s Action, timed out; 20 HP takes 3.3 s): capped at 20; the
+    // uncapped one keeps going.
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)),
+    );
+    assert_eq!(wiz(&sim, 0).hp, 100, "capped at 20 for the turn");
+    assert!(wiz(&sim, 1).hp < 120 - 25, "uncapped: {}", wiz(&sim, 1).hp);
+    // A new turn resets the counter: another 20, then nothing more.
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(0)),
+    );
+    assert!(wiz(&sim, 1).alive);
+    assert_eq!(wiz(&sim, 0).hp, 80, "20 more in seat 1's turn");
+}
