@@ -63,7 +63,7 @@ layer 4   harness        client
 | Crate | May depend on | Must not depend on |
 | :--- | :--- | :--- |
 | `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
-| `content` | `sim`, `serde`, `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
+| `content` | `sim`, `serde`, `postcard` (canonical UGC forms, §3.6), `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
 | `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
 | `net` | `proto`; native: `tokio`, `tokio-tungstenite`; wasm: `web-sys` | Bevy, `sim` |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
