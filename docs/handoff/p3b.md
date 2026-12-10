@@ -32,7 +32,8 @@ Branch `p3b-sim-maps` (from main 05abebe). SIM_VERSION 8 → **9**. Neon's P3b r
 
 - The map generator is a test: `BLESS=1 PREVIEW=1 cargo nextest run -p content --test
   starter_maps` rewrites `content/levels/*.png` and writes previews to `target/level-previews/`.
-- After a skipped turn, `TurnState.turn` has still been incremented (the turn counter counts
-  turns *begun*, including the skipped one). In a duel a skip always ends the match.
+- A skipped turn does not count: `TurnState.turn` is rolled back, so `turn` stays "turns
+  begun" and the harness's one-hash-per-turn invariant holds. In a duel a skip always ends the
+  match.
 - `danger` scans a ~24×31 cell box per wizard per call; this is cheap, but don't call it per
   cell.

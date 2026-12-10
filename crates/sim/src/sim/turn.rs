@@ -413,6 +413,8 @@ impl Sim {
             if self.begin_turn(next, out) {
                 return;
             }
+            // Skipped: the turn never began, so it does not count.
+            self.state.turn.turn = self.state.turn.turn.wrapping_sub(1);
         }
         // Unreachable: every wizard was knocked out, and the win check above saw it.
         self.finish(Outcome::Draw, out);
