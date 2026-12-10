@@ -334,6 +334,40 @@ impl Sim {
         }
     }
 
+    /// Every wizard in ascending id, dead ones included.
+    ///
+    /// Stand-in until A2: no wizards.
+    pub fn wizards(&self) -> Vec<crate::WizardView> {
+        Vec::new()
+    }
+
+    /// Every live body in ascending id.
+    ///
+    /// Stand-in until A2: no bodies.
+    pub fn bodies(&self) -> Vec<crate::BodyView> {
+        Vec::new()
+    }
+
+    /// The turn machine's state.
+    ///
+    /// Stand-in until A2: an endless `Action` for seat 0.
+    pub fn turn(&self) -> crate::TurnView {
+        crate::TurnView {
+            phase: crate::TurnPhase::Action,
+            turn: 0,
+            round: 1,
+            active_seat: Some(SeatId(0)),
+            active_wizard: None,
+            ticks_left: None,
+            ticks_in_phase: self.state.tick,
+            wind: self.state.wind,
+            cast_this_turn: false,
+            swift_used: false,
+            sudden_death: false,
+            outcome: None,
+        }
+    }
+
     /// The current tick (ticks applied since `new`).
     pub fn tick_count(&self) -> u32 {
         self.state.tick
@@ -431,6 +465,7 @@ fn fold_input(digest: u64, tick: u32, input: &TickInput) -> u64 {
         }) => (1, wand, power, u8::from(overcast)),
         Some(Act::Swift { power }) => (2, 0, power, 0),
         Some(Act::EndTurn) => (3, 0, 0, 0),
+        Some(Act::Sandbox(_)) => (4, 0, 0, 0),
     };
     let mut bytes = [0u8; 20];
     bytes[..8].copy_from_slice(&digest.to_le_bytes());
