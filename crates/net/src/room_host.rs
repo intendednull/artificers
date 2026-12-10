@@ -13,15 +13,19 @@ const READS_PER_PUMP: usize = 256;
 
 pub struct RoomHost<T> {
     room: RoomCore,
+    /// Fresh random bytes for every message (seat tokens, seeds): the OS generator on the
+    /// relay, `crypto.getRandomValues` in a tab, a counter in tests.
+    entropy: Box<dyn FnMut() -> [u8; 16]>,
     /// Open connections, ascending by id.
     conns: Vec<(ConnId, T)>,
     next_id: u16,
 }
 
 impl<T: Transport> RoomHost<T> {
-    pub fn new(cfg: RoomConfig) -> RoomHost<T> {
+    pub fn new(cfg: RoomConfig, entropy: Box<dyn FnMut() -> [u8; 16]>) -> RoomHost<T> {
         RoomHost {
             room: RoomCore::new(cfg),
+            entropy,
             conns: Vec::new(),
             next_id: 1,
         }
@@ -49,7 +53,7 @@ impl<T: Transport> RoomHost<T> {
                     None => break,
                     Some(TransportEvent::Open) => {}
                     Some(TransportEvent::Message(bytes)) => {
-                        outs.extend(self.room.handle_bytes(now, *id, &bytes));
+                        outs.extend(self.room.handle_bytes(now, *id, &bytes, (self.entropy)()));
                     }
                     Some(TransportEvent::Closed(_)) => {
                         closed.push(*id);

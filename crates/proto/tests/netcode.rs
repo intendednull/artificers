@@ -19,7 +19,7 @@ fn room_code() -> RoomCode {
 }
 
 fn new_room() -> RoomCore {
-    RoomCore::new(RoomConfig::new(room_code(), RoomKind::Relay, [7; 16]))
+    RoomCore::new(RoomConfig::new(room_code(), RoomKind::Relay))
 }
 
 fn hello(name: &str, role: Role, token: Option<SeatToken>, resume: Option<u32>) -> ClientMsg {
@@ -151,6 +151,14 @@ impl Net {
         }
     }
 
+    /// Host entropy: seeded, so runs reproduce.
+    fn fresh(&mut self) -> [u8; 16] {
+        let mut b = [0u8; 16];
+        b[..8].copy_from_slice(&self.rng.next_u64().to_le_bytes());
+        b[8..].copy_from_slice(&self.rng.next_u64().to_le_bytes());
+        b
+    }
+
     fn route(&mut self, outs: Vec<Out>) {
         for o in outs {
             match o {
@@ -179,7 +187,8 @@ impl Net {
     fn send(&mut self, i: usize, msg: ClientMsg) {
         let conn = self.clients[i].conn;
         let bytes = encode(&msg);
-        let outs = self.room.handle_bytes(self.now, conn, &bytes);
+        let fresh = self.fresh();
+        let outs = self.room.handle_bytes(self.now, conn, &bytes, fresh);
         self.route(outs);
     }
 
@@ -311,6 +320,14 @@ impl Net {
         self.route(outs);
     }
 
+    /// The active seat and its owner's client index (players joined in seat order).
+    fn leader(&self) -> (SeatId, usize) {
+        match self.room.phase() {
+            RoomPhase::Playing { active, .. } => (active, usize::from(active.0)),
+            p => panic!("not playing: {p:?}"),
+        }
+    }
+
     fn done(&self) -> bool {
         matches!(
             self.room.phase(),
@@ -362,19 +379,24 @@ fn replay(room: &RoomCore) -> Lockstep<FakeSim> {
 }
 
 fn assert_converged(net: &Net) {
+    assert_converged_except(net, &[]);
+}
+
+/// Every client but `except` (ejected dissenters) matches a replay of the canonical log.
+fn assert_converged_except(net: &Net, except: &[usize]) {
     assert_eq!(
         net.room.phase(),
         RoomPhase::Over,
         "match should end by quorum"
     );
-    let trails = net.trails();
     let reference = replay(&net.room);
     assert!(!reference.hash_trail().is_empty());
-    for t in &trails {
-        assert_eq!(t.as_slice(), reference.hash_trail());
-    }
-    for c in &net.clients {
+    for (i, c) in net.clients.iter().enumerate() {
+        if except.contains(&i) {
+            continue;
+        }
         if let Some(ls) = &c.ls {
+            assert_eq!(ls.hash_trail(), reference.hash_trail(), "client {i}");
             assert!(ls.caught_up());
             assert_eq!(ls.outcome(), reference.outcome());
             assert_eq!(ls.verify_trail(reference.hash_trail()), Ok(()));
@@ -417,49 +439,52 @@ fn non_owner_and_out_of_turn_input_is_not_logged() {
     net.join("Bo", Role::Player);
     let spec = net.join("Eve", Role::Spectator);
     net.start();
+    // `a` owns the active seat, `o` the other one.
+    let (seat, a) = net.leader();
+    let (other, o) = (SeatId(1 - seat.0), 1 - a);
     let frames = proto::Frames::encode(&[sim::TickInput::default(); 4]);
     let before = net.room.log().len();
-    // Bo (conn of seat 1) sends input for seat 0, the active seat: not the owner.
+    // `o` sends input for the active seat: not the owner.
     net.send(
-        1,
+        o,
         ClientMsg::Input {
-            seat: SeatId(0),
+            seat,
             turn: 0,
             frames: frames.clone(),
         },
     );
-    // Bo sends for its own seat, which is not active.
+    // `o` sends for its own seat, which is not active.
     net.send(
-        1,
+        o,
         ClientMsg::Input {
-            seat: SeatId(1),
+            seat: other,
             turn: 0,
             frames: frames.clone(),
         },
     );
-    // A spectator sends for seat 0.
+    // A spectator sends for the active seat.
     net.send(
         spec,
         ClientMsg::Input {
-            seat: SeatId(0),
+            seat,
             turn: 0,
             frames: frames.clone(),
         },
     );
     // The owner, for a past/future turn far away.
     net.send(
-        0,
+        a,
         ClientMsg::Input {
-            seat: SeatId(0),
+            seat,
             turn: 7,
             frames: frames.clone(),
         },
     );
     // Empty runs are malformed.
     net.send(
-        0,
+        a,
         ClientMsg::Input {
-            seat: SeatId(0),
+            seat,
             turn: 0,
             frames: proto::Frames(vec![(sim::TickInput::default(), 0)]),
         },
@@ -467,16 +492,16 @@ fn non_owner_and_out_of_turn_input_is_not_logged() {
     assert_eq!(net.room.log().len(), before);
     // The owner of the active seat, this turn: logged.
     net.send(
-        0,
+        a,
         ClientMsg::Input {
-            seat: SeatId(0),
+            seat,
             turn: 0,
             frames,
         },
     );
     assert_eq!(net.room.log().len(), before + 1);
     // Concede for someone else's seat is refused.
-    net.send(1, ClientMsg::Concede(SeatId(0)));
+    net.send(o, ClientMsg::Concede(seat));
     assert_eq!(net.room.log().len(), before + 1);
 }
 
@@ -486,8 +511,9 @@ fn deadline_expiry_forfeits_and_advances_the_turn() {
     net.join("Ada", Role::Player);
     net.join("Bo", Role::Player);
     net.start();
-    // Ada (seat 0, active in turn 0) freezes but stays connected (her pings still arrive).
-    net.clients[0].stall = true;
+    // The active player freezes but stays connected (their pings still arrive).
+    let (seat, a) = net.leader();
+    net.clients[a].stall = true;
     for _ in 0..50 {
         net.settle();
         for c in &mut net.clients {
@@ -498,7 +524,7 @@ fn deadline_expiry_forfeits_and_advances_the_turn() {
         net.room.phase(),
         RoomPhase::Playing {
             turn: 0,
-            active: SeatId(0)
+            active: seat
         }
     );
     let deadline = net.room.deadline().expect("timed turn");
@@ -508,12 +534,8 @@ fn deadline_expiry_forfeits_and_advances_the_turn() {
     }
     let outs = net.room.tick(net.now);
     net.route(outs);
-    assert!(
-        net.room
-            .log()
-            .contains(&LogEntry::Ctl(Ctl::Forfeit(SeatId(0))))
-    );
-    net.clients[0].stall = false;
+    assert!(net.room.log().contains(&LogEntry::Ctl(Ctl::Forfeit(seat))));
+    net.clients[a].stall = false;
     for _ in 0..50 {
         net.settle();
         for c in &mut net.clients {
@@ -537,27 +559,24 @@ fn turn_leader_rolls_back_on_forfeit_mid_turn() {
         net.join("Ada", Role::Player);
         net.join("Bo", Role::Player);
         net.start();
-        // Ada plays a little; her echoes arrive, then a deadline forfeit lands while she has
+        let (seat, a) = net.leader();
+        // The leader plays a little; her echoes arrive, then a deadline forfeit lands while she has
         // unconfirmed ticks in flight.
         for _ in 0..3 {
-            net.clients[0].frame();
+            net.clients[a].frame();
             net.settle();
         }
-        net.clients[0].frame();
-        net.clients[0].frame();
-        let leader_speculating = net.clients[0].ls.as_ref().unwrap().is_speculating();
+        net.clients[a].frame();
+        net.clients[a].frame();
+        let leader_speculating = net.clients[a].ls.as_ref().unwrap().is_speculating();
         let deadline = net.room.deadline().unwrap();
         net.jump_to(deadline);
-        assert!(
-            net.room
-                .log()
-                .contains(&LogEntry::Ctl(Ctl::Forfeit(SeatId(0))))
-        );
+        assert!(net.room.log().contains(&LogEntry::Ctl(Ctl::Forfeit(seat))));
         net.play(200_000);
         assert_converged(&net);
         if leader_speculating {
             rolled_back += 1;
-            assert!(net.clients[0].ls.as_ref().unwrap().rollbacks() >= 1);
+            assert!(net.clients[a].ls.as_ref().unwrap().rollbacks() >= 1);
         }
     }
     assert!(
@@ -566,6 +585,59 @@ fn turn_leader_rolls_back_on_forfeit_mid_turn() {
     );
 }
 
+/// Fable's ruling: a dissenting minority is ejected (Desync to it, its seat leaves) and the
+/// match goes on.
+#[test]
+fn dissenting_minority_is_ejected_and_the_match_continues() {
+    for seed in 0..10 {
+        let mut net = Net::new(300 + seed);
+        net.join("Ada", Role::Player);
+        net.join("Bo", Role::Player);
+        net.join("Cy", Role::Player);
+        let bad = (seed % 3) as usize;
+        net.clients[bad].poison = Some(1);
+        net.start();
+        net.play(400_000);
+        assert_converged_except(&net, &[bad]);
+        let conn = net.clients[bad].conn;
+        assert!(
+            net.room.desyncs().contains(&(1, conn)),
+            "{:?}",
+            net.room.desyncs()
+        );
+        assert_eq!(net.clients[bad].desync, Some(1));
+        let seat = SeatId(bad as u8);
+        assert!(net.room.log().contains(&LogEntry::Ctl(Ctl::SeatLeft(seat))));
+        for (i, c) in net.clients.iter().enumerate() {
+            if i != bad {
+                assert_eq!(c.desync, None);
+            }
+        }
+    }
+}
+
+/// A spectator's hash is checked but never counted; a dissenting spectator is dropped.
+#[test]
+fn dissenting_spectator_is_dropped() {
+    let mut net = Net::new(17);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    let w = net.join("Watch", Role::Spectator);
+    net.clients[w].poison = Some(0);
+    net.start();
+    net.play(400_000);
+    assert_converged_except(&net, &[w]);
+    assert!(!net.clients[w].connected);
+    assert_eq!(net.clients[w].desync, Some(0));
+    assert!(
+        !net.room
+            .log()
+            .iter()
+            .any(|e| matches!(e, LogEntry::Ctl(Ctl::SeatLeft(_))))
+    );
+}
+
+/// With no strict majority possible (a 1v1 disagreement), the match is no-contest.
 #[test]
 fn desync_is_detected_and_ends_the_match() {
     let mut net = Net::new(9);
@@ -789,16 +861,16 @@ fn hot_seat_bots_kick_and_admin_migration() {
 fn hello_is_checked() {
     let mut room = new_room();
     let mut h = hello("Ada", Role::Player, None, None);
-    let outs = room.handle(0, ConnId(1), h.clone());
+    let outs = room.handle(0, ConnId(1), h.clone(), [2; 16]);
     assert!(matches!(outs[0], Out::Send(_, ServerMsg::Welcome { .. })));
     // Before Hello, anything else closes.
-    let outs = room.handle(0, ConnId(2), ClientMsg::Ping);
+    let outs = room.handle(0, ConnId(2), ClientMsg::Ping, [3; 16]);
     assert!(outs.contains(&Out::Close(ConnId(2))));
     // Wrong sim_id once the room has one.
     if let ClientMsg::Hello { sim_id, .. } = &mut h {
         *sim_id += 1;
     }
-    let outs = room.handle(0, ConnId(3), h);
+    let outs = room.handle(0, ConnId(3), h, [4; 16]);
     assert_eq!(
         outs[0],
         Out::Send(
@@ -813,6 +885,7 @@ fn hello_is_checked() {
         0,
         ConnId(4),
         hello("X", Role::Player, Some(SeatToken([0; 16])), None),
+        [5; 16],
     );
     assert!(outs.contains(&Out::Send(
         ConnId(4),
@@ -820,13 +893,13 @@ fn hello_is_checked() {
             code: ErrorCode::BadToken
         }
     )));
-    let outs = room.handle(0, ConnId(5), hello("", Role::Player, None, None));
+    let outs = room.handle(0, ConnId(5), hello("", Role::Player, None, None), [6; 16]);
     assert!(outs.contains(&Out::Close(ConnId(5))));
     let mut wrong = hello("X", Role::Player, None, None);
     if let ClientMsg::Hello { room: r, .. } = &mut wrong {
         *r = RoomCode("ZZZZZZ".into());
     }
-    let outs = room.handle(0, ConnId(6), wrong);
+    let outs = room.handle(0, ConnId(6), wrong, [7; 16]);
     assert!(outs.contains(&Out::Send(
         ConnId(6),
         ServerMsg::Error {
@@ -884,6 +957,13 @@ fn blobs_are_checked_and_forwarded() {
 
 // ---------------------------------------------------------------------------------------------
 // Fuzz
+
+fn fresh(g: &mut Gen) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[..8].copy_from_slice(&g.next_u64().to_le_bytes());
+    b[8..].copy_from_slice(&g.next_u64().to_le_bytes());
+    b
+}
 
 fn random_msg(g: &mut Gen) -> ClientMsg {
     let seat = SeatId(g.below(8) as u8);
@@ -971,18 +1051,18 @@ fn fuzzed_message_streams_never_panic_room_core() {
                         1 => bytes.truncate(g.below(bytes.len() as u64 + 1) as usize),
                         _ => bytes.extend((0..g.below(8)).map(|_| g.below(256) as u8)),
                     }
-                    room.handle_bytes(now, conn, &bytes)
+                    room.handle_bytes(now, conn, &bytes, fresh(&mut g))
                 }
                 1 => {
                     let bytes: Vec<u8> = (0..g.below(64)).map(|_| g.below(256) as u8).collect();
-                    room.handle_bytes(now, conn, &bytes)
+                    room.handle_bytes(now, conn, &bytes, fresh(&mut g))
                 }
                 2 => room.closed(now, conn),
                 3 => {
                     now += g.below(20_000);
                     room.tick(now)
                 }
-                _ => room.handle(now, conn, random_msg(&mut g)),
+                _ => room.handle(now, conn, random_msg(&mut g), fresh(&mut g)),
             };
             for o in &outs {
                 if let Out::Send(_, msg) = o {

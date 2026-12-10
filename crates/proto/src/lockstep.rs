@@ -14,6 +14,11 @@
 //! - `SeatLeft(s)` and `Concede(s)` also call [`LockstepSim::remove_seat`] (once per seat); the
 //!   sim removes the wizards at the next `TurnResolve`.
 //!
+//! Read when the sim does *not* need input from `s`, `Forfeit(s)` is a no-op: that turn's last
+//! frames preceded it in log order. A `Ctl` logged while the sim free-runs a non-interactive
+//! phase applies at the first interactive tick that follows, since nothing reads the log before
+//! then (both are tested in `tests/lockstep_rules.rs`).
+//!
 //! Frames from the wrong seat or another turn are discarded identically everywhere.
 //!
 //! # The turn leader

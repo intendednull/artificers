@@ -96,11 +96,15 @@ impl Client {
 
 #[test]
 fn hot_seat_match_over_loopback() {
-    let mut host: RoomHost<Loopback> = RoomHost::new(RoomConfig::new(
-        RoomCode("LOCAL".into()),
-        RoomKind::Local,
-        [1; 16],
-    ));
+    let mut counter = 0u8;
+    let entropy = Box::new(move || {
+        counter = counter.wrapping_add(1);
+        [counter; 16]
+    });
+    let mut host: RoomHost<Loopback> = RoomHost::new(
+        RoomConfig::new(RoomCode("LOCAL".into()), RoomKind::Local),
+        entropy,
+    );
     let mut now = 0u64;
     let mut me = Client::connect(&mut host, "Ada", Role::Player, 1);
     let mut watcher = Client::connect(&mut host, "Eve", Role::Spectator, 2);

@@ -6,7 +6,7 @@
 //! `EndTurn` or the timer to `TurnResolve`), `Retreat` (interactive), `Chaos`
 //! (non-interactive), `TurnResolve` (non-interactive). Exiting `TurnResolve` applies seat
 //! removals, checks for a winner and the turn limit, and passes the turn to the next seat still
-//! in play. Turn 0 belongs to seat 0. Every input, removal and tick folds into a digest.
+//! in play. Turn 0 belongs to `sim::first_seat(seed, seats)`. Every input, removal and tick folds into a digest.
 
 use sim::{Act, Needs, Outcome, SeatId, SimEvent, TeamId, TickInput, TurnPhase, WizardId};
 
@@ -73,7 +73,7 @@ impl FakeSim {
             turn: 0,
             phase: TurnPhase::TurnIntro,
             in_phase: 0,
-            active: SeatId(0),
+            active: sim::first_seat(start.seed, n as u8),
             digest: mix(start.seed ^ 0xF00D),
             finished: None,
             poison_from_turn: None,

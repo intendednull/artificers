@@ -4,8 +4,10 @@
 //!
 //! `RoomCore` never simulates and never decodes content. It orders the log, owns the lobby,
 //! enforces seat ownership and turn order, tracks turn boundaries by `TurnHash` quorum, detects
-//! desyncs, and enforces deadlines. It has no clock, randomness or I/O: tokens and seeds are
-//! derived from a host-supplied secret, so the same calls produce the same outputs.
+//! desyncs, and enforces deadlines. It has no clock, randomness or I/O: the host passes `now`
+//! and, with every message, 16 fresh random bytes (OS generator on the relay,
+//! `crypto.getRandomValues` in a tab, fixed values in tests), which become a seat token or a
+//! match seed when the message needs one. The same calls produce the same outputs.
 
 use sim::{MatchMode, SeatId, Spellbook, TeamId, TombstoneMask, UtilityId, WandRef};
 
@@ -53,9 +55,6 @@ pub struct RoomConfig {
     pub kind: RoomKind,
     /// The room's `sim_id`; `None` lets the first `Hello` fix it.
     pub sim_id: Option<u64>,
-    /// Host entropy (OS randomness on the relay or in the tab). Seat tokens and match seeds are
-    /// derived from it, so it must not be guessable by clients.
-    pub secret: [u8; 16],
     /// Think allowance for bot seats (tech §4.3, default 45 s).
     pub bot_think_ms: u64,
     /// Silence, or time since a close, before a seat is logged as `SeatLeft` (default 10 s).
@@ -65,12 +64,11 @@ pub struct RoomConfig {
 }
 
 impl RoomConfig {
-    pub fn new(room: RoomCode, kind: RoomKind, secret: [u8; 16]) -> RoomConfig {
+    pub fn new(room: RoomCode, kind: RoomKind) -> RoomConfig {
         RoomConfig {
             room,
             kind,
             sim_id: None,
-            secret,
             bot_think_ms: 45_000,
             leave_grace_ms: 10_000,
             rate: RateLimit {
@@ -141,6 +139,10 @@ struct Play {
     /// `(turn, conn, hash)` for recent turns.
     /// Votes keyed by the voter's identity token, so they survive a reconnect.
     hashes: Vec<(SeatToken, TurnHash)>,
+    /// Current-turn hashes from connections that check but do not vote.
+    checks: Vec<(ConnId, TurnHash)>,
+    /// Decided hashes of recent turns, for late dissent.
+    canon: Vec<TurnHash>,
     /// Input for `turn + 1`, held until that turn starts: `(conn, seat, frames)`.
     early: Vec<(ConnId, SeatId, crate::Frames)>,
 }
@@ -167,8 +169,8 @@ pub struct RoomCore {
     log: Vec<LogEntry>,
     blobs: Vec<(BlobHash, Vec<u8>)>,
     uploads: Vec<(BlobHash, Vec<u8>)>,
-    /// Counter for token and seed derivation.
-    nonce: u64,
+    /// Every recorded desync: `(turn, connection)`.
+    desyncs: Vec<(Turn, ConnId)>,
 }
 
 impl RoomCore {
@@ -184,7 +186,7 @@ impl RoomCore {
             log: Vec::new(),
             blobs: Vec::new(),
             uploads: Vec::new(),
-            nonce: 0,
+            desyncs: Vec::new(),
         }
     }
 
@@ -224,6 +226,11 @@ impl RoomCore {
         self.conns.is_empty()
     }
 
+    /// Every desync recorded so far: `(turn, connection)` (tech §4.3: always recorded).
+    pub fn desyncs(&self) -> &[(Turn, ConnId)] {
+        &self.desyncs
+    }
+
     /// The deadline of the current turn, if any (ms).
     pub fn deadline(&self) -> Option<u64> {
         match &self.phase {
@@ -237,9 +244,15 @@ impl RoomCore {
 
     /// One raw frame from `from`. Oversized or malformed frames (including unknown tags) close
     /// the connection (tech §4.3). Never panics.
-    pub fn handle_bytes(&mut self, now: u64, from: ConnId, bytes: &[u8]) -> Vec<Out> {
+    pub fn handle_bytes(
+        &mut self,
+        now: u64,
+        from: ConnId,
+        bytes: &[u8],
+        fresh: [u8; 16],
+    ) -> Vec<Out> {
         match decode_client(bytes) {
-            Ok(msg) => self.handle(now, from, msg),
+            Ok(msg) => self.handle(now, from, msg, fresh),
             Err(code) => {
                 let mut out = vec![Out::Send(from, ServerMsg::Error { code }), Out::Close(from)];
                 self.drop_conn(now, from, &mut out);
@@ -249,11 +262,14 @@ impl RoomCore {
     }
 
     /// One decoded message from `from`. Never panics.
-    pub fn handle(&mut self, now: u64, from: ConnId, msg: ClientMsg) -> Vec<Out> {
+    ///
+    /// `fresh` must be unpredictable random bytes; they become the seat token of a new player
+    /// (`Hello`) or the match seed (`Start`).
+    pub fn handle(&mut self, now: u64, from: ConnId, msg: ClientMsg, fresh: [u8; 16]) -> Vec<Out> {
         let mut out = Vec::new();
         let Some(ci) = self.conn_index(from) else {
             if let ClientMsg::Hello { .. } = msg {
-                self.hello(now, from, msg, &mut out);
+                self.hello(now, from, msg, fresh, &mut out);
             } else {
                 err(&mut out, from, ErrorCode::Malformed);
                 out.push(Out::Close(from));
@@ -271,7 +287,7 @@ impl RoomCore {
         self.conns[ci].limited = false;
         match msg {
             ClientMsg::Hello { .. } => err(&mut out, from, ErrorCode::Malformed),
-            ClientMsg::Lobby(op) => self.lobby_op(now, from, op, &mut out),
+            ClientMsg::Lobby(op) => self.lobby_op(now, from, op, fresh, &mut out),
             ClientMsg::Blob {
                 hash,
                 offset,
@@ -381,17 +397,14 @@ impl RoomCore {
         }
     }
 
-    fn derive(&mut self, label: &[u8], now: u64) -> u128 {
-        self.nonce = self.nonce.wrapping_add(1);
-        let mut bytes = Vec::with_capacity(16 + label.len() + 16);
-        bytes.extend_from_slice(&self.cfg.secret);
-        bytes.extend_from_slice(label);
-        bytes.extend_from_slice(&self.nonce.to_le_bytes());
-        bytes.extend_from_slice(&now.to_le_bytes());
-        BlobHash::of(&bytes).0
-    }
-
-    fn hello(&mut self, now: u64, from: ConnId, msg: ClientMsg, out: &mut Vec<Out>) {
+    fn hello(
+        &mut self,
+        now: u64,
+        from: ConnId,
+        msg: ClientMsg,
+        fresh: [u8; 16],
+        out: &mut Vec<Out>,
+    ) {
         let ClientMsg::Hello {
             proto,
             sim_id,
@@ -468,7 +481,7 @@ impl RoomCore {
                     if !matches!(self.phase, Phase::Lobby) {
                         return refuse(out, ErrorCode::InProgress);
                     }
-                    let token = SeatToken(self.derive(b"token", now).to_le_bytes());
+                    let token = SeatToken(fresh);
                     let harness = self.seats.iter().position(|s| {
                         s.s.kind == SeatKind::Bot(BotKind::LlmHarness) && s.token.is_none()
                     });
@@ -633,7 +646,14 @@ impl RoomCore {
     // -----------------------------------------------------------------------------------------
     // Lobby
 
-    fn lobby_op(&mut self, now: u64, from: ConnId, op: LobbyOp, out: &mut Vec<Out>) {
+    fn lobby_op(
+        &mut self,
+        now: u64,
+        from: ConnId,
+        op: LobbyOp,
+        fresh: [u8; 16],
+        out: &mut Vec<Out>,
+    ) {
         if !matches!(self.phase, Phase::Lobby) {
             return err(out, from, ErrorCode::InProgress);
         }
@@ -796,7 +816,7 @@ impl RoomCore {
                     s.s.level_ack = LevelAck::Pending;
                 }
             }
-            LobbyOp::Start => return self.start(now, from, out),
+            LobbyOp::Start => return self.start(now, from, fresh, out),
             LobbyOp::BlobOk(hash) | LobbyOp::BlobBad(hash) => {
                 if self.level != Some(hash) {
                     return; // A stale ack for a previous level.
@@ -816,7 +836,7 @@ impl RoomCore {
         self.broadcast_lobby(out);
     }
 
-    fn start(&mut self, now: u64, from: ConnId, out: &mut Vec<Out>) {
+    fn start(&mut self, now: u64, from: ConnId, fresh: [u8; 16], out: &mut Vec<Out>) {
         let n = self.seats.len();
         let min = if self.config.mode == MatchMode::Sandbox {
             1
@@ -834,7 +854,9 @@ impl RoomCore {
         let Some(level) = self.level.filter(|_| ok) else {
             return err(out, from, ErrorCode::CannotStart);
         };
-        let seed = self.derive(b"seed", now) as u64;
+        let mut seed_bytes = [0u8; 8];
+        seed_bytes.copy_from_slice(&fresh[..8]);
+        let seed = u64::from_le_bytes(seed_bytes);
         let seats = self
             .seats
             .iter()
@@ -857,12 +879,13 @@ impl RoomCore {
         };
         let mut play = Play {
             turn: 0,
-            // Turn 0 goes to seat 0 (F1 assumption, confirmed with the technical designer).
-            active: SeatId(0),
+            active: sim::first_seat(seed, n as u8), // n <= MAX_SEATS
             deadline: None,
             forfeited: false,
             ticks: 0,
             hashes: Vec::new(),
+            checks: Vec::new(),
+            canon: Vec::new(),
             early: Vec::new(),
         };
         play.deadline = self.turn_deadline(now, play.active);
@@ -1004,40 +1027,79 @@ impl RoomCore {
     }
 
     fn turn_hash(&mut self, now: u64, from: ConnId, th: TurnHash, out: &mut Vec<Out>) {
-        // Only seated clients vote.
-        let Some(voter) = self.voter(from) else {
-            return;
-        };
+        let voter = self.voter(from);
         let Phase::Playing(p) = &mut self.phase else {
             return;
         };
-        if th.turn > p.turn || p.turn - th.turn > HASH_TURNS_KEPT {
+        if th.turn > p.turn {
             return;
         }
-        if p.hashes
-            .iter()
-            .any(|(v, h)| *v == voter && h.turn == th.turn)
-        {
+        if th.turn < p.turn {
+            // A late hash for a decided turn: checked against the canonical one.
+            if p.canon.iter().any(|c| c.turn == th.turn && *c != th) {
+                self.eject(from, th.turn, out);
+            }
             return;
         }
-        let disagree = p.hashes.iter().any(|(_, h)| h.turn == th.turn && *h != th);
-        p.hashes.push((voter, th));
-        if disagree {
-            self.phase = Phase::Desynced(th.turn);
-            self.broadcast(&ServerMsg::Desync { turn: th.turn }, out);
-            self.broadcast_lobby(out);
-            return;
+        match voter {
+            Some(voter) => {
+                if p.hashes.iter().any(|(v, _)| *v == voter) {
+                    return;
+                }
+                p.hashes.push((voter, th));
+            }
+            // Spectators, and players whose seats are all out: checked, never counted.
+            None => {
+                if p.checks.iter().any(|(c, _)| *c == from) {
+                    return;
+                }
+                p.checks.push((from, th));
+            }
         }
         self.check_quorum(now, out);
     }
 
-    /// The identity a connection votes as: its token, if it owns a seat.
+    /// The identity a connection votes as: its token, if it owns a seat still in the match.
     fn voter(&self, conn: ConnId) -> Option<SeatToken> {
-        self.owned(conn).next()?;
+        self.seats
+            .iter()
+            .any(|s| s.s.owner == Some(conn) && !s.out)
+            .then_some(())?;
         self.conns[self.conn_index(conn)?].token.clone()
     }
 
-    /// Advances the turn when a strict majority of seated connections agree on its hash.
+    /// A connection's hash disagreed with the canonical one for `turn` (Fable's ruling, tech
+    /// §4.3): it gets `Desync`; its seats leave the match; a spectator is dropped.
+    fn eject(&mut self, conn: ConnId, turn: Turn, out: &mut Vec<Out>) {
+        self.desyncs.push((turn, conn));
+        out.push(Out::Send(conn, ServerMsg::Desync { turn }));
+        let Some(ci) = self.conn_index(conn) else {
+            return;
+        };
+        if self.conns[ci].role == Role::Spectator {
+            out.push(Out::Close(conn));
+            self.conns.remove(ci);
+            return;
+        }
+        for i in 0..self.seats.len() {
+            if self.seats[i].s.owner == Some(conn) && !self.seats[i].out {
+                self.seats[i].out = true;
+                let seat = SeatId(i as u8); // < MAX_SEATS
+                if let Phase::Playing(p) = &mut self.phase
+                    && p.active == seat
+                {
+                    p.forfeited = true;
+                    p.deadline = None;
+                }
+                self.append(LogEntry::Ctl(Ctl::SeatLeft(seat)), out);
+            }
+        }
+    }
+
+    /// Decides the current turn (tech §4.3, Fable's ruling): a strict majority of connected,
+    /// seat-owning identities agreeing on a hash defines the boundary and the next seat, and
+    /// every dissenter is ejected. If disagreement leaves no majority possible, the match ends
+    /// as no-contest.
     fn check_quorum(&mut self, now: u64, out: &mut Vec<Out>) {
         let Phase::Playing(p) = &self.phase else {
             return;
@@ -1046,17 +1108,58 @@ impl RoomCore {
             self.conns.iter().filter_map(|c| self.voter(c.id)).collect();
         seated.sort_by_key(|t| t.0);
         seated.dedup();
-        let votes: Vec<&TurnHash> = p
-            .hashes
-            .iter()
-            .filter(|(c, h)| h.turn == p.turn && seated.contains(c))
-            .map(|(_, h)| h)
-            .collect();
-        if seated.is_empty() || votes.len() * 2 <= seated.len() {
+        let n = seated.len();
+        if n == 0 {
             return;
         }
-        let th = *votes[0];
-        let Some(next) = th.next_seat else {
+        let votes: Vec<(SeatToken, TurnHash)> = p
+            .hashes
+            .iter()
+            .filter(|(v, _)| seated.contains(v))
+            .cloned()
+            .collect();
+        let count = |th: &TurnHash| votes.iter().filter(|(_, h)| h == th).count();
+        let Some((best, best_n)) = votes
+            .iter()
+            .map(|(_, h)| (*h, count(h)))
+            .max_by_key(|&(_, c)| c)
+        else {
+            return;
+        };
+        if best_n * 2 <= n {
+            let split = votes.iter().any(|(_, h)| *h != best);
+            if split && (best_n + (n - votes.len())) * 2 <= n {
+                let turn = p.turn;
+                for (v, _) in &votes {
+                    for c in &self.conns {
+                        if c.token.as_ref() == Some(v) {
+                            self.desyncs.push((turn, c.id));
+                        }
+                    }
+                }
+                self.phase = Phase::Desynced(turn);
+                self.broadcast(&ServerMsg::Desync { turn }, out);
+                self.broadcast_lobby(out);
+            }
+            return;
+        }
+        // Decided. Eject dissenters (voters and checkers).
+        let turn = p.turn;
+        let mut dissent: Vec<ConnId> = self
+            .conns
+            .iter()
+            .filter(|c| {
+                votes
+                    .iter()
+                    .any(|(v, h)| c.token.as_ref() == Some(v) && *h != best)
+            })
+            .map(|c| c.id)
+            .collect();
+        dissent.extend(p.checks.iter().filter(|(_, h)| *h != best).map(|(c, _)| *c));
+        for conn in dissent {
+            self.eject(conn, turn, out);
+        }
+        let Some(next) = best.next_seat else {
             self.phase = Phase::Over;
             self.broadcast_lobby(out);
             return;
@@ -1065,13 +1168,17 @@ impl RoomCore {
         let Phase::Playing(p) = &mut self.phase else {
             return;
         };
-        p.turn = th.turn.wrapping_add(1);
+        p.canon.push(best);
+        if p.canon.len() > HASH_TURNS_KEPT as usize {
+            p.canon.remove(0);
+        }
+        p.turn = turn.wrapping_add(1);
         p.active = next;
         p.deadline = deadline;
         p.forfeited = false;
         p.ticks = 0;
-        let keep_from = p.turn.saturating_sub(HASH_TURNS_KEPT);
-        p.hashes.retain(|(_, h)| h.turn >= keep_from);
+        p.hashes.clear();
+        p.checks.clear();
         let early = std::mem::take(&mut p.early);
         let turn = p.turn;
         for (conn, seat, frames) in early {
