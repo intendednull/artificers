@@ -55,6 +55,13 @@ const IMPACT_MAX: u16 = 20;
 pub(super) const REST_SPEED: Fx = 64;
 /// How far a buried wizard is lifted out of the terrain per tick, at most.
 const UNSTICK_PX: i32 = 24;
+/// Map edges for wizards (QA1 F4, Neon's ruling): `false` = the left and right edges are walls
+/// (only the bottom is the abyss); `true` = walking or flying off a side rings out, as the
+/// bottom does. Bodies always leave through the sides and the bottom; the sky stays open to them.
+pub(super) const SIDE_EDGES_RING_OUT: bool = false;
+/// While the Rising Lava Tide touches a wizard, check this often (ticks) whether it is sealed in
+/// a pocket it cannot fit out of (P2b F1).
+const SEALED_CHECK_TICKS: u32 = 15;
 /// Bodies alive at once (tech §3.4, INV-8).
 pub(super) const MAX_BODIES: usize = 256;
 /// Explosions reach this far beyond their crater radius (half a wizard's height).
@@ -191,8 +198,13 @@ impl Sim {
             .is_some_and(|m| matches!(self.info(m).phase, Phase::Solid | Phase::Powder))
     }
 
-    /// The hitbox at top-left `(px, py)` overlaps no blocking cell.
+    /// The hitbox at top-left `(px, py)` overlaps no blocking cell and stays inside the map's
+    /// bounds for wizards: below the top edge, and between the side edges unless
+    /// [`SIDE_EDGES_RING_OUT`]. Below the bottom edge is open (the abyss).
     pub(super) fn free(&self, px: i32, py: i32) -> bool {
+        if py < 0 || (!SIDE_EDGES_RING_OUT && (px < 0 || px + W > i32::from(self.state.w))) {
+            return false;
+        }
         (py..py + H).all(|y| (px..px + W).all(|x| !self.blocks(x, y)))
     }
 
@@ -233,6 +245,47 @@ impl Sim {
         None
     }
 
+    /// A wizard at `(px, py)` is sealed in: no chain of 1 px moves through free hitbox positions
+    /// (walking, hovering, falling) gets it `UNSTICK_PX` away. If so, the nearest free spot outside
+    /// that pocket (as [`Sim::unstick`]: least sideways first, towards the map centre, then up),
+    /// so a pocket the tide floods is not a death trap (P2b F1). Bounded: a flood fill over at
+    /// most 49 × 49 hitbox positions, then as many probes.
+    fn sealed_escape(&self, px: i32, py: i32) -> Option<(i32, i32)> {
+        const R: i32 = UNSTICK_PX;
+        const SIDE: i32 = 2 * R + 1;
+        let at = |dx: i32, dy: i32| ((dy + R) * SIDE + dx + R) as usize; // |dx|, |dy| ≤ R
+        let mut seen = vec![false; (SIDE * SIDE) as usize];
+        let mut queue = vec![(0i32, 0i32)];
+        seen[at(0, 0)] = true;
+        let mut head = 0;
+        while let Some(&(dx, dy)) = queue.get(head) {
+            head += 1;
+            if dx.abs() == R || dy.abs() == R {
+                return None; // reached the edge of the window: not sealed
+            }
+            for (nx, ny) in [(dx + 1, dy), (dx - 1, dy), (dx, dy + 1), (dx, dy - 1)] {
+                if !seen[at(nx, ny)] && self.free(px + nx, py + ny) {
+                    seen[at(nx, ny)] = true;
+                    queue.push((nx, ny));
+                }
+            }
+        }
+        let grid_w = i32::from(self.state.w);
+        let inward = if px + W / 2 < grid_w / 2 { 1 } else { -1 };
+        for s in 0..R {
+            for dx in [inward * s, -inward * s] {
+                let nx = px + dx;
+                if nx < 0 || nx + W > grid_w {
+                    continue;
+                }
+                if let Some(d) = (0..R).find(|&d| !seen[at(dx, -d)] && self.free(nx, py - d)) {
+                    return Some((nx, py - d));
+                }
+            }
+        }
+        None
+    }
+
     /// The material supporting a hitbox at `(px, py)`: the blocking cell under its centre, else
     /// the first under its bottom edge.
     pub(super) fn support_mat(&self, px: i32, py: i32) -> Option<MatId> {
@@ -261,9 +314,11 @@ impl Sim {
         n
     }
 
+    /// Rung out: wholly below the bottom edge, or (with [`SIDE_EDGES_RING_OUT`]) wholly past a
+    /// side edge. Symmetric: a hitbox rings out once its last column leaves either side.
     fn off_grid(&self, px: i32, py: i32) -> bool {
         let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
-        py >= h || px + W <= 0 || px >= w
+        py >= h || (SIDE_EDGES_RING_OUT && (px + W <= 0 || px >= w))
     }
 
     // -------------------------------------------------------------------- wizards (step 2)
@@ -319,9 +374,10 @@ impl Sim {
                 }
                 // Encased with no room within reach (e.g. under an overhang while a crust sets
                 // through the hitbox): rise through the terrain, `UNSTICK_PX` a tick, until a
-                // free spot is in reach. The sky above the grid is open, so this ends.
+                // free spot is in reach, at most to the top edge (wizards stay below it; at the
+                // edge itself INV-6 reports the wizard rather than it leaving the map).
                 None if self.overlaps_solid(px, py) => {
-                    py -= UNSTICK_PX;
+                    py = (py - UNSTICK_PX).max(0);
                     w.y = (py << 8) | (w.y & 0xFF);
                     w.vy = w.vy.min(0);
                     w.stuck = w.stuck.saturating_add(1);
@@ -661,6 +717,17 @@ impl Sim {
                 status::ignite(&t, &mut w, out);
             }
             status::stain(&t, &mut w, &rates, out);
+            // Sealed in a pocket the tide is flooding: move out of it (P2b F1).
+            if cause == DamageCause::Tide
+                && self.state.tick.is_multiple_of(SEALED_CHECK_TICKS)
+                && let Some((nx, ny)) = self.sealed_escape(px, py)
+            {
+                w.x = (nx << 8) | 0x80;
+                w.y = (ny << 8) | (w.y & 0xFF);
+                w.vx = 0;
+                w.vy = 0;
+                w.fall_top = ny;
+            }
             if hps > 0 {
                 w.contact_acc = w.contact_acc.saturating_add(hps);
                 let dmg = w.contact_acc / 60;

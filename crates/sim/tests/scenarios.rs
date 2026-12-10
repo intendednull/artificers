@@ -877,3 +877,119 @@ fn encased_wizard_rises_out_of_the_rock() {
     assert_eq!(w.pos.y + 7, 230, "standing on the block: {:?}", w.pos);
     assert!(w.grounded);
 }
+
+// ------------------------------------------------------------------------ map edges (QA1 F4)
+
+/// Neon's ruling on F4: the left and right edges are walls for wizards, the same on both sides.
+#[test]
+fn side_edges_are_walls_for_wizards() {
+    for (feet, dir, wall_x) in [(12, buttons::LEFT, 4), (500, buttons::RIGHT, 508)] {
+        let mut sim = sandbox(level(vec![(feet, 286)]));
+        let ev = run(&mut sim, 300, |_| press(dir), |_, _| false);
+        let w = wiz(&sim, 0);
+        assert!(w.alive, "walked into the {dir} edge and lived");
+        assert_eq!(w.pos.x, wall_x, "stopped flush against the edge");
+        assert!(!ev.iter().any(|e| matches!(e, SimEvent::RingOut { .. })));
+        // Hovering into it does not get past it either.
+        run(&mut sim, 200, |_| press(dir | buttons::HOVER), |_, _| false);
+        assert_eq!(wiz(&sim, 0).pos.x, wall_x);
+    }
+}
+
+/// Knockback into a side edge stops there (slam damage at extreme speed, as against any wall).
+#[test]
+fn a_blast_cannot_push_a_wizard_out_through_a_side() {
+    // A dummy 2 px from the right edge takes a flat full-power bomb from 40 px away.
+    let mut sim = sandbox(level(vec![(466, 286)]));
+    run(
+        &mut sim,
+        1,
+        |_| act(Act::Sandbox(SandboxOp::SpawnDummy { x: 506, y: 286 }), 0),
+        |_, _| true,
+    );
+    run(&mut sim, 30, |_| TickInput::default(), |_, _| false);
+    let ev = run(&mut sim, 1, |_| cast(0, 100, 0), |_, _| true);
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::BodySpawned { .. })));
+    let mut max_x = 0;
+    let ev = run(
+        &mut sim,
+        300,
+        |_| TickInput::default(),
+        |s, _| {
+            max_x = max_x.max(wiz(s, 1).pos.x);
+            false
+        },
+    );
+    assert!(
+        ev.iter().any(|e| matches!(
+            e,
+            SimEvent::Damage {
+                wizard: WizardId(1),
+                ..
+            }
+        )),
+        "the bomb hit the dummy"
+    );
+    assert!(wiz(&sim, 1).alive, "no side ring-out");
+    assert_eq!(
+        max_x, 508,
+        "pinned flush against the right edge, never past it"
+    );
+}
+
+/// With no footing at the side edge the wizard still falls into the bottom abyss.
+#[test]
+fn off_the_floor_at_a_side_edge_falls_into_the_abyss() {
+    let mut lv = level(vec![(40, 286)]);
+    set(&mut lv, 0, 287, 20, 287, MatId::AIR);
+    let mut sim = sandbox(lv);
+    let ev = run(
+        &mut sim,
+        600,
+        |_| press(buttons::LEFT),
+        |s, _| !wiz(s, 0).alive,
+    );
+    let at = ev.iter().find_map(|e| match e {
+        SimEvent::RingOut { at, .. } => Some(*at),
+        _ => None,
+    });
+    let at = at.expect("rang out");
+    assert!(at.y >= i32::from(H), "through the bottom: {at:?}");
+    assert!(
+        (0..i32::from(W)).contains(&at.x),
+        "inside the side edges: {at:?}"
+    );
+}
+
+/// Hovering never takes a wizard above the top edge.
+#[test]
+fn hover_stops_at_the_top_edge() {
+    let mut lv = level(vec![(100, 29)]);
+    set(&mut lv, 90, 30, 110, 30, STONE);
+    let mut sim = sandbox(lv);
+    run(&mut sim, 30, |_| TickInput::default(), |_, _| false);
+    let mut top = i32::MAX;
+    run(
+        &mut sim,
+        240,
+        |_| press(buttons::HOVER),
+        |s, _| {
+            top = top.min(wiz(s, 0).pos.y - 7);
+            false
+        },
+    );
+    assert_eq!(top, 0, "reached the top edge and no further");
+}
+
+/// Projectiles leave through the side edges (despawn, no impact); the sky stays open to them.
+#[test]
+fn projectiles_despawn_off_the_side_edges() {
+    let mut sim = sandbox(level(vec![(16, 286)]));
+    run(&mut sim, 30, |_| TickInput::default(), |_, _| false);
+    // Wand 1: spark bolt, flat to the left.
+    let ev = run(&mut sim, 1, |_| cast(1, 100, 32768), |_, _| true);
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::BodySpawned { .. })));
+    let ev = run(&mut sim, 60, |_| TickInput::default(), |_, _| false);
+    assert!(sim.bodies().is_empty(), "the bolt left the map");
+    assert!(!ev.iter().any(|e| matches!(e, SimEvent::Impact { .. })));
+}

@@ -233,8 +233,8 @@ fn decimals_become_fixed_point() {
     );
     let (lava, water) = (mat_id(&t, "Lava"), mat_id(&t, "Water"));
     assert_eq!(t.reactions.get(lava, water).unwrap().p, 32768, "p: 0.50");
-    let bomb = t.modules.iter().find(|m| m.id == "lobbed_bomb").unwrap();
-    assert_eq!(bomb.stats.speed, 1408, "5.5 px/tick * 256");
+    let canister = t.modules.iter().find(|m| m.id == "canister").unwrap();
+    assert_eq!(canister.stats.speed, 1408, "5.5 px/tick * 256");
     let triple = t.modules.iter().find(|m| m.id == "triple_cast").unwrap();
     assert!(
         triple.mods.contains(&StatMod::Spread(3277)),

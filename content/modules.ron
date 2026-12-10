@@ -11,10 +11,10 @@
   Module(id: "canister", kind: Delivery(Lob), pts: 1, mana: 5,
          stats: (damage: 0, speed: 5.5, gravity_pct: 100, wind_pct: 100)),        // inert carrier, no blast (tech N2)
   Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3, mana: 25,
-         stats: (damage: 24, speed: 5.5, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)),
+         stats: (damage: 24, speed: 7.6, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)), // speed TUNE(neon): full-power lob spans ~300 px (P2b, was 5.5)
   Module(id: "flask", kind: Delivery(Flask), pts: 2, mana: 15,
          param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
-         stats: (damage: 6, speed: 5.0, gravity_pct: 100, wind_pct: 100, cells: 90)),
+         stats: (damage: 6, speed: 7.25, gravity_pct: 100, wind_pct: 100, cells: 90)),  // speed TUNE(neon): full-power lob spans ~280 px (P2b, was 5.0)
   Module(id: "material_brush", kind: Delivery(Brush), pts: 2, mana: 18,
          param: Material([Wood, Ice, Crystal, Oil, Water, Gunpowder, Snow, ToxicGas]),
          stats: (damage: 4, speed: 4.0, gravity_pct: 40, wind_pct: 50, cells: 110)),  // 0.7 s stream: duration is code. TUNE(neon)
@@ -37,7 +37,7 @@
          mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(60)]),
   Module(id: "bouncy", kind: Modifier, pts: 1, mana: 5, mods: [Bounces(3)]),
   Module(id: "heavy_mortar", kind: Modifier, pts: 2, mana: 15,
-         mods: [GravityPct(150), CraterPct(135), ImpulsePct(135)]),             // GravityPct TUNE(neon) "steeper arc"
+         mods: [GravityPct(125), CraterPct(135), ImpulsePct(135)]),             // GravityPct TUNE(neon) "steeper arc" (P2b: 150 -> 125, range)
   Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct(70), ImpulsePct(185)]),
   Module(id: "material_trail", kind: Modifier, pts: 2, mana: 12,
          param: Material([Oil, Fire, Gunpowder, Water, Acid]), behaviours: [Trail]),
