@@ -1,0 +1,327 @@
+//! The `bevy_ui` view of the `ui` model (tech §10, track D2).
+//!
+//! - [`core`]: the `ui` shell (stub services for now), what walkers can see, and the
+//!   `window.__brimstroke_ui` bridge's JSON surface.
+//! - [`layout`]: per-screen regions and id rules (data); [`view`]: the generic by-role renderer;
+//!   [`input`]: pointer and keyboard → `UiAction`; [`canvas`]: editor canvas images;
+//!   [`theme`]: `theme.ron` tokens and the OFL fonts.
+//!
+//! Frame order: `PreUpdate` input (against last frame's measured rects) → `Update` clock, then
+//! sync the entity tree to the snapshot → `PostUpdate` (after layout) measure rects into the
+//! core for `bounds`, hit-testing and the bridge.
+
+pub mod canvas;
+pub mod core;
+pub mod input;
+pub mod layout;
+pub mod theme;
+pub mod view;
+
+use std::collections::BTreeMap;
+
+use bevy::camera::ClearColorConfig;
+use bevy::input::InputSystems;
+use bevy::prelude::*;
+use bevy::ui::{ComputedNode, UiGlobalTransform, UiScale, UiSystems};
+use bevy::window::PrimaryWindow;
+use ui::{QaId, Role};
+
+use self::canvas::CanvasImages;
+use self::input::{HitList, UiCapture};
+use self::theme::Theme;
+use self::view::{BaseBorder, Bind, BuildCtx, Hit, Layer, QaTag, UiRoot};
+
+/// Logical design size: the view is laid out for 1280×720 and scaled to the window.
+pub const DESIGN: Vec2 = Vec2::new(1280.0, 720.0);
+
+pub struct UiViewPlugin;
+
+impl Plugin for UiViewPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<HitList>()
+            .init_resource::<UiCapture>()
+            .init_resource::<CanvasImages>()
+            .init_resource::<Synced>()
+            .add_systems(Startup, setup)
+            .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
+            .add_systems(Update, (scale_to_window, clock, sync).chain())
+            .add_systems(
+                PostUpdate,
+                (measure, hover_style).chain().after(UiSystems::PostLayout),
+            );
+    }
+}
+
+/// What the current tree was built from.
+#[derive(Resource, Default)]
+struct Synced {
+    key: String,
+    /// The last modal-free snapshot of the current screen, drawn dimmed behind modals.
+    behind: Option<ui::UiSnapshot>,
+    /// Real milliseconds not yet ticked.
+    carry_ms: f32,
+}
+
+fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
+    commands.insert_resource(Theme::load(&mut fonts));
+    // The UI draws over the world camera (C2 owns order 0) without clearing it.
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 10,
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        IsDefaultUiCamera,
+    ));
+    #[cfg(target_arch = "wasm32")]
+    bridge::install_bridge();
+    core::with(|c| c.synced = false);
+}
+
+/// Integer-ish scale so 1280×720 logical fills the window.
+fn scale_to_window(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
+    let size = Vec2::new(window.width(), window.height());
+    let s = (size / DESIGN).min_element().max(0.5);
+    // Quarter steps keep the pixel fonts crisp.
+    let s = (s * 4.0).floor() / 4.0;
+    if (scale.0 - s).abs() > f32::EPSILON {
+        scale.0 = s;
+    }
+}
+
+/// Real time drives the model unless a walker took the clock (`cmd({manual_clock: true})`).
+fn clock(time: Res<Time>, mut synced: ResMut<Synced>) {
+    let dt = time.delta_secs() * 1000.0;
+    core::with(|c| {
+        if c.manual_clock {
+            synced.carry_ms = 0.0;
+            return;
+        }
+        let total = (synced.carry_ms + dt).min(100.0);
+        let whole = total.floor();
+        synced.carry_ms = total - whole;
+        if whole >= 1.0 {
+            c.tick(whole as u32);
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync(
+    mut commands: Commands,
+    theme: Res<Theme>,
+    mut synced: ResMut<Synced>,
+    mut canvases: ResMut<CanvasImages>,
+    mut images: ResMut<Assets<Image>>,
+    roots: Query<Entity, With<UiRoot>>,
+    tags: Query<(&QaTag, &ComputedNode, &UiGlobalTransform)>,
+    mut texts: Query<(&Bind, &mut Text)>,
+    mut fills: Query<(&Bind, &mut Node), Without<Text>>,
+    scale: Res<UiScale>,
+) {
+    core::with(|c| {
+        let snap = c.shell.snapshot();
+        if snap.open_modals.is_empty() {
+            synced.behind = Some(snap.clone());
+        } else if synced
+            .behind
+            .as_ref()
+            .is_some_and(|b| b.active_screen != snap.active_screen)
+        {
+            synced.behind = None;
+        }
+        let behind = if snap.open_modals.is_empty() {
+            None
+        } else {
+            synced.behind.as_ref()
+        };
+        let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images);
+        let key = view::structure_key(
+            &snap,
+            behind,
+            c.focus.as_ref(),
+            c.open_select.as_ref(),
+            c.generation,
+        );
+        if key == synced.key && !new_image && !roots.is_empty() {
+            view::refresh(&snap, c.focus.as_ref(), &mut texts, &mut fills);
+            return;
+        }
+        // Rects of the last layout, in UI logical px (anchor for the dropdown).
+        let mut ui_rects = BTreeMap::new();
+        for (tag, node, xf) in &tags {
+            let r = rect_of(node, xf);
+            let k = node.inverse_scale_factor;
+            ui_rects.insert(tag.0.clone(), Rect::from_corners(r.min * k, r.max * k));
+        }
+        for e in &roots {
+            commands.entity(e).despawn();
+        }
+        let model = &c.shell.model;
+        let options = |id: &QaId| model.options(id);
+        let ctx = BuildCtx {
+            theme: &theme,
+            focus: c.focus.as_ref(),
+            open_select: c.open_select.as_ref(),
+            ui_rects: &ui_rects,
+            canvases: &canvases,
+            options: &options,
+        };
+        view::build(&mut commands, &ctx, &snap, behind.cloned().as_ref());
+        // The dropdown anchors on last frame's rect; rebuild once more after layout if it was
+        // missing.
+        let anchored = c
+            .open_select
+            .as_ref()
+            .is_none_or(|s| ui_rects.contains_key(s));
+        synced.key = if anchored { key } else { String::new() };
+        c.synced = false;
+        let _ = scale;
+    });
+}
+
+/// Physical-pixel rect of a laid-out node.
+fn rect_of(node: &ComputedNode, xf: &UiGlobalTransform) -> Rect {
+    let (_, _, center) = xf.to_scale_angle_translation();
+    Rect::from_center_size(center, node.size)
+}
+
+fn to_qa_rect(r: Rect) -> ui::Rect {
+    ui::Rect {
+        x: r.min.x.round() as i32,
+        y: r.min.y.round() as i32,
+        w: r.width().round() as i32,
+        h: r.height().round() as i32,
+    }
+}
+
+/// After layout: node bounds (viewport px) and canvas sizes into the core, and the hit list.
+fn measure(
+    window: Single<&Window, With<PrimaryWindow>>,
+    tags: Query<(
+        &QaTag,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &InheritedVisibility,
+    )>,
+    hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&Layer>)>,
+    stack: Res<bevy::ui::UiStack>,
+    mut hit_list: ResMut<HitList>,
+) {
+    let sf = window.scale_factor();
+    let logical = |r: Rect| Rect::from_corners(r.min / sf, r.max / sf);
+    core::with(|c| {
+        let snap = c.shell.snapshot();
+        let mut bounds = BTreeMap::new();
+        let mut sizes = BTreeMap::new();
+        for (tag, node, xf, vis) in &tags {
+            if !vis.get() || node.size.x <= 0.0 {
+                continue;
+            }
+            bounds.insert(tag.0.clone(), to_qa_rect(logical(rect_of(node, xf))));
+            if let Some(n) = snap.nodes.get(&tag.0)
+                && n.role == Role::Canvas
+            {
+                sizes.insert(tag.0.clone(), core::canvas_size(&tag.0, &n.label));
+            }
+        }
+        // Hit list in paint order (UiStack), so later entries are on top.
+        let mut list = Vec::new();
+        let mut opts: BTreeMap<QaId, Vec<core::OptionRect>> = BTreeMap::new();
+        for &e in &stack.uinodes {
+            let Ok((hit, node, xf, layer)) = hits.get(e) else {
+                continue;
+            };
+            if node.size.x <= 0.0 {
+                continue;
+            }
+            let r = logical(rect_of(node, xf));
+            match hit {
+                Hit::Option { select, option }
+                | Hit::Segment {
+                    slider: select,
+                    option,
+                } => {
+                    let enabled = c
+                        .shell
+                        .model
+                        .options(select)
+                        .iter()
+                        .any(|(o, en)| o == option && *en);
+                    opts.entry(select.clone())
+                        .or_default()
+                        .push(core::OptionRect {
+                            label: option.clone(),
+                            enabled,
+                            rect: Some(to_qa_rect(r)),
+                        });
+                }
+                _ => {}
+            }
+            list.push((r, layer.map_or(1, |l| l.0), hit.clone()));
+        }
+        hit_list.0 = list;
+        c.bounds = bounds;
+        c.canvas_sizes = sizes;
+        c.options = opts;
+        c.frame += 1;
+        c.synced = true;
+    });
+}
+
+/// Brass-bright border on the hovered actionable widget.
+fn hover_style(
+    window: Single<&Window, With<PrimaryWindow>>,
+    hit_list: Res<HitList>,
+    mut q: Query<(&Hit, &BaseBorder, &mut BorderColor)>,
+    theme: Res<Theme>,
+) {
+    let under = window
+        .cursor_position()
+        .and_then(|p| hit_list.at(p).map(|(_, h)| h.clone()));
+    for (hit, base, mut border) in &mut q {
+        let want = if Some(hit) == under.as_ref() && !matches!(hit, Hit::Scrim) {
+            theme.brass_bright
+        } else {
+            base.0
+        };
+        if border.top != want {
+            *border = BorderColor::all(want);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod bridge {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(inline_js = r#"
+export function install(name, call) {
+  const c = (m, a) => JSON.parse(call(m, a === undefined ? '' : (typeof a === 'string' ? a : JSON.stringify(a))));
+  window[name] = {
+    snapshot: () => c('snapshot'),
+    view: () => c('view'),
+    act: (a) => c('act', a),
+    check: (e) => c('check', e),
+    settled: () => c('settled'),
+    options: (id) => c('options', id),
+    coverage: () => c('coverage'),
+    cmd: (x) => c('cmd', x),
+  };
+  console.log('ui bridge: window.' + name + ' ready');
+}
+"#)]
+    extern "C" {
+        fn install(name: &str, call: &Closure<dyn FnMut(String, String) -> String>);
+    }
+
+    /// Installs `window.__brimstroke_ui` (tech §5.6, §10.2).
+    pub fn install_bridge() {
+        let call = Closure::<dyn FnMut(String, String) -> String>::new(|m: String, a: String| {
+            super::core::with(|c| c.call(&m, &a))
+        });
+        install(super::core::BRIDGE_GLOBAL, &call);
+        call.forget();
+    }
+}

@@ -18,7 +18,10 @@ Theme(
   fonts: (
     header: "fonts/Jacquard12-Regular.ttf",  // TUNE(neon) OFL pixel blackletter (D2 pick)
     body: "fonts/PixelifySans-Variable.ttf", // TUNE(neon) OFL pixel sans (D2 pick)
-    size: 8,                      // TUNE(neon) logical px
+    size: 8,                      // TUNE(neon) logical px; the view draws body at 2× (16 px)
+    // Neon's guardrails (D2): header font only for display headers, screen/modal titles and
+    // big callouts at 24/36/48 px; body font for buttons, HUD read-outs, inputs at 16 px, with
+    // a 12 px floor for secondary captions. Encoded in client ui_view::theme.
   ),
   frames: [
     // TUNE(neon): frame styles are B1 defaults built from the UA token usage notes.

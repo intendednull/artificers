@@ -1,0 +1,510 @@
+//! Where nodes go (UA Part III "Visual Layout" lines), as data: each screen is a set of regions
+//! and an ordered list of id rules. The renderer is generic by role; this table only decides
+//! region, order and row grouping, so a new node lands somewhere sensible by its id prefix.
+
+use ui::QaId;
+
+/// How a region stacks its children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    Column,
+    Row,
+    /// Row that wraps (card libraries, swatch palettes).
+    Wrap,
+}
+
+/// A region: an absolutely placed box in percent of the 1280×720 logical root.
+#[derive(Clone, Copy, Debug)]
+pub struct Region {
+    pub name: &'static str,
+    /// `left, top, width, height` in percent; a negative height means "fit content".
+    pub rect: [f32; 4],
+    pub flow: Flow,
+    /// Draw a framed panel behind it.
+    pub panel: bool,
+    /// Children are centred on the cross axis.
+    pub center: bool,
+}
+
+const fn r(name: &'static str, rect: [f32; 4], flow: Flow, panel: bool) -> Region {
+    Region {
+        name,
+        rect,
+        flow,
+        panel,
+        center: false,
+    }
+}
+
+const fn rc(name: &'static str, rect: [f32; 4], flow: Flow, panel: bool) -> Region {
+    Region {
+        name,
+        rect,
+        flow,
+        panel,
+        center: true,
+    }
+}
+
+/// `pattern → region`. A pattern ending in `.` matches a prefix, `*` matches anything, anything
+/// else matches exactly. `group` collects family members into one row per trailing index.
+#[derive(Clone, Copy, Debug)]
+pub struct Rule {
+    pub pattern: &'static str,
+    pub region: &'static str,
+    pub group: bool,
+}
+
+const fn p(pattern: &'static str, region: &'static str) -> Rule {
+    Rule {
+        pattern,
+        region,
+        group: false,
+    }
+}
+
+const fn g(pattern: &'static str, region: &'static str) -> Rule {
+    Rule {
+        pattern,
+        region,
+        group: true,
+    }
+}
+
+/// How a screen's root is painted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backdrop {
+    /// Let the world render show through, under a vignette (title, match).
+    World,
+    /// Opaque midnight slate (editors, lobby).
+    Slate,
+    /// Fully transparent (match HUD over the battlefield).
+    Clear,
+}
+
+pub struct ScreenLayout {
+    pub regions: &'static [Region],
+    pub rules: &'static [Rule],
+    /// Region holding the screen's title (its `screen.*` label), and its pixel size.
+    pub header: Option<(&'static str, f32)>,
+    pub backdrop: Backdrop,
+}
+
+/// Every screen and the modal layout share these.
+pub const TOASTS: Region = rc("toasts", [30.0, 84.0, 40.0, -1.0], Flow::Column, false);
+pub const MISC: Region = r("misc", [1.0, 90.0, 60.0, -1.0], Flow::Wrap, false);
+
+const TITLE: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("brand", [6.0, 8.0, 40.0, -1.0], Flow::Column, false),
+        r("rail", [6.0, 26.0, 24.0, -1.0], Flow::Column, true),
+        r("corner", [66.0, 86.0, 32.0, -1.0], Flow::Row, false),
+        r("topright", [86.0, 2.0, 12.0, -1.0], Flow::Row, false),
+    ],
+    rules: &[
+        p("btn.title.quick_duel", "rail"),
+        p("btn.title.create_room", "rail"),
+        p("btn.title.join_room", "rail"),
+        p("btn.title.spellforge", "rail"),
+        p("btn.title.world_canvas", "rail"),
+        p("btn.title.wardrobe", "rail"),
+        p("btn.title.sandbox", "rail"),
+        p("btn.title.settings", "rail"),
+        p("badge.title.", "corner"),
+        p("btn.global.mute", "topright"),
+    ],
+    header: Some(("brand", 48.0)),
+    backdrop: Backdrop::World,
+};
+
+const LOBBY: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("top", [2.0, 2.0, 96.0, -1.0], Flow::Row, true),
+        r("players", [2.0, 14.0, 60.0, -1.0], Flow::Column, true),
+        r("settings", [64.0, 14.0, 34.0, -1.0], Flow::Column, true),
+        r("bottom", [2.0, 84.0, 96.0, -1.0], Flow::Row, true),
+        r("errors", [2.0, 76.0, 60.0, -1.0], Flow::Column, false),
+    ],
+    rules: &[
+        p("badge.lobby.room_code", "top"),
+        p("btn.lobby.copy_link", "top"),
+        p("badge.lobby.transport", "top"),
+        p("badge.lobby.map_syncing", "top"),
+        p("badge.lobby.peer_dropped", "top"),
+        p("list.lobby.players", "players"),
+        g("btn.lobby.team.", "players"),
+        g("select.lobby.spellbook.", "players"),
+        g("badge.lobby.ready.", "players"),
+        g("btn.lobby.kick.", "players"),
+        p("btn.lobby.add_bot", "players"),
+        p("select.lobby.map", "settings"),
+        p("select.lobby.turn_timer", "settings"),
+        p("select.lobby.retreat_timer", "settings"),
+        p("select.lobby.sudden_death", "settings"),
+        p("select.lobby.sd_round", "settings"),
+        p("btn.lobby.open_forge", "bottom"),
+        p("btn.lobby.open_wardrobe", "bottom"),
+        p("btn.lobby.toggle_ready", "bottom"),
+        p("btn.lobby.start_match", "bottom"),
+        p("btn.lobby.leave", "bottom"),
+        p("err.lobby.", "errors"),
+    ],
+    header: Some(("top", 36.0)),
+    backdrop: Backdrop::Slate,
+};
+
+const FORGE: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("top", [1.5, 1.5, 97.0, -1.0], Flow::Row, true),
+        r("books", [1.5, 13.0, 15.0, -1.0], Flow::Column, true),
+        r("wands", [18.0, 13.0, 55.0, -1.0], Flow::Row, false),
+        r("rail", [18.0, 21.0, 55.0, -1.0], Flow::Row, true),
+        r("forge_extra", [18.0, 35.0, 55.0, -1.0], Flow::Wrap, false),
+        r("filters", [18.0, 50.0, 55.0, -1.0], Flow::Row, false),
+        r("library", [18.0, 57.0, 55.0, -1.0], Flow::Wrap, true),
+        r("testbox", [74.5, 13.0, 24.0, -1.0], Flow::Column, true),
+    ],
+    rules: &[
+        p("input.forge.book_name", "top"),
+        p("btn.forge.export", "top"),
+        p("btn.forge.import", "top"),
+        p("btn.forge.save_back", "top"),
+        p("tab.forge.preset.", "books"),
+        p("tab.forge.custom.", "books"),
+        p("tab.forge.wand.", "wands"),
+        p("tab.forge.utility", "wands"),
+        p("slot.forge.module.", "rail"),
+        p("btn.forge.util.", "rail"),
+        p("select.forge.mat_param", "forge_extra"),
+        p("err.forge.", "forge_extra"),
+        p("err.import.", "forge_extra"),
+        p("filter.forge.category.", "filters"),
+        p("card.forge.module.", "library"),
+        p("canvas.forge.testbox", "testbox"),
+        p("btn.forge.testbox_reset", "testbox"),
+        p("meter.forge.", "testbox"),
+        p("readout.forge.", "testbox"),
+    ],
+    header: Some(("top", 36.0)),
+    backdrop: Backdrop::Slate,
+};
+
+const CANVAS: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("top", [1.5, 1.5, 97.0, -1.0], Flow::Row, true),
+        r("tools", [1.5, 13.0, 14.5, -1.0], Flow::Column, true),
+        r("palette", [1.5, 58.0, 14.5, -1.0], Flow::Wrap, true),
+        rc("canvas", [17.5, 13.0, 65.0, 66.0], Flow::Column, false),
+        r("errors", [17.5, 80.0, 65.0, -1.0], Flow::Column, false),
+        r("drawer", [84.0, 13.0, 14.5, -1.0], Flow::Column, true),
+    ],
+    rules: &[
+        p("btn.canvas.undo", "top"),
+        p("btn.canvas.redo", "top"),
+        p("toggle.canvas.mirror_x", "top"),
+        p("btn.canvas.test_physics", "top"),
+        p("btn.canvas.reset_blueprint", "top"),
+        p("badge.canvas.validator", "top"),
+        p("tool.canvas.", "tools"),
+        p("slider.canvas.brush_size", "tools"),
+        p("palette.canvas.mat.", "palette"),
+        p("canvas.canvas.level", "canvas"),
+        p("err.canvas.", "errors"),
+        p("stamp.canvas.prefab.", "drawer"),
+        p("select.canvas.", "drawer"),
+        p("btn.canvas.save", "drawer"),
+        p("btn.canvas.export", "drawer"),
+        p("btn.canvas.import", "drawer"),
+        p("btn.canvas.exit", "drawer"),
+    ],
+    header: Some(("top", 36.0)),
+    backdrop: Backdrop::Slate,
+};
+
+const WARDROBE: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("top", [1.5, 1.5, 97.0, -1.0], Flow::Row, true),
+        r("slots", [1.5, 13.0, 21.0, -1.0], Flow::Column, true),
+        rc("grid", [24.0, 13.0, 46.0, 72.0], Flow::Column, false),
+        r("errors", [24.0, 87.0, 46.0, -1.0], Flow::Column, false),
+        r("side", [71.5, 13.0, 27.0, -1.0], Flow::Column, true),
+        r("palette", [71.5, 52.0, 27.0, -1.0], Flow::Wrap, true),
+    ],
+    rules: &[
+        p("btn.wardrobe.export", "top"),
+        p("btn.wardrobe.import", "top"),
+        p("btn.wardrobe.save_back", "top"),
+        p("tab.wardrobe.slot.", "slots"),
+        p("list.wardrobe.preset.", "slots"),
+        p("canvas.wardrobe.grid", "grid"),
+        p("err.wardrobe.", "errors"),
+        p("toggle.wardrobe.preview_bg", "side"),
+        p("badge.wardrobe.validator", "side"),
+        p("input.wardrobe.", "side"),
+        p("palette.wardrobe.color.", "palette"),
+    ],
+    header: Some(("top", 36.0)),
+    backdrop: Backdrop::Slate,
+};
+
+const HUD: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("world", [0.0, 0.0, 100.0, 100.0], Flow::Column, false),
+        rc("top", [22.0, 1.0, 56.0, -1.0], Flow::Row, true),
+        r("pause", [93.0, 1.0, 6.0, -1.0], Flow::Row, false),
+        r("wizards", [1.0, 1.0, 20.0, -1.0], Flow::Column, true),
+        rc("alerts", [30.0, 12.0, 40.0, -1.0], Flow::Column, false),
+        rc("dock", [18.0, 86.0, 64.0, -1.0], Flow::Row, true),
+        rc("bars", [18.0, 79.0, 64.0, -1.0], Flow::Row, false),
+        r("sandbox", [82.0, 12.0, 17.0, -1.0], Flow::Column, true),
+    ],
+    rules: &[
+        p("canvas.hud.world", "world"),
+        p("hud.banner.turn", "top"),
+        p("hud.phase", "top"),
+        p("hud.timer.turn", "top"),
+        p("hud.round.counter", "top"),
+        p("hud.wind.vane", "top"),
+        p("hud.net.transport", "top"),
+        p("btn.hud.pause", "pause"),
+        g("hud.wizard.", "wizards"),
+        p("badge.hud.", "alerts"),
+        p("hud.toast.callout", "alerts"),
+        p("hud.world.aim_arc", "alerts"),
+        p("hud.dock.wands", "dock"),
+        p("btn.hud.wand.", "dock"),
+        p("btn.hud.utility", "dock"),
+        p("hud.selected_wand", "dock"),
+        p("hud.bar.", "bars"),
+        p("hud.retreat.", "bars"),
+        p("hud.aim.", "bars"),
+        p("hud.sandbox.toolbar", "sandbox"),
+        p("toggle.sandbox.", "sandbox"),
+        p("select.sandbox.", "sandbox"),
+        p("btn.sandbox.", "sandbox"),
+    ],
+    header: None,
+    backdrop: Backdrop::Clear,
+};
+
+// Modals: a centred framed panel, tabs on top, a body column, a footer row of dismiss/confirm
+// buttons (`place_modal`).
+
+/// Button suffixes that belong in a modal's footer.
+const FOOTER: &[&str] = &[
+    "confirm",
+    "cancel",
+    "close",
+    "retry",
+    "rematch",
+    "main_menu",
+];
+
+pub fn screen_layout(screen: &str) -> &'static ScreenLayout {
+    match screen {
+        "screen.lobby_room" => &LOBBY,
+        "screen.spellforge" => &FORGE,
+        "screen.world_canvas" => &CANVAS,
+        "screen.pixel_wardrobe" => &WARDROBE,
+        "screen.match_hud" => &HUD,
+        _ => &TITLE,
+    }
+}
+
+/// Modal panel width in logical px.
+pub fn modal_width(modal: &str) -> f32 {
+    match modal {
+        "modal.settings" => 680.0,
+        "modal.post_match" => 720.0,
+        "modal.share_code" | "modal.import_code" | "modal.p2p_host" | "modal.p2p_join" => 640.0,
+        "modal.confirm_forfeit" | "modal.confirm_discard" => 440.0,
+        _ => 520.0,
+    }
+}
+
+/// Where a node goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub region: &'static str,
+    /// Rule index (spec order), then id.
+    pub order: usize,
+    /// Row key for grouped families (the trailing index).
+    pub row: Option<u16>,
+}
+
+fn matches(pattern: &str, id: &str) -> bool {
+    pattern == "*" || pattern == id || (pattern.ends_with('.') && id.starts_with(pattern))
+}
+
+/// The trailing index of a family member (`btn.lobby.team.3` → 3, `hud.wizard.1.hp` → 1).
+fn family_index(id: &str) -> Option<u16> {
+    id.split('.').find_map(|s| s.parse().ok())
+}
+
+/// Placement of a screen node. `None` for the screen node itself.
+pub fn place_screen(layout: &ScreenLayout, id: &QaId) -> Placement {
+    let s = id.as_str();
+    if s.starts_with("toast.") {
+        return Placement {
+            region: TOASTS.name,
+            order: 0,
+            row: None,
+        };
+    }
+    for (i, rule) in layout.rules.iter().enumerate() {
+        if matches(rule.pattern, s) {
+            return Placement {
+                region: rule.region,
+                order: i,
+                row: if rule.group { family_index(s) } else { None },
+            };
+        }
+    }
+    Placement {
+        region: MISC.name,
+        order: usize::MAX,
+        row: None,
+    }
+}
+
+/// Placement of a node inside a modal.
+pub fn place_modal(id: &QaId) -> Placement {
+    let s = id.as_str();
+    let last = s.rsplit('.').next().unwrap_or("");
+    let (region, order) = if s.starts_with("toast.") {
+        (TOASTS.name, 0)
+    } else if s.starts_with("tab.") {
+        ("tabs", 0)
+    } else if s.starts_with("btn.") && FOOTER.contains(&last) {
+        ("footer", 0)
+    } else {
+        // Body order: read-outs first, then inputs, controls, errors last.
+        let o = match s.split('.').next().unwrap_or("") {
+            "readout" | "badge" | "list" | "panel" => 0,
+            "input" => 1,
+            "select" | "slider" | "toggle" => 2,
+            "btn" => 3,
+            "err" => 4,
+            _ => 5,
+        };
+        ("body", o)
+    };
+    Placement {
+        region,
+        order,
+        row: None,
+    }
+}
+
+/// Numeric-aware id comparison, so `wand.10` sorts after `wand.9`.
+pub fn id_order(a: &str, b: &str) -> core::cmp::Ordering {
+    let mut x = a.split('.');
+    let mut y = b.split('.');
+    loop {
+        match (x.next(), y.next()) {
+            (None, None) => return core::cmp::Ordering::Equal,
+            (None, Some(_)) => return core::cmp::Ordering::Less,
+            (Some(_), None) => return core::cmp::Ordering::Greater,
+            (Some(p), Some(q)) => {
+                let o = match (p.parse::<u32>(), q.parse::<u32>()) {
+                    (Ok(m), Ok(n)) => m.cmp(&n),
+                    _ => p.cmp(q),
+                };
+                if o != core::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use ui::shell::HeadlessShell;
+    use ui::{Role, UiAction};
+
+    /// Every node of every state reachable in a few clicks has a real region (not `misc`), and
+    /// every rule names a region its screen declares.
+    #[test]
+    fn every_reachable_node_is_placed() {
+        for screen in [
+            "screen.title",
+            "screen.lobby_room",
+            "screen.spellforge",
+            "screen.world_canvas",
+            "screen.pixel_wardrobe",
+            "screen.match_hud",
+        ] {
+            let l = screen_layout(screen);
+            for rule in l.rules {
+                assert!(
+                    l.regions.iter().any(|r| r.name == rule.region),
+                    "{screen}: rule {} names missing region {}",
+                    rule.pattern,
+                    rule.region
+                );
+            }
+        }
+        let mut seen = BTreeSet::new();
+        let mut unplaced = BTreeSet::new();
+        let mut frontier = vec![HeadlessShell::stub()];
+        for _ in 0..3 {
+            let mut next = Vec::new();
+            for sh in &frontier {
+                let snap = sh.snapshot();
+                for (id, n) in &snap.nodes {
+                    if !n.enabled || !matches!(n.role, Role::Button | Role::Tab | Role::Toggle) {
+                        continue;
+                    }
+                    let mut c = sh.clone();
+                    c.act(UiAction::Click(id.clone()));
+                    for _ in 0..60 {
+                        c.tick(16);
+                    }
+                    let s = c.snapshot();
+                    let key = format!("{} {:?}", s.active_screen, s.open_modals);
+                    if seen.insert(key) {
+                        let layout = screen_layout(s.active_screen.as_str());
+                        for nid in s.nodes.keys() {
+                            let st = nid.as_str();
+                            if st.starts_with("screen.") || st.starts_with("modal.") {
+                                continue;
+                            }
+                            let pl = if s.open_modals.is_empty() {
+                                place_screen(layout, nid)
+                            } else {
+                                place_modal(nid)
+                            };
+                            if pl.region == MISC.name {
+                                unplaced.insert(nid.to_string());
+                            }
+                        }
+                        next.push(c);
+                    }
+                }
+            }
+            frontier = next;
+        }
+        assert!(seen.len() > 15, "explored only {} states", seen.len());
+        assert!(unplaced.is_empty(), "nodes with no region: {unplaced:?}");
+    }
+
+    #[test]
+    fn rules_match_and_group() {
+        let id = QaId::parse("btn.lobby.team.3").unwrap();
+        let pl = place_screen(&LOBBY, &id);
+        assert_eq!((pl.region, pl.row), ("players", Some(3)));
+        let hp = QaId::parse("hud.wizard.1.hp").unwrap();
+        assert_eq!(place_screen(&HUD, &hp).row, Some(1));
+        let c = QaId::parse("btn.create.confirm").unwrap();
+        assert_eq!(place_modal(&c).region, "footer");
+        let g = QaId::parse("btn.p2p.generate_invite").unwrap();
+        assert_eq!(place_modal(&g).region, "body");
+        assert_eq!(
+            id_order("tab.forge.wand.10", "tab.forge.wand.9"),
+            core::cmp::Ordering::Greater
+        );
+    }
+}

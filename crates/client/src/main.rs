@@ -10,6 +10,7 @@
 mod bench;
 mod churn;
 mod palette;
+mod ui_view;
 mod world_render;
 
 use std::time::Duration;
@@ -69,6 +70,9 @@ fn main() {
             }),
             ..default()
         }));
+    }
+    if !cfg.headless && !cfg.bench {
+        app.add_plugins(ui_view::UiViewPlugin);
     }
     app.add_plugins((WorldRenderPlugin, BenchPlugin))
         .add_systems(Startup, setup)
