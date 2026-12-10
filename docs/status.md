@@ -28,7 +28,7 @@ PM-maintained. Newest state at the top of each section.
 | D2 bevy_ui view + theme + browser bridge/walker | `a7715d3e-000e-44e4-b806-21a5f5e50fd0` | `../spellpaint-d2` / `d2-ui-view` |
 | A3 spell compiler + statuses + golden replays | `7c56c54c-2b8e-405b-aeb1-786f7a26ebe5` | **merged 272baf7** (handoff: `docs/handoff/a3-spells.md`) |
 | E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | **merged** (handoff: `docs/handoff/e1-agent.md`) |
-| C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | `../spellpaint-c3` / `c3-light-juice` |
+| C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | **merged 49fdcc7** (handoff: `docs/handoff/c3-light-juice.md`) |
 | G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged 2be1431** (handoff: `docs/handoff/g2-webaudio.md`) |
 | A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | `../spellpaint-a4` / `a4-sim-fixes` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
