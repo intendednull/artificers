@@ -7,13 +7,12 @@
 # is read from TOKEN_PATH (a file outside the repo, not world-readable) and handed to flyctl
 # only; the user-wide flyctl login is never used. Nothing runs without --i-have-the-gate, which
 # asserts that the Concierge and the operator have approved this deploy (the gate in
-# docs/deploy-conventions.md). --dry-run stages the artefacts and prints the flyctl command
-# without contacting Fly.
+# docs/deploy-conventions.md). --dry-run (allowed without the gate) stages the artefacts and
+# prints the flyctl commands without contacting Fly or reading the token.
 #
-# Prebuilt inputs (built in the Nix shell, never in the image):
-#   RELAY_BIN  default target/x86_64-unknown-linux-musl/release/relay
-#              (cargo build --release -p relay --target x86_64-unknown-linux-musl)
-#   DIST       default dist   (trunk build --release --cargo-profile web, then brotli)
+# Artefacts are built in the Nix shell, never in the image: scripts/stage-deploy.sh --stage-only
+# (static musl relay + release web build with .br siblings into deploy/stage/). Verify the image
+# locally first with scripts/stage-deploy.sh --smoke.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,12 +24,12 @@ while [[ $# -gt 0 ]]; do
     --token-path) token_path=${2:?}; shift 2 ;;
     --i-have-the-gate) gate=1; shift ;;
     --dry-run) dry=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "deploy: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 
-if [[ -z $gate ]]; then
+if [[ -z $gate && -z $dry ]]; then
   echo "deploy: refusing: the deploy gate (docs/deploy-conventions.md) needs Concierge and" >&2
   echo "        operator approval; pass --i-have-the-gate only once it is open." >&2
   exit 3
@@ -42,32 +41,27 @@ missing=()
 if [[ ${#missing[@]} -gt 0 ]]; then
   echo "deploy: missing ${missing[*]}" >&2; exit 2
 fi
-if [[ ! -r $token_path ]]; then
-  echo "deploy: token file $token_path is not readable" >&2; exit 2
+if [[ -z $dry ]]; then
+  if [[ ! -r $token_path ]]; then
+    echo "deploy: token file $token_path is not readable" >&2; exit 2
+  fi
+  if [[ ! $(stat -L -c %a "$token_path") =~ ^[0-7]?[0-7]00$ ]]; then
+    echo "deploy: token file $token_path is readable by group or others; chmod 600 it" >&2
+    exit 2
+  fi
+  case $(realpath "$token_path") in
+    "$(pwd)"/*) echo "deploy: token file must live outside the repo" >&2; exit 2 ;;
+  esac
 fi
-if [[ $(stat -c %a "$token_path") =~ [0-7][0-7][1-7]$ ]]; then
-  echo "deploy: token file $token_path is world-accessible; chmod 600 it" >&2; exit 2
-fi
-case $(realpath "$token_path") in
-  "$(pwd)"/*) echo "deploy: token file must live outside the repo" >&2; exit 2 ;;
-esac
 
-relay_bin=${RELAY_BIN:-target/x86_64-unknown-linux-musl/release/relay}
-dist=${DIST:-dist}
-[[ -x $relay_bin ]] || { echo "deploy: no relay binary at $relay_bin" >&2; exit 2; }
-[[ -f $dist/index.html ]] || { echo "deploy: no web build at $dist/" >&2; exit 2; }
-
-stage=deploy/stage
-rm -rf "$stage"
-mkdir -p "$stage"
-cp "$relay_bin" "$stage/relay"
-cp -r "$dist" "$stage/dist"
-echo "deploy: staged $(du -sh "$stage" | cut -f1) in $stage (org $org, app $app)"
+scripts/stage-deploy.sh --stage-only
+echo "deploy: staged for org $org, app $app"
 
 cmd=(flyctl deploy deploy --app "$app" --config deploy/fly.toml --dockerfile deploy/Dockerfile
      --remote-only --strategy rolling)
 if [[ -n $dry ]]; then
-  echo "deploy: dry run; would check that $app belongs to $org, then run:"
+  [[ -n $gate ]] && g=asserted || g="not asserted"
+  echo "deploy: dry run (gate $g); would check that $app belongs to $org, then run:"
   echo "  FLY_API_TOKEN=\"\$(cat $token_path)\" ${cmd[*]}"
   exit 0
 fi
