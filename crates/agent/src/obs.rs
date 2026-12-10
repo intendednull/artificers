@@ -113,6 +113,9 @@ pub struct WizardObs {
     pub grounded: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub stains: BTreeMap<String, u8>,
+    /// Active statuses (A3: a stain at or above its status threshold), e.g. `Burning`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub status: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub standing_on: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -361,6 +364,18 @@ fn wizard_obs(
         knocked_out: !alive,
         grounded: w.grounded,
         stains,
+        status: sim
+            .tables()
+            .statuses
+            .iter()
+            .filter(|p| {
+                p.threshold > 0
+                    && w.stains
+                        .get(p.kind as usize)
+                        .is_some_and(|&g| g >= p.threshold)
+            })
+            .map(|p| format!("{:?}", p.kind))
+            .collect(),
         standing_on: w.standing_on.map(|m| mat_name(sim, m)),
         walk_room: (you && alive && w.grounded).then(|| WalkRoom {
             left: walk_room(sim, w, -1, 64),
