@@ -62,7 +62,7 @@ layer 4   harness        client
 | Crate | May depend on | Must not depend on |
 | :--- | :--- | :--- |
 | `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
-| `content` | `sim`, `serde`, `ron`, `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
+| `content` | `sim`, `serde`, `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
 | `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
 | `net` | `proto`; native: `tokio`, `tokio-tungstenite`; wasm: `web-sys` | Bevy, `sim` |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
@@ -233,7 +233,7 @@ The 640×360 arena has 56 % more cells; it ships only if the worst-case tick sta
 
 ## 3. Data-driven schemas
 
-Authoring format is RON under `content/`. The `content` crate parses it, validates it and compiles it to integer `Tables`; `content_hash` is the hash of the compiled tables. Decimal literals (probabilities, multipliers) are converted to fixed-point once at load, never inside the sim. Native builds hot-reload content in the sandbox.
+Authoring format is RON under `content/`. The `content` crate parses it, validates it and compiles it to integer `Tables` (the type is defined in `sim`, which consumes it, and re-exported by `content`); `content_hash` is the hash of the compiled tables. Decimal literals (probabilities, multipliers) are converted to fixed-point once at load, never inside the sim. Native builds hot-reload content in the sandbox.
 
 ### 3.1 Materials
 
@@ -324,7 +324,7 @@ All codecs and validators live in `content`, pure and shared by client and CLI.
 | **Prefab stamp** | Same PNG form, index 255 = "leave untouched" | same | < 1 KB |
 | **Skin** | PNG sheet (32×32) with chunk `spSk`, or share code | four indexed bitmaps (hat 16×10, robe 12×12, wand 10×4, tombstone 12×14) at 4 bits/px + 16-colour palette + 32-char epitaph | ~350 B |
 | **Spellbook** | Share code | §3.4 | ~40 B |
-| **Replay** | `.sprp` | `postcard{sim_id, MatchInit, log entries, turn hashes}` | 50–300 KB |
+| **Replay** | `.sprp` | `postcard{sim_id, MatchStart, referenced blobs, log entries, turn hashes}` (§4.4), so a replay starts through the same resolve step as a live match | 50–300 KB |
 
 - A level PNG opens in any image viewer and can be painted in any pixel editor that preserves palettes. Levels contain materials only; per-pixel custom colours are not supported (the polish shader and `shade` provide the look).
 - Level metadata: `{format, title, author, theme, gravity_pct, wind_profile, sudden_death, spawns: [[x, y]]}`. Validation implements CD §4.2 exactly.
@@ -358,7 +358,7 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 
 ### 4.2 Lockstep with a turn leader
 
-- The canonical match is an ordered **log**: `Start(MatchInit)`, then `Input{seat, turn, frames}` and `Ctl` entries. The sequencer assigns order; everyone applies entries in that order.
+- The canonical match is an ordered **log**: `Start(MatchStart)` (§4.4), then `Input{seat, turn, frames}` and `Ctl` entries. The sequencer assigns order; everyone applies entries in that order.
 - `Lockstep` loop: ask `sim.needs()`. If `Nothing`, tick. If `Input(seat)`, take the next frame from the log for that seat and turn, or wait. Frames from the wrong seat or a finished turn are discarded by every peer identically.
 - The **active client** simulates its own inputs immediately and sends them in batches of four ticks (15 messages per second, run-length encoded, typically under 20 bytes each). Observers buffer two ticks and trail by network delay. Handoff slack is absorbed by `TurnResolve` + `TurnIntro` and by catch-up.
 - Wall-clock time never enters the sim. A slow active machine slows that turn for everyone, bounded by the deadline below.
@@ -384,8 +384,17 @@ One binary frame per message: `[tag: u8][postcard body]`. `Hello` carries `proto
 | Client → sequencer | `Hello{proto, sim_id, room, token, name, role, resume_seq}`, `Lobby(op)`, `Blob{hash, offset, bytes}`, `Input{turn, frames}`, `TurnHash{..}`, `Ephemeral(bytes)`, `Ping` |
 | Sequencer → client | `Welcome{seat, lobby, log_from}`, `LobbyState`, `Blob{..}`, `Log{seq, entry}`, `Ephemeral{from, bytes}`, `Desync{turn}`, `Draining`, `Error{code}`, `Pong` |
 
-- Lobby: seats, ready flags, `MatchConfig`, each seat's spellbook and skin, the host's level. Blobs are content-addressed and capped; the room forwards them to joiners. When all are ready the sequencer emits `Start(MatchInit)` with a seed it draws.
-- Peers validate `MatchInit` themselves (level rules, spellbook budgets). An invalid loadout is replaced by the default spellbook deterministically.
+- Lobby: seats, ready flags, `MatchConfig`, each seat's spellbook and skin, the host's level. Blobs (level, skins) are content-addressed by `BlobHash` (`xxh3_128` of the canonical bytes) and capped; the room checks the hash on upload and forwards blobs to joiners. Each client decodes and validates the level blob when it arrives and reports `Lobby(BlobOk(hash))` or `Lobby(BlobBad(hash))`; this is what clears `badge.lobby.map_syncing`.
+- **The sequencer never sees decoded content.** When all seats are ready and have acknowledged the level, it emits
+
+  ```rust
+  LogEntry::Start(MatchStart { seed, config: MatchConfig, level: BlobHash,
+                               seats: Vec<SeatStart { team, wizards, spellbook, tombstone: TombstoneMask, skin: Option<BlobHash> }> })
+  ```
+
+  with a seed it draws. This is small (well under the 4 KB cap) and needs nothing from `content`.
+- **Each peer resolves it:** `content::resolve(&MatchStart, &blobs, &tables) -> Result<sim::MatchInit, ResolveError>` decodes the level into cells and spawns, validates level rules and spellbook budgets, and replaces an invalid loadout with the default spellbook deterministically. `sim::MatchInit` (decoded cells, about 147 KB at 512×288) is the sim's input and never travels. Local matches, the harness and replays build a `MatchStart` plus blobs and go through the same function, so there is one start path.
+- A resolve failure after `Start` can only mean a peer acknowledged a level it could not decode; that peer reports a desync and leaves.
 - `Ephemeral` (emotes, chat, cursor) is fanned out but not logged and cannot affect the sim.
 
 ### 4.5 Fly.io relay
@@ -636,9 +645,9 @@ One serial scaffold step, then independent tracks in separate worktrees, then in
 
 **U0. Scaffold (serial, one implementer, first).** Flake, toolchain pin, workspace with all nine crates created and their dependencies declared, lints, CI skeleton. U0 also lands the **shared contract types as compiling stubs**, because they are what lets the tracks run in parallel:
 
-- `sim`: `Cell`, `TickInput`, `Act`, `MatchInit`, `MatchConfig`, `SimEvent`, `TickStats`, `Needs`, the `Sim` method signatures of §2.3, and a trivial sim that passes INV-1 and INV-2.
-- `content`: the schema structs of §3 and `Tables`.
-- `proto`: message and log-entry enums of §4.4.
+- `sim`: `Cell`, `TickInput`, `Act`, `MatchInit`, `MatchConfig`, the spellbook wire types, `TombstoneMask`, `Tables`, `SimEvent`, `TickStats`, `Needs`, the `Sim` method signatures of §2.3, and a trivial sim that passes INV-1 and INV-2.
+- `content`: the schema structs of §3, the table compiler's signature and `resolve`.
+- `proto`: message and log-entry enums of §4.4, including `MatchStart` and `BlobHash`.
 - `ui`: `UiSnapshot`, `UiNode`, `UiAction`, `UiEffect` and the id registry of §10.
 
 After U0, **adding or upgrading a dependency is a serialised change** made on the main line and merged into the tracks, so `Cargo.lock` and `flake.lock` never conflict between worktrees.
