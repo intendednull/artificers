@@ -1,0 +1,10 @@
+// Swift utilities, the Q slot (CD §3.3 D). range: reach or size in px, per kind.
+// The wire form has no material slot for the swift utility, so the two bridges are two rows.
+[
+  Utility(id: "blink_step",     kind: Blink,   mana: 20, cooldown_turns: 2, range: 75),
+  Utility(id: "bridge_wood",    kind: Bridge,  mana: 15, cooldown_turns: 2, range: 38, material: Wood),  // 38 x 5 px plank
+  Utility(id: "bridge_ice",     kind: Bridge,  mana: 15, cooldown_turns: 2, range: 38, material: Ice),
+  Utility(id: "vine_grapple",   kind: Grapple, mana: 15, cooldown_turns: 2, range: 105),
+  Utility(id: "gust_wave",      kind: Gust,    mana: 10, cooldown_turns: 1, range: 70),
+  Utility(id: "cleanse_splash", kind: Cleanse, mana: 10, cooldown_turns: 2, range: 30),  // 30 Water cells
+]

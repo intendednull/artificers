@@ -1,0 +1,79 @@
+// Reactions (tech §3.2, CD §2.2). Entry (a, b) applies when a cell of `a` samples a neighbour `b`.
+// Every non-air awake cell samples, solids included. Important pairs are written from both sides
+// so a short-lived flame still lights the fuel before it dies.
+// Tag rules expand to every material with the tag; two rules for the same ordered pair is a
+// content error. BURNING / CHARGED cells also match as Fire / Electricity (flags.ron, tech §2.3).
+// A `*_becomes` matched through a stand-in clears the flag instead, so water douses burning wood.
+//
+// Phase 1 probabilities follow A1's fixture-tested stub (tests/ca). All are TUNE(neon).
+[
+  // ------------------------------------------------------------ Acid (budget -1 per bite)
+  Reaction(a: Mat(Acid), b: Mat(Stone), p: 0.01, a_aux: -1, b_becomes: Air, sfx: acid),        // "eroded slowly"
+  Reaction(a: Mat(Acid), b: Mat(Dirt),  p: 0.06, a_aux: -1, b_becomes: Air, sfx: acid),
+  Reaction(a: Mat(Acid), b: Mat(Wood),  p: 0.06, a_aux: -1, b_becomes: Air, spawn: [(Smoke, Above, 0.2)], sfx: acid),
+  Reaction(a: Mat(Acid), b: Mat(Ice),   p: 0.10, a_aux: -1, b_becomes: Water, sfx: acid),
+  Reaction(a: Mat(Acid), b: Mat(Metal), p: 0.20, a_aux: -1, b_becomes: ToxicGas, sfx: acid),   // "Gas Chamber"
+
+  // ------------------------------------------------------------ Lava and water
+  Reaction(a: Mat(Lava),  b: Mat(Water), p: 0.50, a_becomes: Stone, b_becomes: Steam, sfx: quench),
+  Reaction(a: Mat(Water), b: Mat(Lava),  p: 0.50, a_becomes: Steam, b_becomes: Stone, sfx: quench),
+
+  // ------------------------------------------------------------ Water douses fire
+  // (and, through the BURNING stand-in, burning wood, oil, shrooms, brimstone)
+  Reaction(a: Mat(Water), b: Mat(Fire),  p: 0.50, b_becomes: Air, spawn: [(Steam, Adjacent, 0.3)], sfx: quench),
+  Reaction(a: Mat(Fire),  b: Mat(Water), p: 0.50, a_becomes: Steam, sfx: quench),
+  Reaction(a: Mat(Ember), b: Mat(Water), p: 0.50, a_becomes: Ash, sfx: quench),                   // CD: embers cool to Ash
+  Reaction(a: Mat(Fire),  b: Mat(Snow),  p: 0.50, a_becomes: Air, b_becomes: Water, sfx: quench),
+
+  // ------------------------------------------------------------ Ignition: fuel side
+  Reaction(a: Mat(Wood),         b: Tag(Igniter), p: 0.03, a_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Oil),          b: Tag(Igniter), p: 0.25, a_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(BouncyShroom), b: Tag(Igniter), p: 0.01, a_flag: Set(BURNING), sfx: fire),   // "under sustained heat"
+  Reaction(a: Mat(Brimstone),    b: Tag(Igniter), p: 0.25, a_flag: Set(BURNING), sfx: fire),
+
+  // ------------------------------------------------------------ Ignition: igniter side
+  // Through the BURNING stand-in this is also how fire runs along a beam.
+  Reaction(a: Mat(Fire),  b: Mat(Wood),         p: 0.30, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Ember), b: Mat(Wood),         p: 0.10, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Lava),  b: Mat(Wood),         p: 0.20, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Fire),  b: Mat(Oil),          p: 1.00, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Ember), b: Mat(Oil),          p: 0.50, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Lava),  b: Mat(Oil),          p: 1.00, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Fire),  b: Mat(BouncyShroom), p: 0.05, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Fire),  b: Mat(Brimstone),    p: 0.50, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Lava),  b: Mat(Brimstone),    p: 0.50, b_flag: Set(BURNING), sfx: fire),
+
+  // ------------------------------------------------------------ Melting
+  Reaction(a: Mat(Ice),   b: Mat(Fire),  p: 0.08, a_becomes: Water, sfx: quench),
+  Reaction(a: Mat(Ice),   b: Mat(Ember), p: 0.04, a_becomes: Water, sfx: quench),
+  Reaction(a: Mat(Ice),   b: Mat(Lava),  p: 0.30, a_becomes: Water, sfx: quench),
+  Reaction(a: Mat(Snow),  b: Mat(Ember), p: 0.10, a_becomes: Water, sfx: quench),
+  Reaction(a: Mat(Snow),  b: Mat(Lava),  p: 0.50, a_becomes: Water, sfx: quench),
+  Reaction(a: Mat(Steam), b: Mat(Ice),   p: 0.10, a_becomes: Water),                                // condenses on ice
+
+  // ------------------------------------------------------------ Gunpowder chain (both sides)
+  Reaction(a: Mat(Gunpowder),   b: Tag(Igniter),     p: 1.00, a_becomes: Air, effect: Explode("gunpowder_cell"), sfx: gunpowder),
+  Reaction(a: Mat(Gunpowder),   b: Mat(Electricity), p: 1.00, a_becomes: Air, effect: Explode("gunpowder_cell"), sfx: gunpowder),
+  Reaction(a: Mat(Fire),        b: Mat(Gunpowder),   p: 1.00, b_becomes: Air, effect: Explode("gunpowder_cell"), sfx: gunpowder),
+  Reaction(a: Mat(Ember),       b: Mat(Gunpowder),   p: 1.00, b_becomes: Air, effect: Explode("gunpowder_cell"), sfx: gunpowder),
+  Reaction(a: Mat(Lava),        b: Mat(Gunpowder),   p: 1.00, b_becomes: Air, effect: Explode("gunpowder_cell"), sfx: gunpowder),
+  Reaction(a: Mat(Electricity), b: Mat(Gunpowder),   p: 1.00, b_becomes: Air, effect: Explode("gunpowder_cell"), sfx: gunpowder),
+
+  // ------------------------------------------------------------ Electricity floods conductors (both sides)
+  // Conduct is never queued through the CHARGED stand-in; only real Electricity seeds a flood
+  // (radius 90 px, <= 4096 cells: code).
+  Reaction(a: Mat(Electricity), b: Tag(Conductive),  p: 1.00, effect: Conduct, sfx: electric),
+  Reaction(a: Tag(Conductive),  b: Mat(Electricity), p: 1.00, effect: Conduct, sfx: electric),
+
+  // ------------------------------------------------------------ Fuel-air flashes (Phase 2 gases; ToxicGas is bound by Vial)
+  Reaction(a: Mat(ToxicGas), b: Tag(Igniter),     p: 1.00, effect: FlashFill("gas_flash"), sfx: gas_flash),
+  Reaction(a: Mat(ToxicGas), b: Mat(Electricity), p: 1.00, effect: FlashFill("gas_flash"), sfx: gas_flash),
+  Reaction(a: Mat(OilVapor), b: Tag(Igniter),     p: 1.00, effect: FlashFill("gas_flash"), sfx: gas_flash),
+  Reaction(a: Mat(OilVapor), b: Mat(Electricity), p: 1.00, effect: FlashFill("gas_flash"), sfx: gas_flash),
+
+  // ------------------------------------------------------------ Other Phase 2 materials the Phase 1 books bind
+  Reaction(a: Mat(Slime),     b: Mat(ArcaneFlux),  p: 1.00, a_becomes: Air, effect: Explode("slime_flux"), sfx: slime_flux),
+  Reaction(a: Mat(Slime),     b: Mat(Electricity), p: 1.00, a_becomes: Air, effect: Explode("slime_flux"), sfx: slime_flux),
+  Reaction(a: Mat(Brimstone), b: Mat(Water),       p: 0.10, spawn: [(Steam, Above, 0.5)], sfx: quench),  // "hisses violently"
+  Reaction(a: Mat(Sand),      b: Mat(Lava),        p: 0.02, a_becomes: Crystal),                         // "Glassblower"
+]

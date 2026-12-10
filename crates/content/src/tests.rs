@@ -1,0 +1,396 @@
+//! Tests over the shipped `content/` and the compiler's validation.
+
+use sim::tables::{AuxRole, CalamityProps, ReactionEffect, StatMod, StatusKind};
+use sim::{Calamity, MatId, validate_spellbook};
+
+use crate::schema::{Aux, ContentSet, Name, Tag};
+use crate::{ContentError, Files, builtin, compile, load, load_presentation, spellbooks};
+
+fn shipped() -> ContentSet {
+    load(&builtin::files()).unwrap_or_else(|e| panic!("{e:#?}"))
+}
+
+fn mat_id(t: &sim::Tables, name: &str) -> MatId {
+    MatId(t.materials.iter().position(|m| m.name == name).unwrap() as u8)
+}
+
+fn errors_of(set: &ContentSet) -> Vec<ContentError> {
+    compile(set).expect_err("content should be rejected")
+}
+
+fn has(errors: &[ContentError], pred: impl Fn(&ContentError) -> bool) -> bool {
+    errors.iter().any(pred)
+}
+
+// --------------------------------------------------------------------------------- shipped data
+
+#[test]
+fn shipped_content_loads_and_compiles() {
+    let set = shipped();
+    let t = compile(&set).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(t.materials.len(), 28);
+    assert_ne!(t.content_hash, 0);
+    assert_eq!(t.content_hash, t.compute_content_hash());
+    assert_eq!(t.statuses.len(), 9);
+    for (i, s) in t.statuses.iter().enumerate() {
+        assert_eq!(s.kind as usize, i, "statuses indexed by StatusKind");
+    }
+}
+
+#[test]
+fn shipped_presentation_loads() {
+    let set = shipped();
+    let p = load_presentation(&builtin::files(), &set).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(p.theme.color("noir.void"), Some("#090A0F"));
+    assert_eq!(p.render.player_colors.len(), 6);
+    // Every sfx class has a patch of the same name.
+    for class in &set.sfx_classes {
+        assert!(
+            p.audio.patches.iter().any(|pa| &pa.name == class),
+            "no patch for sfx class {class}"
+        );
+    }
+}
+
+#[test]
+fn the_17_phase1_materials_have_their_cd_ids() {
+    let t = compile(&shipped()).unwrap();
+    let phase1 = [
+        (0, "Air"),
+        (1, "Bedrock"),
+        (2, "Stone"),
+        (3, "Dirt"),
+        (4, "Wood"),
+        (5, "Metal"),
+        (6, "Ice"),
+        (10, "Gunpowder"),
+        (11, "Ember"),
+        (15, "Water"),
+        (16, "Oil"),
+        (17, "Acid"),
+        (18, "Lava"),
+        (22, "Smoke"),
+        (23, "Steam"),
+        (26, "Fire"),
+        (27, "Electricity"),
+    ];
+    for (id, name) in phase1 {
+        assert_eq!(t.materials[id].name, name);
+    }
+    // The glyphs the CA fixtures (tests/ca) use.
+    for (name, g) in [
+        ("Air", b'.'),
+        ("Bedrock", b'B'),
+        ("Stone", b'#'),
+        ("Dirt", b'd'),
+        ("Wood", b'w'),
+        ("Metal", b'm'),
+        ("Ice", b'i'),
+        ("Gunpowder", b'g'),
+        ("Ember", b'*'),
+        ("Water", b'~'),
+        ("Oil", b'o'),
+        ("Acid", b'a'),
+        ("Lava", b'L'),
+        ("Smoke", b's'),
+        ("Steam", b'^'),
+        ("Fire", b'f'),
+        ("Electricity", b'e'),
+    ] {
+        assert_eq!(
+            t.materials[usize::from(mat_id(&t, name).0)].glyph,
+            g,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn every_shipped_spellbook_validates_with_cd_costs() {
+    let set = shipped();
+    let t = compile(&set).unwrap();
+    let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
+    // CD §3.4: (book, total pts, [(pts, mana); 4]).
+    let expected = [
+        ("Ignis", 19, [(3, 22), (3, 20), (9, 65), (4, 33)]),
+        ("Vial", 15, [(2, 15), (5, 33), (6, 40), (2, 15)]),
+        ("Volta", 23, [(5, 35), (5, 40), (3, 22), (10, 75)]),
+    ];
+    assert_eq!(books.len(), expected.len());
+    for (book, (name, total, wands)) in books.iter().zip(expected) {
+        assert_eq!(book.name, name);
+        let costs = validate_spellbook(&t, book).unwrap();
+        let got: Vec<(u16, u16)> = costs.iter().map(|c| (c.pts, c.mana)).collect();
+        assert_eq!(got, wands.to_vec(), "{name} wand costs");
+        assert_eq!(
+            costs.iter().map(|c| c.pts).sum::<u16>(),
+            total,
+            "{name} total"
+        );
+    }
+    assert_eq!(t.default_spellbook.name, "Ignis");
+    assert_eq!(t.default_spellbook, books[0]);
+}
+
+#[test]
+fn decimals_become_fixed_point() {
+    let t = compile(&shipped()).unwrap();
+    let (gp, ign) = (mat_id(&t, "Gunpowder"), mat_id(&t, "Fire"));
+    assert_eq!(
+        t.reactions.get(gp, ign).unwrap().p,
+        65535,
+        "p: 1.00 is certain"
+    );
+    let (lava, water) = (mat_id(&t, "Lava"), mat_id(&t, "Water"));
+    assert_eq!(t.reactions.get(lava, water).unwrap().p, 32768, "p: 0.50");
+    let bomb = t.modules.iter().find(|m| m.id == "lobbed_bomb").unwrap();
+    assert_eq!(bomb.stats.speed, 1408, "5.5 px/tick * 256");
+    let triple = t.modules.iter().find(|m| m.id == "triple_cast").unwrap();
+    assert!(
+        triple.mods.contains(&StatMod::Spread(3277)),
+        "18° = 3277/65536"
+    );
+    let smoke = &t.materials[usize::from(mat_id(&t, "Smoke").0)];
+    assert!(
+        matches!(smoke.aux, AuxRole::Decay { p: 110, .. }),
+        "{:?}",
+        smoke.aux
+    );
+}
+
+#[test]
+fn tag_rules_expand_and_names_resolve() {
+    let t = compile(&shipped()).unwrap();
+    let acid = mat_id(&t, "Acid");
+    for solid in ["Stone", "Dirt", "Wood"] {
+        let r = t.reactions.get(acid, mat_id(&t, solid)).expect(solid);
+        assert_eq!(r.a_aux, -1);
+        assert_eq!(r.b_becomes, Some(MatId::AIR));
+    }
+    // Tag rules expand: Conductive = Water, Metal, from both sides.
+    let zap = mat_id(&t, "Electricity");
+    for c in ["Water", "Metal"] {
+        let c = mat_id(&t, c);
+        assert_eq!(
+            t.reactions.get(zap, c).unwrap().effect,
+            Some(ReactionEffect::Conduct)
+        );
+        assert_eq!(
+            t.reactions.get(c, zap).unwrap().effect,
+            Some(ReactionEffect::Conduct)
+        );
+    }
+    assert_eq!(t.reactions.get(zap, mat_id(&t, "Stone")), None);
+    let metal = t.reactions.get(acid, mat_id(&t, "Metal")).unwrap();
+    assert_eq!(metal.b_becomes, Some(mat_id(&t, "ToxicGas")));
+    assert_eq!(t.reactions.get(acid, mat_id(&t, "Bedrock")), None);
+    let sfx = t.sfx_classes.iter().position(|c| c == "acid").unwrap() as u8;
+    assert_eq!(metal.sfx, Some(sfx));
+    let explode = t
+        .reactions
+        .get(mat_id(&t, "Gunpowder"), mat_id(&t, "Ember"))
+        .unwrap();
+    let ReactionEffect::Explode { blast } = explode.effect.unwrap() else {
+        panic!("{explode:?}")
+    };
+    assert_eq!(t.blasts[usize::from(blast)].name, "gunpowder_cell");
+    assert_eq!(t.flags.burning_as, mat_id(&t, "Fire"));
+    assert_eq!(t.flags.charged_as, mat_id(&t, "Electricity"));
+}
+
+#[test]
+fn lava_tide_is_present() {
+    let t = compile(&shipped()).unwrap();
+    assert_eq!(
+        t.calamity(Calamity::LavaTide),
+        Some(&CalamityProps::LavaTide {
+            rise_px: 14,
+            mat: mat_id(&t, "Lava"),
+            warning_rounds: 1
+        })
+    );
+    assert_eq!(t.calamity(Calamity::ArcaneMeltdown), None);
+}
+
+#[test]
+fn content_hash_tracks_sim_data_not_presentation() {
+    let set = shipped();
+    let base = compile(&set).unwrap().content_hash;
+    let mut recolored = set.clone();
+    recolored.materials[2].render.palette[0] = "#000000".into();
+    assert_eq!(compile(&recolored).unwrap().content_hash, base);
+    let mut denser = set.clone();
+    denser.materials[15].density += 1;
+    assert_ne!(compile(&denser).unwrap().content_hash, base);
+    let mut renamed_sfx = set;
+    renamed_sfx.sfx_classes.swap(0, 1);
+    assert_ne!(compile(&renamed_sfx).unwrap().content_hash, base);
+}
+
+// ------------------------------------------------------------------------------ error reporting
+
+#[test]
+fn parse_errors_name_the_file() {
+    let mut files = builtin::files();
+    files.insert("modules.ron".into(), "[ Module(id: ".into());
+    files.remove("sfx.ron");
+    let e = load(&files).unwrap_err();
+    assert!(has(
+        &e,
+        |e| matches!(e, ContentError::Parse { file, .. } if file == "modules.ron")
+    ));
+    assert!(has(
+        &e,
+        |e| matches!(e, ContentError::MissingFile { file } if file == "sfx.ron")
+    ));
+    let mut books = builtin::files();
+    books.insert("spellbooks/broken.ron".into(), "Spellbook(".into());
+    let e = load(&books).unwrap_err();
+    assert!(has(
+        &e,
+        |e| matches!(e, ContentError::Parse { file, .. } if file == "spellbooks/broken.ron")
+    ));
+    assert!(load(&Files::new()).is_err());
+}
+
+#[test]
+fn unknown_names_name_file_and_item() {
+    let mut set = shipped();
+    set.reactions[0].b_becomes = Some(Name("Unobtainium".into()));
+    set.modules[0].stats.as_mut().unwrap().blast = Some("nope".into());
+    let e = errors_of(&set);
+    assert!(has(&e, |e| matches!(e,
+        ContentError::UnknownName { file, item, kind: "material", name }
+            if file == "reactions.ron" && item.starts_with("rule #0") && name == "Unobtainium")));
+    assert!(has(&e, |e| matches!(e,
+        ContentError::UnknownName { file, item, kind: "blast", .. }
+            if file == "modules.ron" && item == "spark_bolt")));
+    // Display carries file and item too.
+    assert!(e[0].to_string().starts_with("reactions.ron: rule #0"));
+}
+
+#[test]
+fn overlapping_reaction_rules_conflict() {
+    let mut set = shipped();
+    // `Electricity + Tag(Conductive)` already covers (Electricity, Metal).
+    let first = set
+        .reactions
+        .iter()
+        .position(|r| r.b == crate::schema::Reagent::Tag(Tag::Conductive))
+        .unwrap();
+    let mut dup = set.reactions[first].clone();
+    dup.b = crate::schema::Reagent::Mat(Name("Metal".into()));
+    set.reactions.push(dup);
+    let last = (set.reactions.len() - 1) as u16;
+    let e = errors_of(&set);
+    assert_eq!(
+        e,
+        vec![ContentError::ReactionConflict {
+            a: "Electricity".into(),
+            b: "Metal".into(),
+            first: first as u16,
+            second: last,
+        }]
+    );
+}
+
+#[test]
+fn burn_and_charge_timers_own_aux() {
+    let idx = |set: &ContentSet, n: &str| set.materials.iter().position(|m| m.name == n).unwrap();
+    let is_aux_error = |e: &ContentError, name: &str| {
+        matches!(e, ContentError::Invalid { file, item, message }
+            if file == "materials.ron" && item == name && message.contains("aux"))
+    };
+
+    // (a) burnable with an aux role
+    let mut set = shipped();
+    let wood = idx(&set, "Wood");
+    set.materials[wood].aux = Aux::Budget(3);
+    assert!(has(&errors_of(&set), |e| is_aux_error(e, "Wood")));
+
+    // (b) conductive with an aux role
+    let mut set = shipped();
+    let water = idx(&set, "Water");
+    set.materials[water].aux = Aux::Decay(0.01, Name("Air".into()));
+    assert!(has(&errors_of(&set), |e| is_aux_error(e, "Water")));
+
+    // (c) burnable and conductive
+    let mut set = shipped();
+    let metal = idx(&set, "Metal");
+    set.materials[metal].burn = set.materials[wood].burn.clone();
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { item, message, .. }
+            if item == "Metal" && message.contains("both burn and be Conductive"))));
+
+    // The shipped data obeys all three.
+    let set = shipped();
+    for m in &set.materials {
+        if m.burn.is_some() || m.tags.contains(&Tag::Conductive) {
+            assert_eq!(m.aux, Aux::None, "{}", m.name);
+        }
+        assert!(
+            !(m.burn.is_some() && m.tags.contains(&Tag::Conductive)),
+            "{}",
+            m.name
+        );
+    }
+}
+
+#[test]
+fn material_ids_must_be_dense_and_unique() {
+    let mut set = shipped();
+    set.materials[5].id = 40;
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { item, message, .. } if item == "Metal" && message.contains("gap"))));
+    let mut set = shipped();
+    set.materials[5].glyph = "#".into();
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { item, message, .. } if item == "Metal" && message.contains("glyph"))));
+}
+
+#[test]
+fn invalid_spellbooks_are_rejected_with_their_name() {
+    // Over budget: five lightning arcs (15 pts).
+    let mut set = shipped();
+    set.spellbooks[1].wands[0].slots = vec![crate::schema::Slot::Plain("lightning_arc".into()); 5];
+    let e = errors_of(&set);
+    assert!(has(&e, |e| matches!(e,
+        ContentError::Invalid { file, message, .. }
+            if file == "spellbooks/Vial" && message.contains("WandOverBudget"))));
+
+    // A material the module does not allow.
+    let mut set = shipped();
+    set.spellbooks[0].wands[0].slots[0] =
+        crate::schema::Slot::Bound("material_trail".into(), Name("Lava".into()));
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { file, message, .. }
+            if file == "spellbooks/Ignis" && message.contains("BadMaterial"))));
+
+    // No default, or two.
+    let mut set = shipped();
+    set.spellbooks[0].default = false;
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { item, .. } if item == "default")));
+    let mut set = shipped();
+    set.spellbooks[1].default = true;
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { item, .. } if item == "default")));
+}
+
+#[test]
+fn probabilities_out_of_range_are_rejected() {
+    let mut set = shipped();
+    set.reactions[3].p = 1.5;
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { file, message, .. }
+            if file == "reactions.ron" && message.contains("0.0..=1.0"))));
+}
+
+#[test]
+fn missing_statuses_compile_inert() {
+    let t = compile(&shipped()).unwrap();
+    let toad = &t.statuses[StatusKind::Polymorphed as usize];
+    assert_eq!(toad.duration_turns, 0);
+    let burning = &t.statuses[StatusKind::Burning as usize];
+    assert_eq!(burning.duration_turns, 2);
+}

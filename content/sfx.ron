@@ -1,0 +1,17 @@
+// Audio classes (tech §11.2). Order = SfxClass index (inside content_hash): append only.
+// Reactions name them in `sfx:`; the audio director (audio.ron) resolves them by name.
+// At most 16 (TickStats::CLASSES).
+[
+  "fire",        // 0  cells burning (continuous crackle loop)
+  "acid",        // 1  corrosion sizzle
+  "quench",      // 2  water on lava / fire
+  "gunpowder",   // 3  chain detonation
+  "gas_flash",   // 4  fuel-air flash
+  "electric",    // 5  conduction / arcs
+  "flask",       // 6  flask shatter
+  "crystal",     // 7  crystal shatter / reflect
+  "bounce",      // 8  BouncyShroom
+  "slime_flux",  // 9  slime + flux / electricity detonation
+  "hexooze",     // 10 polymorph
+  "warp",        // 11 ArcaneFlux warp
+]
