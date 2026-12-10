@@ -1,0 +1,1220 @@
+//! `UiModel` (tech §10.1): the whole interface as plain data. `update` is the only way state
+//! changes; `view` is pure. Each screen lives in its own submodule as an `impl UiModel` block.
+//!
+//! Conventions:
+//! - Input actions (`Click`, `Type`, `Select`, `Drag`, `Canvas`, `Key`) only act on nodes that
+//!   are visible and enabled in the current [`UiModel::view`]; anything else is ignored, as in a
+//!   real UI.
+//! - A **rejected** action (empty name, invalid spellbook on save, failed validator …) records
+//!   the `err.*` id it surfaced in [`UiModel::last_rejection`]; the crawler checks that id is
+//!   visible afterwards (UI-3).
+//! - While a modal is open, only its nodes (plus toasts) are visible: the screen beneath does
+//!   not take input.
+
+mod canvas;
+mod forge;
+mod hud;
+mod lobby;
+mod wardrobe;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::catalog::Catalog;
+use crate::docs::{self, Settings, SkinDoc};
+use crate::ids::{self, FamilyId, FixedId, QaId};
+use crate::{Role, UiAction, UiEffect, UiNode, UiSnapshot};
+
+pub use canvas::{CanvasState, CanvasTool};
+pub use forge::ForgeState;
+pub use hud::HudState;
+pub use lobby::RoomState;
+pub use wardrobe::WardrobeState;
+
+/// Storage keys (tech §10.1 persistence).
+pub mod keys {
+    pub const SETTINGS: &str = "settings";
+    /// `book.0` … `book.2`: custom spellbook slots.
+    pub const BOOK_PREFIX: &str = "book.";
+    /// `map.0` …: saved World Canvas maps.
+    pub const MAP_PREFIX: &str = "map.";
+    pub const SKIN: &str = "skin";
+}
+
+/// How long a toast stays up.
+pub const TOAST_MS: u32 = 2000;
+/// A pending service request with no answer after this long fails visibly.
+pub const PENDING_TIMEOUT_MS: u32 = 10_000;
+
+/// Top-level screens (tech §10.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Title,
+    LobbyRoom,
+    Spellforge,
+    WorldCanvas,
+    PixelWardrobe,
+    Match { sandbox: bool },
+}
+
+impl Screen {
+    pub fn id(self) -> FixedId {
+        match self {
+            Screen::Title => ids::SCREEN_TITLE,
+            Screen::LobbyRoom => ids::SCREEN_LOBBY_ROOM,
+            Screen::Spellforge => ids::SCREEN_SPELLFORGE,
+            Screen::WorldCanvas => ids::SCREEN_WORLD_CANVAS,
+            Screen::PixelWardrobe => ids::SCREEN_PIXEL_WARDROBE,
+            Screen::Match { .. } => ids::SCREEN_MATCH_HUD,
+        }
+    }
+}
+
+/// Modals, stacked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modal {
+    LobbyCreate,
+    LobbyJoin,
+    P2pHost,
+    P2pJoin,
+    Pause,
+    Settings,
+    PostMatch,
+    ShareCode,
+    ImportCode,
+    ConfirmDiscard,
+    ConfirmForfeit,
+}
+
+impl Modal {
+    pub fn id(self) -> FixedId {
+        match self {
+            Modal::LobbyCreate => ids::MODAL_LOBBY_CREATE,
+            Modal::LobbyJoin => ids::MODAL_LOBBY_JOIN,
+            Modal::P2pHost => ids::MODAL_P2P_HOST,
+            Modal::P2pJoin => ids::MODAL_P2P_JOIN,
+            Modal::Pause => ids::MODAL_PAUSE,
+            Modal::Settings => ids::MODAL_SETTINGS,
+            Modal::PostMatch => ids::MODAL_POST_MATCH,
+            Modal::ShareCode => ids::MODAL_SHARE_CODE,
+            Modal::ImportCode => ids::MODAL_IMPORT_CODE,
+            Modal::ConfirmDiscard => ids::MODAL_CONFIRM_DISCARD,
+            Modal::ConfirmForfeit => ids::MODAL_CONFIRM_FORFEIT,
+        }
+    }
+
+    /// The control `Escape` activates.
+    fn escape(self) -> FixedId {
+        match self {
+            Modal::LobbyCreate => ids::BTN_CREATE_CANCEL,
+            Modal::LobbyJoin => ids::BTN_JOIN_CANCEL,
+            Modal::P2pHost => ids::BTN_P2P_CLOSE,
+            Modal::P2pJoin => ids::BTN_P2P_CANCEL,
+            Modal::Pause => ids::BTN_PAUSE_RESUME,
+            Modal::Settings => ids::BTN_SETTINGS_CLOSE,
+            Modal::PostMatch => ids::BTN_POST_MAIN_MENU,
+            Modal::ShareCode => ids::BTN_SHARE_CLOSE,
+            Modal::ImportCode => ids::BTN_IMPORT_CANCEL,
+            Modal::ConfirmDiscard => ids::BTN_DISCARD_CANCEL,
+            Modal::ConfirmForfeit => ids::BTN_FORFEIT_CANCEL,
+        }
+    }
+}
+
+/// A service request the model is waiting on (drives `settled`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    Create,
+    QuickDuel,
+    Join,
+    P2pInvite,
+    P2pAnswer,
+    P2pAccept,
+    Concede,
+    Start,
+}
+
+/// Which editor a share/import/discard modal belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocKind {
+    Spellbook,
+    Level,
+    Skin,
+}
+
+/// The UI model. Plain data, `Clone`; see the module docs.
+#[derive(Clone, Debug)]
+pub struct UiModel {
+    cat: Arc<Catalog>,
+    screen: Screen,
+    modals: Vec<Modal>,
+    settings: Settings,
+    settings_tab: u8,
+    profile_name: String,
+    toasts: Vec<(QaId, String, u32)>,
+    pending: Option<(Pending, u32)>,
+    /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
+    errs: BTreeMap<QaId, String>,
+    last_rejection: Option<QaId>,
+    hovered: Option<QaId>,
+    lobby: lobby::LobbyForms,
+    room: Option<RoomState>,
+    forge: ForgeState,
+    canvas: CanvasState,
+    wardrobe: WardrobeState,
+    hud: HudState,
+    /// Text of `readout.share.code` while `modal.share_code` is open.
+    share: String,
+    /// `modal.import_code`: the document kind and the pasted text.
+    import: (DocKind, String),
+    /// Where an editor returns on save/discard.
+    return_to: Screen,
+    /// Custom spellbook slots (persisted).
+    books: [sim::Spellbook; 3],
+    /// Saved World Canvas maps (persisted).
+    maps: Vec<docs::LevelDoc>,
+    /// The saved skin (persisted).
+    skin: SkinDoc,
+}
+
+impl UiModel {
+    /// A fresh model on the title screen. `profile_seed` picks the default display name
+    /// (`Occultist-XXXX`); the shell passes something stable per install.
+    pub fn new(cat: Arc<Catalog>, profile_seed: u32) -> UiModel {
+        let books = core::array::from_fn(|i| {
+            let mut b = cat.tables.default_spellbook.clone();
+            b.name = format!("Grimoire {}", i + 1);
+            b
+        });
+        let skin = cat
+            .skins
+            .first()
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| SkinDoc::preset(0));
+        UiModel {
+            screen: Screen::Title,
+            modals: Vec::new(),
+            settings: Settings::default(),
+            settings_tab: 0,
+            profile_name: format!("Occultist-{:04}", profile_seed % 10_000),
+            toasts: Vec::new(),
+            pending: None,
+            errs: BTreeMap::new(),
+            last_rejection: None,
+            hovered: None,
+            lobby: lobby::LobbyForms::default(),
+            room: None,
+            forge: ForgeState::default(),
+            canvas: CanvasState::new(),
+            wardrobe: WardrobeState::new(skin.clone()),
+            hud: HudState::default(),
+            share: String::new(),
+            import: (DocKind::Spellbook, String::new()),
+            return_to: Screen::Title,
+            books,
+            maps: Vec::new(),
+            skin,
+            cat,
+        }
+    }
+
+    /// Effects to run once at startup: load persisted settings and documents.
+    pub fn boot(&self) -> Vec<UiEffect> {
+        let mut keys = vec![keys::SETTINGS.to_owned(), keys::SKIN.to_owned()];
+        keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
+        keys.extend((0..8).map(|i| format!("{}{i}", keys::MAP_PREFIX)));
+        keys.into_iter()
+            .map(|key| UiEffect::Storage(crate::StorageOp::Load { key }))
+            .collect()
+    }
+
+    // --- Read access for shells and walkers.
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.cat
+    }
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+    pub fn modals(&self) -> &[Modal] {
+        &self.modals
+    }
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+    pub fn room(&self) -> Option<&RoomState> {
+        self.room.as_ref()
+    }
+    pub fn level_doc(&self) -> &docs::LevelDoc {
+        &self.canvas.doc
+    }
+    pub fn skin_doc(&self) -> &SkinDoc {
+        &self.wardrobe.doc
+    }
+    pub fn custom_books(&self) -> &[sim::Spellbook; 3] {
+        &self.books
+    }
+    pub fn saved_maps(&self) -> &[docs::LevelDoc] {
+        &self.maps
+    }
+    pub fn pending(&self) -> Option<Pending> {
+        self.pending.map(|p| p.0)
+    }
+    /// The `err.*` id the last `update` surfaced for a rejected action, if any (UI-3).
+    pub fn last_rejection(&self) -> Option<&QaId> {
+        self.last_rejection.as_ref()
+    }
+    /// The editors and live session hold no state that should survive a return to the title
+    /// (UI-6): no modal, no room, no match, no running physics.
+    pub fn leaks(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !self.modals.is_empty() {
+            out.push(format!("open modals {:?}", self.modals));
+        }
+        if self.room.is_some() {
+            out.push("live room".into());
+        }
+        if self.hud.active {
+            out.push("running match".into());
+        }
+        if self.canvas.physics {
+            out.push("World Canvas physics running".into());
+        }
+        if self.pending.is_some() {
+            out.push(format!("pending {:?}", self.pending));
+        }
+        if !self.errs.is_empty() {
+            out.push(format!(
+                "stale errors {:?}",
+                self.errs.keys().collect::<Vec<_>>()
+            ));
+        }
+        out
+    }
+
+    /// Options of a `Select` or `Slider` node: `(label, enabled)`. Empty for other nodes.
+    pub fn options(&self, id: &QaId) -> Vec<(String, bool)> {
+        let s = |v: &[&str]| v.iter().map(|o| ((*o).to_owned(), true)).collect();
+        let nums = |lo: u8, hi: u8, step: u8| {
+            (lo..=hi)
+                .step_by(usize::from(step))
+                .map(|n| (n.to_string(), true))
+                .collect()
+        };
+        match id.as_str() {
+            "slider.settings.master" | "slider.settings.sfx" | "slider.settings.ambience" => {
+                nums(0, 100, 10)
+            }
+            "slider.settings.outline_width" => nums(1, 2, 1),
+            "select.settings.scale" => s(docs::SCALE_OPTIONS),
+            "select.settings.colorblind" => s(docs::COLORBLIND_OPTIONS),
+            _ => self
+                .lobby_options(id)
+                .or_else(|| self.forge_options(id))
+                .or_else(|| self.canvas_options(id))
+                .or_else(|| self.hud_options(id))
+                .unwrap_or_default(),
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // update
+
+    /// The only way state changes (tech §10.1).
+    pub fn update(&mut self, action: UiAction) -> Vec<UiEffect> {
+        self.last_rejection = None;
+        match action {
+            UiAction::Click(id) => {
+                if self.actionable(&id) {
+                    self.click(&id)
+                } else {
+                    Vec::new()
+                }
+            }
+            UiAction::Hover(id) => {
+                if self.visible_node(&id).is_some() {
+                    self.hovered = Some(id);
+                }
+                Vec::new()
+            }
+            UiAction::Type { id, text } => {
+                match self.visible_node(&id) {
+                    Some(n) if n.enabled && n.role == Role::TextInput => self.type_text(&id, text),
+                    _ => {}
+                }
+                Vec::new()
+            }
+            UiAction::Select { id, option } => {
+                let ok = self
+                    .visible_node(&id)
+                    .is_some_and(|n| n.enabled && matches!(n.role, Role::Select | Role::Slider))
+                    && self
+                        .options(&id)
+                        .iter()
+                        .any(|(o, enabled)| *enabled && *o == option);
+                if ok {
+                    self.select(&id, &option)
+                } else {
+                    Vec::new()
+                }
+            }
+            UiAction::Key(key) => self.key(&key),
+            UiAction::Drag { from, to } => {
+                if self.actionable(&from) && self.visible_node(&to).is_some() {
+                    self.drag(&from, &to)
+                } else {
+                    Vec::new()
+                }
+            }
+            UiAction::Canvas { id, op } => {
+                if self.actionable(&id) {
+                    self.canvas_op(&id, op)
+                } else {
+                    Vec::new()
+                }
+            }
+            UiAction::Tick { dt_ms } => self.tick(dt_ms),
+            UiAction::RoomJoined { lobby, seat } => self.room_joined(*lobby, seat),
+            UiAction::LobbyChanged(lobby) => self.lobby_changed(*lobby),
+            UiAction::JoinFailed(code) => self.join_failed(code),
+            UiAction::CreateFailed => self.create_failed(),
+            UiAction::Transport(t) => {
+                if let Some(r) = &mut self.room {
+                    r.net = Some(t);
+                }
+                self.hud.net = Some(t);
+                Vec::new()
+            }
+            UiAction::P2p(ev) => self.p2p_event(ev),
+            UiAction::Saved { .. } => Vec::new(),
+            UiAction::Loaded { key, bytes } => {
+                self.loaded(&key, bytes.as_deref());
+                Vec::new()
+            }
+            UiAction::ClipboardFailed => {
+                // Manual-copy fallback: the code stays selected in its readout.
+                Vec::new()
+            }
+            UiAction::HudFacts(f) => {
+                self.hud.facts = *f;
+                Vec::new()
+            }
+            UiAction::MatchOver(facts) => self.match_over(*facts),
+            UiAction::CanvasReadout { id, value } => {
+                if id == ids::CANVAS_FORGE_TESTBOX.id() {
+                    self.forge.testbox_readout = Some(value);
+                } else if id == ids::CANVAS_CANVAS_LEVEL.id() {
+                    self.canvas.readout = Some(value);
+                } else if id == ids::CANVAS_HUD_WORLD.id() {
+                    self.hud.readout = Some(value);
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    fn visible_node(&self, id: &QaId) -> Option<UiNode> {
+        self.view().nodes.get(id).cloned()
+    }
+
+    fn actionable(&self, id: &QaId) -> bool {
+        self.visible_node(id).is_some_and(|n| n.enabled)
+    }
+
+    fn tick(&mut self, dt: u32) -> Vec<UiEffect> {
+        for t in &mut self.toasts {
+            t.2 = t.2.saturating_sub(dt);
+        }
+        self.toasts.retain(|t| t.2 > 0);
+        let mut out = Vec::new();
+        if let Some((p, waited)) = self.pending {
+            let waited = waited.saturating_add(dt);
+            self.pending = Some((p, waited));
+            if waited >= PENDING_TIMEOUT_MS {
+                out = self.pending_timed_out(p);
+            }
+        }
+        out
+    }
+
+    fn pending_timed_out(&mut self, p: Pending) -> Vec<UiEffect> {
+        self.pending = None;
+        match p {
+            Pending::Create | Pending::QuickDuel => self.create_failed(),
+            Pending::Join => self.join_failed(proto::ErrorCode::RoomNotFound),
+            Pending::P2pInvite | Pending::P2pAnswer | Pending::P2pAccept => {
+                self.p2p_event(crate::P2pEvent::Failed(crate::P2pError::IceFailed))
+            }
+            Pending::Start => {
+                self.reject(
+                    ids::ERR_LOBBY_CANNOT_START,
+                    "The room did not start the match",
+                );
+                Vec::new()
+            }
+            Pending::Concede => {
+                // No answer: leave locally rather than strand the player.
+                self.go_title()
+            }
+        }
+    }
+
+    fn set_pending(&mut self, p: Pending) {
+        self.pending = Some((p, 0));
+    }
+
+    /// Records a rejection: shows `err` with `msg` and remembers it for UI-3.
+    fn reject(&mut self, err: FixedId, msg: impl Into<String>) {
+        self.errs.insert(err.id(), msg.into());
+        self.last_rejection = Some(err.id());
+    }
+
+    /// Marks a rejection whose message is a derived (always-visible-when-failing) node.
+    fn reject_derived(&mut self, err: QaId) {
+        self.last_rejection = Some(err);
+    }
+
+    fn clear_errs(&mut self, prefix: &str) {
+        self.errs.retain(|k, _| !k.as_str().starts_with(prefix));
+    }
+
+    fn toast(&mut self, id: FixedId, text: &str) {
+        self.toasts.retain(|t| t.0 != id.id());
+        self.toasts.push((id.id(), text.to_owned(), TOAST_MS));
+    }
+
+    fn open(&mut self, m: Modal) {
+        if self.modals.last() != Some(&m) {
+            self.modals.push(m);
+        }
+    }
+
+    fn close(&mut self, m: Modal) {
+        self.modals.retain(|&x| x != m);
+    }
+
+    /// Back to the title with everything closed (UI-6).
+    fn go_title(&mut self) -> Vec<UiEffect> {
+        let mut out = Vec::new();
+        // Leaving also ends a local session with no room (the Alchemy Lab).
+        if self.room.take().is_some() || self.hud.active {
+            out.push(UiEffect::LeaveRoom);
+        }
+        if self.canvas.physics {
+            self.canvas.physics = false;
+            out.push(UiEffect::LevelPhysics { running: false });
+        }
+        self.modals.clear();
+        self.errs.clear();
+        self.pending = None;
+        self.hud = HudState::default();
+        self.screen = Screen::Title;
+        self.return_to = Screen::Title;
+        out
+    }
+
+    fn click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        let s = id.as_str();
+        // Global.
+        if *id == ids::BTN_GLOBAL_MUTE.id() {
+            self.settings.muted = !self.settings.muted;
+            return vec![
+                UiEffect::ApplySettings,
+                UiEffect::Storage(crate::StorageOp::Save {
+                    key: keys::SETTINGS.into(),
+                    bytes: self.settings.to_bytes(),
+                }),
+            ];
+        }
+        match self.modals.last().copied() {
+            Some(Modal::Settings) => return self.settings_click(id),
+            Some(Modal::ShareCode) => return self.share_click(id),
+            Some(Modal::ImportCode) => return self.import_click(id),
+            Some(Modal::ConfirmDiscard) => return self.discard_click(id),
+            Some(Modal::LobbyCreate | Modal::LobbyJoin | Modal::P2pHost | Modal::P2pJoin) => {
+                return self.lobby_modal_click(id);
+            }
+            Some(Modal::Pause | Modal::ConfirmForfeit | Modal::PostMatch) => {
+                return self.hud_modal_click(id);
+            }
+            None => {}
+        }
+        match self.screen {
+            Screen::Title => self.title_click(s),
+            Screen::LobbyRoom => self.lobby_click(id),
+            Screen::Spellforge => self.forge_click(id),
+            Screen::WorldCanvas => self.canvas_click(id),
+            Screen::PixelWardrobe => self.wardrobe_click(id),
+            Screen::Match { .. } => self.hud_click(id),
+        }
+    }
+
+    fn title_click(&mut self, s: &str) -> Vec<UiEffect> {
+        match s {
+            "btn.title.quick_duel" => {
+                self.set_pending(Pending::QuickDuel);
+                vec![UiEffect::CreateRoom {
+                    name: self.profile_name.clone(),
+                    mode: sim::MatchMode::Duel,
+                    transport: crate::RoomTransport::Local,
+                }]
+            }
+            "btn.title.create_room" => {
+                self.lobby.create_name = self.profile_name.clone();
+                self.clear_errs("err.create.");
+                self.open(Modal::LobbyCreate);
+                Vec::new()
+            }
+            "btn.title.join_room" => {
+                if self.lobby.join_name.is_empty() {
+                    self.lobby.join_name = self.profile_name.clone();
+                }
+                self.clear_errs("err.join.");
+                self.open(Modal::LobbyJoin);
+                Vec::new()
+            }
+            "btn.title.spellforge" => self.open_forge(Screen::Title),
+            "btn.title.world_canvas" => {
+                self.screen = Screen::WorldCanvas;
+                Vec::new()
+            }
+            "btn.title.wardrobe" | "badge.title.profile_preview" => {
+                self.open_wardrobe(Screen::Title)
+            }
+            "btn.title.sandbox" => self.start_sandbox(),
+            "btn.title.settings" => {
+                self.open(Modal::Settings);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn type_text(&mut self, id: &QaId, text: String) {
+        match id.as_str() {
+            "input.import.code" => {
+                self.import.1 = text;
+                self.clear_errs("err.import.");
+                self.errs.remove(&ids::ERR_CANVAS_IMPORT_FAILED.id());
+                self.errs.remove(&ids::ERR_WARDROBE_IMPORT_FAILED.id());
+            }
+            s if s.starts_with("input.create.")
+                || s.starts_with("input.join.")
+                || s.starts_with("input.p2p.") =>
+            {
+                self.lobby_type(id, text)
+            }
+            "input.forge.book_name" => self.forge_rename(text),
+            "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),
+            _ => {}
+        }
+    }
+
+    fn select(&mut self, id: &QaId, option: &str) -> Vec<UiEffect> {
+        let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0) as u8;
+        let num = option.parse::<u8>().unwrap_or(0);
+        match id.as_str() {
+            "slider.settings.master" => self.settings.master = num,
+            "slider.settings.sfx" => self.settings.sfx = num,
+            "slider.settings.ambience" => self.settings.ambience = num,
+            "slider.settings.outline_width" => self.settings.outline = num.clamp(1, 2),
+            "select.settings.scale" => self.settings.scale = pos(docs::SCALE_OPTIONS),
+            "select.settings.colorblind" => {
+                self.settings.colorblind = pos(docs::COLORBLIND_OPTIONS)
+            }
+            s if s.starts_with("select.create.") || s.starts_with("select.lobby.") => {
+                return self.lobby_select(id, option);
+            }
+            s if s.starts_with("select.forge.") => return self.forge_select(option),
+            s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {
+                return self.canvas_select(id, option);
+            }
+            "select.sandbox.paint_mat" => return self.sandbox_select(option),
+            _ => return Vec::new(),
+        }
+        vec![UiEffect::ApplySettings]
+    }
+
+    fn key(&mut self, key: &str) -> Vec<UiEffect> {
+        if self.modals.is_empty()
+            && self.screen == Screen::WorldCanvas
+            && matches!(key, "BracketLeft" | "BracketRight")
+        {
+            self.canvas_bracket(key == "BracketRight");
+            return Vec::new();
+        }
+        match self.key_target(key) {
+            Some(id) if self.actionable(&id) => self.click(&id),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The node a keyboard shortcut activates here, if any (walkers count it as activated).
+    pub fn key_target(&self, key: &str) -> Option<QaId> {
+        if key == "Escape" {
+            return Some(
+                match self.modals.last() {
+                    Some(m) => m.escape(),
+                    None => match self.screen {
+                        Screen::Title => return None,
+                        Screen::LobbyRoom => ids::BTN_LOBBY_LEAVE,
+                        Screen::Spellforge => ids::BTN_FORGE_SAVE_BACK,
+                        Screen::WorldCanvas => ids::BTN_CANVAS_EXIT,
+                        Screen::PixelWardrobe => ids::BTN_WARDROBE_SAVE_BACK,
+                        Screen::Match { .. } => ids::BTN_HUD_PAUSE,
+                    },
+                }
+                .id(),
+            );
+        }
+        if key == "KeyM" {
+            return Some(ids::BTN_GLOBAL_MUTE.id());
+        }
+        if !self.modals.is_empty() {
+            return match (self.modals.last(), key) {
+                (Some(Modal::LobbyJoin), "Enter") => Some(ids::BTN_JOIN_CONFIRM.id()),
+                (Some(Modal::LobbyCreate), "Enter") => Some(ids::BTN_CREATE_CONFIRM.id()),
+                _ => None,
+            };
+        }
+        match self.screen {
+            Screen::Title => match key {
+                "Enter" => Some(ids::BTN_TITLE_QUICK_DUEL),
+                "KeyC" => Some(ids::BTN_TITLE_CREATE_ROOM),
+                "KeyJ" => Some(ids::BTN_TITLE_JOIN_ROOM),
+                "KeyF" => Some(ids::BTN_TITLE_SPELLFORGE),
+                "KeyW" => Some(ids::BTN_TITLE_WORLD_CANVAS),
+                "KeyP" => Some(ids::BTN_TITLE_WARDROBE),
+                "KeyL" => Some(ids::BTN_TITLE_SANDBOX),
+                "Comma" => Some(ids::BTN_TITLE_SETTINGS),
+                _ => None,
+            }
+            .map(FixedId::id),
+            Screen::LobbyRoom => (key == "KeyR").then(|| ids::BTN_LOBBY_TOGGLE_READY.id()),
+            Screen::Spellforge => self.forge_key(key),
+            Screen::WorldCanvas => self.canvas_key(key),
+            Screen::PixelWardrobe => None,
+            Screen::Match { .. } => self.hud_key(key),
+        }
+    }
+
+    fn drag(&mut self, from: &QaId, to: &QaId) -> Vec<UiEffect> {
+        if self.screen == Screen::Spellforge && self.modals.is_empty() {
+            self.forge_drag(from, to)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn canvas_op(&mut self, id: &QaId, op: crate::CanvasOp) -> Vec<UiEffect> {
+        match id.as_str() {
+            "canvas.forge.testbox" => self.testbox_op(op),
+            "canvas.canvas.level" => self.level_op(op),
+            "canvas.wardrobe.grid" => self.wardrobe_op(op),
+            "canvas.hud.world" => self.world_op(op),
+            _ => Vec::new(),
+        }
+    }
+
+    fn loaded(&mut self, key: &str, bytes: Option<&[u8]>) {
+        let Some(bytes) = bytes else { return };
+        if key == keys::SETTINGS {
+            if let Some(s) = Settings::from_bytes(bytes) {
+                self.settings = s;
+            }
+        } else if key == keys::SKIN {
+            if let Some(s) = SkinDoc::from_bytes(bytes) {
+                self.skin = s.clone();
+                self.wardrobe = WardrobeState::new(s);
+            }
+        } else if let Some(i) = key.strip_prefix(keys::BOOK_PREFIX) {
+            if let (Ok(i), Ok(b)) = (i.parse::<usize>(), proto::decode(bytes))
+                && let Some(slot) = self.books.get_mut(i)
+            {
+                *slot = b;
+            }
+        } else if let Some(i) = key.strip_prefix(keys::MAP_PREFIX)
+            && let (Ok(i), Some(d)) = (i.parse::<usize>(), docs::LevelDoc::from_bytes(bytes))
+            && i <= self.maps.len()
+            && i < 8
+        {
+            if i == self.maps.len() {
+                self.maps.push(d);
+            } else {
+                self.maps[i] = d;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Settings, share, import, discard modals
+
+    fn settings_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        let s = &mut self.settings;
+        match id.as_str() {
+            "tab.settings.audio" => self.settings_tab = 0,
+            "tab.settings.video" => self.settings_tab = 1,
+            "tab.settings.a11y" => self.settings_tab = 2,
+            "tab.settings.controls" => self.settings_tab = 3,
+            "toggle.settings.mute" => s.muted = !s.muted,
+            "toggle.settings.bloom" => s.bloom = !s.bloom,
+            "toggle.settings.rain" => s.rain = !s.rain,
+            "toggle.settings.screen_shake" => {
+                s.shake = (s.shake + 1) % docs::SHAKE_STEPS.len() as u8
+            }
+            "toggle.settings.film_grain" => s.film_grain = !s.film_grain,
+            "toggle.settings.reduced_flash" => s.reduced_flash = !s.reduced_flash,
+            "btn.settings.close" => {
+                self.close(Modal::Settings);
+                return vec![
+                    UiEffect::Storage(crate::StorageOp::Save {
+                        key: keys::SETTINGS.into(),
+                        bytes: self.settings.to_bytes(),
+                    }),
+                    UiEffect::ApplySettings,
+                ];
+            }
+            _ => return Vec::new(),
+        }
+        vec![UiEffect::ApplySettings]
+    }
+
+    fn open_share(&mut self, code: String) {
+        self.share = code;
+        self.open(Modal::ShareCode);
+    }
+
+    fn open_import(&mut self, kind: DocKind) {
+        self.import = (kind, String::new());
+        self.open(Modal::ImportCode);
+    }
+
+    fn share_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        match id.as_str() {
+            "btn.share.copy" => {
+                self.toast(ids::TOAST_SHARE_COPIED, "Share code copied");
+                vec![UiEffect::CopyToClipboard(self.share.clone())]
+            }
+            "btn.share.close" => {
+                self.close(Modal::ShareCode);
+                self.share.clear();
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn import_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        match id.as_str() {
+            "btn.import.cancel" => {
+                self.close(Modal::ImportCode);
+                self.clear_import_errs();
+                Vec::new()
+            }
+            "btn.import.confirm" => {
+                let text = self.import.1.clone();
+                let ok = match self.import.0 {
+                    DocKind::Spellbook => self.forge_import(&text),
+                    DocKind::Level => self.canvas_import(&text),
+                    DocKind::Skin => self.wardrobe_import(&text),
+                };
+                if ok {
+                    self.close(Modal::ImportCode);
+                    self.clear_import_errs();
+                } else {
+                    let (err, msg) = match self.import.0 {
+                        DocKind::Spellbook => (
+                            ids::ERR_IMPORT_INVALID_SPELLBOOK,
+                            "Not a valid spellbook code (malformed or over budget)",
+                        ),
+                        DocKind::Level => (
+                            ids::ERR_CANVAS_IMPORT_FAILED,
+                            "Not a valid map code (corrupt payload)",
+                        ),
+                        DocKind::Skin => (
+                            ids::ERR_WARDROBE_IMPORT_FAILED,
+                            "Not a valid skin code (corrupt payload)",
+                        ),
+                    };
+                    self.reject(err, msg);
+                }
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn clear_import_errs(&mut self) {
+        self.clear_errs("err.import.");
+        self.errs.remove(&ids::ERR_CANVAS_IMPORT_FAILED.id());
+        self.errs.remove(&ids::ERR_WARDROBE_IMPORT_FAILED.id());
+    }
+
+    fn discard_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        match id.as_str() {
+            "btn.discard.cancel" => {
+                self.close(Modal::ConfirmDiscard);
+                Vec::new()
+            }
+            "btn.discard.confirm" => {
+                self.close(Modal::ConfirmDiscard);
+                let mut out = Vec::new();
+                match self.screen {
+                    Screen::Spellforge => self.forge_discard(),
+                    Screen::WorldCanvas => out = self.canvas_discard(),
+                    Screen::PixelWardrobe => self.wardrobe.doc = self.skin.clone(),
+                    _ => {}
+                }
+                out.extend(self.leave_editor());
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Leaves an editor for `return_to`.
+    fn leave_editor(&mut self) -> Vec<UiEffect> {
+        let to = self.return_to;
+        self.return_to = Screen::Title;
+        self.clear_errs("err.");
+        if to == Screen::Title {
+            self.go_title()
+        } else {
+            self.screen = to;
+            Vec::new()
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // view
+
+    /// The snapshot (tech §10.1). Pure.
+    pub fn view(&self) -> UiSnapshot {
+        let mut v = View::default();
+        v.put(
+            self.screen.id(),
+            UiNode::new(Role::Screen, screen_label(self.screen)),
+        );
+        match self.modals.last() {
+            None => match self.screen {
+                Screen::Title => self.view_title(&mut v),
+                Screen::LobbyRoom => self.view_lobby(&mut v),
+                Screen::Spellforge => self.view_forge(&mut v),
+                Screen::WorldCanvas => self.view_canvas(&mut v),
+                Screen::PixelWardrobe => self.view_wardrobe(&mut v),
+                Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
+            },
+            Some(&m) => {
+                v.put(m.id(), UiNode::new(Role::Modal, modal_label(m)));
+                match m {
+                    Modal::LobbyCreate | Modal::LobbyJoin | Modal::P2pHost | Modal::P2pJoin => {
+                        self.view_lobby_modal(&mut v, m)
+                    }
+                    Modal::Pause | Modal::ConfirmForfeit | Modal::PostMatch => {
+                        self.view_hud_modal(&mut v, m)
+                    }
+                    Modal::Settings => self.view_settings(&mut v),
+                    Modal::ShareCode => self.view_share(&mut v),
+                    Modal::ImportCode => self.view_import(&mut v),
+                    Modal::ConfirmDiscard => self.view_discard(&mut v),
+                }
+            }
+        }
+        for (id, text, _) in &self.toasts {
+            v.put(id.clone(), UiNode::new(Role::Toast, text.clone()));
+        }
+        // Submit-time errors whose owner is on screen.
+        for (id, msg) in &self.errs {
+            if self.err_owner_visible(id, &v) {
+                v.put(id.clone(), err_node(msg));
+            }
+        }
+        UiSnapshot {
+            active_screen: self.screen.id().id(),
+            open_modals: self.modals.iter().map(|m| m.id().id()).collect(),
+            nodes: v.nodes,
+            settled: self.pending.is_none() && self.toasts.is_empty(),
+        }
+    }
+
+    fn err_owner_visible(&self, id: &QaId, v: &View) -> bool {
+        let owner = match id.as_str().split('.').nth(1).unwrap_or("") {
+            "create" => ids::MODAL_LOBBY_CREATE,
+            "join" => ids::MODAL_LOBBY_JOIN,
+            "p2p" => {
+                return v.nodes.contains_key(&ids::MODAL_P2P_HOST.id())
+                    || v.nodes.contains_key(&ids::MODAL_P2P_JOIN.id());
+            }
+            "import" => ids::MODAL_IMPORT_CODE,
+            "lobby" => ids::SCREEN_LOBBY_ROOM,
+            "canvas" if id.as_str() == "err.canvas.import_failed" => ids::MODAL_IMPORT_CODE,
+            "canvas" => ids::SCREEN_WORLD_CANVAS,
+            "wardrobe" if id.as_str() == "err.wardrobe.import_failed" => ids::MODAL_IMPORT_CODE,
+            "wardrobe" => ids::SCREEN_PIXEL_WARDROBE,
+            "forge" => ids::SCREEN_SPELLFORGE,
+            _ => return false,
+        };
+        // Screen-owned errors only show when no modal covers the screen.
+        if owner.0.starts_with("screen.") {
+            self.modals.is_empty() && self.screen.id() == owner
+        } else {
+            v.nodes.contains_key(&owner.id())
+        }
+    }
+
+    fn view_title(&self, v: &mut View) {
+        for (id, label) in [
+            (ids::BTN_TITLE_QUICK_DUEL, "Quick Duel"),
+            (ids::BTN_TITLE_CREATE_ROOM, "Create Room"),
+            (ids::BTN_TITLE_JOIN_ROOM, "Join Room"),
+            (ids::BTN_TITLE_SPELLFORGE, "Spellforge"),
+            (ids::BTN_TITLE_WORLD_CANVAS, "World Canvas"),
+            (ids::BTN_TITLE_WARDROBE, "Pixel Wardrobe"),
+            (ids::BTN_TITLE_SANDBOX, "Alchemy Lab"),
+            (ids::BTN_TITLE_SETTINGS, "Settings"),
+        ] {
+            v.put(id, UiNode::new(Role::Button, label));
+        }
+        v.put(ids::BTN_GLOBAL_MUTE, self.mute_node());
+        v.put(
+            ids::BADGE_TITLE_PROFILE_PREVIEW,
+            UiNode::new(Role::Readout, self.profile_name.clone()).val(format!(
+                "{} · {} · v{}",
+                self.profile_name,
+                self.books[0].name,
+                env!("CARGO_PKG_VERSION")
+            )),
+        );
+    }
+
+    fn mute_node(&self) -> UiNode {
+        UiNode::new(Role::Toggle, "Mute")
+            .sel(self.settings.muted)
+            .val(if self.settings.muted {
+                "muted"
+            } else {
+                "unmuted"
+            })
+    }
+
+    fn view_settings(&self, v: &mut View) {
+        let s = &self.settings;
+        let tabs = [
+            (ids::TAB_SETTINGS_AUDIO, "Audio"),
+            (ids::TAB_SETTINGS_VIDEO, "Visuals"),
+            (ids::TAB_SETTINGS_A11Y, "Accessibility"),
+            (ids::TAB_SETTINGS_CONTROLS, "Controls"),
+        ];
+        for (i, (id, label)) in tabs.into_iter().enumerate() {
+            v.put(
+                id,
+                UiNode::new(Role::Tab, label).sel(usize::from(self.settings_tab) == i),
+            );
+        }
+        let toggle =
+            |label: &str, on: bool| UiNode::new(Role::Toggle, label).sel(on).val(on_off(on));
+        let slider = |label: &str, n: u8| UiNode::new(Role::Slider, label).val(n.to_string());
+        match self.settings_tab {
+            0 => {
+                v.put(ids::SLIDER_SETTINGS_MASTER, slider("Master", s.master));
+                v.put(ids::SLIDER_SETTINGS_SFX, slider("Effects", s.sfx));
+                v.put(
+                    ids::SLIDER_SETTINGS_AMBIENCE,
+                    slider("Ambience", s.ambience),
+                );
+                v.put(ids::TOGGLE_SETTINGS_MUTE, toggle("Mute", s.muted));
+            }
+            1 => {
+                v.put(ids::TOGGLE_SETTINGS_BLOOM, toggle("Emissive Glow", s.bloom));
+                v.put(ids::TOGGLE_SETTINGS_RAIN, toggle("Noir Rain", s.rain));
+                v.put(
+                    ids::TOGGLE_SETTINGS_SCREEN_SHAKE,
+                    UiNode::new(Role::Toggle, "Screen Shake")
+                        .sel(s.shake > 0)
+                        .val(format!(
+                            "{}%",
+                            docs::SHAKE_STEPS.get(usize::from(s.shake)).unwrap_or(&0)
+                        )),
+                );
+                v.put(
+                    ids::TOGGLE_SETTINGS_FILM_GRAIN,
+                    toggle("Film Grain", s.film_grain),
+                );
+                v.put(
+                    ids::SELECT_SETTINGS_SCALE,
+                    UiNode::new(Role::Select, "Pixel Scale").val(opt(docs::SCALE_OPTIONS, s.scale)),
+                );
+            }
+            2 => {
+                v.put(
+                    ids::SELECT_SETTINGS_COLORBLIND,
+                    UiNode::new(Role::Select, "Colour-blind Mode")
+                        .val(opt(docs::COLORBLIND_OPTIONS, s.colorblind)),
+                );
+                v.put(
+                    ids::SLIDER_SETTINGS_OUTLINE_WIDTH,
+                    slider("Outline Width", s.outline),
+                );
+                v.put(
+                    ids::TOGGLE_SETTINGS_REDUCED_FLASH,
+                    toggle("Reduced Flash", s.reduced_flash),
+                );
+            }
+            // Controls: read-only key list in v1 (rebinding is backlog).
+            _ => {}
+        }
+        v.put(ids::BTN_SETTINGS_CLOSE, UiNode::new(Role::Button, "Close"));
+    }
+
+    fn view_share(&self, v: &mut View) {
+        v.put(
+            ids::READOUT_SHARE_CODE,
+            UiNode::new(Role::Readout, "Share Code").val(self.share.clone()),
+        );
+        v.put(ids::BTN_SHARE_COPY, UiNode::new(Role::Button, "Copy"));
+        v.put(ids::BTN_SHARE_CLOSE, UiNode::new(Role::Button, "Close"));
+    }
+
+    fn view_import(&self, v: &mut View) {
+        v.put(
+            ids::INPUT_IMPORT_CODE,
+            UiNode::new(Role::TextInput, "Paste a share code").val(self.import.1.clone()),
+        );
+        v.put(
+            ids::BTN_IMPORT_CONFIRM,
+            UiNode::new(Role::Button, "Import").on(!self.import.1.trim().is_empty()),
+        );
+        v.put(ids::BTN_IMPORT_CANCEL, UiNode::new(Role::Button, "Cancel"));
+    }
+
+    fn view_discard(&self, v: &mut View) {
+        v.put(
+            ids::BTN_DISCARD_CONFIRM,
+            UiNode::new(Role::Button, "Discard changes and leave"),
+        );
+        v.put(
+            ids::BTN_DISCARD_CANCEL,
+            UiNode::new(Role::Button, "Keep editing"),
+        );
+        // The reason the editor could not save stays visible behind the choice.
+        match self.screen {
+            Screen::Spellforge => self.forge_errors(v),
+            Screen::WorldCanvas => self.canvas_errors(v),
+            _ => {}
+        }
+    }
+}
+
+fn screen_label(s: Screen) -> &'static str {
+    match s {
+        Screen::Title => "Brimstroke",
+        Screen::LobbyRoom => "Lobby",
+        Screen::Spellforge => "Spellforge",
+        Screen::WorldCanvas => "World Canvas",
+        Screen::PixelWardrobe => "Pixel Wardrobe",
+        Screen::Match { sandbox: true } => "Alchemy Lab",
+        Screen::Match { sandbox: false } => "Match",
+    }
+}
+
+fn modal_label(m: Modal) -> &'static str {
+    match m {
+        Modal::LobbyCreate => "Create Room",
+        Modal::LobbyJoin => "Join Room",
+        Modal::P2pHost => "P2P Invite",
+        Modal::P2pJoin => "Join P2P Host",
+        Modal::Pause => "Paused",
+        Modal::Settings => "Settings",
+        Modal::PostMatch => "Match Summary",
+        Modal::ShareCode => "Share Code",
+        Modal::ImportCode => "Import Code",
+        Modal::ConfirmDiscard => "Discard Changes?",
+        Modal::ConfirmForfeit => "Forfeit the Match?",
+    }
+}
+
+fn on_off(b: bool) -> &'static str {
+    if b { "on" } else { "off" }
+}
+
+fn opt(options: &[&str], i: u8) -> String {
+    options
+        .get(usize::from(i))
+        .copied()
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn err_node(msg: &str) -> UiNode {
+    let mut n = UiNode::new(Role::Error, msg);
+    n.error_text = Some(msg.to_owned());
+    n
+}
+
+/// Builder helpers on nodes (private: `UiNode` itself is contract).
+trait NodeExt {
+    fn on(self, enabled: bool) -> Self;
+    fn sel(self, selected: bool) -> Self;
+    fn val(self, value: impl Into<String>) -> Self;
+    fn err(self, error: Option<String>) -> Self;
+}
+
+impl NodeExt for UiNode {
+    fn on(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    fn sel(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    fn val(mut self, value: impl Into<String>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+    fn err(mut self, error: Option<String>) -> Self {
+        self.error_text = error;
+        self
+    }
+}
+
+/// Snapshot node accumulator.
+#[derive(Default)]
+struct View {
+    nodes: BTreeMap<QaId, UiNode>,
+}
+
+impl View {
+    fn put(&mut self, id: impl Into<QaId>, node: UiNode) {
+        self.nodes.insert(id.into(), node);
+    }
+
+    /// Indexed family member; out-of-range indices are dropped (never panics).
+    fn fam(&mut self, f: FamilyId, i: usize, node: UiNode) {
+        if let Some(id) = u16::try_from(i).ok().and_then(|i| f.at(i)) {
+            self.nodes.insert(id, node);
+        }
+    }
+
+    /// Named or open family member.
+    fn named(&mut self, f: FamilyId, name: &str, node: UiNode) {
+        if let Some(id) = f.named(name) {
+            self.nodes.insert(id, node);
+        }
+    }
+
+    fn error(&mut self, id: impl Into<QaId>, msg: &str) {
+        self.nodes.insert(id.into(), err_node(msg));
+    }
+}
+
+/// `card.forge.module.<id>`-safe slug of a data id.
+fn slug(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'0'..=b'9' | b'_' => char::from(b),
+            b'A'..=b'Z' => char::from(b.to_ascii_lowercase()),
+            _ => '_',
+        })
+        .collect()
+}

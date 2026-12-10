@@ -1,0 +1,861 @@
+//! The headless shell (tech §10.1): executes [`UiEffect`]s against small service traits and
+//! feeds the results back to the model as [`UiAction`]s.
+//!
+//! The stubs here are deliberately simple and deterministic:
+//! - [`LoopbackRooms`]: an in-memory lobby with scripted error paths (stands in for the
+//!   `Loopback` `RoomCore` and a fake relay until F1 lands; F1's `RoomCore` is the source of truth
+//!   for lobby behaviour).
+//! - [`MemStorage`]: a map.
+//! - [`ScriptedSim`]: HUD facts from a scripted turn machine, testbox and live-physics read-outs
+//!   (stands in for the real `sim` until A2 exposes read views).
+//!
+//! Scripted relay behaviour, for suites:
+//!
+//! | Input | Result |
+//! | :--- | :--- |
+//! | create with `relay_up = false` | `CreateFailed` |
+//! | join `234567` | joins a room hosted by "Host" |
+//! | join `FFFFFF` / `PPPPPP` | `RoomFull` / `InProgress` |
+//! | join anything else | `RoomNotFound` |
+//! | P2P invite / answer codes | `bsp1-invite-<n>` / `bsp1-answer-<n>`; anything else is malformed; `bsp1-answer-ice` fails ICE |
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+
+use proto::{BotKind, ConnId, LevelAck, LobbyOp, LobbySeat, LobbyState, RoomCode, SeatKind};
+use sim::{Act, MatchConfig, MatchMode, Outcome, SeatId, TeamId, TurnPhase, WizardId};
+
+use crate::catalog::Catalog;
+use crate::model::Screen;
+use crate::{
+    HudFacts, HudWizard, P2pError, P2pEvent, P2pOp, PostMatchFacts, PostMatchRow, RoomTransport,
+    StorageOp, TestboxOp, TransportState, UiAction, UiEffect, UiModel, UiSnapshot, ids,
+};
+
+/// Upper bound on actions processed per [`HeadlessShell::act`], so a feedback loop between the
+/// model and a service cannot hang a walker.
+const MAX_CASCADE: usize = 256;
+
+/// Lobby and transport service.
+pub trait RoomService {
+    fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction>;
+    fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction>;
+    fn lobby(&mut self, op: &LobbyOp) -> Vec<UiAction>;
+    fn leave(&mut self);
+    fn p2p(&mut self, op: &P2pOp) -> Vec<UiAction>;
+    /// Time passing (peer acks, scripted handshakes).
+    fn tick(&mut self) -> Vec<UiAction>;
+    /// The room, if any (for the sim service).
+    fn state(&self) -> Option<&LobbyState>;
+    /// Work in flight that will produce actions on a later tick.
+    fn busy(&self) -> bool;
+    /// The room's match ended; it returns to staging (rematch).
+    fn match_ended(&mut self);
+}
+
+/// Persistence.
+pub trait Storage {
+    fn save(&mut self, key: &str, bytes: &[u8]);
+    fn load(&self, key: &str) -> Option<Vec<u8>>;
+    fn delete(&mut self, key: &str);
+}
+
+/// The sim side: matches, sandbox, testbox, editor physics.
+pub trait SimService {
+    fn start_match(&mut self, lobby: &LobbyState, local: Option<SeatId>);
+    fn start_sandbox(&mut self);
+    fn act(&mut self, act: Act);
+    fn concede(&mut self) -> Vec<UiAction>;
+    fn testbox(&mut self, op: &TestboxOp) -> Vec<UiAction>;
+    fn level_physics(&mut self, running: bool);
+    fn stop(&mut self);
+    fn tick(&mut self, dt_ms: u32) -> Vec<UiAction>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stubs
+
+#[derive(Clone, Debug, Default)]
+pub struct MemStorage(pub BTreeMap<String, Vec<u8>>);
+
+impl Storage for MemStorage {
+    fn save(&mut self, key: &str, bytes: &[u8]) {
+        self.0.insert(key.to_owned(), bytes.to_vec());
+    }
+    fn load(&self, key: &str) -> Option<Vec<u8>> {
+        self.0.get(key).cloned()
+    }
+    fn delete(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+}
+
+/// In-memory lobby (see the module docs).
+#[derive(Clone, Debug)]
+pub struct LoopbackRooms {
+    /// When `false`, relay rooms fail to create (`err.create.server_failed`).
+    pub relay_up: bool,
+    room: Option<LobbyState>,
+    me: ConnId,
+    level: sim::BlobHash,
+    hosting_p2p: bool,
+    /// Ticks until pending level acks resolve.
+    ack_wait: u8,
+    /// Ticks until a P2P guest's handshake completes.
+    guest_wait: u8,
+    invites: u32,
+}
+
+impl LoopbackRooms {
+    pub fn new(level: sim::BlobHash) -> LoopbackRooms {
+        LoopbackRooms {
+            relay_up: true,
+            room: None,
+            me: ConnId(1),
+            level,
+            hosting_p2p: false,
+            ack_wait: 0,
+            guest_wait: 0,
+            invites: 0,
+        }
+    }
+
+    fn seat(name: &str, kind: SeatKind, team: u8, owner: Option<ConnId>) -> LobbySeat {
+        LobbySeat {
+            name: name.to_owned(),
+            team: TeamId(team),
+            ready: matches!(kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical)),
+            kind,
+            spellbook: None,
+            skin: None,
+            tombstone: sim::TombstoneMask::SOLID,
+            owner,
+            level_ack: LevelAck::Ok,
+        }
+    }
+
+    fn new_room(&self, code: &str, mode: MatchMode) -> LobbyState {
+        LobbyState {
+            room: RoomCode(code.to_owned()),
+            seats: Vec::new(),
+            config: MatchConfig {
+                mode,
+                ..MatchConfig::duel()
+            },
+            level: Some(self.level),
+            admin: SeatId(0),
+            started: false,
+        }
+    }
+
+    fn changed(&self) -> Vec<UiAction> {
+        self.room
+            .iter()
+            .map(|l| UiAction::LobbyChanged(Box::new(l.clone())))
+            .collect()
+    }
+
+    fn is_admin(&self) -> bool {
+        self.room.as_ref().is_some_and(|l| {
+            l.seats
+                .get(usize::from(l.admin.0))
+                .is_some_and(|s| s.owner == Some(self.me))
+        })
+    }
+}
+
+impl RoomService for LoopbackRooms {
+    fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction> {
+        if transport == RoomTransport::Relay && !self.relay_up {
+            return vec![UiAction::CreateFailed];
+        }
+        let (code, net) = match transport {
+            RoomTransport::Relay => ("ABC234", TransportState::Relay { rtt_ms: 24 }),
+            RoomTransport::P2pHost => ("P2PH05", TransportState::P2p { rtt_ms: 38 }),
+            RoomTransport::Local => ("LOCAL", TransportState::Local),
+        };
+        let mut l = self.new_room(code, mode);
+        l.seats
+            .push(Self::seat(name, SeatKind::Human, 0, Some(self.me)));
+        self.hosting_p2p = transport == RoomTransport::P2pHost;
+        self.room = Some(l.clone());
+        vec![
+            UiAction::RoomJoined {
+                lobby: Box::new(l),
+                seat: Some(SeatId(0)),
+            },
+            UiAction::Transport(net),
+        ]
+    }
+
+    fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction> {
+        match code.0.as_str() {
+            "234567" => {
+                let mut l = self.new_room("234567", MatchMode::Duel);
+                let mut host = Self::seat("Host", SeatKind::Human, 0, Some(ConnId(0)));
+                host.ready = true;
+                l.seats.push(host);
+                l.seats
+                    .push(Self::seat(name, SeatKind::Human, 1, Some(self.me)));
+                self.room = Some(l.clone());
+                vec![
+                    UiAction::RoomJoined {
+                        lobby: Box::new(l),
+                        seat: Some(SeatId(1)),
+                    },
+                    UiAction::Transport(TransportState::Relay { rtt_ms: 24 }),
+                ]
+            }
+            "FFFFFF" => vec![UiAction::JoinFailed(proto::ErrorCode::RoomFull)],
+            "PPPPPP" => vec![UiAction::JoinFailed(proto::ErrorCode::InProgress)],
+            _ => vec![UiAction::JoinFailed(proto::ErrorCode::RoomNotFound)],
+        }
+    }
+
+    fn lobby(&mut self, op: &LobbyOp) -> Vec<UiAction> {
+        let admin = self.is_admin();
+        let me = self.me;
+        let Some(l) = &mut self.room else {
+            return Vec::new();
+        };
+        let owns = |l: &LobbyState, s: SeatId| {
+            l.seats
+                .get(usize::from(s.0))
+                .is_some_and(|x| x.owner == Some(me))
+        };
+        let full = l.seats.len() >= usize::from(proto::MAX_SEATS);
+        let n = l.seats.len() as u8;
+        match op {
+            LobbyOp::SetReady(r) => {
+                for s in l
+                    .seats
+                    .iter_mut()
+                    .filter(|s| s.owner == Some(me) && s.kind == SeatKind::Human)
+                {
+                    s.ready = *r;
+                }
+            }
+            LobbyOp::SetName(_) | LobbyOp::BlobOk(_) | LobbyOp::BlobBad(_) => {}
+            LobbyOp::SetSpellbook { seat, spellbook } if owns(l, *seat) => {
+                l.seats[usize::from(seat.0)].spellbook = Some(spellbook.clone());
+            }
+            LobbyOp::SetSkin {
+                seat,
+                skin,
+                tombstone,
+            } if owns(l, *seat) => {
+                let s = &mut l.seats[usize::from(seat.0)];
+                s.skin = *skin;
+                s.tombstone = *tombstone;
+            }
+            LobbyOp::SetTeam { seat, team } if admin => {
+                if let Some(s) = l.seats.get_mut(usize::from(seat.0)) {
+                    s.team = *team;
+                }
+            }
+            LobbyOp::AddBot(kind) if admin && !full => {
+                let name = match kind {
+                    BotKind::Easy => "Easy Bot",
+                    BotKind::Tactical => "Tactical Bot",
+                    BotKind::LlmHarness => "LLM Harness Slot",
+                };
+                let owner = (*kind != BotKind::LlmHarness).then_some(me);
+                l.seats
+                    .push(Self::seat(name, SeatKind::Bot(*kind), n, owner));
+            }
+            LobbyOp::AddLocalSeat if !full => {
+                l.seats.push(Self::seat(
+                    &format!("Player {}", n + 1),
+                    SeatKind::Human,
+                    n,
+                    Some(me),
+                ));
+            }
+            LobbyOp::Kick(seat) if (admin || owns(l, *seat)) && *seat != l.admin => {
+                if usize::from(seat.0) < l.seats.len() {
+                    l.seats.remove(usize::from(seat.0));
+                }
+            }
+            LobbyOp::SetConfig(c) if admin => l.config = c.clone(),
+            LobbyOp::SetLevel(h) if admin => {
+                l.level = Some(*h);
+                for s in &mut l.seats {
+                    s.level_ack = LevelAck::Pending;
+                }
+                self.ack_wait = 2;
+            }
+            LobbyOp::Start if admin => {
+                let ok = l.seats.len() >= 2
+                    && l.level.is_some()
+                    && l.seats
+                        .iter()
+                        .all(|s| s.ready && s.level_ack == LevelAck::Ok);
+                if !ok {
+                    return vec![UiAction::JoinFailed(proto::ErrorCode::CannotStart)];
+                }
+                l.started = true;
+            }
+            LobbyOp::AddBot(_) | LobbyOp::AddLocalSeat => {
+                return vec![UiAction::JoinFailed(proto::ErrorCode::RoomFull)];
+            }
+            _ => return vec![UiAction::JoinFailed(proto::ErrorCode::NotAdmin)],
+        }
+        self.changed()
+    }
+
+    fn leave(&mut self) {
+        self.room = None;
+        self.hosting_p2p = false;
+        self.ack_wait = 0;
+        self.guest_wait = 0;
+    }
+
+    fn p2p(&mut self, op: &P2pOp) -> Vec<UiAction> {
+        let fail = |e| vec![UiAction::P2p(P2pEvent::Failed(e))];
+        match op {
+            P2pOp::GenerateInvite => {
+                if !self.hosting_p2p {
+                    return fail(P2pError::IceFailed);
+                }
+                self.invites += 1;
+                vec![UiAction::P2p(P2pEvent::Invite(format!(
+                    "bsp1-invite-{}",
+                    self.invites
+                )))]
+            }
+            P2pOp::AcceptAnswer(a) => {
+                if a == "bsp1-answer-ice" {
+                    return fail(P2pError::IceFailed);
+                }
+                if !a.starts_with("bsp1-answer-") {
+                    return fail(P2pError::InvalidAnswer);
+                }
+                let Some(l) = &mut self.room else {
+                    return Vec::new();
+                };
+                if l.seats.len() < usize::from(proto::MAX_SEATS) {
+                    let n = l.seats.len() as u8;
+                    let mut guest = Self::seat(
+                        &format!("Guest {n}"),
+                        SeatKind::Human,
+                        n,
+                        Some(ConnId(10 + u16::from(n))),
+                    );
+                    guest.ready = true;
+                    l.seats.push(guest);
+                }
+                self.changed()
+            }
+            P2pOp::GenerateAnswer { invite, .. } => {
+                if !invite.starts_with("bsp1-invite-") {
+                    return fail(P2pError::InvalidInvite);
+                }
+                self.guest_wait = 3;
+                vec![UiAction::P2p(P2pEvent::Answer("bsp1-answer-1".into()))]
+            }
+            P2pOp::Abort => {
+                self.guest_wait = 0;
+                Vec::new()
+            }
+        }
+    }
+
+    fn tick(&mut self) -> Vec<UiAction> {
+        let mut out = Vec::new();
+        if self.ack_wait > 0 {
+            self.ack_wait -= 1;
+            if self.ack_wait == 0 {
+                if let Some(l) = &mut self.room {
+                    for s in &mut l.seats {
+                        s.level_ack = LevelAck::Ok;
+                    }
+                }
+                out.extend(self.changed());
+            }
+        }
+        if self.guest_wait > 0 {
+            self.guest_wait -= 1;
+            if self.guest_wait == 0 {
+                let mut l = self.new_room("P2PH05", MatchMode::Duel);
+                let mut host = Self::seat("P2P Host", SeatKind::Human, 0, Some(ConnId(0)));
+                host.ready = true;
+                l.seats.push(host);
+                l.seats
+                    .push(Self::seat("Guest", SeatKind::Human, 1, Some(self.me)));
+                self.room = Some(l.clone());
+                out.push(UiAction::RoomJoined {
+                    lobby: Box::new(l),
+                    seat: Some(SeatId(1)),
+                });
+                out.push(UiAction::Transport(TransportState::P2p { rtt_ms: 38 }));
+            }
+        }
+        out
+    }
+
+    fn state(&self) -> Option<&LobbyState> {
+        self.room.as_ref()
+    }
+
+    fn busy(&self) -> bool {
+        self.ack_wait > 0 || self.guest_wait > 0
+    }
+
+    fn match_ended(&mut self) {
+        if let Some(l) = &mut self.room {
+            l.started = false;
+            for s in l.seats.iter_mut().filter(|s| s.kind == SeatKind::Human) {
+                s.ready = false;
+            }
+        }
+    }
+}
+
+/// Scripted turn machine and read-outs (see the module docs). Phase lengths follow the tech §3.5
+/// defaults (chaos fixed at 2 s); scripted opponents cast after half a second of `Action`.
+#[derive(Clone, Debug, Default)]
+pub struct ScriptedSim {
+    running: bool,
+    sandbox: bool,
+    local: Option<SeatId>,
+    teams: Vec<TeamId>,
+    names: Vec<String>,
+    facts: HudFacts,
+    /// Ticks spent in the current phase.
+    in_phase: u32,
+    sub_ms: u32,
+    physics_ticks: Option<u32>,
+    testbox_shots: u32,
+    damage: Vec<u32>,
+    /// Per-seat wand cooldowns; `facts.wand_cooldowns` shows the active seat's.
+    cooldowns: Vec<[u8; 4]>,
+}
+
+fn phase_len(p: TurnPhase) -> Option<u32> {
+    match p {
+        TurnPhase::TurnIntro => Some(60),
+        TurnPhase::Action => Some(1200),
+        TurnPhase::Retreat => Some(180),
+        TurnPhase::Chaos => Some(120),
+        TurnPhase::TurnResolve => Some(60),
+        TurnPhase::Sandbox => None,
+    }
+}
+
+impl ScriptedSim {
+    fn enter(&mut self, p: TurnPhase) {
+        self.facts.phase = Some(p);
+        self.in_phase = 0;
+        self.facts.ticks_left = phase_len(p);
+        if p == TurnPhase::TurnIntro {
+            let wz = self.facts.active_wizard.map_or(0, |w| w.0);
+            if let Some(w) = self.facts.wizards.iter_mut().find(|w| w.id.0 == wz) {
+                w.mana = w.mana.saturating_add(25).min(100);
+                w.hover = 100;
+            }
+            let seat = usize::from(self.facts.active_seat.map_or(0, |s| s.0));
+            if let Some(cds) = self.cooldowns.get_mut(seat) {
+                for c in cds.iter_mut() {
+                    *c = c.saturating_sub(1);
+                }
+                self.facts.wand_cooldowns = *cds;
+            }
+            self.facts.swift_cooldown = self.facts.swift_cooldown.saturating_sub(1);
+            self.facts.swift_used = false;
+        }
+    }
+
+    fn next_turn(&mut self) {
+        let n = self.facts.wizards.len().max(1) as u8;
+        let next = self.facts.active_seat.map_or(0, |s| (s.0 + 1) % n);
+        self.facts.turn += 1;
+        if next == 0 {
+            self.facts.round += 1;
+        }
+        self.facts.active_seat = Some(SeatId(next));
+        self.facts.active_wizard = Some(WizardId(next));
+        self.facts.wind_pct = ((self.facts.turn * 37 % 200) as i32 - 100) as i8;
+        self.enter(TurnPhase::TurnIntro);
+    }
+
+    fn step(&mut self) {
+        let Some(p) = self.facts.phase else { return };
+        self.in_phase += 1;
+        if let Some(len) = phase_len(p) {
+            self.facts.ticks_left = Some(len.saturating_sub(self.in_phase));
+        }
+        let local_turn = self.facts.active_seat == self.local;
+        match p {
+            TurnPhase::Action if !local_turn && self.in_phase >= 30 => self.cast(0),
+            TurnPhase::Action if self.in_phase >= 1200 => self.enter(TurnPhase::Retreat),
+            TurnPhase::TurnIntro if self.in_phase >= 60 => self.enter(TurnPhase::Action),
+            TurnPhase::Retreat if self.in_phase >= 180 => self.enter(TurnPhase::Chaos),
+            TurnPhase::Chaos if self.in_phase >= 120 => self.enter(TurnPhase::TurnResolve),
+            TurnPhase::TurnResolve if self.in_phase >= 60 => self.next_turn(),
+            _ => {}
+        }
+    }
+
+    fn cast(&mut self, wand: u8) {
+        let seat = self.facts.active_seat.map_or(0, |s| s.0);
+        if let Some(w) = self.facts.wizards.iter_mut().find(|w| w.id.0 == seat) {
+            w.mana = w.mana.saturating_sub(20);
+        }
+        if let Some(target) = self.facts.wizards.iter_mut().find(|w| w.id.0 != seat) {
+            target.hp = target.hp.saturating_sub(12);
+            if let Some(d) = self.damage.get_mut(usize::from(seat)) {
+                *d += 12;
+            }
+        }
+        // Scripted: 2 turns, ticking down at the caster's own intro (so `CD: 1` next turn).
+        if let Some(cds) = self.cooldowns.get_mut(usize::from(seat)) {
+            if let Some(c) = cds.get_mut(usize::from(wand)) {
+                *c = 2;
+            }
+            self.facts.wand_cooldowns = *cds;
+        }
+        self.enter(TurnPhase::Retreat);
+    }
+}
+
+impl SimService for ScriptedSim {
+    fn start_match(&mut self, lobby: &LobbyState, local: Option<SeatId>) {
+        *self = ScriptedSim {
+            physics_ticks: self.physics_ticks,
+            ..ScriptedSim::default()
+        };
+        self.running = true;
+        self.local = local;
+        self.teams = lobby.seats.iter().map(|s| s.team).collect();
+        self.names = lobby.seats.iter().map(|s| s.name.clone()).collect();
+        self.damage = vec![0; lobby.seats.len()];
+        self.cooldowns = vec![[0; 4]; lobby.seats.len()];
+        self.facts = HudFacts {
+            round: 1,
+            wind_pct: 35,
+            active_seat: Some(SeatId(0)),
+            active_wizard: Some(WizardId(0)),
+            wizards: lobby
+                .seats
+                .iter()
+                .enumerate()
+                .map(|(i, s)| HudWizard {
+                    id: WizardId(i as u8),
+                    team: s.team,
+                    hp: lobby.config.hp,
+                    // Low enough that one Swift leaves a 55-mana wand short (overcast).
+                    mana: 30,
+                    hover: 100,
+                    stain: None,
+                    danger: false,
+                })
+                .collect(),
+            ..HudFacts::default()
+        };
+        self.enter(TurnPhase::TurnIntro);
+    }
+
+    fn start_sandbox(&mut self) {
+        *self = ScriptedSim::default();
+        self.running = true;
+        self.sandbox = true;
+        self.local = Some(SeatId(0));
+        self.facts = HudFacts {
+            phase: Some(TurnPhase::Sandbox),
+            round: 1,
+            active_seat: Some(SeatId(0)),
+            active_wizard: Some(WizardId(0)),
+            wizards: vec![HudWizard {
+                id: WizardId(0),
+                team: TeamId(0),
+                hp: 120,
+                mana: 100,
+                hover: 100,
+                stain: None,
+                danger: false,
+            }],
+            ..HudFacts::default()
+        };
+    }
+
+    fn act(&mut self, act: Act) {
+        if !self.running {
+            return;
+        }
+        let action = matches!(
+            self.facts.phase,
+            Some(TurnPhase::Action | TurnPhase::Sandbox)
+        );
+        match act {
+            Act::Swift { .. } if action && !self.facts.swift_used => {
+                self.facts.swift_used = !self.sandbox;
+                let seat = self.facts.active_seat.map_or(0, |s| s.0);
+                if let Some(w) = self.facts.wizards.iter_mut().find(|w| w.id.0 == seat) {
+                    w.mana = w.mana.saturating_sub(10);
+                }
+            }
+            Act::Cast { wand, .. } if action => {
+                if self.sandbox {
+                    self.facts.callout = Some("ALCHEMICAL MASTERPIECE!".into());
+                } else {
+                    self.cast(wand);
+                }
+            }
+            Act::EndTurn if self.facts.phase == Some(TurnPhase::Action) => {
+                self.enter(TurnPhase::Retreat)
+            }
+            _ => {}
+        }
+    }
+
+    fn concede(&mut self) -> Vec<UiAction> {
+        if !self.running {
+            return Vec::new();
+        }
+        self.running = false;
+        let loser = self
+            .local
+            .and_then(|s| self.teams.get(usize::from(s.0)).copied());
+        let winner = self.teams.iter().copied().find(|t| Some(*t) != loser);
+        let rows = self
+            .names
+            .iter()
+            .zip(&self.teams)
+            .enumerate()
+            .map(|(i, (n, team))| PostMatchRow {
+                name: n.clone(),
+                team: *team,
+                survived_ticks: self.facts.turn * 600,
+                damage_dealt: self.damage.get(i).copied().unwrap_or(0),
+                env_damage: 0,
+                self_damage: 0,
+                kos: 0,
+            })
+            .collect();
+        vec![UiAction::MatchOver(Box::new(PostMatchFacts {
+            outcome: Some(winner.map_or(Outcome::Draw, Outcome::Win)),
+            rows,
+            highlight: Some("Graceful Exit: conceded with dignity".into()),
+        }))]
+    }
+
+    fn testbox(&mut self, op: &TestboxOp) -> Vec<UiAction> {
+        let value = match op {
+            TestboxOp::Fire { wand, x, y, .. } => {
+                self.testbox_shots += 1;
+                let h = sim::rng::rng(
+                    u64::from(*wand),
+                    self.testbox_shots,
+                    (*x).clamp(0, 0xFFFF) as u16,
+                    (*y).clamp(0, 0xFFFF) as u16,
+                    0,
+                );
+                format!("shots {} · state {h:08x}", self.testbox_shots)
+            }
+            TestboxOp::Reset => {
+                self.testbox_shots = 0;
+                "reset".into()
+            }
+        };
+        vec![UiAction::CanvasReadout {
+            id: ids::CANVAS_FORGE_TESTBOX.id(),
+            value,
+        }]
+    }
+
+    fn level_physics(&mut self, running: bool) {
+        self.physics_ticks = running.then_some(self.physics_ticks.unwrap_or(0));
+    }
+
+    fn stop(&mut self) {
+        *self = ScriptedSim {
+            physics_ticks: self.physics_ticks,
+            ..ScriptedSim::default()
+        };
+    }
+
+    fn tick(&mut self, dt_ms: u32) -> Vec<UiAction> {
+        let total = self.sub_ms + dt_ms.min(60_000) * sim::TICKS_PER_SECOND;
+        let ticks = total / 1000;
+        self.sub_ms = total % 1000;
+        let mut out = Vec::new();
+        if let Some(t) = &mut self.physics_ticks {
+            *t += ticks;
+            if ticks > 0 {
+                out.push(UiAction::CanvasReadout {
+                    id: ids::CANVAS_CANVAS_LEVEL.id(),
+                    value: format!("physics ticks {t}"),
+                });
+            }
+        }
+        if self.running {
+            for _ in 0..ticks.min(3600) {
+                self.step();
+            }
+            out.push(UiAction::HudFacts(Box::new(self.facts.clone())));
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The shell
+
+/// Model + services. `Clone` (with clonable services) so the crawler can explore from a state.
+#[derive(Clone, Debug)]
+pub struct HeadlessShell<R = LoopbackRooms, S = MemStorage, M = ScriptedSim> {
+    pub model: UiModel,
+    pub rooms: R,
+    pub storage: S,
+    pub sim: M,
+    /// Every effect the model emitted, in order (for tests).
+    pub effects: Vec<UiEffect>,
+    pub clipboard: Option<String>,
+}
+
+impl HeadlessShell {
+    /// The stub catalog and stub services, booted.
+    pub fn stub() -> HeadlessShell {
+        HeadlessShell::with_catalog(Arc::new(Catalog::stub()))
+    }
+
+    pub fn with_catalog(cat: Arc<Catalog>) -> HeadlessShell {
+        let level = cat
+            .arenas
+            .first()
+            .map_or(sim::BlobHash(0), |(_, d)| sim::BlobHash::of(&d.to_bytes()));
+        let mut s = HeadlessShell {
+            model: UiModel::new(cat, 1234),
+            rooms: LoopbackRooms::new(level),
+            storage: MemStorage::default(),
+            sim: ScriptedSim::default(),
+            effects: Vec::new(),
+            clipboard: None,
+        };
+        s.boot();
+        s
+    }
+
+    /// A fresh model over the same storage, as after a page reload (UI-9).
+    pub fn reload(&self) -> HeadlessShell {
+        let mut s = HeadlessShell {
+            model: UiModel::new(Arc::new(self.model.catalog().clone()), 1234),
+            rooms: LoopbackRooms::new(self.rooms.level),
+            storage: self.storage.clone(),
+            sim: ScriptedSim::default(),
+            effects: Vec::new(),
+            clipboard: None,
+        };
+        s.boot();
+        s
+    }
+}
+
+impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
+    /// Runs the model's startup loads.
+    pub fn boot(&mut self) {
+        let mut q = VecDeque::new();
+        for e in self.model.boot() {
+            self.run(e, &mut q);
+        }
+        self.drain(q);
+    }
+
+    pub fn snapshot(&self) -> UiSnapshot {
+        self.model.view()
+    }
+
+    /// Applies one action and everything it cascades into.
+    pub fn act(&mut self, action: UiAction) {
+        let mut q = VecDeque::new();
+        q.push_back(action);
+        self.drain(q);
+    }
+
+    /// Time passes: model timers and service progress.
+    pub fn tick(&mut self, dt_ms: u32) {
+        let mut q = VecDeque::new();
+        q.push_back(UiAction::Tick { dt_ms });
+        q.extend(self.rooms.tick());
+        q.extend(self.sim.tick(dt_ms));
+        self.drain(q);
+    }
+
+    /// Nothing outstanding in the model or the services.
+    pub fn settled(&self) -> bool {
+        self.model.view().settled && !self.rooms.busy()
+    }
+
+    fn drain(&mut self, mut q: VecDeque<UiAction>) {
+        let mut n = 0;
+        while let Some(a) = q.pop_front() {
+            n += 1;
+            if n > MAX_CASCADE {
+                break;
+            }
+            let was_match = matches!(self.model.screen(), Screen::Match { sandbox: false });
+            for e in self.model.update(a) {
+                self.run(e, &mut q);
+            }
+            // A room that just started its match starts the sim.
+            let is_match = matches!(self.model.screen(), Screen::Match { sandbox: false });
+            if is_match
+                && !was_match
+                && let Some(l) = self.rooms.state().filter(|l| l.started)
+            {
+                let local = self.model.room().and_then(|r| r.seat);
+                self.sim.start_match(l, local);
+                q.extend(self.sim.tick(0));
+            }
+        }
+    }
+
+    fn run(&mut self, e: UiEffect, q: &mut VecDeque<UiAction>) {
+        self.effects.push(e.clone());
+        match e {
+            UiEffect::CreateRoom {
+                name,
+                mode,
+                transport,
+            } => q.extend(self.rooms.create(&name, mode, transport)),
+            UiEffect::JoinRoom { code, name } => q.extend(self.rooms.join(&code, &name)),
+            UiEffect::Lobby(op) => q.extend(self.rooms.lobby(&op)),
+            UiEffect::LeaveRoom => {
+                self.rooms.leave();
+                self.sim.stop();
+            }
+            UiEffect::P2p(op) => q.extend(self.rooms.p2p(&op)),
+            UiEffect::Concede => {
+                self.rooms.match_ended();
+                q.extend(self.sim.concede());
+                if let Some(l) = self.rooms.state() {
+                    q.push_back(UiAction::LobbyChanged(Box::new(l.clone())));
+                }
+            }
+            UiEffect::MatchAct { act, .. } => {
+                self.sim.act(act);
+                q.extend(self.sim.tick(0));
+            }
+            UiEffect::StartLocal { .. } => {
+                self.sim.start_sandbox();
+                q.extend(self.sim.tick(0));
+            }
+            UiEffect::Sandbox(_) | UiEffect::Painted { .. } => {}
+            UiEffect::Testbox(op) => q.extend(self.sim.testbox(&op)),
+            UiEffect::LevelPhysics { running } => self.sim.level_physics(running),
+            UiEffect::Storage(op) => match op {
+                StorageOp::Save { key, bytes } => {
+                    self.storage.save(&key, &bytes);
+                    q.push_back(UiAction::Saved { key });
+                }
+                StorageOp::Load { key } => {
+                    let bytes = self.storage.load(&key);
+                    q.push_back(UiAction::Loaded { key, bytes });
+                }
+                StorageOp::Delete { key } => self.storage.delete(&key),
+            },
+            UiEffect::CopyToClipboard(s) => self.clipboard = Some(s),
+            UiEffect::Sfx(_) | UiEffect::ApplySettings => {}
+        }
+    }
+}

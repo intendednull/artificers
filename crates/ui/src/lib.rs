@@ -5,12 +5,23 @@
 //! No Bevy, sockets, storage or clocks here: time arrives as [`UiAction::Tick`], service results
 //! as actions, and everything with a side effect leaves as a [`UiEffect`] for the shell.
 //!
-//! # Status (U0)
+//! - [`model::UiModel`]: every screen and modal of UA Part III.
+//! - [`shell::HeadlessShell`]: runs effects against stub services (in-memory storage, a loopback
+//!   lobby, a scripted match) so the model can be driven end to end without I/O.
+//! - [`walk`]: the suite interpreter (`tests/ui/suite_*.json`), coverage (UI-2) and the random
+//!   crawler (UI-3/4/5).
 //!
-//! The snapshot, action and effect types and the [`ids`] registry are the contract. `UiModel`
-//! itself (screens, modals, forms) is track D1's.
+//! The snapshot, action and effect types and the [`ids`] registry are the contract.
 
+pub mod catalog;
+pub mod docs;
 pub mod ids;
+pub mod model;
+pub mod shell;
+pub mod walk;
+
+pub use catalog::Catalog;
+pub use model::UiModel;
 
 use std::collections::BTreeMap;
 

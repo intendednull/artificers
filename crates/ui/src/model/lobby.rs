@@ -1,0 +1,948 @@
+//! Create/join modals, the P2P signalling modals and `screen.lobby_room` (UA §3.4).
+
+use proto::{BotKind, LevelAck, LobbyOp, LobbyState, SeatKind};
+use sim::{Calamity, SeatId, TeamId};
+
+use super::{Modal, NodeExt, Pending, Screen, UiModel, View, opt};
+use crate::ids::{self, QaId};
+use crate::{P2pError, P2pEvent, P2pOp, Role, RoomTransport, TransportState, UiEffect, UiNode};
+
+const NAME_MAX: usize = 16;
+const MODES: &[&str] = &[
+    "Quick Duel (1v1)",
+    "Squad Skirmish (2v2)",
+    "Arcane Party (FFA)",
+];
+const VISIBILITY: &[&str] = &["Private (Code Only)", "Public Room"];
+const TURN_TIMERS: &[&str] = &["15s", "20s (Default)", "30s", "Unlimited"];
+const TURN_TICKS: [Option<u32>; 4] = [Some(900), Some(1200), Some(1800), None];
+const RETREAT_TIMERS: &[&str] = &["2s", "3s (Default)", "4s", "5s"];
+const RETREAT_TICKS: [u32; 4] = [120, 180, 240, 300];
+const SUDDEN_DEATH: &[&str] = &[
+    "Rising Lava Tide",
+    "Alchemical Storm",
+    "Ceiling Collapse",
+    "Arcane Meltdown",
+    "Off",
+];
+const CALAMITIES: [Option<Calamity>; 5] = [
+    Some(Calamity::LavaTide),
+    Some(Calamity::AlchemicalStorm),
+    Some(Calamity::CeilingCollapse),
+    Some(Calamity::ArcaneMeltdown),
+    None,
+];
+const SD_ROUNDS: &[&str] = &["Round 6", "Round 8 (Default)", "Round 10"];
+const SD_ROUND_N: [u16; 3] = [6, 8, 10];
+const BOTS: [BotKind; 3] = [BotKind::Easy, BotKind::Tactical, BotKind::LlmHarness];
+
+/// Form fields of the four lobby modals.
+#[derive(Clone, Debug, Default)]
+pub(super) struct LobbyForms {
+    pub(super) create_name: String,
+    create_mode: u8,
+    /// What the pending `CreateRoom` asked for.
+    creating: Option<RoomTransport>,
+    pub(super) join_code: String,
+    pub(super) join_name: String,
+    /// Host: the last generated invite.
+    invite_out: Option<String>,
+    /// Host: pasted answer.
+    answer_in: String,
+    /// Guest: pasted invite.
+    invite_in: String,
+    /// Guest: the generated answer.
+    answer_out: Option<String>,
+}
+
+/// How the local client is in its room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomKind {
+    Relay,
+    P2pHost,
+    P2pGuest,
+    Local,
+}
+
+/// The room the local client sits in.
+#[derive(Clone, Debug)]
+pub struct RoomState {
+    pub lobby: LobbyState,
+    pub seat: Option<SeatId>,
+    pub kind: RoomKind,
+    pub net: Option<TransportState>,
+    /// Display name of the chosen map.
+    pub map_name: String,
+    /// Quick Duel: rematch restarts locally.
+    pub quick: bool,
+    bot_cycle: u8,
+}
+
+impl RoomState {
+    pub fn is_admin(&self) -> bool {
+        self.seat == Some(self.lobby.admin)
+    }
+
+    fn my_seat(&self) -> Option<&proto::LobbySeat> {
+        self.seat
+            .and_then(|s| self.lobby.seats.get(usize::from(s.0)))
+    }
+}
+
+/// Normalises a typed room code: uppercase, whitespace stripped, Crockford aliases folded
+/// (`O`→`0`, `I`/`L`→`1`). `None` unless exactly six Crockford base32 characters remain.
+pub fn normalise_room_code(s: &str) -> Option<String> {
+    let code: String = s
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect();
+    let ok = code.len() == 6
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && b != b'U'));
+    ok.then_some(code)
+}
+
+impl UiModel {
+    pub(super) fn lobby_options(&self, id: &QaId) -> Option<Vec<(String, bool)>> {
+        let s = |v: &[&str]| v.iter().map(|o| ((*o).to_owned(), true)).collect();
+        Some(match id.as_str() {
+            "select.create.visibility" => vec![
+                (VISIBILITY[0].to_owned(), true),
+                (VISIBILITY[1].to_owned(), false),
+            ],
+            "select.create.mode" => s(MODES),
+            "select.lobby.turn_timer" => s(TURN_TIMERS),
+            "select.lobby.retreat_timer" => s(RETREAT_TIMERS),
+            "select.lobby.sudden_death" => s(SUDDEN_DEATH),
+            "select.lobby.sd_round" => s(SD_ROUNDS),
+            "select.lobby.map" => self.map_options().into_iter().map(|o| (o, true)).collect(),
+            x if x.starts_with("select.lobby.spellbook.") => self
+                .book_options()
+                .into_iter()
+                .map(|(o, _)| (o, true))
+                .collect(),
+            _ => return None,
+        })
+    }
+
+    fn map_options(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.cat.arenas.iter().map(|(n, _)| n.clone()).collect();
+        v.extend(
+            self.maps
+                .iter()
+                .enumerate()
+                .map(|(i, m)| format!("Custom {}: {}", i + 1, m.name)),
+        );
+        v
+    }
+
+    fn book_options(&self) -> Vec<(String, sim::Spellbook)> {
+        let mut v: Vec<(String, sim::Spellbook)> = self
+            .cat
+            .presets
+            .iter()
+            .map(|b| (format!("Preset: {}", b.name), b.clone()))
+            .collect();
+        v.extend(
+            self.books
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (format!("Custom {}: {}", i + 1, b.name), b.clone())),
+        );
+        v
+    }
+
+    pub(super) fn lobby_type(&mut self, id: &QaId, text: String) {
+        let f = &mut self.lobby;
+        match id.as_str() {
+            "input.create.player_name" => {
+                f.create_name = text.chars().take(NAME_MAX).collect();
+                self.errs.remove(&ids::ERR_CREATE_EMPTY_NAME.id());
+            }
+            "input.join.room_code" => {
+                f.join_code = text.chars().take(12).collect::<String>().to_uppercase();
+                self.errs.remove(&ids::ERR_JOIN_INVALID_FORMAT.id());
+            }
+            "input.join.player_name" => {
+                f.join_name = text.chars().take(NAME_MAX).collect();
+                self.errs.remove(&ids::ERR_JOIN_EMPTY_NAME.id());
+            }
+            "input.p2p.answer_code" => {
+                f.answer_in = text;
+                self.errs.remove(&ids::ERR_P2P_INVALID_ANSWER.id());
+            }
+            "input.p2p.invite_code" => {
+                f.invite_in = text;
+                self.errs.remove(&ids::ERR_P2P_INVALID_INVITE.id());
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn lobby_select(&mut self, id: &QaId, option: &str) -> Vec<UiEffect> {
+        let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0);
+        if id.as_str() == "select.create.mode" {
+            self.lobby.create_mode = pos(MODES) as u8;
+            return Vec::new();
+        }
+        if id.as_str() == "select.create.visibility" {
+            // Only Private is enabled; nothing to store.
+            return Vec::new();
+        }
+        let Some(room) = &self.room else {
+            return Vec::new();
+        };
+        let mut config = room.lobby.config.clone();
+        match id.as_str() {
+            "select.lobby.turn_timer" => config.phase_ticks.action = TURN_TICKS[pos(TURN_TIMERS)],
+            "select.lobby.retreat_timer" => {
+                config.phase_ticks.retreat = RETREAT_TICKS[pos(RETREAT_TIMERS)]
+            }
+            "select.lobby.sudden_death" => {
+                config.sudden_death.calamity = CALAMITIES[pos(SUDDEN_DEATH)]
+            }
+            "select.lobby.sd_round" => config.sudden_death.start_round = SD_ROUND_N[pos(SD_ROUNDS)],
+            "select.lobby.map" => {
+                let i = self.map_options().iter().position(|o| o == option);
+                let doc = i.and_then(|i| {
+                    self.cat
+                        .arenas
+                        .get(i)
+                        .map(|(_, d)| d)
+                        .or_else(|| self.maps.get(i - self.cat.arenas.len().min(i)))
+                });
+                let Some(doc) = doc else { return Vec::new() };
+                let hash = sim::BlobHash::of(&doc.to_bytes());
+                if let Some(r) = &mut self.room {
+                    r.map_name = option.to_owned();
+                }
+                return vec![UiEffect::Lobby(LobbyOp::SetLevel(hash))];
+            }
+            s if s.starts_with("select.lobby.spellbook.") => {
+                let Some(seat) = room.seat else {
+                    return Vec::new();
+                };
+                let book = self
+                    .book_options()
+                    .into_iter()
+                    .find(|(o, _)| o == option)
+                    .map(|(_, b)| b);
+                return book
+                    .map(|spellbook| UiEffect::Lobby(LobbyOp::SetSpellbook { seat, spellbook }))
+                    .into_iter()
+                    .collect();
+            }
+            _ => return Vec::new(),
+        }
+        vec![UiEffect::Lobby(LobbyOp::SetConfig(config))]
+    }
+
+    pub(super) fn lobby_modal_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        match id.as_str() {
+            "btn.create.confirm" | "btn.create.retry" => self.submit_create(RoomTransport::Relay),
+            "btn.create.p2p_host" => self.submit_create(RoomTransport::P2pHost),
+            "btn.create.cancel" => {
+                self.close(Modal::LobbyCreate);
+                self.clear_errs("err.create.");
+                Vec::new()
+            }
+            "btn.join.confirm" => {
+                let code = normalise_room_code(&self.lobby.join_code);
+                let name = self.lobby.join_name.trim().to_owned();
+                if name.is_empty() {
+                    self.reject(ids::ERR_JOIN_EMPTY_NAME, "Enter a display name");
+                }
+                if code.is_none() {
+                    self.reject(
+                        ids::ERR_JOIN_INVALID_FORMAT,
+                        "Room codes are 6 letters or digits",
+                    );
+                }
+                match code {
+                    Some(code) if !name.is_empty() => {
+                        self.lobby.join_code = code.clone();
+                        self.clear_errs("err.join.");
+                        self.set_pending(Pending::Join);
+                        vec![UiEffect::JoinRoom {
+                            code: proto::RoomCode(code),
+                            name,
+                        }]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            "btn.join.p2p_join" => {
+                self.close(Modal::LobbyJoin);
+                self.clear_errs("err.join.");
+                self.lobby.invite_in.clear();
+                self.lobby.answer_out = None;
+                self.open(Modal::P2pJoin);
+                Vec::new()
+            }
+            "btn.join.cancel" => {
+                self.close(Modal::LobbyJoin);
+                self.clear_errs("err.join.");
+                Vec::new()
+            }
+            "btn.p2p.generate_invite" => {
+                self.set_pending(Pending::P2pInvite);
+                vec![UiEffect::P2p(P2pOp::GenerateInvite)]
+            }
+            "btn.p2p.copy_invite" => {
+                self.toast(ids::TOAST_P2P_INVITE_COPIED, "Invite copied");
+                vec![UiEffect::CopyToClipboard(
+                    self.lobby.invite_out.clone().unwrap_or_default(),
+                )]
+            }
+            "btn.p2p.accept_answer" => {
+                let answer = self.lobby.answer_in.trim().to_owned();
+                if answer.is_empty() {
+                    self.reject(ids::ERR_P2P_INVALID_ANSWER, "Paste the guest's answer code");
+                    return Vec::new();
+                }
+                self.set_pending(Pending::P2pAccept);
+                vec![UiEffect::P2p(P2pOp::AcceptAnswer(answer))]
+            }
+            "btn.p2p.close" => {
+                self.close(Modal::P2pHost);
+                self.clear_errs("err.p2p.");
+                Vec::new()
+            }
+            "btn.p2p.generate_answer" => {
+                let invite = self.lobby.invite_in.trim().to_owned();
+                if invite.is_empty() {
+                    self.reject(ids::ERR_P2P_INVALID_INVITE, "Paste the host's invite code");
+                    return Vec::new();
+                }
+                self.set_pending(Pending::P2pAnswer);
+                vec![UiEffect::P2p(P2pOp::GenerateAnswer {
+                    invite,
+                    name: self.profile_name.clone(),
+                })]
+            }
+            "btn.p2p.copy_answer" => {
+                self.toast(ids::TOAST_P2P_ANSWER_COPIED, "Answer copied");
+                vec![UiEffect::CopyToClipboard(
+                    self.lobby.answer_out.clone().unwrap_or_default(),
+                )]
+            }
+            "btn.p2p.cancel" => {
+                let mut out = vec![UiEffect::P2p(P2pOp::Abort)];
+                self.lobby.answer_out = None;
+                out.extend(self.go_title());
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn submit_create(&mut self, transport: RoomTransport) -> Vec<UiEffect> {
+        let name = self.lobby.create_name.trim().to_owned();
+        if name.is_empty() {
+            self.reject(ids::ERR_CREATE_EMPTY_NAME, "Enter a display name");
+            return Vec::new();
+        }
+        self.errs.remove(&ids::ERR_CREATE_SERVER_FAILED.id());
+        self.lobby.creating = Some(transport);
+        self.set_pending(Pending::Create);
+        let mode = match self.lobby.create_mode {
+            1 => sim::MatchMode::Squad,
+            2 => sim::MatchMode::FreeForAll,
+            _ => sim::MatchMode::Duel,
+        };
+        vec![UiEffect::CreateRoom {
+            name,
+            mode,
+            transport,
+        }]
+    }
+
+    pub(super) fn create_failed(&mut self) -> Vec<UiEffect> {
+        self.pending = None;
+        self.lobby.creating = None;
+        if self.lobby.create_name.is_empty() {
+            self.lobby.create_name = self.profile_name.clone();
+        }
+        self.open(Modal::LobbyCreate);
+        self.reject(
+            ids::ERR_CREATE_SERVER_FAILED,
+            "Could not reach the relay. Retry, or host a serverless P2P room",
+        );
+        Vec::new()
+    }
+
+    pub(super) fn join_failed(&mut self, code: proto::ErrorCode) -> Vec<UiEffect> {
+        use proto::ErrorCode as E;
+        let was_joining = matches!(self.pending(), Some(Pending::Join));
+        let was_starting = matches!(self.pending(), Some(Pending::Start));
+        self.pending = None;
+        if was_joining || self.modals.last() == Some(&Modal::LobbyJoin) {
+            let (err, msg) = match code {
+                E::RoomFull => (ids::ERR_JOIN_ROOM_FULL, "That room is full"),
+                E::InProgress => (ids::ERR_JOIN_IN_PROGRESS, "That match already started"),
+                E::VersionMismatch => (
+                    ids::ERR_JOIN_NOT_FOUND,
+                    "That room runs a different version: reload",
+                ),
+                _ => (ids::ERR_JOIN_NOT_FOUND, "No room with that code"),
+            };
+            self.open(Modal::LobbyJoin);
+            self.reject(err, msg);
+        } else if self.room.is_some() || was_starting {
+            let msg = match code {
+                E::NotAdmin => "Only the host can do that",
+                E::CannotStart => {
+                    "The room refused to start: someone is not ready or the map is not loaded"
+                }
+                _ => "The room refused that request",
+            };
+            self.reject(ids::ERR_LOBBY_CANNOT_START, msg);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn p2p_event(&mut self, ev: P2pEvent) -> Vec<UiEffect> {
+        self.pending = None;
+        match ev {
+            P2pEvent::Invite(s) => self.lobby.invite_out = Some(s),
+            P2pEvent::Answer(s) => self.lobby.answer_out = Some(s),
+            P2pEvent::Failed(e) => {
+                let (err, msg) = match e {
+                    P2pError::InvalidInvite => (
+                        ids::ERR_P2P_INVALID_INVITE,
+                        "That invite code is malformed or expired",
+                    ),
+                    P2pError::InvalidAnswer => (
+                        ids::ERR_P2P_INVALID_ANSWER,
+                        "That answer code is malformed or expired",
+                    ),
+                    P2pError::IceFailed => (
+                        ids::ERR_P2P_ICE_FAILED,
+                        "Could not connect (NAT/ICE timeout). Try again",
+                    ),
+                };
+                if !matches!(self.modals.last(), Some(Modal::P2pHost | Modal::P2pJoin)) {
+                    // Keep the error visible: reopen the helper that owns it.
+                    if self
+                        .room
+                        .as_ref()
+                        .is_some_and(|r| r.kind == RoomKind::P2pHost)
+                    {
+                        self.open(Modal::P2pHost);
+                    } else {
+                        self.open(Modal::P2pJoin);
+                    }
+                }
+                self.reject(err, msg);
+            }
+        }
+        Vec::new()
+    }
+
+    pub(super) fn room_joined(&mut self, lobby: LobbyState, seat: Option<SeatId>) -> Vec<UiEffect> {
+        let pending = self.pending();
+        self.pending = None;
+        let kind = match (pending, self.lobby.creating.take()) {
+            (Some(Pending::QuickDuel), _) => RoomKind::Local,
+            (_, Some(RoomTransport::P2pHost)) => RoomKind::P2pHost,
+            (_, Some(RoomTransport::Local)) => RoomKind::Local,
+            (_, Some(RoomTransport::Relay)) => RoomKind::Relay,
+            (Some(Pending::P2pAnswer), _) => RoomKind::P2pGuest,
+            _ if self.modals.contains(&Modal::P2pJoin) => RoomKind::P2pGuest,
+            _ => RoomKind::Relay,
+        };
+        let quick = pending == Some(Pending::QuickDuel);
+        let mut out = Vec::new();
+        if quick && lobby.seats.len() < 2 {
+            out.push(UiEffect::Lobby(LobbyOp::AddBot(BotKind::Easy)));
+        }
+        let map_name = self
+            .cat
+            .arenas
+            .iter()
+            .find(|(_, d)| Some(sim::BlobHash::of(&d.to_bytes())) == lobby.level)
+            .map(|(n, _)| n.clone())
+            .unwrap_or_else(|| "—".into());
+        self.room = Some(RoomState {
+            lobby,
+            seat,
+            kind,
+            net: None,
+            map_name,
+            quick,
+            bot_cycle: 0,
+        });
+        self.modals.clear();
+        self.clear_errs("err.");
+        self.screen = Screen::LobbyRoom;
+        if kind == RoomKind::P2pHost {
+            self.lobby.invite_out = None;
+            self.lobby.answer_in.clear();
+            self.open(Modal::P2pHost);
+        }
+        out.extend(self.maybe_started());
+        out
+    }
+
+    pub(super) fn lobby_changed(&mut self, lobby: LobbyState) -> Vec<UiEffect> {
+        let Some(room) = &mut self.room else {
+            return Vec::new();
+        };
+        room.lobby = lobby;
+        if matches!(self.pending(), Some(Pending::P2pAccept)) {
+            self.pending = None;
+            self.lobby.answer_in.clear();
+            self.lobby.invite_out = None;
+        }
+        self.maybe_started()
+    }
+
+    fn maybe_started(&mut self) -> Vec<UiEffect> {
+        let started = self.room.as_ref().is_some_and(|r| r.lobby.started);
+        if started && !matches!(self.screen, Screen::Match { .. }) {
+            if self.pending() == Some(Pending::Start) {
+                self.pending = None;
+            }
+            self.modals.clear();
+            self.errs.clear();
+            self.screen = Screen::Match { sandbox: false };
+            self.hud.begin(false);
+        }
+        Vec::new()
+    }
+
+    /// Why the host cannot start yet, if they cannot.
+    fn cannot_start(&self, r: &RoomState) -> Option<String> {
+        let seats = &r.lobby.seats;
+        if seats.len() < 2 {
+            return Some("Needs at least 2 wizards".into());
+        }
+        if let Some(s) = seats.iter().find(|s| !s.ready) {
+            return Some(format!("{} is not ready", s.name));
+        }
+        if r.lobby.level.is_none() {
+            return Some("Choose a map".into());
+        }
+        if let Some(s) = seats.iter().find(|s| s.level_ack == LevelAck::Bad) {
+            return Some(format!("{} cannot load this map", s.name));
+        }
+        if seats.iter().any(|s| s.level_ack == LevelAck::Pending) {
+            return Some("Map still syncing to peers".into());
+        }
+        None
+    }
+
+    fn my_book(&self, r: &RoomState) -> sim::Spellbook {
+        r.my_seat()
+            .and_then(|s| s.spellbook.clone())
+            .unwrap_or_else(|| self.cat.tables.default_spellbook.clone())
+    }
+
+    pub(super) fn lobby_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        let Some(r) = &self.room else {
+            return Vec::new();
+        };
+        let s = id.as_str();
+        let seat_of = |prefix: &str| {
+            s.strip_prefix(prefix)
+                .and_then(|i| i.parse::<u8>().ok())
+                .map(SeatId)
+        };
+        if let Some(seat) = seat_of("btn.lobby.team.") {
+            let team = r
+                .lobby
+                .seats
+                .get(usize::from(seat.0))
+                .map_or(0, |x| x.team.0);
+            return vec![UiEffect::Lobby(LobbyOp::SetTeam {
+                seat,
+                team: TeamId((team + 1) % proto::MAX_SEATS),
+            })];
+        }
+        if let Some(seat) = seat_of("btn.lobby.kick.") {
+            return vec![UiEffect::Lobby(LobbyOp::Kick(seat))];
+        }
+        let my_ready = r.my_seat().is_some_and(|s| s.ready);
+        match s {
+            "btn.lobby.copy_link" => match r.kind {
+                RoomKind::P2pHost => {
+                    self.lobby.invite_out = None;
+                    self.open(Modal::P2pHost);
+                    Vec::new()
+                }
+                _ => {
+                    let url = format!("?room={}", r.lobby.room.0);
+                    self.toast(ids::TOAST_LOBBY_COPIED, "Room link copied");
+                    vec![UiEffect::CopyToClipboard(url)]
+                }
+            },
+            "btn.lobby.add_bot" => {
+                let kind = BOTS[usize::from(r.bot_cycle) % BOTS.len()];
+                if let Some(r) = &mut self.room {
+                    r.bot_cycle = r.bot_cycle.wrapping_add(1);
+                }
+                vec![UiEffect::Lobby(LobbyOp::AddBot(kind))]
+            }
+            "btn.lobby.open_forge" | "btn.lobby.open_wardrobe" => {
+                let mut out = Vec::new();
+                if my_ready {
+                    out.push(UiEffect::Lobby(LobbyOp::SetReady(false)));
+                }
+                out.extend(if s == "btn.lobby.open_forge" {
+                    self.open_forge(Screen::LobbyRoom)
+                } else {
+                    self.open_wardrobe(Screen::LobbyRoom)
+                });
+                out
+            }
+            "btn.lobby.toggle_ready" => vec![UiEffect::Lobby(LobbyOp::SetReady(!my_ready))],
+            "btn.lobby.start_match" => {
+                self.set_pending(Pending::Start);
+                vec![UiEffect::Lobby(LobbyOp::Start)]
+            }
+            "btn.lobby.leave" => self.go_title(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn view_lobby(&self, v: &mut View) {
+        let Some(r) = &self.room else {
+            // A lobby screen without a room is a bug; keep a way out.
+            v.put(ids::BTN_LOBBY_LEAVE, UiNode::new(Role::Button, "Leave"));
+            return;
+        };
+        let admin = r.is_admin();
+        let code = match r.kind {
+            RoomKind::P2pHost => "P2P HOST".to_owned(),
+            RoomKind::Local => "LOCAL".to_owned(),
+            _ => r.lobby.room.0.clone(),
+        };
+        v.put(
+            ids::BADGE_LOBBY_ROOM_CODE,
+            UiNode::new(Role::Readout, "Room").val(code),
+        );
+        v.put(
+            ids::BTN_LOBBY_COPY_LINK,
+            UiNode::new(
+                Role::Button,
+                if r.kind == RoomKind::P2pHost {
+                    "Invite Guest"
+                } else {
+                    "Copy Link"
+                },
+            )
+            .on(matches!(r.kind, RoomKind::Relay | RoomKind::P2pHost)),
+        );
+        let transport = match (r.net, r.kind) {
+            (Some(TransportState::Reconnecting), _) => "Reconnecting...".to_owned(),
+            (Some(TransportState::Relay { rtt_ms }), _) => {
+                format!("Fly Relay (WebSocket) {rtt_ms}ms")
+            }
+            (Some(TransportState::P2p { rtt_ms }), _) => {
+                format!("P2P Fallback (WebRTC) {rtt_ms}ms")
+            }
+            (Some(TransportState::Local), _) | (None, RoomKind::Local) => {
+                "Local Simulation".to_owned()
+            }
+            (None, RoomKind::Relay) => "Fly Relay (WebSocket)".to_owned(),
+            (None, _) => "P2P Fallback (WebRTC)".to_owned(),
+        };
+        v.put(
+            ids::BADGE_LOBBY_TRANSPORT,
+            UiNode::new(Role::Badge, "Transport").val(transport),
+        );
+        let seats = &r.lobby.seats;
+        v.put(
+            ids::LIST_LOBBY_PLAYERS,
+            UiNode::new(Role::List, "Players").val(format!("{}/{}", seats.len(), proto::MAX_SEATS)),
+        );
+        let books = self.book_options();
+        for (i, s) in seats.iter().enumerate() {
+            let mine = r.seat.is_some_and(|m| usize::from(m.0) == i);
+            let kind = match s.kind {
+                SeatKind::Human => "",
+                SeatKind::Bot(BotKind::Easy) => " (Easy Bot)",
+                SeatKind::Bot(BotKind::Tactical) => " (Tactical Bot)",
+                SeatKind::Bot(BotKind::LlmHarness) => " (LLM Harness Slot)",
+            };
+            v.fam(
+                ids::BTN_LOBBY_TEAM,
+                i,
+                UiNode::new(Role::Button, format!("{}{kind}", s.name))
+                    .on(admin)
+                    .val(format!("Team {}", s.team.0 + 1)),
+            );
+            let book = s.spellbook.as_ref().map_or_else(
+                || self.cat.tables.default_spellbook.name.clone(),
+                |b| b.name.clone(),
+            );
+            let book_label = books
+                .iter()
+                .find(|(_, b)| Some(b) == s.spellbook.as_ref())
+                .map_or(book, |(o, _)| o.clone());
+            v.fam(
+                ids::SELECT_LOBBY_SPELLBOOK,
+                i,
+                UiNode::new(Role::Select, "Spellbook")
+                    .on(mine)
+                    .val(book_label),
+            );
+            v.fam(
+                ids::BADGE_LOBBY_READY,
+                i,
+                UiNode::new(Role::Badge, "Ready")
+                    .sel(s.ready)
+                    .val(if s.ready { "Ready" } else { "Not Ready" }),
+            );
+            if admin && !mine {
+                v.fam(ids::BTN_LOBBY_KICK, i, UiNode::new(Role::Button, "Kick"));
+            }
+        }
+        if seats
+            .iter()
+            .any(|s| s.kind == SeatKind::Human && s.owner.is_none())
+        {
+            v.put(
+                ids::BADGE_LOBBY_PEER_DROPPED,
+                UiNode::new(Role::Badge, "A player disconnected"),
+            );
+        }
+        if admin {
+            v.put(
+                ids::BTN_LOBBY_ADD_BOT,
+                UiNode::new(Role::Button, "Add Bot")
+                    .on(seats.len() < usize::from(proto::MAX_SEATS)),
+            );
+        }
+        let c = &r.lobby.config;
+        let pos_t = TURN_TICKS
+            .iter()
+            .position(|t| *t == c.phase_ticks.action)
+            .unwrap_or(1);
+        let pos_r = RETREAT_TICKS
+            .iter()
+            .position(|t| *t == c.phase_ticks.retreat)
+            .unwrap_or(1);
+        let pos_sd = CALAMITIES
+            .iter()
+            .position(|t| *t == c.sudden_death.calamity)
+            .unwrap_or(0);
+        let pos_sr = SD_ROUND_N
+            .iter()
+            .position(|t| *t == c.sudden_death.start_round)
+            .unwrap_or(1);
+        v.put(
+            ids::SELECT_LOBBY_MAP,
+            UiNode::new(Role::Select, "Map")
+                .on(admin)
+                .val(r.map_name.clone()),
+        );
+        if r.lobby.level.is_some() && seats.iter().any(|s| s.level_ack == LevelAck::Pending) {
+            v.put(
+                ids::BADGE_LOBBY_MAP_SYNCING,
+                UiNode::new(Role::Badge, "Map syncing to peers…"),
+            );
+        }
+        v.put(
+            ids::SELECT_LOBBY_TURN_TIMER,
+            UiNode::new(Role::Select, "Turn Timer")
+                .on(admin)
+                .val(opt(TURN_TIMERS, pos_t as u8)),
+        );
+        v.put(
+            ids::SELECT_LOBBY_RETREAT_TIMER,
+            UiNode::new(Role::Select, "Retreat Timer")
+                .on(admin)
+                .val(opt(RETREAT_TIMERS, pos_r as u8)),
+        );
+        v.put(
+            ids::SELECT_LOBBY_SUDDEN_DEATH,
+            UiNode::new(Role::Select, "Sudden Death")
+                .on(admin)
+                .val(opt(SUDDEN_DEATH, pos_sd as u8)),
+        );
+        v.put(
+            ids::SELECT_LOBBY_SD_ROUND,
+            UiNode::new(Role::Select, "Sudden Death Round")
+                .on(admin && c.sudden_death.calamity.is_some())
+                .val(opt(SD_ROUNDS, pos_sr as u8)),
+        );
+        v.put(
+            ids::BTN_LOBBY_OPEN_FORGE,
+            UiNode::new(Role::Button, "Edit Spellbook"),
+        );
+        v.put(
+            ids::BTN_LOBBY_OPEN_WARDROBE,
+            UiNode::new(Role::Button, "Edit Wizard"),
+        );
+        let book_ok = sim::validate_spellbook(&self.cat.tables, &self.my_book(r)).is_ok();
+        let ready = r.my_seat().is_some_and(|s| s.ready);
+        v.put(
+            ids::BTN_LOBBY_TOGGLE_READY,
+            UiNode::new(Role::Toggle, "Ready")
+                .on(book_ok && r.seat.is_some())
+                .sel(ready)
+                .val(if ready { "Ready" } else { "Not Ready" }),
+        );
+        if !book_ok {
+            v.error(
+                ids::ERR_LOBBY_INVALID_SPELLBOOK,
+                "Your spellbook has validation errors: fix it in the Spellforge",
+            );
+        }
+        if admin {
+            let reason = self.cannot_start(r);
+            v.put(
+                ids::BTN_LOBBY_START_MATCH,
+                UiNode::new(Role::Button, "Start Match")
+                    .on(reason.is_none() && self.pending.is_none()),
+            );
+            if let Some(reason) = reason
+                && !self.errs.contains_key(&ids::ERR_LOBBY_CANNOT_START.id())
+            {
+                v.error(ids::ERR_LOBBY_CANNOT_START, &reason);
+            }
+        }
+        v.put(ids::BTN_LOBBY_LEAVE, UiNode::new(Role::Button, "Leave"));
+    }
+
+    pub(super) fn view_lobby_modal(&self, v: &mut View, m: Modal) {
+        let f = &self.lobby;
+        match m {
+            Modal::LobbyCreate => {
+                v.put(
+                    ids::INPUT_CREATE_PLAYER_NAME,
+                    UiNode::new(Role::TextInput, "Display Name").val(f.create_name.clone()),
+                );
+                v.put(
+                    ids::SELECT_CREATE_VISIBILITY,
+                    UiNode::new(
+                        Role::Select,
+                        "Visibility (Public Room: No public directory in v1)",
+                    )
+                    .val(VISIBILITY[0]),
+                );
+                v.put(
+                    ids::SELECT_CREATE_MODE,
+                    UiNode::new(Role::Select, "Mode").val(opt(MODES, f.create_mode)),
+                );
+                let busy = self.pending.is_some();
+                v.put(
+                    ids::BTN_CREATE_CONFIRM,
+                    UiNode::new(Role::Button, "Create Room").on(!busy),
+                );
+                if self.errs.contains_key(&ids::ERR_CREATE_SERVER_FAILED.id()) {
+                    v.put(
+                        ids::BTN_CREATE_RETRY,
+                        UiNode::new(Role::Button, "Retry").on(!busy),
+                    );
+                }
+                v.put(
+                    ids::BTN_CREATE_P2P_HOST,
+                    UiNode::new(Role::Button, "Host Serverless P2P").on(!busy),
+                );
+                v.put(ids::BTN_CREATE_CANCEL, UiNode::new(Role::Button, "Cancel"));
+            }
+            Modal::LobbyJoin => {
+                v.put(
+                    ids::INPUT_JOIN_ROOM_CODE,
+                    UiNode::new(Role::TextInput, "Room Code").val(f.join_code.clone()),
+                );
+                v.put(
+                    ids::INPUT_JOIN_PLAYER_NAME,
+                    UiNode::new(Role::TextInput, "Display Name").val(f.join_name.clone()),
+                );
+                v.put(
+                    ids::BTN_JOIN_CONFIRM,
+                    UiNode::new(Role::Button, "Join").on(self.pending.is_none()),
+                );
+                v.put(
+                    ids::BTN_JOIN_P2P_JOIN,
+                    UiNode::new(Role::Button, "Join a P2P Host"),
+                );
+                v.put(ids::BTN_JOIN_CANCEL, UiNode::new(Role::Button, "Cancel"));
+            }
+            Modal::P2pHost => {
+                let full = self
+                    .room
+                    .as_ref()
+                    .is_some_and(|r| r.lobby.seats.len() >= usize::from(proto::MAX_SEATS));
+                v.put(
+                    ids::BTN_P2P_GENERATE_INVITE,
+                    UiNode::new(Role::Button, "Generate Invite")
+                        .on(!full && self.pending.is_none()),
+                );
+                if let Some(inv) = &f.invite_out {
+                    v.put(
+                        ids::READOUT_P2P_INVITE_LINK,
+                        UiNode::new(Role::Readout, "Invite").val(inv.clone()),
+                    );
+                    v.put(
+                        ids::BTN_P2P_COPY_INVITE,
+                        UiNode::new(Role::Button, "Copy Invite"),
+                    );
+                }
+                v.put(
+                    ids::INPUT_P2P_ANSWER_CODE,
+                    UiNode::new(Role::TextInput, "Guest's Answer Code").val(f.answer_in.clone()),
+                );
+                v.put(
+                    ids::BTN_P2P_ACCEPT_ANSWER,
+                    UiNode::new(Role::Button, "Accept Answer").on(self.pending.is_none()),
+                );
+                v.put(ids::BTN_P2P_CLOSE, UiNode::new(Role::Button, "Close"));
+            }
+            Modal::P2pJoin => {
+                v.put(
+                    ids::INPUT_P2P_INVITE_CODE,
+                    UiNode::new(Role::TextInput, "Host's Invite Code").val(f.invite_in.clone()),
+                );
+                v.put(
+                    ids::BTN_P2P_GENERATE_ANSWER,
+                    UiNode::new(Role::Button, "Generate Answer").on(self.pending.is_none()),
+                );
+                if let Some(ans) = &f.answer_out {
+                    v.put(
+                        ids::READOUT_P2P_ANSWER_CODE,
+                        UiNode::new(Role::Readout, "Answer").val(ans.clone()),
+                    );
+                    v.put(
+                        ids::BTN_P2P_COPY_ANSWER,
+                        UiNode::new(Role::Button, "Copy Answer"),
+                    );
+                }
+                let state = if f.answer_out.is_some() {
+                    "Waiting for Host..."
+                } else {
+                    "Paste the host's invite"
+                };
+                v.put(
+                    ids::BADGE_P2P_HANDSHAKE_STATE,
+                    UiNode::new(Role::Badge, "Handshake").val(state),
+                );
+                v.put(ids::BTN_P2P_CANCEL, UiNode::new(Role::Button, "Cancel"));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalise_room_code;
+
+    #[test]
+    fn room_codes_normalise() {
+        assert_eq!(normalise_room_code(" ab c 234").as_deref(), Some("ABC234"));
+        assert_eq!(normalise_room_code("oil234").as_deref(), Some("011234"));
+        for bad in ["", "ABC23", "ABC2345", "ABCU23", "AB-234"] {
+            assert_eq!(normalise_room_code(bad), None, "{bad}");
+        }
+    }
+}

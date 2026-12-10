@@ -1,0 +1,300 @@
+//! `screen.pixel_wardrobe` (UA §3.7): per-layer pixel grids, curated palette, presets,
+//! epitaph and the anti-camouflage validator.
+
+use super::{DocKind, NodeExt, Screen, UiModel, View};
+use crate::docs::{self, SkinDoc};
+use crate::ids::{self, QaId};
+use crate::{CanvasOp, PaintedCell, Role, UiEffect, UiNode};
+
+const PREVIEW_BGS: &[&str] = &["Dark Slate", "Glowing Lava", "Bright Ice"];
+
+#[derive(Clone, Debug)]
+pub struct WardrobeState {
+    pub doc: SkinDoc,
+    /// Index into [`docs::SKIN_LAYERS`].
+    pub layer: u8,
+    /// Paint value: 0 transparent, `1..=24` palette, 25 the custom hex colour.
+    pub colour: u8,
+    hex: String,
+    preview_bg: u8,
+    /// The preset last applied, until the next edit.
+    preset: Option<String>,
+}
+
+impl WardrobeState {
+    pub fn new(doc: SkinDoc) -> WardrobeState {
+        WardrobeState {
+            doc,
+            layer: 1,
+            colour: 1,
+            hex: String::new(),
+            preview_bg: 0,
+            preset: None,
+        }
+    }
+}
+
+/// `#rrggbb` or `#rrggbbaa` (the `#` optional).
+fn parse_hex(s: &str) -> Option<[u8; 4]> {
+    let h = s.trim().trim_start_matches('#');
+    if !(h.len() == 6 || h.len() == 8) || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    Some([
+        byte(0)?,
+        byte(2)?,
+        byte(4)?,
+        if h.len() == 8 { byte(6)? } else { 255 },
+    ])
+}
+
+impl UiModel {
+    pub(super) fn open_wardrobe(&mut self, back: Screen) -> Vec<UiEffect> {
+        self.screen = Screen::PixelWardrobe;
+        self.return_to = back;
+        self.wardrobe = WardrobeState::new(self.skin.clone());
+        Vec::new()
+    }
+
+    pub(super) fn wardrobe_type(&mut self, id: &QaId, text: String) {
+        let w = &mut self.wardrobe;
+        match id.as_str() {
+            "input.wardrobe.hex" => {
+                if let Some(rgba) = parse_hex(&text) {
+                    w.doc.custom = rgba;
+                    w.colour = if rgba[3] == 0 { 0 } else { docs::CUSTOM_COLOUR };
+                }
+                w.hex = text.chars().take(9).collect();
+            }
+            "input.wardrobe.epitaph" => {
+                w.doc.epitaph = text.chars().take(docs::EPITAPH_MAX).collect();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn wardrobe_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        let s = id.as_str();
+        let w = &mut self.wardrobe;
+        if let Some(name) = s.strip_prefix("tab.wardrobe.slot.") {
+            if let Some(i) = docs::SKIN_LAYERS.iter().position(|l| *l == name) {
+                w.layer = i as u8;
+            }
+        } else if let Some(name) = s.strip_prefix("list.wardrobe.preset.") {
+            if let Some((_, skin)) = self.cat.skins.iter().find(|(n, _)| n == name) {
+                let epitaph = std::mem::take(&mut w.doc.epitaph);
+                w.doc = skin.clone();
+                w.doc.epitaph = epitaph;
+                w.preset = Some(name.to_owned());
+            }
+        } else if let Some(i) = s
+            .strip_prefix("palette.wardrobe.color.")
+            .and_then(|i| i.parse::<u8>().ok())
+        {
+            w.colour = i + 1;
+        } else {
+            match s {
+                "toggle.wardrobe.preview_bg" => {
+                    w.preview_bg = (w.preview_bg + 1) % PREVIEW_BGS.len() as u8
+                }
+                "btn.wardrobe.export" => {
+                    let code = docs::share_code(docs::SKIN_CODE, &w.doc.to_bytes());
+                    self.open_share(code);
+                }
+                "btn.wardrobe.import" => self.open_import(DocKind::Skin),
+                "btn.wardrobe.save_back" => return self.wardrobe_save_back(),
+                _ => {}
+            }
+        }
+        Vec::new()
+    }
+
+    fn wardrobe_save_back(&mut self) -> Vec<UiEffect> {
+        if !self.wardrobe.doc.is_valid() {
+            self.reject_derived(ids::ERR_WARDROBE_TOO_TRANSPARENT.id());
+            return Vec::new();
+        }
+        self.skin = self.wardrobe.doc.clone();
+        let bytes = self.skin.to_bytes();
+        let mut out = Vec::new();
+        if self.return_to == Screen::LobbyRoom
+            && let Some(seat) = self.room.as_ref().and_then(|r| r.seat)
+        {
+            out.push(UiEffect::Lobby(proto::LobbyOp::SetSkin {
+                seat,
+                skin: Some(sim::BlobHash::of(&bytes)),
+                tombstone: self.skin.tombstone_mask(),
+            }));
+        }
+        out.insert(
+            0,
+            UiEffect::Storage(crate::StorageOp::Save {
+                key: super::keys::SKIN.into(),
+                bytes,
+            }),
+        );
+        out.extend(self.leave_editor());
+        out
+    }
+
+    pub(super) fn wardrobe_import(&mut self, text: &str) -> bool {
+        match docs::parse_share_code(docs::SKIN_CODE, text).and_then(|b| SkinDoc::from_bytes(&b)) {
+            Some(s) => {
+                self.wardrobe.doc = s;
+                self.wardrobe.preset = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(super) fn wardrobe_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
+        let w = &mut self.wardrobe;
+        let l = usize::from(w.layer.min(3));
+        let (lw, lh) = docs::SKIN_SIZES[l];
+        let pts: Vec<(i32, i32)> = match op {
+            CanvasOp::Paint { x, y } | CanvasOp::ClickAt { x, y } => vec![(x, y)],
+            CanvasOp::DragPath(p) => {
+                let p: Vec<(i32, i32)> = p.into_iter().take(1024).collect();
+                if p.len() < 2 {
+                    p
+                } else {
+                    // Every pixel on the polyline; segments are short on a ≤16 px grid.
+                    p.windows(2)
+                        .flat_map(|s| {
+                            let n = (s[1].0 - s[0].0).abs().max((s[1].1 - s[0].1).abs()).max(1);
+                            (0..=n).map(move |k| {
+                                (
+                                    s[0].0 + (s[1].0 - s[0].0) * k / n,
+                                    s[0].1 + (s[1].1 - s[0].1) * k / n,
+                                )
+                            })
+                        })
+                        .collect()
+                }
+            }
+        };
+        let mut cells = Vec::new();
+        for (x, y) in pts {
+            let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                continue;
+            };
+            if x >= lw || y >= lh {
+                continue;
+            }
+            let i = usize::from(y) * usize::from(lw) + usize::from(x);
+            if let Some(px) = w.doc.layers[l].get_mut(i)
+                && *px != w.colour
+            {
+                *px = w.colour;
+                cells.push(PaintedCell { x, y, v: w.colour });
+            }
+        }
+        if cells.is_empty() {
+            return Vec::new();
+        }
+        w.preset = None;
+        vec![UiEffect::Painted {
+            canvas: ids::CANVAS_WARDROBE_GRID.id(),
+            cells,
+        }]
+    }
+
+    pub(super) fn view_wardrobe(&self, v: &mut View) {
+        let w = &self.wardrobe;
+        for (i, name) in docs::SKIN_LAYERS.iter().enumerate() {
+            let (lw, lh) = docs::SKIN_SIZES[i];
+            v.named(
+                ids::TAB_WARDROBE_SLOT,
+                name,
+                UiNode::new(Role::Tab, *name)
+                    .sel(usize::from(w.layer) == i)
+                    .val(format!("{lw}×{lh}")),
+            );
+        }
+        for (name, _) in &self.cat.skins {
+            v.named(
+                ids::LIST_WARDROBE_PRESET,
+                name,
+                UiNode::new(Role::Card, name.clone()).sel(w.preset.as_deref() == Some(name)),
+            );
+        }
+        let l = usize::from(w.layer.min(3));
+        let (lw, lh) = docs::SKIN_SIZES[l];
+        let filled = w.doc.layers[l].iter().filter(|&&p| p != 0).count();
+        v.put(
+            ids::CANVAS_WARDROBE_GRID,
+            UiNode::new(Role::Canvas, format!("{} {lw}×{lh}", docs::SKIN_LAYERS[l]))
+                .val(format!("{filled}/{} px", usize::from(lw) * usize::from(lh))),
+        );
+        for i in 0..usize::from(docs::PALETTE_LEN) {
+            v.fam(
+                ids::PALETTE_WARDROBE_COLOR,
+                i,
+                UiNode::new(Role::Swatch, format!("Colour {}", i + 1))
+                    .sel(usize::from(w.colour) == i + 1),
+            );
+        }
+        v.put(
+            ids::INPUT_WARDROBE_HEX,
+            UiNode::new(Role::TextInput, "Custom Hex").val(w.hex.clone()),
+        );
+        v.put(
+            ids::INPUT_WARDROBE_EPITAPH,
+            UiNode::new(Role::TextInput, "Epitaph").val(w.doc.epitaph.clone()),
+        );
+        v.put(
+            ids::TOGGLE_WARDROBE_PREVIEW_BG,
+            UiNode::new(Role::Toggle, "Preview Background")
+                .sel(w.preview_bg != 0)
+                .val(PREVIEW_BGS[usize::from(w.preview_bg) % PREVIEW_BGS.len()]),
+        );
+        let fill = w.doc.core_fill_pct();
+        let ok = w.doc.is_valid();
+        v.put(
+            ids::BADGE_WARDROBE_VALIDATOR,
+            UiNode::new(Role::Badge, "Anti-Camouflage")
+                .val(if ok {
+                    "pass".to_owned()
+                } else {
+                    format!("fail: core fill {fill}%")
+                })
+                .err((!ok).then(|| "too transparent".to_owned())),
+        );
+        if !ok {
+            v.error(
+                ids::ERR_WARDROBE_TOO_TRANSPARENT,
+                &format!(
+                    "Core fill is {fill}%; at least {}% keeps your wizard visible",
+                    docs::CORE_FILL_PCT
+                ),
+            );
+        }
+        v.put(
+            ids::BTN_WARDROBE_EXPORT,
+            UiNode::new(Role::Button, "Export"),
+        );
+        v.put(
+            ids::BTN_WARDROBE_IMPORT,
+            UiNode::new(Role::Button, "Import"),
+        );
+        v.put(
+            ids::BTN_WARDROBE_SAVE_BACK,
+            UiNode::new(Role::Button, "Save & Back"),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_hex;
+
+    #[test]
+    fn hex_parses() {
+        assert_eq!(parse_hex("#ff0080"), Some([255, 0, 128, 255]));
+        assert_eq!(parse_hex("00000000"), Some([0, 0, 0, 0]));
+        assert_eq!(parse_hex("#fff"), None);
+        assert_eq!(parse_hex("#gg0000"), None);
+    }
+}
