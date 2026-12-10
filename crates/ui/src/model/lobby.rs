@@ -36,6 +36,18 @@ const SD_ROUNDS: &[&str] = &["Round 6", "Round 8 (Default)", "Round 10"];
 const SD_ROUND_N: [u16; 3] = [6, 8, 10];
 const BOTS: [BotKind; 3] = [BotKind::Easy, BotKind::Tactical, BotKind::LlmHarness];
 
+/// What `btn.lobby.add_bot` adds next. A local room (Loopback: no external client can take an
+/// LLM harness slot) cycles a hot-seat player (`LobbyOp::AddLocalSeat`) → Easy → Tactical.
+fn add_seat_op(local: bool, cycle: u8) -> LobbyOp {
+    let i = usize::from(cycle) % BOTS.len();
+    match (local, BOTS[i]) {
+        (true, BotKind::Easy) => LobbyOp::AddLocalSeat,
+        (true, BotKind::Tactical) => LobbyOp::AddBot(BotKind::Easy),
+        (true, BotKind::LlmHarness) => LobbyOp::AddBot(BotKind::Tactical),
+        (false, k) => LobbyOp::AddBot(k),
+    }
+}
+
 /// Form fields of the four lobby modals.
 #[derive(Clone, Debug, Default)]
 pub(super) struct LobbyForms {
@@ -583,11 +595,12 @@ impl UiModel {
                 }
             },
             "btn.lobby.add_bot" => {
-                let kind = BOTS[usize::from(r.bot_cycle) % BOTS.len()];
+                let local = r.kind == RoomKind::Local;
+                let op = add_seat_op(local, r.bot_cycle);
                 if let Some(r) = &mut self.room {
                     r.bot_cycle = r.bot_cycle.wrapping_add(1);
                 }
-                vec![UiEffect::Lobby(LobbyOp::AddBot(kind))]
+                vec![UiEffect::Lobby(op)]
             }
             "btn.lobby.open_forge" | "btn.lobby.open_wardrobe" => {
                 let mut out = Vec::new();
@@ -674,9 +687,17 @@ impl UiModel {
             v.fam(
                 ids::BTN_LOBBY_TEAM,
                 i,
-                UiNode::new(Role::Button, format!("{}{kind}", s.name))
-                    .on(admin)
-                    .val(format!("Team {}", s.team.0 + 1)),
+                UiNode::new(
+                    Role::Button,
+                    // A bot named for its kind (`Easy Bot`) is not tagged twice.
+                    if kind.is_empty() || s.name.contains(kind.trim().trim_matches(['(', ')'])) {
+                        s.name.clone()
+                    } else {
+                        format!("{}{kind}", s.name)
+                    },
+                )
+                .on(admin)
+                .val(format!("Team {}", s.team.0 + 1)),
             );
             let book = s.spellbook.as_ref().map_or_else(
                 || self.cat.tables.default_spellbook.name.clone(),
@@ -714,10 +735,15 @@ impl UiModel {
             );
         }
         if admin {
+            let label = match add_seat_op(r.kind == RoomKind::Local, r.bot_cycle) {
+                _ if r.kind != RoomKind::Local => "Add Bot",
+                LobbyOp::AddBot(BotKind::Easy) => "Add Easy Bot",
+                LobbyOp::AddBot(BotKind::Tactical) => "Add Tactical Bot",
+                _ => "Add Local Player",
+            };
             v.put(
                 ids::BTN_LOBBY_ADD_BOT,
-                UiNode::new(Role::Button, "Add Bot")
-                    .on(seats.len() < usize::from(proto::MAX_SEATS)),
+                UiNode::new(Role::Button, label).on(seats.len() < usize::from(proto::MAX_SEATS)),
             );
         }
         let c = &r.lobby.config;

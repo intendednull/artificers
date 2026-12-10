@@ -41,6 +41,20 @@ impl HudState {
     }
 }
 
+/// `ember_dart` becomes "Ember Dart".
+fn pretty_id(id: &str) -> String {
+    id.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map_or_else(String::new, |f| {
+                f.to_uppercase().collect::<String>() + c.as_str()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn phase_name(p: Option<TurnPhase>) -> &'static str {
     match p {
         Some(TurnPhase::TurnIntro) => "turn_intro",
@@ -82,10 +96,27 @@ impl UiModel {
         }]
     }
 
+    /// The seat the HUD speaks for: the active seat when it is a human seat this client owns
+    /// (hot-seat: control passes on each turn), else this client's own seat.
+    fn hud_seat(&self) -> Option<sim::SeatId> {
+        let r = self.room.as_ref()?;
+        let me = r.seat?;
+        let owner = r.lobby.seats.get(usize::from(me.0))?.owner;
+        let active = self.hud.facts.active_seat.filter(|a| {
+            r.lobby.seats.get(usize::from(a.0)).is_some_and(|s| {
+                s.kind == proto::SeatKind::Human && owner.is_some() && s.owner == owner
+            })
+        });
+        Some(active.unwrap_or(me))
+    }
+
     fn hud_book(&self) -> sim::Spellbook {
         self.room
             .as_ref()
-            .and_then(|r| r.seat.and_then(|s| r.lobby.seats.get(usize::from(s.0))))
+            .and_then(|r| {
+                self.hud_seat()
+                    .and_then(|s| r.lobby.seats.get(usize::from(s.0)))
+            })
             .and_then(|s| s.spellbook.clone())
             .unwrap_or_else(|| self.books[0].clone())
     }
@@ -101,11 +132,35 @@ impl UiModel {
         })
     }
 
+    /// Display name of wand `w` in the HUD seat's spellbook: its first delivery module (else its
+    /// first module), prettified (`ember_dart` becomes "Ember Dart").
+    fn wand_name(&self, w: u8) -> Option<String> {
+        let book = self.hud_book();
+        let wand = book.wands.get(usize::from(w))?;
+        let mods = &self.cat.tables.modules;
+        let pick = wand
+            .0
+            .iter()
+            .filter_map(|r| mods.get(usize::from(r.module)))
+            .find(|m| matches!(m.kind, sim::tables::ModuleKind::Delivery(_)))
+            .or_else(|| wand.0.first().and_then(|r| mods.get(usize::from(r.module))))?;
+        Some(pretty_id(&pick.id))
+    }
+
+    fn swift_name(&self) -> Option<String> {
+        let book = self.hud_book();
+        self.cat
+            .tables
+            .utilities
+            .get(usize::from(book.swift.0))
+            .map(|u| pretty_id(&u.id))
+    }
+
     fn my_turn(&self) -> bool {
         if self.hud.sandbox {
             return true;
         }
-        let me = self.room.as_ref().and_then(|r| r.seat);
+        let me = self.hud_seat();
         me.is_some() && self.hud.facts.active_seat == me
     }
 
@@ -313,11 +368,11 @@ impl UiModel {
         );
         let mine = self.my_turn();
         let banner = match phase {
-            Some(TurnPhase::Retreat) => "RETREAT!",
-            Some(TurnPhase::Chaos | TurnPhase::TurnResolve) => "RESOLVING...",
-            Some(TurnPhase::Sandbox) => "ALCHEMY LAB",
-            _ if mine => "YOUR TURN",
-            _ => "ENEMY TURN",
+            Some(TurnPhase::Retreat) => "Retreat!",
+            Some(TurnPhase::Chaos | TurnPhase::TurnResolve) => "Resolving...",
+            Some(TurnPhase::Sandbox) => "Alchemy Lab",
+            _ if mine => "Your Turn",
+            _ => "Enemy Turn",
         };
         v.put(
             ids::HUD_BANNER_TURN,
@@ -362,27 +417,39 @@ impl UiModel {
             v.fam(
                 ids::BTN_HUD_WAND,
                 usize::from(w),
-                UiNode::new(Role::Button, format!("Wand {}", w + 1))
-                    .on(act && cd == 0)
-                    .sel(h.selected_wand == w)
-                    .val(if cd > 0 {
-                        format!("{cost} mana · CD: {cd}")
-                    } else {
-                        format!("{cost} mana")
-                    }),
+                UiNode::new(
+                    Role::Button,
+                    match self.wand_name(w) {
+                        Some(n) => format!("[{}] {n}", w + 1),
+                        None => format!("[{}] Wand {}", w + 1, w + 1),
+                    },
+                )
+                .on(act && cd == 0)
+                .sel(h.selected_wand == w)
+                .val(if cd > 0 {
+                    format!("{cost}m · CD: {cd}")
+                } else {
+                    format!("{cost}m")
+                }),
             );
         }
         v.put(
             ids::BTN_HUD_UTILITY,
-            UiNode::new(Role::Button, "Swift Utility")
-                .on(act && !f.swift_used && f.swift_cooldown == 0)
-                .val(if f.swift_used {
-                    "USED".to_owned()
-                } else if f.swift_cooldown > 0 {
-                    format!("CD: {}", f.swift_cooldown)
-                } else {
-                    "ready".to_owned()
-                }),
+            UiNode::new(
+                Role::Button,
+                format!(
+                    "[Q] {}",
+                    self.swift_name().unwrap_or_else(|| "Swift".into())
+                ),
+            )
+            .on(act && !f.swift_used && f.swift_cooldown == 0)
+            .val(if f.swift_used {
+                "USED".to_owned()
+            } else if f.swift_cooldown > 0 {
+                format!("CD: {}", f.swift_cooldown)
+            } else {
+                "ready".to_owned()
+            }),
         );
         let sel_cost = self.wand_mana(h.selected_wand);
         let overcast = phase == Some(TurnPhase::Action) && mine && sel_cost > mana && !h.inf_mana;
@@ -425,7 +492,7 @@ impl UiModel {
                 let ms = f.ticks_left.unwrap_or(0) * 1000 / sim::TICKS_PER_SECOND;
                 v.put(
                     ids::HUD_BAR_RETREAT,
-                    UiNode::new(Role::Meter, "RETREAT!").val(format!(
+                    UiNode::new(Role::Meter, "Retreat!").val(format!(
                         "{}.{}s",
                         ms / 1000,
                         ms % 1000 / 100

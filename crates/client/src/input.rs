@@ -75,6 +75,11 @@ impl LocalInput {
         }
     }
 
+    /// Takes the pending discrete act (a local match routes it through the UI model instead).
+    pub fn pending_take(&mut self) -> Option<Act> {
+        self.pending.take()
+    }
+
     /// Charge fraction `0..=1` while charging (for the HUD aim arc).
     pub fn charge(&self) -> Option<f32> {
         self.charging.map(|s| (s / FULL_CHARGE_SECS).min(1.0))

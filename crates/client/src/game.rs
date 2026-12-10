@@ -174,13 +174,18 @@ fn setup_world(
 
 /// Runs the sim at 60 Hz from real time (0 ticks when starved, up to 8 to catch up within a
 /// 10 ms slice), or steps the synthetic grid once per frame. Then queues the dirty rects.
+#[allow(clippy::too_many_arguments)]
 fn tick_world(
     time: Res<Time<Real>>,
     cfg: Res<Config>,
+    data: Res<GameData>,
     mut clock: ResMut<SimClock>,
     mut source: ResMut<WorldSource>,
     mut input: ResMut<LocalInput>,
     mut feed: ResMut<CellFeed>,
+    mut cues: MessageWriter<crate::audio::AudioCue>,
+    // A local match lives in `crate::play`'s thread-local.
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let t0 = Instant::now();
     let clock = &mut *clock;
@@ -189,6 +194,12 @@ fn tick_world(
     let dt = time.delta_secs();
     clock.hold = (clock.hold - dt).max(0.0);
     clock.frame_ticks.clear();
+    if follow_match(&cfg, &data, clock, &mut source, &mut cues) {
+        source.drain_render_dirty(&mut feed.dirty);
+        feed.hold = clock.hold > 0.0;
+        clock.sim_ns_last_frame = t0.elapsed().as_nanos() as u64;
+        return;
+    }
     match &mut *source {
         WorldSource::Sim { sim, .. } => {
             clock.acc = (clock.acc + dt).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
@@ -225,10 +236,60 @@ fn tick_world(
             grid.step(cells, *churn);
             clock.ticks_last_frame = 1;
         }
+        WorldSource::Match(_) => {}
     }
     source.drain_render_dirty(&mut feed.dirty);
     feed.hold = clock.hold > 0.0;
     clock.sim_ns_last_frame = t0.elapsed().as_nanos() as u64;
+}
+
+/// Shows the local match while one exists (the UI's services tick it); back on the title the
+/// attract scene returns. Returns `true` while the match is the world.
+fn follow_match(
+    cfg: &Config,
+    data: &GameData,
+    clock: &mut SimClock,
+    source: &mut WorldSource,
+    cues: &mut MessageWriter<crate::audio::AudioCue>,
+) -> bool {
+    let live = crate::play::with_net(|n| {
+        let generation = n.generation;
+        let records = std::mem::take(&mut n.records);
+        let local_team = n.local_team();
+        let sim = n.m.as_ref().and(n.sim())?;
+        match source {
+            WorldSource::Match(v) if v.generation == generation => v.sync(sim),
+            _ => {
+                *source =
+                    WorldSource::Match(Box::new(crate::scene::MatchView::new(generation, sim)));
+                cues.write(crate::audio::AudioCue(audio::Cue::MatchStarted {
+                    local_team,
+                    retreat_ticks: sim::PhaseTicks::default().retreat,
+                }));
+            }
+        }
+        Some(records)
+    })
+    .flatten();
+    match live {
+        Some(records) => {
+            clock.ticks_last_frame = records.len() as u32; // ≤ play::MAX_RECORDS
+            for (stats, events) in records {
+                clock.frame_events.extend_from_slice(&events);
+                clock.frame_ticks.push((stats, events));
+            }
+            true
+        }
+        None if matches!(source, WorldSource::Match(_)) => {
+            // The room is gone (left to the title): the attract scene again, wholly dirty.
+            match WorldSource::build(cfg.scene, cfg.seed, data) {
+                Ok(s) => *source = s,
+                Err(e) => warn!("attract scene: {e}"),
+            }
+            false
+        }
+        None => false,
+    }
 }
 
 fn refresh_actors(

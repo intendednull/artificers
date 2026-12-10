@@ -71,6 +71,8 @@ pub fn pointer_and_keys(
     mut gate: ResMut<crate::input::InputGate>,
     mut press: Local<Press>,
     mut hovered: Local<Option<QaId>>,
+    // Actions reach the local match in `crate::play`'s thread-local.
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let cursor = window.cursor_position();
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
@@ -240,6 +242,11 @@ fn release_action(
         Hit::Node(id) => {
             let role = role_of(&id)?;
             if role == Role::Canvas {
+                // In a local match C2's input owns world clicks (aim + charge, then
+                // `ui_view::world_click`).
+                if id.as_str() == "canvas.hud.world" && crate::play::match_running() {
+                    return None;
+                }
                 let path = press.path.clone();
                 let &(x, y) = path.first()?;
                 let op = if path.len() > 1 {

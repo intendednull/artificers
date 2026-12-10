@@ -13,6 +13,7 @@ mod game;
 mod input;
 mod juice;
 mod palette;
+mod play;
 mod post;
 mod scene;
 mod sprites;
@@ -39,6 +40,6 @@ fn main() {
     if !cfg.headless && !cfg.bench {
         app.add_plugins(ui_view::UiViewPlugin);
     }
-    app.add_plugins((game::GamePlugin, audio::AudioPlugin))
+    app.add_plugins((game::GamePlugin, audio::AudioPlugin, play::PlayPlugin))
         .run();
 }

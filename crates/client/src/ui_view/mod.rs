@@ -24,7 +24,7 @@ use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform, UiScale, UiSystems};
 use bevy::window::PrimaryWindow;
-use ui::{QaId, Role};
+use ui::{QaId, Role, UiAction};
 
 use self::canvas::CanvasImages;
 use self::input::HitList;
@@ -44,7 +44,13 @@ impl Plugin for UiViewPlugin {
             .init_resource::<Synced>()
             .add_systems(Startup, setup)
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
-            .add_systems(Update, (scale_to_window, clock, sync, audio_out).chain())
+            .add_systems(
+                Update,
+                (scale_to_window, clock, sync, audio_out)
+                    .chain()
+                    .after(crate::play::ForwardInput)
+                    .before(crate::game::GameSet::Tick),
+            )
             .add_systems(
                 PostUpdate,
                 (measure, hover_style).chain().after(UiSystems::PostLayout),
@@ -81,6 +87,30 @@ fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
     core::with(|c| c.synced = false);
 }
 
+/// The match HUD's selected wand (`btn.hud.wand.N` with `selected`), if a match is shown.
+pub fn selected_wand() -> Option<u8> {
+    core::with(|c| {
+        let snap = c.shell.snapshot();
+        (0..4u8).find(|&i| {
+            ui::ids::BTN_HUD_WAND
+                .at(u16::from(i))
+                .and_then(|id| snap.nodes.get(&id))
+                .is_some_and(|n| n.selected)
+        })
+    })
+}
+
+/// A world click at a cell (C2's released charge in a local match): the model validates it and
+/// sends the cast.
+pub fn world_click(x: i32, y: i32) {
+    core::with(|c| {
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_HUD_WORLD.id(),
+            op: ui::CanvasOp::ClickAt { x, y },
+        })
+    });
+}
+
 /// Integer-ish scale so 1280×720 logical fills the window.
 fn scale_to_window(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
     let size = Vec2::new(window.width(), window.height());
@@ -93,7 +123,12 @@ fn scale_to_window(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResM
 }
 
 /// Real time drives the model unless a walker took the clock (`cmd({manual_clock: true})`).
-fn clock(time: Res<Time>, mut synced: ResMut<Synced>) {
+fn clock(
+    time: Res<Time>,
+    mut synced: ResMut<Synced>,
+    // Ticking reaches the local match in `crate::play`'s thread-local.
+    _main: bevy::ecs::system::NonSendMarker,
+) {
     let dt = time.delta_secs() * 1000.0;
     core::with(|c| {
         if c.manual_clock {

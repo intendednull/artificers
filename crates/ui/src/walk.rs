@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{self, Family, QaId};
-use crate::shell::HeadlessShell;
+use crate::shell::{HeadlessShell, RoomService, SimService, Storage};
 use crate::{CanvasOp, Role, UiAction, UiSnapshot};
 
 /// Default wait timeout, in simulated milliseconds.
@@ -545,7 +545,10 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
 }
 
 /// Checks an expectation against the current state.
-pub fn check(shell: &HeadlessShell, e: &Expect) -> Result<(), String> {
+pub fn check<R: RoomService, S: Storage, M: SimService>(
+    shell: &HeadlessShell<R, S, M>,
+    e: &Expect,
+) -> Result<(), String> {
     let snap = shell.snapshot();
     if let Some(s) = &e.screen
         && snap.active_screen != *s
@@ -642,7 +645,7 @@ pub fn check(shell: &HeadlessShell, e: &Expect) -> Result<(), String> {
         }
     }
     if let Some(k) = &e.stored
-        && !shell.storage.0.contains_key(k)
+        && shell.storage.load(k).is_none()
     {
         return Err(format!("storage has no key {k:?}"));
     }

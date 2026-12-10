@@ -705,13 +705,13 @@ fn events(
                     let shown = j.turn.shown;
                     if self_hit && shown & SHOWN_SELF_OWN == 0 {
                         j.turn.shown |= SHOWN_SELF_OWN;
-                        callout(&mut commands, j, &mut out, "SELF-OWN!", anchor, true);
+                        callout(&mut commands, j, &mut out, "Self-Own!", anchor, true);
                     }
                     if kind == DamageKind::Shock {
                         j.turn.shocked |= 1u64 << (wizard.0 % 64);
                         if j.turn.shocked.count_ones() >= 2 && shown & SHOWN_CONDUCTED == 0 {
                             j.turn.shown |= SHOWN_CONDUCTED;
-                            callout(&mut commands, j, &mut out, "CONDUCTED!", anchor, false);
+                            callout(&mut commands, j, &mut out, "Conducted!", anchor, false);
                             hold_ms = hold_ms.max(heavy_ms);
                         }
                     }
@@ -723,7 +723,7 @@ fn events(
                             && j.turn.damage >= u32::from(j.tune.masterpiece_dmg));
                     if chain && j.turn.shown & SHOWN_MASTER == 0 {
                         j.turn.shown |= SHOWN_MASTER;
-                        let text = "ALCHEMICAL MASTERPIECE!";
+                        let text = "Alchemical Masterpiece!";
                         callout(&mut commands, j, &mut out, text, anchor, false);
                     }
                 }
@@ -754,7 +754,7 @@ fn events(
                     );
                     if j.turn.kos >= 2 && j.turn.shown & SHOWN_DOUBLE_KO == 0 {
                         j.turn.shown |= SHOWN_DOUBLE_KO;
-                        callout(&mut commands, j, &mut out, "DOUBLE KO!", at, false);
+                        callout(&mut commands, j, &mut out, "Double KO!", at, false);
                     }
                 }
                 if fx.light {
@@ -813,7 +813,7 @@ fn events(
         if falling && fx.juice && j.turn.shown & SHOWN_FLOOR == 0 {
             j.turn.shown |= SHOWN_FLOOR;
             let at = wiz(id).map_or(Vec2::ZERO, |w| px(w.pos));
-            callout(&mut commands, j, &mut out, "FLOOR GONE!", at, false);
+            callout(&mut commands, j, &mut out, "Floor Gone!", at, false);
             j.floor_watch.swap_remove(i);
         } else if left <= 0.0 || falling {
             j.floor_watch.swap_remove(i);
@@ -1221,17 +1221,21 @@ fn aim_arc(
     time: Res<Time<Real>>,
     mut juice: ResMut<Juice>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
+    // Reads the lockstep sim in `crate::play`'s thread-local.
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let j = &mut *juice;
     let mut dots: Vec<(Vec2, bool)> = Vec::new();
     let mut overcast = false;
+    let in_match = matches!(&*source, WorldSource::Match(_));
     let aiming = cfg.fx.juice
         && cfg.local_input
         && !actors.stand_in
+        && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false))
         && actors
             .turn
             .is_some_and(|t| t.phase == TurnPhase::Action && !t.cast_this_turn);
-    if aiming && let (Some(w), WorldSource::Sim { sim, .. }) = (actors.active(), &*source) {
+    let mut arc = |sim: &sim::Sim, w: &sim::WizardView| {
         let power = input
             .charge()
             .map_or(100, |c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
@@ -1258,6 +1262,15 @@ fn aim_arc(
                     }
                 }
             }
+        }
+    };
+    if aiming && let Some(w) = actors.active() {
+        match &*source {
+            WorldSource::Sim { sim, .. } => arc(sim, w),
+            WorldSource::Match(_) => {
+                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w)));
+            }
+            WorldSource::Synthetic { .. } => {}
         }
     }
     // Two sprites per dot: an ink square one cell bigger each side, then the face.
