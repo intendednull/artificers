@@ -358,3 +358,52 @@ fn silence_is_detected_and_the_session_gives_up() {
     // dead_ms (8 s) to notice, then give_up_ms (30 s) of retries.
     assert!(w.now >= 38_000, "{}", w.now);
 }
+
+/// A transport that replays fixed events and refuses every send (the peer already closed).
+struct Scripted(std::collections::VecDeque<TransportEvent>);
+
+impl Transport for Scripted {
+    fn send(&mut self, _: &[u8]) -> Result<(), SendError> {
+        Err(SendError)
+    }
+    fn poll(&mut self) -> Option<TransportEvent> {
+        self.0.pop_front()
+    }
+    fn close(&mut self) {}
+}
+
+/// Regression: the room refused us and closed before our `Hello` went out. The failed send
+/// must not discard the queued `Error`, or the client retries forever instead of showing
+/// `err.join.not_found`.
+#[test]
+fn an_error_queued_before_a_close_survives_a_failed_send() {
+    let connect = Box::new(|| {
+        Scripted(
+            [
+                TransportEvent::Open,
+                TransportEvent::Message(proto::encode(&proto::ServerMsg::Error {
+                    code: ErrorCode::RoomNotFound,
+                })),
+                TransportEvent::Closed(CloseReason::Remote),
+            ]
+            .into(),
+        )
+    });
+    let mut s: Session<Scripted, FakeSim, FakeFactory> = Session::new(
+        SessionConfig::new(
+            RoomCode(ROOM.into()),
+            "Ada",
+            Role::Player,
+            7,
+            TransportKind::Relay,
+        ),
+        connect,
+        FakeFactory::default(),
+    );
+    s.pump(0);
+    s.pump(16);
+    assert_eq!(
+        s.state(),
+        &SessionState::Failed(Failure::Refused(ErrorCode::RoomNotFound))
+    );
+}

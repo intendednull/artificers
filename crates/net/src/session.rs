@@ -65,8 +65,8 @@ pub struct SessionConfig {
     /// A stored seat token (reloaded tab): reclaims the seats and replays the whole log.
     pub token: Option<SeatToken>,
     pub kind: TransportKind,
-    /// Ping when nothing was sent for this long (the room closes silent connections after its
-    /// leave grace, 10 s by default).
+    /// Ping interval (RTT, and the room closes connections silent for its leave grace, 10 s by
+    /// default).
     pub ping_ms: u64,
     /// Nothing heard for this long (or no `Welcome` this long after connecting): the connection
     /// is treated as dead and replaced.
@@ -213,6 +213,8 @@ pub struct Session<T, S, F> {
     t: Option<T>,
     /// `Open` seen and `Hello` sent on the current transport.
     hello_sent: bool,
+    /// A send on the current transport failed; it is replaced at the next pump.
+    send_failed: bool,
     welcomed: bool,
     state: SessionState,
     conn: Option<ConnId>,
@@ -228,6 +230,8 @@ pub struct Session<T, S, F> {
     connected_at: u64,
     last_heard: u64,
     last_sent: u64,
+    /// `None`: ping at the next pump.
+    last_ping: Option<u64>,
     ping_at: Option<u64>,
     rtt: Option<u64>,
     /// Reconnect bookkeeping: when the connection was lost, attempts since, next try.
@@ -250,6 +254,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             factory,
             t: None,
             hello_sent: false,
+            send_failed: false,
             welcomed: false,
             state: SessionState::Connecting,
             conn: None,
@@ -263,6 +268,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             connected_at: 0,
             last_heard: 0,
             last_sent: 0,
+            last_ping: None,
             ping_at: None,
             rtt: None,
             lost_at: None,
@@ -407,6 +413,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 }
             }
         }
+        if self.send_failed && self.t.is_some() {
+            self.drop_transport(now);
+        }
         if self.t.is_some() {
             let since = if self.welcomed {
                 self.last_heard
@@ -415,7 +424,14 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             };
             if now.saturating_sub(since) >= self.cfg.dead_ms {
                 self.drop_transport(now);
-            } else if self.welcomed && now.saturating_sub(self.last_sent) >= self.cfg.ping_ms {
+            } else if self.welcomed
+                && self
+                    .last_ping
+                    .is_none_or(|at| now.saturating_sub(at) >= self.cfg.ping_ms)
+            {
+                // Right after `Welcome`, then every `ping_ms` whatever else is sent: keeps RTT
+                // fresh and the room's silence rule satisfied.
+                self.last_ping = Some(now);
                 if self.ping_at.is_none() {
                     self.ping_at = Some(now);
                 }
@@ -463,7 +479,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             return Err(NotConnected);
         };
         if t.send(&encode(msg)).is_err() {
-            self.drop_transport(now);
+            // Not dropped yet: events already queued (an `Error` explaining a close) are read
+            // first; `pump` drops the transport after reading.
+            self.send_failed = true;
             return Err(NotConnected);
         }
         self.last_sent = self.last_sent.max(now);
@@ -473,10 +491,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     fn open(&mut self, now: u64) {
         self.t = Some((self.connect)());
         self.hello_sent = false;
+        self.send_failed = false;
         self.welcomed = false;
         self.connected_at = now;
         self.last_heard = now;
         self.last_sent = now;
+        self.last_ping = None;
         self.ping_at = None;
     }
 
@@ -508,7 +528,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         if let Some(t) = &mut self.t
             && t.send(&encode(&msg)).is_err()
         {
-            self.drop_transport(now);
+            self.send_failed = true;
             return;
         }
         self.last_sent = now;
@@ -587,6 +607,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 };
                 self.lost_at = None;
                 self.attempts = 0;
+                self.last_ping = None;
                 self.acked = None;
                 self.events.push(if reconnected {
                     SessionEvent::Reconnected
