@@ -186,7 +186,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   Sandbox, counted after Wet/Oiled scaling); `danger` = hp ≤ 25% or within 8 px of a burning cell or any
   contact-damage material (HUD + obs); Apothecary vault/spawns and Gallows flush outer spires (Acid flask at
   x 84 not 92 — 92 cut the rope). Sanity bots: Fire+Ember contact never > 20/turn. **Follow-ups:** Inferno +
-  Oiled Burning can still do 44 in one turn (Neon to judge); obs `near` shows burning Wood as "Wood"; tech §3
+  Oiled Burning = 44 in one turn — Neon: keep (earned two-step combo); Neon approved all three deviations; obs `near` shows burning Wood as "Wood"; tech §3
   schema example could mention `turn_cap` (Fable).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
