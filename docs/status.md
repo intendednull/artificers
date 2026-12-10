@@ -31,7 +31,7 @@ PM-maintained. Newest state at the top of each section.
 | C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | **merged 49fdcc7** (handoff: `docs/handoff/c3-light-juice.md`) |
 | G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged 2be1431** (handoff: `docs/handoff/g2-webaudio.md`) |
 | A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | **merged** (handoff: `docs/handoff/a4-sim-fixes.md`), SIM_VERSION 5 |
-| **Integration 1** local playable (Claude Opus medium; Antigravity shell blocked, Codex 401 not logged in) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | `../spellpaint-int1` / `int1-local-playable` |
+| **Integration 1** local playable (Claude Opus medium) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | **merged 41a70dc** (handoff: `docs/handoff/int1-local-playable.md`) |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -43,7 +43,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 | U0 | flake, toolchain, workspace, contract stubs | **merged a04417d** |
 | Wave 1 | A1 sim grid/CA, B1 content, C1 render spike, D1 UI model + headless walker, F1 RoomCore/Lockstep, G1 audio director | running (worktrees ../spellpaint-{a1,b1,c1,d1,f1,g1}) |
 | Wave 2 | A2→A3, B2, C2, D2, E1, F2, G2 | — |
-| Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | running (Claude Opus medium) |
+| Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | **merged 41a70dc** — playable; release build served at http://127.0.0.1:8090/ (Paseo terminal `brimstroke-play-server`, dir `/storage/projects/spellpaint-play`) |
 | Integration 2 | relay rooms locally, Suite B, LLM seat; Fly gate | — |
 | QA gate | UI walk A–F headless + browser; multi-model LLM playtest; Neon fun review | — |
 
@@ -116,6 +116,15 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   no all-caps Jacquard, HUD backing/dedup/phase copy). Backlog: World Canvas material tooltips; wardrobe
   8×3 swatch grid, preset sprites, hitbox guide, animated preview strip; right-click remove/erase; content
   display names; column-aligned post-match stats; move the 24-colour wardrobe palette verbatim to theme.ron.
+- **Integration 1 follow-ups:** Session acks a level hash only once (re-selecting the current level leaves
+  acks Pending; worked around in play); a seat whose wizard is KO'd is still asked for input in Action;
+  damage events carry no source (post-match attribution approximate); sandbox/testbox/level physics still
+  scripted; custom World Canvas maps not uploaded to local rooms; skins not sent; Tactical bot planning is
+  synchronous in a frame (wasm hitch risk); page reload needs localStorage (web-sys features). Neon to review:
+  callout toast 1.8 s, "Heaviest Hand"/"Cold Feet" copy, local Add-cycle labels, "Retreat!" in phase + banner.
+  Browser suites A–E run on D1 stub services (real catalog lacks stub modules); only tests/ui/real/ runs real.
+- **QA tooling finding:** Paseo browser tabs are background tabs and never paint, so Bevy doesn't run there:
+  LLM playtests can't use Paseo browser tools. Use headless Chromium (scripts/web-bench.mjs) or the `sp` CLI.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
