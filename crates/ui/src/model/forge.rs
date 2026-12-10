@@ -102,15 +102,6 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
                 wand + 1
             ),
         ),
-        E::TooManyTriggers { wand, triggers } => (
-            Some(wand),
-            ids::ERR_FORGE_TRIGGER_DEPTH_EXCEEDED,
-            format!(
-                "Wand {} chains {triggers} triggers (max {})",
-                wand + 1,
-                sim::MAX_TRIGGERS
-            ),
-        ),
         E::Grammar { wand, slot } => (
             Some(wand),
             ids::ERR_FORGE_BAD_ORDER,

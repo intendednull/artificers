@@ -51,6 +51,43 @@ pub struct RenderConsts {
     pub player_colors: Vec<String>,
     pub outline_px: u8,
     pub rain: Rain,
+    /// Stepped inner depth occlusion by distance to the nearest exposed (non-solid) cell:
+    /// `(min depth px, darken %)`, ascending. When non-empty it replaces
+    /// `inner_occlusion_depth`/`inner_occlusion_pct`.
+    #[serde(default)]
+    pub occlusion_steps: Vec<(u8, u8)>,
+    /// Second under-shadow row (the row above the 1 px under-shadow), darken %. 0 = off.
+    #[serde(default)]
+    pub under_shadow_2_pct: u8,
+    /// Warm top rim for the listed materials instead of the cool `top_rim_pct` one.
+    #[serde(default)]
+    pub warm_rim: Option<WarmRim>,
+    /// Colour tint of the wet sheen per wetting material (`#RRGGBB`, mixed at `wet_sheen_pct`).
+    /// Wetting materials without an entry brighten untinted.
+    #[serde(default)]
+    pub wet_sheen_tints: Vec<(Name, String)>,
+    /// Backdrop colours (zenith, mid structures, horizon), `#RRGGBB`.
+    #[serde(default)]
+    pub backdrop: Option<BackdropColors>,
+}
+
+/// A warm gaslamp top rim (UA §1.3) for wood-and-earth materials.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WarmRim {
+    /// Brightness `+pct`.
+    pub pct: u8,
+    /// Tint colour `#RRGGBB`, mixed in at `tint_pct`.
+    pub tint: String,
+    pub tint_pct: u8,
+    pub with: Vec<Name>,
+}
+
+/// Parallax backdrop palette (UA §1.3, CD §5.1: 8–18 % luminance).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BackdropColors {
+    pub zenith: String,
+    pub mid: String,
+    pub horizon: String,
 }
 
 /// Noir rain parameters (backdrop pass).

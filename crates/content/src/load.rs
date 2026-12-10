@@ -139,16 +139,37 @@ pub fn load_presentation(
         item: item.into(),
         message: format!("colour {c:?} is not #RRGGBB"),
     };
-    for c in render.player_colors.iter().chain([&render.rain.color]) {
+    let extra = render
+        .wet_sheen_tints
+        .iter()
+        .map(|(_, c)| c)
+        .chain(render.warm_rim.iter().map(|w| &w.tint))
+        .chain(
+            render
+                .backdrop
+                .iter()
+                .flat_map(|b| [&b.zenith, &b.mid, &b.horizon]),
+        );
+    for c in render
+        .player_colors
+        .iter()
+        .chain([&render.rain.color])
+        .chain(extra)
+    {
         if !crate::compile::is_hex_color(c) {
             e.push(bad_color("render.ron", "player_colors/rain", c));
         }
     }
-    for n in &render.wet_sheen_with {
+    let names = render
+        .wet_sheen_with
+        .iter()
+        .chain(render.wet_sheen_tints.iter().map(|(n, _)| n))
+        .chain(render.warm_rim.iter().flat_map(|w| &w.with));
+    for n in names {
         if !set.materials.iter().any(|m| m.name == n.0) {
             e.push(ContentError::UnknownName {
                 file: "render.ron".into(),
-                item: "wet_sheen_with".into(),
+                item: "wet_sheen_with/wet_sheen_tints/warm_rim".into(),
                 kind: "material",
                 name: n.0.clone(),
             });
