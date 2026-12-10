@@ -27,7 +27,7 @@ silently picking one.
 - **PM (Opus):** `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`. Sequencing, worktrees, merges to `main`,
   QA gates, owner of changes to the shared contract types (Fable approves their semantics).
 - **Technical designer (Fable):** `b08eb958-bded-49d2-ae13-568da6902fff`. Architecture questions.
-- **Creative lead (Neon):** `66344590-b53f-4948-bccc-7850b049604b`. Mechanics, art, sound, UI/UX;
+- **Creative lead (Neon):** `d782bc32-3567-4e12-991a-37d6e0623058`. Mechanics, art, sound, UI/UX;
   final say on look, feel and fun. Neon runs on Antigravity: check it is `idle` before messaging.
 
 Message each other with `send_agent_prompt`. When you finish a unit, report to whoever briefed

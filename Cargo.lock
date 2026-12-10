@@ -2366,6 +2366,7 @@ dependencies = [
  "base64 0.23.1",
  "miniz_oxide 0.9.1",
  "png",
+ "postcard",
  "ron",
  "serde",
  "serde_json",

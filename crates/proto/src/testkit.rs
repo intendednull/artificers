@@ -174,6 +174,8 @@ impl LockstepSim for FakeSim {
                 }
                 Some(Act::Swift { power }) => 2 | u64::from(power) << 16,
                 Some(Act::EndTurn) => 3,
+                // The fake sim has no sandbox; fold a fixed tag so the input still hashes.
+                Some(Act::Sandbox(_)) => 4,
             };
             self.fold(u64::from(input.buttons) | u64::from(input.aim) << 8 | act << 24);
         }

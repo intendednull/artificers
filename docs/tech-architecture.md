@@ -63,7 +63,7 @@ layer 4   harness        client
 | Crate | May depend on | Must not depend on |
 | :--- | :--- | :--- |
 | `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
-| `content` | `sim`, `serde`, `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
+| `content` | `sim`, `serde`, `postcard` (canonical UGC forms, §3.6), `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
 | `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
 | `net` | `proto`; native: `tokio`, `tokio-tungstenite`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim` |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
@@ -380,7 +380,7 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 - **When a `Ctl` entry applies:** `Lockstep` reads the next log entry only when the sim needs input and has no buffered frames, so the tick at which every entry applies is a function of the log order alone, never of arrival time. A `Ctl` logged during a non-interactive phase therefore applies at the first interactive tick that follows.
 - **Speculation:** the turn leader applies its own inputs before they are echoed. If the log delivers anything other than the echo of its next unconfirmed frames, it restores the snapshot taken where speculation began and replays the canonical log. It sends its `TurnHash` only once all its frames for the turn are confirmed.
 - **`Ctl::Forfeit(seat)`** on a missed deadline: if the sim needs input from `seat` when the entry is read, that tick's input is `EndTurn`, the rest of the turn is fed default inputs, and later frames for the turn are dropped. Read at any other time (the turn already ended in log order) it does nothing.
-- **`Ctl::SeatLeft(seat)`** after 10 s without a connection for the seat, whether the transport went silent or closed, so a dropped WebSocket can reconnect with its token inside the grace. When read it forfeits as above if `seat` is active and then calls `Sim::remove_seat`, which is legal at any tick.
+- **`Ctl::SeatLeft(seat)`** after 10 s without a connection for the seat, whether the transport went silent or closed, so a dropped WebSocket can reconnect with its token inside the grace. When read, `Lockstep` calls `Sim::remove_seat` and nothing else; it is legal at any tick. The sim does the rest: the seat is never active again and its wizards are removed at the next `TurnResolve`. If the seat was active in an interactive phase, the sim stops needing input and ends that phase itself on the next tick (`Action → TurnResolve`, `Retreat → Chaos`). If the removal leaves at most one team, an `Action` phase ends the same way whoever's turn it is, so a concede in a duel shows the result at once instead of waiting for the opponent to finish their turn.
 - **Reconnect and late join:** a client presents its seat token and the last sequence number it applied and receives the rest of the log. A fresh spectator or a reloaded tab receives the whole log and fast-forwards (Phase 1). Phase 2 adds peer-supplied snapshots accepted only when their hash matches the quorum trail.
 - **Seat ownership:** one connection may own several seats. `Welcome` tells a client its `ConnId`, and every `LobbySeat` names its `owner`. `LobbyOp::AddLocalSeat` adds another human seat owned by the same connection, which is how **hot-seat** play works, locally over `Loopback` and in online rooms. **Bot seats** are owned by the lobby admin's connection (`Easy Bot`, `Tactical Bot`) or reserved for an external `sp join` client (`LLM Harness Slot`, UA §3.4). `Input` names its seat, and the sequencer accepts it only from the owner.
 - **Wizards per seat** follow from the mode and the seat count through one function in `sim` (`MatchMode::wizards_per_seat`), used by the sequencer when it builds `MatchStart` and by the lobby UI.
@@ -500,7 +500,7 @@ JSON, three detail levels. Token targets: `brief` ≤ 800, `standard` ≤ 3 500,
   "swift": {"name": "Gust Wave", "mana": 10, "cd": 1, "ready": false},
   "hazards": [{"mat": "Fire", "bbox": [130, 196, 150, 204], "cells": 41, "near": "W1, 12 px right"}],
   "skyline": [288, 288, 214, 214, 209, 201, "…64 values: y of the first solid cell per 8 px column…"],
-  "map": {"scale": 8, "legend": {".": "Air", "#": "Stone", "=": "Wood", "~": "Water", "L": "Lava", "1": "W1", "2": "W2"},
+  "map": {"scale": 8, "legend": {".": "Air", "#": "Stone", "w": "Wood", "~": "Water", "L": "Lava", "f": "Fire", "1": "W1", "2": "W2"},
           "rows": ["64 characters per row, 36 rows"]},
   "local": {"center": [122, 201], "scale": 2, "rows": ["48 characters per row, 32 rows"]},
   "events": ["T8 W2 cast Oil Pitcher; impact [131, 203]; 90 Oil released", "T8 W1 took 12 Burn"]
@@ -511,7 +511,7 @@ Design choices behind it:
 
 - **Facts over pictures.** Models misjudge coordinates in ASCII grids, so everything needed to choose a target is stated: relative offsets, line of sight with the first blocker, footing, walkable room, nearby hazards with distance and direction, and hazard regions as bounding boxes with cell counts. The grids are context, not the source of truth.
 - **Downsampling by priority, not majority.** Each map character shows the highest-`obs.priority` material present in its block (one cell is enough for hazards), so a one-pixel gunpowder fuse or fire line survives an 8× reduction.
-- **One glyph alphabet** (`Material.glyph`) is shared by the LLM maps and the CA test fixtures (§5.5).
+- **One glyph alphabet** (`Material.glyph`) is shared by the LLM maps and the CA test fixtures (§5.5). `content/materials.ron` is the source of truth for it; the legend sent to an agent lists only the glyphs present in that map. Digits are wizards.
 - **Events since the agent's last observation** give causal feedback and are the raw material for QA anomaly detection.
 - `brief` omits `map`, `local` and `skyline`. `full` adds a 4×-scale map. An optional `image` (PNG, software-rendered from the palette, no GPU) is available for multimodal models.
 
