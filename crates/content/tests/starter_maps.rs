@@ -160,8 +160,8 @@ fn level(
 /// *The Drowned Apothecary*: stone-and-timber lab shelves hung on burnable Wood ropes over twin
 /// basins of Water under a slick of Oil, lined with Crystal flasks of Acid and Oil. A Metal
 /// catwalk crowns the central stone column and a Metal drain pipe runs flush down its face into
-/// each basin, so a shock on the catwalk lights both pools. A 108 px air shaft between the upper
-/// shelves keeps the centre open (P2b, Neon's F5 redesign).
+/// each basin, so a shock on the catwalk lights both pools. The upper shelves hang out over the
+/// cliffs, leaving a ~300 px lob vault over the centre (P2b, Neon's F5 redesign; P3b, N7).
 fn drowned_apothecary() -> LevelData {
     let mut c = Canvas::new();
 
@@ -205,21 +205,25 @@ fn drowned_apothecary() -> LevelData {
     c.rect(118, 204, 146, 272, STONE);
     c.rect(118, 202, 146, 204, DIRT);
 
-    // Lower shelf on stone brackets, hung from the ceiling by one outer Wood rope.
-    c.rect(76, 128, 168, 132, WOOD);
-    c.rect(76, 132, 82, 136, STONE);
-    c.rect(162, 132, 168, 136, STONE);
-    c.fill_air(78, 12, 80, 128, WOOD);
-    // Cover on the lower shelf: a short stone bookcase.
-    c.rect(148, 118, 156, 128, STONE);
-    c.flask(90, 127, ACID);
-    c.flask(162, 127, OIL);
+    // Lower shelf on stone brackets, hung from the ceiling by one outer Wood rope (P3b, N7:
+    // moved 16 px toward the centre).
+    c.rect(92, 128, 182, 132, WOOD);
+    c.rect(92, 132, 98, 136, STONE);
+    c.rect(176, 132, 182, 136, STONE);
+    c.fill_air(94, 12, 96, 128, WOOD);
+    // Cover on the lower shelf: a slim stone bookcase.
+    c.rect(164, 120, 170, 128, STONE);
+    c.flask(104, 127, ACID);
+    c.flask(176, 127, OIL);
 
-    // Upper shelf toward the centre, hung by its outer Wood rope.
-    c.rect(144, 78, 202, 82, WOOD);
-    c.fill_air(148, 12, 150, 78, WOOD);
-    c.flask(158, 77, OIL);
-    c.flask(188, 77, ACID);
+    // Upper shelf out over the cliff, hung by its outer Wood rope (P3b, N7: moved outward so
+    // a ~300 px lob vault x 105..407, y 13..128 opens over the centre).
+    c.rect(46, 66, 104, 70, WOOD);
+    c.fill_air(50, 12, 52, 66, WOOD);
+    c.flask(62, 65, OIL);
+    // Neon's spec put this flask at x 92, over the lower shelf's rope (x 94..96); 84 keeps the
+    // rope whole.
+    c.flask(84, 65, ACID);
 
     c.mirror();
     level(
@@ -227,8 +231,8 @@ fn drowned_apothecary() -> LevelData {
         LevelTheme::DrownedApothecary,
         WindProfile::Calm,
         c,
-        // Duel on the lower shelves, 288 px apart; then the cliffs.
-        mirrored_spawns(&[[112, 127], [40, 169]]),
+        // Duel on the lower shelves, 260 px apart; then the cliffs.
+        mirrored_spawns(&[[126, 127], [40, 169]]),
     )
 }
 
@@ -242,13 +246,15 @@ fn gallows_bridges() -> LevelData {
     // (centre x, top y, top half-width) for the left spires; the central one straddles 256.
     let spires = [(40, 144, 22), (142, 126, 18), (256, 118, 20)];
     for (i, &(cx, top, hw)) in spires.iter().enumerate() {
+        // The outer spire is anchored flush to the map edge (P3b, N6): no pocket behind it.
+        let outer = i == 0;
         for y in top..H {
             let depth = y - top;
             let half = hw + depth / 7 + noise(cx, y / 3, 10 + i as u32, 3);
             let half = if depth < 10 { hw } else { half };
             let dirt = depth < 6;
             c.rect(
-                cx - half,
+                if outer { 0 } else { cx - half },
                 y,
                 cx + half,
                 y + 1,
@@ -256,7 +262,13 @@ fn gallows_bridges() -> LevelData {
             );
         }
         // Deep roots are bedrock: the spires never topple into the abyss.
-        c.rect(cx - hw - 6, 268, cx + hw + 6, H, BEDROCK);
+        c.rect(
+            if outer { 0 } else { cx - hw - 6 },
+            268,
+            cx + hw + 6,
+            H,
+            BEDROCK,
+        );
     }
     // Clear the abyss between spires at the very bottom so falls are ring-outs.
     for x in 0..256 {
@@ -284,7 +296,7 @@ fn gallows_bridges() -> LevelData {
     let deck = (100..H).find(|&y| c.get(106, y) == WOOD).unwrap_or(152);
     c.rect(106, deck, 108, 174, METAL);
     // Blastable cover on the outer spire: a Stone cairn.
-    c.rect(18, 134, 26, 144, STONE);
+    c.rect(4, 134, 12, 144, STONE);
     // The gallows on the central spire: post, beam and brace (left half; see below).
     c.rect(238, 84, 241, 118, WOOD);
     c.rect(238, 84, 256, 87, WOOD);
@@ -304,7 +316,7 @@ fn gallows_bridges() -> LevelData {
         WindProfile::Gusty,
         c,
         // Duel on the inner spires, 228 px apart; then the outer spires.
-        mirrored_spawns(&[[142, 125], [42, 143]]),
+        mirrored_spawns(&[[142, 125], [36, 143]]),
     )
 }
 
@@ -489,26 +501,7 @@ fn duels_have_a_turn_one_shot() {
     let (tables, _) = tables_and_palette();
     let tables = Arc::new(tables);
     for (id, level) in maps() {
-        let seats: Vec<LocalSeat> = (0..2)
-            .map(|t| LocalSeat {
-                team: TeamId(t),
-                spellbook: tables.default_spellbook.clone(),
-                skin: None,
-            })
-            .collect();
-        let config = MatchConfig {
-            wind: sim::WindPreset::Calm,
-            ..MatchConfig::duel()
-        };
-        let (start, blobs) = local_start(7, config, &level, &seats).unwrap();
-        let init = resolve(&start, &blobs, &tables).unwrap();
-        let mut sim = Sim::new(tables.clone(), &init).unwrap();
-        let mut out = Vec::new();
-        while !matches!(sim.needs(), Needs::Input(_)) {
-            sim.tick(TickInput::default(), &mut out);
-        }
-        let me = sim.turn().active_wizard.expect("someone acts");
-        let foe = sim.wizards().into_iter().find(|w| w.id != me).unwrap();
+        let (sim, me, foe) = turn_one(&tables, &level);
         let mut p = ShotPreview::default();
         let mut best: Option<(i32, u8, i32, u8)> = None;
         for wand in 0..4u8 {
@@ -537,6 +530,82 @@ fn duels_have_a_turn_one_shot() {
         assert!(
             d <= 16,
             "{id}: nearest turn-1 shot lands {d} px from the foe"
+        );
+    }
+}
+
+/// A Calm-wind duel on `level`, advanced to the first `Action`: the sim, the active wizard and
+/// its opponent.
+fn turn_one(tables: &Arc<Tables>, level: &LevelData) -> (Sim, WizardId, sim::WizardView) {
+    let seats: Vec<LocalSeat> = (0..2)
+        .map(|t| LocalSeat {
+            team: TeamId(t),
+            spellbook: tables.default_spellbook.clone(),
+            skin: None,
+        })
+        .collect();
+    let config = MatchConfig {
+        wind: sim::WindPreset::Calm,
+        ..MatchConfig::duel()
+    };
+    let (start, blobs) = local_start(7, config, level, &seats).unwrap();
+    let init = resolve(&start, &blobs, tables).unwrap();
+    let mut sim = Sim::new(tables.clone(), &init).unwrap();
+    let mut out = Vec::new();
+    while !matches!(sim.needs(), Needs::Input(_)) {
+        sim.tick(TickInput::default(), &mut out);
+    }
+    let me = sim.turn().active_wizard.expect("someone acts");
+    let foe = sim.wizards().into_iter().find(|w| w.id != me).unwrap();
+    (sim, me, foe)
+}
+
+/// Neon's N7 ruling (P3b): from an Apothecary duel spawn, a full-power Brimstone Mortar
+/// (wand 3) at about 45° clears the central vault and lands on the opponent (within 16 px).
+#[test]
+fn apothecary_mortar_reaches_the_opponent_on_turn_one() {
+    let (tables, _) = tables_and_palette();
+    let tables = Arc::new(tables);
+    let (sim, me, foe) = turn_one(&tables, &drowned_apothecary());
+    let mine = sim.wizards().into_iter().find(|w| w.id == me).unwrap();
+    let right = foe.pos.x > mine.pos.x;
+    let mut p = ShotPreview::default();
+    let mut best: Option<(i32, i32)> = None;
+    for up in 40..=50i32 {
+        let deg = if right { up } else { 180 - up };
+        let aim = (deg * 65_536 / 360) as u16;
+        sim.preview_shot(me, 2, aim, 100, 900, &mut p).unwrap();
+        let Some(i) = p.impact else { continue };
+        let d = match i.hit {
+            PreviewHit::Wizard(w) if w == foe.id => 0,
+            PreviewHit::Wizard(_) | PreviewHit::OutOfBounds => continue,
+            PreviewHit::Terrain(_) => (i.at.x - foe.pos.x).abs().max((i.at.y - foe.pos.y).abs()),
+        };
+        if best.is_none_or(|b| d < b.0) {
+            best = Some((d, up));
+        }
+    }
+    eprintln!("apothecary: full-power mortar, best (miss px, elevation°) = {best:?}");
+    let (d, _) = best.expect("some mortar lands");
+    assert!(d <= 16, "the mortar lands {d} px from the foe");
+}
+
+/// Neon's N6 ruling (P3b): the outer spires are flush with the map edges, so the old pockets
+/// behind them (QA2 m2's [9, 172] and [503, 172]) are solid rock, and the edge columns are
+/// solid from the spire top down.
+#[test]
+fn gallows_outer_spires_leave_no_edge_pocket() {
+    let level = gallows_bridges();
+    let at = |x: i32, y: i32| level.cells[(y * W + x) as usize].0;
+    for x in [9, 503] {
+        for y in 159..=172 {
+            assert_ne!(at(x, y), AIR, "pocket cell ({x}, {y}) is open");
+        }
+    }
+    for x in [0, 1, 510, 511] {
+        assert!(
+            (144..H).all(|y| at(x, y) != AIR),
+            "edge column {x} has a gap"
         );
     }
 }

@@ -40,6 +40,67 @@ pub fn dangerous(sim: &Sim, m: MatId) -> bool {
     })
 }
 
+/// Within this many px of the hitbox, hot terrain puts a wizard in danger (Neon, P3b).
+pub const DANGER_PX: i32 = 8;
+
+/// Why a wizard is in danger (Neon's P3b ruling on QA2 N4): the HUD's danger pip and the
+/// observation's `danger` line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Danger {
+    /// Hot terrain within [`DANGER_PX`] of the hitbox (`px` = 0: touching it, or standing on
+    /// it): a burning cell (`burning`, e.g. burning Wood) or a material that deals contact
+    /// damage (Fire, Ember, Lava, Acid, Electricity).
+    Hot { mat: MatId, burning: bool, px: i32 },
+    /// At or below 25 % of max HP.
+    LowHp,
+}
+
+/// Is `w` in danger, and why? Hot terrain wins over low HP (it says what to move away from).
+/// `None` once knocked out (a wizard at 0 HP is still `alive` until the turn resolves: low HP).
+pub fn danger(sim: &Sim, w: &WizardView) -> Option<Danger> {
+    if !w.alive {
+        return None;
+    }
+    hot_near(sim, w)
+        .or_else(|| (u32::from(w.hp) * 4 <= u32::from(w.max_hp)).then_some(Danger::LowHp))
+}
+
+/// The nearest hot cell within [`DANGER_PX`] of `w`'s hitbox (Chebyshev distance; the feet row
+/// counts as touching).
+fn hot_near(sim: &Sim, w: &WizardView) -> Option<Danger> {
+    let (px, py) = top_left(w);
+    let (gw, _) = sim.size();
+    let cells = sim.cells();
+    let mut best: Option<Danger> = None;
+    let mut best_d = i32::MAX;
+    for y in py - DANGER_PX..py + H + 1 + DANGER_PX {
+        for x in px - DANGER_PX..px + W + DANGER_PX {
+            let Some(m) = mat_at(sim, x, y) else { continue };
+            let i = (y as usize) * usize::from(gw) + x as usize; // on the grid: mat_at checked
+            let burning = cells[i].flags.contains(sim::CellFlags::BURNING);
+            let contact = sim
+                .tables()
+                .mat(m)
+                .is_some_and(|p| p.contact_damage.is_some());
+            if !(burning || contact) {
+                continue;
+            }
+            let dx = (px - x).max(x - (px + W - 1)).max(0);
+            let dy = (py - y).max(y - (py + H)).max(0);
+            let d = dx.max(dy);
+            if d < best_d {
+                best_d = d;
+                best = Some(Danger::Hot {
+                    mat: m,
+                    burning,
+                    px: d,
+                });
+            }
+        }
+    }
+    best
+}
+
 /// Top-left pixel of a wizard's hitbox from its view (`pos` is the hitbox centre).
 pub fn top_left(w: &WizardView) -> (i32, i32) {
     (w.pos.x - W / 2, w.pos.y - H / 2)

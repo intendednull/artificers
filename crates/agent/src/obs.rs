@@ -133,6 +133,10 @@ pub struct WizardObs {
     pub los: Option<Los>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub near: Vec<String>,
+    /// In danger (the HUD's red pip): hot terrain within 8 px (`"burning Wood 0 px"`,
+    /// `"Fire 5 px"`) or `"low hp"` (≤ 25 %). Absent when safe or knocked out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danger: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -405,6 +409,14 @@ fn wizard_obs(
         } else {
             Vec::new()
         },
+        danger: crate::world::danger(sim, w).map(|d| match d {
+            crate::world::Danger::Hot { mat, burning, px } => format!(
+                "{}{} {px} px",
+                if burning { "burning " } else { "" },
+                mat_name(sim, mat)
+            ),
+            crate::world::Danger::LowHp => "low hp".into(),
+        }),
     }
 }
 

@@ -993,3 +993,403 @@ fn projectiles_despawn_off_the_side_edges() {
     assert!(sim.bodies().is_empty(), "the bolt left the map");
     assert!(!ev.iter().any(|e| matches!(e, SimEvent::Impact { .. })));
 }
+
+/// QA2 N2: a wizard whose own turn-start Burning tick takes it to 0 HP is knocked out before
+/// the turn is handed to it: no `Input` is ever asked of its seat, and with one team left the
+/// match is won at once (it used to get an Action phase at 0 HP and the match ended only after
+/// that turn).
+#[test]
+fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
+    let mut t = (*tables()).clone();
+    t.statuses = vec![sim::tables::StatusProps {
+        kind: StatusKind::Burning,
+        threshold: 40,
+        duration_turns: 2,
+        modifiers: vec![sim::tables::StatusMod::StartOfTurnDamage(10)],
+    }];
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(20, 60),
+        level: level(vec![(100, 286), (400, 286)]),
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    settle(&mut sim);
+    let to_seat0_action = |s: &Sim, _: &[SimEvent]| {
+        s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action
+    };
+    // Mana as in `timer_expiry_resolves_with_consolation_mana`: 85-mana bomb far away (15),
+    // a timed-out turn (40 + 10), then 75: overcast the 85 wand, 10 backfire and Burning.
+    run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
+    run(&mut sim, 3000, |_| TickInput::default(), to_seat0_action);
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::TurnResolve,
+    );
+    run(&mut sim, 3000, |_| TickInput::default(), to_seat0_action);
+    run(
+        &mut sim,
+        1,
+        |_| {
+            act(
+                Act::Cast {
+                    wand: 2,
+                    power: 100,
+                    overcast: true,
+                },
+                0x2000,
+            )
+        },
+        |_, _| true,
+    );
+    assert_eq!(wiz(&sim, 0).hp, 10);
+    assert_eq!(wiz(&sim, 0).stains[StatusKind::Burning as usize], 100);
+    // Seat 1 times out; seat 0's turn starts with a 10 Burn tick: KO, and team 1 has won.
+    let overcast_turn = sim.turn().turn;
+    let mut asked_dead_seat = false;
+    let ev = run(
+        &mut sim,
+        5000,
+        |s| {
+            asked_dead_seat |=
+                s.turn().active_seat == Some(SeatId(0)) && s.turn().turn > overcast_turn;
+            TickInput::default()
+        },
+        |_, _| false,
+    );
+    assert!(!asked_dead_seat, "the KO'd wizard's seat was asked to act");
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::Damage {
+            wizard: WizardId(0),
+            amount: 10,
+            kind: DamageKind::Burn,
+            cause: DamageCause::Status { .. },
+            by: None,
+            ..
+        }
+    )));
+    let ko = ev
+        .iter()
+        .position(|e| {
+            matches!(
+                e,
+                SimEvent::Knockout {
+                    wizard: WizardId(0),
+                    ..
+                }
+            )
+        })
+        .expect("knocked out");
+    let won = ev
+        .iter()
+        .position(|e| {
+            *e == SimEvent::MatchEnded {
+                outcome: Outcome::Win(TeamId(1)),
+            }
+        })
+        .expect("team 1 wins");
+    assert!(ko < won);
+    assert!(
+        !ev[ko..].iter().any(|e| matches!(
+            e,
+            SimEvent::TurnBegan { .. } | SimEvent::PhaseChanged { .. }
+        )),
+        "nothing more happens after the KO: {:?}",
+        &ev[ko..]
+    );
+    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(1))));
+}
+
+/// P3b (Neon's F6/N4 ruling): contact damage from a material with a `turn_cap` stops at the cap
+/// for the rest of the turn and starts again at the next turn start; uncapped contact damage
+/// (Lava) is not limited.
+#[test]
+fn capped_contact_damage_stops_at_the_cap_each_turn() {
+    const HOT: MatId = MatId(1); // Bedrock, made a capped 6 HP/s hot plate
+    const LAVA: MatId = MatId(2); // Stone, an uncapped 6 HP/s one
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(HOT.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: Some(20),
+    });
+    t.materials[usize::from(LAVA.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    // Wizard 1 stands on uncapped Stone instead of the (capped) bedrock floor.
+    set(&mut lv, 380, 287, 420, 287, LAVA);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(120, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Seat 0's whole turn (5 s Action, timed out; 20 HP takes 3.3 s): capped at 20; the
+    // uncapped one keeps going.
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)),
+    );
+    assert_eq!(wiz(&sim, 0).hp, 100, "capped at 20 for the turn");
+    assert!(wiz(&sim, 1).hp < 120 - 25, "uncapped: {}", wiz(&sim, 1).hp);
+    // A new turn resets the counter: another 20, then nothing more.
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(0)),
+    );
+    assert!(wiz(&sim, 1).alive);
+    assert_eq!(wiz(&sim, 0).hp, 80, "20 more in seat 1's turn");
+}
+
+/// P3c (Fable's review of `contact_wizards`): a capped hazard whose per-turn cap is spent no
+/// longer hides an uncapped one touched at the same time. Wizard 0 stands across a capped
+/// 6 HP/s plate (Ember-like) and an uncapped 4 HP/s one (Acid-like): after 20 from the capped
+/// plate, the uncapped one keeps hurting it.
+#[test]
+fn a_spent_contact_cap_does_not_hide_an_uncapped_hazard() {
+    const EMBER: MatId = MatId(1); // Bedrock, made a capped 6 HP/s plate
+    const ACID: MatId = MatId(2); // Stone, made an uncapped 4 HP/s plate
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(EMBER.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: Some(20),
+    });
+    t.materials[usize::from(ACID.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 4,
+        kind: DamageKind::Corrode,
+        turn_cap: None,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    // Wizard 0's feet span x 96..=103: the left half on Ember (the floor), the right on Acid.
+    set(&mut lv, 100, 287, 110, 287, ACID);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(120, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Seat 0's whole turn (5 s Action, timed out). Ember alone would stop at 20 after 3.3 s;
+    // Acid's 4 HP/s keeps going for the rest of it.
+    let ev = run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)),
+    );
+    let by = |want: DamageKind| -> u32 {
+        ev.iter()
+            .filter_map(|e| match *e {
+                SimEvent::Damage {
+                    wizard: WizardId(0),
+                    amount,
+                    kind,
+                    ..
+                } if kind == want => Some(u32::from(amount)),
+                _ => None,
+            })
+            .sum()
+    };
+    assert_eq!(
+        by(DamageKind::Burn),
+        20,
+        "the capped plate stops at its cap"
+    );
+    assert!(
+        by(DamageKind::Corrode) >= 4,
+        "the uncapped plate keeps hurting once the cap is spent: {} Corrode, {} HP",
+        by(DamageKind::Corrode),
+        wiz(&sim, 0).hp
+    );
+}
+
+/// P3c (Fable's review): contact damage is scaled by statuses per second, not per tick. Each
+/// tick deals 0 or 1 HP, so scaling that integer made a Wet wizard (−50% Burn) immune to every
+/// Burn contact. A Wet wizard in a 30 HP/s Burn pool loses about 15 HP/s; an Oiled one (+100%)
+/// about 60 HP/s.
+#[test]
+fn wet_halves_and_oiled_doubles_contact_burn() {
+    const WET_LAVA: MatId = MatId(2); // Stone: 30 HP/s Burn that also keeps a Wet coat on
+    const OILY_LAVA: MatId = MatId(3); // Dirt: 30 HP/s Burn that keeps an Oiled coat on
+    let mut t = (*tables()).clone();
+    let pct = |kind, pct| sim::tables::StatusMod::DamageTakenPct { kind, pct };
+    t.statuses = vec![
+        sim::tables::StatusProps {
+            kind: StatusKind::Wet,
+            threshold: 30,
+            duration_turns: 2,
+            modifiers: vec![pct(DamageKind::Burn, -50), pct(DamageKind::Shock, 100)],
+        },
+        sim::tables::StatusProps {
+            kind: StatusKind::Oiled,
+            threshold: 30,
+            duration_turns: 3,
+            modifiers: vec![pct(DamageKind::Burn, 100)],
+        },
+    ];
+    let lava = Some(sim::tables::ContactDamage {
+        hp_per_second: 30,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    t.materials[usize::from(WET_LAVA.0)].contact_damage = lava;
+    t.materials[usize::from(WET_LAVA.0)].stain = Some(StainProps {
+        kind: StatusKind::Wet,
+        rate: 10,
+    });
+    t.materials[usize::from(OILY_LAVA.0)].contact_damage = lava;
+    t.materials[usize::from(OILY_LAVA.0)].stain = Some(StainProps {
+        kind: StatusKind::Oiled,
+        rate: 10,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    set(&mut lv, 80, 287, 120, 287, WET_LAVA);
+    set(&mut lv, 380, 287, 420, 287, OILY_LAVA);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(200, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Two seconds standing still.
+    let mut n = 0;
+    run(
+        &mut sim,
+        120,
+        |_| TickInput::default(),
+        |_, _| {
+            n += 1;
+            n >= 120
+        },
+    );
+    let wet = 200 - wiz(&sim, 0).hp;
+    let oiled = 200 - wiz(&sim, 1).hp;
+    assert!((26..=34).contains(&wet), "Wet: ~15 HP/s, lost {wet} in 2 s");
+    assert!(
+        (112..=122).contains(&oiled),
+        "Oiled: ~60 HP/s, lost {oiled} in 2 s"
+    );
+}
+
+/// P3c (Neon's ruling): when the rotation's wizard on a multi-wizard seat is knocked out by its
+/// own turn-start status damage, the seat's next living wizard takes the turn; the seat is not
+/// skipped. Seat 0 has wizards 0 and 1; wizard 1 stands on a plate that sets it Burning (10 at
+/// turn start, 10 HP). Seat 0's second turn rotates to wizard 1, which burns out, so wizard 0
+/// is asked to act in that same turn.
+#[test]
+fn a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard() {
+    const EMBERS: MatId = MatId(2); // Stone: sets Burning, deals no contact damage
+    let mut t = (*tables()).clone();
+    t.statuses = vec![sim::tables::StatusProps {
+        kind: StatusKind::Burning,
+        threshold: 40,
+        duration_turns: 2,
+        modifiers: vec![sim::tables::StatusMod::StartOfTurnDamage(10)],
+    }];
+    t.materials[usize::from(EMBERS.0)].stain = Some(StainProps {
+        kind: StatusKind::Burning,
+        rate: 25,
+    });
+    let mut lv = level(vec![(100, 286), (250, 286), (400, 286)]);
+    set(&mut lv, 240, 287, 260, 287, EMBERS);
+    let seat = |team, wizards| SeatInit {
+        team: TeamId(team),
+        wizards,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(10, 60),
+        level: lv,
+        seats: vec![seat(0, 2), seat(1, 1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    let action = |seat: u8| {
+        move |s: &Sim, _: &[SimEvent]| {
+            s.turn().active_seat == Some(SeatId(seat)) && s.turn().phase == TurnPhase::Action
+        }
+    };
+    // Seat 0's first turn (wizard 0), then seat 1's, both timed out.
+    run(&mut sim, 3000, |_| TickInput::default(), action(0));
+    assert_eq!(sim.turn().active_wizard, Some(WizardId(0)));
+    run(&mut sim, 3000, |_| TickInput::default(), action(1));
+    // Up to the next turn handed over, whoever's it is.
+    let mut ev = run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |_, e| e.iter().any(|e| matches!(e, SimEvent::TurnBegan { .. })),
+    );
+    ev.extend(run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::Action,
+    ));
+    assert!(!wiz(&sim, 1).alive, "wizard 1 burned out at its turn start");
+    assert!(
+        ev.iter().any(|e| matches!(
+            e,
+            SimEvent::Knockout {
+                wizard: WizardId(1),
+                ..
+            }
+        )),
+        "{ev:?}"
+    );
+    assert!(
+        ev.contains(&SimEvent::TurnBegan {
+            seat: SeatId(0),
+            wizard: WizardId(0),
+        }),
+        "{ev:?}"
+    );
+    assert_eq!(
+        sim.turn().active_seat,
+        Some(SeatId(0)),
+        "seat 0 is not skipped"
+    );
+    assert_eq!(sim.turn().active_wizard, Some(WizardId(0)));
+    assert_eq!(sim.turn().phase, TurnPhase::Action);
+    assert!(sim.needs() != Needs::Finished(Outcome::Win(TeamId(1))));
+    // The turn counts once: seat 0, seat 1, seat 0 again.
+    assert_eq!(sim.turn().turn, 2);
+}

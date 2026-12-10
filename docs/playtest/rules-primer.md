@@ -44,7 +44,8 @@ lobs need a higher angle, and `los.clear` tells you if a straight line is open.
 
 **Hazards and statuses:** the **bottom edge is the abyss: falling into it = instant KO
 (ring-out)**. The left and right map edges are solid walls for wizards (no ring-out there).
-Drops over ~70 px hurt (8–20). Lava/fire burn (**Burning**: damage at turn start); acid
+Drops over ~70 px hurt (8–20). Lava/fire burn (**Burning**: damage at turn start); touching
+Fire or Ember (burning wood) deals at most 20 HP per wizard per turn, Lava is uncapped; acid
 corrodes; smoke/toxic gas chokes. **Wet**: half fire damage but double electricity. **Oiled**:
 any fire ignites an Inferno burst. `stains` are gauges 0–100 per status (`"Burning": 50` =
 Burning gauge 50); the status takes hold at its threshold (Wet 30, Oiled 30, Burning 40,
@@ -53,7 +54,9 @@ gunpowder and gas explode from fire or sparks (events report these as chain expl
 electricity spreads through water and metal. Explosions knock wizards back: blasting someone off
 a ledge or into lava often beats raw damage. From round 8 (sudden death) a lava tide rises from
 the bottom every round. The match is a draw after 30 rounds. Damage lines name the cause and who
-did it: `W1 took 30 Burn (touching Lava)`, `Impact (fall)`, `Blast (blast, by seat 2)`.
+did it: `W1 took 30 Burn (touching Lava)`, `Impact (fall)`, `Blast (blast, by seat 2)`. A wizard's
+`danger` field (e.g. `"burning Wood 0 px"`, `"Lava 6 px"`, `"low hp"`) means hot terrain within
+8 px or HP at or below 25 %: move away before ending the turn.
 
 **Plan JSON** (`sp match act DIR --plan '<json>'`): `{"steps": [ ... ]}`, 1–16 steps, a `cast`
 or `end_turn` only as the last step, at most one `swift`. If the plan ends without either, you

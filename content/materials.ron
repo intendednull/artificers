@@ -50,7 +50,7 @@
     phase: Solid, density: 255, hardness: 40,         // TUNE(neon)
     tags: [Flammable, Corrodible, Soft],
     surface: Some((friction: 20, bounce: 0)),         // TUNE(neon)
-    burn: Some((ticks: (150, 240), becomes: Ember, flame: 0.06, smoke: (Smoke, 0.03))), // TUNE(neon)
+    burn: Some((ticks: (180, 255), becomes: Ember, flame: 0.04, smoke: (Smoke, 0.03))), // Neon P3b (was 150..240, 0.06)
     render: (palette: ["#472D1C", "#634028", "#805536"], edge: Hard, anim: Planks, pattern: Planks),
     obs: (priority: 5),
   ),
@@ -108,7 +108,7 @@
     tags: [Igniter, Hazard],
     aux: Lifetime(90, 200, Ash),                      // TUNE(neon) ticks; "cools into Ash"
     stain: Some((kind: Burning, rate: 15)),           // TUNE(neon)
-    contact_damage: Some((hp_per_second: 6, kind: Burn)), // TUNE(neon)
+    contact_damage: Some((hp_per_second: 3, kind: Burn, turn_cap: Some(20))), // Neon P3b: 6 → 3; Fire+Ember ≤ 20 HP/wizard/turn
     render: (palette: ["#B83214", "#F06418", "#FFD059"], glow: "#FF6A1A", emissive: 75, anim: Flicker),
     obs: (priority: 9, hazard: Burn),
   ),
@@ -230,7 +230,7 @@
     tags: [Igniter, Hazard],
     aux: Lifetime(12, 30, Air),                       // TUNE(neon) "short-lived"
     stain: Some((kind: Burning, rate: 25)),           // TUNE(neon)
-    contact_damage: Some((hp_per_second: 12, kind: Burn)), // TUNE(neon)
+    contact_damage: Some((hp_per_second: 6, kind: Burn, turn_cap: Some(20))), // Neon P3b: 12 → 6; Fire+Ember ≤ 20 HP/wizard/turn
     render: (palette: ["#CC2914", "#FF771A", "#FFF07A"], glow: "#FF8C24", emissive: 100, anim: Flicker),
     obs: (priority: 10, hazard: Burn),
   ),

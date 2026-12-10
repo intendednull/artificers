@@ -555,3 +555,36 @@ fn local_origin_is_clamped_and_skyline_is_standable() {
         }
     }
 }
+
+/// Neon's P3b danger rule: hot terrain within 8 px of the hitbox (or HP ≤ 25 %) puts a wizard in
+/// danger; the observation says why.
+#[test]
+fn danger_flags_hot_terrain_within_eight_px() {
+    use agent::world::{DANGER_PX, Danger, danger};
+    let t = tables();
+    let lava = sim::MatId(18);
+    assert_eq!(t.mat(lava).map(|p| p.name.as_str()), Some("Lava"));
+    let mut init = sim::MatchInit::duel(3, &t);
+    // Feet at (100, 286) and (400, 286): hitboxes x 96..104 and 396..404, rows 273..287.
+    init.level.spawns = vec![(100, 286), (400, 286)];
+    let put = |init: &mut sim::MatchInit, x: usize, y: usize| {
+        init.level.cells[y * 512 + x] = lava;
+    };
+    put(&mut init, 103 + 7, 280); // 7 px right of wizard 0's hitbox
+    put(&mut init, 403 + DANGER_PX as usize + 1, 280); // 9 px right of wizard 1's
+    let sim = Sim::new(t, &init).expect("sim");
+    let wz = sim.wizards();
+    assert_eq!(
+        danger(&sim, &wz[0]),
+        Some(Danger::Hot {
+            mat: lava,
+            burning: false,
+            px: 7
+        })
+    );
+    assert_eq!(danger(&sim, &wz[1]), None);
+    let info = MatchInfo::from_init(&init);
+    let obs = observe(&sim, &info, SeatId(0), Detail::Brief, &[]);
+    assert_eq!(obs.wizards[0].danger.as_deref(), Some("Lava 7 px"));
+    assert_eq!(obs.wizards[1].danger, None);
+}

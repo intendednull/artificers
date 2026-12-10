@@ -418,6 +418,7 @@ impl Ctx {
                 contact_damage: m.contact_damage.map(|d| ContactDamage {
                     hp_per_second: d.hp_per_second,
                     kind: d.kind,
+                    turn_cap: d.turn_cap,
                 }),
                 rubble,
                 burn,

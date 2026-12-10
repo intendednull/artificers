@@ -13,7 +13,7 @@ use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
     DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase, Px, STATUS_KINDS, SeatId, SimEvent,
-    Tables, WIZARD_H, WIZARD_W, WizardId,
+    Tables, TurnPhase, WIZARD_H, WIZARD_W, WizardId,
 };
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
@@ -106,6 +106,9 @@ pub(super) struct Wizard {
     pub stride: u16,
     /// Contact damage owed, in HP/60.
     pub contact_acc: u16,
+    /// Damage taken this turn from materials with a `ContactDamage::turn_cap` (reset at every
+    /// turn start).
+    pub capped_contact: u16,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -140,6 +143,7 @@ impl Wizard {
             fall_top: py,
             stride: 0,
             contact_acc: 0,
+            capped_contact: 0,
             stuck: 0,
             reel: 0,
             reel_x: 0,
@@ -670,8 +674,17 @@ impl Sim {
                 continue;
             }
             let mut rates = [0u8; STATUS_KINDS];
+            // A capped material whose per-turn cap is spent counts as rate 0, so the best
+            // remaining hazard applies (P3c). A sandbox has no turns, so no cap there.
+            let capped = self.state.turn.phase != TurnPhase::Sandbox;
+            let spent = w.capped_contact;
+            let rate = |cd: crate::tables::ContactDamage| match cd.turn_cap {
+                Some(c) if capped && spent >= c => 0,
+                _ => cd.hp_per_second,
+            };
             let mut hps = 0u16;
             let mut kind = DamageKind::Burn;
+            let mut cap = None;
             let mut cause = DamageCause::Contact { mat: MatId::AIR };
             // The hitbox and the row under the feet.
             for y in py..=py + H {
@@ -682,24 +695,21 @@ impl Sim {
                     let c = self.state.cells[self.idx(x as u16, y as u16)];
                     let mut touch = |m: MatId| {
                         if let Some(p) = t.mat(m) {
+                            if let Some(s) = p.stain {
+                                let k = s.kind as usize;
+                                rates[k] = rates[k].max(s.rate);
+                            }
                             if let Some(cd) = p.contact_damage
-                                && cd.hp_per_second > hps
+                                && rate(cd) > hps
                             {
                                 cause = if m == tide_mat && y >= tide_top {
                                     DamageCause::Tide
                                 } else {
                                     DamageCause::Contact { mat: m }
                                 };
-                            }
-                            if let Some(s) = p.stain {
-                                let k = s.kind as usize;
-                                rates[k] = rates[k].max(s.rate);
-                            }
-                            if let Some(cd) = p.contact_damage
-                                && cd.hp_per_second > hps
-                            {
-                                hps = cd.hp_per_second;
+                                hps = rate(cd);
                                 kind = cd.kind;
+                                cap = cd.turn_cap;
                             }
                         }
                     };
@@ -729,10 +739,19 @@ impl Sim {
                 w.fall_top = ny;
             }
             if hps > 0 {
-                w.contact_acc = w.contact_acc.saturating_add(hps);
-                let dmg = w.contact_acc / 60;
+                // Statuses scale the rate, not the per-tick damage (0 or 1 HP at ≤ 60 HP/s,
+                // which a −50% would round to nothing) (P3c).
+                let scaled = status::scaled(&t, &w, hps, kind);
+                w.contact_acc = w.contact_acc.saturating_add(scaled);
+                let mut dmg = w.contact_acc / 60;
                 w.contact_acc %= 60;
-                status::hurt(&t, &mut w, dmg, kind, cause, None, out);
+                // Capped per turn (Fire, Ember); the cap counts damage actually dealt, after
+                // scaling. A sandbox has no turns to reset it, so it is uncapped there.
+                if let Some(cap) = cap.filter(|_| capped) {
+                    dmg = dmg.min(cap.saturating_sub(w.capped_contact));
+                    w.capped_contact = w.capped_contact.saturating_add(dmg);
+                }
+                status::deal(&mut w, dmg, kind, cause, None, out);
             } else {
                 w.contact_acc = 0;
             }

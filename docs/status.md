@@ -4,6 +4,12 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **Lead decision (evening):** http://127.0.0.1:8090/ presented to the operator as a **verified playable
+  local prototype** (P3a/P3b polish ongoing). Lead submitted `docs/deploy/gate-request.md` to the Concierge
+  for async review. **Zero Fly commands until the operator OKs AND Integration 2 has merged.** Sequence:
+  land P3a + P3b → refresh the :8090 build → Integration 2 (relay rooms via WsWeb, P2P fallback, `sp join`
+  LLM seat, Suite B on the real relay). Leave `gate-request.md` alone unless Integration 2 changes a deploy
+  detail.
 - Design phase complete: `tech-architecture.md` v1.1 (Fable), `creative-design.md` +
   `ui-and-audio-spec.md` (Neon).
 - Open between Fable and Neon (non-blocking): tech §8 N11 (relay is the primary transport, P2P
@@ -38,7 +44,8 @@ PM-maintained. Newest state at the top of each section.
 | QA1 multi-model LLM playtest coordinator (Sonnet 5.5): Haiku, Sonnet, Gemini Neon seats | `abe99749-d824-4a83-afd6-a62eedf440fd` | **merged aba1ffd** — gate PASS (4/4 complete, 0 crashes/violations, replay ok); 18 findings in `docs/playtest/qa-report-1.md` |
 | P2a agent/CLI feedback fixes (QA1 F2,F3,F7–F9,F11–F18, E2 move-then-cast guard) | `24387a51-1a27-4aba-b767-881477872e38` | **merged** |
 | P2b sim QA fixes (F1 softlock, damage attribution, F6, F10) + Neon rulings: bottom-only ring-out, lob range, both maps redesigned | `bf21dfac-1ef0-4e8f-bb7b-7924642fab9f` | **merged 70231d9** (SIM_VERSION 8); served build at :8090 rebuilt |
-| QA2 LLM playtest round 2 coordinator (Sonnet 5.5) | `47a6bd76-13cf-4b83-97a6-87f0f28dd6e4` | `../spellpaint-qa2` / `qa2-llm-playtest` |
+| QA2 LLM playtest round 2 coordinator (Sonnet 5.5) | `47a6bd76-13cf-4b83-97a6-87f0f28dd6e4` | **merged 05f3416** — gate PASS again; N1–N12 in `docs/playtest/qa-report-2.md` |
+| P3a controller/CLI + bot fixes (QA2 N1, N3, N5, N6-bot, N8–N12) | `11c96cf4-6efb-413e-ba9b-5252079e0013` | `../spellpaint-p3a` / `p3a-controller-bot` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -173,6 +180,18 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   source). Tide detection = tide-material cells in the bottom tide band. **Neon design call (F6):** fire
   contact 12 HP/s while unable to act (71 HP over ~5.75 s in m3) — per-turn contact cap, or lower contact
   burn off-turn? Rod top read as level with the deck. QA1 playtests/m* are SIM 6 (evidence only).
+- **P3b merged** (SIM_VERSION 9; handoff `docs/handoff/p3b.md`): N2 fixed (a turn-start Burning/Corroding KO
+  resolves before the seat is asked to act; skipped turns don't advance the counter); fire tuned per Neon;
+  contract `ContactDamage.turn_cap: Option<u16>` (shared per-wizard counter, reset each turn, off in
+  Sandbox, counted after Wet/Oiled scaling); `danger` = hp ≤ 25% or within 8 px of a burning cell or any
+  contact-damage material (HUD + obs); Apothecary vault/spawns and Gallows flush outer spires (Acid flask at
+  x 84 not 92 — 92 cut the rope). Sanity bots: Fire+Ember contact never > 20/turn. **Follow-ups:** Inferno +
+  Oiled Burning = 44 in one turn — Neon: keep (earned two-step combo); Neon approved all three deviations; obs `near` shows burning Wood as "Wood"; tech §3
+  schema example could mention `turn_cap` (Fable).
+- **P3c merged** (SIM_VERSION 10; notes appended to `docs/handoff/p3b.md`): contact damage picks the best
+  *unspent* hazard (a spent Fire/Ember cap no longer hides Acid); Wet/Oiled scale the contact rate (Wet now
+  truly halves Burn instead of immunity); a turn-start KO on a multi-wizard seat falls through to the seat's
+  next living wizard (Neon ruling). Relay `next_seat` unaffected (same seat). Fable approved `turn_cap` + N2.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
