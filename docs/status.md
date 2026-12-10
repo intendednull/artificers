@@ -192,7 +192,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   two contact-damage defects in `actors.rs contact_wizards`: (1) a spent Fire/Ember cap hides an uncapped
   hazard (Acid) touched at the same time; (2) Wet makes a wizard *immune* to contact Burn (scaling a per-tick
   0/1 integer). Fix + SIM_VERSION 10. Fable approved `turn_cap` and the N2 skip; relay `next_seat` already
-  correct. Neon asked: multi-wizard seat, turn-start KO skips the whole seat's turn — keep or fall through?
+  correct. Neon ruled: multi-wizard seat turn-start KO falls through to the seat's next living wizard (added to P3c).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
