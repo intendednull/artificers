@@ -192,6 +192,19 @@ pub const BADGE_POST_HIGHLIGHT: FixedId = FixedId("badge.post.highlight");
 pub const BTN_POST_REMATCH: FixedId = FixedId("btn.post.rematch");
 pub const BTN_POST_MAIN_MENU: FixedId = FixedId("btn.post.main_menu");
 
+// --- Not in UA Part III (D1): controls of modal.share_code, modal.import_code and
+// modal.confirm_discard, and the cast-grammar error (`SpellbookError::Grammar`).
+pub const BTN_SHARE_COPY: FixedId = FixedId("btn.share.copy");
+pub const READOUT_SHARE_CODE: FixedId = FixedId("readout.share.code");
+pub const TOAST_SHARE_COPIED: FixedId = FixedId("toast.share.copied");
+pub const BTN_SHARE_CLOSE: FixedId = FixedId("btn.share.close");
+pub const INPUT_IMPORT_CODE: FixedId = FixedId("input.import.code");
+pub const BTN_IMPORT_CONFIRM: FixedId = FixedId("btn.import.confirm");
+pub const BTN_IMPORT_CANCEL: FixedId = FixedId("btn.import.cancel");
+pub const BTN_DISCARD_CONFIRM: FixedId = FixedId("btn.discard.confirm");
+pub const BTN_DISCARD_CANCEL: FixedId = FixedId("btn.discard.cancel");
+pub const ERR_FORGE_BAD_ORDER: FixedId = FixedId("err.forge.bad_order");
+
 /// Team colour of seat `<idx>`.
 pub const BTN_LOBBY_TEAM: FamilyId = FamilyId {
     prefix: "btn.lobby.team",
@@ -526,6 +539,16 @@ pub const FIXED: &[FixedId] = &[
     BADGE_POST_HIGHLIGHT,
     BTN_POST_REMATCH,
     BTN_POST_MAIN_MENU,
+    BTN_SHARE_COPY,
+    READOUT_SHARE_CODE,
+    TOAST_SHARE_COPIED,
+    BTN_SHARE_CLOSE,
+    INPUT_IMPORT_CODE,
+    BTN_IMPORT_CONFIRM,
+    BTN_IMPORT_CANCEL,
+    BTN_DISCARD_CONFIRM,
+    BTN_DISCARD_CANCEL,
+    ERR_FORGE_BAD_ORDER,
 ];
 
 /// Every id family, for coverage (UI-2) and lookup.
