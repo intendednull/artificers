@@ -29,6 +29,10 @@ fn matches(map: &str, p1: SeatKind, p2: SeatKind, seeds: std::ops::Range<u64>) {
             "{map} seed {seed}: one hash per turn"
         );
         for (i, s) in r.seats.iter().enumerate() {
+            // Regression (seat-0 bug): a bot seat that had a turn casts at least once.
+            if matches!([p1, p2][i], SeatKind::Bot(_)) && s.passes + s.casts > 0 {
+                assert!(s.casts > 0, "{map} seed {seed} seat {i} never cast: {s:?}");
+            }
             assert_eq!(s.rejected_inputs, 0, "{map} seed {seed} seat {i}: {s:?}");
             assert_eq!(s.failed_steps, 0, "{map} seed {seed} seat {i}: {s:?}");
         }
@@ -60,6 +64,25 @@ fn easy_vs_tactical_gallows_bridges() {
 fn tactical_vs_easy_both_maps() {
     for map in ["drowned_apothecary", "gallows_bridges"] {
         matches(map, SeatKind::Bot(Tactical), SeatKind::Bot(Easy), 100..110);
+    }
+}
+
+/// Regression (seat-0 bug): in mirror matches both seats fight, and the casts are close to even
+/// (seat 0 never casting made seat 1 win every game).
+#[test]
+fn mirrors_both_seats_cast() {
+    for map in ["drowned_apothecary", "gallows_bridges"] {
+        for kind in [Easy, Tactical] {
+            for seed in 0..6 {
+                let spec = MatchSpec::duel(map, seed, SeatKind::Bot(kind), SeatKind::Bot(kind));
+                let r = run(&spec, |_, _, _| true).expect("runs");
+                let [a, b] = [r.seats[0], r.seats[1]];
+                assert!(
+                    a.casts > 0 && b.casts > 0 && a.casts.abs_diff(b.casts) <= 3,
+                    "{map} {kind:?} seed {seed}: seat 0 {a:?}, seat 1 {b:?}"
+                );
+            }
+        }
     }
 }
 

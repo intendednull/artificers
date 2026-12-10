@@ -350,3 +350,56 @@ fn shot_preview_wrapper_follows_the_sim_contract() {
     assert_eq!(call(me, 0, 0), Err(BadPower));
     assert_eq!(call(me, 0, 101), Err(BadPower));
 }
+
+/// Regression (seat-0 bug): every retreat policy, cast from each wizard's spawn on both maps,
+/// never carries its own wizard off the grid. W1's spawns sit near the left edge; `flee` used to
+/// hop the border wall and drift out (a ring-out in every Tactical verification replay, so the
+/// bot passed every turn as seat 0).
+#[test]
+fn retreats_never_ring_out_their_own_wizard() {
+    let policies = ["flee", "left", "right", "hover_left", "hover_right", "stay"];
+    for map in ["drowned_apothecary", "gallows_bridges"] {
+        for seed in 0..4u64 {
+            let (sim0, info) = duel(map, seed, sim::WindPreset::Calm);
+            // Each seat's first Action phase.
+            let mut sims = vec![sim0.clone()];
+            let mut s1 = sim0.clone();
+            run_plan(
+                &mut s1,
+                &info,
+                &TurnPlan {
+                    steps: vec![Step::EndTurn],
+                },
+            );
+            to_action(&mut s1);
+            sims.push(s1);
+            for base in &sims {
+                let me = base.turn().active_wizard.expect("w");
+                let x = base
+                    .wizards()
+                    .into_iter()
+                    .find(|w| w.id == me)
+                    .expect("me")
+                    .pos
+                    .x;
+                // Shoot straight up and weakly, away from both edges' concerns.
+                for p in policies {
+                    let mut sim = base.clone();
+                    let plan = TurnPlan::from_json(&format!(
+                        r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "retreat": "{p}"}}}}]"#
+                    ))
+                    .expect("parses");
+                    run_plan(&mut sim, &info, &plan);
+                    let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+                    let (gw, _) = sim.size();
+                    assert!(
+                        w.alive && w.pos.x >= 4 && w.pos.x < i32::from(gw) - 4,
+                        "{map} seed {seed} {me:?} (spawn x {x}) retreat {p}: ended at {:?}, alive {}",
+                        w.pos,
+                        w.alive
+                    );
+                }
+            }
+        }
+    }
+}

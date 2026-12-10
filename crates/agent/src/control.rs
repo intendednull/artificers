@@ -24,7 +24,7 @@ use sim::buttons::{HOVER, LEFT, RIGHT};
 use sim::{Act, SeatId, Sim, SimEvent, TickInput, TurnPhase, WizardId, WizardView};
 
 use crate::action::{Retreat, Step, TurnPlan, check_cast, check_swift, reject_text};
-use crate::world::{safe_ahead, top_left};
+use crate::world::{near_edge, safe_ahead, top_left};
 use crate::{MatchInfo, angle_from_decideg};
 
 /// Drops a walking controller will take on purpose (falls over 70 px hurt, CD §1.2).
@@ -442,6 +442,37 @@ impl Controller {
     }
 }
 
+/// Horizontal buttons for moving in `dir` without ending up somewhere unsafe: checks the column
+/// past the airborne braking distance (air control is the only brake, 16 Fx/tick²) and brakes
+/// against momentum that would carry the wizard into the edge margin, a long drop or a hazard.
+fn guarded(sim: &Sim, me: &WizardView, dir: i32) -> u8 {
+    let (px, py) = top_left(me);
+    let toward = me.vx * dir; // Fx/tick in the direction of travel
+    let brake = if me.grounded || toward <= 0 {
+        0
+    } else {
+        toward * toward / (2 * 16 * 256) + 1
+    };
+    if safe_ahead(sim, px + dir * brake, py, dir, SAFE_DROP)
+        && !near_edge(sim, px + dir * brake, dir)
+    {
+        dir_button(dir)
+    } else if !me.grounded && toward > 0 {
+        dir_button(-dir)
+    } else {
+        0
+    }
+}
+
+/// Brakes any airborne drift towards danger when no direction is wanted.
+fn coast(sim: &Sim, me: &WizardView) -> u8 {
+    match me.vx.signum() {
+        0 => 0,
+        d if guarded(sim, me, d) == dir_button(d) => 0,
+        d => dir_button(-d),
+    }
+}
+
 fn dir_button(sign: i32) -> u8 {
     match sign {
         s if s < 0 => LEFT,
@@ -469,13 +500,23 @@ fn seek(sim: &Sim, me: &WizardView, x: i32, y: i32, stall: u16) -> Seek {
     let dir = if dx.abs() > 2 { dx.signum() } else { 0 };
     let want_up = dy < -10 || (dir != 0 && stall >= 3);
     let hover = want_up && me.hover > 0;
-    if dir != 0 && me.grounded && !hover {
-        let (px, py) = top_left(me);
-        if !safe_ahead(sim, px, py, dir, SAFE_DROP) {
-            return Seek::Unsafe;
-        }
+    let (px, py) = top_left(me);
+    let lift = if hover { HOVER } else { 0 };
+    if dir == 0 {
+        return Seek::Go(coast(sim, me) | lift);
     }
-    Seek::Go(dir_button(dir) | if hover { HOVER } else { 0 })
+    // Never towards the map edge (a ring-out); on foot, never off a long drop or into a hazard.
+    if near_edge(sim, px, dir)
+        || (me.grounded && !hover && !safe_ahead(sim, px, py, dir, SAFE_DROP))
+    {
+        return Seek::Unsafe;
+    }
+    let h = if hover {
+        dir_button(dir)
+    } else {
+        guarded(sim, me, dir)
+    };
+    Seek::Go(h | lift)
 }
 
 fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
@@ -487,19 +528,22 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
     r.last_x = me.pos.x;
     r.ticks = r.ticks.saturating_add(1);
     let walk = |dir: i32, r: &mut RetreatRun| -> u8 {
-        let (px, py) = top_left(me);
-        if me.grounded && !safe_ahead(sim, px, py, dir, SAFE_DROP) {
-            return 0;
+        // Grounded or mid-hop: never towards the edge margin, a long drop or a hazard, braking
+        // against momentum. (A hop over the map's border wall used to carry the wizard off the
+        // grid: a ring-out.)
+        let h = guarded(sim, me, dir);
+        if h != dir_button(dir) {
+            return h;
         }
         // Blocked by a wall: hop over it with a short hover burst.
         if r.stall >= 3 && me.hover > 0 && r.hover_ticks < RETREAT_HOVER_TICKS {
             r.hover_ticks += 1;
-            return dir_button(dir) | HOVER;
+            return h | HOVER;
         }
-        dir_button(dir)
+        h
     };
     match r.policy {
-        Retreat::Stay => 0,
+        Retreat::Stay => coast(sim, me),
         Retreat::Left => walk(-1, r),
         Retreat::Right => walk(1, r),
         Retreat::HoverLeft | Retreat::HoverRight => {
@@ -510,7 +554,7 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
             };
             if me.hover > 0 && r.hover_ticks < RETREAT_HOVER_TICKS {
                 r.hover_ticks += 1;
-                dir_button(dir) | HOVER
+                guarded(sim, me, dir) | HOVER
             } else {
                 walk(dir, r)
             }
@@ -523,7 +567,7 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
         }
         Retreat::To([x, y]) => match seek(sim, me, x, y, r.stall) {
             Seek::Go(b) => b,
-            Seek::Arrived | Seek::Unsafe => 0,
+            Seek::Arrived | Seek::Unsafe => coast(sim, me),
         },
     }
 }
