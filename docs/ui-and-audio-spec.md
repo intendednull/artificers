@@ -153,7 +153,7 @@ To keep browser initial load instant (`< 200 KB` audio budget) and ensure determ
 ### 3.1 Automated UI-Walking QA Architecture (For Fable & Opus)
 Every interactive screen, tab, modal, button, input, and HUD state in `Brimstroke` MUST expose a deterministic **UI QA Contract** so automated browser/headless QA scripts can walk 100% of the UI tree without fragile pixel-coordinate guessing:
 
-1. **Semantic Component IDs (`UiQaId`):** Every node carries an exact dot-delimited ID listed in the tables below (e.g., `btn.title.quick_duel`, `slot.forge.wand.0`, `hud.badge.stain`).
+1. **Semantic Component IDs (`UiQaId`):** Every node carries an exact dot-delimited ID listed in the tables below (e.g., `btn.title.quick_duel`, `tab.forge.wand.<0..3>`, `slot.forge.module.<n>`, `hud.wizard.<id>.stain`).
 2. **Expose DOM/Bevy Bridge Hooks (WASM & Headless):**
    - Each active screen publishes a lightweight JSON snapshot via the QA bridge (`window.__brimstroke_ui` in WASM / `UiSnapshot` struct in headless Rust):
      - `active_screen`: current screen ID (`screen.*`)
