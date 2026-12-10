@@ -41,6 +41,9 @@ const WAIT_TIMEOUT_MS = 5000;
 if (files.length === 0) {
   for (const f of (await readdir(join(repo, 'tests/ui'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui', f));
+  // Real services (local RoomCore + lockstep sim + bots): browser-only suites.
+  for (const f of (await readdir(join(repo, 'tests/ui/real'))).sort())
+    if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/real', f));
 }
 
 // --- Static server for dist/.
@@ -245,7 +248,8 @@ async function runStep(step) {
     for (let waited = 0; ; waited += FRAME_MS) {
       const settledOk = !w.settled || (await ui('settled'));
       const until = w.until ? await ui('check', w.until) : { ok: true };
-      if (settledOk && until.ok) return;
+      // Let the view lay out what the advanced clock changed before the next step reads bounds.
+      if (settledOk && until.ok) return waited > 0 ? synced() : undefined;
       if (waited >= timeout) throw new Error(`wait timed out after ${timeout} ms: ${until.error ?? 'not settled'}`);
       await ui('cmd', { advance: FRAME_MS });
     }
@@ -381,7 +385,9 @@ let failed = 0;
 const results = [];
 for (const f of files) {
   const suite = JSON.parse(await readFile(f, 'utf8'));
-  await ui('cmd', { reset: { relay_down: !!suite.setup?.relay_down } });
+  // Suites under tests/ui/real/ run on the real local services; the others on D1's stubs.
+  const real = f.split(/[\\/]/).includes('real');
+  await ui('cmd', { reset: { relay_down: !!suite.setup?.relay_down, real } });
   await synced();
   const tag = basename(f, '.json');
   let failure = null;

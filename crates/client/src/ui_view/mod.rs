@@ -24,7 +24,7 @@ use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform, UiScale, UiSystems};
 use bevy::window::PrimaryWindow;
-use ui::{QaId, Role};
+use ui::{QaId, Role, UiAction};
 
 use self::canvas::CanvasImages;
 use self::input::HitList;
@@ -39,18 +39,28 @@ pub struct UiViewPlugin;
 impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HitList>()
+            .insert_resource(crate::juice::HudOwnsCallouts)
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
             .init_resource::<Synced>()
             .add_systems(Startup, setup)
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
-            .add_systems(Update, (scale_to_window, clock, sync, audio_out).chain())
+            .add_systems(
+                Update,
+                (scale_to_window, clock, sync, audio_out)
+                    .chain()
+                    .after(crate::play::ForwardInput)
+                    .before(crate::game::GameSet::Tick),
+            )
             .add_systems(
                 PostUpdate,
                 (measure, hover_style).chain().after(UiSystems::PostLayout),
             );
     }
 }
+
+/// A render layer nothing in the world uses: the UI camera's (UI nodes ignore render layers).
+const UI_ONLY_LAYER: usize = 26;
 
 /// What the current tree was built from.
 #[derive(Resource, Default)]
@@ -62,8 +72,8 @@ struct Synced {
     carry_ms: f32,
 }
 
-fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
-    commands.insert_resource(Theme::load(&mut fonts));
+fn setup(mut commands: Commands, fonts: Res<crate::fonts::Fonts>) {
+    commands.insert_resource(Theme::load(&fonts));
     // The UI draws over the world camera (C2 owns order 0) without clearing it.
     commands.spawn((
         Camera2d,
@@ -73,12 +83,39 @@ fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
             ..default()
         },
         IsDefaultUiCamera,
+        // UI only: as a `Camera2d` it would also draw the world's 2D meshes and sprites at
+        // 1:1 (Neon D2 must-fix: a picture-in-picture arena copy at the screen centre).
+        bevy::camera::visibility::RenderLayers::layer(UI_ONLY_LAYER),
         // Must match C2's cameras on the same window target (sample counts must agree).
         Msaa::Off,
     ));
     #[cfg(target_arch = "wasm32")]
     bridge::install_bridge();
     core::with(|c| c.synced = false);
+}
+
+/// The match HUD's selected wand (`btn.hud.wand.N` with `selected`), if a match is shown.
+pub fn selected_wand() -> Option<u8> {
+    core::with(|c| {
+        let snap = c.shell.snapshot();
+        (0..4u8).find(|&i| {
+            ui::ids::BTN_HUD_WAND
+                .at(u16::from(i))
+                .and_then(|id| snap.nodes.get(&id))
+                .is_some_and(|n| n.selected)
+        })
+    })
+}
+
+/// A world click at a cell (C2's released charge in a local match): the model validates it and
+/// sends the cast.
+pub fn world_click(x: i32, y: i32) {
+    core::with(|c| {
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_HUD_WORLD.id(),
+            op: ui::CanvasOp::ClickAt { x, y },
+        })
+    });
 }
 
 /// Integer-ish scale so 1280×720 logical fills the window.
@@ -93,7 +130,12 @@ fn scale_to_window(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResM
 }
 
 /// Real time drives the model unless a walker took the clock (`cmd({manual_clock: true})`).
-fn clock(time: Res<Time>, mut synced: ResMut<Synced>) {
+fn clock(
+    time: Res<Time>,
+    mut synced: ResMut<Synced>,
+    // Ticking reaches the local match in `crate::play`'s thread-local.
+    _main: bevy::ecs::system::NonSendMarker,
+) {
     let dt = time.delta_secs() * 1000.0;
     core::with(|c| {
         if c.manual_clock {

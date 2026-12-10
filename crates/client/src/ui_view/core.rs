@@ -10,7 +10,40 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
-use ui::shell::HeadlessShell;
+use ui::shell::{HeadlessShell, MemStorage, RoomService};
+
+use crate::play::{ClientRooms, ClientSim, Mode};
+
+/// The shell over the client's services (real local rooms + sim, or the D1 stubs).
+pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim>;
+
+/// A booted shell in `mode`; `relay_up` drives the scripted relay.
+pub fn new_shell(mode: Mode, relay_up: bool) -> Shell {
+    build_shell(mode, relay_up, MemStorage::default())
+}
+
+fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
+    let cat = match mode {
+        Mode::Real => crate::play::real_catalog(),
+        Mode::Stub => std::sync::Arc::new(ui::catalog::Catalog::stub()),
+    };
+    let level = cat
+        .arenas
+        .first()
+        .map_or(sim::BlobHash(0), |(_, d)| sim::BlobHash::of(&d.to_bytes()));
+    let mut rooms = ClientRooms::new(mode, level);
+    rooms.stub.relay_up = relay_up;
+    let mut s = HeadlessShell {
+        model: ui::UiModel::new(cat, 1234),
+        rooms,
+        storage,
+        sim: ClientSim::default(),
+        effects: Vec::new(),
+        clipboard: None,
+    };
+    s.boot();
+    s
+}
 use ui::walk::{self, Coverage, Expect};
 use ui::{QaId, Rect, UiAction, UiSnapshot};
 
@@ -34,7 +67,9 @@ pub struct OptionRect {
 }
 
 pub struct Core {
-    pub shell: HeadlessShell,
+    pub shell: Shell,
+    /// Real services or the stubs (walker `cmd({reset: {real}})`).
+    pub mode: Mode,
     pub coverage: Coverage,
     /// Walkers drive time with `advance` instead of the frame clock (deterministic suites).
     pub manual_clock: bool,
@@ -75,11 +110,16 @@ pub fn with<R>(f: impl FnOnce(&mut Core) -> R) -> R {
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 impl Core {
     pub fn new() -> Core {
-        let shell = HeadlessShell::stub();
+        Core::with_mode(Mode::Real)
+    }
+
+    pub fn with_mode(mode: Mode) -> Core {
+        let shell = new_shell(mode, true);
         let mut coverage = Coverage::default();
         coverage.observe(&shell.snapshot());
         Core {
             shell,
+            mode,
             coverage,
             manual_clock: false,
             frame: 0,
@@ -133,6 +173,9 @@ impl Core {
 
     /// Time passes.
     pub fn tick(&mut self, dt_ms: u32) {
+        // A local match holds still while the pause menu (or a modal over it) is open.
+        let paused = !self.shell.model.view().open_modals.is_empty();
+        crate::play::with_net(|n| n.paused = paused);
         self.shell.tick(dt_ms);
         self.observe();
     }
@@ -152,14 +195,19 @@ impl Core {
         s
     }
 
-    fn reset(&mut self, relay_down: bool) {
-        self.shell = HeadlessShell::stub();
-        self.shell.rooms.relay_up = !relay_down;
+    fn reset(&mut self, relay_down: bool, mode: Mode) {
+        self.shell.rooms.leave();
+        self.mode = mode;
+        self.shell = new_shell(mode, !relay_down);
         self.after_swap();
     }
 
     fn reload(&mut self) {
-        self.shell = self.shell.reload();
+        // As after a page reload (UI-9): a fresh model over the same storage.
+        let storage = self.shell.storage.clone();
+        let relay_up = self.shell.rooms.stub.relay_up;
+        self.shell.rooms.leave();
+        self.shell = build_shell(self.mode, relay_up, storage);
         self.after_swap();
     }
 
@@ -209,7 +257,8 @@ impl Core {
                 .get("relay_down")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            self.reset(down);
+            let real = r.get("real").and_then(Value::as_bool).unwrap_or(false);
+            self.reset(down, if real { Mode::Real } else { Mode::Stub });
         } else if c.get("reload").is_some() {
             self.reload();
         } else if let Some(m) = c.get("manual_clock").and_then(Value::as_bool) {

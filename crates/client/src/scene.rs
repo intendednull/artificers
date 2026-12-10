@@ -111,6 +111,82 @@ pub enum WorldSource {
         cells: Vec<Cell>,
         churn: Churn,
     },
+    /// A local match's lockstep sim (lives in [`crate::play`]): a per-frame copy of what changed.
+    Match(Box<MatchView>),
+}
+
+/// The renderer's copy of a running match (the sim itself lives in the lockstep).
+#[derive(Default)]
+pub struct MatchView {
+    pub generation: u64,
+    pub size: (u16, u16),
+    pub shadow: Vec<Cell>,
+    pub dirty: Vec<DirtyRect>,
+    pub wizards: Vec<WizardView>,
+    pub bodies: Vec<BodyView>,
+    pub turn: Option<TurnView>,
+}
+
+impl MatchView {
+    /// A fresh copy of `sim`, wholly dirty.
+    pub fn new(generation: u64, sim: &Sim) -> MatchView {
+        let size = sim.size();
+        let mut v = MatchView {
+            generation,
+            size,
+            shadow: sim.cells().to_vec(),
+            ..MatchView::default()
+        };
+        v.dirty.push(DirtyRect {
+            x: 0,
+            y: 0,
+            w: size.0,
+            h: size.1,
+        });
+        v.refresh_actors(sim);
+        v
+    }
+
+    pub fn refresh_actors(&mut self, sim: &Sim) {
+        self.wizards = sim.wizards();
+        self.bodies = sim.bodies();
+        self.turn = Some(sim.turn());
+    }
+
+    /// Copies the 32×32 chunks that differ from `sim` and marks them dirty. Robust to lockstep
+    /// rollbacks (the sim may be replaced between frames).
+    pub fn sync(&mut self, sim: &Sim) {
+        const C: usize = 32;
+        let cells = sim.cells();
+        if sim.size() != self.size || cells.len() != self.shadow.len() {
+            *self = MatchView::new(self.generation, sim);
+            return;
+        }
+        let (w, h) = (usize::from(self.size.0), usize::from(self.size.1));
+        for cy in (0..h).step_by(C) {
+            for cx in (0..w).step_by(C) {
+                let (cw, ch) = (C.min(w - cx), C.min(h - cy));
+                let changed = (cy..cy + ch).any(|y| {
+                    let r = y * w + cx..y * w + cx + cw;
+                    cells[r.clone()] != self.shadow[r]
+                });
+                if changed {
+                    for y in cy..cy + ch {
+                        let r = y * w + cx..y * w + cx + cw;
+                        self.shadow[r.clone()].copy_from_slice(&cells[r]);
+                    }
+                    // Grid dimensions are at most 1024×576 (sim::Level).
+                    self.dirty.push(DirtyRect {
+                        x: cx as u16,
+                        y: cy as u16,
+                        w: cw as u16,
+                        h: ch as u16,
+                    });
+                }
+            }
+        }
+        self.refresh_actors(sim);
+    }
 }
 
 impl WorldSource {
@@ -137,6 +213,7 @@ impl WorldSource {
         match self {
             WorldSource::Sim { sim, .. } => sim.cells(),
             WorldSource::Synthetic { cells, .. } => cells,
+            WorldSource::Match(m) => &m.shadow,
         }
     }
 
@@ -144,6 +221,7 @@ impl WorldSource {
         match self {
             WorldSource::Sim { sim, .. } => sim.size(),
             WorldSource::Synthetic { .. } => (churn::W, churn::H),
+            WorldSource::Match(m) => m.size,
         }
     }
 
@@ -151,12 +229,14 @@ impl WorldSource {
         match self {
             WorldSource::Sim { sim, .. } => sim.drain_render_dirty(out),
             WorldSource::Synthetic { grid, .. } => grid.drain_render_dirty(out),
+            WorldSource::Match(m) => out.append(&mut m.dirty),
         }
     }
 
     pub fn wizards(&self) -> Vec<WizardView> {
         match self {
             WorldSource::Sim { sim, .. } => sim.wizards(),
+            WorldSource::Match(m) => m.wizards.clone(),
             WorldSource::Synthetic { .. } => Vec::new(),
         }
     }
@@ -164,6 +244,7 @@ impl WorldSource {
     pub fn bodies(&self) -> Vec<BodyView> {
         match self {
             WorldSource::Sim { sim, .. } => sim.bodies(),
+            WorldSource::Match(m) => m.bodies.clone(),
             WorldSource::Synthetic { .. } => Vec::new(),
         }
     }
@@ -171,6 +252,7 @@ impl WorldSource {
     pub fn turn(&self) -> Option<TurnView> {
         match self {
             WorldSource::Sim { sim, .. } => Some(sim.turn()),
+            WorldSource::Match(m) => m.turn,
             WorldSource::Synthetic { .. } => None,
         }
     }
@@ -178,7 +260,7 @@ impl WorldSource {
     pub fn spawns(&self) -> &[(u16, u16)] {
         match self {
             WorldSource::Sim { spawns, .. } => spawns,
-            WorldSource::Synthetic { .. } => &[],
+            WorldSource::Match(_) | WorldSource::Synthetic { .. } => &[],
         }
     }
 }

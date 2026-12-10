@@ -108,11 +108,74 @@ pub fn structure_key(
             u8::from(n.error_text.is_some())
         );
         // Values that change the shape of a widget, not just its text.
-        if matches!(n.role, Role::Slider | Role::Toggle | Role::Slot) {
+        if matches!(n.role, Role::Slider | Role::Toggle | Role::Slot) || id.as_str() == "hud.phase"
+        {
             let _ = write!(k, "={:?}{}", n.value, n.label);
         }
     }
     k
+}
+
+/// Player-facing `hud.phase` copy for the raw phase token (the snapshot keeps the token).
+pub fn phase_text(raw: &str) -> String {
+    match raw {
+        "turn_intro" => "Preparing",
+        "action" => "Aim & Cast",
+        "retreat" => "Retreat!",
+        "chaos_resolution" => "Resolving...",
+        "turn_resolve" => "Turn End",
+        "sandbox" => "Alchemy Lab",
+        "waiting" => "Waiting",
+        other => return other.to_owned(),
+    }
+    .to_owned()
+}
+
+/// Jacquard 12 has no ALL-CAPS: a shouted string (`SELF-OWN!`) becomes Title Case
+/// (`Self-Own!`). Mixed-case text passes through.
+pub fn display_case(s: &str) -> String {
+    let has_lower = s.chars().any(char::is_lowercase);
+    if has_lower || !s.chars().any(char::is_alphabetic) {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut start = true;
+    for c in s.chars() {
+        if c.is_alphabetic() {
+            if start {
+                out.extend(c.to_uppercase());
+            } else {
+                out.extend(c.to_lowercase());
+            }
+            start = false;
+        } else {
+            out.push(c);
+            start = !c.is_ascii_digit() && c != '\'';
+        }
+    }
+    out
+}
+
+/// The label would only repeat the value (`Round` / `Round 1`, `Ready` / `Ready`).
+pub fn redundant(label: &str, value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        let (l, v) = (label.trim().to_lowercase(), v.trim().to_lowercase());
+        !l.is_empty() && v.contains(&l)
+    })
+}
+
+/// Display text of a readout's value part.
+pub fn value_text(id: &QaId, n: &UiNode) -> String {
+    if n.role == Role::Toast {
+        return display_case(n.value.as_deref().unwrap_or(&n.label));
+    }
+    let v = n.value.clone().unwrap_or_default();
+    match id.as_str() {
+        s if s.starts_with("btn.hud.wand.") => format!("· {v}"),
+        "hud.phase" => phase_text(&v),
+        "hud.banner.turn" | "hud.toast.callout" => display_case(&v),
+        _ => v,
+    }
 }
 
 /// Readable text for labels that are content ids (`spark_bolt` → `Spark Bolt`). The snapshot
@@ -767,8 +830,9 @@ fn button_like<'a>(
             ));
         }
         let label_size = if big { 1.25 } else { 1.0 };
+        let dup = redundant(&n.label, n.value.as_deref());
         b.spawn((
-            Text::new(pretty(&n.label)),
+            Text::new(if dup { String::new() } else { pretty(&n.label) }),
             t.body_font(label_size),
             TextColor(if empty_slot { t.ash } else { text_color(t, n) }),
             Bind {
@@ -776,9 +840,9 @@ fn button_like<'a>(
                 part: Part::Label,
             },
         ));
-        if let Some(v) = &n.value {
+        if n.value.is_some() {
             b.spawn((
-                Text::new(v.clone()),
+                Text::new(value_text(id, n)),
                 t.body_font(0.75),
                 TextColor(t.ash),
                 Bind {
@@ -1154,12 +1218,26 @@ fn meter<'a>(
     } else {
         t.brass
     };
-    let mut outer = p.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: Val::Px(2.0),
-        min_width: Val::Px(180.0),
-        ..default()
-    });
+    // Mana and Hover float over the world: an 85% slate backing keeps them legible.
+    let backed = matches!(id.as_str(), "hud.bar.mana" | "hud.bar.hover");
+    let mut outer = p.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(2.0),
+            min_width: Val::Px(180.0),
+            padding: if backed {
+                UiRect::axes(Val::Px(8.0), Val::Px(4.0))
+            } else {
+                UiRect::ZERO
+            },
+            ..default()
+        },
+        BackgroundColor(if backed {
+            t.slate_bg.with_alpha(0.85)
+        } else {
+            Color::NONE
+        }),
+    ));
     outer.with_children(|c| {
         c.spawn((
             Text::new(format!("{}: {value}", n.label)),
@@ -1258,7 +1336,7 @@ fn toast<'a>(
     ));
     e.with_children(|c| {
         c.spawn((
-            Text::new(n.value.clone().unwrap_or_else(|| n.label.clone())),
+            Text::new(value_text(id, n)),
             t.body_font(1.0),
             TextColor(t.brass_bright),
             Bind {
@@ -1277,40 +1355,50 @@ fn heading<'a>(
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
-    // A list whose value is `head: a; b; c` (post-match stats) draws one row per item.
+    // A list whose value is `a: x; b: y` (post-match stats) draws a header, then one row per
+    // item with the name on its own line above its stats (so a name never fuses with the header).
     if let Some(v) = n.value.as_deref().filter(|v| v.contains("; ")) {
-        let (head, rest) = v.split_once(": ").unwrap_or(("", v));
         let mut e = p.spawn(Node {
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(2.0),
+            row_gap: Val::Px(4.0),
             width: Val::Percent(100.0),
             ..default()
         });
-        let (id, label) = (id.clone(), n.label.clone());
-        let (head, items): (String, Vec<String>) = (
-            head.to_owned(),
-            rest.split("; ").map(str::to_owned).collect(),
-        );
+        let label = n.label.clone();
+        let items: Vec<(String, String)> = v
+            .split("; ")
+            .map(|i| {
+                let (name, rest) = i.split_once(": ").unwrap_or(("", i));
+                (name.to_owned(), rest.to_owned())
+            })
+            .collect();
         e.with_children(|c| {
             c.spawn((
-                Text::new(format!("{label}  {head}").trim().to_uppercase()),
+                Node {
+                    margin: UiRect::bottom(Val::Px(4.0)),
+                    ..default()
+                },
+                Text::new(label.trim().to_uppercase()),
                 t.body_font(0.75),
                 TextColor(t.brass),
             ));
-            for item in items {
+            for (name, stats) in items {
                 c.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
                         border: UiRect::bottom(Val::Px(1.0)),
                         ..default()
                     },
                     BorderColor::all(t.ink_border),
                 ))
                 .with_children(|r| {
-                    r.spawn((Text::new(item), t.body_font(1.0), TextColor(t.parchment)));
+                    if !name.is_empty() {
+                        r.spawn((Text::new(name), t.body_font(1.0), TextColor(t.parchment)));
+                    }
+                    r.spawn((Text::new(stats), t.body_font(0.75), TextColor(t.ash)));
                 });
             }
-            let _ = id;
         });
         return e;
     }
@@ -1390,7 +1478,7 @@ fn readout<'a>(
         if callout {
             // Neon: Jacquard 12 at 36 px, 2 px noir.void shadow, over a subtle scrim.
             c.spawn((
-                Text::new(n.value.clone().unwrap_or_else(|| n.label.clone())),
+                Text::new(value_text(id, n)),
                 t.header_font(36.0),
                 TextColor(t.brass_bright),
                 TextShadow {
@@ -1406,7 +1494,7 @@ fn readout<'a>(
         }
         if banner {
             c.spawn((
-                Text::new(n.value.clone().unwrap_or_default()),
+                Text::new(value_text(id, n)),
                 t.header_font(24.0),
                 TextColor(t.brass_bright),
                 Bind {
@@ -1416,19 +1504,27 @@ fn readout<'a>(
             ));
             return;
         }
+        if !redundant(&n.label, n.value.as_deref()) {
+            c.spawn((
+                Text::new(n.label.clone()),
+                t.body_font(0.75),
+                TextColor(t.ash),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
+                },
+            ));
+        }
         c.spawn((
-            Text::new(n.label.clone()),
-            t.body_font(0.75),
-            TextColor(t.ash),
-            Bind {
-                id: id.clone(),
-                part: Part::Label,
-            },
-        ));
-        c.spawn((
-            Text::new(n.value.clone().unwrap_or_default()),
+            Text::new(value_text(id, n)),
             t.body_font(if long { 0.75 } else { 1.0 }),
-            TextColor(color),
+            TextColor(
+                if s == "hud.phase" && n.value.as_deref() == Some("retreat") {
+                    t.amber
+                } else {
+                    color
+                },
+            ),
             Bind {
                 id: id.clone(),
                 part: Part::Value,
@@ -1462,13 +1558,15 @@ pub fn refresh(
         };
         let want = match b.part {
             Part::Label => {
-                if n.role == Role::Readout || n.role == Role::Badge || n.role == Role::Hud {
+                if redundant(&n.label, n.value.as_deref()) {
+                    String::new()
+                } else if n.role == Role::Readout || n.role == Role::Badge || n.role == Role::Hud {
                     n.label.clone()
                 } else {
                     pretty(&n.label)
                 }
             }
-            Part::Value => n.value.clone().unwrap_or_default(),
+            Part::Value => value_text(&b.id, n),
             Part::LabelValue => match (&n.value, n.role) {
                 (Some(v), Role::Canvas) => format!("{} · {v}", n.label),
                 (Some(v), Role::Meter) => format!("{}: {v}", n.label),

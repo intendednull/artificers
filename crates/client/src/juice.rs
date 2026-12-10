@@ -14,7 +14,7 @@
 //! - **Callouts** (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `ALCHEMICAL MASTERPIECE!`,
 //!   `DOUBLE KO!`): Jacquard 12 banners, upper centre, once per turn each. Also sent as
 //!   [`Callout`] messages, so the HUD can own the toast instead (see the C3 handoff).
-//! - **Retreat countdown** (CD §5.2, diegetic): `RETREAT 3` at the active wizard's feet
+//! - **Retreat countdown** (CD §5.2, diegetic): `Retreat 3` at the active wizard's feet
 //!   (above the head is where damage numbers rise).
 //! - **Aim arc:** `Sim::preview_shot` dots from the wand tip for the local active wizard.
 //! - **Shake:** trauma model, offset = trauma² × `shake_px`, kicked away from the blast,
@@ -57,9 +57,6 @@ const STAINS: [&str; 9] = [
 const STAIN_BURNING: usize = 2;
 const SHOCKWAVE_MS: f32 = 120.0;
 
-const PIXELIFY: &[u8] = include_bytes!("../../../content/fonts/PixelifySans-Variable.ttf");
-const JACQUARD: &[u8] = include_bytes!("../../../content/fonts/Jacquard12-Regular.ttf");
-
 /// The values Neon set in `render.ron`, for a `render.ron` without a `juice` block.
 pub fn default_juice() -> JuiceTuning {
     let s = |v: &str| v.to_string();
@@ -93,9 +90,14 @@ pub fn default_juice() -> JuiceTuning {
     }
 }
 
-/// A highlight callout (CD §5.4) for the HUD toast or audio stingers.
+/// Present when the UI view runs: its `hud.toast.callout` is the single callout renderer
+/// (fed through `HudFacts.callout`), so juice draws no world-space banner.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct HudOwnsCallouts;
+
+/// A highlight callout (CD §5.4) for the HUD toast (via `crate::play`) and audio stingers.
 #[derive(Message, Clone, Debug)]
-#[allow(dead_code)] // read by the D2 toast / G2 stingers at integration
+#[allow(dead_code)] // `at` / `self_inflicted`: for G2's stingers (backlog)
 pub struct Callout {
     pub text: &'static str,
     /// Cell position it refers to.
@@ -196,6 +198,8 @@ struct Juice {
     ramp: Vec<Color>,
     body_font: Handle<Font>,
     head_font: Handle<Font>,
+    /// The UI view's `hud.toast.callout` shows callouts; no world-space banner.
+    hud_callouts: bool,
     /// Pixels per cell the number fonts were sized for.
     font_ppc: f32,
 }
@@ -328,7 +332,12 @@ fn linear(c: Color) -> Vec3 {
     c.to_linear().to_vec3()
 }
 
-fn setup(mut commands: Commands, data: Res<GameData>, mut fonts: ResMut<Assets<Font>>) {
+fn setup(
+    mut commands: Commands,
+    data: Res<GameData>,
+    fonts: Res<crate::fonts::Fonts>,
+    hud: Option<Res<HudOwnsCallouts>>,
+) {
     let r = &data.present.render;
     let mut tones = vec![[Color::BLACK; 3]; 256];
     for m in &data.set.materials {
@@ -363,8 +372,9 @@ fn setup(mut commands: Commands, data: Res<GameData>, mut fonts: ResMut<Assets<F
         tones,
         seat_colors: r.player_colors.iter().map(|c| color_of(c)).collect(),
         ramp,
-        body_font: fonts.add(Font::from_bytes(PIXELIFY.to_vec())),
-        head_font: fonts.add(Font::from_bytes(JACQUARD.to_vec())),
+        body_font: fonts.body.clone(),
+        head_font: fonts.head.clone(),
+        hud_callouts: hud.is_some(),
         font_ppc: 0.0,
     });
 }
@@ -476,6 +486,9 @@ fn callout(
         at,
         self_inflicted,
     });
+    if j.hud_callouts {
+        return;
+    }
     let color = color_of(if self_inflicted {
         &j.tune.callout_colors.1
     } else {
@@ -705,13 +718,13 @@ fn events(
                     let shown = j.turn.shown;
                     if self_hit && shown & SHOWN_SELF_OWN == 0 {
                         j.turn.shown |= SHOWN_SELF_OWN;
-                        callout(&mut commands, j, &mut out, "SELF-OWN!", anchor, true);
+                        callout(&mut commands, j, &mut out, "Self-Own!", anchor, true);
                     }
                     if kind == DamageKind::Shock {
                         j.turn.shocked |= 1u64 << (wizard.0 % 64);
                         if j.turn.shocked.count_ones() >= 2 && shown & SHOWN_CONDUCTED == 0 {
                             j.turn.shown |= SHOWN_CONDUCTED;
-                            callout(&mut commands, j, &mut out, "CONDUCTED!", anchor, false);
+                            callout(&mut commands, j, &mut out, "Conducted!", anchor, false);
                             hold_ms = hold_ms.max(heavy_ms);
                         }
                     }
@@ -723,7 +736,7 @@ fn events(
                             && j.turn.damage >= u32::from(j.tune.masterpiece_dmg));
                     if chain && j.turn.shown & SHOWN_MASTER == 0 {
                         j.turn.shown |= SHOWN_MASTER;
-                        let text = "ALCHEMICAL MASTERPIECE!";
+                        let text = "Alchemical Masterpiece!";
                         callout(&mut commands, j, &mut out, text, anchor, false);
                     }
                 }
@@ -754,7 +767,7 @@ fn events(
                     );
                     if j.turn.kos >= 2 && j.turn.shown & SHOWN_DOUBLE_KO == 0 {
                         j.turn.shown |= SHOWN_DOUBLE_KO;
-                        callout(&mut commands, j, &mut out, "DOUBLE KO!", at, false);
+                        callout(&mut commands, j, &mut out, "Double KO!", at, false);
                     }
                 }
                 if fx.light {
@@ -813,7 +826,7 @@ fn events(
         if falling && fx.juice && j.turn.shown & SHOWN_FLOOR == 0 {
             j.turn.shown |= SHOWN_FLOOR;
             let at = wiz(id).map_or(Vec2::ZERO, |w| px(w.pos));
-            callout(&mut commands, j, &mut out, "FLOOR GONE!", at, false);
+            callout(&mut commands, j, &mut out, "Floor Gone!", at, false);
             j.floor_watch.swap_remove(i);
         } else if left <= 0.0 || falling {
             j.floor_watch.swap_remove(i);
@@ -1130,7 +1143,7 @@ fn simulate(
             }
             if let Some(f) = &j.retreat {
                 let secs = ticks.div_ceil(60);
-                set_text(&mut texts, f, &format!("RETREAT {secs}"));
+                set_text(&mut texts, f, &format!("Retreat {secs}"));
                 if let Ok((_, mut c, _)) = texts.get_mut(f.texts[4]) {
                     c.0 = color_of(if secs <= 1 { WARN } else { AMBER });
                 }
@@ -1221,17 +1234,21 @@ fn aim_arc(
     time: Res<Time<Real>>,
     mut juice: ResMut<Juice>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
+    // Reads the lockstep sim in `crate::play`'s thread-local.
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let j = &mut *juice;
     let mut dots: Vec<(Vec2, bool)> = Vec::new();
     let mut overcast = false;
+    let in_match = matches!(&*source, WorldSource::Match(_));
     let aiming = cfg.fx.juice
         && cfg.local_input
         && !actors.stand_in
+        && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false))
         && actors
             .turn
             .is_some_and(|t| t.phase == TurnPhase::Action && !t.cast_this_turn);
-    if aiming && let (Some(w), WorldSource::Sim { sim, .. }) = (actors.active(), &*source) {
+    let mut arc = |sim: &sim::Sim, w: &sim::WizardView| {
         let power = input
             .charge()
             .map_or(100, |c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
@@ -1258,6 +1275,15 @@ fn aim_arc(
                     }
                 }
             }
+        }
+    };
+    if aiming && let Some(w) = actors.active() {
+        match &*source {
+            WorldSource::Sim { sim, .. } => arc(sim, w),
+            WorldSource::Match(_) => {
+                crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w)));
+            }
+            WorldSource::Synthetic { .. } => {}
         }
     }
     // Two sprites per dot: an ink square one cell bigger each side, then the face.
@@ -1397,6 +1423,7 @@ mod tests {
             ramp: Vec::new(),
             body_font: Handle::default(),
             head_font: Handle::default(),
+            hud_callouts: false,
             font_ppc: 0.0,
         };
         j.burst(

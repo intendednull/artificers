@@ -94,7 +94,7 @@ fn drive(
                 local_team: None,
                 retreat_ticks: sim::PhaseTicks::default().retreat,
             },
-            WorldSource::Synthetic { .. } => Cue::Menu,
+            WorldSource::Synthetic { .. } | WorldSource::Match(_) => Cue::Menu,
         };
         dir.director.cue(&cue);
     }
