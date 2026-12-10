@@ -10,9 +10,10 @@ use sim::tables::{
     BlastProps, DeliveryKind, ModuleKind, ModuleProps, ModuleStats, StainProps, StatusKind,
 };
 use sim::{
-    Act, DamageKind, FX_ONE, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef, Needs,
-    Outcome, PhaseTicks, RejectReason, SandboxOp, SeatId, SeatInit, Sim, SimEvent, Spellbook,
-    Tables, TeamId, TickInput, TombstoneMask, TurnPhase, UtilityId, WandRef, WizardId, buttons,
+    Act, DamageCause, DamageKind, FX_ONE, Level, MatId, MatchConfig, MatchInit, MatchMode,
+    ModuleRef, Needs, Outcome, PhaseTicks, RejectReason, SandboxOp, SeatId, SeatInit, Sim,
+    SimEvent, Spellbook, Tables, TeamId, TickInput, TombstoneMask, TurnPhase, UtilityId, WandRef,
+    WizardId, buttons,
 };
 
 const BEDROCK: MatId = MatId(1);
@@ -237,7 +238,9 @@ fn walk_off_a_ledge_takes_fall_damage() {
         wizard: WizardId(0),
         amount: 20,
         kind: DamageKind::Impact,
-        at: w.pos
+        at: w.pos,
+        cause: DamageCause::Fall,
+        by: None,
     }));
     assert_eq!(w.hp, 100);
     assert!(
@@ -470,8 +473,20 @@ fn a_bomb_kills_a_wizard_and_the_match_is_won() {
         wizard: WizardId(1),
         amount: 24,
         kind: DamageKind::Impact,
-        at: sim::Px { x: 140, y: 280 }
+        at: sim::Px { x: 140, y: 280 },
+        cause: DamageCause::Hit,
+        by: Some(SeatId(0)),
     }));
+    // The bomb's blast is credited to its caster too (P2b attribution).
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::Damage {
+            wizard: WizardId(1),
+            cause: DamageCause::Blast,
+            by: Some(SeatId(0)),
+            ..
+        }
+    )));
     assert!(ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
     assert!(ev.iter().any(|e| matches!(
         e,

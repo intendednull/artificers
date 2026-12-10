@@ -9,7 +9,7 @@
 
 use super::actors::Wizard;
 use crate::tables::{StatusKind, StatusMod, StatusProps};
-use crate::{DamageKind, STATUS_KINDS, SimEvent, Tables, WizardId};
+use crate::{DamageCause, DamageKind, STATUS_KINDS, SeatId, SimEvent, Tables, WizardId};
 
 /// Inferno (CD §2.3): an Oiled wizard touched by fire takes this burst at once.
 pub(super) const INFERNO_BURST: u16 = 12;
@@ -68,12 +68,15 @@ pub(super) fn scaled(t: &Tables, w: &Wizard, amount: u16, kind: DamageKind) -> u
     u16::try_from(v).unwrap_or(u16::MAX)
 }
 
-/// Deals `amount` of `kind` to `w`, scaled by its statuses, and reports it.
+/// Deals `amount` of `kind` to `w`, scaled by its statuses, and reports it with its `cause` and
+/// the responsible seat `by` (`None` = environment).
 pub(super) fn hurt(
     t: &Tables,
     w: &mut Wizard,
     amount: u16,
     kind: DamageKind,
+    cause: DamageCause,
+    by: Option<SeatId>,
     out: &mut Vec<SimEvent>,
 ) {
     if amount == 0 || !w.alive {
@@ -89,6 +92,8 @@ pub(super) fn hurt(
         amount,
         kind,
         at: w.centre(),
+        cause,
+        by,
     });
 }
 
@@ -104,7 +109,15 @@ pub(super) fn ignite(t: &Tables, w: &mut Wizard, out: &mut Vec<SimEvent>) {
     }
     let before = w.stains;
     if !active(t, w, StatusKind::Burning) {
-        hurt(t, w, INFERNO_BURST, DamageKind::Burn, out);
+        hurt(
+            t,
+            w,
+            INFERNO_BURST,
+            DamageKind::Burn,
+            DamageCause::Inferno,
+            None,
+            out,
+        );
     }
     w.stains[StatusKind::Oiled as usize] = 0;
     w.stains[StatusKind::Burning as usize] = 100;
@@ -127,7 +140,15 @@ pub(super) fn turn_start(t: &Tables, w: &mut Wizard, out: &mut Vec<SimEvent>) {
                 })
                 .fold(0, u16::saturating_add)
         });
-        hurt(t, w, dmg, dot_kind(k), out);
+        hurt(
+            t,
+            w,
+            dmg,
+            dot_kind(k),
+            DamageCause::Status { stain: k as u8 }, // < STATUS_KINDS
+            None,
+            out,
+        );
     }
     let before = w.stains;
     for k in KINDS {

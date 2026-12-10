@@ -12,8 +12,8 @@ use super::status;
 use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
-    DamageKind, FOOTSTEP_PX, Fx, MatId, Phase, Px, STATUS_KINDS, SimEvent, Tables, WIZARD_H,
-    WIZARD_W, WizardId,
+    DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase, Px, STATUS_KINDS, SeatId, SimEvent,
+    Tables, WIZARD_H, WIZARD_W, WizardId,
 };
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
@@ -434,7 +434,7 @@ impl Sim {
             w.x = (px << 8) | 0x80;
             if slam >= SLAM_SPEED {
                 let dmg = impact_damage((slam - SLAM_SPEED) >> 8, 1);
-                status::hurt(t, w, dmg, DamageKind::Impact, out);
+                status::hurt(t, w, dmg, DamageKind::Impact, DamageCause::Slam, None, out);
             }
         } else {
             w.x = nx;
@@ -485,7 +485,7 @@ impl Sim {
                 let drop = py - w.fall_top;
                 if drop > FALL_SAFE_PX {
                     let dmg = impact_damage(drop - FALL_SAFE_PX, 5);
-                    status::hurt(t, w, dmg, DamageKind::Impact, out);
+                    status::hurt(t, w, dmg, DamageKind::Impact, DamageCause::Fall, None, out);
                 }
             }
         } else {
@@ -520,7 +520,9 @@ impl Sim {
     // -------------------------------------------------------------------- explosions (step 4)
 
     /// Damage and knockback from an explosion at `(x, y)` to wizards and bodies in reach,
-    /// falling off linearly from the centre (tech §2.6 step 4, `Impulse`).
+    /// falling off linearly from the centre (tech §2.6 step 4, `Impulse`). `by` is the seat that
+    /// set it off, [`NO_SEAT`] for none.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn blast_actors(
         &mut self,
         x: u16,
@@ -528,6 +530,7 @@ impl Sim {
         blast: u8,
         impulse_pct: u16,
         crater_pct: u16,
+        by: u8,
         out: &mut Vec<SimEvent>,
     ) {
         let t = self.tables.clone();
@@ -564,6 +567,8 @@ impl Sim {
                     &mut w,
                     u16::try_from(dmg).unwrap_or(u16::MAX),
                     DamageKind::Blast,
+                    DamageCause::Blast,
+                    seat(by),
                     out,
                 );
                 w.grounded = false;
@@ -586,6 +591,12 @@ impl Sim {
     /// Stains and contact damage from touching cells; ring-out.
     pub(super) fn contact_wizards(&mut self, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
+        // Cells the Rising Lava Tide has filled: its material, from row `tide_top` down.
+        let tide_mat = match t.calamity(crate::Calamity::LavaTide) {
+            Some(&crate::tables::CalamityProps::LavaTide { mat, .. }) => mat,
+            _ => MatId::AIR,
+        };
+        let tide_top = i32::from(self.state.h) - i32::from(self.state.turn.tide);
         for i in 0..self.state.wizards.len() {
             let mut w = self.state.wizards[i];
             if !w.alive {
@@ -605,6 +616,7 @@ impl Sim {
             let mut rates = [0u8; STATUS_KINDS];
             let mut hps = 0u16;
             let mut kind = DamageKind::Burn;
+            let mut cause = DamageCause::Contact { mat: MatId::AIR };
             // The hitbox and the row under the feet.
             for y in py..=py + H {
                 for x in px..px + W {
@@ -614,6 +626,15 @@ impl Sim {
                     let c = self.state.cells[self.idx(x as u16, y as u16)];
                     let mut touch = |m: MatId| {
                         if let Some(p) = t.mat(m) {
+                            if let Some(cd) = p.contact_damage
+                                && cd.hp_per_second > hps
+                            {
+                                cause = if m == tide_mat && y >= tide_top {
+                                    DamageCause::Tide
+                                } else {
+                                    DamageCause::Contact { mat: m }
+                                };
+                            }
                             if let Some(s) = p.stain {
                                 let k = s.kind as usize;
                                 rates[k] = rates[k].max(s.rate);
@@ -644,11 +665,16 @@ impl Sim {
                 w.contact_acc = w.contact_acc.saturating_add(hps);
                 let dmg = w.contact_acc / 60;
                 w.contact_acc %= 60;
-                status::hurt(&t, &mut w, dmg, kind, out);
+                status::hurt(&t, &mut w, dmg, kind, cause, None, out);
             } else {
                 w.contact_acc = 0;
             }
             self.state.wizards[i] = w;
         }
     }
+}
+
+/// A seat byte as a responsible seat: [`NO_SEAT`] is nobody.
+pub(super) fn seat(s: u8) -> Option<SeatId> {
+    (s != NO_SEAT).then_some(SeatId(s))
 }
