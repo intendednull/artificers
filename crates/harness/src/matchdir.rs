@@ -807,10 +807,7 @@ impl Live {
             .collect();
         self.events.note(
             turn.saturating_sub(1),
-            format!(
-                "T{turn} settled (after retreat and chaos): {}",
-                parts.join("; ")
-            ),
+            format!("T{turn} settled: {}", parts.join("; ")),
         );
         self.track.falling = falling;
     }

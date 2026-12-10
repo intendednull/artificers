@@ -298,7 +298,7 @@ fn preview_and_act_report_where_you_really_end_up() {
     assert!(out.contains("1. hover") && out.contains("moved ["), "{out}");
     assert!(out.contains("after your turn: W1 at ["), "{out}");
     let (_, obs) = sp(&["match", "observe", d]);
-    assert!(obs.contains("settled (after retreat and chaos)"), "{obs}");
+    assert!(obs.contains("settled:"), "{obs}");
     assert!(
         obs.contains("W2 stayed at") || obs.contains("W2 moved"),
         "{obs}"
@@ -343,7 +343,7 @@ fn event_lines_are_causal_and_complete() {
         "{out}"
     );
     assert!(at("left the map") < at("W1 retreated ["), "{out}");
-    let settled = at("settled (after retreat and chaos)");
+    let settled = at("settled:");
     assert!(settled < at("W2 to act"), "{out}");
     assert!(out.contains("round 2 begins"), "{out}");
     // The retreat is bounded (RETREAT_MAX_PX = 72).

@@ -542,13 +542,13 @@ fn instant_note(sim: &Sim, wand: &[sim::ModuleRef], kind: DeliveryKind) -> Optio
     let m = props(root)?;
     let what = match kind {
         DeliveryKind::Brush => format!(
-            "stream of ~{} px of {} along the aim for 0.7 s",
+            "{1} stream ~{0} px along aim, 0.7 s",
             m.stats.cells / 2,
             root.material
                 .map_or("material".into(), |x| mat_name(sim, x))
         ),
-        DeliveryKind::Arc => format!("ray up to {} px along the aim", m.stats.range),
-        DeliveryKind::Drill => format!("tunnel up to {} px along the aim", m.stats.range),
+        DeliveryKind::Arc => format!("ray up to {} px along aim", m.stats.range),
+        DeliveryKind::Drill => format!("tunnel up to {} px along aim", m.stats.range),
         _ => return None,
     };
     // A trigger and a later delivery: the payload goes off from where the stream/ray ends.
@@ -562,9 +562,9 @@ fn instant_note(sim: &Sim, wand: &[sim::ModuleRef], kind: DeliveryKind) -> Optio
         .and_then(props);
     Some(match (trig, payload) {
         (Some(k), Some(p)) => format!(
-            "{what}; {} a {} from its end",
+            "{what}; {} {} from its end",
             match k {
-                TriggerKind::Timer { ticks } => format!("after {:.1} s", f64::from(ticks) / 60.0),
+                TriggerKind::Timer { ticks } => format!("{:.1} s later", f64::from(ticks) / 60.0),
                 TriggerKind::OnImpact => "on impact".into(),
                 TriggerKind::Apex => "at its apex".into(),
             },
