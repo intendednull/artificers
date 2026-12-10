@@ -378,7 +378,12 @@ fn spawn_rows(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    for items in rows.values() {
+    for (k, items) in rows {
+        // Rows that carry no name of their own get one (HUD wizard rows: `hud.wizard.<id>.*`).
+        let caption = items
+            .first()
+            .filter(|(id, _)| id.as_str().starts_with("hud.wizard."))
+            .map(|_| format!("Wizard {}", k + 1));
         rg.spawn((
             Node {
                 flex_direction: FlexDirection::Row,
@@ -391,6 +396,17 @@ fn spawn_rows(
             BorderColor::all(t.ink_border),
         ))
         .with_children(|row| {
+            if let Some(c) = caption {
+                row.spawn((
+                    Text::new(c),
+                    t.body_font(1.0),
+                    TextColor(t.brass),
+                    Node {
+                        min_width: Val::Px(90.0),
+                        ..default()
+                    },
+                ));
+            }
             for (id, n) in items {
                 widget(row, ctx, id, n, live);
             }
