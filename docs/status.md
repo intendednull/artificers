@@ -37,7 +37,7 @@ PM-maintained. Newest state at the top of each section.
 | P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | **merged 09760dd** (SIM_VERSION 6); worktree `../spellpaint-p1` kept warm |
 | QA1 multi-model LLM playtest coordinator (Sonnet 5.5): Haiku, Sonnet, Gemini Neon seats | `abe99749-d824-4a83-afd6-a62eedf440fd` | **merged aba1ffd** — gate PASS (4/4 complete, 0 crashes/violations, replay ok); 18 findings in `docs/playtest/qa-report-1.md` |
 | P2a agent/CLI feedback fixes (QA1 F2,F3,F7–F9,F11–F18, E2 move-then-cast guard) | `24387a51-1a27-4aba-b767-881477872e38` | **merged** |
-| P2b sim QA fixes (F1 softlock, damage attribution, F6, F10) + Neon rulings: bottom-only ring-out, lob range, both maps redesigned | `bf21dfac-1ef0-4e8f-bb7b-7924642fab9f` | `../spellpaint-p2b` / `p2b-sim-qa-fixes` |
+| P2b sim QA fixes (F1 softlock, damage attribution, F6, F10) + Neon rulings: bottom-only ring-out, lob range, both maps redesigned | `bf21dfac-1ef0-4e8f-bb7b-7924642fab9f` | **merged 70231d9** (SIM_VERSION 8); served build at :8090 rebuilt |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -165,6 +165,13 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   the room-drop assertion wait/poll. Sim should export base gravity (agent mirrors `BASE_GRAVITY_FX = 48`).
   SwiftCast event has no aim field. Settle notes / opponent-move summaries live in the harness, not the
   client's EventLog. Gap-crossing reach heuristic (0.6 px per fuel unit) to recheck on P2b's new maps.
+- **P2b results / follow-ups:** max flat lob range: Brimstone Mortar 110 → 247 px, lobbed bomb 163 → 309,
+  flask[Oil] 136 → 281 (lobbed_bomb 7.75 would give mortar ~256). Bot sample 160 matches: W1/W2/draw
+  34/24/102 → 60/66/34; avg turns 38 → 27.4; Apothecary went from 80/80 draws to decisive. Tactical mirror on
+  new Apothecary W2 wins 14/6 (seat-order look, Neon/E). Status DoT unattributed (needs per-wizard stain
+  source). Tide detection = tide-material cells in the bottom tide band. **Neon design call (F6):** fire
+  contact 12 HP/s while unable to act (71 HP over ~5.75 s in m3) — per-turn contact cap, or lower contact
+  burn off-turn? Rod top read as level with the deck. QA1 playtests/m* are SIM 6 (evidence only).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
