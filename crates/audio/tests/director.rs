@@ -196,7 +196,7 @@ fn global_budget_steals_lowest_priority_and_spares_ui() {
     cfg.max_voices = 3;
     let mut d = AudioDirector::new(&cfg, &CLASSES).unwrap();
     let mut b = NullBackend::default();
-    d.cue(&Cue::Ui("ui_tab".into())); // priority 100
+    d.cue(&Cue::Ui("ui_page".into())); // priority 100
     d.frame(VIEW);
     d.sim_tick(
         &TickStats::default(),
@@ -233,7 +233,7 @@ fn global_budget_steals_lowest_priority_and_spares_ui() {
         },
         "{new:?}"
     );
-    assert_eq!(d.voices_of("ui_tab"), 1);
+    assert_eq!(d.voices_of("ui_page"), 1);
     assert_eq!(d.voices_of("impact"), 0);
     // A low-priority hit with only higher-priority voices left is dropped.
     let before = d.stats().dropped_cap;
@@ -263,22 +263,22 @@ fn retreat_watch_ticks_start_and_stop_with_the_phase() {
     let mut tick_at = Vec::new();
     let enter = r.tick(&TickStats::default(), &[phase(TurnPhase::Retreat, 1)]);
     assert_eq!(plays(&enter, "retreat_pulse").len(), 1);
-    assert_eq!(plays(&enter, "watch_tick").len(), 1);
+    assert_eq!(plays(&enter, "retreat_tick").len(), 1);
     tick_at.push(0);
-    assert_eq!(r.b.live_loops(), vec!["rain_bed", "retreat_pulse"]);
+    assert_eq!(r.b.live_loops(), vec!["rain", "retreat_pulse"]);
     for t in 1..180 {
         let cmds = r.idle();
-        if !plays(&cmds, "watch_tick").is_empty() {
+        if !plays(&cmds, "retreat_tick").is_empty() {
             tick_at.push(t);
         }
     }
     // 2/s (every 30 ticks), every 15 in the final 60 ticks (UA §2.3).
     assert_eq!(tick_at, vec![0, 30, 60, 90, 120, 135, 150, 165]);
     let exit = r.tick(&TickStats::default(), &[phase(TurnPhase::Chaos, 1)]);
-    assert!(plays(&exit, "watch_tick").is_empty());
-    assert_eq!(r.b.live_loops(), vec!["rain_bed"], "pulse stopped");
+    assert!(plays(&exit, "retreat_tick").is_empty());
+    assert_eq!(r.b.live_loops(), vec!["rain"], "pulse stopped");
     for _ in 0..120 {
-        assert!(plays(&r.idle(), "watch_tick").is_empty());
+        assert!(plays(&r.idle(), "retreat_tick").is_empty());
     }
 }
 
@@ -303,7 +303,7 @@ fn retreat_cut_short_by_match_end_stops_the_watch() {
         .filter(|c| matches!(c, AudioCommand::Stop { .. }))
         .count();
     assert_eq!(stops, 2, "{end:?}");
-    assert_eq!(r.b.live_loops(), vec!["rain_bed"]);
+    assert_eq!(r.b.live_loops(), vec!["rain"]);
 }
 
 #[test]
@@ -358,7 +358,7 @@ fn music_follows_match_phases() {
     assert_eq!(plays(&intro, "sting_turn_intro").len(), 1);
 
     let sd = r.tick(&TickStats::default(), &[SimEvent::SuddenDeath { round: 8 }]);
-    assert_eq!(plays(&sd, "sd_trigger").len(), 1);
+    assert_eq!(plays(&sd, "sudden_death").len(), 1);
     assert_eq!(r.b.music(), Some((MusicState::SuddenDeath, 0)));
     // Half a step every 2 rounds.
     for (round, want) in [(8, 0), (9, 0), (10, 1), (11, 1), (12, 2)] {
@@ -450,7 +450,7 @@ fn fire_loop_follows_intensity_and_pans_from_centroid() {
         assert!(frames < 100);
     }
     assert_eq!(frames, 20);
-    assert_eq!(r.b.live_loops(), vec!["rain_bed"]);
+    assert_eq!(r.b.live_loops(), vec!["rain"]);
 }
 
 #[test]
@@ -466,7 +466,7 @@ fn loops_hold_while_no_sim_tick_runs() {
         r.d.frame(VIEW);
         assert!(r.flush().is_empty());
     }
-    assert_eq!(r.b.live_loops(), vec!["fire", "rain_bed"]);
+    assert_eq!(r.b.live_loops(), vec!["fire", "rain"]);
 }
 
 #[test]
@@ -507,8 +507,8 @@ fn pan_follows_uaspec_formula_and_clamps() {
 fn ambient_bed_starts_once_and_muffles_underground() {
     let mut r = Rig::new();
     let first = r.idle();
-    assert_eq!(plays(&first, "rain_bed").len(), 1);
-    let AudioCommand::Play { gain, bus, .. } = plays(&first, "rain_bed")[0] else {
+    assert_eq!(plays(&first, "rain").len(), 1);
+    let AudioCommand::Play { gain, bus, .. } = plays(&first, "rain")[0] else {
         unreachable!()
     };
     assert_eq!((*gain, *bus), (501, Bus::Ambience));
@@ -521,7 +521,7 @@ fn ambient_bed_starts_once_and_muffles_underground() {
         matches!(cmds[..], [AudioCommand::Param { gain: 316, .. }]),
         "-6 dB then -4 dB: {cmds:?}"
     );
-    assert!(plays(&r.idle(), "rain_bed").is_empty());
+    assert!(plays(&r.idle(), "rain").is_empty());
 }
 
 #[test]
@@ -564,7 +564,7 @@ fn overcast_and_multikill_layer_extra_sounds() {
                 AudioCommand::Play { patch, .. } => Some(patch.as_str()),
                 _ => None,
             })
-            .filter(|p| *p != "rain_bed")
+            .filter(|p| *p != "rain")
             .collect::<Vec<_>>(),
         vec!["overcast", "cast"]
     );
@@ -580,9 +580,9 @@ fn overcast_and_multikill_layer_extra_sounds() {
         }],
     );
     let one = r.tick(&TickStats::default(), &[ko(1)]);
-    assert!(plays(&one, "sting_multikill").is_empty());
+    assert!(plays(&one, "sting_masterpiece").is_empty());
     let two = r.tick(&TickStats::default(), &[ko(2)]);
-    assert_eq!(plays(&two, "sting_multikill").len(), 1);
+    assert_eq!(plays(&two, "sting_masterpiece").len(), 1);
     assert_eq!(plays(&two, "ko_bell").len(), 1);
     // A new turn resets the count.
     r.tick(
@@ -592,7 +592,13 @@ fn overcast_and_multikill_layer_extra_sounds() {
             wizard: WizardId(1),
         }],
     );
-    assert!(plays(&r.tick(&TickStats::default(), &[ko(3)]), "sting_multikill").is_empty());
+    assert!(
+        plays(
+            &r.tick(&TickStats::default(), &[ko(3)]),
+            "sting_masterpiece"
+        )
+        .is_empty()
+    );
 }
 
 /// Same call sequence, same command log (the property that makes audio assertable).

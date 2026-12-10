@@ -53,6 +53,20 @@ fn shipped_presentation_loads() {
 }
 
 #[test]
+fn audio_ron_never_reaches_content_hash() {
+    // audio.ron (synth patches and the G1 director section) is presentation: editing it must not
+    // change content_hash, hence sim_id. Replace it wholesale and the hash is identical.
+    let hash = |files: &Files| compile(&load(files).unwrap()).unwrap().content_hash;
+    let shipped_files = builtin::files();
+    assert!(shipped_files["audio.ron"].contains("director:"));
+    let mut edited = shipped_files.clone();
+    edited.insert("audio.ron".into(), "Audio(patches: [])".into());
+    assert_eq!(hash(&shipped_files), hash(&edited));
+    edited.remove("audio.ron");
+    assert_eq!(hash(&shipped_files), hash(&edited));
+}
+
+#[test]
 fn the_17_phase1_materials_have_their_cd_ids() {
     let t = compile(&shipped()).unwrap();
     let phase1 = [
