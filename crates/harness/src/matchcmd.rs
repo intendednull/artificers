@@ -388,11 +388,11 @@ pub fn observe_text(live: &Live, seat: SeatId, detail: Detail) -> String {
             }
         }
     }
-    s.push_str(&options(live, seat, &obs));
+    s.push_str(&options(live, seat, &obs, detail));
     s
 }
 
-fn options(live: &Live, seat: SeatId, obs: &agent::Observation) -> String {
+fn options(live: &Live, seat: SeatId, obs: &agent::Observation, detail: Detail) -> String {
     let d = live.dir.display();
     let sim = live.sim();
     let Some(me) = wiz(sim, seat) else {
@@ -447,13 +447,15 @@ fn options(live: &Live, seat: SeatId, obs: &agent::Observation) -> String {
     } else {
         String::new()
     };
-    s.push_str(
-        "  steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | \
+    if detail != Detail::Brief {
+        s.push_str(
+            "  steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | \
          move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | \
          cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn\n  \
          angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. \
          60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{\"to\":[x,y]}\n",
-    );
+        );
+    }
     // A worked example: the first ready wand, 20° above the direct bearing to the nearest foe.
     let foe = obs
         .wizards
