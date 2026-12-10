@@ -56,6 +56,8 @@ fi
 step "tests (headless crates)"
 cargo nextest run "${HEADLESS[@]}"
 cargo test --doc "${HEADLESS[@]}"
+# WsNative wss:// (rustls) only builds with the feature; the relay never enables it.
+cargo nextest run -p net --features wss
 
 if [[ -z ${CI_HEADLESS:-} ]]; then
   step "tests (native client: view, services, local match end to end)"

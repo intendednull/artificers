@@ -7,12 +7,20 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# wss:// in WsNative (rustls + webpki roots; no OpenSSL). Off for the relay, which serves plain
+# ws:// behind Fly's TLS termination.
+wss = ["dep:rustls", "dep:webpki-roots", "tokio-tungstenite/rustls-tls-webpki-roots"]
+
 [dependencies]
 proto.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, features = ["rt", "net", "sync"] }
 tokio-tungstenite = { workspace = true, features = ["connect", "handshake"] }
+rustls = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { workspace = true, features = ["WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "ErrorEvent"] }
