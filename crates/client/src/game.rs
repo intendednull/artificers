@@ -42,6 +42,12 @@ pub struct SimClock {
     pub ticks_last_frame: u32,
     pub sim_ns_last_frame: u64,
     events: Vec<SimEvent>,
+    /// Every event of this frame's ticks, in order (C3 juice reads it; cosmetic only).
+    pub frame_events: Vec<SimEvent>,
+    /// Presentation hitstop (C3), seconds: while positive, real time does not accrue to the
+    /// local tick clock. The ticks themselves and their inputs are unchanged, so this is the
+    /// same as a short frame hitch and never touches determinism.
+    pub hold: f32,
 }
 
 /// What the world shows this frame: views copied once per frame from the source.
@@ -103,6 +109,8 @@ impl Plugin for GamePlugin {
                 crate::camera::CameraPlugin,
                 crate::sprites::SpritePlugin,
                 crate::bench::BenchPlugin,
+                crate::post::PostPlugin,
+                crate::juice::JuicePlugin,
             ))
             .add_systems(Startup, setup_world)
             .add_systems(Update, tick_world.in_set(GameSet::Tick))
@@ -173,9 +181,16 @@ fn tick_world(
     let t0 = Instant::now();
     let clock = &mut *clock;
     clock.ticks_last_frame = 0;
+    clock.frame_events.clear();
+    let mut dt = time.delta_secs();
+    if clock.hold > 0.0 {
+        let held = dt.min(clock.hold);
+        clock.hold -= held;
+        dt -= held;
+    }
     match &mut *source {
         WorldSource::Sim { sim, .. } => {
-            clock.acc = (clock.acc + time.delta_secs()).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
+            clock.acc = (clock.acc + dt).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
             while clock.acc >= 1.0 / TICK_HZ
                 && clock.ticks_last_frame < MAX_TICKS_PER_FRAME
                 && t0.elapsed().as_millis() < TICK_SLICE_MS
@@ -197,6 +212,7 @@ fn tick_world(
                         info!("sim t{}: {e:?}", sim.tick_count());
                     }
                 }
+                clock.frame_events.extend_from_slice(&clock.events);
                 clock.acc -= 1.0 / TICK_HZ;
                 clock.ticks_last_frame += 1;
             }

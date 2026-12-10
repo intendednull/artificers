@@ -1,0 +1,546 @@
+//! C3 light and atmosphere pass (tech §2.8, UA §1.3, CD §5.1).
+//!
+//! Three small offscreen passes and one composite, all plain cameras + `Material2d` quads (no
+//! render-graph nodes, so it runs unchanged on WebGL2):
+//!
+//! 1. **Emissive** (`light.wesl`, quarter res, `bloom_downsample`): each texel averages the
+//!    emissive glow of its `ds × ds` cells straight from the cell texture + LUT (row 4 B
+//!    emissive %, row 6 glow colour; `BURNING`/`CHARGED` flags add fire/arc glow), flickers
+//!    `Flicker` materials, and adds the cosmetic point [`Lights`] (projectiles, wand tips,
+//!    explosion flashes, sparks) that juice queues each frame. It covers the world target plus
+//!    a [`MARGIN`] so lights just off-screen still spill in.
+//! 2. **Blur H**, 3. **Blur V** (`blur.wesl`): separable Gaussian, `bloom_radius` texels.
+//! 4. **Composite** (`post.wesl`) replaces C2's nearest blit at screen resolution: the world
+//!    target (nearest, one cell per target texel) lit by the light buffer (bilinear), plus
+//!    skyline-masked diagonal rain in cell space, vignette and film grain.
+//!
+//! The light buffer is `Rgba8Unorm` holding `light / LIGHT_RANGE` (no float render targets on
+//! WebGL2 without extensions). With every switch off ([`crate::config::Fx::post`]) none of this
+//! is spawned and C2's sprite blit draws the world as before.
+
+use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path};
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{ClearColorConfig, RenderTarget, ScalingMode};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::image::ImageSampler;
+use bevy::prelude::*;
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureUsages,
+};
+use bevy::shader::ShaderRef;
+use bevy::sprite_render::{Material2d, Material2dPlugin};
+use content::schema::ContentSet;
+use sim::Phase;
+
+use crate::camera::{CameraRig, SCREEN_LAYER, WorldBlit, WorldCamera};
+use crate::config::Config;
+use crate::game::{Actors, GameSet};
+use crate::palette::hex_linear;
+use crate::scene::{GameData, WorldSource};
+use crate::world_render::CellTexture;
+
+/// Extra cells of light buffer around the world target on each side.
+pub const MARGIN: u32 = 32;
+/// Max cosmetic point lights per frame (uniform array size).
+pub const MAX_LIGHTS: usize = 24;
+/// Light buffer encoding: stored = light / LIGHT_RANGE.
+const LIGHT_RANGE: f32 = 2.0;
+/// Composite: how strongly light multiplies the lit albedo (terrain near lava turns warm).
+const LIGHT_GAIN: f32 = 2.2;
+
+const EMIT_LAYER: usize = 28;
+const BLUR_H_LAYER: usize = 29;
+const BLUR_V_LAYER: usize = 30;
+
+/// One cosmetic point light, cell coordinates (x right, y down).
+#[derive(Clone, Copy, Debug)]
+pub struct Light {
+    pub cell: Vec2,
+    /// Linear RGB, pre-multiplied by intensity.
+    pub color: Vec3,
+    /// Falloff radius in cells.
+    pub radius: f32,
+}
+
+/// Lights queued this frame (cleared by the post pass after upload).
+#[derive(Resource, Default, Debug)]
+pub struct Lights(pub Vec<Light>);
+
+#[derive(Clone, Copy, Debug, ShaderType)]
+pub struct EmitParams {
+    /// xy cell of light texel (0, 0)'s top-left corner, z downsample, w light count.
+    pub origin: Vec4,
+    /// xy grid size, z/w flicker Hz range.
+    pub grid: Vec4,
+    /// xyz pos (cells) + radius, then linear colour, per light.
+    pub lights: [Vec4; MAX_LIGHTS * 2],
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct EmitMaterial {
+    #[texture(0, sample_type = "u_int")]
+    pub cells: Handle<Image>,
+    #[texture(1, sample_type = "float", filterable = false)]
+    pub lut: Handle<Image>,
+    #[uniform(2)]
+    pub params: EmitParams,
+}
+
+impl Material2d for EmitMaterial {
+    fn fragment_shader() -> ShaderRef {
+        shader(embedded_path!("light.wesl"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ShaderType)]
+pub struct BlurParams {
+    /// xy step direction, z sigma (texels), w tap radius.
+    pub dir: Vec4,
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct BlurMaterial {
+    #[texture(0, sample_type = "float", filterable = false)]
+    pub src: Handle<Image>,
+    #[uniform(1)]
+    pub params: BlurParams,
+}
+
+impl Material2d for BlurMaterial {
+    fn fragment_shader() -> ShaderRef {
+        shader(embedded_path!("blur.wesl"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ShaderType)]
+pub struct PostParams {
+    /// xy world target size (cells), zw grid cell of target texel (0, 0).
+    pub target: Vec4,
+    /// x margin (cells), y downsample, zw light buffer size (texels).
+    pub light: Vec4,
+    /// xy grid size, z feature bits, w unused.
+    pub grid: Vec4,
+    /// x light gain, y bloom strength, z vignette, w grain.
+    pub shade: Vec4,
+    /// x drop chance per lane cycle, y speed (cells/s), z slant (tan), w alpha.
+    pub rain: Vec4,
+    pub rain_color: Vec4,
+}
+
+impl PostParams {
+    pub const LIGHT: u32 = 1;
+    pub const RAIN: u32 = 2;
+    pub const VIGNETTE: u32 = 4;
+    pub const GRAIN: u32 = 8;
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct PostMaterial {
+    #[texture(0, sample_type = "float", filterable = false)]
+    pub world: Handle<Image>,
+    #[texture(1)]
+    #[sampler(2)]
+    pub light: Handle<Image>,
+    #[texture(3, sample_type = "u_int")]
+    pub skyline: Handle<Image>,
+    #[uniform(4)]
+    pub params: PostParams,
+}
+
+impl Material2d for PostMaterial {
+    fn fragment_shader() -> ShaderRef {
+        shader(embedded_path!("post.wesl"))
+    }
+}
+
+fn shader(path: std::path::PathBuf) -> ShaderRef {
+    ShaderRef::Path(AssetPath::from_path_buf(path).with_source("embedded"))
+}
+
+/// Which materials stop rain (solids, powders, liquids), by id.
+pub fn rain_blockers(set: &ContentSet) -> [bool; 256] {
+    let mut t = [false; 256];
+    for m in &set.materials {
+        if m.id != 0 && matches!(m.phase, Phase::Solid | Phase::Powder | Phase::Liquid) {
+            t[usize::from(m.id)] = true;
+        }
+    }
+    t
+}
+
+/// First blocking row of each column (`h` when open to the floor).
+pub fn skyline(cells: &[sim::Cell], w: u16, h: u16, blocks: &[bool; 256], out: &mut Vec<u16>) {
+    out.clear();
+    let (w, hh) = (usize::from(w), usize::from(h));
+    for x in 0..w {
+        let y = (0..hh)
+            .find(|&y| blocks[usize::from(cells[y * w + x].mat.0)])
+            .unwrap_or(hh);
+        out.push(y as u16);
+    }
+}
+
+#[derive(Resource)]
+struct Post {
+    emit: Handle<EmitMaterial>,
+    blur_h: Handle<BlurMaterial>,
+    blur_v: Handle<BlurMaterial>,
+    post: Handle<PostMaterial>,
+    skyline_img: Handle<Image>,
+    blocks: [bool; 256],
+    skyline: Vec<u16>,
+    /// Light buffer size in texels.
+    lsize: UVec2,
+    world_rt: Option<Handle<Image>>,
+    frame: u32,
+}
+
+#[derive(Component)]
+struct PassCamera(usize);
+
+#[derive(Component)]
+struct Composite;
+
+pub struct PostPlugin;
+
+impl Plugin for PostPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "light.wesl");
+        embedded_asset!(app, "blur.wesl");
+        embedded_asset!(app, "post.wesl");
+        app.init_resource::<Lights>();
+        if !app.world().resource::<Config>().fx.post() {
+            return;
+        }
+        app.add_plugins((
+            Material2dPlugin::<EmitMaterial>::default(),
+            Material2dPlugin::<BlurMaterial>::default(),
+            Material2dPlugin::<PostMaterial>::default(),
+        ))
+        .add_systems(PostStartup, setup)
+        .add_systems(Update, update.after(GameSet::Sprites));
+    }
+}
+
+fn light_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
+    let mut img = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8Unorm, None);
+    img.sampler = ImageSampler::linear();
+    images.add(img)
+}
+
+fn quad_camera(commands: &mut Commands, order: isize, layer: usize, target: Handle<Image>) {
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order,
+            clear_color: ClearColorConfig::Custom(Color::BLACK),
+            ..default()
+        },
+        RenderTarget::Image(target.into()),
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::Fixed {
+                width: 1.0,
+                height: 1.0,
+            },
+            ..OrthographicProjection::default_2d()
+        }),
+        Tonemapping::None,
+        Msaa::Off,
+        RenderLayers::layer(layer),
+        PassCamera(layer),
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn setup(
+    mut commands: Commands,
+    cfg: Res<Config>,
+    data: Res<GameData>,
+    cells: Res<CellTexture>,
+    source: Res<WorldSource>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut emits: ResMut<Assets<EmitMaterial>>,
+    mut blurs: ResMut<Assets<BlurMaterial>>,
+    mut posts: ResMut<Assets<PostMaterial>>,
+    mut blits: Query<&mut Visibility, With<WorldBlit>>,
+) {
+    let r = &data.present.render;
+    let (gw, gh) = source.size();
+    let lsize = UVec2::splat(2);
+    let a = light_target(&mut images, lsize);
+    let b = light_target(&mut images, lsize);
+    let c = light_target(&mut images, lsize);
+    let lut = images.add(crate::palette::lut_image(&data.set, r));
+    let ds = f32::from(r.bloom_downsample.max(1));
+    let grid = Vec4::new(f32::from(gw), f32::from(gh), r.flicker_hz.0, r.flicker_hz.1);
+    let emit = emits.add(EmitMaterial {
+        cells: cells.0.clone(),
+        lut,
+        params: EmitParams {
+            origin: Vec4::new(0.0, 0.0, ds, 0.0),
+            grid,
+            lights: [Vec4::ZERO; MAX_LIGHTS * 2],
+        },
+    });
+    let sigma = r.bloom_radius.max(0.5);
+    let taps = (sigma * 2.0).ceil().min(12.0);
+    let blur_h = blurs.add(BlurMaterial {
+        src: a.clone(),
+        params: BlurParams {
+            dir: Vec4::new(1.0, 0.0, sigma, taps),
+        },
+    });
+    let blur_v = blurs.add(BlurMaterial {
+        src: b.clone(),
+        params: BlurParams {
+            dir: Vec4::new(0.0, 1.0, sigma, taps),
+        },
+    });
+    let mut skyline_img = Image::new(
+        Extent3d {
+            width: u32::from(gw),
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![0; usize::from(gw) * 4],
+        TextureFormat::Rgba8Uint,
+        RenderAssetUsages::default(),
+    );
+    skyline_img.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    let skyline_img = images.add(skyline_img);
+
+    let fx = cfg.fx;
+    let mut feats = 0;
+    for (on, bit) in [
+        (fx.light, PostParams::LIGHT),
+        (fx.rain, PostParams::RAIN),
+        (fx.vignette, PostParams::VIGNETTE),
+        (fx.grain, PostParams::GRAIN),
+    ] {
+        if on {
+            feats |= bit;
+        }
+    }
+    let rain = &r.rain;
+    // Drops per lane cycle: `density` drops per 100 columns per second over lanes that each
+    // pass `speed / RAIN_PERIOD` cycles per second (RAIN_PERIOD = 64 in post.wesl).
+    let chance = (f32::from(rain.density) / 100.0) * 64.0 / rain.speed.max(1.0);
+    let mut rain_color = hex_linear(&rain.color);
+    rain_color.w = f32::from(rain.alpha_pct) / 100.0;
+    let post = posts.add(PostMaterial {
+        world: images.add(Image::new_target_texture(2, 2, TextureFormat::Rgba8UnormSrgb, None)),
+        light: c.clone(),
+        skyline: skyline_img.clone(),
+        params: PostParams {
+            target: Vec4::ZERO,
+            light: Vec4::new(MARGIN as f32, ds, 2.0, 2.0),
+            grid: Vec4::new(f32::from(gw), f32::from(gh), feats as f32, 0.0),
+            shade: Vec4::new(
+                LIGHT_GAIN,
+                r.bloom_strength,
+                f32::from(r.vignette_pct) / 100.0,
+                f32::from(r.grain_pct) / 100.0,
+            ),
+            rain: Vec4::new(
+                chance.min(1.0),
+                rain.speed,
+                rain.angle_deg.to_radians().tan(),
+                0.0,
+            ),
+            rain_color,
+        },
+    });
+
+    let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    if fx.light {
+        quad_camera(&mut commands, -4, EMIT_LAYER, a);
+        quad_camera(&mut commands, -3, BLUR_H_LAYER, b);
+        quad_camera(&mut commands, -2, BLUR_V_LAYER, c);
+        commands.spawn((
+            Mesh2d(quad.clone()),
+            MeshMaterial2d(emit.clone()),
+            RenderLayers::layer(EMIT_LAYER),
+        ));
+        commands.spawn((
+            Mesh2d(quad.clone()),
+            MeshMaterial2d(blur_h.clone()),
+            RenderLayers::layer(BLUR_H_LAYER),
+        ));
+        commands.spawn((
+            Mesh2d(quad.clone()),
+            MeshMaterial2d(blur_v.clone()),
+            RenderLayers::layer(BLUR_V_LAYER),
+        ));
+    }
+    commands.spawn((
+        Mesh2d(quad),
+        MeshMaterial2d(post.clone()),
+        Transform::default(),
+        RenderLayers::layer(SCREEN_LAYER),
+        Composite,
+    ));
+    for mut v in &mut blits {
+        *v = Visibility::Hidden;
+    }
+    commands.insert_resource(Post {
+        emit,
+        blur_h,
+        blur_v,
+        post,
+        skyline_img,
+        blocks: rain_blockers(&data.set),
+        skyline: Vec::new(),
+        lsize,
+        world_rt: None,
+        frame: 0,
+    });
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn update(
+    mut post: ResMut<Post>,
+    cfg: Res<Config>,
+    rig: Res<CameraRig>,
+    actors: Res<Actors>,
+    source: Res<WorldSource>,
+    mut lights: ResMut<Lights>,
+    mut images: ResMut<Assets<Image>>,
+    mut emits: ResMut<Assets<EmitMaterial>>,
+    mut blurs: ResMut<Assets<BlurMaterial>>,
+    mut posts: ResMut<Assets<PostMaterial>>,
+    world_cam: Query<(&Transform, &RenderTarget), With<WorldCamera>>,
+    blit: Query<(&Transform, &Sprite), (With<WorldBlit>, Without<Composite>)>,
+    mut composite: Query<&mut Transform, (With<Composite>, Without<WorldBlit>, Without<WorldCamera>)>,
+    mut pass_cams: Query<(&PassCamera, &mut RenderTarget), Without<WorldCamera>>,
+) {
+    let post = &mut *post;
+    post.frame = post.frame.wrapping_add(1);
+    let (Ok((cam_tf, RenderTarget::Image(world_rt))), Ok((blit_tf, sprite)), Ok(mut comp_tf)) =
+        (world_cam.single(), blit.single(), composite.single_mut())
+    else {
+        lights.0.clear();
+        return;
+    };
+    let Some(size) = images.get(&world_rt.handle).map(|i| i.size()) else {
+        lights.0.clear();
+        return;
+    };
+    let (gw, gh) = actors.size;
+    // Composite quad: exactly where C2's blit would be.
+    comp_tf.translation = blit_tf.translation;
+    comp_tf.scale = sprite
+        .custom_size
+        .unwrap_or(size.as_vec2() * rig.ppc)
+        .extend(1.0);
+    // Grid cell of target texel (0, 0): the camera sits on whole world units.
+    let whole = cam_tf.translation.truncate();
+    let origin = Vec2::new(
+        whole.x - size.x as f32 / 2.0 + f32::from(gw) / 2.0,
+        f32::from(gh) / 2.0 - (whole.y + size.y as f32 / 2.0),
+    );
+
+    // Skyline: every 4th frame is plenty for rain.
+    if cfg.fx.rain && (post.frame % 4 == 1 || post.skyline.is_empty()) {
+        let (w, h) = source.size();
+        let mut sky = std::mem::take(&mut post.skyline);
+        skyline(source.cells(), w, h, &post.blocks, &mut sky);
+        if let Some(mut img) = images.get_mut(&post.skyline_img)
+            && let Some(data) = img.data.as_mut()
+        {
+            for (px, &y) in data.chunks_exact_mut(4).zip(&sky) {
+                px[0] = y as u8;
+                px[1] = (y >> 8) as u8;
+            }
+        }
+        post.skyline = sky;
+    }
+
+    let ds = posts
+        .get(&post.post)
+        .map_or(4.0, |m| m.params.light.y)
+        .max(1.0);
+    let lsize = ((size + UVec2::splat(2 * MARGIN)).as_vec2() / ds)
+        .ceil()
+        .as_uvec2()
+        .max(UVec2::splat(2));
+    let resized = lsize != post.lsize;
+    if resized {
+        post.lsize = lsize;
+    }
+    let mut fresh: [Option<Handle<Image>>; 3] = [None, None, None];
+    if resized {
+        for f in &mut fresh {
+            *f = Some(light_target(&mut images, lsize));
+        }
+        for (pc, mut target) in &mut pass_cams {
+            let i = match pc.0 {
+                EMIT_LAYER => 0,
+                BLUR_H_LAYER => 1,
+                _ => 2,
+            };
+            if let Some(h) = &fresh[i] {
+                *target = RenderTarget::Image(h.clone().into());
+            }
+        }
+        if let Some(mut m) = blurs.get_mut(&post.blur_h)
+            && let Some(h) = &fresh[0]
+        {
+            m.src = h.clone();
+        }
+        if let Some(mut m) = blurs.get_mut(&post.blur_v)
+            && let Some(h) = &fresh[1]
+        {
+            m.src = h.clone();
+        }
+    }
+
+    if let Some(mut m) = emits.get_mut(&post.emit) {
+        let o = origin - Vec2::splat(MARGIN as f32);
+        let n = lights.0.len().min(MAX_LIGHTS);
+        m.params.origin = Vec4::new(o.x, o.y, ds, n as f32);
+        for (i, l) in lights.0.iter().take(MAX_LIGHTS).enumerate() {
+            m.params.lights[2 * i] = l.cell.extend(0.0).extend(l.radius);
+            m.params.lights[2 * i + 1] = l.color.extend(1.0);
+        }
+    }
+    lights.0.clear();
+
+    if let Some(mut m) = posts.get_mut(&post.post) {
+        if post.world_rt.as_ref() != Some(&world_rt.handle) {
+            post.world_rt = Some(world_rt.handle.clone());
+            m.world = world_rt.handle.clone();
+        }
+        if let Some(h) = &fresh[2] {
+            m.light = h.clone();
+        }
+        m.params.target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
+        m.params.light.z = lsize.x as f32;
+        m.params.light.w = lsize.y as f32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::Cell;
+
+    #[test]
+    fn skyline_finds_first_blocker_per_column() {
+        let data = GameData::load().unwrap();
+        let blocks = rain_blockers(&data.set);
+        let id = |n: &str| data.set.materials.iter().find(|m| m.name == n).unwrap().id;
+        let (stone, water, smoke) = (id("Stone"), id("Water"), id("Smoke"));
+        assert!(blocks[usize::from(stone)] && blocks[usize::from(water)]);
+        assert!(!blocks[0] && !blocks[usize::from(smoke)]);
+        let (w, h) = (3u16, 4u16);
+        let mut cells = vec![Cell::default(); 12];
+        cells[2 * 3].mat = sim::MatId(stone); // column 0 roof at row 2
+        cells[3].mat = sim::MatId(smoke); // column 0 smoke at row 1 lets rain through
+        cells[3 + 1].mat = sim::MatId(water); // column 1 at row 1
+        let mut out = Vec::new();
+        skyline(&cells, w, h, &blocks, &mut out);
+        assert_eq!(out, vec![2, 1, 4]);
+    }
+}

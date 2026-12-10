@@ -20,6 +20,14 @@
 //! | `shot_at` | seconds before the screenshot | `2` |
 //! | `cast_at` | seconds: queue a full-ish cast of wand 1 for the active seat (headless shots) | none |
 //! | `aim_deg` | aim for `cast_at`, degrees (0 right, 90 up) | `45` |
+//! | `fx` | `0`: every C3 effect off (the C2 picture, for QA and low-end machines) | `1` |
+//! | `light` | `0`, `1`: emissive light + bloom pass (C3) | `1` |
+//! | `rain` | `0`, `1`: skyline-masked noir rain | `1` |
+//! | `vignette` | `0`, `1`: corner vignette | `1` |
+//! | `grain` | `0`, `1`: film grain (the Settings grain toggle) | `1` |
+//! | `juice` | `0`, `1`: particles, damage numbers, callouts, retreat countdown | `1` |
+//! | `shake` | `0`, `1`: trauma screen shake (reduced-motion setting) | `1` |
+//! | `hitstop` | `0`, `1`: 25–45 ms presentation hitstop on heavy hits | `1` |
 
 use bevy::prelude::*;
 
@@ -43,6 +51,44 @@ pub struct Config {
     pub shot_at: f32,
     pub cast_at: Option<f32>,
     pub aim_deg: f32,
+    pub fx: Fx,
+}
+
+/// C3 effect switches. Each defaults on; `fx=0` turns them all off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fx {
+    pub light: bool,
+    pub rain: bool,
+    pub vignette: bool,
+    pub grain: bool,
+    pub juice: bool,
+    pub shake: bool,
+    pub hitstop: bool,
+}
+
+impl Fx {
+    pub const ON: Fx = Fx {
+        light: true,
+        rain: true,
+        vignette: true,
+        grain: true,
+        juice: true,
+        shake: true,
+        hitstop: true,
+    };
+    pub const OFF: Fx = Fx {
+        light: false,
+        rain: false,
+        vignette: false,
+        grain: false,
+        juice: false,
+        shake: false,
+        hitstop: false,
+    };
+    /// Whether the post composite replaces the plain C2 blit.
+    pub fn post(self) -> bool {
+        self.light || self.rain || self.vignette || self.grain
+    }
 }
 
 impl Config {
@@ -63,6 +109,7 @@ impl Config {
             shot_at: 2.0,
             cast_at: None,
             aim_deg: 45.0,
+            fx: Fx::ON,
         };
         let on = |v: &str| v != "0";
         for (k, v) in options() {
@@ -82,6 +129,17 @@ impl Config {
                 "shot_at" => c.shot_at = v.parse().unwrap_or(c.shot_at),
                 "cast_at" => c.cast_at = v.parse().ok(),
                 "aim_deg" => c.aim_deg = v.parse().unwrap_or(c.aim_deg),
+                "fx" => {
+                    let keep = c.fx;
+                    c.fx = if on(&v) { keep } else { Fx::OFF };
+                }
+                "light" => c.fx.light = on(&v),
+                "rain" => c.fx.rain = on(&v),
+                "vignette" => c.fx.vignette = on(&v),
+                "grain" => c.fx.grain = on(&v),
+                "juice" => c.fx.juice = on(&v),
+                "shake" => c.fx.shake = on(&v),
+                "hitstop" => c.fx.hitstop = on(&v),
                 _ => warn!("unknown option {k}={v}"),
             }
         }
