@@ -15,7 +15,7 @@ declare -A allowed=(
   [ui]="sim content proto agent serde"
   [harness]="sim content proto agent ui audio serde_json net tokio reqwest"
   [relay]="proto net tokio axum"
-  [client]="sim content proto net agent ui audio bevy wasm-bindgen"
+  [client]="sim content proto net agent ui audio bevy wasm-bindgen serde_json"
 )
 
 meta=$(cargo metadata --no-deps --format-version 1 --offline 2>/dev/null || cargo metadata --no-deps --format-version 1)
