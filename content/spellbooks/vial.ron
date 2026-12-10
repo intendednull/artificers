@@ -1,0 +1,11 @@
+// Vial, the Mad Alchemist (CD §3.4). 15/28 pts. Medium.
+Spellbook(
+  name: "Vial",
+  wands: [
+    Wand(name: "Floor-Eater",     slots: [Bound("flask", Acid)]),                                                      // 2 pt / 15 m
+    Wand(name: "Miasma Canister", slots: [Plain("bouncy"), Plain("canister"), Plain("timed_fuse"), Bound("material_brush", ToxicGas)]), // 5 pt / 33 m
+    Wand(name: "Volatile Gel",    slots: [Bound("flask", Slime), Plain("on_impact"), Bound("flask", ArcaneFlux)]),     // 6 pt / 40 m
+    Wand(name: "Pilot Light",     slots: [Plain("bouncy"), Plain("spark_bolt")]),                                      // 2 pt / 15 m
+  ],
+  swift: "cleanse_splash",
+)

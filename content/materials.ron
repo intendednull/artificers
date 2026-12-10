@@ -1,0 +1,246 @@
+// Materials (tech §3.1, CD §2.1). Ids are stable (level PNG palette index = id) and dense 0..=27.
+//
+// Phase 1 ships 17 materials (CD §7): Air, Bedrock, Stone, Dirt, Wood, Metal, Ice, Gunpowder,
+// Water, Oil, Acid, Lava, Fire, Electricity + Ember, Smoke, Steam. The other 11 are here too,
+// because ids are dense and the Phase 1 spellbooks bind Brimstone, Slime, ArcaneFlux and ToxicGas
+// (CD §3.4). They have movement and colour data; their full reactions are Phase 2.
+//
+// Colours: UA §1.2 B (dark / mid / highlight; glow colour + strength %; alpha %).
+// Physics numbers marked TUNE(neon) are defaults; CD gives liquid densities only (x100). Phase 1
+// numbers follow A1's fixture-tested stub (sim::tables::Tables::phase1_stub, tests/ca/*.txt).
+// density: heavier displaces lighter. flow: liquid spread per tick. wind: 0 = ignores wind.
+// hardness: blast resistance vs blast power, 255 = indestructible.
+// glyph: shared by CA fixtures (tests/ca) and the LLM map (tech §5.2); digits are wizards.
+[
+  Material(
+    id: 0, name: "Air", glyph: ".",
+    phase: Gas,
+    render: (palette: [], alpha: 0),
+    obs: (priority: 0),
+  ),
+
+  // --- Solids --------------------------------------------------------------------------------
+  Material(
+    id: 1, name: "Bedrock", glyph: "B",
+    phase: Solid, density: 255, hardness: 255,
+    tags: [Anchor],
+    surface: Some((friction: 20, bounce: 0)),        // TUNE(neon)
+    render: (palette: ["#0F0D15", "#181422", "#262036"], edge: Runes),
+    obs: (priority: 2),
+  ),
+  Material(
+    id: 2, name: "Stone", glyph: "#",
+    phase: Solid, density: 255, hardness: 120,        // TUNE(neon) "high blast resistance"
+    tags: [Corrodible],
+    surface: Some((friction: 20, bounce: 0)),         // TUNE(neon)
+    render: (palette: ["#2B2E3B", "#3B3F50", "#52586E"], edge: Hard),
+    obs: (priority: 3),
+  ),
+  Material(
+    id: 3, name: "Dirt", glyph: "d",
+    phase: Solid, density: 255, hardness: 30,         // TUNE(neon) "easily blasted"
+    tags: [Corrodible, Soft],
+    surface: Some((friction: 22, bounce: 0)),         // TUNE(neon)
+    rubble: Sand,                                     // CD: breaks into falling Sand at blast rims
+    render: (palette: ["#362820", "#4A372B", "#614A3B"], edge: Soft),
+    obs: (priority: 3),
+  ),
+  Material(
+    id: 4, name: "Wood", glyph: "w",
+    phase: Solid, density: 255, hardness: 40,         // TUNE(neon)
+    tags: [Flammable, Corrodible, Soft],
+    surface: Some((friction: 20, bounce: 0)),         // TUNE(neon)
+    burn: Some((ticks: (150, 240), becomes: Ember, flame: 0.06, smoke: (Smoke, 0.03))), // TUNE(neon)
+    render: (palette: ["#472D1C", "#634028", "#805536"], edge: Hard, anim: Planks),
+    obs: (priority: 5),
+  ),
+  Material(
+    id: 5, name: "Metal", glyph: "m",
+    phase: Solid, density: 255, hardness: 200,        // TUNE(neon) "blast-resistant"
+    tags: [Conductive, Corrodible],
+    surface: Some((friction: 16, bounce: 0)),         // TUNE(neon)
+    render: (palette: ["#3C4148", "#5A5E63", "#8A7B64"], edge: Hard, anim: Glint),
+    obs: (priority: 5),
+  ),
+  Material(
+    id: 6, name: "Ice", glyph: "i",
+    phase: Solid, density: 255, hardness: 40,         // TUNE(neon)
+    tags: [Slippery, Meltable, Corrodible],
+    surface: Some((friction: 3, bounce: 0)),          // TUNE(neon) "low-friction slippery"
+    render: (palette: ["#5F8FA8", "#8CC2DC", "#CFEFFA"], alpha: 85, glow: "#6ED4F5", emissive: 15, edge: Hard, anim: Glint),
+    obs: (priority: 5),
+  ),
+  Material(
+    id: 7, name: "Crystal", glyph: "C",
+    phase: Solid, density: 255, hardness: 30,         // TUNE(neon) "fragile"
+    surface: Some((friction: 12, bounce: 10)),        // TUNE(neon)
+    render: (palette: ["#7A528F", "#BA8CE0", "#F3E6FF"], glow: "#D99BFF", emissive: 30, edge: Hard, anim: Facets),
+    obs: (priority: 6),
+  ),
+  Material(
+    id: 8, name: "BouncyShroom", glyph: "b",
+    phase: Solid, density: 255, hardness: 40,         // TUNE(neon)
+    tags: [Bouncy, Flammable],
+    surface: Some((friction: 20, bounce: 90)),        // TUNE(neon) "high restitution"
+    burn: Some((ticks: (120, 220), becomes: Ash, flame: 0.04, smoke: (Smoke, 0.04))), // TUNE(neon) "ignites under sustained heat"
+    render: (palette: ["#235252", "#369188", "#D658A4"], glow: "#4AE3C6", emissive: 25, edge: Soft, anim: Squash),
+    obs: (priority: 6),
+  ),
+
+  // --- Powders -------------------------------------------------------------------------------
+  Material(
+    id: 9, name: "Sand", glyph: ":",
+    phase: Powder, density: 160, hardness: 10,        // TUNE(neon)
+    tags: [Soft],
+    render: (palette: ["#7A6648", "#9E865F", "#BFA67A"], edge: Soft),
+    obs: (priority: 4),
+  ),
+  Material(
+    id: 10, name: "Gunpowder", glyph: "g",
+    phase: Powder, density: 150, hardness: 5,         // TUNE(neon)
+    tags: [Explosive],
+    render: (palette: ["#1C1B21", "#2A2830", "#45404E"], edge: Soft, anim: Glint),
+    obs: (priority: 9, hazard: Blast),
+  ),
+  Material(
+    id: 11, name: "Ember", glyph: "*",
+    phase: Powder, density: 140, wind: 3,             // TUNE(neon)
+    tags: [Igniter, Hazard],
+    aux: Lifetime(90, 200, Ash),                      // TUNE(neon) ticks; "cools into Ash"
+    stain: Some((kind: Burning, rate: 15)),           // TUNE(neon)
+    contact_damage: Some((hp_per_second: 6, kind: Burn)), // TUNE(neon)
+    render: (palette: ["#B83214", "#F06418", "#FFD059"], glow: "#FF6A1A", emissive: 75, anim: Flicker),
+    obs: (priority: 9, hazard: Burn),
+  ),
+  Material(
+    id: 12, name: "Snow", glyph: "n",
+    phase: Powder, density: 105, wind: 10,            // TUNE(neon) "drifts slightly in wind"
+    tags: [Meltable, Soft],
+    render: (palette: ["#A6B4C7", "#CFDCEB", "#F2F7FC"], edge: Soft),
+    obs: (priority: 4),
+  ),
+  Material(
+    id: 13, name: "Brimstone", glyph: "y",
+    phase: Powder, density: 150,                      // TUNE(neon)
+    burn: Some((ticks: (60, 120), becomes: Air, flame: 0.15, smoke: (ToxicGas, 0.12))), // TUNE(neon) "fierce sticky flames + ToxicGas"
+    render: (palette: ["#8C7719", "#C9B022", "#F5DF4D"], glow: "#E8D438", emissive: 35, anim: Haze),
+    obs: (priority: 8, hazard: Burn),
+  ),
+  Material(
+    id: 14, name: "Ash", glyph: ",",
+    phase: Powder, density: 110, wind: 10,            // TUNE(neon)
+    render: (palette: ["#444752", "#5D616E", "#7C808F"], edge: Soft),
+    obs: (priority: 1),
+  ),
+
+  // --- Liquids (density = CD specific gravity x 100) -----------------------------------------
+  Material(
+    id: 15, name: "Water", glyph: "~",
+    phase: Liquid, density: 100, flow: 6,             // flow TUNE(neon)
+    tags: [Conductive],
+    stain: Some((kind: Wet, rate: 10)),               // TUNE(neon)
+    render: (palette: ["#1A3B5C", "#285D8A", "#5BA4CF"], alpha: 78, anim: Meniscus),
+    obs: (priority: 6),
+  ),
+  Material(
+    id: 16, name: "Oil", glyph: "o",
+    phase: Liquid, density: 80, flow: 5,              // flow TUNE(neon)
+    tags: [Flammable, Slippery],
+    stain: Some((kind: Oiled, rate: 10)),             // TUNE(neon)
+    // TUNE(neon): CD says burning oil vents OilVapor; venting it next to its own flames would
+    // flash-chain every oil fire, so the smoke here is Smoke until that is designed.
+    burn: Some((ticks: (60, 120), becomes: Air, flame: 0.15, smoke: (Smoke, 0.05))),
+    render: (palette: ["#110D17", "#1E1729", "#38284D"], anim: Sheen),
+    obs: (priority: 7, hazard: Burn),
+  ),
+  Material(
+    id: 17, name: "Acid", glyph: "a",
+    phase: Liquid, density: 120, flow: 4,
+    tags: [Corrosive, Hazard],
+    aux: Budget(4),                                   // CD: "~3–4 solid cells per acid cell"
+    stain: Some((kind: Corroding, rate: 12)),
+    contact_damage: Some((hp_per_second: 4, kind: Corrode)), // TUNE(neon): CD says "4 HP/tick" (= 240/s); tech example uses 4/s
+    render: (palette: ["#3A8C18", "#6CE026", "#C7FF66"], glow: "#80FF33", emissive: 85, edge: Soft, anim: Bubble),
+    obs: (priority: 8, hazard: Corrode),
+  ),
+  Material(
+    id: 18, name: "Lava", glyph: "L",
+    phase: Liquid, density: 200, flow: 1,             // "viscous, slow-flowing"; flow TUNE(neon)
+    tags: [Igniter, Hazard],
+    stain: Some((kind: Burning, rate: 40)),           // TUNE(neon)
+    contact_damage: Some((hp_per_second: 30, kind: Burn)), // TUNE(neon) "heavy burn damage"
+    render: (palette: ["#A31B0B", "#E84C14", "#FFBF36"], glow: "#FF5514", emissive: 100, anim: Crust),
+    obs: (priority: 10, hazard: Burn),
+  ),
+  Material(
+    id: 19, name: "Slime", glyph: "l",
+    phase: Liquid, density: 140, flow: 1,             // "clings sluggishly"; flow TUNE(neon)
+    render: (palette: ["#3B6B2E", "#649E3C", "#A862C9"], glow: "#7BE048", emissive: 40, anim: Marble),
+    obs: (priority: 7),
+  ),
+  Material(
+    id: 20, name: "ArcaneFlux", glyph: "x",
+    phase: Liquid, density: 90, flow: 5,              // flow TUNE(neon)
+    render: (palette: ["#2B6CB8", "#46E0D8", "#D658FF"], glow: "#5CF2FF", emissive: 90, anim: Static),
+    obs: (priority: 8),
+  ),
+  Material(
+    id: 21, name: "HexOoze", glyph: "h",
+    phase: Liquid, density: 110, flow: 3,             // flow TUNE(neon)
+    render: (palette: ["#7A1F5C", "#C93898", "#FF85D4"], glow: "#F542B3", emissive: 80, anim: Bubble),
+    obs: (priority: 8),
+  ),
+
+  // --- Gases: Decay(p, on_expire), p = per-tick expiry chance, mean life 1/p ticks (60 = 1 s) --
+  Material(
+    id: 22, name: "Smoke", glyph: "s",
+    phase: Gas, density: 3, wind: 60,                 // TUNE(neon)
+    aux: Decay(0.00168, Air),                         // TUNE(neon) mean ~10 s
+    render: (palette: ["#1E2029", "#2E3240", "#43485C"], alpha: 55, anim: Wisp),
+    obs: (priority: 2),
+  ),
+  Material(
+    id: 23, name: "Steam", glyph: "^",
+    phase: Gas, density: 2, wind: 40,                 // "rises quickly"; TUNE(neon)
+    aux: Decay(0.0041, Air),                          // TUNE(neon) mean ~4 s
+    render: (palette: ["#8896AB", "#B8C7DB", "#E3EEFA"], alpha: 50, anim: Wisp),
+    obs: (priority: 2),
+  ),
+  Material(
+    id: 24, name: "ToxicGas", glyph: "t",
+    phase: Gas, density: 6, wind: 70,                 // "hovers mid-air, drifts with wind"; TUNE(neon)
+    tags: [Hazard],
+    aux: Decay(0.0004, Air),                          // TUNE(neon) mean ~42 s: must outlast a turn (CD "Bunker Buster")
+    render: (palette: ["#244F27", "#43943E", "#8CE063"], alpha: 60, glow: "#5EDB4F", emissive: 45, anim: Wisp),
+    obs: (priority: 8, hazard: Choke),
+  ),
+  Material(
+    id: 25, name: "OilVapor", glyph: "v",
+    phase: Gas, density: 4, wind: 60,                 // TUNE(neon)
+    tags: [Hazard],
+    aux: Decay(0.002, Air),                           // TUNE(neon) mean ~8 s
+    render: (palette: ["#473620", "#7A5C32", "#B88C4B"], alpha: 35, anim: Shimmer),
+    obs: (priority: 7, hazard: Blast),
+  ),
+
+  // --- Energy --------------------------------------------------------------------------------
+  Material(
+    id: 26, name: "Fire", glyph: "f",
+    phase: Energy, density: 1, wind: 30,              // TUNE(neon)
+    tags: [Igniter, Hazard],
+    aux: Lifetime(12, 30, Air),                       // TUNE(neon) "short-lived"
+    stain: Some((kind: Burning, rate: 25)),           // TUNE(neon)
+    contact_damage: Some((hp_per_second: 12, kind: Burn)), // TUNE(neon)
+    render: (palette: ["#CC2914", "#FF771A", "#FFF07A"], glow: "#FF8C24", emissive: 100, anim: Flicker),
+    obs: (priority: 10, hazard: Burn),
+  ),
+  Material(
+    id: 27, name: "Electricity", glyph: "e",
+    phase: Energy,
+    tags: [Hazard],
+    aux: Lifetime(4, 8, Air),                         // TUNE(neon) "transient pulse"
+    contact_damage: Some((hp_per_second: 60, kind: Shock)), // TUNE(neon)
+    render: (palette: ["#2EA8FF", "#99F0FF", "#FFFFFF"], glow: "#7DF2FF", emissive: 100, anim: Arc),
+    obs: (priority: 10, hazard: Shock),
+  ),
+]

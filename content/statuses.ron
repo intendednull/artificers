@@ -1,0 +1,15 @@
+// Wizard statuses (tech §3.3, CD §2.3). Phase 1: Wet, Oiled, Burning, Corroding.
+// Kinds without a row compile to an inert row (never lasts).
+// threshold: stain gauge 0..=100 at which the status takes hold. Duration in turns.
+// Behaviour not expressible as modifiers is code keyed off the kind (Wet extinguishes Burning;
+// Oiled + fire = Inferno +12 burst; Corroding 4 HP/tick while immersed is the Acid contact damage).
+[
+  Status(kind: Wet, threshold: 30, duration_turns: 2,               // threshold, duration TUNE(neon)
+         modifiers: [DamageTakenPct(kind: Burn, pct: -50), DamageTakenPct(kind: Shock, pct: 100)]),
+  Status(kind: Oiled, threshold: 30, duration_turns: 3,             // threshold, duration TUNE(neon)
+         modifiers: [MoveSpeedPct(15), DamageTakenPct(kind: Burn, pct: 100)]),
+  Status(kind: Burning, threshold: 40, duration_turns: 2,           // threshold TUNE(neon)
+         modifiers: [StartOfTurnDamage(10)]),
+  Status(kind: Corroding, threshold: 25, duration_turns: 1,         // threshold, duration TUNE(neon)
+         modifiers: [StartOfTurnDamage(8)]),
+]
