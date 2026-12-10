@@ -442,6 +442,19 @@ fn options(
         } else {
             "not enough mana".into()
         };
+        if matches!(detail, Detail::Brief) {
+            // Brief: the ballistics are already in the JSON `wands` above; keep this line short so
+            // the brief printout stays within its token target (tech §5.2).
+            let _ = writeln!(
+                s,
+                "  wand {}: {} ({}), {} mana, {state}",
+                w.slot,
+                w.modules.join(" + "),
+                w.delivery,
+                w.mana
+            );
+            continue;
+        }
         let _ = writeln!(
             s,
             "  wand {}: {} ({}), {} mana, {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
