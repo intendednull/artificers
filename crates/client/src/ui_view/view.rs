@@ -320,6 +320,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         TextColor(t.brass_bright),
                         Node {
                             margin: UiRect::right(Val::Px(16.0)),
+                            flex_shrink: 0.0,
                             ..default()
                         },
                     ));
@@ -725,6 +726,8 @@ fn button_like<'a>(
             UiRect::axes(Val::Px(10.0), Val::Px(5.0))
         },
         border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
+        // Buttons keep their one-line label; read-outs and badges are what wrap in a full row.
+        flex_shrink: 0.0,
         ..default()
     };
     if card {
