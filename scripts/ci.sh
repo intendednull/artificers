@@ -5,6 +5,9 @@
 #   scripts/ci.sh                    full run
 #   CI_WEB_RELEASE=1 scripts/ci.sh   wasm client with the shipped [profile.web] (slow: fat LTO)
 #   CI_JOBS=4 scripts/ci.sh          cargo parallelism (default 8; shared box, keep load < ~12)
+#   CI_HEADLESS=1 scripts/ci.sh      skip everything that builds Bevy (native client clippy, trunk):
+#                                    the default for tracks that don't touch `client`; the PM runs
+#                                    the full CI at merge time
 #
 # Steps: fmt, dependency table, wasm-bindgen pin, clippy -D warnings (workspace incl. native
 # client, plus optional harness/net features), nextest + doctests on the headless crates, wasm
@@ -12,14 +15,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [[ -z ${IN_NIX_SHELL:-} ]] || ! command -v trunk >/dev/null; then
-  exec nix develop --command "$0" "$@"
+need=trunk shell=
+[[ -n ${CI_HEADLESS:-} ]] && need=wasmtime shell=.#headless
+if [[ -z ${IN_NIX_SHELL:-} ]] || ! command -v "$need" >/dev/null; then
+  exec nix develop $shell --command "$0" "$@"
 fi
 
 export CARGO_BUILD_JOBS=${CI_JOBS:-8}
 # No network update check from trunk; the toolchain is pinned by the flake.
 export TRUNK_SKIP_VERSION_CHECK=true
-HEADLESS=(-p sim -p content -p proto -p net -p agent -p ui -p harness -p relay)
+HEADLESS=(-p sim -p content -p proto -p net -p agent -p ui -p harness -p relay -p audio)
 
 step() { printf '\n=== %s\n' "$*"; }
 load=$(cut -d' ' -f1 /proc/loadavg)
@@ -34,24 +39,32 @@ cargo fmt --all --check
 step "dependency table (tech §1)"
 scripts/check-deps.sh
 
-step "wasm-bindgen pin (tech §6)"
-scripts/check-wasm-bindgen.sh
+if [[ -n ${CI_HEADLESS:-} ]]; then
+  step "clippy -D warnings (headless crates; CI_HEADLESS skips client and trunk)"
+  cargo clippy "${HEADLESS[@]}" -p audio --all-targets -- -D warnings
+  cargo clippy -p harness -p net --all-features --all-targets -- -D warnings
+else
+  step "wasm-bindgen pin (tech §6)"
+  scripts/check-wasm-bindgen.sh
 
-step "clippy -D warnings (workspace, native client included)"
-cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p harness -p net --all-features --all-targets -- -D warnings
+  step "clippy -D warnings (workspace, native client included)"
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo clippy -p harness -p net --all-features --all-targets -- -D warnings
+fi
 
 step "tests (headless crates)"
 cargo nextest run "${HEADLESS[@]}"
 cargo test --doc "${HEADLESS[@]}"
 
-step "wasm client (trunk)"
-if [[ -n ${CI_WEB_RELEASE:-} ]]; then
-  trunk build --release --cargo-profile web
-else
-  trunk build
+if [[ -z ${CI_HEADLESS:-} ]]; then
+  step "wasm client (trunk)"
+  if [[ -n ${CI_WEB_RELEASE:-} ]]; then
+    trunk build --release --cargo-profile web
+  else
+    trunk build
+  fi
+  ls -l dist/*.wasm
 fi
-ls -l dist/*.wasm
 
 step "INV-2: native vs wasm32-wasip1 (wasmtime)"
 cargo build -q -p harness --bin sp
