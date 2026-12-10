@@ -4,6 +4,12 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **Lead decision (evening):** http://127.0.0.1:8090/ presented to the operator as a **verified playable
+  local prototype** (P3a/P3b polish ongoing). Lead submitted `docs/deploy/gate-request.md` to the Concierge
+  for async review. **Zero Fly commands until the operator OKs AND Integration 2 has merged.** Sequence:
+  land P3a + P3b → refresh the :8090 build → Integration 2 (relay rooms via WsWeb, P2P fallback, `sp join`
+  LLM seat, Suite B on the real relay). Leave `gate-request.md` alone unless Integration 2 changes a deploy
+  detail.
 - Design phase complete: `tech-architecture.md` v1.1 (Fable), `creative-design.md` +
   `ui-and-audio-spec.md` (Neon).
 - Open between Fable and Neon (non-blocking): tech §8 N11 (relay is the primary transport, P2P
