@@ -15,6 +15,8 @@
 //! (`sp run`, `sp observe`).
 
 pub mod arena;
+pub mod matchcmd;
+pub mod matchdir;
 pub mod play;
 pub mod replay;
 
