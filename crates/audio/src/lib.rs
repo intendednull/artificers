@@ -44,10 +44,10 @@ use serde::{Deserialize, Serialize};
 use sim::{Outcome, SimEvent, TeamId, TickStats, TurnPhase};
 
 pub use config::{
-    Ambience, ClassPlay, ClassRule, ConfigError, DirectorConfig, Duck, EventKey, EventRule, Patch,
-    Retreat, db_to_milli,
+    Ambience, ClassPlay, ClassRule, ConfigError, DirectorConfig, Duck, EventKey, EventRule, Music,
+    Patch, Retreat, Space, Swell, db_to_milli,
 };
-use config::{CClass, Compiled, PatchIx};
+use config::{CClass, Compiled, PatchIx, SLOTS};
 
 /// Mix buses (UA §2.1). `Master` scales the other two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -89,6 +89,11 @@ pub enum AudioCommand {
         pan: i16,
         /// Held until [`AudioCommand::Stop`]; otherwise the patch's envelope ends it.
         looping: bool,
+        /// Patch variant: the `MatId` under a footstep or landing, so the backend can retune
+        /// the patch per material.
+        variant: Option<u8>,
+        /// Transposition in semitones (the sudden-death ostinato's climb).
+        semitones: u8,
     },
     /// Change a playing loop.
     Param {
@@ -104,7 +109,8 @@ pub enum AudioCommand {
         bus: Bus,
         level: u16,
     },
-    /// `transpose` is in semitones above the base (sudden-death climb).
+    /// The score's state, for telemetry and QA. The director itself plays the state's loops
+    /// and stings as ordinary voices; a backend needs no music logic.
     Music {
         state: MusicState,
         transpose: u8,
@@ -255,6 +261,8 @@ struct LoopVoice {
     voice: VoiceId,
     gain: u16,
     pan: i16,
+    /// Last known column, for attenuation while fading with no centroid.
+    x: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -292,8 +300,8 @@ pub struct AudioDirector {
 
     voices: BTreeMap<VoiceId, Voice>,
     last_start: BTreeMap<PatchIx, u64>,
-    loops: [Option<LoopVoice>; TickStats::CLASSES],
-    acc: [ClassAcc; TickStats::CLASSES],
+    loops: [Option<LoopVoice>; SLOTS],
+    acc: [ClassAcc; SLOTS],
 
     view: View,
     settings: Settings,
@@ -301,13 +309,19 @@ pub struct AudioDirector {
     /// `(ambience gain per mille, until frame)`.
     duck: Option<(u16, u64)>,
 
-    bed: Option<(VoiceId, u16)>,
+    /// Started bed voices and their current gain.
+    beds: Vec<(VoiceId, u16)>,
     music: (MusicState, u8),
     local_team: Option<TeamId>,
     retreat_ticks: u32,
     retreat: Option<RetreatClock>,
     sudden_death_round: Option<u16>,
     kos_this_turn: u16,
+    /// Music loops playing: patch, voice, transposition.
+    music_loops: Vec<(PatchIx, VoiceId, u8)>,
+    /// Frame of the next menu swell, and the swell sequence state.
+    swell_at: Option<u64>,
+    swell_seq: u32,
 }
 
 impl AudioDirector {
@@ -325,19 +339,22 @@ impl AudioDirector {
             stats: DirectorStats::default(),
             voices: BTreeMap::new(),
             last_start: BTreeMap::new(),
-            loops: [None; TickStats::CLASSES],
-            acc: [ClassAcc::default(); TickStats::CLASSES],
+            loops: [None; SLOTS],
+            acc: [ClassAcc::default(); SLOTS],
             view: View::default(),
             settings: Settings::default(),
             sent_bus: [None; 3],
             duck: None,
-            bed: None,
+            beds: Vec::new(),
             music: (MusicState::Silent, 0),
             local_team: None,
             retreat_ticks: 180,
             retreat: None,
             sudden_death_round: None,
             kos_this_turn: 0,
+            music_loops: Vec::new(),
+            swell_at: None,
+            swell_seq: 0,
         })
     }
 
@@ -380,7 +397,8 @@ impl AudioDirector {
         for e in events {
             self.event(e);
         }
-        for (i, s) in stats.classes.iter().enumerate() {
+        let slots = stats.classes.iter().chain(core::iter::once(&stats.hover));
+        for (i, s) in slots.enumerate() {
             match self.cfg.classes[i] {
                 Some(CClass::Loop { .. }) => {
                     let a = &mut self.acc[i];
@@ -390,7 +408,7 @@ impl AudioDirector {
                 }
                 Some(CClass::Burst { patch, min_count }) if s.count >= min_count => {
                     let x = centroid(u64::from(s.count), s.x_sum);
-                    self.trigger(patch, x);
+                    self.trigger(patch, x, None);
                 }
                 _ => {}
             }
@@ -401,7 +419,7 @@ impl AudioDirector {
     pub fn cue(&mut self, cue: &Cue) {
         match cue {
             Cue::Ui(name) => match self.cfg.patch(name) {
-                Some(ix) => self.trigger(ix, None),
+                Some(ix) => self.trigger(ix, None, None),
                 None => self.stats.unknown_cue += 1,
             },
             Cue::Menu => {
@@ -429,6 +447,14 @@ impl AudioDirector {
         self.view = view;
         self.update_loops();
         self.update_bed();
+        if let Some(at) = self.swell_at
+            && self.now >= at
+            && self.music.0 == MusicState::Menu
+            && let Some((p, _, _)) = self.cfg.music.as_ref().and_then(|m| m.swell)
+        {
+            self.trigger(p, None, None);
+            self.schedule_swell();
+        }
         if let Some((_, until)) = self.duck
             && self.now >= until
         {
@@ -443,6 +469,7 @@ impl AudioDirector {
     // -----------------------------------------------------------------------------------------
 
     fn event(&mut self, e: &SimEvent) {
+        let mut variant = None;
         let (key, x) = match e {
             SimEvent::PhaseChanged { phase, round, .. } => {
                 self.phase_changed(*phase, *round);
@@ -475,8 +502,14 @@ impl AudioDirector {
                 (EventKey::Knockout, Some(at.x))
             }
             SimEvent::RingOut { at, .. } => (EventKey::RingOut, Some(at.x)),
-            // Footsteps by material and landings: not voiced yet (backlog, track G).
-            SimEvent::Footstep { .. } | SimEvent::Landed { .. } => return,
+            SimEvent::Footstep { mat, at, .. } => {
+                variant = Some(mat.0);
+                (EventKey::Footstep, Some(at.x))
+            }
+            SimEvent::Landed { mat, at, .. } => {
+                variant = Some(mat.0);
+                (EventKey::Landed, Some(at.x))
+            }
             SimEvent::SuddenDeath { round } => {
                 self.sudden_death_round = Some(*round);
                 self.set_music(MusicState::SuddenDeath, 0);
@@ -498,17 +531,21 @@ impl AudioDirector {
                 (EventKey::MatchEnded, None)
             }
         };
-        self.fire(key, x);
+        self.fire_variant(key, x, variant);
     }
 
     /// Triggers every patch mapped to `key`, in authoring order.
     fn fire(&mut self, key: EventKey, x: Option<i32>) {
+        self.fire_variant(key, x, None);
+    }
+
+    fn fire_variant(&mut self, key: EventKey, x: Option<i32>, variant: Option<u8>) {
         let mut i = self.cfg.events.partition_point(|&(k, _)| k < key);
         while let Some(&(k, patch)) = self.cfg.events.get(i) {
             if k != key {
                 break;
             }
-            self.trigger(patch, x);
+            self.trigger(patch, x, variant);
             i += 1;
         }
     }
@@ -569,7 +606,7 @@ impl AudioDirector {
             return;
         };
         if clock.elapsed >= clock.next {
-            self.trigger(r.tick, None);
+            self.trigger(r.tick, None, None);
             let remaining = self.retreat_ticks.saturating_sub(clock.elapsed);
             let step = if remaining <= u32::from(r.final_window) {
                 r.final_interval
@@ -583,10 +620,71 @@ impl AudioDirector {
     }
 
     fn set_music(&mut self, state: MusicState, transpose: u8) {
-        if self.music != (state, transpose) {
-            self.music = (state, transpose);
-            self.out.push(AudioCommand::Music { state, transpose });
+        if self.music == (state, transpose) {
+            return;
         }
+        let entering = self.music.0 != state;
+        self.music = (state, transpose);
+        self.out.push(AudioCommand::Music { state, transpose });
+        let Some(m) = self.cfg.music.clone() else {
+            return;
+        };
+        let want: &[PatchIx] = match state {
+            MusicState::Menu => &m.menu,
+            MusicState::Match => &m.in_match,
+            MusicState::SuddenDeath => &m.sudden_death,
+            MusicState::Silent | MusicState::Victory | MusicState::Defeat => &[],
+        };
+        let semis = |p: PatchIx| {
+            if m.transposed.contains(&p) {
+                transpose
+            } else {
+                0
+            }
+        };
+        // Stop loops leaving the state, or whose transposition changed.
+        let mut keep = Vec::new();
+        for (p, v, t) in core::mem::take(&mut self.music_loops) {
+            if want.contains(&p) && t == semis(p) {
+                keep.push((p, v, t));
+            } else {
+                self.out.push(AudioCommand::Stop { voice: v });
+            }
+        }
+        self.music_loops = keep;
+        for &p in want {
+            if !self.music_loops.iter().any(|&(q, _, _)| q == p) {
+                let t = semis(p);
+                let v = self.start_loop_semis(p, self.patch_gain(p), t);
+                self.music_loops.push((p, v, t));
+            }
+        }
+        if entering {
+            let sting = match state {
+                MusicState::Victory => m.victory,
+                MusicState::Defeat => m.defeat,
+                _ => None,
+            };
+            if let Some(p) = sting {
+                self.trigger(p, None, None);
+            }
+            self.swell_at = None;
+            if state == MusicState::Menu {
+                self.schedule_swell();
+            }
+        }
+    }
+
+    /// Next menu swell: a fixed, well-spread walk through `every` (no randomness, so the
+    /// command log stays deterministic).
+    fn schedule_swell(&mut self) {
+        let Some((_, lo, hi)) = self.cfg.music.as_ref().and_then(|m| m.swell) else {
+            return;
+        };
+        self.swell_seq = self.swell_seq.wrapping_add(1);
+        let span = u32::from(hi - lo) + 1;
+        let step = (self.swell_seq.wrapping_mul(2_654_435_761) >> 7) % span;
+        self.swell_at = Some(self.now + u64::from(lo) + u64::from(step));
     }
 
     fn patch_gain(&self, p: PatchIx) -> u16 {
@@ -604,6 +702,37 @@ impl AudioDirector {
         p.clamp(-PAN_MAX, PAN_MAX) as i16
     }
 
+    /// Distance attenuation of a sound at column `x`, per mille (`Space`). Unpositioned sounds
+    /// (UI, stings, music) are never attenuated. Linear in amplitude between the dB endpoints.
+    fn spatial(&self, x: Option<i32>) -> u16 {
+        let Some(x) = x else { return 1000 };
+        let sp = self.cfg.space;
+        let w = i64::from(self.view.width);
+        if w == 0 {
+            return 1000;
+        }
+        let lerp = |from: i64, to: i64, t: i64, span: i64| from + (to - from) * t / span;
+        let (near, far) = (i64::from(sp.zoom_near), i64::from(sp.zoom_far));
+        let zoom = if w <= near {
+            1000
+        } else if w >= far {
+            i64::from(sp.zoom_gain)
+        } else {
+            lerp(1000, i64::from(sp.zoom_gain), w - near, far - near)
+        };
+        // On screen within w/2 of the centre; full roll-off at w.
+        let d = (i64::from(x) - i64::from(self.view.x)).abs();
+        let half = (w / 2).max(1);
+        let off = if d <= half {
+            1000
+        } else if d >= w {
+            i64::from(sp.offscreen_gain)
+        } else {
+            lerp(1000, i64::from(sp.offscreen_gain), d - half, w - half)
+        };
+        (zoom * off / 1000) as u16
+    }
+
     fn alloc_voice(&mut self) -> VoiceId {
         let v = VoiceId(self.next_voice);
         self.next_voice = self.next_voice.wrapping_add(1);
@@ -611,6 +740,14 @@ impl AudioDirector {
     }
 
     fn start_loop(&mut self, patch: PatchIx, gain: u16, pan: i16) -> VoiceId {
+        self.start_loop_at(patch, gain, pan, 0)
+    }
+
+    fn start_loop_semis(&mut self, patch: PatchIx, gain: u16, semitones: u8) -> VoiceId {
+        self.start_loop_at(patch, gain, 0, semitones)
+    }
+
+    fn start_loop_at(&mut self, patch: PatchIx, gain: u16, pan: i16, semitones: u8) -> VoiceId {
         let voice = self.alloc_voice();
         let p = &self.cfg.patches[usize::from(patch)];
         self.out.push(AudioCommand::Play {
@@ -620,12 +757,14 @@ impl AudioDirector {
             gain,
             pan,
             looping: true,
+            variant: None,
+            semitones,
         });
         voice
     }
 
     /// Starts a one-shot of `patch` at column `x`, applying mute, gap, caps and stealing.
-    fn trigger(&mut self, patch: PatchIx, x: Option<i32>) {
+    fn trigger(&mut self, patch: PatchIx, x: Option<i32>, variant: Option<u8>) {
         let now = self.now;
         if self.settings.muted {
             self.stats.dropped_muted += 1;
@@ -689,9 +828,11 @@ impl AudioDirector {
             voice,
             patch: p.name.clone(),
             bus: p.bus,
-            gain: p.gain,
+            gain: (u32::from(p.gain) * u32::from(self.spatial(x)) / 1000) as u16,
             pan: self.pan(x),
             looping: false,
+            variant,
+            semitones: 0,
         };
         let duck = p.duck;
         self.out.push(cmd);
@@ -714,7 +855,7 @@ impl AudioDirector {
     }
 
     fn update_loops(&mut self) {
-        for i in 0..TickStats::CLASSES {
+        for i in 0..SLOTS {
             let Some(CClass::Loop {
                 patch,
                 full,
@@ -731,14 +872,24 @@ impl AudioDirector {
             }
             let avg = acc.count / u64::from(acc.ticks);
             let level = (avg.saturating_mul(1000) / u64::from(full)).min(1000);
-            let target = (level * u64::from(self.patch_gain(patch)) / 1000) as u16;
             let x = centroid(acc.count, acc.x_sum);
+            // An empty tick has no centroid: attenuate as last heard while fading.
+            let at = x.or(self.loops[i].map(|l| l.x));
+            let target = (level * u64::from(self.patch_gain(patch)) / 1000
+                * u64::from(self.spatial(at))
+                / 1000) as u16;
             match self.loops[i] {
                 None if target > 0 => {
                     let gain = target.min(attack);
                     let pan = self.pan(x);
                     let voice = self.start_loop(patch, gain, pan);
-                    self.loops[i] = Some(LoopVoice { voice, gain, pan });
+                    let x = x.unwrap_or(self.view.x);
+                    self.loops[i] = Some(LoopVoice {
+                        voice,
+                        gain,
+                        pan,
+                        x,
+                    });
                 }
                 None => {}
                 Some(mut lv) => {
@@ -761,6 +912,7 @@ impl AudioDirector {
                     {
                         lv.gain = gain;
                         lv.pan = pan;
+                        lv.x = at.unwrap_or(lv.x);
                         self.out.push(AudioCommand::Param {
                             voice: lv.voice,
                             gain,
@@ -774,29 +926,31 @@ impl AudioDirector {
     }
 
     fn update_bed(&mut self) {
-        let Some((bed, muffle)) = self.cfg.ambience else {
+        let Some((beds, muffle)) = self.cfg.ambience.clone() else {
             return;
         };
-        let base = self.patch_gain(bed);
-        let gain = if self.view.underground {
-            (u32::from(base) * u32::from(muffle) / 1000) as u16
-        } else {
-            base
-        };
-        match self.bed {
-            None => {
-                let v = self.start_loop(bed, gain, 0);
-                self.bed = Some((v, gain));
+        for (i, bed) in beds.into_iter().enumerate() {
+            let base = self.patch_gain(bed);
+            let gain = if self.view.underground {
+                (u32::from(base) * u32::from(muffle) / 1000) as u16
+            } else {
+                base
+            };
+            match self.beds.get(i).copied() {
+                None => {
+                    let v = self.start_loop(bed, gain, 0);
+                    self.beds.push((v, gain));
+                }
+                Some((v, g)) if g != gain => {
+                    self.out.push(AudioCommand::Param {
+                        voice: v,
+                        gain,
+                        pan: 0,
+                    });
+                    self.beds[i] = (v, gain);
+                }
+                Some(_) => {}
             }
-            Some((v, g)) if g != gain => {
-                self.out.push(AudioCommand::Param {
-                    voice: v,
-                    gain,
-                    pan: 0,
-                });
-                self.bed = Some((v, gain));
-            }
-            Some(_) => {}
         }
     }
 

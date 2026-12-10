@@ -48,6 +48,9 @@ pub struct SimClock {
     /// and cell uploads freeze, juice pauses) while the sim keeps ticking on schedule; the
     /// held changes land on the first frame after. Never touches the sim or its clock.
     pub hold: f32,
+    /// Every sim tick applied this frame, in order: its stats and events (audio director,
+    /// cosmetics). Cleared at the start of each frame's tick loop.
+    pub frame_ticks: Vec<(sim::TickStats, Vec<SimEvent>)>,
 }
 
 /// What the world shows this frame: views copied once per frame from the source.
@@ -185,6 +188,7 @@ fn tick_world(
     clock.frame_events.clear();
     let dt = time.delta_secs();
     clock.hold = (clock.hold - dt).max(0.0);
+    clock.frame_ticks.clear();
     match &mut *source {
         WorldSource::Sim { sim, .. } => {
             clock.acc = (clock.acc + dt).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
@@ -212,6 +216,7 @@ fn tick_world(
                     }
                 }
                 clock.frame_events.extend_from_slice(&clock.events);
+                clock.frame_ticks.push((*sim.stats(), clock.events.clone()));
                 clock.acc -= 1.0 / TICK_HZ;
                 clock.ticks_last_frame += 1;
             }

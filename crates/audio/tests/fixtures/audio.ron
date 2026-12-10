@@ -64,7 +64,7 @@ Audio(
             (class: "warp", play: Burst(patch: "warp")),
         ],
         retreat: (tick: "retreat_tick", pulse: "retreat_pulse"),
-        ambience: (bed: "rain", underground_db: -4.0),
+        ambience: (beds: ["rain"], underground_db: -4.0),
     ),
     patches: [
         Patch(name: "gunpowder", layers: [Sine(from: 130, to: 32, secs: 0.35)]),

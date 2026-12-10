@@ -149,7 +149,18 @@ impl EventLog {
                     .statuses
                     .get(usize::from(status))
                     .map_or_else(|| format!("status {status}"), |s| format!("{:?}", s.kind));
-                self.line(format!("T{t} {} is now {name}", wizard_label(wizard)));
+                // A gauge hovering at its threshold re-applies every tick: say it once a turn.
+                let text = format!("T{t} {} is now {name}", wizard_label(wizard));
+                let turn = self.turn;
+                if !self
+                    .entries
+                    .iter()
+                    .rev()
+                    .take_while(|e| e.turn == turn)
+                    .any(|e| e.text == text)
+                {
+                    self.line(text);
+                }
             }
             SimEvent::Knockout { wizard, at } => {
                 self.line(format!(

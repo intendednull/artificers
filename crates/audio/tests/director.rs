@@ -706,3 +706,261 @@ fn resolves_classes_from_sim_tables() {
         Err(ConfigError::UnknownClass(_))
     ));
 }
+
+// ------------------------------------------------------------------------------------- G2 additions
+
+/// The fixture plus footsteps, hover and a second bed, as the shipped data binds them.
+fn movement_config() -> DirectorConfig {
+    let mut cfg = config();
+    cfg.patches.push(audio::Patch {
+        name: "footstep".into(),
+        bus: Bus::Sfx,
+        max_voices: 3,
+        priority: 40,
+        gain_db: 0.0,
+        len: 3,
+        min_gap: 4,
+        duck: None,
+    });
+    for name in ["hover", "cellar_wind"] {
+        let mut p = cfg.patches[0].clone();
+        p.name = name.into();
+        cfg.patches.push(p);
+    }
+    for on in [audio::EventKey::Footstep, audio::EventKey::Landed] {
+        cfg.events.push(audio::EventRule {
+            on,
+            patch: "footstep".into(),
+        });
+    }
+    cfg.hover = Some(audio::ClassPlay::Loop {
+        patch: "hover".into(),
+        full: 1,
+        attack: 1000,
+        release: 100,
+    });
+    cfg.ambience
+        .as_mut()
+        .unwrap()
+        .beds
+        .push("cellar_wind".into());
+    cfg
+}
+
+#[test]
+fn footsteps_and_landings_carry_the_material() {
+    let mut d = AudioDirector::new(&movement_config(), &CLASSES).unwrap();
+    let mut b = NullBackend::default();
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::Footstep {
+            wizard: WizardId(0),
+            mat: sim::MatId(15),
+            at: Px { x: 256, y: 0 },
+        }],
+    );
+    for _ in 0..4 {
+        d.frame(VIEW);
+    }
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::Landed {
+            wizard: WizardId(0),
+            mat: sim::MatId(2),
+            at: Px { x: 256, y: 0 },
+            speed: 900,
+        }],
+    );
+    d.drain(&mut b);
+    let variants: Vec<Option<u8>> = b
+        .log
+        .iter()
+        .filter_map(|c| match c {
+            AudioCommand::Play { patch, variant, .. } if patch == "footstep" => Some(*variant),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(variants, vec![Some(15), Some(2)]);
+}
+
+#[test]
+fn hover_loop_follows_hovering_wizards() {
+    let mut r = Rig::new();
+    r.d = AudioDirector::new(&movement_config(), &CLASSES).unwrap();
+    let mut s = TickStats::default();
+    s.hover.count = 1;
+    s.hover.x_sum = 256;
+    let on = r.tick(&s, &[]);
+    assert_eq!(plays(&on, "hover").len(), 1);
+    assert!(r.b.live_loops().contains(&"hover"));
+    // Stops hovering: fades at 100/frame and stops.
+    for _ in 0..10 {
+        r.idle();
+    }
+    assert!(!r.b.live_loops().contains(&"hover"));
+    assert_eq!(r.b.live_loops(), vec!["rain", "cellar_wind"]);
+}
+
+#[test]
+fn both_beds_muffle_underground() {
+    let mut r = Rig::new();
+    r.d = AudioDirector::new(&movement_config(), &CLASSES).unwrap();
+    r.idle();
+    r.d.frame(View {
+        underground: true,
+        ..VIEW
+    });
+    let cmds = r.flush();
+    let params = cmds
+        .iter()
+        .filter(|c| matches!(c, AudioCommand::Param { .. }))
+        .count();
+    assert_eq!(params, 2, "{cmds:?}");
+}
+
+/// Neon's ruling: 0 dB at view width <= 512, linear to -4 dB at >= 1024; on screen 0 dB,
+/// linear to -6 dB at one view width off-centre, held there (never muted).
+#[test]
+fn zoom_and_offscreen_attenuation() {
+    let gain_at = |width: u16, x: i32| {
+        let mut cfg = config();
+        cfg.events.push(audio::EventRule {
+            on: audio::EventKey::Damage(DamageKind::Impact),
+            patch: "bounce".into(),
+        });
+        let mut d = AudioDirector::new(&cfg, &CLASSES).unwrap();
+        d.frame(View {
+            x: 0,
+            width,
+            underground: false,
+        });
+        d.sim_tick(
+            &TickStats::default(),
+            &[SimEvent::Damage {
+                wizard: WizardId(0),
+                amount: 1,
+                kind: DamageKind::Impact,
+                at: Px { x, y: 0 },
+            }],
+        );
+        let mut b = NullBackend::default();
+        d.drain(&mut b);
+        b.log
+            .iter()
+            .find_map(|c| match c {
+                AudioCommand::Play { patch, gain, .. } if patch == "bounce" => Some(*gain),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // Zoom, sound at the centre.
+    assert_eq!(gain_at(400, 0), 1000);
+    assert_eq!(gain_at(512, 0), 1000);
+    assert_eq!(gain_at(768, 0), 816); // halfway between 1000 and 631 (-4 dB)
+    assert_eq!(gain_at(1024, 0), 631);
+    assert_eq!(gain_at(2000, 0), 631);
+    // Off-screen, at width 512 (no zoom loss).
+    assert_eq!(gain_at(512, 256), 1000); // screen edge
+    assert_eq!(gain_at(512, -384), 751); // halfway to one width: (1000 + 501) / 2
+    assert_eq!(gain_at(512, 512), 501); // -6 dB
+    assert_eq!(gain_at(512, 50_000), 501); // held, never muted
+    // Both: -4 dB · -6 dB.
+    assert_eq!(gain_at(1024, 1024), 316);
+}
+
+fn music_config() -> DirectorConfig {
+    let mut cfg = config();
+    for name in [
+        "drone_menu",
+        "match_pulse",
+        "sd_bed",
+        "chord_swell",
+        "sting_victory",
+        "sting_defeat",
+    ] {
+        let mut p = cfg.patches[0].clone();
+        p.name = name.into();
+        p.bus = Bus::Ambience;
+        p.len = 120;
+        cfg.patches.push(p);
+    }
+    cfg.music = Some(audio::Music {
+        menu: vec!["drone_menu".into()],
+        in_match: vec!["match_pulse".into()],
+        sudden_death: vec!["match_pulse".into(), "sd_bed".into()],
+        victory: Some("sting_victory".into()),
+        defeat: Some("sting_defeat".into()),
+        transposed: vec!["sd_bed".into()],
+        swell: Some(audio::Swell {
+            patch: "chord_swell".into(),
+            every: (480, 720),
+        }),
+    });
+    cfg
+}
+
+fn semis_of(cmds: &[AudioCommand], patch: &str) -> Vec<u8> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            AudioCommand::Play {
+                patch: p,
+                semitones,
+                ..
+            } if p == patch => Some(*semitones),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The director, not the backend, plays the score: loops per state, stings, the swell.
+#[test]
+fn music_states_play_their_loops_and_stings() {
+    let mut r = Rig::new();
+    r.d = AudioDirector::new(&music_config(), &CLASSES).unwrap();
+    r.cue(Cue::Menu);
+    r.idle();
+    assert_eq!(r.b.live_loops(), vec!["drone_menu", "rain"]);
+    // Swells every 8–12 s while in the menu, never closer than 480 frames.
+    let mut swells = Vec::new();
+    for f in 0..3000u32 {
+        if !plays(&r.idle(), "chord_swell").is_empty() {
+            swells.push(f);
+        }
+    }
+    assert!(swells.len() >= 4, "{swells:?}");
+    assert!(
+        swells
+            .windows(2)
+            .all(|w| (480..=721).contains(&(w[1] - w[0]))),
+        "{swells:?}"
+    );
+
+    r.cue(Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+    });
+    assert_eq!(r.b.live_loops(), vec!["rain", "match_pulse"]);
+    for _ in 0..800 {
+        assert!(
+            plays(&r.idle(), "chord_swell").is_empty(),
+            "no swell in a match"
+        );
+    }
+    let sd = r.tick(&TickStats::default(), &[SimEvent::SuddenDeath { round: 8 }]);
+    assert_eq!(semis_of(&sd, "sd_bed"), vec![0]);
+    assert_eq!(r.b.live_loops(), vec!["rain", "match_pulse", "sd_bed"]);
+    // Climb: sd_bed restarts a half step up; match_pulse is untouched.
+    let up = r.tick(&TickStats::default(), &[phase(TurnPhase::TurnIntro, 10)]);
+    assert_eq!(semis_of(&up, "sd_bed"), vec![1]);
+    assert!(plays(&up, "match_pulse").is_empty());
+    assert_eq!(r.b.live_loops(), vec!["rain", "match_pulse", "sd_bed"]);
+
+    let end = r.tick(
+        &TickStats::default(),
+        &[SimEvent::MatchEnded {
+            outcome: Outcome::Win(TeamId(0)),
+        }],
+    );
+    assert_eq!(plays(&end, "sting_victory").len(), 1);
+    assert_eq!(r.b.live_loops(), vec!["rain"]);
+}

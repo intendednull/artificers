@@ -3,22 +3,27 @@
 //! the one input path (tech §5.1). Deterministic given the match seed: all noise comes from
 //! `sim::rng::rng(seed, turn, wizard, ..)`.
 //!
-//! - **Easy:** a random affordable wand, the angle/power whose previewed impact lands closest to
-//!   the nearest enemy, then ±6° and ±12 % of noise. Flees after casting.
-//! - **Tactical:** every affordable wand × 46 angles × 6 powers through the aim preview, scored by
-//!   estimated blast and hit damage to enemies minus twice the damage to itself (and allies);
-//!   the best four are replayed on a cloned sim through the end of the turn and the best real
-//!   outcome is cast. Passes when every option hurts itself more than its enemies.
+//! - **Easy:** a random affordable wand, the angle/power whose previewed impact (`Sim::preview_shot`)
+//!   lands closest to the nearest enemy but not within 40 px of itself, then ±6° and ±12 % of
+//!   noise. Flees after casting.
+//! - **Tactical:** every affordable wand × 46 angles × 6 powers through `Sim::preview_shot`,
+//!   scored by estimated hit and blast damage (the wand's largest blast, payloads included) to
+//!   enemies minus twice the damage to itself (and allies); each wand's best shot and the next
+//!   best overall (six in all) are replayed on a cloned
+//!   sim through the end of the turn, as is a pass, and the best real outcome is cast unless
+//!   passing scores better (status damage, burning terrain and sudden death count for both).
 
 use sim::{Needs, PreviewHit, PreviewImpact, SeatId, Sim, TickInput, WizardId, WizardView};
 
 use crate::action::{Retreat, Step, TurnPlan, check_cast};
-use crate::aim::{ShotParams, shot_preview};
+use crate::aim::ShotParams;
 use crate::world::dist;
 use crate::{Controller, MatchInfo, angle_from_decideg};
 
 /// Preview horizon for bots: 5 s of flight.
 const HORIZON: u16 = 300;
+/// Easy rejects shots landing closer than this to itself.
+const SELF_CLEARANCE: i32 = 40;
 /// Ticks a verification replay may run before giving up (a turn is ~1 700 at most).
 const VERIFY_TICKS: u32 = 2_400;
 
@@ -183,12 +188,19 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Ve
         for &aim in &angles {
             for &power in powers {
                 let aim_a = angle_from_decideg(aim);
-                if shot_preview(sim, info, me.id, wand, aim_a, power, HORIZON, &mut pv).is_err() {
+                if sim
+                    .preview_shot(me.id, wand, aim_a, power, HORIZON, &mut pv)
+                    .is_err()
+                {
                     continue;
                 }
                 let end = pv.impact;
                 let score = match kind {
                     BotKind::Easy => match landing(end) {
+                        // Even an Easy bot does not aim at its own feet.
+                        Some(at) if dist(at.x - me.pos.x, at.y - me.pos.y) < SELF_CLEARANCE => {
+                            i32::MIN / 4
+                        }
                         Some(at) => -dist(at.x - target.pos.x, at.y - target.pos.y),
                         None => i32::MIN / 2,
                     },
@@ -242,7 +254,11 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Ve
 }
 
 fn easy(sim: &Sim, info: &MatchInfo, me: &WizardView, cands: &[Candidate]) -> Option<Candidate> {
-    let mut wands: Vec<u8> = cands.iter().map(|c| c.wand).collect();
+    let mut wands: Vec<u8> = cands
+        .iter()
+        .filter(|c| c.score > i32::MIN / 4)
+        .map(|c| c.wand)
+        .collect();
     wands.sort_unstable();
     wands.dedup();
     if wands.is_empty() {
@@ -259,27 +275,26 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &WizardView, cands: &[Candidate]) -> Op
     })
 }
 
-/// Real outcome of casting `c` now, replayed on a clone through the end of the turn: enemy HP
-/// lost (plus 60 per knockout) minus twice own HP lost (plus 200 for a self-knockout) minus
-/// 1.5× ally HP lost.
-fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: &Candidate) -> i32 {
+/// Real outcome of casting `c` (or passing, for `None`) now, replayed on a clone through the end
+/// of the turn: enemy HP lost (plus 60 per knockout) minus twice own HP lost (plus 200 for a
+/// self-knockout) minus 1.5× ally HP lost.
+fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> i32 {
     let mut s = sim.clone();
     let before = s.wizards();
     let me = s.turn().active_wizard;
     let turn = s.turn().turn;
     let mut ctl = Controller::new(seat);
-    ctl.set_plan(
-        &s,
-        &TurnPlan {
-            steps: vec![Step::Cast {
-                wand: c.wand,
-                aim: c.aim,
-                power: c.power,
-                overcast: false,
-                retreat: Retreat::Flee,
-            }],
+    let step = match c {
+        Some(c) => Step::Cast {
+            wand: c.wand,
+            aim: c.aim,
+            power: c.power,
+            overcast: false,
+            retreat: Retreat::Flee,
         },
-    );
+        None => Step::EndTurn,
+    };
+    ctl.set_plan(&s, &TurnPlan { steps: vec![step] });
     let mut ev = Vec::new();
     for _ in 0..VERIFY_TICKS {
         if s.turn().turn != turn {
@@ -314,9 +329,20 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: &Candidate) -> i32 {
 }
 
 fn tactical(sim: &Sim, info: &MatchInfo, seat: SeatId, cands: &[Candidate]) -> Option<Candidate> {
+    // The best shot of every wand first (the heuristic cannot see trails, payloads or the
+    // material under the caster: an oiled wizard's fire wand must not crowd out its other
+    // wands), then the next best overall, up to six replays.
     let mut shortlist: Vec<Candidate> = Vec::new();
+    for wand in 0..4u8 {
+        if let Some(c) = cands
+            .iter()
+            .find(|c| c.wand == wand && c.score > i32::MIN / 4)
+        {
+            shortlist.push(*c);
+        }
+    }
     for c in cands {
-        if shortlist.len() >= 4 {
+        if shortlist.len() >= 6 {
             break;
         }
         // Distinct enough from what is already on the list.
@@ -326,16 +352,18 @@ fn tactical(sim: &Sim, info: &MatchInfo, seat: SeatId, cands: &[Candidate]) -> O
             shortlist.push(*c);
         }
     }
+    // What the turn costs anyway (statuses ticking, terrain burning, sudden death): passing.
+    let baseline = verify(sim, info, seat, None);
     let mut best: Option<(i32, Candidate)> = None;
     for c in shortlist {
-        let v = verify(sim, info, seat, &c);
+        let v = verify(sim, info, seat, Some(&c));
         if best.is_none_or(|(bv, _)| v > bv) {
             best = Some((v, c));
         }
     }
     match best {
-        // Never knowingly hurt itself more than its enemies.
-        Some((v, c)) if v >= 0 => Some(c),
+        // Cast unless every option leaves it worse off than passing.
+        Some((v, c)) if v >= baseline => Some(c),
         _ => None,
     }
 }
