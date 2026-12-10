@@ -13,7 +13,7 @@ use crate::rng::rng;
 use crate::spellbook::validate_spellbook;
 use crate::{
     Cell, CellFlags, InitError, MatchInit, Needs, RestoreError, SIM_VERSION, SeatId, SimEvent,
-    Tables, TickInput,
+    Tables, TickInput, TickStats,
 };
 
 /// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
@@ -38,6 +38,20 @@ pub struct Sim {
     chunk_hash: Vec<u64>,
     /// Chunks whose cached hash is stale. Not state.
     chunk_dirty: Vec<bool>,
+    /// Chunks changed since the last [`Sim::drain_render_dirty`]. Not state.
+    render_dirty: Vec<bool>,
+    /// Continuous activity of the last tick. Not state.
+    stats: TickStats,
+}
+
+/// A rectangle of cells, in cell coordinates, whose contents changed (tech §2.8). The client
+/// uploads exactly these rectangles of the cell texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirtyRect {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
 }
 
 /// Everything that is state: serialised by snapshots, covered by the hash.
@@ -137,6 +151,9 @@ impl Sim {
             tables,
             chunk_hash: vec![0; chunks],
             chunk_dirty: vec![true; chunks],
+            // Everything is new to the renderer.
+            render_dirty: vec![true; chunks],
+            stats: TickStats::default(),
         }
     }
 
@@ -154,6 +171,7 @@ impl Sim {
         let _ = out; // The stand-in emits no events.
         let needs = self.needs();
         let s = &mut self.state;
+        self.stats = TickStats::default();
 
         // 1. Input: applied only on interactive ticks.
         if let Needs::Input(_) = needs {
@@ -167,8 +185,12 @@ impl Sim {
             let i = usize::from(y) * usize::from(s.w) + usize::from(x);
             s.cells[i].shade = (s.cells[i].shade.wrapping_add(1)) & 3;
             let cw = usize::from(s.w.div_ceil(CHUNK));
-            self.chunk_dirty[usize::from(y / CHUNK) * cw + usize::from(x / CHUNK)] = true;
+            let ci = usize::from(y / CHUNK) * cw + usize::from(x / CHUNK);
+            self.chunk_dirty[ci] = true;
+            self.render_dirty[ci] = true;
+            self.stats.record(0, x);
         }
+        self.stats.awake_chunks = CHURN_PER_TICK;
 
         s.tick = s.tick.wrapping_add(1);
     }
@@ -243,6 +265,35 @@ impl Sim {
             return Err(RestoreError::Malformed);
         }
         Ok(Sim::from_state(tables, snap.state))
+    }
+
+    /// Continuous activity of the last tick: per-audio-class counters and centroids (tech §2.6).
+    /// Not state; reset at the start of every tick.
+    ///
+    /// U0 stand-in: counts its churned cells under class 0.
+    pub fn stats(&self) -> &TickStats {
+        &self.stats
+    }
+
+    /// Appends the cell rectangles changed since the last drain (row-major, chunk-aligned and
+    /// clipped to the grid) and clears them (tech §2.8). After `new` or `restore` the first drain
+    /// covers the whole grid.
+    pub fn drain_render_dirty(&mut self, out: &mut Vec<DirtyRect>) {
+        let (w, h) = (self.state.w, self.state.h);
+        let cw = w.div_ceil(CHUNK);
+        for (i, dirty) in self.render_dirty.iter_mut().enumerate() {
+            if !core::mem::take(dirty) {
+                continue;
+            }
+            let i = i as u16; // at most 32 × 18 chunks
+            let (x, y) = ((i % cw) * CHUNK, (i / cw) * CHUNK);
+            out.push(DirtyRect {
+                x,
+                y,
+                w: CHUNK.min(w - x),
+                h: CHUNK.min(h - y),
+            });
+        }
     }
 
     /// The current tick (ticks applied since `new`).
@@ -437,5 +488,23 @@ mod tests {
             Sim::new(tables, &bad).unwrap_err(),
             InitError::BadSpellbook { seat: SeatId(1) }
         );
+    }
+
+    #[test]
+    fn render_dirty_covers_the_grid_then_only_changes() {
+        let tables = Arc::new(Tables::minimal());
+        let mut sim = Sim::new(tables, &init(2)).unwrap();
+        let mut rects = Vec::new();
+        sim.drain_render_dirty(&mut rects);
+        assert_eq!(rects.len(), 16 * 9);
+        let cells: u32 = rects.iter().map(|r| u32::from(r.w) * u32::from(r.h)).sum();
+        assert_eq!(cells, 512 * 288);
+        rects.clear();
+        sim.drain_render_dirty(&mut rects);
+        assert!(rects.is_empty(), "drain clears");
+        sim.tick(TickInput::default(), &mut Vec::new());
+        sim.drain_render_dirty(&mut rects);
+        assert!(!rects.is_empty() && rects.len() <= usize::from(CHURN_PER_TICK));
+        assert_eq!(sim.stats().classes[0].count, u32::from(CHURN_PER_TICK));
     }
 }

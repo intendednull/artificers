@@ -78,13 +78,18 @@ pub enum ClientMsg {
         offset: u32,
         bytes: Vec<u8>,
     },
-    /// A batch of input frames for the active seat's current turn (sent every 4 ticks).
+    /// A batch of input frames for `seat`'s current turn (sent every 4 ticks). Accepted only
+    /// from the connection that owns `seat` (tech §4.3), and only while it is the active seat.
     Input {
+        seat: SeatId,
         turn: Turn,
         frames: Frames,
     },
     /// Sent by every client at each `TurnResolve` entry (tech §4.3).
     TurnHash(TurnHash),
+    /// Pause-menu forfeit for a seat this connection owns. The sequencer logs
+    /// `Ctl::Concede(seat)`, which applies at `TurnResolve`.
+    Concede(SeatId),
     /// Emotes, chat, cursor: fanned out, never logged, cannot affect the sim.
     Ephemeral(Vec<u8>),
     Ping,
@@ -135,7 +140,9 @@ pub struct TurnHash {
     pub turn: Turn,
     pub tick: u32,
     pub hash: u64,
-    pub next_seat: SeatId,
+    /// The next active seat, or `None` when the match is over. This is how the sequencer learns
+    /// that a match ended without simulating.
+    pub next_seat: Option<SeatId>,
 }
 
 /// Lobby operations (tech §4.4, UA §3.4). Admin-only ops from non-admins are refused with
@@ -158,23 +165,29 @@ pub enum LobbyOp {
         seat: SeatId,
         team: TeamId,
     },
-    /// Admin: add a bot seat in the next free slot (UA `btn.lobby.add_bot`).
+    /// Admin: add a bot seat in the next free slot (UA `btn.lobby.add_bot`). Owned by the
+    /// admin's connection (or reserved for an external `sp join` client, `LlmHarness`).
     AddBot(BotKind),
-    /// Admin (UA `btn.lobby.kick.<idx>`).
+    /// Add another human seat owned by the sending connection: hot-seat play, locally over
+    /// `Loopback` and in online rooms (tech §4.3).
+    AddLocalSeat,
+    /// Remove a seat (UA `btn.lobby.kick.<idx>`). Allowed for the admin, and for any seat the
+    /// sender owns.
     Kick(SeatId),
     /// Admin: mode, timers, sudden death, presets (UA `select.lobby.*`). Teams are per seat.
     SetConfig(MatchConfig),
     /// Admin: the level, by blob hash (uploaded with `Blob`). Resets every seat's
-    /// [`LevelAck`] to `Pending`.
+    /// `level_ok` to `false`.
     SetLevel(BlobHash),
     /// Admin: request the start (UA `btn.lobby.start_match`). The sequencer logs
     /// `LogEntry::Start` only when every seat is ready **and** every seated client has sent
     /// `BlobOk` for the current level; otherwise it refuses with [`ErrorCode::CannotStart`].
     Start,
-    /// This client decoded and validated the level blob `hash` (tech §4.4). Clears
-    /// `badge.lobby.map_syncing` once every seat has acked.
+    /// This client decoded and validated the level blob `hash` (tech §4.4): sets `level_ok` on
+    /// every seat it owns. `badge.lobby.map_syncing` clears once every seat is `level_ok`.
     BlobOk(BlobHash),
-    /// This client could not decode or validate the level blob `hash`; blocks the start.
+    /// This client could not decode or validate the level blob `hash`: its seats stay
+    /// `level_ok = false`, which blocks the start.
     BlobBad(BlobHash),
 }
 
@@ -195,9 +208,11 @@ pub enum BotKind {
 /// Sequencer → client (tech §4.4). **Variant order is the wire tag.**
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerMsg {
-    /// Reply to `Hello`. `seat` is `None` for spectators. `log_from` is the first sequence number
-    /// that will follow in `Log` messages.
+    /// Reply to `Hello`. `conn` identifies this connection; seats it owns name it as their
+    /// `owner`. `seat` is the seat it was given (`None` for spectators). `log_from` is the first
+    /// sequence number that will follow in `Log` messages.
     Welcome {
+        conn: ConnId,
         seat: Option<SeatId>,
         token: Option<SeatToken>,
         lobby: LobbyState,
@@ -252,21 +267,13 @@ pub struct LobbySeat {
     pub kind: SeatKind,
     pub spellbook: Option<Spellbook>,
     pub skin: Option<BlobHash>,
-    /// Wizards this seat will control (set by the sequencer from the mode; ≥ 1).
-    pub wizards: u8,
-    /// This seat's client's verdict on the current level blob.
-    pub level_ack: LevelAck,
-    /// `false` while the owning connection is gone (UA `badge.lobby.peer_dropped`).
-    pub connected: bool,
-}
-
-/// A seat's acknowledgement of the lobby's current level blob (`Lobby(BlobOk | BlobBad)`).
-/// Bot seats are acked by the connection that owns them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LevelAck {
-    Pending,
-    Ok,
-    Bad,
+    /// The connection that owns this seat, or `None` while it is disconnected
+    /// (UA `badge.lobby.peer_dropped`). One connection may own several seats (hot-seat, bots).
+    /// Wizards per seat are not stored: `sim::MatchMode::wizards_per_seat`.
+    pub owner: Option<ConnId>,
+    /// The owner acknowledged the current level blob with `BlobOk` (drives
+    /// `badge.lobby.map_syncing`).
+    pub level_ok: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -382,7 +389,7 @@ mod tests {
 
     #[test]
     fn first_byte_is_the_tag() {
-        assert_eq!(encode(&ClientMsg::Ping), vec![6]);
+        assert_eq!(encode(&ClientMsg::Ping), vec![7]);
         assert_eq!(encode(&ServerMsg::Pong), vec![8]);
         assert_eq!(encode(&ServerMsg::Desync { turn: 3 })[0], 5);
     }
@@ -390,6 +397,7 @@ mod tests {
     #[test]
     fn codec_round_trips_and_rejects_junk() {
         let msg = ClientMsg::Input {
+            seat: SeatId(1),
             turn: 4,
             frames: Frames::encode(&[TickInput::default(); 4]),
         };

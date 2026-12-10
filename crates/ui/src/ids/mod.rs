@@ -260,4 +260,60 @@ mod tests {
         assert_eq!(ok, SCREEN_TITLE.id());
         assert!(serde_json::from_str::<QaId>("\"screen.nowhere\"").is_err());
     }
+
+    /// Every id the UA spec names must be registered (UI-2's denominator). Scans backticked
+    /// tokens in UA Part III whose first segment is a node role.
+    #[test]
+    fn registry_covers_the_ui_spec() {
+        const SPEC: &str = include_str!("../../../../docs/ui-and-audio-spec.md");
+        /// Prose examples in UA §3.1, not real ids.
+        const ALLOW: &[&str] = &["hud.badge.stain", "slot.forge.wand.0"];
+        const ROLES: &[&str] = &[
+            "screen", "modal", "btn", "badge", "input", "select", "err", "toast", "list", "tab",
+            "slot", "filter", "card", "meter", "readout", "canvas", "tool", "slider", "toggle",
+            "palette", "stamp", "hud", "panel",
+        ];
+        let part3 = &SPEC[SPEC.find("## Part III").expect("UA Part III")..];
+        let mut missing = Vec::new();
+        let mut checked = 0;
+        for (i, tok) in part3.split('`').enumerate() {
+            let is_id = i % 2 == 1
+                && tok.contains('.')
+                && ROLES.contains(&tok.split('.').next().unwrap_or(""))
+                && tok.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.<>|\\".contains(&b)
+                });
+            if !is_id || ALLOW.contains(&tok) {
+                continue;
+            }
+            checked += 1;
+            let ok = if let Some(at) = tok.find(".<") {
+                // Family pattern: `prefix.<slot>` or `prefix.<slot>.suffix`.
+                let prefix = &tok[..at];
+                let suffix = tok[at..].split_once(">.").map_or("", |(_, s)| s);
+                FAMILIES
+                    .iter()
+                    .any(|f| f.prefix == prefix && f.suffix == suffix)
+            } else if let Some((left, _)) = tok.split_once("..") {
+                // Range shorthand: `btn.hud.wand.0..3`.
+                let prefix = left.rsplit_once('.').map_or("", |(p, _)| p);
+                FAMILIES.iter().any(|f| f.prefix == prefix)
+            } else {
+                QaId::parse(tok).is_some()
+            };
+            if !ok {
+                missing.push(tok.to_owned());
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(
+            checked > 150,
+            "scanned only {checked} ids; did the doc format change?"
+        );
+        assert!(
+            missing.is_empty(),
+            "ids in the UA spec but not in ui::ids: {missing:?}"
+        );
+    }
 }

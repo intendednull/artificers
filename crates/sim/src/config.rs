@@ -33,6 +33,20 @@ pub enum MatchMode {
     Sandbox,
 }
 
+impl MatchMode {
+    /// Wizards each seat controls, from the mode and the seat count (tech §4.3). The one rule
+    /// shared by the sequencer (building `MatchStart`) and the lobby UI.
+    ///
+    /// Duel 1; Squad 2 with two seats (hot-seat 2v2 on one device each side), 1 with four;
+    /// FreeForAll 1; Sandbox 1.
+    pub const fn wizards_per_seat(self, seats: u8) -> u8 {
+        match self {
+            MatchMode::Squad if seats <= 2 => 2,
+            MatchMode::Duel | MatchMode::Squad | MatchMode::FreeForAll | MatchMode::Sandbox => 1,
+        }
+    }
+}
+
 /// Turn phase lengths in sim ticks at 60 Hz (tech §3.5 table, D6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PhaseTicks {
@@ -124,5 +138,19 @@ impl MatchConfig {
             wind: WindPreset::Gusty,
             round_limit: 30,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MatchMode;
+
+    #[test]
+    fn wizards_per_seat() {
+        assert_eq!(MatchMode::Duel.wizards_per_seat(2), 1);
+        assert_eq!(MatchMode::Squad.wizards_per_seat(2), 2);
+        assert_eq!(MatchMode::Squad.wizards_per_seat(4), 1);
+        assert_eq!(MatchMode::FreeForAll.wizards_per_seat(5), 1);
+        assert_eq!(MatchMode::Sandbox.wizards_per_seat(1), 1);
     }
 }

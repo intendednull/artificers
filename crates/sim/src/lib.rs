@@ -40,7 +40,7 @@ pub use init::{
     Level, MatchInit, ModuleRef, SeatInit, Spellbook, TombstoneMask, UtilityId, WandRef,
 };
 pub use input::{Act, TickInput, buttons};
-pub use sim::Sim;
+pub use sim::{DirtyRect, Sim};
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
     validate_spellbook,
