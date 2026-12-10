@@ -26,6 +26,9 @@ pub struct Catalog {
     pub skins: Vec<(String, SkinDoc)>,
     /// Materials a spawn may not stand on (`err.canvas.safe_footing`).
     pub hazards: Vec<MatId>,
+    /// Display names of known wands (the shipped spellbooks' `WandDef::name`), matched by wand
+    /// content: the HUD dock shows the name of the wand held, else its delivery module.
+    pub wand_names: Vec<(sim::WandRef, String)>,
 }
 
 impl Catalog {
@@ -46,6 +49,14 @@ impl Catalog {
             .iter()
             .position(|m| m.id == id)
             .and_then(|i| u8::try_from(i).ok())
+    }
+
+    /// The display name of a wand with exactly these modules, if the catalog knows one.
+    pub fn wand_name(&self, wand: &sim::WandRef) -> Option<&str> {
+        self.wand_names
+            .iter()
+            .find(|(w, _)| w == wand)
+            .map(|(_, n)| n.as_str())
     }
 
     /// Number of materials, including `Air`.
@@ -293,6 +304,7 @@ impl Catalog {
             arenas,
             skins,
             hazards,
+            wand_names: Vec::new(),
         }
     }
 }
