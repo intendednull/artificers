@@ -22,6 +22,8 @@ PM-maintained. Newest state at the top of each section.
 | F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | **merged cc551d4** (handoff: `docs/handoff/f1-netcode.md`) |
 | A2 wizards + turn machine | `1d25b8d5-3913-45f1-97d6-f39b0868d365` | `../spellpaint-a2` / `a2-wizards-turns` |
 | F2 session + WebSocket + relay | `6d39ab06-4c2b-4a12-b5e1-a01eba6f4ff2` | `../spellpaint-f2` / `f2-transport-relay` |
+| B2 UGC codecs + resolve + starter maps | `64f907db-bd91-49c9-be12-8ddc747c9a02` | `../spellpaint-b2` / `b2-ugc-codecs` |
+| G1b audio.ron director data | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | `../spellpaint-g1b` / `g1b-audio-director-data` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
