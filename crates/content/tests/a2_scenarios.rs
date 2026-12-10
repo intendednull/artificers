@@ -136,3 +136,68 @@ fn water_wets_and_lava_burns() {
         }
     )));
 }
+
+/// Every starter map, built the way a local match is (`local_start` → `resolve` → `Sim::new`):
+/// wizards stand on their spawns (B2's feet-cell convention) without falling or taking
+/// damage, and a random-input free-for-all keeps INV-4/5/6.
+#[test]
+fn starter_maps_spawn_wizards_on_their_feet() {
+    let t = tables();
+    let levels = content::builtin::levels().expect("starter maps decode");
+    assert!(!levels.is_empty());
+    for (name, data) in &levels {
+        let seats: Vec<content::LocalSeat> = (0..4)
+            .map(|i| content::LocalSeat {
+                team: TeamId(i),
+                spellbook: t.default_spellbook.clone(),
+                skin: None,
+            })
+            .collect();
+        let config = MatchConfig {
+            mode: sim::MatchMode::FreeForAll,
+            ..MatchConfig::duel()
+        };
+        let (start, blobs) =
+            content::local_start(9, config, data, &seats).expect("local start builds");
+        let init = content::resolve(&start, &blobs, &t).expect("resolves");
+        let mut sim = Sim::new(t.clone(), &init).expect("valid init");
+        let mut ev = Vec::new();
+        for _ in 0..60 {
+            tick(&mut sim, TickInput::default(), &mut ev);
+        }
+        for (w, &(x, y)) in sim.wizards().iter().zip(&init.level.spawns) {
+            assert!(w.grounded, "{name}: wizard {:?} grounded", w.id);
+            assert_eq!(w.hp, w.max_hp, "{name}: no damage at spawn");
+            // Hitbox centre of an 8×14 box whose bottom-centre cell is the spawn.
+            assert_eq!(
+                (w.pos.x, w.pos.y),
+                (i32::from(x), i32::from(y) - 6),
+                "{name}: wizard {:?} stands on its spawn",
+                w.id
+            );
+        }
+        assert!(
+            !ev.iter().any(|e| matches!(e, SimEvent::Landed { .. })),
+            "{name}: nobody fell"
+        );
+        // A random-input match.
+        for k in 0..3000u32 {
+            let r = sim::rng::rng(9, k, 0, 0, 3);
+            let act = match r >> 28 {
+                0 => Some(Act::Cast {
+                    wand: (r & 3) as u8,
+                    power: ((r >> 8) % 100 + 1) as u8,
+                    overcast: false,
+                }),
+                1 => Some(Act::EndTurn),
+                _ => None,
+            };
+            let input = TickInput {
+                buttons: ((r >> 4) & 0x0F) as u8,
+                aim: (r >> 12) as u16,
+                act,
+            };
+            tick(&mut sim, input, &mut ev);
+        }
+    }
+}
