@@ -84,6 +84,9 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - **C1 findings:** sub-rect upload via `RenderQueue::write_texture` works on WebGL2; extract packs dirty
   rects into one buffer (tech §2.8 "no staging copy" should read "one extract copy of the dirty rects");
   keep `Msaa::Off` (4× MSAA tripled SwiftShader frame time). Fable to update §2.8 wording.
+- **Playtest watch (Neon):** Gallows Bridges inner-spire crates (x 124..132 / 380..388) sit exactly where
+  the outer bridge meets the inner spire, so walking off the bridge meets a 10 px wall (hover, burn or blast
+  it). Keep or shift at first playtest.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
