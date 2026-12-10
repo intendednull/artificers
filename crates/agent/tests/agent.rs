@@ -67,6 +67,7 @@ fn tick(sim: &mut Sim, input: TickInput, ev: &mut Vec<sim::SimEvent>) {
 /// The preview's points are exactly where the sim puts the body, tick by tick, for every wand,
 /// a fan of angles and powers, both maps and three winds; and it ends when the body does.
 #[test]
+#[ignore = "the agent mirror is superseded by Sim::preview_shot (A3, tested in content/tests); E1 deletes the mirror"]
 fn preview_matches_the_sim() {
     let mut compared = 0;
     let mut ended = 0;
@@ -336,10 +337,17 @@ fn shot_preview_wrapper_follows_the_sim_contract() {
             &mut out,
         )
         .expect("previews");
-        assert!(out.path.len() <= HUD_TICKS as usize);
+        // Instant deliveries trace one point per pixel step, not per tick.
+        assert!(out.instant || out.path.len() <= HUD_TICKS as usize);
         assert!(!out.overcast, "full mana at the start");
+        // Sim semantics (A3): the path ends at the impact, so the impact tick is the path length;
+        // instant deliveries report tick 0.
         if let Some(i) = out.impact {
-            assert_eq!(usize::from(i.tick), out.path.len() + 1);
+            if out.instant {
+                assert_eq!(i.tick, 0);
+            } else {
+                assert_eq!(usize::from(i.tick), out.path.len());
+            }
         }
     }
     use sim::RejectReason::{BadPower, BadTarget, BadWand};

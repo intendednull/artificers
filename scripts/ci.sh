@@ -80,4 +80,19 @@ for seed in 1 7 42; do
   echo "seed $seed: $(wc -l <<<"$native") samples identical, final $(tail -1 <<<"$native")"
 done
 
+# The golden replay corpus (tech §5.5): real matches on the shipped content and starter maps.
+# Native must reproduce each stored trail (INV-1 across builds; re-record with
+# `sp replay record-corpus tests/replays` when SIM_VERSION is bumped) and wasm must match native.
+target/debug/sp replay verify tests/replays/*.json
+for f in tests/replays/*.json; do
+  native=$(target/debug/sp replay trail "$f")
+  wasm=$(wasmtime run --dir=. target/wasm32-wasip1/debug/sp.wasm replay trail "$f")
+  if [[ "$native" != "$wasm" ]]; then
+    echo "INV-2 FAILED for $f:" >&2
+    diff <(echo "$native") <(echo "$wasm") >&2 || true
+    exit 1
+  fi
+  echo "$f: $(wc -l <<<"$native") samples identical, final $(tail -1 <<<"$native")"
+done
+
 step "ci: all green"

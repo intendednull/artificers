@@ -284,7 +284,7 @@ pub fn preview_copy(
 /// a cast of `wand` (0-based) by `wizard` from where it stands now, for at most `max_ticks`
 /// (clamped to 600), into `out` (reused; `path` is cleared). Cooldown and mana do not block a
 /// preview. `Err` only for an unknown wizard (`BadTarget`), a bad wand, bad power, or a wizard
-/// that cannot cast. When A3 lands, this becomes a call to `sim.preview_shot(..)`.
+/// that cannot cast. Delegates to `sim.preview_shot(..)`.
 #[allow(clippy::too_many_arguments)]
 pub fn shot_preview(
     sim: &Sim,
@@ -296,72 +296,9 @@ pub fn shot_preview(
     max_ticks: u16,
     out: &mut sim::ShotPreview,
 ) -> Result<(), sim::RejectReason> {
-    use sim::{PreviewHit, PreviewImpact, RejectReason};
-    out.path.clear();
-    out.instant = false;
-    out.impact = None;
-    out.overcast = false;
-    let w = sim
-        .wizards()
-        .into_iter()
-        .find(|w| w.id == wizard)
-        .ok_or(RejectReason::BadTarget)?;
-    if wand > 3 {
-        return Err(RejectReason::BadWand);
-    }
-    if !(1..=100).contains(&power) {
-        return Err(RejectReason::BadPower);
-    }
-    if !w.alive || w.hp == 0 {
-        return Err(RejectReason::CannotCast);
-    }
-    let book = w
-        .seat
-        .and_then(|s| info.book(s))
-        .unwrap_or(&sim.tables().default_spellbook);
-    let costs = sim::validate_spellbook(sim.tables(), book).map_err(|_| RejectReason::BadWand)?;
-    let shot = ShotParams::of_wand(sim.tables(), &book.wands[usize::from(wand)].0)
-        .ok_or(RejectReason::BadWand)?;
-    out.overcast = costs[usize::from(wand)].mana > u16::from(w.mana);
-    let launch = Launch {
-        owner: wizard,
-        from: w.pos,
-        wind: sim.turn().wind,
-        gravity_pct: info.config.gravity.pct(),
-    };
-    let p = preview(
-        sim,
-        &launch,
-        &shot,
-        aim,
-        power,
-        u32::from(max_ticks.min(600)),
-    );
-    let tick = u16::try_from(p.points.len() + 1).unwrap_or(u16::MAX);
-    let last = p.points.last().copied().unwrap_or(w.pos);
-    out.impact = match p.end {
-        PreviewEnd::Flying => None,
-        PreviewEnd::Terrain { at, mat } => Some(PreviewImpact {
-            tick,
-            at,
-            hit: PreviewHit::Terrain(mat),
-        }),
-        PreviewEnd::Wizard { at, wizard } => Some(PreviewImpact {
-            tick,
-            at,
-            hit: PreviewHit::Wizard(wizard),
-        }),
-        PreviewEnd::OffGrid => Some(PreviewImpact {
-            tick,
-            at: last,
-            hit: PreviewHit::OutOfBounds,
-        }),
-        PreviewEnd::Expired { at } => Some(PreviewImpact {
-            tick,
-            at,
-            hit: PreviewHit::Terrain(mat_at(sim, at.x, at.y).unwrap_or(MatId::AIR)),
-        }),
-    };
-    out.path = p.points;
-    Ok(())
+    // A3 landed `Sim::preview_shot` (Fable's ruling): the sim owns the preview and shares its
+    // launch and per-tick step with the tick pipeline, so this is now a thin call. The old
+    // mirror below (`ShotParams`, `preview`) is kept only until E1 removes it.
+    let _ = info;
+    sim.preview_shot(wizard, wand, aim, power, max_ticks, out)
 }

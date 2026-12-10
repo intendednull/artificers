@@ -16,6 +16,7 @@
 
 pub mod arena;
 pub mod play;
+pub mod replay;
 
 use std::sync::Arc;
 
