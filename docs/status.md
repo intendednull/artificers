@@ -34,7 +34,7 @@ PM-maintained. Newest state at the top of each section.
 | **Integration 1** local playable (Claude Opus medium) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | **merged 41a70dc** (handoff: `docs/handoff/int1-local-playable.md`) |
 | E2 LLM seats + turn-file playtest CLI | `766ed9df-36af-4c83-8796-395fbfb346e9` | **merged** (handoff: `docs/handoff/e2-llm-seats.md`; runbook `docs/playtest/llm-playtest.md`) |
 | T1 toolchain (musl, wss) + deploy package verified locally (no Fly) | `10e3bead-32b7-44e0-949e-6ce865ee65ef` | `../spellpaint-t1` / `t1-toolchain-deploy` |
-| P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | `../spellpaint-p1` / `p1-trail-polish` (warm Bevy; was int1) |
+| P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | **merged 09760dd** (SIM_VERSION 6); worktree `../spellpaint-p1` kept warm |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -139,6 +139,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   Tactical mirrors draw). (E/agent) a failed move_to still fires the queued cast from wherever the wizard
   ended up (point-blank wall hit −15); hover reports "ok" when it barely moved → add a cast `only_if_moved`
   option or a self-blast guard. Limits: `sp match` is duels only; no DIR lock.
+- **P1 follow-ups:** post-match damage is credited to the active seat (sudden-death lava during the bot's turn
+  counts as the bot's "env" damage) — hazard damage should be unattributed; int1-duel's scripted human still
+  deals 0 damage (doesn't prove the bot can be hurt). Neon to confirm: spark bolt cast point-blank into your
+  own feet fizzles; trail grace 14 px (TUNE).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
