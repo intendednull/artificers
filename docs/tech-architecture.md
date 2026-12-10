@@ -822,6 +822,8 @@ UiEffect::Sfx ───────┘    (voice caps, ducking,               �
 ```
 
 - **`audio.ron`** holds the patches of UA §2.2–§2.4 as data: layers of oscillator or noise source, filter, envelope and pitch sweep; the voice cap and bus per patch; the continuous loops and which `TickStats` counter modulates them; the mapping from `SimEvent` kinds, reaction `sfx` classes and UI actions to patches.
+- **Who owns what:** the director section of `audio.ron` (event and class mappings, voice caps, buses, ducking) is read by the `audio` crate; the synth layers are read by the client's WebAudio backend.
+- **`sfx` class names are owned by `content`**, not by `audio.ron`: one ordered list in the content pack defines them, the compiler turns a reaction's `sfx` name into its index, and the names travel in `Tables` (`sfx_classes`). The director looks classes up **by name** at load. Class indices are inside `content_hash`, so if `audio.ron` defined their order, a purely cosmetic audio edit would change `sim_id` and split rooms and replays; this way editing `audio.ron` never can.
 - **`AudioDirector`** is pure: it turns events and stats into commands, enforcing voice caps and ducking. Because the null backend records commands, tests and the UI walker can assert "this action triggered that sound" without audio hardware.
 - **WebAudio only on the web.** The native client is a development tool and stays silent in the prototype. The browser's autoplay rule is handled by creating the audio context on the first user gesture.
 - Audio never feeds back into the sim, so it cannot affect determinism.
