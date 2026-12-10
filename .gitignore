@@ -1,0 +1,7 @@
+/target
+/dist
+/result*
+.direnv/
+node_modules/
+/tests/out/
+*.log

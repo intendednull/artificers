@@ -1,0 +1,813 @@
+# Technical Architecture Specification
+
+**Provisional title:** `Brimstroke` (repo folder and crate names stay title-neutral)
+**Owner:** Technical Designer (Fable)
+**Companion docs:** [`creative-design.md`](creative-design.md) ("CD §…"), [`ui-and-audio-spec.md`](ui-and-audio-spec.md) ("UA §…"), both by Neon; [`deploy-conventions.md`](deploy-conventions.md) (Concierge).
+**Status:** v1.1. Adds UI architecture and UI-walking QA (§10), art and audio hooks (§11), the Fly deploy conventions (§4.5) and a parallel build plan (§7). No source code exists yet; code blocks here are specifications, not files.
+**Versions checked 2026-12-10:** Bevy 0.20.1 (MSRV 1.97.1, edition 2024, `webgl2` still a default platform feature); nixpkgs `nixos-26.05` ships rustc 1.95.0, trunk 0.21.14, wasm-bindgen-cli 0.2.121, binaryen 129, flyctl 0.4.52.
+
+---
+
+## 0. Decisions at a glance
+
+| # | Decision | Reversible? |
+| :-: | :--- | :--- |
+| D1 | **Deterministic lockstep.** Every peer runs the same integer-only simulation; only inputs travel. No host-authoritative state streaming. | **One-way door** (§2.1) |
+| D2 | The simulation is a **plain Rust library (`sim`)**, not Bevy ECS. Bevy is a view over it. | One-way in practice |
+| D3 | **Turn-leader pacing:** the active seat is the only input source, so it simulates with zero latency and everyone else trails by network delay. No rollback, no input delay. | Follows from D1 + turn-based design |
+| D4 | **The relay never simulates.** It is a sequencer: it orders messages, keeps the input log, compares client hashes and enforces deadlines. The same sequencer code runs in a browser tab as the P2P host. | Cheap to revisit |
+| D5 | World = static solids + cellular automaton + axis-aligned bodies. **No rotating pixel rigid bodies.** | Costly to revisit (§2.5) |
+| D6 | All turn phases are measured in **sim ticks at 60 Hz**, identical in browser and headless. Headless just runs unthrottled. | Easy |
+| D7 | Web build is **WebGL2, single-threaded WASM**. CPU cellular automaton, GPU only draws. | Easy to add WebGPU later |
+| D8 | Rooms are **in-memory soft state**; there is no database, account system or UGC gallery in v1. UGC travels as files, links and relayed blobs. | Additive later |
+| D9 | P2P fallback is **WebRTC data channels, star topology, copy-paste signaling**, so it needs no server of ours. | Additive later |
+| D10 | Data tunes numbers and composition; **new verbs need code.** Materials, reactions, modules and statuses are tables over a closed set of Rust behaviours. | Easy |
+| D11 | **UI is a pure model plus a Bevy view.** Screens, modals, forms and validation live in a Bevy-free `ui` crate that emits a semantic node tree; `bevy_ui` only draws it. The same tree is the UI-walking QA surface, headless and in the browser (§10). | Costly to retrofit, so decided now |
+
+The operator has asked to stay out of the loop until there is a playable prototype, so every decision here is **provisional and in force**. §9 lists the ones to revisit at the first playtest.
+
+---
+
+## 1. Workspace and crate layout
+
+```
+spellpaint/
+├─ flake.nix  flake.lock  rust-toolchain.toml  Cargo.toml  .cargo/config.toml  Trunk.toml
+├─ crates/
+│  ├─ sim/        deterministic core: grid, CA, bodies, wizards, spells, turn machine, snapshot, hash
+│  ├─ content/    data schemas, RON loading, validation, compile to sim tables; UGC codecs (PNG, share codes)
+│  ├─ proto/      wire messages, codec, replay format, RoomCore (sequencer), Lockstep (log → sim driver)
+│  ├─ net/        Transport trait + WebSocket (native, wasm), WebRTC (wasm), Loopback implementations
+│  ├─ agent/      Observation builder, Action schema, controllers (macro action → tick inputs), aim preview, bots
+│  ├─ ui/         Bevy-free UI model: screens, modals, forms, validation, UiSnapshot, QA id registry (§10)
+│  ├─ harness/    lib + `sp` CLI: match runner, batch, replay verify/bisect, stdio JSON-RPC, LLM seat, invariants, UI walker
+│  ├─ relay/      Fly binary: HTTP + WebSocket + RoomCore + static files + room routing
+│  └─ client/     Bevy app (wasm; native window for dev): render, input, UI view, audio, storage, JS bridges
+├─ content/       materials.ron reactions.ron statuses.ron modules.ron calamities.ron render.ron theme.ron audio.ron spellbooks/ levels/
+├─ web/           index.html and static shell for trunk
+├─ deploy/        fly.toml, Dockerfile, deploy script
+└─ tests/         golden replays, CA scenario fixtures, UI suites
+```
+
+Dependency layers, lowest first. A crate may depend only on crates in lower layers, and only on those listed in the table:
+
+```
+layer 0   sim
+layer 1   content        proto (sim's input and hash types only)
+layer 2   agent          net
+layer 3   ui             relay
+layer 4   harness        client
+```
+
+| Crate | May depend on | Must not depend on |
+| :--- | :--- | :--- |
+| `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
+| `content` | `sim`, `serde`, `ron`, `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
+| `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
+| `net` | `proto`; native: `tokio`, `tokio-tungstenite`; wasm: `web-sys` | Bevy, `sim` |
+| `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
+| `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
+| `harness` | `sim`, `content`, `proto`, `agent`, `ui`; `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
+| `relay` | `proto`, `tokio`, `axum` | `sim` logic, `content`, Bevy |
+| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set | — |
+
+Why this shape:
+
+- **Only `client` touches Bevy.** Bevy ships a breaking release roughly every four months (0.18 Jan 2026, 0.19 Jun, 0.20 Oct). Migrations stay confined to one crate, and the headless harness and relay build in seconds.
+- **`agent` is separate from `harness`** because the browser client embeds it too: offline bot opponents, and a JS bridge that lets browser-driving QA agents use the same observation/action surface (§5.6).
+- **`RoomCore` lives in `proto`, not `relay`,** because the P2P host runs it in the browser (§4.6), and local play runs it over `Loopback` so there is one code path for local, relay and P2P matches.
+- **`ui` is separate from `client`** so every screen and modal can be walked in CI with no GPU and no browser (§10).
+- Crate names carry no game name, so retitling (CD §8) costs one binary name and one Fly app name.
+
+Workspace lints: `unsafe_code = "forbid"` in `sim`, `content`, `proto`, `agent`, `relay`. `sim` additionally denies `clippy::float_arithmetic`, and bans `std::collections::HashMap`/`HashSet`, `std::time`, and `rand` via `clippy::disallowed_types`/`disallowed_methods`.
+
+---
+
+## 2. Simulation and physics engine
+
+### 2.1 Determinism versus host authority (D1)
+
+| Requirement | Deterministic lockstep (chosen) | Host-authoritative state streaming |
+| :--- | :--- | :--- |
+| Cheap, scale-to-zero relay | Relay forwards under 1 KB/s per room and holds a log of a few hundred KB. Thousands of rooms per shared vCPU. | Either the relay simulates (CPU billed per room-second, state lost on stop) or a client hosts and the relay still carries a state stream. |
+| Falling-sand bandwidth | Inputs only. An explosion that rewrites 20 000 cells costs zero bytes. | Cell deltas for a reactive world are the worst case for delta compression. |
+| P2P fallback | Same protocol, any peer can sequence; nobody is trusted more than anyone else because everyone verifies hashes. | The host owns the truth, sees inputs first and ends the match if they leave. |
+| LLM QA | A match is `(build, content, level, loadouts, seed, input log)`. Any bug is replayable bit for bit; batch results are reproducible. | Replays need recorded state; bugs depend on timing. |
+| Cheating surface | No hidden information exists in this game. Invalid inputs are rejected identically by every peer. Residual risks are aim assistance and stalling (handled by the sequencer, §4.3). | Host can cheat freely in P2P. |
+| Cost | Sim must be bit-identical on x86-64, aarch64 and wasm32: no floats, fixed iteration orders, versioned content. Peers on different builds cannot play together. | None of that discipline. |
+
+The cost is real but one-time and enforceable by lints and CI (§5.5). The benefits recur on every axis the operator asked for, so lockstep is the recommendation. It is a one-way door: retrofitting determinism into a float-based sim is a rewrite.
+
+### 2.2 Determinism rules (binding on every line of `sim`)
+
+1. **No floating point.** Positions and velocities are `Fx = i32` with 8 fractional bits (1 px = 256 units). Angles are `u16` binary angles (65 536 per turn). `sin`/`cos` come from a committed 1024-entry quarter-wave table (Q14); distances use integer `isqrt`.
+2. **Explicit integer widths.** No `usize` in arithmetic that reaches state, hashes or serialisation (wasm32 is 32-bit). `overflow-checks = true` for `sim` in every profile so all targets agree on overflow; use `wrapping_*`/`saturating_*` where overflow is intended.
+3. **Stateless randomness.** `rng(seed, tick, x, y, stream) -> u32` is a counter-based integer hash. There is no RNG state to advance, so results do not depend on evaluation order.
+4. **Fixed iteration order.** Cells row-major within the scan rule of §2.4; bodies and wizards in ascending ID; effects first-in first-out. No hash-map iteration; sorts are stable or have total keys.
+5. **Bounded work.** Every flood fill, explosion and spawn has a per-tick budget. Work over budget stays queued and continues next tick. The caps are part of the rules, not a performance hint.
+6. **No ambient inputs.** No wall clock, OS randomness, threads, locale or environment.
+7. **The sim never panics on input.** Illegal inputs are ignored and reported as events.
+8. **Canonical serialisation.** Snapshots are `postcard` with a fixed field order; `restore(snapshot(s))` hashes identically to `s`.
+9. **Versioning.** `SIM_VERSION` is bumped on any behaviour change. `sim_id = hash(SIM_VERSION, content_hash)` gates rooms and replays.
+
+### 2.3 State model
+
+```rust
+pub struct Sim {            // plain data, `Clone`; a clone is a snapshot
+    tick: u32, seed: u64,
+    grid: Grid,             // cells + chunk metadata
+    bodies: Vec<Body>,      // projectiles, mines, props; stable ascending BodyId
+    wizards: Vec<Wizard>,
+    effects: VecDeque<Effect>,
+    turn: TurnState,        // phase machine, order, wind, round, sudden death
+    tables: Arc<Tables>,    // compiled content; not in snapshots, identified by content_hash
+}
+impl Sim {
+    pub fn new(tables: Arc<Tables>, init: &MatchInit) -> Result<Sim, InitError>;
+    pub fn needs(&self) -> Needs;                    // Input(SeatId) | Nothing | Finished(Outcome)
+    pub fn tick(&mut self, input: TickInput, out: &mut Vec<SimEvent>);   // exactly one tick
+    pub fn state_hash(&mut self) -> u64;             // incremental, see §2.7
+    pub fn snapshot(&self) -> Vec<u8>;
+    pub fn restore(tables: Arc<Tables>, bytes: &[u8]) -> Result<Sim, RestoreError>;
+}
+```
+
+**Coordinates everywhere** (sim, files, wire, LLM interface): `x` right, `y` down, row 0 at the top. **Angles everywhere:** 0° points right, 90° points up.
+
+**Cell: 4 bytes, array-of-structs, one flat row-major array.**
+
+| Byte | Field | Use |
+| :-: | :--- | :--- |
+| 0 | `mat` | Material ID. CD uses 0–27; tables are sized for up to 64. |
+| 1 | `aux` | Per-material counter chosen by the material's `aux` role: remaining lifetime (gas, fire, ember), corrosion budget (acid), or unused. |
+| 2 | `flags` | `MOVED` (tick parity), `BURNING`, `CHARGED`, `DECAL` (reserved, §3.5), four spare. |
+| 3 | `shade` | Colour variant assigned at creation; travels with the cell so moving sand does not shimmer. |
+
+The array is also the GPU texture format (`Rgba8Uint`), so rendering uploads sim memory directly (§2.8).
+
+**Chunks are metadata, not storage.** The grid is covered by 32×32 chunks (16×9 for 512×288; edge chunks are clipped for sizes that are not multiples of 32). Each chunk holds: current and next dirty rectangle, a render-dirty rectangle, a cached hash and a hash-dirty bit. Supported sizes: 512×288 canonical, 640×360 large, hard cap 1024×576.
+
+**Fire and electricity** are each two things: a transient cell material in air (`Fire`, `Electricity`) and a flag on a cell that keeps its material (`BURNING` wood stays wood until it burns out; `CHARGED` metal stays metal). For reaction lookups a flagged cell also counts as the corresponding reagent. Behaviour matches CD §2; this is representation only.
+
+### 2.4 Cellular automaton
+
+- **Phases:** `Solid` (never moves), `Powder`, `Liquid`, `Gas`, `Energy`. Movement is by phase with per-material parameters (density, flow distance, wind response).
+- **Scan:** only chunks with a non-empty dirty rectangle, rows bottom to top, x direction alternating by tick parity. A cell whose `MOVED` parity equals the tick parity was already updated this tick and is skipped, which covers rising gases in a bottom-up scan.
+- **Movement:** powders fall, then slide diagonally; liquids fall, then spread up to `flow` cells; gases rise and drift. Denser displaces lighter by swapping. Wind biases the direction choice for materials with `wind > 0`.
+- **Reactions:** each updated cell samples one random 4-neighbour and looks up a dense `N×N` pair table. Entries carry a probability (`u16` threshold), result materials or flag changes, optional spawned by-products, optional aux consumption and an optional `Effect`.
+- **Keep-awake rule:** a cell re-marks itself dirty if any 4-neighbour pair has a table entry, or if it has a running lifetime. Without this, a low-probability reaction (acid on stone) freezes the first time its roll fails and the chunk sleeps.
+- **Bounds:** cells leaving the left, right or bottom edge are deleted (the abyss); the top edge is a ceiling for cells. Bodies and wizards may fly above the top and return; leaving any other edge is a ring-out.
+
+### 2.5 Solids, loose matter and bodies (D5)
+
+| Layer | Contents | Motion |
+| :--- | :--- | :--- |
+| Static solids | `Solid`-phase cells | None. Unsupported terrain floats (the *Worms* rule) in Phase 1. |
+| Loose matter | Powder, liquid, gas, energy cells | CA, §2.4 |
+| Bodies | Wizards, projectiles, flasks, mines, props (tombstone) | Fixed-point position and velocity, axis-aligned box or small pixel mask, swept against the grid one pixel at a time. Speed cap 12 px/tick, so sweeps are bounded and nothing tunnels. |
+
+- Bodies collide with the grid, not with each other, except hit tests between projectiles and wizard hitboxes (8×14, CD §1.2).
+- Bodies do not displace cells. A wizard wading through water gets drag and a stain; the water does not part.
+- A prop that comes to rest **stamps** its mask into the grid as solid cells and stops being a body.
+- **Collapse (Phase 2, per-material `collapses` flag):** after destruction, a budgeted flood fill finds solid components no longer connected to an anchor (`Bedrock` or the level edge). Their cells convert to the material's `rubble` powder (`Wood → Ember/Ash`, `Dirt → Sand`). This delivers "the bridge falls" without a rigid-body solver.
+- **Rejected: Noita-style rotating pixel rigid bodies.** A deterministic fixed-point rigid solver with pixel re-rasterisation is the single most expensive feature we could add, and CD's mechanics do not require it.
+
+### 2.6 Tick pipeline (fixed order)
+
+1. **Input:** apply this tick's `TickInput` for the active seat if the phase is interactive.
+2. **Wizards:** movement intents, auto-step, hover, casting (spawns bodies or effects).
+3. **Bodies:** integrate, collide, fire triggers, enqueue effects.
+4. **Effects:** drain the queue up to budget: `Explode`, `SpawnCells`, `Conduct` (flood through conductive cells, radius and cell caps), `FlashFill` (connected gas cloud), `Warp`, `Polymorph`, `Impulse`.
+5. **CA step** over awake chunks; reactions may enqueue effects for the next tick.
+6. **Wizard–world contact:** stains, contact damage, status timers, ring-out.
+7. **Turn machine:** timers, quiescence test, transitions, sudden-death director, win check. Emits `SimEvent`s.
+
+`SimEvent` is the single output stream of discrete happenings for everything outside the sim: particles, audio one-shots, camera, damage banners, the LLM event log and QA anomaly detectors. Continuous activity is reported as **`TickStats`**: per-tick counters by audio class (cells burning, corrosion reactions, quenches, and so on) with an x-centroid for panning. A reaction row opts in with an `sfx` class; the automaton increments a counter instead of emitting hundreds of events (UA §2.1). Events and stats are not state and are never hashed.
+
+### 2.7 State hash and snapshots
+
+- Hash = `xxh3_64` over (chunk hashes in row-major order, then serialised bodies, wizards, effects, turn state, tick). Only hash-dirty chunks are recomputed.
+- Every client computes it at each `TURN_RESOLVE` entry (and every tick under `--paranoid` in the harness).
+- Every client keeps one **turn-start snapshot** (a `Clone`, under 1 MB). It is the recovery primitive for forfeits (§4.3), resync, editor "Reset Blueprint", aim preview and replay seeking.
+
+### 2.8 Rendering pipeline (Bevy 0.20, WebGL2)
+
+The Bevy app holds the sim in a resource. One system in `Update` decides how many ticks to run this frame (0 when starved for input, 1 normally, up to 8 when catching up, capped at a 10 ms slice), then mirrors sim state into view entities. `FixedUpdate` is not used: pacing is driven by the input log, not by Bevy's clock.
+
+| Stage | What happens |
+| :--- | :--- |
+| Upload | The cell array is one `Rgba8Uint` texture. Each frame, for every chunk with a non-empty render-dirty rectangle, a render-world system calls `write_texture` for that rectangle straight out of the flat array (row stride = grid width × 4, so no staging copy). If more than half the chunks are dirty, do one full upload (590 KB at 512×288). |
+| World pass | One quad with a custom 2D material. The fragment shader does `textureLoad` on the cell texture, looks up a small material LUT texture (colour by `mat` × `shade`, plus per-material render parameters), samples four neighbours for the edge highlight and inner shadow that CD §4.1 calls the polish layer, and animates liquids, `BURNING` and `CHARGED` from a time uniform. |
+| Light pass | Emissive cells, projectiles and wand tips are written to a quarter-resolution target (128×72), blurred separably and added back with flicker (UA §1.3). The prototype ships the simple version; the world pass must render correctly with it switched off (`toggle.settings.bloom`). |
+| Sprites | Wizards, projectiles and props are ordinary nearest-filtered sprites mirrored from sim bodies. Wizard skins are composited on the CPU into a small atlas at match load, with the team rim outline baked in. |
+| Cosmetics | Particles, damage numbers, screen shake, hitstop, audio: all client-only, driven by `SimEvent`. Hitstop freezes presentation for at most three frames; the sim keeps ticking. |
+| UI | `bevy_ui` in-canvas, drawing the node tree produced by the `ui` crate (§10). Works identically native and web. |
+
+Constraints that come with WebGL2: no compute shaders and no storage textures, hence the CPU automaton; plain WGSL/WESL that naga can lower to GLSL ES 3.0; integer textures are read with `textureLoad` only.
+
+**First client task is a one-day render spike** (flat array → `Rgba8Uint` → shader → 60 fps in Chrome and Firefox), because the exact Bevy 0.20 APIs for writing a sub-rectangle of a texture from the render world were not verified for this spec. Fallback if it fights us: mutate the `Image` asset and accept a full upload per frame, which is still within budget at this grid size.
+
+### 2.9 Performance budgets
+
+Reference machine: 2020-class four-core laptop, Chrome, 512×288.
+
+| Budget | Target | Hard limit |
+| :--- | :--- | :--- |
+| Sim tick, typical (under 20 % of chunks awake) | ≤ 1.5 ms | — |
+| Sim tick, worst case (all chunks awake) | ≤ 4 ms | 6 ms |
+| Texture upload + extraction | ≤ 1 ms | 2 ms |
+| Bevy render + UI | ≤ 6 ms | 8 ms |
+| Frame total | 60 fps with 4 ms headroom | — |
+| Catch-up rate in browser | ≥ 8× real time | — |
+| Native headless | ≥ 20× real time per core, typical | ≥ 5× worst case |
+| WASM download (brotli) | ≤ 5 MB | 8 MB |
+| WASM heap | ≤ 256 MB | — |
+| Active-seat uplink / per-client downlink | ≤ 1 KB/s | 4 KB/s |
+| Bodies alive | — | 256 |
+| Explosions resolved per tick | — | 16 (rest queue) |
+| Cells visited per flood-fill effect | — | 4096 |
+
+The 640×360 arena has 56 % more cells; it ships only if the worst-case tick stays under the hard limit (CD §1.2 already makes it conditional). Escape hatch if budgets fail: run `sim` in a Web Worker and transfer the cell buffer, which the crate split already permits.
+
+---
+
+## 3. Data-driven schemas
+
+Authoring format is RON under `content/`. The `content` crate parses it, validates it and compiles it to integer `Tables`; `content_hash` is the hash of the compiled tables. Decimal literals (probabilities, multipliers) are converted to fixed-point once at load, never inside the sim. Native builds hot-reload content in the sandbox.
+
+### 3.1 Materials
+
+```ron
+Material(
+  id: 17, name: "Acid", glyph: "a",              // glyph is shared by test fixtures and the LLM map
+  phase: Liquid, density: 120, flow: 4, wind: 0,
+  hardness: 0,                                   // blast resistance; 255 = indestructible
+  tags: [Corrosive, Hazard],
+  aux: Budget(4),                                // None | Lifetime(min, max, on_expire: Mat) | Budget(n)
+  surface: None,                                 // solids: Some((friction: 20, bounce: 0))
+  stain: Some((kind: Corroding, rate: 12)),      // gauge points per contact tick
+  contact_damage: Some((hp_per_second: 4, kind: Corrode)),
+  rubble: None, collapses: false,
+  render: (palette: ["#7CFC00", "#66E000", "#93FF2B", "#58C800"], emissive: 40, edge: Soft, anim: Bubble),
+  obs: (priority: 8, hazard: Corrode),           // drives downsampling and hazard summaries (§5.2)
+)
+```
+
+### 3.2 Reactions
+
+A reagent is a material or a tag; tag rules are expanded into the dense pair table at compile time, and a conflict between two rules for the same ordered pair is a content error.
+
+```ron
+Reaction(a: Mat(Acid),      b: Tag(Corrodible), p: 0.08, a_aux: -1, b_becomes: Air, spawn: [(Smoke, Above, 0.1)]),
+Reaction(a: Mat(Acid),      b: Mat(Metal),      p: 0.20, a_aux: -1, b_becomes: ToxicGas),
+Reaction(a: Mat(Lava),      b: Mat(Water),      p: 0.50, a_becomes: Stone, b_becomes: Steam),
+Reaction(a: Tag(Flammable), b: Tag(Igniter),    p: 0.04, a_flag: Set(BURNING)),
+Reaction(a: Mat(Gunpowder), b: Tag(Igniter),    p: 1.00, a_becomes: Air, effect: Explode("gunpowder_cell")),
+```
+
+Non-local outcomes are `Effect`s with named parameter blocks (`blasts.ron`: radius, power, damage, impulse, debris). The effect set is closed (§2.6 step 4); adding one is a code change. Every reaction in CD §2.2 maps to a pair rule or one of these effects.
+
+### 3.3 Statuses
+
+Table of `{kind, gauge thresholds, duration in turns, modifiers}` where modifiers come from a closed list: move speed %, hover efficiency %, damage-taken % by kind, start-of-turn damage, breaks-on-damage threshold, immunity-after. Polymorph's hitbox and input restriction are code keyed off the status kind.
+
+### 3.4 Spells and wands
+
+```ron
+Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3, mana: 25,
+       stats: (damage: 24, speed: 5.5, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)),
+Module(id: "flask", kind: Delivery(Flask), pts: 2, mana: 15, param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
+       stats: (damage: 6, cells: 90)),
+Module(id: "on_impact", kind: Trigger(OnImpact), pts: 2, mana: 10),
+Module(id: "timed_fuse", kind: Trigger(Timer(ticks: 90)), pts: 1, mana: 5),
+Module(id: "triple_cast", kind: Modifier, pts: 3, mana: 20,
+       mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(60)]),
+Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct(70), ImpulsePct(185)]),
+```
+
+- **Closed sets in code:** delivery kinds (`Bolt`, `Lob`, `Flask`, `Brush`, `Arc`, `Saw`, `Drill`, `Mine`), trigger kinds (`OnImpact`, `Timer`, `Apex`), behaviour modifiers (`Trail(Mat)`, `Cryo`, `Dig`, `Homing`), utilities. **Open in data:** every number, the stat modifiers (`Copies`, `SpreadDeg`, `DamagePct`, `ImpulsePct`, `GravityPct`, `CraterPct`, `Bounces`, `CellsPct`), allowed material parameters, costs.
+- **Grammar:** `Wand := Cast` and `Cast := Modifier* Delivery (Trigger Cast)?`. Compilation yields a cast tree of depth ≤ 3.
+- **Validation** (`content::validate_spellbook`, one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, ≤ 2 triggers, at least one delivery, material parameters from the module's allowed list. Mana cost and cooldown are derived, never stored.
+- **Runtime:** firing instantiates the root cast into 1–3 bodies, each carrying an index to its child cast. When the trigger fires, the child is instantiated at the body's position with a direction rule per trigger kind. Worst case 27 bodies per cast, inside the 256 cap.
+- **Spellbook wire form:** `{name, wands: [[ModuleRef; 1..=5]; 4], swift: UtilityId}` with `ModuleRef = (module index, optional material)`. About 40 bytes in `postcard`, so a share code is about 55 base64url characters.
+
+### 3.5 Turn and retreat-window state machine
+
+| Phase | Ticks (default) | Interactive | Ends when |
+| :--- | :-: | :-: | :--- |
+| `TurnIntro` | 60 | no | timer. Entry applies wind shift, mana, cooldowns, hover refill, status ticks. |
+| `Action` | 1200 (900 / 1200 / 1800 / unlimited) | **yes** | primary cast → `Retreat`; `EndTurn` or timer → `TurnResolve` |
+| `Retreat` | 180 (120–300) | **yes** | timer |
+| `Chaos` | 90 min, 480 cap | no | quiescent after the minimum, or cap |
+| `TurnResolve` | 60 | no | timer. Entry computes the state hash; exit runs deaths, sudden death, win check, next seat. |
+
+- **Quiescent** means: no live projectile bodies, empty effect queue, no armed-and-pending triggers, every living wizard grounded and below rest speed. Ambient CA activity does not count (CD §1.3 anti-stall rule).
+- **Input for one interactive tick:**
+
+```rust
+pub struct TickInput { pub buttons: u8, pub aim: u16, pub act: Option<Act> }   // buttons: LEFT RIGHT HOVER DOWN CHARGE
+pub enum Act { Cast { wand: u8, power: u8, overcast: bool }, Swift { power: u8 }, EndTurn }   // power 1..=100
+```
+
+  Charging is client UI; the sim sees only the release with its power. `aim` is read every tick, which is what makes the Material Brush steerable during `Retreat`.
+- Non-interactive phases consume no input, so every peer free-runs them. This is what removes the need for a shared clock (§4.2).
+- `MatchConfig` carries mode, teams, HP, the tick counts above, sudden-death mode and start round, gravity and wind presets. `Sandbox` mode replaces the machine with a single always-interactive phase and is local-only in v1.
+- Sudden-death calamities are a closed enum with data parameters, run by the director at `TurnResolve`.
+
+### 3.6 UGC formats
+
+All codecs and validators live in `content`, pure and shared by client and CLI.
+
+| Asset | Primary file form | Canonical form (hashed, sent on the wire) | Typical size |
+| :--- | :--- | :--- | :--- |
+| **Level** | Indexed 8-bit PNG, **palette index = material ID**, palette colours = material display colours. Metadata JSON in a private ancillary chunk `spLv`. Indices 240–255 reserved for markers. | `LevelBlob` = `postcard{meta, w, h, rle(mat ids)}`, deflated | 2–20 KB |
+| **Prefab stamp** | Same PNG form, index 255 = "leave untouched" | same | < 1 KB |
+| **Skin** | PNG sheet (32×32) with chunk `spSk`, or share code | four indexed bitmaps (hat 16×10, robe 12×12, wand 10×4, tombstone 12×14) at 4 bits/px + 16-colour palette + 32-char epitaph | ~350 B |
+| **Spellbook** | Share code | §3.4 | ~40 B |
+| **Replay** | `.sprp` | `postcard{sim_id, MatchInit, log entries, turn hashes}` | 50–300 KB |
+
+- A level PNG opens in any image viewer and can be painted in any pixel editor that preserves palettes. Levels contain materials only; per-pixel custom colours are not supported (the polish shader and `shade` provide the look).
+- Level metadata: `{format, title, author, theme, gravity_pct, wind_profile, sudden_death, spawns: [[x, y]]}`. Validation implements CD §4.2 exactly.
+- Skins are cosmetic and never enter sim state, with one exception: the **tombstone's opacity mask** (21 bytes) is in `MatchInit` because it becomes terrain. Its colours are drawn by the client over cells carrying the `DECAL` flag and erode as those cells are destroyed.
+- Share codes are `base64url(deflate(canonical form))` in the URL fragment for skins and spellbooks. Levels get the same text share code for copy-paste (UA §3.6), but at 3–25 KB it is too long for links that survive chat apps, so the PNG cartridge and the in-room transfer (§4.4) are the main routes.
+
+---
+
+## 4. Networking architecture
+
+### 4.1 Layers
+
+```
+client / headless bot                              relay (Fly)  or  P2P host tab
+┌──────────────────────────┐                      ┌────────────────────────────┐
+│ Lockstep (proto)  ── drives sim from the log    │ RoomCore (proto): order, log, │
+│ Session (net)     ── room protocol, reconnect   │ seats, hash quorum, deadlines │
+│ Transport (net)   ── WebSocket | WebRTC | Loopback  ◄────►  Transport endpoints │
+└──────────────────────────┘                      └────────────────────────────┘
+```
+
+```rust
+pub trait Transport {                       // reliable, ordered, message-oriented; poll-based, no async in the API
+    fn send(&mut self, bytes: &[u8]) -> Result<(), SendError>;
+    fn poll(&mut self) -> Option<TransportEvent>;      // Open | Message(Vec<u8>) | Closed(Reason)
+    fn close(&mut self);
+}
+```
+
+Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`web-sys` WebSocket), `RtcWeb` (`web-sys` `RTCPeerConnection`, one reliable ordered data channel), `Loopback` (in-process, for hot-seat, P2P host's own seat, and tests).
+
+### 4.2 Lockstep with a turn leader
+
+- The canonical match is an ordered **log**: `Start(MatchInit)`, then `Input{seat, turn, frames}` and `Ctl` entries. The sequencer assigns order; everyone applies entries in that order.
+- `Lockstep` loop: ask `sim.needs()`. If `Nothing`, tick. If `Input(seat)`, take the next frame from the log for that seat and turn, or wait. Frames from the wrong seat or a finished turn are discarded by every peer identically.
+- The **active client** simulates its own inputs immediately and sends them in batches of four ticks (15 messages per second, run-length encoded, typically under 20 bytes each). Observers buffer two ticks and trail by network delay. Handoff slack is absorbed by `TurnResolve` + `TurnIntro` and by catch-up.
+- Wall-clock time never enters the sim. A slow active machine slows that turn for everyone, bounded by the deadline below.
+
+### 4.3 Sequencer rules (`RoomCore`, pure: `handle(now, from, msg) -> outputs`, `tick(now) -> outputs`)
+
+- **Turn tracking without simulating:** at each `TurnResolve` every client sends `TurnHash{turn, tick, hash, next_seat}`. A strict majority of seated clients defines the turn boundary and the next active seat. Disagreement is a **desync**: the room is flagged, the match ends as no-contest, and each client offers a desync bundle (replay + its hash trail) for `sp replay bisect`.
+- **Deadline:** when turn *n* reaches quorum, turn *n+1* must reach quorum within `(intro + action + retreat + chaos cap + resolve) / 60 s + think allowance + 5 s`. Think allowance is 0 for human seats and a room setting for bot seats (default 45 s), which is how an LLM can play online: its client simply produces ticks late.
+- **`Ctl::Forfeit(seat)`** on a missed deadline: equivalent to `EndTurn` at the next unconsumed interactive tick; later inputs for that turn are dropped. A client that had simulated past that point restores its turn-start snapshot and replays the canonical log.
+- **`Ctl::SeatLeft(seat)`** after 10 s of silence or a close: forfeits if active, and the seat's wizards are removed at the next `TurnResolve`. `Ctl` entries about non-active seats always take effect at `TurnResolve`, so they can never contradict the leader's optimistic ticks.
+- **Reconnect and late join:** a client presents its seat token and the last sequence number it applied and receives the rest of the log. A fresh spectator or a reloaded tab receives the whole log and fast-forwards (Phase 1). Phase 2 adds peer-supplied snapshots accepted only when their hash matches the quorum trail.
+- **Seat ownership:** one connection may own several seats. That covers hot-seat play in an online room and **bot seats**, which are driven by the lobby admin's client (`Easy Bot`, `Tactical Bot`) or reserved for an external `sp join` client (`LLM Harness Slot`, UA §3.4).
+- **Admin role:** the room creator administers the lobby (map, timers, kick, start). In relay rooms the role passes to the lowest seat if the admin leaves; nothing else depends on it.
+- **`Ctl::Concede(seat)`** is requested by a client (the pause-menu forfeit) and, like other non-active `Ctl` entries, applies at `TurnResolve`.
+- **Limits:** 6 seats + 8 spectators per room, 4 KB per message (64 KB for blob chunks), per-connection rate limits, unknown tags close the connection.
+
+### 4.4 Wire protocol
+
+One binary frame per message: `[tag: u8][postcard body]`. `Hello` carries `proto_version` and `sim_id`; a room accepts only one `sim_id`, and a mismatch tells the client to reload.
+
+| Direction | Messages |
+| :--- | :--- |
+| Client → sequencer | `Hello{proto, sim_id, room, token, name, role, resume_seq}`, `Lobby(op)`, `Blob{hash, offset, bytes}`, `Input{turn, frames}`, `TurnHash{..}`, `Ephemeral(bytes)`, `Ping` |
+| Sequencer → client | `Welcome{seat, lobby, log_from}`, `LobbyState`, `Blob{..}`, `Log{seq, entry}`, `Ephemeral{from, bytes}`, `Desync{turn}`, `Draining`, `Error{code}`, `Pong` |
+
+- Lobby: seats, ready flags, `MatchConfig`, each seat's spellbook and skin, the host's level. Blobs are content-addressed and capped; the room forwards them to joiners. When all are ready the sequencer emits `Start(MatchInit)` with a seed it draws.
+- Peers validate `MatchInit` themselves (level rules, spellbook budgets). An invalid loadout is replaced by the default spellbook deterministically.
+- `Ephemeral` (emotes, chat, cursor) is fanned out but not logged and cannot affect the sim.
+
+### 4.5 Fly.io relay
+
+One static Rust binary, **one Fly app** (relay and static client together), N identical Machines, region `sjc`, domain `<app>.fly.dev`. This section follows [`deploy-conventions.md`](deploy-conventions.md).
+
+| Concern | Design |
+| :--- | :--- |
+| Endpoints | `GET /` and hashed assets (static client, brotli, immutable caching); `POST /api/rooms` (create on this Machine); `GET /ws?room=<code>` (WebSocket); `GET /healthz`. A second listener on the private network (`fly-local-6pn`) serves `GET /internal/owns?room=<code>` to sibling Machines only. |
+| Room codes | Six characters, Crockford base32, random (UA §3.4: `?room=XXXXXX`). On create, the Machine asks its siblings whether the code exists and redraws on a hit. |
+| Room affinity | Rooms live in one Machine's memory. A Machine that receives a WebSocket request for a code it does not own asks the running siblings (`<app>.internal` lists them) who does, caches the answer, and replies **without upgrading** with `fly-replay: instance=<machine id>`. If nobody owns it the client gets `err.join.not_found`. No shared store. |
+| Horizontal scaling | `POST /api/rooms` lands wherever Fly Proxy balances it. Concurrency is `type = "connections"` with a soft limit, so the proxy starts another stopped Machine when running ones fill. A Machine that is draining or over its room cap answers creation with `fly-replay: elsewhere=true`. Capacity is added with `fly scale count`; the proxy starts Machines but never creates them. |
+| Scale to zero | `auto_stop_machines = "stop"`, `auto_start_machines = true`, `min_machines_running = 0`. The proxy stops a Machine with no connections; open WebSockets keep it up. Idle footprint: zero running Machines, billed for stopped root filesystems only. |
+| Deploys | `SIGTERM` puts the Machine in draining: no new rooms, existing rooms get `Draining` and run to completion within `kill_timeout = 300`. Because the relay does not care about `sim_id`, old and new client builds coexist during a rollout. |
+| Footprint | `shared-cpu-1x`, 256 MB. Soft cap 300 rooms / 1500 connections per Machine as a starting point, to be measured. |
+
+```toml
+# deploy/fly.toml (shape). `app` is NOT set here: the deploy script passes --app "$FLY_APP".
+primary_region = "sjc"
+kill_signal = "SIGTERM"
+kill_timeout = 300
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 1500
+    hard_limit = 2500
+```
+
+Deploy mechanics:
+
+- **`deploy/Dockerfile` only copies** a prebuilt static relay binary and the web `dist/` into a minimal base image. All compilation happens in the Nix shell, so the image is reproducible from the pinned toolchain and the remote builder has nothing to compile.
+- **`deploy/deploy.sh`** takes `FLY_ORG`, `FLY_APP` and `TOKEN_PATH` from the environment or arguments, runs `FLY_API_TOKEN="$(cat "$TOKEN_PATH")" flyctl deploy --app "$FLY_APP" …`, and refuses to run if any is missing. No org or app name is hardcoded anywhere. The user-wide `flyctl` login is never used and no other app is touched.
+- **Gate:** no `fly apps create`, `fly launch` or `fly deploy` until the Concierge has the app layout (one app), `fly.toml`, `Dockerfile`, local verification evidence and the idle footprint above, and the operator has approved the first deploy. Until then the relay is verified locally: two relay processes on different ports with a stub that emulates the replay header.
+
+**To confirm with a half-day spike once the gate opens** (Fly's docs imply but do not state these): a WebSocket upgrade request is replayed to `instance=` and upgrades on the target; an open WebSocket counts as load so the proxy never stops a Machine with live rooms; sibling discovery over `<app>.internal`; cold start from stopped to first byte (expect about 1–2 s).
+
+Known edge: a room whose players are all disconnected at the same moment has no connections, so the proxy may stop its Machine during the reconnect grace. Accepted for the prototype. If it bites, the fallback is `auto_stop_machines = "off"` with the relay exiting itself when it has no rooms, which Fly's docs describe as supported; that would need the Concierge's agreement because it departs from the convention.
+
+Phase 2, enabled by the design and not needed for launch: **room resurrection.** Because clients hold the full log, any quorum of them can re-create a room on another Machine or on a P2P host by presenting matching `(room, log length, last turn hash)`. This covers Machine loss, long drains, the edge above and relay-to-P2P failover with one mechanism.
+
+### 4.6 Peer-to-peer fallback
+
+- **Topology:** star. The host's tab runs `RoomCore` in-process; guests connect over `RtcWeb`; the host's own client uses `Loopback`. The protocol above is unchanged.
+- **Signaling with no server:** the host creates one invite per guest (an SDP offer with all ICE candidates gathered, deflated, in a link fragment). The guest's page produces an answer code that the guest sends back by any chat channel and the host pastes. Two copy-pastes per guest.
+- **NAT traversal:** a configurable STUN list defaulting to public servers. There is no TURN, so some pairs behind symmetric NATs will not connect; same-LAN play needs nothing.
+- **Limits accepted for v1:** the match ends if the host leaves (no host migration); native desktop P2P is out of scope (native clients are headless bots that use WebSocket or Loopback).
+- When the relay is up it can carry the offer/answer exchange automatically; that is an optimisation, not a dependency.
+- **Transport priority is relay first, P2P as fallback** (operator decision). UA §3.4 words its transport badge the other way round; the four badge states (`P2P`, `Relay`, `Local`, `Reconnecting`) are all supported, only the "fallback" label and colour emphasis need swapping (§8, N11).
+- Hot-seat and versus-bot play need no network at all and are the true zero-infrastructure modes. For the game to outlive the relay, the static bundle must also be published somewhere that does not sleep or die (§9, O4).
+
+---
+
+## 5. LLM-playable interface
+
+### 5.1 Principles
+
+- An LLM seat is a normal seat. Its decisions compile to the same `TickInput` stream a human produces, through **controllers** in `agent` (pure functions of sim state and the current macro action, evaluated every tick). There is one input path, one replay format and no bot-only rules.
+- Thinking is free in headless play: the runner does not tick while an agent decides. Online, the think allowance of §4.3 applies.
+- Everything an agent is told is derived from the same tables the sim runs on, including the rules primer (`sp rules --for-llm`), so prompts cannot drift from behaviour.
+
+### 5.2 Observation
+
+JSON, three detail levels. Token targets: `brief` ≤ 800, `standard` ≤ 3 500, `full` ≤ 8 000.
+
+```json
+{
+  "v": 1, "turn": 9, "round": 5, "phase": "Action", "you": "W1", "ticks_left": 1200,
+  "wind": -0.35, "gravity": 1.0,
+  "sudden_death": {"mode": "lava_tide", "starts_round": 8, "active": false},
+  "wizards": [
+    {"id": "W1", "team": "A", "you": true, "pos": [122, 201], "hp": 84, "mana": 65, "hover": 100,
+     "grounded": true, "stains": {"Wet": 40}, "status": ["Burning:2"],
+     "standing_on": "Wood", "walk_room": {"left": 31, "right": 12}, "below": "Lava, 46 px down"},
+    {"id": "W2", "team": "B", "pos": [336, 163], "hp": 100, "mana": 40, "stains": {"Oiled": 70}, "status": [],
+     "standing_on": "Metal",
+     "rel": {"dx": 214, "up": 38, "dist": 217},
+     "los": {"clear": false, "blocked_by": "Stone", "at": [190, 188]},
+     "near": ["Water 9 px left", "Gunpowder 22 px below"]}
+  ],
+  "wands": [{"slot": 1, "name": "Ember Dart", "modules": ["SparkBolt", "Trail[Fire]"], "mana": 22, "cd": 0, "ready": true}],
+  "swift": {"name": "Gust Wave", "mana": 10, "cd": 1, "ready": false},
+  "hazards": [{"mat": "Fire", "bbox": [130, 196, 150, 204], "cells": 41, "near": "W1, 12 px right"}],
+  "skyline": [288, 288, 214, 214, 209, 201, "…64 values: y of the first solid cell per 8 px column…"],
+  "map": {"scale": 8, "legend": {".": "Air", "#": "Stone", "=": "Wood", "~": "Water", "L": "Lava", "1": "W1", "2": "W2"},
+          "rows": ["64 characters per row, 36 rows"]},
+  "local": {"center": [122, 201], "scale": 2, "rows": ["48 characters per row, 32 rows"]},
+  "events": ["T8 W2 cast Oil Pitcher; impact [131, 203]; 90 Oil released", "T8 W1 took 12 Burn"]
+}
+```
+
+Design choices behind it:
+
+- **Facts over pictures.** Models misjudge coordinates in ASCII grids, so everything needed to choose a target is stated: relative offsets, line of sight with the first blocker, footing, walkable room, nearby hazards with distance and direction, and hazard regions as bounding boxes with cell counts. The grids are context, not the source of truth.
+- **Downsampling by priority, not majority.** Each map character shows the highest-`obs.priority` material present in its block (one cell is enough for hazards), so a one-pixel gunpowder fuse or fire line survives an 8× reduction.
+- **One glyph alphabet** (`Material.glyph`) is shared by the LLM maps and the CA test fixtures (§5.5).
+- **Events since the agent's last observation** give causal feedback and are the raw material for QA anomaly detection.
+- `brief` omits `map`, `local` and `skyline`. `full` adds a 4×-scale map. An optional `image` (PNG, software-rendered from the palette, no GPU) is available for multimodal models.
+
+### 5.3 Actions
+
+A turn is a list of steps; the agent may send them all at once (CD §6's single-command contract) or one at a time with a fresh observation in between.
+
+```json
+{"steps": [
+  {"move_to": {"x": 140, "y": 198, "max_ticks": 240}},
+  {"swift": {"aim_deg": 15.0, "power": 0.8}},
+  {"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "overcast": false, "retreat": "flee"}}
+]}
+```
+
+| Step | Meaning |
+| :--- | :--- |
+| `walk {dir, px}` / `hover {dir, ticks}` / `move_to {x, y, max_ticks}` / `wait {ticks}` | Movement controllers. `move_to` is greedy walk-and-hover and reports where it stopped. |
+| `swift {aim_deg, power}` | The utility slot. |
+| `cast {wand, aim_deg, power, overcast, retreat}` | Ends `Action`. `retreat` is `flee`, `left`, `right`, `hover_left`, `hover_right`, `stay` or `{to: [x, y]}` and runs as a controller through `Retreat`. |
+| `end_turn` | Pass. |
+
+- Degrees are quantised to 0.1°, power to 1 %.
+- Every step returns `{ok, reason?, ended_at?, events}`. Rejections are specific ("wand 3 is on cooldown for 2 more turns") and never crash or desync. After three rejected submissions or a think timeout the seat passes, and the lapse is counted in the results.
+- **Aim assistance is a per-seat setting,** not a game rule: `none`; `preview` (the same first 0.6 s trajectory a human sees, CD §5.2); `solve` (candidate angle/power pairs for a target, found by ballistic search on a cloned sim). Default `preview`; `solve` exists so weaker models still exercise mechanics.
+
+### 5.4 Harness and batch runner (`sp`)
+
+| Command | Purpose |
+| :--- | :--- |
+| `sp run --level L --seat a=llm:cfg.toml --seat b=bot:heuristic --seed 7` | One match, any mix of seat kinds: `llm:`, `bot:random`, `bot:heuristic`, `stdio:<cmd>`, `replay:` |
+| `sp batch matrix.toml --out runs/<id> --parallel 8` | Cross product of models × levels × spellbooks × seeds; per-model concurrency limits; resumable |
+| `sp serve --stdio` | JSON-RPC 2.0 over stdin/stdout, one line per message, for any external agent framework |
+| `sp join <room-url> --seat llm:cfg.toml` | A headless lockstep client in a live relay room |
+| `sp replay verify\|bisect\|render\|bless` | Re-simulate and compare hashes; find the first divergent tick between two builds or targets; render frames; regenerate goldens |
+| `sp rules --for-llm` | Generate the rules primer from content tables |
+| `sp fuzz --matches 10000` | Random-input matches with all invariants on |
+| `sp ui walk [suite…]` / `sp ui crawl --seed N --steps M` | Headless UI-walking suites and the random UI crawler (§10) |
+
+- JSON-RPC methods: `match.create`, `obs.get {detail}`, `turn.act {steps}`, `aim.preview`, `aim.solve`, `match.result`, `replay.save`; notifications `turn.begin` and `match.end`.
+- The `llm:` seat adapter speaks the OpenAI-compatible chat-completions tool-calling shape, which covers most hosted and local models through one code path. Config: `{base_url, model, key_file, temperature, max_tokens, assist, detail}`. **Keys are read from a file path outside the repo and never logged.**
+- Per match the runner writes `replay.sprp`, `transcript.jsonl` (every observation, action, latency and token count) and `result.json` (outcome, turns, damage by source, self-KOs, rejected actions, invariant violations, phase-cap hits, tick-time percentiles). `summary.json` aggregates the batch.
+- **Anomaly detectors** over results flag matches worth a human look: hit the turn cap, no damage for N turns, `Chaos` cap reached repeatedly, a wizard stuck or oscillating, an agent that only passes.
+
+### 5.5 Invariants and desync checks
+
+| ID | Check | Where |
+| :-: | :--- | :--- |
+| INV-1 | Same replay, same build, two runs → identical per-turn hashes | CI, every batch match (cheap) |
+| INV-2 | **Cross-target:** native versus the sim compiled to `wasm32-wasip1` under `wasmtime` → identical hashes on the golden replay corpus | CI gate |
+| INV-3 | `restore(snapshot(s))` hashes equal to `s`; snapshot + log tail equals full replay | CI, fuzz |
+| INV-4 | Every cell has a valid material and an `aux` in range; flags legal for the material | every tick in fuzz, every turn otherwise |
+| INV-5 | HP, mana, hover and stain gauges within bounds; cooldowns non-negative | every tick |
+| INV-6 | No living wizard overlaps solid cells for more than 30 consecutive ticks | every tick |
+| INV-7 | Phase durations within caps; a match ends within the configured round limit | per phase / per match |
+| INV-8 | Bodies ≤ 256; effect queue drains within 600 ticks; flood-fill budgets respected | every tick |
+| INV-9 | `sim` never panics on arbitrary `TickInput` streams and arbitrary valid `MatchInit` | fuzz |
+| INV-10 | Tick time p99 within the §2.9 hard limits on the reference corpus | CI perf job |
+| INV-11 | Live play: `TurnHash` quorum every turn (§4.3) | relay and P2P host |
+
+**Scenario fixtures** are the unit-test format for materials and reactions: a small ASCII grid in material glyphs, a tick count, and an expected grid or assertions. They are readable by designers, writable by LLM implementers and double as executable documentation of CD §2.2.
+
+```
+# tests/ca/lava_water_makes_stone.txt
+seed 1
+~~~~
+LLLL
+####
+ticks 120
+expect count(Stone) >= 6
+expect count(Lava) + count(Water) <= 2
+```
+
+### 5.6 Browser bridge
+
+The wasm client exports the §5.2/§5.3 surface on `window.__brimstroke_game` (observe, act, state hash). Browser-driving QA agents can therefore play through the real client, real renderer and real relay, and the result can be checked against the same invariants. The UI surface is a second bridge, `window.__brimstroke_ui` (§10). Both names come from one constant so a retitle is a one-line change.
+
+---
+
+## 6. NixOS toolchain
+
+Bevy 0.20 needs rustc ≥ 1.97.1 and `nixos-26.05` ships 1.95.0, so the toolchain comes from `rust-overlay` pinned by `rust-toolchain.toml`. One toolchain for everything anyone acts on; record `rustc --version` beside benchmark and determinism results.
+
+```toml
+# rust-toolchain.toml
+[toolchain]
+channel = "1.97.1"            # minimum for Bevy 0.20; raise deliberately, never implicitly
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]
+```
+
+```nix
+# flake.nix (shape; verify attribute names when scaffolding)
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    rust-overlay = { url = "github:oxalica/rust-overlay"; inputs.nixpkgs.follows = "nixpkgs"; };
+  };
+  outputs = { self, nixpkgs, rust-overlay }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      forAll = f: nixpkgs.lib.genAttrs systems (system:
+        f (import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; }));
+    in {
+      devShells = forAll (pkgs:
+        let
+          rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          common = [ rust ] ++ (with pkgs; [ pkg-config clang mold cargo-nextest wasmtime jq ]);
+          bevyLibs = with pkgs; [ alsa-lib udev vulkan-loader wayland libxkbcommon
+                                  xorg.libX11 xorg.libXcursor xorg.libXi xorg.libXrandr ];
+        in {
+          # Full shell: native windowed client, web build, deploy.
+          default = pkgs.mkShell {
+            packages = common ++ (with pkgs; [ trunk wasm-bindgen-cli binaryen brotli flyctl
+                                               nodejs playwright-driver.browsers ]);   # browser UI walker, §10
+            PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
+            buildInputs = bevyLibs;
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath bevyLibs;
+          };
+          # Lean shell: sim, harness, relay, CI. No graphics or audio libraries.
+          headless = pkgs.mkShell { packages = common; };
+        });
+    };
+}
+```
+
+| Concern | Approach |
+| :--- | :--- |
+| `wasm-bindgen` version lock | The CLI must equal the crate version in `Cargo.lock`. `nixos-26.05` carries versioned attributes (`wasm-bindgen-cli_0_2_93` … `_0_2_126`; the unversioned one is 0.2.121): pin the crate with `=` to one of them and use the matching attribute in the flake. A check script fails the build on mismatch. |
+| Trunk on NixOS | Trunk's downloaded tool binaries do not run on NixOS. Set `[tools] wasm_bindgen` and `wasm_opt` in `Trunk.toml` to the versions on `PATH` so Trunk uses them. |
+| Fast native builds | `mold` via `clang` in `.cargo/config.toml`; `[profile.dev] opt-level = 1`, dependencies and `sim` at `opt-level = 3`; Bevy `dynamic_linking` behind a cargo alias for native client iteration. |
+| Fast inner loop | Most work happens in `sim`, `agent` and `harness`, which do not compile Bevy. `nix develop .#headless` plus `cargo nextest` is the default loop; scenario fixtures run in milliseconds. |
+| Web release profile | `[profile.web]` inherits release: `opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, then `wasm-opt` and brotli. Bevy with `default-features = false` and only the 2D, UI, text, PNG, audio and `webgl2` features. |
+| Determinism gate | `cargo build -p harness --target wasm32-wasip1`, run the golden corpus under `wasmtime`, compare with native (INV-2). |
+| Relay image | Static `musl` relay binary and the web `dist/` are built in the Nix shell; `deploy/Dockerfile` only copies them (§4.5). |
+| Fly access | `deploy/deploy.sh` with `FLY_ORG`, `FLY_APP`, `TOKEN_PATH`; never the operator's login; gated on Concierge and operator approval (§4.5). |
+| Browser UI walker | Playwright with the Chromium from nixpkgs (`PLAYWRIGHT_BROWSERS_PATH`); the npm `playwright` version must match the nixpkgs driver version. WebGL2 runs on software GL in headless Chromium. |
+| Heavy builds | Local WASM builds are fine while the 1-minute load stays under about 12; otherwise offload with `fly-dispatch`. |
+
+---
+
+## 7. Build plan for parallel implementers
+
+One serial scaffold step, then independent tracks in separate worktrees, then integration. Each unit ends with something that runs.
+
+**U0. Scaffold (serial, one implementer, first).** Flake, toolchain pin, workspace with all nine crates created and their dependencies declared, lints, CI skeleton. U0 also lands the **shared contract types as compiling stubs**, because they are what lets the tracks run in parallel:
+
+- `sim`: `Cell`, `TickInput`, `Act`, `MatchInit`, `MatchConfig`, `SimEvent`, `TickStats`, `Needs`, the `Sim` method signatures of §2.3, and a trivial sim that passes INV-1 and INV-2.
+- `content`: the schema structs of §3 and `Tables`.
+- `proto`: message and log-entry enums of §4.4.
+- `ui`: `UiSnapshot`, `UiNode`, `UiAction`, `UiEffect` and the id registry of §10.
+
+After U0, **adding or upgrading a dependency is a serialised change** made on the main line and merged into the tracks, so `Cargo.lock` and `flake.lock` never conflict between worktrees.
+
+| Track | Units, in order | Needs | Independent of |
+| :--- | :--- | :--- | :--- |
+| **A. Sim core** (critical path) | A1 grid, CA, hash, snapshot, scenario fixtures, Phase 1 materials. A2 bodies, wizards, turn machine, one wand. A3 spell compiler, effects, statuses, sudden death. | U0; data from B | C, D, F, G |
+| **B. Content and UGC** | B1 RON loading, validation, table compile, Phase 1 data with Neon. B2 level/skin/spellbook codecs and validators. | U0 | everything but the `Tables` shape |
+| **C. Client render** | C1 render spike (§2.8) on a synthetic animated grid. C2 world pass with auto-shading, sprites, camera. C3 light pass, backdrop, rain, post. | U0; A1 to show a real world | A2+, D, F |
+| **D. UI** | D1 `ui` model: all screens, modals, validation, error nodes; headless walker; Suites A, C, D, E against stub services. D2 `bevy_ui` view and theme. D3 browser walker and Suite B, F. | U0; D2 needs C1's app shell; D3 needs integration | A, F, G until D3 |
+| **E. Agent and harness** | E1 observation, actions, controllers, heuristic bots. E2 `sp run`, `serve`, `batch`, `replay`, `fuzz`, LLM seat. | A2 | C, D, F |
+| **F. Netcode** | F1 `RoomCore`, `Lockstep`, codec, Loopback, property tests with a fake sim. F2 WebSocket transports, relay binary, local two-relay routing test. F3 P2P transport and manual signaling. | U0 (only `TickInput` and the hash type) | A internals, C, D |
+| **G. Audio** | G1 audio director, voice budgeting, null backend with a command log. G2 WebAudio backend and the patches of UA §2. | U0 (`SimEvent`, `TickStats`) | A internals, C, D, F |
+
+Suggested waves:
+
+1. **Wave 1 (after U0):** A1, B1, C1, D1, F1, G1 in parallel. Six implementers with no shared files beyond the contracts.
+2. **Wave 2:** A2 then A3 (same implementer), C2, D2, E1 (once A2 lands), F2, B2, G2.
+3. **Integration 1: local playable.** Hot-seat and versus-bot duel in the browser through `Loopback` `RoomCore`, with the real HUD. Suite F passes headless and in the browser. This is the first build the operator can play.
+4. **Integration 2: online.** Relay rooms end to end locally, Suite B, an LLM seat joining a room. Fly spike and first deploy when the gate opens (§4.5).
+5. **Wave 3:** C3, E2 batch QA across models, F3, remaining Phase 2 content.
+
+The contract types will need changes once real code meets them. Changes go through one owner (the PM or whoever they name), land on the main line first, and are announced to the tracks.
+
+---
+
+## 8. Notes for the creative lead (schema fit)
+
+All mechanics in CD §1–§4 and the UI map in UA Part III fit the architecture. Points where the tech shapes or questions the design:
+
+| # | Item | State |
+| :-: | :--- | :--- |
+| N1 | *Thunderhead* summed to 11 points against a cap of 10. | **Resolved** by Neon: rebuilt as a 10-point wand |
+| N2 | *Miasma Canister* had a trigger with no delivery before it, which the grammar in §3.4 rejects. | **Resolved** by Neon: an explicit `Canister` delivery (1 pt, 5 mana, no damage). In data it is a `Lob` with zero damage and no blast, so it needs no new code kind. |
+| N3 | Unsupported terrain floats in Phase 1; Phase 2 collapse crumbles to rubble powder. Nothing rotates or topples (§2.5). | **Agreed** by Neon |
+| N4 | `TurnIntro` and `TurnResolve` are real sim ticks (the world keeps burning) and are not skippable; "instant in headless" is achieved by running unthrottled. | **Agreed** by Neon |
+| N5 | *Vine Grapple* is a straight reel-in toward the anchor; a pendulum swing would need a rope constraint and is deferred. | **Agreed** (CD §3.3) |
+| N6 | Bodies do not displace liquid; splashes are cosmetic. | **Agreed** by Neon |
+| N7 | Levels are painted in materials only; no custom per-pixel colours except the tombstone decal. | **Agreed** by Neon |
+| N8 | Alchemy Lab is single-player in v1; the turn-leader model has no second simultaneous input source. | Matches UA §3.3 |
+| N9 | Phase 1 is 17 materials (`Air`, 13 core, 3 by-products), per CD §7. | **Resolved** by Neon |
+| N10 | LLM turns may be multi-step with observations in between, a superset of CD §6. | **Agreed** by Neon |
+| N11 | UA §3.4 treats P2P as the primary transport and the Fly relay as the fallback. The operator's decision is the reverse. All four badge states exist; the wording and colours need swapping. | Open with Neon |
+| N12 | `select.create.visibility = Public Room` and "Instant Matchmaking" need a room directory. The prototype supports private rooms by code or link, and Quick Duel starts a local bot match. A public list can be added later by aggregating over sibling Machines. The select stays in the UI with `Public` disabled and a visible reason. | Provisional |
+| N13 | "Host leaves" (UA §3.4): in relay rooms the admin role migrates and the room continues; in P2P rooms the room ends with `toast.lobby.host_left`. | Provisional |
+| N14 | The Spellforge test box and the World Canvas physics test are separate small `Sim` instances, so they cost nothing architecturally. Sandbox-only operations (live paint, spawn dummy, infinite mana) are inputs that only `Sandbox` mode accepts. | Supported |
+
+---
+
+## 9. Provisional decisions to revisit at the first playtest
+
+Per the operator's instruction these are decided, not blocked on. Each is listed with what would make it worth reopening.
+
+| # | Decision in force | Reopen if | Owner |
+| :-: | :--- | :--- | :--- |
+| O1 | Deterministic lockstep, integer-only sim (D1). **One-way door:** this is the one decision that cannot be cheaply changed after the sim is written. | Only before track A2 starts. | Operator |
+| O2 | No rotating rigid bodies; float-then-crumble terrain (D5). | Playtests show the "structure topples" fantasy is missed. | Lead + Neon |
+| O3 | P2P by copy-paste invite codes, public STUN, no TURN (D9). | Too many pairs fail to connect; the alternatives are third-party trackers or a TURN server. | Operator |
+| O4 | The relay serves the static client. Nothing is published elsewhere yet, so the game does not yet outlive the relay; that needs a static-hosting choice and a remote, which I did not create. | Before any public launch. | Operator |
+| O5 | No accounts, persistence, ranked play, public room list or UGC gallery (D8). Local saves use browser storage. | Product direction. | Operator |
+| O6 | Bevy 0.20.1, WebGL2-only, `bevy_ui` drawing the `ui` model. | The render spike or the UI view fights Bevy badly. | Lead |
+| O7 | One Fly app, `sjc`, org and app name supplied at deploy time. | — (needs the names and a token path before the first deploy) | Operator via Concierge |
+
+---
+
+## 10. UI architecture and UI-walking QA
+
+The contract comes from UA Part III: every interactive node has a `UiQaId`, every screen publishes a snapshot, every blocked action surfaces an `err.*` or `badge.*` node, and six suites (A–F) must pass headless and in the browser.
+
+### 10.1 Model and view (D11)
+
+```
+            UiAction ──►  ┌───────────────┐ ──► UiEffect (connect, save, start match, copy, play sfx …)
+ (click, type, key, drag, │  ui::UiModel  │           executed by the shell, results come back as UiActions
+  Tick(dt), service events)│  pure, no I/O │
+                          └──────┬────────┘
+                                 ▼ view()
+                           UiSnapshot  ──►  client: bevy_ui entities (one per node, tagged with its QaId)
+                                       ──►  walkers and `window.__brimstroke_ui`
+```
+
+- **`UiModel`** holds the whole interface state: `Screen` (`Title`, `LobbyRoom`, `Spellforge`, `WorldCanvas`, `PixelWardrobe`, `Match{mode}`), the modal stack, toasts, focus, every form field, and editor documents (the spellbook being edited, the level blueprint, the skin). It is plain data and `Clone`.
+- **`update(&mut self, action) -> Vec<UiEffect>`** is the only way state changes. It never reads a clock, storage or the network. Time arrives as `Tick(dt)`, service results as actions (`RoomJoined`, `JoinFailed(code)`, `Saved`, `HudFacts(..)`).
+- **`view(&self) -> UiSnapshot`** is a pure function. The Bevy view reconciles its entity tree against it each frame and translates pointer and keyboard input on those entities back into `UiAction`s. The view owns layout, styling, animation and nothing else.
+- **Shells** execute effects. The browser shell uses real services (transports, `localStorage`, clipboard, WebAudio). The headless shell uses in-memory storage, a `Loopback` `RoomCore`, a scripted fake relay for error paths, and the null audio backend.
+- Rejected actions are part of the model: `update` sets the matching `err.*` node, so "zero silent failures" (UA §3.1) is a property the walker can check mechanically.
+
+```rust
+pub struct UiSnapshot {
+    pub active_screen: QaId,
+    pub open_modals: Vec<QaId>,
+    pub nodes: BTreeMap<QaId, UiNode>,      // visible nodes only
+    pub settled: bool,                      // no transition, pending effect or toast timer outstanding
+}
+pub struct UiNode {
+    pub role: Role, pub label: String, pub enabled: bool, pub selected: bool,
+    pub value: Option<String>, pub error_text: Option<String>,
+    pub bounds: Option<Rect>,               // filled in by the view; None in headless
+}
+```
+
+- **Id registry:** every `UiQaId` in UA Part III is declared once in `ui::ids` (indexed families like `btn.hud.wand.<0..3>` are declared with their range). Constructing a node with an undeclared id is a compile error or a test failure. The registry is the denominator for coverage.
+- **Canvas nodes** (`canvas.forge.testbox`, `canvas.wardrobe.grid`, the level canvas, the match world) are single nodes with coordinate-addressed actions (`paint`, `click_at`, `drag_path`) in the canvas's own pixel space, plus read-outs a test can assert on (cell material at a point, a state hash).
+- **HUD nodes** are filled from a `HudFacts` struct derived from the sim each frame (`hud.phase`, timers, mana, hover, wind, per-wizard HP and stain), so the HUD is walked exactly like a menu.
+- **Persistence** goes through a `Storage` effect (settings, custom spellbooks, maps, skins): `localStorage`/IndexedDB on the web, a directory natively, a map in tests.
+
+### 10.2 Walkers
+
+| Walker | Drives | Input path | Catches | Runs |
+| :--- | :--- | :--- | :--- | :--- |
+| **Headless** (`sp ui walk`) | `UiModel` + headless shell + real `sim` | `UiAction`s by QA id | Flow logic, validation, error states, state leaks between screens, dead ends | Every commit, seconds |
+| **Browser** (`tests/ui/runner.mjs`, Playwright) | The real wasm client in headless Chromium, against a local relay | **Real pointer and keyboard events** at each node's `bounds`, read from `window.__brimstroke_ui.snapshot()` | Everything above plus view/model drift, hit-testing, focus, layout overflow, rendering crashes, real transports | Every merge to the main line, minutes |
+| **Crawler** (`sp ui crawl --seed N --steps M`) | Headless model | Random enabled actions | Panics, unreachable-exit states, enabled controls that do nothing | Nightly and in fuzz runs |
+
+- **One suite definition, two interpreters.** Suites A–F live in `tests/ui/suite_*.json` as steps: `{"do": "click", "id": "btn.title.spellforge"}`, `{"do": "type", …}`, `{"do": "key", …}`, `{"do": "drag", …}`, `{"do": "canvas", …}`, `{"expect": {"screen": …}}`, `{"expect": {"node": …, "enabled": false, "error_text": …}}`, `{"wait": {"settled": true}}`. The Rust walker and the roughly 150-line Playwright runner interpret the same files, so the suites cannot drift apart.
+- **Waiting is by condition, never by sleep:** walkers wait for `settled` or for a named node state, with a timeout that fails the step.
+- **Bridge:** `window.__brimstroke_ui` exposes `snapshot()`, `act(action)` and `coverage()`. The browser suites use real input; `act` exists for debugging and for agents that cannot move a pointer.
+- **Screenshots:** the browser walker saves one per screen, modal and error state under `runs/ui/<run>/`, named by QA id. They are the input for visual review by vision-capable agents and for later golden-image tests once the art settles.
+
+### 10.3 UI invariants
+
+| ID | Check | Walker |
+| :-: | :--- | :--- |
+| UI-1 | Suites A–F pass | Headless and browser |
+| UI-2 | **Coverage:** every id in the registry was visible at least once, and every enabled actionable node was activated at least once, across the suites. Exemptions are an explicit allowlist with reasons. | Headless (reported), browser (reported) |
+| UI-3 | Every action the model rejects leaves a visible `err.*` or `badge.*` node naming the reason | Headless, crawler |
+| UI-4 | From any reachable state, `screen.title` is reachable in at most 6 actions | Crawler |
+| UI-5 | No enabled actionable node is a no-op (state and effects both unchanged) | Crawler |
+| UI-6 | Returning to `screen.title` after any suite leaves no leaked state: no open modal, no live room, no running sim, editors closed | Headless |
+| UI-7 | Browser `snapshot()` equals the headless snapshot for the same action sequence, ignoring `bounds` | Browser |
+| UI-8 | Every visible node's `bounds` lies inside the viewport and actionable nodes do not overlap, at 1280×720 and 1920×1080 | Browser |
+| UI-9 | Settings and saved documents survive a page reload | Browser |
+| UI-10 | No console error or panic during any suite | Browser |
+
+Gameplay inside Suite F uses the same deterministic sim, so its match is replayable: the walker saves the replay alongside the screenshots.
+
+---
+
+## 11. Art and audio hooks
+
+Neon owns the look and the sound (UA Parts I–II). The architecture's job is that every colour, ramp, shader constant and synth patch is **data Neon can change without touching Rust**, with hot reload in the native client.
+
+### 11.1 Visual hooks
+
+| Hook | File | Drives |
+| :--- | :--- | :--- |
+| Material ramps | `materials.ron` `render:` block: 3-tone ramp, alpha, emissive colour and strength, edge style, animation | The material LUT texture. A cell's `shade` byte selects the tone. Colour-blind variants are alternate LUT rows. |
+| Shading constants | `render.ron`: top rim %, under-shadow %, inner-occlusion depth and %, wet-sheen neighbours, bloom radius/strength/flicker Hz, vignette, grain | Uniforms of the world, light and post passes (UA §1.3). |
+| UI theme | `theme.ron`: the `noir.*` colour tokens, fonts, 9-slice frames, spacing | The `bevy_ui` view. The model never mentions a colour. |
+| Backdrops | `themes/<name>/`: parallax layers and rain parameters per map theme | Backdrop pass. |
+| Shaders | `client/assets/shaders/*.wesl` | World, light, backdrop, post. |
+| Sprites | Built-in skins, toad, props and icons as indexed PNGs in the UGC skin format | Sprite atlas. |
+
+Pass order: backdrop (parallax, rain) → world (cells with alpha over the backdrop, auto-shading) → sprites → light (quarter-resolution emissive blur, additive) → post (vignette, grain) → UI.
+
+- **Rain that stops under roofs** needs the highest solid cell per column. That is the same "skyline" the LLM observation uses (§5.2); the client uploads it as a 512×1 texture each frame.
+- **Inner occlusion** ("solid ≥ 3 px deep", UA §1.3) is four extra neighbour fetches at distance 3 in the world shader.
+- Every Settings toggle in UA §3.9 (bloom, rain, grain, screen shake, reduced flash, colour-blind mode, outline width, integer scaling) maps to one uniform or one LUT switch.
+
+### 11.2 Audio hooks
+
+```
+SimEvent (discrete) ─┐
+TickStats (continuous)├─►  AudioDirector  ──► AudioCommand ──►  AudioBackend
+UiEffect::Sfx ───────┘    (voice caps, ducking,               ├─ WebAudio (web-sys): the shipped backend
+                           pan from camera, buses)            └─ Null: records commands (native, headless, tests)
+```
+
+- **`audio.ron`** holds the patches of UA §2.2–§2.4 as data: layers of oscillator or noise source, filter, envelope and pitch sweep; the voice cap and bus per patch; the continuous loops and which `TickStats` counter modulates them; the mapping from `SimEvent` kinds, reaction `sfx` classes and UI actions to patches.
+- **`AudioDirector`** is pure: it turns events and stats into commands, enforcing voice caps and ducking. Because the null backend records commands, tests and the UI walker can assert "this action triggered that sound" without audio hardware.
+- **WebAudio only on the web.** The native client is a development tool and stays silent in the prototype. The browser's autoplay rule is handled by creating the audio context on the first user gesture.
+- Audio never feeds back into the sim, so it cannot affect determinism.

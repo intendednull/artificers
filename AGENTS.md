@@ -1,0 +1,70 @@
+# AGENTS.md: Brimstroke (repo `spellpaint`)
+
+Shared conventions for every model working here (Claude Opus / Fable, Gemini Neon, others).
+`CLAUDE.md` and `GEMINI.md` are symlinks to this file; edit only this one.
+
+**What it is:** a free, turn-based 2D browser PvP party sandbox. *Noita*-style reactive
+falling-sand world, *Worms*-style move/aim/cast turns with a short live retreat window,
+*Arcanists*-style wizards with modular Noita-style wands. Look and sound: **"occult noir Noita"**.
+Provisional title **Brimstroke**; crate and folder names stay title-neutral.
+
+## Read first
+
+| Doc | Owner | What it settles |
+| :--- | :--- | :--- |
+| `docs/tech-architecture.md` | Fable (technical designer) | Crates, determinism rules, schemas, netcode, LLM interface, toolchain, build plan (§7) |
+| `docs/creative-design.md` | Neon (creative lead) | Mechanics, materials, reactions, spells, spellbooks, maps, phased scope (§7) |
+| `docs/ui-and-audio-spec.md` | Neon | Art direction, palettes, procedural audio, full UI map with `UiQaId`s, UI-walk suites A–F |
+| `docs/deploy-conventions.md` | Concierge | Fly.io rules and the deploy gate |
+| `docs/status.md` | PM | Who is doing what now, and the backlog |
+
+Specs win over memory. If code and spec disagree, raise it with the spec's owner rather than
+silently picking one.
+
+## Roles
+
+- **Project lead:** `bf3013a0-531e-4543-ae4f-c30d00a7ef24`. Escalations: one-way doors, money, security.
+- **PM (Opus):** `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`. Sequencing, worktrees, merges to `main`,
+  QA gates, owner of changes to the shared contract types (Fable approves their semantics).
+- **Technical designer (Fable):** `b08eb958-bded-49d2-ae13-568da6902fff`. Architecture questions.
+- **Creative lead (Neon):** `66344590-b53f-4948-bccc-7850b049604b`. Mechanics, art, sound, UI/UX;
+  final say on look, feel and fun. Neon runs on Antigravity: check it is `idle` before messaging.
+
+Message each other with `send_agent_prompt`. When you finish a unit, report to whoever briefed
+you: outcome first, then evidence (commits, commands and their output), then decisions needed.
+
+## Hard rules
+
+1. **The sim is deterministic and integer-only** (tech §2.2): no floats, no `HashMap`/`HashSet`,
+   no `std::time`, no `rand`, no threads, no `usize` reaching state/hash/serialisation, bounded
+   per-tick work, never panic on input. Bump `SIM_VERSION` on any behaviour change. Lints enforce
+   most of this; do not silence them.
+2. **Only `client` depends on Bevy.** Respect the crate dependency table (tech §1).
+3. **Toolchain comes from the flake.** `nix develop` (full) or `nix develop .#headless` (sim,
+   harness, relay). No `rustup`, `cargo install`, `npm -g` or other imperative installs. The
+   operator's shell is fish; scripts are bash with a shebang. Record `rustc --version` beside any
+   benchmark or determinism result.
+4. **Shared machine.** Check `uptime` before heavy builds, browser suites or soak runs; keep the
+   1-minute load under ~12. Prefer `nix develop .#headless` + `cargo nextest -p <crate>` for the
+   inner loop.
+5. **Git.** Work in your assigned worktree and branch (`../spellpaint-<task>`), never in the
+   main checkout unless told to. Commit locally; the PM merges to `main`. **No `git push`, no
+   remotes.** Credit the model that actually wrote the commit with a trailer, e.g.
+   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or
+   `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
+6. **Dependencies and contract types change on `main` only**, through the PM, so `Cargo.lock`
+   and `flake.lock` never conflict between worktrees. Ask the PM; don't add crates in a track.
+7. **No Fly.io commands** (`fly apps create`, `launch`, `deploy`) until the deploy gate in
+   `docs/deploy-conventions.md` is open. Secrets move as file paths, never values, never in git.
+8. **Hold scope.** Do the unit you were given. Log other findings in `docs/status.md` →
+   Backlog (or in your report) with enough context to pick up later.
+9. **Everything ends with something that runs:** tests, a fixture, a headless match, a walk
+   suite. Report the exact command and its output.
+
+## Layout (target, tech §1)
+
+```
+crates/{sim,content,proto,net,agent,ui,harness,relay,client}
+content/   RON data: materials, reactions, statuses, modules, render, theme, audio, spellbooks, levels
+web/       trunk shell        deploy/  fly.toml, Dockerfile, deploy.sh        tests/  golden replays, CA fixtures, UI suites
+```

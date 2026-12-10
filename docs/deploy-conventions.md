@@ -1,0 +1,27 @@
+# Fly.io deploy conventions
+
+Source: the Concierge (`30835b7b-da59-470f-b618-5a079c710fbf`), relayed by the project lead on
+2026-12-10. These apply from day one.
+
+- **Parameterize org and app names** through env vars or script args. Never hardcode `personal`:
+  the operator creates a dedicated org for this project.
+- **Region:** `sjc`.
+- **Scale to zero:** `auto_stop_machines = "stop"`, `auto_start_machines = true`,
+  `min_machines_running = 0`.
+- **Domain:** default `<app>.fly.dev` for now.
+- **Horizontal relay:** room affinity via the `fly-replay` header, or a room-to-machine mapping
+  if rooms live in one machine's memory.
+- **Credentials:** never use the user-wide `flyctl` login. Deploy scripts take a `TOKEN_PATH`
+  file path (`FLY_API_TOKEN="$(cat "$TOKEN_PATH")"`); never embed token values anywhere. Never
+  touch other apps or `intendednull-sprites-2`.
+- **Deploy gate:** build and verify locally first. **No `fly apps create`, `fly launch` or
+  `fly deploy`** until the Concierge has received the app layout (1 app or 2), `fly.toml`,
+  `Dockerfile`, verification evidence and the expected idle footprint, and the operator has OKed
+  the first deploy.
+- **Heavy builds:** local WASM/Docker builds are fine; offload via `fly-dispatch` if the box's
+  load is high (keep 1-min load under ~12).
+
+## Commit credit
+
+Credit each commit to the actual model of the session that wrote it (check
+`runtimeInfo.model`): `gemini-4-neon`, `claude-opus-5-5`, `claude-fable-5-2`, and so on.
