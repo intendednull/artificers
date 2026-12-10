@@ -15,7 +15,7 @@ PM-maintained. Newest state at the top of each section.
 
 | Step | Units | State |
 | :--- | :--- | :--- |
-| U0 | flake, toolchain, workspace, contract stubs | next |
+| U0 | flake, toolchain, workspace, contract stubs | applying Fable's 8 required changes |
 | Wave 1 | A1 sim grid/CA, B1 content, C1 render spike, D1 UI model + headless walker, F1 RoomCore/Lockstep, G1 audio director | — |
 | Wave 2 | A2→A3, B2, C2, D2, E1, F2, G2 | — |
 | Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | — |
@@ -32,4 +32,20 @@ PM-maintained. Newest state at the top of each section.
 
 ## Backlog
 
-(none yet)
+From Fable's U0 contract review (2026-12-10). Named track proposes the shape to the PM; Fable approves.
+
+- **A1 + B1 (early):** `AuxRole::Lifetime` is a `u8` tick count (max 4.25 s), too short for
+  smoke/gas lingering across turns; needs a decay rate (probability per tick).
+- **A1 + B1 (early):** tables don't say which material a `BURNING`/`CHARGED` cell stands in for in
+  reaction lookups, nor how a burning solid burns out and what it leaves.
+- **A2:** read views for wizards, bodies, turn state (render, agent, HUD consume them);
+  sandbox-only inputs (live paint, spawn dummy, infinite mana).
+- **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
+  `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
+- **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
+- **Neon:** UA §3.1 example ids `hud.badge.stain`, `slot.forge.wand.0` are not in the tables; real
+  ones are `hud.wizard.<id>.stain`, `slot.forge.module.<n>`.
+- **Nits:** `proto::encode` returns an empty vec on serialisation error; `SimEvent::StainChanged.stain`
+  is a bare `u8` where `StatusKind` exists.
+- **After A2:** commit a golden replay corpus and point the INV-2 cross-target check at it
+  (currently `sp hash-trail` on a synthetic match).

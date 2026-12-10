@@ -126,6 +126,8 @@ impl Sim {
     pub fn new(tables: Arc<Tables>, init: &MatchInit) -> Result<Sim, InitError>;
     pub fn needs(&self) -> Needs;                    // Input(SeatId) | Nothing | Finished(Outcome)
     pub fn tick(&mut self, input: TickInput, out: &mut Vec<SimEvent>);   // exactly one tick
+    pub fn stats(&self) -> &TickStats;               // continuous activity of the last tick, §2.6
+    pub fn drain_render_dirty(&mut self, out: &mut Vec<DirtyRect>);  // cell rects changed since the last drain, §2.8
     pub fn state_hash(&mut self) -> u64;             // incremental, see §2.7
     pub fn snapshot(&self) -> Vec<u8>;
     pub fn restore(tables: Arc<Tables>, bytes: &[u8]) -> Result<Sim, RestoreError>;
@@ -287,7 +289,7 @@ Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct
 
 - **Closed sets in code:** delivery kinds (`Bolt`, `Lob`, `Flask`, `Brush`, `Arc`, `Saw`, `Drill`, `Mine`), trigger kinds (`OnImpact`, `Timer`, `Apex`), behaviour modifiers (`Trail(Mat)`, `Cryo`, `Dig`, `Homing`), utilities. **Open in data:** every number, the stat modifiers (`Copies`, `SpreadDeg`, `DamagePct`, `ImpulsePct`, `GravityPct`, `CraterPct`, `Bounces`, `CellsPct`), allowed material parameters, costs.
 - **Grammar:** `Wand := Cast` and `Cast := Modifier* Delivery (Trigger Cast)?`. Compilation yields a cast tree of depth ≤ 3.
-- **Validation** (`content::validate_spellbook`, one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, ≤ 2 triggers, at least one delivery, material parameters from the module's allowed list. Mana cost and cooldown are derived, never stored.
+- **Validation** (`validate_spellbook`, defined in `sim` so `Sim::new` can refuse a bad book, re-exported by `content`; one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, ≤ 2 triggers, at least one delivery, material parameters from the module's allowed list. Mana cost and cooldown are derived, never stored.
 - **Runtime:** firing instantiates the root cast into 1–3 bodies, each carrying an index to its child cast. When the trigger fires, the child is instantiated at the body's position with a direction rule per trigger kind. Worst case 27 bodies per cast, inside the 256 cap.
 - **Spellbook wire form:** `{name, wands: [[ModuleRef; 1..=5]; 4], swift: UtilityId}` with `ModuleRef = (module index, optional material)`. About 40 bytes in `postcard`, so a share code is about 55 base64url characters.
 
@@ -365,14 +367,15 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 
 ### 4.3 Sequencer rules (`RoomCore`, pure: `handle(now, from, msg) -> outputs`, `tick(now) -> outputs`)
 
-- **Turn tracking without simulating:** at each `TurnResolve` every client sends `TurnHash{turn, tick, hash, next_seat}`. A strict majority of seated clients defines the turn boundary and the next active seat. Disagreement is a **desync**: the room is flagged, the match ends as no-contest, and each client offers a desync bundle (replay + its hash trail) for `sp replay bisect`.
+- **Turn tracking without simulating:** at each `TurnResolve` every client sends `TurnHash{turn, tick, hash, next_seat}` (`next_seat` is `None` when the match is over). A strict majority of seated clients defines the turn boundary and the next active seat. Disagreement is a **desync**: the room is flagged, the match ends as no-contest, and each client offers a desync bundle (replay + its hash trail) for `sp replay bisect`.
 - **Deadline:** when turn *n* reaches quorum, turn *n+1* must reach quorum within `(intro + action + retreat + chaos cap + resolve) / 60 s + think allowance + 5 s`. Think allowance is 0 for human seats and a room setting for bot seats (default 45 s), which is how an LLM can play online: its client simply produces ticks late.
 - **`Ctl::Forfeit(seat)`** on a missed deadline: equivalent to `EndTurn` at the next unconsumed interactive tick; later inputs for that turn are dropped. A client that had simulated past that point restores its turn-start snapshot and replays the canonical log.
 - **`Ctl::SeatLeft(seat)`** after 10 s of silence or a close: forfeits if active, and the seat's wizards are removed at the next `TurnResolve`. `Ctl` entries about non-active seats always take effect at `TurnResolve`, so they can never contradict the leader's optimistic ticks.
 - **Reconnect and late join:** a client presents its seat token and the last sequence number it applied and receives the rest of the log. A fresh spectator or a reloaded tab receives the whole log and fast-forwards (Phase 1). Phase 2 adds peer-supplied snapshots accepted only when their hash matches the quorum trail.
-- **Seat ownership:** one connection may own several seats. That covers hot-seat play in an online room and **bot seats**, which are driven by the lobby admin's client (`Easy Bot`, `Tactical Bot`) or reserved for an external `sp join` client (`LLM Harness Slot`, UA §3.4).
+- **Seat ownership:** one connection may own several seats. `Welcome` tells a client its `ConnId`, and every `LobbySeat` names its `owner`. `LobbyOp::AddLocalSeat` adds another human seat owned by the same connection, which is how **hot-seat** play works, locally over `Loopback` and in online rooms. **Bot seats** are owned by the lobby admin's connection (`Easy Bot`, `Tactical Bot`) or reserved for an external `sp join` client (`LLM Harness Slot`, UA §3.4). `Input` names its seat, and the sequencer accepts it only from the owner.
+- **Wizards per seat** follow from the mode and the seat count through one function in `sim` (`MatchMode::wizards_per_seat`), used by the sequencer when it builds `MatchStart` and by the lobby UI.
 - **Admin role:** the room creator administers the lobby (map, timers, kick, start). In relay rooms the role passes to the lowest seat if the admin leaves; nothing else depends on it.
-- **`Ctl::Concede(seat)`** is requested by a client (the pause-menu forfeit) and, like other non-active `Ctl` entries, applies at `TurnResolve`.
+- **`Ctl::Concede(seat)`** is requested by a client with `ClientMsg::Concede(seat)` (the pause-menu forfeit) and, like other non-active `Ctl` entries, applies at `TurnResolve`.
 - **Limits:** 6 seats + 8 spectators per room, 4 KB per message (64 KB for blob chunks), per-connection rate limits, unknown tags close the connection.
 
 ### 4.4 Wire protocol
@@ -381,10 +384,10 @@ One binary frame per message: `[tag: u8][postcard body]`. `Hello` carries `proto
 
 | Direction | Messages |
 | :--- | :--- |
-| Client → sequencer | `Hello{proto, sim_id, room, token, name, role, resume_seq}`, `Lobby(op)`, `Blob{hash, offset, bytes}`, `Input{turn, frames}`, `TurnHash{..}`, `Ephemeral(bytes)`, `Ping` |
-| Sequencer → client | `Welcome{seat, lobby, log_from}`, `LobbyState`, `Blob{..}`, `Log{seq, entry}`, `Ephemeral{from, bytes}`, `Desync{turn}`, `Draining`, `Error{code}`, `Pong` |
+| Client → sequencer | `Hello{proto, sim_id, room, token, name, role, resume_seq}`, `Lobby(op)`, `Blob{hash, offset, bytes}`, `Input{seat, turn, frames}`, `TurnHash{..}`, `Concede(seat)`, `Ephemeral(bytes)`, `Ping` |
+| Sequencer → client | `Welcome{conn, seat, token, lobby, log_from}`, `LobbyState`, `Blob{..}`, `Log{seq, entry}`, `Ephemeral{from, bytes}`, `Desync{turn}`, `Draining`, `Error{code}`, `Pong` |
 
-- Lobby: seats, ready flags, `MatchConfig`, each seat's spellbook and skin, the host's level. Blobs (level, skins) are content-addressed by `BlobHash` (`xxh3_128` of the canonical bytes) and capped; the room checks the hash on upload and forwards blobs to joiners. Each client decodes and validates the level blob when it arrives and reports `Lobby(BlobOk(hash))` or `Lobby(BlobBad(hash))`; this is what clears `badge.lobby.map_syncing`.
+- Lobby: seats, ready flags, `MatchConfig`, each seat's spellbook and skin, the host's level. Blobs (level, skins) are content-addressed by `BlobHash` (`xxh3_128` of the canonical bytes) and capped. `BlobHash`, `MatchStart` and `SeatStart` are defined in `sim` and re-exported by `proto`, because `content::resolve` needs them and `content` may not depend on `proto`; the room checks the hash on upload and forwards blobs to joiners. Each client decodes and validates the level blob when it arrives and reports `Lobby(BlobOk(hash))` or `Lobby(BlobBad(hash))`; this is what clears `badge.lobby.map_syncing`.
 - **The sequencer never sees decoded content.** When all seats are ready and have acknowledged the level, it emits
 
   ```rust
