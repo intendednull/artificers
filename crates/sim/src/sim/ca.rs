@@ -66,8 +66,17 @@ const SALT_BLAST: u64 = 0x424C_4153_5400_0000;
 /// land (Phase 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Effect {
-    Explode { x: u16, y: u16, blast: u8 },
-    Conduct { x: u16, y: u16 },
+    /// `impulse_pct` scales the knockback to wizards and bodies (a cast's `ImpulsePct`).
+    Explode {
+        x: u16,
+        y: u16,
+        blast: u8,
+        impulse_pct: u16,
+    },
+    Conduct {
+        x: u16,
+        y: u16,
+    },
 }
 
 /// A chunk's dirty rectangle in chunk-local cells, inclusive. Empty when `x0 > x1`.
@@ -257,7 +266,7 @@ fn lookup(t: &Tables, a: Cell, b: Cell) -> Option<(&ReactionRule, Via, Via)> {
 
 impl Sim {
     #[inline]
-    fn idx(&self, x: u16, y: u16) -> usize {
+    pub(super) fn idx(&self, x: u16, y: u16) -> usize {
         usize::from(y) * usize::from(self.state.w) + usize::from(x)
     }
 
@@ -267,7 +276,7 @@ impl Sim {
     }
 
     #[inline]
-    fn info(&self, m: MatId) -> MatInfo {
+    pub(super) fn info(&self, m: MatId) -> MatInfo {
         self.mats[usize::from(m.0)]
     }
 
@@ -362,7 +371,7 @@ impl Sim {
 
     /// Writes `cell` at `(x, y)`, sets or clears `MOVED` by [`Sim::ahead`], and wakes the 3×3
     /// neighbourhood.
-    fn put(&mut self, x: u16, y: u16, cell: Cell) {
+    pub(super) fn put(&mut self, x: u16, y: u16, cell: Cell) {
         self.put_quiet(x, y, cell);
         self.wake(x, y);
     }
@@ -634,7 +643,12 @@ impl Sim {
         }
         match rule.effect {
             Some(ReactionEffect::Explode { blast } | ReactionEffect::FlashFill { blast }) => {
-                self.enqueue(Effect::Explode { x, y, blast });
+                self.enqueue(Effect::Explode {
+                    x,
+                    y,
+                    blast,
+                    impulse_pct: 100,
+                });
             }
             // A charge never re-seeds a flood: only a real current source (an Electricity cell)
             // conducts, or a charged pool would recharge itself forever.
@@ -853,7 +867,7 @@ impl Sim {
 
     // ---------------------------------------------------------------- effects
 
-    fn enqueue(&mut self, e: Effect) {
+    pub(super) fn enqueue(&mut self, e: Effect) {
         if self.state.effects.len() < EFFECT_QUEUE_CAP {
             self.state.effects.push_back(e);
         }
@@ -867,7 +881,15 @@ impl Sim {
                 break;
             };
             match e {
-                Effect::Explode { x, y, blast } => self.explode(&tables, x, y, blast, out),
+                Effect::Explode {
+                    x,
+                    y,
+                    blast,
+                    impulse_pct,
+                } => {
+                    self.explode(&tables, x, y, blast, out);
+                    self.blast_actors(&tables, x, y, blast, impulse_pct, out);
+                }
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
             }
         }

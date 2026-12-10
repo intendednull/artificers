@@ -23,21 +23,30 @@
 
 pub mod builtin;
 mod compile;
+pub mod level;
 mod load;
+mod pngx;
 pub mod present;
 mod resolve;
 pub mod schema;
+pub mod share;
+pub mod skin;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ugc_tests;
 
 pub use compile::{compile, spellbooks};
+pub use level::{LevelData, LevelMeta, LevelReport, LevelRule, level_palette};
 pub use load::{Files, PRESENTATION_FILES, SIM_FILES, SPELLBOOK_DIR, load, load_presentation};
-pub use resolve::{Blobs, LevelRule, ResolveError, resolve};
+pub use resolve::{Blobs, LocalSeat, LocalStartError, ResolveError, local_start, resolve};
+pub use share::{SpellbookCodeError, decode_spellbook_code, spellbook_code};
 pub use sim::tables::{self, Tables};
 pub use sim::{
     BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
     validate_spellbook,
 };
+pub use skin::Skin;
 
 /// A content error, reported with the file and item to fix.
 #[derive(Clone, Debug, PartialEq, Eq)]
