@@ -218,6 +218,11 @@ pub struct Burn {
     /// Per-tick chance (of 65 536) to put `smoke` into the `Air` cell above.
     pub smoke_p: u16,
     pub smoke: Option<MatId>,
+    /// Whether a reaction can put this cell out: when `false`, a rule matched through the
+    /// `BURNING` stand-in leaves the flag alone (its `*_becomes` on that side is ignored), so
+    /// water does not douse it. Oil `false` (a slick on water burns to the waterline, CD §2.2
+    /// "Napalm Pond"), Wood `true`.
+    pub dousable: bool,
 }
 
 /// What the `BURNING` / `CHARGED` flags stand in for (tech §2.3).

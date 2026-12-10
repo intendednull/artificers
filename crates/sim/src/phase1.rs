@@ -118,6 +118,7 @@ impl Tables {
                     flame_p: p(600),
                     smoke_p: p(300),
                     smoke: Some(SMOKE),
+                    dousable: true,
                 }),
                 ..solid("Wood", b'w', 40, MatTags::FLAMMABLE | MatTags::CORRODIBLE)
             },
@@ -159,6 +160,7 @@ impl Tables {
                     flame_p: p(1500),
                     smoke_p: p(500),
                     smoke: Some(SMOKE),
+                    dousable: false,
                 }),
                 ..mobile("Oil", b'o', Phase::Liquid, 80, 5, 0)
             },
