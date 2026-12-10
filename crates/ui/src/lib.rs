@@ -147,6 +147,19 @@ pub enum UiAction {
     },
     LobbyChanged(Box<proto::LobbyState>),
     JoinFailed(proto::ErrorCode),
+    /// Room creation failed (relay unreachable, timeout, 5xx): `err.create.server_failed`.
+    CreateFailed,
+    /// Serverless P2P signalling results (UA §3.4 C).
+    P2p(P2pEvent),
+    /// The match is over (sim `Needs::Finished`, a resolved concede, or no-contest): opens
+    /// `modal.post_match`.
+    MatchOver(Box<PostMatchFacts>),
+    /// A read-out for a canvas node (testbox state hash, live-physics cell counts …), shown as
+    /// the node's `value` so suites can assert on it.
+    CanvasReadout {
+        id: QaId,
+        value: String,
+    },
     /// The network transport changed (UA `badge.lobby.transport`, `hud.net.transport`).
     Transport(TransportState),
     Saved {
@@ -189,7 +202,27 @@ pub struct HudFacts {
     pub ticks_left: Option<u32>,
     pub wind_pct: i8,
     pub active_seat: Option<sim::SeatId>,
+    /// The wizard whose turn it is; its mana and hover fill the dock bars.
+    pub active_wizard: Option<sim::WizardId>,
     pub wizards: Vec<HudWizard>,
+    /// Turns of cooldown left per wand of the active seat (0 = ready), for the `CD: n` overlay.
+    pub wand_cooldowns: [u8; 4],
+    /// Turns of cooldown left on the swift utility.
+    pub swift_cooldown: u8,
+    /// The swift utility was already cast this turn (`USED` dim state).
+    pub swift_used: bool,
+    /// Current aim of the active seat, when aiming (`hud.aim.angle`, `hud.aim.power`).
+    pub aim: Option<HudAim>,
+    /// Highlight callout text for `hud.toast.callout` (`SELF-OWN!` …), while shown.
+    pub callout: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HudAim {
+    /// Sim angle units (`sim::input::TickInput::aim`).
+    pub angle: u16,
+    /// `0..=100`.
+    pub power: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +243,8 @@ pub struct HudWizard {
 pub enum UiEffect {
     CreateRoom {
         name: String,
+        mode: sim::MatchMode,
+        transport: RoomTransport,
     },
     JoinRoom {
         code: proto::RoomCode,
@@ -217,6 +252,33 @@ pub enum UiEffect {
     },
     Lobby(proto::LobbyOp),
     LeaveRoom,
+    /// Serverless P2P signalling (UA §3.4 C). Results come back as [`UiAction::P2p`].
+    P2p(P2pOp),
+    /// Pause-menu forfeit for the local seat(s) (`proto::ClientMsg::Concede`).
+    Concede,
+    /// A match action from the HUD: wand dock, swift utility, a click on the world canvas.
+    /// `target` is the world-canvas point to aim at, when the action came from one.
+    MatchAct {
+        act: sim::Act,
+        target: Option<(i32, i32)>,
+    },
+    /// Alchemy Lab sandbox controls (UA §3.8 D).
+    Sandbox(SandboxOp),
+    /// Spellforge live testbox (UA §3.5 `canvas.forge.testbox`). Read-outs come back as
+    /// [`UiAction::CanvasReadout`].
+    Testbox(TestboxOp),
+    /// Cells an editor stroke changed on a canvas document (level blueprint, skin grid, the
+    /// sandbox world). `v` is a material id on level and world canvases, a palette index + 1 on
+    /// the skin grid (0 = transparent).
+    Painted {
+        canvas: QaId,
+        cells: Vec<PaintedCell>,
+    },
+    /// World Canvas live physics on/off. On start the shell simulates the model's current
+    /// blueprint; strokes while running are ephemeral; `Reset Blueprint` restores it.
+    LevelPhysics {
+        running: bool,
+    },
     /// Start a local match (Quick Duel, Alchemy Lab) with no network. The shell resolves it
     /// with `content::resolve` against its local blobs, like any other start (tech §4.4).
     StartLocal {
@@ -230,6 +292,103 @@ pub enum UiEffect {
     Sfx(String),
     /// Apply settings (volumes, toggles, scale) to the shell.
     ApplySettings,
+}
+
+/// Where a created room lives (UA §3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoomTransport {
+    /// Fly relay over WebSocket (primary).
+    Relay,
+    /// Serverless WebRTC host; the browser runs `RoomCore` (fallback).
+    P2pHost,
+    /// `Loopback` `RoomCore`, no network (Quick Duel).
+    Local,
+}
+
+/// P2P signalling requests (UA §3.4 C, copy-paste SDP).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum P2pOp {
+    /// Host: make an offer invite for the next guest.
+    GenerateInvite,
+    /// Host: complete a guest's handshake with their answer code.
+    AcceptAnswer(String),
+    /// Guest: answer the host's invite.
+    GenerateAnswer { invite: String, name: String },
+    /// Guest: abort the handshake.
+    Abort,
+}
+
+/// P2P signalling results. A completed guest handshake arrives as [`UiAction::RoomJoined`],
+/// a newly joined guest on the host as [`UiAction::LobbyChanged`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum P2pEvent {
+    Invite(String),
+    Answer(String),
+    Failed(P2pError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum P2pError {
+    /// `err.p2p.invalid_invite`.
+    InvalidInvite,
+    /// `err.p2p.invalid_answer`.
+    InvalidAnswer,
+    /// `err.p2p.ice_failed`.
+    IceFailed,
+}
+
+/// Alchemy Lab controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SandboxOp {
+    InfiniteMana(bool),
+    /// Material painted by clicks on the world canvas.
+    PaintMaterial(sim::MatId),
+    SpawnDummy,
+    Reset,
+}
+
+/// Spellforge testbox requests.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TestboxOp {
+    /// Fire wand `wand` of `spellbook` at `(x, y)` in the 160×120 testbox.
+    Fire {
+        spellbook: Box<sim::Spellbook>,
+        wand: u8,
+        x: i32,
+        y: i32,
+    },
+    Reset,
+}
+
+/// One changed cell of a canvas document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaintedCell {
+    pub x: u16,
+    pub y: u16,
+    pub v: u8,
+}
+
+/// Match summary for `modal.post_match` (UA §3.9 C).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostMatchFacts {
+    /// `None` = no contest (desync).
+    pub outcome: Option<sim::Outcome>,
+    /// One row per wizard.
+    pub rows: Vec<PostMatchRow>,
+    /// Award card text, if any (`badge.post.highlight`).
+    pub highlight: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostMatchRow {
+    pub name: String,
+    pub team: sim::TeamId,
+    pub survived_ticks: u32,
+    pub damage_dealt: u32,
+    /// Environmental and chain-reaction damage dealt.
+    pub env_damage: u32,
+    pub self_damage: u32,
+    pub kos: u8,
 }
 
 /// Persistence: `localStorage`/IndexedDB on the web, a directory natively, a map in tests.

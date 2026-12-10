@@ -13,7 +13,7 @@ declare -A allowed=(
   [net]="proto tokio tokio-tungstenite web-sys"
   [agent]="sim content serde serde_json"
   [ui]="sim content proto agent serde"
-  [harness]="sim content proto agent ui audio net tokio reqwest"
+  [harness]="sim content proto agent ui audio serde_json net tokio reqwest"
   [relay]="proto tokio axum"
   [client]="sim content proto net agent ui audio bevy wasm-bindgen"
 )
