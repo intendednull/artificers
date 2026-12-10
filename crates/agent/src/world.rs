@@ -67,10 +67,30 @@ pub fn support(sim: &Sim, px: i32, py: i32) -> Option<MatId> {
         .and_then(|x| mat_at(sim, x, y))
 }
 
-/// Is it safe for a grounded wizard with top-left `(px, py)` to take a step in `dir`? Unsafe
-/// when the column just ahead drops more than `max_drop` px (or into the abyss), or the first
-/// thing below it is a dangerous material. A wall ahead is "safe" (walking just stops).
+/// Controllers never steer a wizard closer than this to the left or right map edge: past the
+/// edge is a ring-out, and a hover hop over a border wall would carry it there.
+pub const EDGE_MARGIN: i32 = 12;
+
+/// Would a step in `dir` from top-left `px` enter the edge margin?
+pub fn near_edge(sim: &Sim, px: i32, dir: i32) -> bool {
+    let (w, _) = sim.size();
+    if dir < 0 {
+        px - 1 < EDGE_MARGIN
+    } else if dir > 0 {
+        px + W + 1 > i32::from(w) - EDGE_MARGIN
+    } else {
+        false
+    }
+}
+
+/// Is it safe for a wizard with top-left `(px, py)` to move in `dir`? Unsafe when it would
+/// enter the edge margin, the column just ahead drops more than `max_drop` px below its feet
+/// (or into the abyss), or the first thing below is a dangerous material. A wall ahead is "safe"
+/// (walking just stops). Also meaningful airborne: "is there footing ahead of me".
 pub fn safe_ahead(sim: &Sim, px: i32, py: i32, dir: i32, max_drop: i32) -> bool {
+    if near_edge(sim, px, dir) {
+        return false;
+    }
     let x = if dir > 0 { px + W + 1 } else { px - 2 };
     let feet = py + H - 1;
     // Wall or step: the sim handles it.

@@ -30,7 +30,7 @@ pub mod obs;
 pub mod world;
 
 pub use action::{ActionError, Retreat, Step, TurnPlan};
-pub use aim::{Preview, PreviewEnd, ShotParams};
+pub use aim::ShotParams;
 pub use bot::{Bot, BotKind};
 pub use control::{Controller, StepReport};
 pub use events::EventLog;
