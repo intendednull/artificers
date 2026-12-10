@@ -94,6 +94,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   metadata + second material on `CalamityProps::LavaTide`); other three calamities; burning sparks; Slimed,
   Choking, Shocked, Polymorph; `SimEvent::Cast` has no delivery kind (G2); spell-heavy benchmark.
   **After any SIM_VERSION bump, re-record the corpus:** `target/debug/sp replay record-corpus tests/replays`.
+- **Integration 1 wiring (lead's C3 review, GO):** vertical clearance between C3's top-centre callout
+  banner and D2's top HUD bar (or route callouts to `hud.toast.callout`); one shared `Fonts` resource
+  for Pixelify Sans / Jacquard 12 (C3 and D2 both embed them). Non-blocking backlog: wizard sprite
+  upgrade, element colours on wand tips/projectiles, jagged Lightning Arc, tombstones.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
