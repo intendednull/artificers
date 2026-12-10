@@ -65,12 +65,12 @@ layer 4   harness        client
 | `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
 | `content` | `sim`, `serde`, `postcard` (canonical UGC forms, §3.6), `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
 | `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
-| `net` | `proto`; native: `tokio`, `tokio-tungstenite`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim` |
+| `net` | `proto`; native: `tokio`, `tokio-tungstenite`; behind the optional `wss` feature (TLS for native clients such as `sp join`): `rustls` with the `aws-lc-rs` provider chosen explicitly, `webpki-roots`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim`, OpenSSL |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
 | `audio` | `sim` (event and stats types), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
 | `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`, `serde_json` (UI suite files, JSON-RPC); `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
-| `relay` | `proto`, `net` (`Transport`, `RoomHost`), `tokio`, `axum` | `sim` logic, `content`, Bevy |
+| `relay` | `proto`, `net` (`Transport`, `RoomHost`; without `wss`, since Fly's proxy terminates TLS), `tokio`, `axum` | `sim` logic, `content`, Bevy, any TLS crate |
 | `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set; `serde_json` (`window.__brimstroke_ui` bridge JSON, §5.6) | — |
 
 Why this shape:
@@ -167,7 +167,7 @@ The array is also the GPU texture format (`Rgba8Uint`), so rendering uploads sim
 - **Movement:** powders fall, then slide diagonally; liquids fall, then spread up to `flow` cells; gases rise and drift. Denser displaces lighter by swapping. Wind biases the direction choice for materials with `wind > 0`.
 - **Reactions:** each updated cell samples one random 4-neighbour and looks up a dense `N×N` pair table. Entries carry a probability (`u16` threshold), result materials or flag changes, optional spawned by-products, optional aux consumption and an optional `Effect`.
 - **Keep-awake rule:** a cell re-marks itself dirty if any 4-neighbour pair has a table entry, or if it has a running lifetime, decay, burn or charge timer. Without this, a low-probability reaction (acid on stone) freezes the first time its roll fails and the chunk sleeps.
-- **Bounds:** cells leaving the left, right or bottom edge are deleted (the abyss); the top edge is a ceiling for cells. Bodies and wizards may fly above the top and return; leaving any other edge is a ring-out.
+- **Bounds** (Neon's ruling after the first QA round: only the bottom edge is lethal). Cells leaving the left, right or bottom edge are deleted; the top edge is a ceiling for cells. Wizards are clamped at the left and right edges, which act as walls for them, and are rung out only by falling through the bottom (the abyss). Projectiles and other bodies despawn when they leave by the left, right or bottom edge. The top is unchanged: wizards and bodies may fly above it and return.
 
 ### 2.5 Solids, loose matter and bodies (D5)
 
@@ -604,7 +604,7 @@ Bevy 0.20 needs rustc ≥ 1.97.1 and `nixos-26.05` ships 1.95.0, so the toolchai
 [toolchain]
 channel = "1.97.1"            # minimum for Bevy 0.20; raise deliberately, never implicitly
 components = ["rustfmt", "clippy", "rust-src"]
-targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip1", "x86_64-unknown-linux-musl"]   # musl: the static relay binary
 ```
 
 ```nix
