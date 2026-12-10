@@ -12,6 +12,9 @@
 //!   best overall (six in all) are replayed on a cloned
 //!   sim through the end of the turn, as is a pass, and the best real outcome is cast unless
 //!   passing scores better (status damage, burning terrain and sudden death count for both).
+//!   Shots that hit terrain within 24 px of the caster are discarded. When no shot scores
+//!   above zero it walks up to 48 px (towards the enemy first) and casts from there if that
+//!   finds a scoring shot.
 
 use sim::{Needs, PreviewHit, PreviewImpact, SeatId, Sim, TickInput, WizardId, WizardView};
 
@@ -26,6 +29,11 @@ const HORIZON: u16 = 300;
 const SELF_CLEARANCE: i32 = 40;
 /// Ticks a verification replay may run before giving up (a turn is ~1 700 at most).
 const VERIFY_TICKS: u32 = 2_400;
+/// Tactical discards shots that hit terrain this close to where they leave (point-blank into
+/// a wall: wasted, and often self-damage).
+const MUZZLE_CLEARANCE: i32 = 24;
+/// How far Tactical walks to look for a shot when none from where it stands scores.
+const REPOSITION_PX: i32 = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BotKind {
@@ -79,6 +87,12 @@ impl Bot {
             return pass;
         };
         let cands = candidates(sim, info, &me, self.kind);
+        if self.kind == BotKind::Tactical
+            && cands.first().is_none_or(|c| c.score <= 0)
+            && let Some(p) = reposition(sim, info, self.seat, &me)
+        {
+            return p;
+        }
         let chosen = match self.kind {
             BotKind::Easy => easy(sim, info, &me, &cands),
             BotKind::Tactical => tactical(sim, info, self.seat, &cands),
@@ -91,6 +105,8 @@ impl Bot {
                     power: c.power,
                     overcast: false,
                     retreat: Retreat::Flee,
+                    only_if_arrived: false,
+                    allow_self_blast: true,
                 }],
             },
             None => pass,
@@ -204,6 +220,12 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Ve
                         Some(at) => -dist(at.x - target.pos.x, at.y - target.pos.y),
                         None => i32::MIN / 2,
                     },
+                    BotKind::Tactical
+                        if matches!(end, Some(PreviewImpact { hit: PreviewHit::Terrain(_), at, .. })
+                            if dist(at.x - me.pos.x, at.y - me.pos.y) < MUZZLE_CLEARANCE) =>
+                    {
+                        i32::MIN / 4
+                    }
                     BotKind::Tactical => {
                         let mut s = 0;
                         for w in all.iter().filter(|w| w.alive && w.hp > 0) {
@@ -291,6 +313,8 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> i
             power: c.power,
             overcast: false,
             retreat: Retreat::Flee,
+            only_if_arrived: false,
+            allow_self_blast: true,
         },
         None => Step::EndTurn,
     };
@@ -326,6 +350,62 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> i
         }
     }
     score
+}
+
+/// Tactical with no scoring shot from here: walk up to [`REPOSITION_PX`] either way (towards
+/// the nearest enemy first) and cast from the first spot with a shot that scores. `None` when
+/// no spot helps.
+fn reposition(sim: &Sim, info: &MatchInfo, seat: SeatId, me: &WizardView) -> Option<TurnPlan> {
+    let foe = enemies(sim, me)
+        .into_iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
+    let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
+    for dir in [toward, -toward] {
+        let room = crate::world::walk_room(sim, me, dir, REPOSITION_PX);
+        if room < 16 {
+            continue;
+        }
+        let walk = Step::Walk {
+            dir: if dir > 0 {
+                crate::action::Dir::Right
+            } else {
+                crate::action::Dir::Left
+            },
+            px: room as u16, // ≤ REPOSITION_PX
+        };
+        let r = crate::control::rehearse(sim, info, seat, &[walk])?;
+        if r.reports.iter().any(|x| !x.ok) {
+            continue;
+        }
+        let Some(there) = r
+            .sim
+            .turn()
+            .active_wizard
+            .and_then(|id| r.sim.wizards().into_iter().find(|w| w.id == id))
+        else {
+            continue;
+        };
+        let cands = candidates(&r.sim, info, &there, BotKind::Tactical);
+        if let Some(c) = cands.first().filter(|c| c.score > 0)
+            && verify(&r.sim, info, seat, Some(c)) >= verify(&r.sim, info, seat, None)
+        {
+            return Some(TurnPlan {
+                steps: vec![
+                    walk,
+                    Step::Cast {
+                        wand: c.wand,
+                        aim: c.aim,
+                        power: c.power,
+                        overcast: false,
+                        retreat: Retreat::Flee,
+                        only_if_arrived: true,
+                        allow_self_blast: true,
+                    },
+                ],
+            });
+        }
+    }
+    None
 }
 
 fn tactical(sim: &Sim, info: &MatchInfo, seat: SeatId, cands: &[Candidate]) -> Option<Candidate> {

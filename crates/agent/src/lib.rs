@@ -32,7 +32,7 @@ pub mod world;
 pub use action::{ActionError, Retreat, Step, TurnPlan};
 pub use aim::ShotParams;
 pub use bot::{Bot, BotKind};
-pub use control::{Controller, StepReport};
+pub use control::{Controller, Rehearsal, StepReport, rehearse};
 pub use events::EventLog;
 pub use obs::{Detail, Observation};
 

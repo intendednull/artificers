@@ -23,7 +23,7 @@ use crate::world::{
 use crate::{MatchInfo, team_label, wizard_label};
 
 /// Observation format version.
-pub const OBS_VERSION: u32 = 1;
+pub const OBS_VERSION: u32 = 2;
 
 /// How much to include.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
@@ -70,6 +70,10 @@ pub struct Observation {
     pub wind: f64,
     /// Relative to normal (1.0).
     pub gravity: f64,
+    /// Downward acceleration of a wand with `gravity_pct` 100 in this match, px/tick²
+    /// (multiply by the wand's `gravity_pct` / 100). A shot leaves at the wand's `speed` ×
+    /// `power` px/tick.
+    pub g_px_per_tick2: f64,
     pub sudden_death: SuddenDeathObs,
     pub wizards: Vec<WizardObs>,
     pub wands: Vec<WandObs>,
@@ -244,9 +248,11 @@ pub fn observe(
     let (map, map_fine, local, skyline) = if detail >= Detail::Standard {
         let local = me.map(|me| {
             let (lw, lh, s) = (48, 32, 2);
+            // Clamped to the grid, so the reported top-left is the first rendered pixel.
+            let (gw, gh) = sim.size();
             let origin = Px {
-                x: me.pos.x - lw * s / 2,
-                y: me.pos.y - lh * s / 2,
+                x: (me.pos.x - lw * s / 2).clamp(0, (i32::from(gw) - lw * s).max(0)),
+                y: (me.pos.y - lh * s / 2).clamp(0, (i32::from(gh) - lh * s).max(0)),
             };
             glyph_map(sim, &wizards, origin, s, lw, lh)
         });
@@ -270,6 +276,8 @@ pub fn observe(
         ticks_left: t.ticks_left,
         wind: f64::from(t.wind) / 100.0,
         gravity: f64::from(info.config.gravity.pct()) / 100.0,
+        g_px_per_tick2: f64::from(BASE_GRAVITY_FX * i32::from(info.config.gravity.pct()) / 100)
+            / 256.0,
         sudden_death: SuddenDeathObs {
             mode: sd.calamity.map(|c| format!("{c:?}")),
             starts_round: sd.start_round,
@@ -291,7 +299,7 @@ pub fn observe(
     }
 }
 
-fn stain_name(i: usize) -> &'static str {
+pub fn stain_name(i: usize) -> &'static str {
     const NAMES: [&str; sim::STATUS_KINDS] = [
         "Wet",
         "Oiled",
@@ -668,15 +676,31 @@ fn hazards(sim: &Sim, wizards: &[WizardView], max: usize) -> Vec<HazardObs> {
     out.into_iter().take(max).map(|(_, h)| h).collect()
 }
 
-/// Per `step`-px column, the `y` of the first blocking cell from the top (`h` when none).
+/// The sim's base gravity, Fx/tick² (`sim::actors::GRAVITY`, 0.19 px/tick²; not exported).
+const BASE_GRAVITY_FX: i32 = 48;
+
+/// Per `step`-px column, the `y` of the highest standable surface: a blocking cell with a
+/// wizard's height of open grid above it (so a roof at the top edge does not count). `h` when
+/// the column has none.
 pub fn skyline(sim: &Sim, step: i32) -> Vec<i32> {
     let (w, h) = sim.size();
+    let hh = crate::world::H;
     (0..(i32::from(w) + step - 1) / step)
         .map(|c| {
             (c * step..((c + 1) * step).min(i32::from(w)))
                 .map(|x| {
+                    let mut open = 0;
                     (0..i32::from(h))
-                        .find(|&y| blocks(sim, x, y))
+                        .find(|&y| {
+                            if blocks(sim, x, y) {
+                                let stand = open >= hh;
+                                open = 0;
+                                stand
+                            } else {
+                                open += 1;
+                                false
+                            }
+                        })
                         .unwrap_or(i32::from(h))
                 })
                 .min()
@@ -711,10 +735,19 @@ pub fn glyph_map(
                     && w.pos.y >= y0
                     && w.pos.y < y0 + scale
             }) {
-                let d = (u32::from(w.id.0) + 1).min(9);
-                line.push(char::from_digit(d, 10).unwrap_or('?'));
-                wiz_used.push(w.id);
-                continue;
+                // A wizard beside a wall must not erase the wall: keep the terrain glyph when
+                // half the block or more blocks, and say where the wizard is in the legend.
+                let solid = (y0..y0 + scale)
+                    .flat_map(|y| (x0..x0 + scale).map(move |x| (x, y)))
+                    .filter(|&(x, y)| blocks(sim, x, y))
+                    .count();
+                let hidden = solid * 2 >= (scale * scale) as usize; // small
+                wiz_used.push((w.id, hidden.then_some([w.pos.x, w.pos.y])));
+                if !hidden {
+                    let d = (u32::from(w.id.0) + 1).min(9);
+                    line.push(char::from_digit(d, 10).unwrap_or('?'));
+                    continue;
+                }
             }
             counts.clear();
             for y in y0..y0 + scale {
@@ -756,11 +789,17 @@ pub fn glyph_map(
         .collect();
     wiz_used.sort();
     wiz_used.dedup();
-    for id in wiz_used {
+    for (id, hidden) in wiz_used {
         let d = (u32::from(id.0) + 1).min(9);
         legend.insert(
             char::from_digit(d, 10).unwrap_or('?').to_string(),
-            wizard_label(id),
+            match hidden {
+                Some([x, y]) => format!(
+                    "{} (not drawn: its block is mostly terrain; at [{x}, {y}])",
+                    wizard_label(id)
+                ),
+                None => wizard_label(id),
+            },
         );
     }
     MapObs {

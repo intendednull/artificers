@@ -94,6 +94,12 @@ pub enum Step {
         power: u8,
         overcast: bool,
         retreat: Retreat,
+        /// Skip the cast (and pass) when an earlier movement step this turn did not arrive
+        /// (blocked, partial, refused a drop, ran out of time). JSON default `true`.
+        only_if_arrived: bool,
+        /// Cast even when the full-length preview impacts within the wand's blast radius of
+        /// the caster. JSON default `false`: such a cast is refused and the turn passes.
+        allow_self_blast: bool,
     },
     EndTurn,
 }
@@ -187,8 +193,16 @@ enum StepJson {
         overcast: bool,
         #[serde(default)]
         retreat: Retreat,
+        #[serde(default = "yes")]
+        only_if_arrived: bool,
+        #[serde(default)]
+        allow_self_blast: bool,
     },
     EndTurn,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -294,6 +308,8 @@ impl TurnPlan {
                     power,
                     overcast,
                     retreat,
+                    only_if_arrived,
+                    allow_self_blast,
                 } => {
                     if !(1..=4).contains(&wand) {
                         return Err(err(Some(i), format!("wand must be 1..=4, got {wand}")));
@@ -304,6 +320,8 @@ impl TurnPlan {
                         power: percent(i, power)?,
                         overcast,
                         retreat,
+                        only_if_arrived,
+                        allow_self_blast,
                     }
                 }
                 StepJson::EndTurn => Step::EndTurn,
@@ -349,12 +367,16 @@ impl TurnPlan {
                     power,
                     overcast,
                     retreat,
+                    only_if_arrived,
+                    allow_self_blast,
                 } => StepJson::Cast {
                     wand: i64::from(wand) + 1,
                     aim_deg: f64::from(aim) / 10.0,
                     power: f64::from(power) / 100.0,
                     overcast,
                     retreat,
+                    only_if_arrived,
+                    allow_self_blast,
                 },
                 Step::EndTurn => StepJson::EndTurn,
             })
@@ -503,6 +525,68 @@ pub fn check_cast(
     Ok(())
 }
 
+/// How far ahead the self-blast guard and an LLM's long preview look (3 s).
+pub const LONG_PREVIEW_TICKS: u16 = 180;
+
+/// The cast's spellbook for `wizard`.
+fn book_of<'a>(sim: &'a Sim, info: &'a MatchInfo, w: &sim::WizardView) -> &'a sim::Spellbook {
+    w.seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&sim.tables().default_spellbook)
+}
+
+/// The self-blast guard: `Some(why)` when the shot, previewed for [`LONG_PREVIEW_TICKS`] from
+/// where the caster stands now, impacts within the wand's largest blast radius (plus a wizard's
+/// height) of the caster. `None` when safe, or the wand has no blast.
+pub fn self_blast(
+    sim: &Sim,
+    info: &MatchInfo,
+    wizard: WizardId,
+    wand: u8,
+    aim: i32,
+    power: u8,
+) -> Option<String> {
+    let me = sim.wizards().into_iter().find(|w| w.id == wizard)?;
+    let t = sim.tables();
+    let refs = &book_of(sim, info, &me).wands.get(usize::from(wand))?.0;
+    let radius = crate::aim::ShotParams::of_wand(t, refs)?
+        .blast
+        .and_then(|b| t.blasts.get(usize::from(b)))
+        .map(|b| i32::from(b.radius))?;
+    let mut p = sim::ShotPreview::default();
+    sim.preview_shot(
+        wizard,
+        wand,
+        crate::angle_from_decideg(aim),
+        power,
+        LONG_PREVIEW_TICKS,
+        &mut p,
+    )
+    .ok()?;
+    let at = crate::aim::landing(&p)?;
+    let d = crate::world::dist(at.x - me.pos.x, at.y - me.pos.y);
+    let reach = radius + crate::world::H;
+    (d <= reach).then(|| {
+        format!(
+            "not cast: the shot would land at [{}, {}], {d} px from you, inside its blast reach \
+             ({reach} px); set allow_self_blast: true to cast anyway",
+            at.x, at.y
+        )
+    })
+}
+
+/// The swift utility's name for `wizard` (for step reports).
+pub fn swift_name(sim: &Sim, info: &MatchInfo, wizard: WizardId) -> String {
+    sim.wizards()
+        .into_iter()
+        .find(|w| w.id == wizard)
+        .and_then(|w| {
+            let i = usize::from(book_of(sim, info, &w).swift.0);
+            sim.tables().utilities.get(i).map(|u| u.id.clone())
+        })
+        .unwrap_or_else(|| "swift".into())
+}
+
 /// Would the swift utility be worth sending? Checks what the observation knows (used this turn,
 /// cooldown, mana). The sim may still refuse it (A2 refuses every swift until A3).
 pub fn check_swift(sim: &Sim, info: &MatchInfo, wizard: WizardId) -> Result<(), String> {
@@ -571,9 +655,24 @@ mod tests {
                 aim: 380,
                 power: 76,
                 overcast: false,
-                retreat: Retreat::Flee
+                retreat: Retreat::Flee,
+                only_if_arrived: true,
+                allow_self_blast: false,
             }
         );
+        let p2 = TurnPlan::from_json(
+            r#"[{"cast": {"wand": 1, "aim_deg": 0, "power": 1, "only_if_arrived": false, "allow_self_blast": true}}]"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            p2.steps[0],
+            Step::Cast {
+                only_if_arrived: false,
+                allow_self_blast: true,
+                ..
+            }
+        ));
+        assert_eq!(TurnPlan::from_value(p2.to_json()).unwrap(), p2);
         let back = TurnPlan::from_value(p.to_json()).unwrap();
         assert_eq!(back, p);
         let p = TurnPlan::from_json(

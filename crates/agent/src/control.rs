@@ -23,7 +23,9 @@ use serde::Serialize;
 use sim::buttons::{HOVER, LEFT, RIGHT};
 use sim::{Act, SeatId, Sim, SimEvent, TickInput, TurnPhase, WizardId, WizardView};
 
-use crate::action::{Retreat, Step, TurnPlan, check_cast, check_swift, reject_text};
+use crate::action::{
+    Retreat, Step, TurnPlan, check_cast, check_swift, reject_text, self_blast, swift_name,
+};
 use crate::world::{near_edge, safe_ahead, top_left};
 use crate::{MatchInfo, angle_from_decideg};
 
@@ -44,8 +46,16 @@ pub struct StepReport {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Did part of what was asked: blocked sideways, cut short. `ok` is then `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+    /// What happened, for steps that succeed too (a swift's utility and aim).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// The wizard's hitbox centre when the step ended.
     pub ended_at: [i32; 2],
+    /// Displacement over the step, `[dx, dy]` (y down).
+    pub moved: [i32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +71,16 @@ struct Progress {
     run: Run,
     ticks: u16,
     last_x: i32,
+    last_y: i32,
     stall: u16,
+    /// Ticks without vertical movement.
+    stall_y: u16,
+    /// Ticks a sideways hover made no horizontal progress.
+    side_blocked: u16,
+    start: [i32; 2],
+    start_hover: u8,
+    /// `move_to` is hovering across a gap towards footing it saw on the far side.
+    crossing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +92,7 @@ struct RetreatRun {
     last_x: i32,
     stall: u16,
     hover_ticks: u16,
+    crossing: bool,
 }
 
 /// Runs one seat's plan.
@@ -94,6 +114,10 @@ pub struct Controller {
     pending_act: Option<usize>,
     finished: bool,
     reports: Vec<StepReport>,
+    /// Where the current step started (for `moved`).
+    step_start: Option<[i32; 2]>,
+    /// The first movement step this turn that did not arrive: `(1-based step, reason)`.
+    short: Option<(usize, String)>,
 }
 
 impl Controller {
@@ -110,6 +134,8 @@ impl Controller {
             pending_act: None,
             finished: false,
             reports: Vec::new(),
+            step_start: None,
+            short: None,
         }
     }
 
@@ -130,6 +156,8 @@ impl Controller {
             self.finished = false;
             self.aim = 900;
             self.reports.clear();
+            self.step_start = None;
+            self.short = None;
         }
     }
 
@@ -183,12 +211,39 @@ impl Controller {
     }
 
     fn report(&mut self, step: &Step, ok: bool, reason: Option<String>, me: &WizardView) -> usize {
+        let partial = reason.as_deref().is_some_and(|r| r.starts_with("partial"));
+        self.push_report(step, ok, partial, reason, None, me)
+    }
+
+    fn push_report(
+        &mut self,
+        step: &Step,
+        ok: bool,
+        partial: bool,
+        reason: Option<String>,
+        note: Option<String>,
+        me: &WizardView,
+    ) -> usize {
+        let start = self.step_start.take().unwrap_or([me.pos.x, me.pos.y]);
+        let movement = matches!(
+            step,
+            Step::Walk { .. } | Step::Hover { .. } | Step::MoveTo { .. }
+        );
+        if movement && !ok && self.short.is_none() {
+            self.short = Some((
+                self.next_index + 1,
+                reason.clone().unwrap_or_else(|| "did not arrive".into()),
+            ));
+        }
         self.reports.push(StepReport {
             step: self.next_index,
             name: step.name(),
             ok,
             reason,
+            partial,
+            note,
             ended_at: [me.pos.x, me.pos.y],
+            moved: [me.pos.x - start[0], me.pos.y - start[1]],
         });
         self.next_index += 1;
         self.reports.len() - 1
@@ -257,12 +312,28 @@ impl Controller {
                     power,
                     overcast,
                     retreat,
+                    only_if_arrived,
+                    allow_self_blast,
                 } => {
                     self.steps.pop_front();
                     let Some(wizard) = sim.turn().active_wizard else {
                         break;
                     };
-                    match check_cast(sim, info, wizard, wand, overcast) {
+                    let guard = match &self.short {
+                        Some((n, why)) if only_if_arrived => Err(format!(
+                            "not cast: step {n} did not arrive ({why}); you are at [{}, {}]. \
+                             Set only_if_arrived: false to cast from wherever you end up",
+                            me.pos.x, me.pos.y
+                        )),
+                        _ if !allow_self_blast => {
+                            match self_blast(sim, info, wizard, wand, dd, power) {
+                                Some(why) => Err(why),
+                                None => Ok(()),
+                            }
+                        }
+                        _ => Ok(()),
+                    };
+                    match guard.and_then(|()| check_cast(sim, info, wizard, wand, overcast)) {
                         Ok(()) => {
                             let i = self.report(&step, true, None, me);
                             self.pending_act = Some(i);
@@ -274,6 +345,7 @@ impl Controller {
                                 last_x: me.pos.x,
                                 stall: 0,
                                 hover_ticks: 0,
+                                crossing: false,
                             });
                             return TickInput {
                                 buttons: 0,
@@ -308,7 +380,12 @@ impl Controller {
                     };
                     match check_swift(sim, info, wizard) {
                         Ok(()) => {
-                            let i = self.report(&step, true, None, me);
+                            let note = format!(
+                                "{} at {:.1}° power {power}%",
+                                swift_name(sim, info, wizard),
+                                f64::from(dd) / 10.0
+                            );
+                            let i = self.push_report(&step, true, false, None, Some(note), me);
                             self.pending_act = Some(i);
                             return TickInput {
                                 buttons: 0,
@@ -324,7 +401,7 @@ impl Controller {
                 Step::Walk { .. }
                 | Step::Hover { .. }
                 | Step::MoveTo { .. }
-                | Step::Wait { .. } => match self.movement(sim, me, step) {
+                | Step::Wait { .. } => match self.start_movement(sim, me, step) {
                     Ok(buttons) => {
                         return TickInput {
                             buttons,
@@ -354,7 +431,21 @@ impl Controller {
         }
     }
 
+    #[allow(clippy::type_complexity)]
+    fn start_movement(
+        &mut self,
+        sim: &Sim,
+        me: &WizardView,
+        step: Step,
+    ) -> Result<u8, (bool, Option<String>)> {
+        if self.cur.is_none() {
+            self.step_start = Some([me.pos.x, me.pos.y]);
+        }
+        self.movement(sim, me, step)
+    }
+
     /// Buttons for one tick of a movement step, or `Err((ok, reason))` when it has ended.
+    /// A reason starting `partial` marks a step that did some of what was asked.
     #[allow(clippy::type_complexity)]
     fn movement(
         &mut self,
@@ -374,30 +465,86 @@ impl Controller {
             },
             ticks: 0,
             last_x: me.pos.x,
+            last_y: me.pos.y,
             stall: 0,
+            stall_y: 0,
+            side_blocked: 0,
+            start: [me.pos.x, me.pos.y],
+            start_hover: me.hover,
+            crossing: false,
         });
         if me.pos.x == p.last_x {
             p.stall = p.stall.saturating_add(1);
         } else {
             p.stall = 0;
         }
+        if me.pos.y == p.last_y {
+            p.stall_y = p.stall_y.saturating_add(1);
+        } else {
+            p.stall_y = 0;
+        }
         p.last_x = me.pos.x;
+        p.last_y = me.pos.y;
+        let (dx, dy) = (me.pos.x - p.start[0], me.pos.y - p.start[1]);
+        let fuel = format!("hover fuel {} -> {}", p.start_hover, me.hover);
         let out = match (step, &mut p.run) {
             (Step::Walk { dir, px }, Run::Walk { start_x }) => {
                 let moved = (me.pos.x - *start_x).abs();
                 if moved >= i32::from(px) {
                     Err((true, None))
                 } else if p.ticks > 0 && p.stall >= STALL_TICKS {
-                    Err((false, Some(format!("blocked after {moved} px"))))
+                    Err((
+                        false,
+                        Some(format!(
+                            "{}: blocked after {moved} of {px} px (a wall or step over 3 px)",
+                            if moved > 0 { "partial" } else { "blocked" }
+                        )),
+                    ))
                 } else {
                     Ok(dir_button(dir.sign()))
                 }
             }
-            (Step::Hover { dir, .. }, Run::Hover { left, done }) => {
+            (Step::Hover { dir, ticks }, Run::Hover { left, done }) => {
+                if dir.is_some() && p.ticks > 0 && p.stall > 0 {
+                    p.side_blocked = p.side_blocked.saturating_add(1);
+                }
+                let boxed = p.ticks >= STALL_TICKS * 2
+                    && p.stall >= STALL_TICKS
+                    && p.stall_y >= STALL_TICKS;
+                let side = match dir {
+                    Some(d) if p.side_blocked >= STALL_TICKS && dx * d.sign() < 4 => format!(
+                        "partial: sideways movement blocked (moved {dx:+} px across, {:+} px up)",
+                        -dy
+                    ),
+                    _ => String::new(),
+                };
                 if *left == 0 {
-                    Err((true, None))
+                    if side.is_empty() {
+                        Err((true, None))
+                    } else {
+                        Err((false, Some(format!("{side}; {fuel}"))))
+                    }
+                } else if boxed {
+                    Err((
+                        false,
+                        Some(format!(
+                            "{}: boxed in, no movement for {STALL_TICKS} ticks after {done} of \
+                             {ticks} ticks (moved [{dx:+}, {dy:+}]); {fuel}",
+                            if dx != 0 || dy != 0 {
+                                "partial"
+                            } else {
+                                "blocked"
+                            }
+                        )),
+                    ))
                 } else if me.hover == 0 {
-                    Err((false, Some(format!("hover gauge empty after {done} ticks"))))
+                    Err((
+                        false,
+                        Some(format!(
+                            "partial: hover fuel ran out after {done} of {ticks} ticks \
+                             (moved [{dx:+}, {dy:+}])"
+                        )),
+                    ))
                 } else {
                     *left -= 1;
                     *done += 1;
@@ -412,28 +559,41 @@ impl Controller {
                     Ok(0)
                 }
             }
-            (Step::MoveTo { x, y, max_ticks }, Run::MoveTo) => match seek(sim, me, x, y, p.stall) {
-                Seek::Arrived => Err((true, None)),
-                Seek::Unsafe => Err((
-                    false,
-                    Some(format!(
-                        "stopped: unsafe drop or hazard ahead ({} px from target)",
-                        (x - me.pos.x).abs()
+            (Step::MoveTo { x, y, max_ticks }, Run::MoveTo) => {
+                let far = crate::world::dist(x - me.pos.x, y - me.pos.y);
+                let part = if dx != 0 || dy != 0 {
+                    "partial"
+                } else {
+                    "blocked"
+                };
+                match seek(sim, me, x, y, p.stall, &mut p.crossing) {
+                    Seek::Arrived => Err((true, None)),
+                    Seek::Unsafe(why) => Err((
+                        false,
+                        Some(format!(
+                            "{part}: stopped {far} px from target: {why}; {fuel}"
+                        )),
                     )),
-                )),
-                Seek::Go(_) if p.ticks >= max_ticks => Err((
-                    false,
-                    Some(format!(
-                        "stopped after {max_ticks} ticks, {} px from target",
-                        crate::world::dist(x - me.pos.x, y - me.pos.y)
+                    Seek::Go(_) if p.ticks >= max_ticks => Err((
+                        false,
+                        Some(format!(
+                            "{part}: max_ticks ({max_ticks}) used up {far} px from target; {fuel}"
+                        )),
                     )),
-                )),
-                Seek::Go(_) if p.stall >= 40 && me.hover == 0 => Err((
-                    false,
-                    Some("blocked: no way forward and no hover fuel".into()),
-                )),
-                Seek::Go(b) => Ok(b),
-            },
+                    Seek::Go(_) if p.stall >= 40 && p.stall_y >= 40 => Err((
+                        false,
+                        Some(format!(
+                            "{part}: stuck for 40 ticks {far} px from target ({}); {fuel}",
+                            if me.hover == 0 {
+                                "hover fuel used up"
+                            } else {
+                                "a wall or ceiling blocks the way"
+                            }
+                        )),
+                    )),
+                    Seek::Go(b) => Ok(b),
+                }
+            }
             _ => Err((false, Some("internal: step state mismatch".into()))),
         };
         p.ticks = p.ticks.saturating_add(1);
@@ -483,12 +643,41 @@ fn dir_button(sign: i32) -> u8 {
 
 enum Seek {
     Arrived,
-    Unsafe,
+    /// Refused, and why.
+    Unsafe(String),
     Go(u8),
 }
 
-/// Greedy walk-and-hover towards `(x, y)` (hitbox centre).
-fn seek(sim: &Sim, me: &WizardView, x: i32, y: i32, stall: u16) -> Seek {
+/// Pixels of hover reach per unit of hover fuel, as a fraction (a full gauge thrusts ~2 s at
+/// ~1 px/tick across; kept conservative for the climb and the wind-up).
+const CROSS_REACH_NUM: i32 = 3;
+const CROSS_REACH_DEN: i32 = 5;
+
+/// The first column within `reach` px in `dir` (towards a target `limit` px away) with safe
+/// footing for a wizard whose top-left is `(px, py)`: a non-dangerous blocking cell between a
+/// hitbox height above its feet and [`SAFE_DROP`] below. `None` when there is none.
+fn landing_ahead(sim: &Sim, px: i32, py: i32, dir: i32, reach: i32) -> Option<i32> {
+    let feet = py + crate::world::H - 1;
+    (2..=reach).find(|&k| {
+        let x = if dir > 0 {
+            px + crate::world::W - 1 + k
+        } else {
+            px - k
+        };
+        if near_edge(sim, x - if dir > 0 { crate::world::W } else { 0 }, dir) {
+            return false;
+        }
+        (feet - crate::world::H..=feet + SAFE_DROP).any(|y| {
+            crate::world::blocks(sim, x, y)
+                && !crate::world::mat_at(sim, x, y).is_some_and(|m| crate::world::dangerous(sim, m))
+                && !crate::world::blocks(sim, x, y - 1)
+        })
+    })
+}
+
+/// Greedy walk-and-hover towards `(x, y)` (hitbox centre). At a gap or ledge it hovers across
+/// when it can see footing on the far side within its fuel's reach (`crossing`).
+fn seek(sim: &Sim, me: &WizardView, x: i32, y: i32, stall: u16, crossing: &mut bool) -> Seek {
     let (dx, dy) = (x - me.pos.x, y - me.pos.y);
     if dx.abs() <= 2 && dy.abs() <= 10 {
         return Seek::Arrived;
@@ -498,6 +687,12 @@ fn seek(sim: &Sim, me: &WizardView, x: i32, y: i32, stall: u16) -> Seek {
         return Seek::Arrived;
     }
     let dir = if dx.abs() > 2 { dx.signum() } else { 0 };
+    if me.grounded {
+        *crossing = false;
+    }
+    if *crossing && me.hover > 0 && dir != 0 {
+        return Seek::Go(HOVER | dir_button(dir));
+    }
     let want_up = dy < -10 || (dir != 0 && stall >= 3);
     let hover = want_up && me.hover > 0;
     let (px, py) = top_left(me);
@@ -505,11 +700,25 @@ fn seek(sim: &Sim, me: &WizardView, x: i32, y: i32, stall: u16) -> Seek {
     if dir == 0 {
         return Seek::Go(coast(sim, me) | lift);
     }
-    // Never towards the map edge (a ring-out); on foot, never off a long drop or into a hazard.
-    if near_edge(sim, px, dir)
-        || (me.grounded && !hover && !safe_ahead(sim, px, py, dir, SAFE_DROP))
-    {
-        return Seek::Unsafe;
+    // Never towards the map edge; on foot, never off a long drop or into a hazard unless
+    // there is footing across the gap within hover reach.
+    if near_edge(sim, px, dir) {
+        return Seek::Unsafe("the map edge is ahead".into());
+    }
+    if me.grounded && !hover && !safe_ahead(sim, px, py, dir, SAFE_DROP) {
+        let reach = (i32::from(me.hover) * CROSS_REACH_NUM / CROSS_REACH_DEN).min(dx.abs() + 8);
+        return match landing_ahead(sim, px, py, dir, reach) {
+            Some(_) if me.hover >= 20 => {
+                *crossing = true;
+                Seek::Go(HOVER | dir_button(dir))
+            }
+            _ => Seek::Unsafe(format!(
+                "a drop of more than {SAFE_DROP} px, the abyss or a hazard is ahead, and no \
+                 footing across it within hover reach ({reach} px with {} fuel), so it did not \
+                 try to hover across",
+                me.hover
+            )),
+        };
     }
     let h = if hover {
         dir_button(dir)
@@ -527,6 +736,11 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
     }
     r.last_x = me.pos.x;
     r.ticks = r.ticks.saturating_add(1);
+    // Every policy (even `stay`): airborne over an unsafe drop, hover to the nearest footing,
+    // the same drop rule `move_to` keeps.
+    if let Some(b) = rescue(sim, me) {
+        return b;
+    }
     let walk = |dir: i32, r: &mut RetreatRun| -> u8 {
         // Grounded or mid-hop: never towards the edge margin, a long drop or a hazard, braking
         // against momentum. (A hop over the map's border wall used to carry the wizard off the
@@ -565,11 +779,54 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
             }
             walk(r.dir, r)
         }
-        Retreat::To([x, y]) => match seek(sim, me, x, y, r.stall) {
+        Retreat::To([x, y]) => match seek(sim, me, x, y, r.stall, &mut r.crossing) {
             Seek::Go(b) => b,
-            Seek::Arrived | Seek::Unsafe => coast(sim, me),
+            Seek::Arrived | Seek::Unsafe(_) => coast(sim, me),
         },
     }
+}
+
+/// Is there safe footing under an airborne wizard: a blocking, non-dangerous cell within
+/// [`SAFE_DROP`] px below its feet (and not the abyss)?
+pub fn footing_below(sim: &Sim, me: &WizardView) -> bool {
+    let (px, py) = top_left(me);
+    let feet = py + crate::world::H - 1;
+    (px..px + crate::world::W).any(|x| {
+        for d in 1..=SAFE_DROP {
+            match crate::world::mat_at(sim, x, feet + d) {
+                None => return false,
+                Some(m) if crate::world::dangerous(sim, m) => return false,
+                Some(_) if crate::world::blocks(sim, x, feet + d) => return true,
+                Some(_) => {}
+            }
+        }
+        false
+    })
+}
+
+/// Buttons that steer an airborne wizard over an unsafe drop towards the nearest footing
+/// (hovering while it has fuel), or `None` when it is grounded or has footing below.
+fn rescue(sim: &Sim, me: &WizardView) -> Option<u8> {
+    if me.grounded || footing_below(sim, me) {
+        return None;
+    }
+    let (px, py) = top_left(me);
+    let reach = 96;
+    let l = landing_ahead(sim, px, py, -1, reach);
+    let r = landing_ahead(sim, px, py, 1, reach);
+    let dir = match (l, r) {
+        (Some(a), Some(b)) => {
+            if b < a || (b == a && me.vx >= 0) {
+                1
+            } else {
+                -1
+            }
+        }
+        (Some(_), None) => -1,
+        (None, Some(_)) => 1,
+        (None, None) => return Some(coast(sim, me) | if me.hover > 0 { HOVER } else { 0 }),
+    };
+    Some(dir_button(dir) | if me.hover > 0 { HOVER } else { 0 })
 }
 
 /// Away from where this wizard's shots are heading (20 ticks ahead), else away from facing.
@@ -591,4 +848,55 @@ fn flee_dir(sim: &Sim, me: &WizardView) -> i32 {
     } else {
         -1
     }
+}
+
+/// Ticks [`rehearse`] runs at most (one `Action` phase is 1 200 by default).
+const REHEARSE_TICKS: u32 = 1_800;
+
+/// What [`rehearse`] found.
+#[derive(Clone, Debug)]
+pub struct Rehearsal {
+    /// The sim after the movement steps, at the tick the cast would go out.
+    pub sim: Sim,
+    pub reports: Vec<StepReport>,
+}
+
+/// Runs `steps` up to (not including) the first cast or `end_turn` on a clone of `sim`, as
+/// the seat's controller would in its `Action` phase. For previews from where a plan's movement
+/// really ends, and for bots weighing a move. `None` when it is not `seat`'s `Action` phase.
+pub fn rehearse(sim: &Sim, info: &MatchInfo, seat: SeatId, steps: &[Step]) -> Option<Rehearsal> {
+    let t = sim.turn();
+    if t.phase != TurnPhase::Action || t.active_seat != Some(seat) {
+        return None;
+    }
+    let mut s = sim.clone();
+    let moves: Vec<Step> = steps
+        .iter()
+        .copied()
+        .take_while(|x| !x.is_final())
+        .collect();
+    let mut ctl = Controller::new(seat);
+    ctl.auto_pass = false;
+    ctl.set_plan(&s, &TurnPlan { steps: moves });
+    let mut ev = Vec::new();
+    for _ in 0..REHEARSE_TICKS {
+        if ctl.wants_plan(&s)
+            || s.needs() != sim::Needs::Input(seat)
+            || s.turn().phase != TurnPhase::Action
+        {
+            break;
+        }
+        let input = ctl.input(&s, info);
+        if ctl.steps.is_empty() && ctl.cur.is_none() && input.act.is_none() {
+            // The last step just ended: this tick is the one the cast would go out on.
+            break;
+        }
+        ev.clear();
+        s.tick(input, &mut ev);
+        ctl.observe(&ev);
+    }
+    Some(Rehearsal {
+        reports: ctl.reports().to_vec(),
+        sim: s,
+    })
 }

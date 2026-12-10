@@ -41,7 +41,7 @@ fn play_scripted(dir: &Path, seat: Option<&str>, max_turns: usize) -> (usize, us
     for _ in 0..max_turns {
         let (code, obs) = sp(&["match", "observe", d, "--detail", "brief"]);
         assert_eq!(code, 0, "{obs}");
-        if obs.contains("not your turn") {
+        if obs.contains("not your turn") || obs.contains("MATCH OVER") {
             break;
         }
         let mut accepted = false;
@@ -100,8 +100,16 @@ fn scripted_llm_plays_full_matches_vs_bot_on_both_maps() {
         );
         let (code, out) = sp(&["match", "replay-check", d]);
         assert_eq!(code, 0, "{out}");
+        // After the end, observe prints the result and nothing to act on.
+        let (code, obs) = sp(&["match", "observe", d]);
+        assert_eq!(code, 0, "{obs}");
+        assert!(
+            obs.starts_with("MATCH OVER") && !obs.contains("YOUR OPTIONS"),
+            "{obs}"
+        );
         let (code, table) = sp(&["match", "summarize", d]);
         assert_eq!(code, 0, "{table}");
+        assert!(table.contains("Damage taken, by source:"), "{table}");
         assert!(
             table.contains("| ok |") && !table.contains("in progress"),
             "{table}"
@@ -243,4 +251,57 @@ fn usage_errors_exit_2() {
     let (code, rules) = sp(&["match", "rules"]);
     assert_eq!(code, 0);
     assert!(rules.contains("Plan JSON"));
+}
+
+/// `preview` rehearses a plan's moves and can look past 0.6 s; `act` reports each step's
+/// displacement and where everyone settled once the turn resolved; file drivers are not shown
+/// shell commands; example aims stay in 0..360.
+#[test]
+fn preview_and_act_report_where_you_really_end_up() {
+    let dir = tmp("settle");
+    let d = dir.to_str().unwrap();
+    let (code, out) = sp(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "gallows_bridges",
+        "--seed",
+        "5",
+        "--seats",
+        "llm,pass",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    let plan = r#"{"steps":[{"hover":{"dir":"up","ticks":20}},{"cast":{"wand":1,"aim_deg":30,"power":0.8,"allow_self_blast":true}}]}"#;
+    let (code, pv) = sp(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
+    assert_eq!(code, 0, "{pv}");
+    assert!(pv.contains("your moves (rehearsed on a copy"), "{pv}");
+    assert!(pv.contains("1. hover"), "{pv}");
+    let (code, pv) = sp(&[
+        "match", "preview", d, "--wand", "1", "--aim", "30", "--power", "0.8", "--ticks", "181",
+    ]);
+    assert_eq!(code, 2, "{pv}");
+    let (code, obs) = sp(&["match", "observe", d, "--driver", "file"]);
+    assert_eq!(code, 0, "{obs}");
+    assert!(!obs.contains("sp match"), "{obs}");
+    for aim in obs.split("\"aim_deg\":").skip(1) {
+        let n: i32 = aim
+            .split(|c: char| !c.is_ascii_digit() && c != '-')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((0..360).contains(&n), "{obs}");
+    }
+    let (code, out) = sp(&["match", "act", d, "--plan", plan]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("1. hover") && out.contains("moved ["), "{out}");
+    assert!(out.contains("after your turn: W1 at ["), "{out}");
+    let (_, obs) = sp(&["match", "observe", d]);
+    assert!(obs.contains("settled (after retreat and chaos)"), "{obs}");
+    assert!(
+        obs.contains("W2 stayed at") || obs.contains("W2 moved"),
+        "{obs}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

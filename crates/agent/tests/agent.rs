@@ -200,9 +200,28 @@ fn illegal_casts_are_reported_not_sent() {
     let me = sim.turn().active_wizard.expect("w");
     // Brimstone Mortar (wand 3) costs 65; cast it, then next own turn it is on cooldown.
     let mortar = TurnPlan::from_json(
+        r#"[{"cast": {"wand": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
+    )
+    .expect("parses");
+    // Without the flag the self-blast guard refuses it: a lob straight up comes back down.
+    let guarded = TurnPlan::from_json(
         r#"[{"cast": {"wand": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
     )
     .expect("parses");
+    let seat0 = sim.turn().active_seat.expect("seat");
+    let mut g = Controller::new(seat0);
+    g.set_plan(&sim, &guarded);
+    assert_eq!(
+        g.input(&sim, &info).act,
+        Some(Act::EndTurn),
+        "{:?}",
+        g.reports()
+    );
+    let why = g.reports()[0].reason.clone().unwrap_or_default();
+    assert!(
+        !g.reports()[0].ok && why.contains("allow_self_blast"),
+        "{why}"
+    );
     run_plan(&mut sim, &info, &mortar);
     for _ in 0..2 {
         // Skip the other seat's turn by passing.
@@ -311,6 +330,117 @@ fn retreats_never_ring_out_their_own_wizard() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// A cast after a movement step that did not arrive is skipped (and the turn passes) unless
+/// `only_if_arrived` is false; the failed step says how far it got.
+#[test]
+fn casts_wait_for_arrival_unless_told_otherwise() {
+    for (flag, casts) in [("", false), (r#", "only_if_arrived": false"#, true)] {
+        let (mut sim, info) = duel("gallows_bridges", 7, sim::WindPreset::Calm);
+        let me = sim.turn().active_wizard.expect("w");
+        let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+        let (mw, _) = sim.size();
+        // Far across the map with one tick to get there: never arrives.
+        let x = if w.pos.x < i32::from(mw) / 2 {
+            i32::from(mw) - 40
+        } else {
+            40
+        };
+        let plan = TurnPlan::from_json(&format!(
+            r#"[{{"move_to": {{"x": {x}, "y": {}, "max_ticks": 1}}}},
+                {{"cast": {{"wand": 1, "aim_deg": 45, "power": 0.6, "allow_self_blast": true{flag}}}}}]"#,
+            w.pos.y
+        ))
+        .expect("parses");
+        let ctl = run_plan(&mut sim, &info, &plan);
+        let r = ctl.reports();
+        assert!(!r[0].ok, "{r:?}");
+        assert!(
+            r[0].reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("px from target"),
+            "{r:?}"
+        );
+        assert_eq!(r[1].ok, casts, "{r:?}");
+        if !casts {
+            assert!(
+                r[1].reason
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("only_if_arrived"),
+                "{r:?}"
+            );
+        }
+    }
+}
+
+/// A hover that runs its gauge dry reports a partial step with the distance covered, never a
+/// plain "ok".
+#[test]
+fn hover_reports_partial_and_displacement() {
+    let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
+    let plan = TurnPlan::from_json(r#"[{"hover": {"ticks": 600}}, "end_turn"]"#).expect("parses");
+    let ctl = run_plan(&mut sim, &info, &plan);
+    let r = &ctl.reports()[0];
+    assert!(!r.ok && r.partial, "{r:?}");
+    let why = r.reason.as_deref().unwrap_or("");
+    assert!(why.contains("fuel") || why.contains("boxed in"), "{why}");
+    assert_eq!(
+        r.moved[1] == 0,
+        why.starts_with("blocked"),
+        "displacement matches the label: {r:?}"
+    );
+}
+
+/// `rehearse` runs a plan's movement on a clone and stops where the cast would go out: the
+/// same place the real run casts from.
+#[test]
+fn rehearsal_matches_the_real_movement() {
+    let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
+    let seat = sim.turn().active_seat.expect("seat");
+    let me = sim.turn().active_wizard.expect("w");
+    let plan = TurnPlan::from_json(
+        r#"[{"hover": {"dir": "up", "ticks": 20}}, {"wait": {"ticks": 40}}, {"cast": {"wand": 1, "aim_deg": 45, "power": 0.6, "allow_self_blast": true}}]"#,
+    )
+    .expect("parses");
+    let r = agent::rehearse(&sim, &info, seat, &plan.steps).expect("our action phase");
+    assert_eq!(r.reports.len(), 2, "{:?}", r.reports);
+    let real = run_plan(&mut sim, &info, &plan);
+    assert_eq!(real.reports()[1].ended_at, r.reports[1].ended_at);
+    let at = r
+        .sim
+        .wizards()
+        .into_iter()
+        .find(|w| w.id == me)
+        .expect("me")
+        .pos;
+    assert_eq!([at.x, at.y], real.reports()[2].ended_at);
+}
+
+/// The local map's reported top-left is a rendered pixel (clamped to the grid), and the skyline
+/// only lists surfaces a wizard could stand on.
+#[test]
+fn local_origin_is_clamped_and_skyline_is_standable() {
+    for map in ["drowned_apothecary", "gallows_bridges"] {
+        let (sim, info) = duel(map, 7, sim::WindPreset::Calm);
+        let (w, h) = sim.size();
+        for seat in [SeatId(0), SeatId(1)] {
+            let o = observe(&sim, &info, seat, Detail::Standard, &[]);
+            let l = o.local.expect("local");
+            assert!(
+                l.origin[0] >= 0 && l.origin[1] >= 0,
+                "{map}: {:?}",
+                l.origin
+            );
+            assert!(l.origin[0] + 96 <= i32::from(w) && l.origin[1] + 64 <= i32::from(h));
+            for y in o.skyline.expect("skyline") {
+                assert!(y == i32::from(h) || y >= sim::WIZARD_H as i32, "{map}: {y}");
+            }
+            assert!(o.g_px_per_tick2 > 0.1 && o.g_px_per_tick2 < 0.3);
         }
     }
 }
