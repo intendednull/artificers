@@ -830,3 +830,35 @@ fn arbitrary_inputs_never_panic() {
         }
     }
 }
+
+/// INV-6 (A4, E1 finding): a wizard in a pocket under an overhang with a crust setting through
+/// its hitbox (drowned_apothecary: the lava tide under a drain pipe, lava + water → stone).
+/// Lifting straight up hits the overhang; it steps out sideways (towards the map centre).
+#[test]
+fn buried_under_an_overhang_steps_out_sideways() {
+    let mut lv = level(vec![(100, 286)]);
+    // Hitbox x 96..=103, y 272..=285. Overhang 5 px above the head, crust through the waist,
+    // both centred on the wizard so either side is 16 px away; inwards (right) wins the tie.
+    set(&mut lv, 88, 240, 111, 266, STONE);
+    set(&mut lv, 88, 278, 111, 278, STONE);
+    let mut sim = sandbox(lv);
+    run(&mut sim, 120, |_| TickInput::default(), |_, _| false);
+    let w = wiz(&sim, 0);
+    assert!(w.alive);
+    assert_eq!(w.pos.x, 116, "stepped 16 px right, inwards: {:?}", w.pos);
+    assert!(w.grounded, "landed: {:?}", w.pos);
+}
+
+/// INV-6 fallback: encased deeper than the unstick reach, the wizard rises through the rock
+/// (`UNSTICK_PX` a tick) and stands on top within the INV-6 window.
+#[test]
+fn encased_wizard_rises_out_of_the_rock() {
+    let mut lv = level(vec![(100, 286)]);
+    set(&mut lv, 40, 230, 160, 286, STONE);
+    let mut sim = sandbox(lv);
+    run(&mut sim, 120, |_| TickInput::default(), |_, _| false);
+    let w = wiz(&sim, 0);
+    assert!(w.alive);
+    assert_eq!(w.pos.y + 7, 230, "standing on the block: {:?}", w.pos);
+    assert!(w.grounded);
+}
