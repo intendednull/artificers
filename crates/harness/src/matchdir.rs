@@ -484,8 +484,9 @@ impl Live {
                     };
                     ctls[i].set_plan(&s, &p);
                 }
-                let input = ctls[i].input(&s, &self.info);
+                // Count failures `input` reports (blocked moves) as well as sim rejections.
                 let failed_before = ctls[i].reports().iter().filter(|r| !r.ok).count();
+                let input = ctls[i].input(&s, &self.info);
                 events.clear();
                 if self.ls.push_local(input, &mut events) {
                     acted = true;

@@ -92,17 +92,26 @@ fn parse(args: &[String], flags: &[&str]) -> Result<(PathBuf, Vec<(String, Strin
 fn parse_flags(args: &[String], flags: &[&str]) -> Result<Vec<(String, String)>, Usage> {
     let mut out = Vec::new();
     let mut it = args.iter();
-    while let Some(f) = it.next() {
+    while let Some(arg) = it.next() {
+        // `--flag=value` as well as `--flag value`.
+        let (f, inline) = match arg.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f.to_string(), Some(v.to_string())),
+            _ => (arg.clone(), None),
+        };
         if !flags.contains(&f.as_str()) {
             return Err(Usage(format!(
                 "unknown flag {f:?} (expected one of {})",
                 flags.join(", ")
             )));
         }
-        let v = it
-            .next()
-            .ok_or_else(|| Usage(format!("{f} needs a value")))?;
-        out.push((f.clone(), v.clone()));
+        let v = match inline {
+            Some(v) => v,
+            None => it
+                .next()
+                .cloned()
+                .ok_or_else(|| Usage(format!("{f} needs a value")))?,
+        };
+        out.push((f, v));
     }
     Ok(out)
 }
@@ -759,13 +768,15 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
         .zip(&after)
         .map(|((l, b), w)| {
             format!(
-                "{l} {b} -> {}{}",
+                "{l} {b} -> {}{} now at [{}, {}]",
                 w.hp,
-                if w.alive && w.hp > 0 { "" } else { " (down)" }
+                if w.alive && w.hp > 0 { "" } else { " (down)" },
+                w.pos.x,
+                w.pos.y
             )
         })
         .collect();
-    let _ = writeln!(out, "hp: {}", hp.join(", "));
+    let _ = writeln!(out, "hp: {}", hp.join("; "));
     if stop == Stop::TickCap {
         out.push_str("TICK CAP reached: softlock, report it\n");
     }
