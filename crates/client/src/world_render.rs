@@ -1,0 +1,339 @@
+//! World pass and cell-texture upload (tech §2.8): the C1 render spike.
+//!
+//! The cell grid lives on the GPU as one `Rgba8Uint` texture (R = `mat`, G = `aux`,
+//! B = `flags`, A = `shade`, tech §2.3). Each frame:
+//!
+//! 1. **Extract** ([`extract_cells`]): take the dirty chunk rects drained from the sim, merge
+//!    horizontal runs, and pack only those rows into one byte buffer in the render world. If
+//!    more than half the chunks are dirty (or [`UploadMode::Full`]), pack the whole grid instead.
+//!    This is the one CPU copy the split main/render worlds require.
+//! 2. **Write** ([`write_cells`], `RenderSystems::PrepareResources`): one
+//!    `RenderQueue::write_texture` per packed rect into the existing [`GpuImage`] texture, with
+//!    `origin` = rect corner and `bytes_per_row` = rect width × 4. On WebGL2 wgpu-hal turns each
+//!    into `texSubImage2D` with `UNPACK_ROW_LENGTH` (wgpu-hal 30 `gles/queue.rs`), so only the
+//!    rect crosses to the GPU. The `Image` asset is never mutated after creation, so Bevy never
+//!    re-uploads it.
+//! 3. **Draw**: one quad with [`CellMaterial`]; `world.wesl` does `textureLoad` on the cells and
+//!    the material LUT, plus a first pass of UA §1.3 auto-shading.
+
+use std::sync::{Arc, Mutex};
+
+use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path};
+use bevy::image::Image;
+use bevy::platform::time::Instant;
+use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
+    TextureDimension, TextureFormat, TextureUsages,
+};
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::texture::GpuImage;
+use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
+use bevy::shader::ShaderRef;
+use bevy::sprite_render::{Material2d, Material2dPlugin};
+use sim::{Cell, DirtyRect};
+
+/// Which upload strategy to use (spike knob; the shipped client uses `Auto`).
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadMode {
+    /// Tech §2.8: per-rect writes, one full upload when more than half the chunks are dirty.
+    Auto,
+    /// Always per-rect writes.
+    Rects,
+    /// Always one full-grid write when anything is dirty.
+    Full,
+    /// Never upload (baseline for measuring upload cost; the picture goes stale).
+    None,
+}
+
+impl UploadMode {
+    pub fn parse(s: &str) -> Option<UploadMode> {
+        match s {
+            "auto" => Some(UploadMode::Auto),
+            "rects" => Some(UploadMode::Rects),
+            "full" => Some(UploadMode::Full),
+            "none" => Some(UploadMode::None),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            UploadMode::Auto => "auto",
+            UploadMode::Rects => "rects",
+            UploadMode::Full => "full",
+            UploadMode::None => "none",
+        }
+    }
+}
+
+/// Main world: the cells to show and the rects changed since the last extraction.
+#[derive(Resource)]
+pub struct CellFeed {
+    pub w: u16,
+    pub h: u16,
+    /// Total chunk count, for the "more than half dirty" rule.
+    pub chunks: usize,
+    /// The flat row-major array (`Sim::cells()` once the sim drives the client).
+    pub cells: Vec<Cell>,
+    /// Accumulated until the GPU texture exists, then drained every frame.
+    pub dirty: Vec<DirtyRect>,
+}
+
+/// Main world: the GPU cell texture.
+#[derive(Resource, Clone)]
+pub struct CellTexture(pub Handle<Image>);
+
+/// Per-frame timings shared by both worlds (single-threaded on wasm; no pipelining natively
+/// with the client's feature set).
+#[derive(Resource, Clone, Default)]
+pub struct Probe(pub Arc<Mutex<ProbeData>>);
+
+#[derive(Default, Clone, Copy, Debug)]
+pub struct ProbeData {
+    /// Set by the main world at the start of `First`.
+    pub frame_start: Option<Instant>,
+    /// Extract: drain + merge + pack.
+    pub pack_ns: u64,
+    /// Render world: the `write_texture` calls.
+    pub write_ns: u64,
+    pub bytes: u64,
+    pub calls: u32,
+    pub dirty_chunks: u32,
+    /// `First` of the main world → end of the render schedule (CPU, plus a GPU wait when
+    /// [`ProbeData::gpu_wait`] is set).
+    pub frame_cpu_ns: u64,
+    /// Native headless: wait for the GPU at the end of each frame so frame time includes it.
+    pub gpu_wait: bool,
+}
+
+/// The world material: cells + LUT + shading constants (`render.ron` in the real client).
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct CellMaterial {
+    #[texture(0, sample_type = "u_int")]
+    pub cells: Handle<Image>,
+    #[texture(1, sample_type = "float", filterable = false)]
+    pub lut: Handle<Image>,
+    /// x = top-rim gain (UA §1.3: +18 %), y = under-shadow (−22 %), z = auto-shading on (1/0),
+    /// w = unused.
+    #[uniform(2)]
+    pub shading: Vec4,
+}
+
+impl Material2d for CellMaterial {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(
+            AssetPath::from_path_buf(embedded_path!("world.wesl")).with_source("embedded"),
+        )
+    }
+}
+
+pub struct WorldRenderPlugin;
+
+impl Plugin for WorldRenderPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "world.wesl");
+        app.add_plugins(Material2dPlugin::<CellMaterial>::default());
+        let probe = app.world().resource::<Probe>().clone();
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        render_app
+            .insert_resource(probe)
+            .init_resource::<CellUpload>()
+            .add_systems(ExtractSchedule, extract_cells)
+            .add_systems(
+                Render,
+                (
+                    write_cells.in_set(RenderSystems::PrepareResources),
+                    end_frame_probe.after(RenderSystems::Cleanup),
+                ),
+            );
+    }
+}
+
+/// Creates the `Rgba8Uint` cell texture from the feed's initial cells.
+pub fn cell_image(w: u16, h: u16, cells: &[Cell]) -> Image {
+    let mut image = Image::new(
+        Extent3d {
+            width: u32::from(w),
+            height: u32::from(h),
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        cells.iter().flat_map(|c| c.to_bytes()).collect(),
+        TextureFormat::Rgba8Uint,
+        // Render world only: main-world bytes are dropped after the first upload, and the asset
+        // is never touched again, so Bevy never re-uploads it behind our back.
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    image
+}
+
+/// Render world: this frame's packed upload.
+#[derive(Resource, Default)]
+struct CellUpload {
+    packed: Vec<u8>,
+    /// (rect, byte offset into `packed`); rows are tightly packed at `rect.w * 4` bytes.
+    rects: Vec<(DirtyRect, usize)>,
+    handle: Option<AssetId<Image>>,
+}
+
+fn extract_cells(
+    mut main: ResMut<MainWorld>,
+    gpu_images: Res<RenderAssets<GpuImage>>,
+    mut upload: ResMut<CellUpload>,
+    probe: Res<Probe>,
+) {
+    let t0 = Instant::now();
+    upload.packed.clear();
+    upload.rects.clear();
+    let (Some(tex), Some(mode)) = (
+        main.get_resource::<CellTexture>().cloned(),
+        main.get_resource::<UploadMode>().copied(),
+    ) else {
+        return;
+    };
+    // Until the texture exists its initial data covers everything; keep accumulating.
+    if gpu_images.get(tex.0.id()).is_none() {
+        return;
+    }
+    upload.handle = Some(tex.0.id());
+    let Some(mut feed) = main.get_resource_mut::<CellFeed>() else {
+        return;
+    };
+    let feed = &mut *feed;
+    let dirty_chunks = feed.dirty.len();
+    let full = match mode {
+        UploadMode::None => {
+            feed.dirty.clear();
+            false
+        }
+        UploadMode::Full => dirty_chunks > 0,
+        UploadMode::Auto => dirty_chunks * 2 > feed.chunks,
+        UploadMode::Rects => false,
+    };
+    let upload = &mut *upload;
+    if full {
+        let all = DirtyRect {
+            x: 0,
+            y: 0,
+            w: feed.w,
+            h: feed.h,
+        };
+        pack(
+            &feed.cells,
+            feed.w,
+            all,
+            &mut upload.packed,
+            &mut upload.rects,
+        );
+    } else {
+        // Chunk rects arrive row-major: merge horizontal neighbours into one wider write.
+        let mut run: Option<DirtyRect> = None;
+        for r in feed.dirty.iter().copied() {
+            run = match run {
+                Some(mut cur) if cur.y == r.y && cur.h == r.h && cur.x + cur.w == r.x => {
+                    cur.w += r.w;
+                    Some(cur)
+                }
+                Some(cur) => {
+                    pack(
+                        &feed.cells,
+                        feed.w,
+                        cur,
+                        &mut upload.packed,
+                        &mut upload.rects,
+                    );
+                    Some(r)
+                }
+                None => Some(r),
+            };
+        }
+        if let Some(cur) = run {
+            pack(
+                &feed.cells,
+                feed.w,
+                cur,
+                &mut upload.packed,
+                &mut upload.rects,
+            );
+        }
+    }
+    feed.dirty.clear();
+    if let Ok(mut p) = probe.0.lock() {
+        p.pack_ns = t0.elapsed().as_nanos() as u64;
+        p.dirty_chunks = dirty_chunks as u32;
+        p.bytes = upload.packed.len() as u64;
+        p.calls = upload.rects.len() as u32;
+    }
+}
+
+fn pack(
+    cells: &[Cell],
+    grid_w: u16,
+    r: DirtyRect,
+    out: &mut Vec<u8>,
+    rects: &mut Vec<(DirtyRect, usize)>,
+) {
+    rects.push((r, out.len()));
+    let gw = usize::from(grid_w);
+    for y in usize::from(r.y)..usize::from(r.y + r.h) {
+        let row = &cells[y * gw + usize::from(r.x)..y * gw + usize::from(r.x + r.w)];
+        out.extend(row.iter().flat_map(|c| c.to_bytes()));
+    }
+}
+
+fn write_cells(
+    upload: Res<CellUpload>,
+    gpu_images: Res<RenderAssets<GpuImage>>,
+    queue: Res<RenderQueue>,
+    probe: Res<Probe>,
+) {
+    let t0 = Instant::now();
+    let Some(image) = upload.handle.and_then(|h| gpu_images.get(h)) else {
+        return;
+    };
+    for &(r, offset) in &upload.rects {
+        let len = usize::from(r.w) * usize::from(r.h) * 4;
+        queue.write_texture(
+            TexelCopyTextureInfo {
+                texture: &image.texture,
+                mip_level: 0,
+                origin: Origin3d {
+                    x: u32::from(r.x),
+                    y: u32::from(r.y),
+                    z: 0,
+                },
+                aspect: TextureAspect::All,
+            },
+            &upload.packed[offset..offset + len],
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(u32::from(r.w) * 4),
+                rows_per_image: None,
+            },
+            Extent3d {
+                width: u32::from(r.w),
+                height: u32::from(r.h),
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    if let Ok(mut p) = probe.0.lock() {
+        p.write_ns = t0.elapsed().as_nanos() as u64;
+    }
+}
+
+fn end_frame_probe(probe: Res<Probe>, device: Res<RenderDevice>) {
+    let Ok(mut p) = probe.0.lock() else {
+        return;
+    };
+    if p.gpu_wait {
+        let _ = device.poll(bevy::render::render_resource::PollType::wait_indefinitely());
+    }
+    if let Some(t0) = p.frame_start {
+        p.frame_cpu_ns = t0.elapsed().as_nanos() as u64;
+    }
+}

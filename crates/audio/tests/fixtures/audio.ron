@@ -1,5 +1,6 @@
-// Test fixture in the shape of content/audio.ron: `director` is the audio crate's section
-// (G1); `patches` stands in for the synth layers the client reads (G2) and is ignored here.
+// Test fixture in the shape of content/audio.ron, frozen so behaviour tests do not move when the
+// shipped data is tuned (tests/shipped.rs covers the real file). `impact` and `retreat_pulse` are
+// test-only patches.
 // Voice caps from UA §2.2; priorities: UI 100 > retreat watch 90 > KO/stings 80 > foley 40-60.
 Audio(
     director: (
@@ -24,17 +25,17 @@ Audio(
             (name: "overcast", max_voices: 1, priority: 75, len: 40),
             (name: "impact", max_voices: 4, len: 10, min_gap: 2),
             (name: "ko_bell", max_voices: 2, priority: 80, len: 132),
-            (name: "sd_trigger", max_voices: 1, priority: 80, len: 180, bus: Ambience),
-            (name: "watch_tick", max_voices: 2, priority: 90, len: 6),
+            (name: "sudden_death", max_voices: 1, priority: 80, len: 180, bus: Ambience),
+            (name: "retreat_tick", max_voices: 2, priority: 90, len: 6),
             (name: "retreat_pulse", bus: Ambience),
             // Stings and bed (UA §2.4).
             (name: "sting_turn_intro", max_voices: 1, priority: 80, len: 90, bus: Ambience),
-            (name: "sting_multikill", max_voices: 1, priority: 85, len: 120, bus: Ambience),
-            (name: "rain_bed", bus: Ambience, gain_db: -6.0),
+            (name: "sting_masterpiece", max_voices: 1, priority: 85, len: 120, bus: Ambience),
+            (name: "rain", bus: Ambience, gain_db: -6.0),
             // UI (UA §2.3).
             (name: "ui_hover", max_voices: 2, priority: 100, len: 2, min_gap: 3, gain_db: -18.0),
             (name: "ui_click", max_voices: 2, priority: 100, len: 3),
-            (name: "ui_tab", max_voices: 1, priority: 100, len: 8),
+            (name: "ui_page", max_voices: 1, priority: 100, len: 8),
             (name: "ui_error", max_voices: 1, priority: 100, len: 6),
         ],
         events: [
@@ -44,8 +45,8 @@ Audio(
             (on: Impact, patch: "impact"),
             (on: Explosion, patch: "gunpowder"),
             (on: Knockout, patch: "ko_bell"),
-            (on: MultiKill, patch: "sting_multikill"),
-            (on: SuddenDeath, patch: "sd_trigger"),
+            (on: MultiKill, patch: "sting_masterpiece"),
+            (on: SuddenDeath, patch: "sudden_death"),
             (on: InputRejected, patch: "ui_error"),
         ],
         classes: [
@@ -62,8 +63,8 @@ Audio(
             (class: "hexooze", play: Burst(patch: "hexooze")),
             (class: "warp", play: Burst(patch: "warp")),
         ],
-        retreat: (tick: "watch_tick", pulse: "retreat_pulse"),
-        ambience: (bed: "rain_bed", underground_db: -4.0),
+        retreat: (tick: "retreat_tick", pulse: "retreat_pulse"),
+        ambience: (bed: "rain", underground_db: -4.0),
     ),
     patches: [
         Patch(name: "gunpowder", layers: [Sine(from: 130, to: 32, secs: 0.35)]),
