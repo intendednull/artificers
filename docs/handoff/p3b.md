@@ -37,3 +37,22 @@ Branch `p3b-sim-maps` (from main 05abebe). SIM_VERSION 8 → **9**. Neon's P3b r
   match.
 - `danger` scans a ~24×31 cell box per wizard per call; this is cheap, but don't call it per
   cell.
+
+## P3c follow-up (SIM_VERSION 9 → 10)
+
+Branch `p3c-contact-fixes` (from main 01e4888). Fable's two `contact_wizards` defects, plus
+Neon's multi-wizard turn-start KO ruling.
+
+| Item | Where | Notes |
+| :--- | :--- | :--- |
+| Spent cap hid an uncapped hazard | `crates/sim/src/sim/actors.rs` `contact_wizards` | The winner is now picked by **effective** rate: a capped material whose cap is spent (`capped_contact >= turn_cap`, outside Sandbox) counts as 0, so Ember-at-cap + Acid deals Acid. The cause/kind/cap are taken from the same winner. |
+| Status scaling rounded contact Burn to 0 under Wet | same | Statuses scale the per-second rate before it goes into `contact_acc` (`scaled(hps)`), and the per-tick damage goes straight to `status::deal` in both branches. Wet Lava ≈ 15 HP/s (was 0), Oiled Lava ≈ 60 HP/s, Wet Electricity 120 HP/s (2 HP/tick). The cap still counts post-scaling damage. `status::hurt` is no longer used for contact. |
+| Turn-start KO falls through to the seat's next wizard | `crates/sim/src/sim/turn.rs` `begin_turn` | If the rotation's wizard dies to its own turn-start status damage, the seat's next living wizard (rotation order) takes the turn, with its own mana/hover/turn-start damage; bounded by the seat's wizard count. The seat is skipped (`false`) only when none survive; `end_turn`'s win check is unchanged. Round/`done`, wind and the cap reset happen once per seat turn. Rotation advances past the wizard that actually plays. Relay `TurnHash.next_seat` comes from `Needs::Input(seat)` (`proto/src/lockstep.rs` `settle_hash`), so it reports this same seat: no change needed. |
+| Golden corpus | `tests/replays/*.json` | Re-recorded once for SIM 10. |
+
+Tests (all in `sim/tests/scenarios.rs`; each failed before its fix and passes after):
+`a_spent_contact_cap_does_not_hide_an_uncapped_hazard` (was: 0 Corrode after the 20 Burn),
+`wet_halves_and_oiled_doubles_contact_burn` (was: Wet lost 1 HP in 2 s),
+`a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard` (was: no `TurnBegan` for seat 0's
+squadmate; the seat was skipped). `status::tests::wet_halves_burns_and_doubles_shocks` unchanged
+and passing.
