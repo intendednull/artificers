@@ -1,0 +1,16 @@
+{
+  "books": [
+    null,
+    null
+  ],
+  "hp": 120,
+  "map": "gallows_bridges",
+  "max_ticks": 400000,
+  "seats": [
+    "llm",
+    "bot:tactical"
+  ],
+  "seed": 13,
+  "sim_version": 6,
+  "v": 1
+}
