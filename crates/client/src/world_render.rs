@@ -82,6 +82,8 @@ pub struct CellFeed {
     pub chunks: usize,
     /// Accumulated until the GPU texture exists, then drained every frame.
     pub dirty: Vec<DirtyRect>,
+    /// C3 hitstop: keep accumulating instead of uploading, so the picture holds still.
+    pub hold: bool,
 }
 
 /// Main world: the GPU cell texture.
@@ -206,6 +208,9 @@ fn extract_cells(
     let Some(mut feed) = main.get_resource_mut::<CellFeed>() else {
         return;
     };
+    if feed.hold {
+        return;
+    }
     let mut dirty = std::mem::take(&mut feed.dirty);
     let (w, h, chunks) = (feed.w, feed.h, feed.chunks);
     let dirty_chunks = dirty.len();
