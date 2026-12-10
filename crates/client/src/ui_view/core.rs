@@ -18,6 +18,12 @@ use ui::{QaId, Rect, UiAction, UiSnapshot};
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub const BRIDGE_GLOBAL: &str = "__brimstroke_ui";
 
+/// UI sound patches in `content/audio.ron` (G2 handoff).
+pub const CUE_CLICK: &str = "ui_click";
+pub const CUE_HOVER: &str = "ui_hover";
+pub const CUE_PAGE: &str = "ui_page";
+pub const CUE_ERROR: &str = "ui_error";
+
 /// One selectable option of a select or slider, with its on-screen rect when it has one (an
 /// open dropdown's rows, a slider's track segments).
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +54,8 @@ pub struct Core {
     pub focus: Option<QaId>,
     /// Bumped on reset/reload so the view drops its per-model state.
     pub generation: u64,
+    /// UI sound cues (`audio.ron` patch names) for the audio director, drained each frame.
+    pub cues: Vec<&'static str>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -80,6 +88,7 @@ impl Core {
             open_select: None,
             focus: None,
             generation: 0,
+            cues: Vec::new(),
         }
     }
 
@@ -97,11 +106,27 @@ impl Core {
             UiAction::Key(k) => self.shell.model.key_target(k).filter(|id| usable(id)),
             _ => None,
         };
+        let clicked = matches!(action, UiAction::Click(_)) && activated.is_some();
+        let screen = snap.active_screen.clone();
         if let Some(id) = activated {
             self.coverage.activated.insert(id);
         }
         self.shell.act(action);
+        if self.shell.model.last_rejection().is_some() {
+            self.cue(CUE_ERROR);
+        } else if self.shell.snapshot().active_screen != screen {
+            self.cue(CUE_PAGE);
+        } else if clicked {
+            self.cue(CUE_CLICK);
+        }
         self.observe();
+    }
+
+    /// Queues a UI sound cue (bounded, so a closed audio path cannot grow it).
+    pub fn cue(&mut self, name: &'static str) {
+        if self.cues.len() < 64 {
+            self.cues.push(name);
+        }
     }
 
     /// Time passes.
@@ -302,5 +327,14 @@ mod tests {
         assert_eq!(c.call("cmd", r#"{"advance": 40}"#), "true");
         assert_eq!(c.call("cmd", r#"{"reload": true}"#), "true");
         assert_eq!(c.generation, 1);
+        // Clicks, rejections and page changes queue cues for the audio director.
+        c.cues.clear();
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_SPELLFORGE.id()));
+        assert_eq!(c.cues, vec![CUE_PAGE]);
+        c.act(UiAction::Click(ui::ids::BTN_FORGE_SAVE_BACK.id()));
+        c.cues.clear();
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
+        c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));
+        assert_eq!(c.cues, vec![CUE_CLICK, CUE_ERROR], "empty code is rejected");
     }
 }

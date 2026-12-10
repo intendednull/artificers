@@ -2,8 +2,9 @@
 //! transports. Builds natively (dev window) and for `wasm32-unknown-unknown` via `trunk`.
 //!
 //! Keep this file a thin list of plugins: each track adds its own (C2 [`game::GamePlugin`]:
-//! world pass, sim clock, camera, input, sprites; D2: the UI view).
+//! world pass, sim clock, camera, input, sprites; G2 [`audio::AudioPlugin`]; D2: the UI view).
 
+mod audio;
 mod bench;
 mod camera;
 mod churn;
@@ -36,5 +37,6 @@ fn main() {
     if !cfg.headless && !cfg.bench {
         app.add_plugins(ui_view::UiViewPlugin);
     }
-    app.add_plugins(game::GamePlugin).run();
+    app.add_plugins((game::GamePlugin, audio::AudioPlugin))
+        .run();
 }

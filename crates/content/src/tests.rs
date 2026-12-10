@@ -65,6 +65,19 @@ fn render_ron_shading_extensions() {
             .is_some_and(|w| !w.with.is_empty())
     );
     assert!(p.render.backdrop.is_some());
+    assert_eq!(p.render.rain.layers.len(), 2);
+    assert!(
+        p.render
+            .lighting
+            .as_ref()
+            .is_some_and(|l| l.explosion_frames == 10)
+    );
+    assert!(
+        p.render
+            .juice
+            .as_ref()
+            .is_some_and(|j| j.hitstop_ms == (25, 45))
+    );
     let stone = set.materials.iter().find(|m| m.name == "Stone").unwrap();
     assert_eq!(stone.render.pattern, Some(Name("Coarse".into())));
 
@@ -72,7 +85,8 @@ fn render_ron_shading_extensions() {
     let mut bad = files.clone();
     let text = bad["render.ron"]
         .replace(r##"(Oil, "#38284D")"##, r#"(Oil, "violet")"#)
-        .replace("with: [Wood, Dirt]", "with: [Wood, Mud]");
+        .replace("with: [Wood, Dirt]", "with: [Wood, Mud]")
+        .replace(r##"arc_color: "#E4C07A""##, r#"arc_color: "amber""#);
     bad.insert("render.ron".into(), text);
     let errors = load_presentation(&bad, &set).expect_err("should be rejected");
     assert!(has(
@@ -83,6 +97,10 @@ fn render_ron_shading_extensions() {
         &errors,
         |e| matches!(e, ContentError::UnknownName { name, .. } if name == "Mud")
     ));
+    assert!(has(
+        &errors,
+        |e| matches!(e, ContentError::Invalid { message, .. } if message.contains("amber"))
+    ));
 
     // The fields are optional: a render.ron without them still loads.
     let mut old = files.clone();
@@ -91,6 +109,7 @@ fn render_ron_shading_extensions() {
     old.insert("render.ron".into(), text);
     let p = load_presentation(&old, &set).unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(p.render.occlusion_steps.is_empty() && p.render.backdrop.is_none());
+    assert!(p.render.lighting.is_none() && p.render.juice.is_none());
 }
 
 #[test]
@@ -104,6 +123,22 @@ fn audio_ron_never_reaches_content_hash() {
     edited.insert("audio.ron".into(), "Audio(patches: [])".into());
     assert_eq!(hash(&shipped_files), hash(&edited));
     edited.remove("audio.ron");
+    assert_eq!(hash(&shipped_files), hash(&edited));
+}
+
+#[test]
+fn render_ron_never_reaches_content_hash() {
+    // The C3 lighting/juice tunables are presentation: dropping them leaves content_hash alone.
+    let hash = |files: &Files| compile(&load(files).unwrap()).unwrap().content_hash;
+    let shipped_files = builtin::files();
+    let mut edited = shipped_files.clone();
+    let cut = shipped_files["render.ron"]
+        .find("  // Neon's C3 list")
+        .unwrap();
+    edited.insert(
+        "render.ron".into(),
+        format!("{})\n", &shipped_files["render.ron"][..cut]),
+    );
     assert_eq!(hash(&shipped_files), hash(&edited));
 }
 

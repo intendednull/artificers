@@ -1,0 +1,440 @@
+// Procedural WebAudio backend (tech §11.2, UA §2.1). A dumb executor: every decision (which
+// sound, caps, stealing, ducking, panning, attenuation, the score) is the Rust director's; this
+// file only plays `audio::AudioCommand`s (JSON) by synthesising the `content/audio.ron` patches:
+// oscillators, noise, partials, FM and click sources; filters with sweeps; ADSR; AM; crush and
+// drive; three buses; a procedural cellar convolution tail; a limiter on the master. The
+// footstep retuning table (`tones`, per MatId) is computed in Rust and passed in as data.
+//
+// The AudioContext is created on the first user gesture (autoplay rule). Until then commands
+// update state only (held loops start when the context appears; one-shots are dropped).
+//
+// QA: window.__brimstroke_audio — live voices, recent commands, play counts, context state.
+// `?audiolog=1` also prints a one-line summary to the console every second.
+
+let patches = {};
+let tones = [];
+let ctx = null;
+const bus = {}; // Master / Sfx / Ambience -> { gain, rev }
+const level = { Master: 1, Sfx: 1, Ambience: 1 };
+const voices = new Map(); // director voice id -> { patch, looping, gain, pan, bus, variant, node }
+let noise = null;
+let clicks = null;
+
+const dbg = {
+  ctx: 'none',
+  started: 0,
+  stopped: 0,
+  stolen: 0,
+  errors: 0,
+  counts: {},
+  last: [],
+  music: 'Silent',
+  // Per-frame cost: the Rust director system (incl. this backend) and this backend alone, in µs,
+  // as an exponential moving average and a running max.
+  cost: { rust_us: 0, rust_max: 0, js_us: 0, js_max: 0 },
+  live() {
+    return [...voices.values()].filter((v) => v.node || !ctx).map((v) => v.patch);
+  },
+  voices() {
+    return [...voices.values()].filter((v) => v.node).length;
+  },
+  snapshot() {
+    return JSON.stringify({
+      ctx: this.ctx, voices: this.voices(), live: this.live(), music: this.music,
+      started: this.started, stopped: this.stopped, errors: this.errors, counts: this.counts,
+      buses: level, cost: {
+        rust_us: Math.round(this.cost.rust_us), rust_max: this.cost.rust_max,
+        js_us: Math.round(this.cost.js_us), js_max: Math.round(this.cost.js_max),
+      },
+    });
+  },
+};
+
+export function audio_init(patchesJson, tonesJson) {
+  for (const p of JSON.parse(patchesJson)) patches[p.name] = p;
+  tones = JSON.parse(tonesJson);
+  window.__brimstroke_audio = dbg;
+  const gesture = () => {
+    ensureContext();
+    if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+  };
+  for (const ev of ['pointerdown', 'keydown', 'touchstart', 'mousedown']) {
+    window.addEventListener(ev, gesture, { capture: true });
+  }
+  if (new URLSearchParams(location.search).has('audiolog')) {
+    setInterval(() => console.log('AUDIO ' + dbg.snapshot()), 1000);
+  }
+}
+
+export function audio_stat(rustUs) {
+  dbg.cost.rust_us += (rustUs - dbg.cost.rust_us) * 0.05;
+  dbg.cost.rust_max = Math.max(dbg.cost.rust_max, rustUs);
+}
+
+export function audio_apply(json) {
+  const t0 = performance.now();
+  try {
+    applyAll(json);
+  } finally {
+    const us = (performance.now() - t0) * 1000;
+    dbg.cost.js_us += (us - dbg.cost.js_us) * 0.05;
+    dbg.cost.js_max = Math.max(dbg.cost.js_max, us);
+  }
+}
+
+function applyAll(json) {
+  let cmds;
+  try {
+    cmds = JSON.parse(json);
+  } catch (e) {
+    dbg.errors++;
+    return;
+  }
+  for (const c of cmds) {
+    dbg.last.push(c);
+    if (dbg.last.length > 64) dbg.last.shift();
+    try {
+      apply(c);
+    } catch (e) {
+      dbg.errors++;
+      if (dbg.errors < 5) console.warn('audio: ' + e);
+    }
+  }
+}
+
+function apply(c) {
+  if (c.Play) {
+    const p = c.Play;
+    dbg.counts[p.patch] = (dbg.counts[p.patch] || 0) + 1;
+    dbg.started++;
+    const v = { patch: p.patch, looping: p.looping, gain: p.gain / 1000, pan: p.pan / 1000, bus: p.bus, variant: p.variant, semitones: p.semitones || 0, node: null };
+    voices.set(p.voice, v);
+    if (ctx) start(p.voice, v);
+    else if (!p.looping) voices.delete(p.voice);
+  } else if (c.Param) {
+    const v = voices.get(c.Param.voice);
+    if (!v) return;
+    v.gain = c.Param.gain / 1000;
+    v.pan = c.Param.pan / 1000;
+    if (v.node) {
+      const t = ctx.currentTime;
+      v.node.out.gain.setTargetAtTime(v.gain, t, 0.03);
+      v.node.pan.pan.setTargetAtTime(v.pan, t, 0.03);
+    }
+  } else if (c.Stop) {
+    const v = voices.get(c.Stop.voice);
+    voices.delete(c.Stop.voice);
+    dbg.stopped++;
+    if (v && v.node) release(v.node, v.looping ? releaseOf(v.patch) : 0.03);
+  } else if (c.BusLevel) {
+    level[c.BusLevel.bus] = c.BusLevel.level / 1000;
+    if (ctx) setBus(c.BusLevel.bus);
+  } else if (c.Music) {
+    // Telemetry only: the director plays the score's loops and stings as ordinary voices.
+    dbg.music = c.Music.state + (c.Music.transpose ? '+' + c.Music.transpose : '');
+  }
+}
+
+// ------------------------------------------------------------------------------------ context
+
+function ensureContext() {
+  if (ctx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  ctx = new AC();
+  dbg.ctx = ctx.state;
+  ctx.onstatechange = () => (dbg.ctx = ctx.state);
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -6;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.15;
+  limiter.connect(ctx.destination);
+  const master = ctx.createGain();
+  master.connect(limiter);
+  const verb = ctx.createConvolver();
+  verb.buffer = cellarImpulse();
+  verb.connect(master);
+  bus.Master = { gain: master };
+  for (const name of ['Sfx', 'Ambience']) {
+    const gain = ctx.createGain();
+    gain.connect(master);
+    const rev = ctx.createGain();
+    rev.connect(verb);
+    bus[name] = { gain, rev };
+  }
+  for (const b of ['Master', 'Sfx', 'Ambience']) setBus(b);
+  noise = { White: noiseBuffer('White'), Pink: noiseBuffer('Pink'), Brown: noiseBuffer('Brown') };
+  clicks = new Map();
+  // Loops that started before the gesture.
+  for (const [id, v] of voices) if (v.looping && !v.node) start(id, v);
+}
+
+function setBus(b) {
+  const t = ctx.currentTime;
+  bus[b].gain.gain.setTargetAtTime(level[b], t, 0.02);
+  if (bus[b].rev) bus[b].rev.gain.setTargetAtTime(level[b], t, 0.02);
+}
+
+// Dark stone-cellar tail, ~0.45 s (UA §2.1): stereo noise with a fast-then-slow decay.
+function cellarImpulse() {
+  const len = Math.floor(ctx.sampleRate * 0.45);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      lp += 0.35 * (Math.random() * 2 - 1 - lp); // darken
+      d[i] = lp * Math.pow(1 - t, 2.5) * (i < 64 ? i / 64 : 1);
+    }
+  }
+  return buf;
+}
+
+function noiseBuffer(color) {
+  const len = ctx.sampleRate * 2;
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  let b0 = 0, b1 = 0, b2 = 0, last = 0;
+  for (let i = 0; i < len; i++) {
+    const w = Math.random() * 2 - 1;
+    if (color === 'White') d[i] = w * 0.5;
+    else if (color === 'Pink') {
+      b0 = 0.99765 * b0 + w * 0.099046;
+      b1 = 0.963 * b1 + w * 0.2965164;
+      b2 = 0.57 * b2 + w * 1.0526913;
+      d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.11;
+    } else {
+      last = (last + 0.02 * w) / 1.02;
+      d[i] = last * 3.5;
+    }
+  }
+  return buf;
+}
+
+// Stochastic clicks at `rate` per second (a 2 s loop of random impulses).
+function clickBuffer(lo, hi) {
+  const key = lo + ':' + hi;
+  if (clicks.has(key)) return clicks.get(key);
+  const len = ctx.sampleRate * 2;
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  const n = Math.round(((lo + hi) / 2) * 2);
+  for (let k = 0; k < n; k++) {
+    const at = Math.floor(Math.random() * (len - 64));
+    const amp = 0.3 + Math.random() * 0.7;
+    for (let j = 0; j < 48; j++) d[at + j] += amp * (Math.random() * 2 - 1) * (1 - j / 48);
+  }
+  clicks.set(key, buf);
+  return buf;
+}
+
+// ------------------------------------------------------------------------------------- voices
+
+const dbToGain = (db) => Math.pow(10, (db || 0) / 20);
+const waveType = { Sine: 'sine', Triangle: 'triangle', Saw: 'sawtooth', Square: 'square' };
+const filterType = { Lowpass: 'lowpass', Highpass: 'highpass', Bandpass: 'bandpass' };
+
+function releaseOf(name) {
+  const p = patches[name];
+  if (!p) return 0.1;
+  return Math.max(0.03, ...p.layers.map((l) => (l.env.release_ms || 0) / 1000));
+}
+
+function lengthOf(p) {
+  return Math.max(...p.layers.map((l) => ((l.delay_ms || 0) + (l.env.attack_ms || 0) + l.env.decay_ms + (l.env.release_ms || 0)) / 1000));
+}
+
+// Pitch path over `ms` through `points`, scaled by `mul`.
+function sweep(param, s, t, mul) {
+  const pts = s.points.length ? s.points : [440];
+  param.setValueAtTime(Math.max(1, pts[0] * mul), t);
+  const step = (s.ms || 0) / 1000 / Math.max(1, pts.length - 1);
+  for (let i = 1; i < pts.length; i++) param.exponentialRampToValueAtTime(Math.max(1, pts[i] * mul), t + step * i);
+}
+
+function shaperCurve(bits, drive) {
+  const n = 1024;
+  const c = new Float32Array(n);
+  const k = 1 + drive / 10;
+  const q = bits ? Math.pow(2, bits - 1) : 0;
+  for (let i = 0; i < n; i++) {
+    let x = (i / (n - 1)) * 2 - 1;
+    if (drive) x = Math.tanh(k * x) / Math.tanh(k);
+    if (q) x = Math.round(x * q) / q;
+    c[i] = x;
+  }
+  return c;
+}
+
+// Builds a patch into a voice node: layers -> out gain -> pan -> bus (+ reverb send).
+function build(p, v, t) {
+  const mul = Math.pow(2, (v.semitones || 0) / 12);
+  const out = ctx.createGain();
+  out.gain.value = v.gain;
+  const pan = ctx.createStereoPanner();
+  pan.pan.value = v.pan;
+  out.connect(pan);
+  const b = bus[v.bus] || bus.Sfx;
+  pan.connect(b.gain);
+  const sends = [];
+  if (p.reverb_pct && b.rev) {
+    const send = ctx.createGain();
+    send.gain.value = p.reverb_pct / 100;
+    pan.connect(send);
+    send.connect(b.rev);
+    sends.push(send);
+  }
+  const tone = v.variant != null ? tones[v.variant] : null;
+  const srcs = [];
+  const envs = [];
+  for (const l of p.layers) {
+    const t0 = t + (l.delay_ms || 0) / 1000;
+    let head = ctx.createGain(); // layer input
+    const sources = source(l.source, head, t0, mul, p.looped || v.looping);
+    srcs.push(...sources);
+    let node = head;
+    if (l.filter) {
+      const f = ctx.createBiquadFilter();
+      f.type = filterType[l.filter.kind] || 'lowpass';
+      f.Q.value = l.filter.q ?? 0.707;
+      if (tone) f.frequency.setValueAtTime(Math.max(20, tone[0]), t0);
+      else sweep(f.frequency, l.filter.hz, t0, 1);
+      node.connect(f);
+      node = f;
+    }
+    if (l.crush_bits || l.drive_pct) {
+      const ws = ctx.createWaveShaper();
+      ws.curve = shaperCurve(l.crush_bits || 0, l.drive_pct || 0);
+      node.connect(ws);
+      node = ws;
+    }
+    if (l.am_hz) {
+      const am = ctx.createGain();
+      am.gain.value = 0.5;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = l.am_hz;
+      const depth = ctx.createGain();
+      depth.gain.value = 0.5;
+      lfo.connect(depth).connect(am.gain);
+      lfo.start(t0);
+      srcs.push(lfo);
+      node.connect(am);
+      node = am;
+    }
+    const env = ctx.createGain();
+    const peak = dbToGain(l.gain_db) * (tone ? tone[1] : 1);
+    envelope(env.gain, l.env, t0, peak, p.looped || v.looping);
+    node.connect(env).connect(out);
+    envs.push({ env, peak });
+  }
+  return { out, pan, srcs, sends, envs };
+}
+
+function source(s, into, t, mul, looping) {
+  const made = [];
+  if (s.Osc) {
+    const o = ctx.createOscillator();
+    o.type = waveType[s.Osc.wave] || 'sine';
+    sweep(o.frequency, s.Osc.hz, t, mul);
+    o.connect(into);
+    made.push(o);
+  } else if (s.Noise) {
+    const n = ctx.createBufferSource();
+    n.buffer = noise[s.Noise] || noise.White;
+    n.loop = true;
+    n.playbackRate.value = mul;
+    n.connect(into);
+    made.push(n);
+  } else if (s.Partials) {
+    const g = ctx.createGain();
+    g.gain.value = 1 / Math.max(1, s.Partials.length);
+    g.connect(into);
+    for (const hz of s.Partials) {
+      const o = ctx.createOscillator();
+      o.frequency.value = hz * mul;
+      o.connect(g);
+      made.push(o);
+    }
+  } else if (s.Fm) {
+    const car = ctx.createOscillator();
+    const mod = ctx.createOscillator();
+    const idx = ctx.createGain();
+    sweep(car.frequency, s.Fm.hz, t, mul);
+    sweep(mod.frequency, s.Fm.hz, t, mul * s.Fm.ratio);
+    const base = (s.Fm.hz.points[0] || 440) * mul;
+    idx.gain.value = s.Fm.index * base;
+    mod.connect(idx).connect(car.frequency);
+    car.connect(into);
+    made.push(car, mod);
+  } else if (s.Clicks) {
+    const c = ctx.createBufferSource();
+    c.buffer = clickBuffer(s.Clicks.rate[0], s.Clicks.rate[1]);
+    c.loop = true;
+    c.connect(into);
+    made.push(c);
+  }
+  for (const m of made) m.start(t, m.buffer ? Math.random() * 1.5 : undefined);
+  return made;
+}
+
+function envelope(g, e, t, peak, looping) {
+  const a = (e.attack_ms || 0) / 1000;
+  const d = e.decay_ms / 1000;
+  const r = (e.release_ms || 0) / 1000;
+  const sus = looping && !e.sustain ? 1 : e.sustain || 0;
+  g.setValueAtTime(0, t);
+  if (e.reverse) {
+    // Swell into the hit, then cut.
+    g.linearRampToValueAtTime(peak, t + a + d);
+    g.linearRampToValueAtTime(0, t + a + d + 0.01 + r);
+    return;
+  }
+  g.linearRampToValueAtTime(peak, t + Math.max(a, 0.002));
+  if (d > 0) g.linearRampToValueAtTime(Math.max(peak * sus, 0), t + a + d);
+  if (!looping && sus > 0) g.linearRampToValueAtTime(0, t + a + d + Math.max(r, 0.01));
+}
+
+function start(id, v) {
+  const p = patches[v.patch];
+  if (!p) {
+    dbg.errors++;
+    voices.delete(id);
+    return;
+  }
+  const t = ctx.currentTime + 0.005;
+  v.node = build(p, v, t);
+  if (!v.looping && !p.looped) {
+    const end = t + lengthOf(p) + 0.05;
+    for (const s of v.node.srcs) s.stop(end);
+    const last = v.node.srcs[0];
+    if (last) last.onended = () => {
+      teardown(v.node);
+      if (voices.get(id) === v) voices.delete(id);
+    };
+  }
+}
+
+function release(node, secs) {
+  const t = ctx.currentTime;
+  node.out.gain.cancelScheduledValues(t);
+  node.out.gain.setValueAtTime(node.out.gain.value, t);
+  node.out.gain.linearRampToValueAtTime(0, t + secs);
+  for (const s of node.srcs) {
+    try {
+      s.stop(t + secs + 0.02);
+    } catch (e) {}
+  }
+  setTimeout(() => teardown(node), (secs + 0.1) * 1000);
+}
+
+function teardown(node) {
+  if (!node || node.dead) return;
+  node.dead = true;
+  try {
+    node.pan.disconnect();
+    for (const s of node.sends) s.disconnect();
+  } catch (e) {}
+}

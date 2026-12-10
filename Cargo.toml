@@ -19,6 +19,7 @@ proto = { path = "crates/proto" }
 net = { path = "crates/net" }
 agent = { path = "crates/agent" }
 ui = { path = "crates/ui" }
+audio = { path = "crates/audio" }
 
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }

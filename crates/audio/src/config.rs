@@ -23,10 +23,87 @@ pub struct DirectorConfig {
     /// `TickStats` class → continuous loop or rate-limited one-shot.
     #[serde(default)]
     pub classes: Vec<ClassRule>,
+    /// `TickStats::hover` (hovering wizards) → usually a `Loop` (UA §2.3 hover boots).
+    #[serde(default)]
+    pub hover: Option<ClassPlay>,
     #[serde(default)]
     pub retreat: Option<Retreat>,
     #[serde(default)]
     pub ambience: Option<Ambience>,
+    /// Distance attenuation of positioned sounds (UA §2.1).
+    #[serde(default)]
+    pub space: Space,
+    /// The generative score (UA §2.4): which loops and stings each music state plays.
+    #[serde(default)]
+    pub music: Option<Music>,
+}
+
+/// Music state → patches (UA §2.4). Loops are held while their state lasts and cross-fade
+/// (Stop + Play) on change; stings are one-shots on entering the state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Music {
+    #[serde(default)]
+    pub menu: Vec<String>,
+    #[serde(rename = "match", default)]
+    pub in_match: Vec<String>,
+    #[serde(default)]
+    pub sudden_death: Vec<String>,
+    #[serde(default)]
+    pub victory: Option<String>,
+    #[serde(default)]
+    pub defeat: Option<String>,
+    /// Loops that follow the sudden-death transposition (restarted a half step up).
+    #[serde(default)]
+    pub transposed: Vec<String>,
+    /// A one-shot repeated during `Menu` every `every.0..=every.1` frames (Rhodes swell).
+    #[serde(default)]
+    pub swell: Option<Swell>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Swell {
+    pub patch: String,
+    pub every: (u16, u16),
+}
+
+/// Distance attenuation of positioned sounds, by camera zoom and horizontal distance (Neon's
+/// ruling): 0 dB while the view is at most `zoom_near` cells wide, falling linearly to `zoom_db`
+/// at `zoom_far`; on-screen sounds are unattenuated, falling linearly to `offscreen_db` at one
+/// viewport width from the centre and held there (never muted).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Space {
+    #[serde(default = "default_zoom_near")]
+    pub zoom_near: u16,
+    #[serde(default = "default_zoom_far")]
+    pub zoom_far: u16,
+    #[serde(default = "default_zoom_db")]
+    pub zoom_db: f32,
+    #[serde(default = "default_offscreen_db")]
+    pub offscreen_db: f32,
+}
+
+impl Default for Space {
+    fn default() -> Space {
+        Space {
+            zoom_near: default_zoom_near(),
+            zoom_far: default_zoom_far(),
+            zoom_db: default_zoom_db(),
+            offscreen_db: default_offscreen_db(),
+        }
+    }
+}
+
+fn default_zoom_near() -> u16 {
+    512
+}
+fn default_zoom_far() -> u16 {
+    1024
+}
+fn default_zoom_db() -> f32 {
+    -4.0
+}
+fn default_offscreen_db() -> f32 {
+    -6.0
 }
 
 fn default_max_voices() -> u16 {
@@ -99,6 +176,10 @@ pub enum EventKey {
     /// The second and later knockouts within one turn (UA §2.4 multi-kill sting).
     MultiKill,
     RingOut,
+    /// A wizard's stride; the material under it rides along as the voice's `variant`.
+    Footstep,
+    /// A wizard touched down; `variant` is the material.
+    Landed,
     SuddenDeath,
     MatchEnded,
 }
@@ -174,10 +255,10 @@ fn default_final_interval() -> u16 {
     15
 }
 
-/// The ambient bed (UA §2.4): rain on stone, muffled underground.
+/// The ambient beds (UA §2.4): rain on stone and cellar wind, muffled underground.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ambience {
-    pub bed: String,
+    pub beds: Vec<String>,
     #[serde(default = "default_underground_db")]
     pub underground_db: f32,
 }
@@ -228,10 +309,39 @@ pub(crate) struct Compiled {
     pub patches: Vec<CPatch>,
     /// Sorted by key; several rows per key allowed.
     pub events: Vec<(EventKey, PatchIx)>,
-    /// Indexed by `SfxClass`.
-    pub classes: [Option<CClass>; TickStats::CLASSES],
+    /// Indexed by `SfxClass`; slot [`HOVER_SLOT`] is `TickStats::hover`.
+    pub classes: [Option<CClass>; SLOTS],
     pub retreat: Option<CRetreat>,
-    pub ambience: Option<(PatchIx, u16)>,
+    /// Bed patches and the underground muffle gain, per mille.
+    pub ambience: Option<(Vec<PatchIx>, u16)>,
+    pub space: CSpace,
+    pub music: Option<CMusic>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CMusic {
+    pub menu: Vec<PatchIx>,
+    pub in_match: Vec<PatchIx>,
+    pub sudden_death: Vec<PatchIx>,
+    pub victory: Option<PatchIx>,
+    pub defeat: Option<PatchIx>,
+    pub transposed: Vec<PatchIx>,
+    /// `(patch, min frames, max frames)`.
+    pub swell: Option<(PatchIx, u16, u16)>,
+}
+
+/// Continuous-activity slots: the sfx classes, then hover.
+pub(crate) const SLOTS: usize = TickStats::CLASSES + 1;
+pub(crate) const HOVER_SLOT: usize = TickStats::CLASSES;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CSpace {
+    pub zoom_near: u16,
+    pub zoom_far: u16,
+    /// Per mille at `zoom_far` and beyond.
+    pub zoom_gain: u16,
+    /// Per mille at one viewport width and beyond.
+    pub offscreen_gain: u16,
 }
 
 impl Compiled {
@@ -363,15 +473,21 @@ impl DirectorConfig {
         }
         events.sort_by_key(|&(k, _)| k); // stable: rows of one key keep their order
 
-        let mut classes = [None; TickStats::CLASSES];
+        let mut classes = [None; SLOTS];
+        let mut rules: Vec<(usize, &ClassPlay, String)> = Vec::new();
         for r in &self.classes {
             let ix = class_names
                 .iter()
                 .take(TickStats::CLASSES)
                 .position(|n| n.as_ref() == r.class)
                 .ok_or_else(|| ConfigError::UnknownClass(r.class.clone()))?;
-            let used_by = format!("classes `{}`", r.class);
-            classes[ix] = Some(match &r.play {
+            rules.push((ix, &r.play, format!("classes `{}`", r.class)));
+        }
+        if let Some(h) = &self.hover {
+            rules.push((HOVER_SLOT, h, "hover".into()));
+        }
+        for (ix, play, used_by) in rules {
+            classes[ix] = Some(match play {
                 ClassPlay::Loop {
                     patch,
                     full,
@@ -421,17 +537,67 @@ impl DirectorConfig {
         let ambience = match &self.ambience {
             None => None,
             Some(a) => Some((
-                find(&a.bed, "ambience.bed")?,
+                a.beds
+                    .iter()
+                    .map(|b| find(b, "ambience.beds"))
+                    .collect::<Result<Vec<_>, _>>()?,
                 db_to_milli(a.underground_db).min(1000),
             )),
         };
+        let sp = self.space;
+        if sp.zoom_far <= sp.zoom_near {
+            return Err(ConfigError::Invalid(
+                "space: zoom_far must exceed zoom_near".into(),
+            ));
+        }
+        let space = CSpace {
+            zoom_near: sp.zoom_near,
+            zoom_far: sp.zoom_far,
+            zoom_gain: db_to_milli(sp.zoom_db).min(1000),
+            // "never muted": at least -60 dB
+            offscreen_gain: db_to_milli(sp.offscreen_db).clamp(1, 1000),
+        };
+        let music = match &self.music {
+            None => None,
+            Some(m) => {
+                let list = |v: &[String], what: &str| -> Result<Vec<PatchIx>, ConfigError> {
+                    v.iter().map(|n| find(n, what)).collect()
+                };
+                let one =
+                    |v: &Option<String>, what: &str| -> Result<Option<PatchIx>, ConfigError> {
+                        v.as_deref().map(|n| find(n, what)).transpose()
+                    };
+                let swell = match &m.swell {
+                    None => None,
+                    Some(sw) => {
+                        if sw.every.0 == 0 || sw.every.1 < sw.every.0 {
+                            return Err(ConfigError::Invalid(
+                                "music.swell: every must be (min > 0, max >= min)".into(),
+                            ));
+                        }
+                        Some((find(&sw.patch, "music.swell")?, sw.every.0, sw.every.1))
+                    }
+                };
+                Some(CMusic {
+                    menu: list(&m.menu, "music.menu")?,
+                    in_match: list(&m.in_match, "music.match")?,
+                    sudden_death: list(&m.sudden_death, "music.sudden_death")?,
+                    victory: one(&m.victory, "music.victory")?,
+                    defeat: one(&m.defeat, "music.defeat")?,
+                    transposed: list(&m.transposed, "music.transposed")?,
+                    swell,
+                })
+            }
+        };
         Ok(Compiled {
+            music,
             max_voices: self.max_voices,
             patches,
             events,
             classes,
             retreat,
             ambience,
+            space,
         })
     }
 }

@@ -42,6 +42,9 @@ pub struct SimClock {
     pub ticks_last_frame: u32,
     pub sim_ns_last_frame: u64,
     events: Vec<SimEvent>,
+    /// Every sim tick applied this frame, in order: its stats and events (audio director,
+    /// cosmetics). Cleared at the start of each frame's tick loop.
+    pub frame_ticks: Vec<(sim::TickStats, Vec<SimEvent>)>,
 }
 
 /// What the world shows this frame: views copied once per frame from the source.
@@ -173,6 +176,7 @@ fn tick_world(
     let t0 = Instant::now();
     let clock = &mut *clock;
     clock.ticks_last_frame = 0;
+    clock.frame_ticks.clear();
     match &mut *source {
         WorldSource::Sim { sim, .. } => {
             clock.acc = (clock.acc + time.delta_secs()).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
@@ -197,6 +201,7 @@ fn tick_world(
                         info!("sim t{}: {e:?}", sim.tick_count());
                     }
                 }
+                clock.frame_ticks.push((*sim.stats(), clock.events.clone()));
                 clock.acc -= 1.0 / TICK_HZ;
                 clock.ticks_last_frame += 1;
             }

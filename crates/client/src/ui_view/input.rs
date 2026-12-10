@@ -90,6 +90,7 @@ pub fn pointer_and_keys(
         if now != *hovered {
             if let Some(id) = &now {
                 c.act(UiAction::Hover(id.clone()));
+                c.cue(core::CUE_HOVER);
             }
             *hovered = now;
         }

@@ -44,7 +44,7 @@ impl Plugin for UiViewPlugin {
             .init_resource::<Synced>()
             .add_systems(Startup, setup)
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
-            .add_systems(Update, (scale_to_window, clock, sync).chain())
+            .add_systems(Update, (scale_to_window, clock, sync, audio_out).chain())
             .add_systems(
                 PostUpdate,
                 (measure, hover_style).chain().after(UiSystems::PostLayout),
@@ -180,6 +180,38 @@ fn sync(
         synced.key = if anchored { key } else { String::new() };
         c.synced = false;
         let _ = scale;
+    });
+}
+
+/// UI cues and settings to G2's audio director (`docs/handoff/g2-webaudio.md`).
+fn audio_out(
+    mut cues: MessageWriter<crate::audio::AudioCue>,
+    mut settings: ResMut<crate::audio::AudioSettings>,
+    mut last_screen: Local<Option<QaId>>,
+) {
+    use ::audio::{Cue, Settings};
+    core::with(|c| {
+        for name in c.cues.drain(..) {
+            cues.write(crate::audio::AudioCue(Cue::Ui(name.to_owned())));
+        }
+        let snap_screen = c.shell.model.screen().id().id();
+        if last_screen.as_ref() != Some(&snap_screen) {
+            // Menu music outside a match; the match start cue comes from the game plugin.
+            if snap_screen.as_str() != "screen.match_hud" {
+                cues.write(crate::audio::AudioCue(Cue::Menu));
+            }
+            *last_screen = Some(snap_screen);
+        }
+        let s = c.shell.model.settings();
+        let want = Settings {
+            master: s.master,
+            sfx: s.sfx,
+            ambience: s.ambience,
+            muted: s.muted,
+        };
+        if settings.0 != want {
+            settings.0 = want;
+        }
     });
 }
 

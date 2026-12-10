@@ -23,7 +23,7 @@ silently picking one.
 
 ## Roles
 
-- **Project lead:** `bf3013a0-531e-4543-ae4f-c30d00a7ef24`. Escalations: one-way doors, money, security.
+- **Project lead:** `1bfbada4-3f1c-4dd5-9aaf-6aa8f8972d60`. Escalations: one-way doors, money, security.
 - **PM (Opus):** `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`. Sequencing, worktrees, merges to `main`,
   QA gates, owner of changes to the shared contract types (Fable approves their semantics).
 - **Technical designer (Fable):** `b08eb958-bded-49d2-ae13-568da6902fff`. Architecture questions.

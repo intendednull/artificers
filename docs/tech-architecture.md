@@ -211,6 +211,7 @@ The Bevy app holds the sim in a resource. One system in `Update` decides how man
 | World pass | One quad with a custom 2D material. The fragment shader does `textureLoad` on the cell texture, looks up a small material LUT texture (colour by `mat` × `shade`, plus per-material render parameters), samples four neighbours for the edge highlight and inner shadow that CD §4.1 calls the polish layer, and animates liquids, `BURNING` and `CHARGED` from a time uniform. |
 | Light pass | Emissive cells, projectiles and wand tips are written to a quarter-resolution target (128×72), blurred separably and added back with flicker (UA §1.3). The prototype ships the simple version; the world pass must render correctly with it switched off (`toggle.settings.bloom`). |
 | Sprites | Wizards, projectiles and props are ordinary nearest-filtered sprites mirrored from sim bodies. Wizard skins are composited on the CPU into a small atlas at match load, with the team rim outline baked in. |
+| Screen blit | The world pass and the sprites render into an offscreen target at cell resolution (one pixel per cell), and a screen camera draws that target scaled by a whole number of screen pixels per cell with nearest sampling. This keeps every cell and sprite pixel-aligned at any zoom, costs one fragment per cell instead of one per screen pixel, and gives the light pass its input at the right resolution. Camera follow, pan and zoom move the blit, not the world. |
 | Cosmetics | Particles, damage numbers, screen shake, hitstop, audio: all client-only, driven by `SimEvent`. Hitstop freezes presentation for at most three frames; the sim keeps ticking. |
 | UI | `bevy_ui` in-canvas, drawing the node tree produced by the `ui` crate (§10). Works identically native and web. |
 
@@ -829,7 +830,7 @@ Pass order: backdrop (parallax, rain) → world (cells with alpha over the backd
 ```
 SimEvent (discrete) ─┐
 TickStats (continuous)├─►  AudioDirector  ──► AudioCommand ──►  AudioBackend
-UiEffect::Sfx ───────┘    (voice caps, ducking,               ├─ WebAudio (web-sys): the shipped backend
+UiEffect::Sfx ───────┘    (voice caps, ducking,               ├─ WebAudio (JS snippet): the shipped backend
                            pan from camera, buses)            └─ Null: records commands (native, headless, tests)
 ```
 
@@ -837,5 +838,5 @@ UiEffect::Sfx ───────┘    (voice caps, ducking,               �
 - **Who owns what:** the director section of `audio.ron` (event and class mappings, voice caps, buses, ducking) is read by the `audio` crate; the synth layers are read by the client's WebAudio backend.
 - **`sfx` class names are owned by `content`**, not by `audio.ron`: one ordered list in the content pack defines them, the compiler turns a reaction's `sfx` name into its index, and the names travel in `Tables` (`sfx_classes`). The director looks classes up **by name** at load. Class indices are inside `content_hash`, so if `audio.ron` defined their order, a purely cosmetic audio edit would change `sim_id` and split rooms and replays; this way editing `audio.ron` never can.
 - **`AudioDirector`** is pure: it turns events and stats into commands, enforcing voice caps and ducking. Because the null backend records commands, tests and the UI walker can assert "this action triggered that sound" without audio hardware.
-- **WebAudio only on the web.** The native client is a development tool and stays silent in the prototype. The browser's autoplay rule is handled by creating the audio context on the first user gesture.
+- **WebAudio only on the web.** The backend is a small JavaScript module bound with `wasm-bindgen` (`inline_js`), because building an audio graph through `web-sys` is far more verbose for no gain. It must stay a dumb executor: it receives `AudioCommand`s and patch data and builds nodes; every decision (which sound, voice caps, ducking, panning) stays in the Rust director, where the null backend can test it. The native client is a development tool and stays silent in the prototype. The browser's autoplay rule is handled by creating the audio context on the first user gesture.
 - Audio never feeds back into the sim, so it cannot affect determinism.
