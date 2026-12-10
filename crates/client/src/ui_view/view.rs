@@ -247,7 +247,7 @@ pub fn build(
                 root.spawn((region_node(&layout::TOASTS), ZIndex(50)))
                     .with_children(|r| {
                         for (id, n) in toasts {
-                            widget(r, ctx, id, n, true);
+                            widget(r, ctx, id, n, Some(Layer(4)));
                         }
                     });
             }
@@ -262,6 +262,7 @@ pub fn build(
 /// The screen's regions. `live = false` draws a non-interactive copy (behind a modal).
 fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, live: bool) {
     let t = ctx.theme;
+    let lay = live.then_some(LAYER_SCREEN);
     let sl = layout::screen_layout(snap.active_screen.as_str());
     // Bucket nodes by region, in rule order.
     let mut buckets: BTreeMap<&'static str, Vec<(Placement, &QaId, &UiNode)>> = BTreeMap::new();
@@ -345,13 +346,13 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 let mut rows_done = rows.is_empty();
                 for (i, id, n) in plain {
                     if !rows_done && row_at.is_some_and(|r| r < i) {
-                        spawn_rows(rg, ctx, &rows, live);
+                        spawn_rows(rg, ctx, &rows, lay);
                         rows_done = true;
                     }
-                    widget(rg, ctx, id, n, live);
+                    widget(rg, ctx, id, n, lay);
                 }
                 if !rows_done {
-                    spawn_rows(rg, ctx, &rows, live);
+                    spawn_rows(rg, ctx, &rows, lay);
                 }
             });
         }
@@ -374,7 +375,7 @@ fn spawn_rows(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
     rows: &BTreeMap<u16, Vec<(&QaId, &UiNode)>>,
-    live: bool,
+    live: Option<Layer>,
 ) {
     let t = ctx.theme;
     for items in rows.values() {
@@ -498,7 +499,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         })
                         .with_children(|b| {
                             for (_, id, n) in items {
-                                widget(b, ctx, id, n, true);
+                                widget(b, ctx, id, n, Some(LAYER_MODAL));
                             }
                         });
                 }
@@ -635,7 +636,13 @@ fn status_color(t: &Theme, id: &QaId, n: &UiNode) -> Color {
 }
 
 /// One node's widget. `live = false` draws it without tags or hit areas.
-pub fn widget(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, id: &QaId, n: &UiNode, live: bool) {
+pub fn widget(
+    p: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    live: Option<Layer>,
+) {
     let t = ctx.theme;
     let actionable = ui::walk::is_actionable(id, n.role);
     let mut e = match n.role {
@@ -646,7 +653,7 @@ pub fn widget(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, id: &QaId, n: &UiNod
         Role::TextInput => text_input(p, ctx, id, n),
         Role::Select => select(p, ctx, id, n),
         Role::Slider => slider(p, ctx, id, n, live),
-        Role::Canvas => canvas(p, ctx, id, n),
+        Role::Canvas => canvas(p, ctx, id, n, live),
         Role::Meter => meter(p, ctx, id, n),
         Role::Error => error(p, ctx, id, n),
         Role::Toast => toast(p, ctx, id, n),
@@ -655,8 +662,11 @@ pub fn widget(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, id: &QaId, n: &UiNod
             readout(p, ctx, id, n)
         }
     };
-    if live {
-        e.insert((QaTag(id.clone()), LAYER_SCREEN));
+    // Canvases tag their own image entity (so `bounds` is the pixel area).
+    if let Some(layer) = live
+        && n.role != Role::Canvas
+    {
+        e.insert((QaTag(id.clone()), layer));
         if actionable && n.enabled {
             e.insert(Hit::Node(id.clone()));
         }
@@ -931,7 +941,7 @@ fn slider<'a>(
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
-    live: bool,
+    live: Option<Layer>,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     let opts = (ctx.options)(id);
@@ -983,13 +993,15 @@ fn slider<'a>(
                         t.slate_panel
                     }),
                 ));
-                if live && n.enabled {
+                if let Some(layer) = live
+                    && n.enabled
+                {
                     seg.insert((
                         Hit::Segment {
                             slider: id.clone(),
                             option: o.clone(),
                         },
-                        LAYER_SCREEN,
+                        layer,
                     ));
                 }
             }
@@ -1016,6 +1028,7 @@ fn canvas<'a>(
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
+    live: Option<Layer>,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     let (w, h) = super::core::canvas_size(id, &n.label);
@@ -1027,7 +1040,12 @@ fn canvas<'a>(
             height: Val::Percent(100.0),
             ..default()
         });
-        e.insert(LAYER_WORLD);
+        if live.is_some() {
+            e.insert((QaTag(id.clone()), LAYER_WORLD));
+            if n.enabled {
+                e.insert(Hit::Node(id.clone()));
+            }
+        }
         return e;
     }
     let mut outer = p.spawn(Node {
@@ -1067,9 +1085,11 @@ fn canvas<'a>(
         if let Some(h) = image {
             e.insert(ImageNode::new(h));
         }
-        e.insert((QaTag(tag.clone()), LAYER_SCREEN));
-        if enabled {
-            e.insert(Hit::Node(tag.clone()));
+        if let Some(layer) = live {
+            e.insert((QaTag(tag.clone()), layer));
+            if enabled {
+                e.insert(Hit::Node(tag.clone()));
+            }
         }
         c.spawn((
             Text::new(match &value {

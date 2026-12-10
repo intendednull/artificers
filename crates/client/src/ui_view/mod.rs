@@ -73,6 +73,8 @@ fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
             ..default()
         },
         IsDefaultUiCamera,
+        // Must match C2's cameras on the same window target (sample counts must agree).
+        Msaa::Off,
     ));
     #[cfg(target_arch = "wasm32")]
     bridge::install_bridge();

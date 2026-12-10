@@ -206,8 +206,10 @@ pub fn pointer_and_keys(
 
         let world = matches!(&under, Some((_, Hit::Node(id))) if id.as_str() == "canvas.hud.world");
         // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
-        gate.pointer_captured = modal || (under.is_some() && !world);
-        gate.keys_captured = modal || c.focus.is_some();
+        // Outside the match screen the world takes no input at all.
+        let in_match = snap.active_screen.as_str() == "screen.match_hud";
+        gate.pointer_captured = !in_match || modal || (under.is_some() && !world);
+        gate.keys_captured = !in_match || modal || c.focus.is_some();
     });
 }
 
