@@ -53,6 +53,61 @@ fn shipped_presentation_loads() {
 }
 
 #[test]
+fn render_ron_shading_extensions() {
+    let set = shipped();
+    let files = builtin::files();
+    let p = load_presentation(&files, &set).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(p.render.occlusion_steps, vec![(2, 12), (5, 24), (10, 35)]);
+    assert!(
+        p.render
+            .warm_rim
+            .as_ref()
+            .is_some_and(|w| !w.with.is_empty())
+    );
+    assert!(p.render.backdrop.is_some());
+    let stone = set.materials.iter().find(|m| m.name == "Stone").unwrap();
+    assert_eq!(stone.render.pattern, Some(Name("Coarse".into())));
+
+    // A bad tint colour and an unknown warm-rim material are both rejected.
+    let mut bad = files.clone();
+    let text = bad["render.ron"]
+        .replace(r##"(Oil, "#38284D")"##, r#"(Oil, "violet")"#)
+        .replace("with: [Wood, Dirt]", "with: [Wood, Mud]");
+    bad.insert("render.ron".into(), text);
+    let errors = load_presentation(&bad, &set).expect_err("should be rejected");
+    assert!(has(
+        &errors,
+        |e| matches!(e, ContentError::Invalid { message, .. } if message.contains("violet"))
+    ));
+    assert!(has(
+        &errors,
+        |e| matches!(e, ContentError::UnknownName { name, .. } if name == "Mud")
+    ));
+
+    // The fields are optional: a render.ron without them still loads.
+    let mut old = files.clone();
+    let cut = old["render.ron"].find("  // Neon's C1 review").unwrap();
+    let text = format!("{})\n", &old["render.ron"][..cut]);
+    old.insert("render.ron".into(), text);
+    let p = load_presentation(&old, &set).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(p.render.occlusion_steps.is_empty() && p.render.backdrop.is_none());
+}
+
+#[test]
+fn audio_ron_never_reaches_content_hash() {
+    // audio.ron (synth patches and the G1 director section) is presentation: editing it must not
+    // change content_hash, hence sim_id. Replace it wholesale and the hash is identical.
+    let hash = |files: &Files| compile(&load(files).unwrap()).unwrap().content_hash;
+    let shipped_files = builtin::files();
+    assert!(shipped_files["audio.ron"].contains("director:"));
+    let mut edited = shipped_files.clone();
+    edited.insert("audio.ron".into(), "Audio(patches: [])".into());
+    assert_eq!(hash(&shipped_files), hash(&edited));
+    edited.remove("audio.ron");
+    assert_eq!(hash(&shipped_files), hash(&edited));
+}
+
+#[test]
 fn the_17_phase1_materials_have_their_cd_ids() {
     let t = compile(&shipped()).unwrap();
     let phase1 = [

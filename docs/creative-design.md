@@ -126,7 +126,7 @@ Engineered to fit cleanly inside a `u8` (5 bits, `0..=27`) with **zero filler**:
 | ID | Material | Visual Identity | Physical & PvP Role |
 | :-: | :--- | :--- | :--- |
 | `15` | **Water** | Shimmering clear blue | Density `1.0`. Extinguishes `Fire`, washes off `Acid`/`Oil`/`Slime`, freezes to `Ice`, boils to `Steam` on `Lava` (forming `Stone` crust!), **conducts `Electricity`** across entire pools! |
-| `16` | **Oil** | Iridescent slick obsidian-purple | Density `0.8` (**floats on `Water`!**). Stains wizards `Oiled`; ignites into roaring sustained `Fire` + vents `OilVapor` when heated! |
+| `16` | **Oil** | Iridescent slick obsidian-purple | Density `0.8` (**floats on `Water`!**). Stains wizards `Oiled`; ignites into roaring sustained `Fire` (non-dousable, burning down to the waterline) and vents `Smoke`! *(Unignited `Oil` indirectly heated into `OilVapor` is reserved for Phase 2.)* |
 | `17` | **Acid** | Bubbling neon-lime green | Density `1.2`. **Corrodes downward** through `Stone`, `Dirt`, `Wood`, `Metal`, `Ice` (bounded corrosion budget of ~3–4 solid cells per acid cell so small drops can't drill infinitely to void, while pools devour whole floors!). |
 | `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, deals heavy burn damage. |
 | `19` | **Slime** | Thick glowing chartreuse-violet goo | Density `1.4`. Clings sluggishly; heavily slows wizards & halves Hover lift. **Alchemical Combo:** Touching `ArcaneFlux` or `Electricity` triggers a **violet shockwave blast!** |
@@ -136,10 +136,10 @@ Engineered to fit cleanly inside a `u8` (5 bits, `0..=27`) with **zero filler**:
 #### D. Gases (Rising / Drifting Atmospheres — strongly pushed by Wind!)
 | ID | Material | Visual Identity | Physical & PvP Role |
 | :-: | :--- | :--- | :--- |
-| `22` | **Smoke** | Dark charcoal rising plumes | Emitted by `Fire`/`Wood`. Rises and pools against ceilings; inflicts `Choking` if dense; dissipates after lifetime. |
+| `22` | **Smoke** | Dark charcoal rising plumes | Emitted by `Fire`/`Wood`/burning `Oil`. Rises and pools against ceilings; inflicts `Choking` if dense; dissipates after lifetime. |
 | `23` | **Steam** | Crisp white rising vapor | Emitted by `Water` + `Lava`/`Fire`. Rises quickly and **condenses back into falling `Water` droplets** upon touching cool ceilings or `Ice`! |
 | `24` | **ToxicGas** | Sickly emerald drifting mist | Emitted by `Acid` + `Metal`, burning `Brimstone`, or Miasma spells. Hovers mid-air & drifts with **Wind**; deals poison ticks AND **flashes in a violent fuel-air explosion** if touched by `Fire` or `Electricity`! |
-| `25` | **OilVapor** | Faint amber heat-shimmer mist | Rises off hot `Oil`. Highly volatile: ignites instantaneously in a sweeping chain blast! |
+| `25` | **OilVapor** | Faint amber heat-shimmer mist | *(Phase 2)* Rises off indirectly heated (unignited) `Oil` or dedicated delivery — not emitted directly by open oil flames. Highly volatile: ignites instantaneously in a sweeping chain blast! |
 
 #### E. Energy / Transient States
 | ID | Material | Visual Identity | Physical & PvP Role |
@@ -170,9 +170,9 @@ Wizards physically absorb stains (`0–100%` gauge) from touching liquids/gases/
 | **Wet** | `Water` / melted `Ice` | Extinguishes `Burning`; `-50%` fire damage. **Vulnerability:** `2×` Electricity damage + extra shock knockback! | Use to wash off `Acid`/`Oil`, but watch out for Stormcallers! |
 | **Oiled** | `Oil` | `+15%` slide/momentum. **Vulnerability:** Any `Fire`/`Spark` ignites into **Inferno** (`2×` burn dmg & immediate `+12` burst!). | Wash off with `Water` before someone flicks a spark. |
 | **Burning** | `Fire`, `Lava`, `Ember` | `10 HP` damage at turn start (lasts 2 turns); sheds tiny sparks that ignite `Oil`/`Gunpowder` you walk over! | Dive into `Water`, cast `Cleanse Splash`, or melt `Ice`. |
-| **Corroding** | `Acid` | `4 HP/tick` while immersed + `8 HP` residual DoT at turn start if coated. | Immediately wash off with `Water` or blink clear. |
+| **Corroding** | `Acid` | `4 HP/sec` while immersed + `8 HP` residual DoT at turn start if coated. | Immediately wash off with `Water` or blink clear. |
 | **Slimed** | `Slime` | `-45%` walk speed & `-50%` Hover efficiency! **Vulnerability:** Explodes if hit by `ArcaneFlux` or `Electricity`. | Wash off with `Water` or use `Blink Step`. |
-| **Choking** | Dense `Smoke` / `ToxicGas` | Breath meter drains in 2.5s; deals `6 HP/tick` while trapped in cloud (`ToxicGas` also applies brief mild aim jitter). | Blow clear with `Gust Wave` or climb out of gas pockets. |
+| **Choking** | Dense `Smoke` / `ToxicGas` | Breath meter drains in 2.5s; deals `6 HP/sec` while trapped in cloud (`ToxicGas` also applies brief mild aim jitter). | Blow clear with `Gust Wave` or climb out of gas pockets. |
 | **Chilled** | `Cryo` spells / prolonged `Ice` | `-25%` move speed for 1 turn; takes `+25%` brittle shatter damage from blunt/explosive impacts. | Warm up near fire or take cover. |
 | **Shocked** | `Electricity` | Instant burst + directional jolt knockback; disrupts hovering briefly (`0.5s`). | Stay off conductive `Metal` and dry out! |
 | **Polymorphed** | `HexOoze` | **1-Turn Cursed Toad!** Transforms into a `10×10` grumpy ink-black occult swamp toad with glowing sulfur eyes (`+25%` incoming knockback, bouncy hops, tiny croak-bump, cannot cast Wands this turn). Retains real HP; breaks early if hit for `≥ 10 HP` (`+8` bonus pop damage); grants 2-turn polymorph immunity afterward! | Hop furiously behind cover — dark occult comedy, never an unfair 1-shot or permastun! |

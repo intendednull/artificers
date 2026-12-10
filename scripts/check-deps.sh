@@ -10,12 +10,12 @@ declare -A allowed=(
   [content]="sim serde postcard ron serde_json png miniz_oxide base64"
   [audio]="sim serde ron"
   [proto]="sim serde postcard"
-  [net]="proto tokio tokio-tungstenite web-sys"
+  [net]="proto tokio tokio-tungstenite web-sys wasm-bindgen js-sys"
   [agent]="sim content serde serde_json"
   [ui]="sim content proto agent serde"
   [harness]="sim content proto agent ui audio serde_json net tokio reqwest"
-  [relay]="proto tokio axum"
-  [client]="sim content proto net agent ui audio bevy wasm-bindgen"
+  [relay]="proto net tokio axum"
+  [client]="sim content proto net agent ui audio bevy wasm-bindgen serde_json"
 )
 
 meta=$(cargo metadata --no-deps --format-version 1 --offline 2>/dev/null || cargo metadata --no-deps --format-version 1)

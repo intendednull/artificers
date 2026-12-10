@@ -95,7 +95,6 @@ pub const METER_FORGE_BOOK_BUDGET: FixedId = FixedId("meter.forge.book_budget");
 pub const ERR_FORGE_BOOK_OVER_BUDGET: FixedId = FixedId("err.forge.book_over_budget");
 pub const READOUT_FORGE_WAND_STATS: FixedId = FixedId("readout.forge.wand_stats");
 pub const ERR_FORGE_MISSING_DELIVERY: FixedId = FixedId("err.forge.missing_delivery");
-pub const ERR_FORGE_TRIGGER_DEPTH_EXCEEDED: FixedId = FixedId("err.forge.trigger_depth_exceeded");
 pub const CANVAS_FORGE_TESTBOX: FixedId = FixedId("canvas.forge.testbox");
 pub const BTN_FORGE_TESTBOX_RESET: FixedId = FixedId("btn.forge.testbox_reset");
 pub const BTN_FORGE_EXPORT: FixedId = FixedId("btn.forge.export");
@@ -191,6 +190,19 @@ pub const LIST_POST_STATS: FixedId = FixedId("list.post.stats");
 pub const BADGE_POST_HIGHLIGHT: FixedId = FixedId("badge.post.highlight");
 pub const BTN_POST_REMATCH: FixedId = FixedId("btn.post.rematch");
 pub const BTN_POST_MAIN_MENU: FixedId = FixedId("btn.post.main_menu");
+
+// --- Not in UA Part III (D1): controls of modal.share_code, modal.import_code and
+// modal.confirm_discard, and the cast-grammar error (`SpellbookError::Grammar`).
+pub const BTN_SHARE_COPY: FixedId = FixedId("btn.share.copy");
+pub const READOUT_SHARE_CODE: FixedId = FixedId("readout.share.code");
+pub const TOAST_SHARE_COPIED: FixedId = FixedId("toast.share.copied");
+pub const BTN_SHARE_CLOSE: FixedId = FixedId("btn.share.close");
+pub const INPUT_IMPORT_CODE: FixedId = FixedId("input.import.code");
+pub const BTN_IMPORT_CONFIRM: FixedId = FixedId("btn.import.confirm");
+pub const BTN_IMPORT_CANCEL: FixedId = FixedId("btn.import.cancel");
+pub const BTN_DISCARD_CONFIRM: FixedId = FixedId("btn.discard.confirm");
+pub const BTN_DISCARD_CANCEL: FixedId = FixedId("btn.discard.cancel");
+pub const ERR_FORGE_BAD_ORDER: FixedId = FixedId("err.forge.bad_order");
 
 /// Team colour of seat `<idx>`.
 pub const BTN_LOBBY_TEAM: FamilyId = FamilyId {
@@ -430,7 +442,6 @@ pub const FIXED: &[FixedId] = &[
     ERR_FORGE_BOOK_OVER_BUDGET,
     READOUT_FORGE_WAND_STATS,
     ERR_FORGE_MISSING_DELIVERY,
-    ERR_FORGE_TRIGGER_DEPTH_EXCEEDED,
     CANVAS_FORGE_TESTBOX,
     BTN_FORGE_TESTBOX_RESET,
     BTN_FORGE_EXPORT,
@@ -526,6 +537,16 @@ pub const FIXED: &[FixedId] = &[
     BADGE_POST_HIGHLIGHT,
     BTN_POST_REMATCH,
     BTN_POST_MAIN_MENU,
+    BTN_SHARE_COPY,
+    READOUT_SHARE_CODE,
+    TOAST_SHARE_COPIED,
+    BTN_SHARE_CLOSE,
+    INPUT_IMPORT_CODE,
+    BTN_IMPORT_CONFIRM,
+    BTN_IMPORT_CANCEL,
+    BTN_DISCARD_CONFIRM,
+    BTN_DISCARD_CANCEL,
+    ERR_FORGE_BAD_ORDER,
 ];
 
 /// Every id family, for coverage (UI-2) and lookup.

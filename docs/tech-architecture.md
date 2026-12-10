@@ -65,13 +65,13 @@ layer 4   harness        client
 | `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
 | `content` | `sim`, `serde`, `postcard` (canonical UGC forms, §3.6), `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
 | `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
-| `net` | `proto`; native: `tokio`, `tokio-tungstenite`; wasm: `web-sys` | Bevy, `sim` |
+| `net` | `proto`; native: `tokio`, `tokio-tungstenite`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim` |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
 | `audio` | `sim` (event and stats types), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
 | `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`, `serde_json` (UI suite files, JSON-RPC); `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
-| `relay` | `proto`, `tokio`, `axum` | `sim` logic, `content`, Bevy |
-| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set | — |
+| `relay` | `proto`, `net` (`Transport`, `RoomHost`), `tokio`, `axum` | `sim` logic, `content`, Bevy |
+| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set; `serde_json` (`window.__brimstroke_ui` bridge JSON, §5.6) | — |
 
 Why this shape:
 
@@ -205,7 +205,7 @@ The Bevy app holds the sim in a resource. One system in `Update` decides how man
 
 | Stage | What happens |
 | :--- | :--- |
-| Upload | The cell array is one `Rgba8Uint` texture. Each frame, for every chunk with a non-empty render-dirty rectangle, a render-world system calls `write_texture` for that rectangle straight out of the flat array (row stride = grid width × 4, so no staging copy). If more than half the chunks are dirty, do one full upload (590 KB at 512×288). |
+| Upload | The cell array is one `Rgba8Uint` texture. Each frame the extract step copies the merged dirty rectangles (from `Sim::drain_render_dirty`) into one buffer, because Bevy's render world cannot borrow main-world memory; the render world then calls `RenderQueue::write_texture` once per rectangle at its origin (`texSubImage2D` on WebGL2). If more than half the chunks are dirty, do one full upload (590 KB at 512×288). The extract copy measured about 30 µs native and 50–200 µs in WASM. |
 | World pass | One quad with a custom 2D material. The fragment shader does `textureLoad` on the cell texture, looks up a small material LUT texture (colour by `mat` × `shade`, plus per-material render parameters), samples four neighbours for the edge highlight and inner shadow that CD §4.1 calls the polish layer, and animates liquids, `BURNING` and `CHARGED` from a time uniform. |
 | Light pass | Emissive cells, projectiles and wand tips are written to a quarter-resolution target (128×72), blurred separably and added back with flicker (UA §1.3). The prototype ships the simple version; the world pass must render correctly with it switched off (`toggle.settings.bloom`). |
 | Sprites | Wizards, projectiles and props are ordinary nearest-filtered sprites mirrored from sim bodies. Wizard skins are composited on the CPU into a small atlas at match load, with the team rim outline baked in. |
@@ -214,7 +214,7 @@ The Bevy app holds the sim in a resource. One system in `Update` decides how man
 
 Constraints that come with WebGL2: no compute shaders and no storage textures, hence the CPU automaton; plain WGSL/WESL that naga can lower to GLSL ES 3.0; integer textures are read with `textureLoad` only.
 
-**First client task is a one-day render spike** (flat array → `Rgba8Uint` → shader → 60 fps in Chrome and Firefox), because the exact Bevy 0.20 APIs for writing a sub-rectangle of a texture from the render world were not verified for this spec. Fallback if it fights us: mutate the `Image` asset and accept a full upload per frame, which is still within budget at this grid size.
+**Confirmed by the C1 render spike:** sub-rectangle upload through `RenderQueue::write_texture` works on WebGL2 with Bevy 0.20, and the world shader reads the integer texture with `textureLoad`. **Keep `Msaa::Off` on the world camera:** 4× MSAA tripled frame time on software GL, and nearest-sampled pixel art gains nothing from it. The spike measured on software GL and the developer's GPU; the 60 fps budget on the §2.9 reference laptop is still unmeasured.
 
 ### 2.9 Performance budgets
 
@@ -296,7 +296,7 @@ Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct
 
 - **Closed sets in code:** delivery kinds (`Bolt`, `Lob`, `Flask`, `Brush`, `Arc`, `Saw`, `Drill`, `Mine`), trigger kinds (`OnImpact`, `Timer`, `Apex`), behaviour modifiers (`Trail(Mat)`, `Cryo`, `Dig`, `Homing`), utilities. **Open in data:** every number, the stat modifiers (`Copies`, `SpreadDeg`, `DamagePct`, `ImpulsePct`, `GravityPct`, `CraterPct`, `Bounces`, `CellsPct`), allowed material parameters, costs.
 - **Grammar:** `Wand := Cast` and `Cast := Modifier* Delivery (Trigger Cast)?`. Compilation yields a cast tree of depth ≤ 3.
-- **Validation** (`validate_spellbook`, defined in `sim` so `Sim::new` can refuse a bad book, re-exported by `content`; one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, ≤ 2 triggers, at least one delivery, material parameters from the module's allowed list. Mana cost and cooldown are derived, never stored.
+- **Validation** (`validate_spellbook`, defined in `sim` so `Sim::new` can refuse a bad book, re-exported by `content`; one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, at least one delivery per cast, material parameters from the module's allowed list. Mana cost and cooldown are derived, never stored. A trigger limit needs no rule of its own: with 5 slots the grammar allows at most 2 triggers (`D t D t D`), so the cast tree is at most 3 deep. A compile-time assertion ties that bound to the slot cap, so raising the cap forces the question; there is no "too many triggers" error and no UI id for one.
 - **Runtime:** firing instantiates the root cast into 1–3 bodies, each carrying an index to its child cast. When the trigger fires, the child is instantiated at the body's position with a direction rule per trigger kind. Worst case 27 bodies per cast, inside the 256 cap.
 - **Spellbook wire form:** `{name, wands: [[ModuleRef; 1..=5]; 4], swift: UtilityId}` with `ModuleRef = (module index, optional material)`. About 40 bytes in `postcard`, so a share code is about 55 base64url characters.
 
@@ -380,7 +380,7 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 - **When a `Ctl` entry applies:** `Lockstep` reads the next log entry only when the sim needs input and has no buffered frames, so the tick at which every entry applies is a function of the log order alone, never of arrival time. A `Ctl` logged during a non-interactive phase therefore applies at the first interactive tick that follows.
 - **Speculation:** the turn leader applies its own inputs before they are echoed. If the log delivers anything other than the echo of its next unconfirmed frames, it restores the snapshot taken where speculation began and replays the canonical log. It sends its `TurnHash` only once all its frames for the turn are confirmed.
 - **`Ctl::Forfeit(seat)`** on a missed deadline: if the sim needs input from `seat` when the entry is read, that tick's input is `EndTurn`, the rest of the turn is fed default inputs, and later frames for the turn are dropped. Read at any other time (the turn already ended in log order) it does nothing.
-- **`Ctl::SeatLeft(seat)`** after 10 s without a connection for the seat, whether the transport went silent or closed, so a dropped WebSocket can reconnect with its token inside the grace. When read it forfeits as above if `seat` is active and then calls `Sim::remove_seat`, which is legal at any tick.
+- **`Ctl::SeatLeft(seat)`** after 10 s without a connection for the seat, whether the transport went silent or closed, so a dropped WebSocket can reconnect with its token inside the grace. When read, `Lockstep` calls `Sim::remove_seat` and nothing else; it is legal at any tick. The sim does the rest: the seat is never active again and its wizards are removed at the next `TurnResolve`. If the seat was active in an interactive phase, the sim stops needing input and ends that phase itself on the next tick (`Action → TurnResolve`, `Retreat → Chaos`). If the removal leaves at most one team, an `Action` phase ends the same way whoever's turn it is, so a concede in a duel shows the result at once instead of waiting for the opponent to finish their turn.
 - **Reconnect and late join:** a client presents its seat token and the last sequence number it applied and receives the rest of the log. A fresh spectator or a reloaded tab receives the whole log and fast-forwards (Phase 1). Phase 2 adds peer-supplied snapshots accepted only when their hash matches the quorum trail.
 - **Seat ownership:** one connection may own several seats. `Welcome` tells a client its `ConnId`, and every `LobbySeat` names its `owner`. `LobbyOp::AddLocalSeat` adds another human seat owned by the same connection, which is how **hot-seat** play works, locally over `Loopback` and in online rooms. **Bot seats** are owned by the lobby admin's connection (`Easy Bot`, `Tactical Bot`) or reserved for an external `sp join` client (`LLM Harness Slot`, UA §3.4). `Input` names its seat, and the sequencer accepts it only from the owner.
 - **Wizards per seat** follow from the mode and the seat count through one function in `sim` (`MatchMode::wizards_per_seat`), used by the sequencer when it builds `MatchStart` and by the lobby UI.

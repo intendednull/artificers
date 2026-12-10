@@ -2,8 +2,8 @@
 // Material colours live in materials.ron `render:` blocks.
 Render(
   top_rim_pct: 18,              // exposed top edge, +18 %, 1 px
-  under_shadow_pct: 22,         // exposed bottom edge, -22 %, 1 px
-  inner_occlusion_depth: 3,     // solids >= 3 px deep
+  under_shadow_pct: 28,         // exposed bottom edge, -28 %, 1 px (Neon C1 review; UA said -22)
+  inner_occlusion_depth: 3,     // solids >= 3 px deep (superseded by occlusion_steps)
   inner_occlusion_pct: 10,      //   darken -10 %
   wet_sheen_with: [Water, Oil],
   wet_sheen_pct: 12,            // TUNE(neon) "subtle glossy highlight"
@@ -23,4 +23,10 @@ Render(
     color: "#8F95A8",           // TUNE(neon) (noir.ash_text)
     alpha_pct: 35,              // TUNE(neon)
   ),
+  // Neon's C1 review (2026-12-10):
+  occlusion_steps: [(2, 12), (5, 24), (10, 35)],  // depth to nearest exposed cell: 2-4 px -12 %, 5-9 -24 %, >=10 -35 %
+  under_shadow_2_pct: 12,       // optional second under-shadow row
+  warm_rim: Some((pct: 12, tint: "#E4C07A", tint_pct: 15, with: [Wood, Dirt])),
+  wet_sheen_tints: [(Oil, "#38284D")],             // faint violet next to Oil
+  backdrop: Some((zenith: "#0A0C12", mid: "#141824", horizon: "#1B2030")),  // 8-18 % luminance, never > 20 %
 )
