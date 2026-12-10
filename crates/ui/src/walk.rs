@@ -275,10 +275,6 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "err.lobby.invalid_spellbook",
         "the lobby only offers valid books; needs a room that hands back an invalid one (F1/B1)",
     ),
-    (
-        "err.forge.trigger_depth_exceeded",
-        "unreachable: a 5-module wand cannot hold a third trigger (D t D t D); see backlog",
-    ),
     ("hud.wizard.0.stain", "scripted sim applies no stains (A2)"),
     ("hud.wizard.1.stain", "scripted sim applies no stains (A2)"),
     ("hud.wizard.2.stain", "scripted sim applies no stains (A2)"),

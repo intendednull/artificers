@@ -2237,6 +2237,7 @@ dependencies = [
  "content",
  "net",
  "proto",
+ "serde_json",
  "sim",
  "ui",
  "wasm-bindgen",

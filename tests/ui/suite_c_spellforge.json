@@ -76,7 +76,7 @@
     {"do": "click", "id": "card.forge.module.spark_bolt"},
     {"expect": {"node": "meter.forge.wand_budget", "value": "5 / 10", "has_error": false}},
     {"expect": {"node": "readout.forge.wand_stats", "value_contains": "trigger depth 1"}},
-    {"expect": {"absent": ["err.forge.wand_over_budget", "err.forge.missing_delivery", "err.forge.bad_order", "err.forge.trigger_depth_exceeded"]}},
+    {"expect": {"absent": ["err.forge.wand_over_budget", "err.forge.missing_delivery", "err.forge.bad_order"]}},
     {"do": "drag", "from": "slot.forge.module.0", "to": "slot.forge.module.3", "note": "reorder: a modifier after the delivery is out of grammar"},
     {"expect": {"node": "err.forge.bad_order"}},
     {"do": "drag", "from": "slot.forge.module.3", "to": "slot.forge.module.0"},

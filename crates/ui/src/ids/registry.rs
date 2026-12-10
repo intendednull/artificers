@@ -95,7 +95,6 @@ pub const METER_FORGE_BOOK_BUDGET: FixedId = FixedId("meter.forge.book_budget");
 pub const ERR_FORGE_BOOK_OVER_BUDGET: FixedId = FixedId("err.forge.book_over_budget");
 pub const READOUT_FORGE_WAND_STATS: FixedId = FixedId("readout.forge.wand_stats");
 pub const ERR_FORGE_MISSING_DELIVERY: FixedId = FixedId("err.forge.missing_delivery");
-pub const ERR_FORGE_TRIGGER_DEPTH_EXCEEDED: FixedId = FixedId("err.forge.trigger_depth_exceeded");
 pub const CANVAS_FORGE_TESTBOX: FixedId = FixedId("canvas.forge.testbox");
 pub const BTN_FORGE_TESTBOX_RESET: FixedId = FixedId("btn.forge.testbox_reset");
 pub const BTN_FORGE_EXPORT: FixedId = FixedId("btn.forge.export");
@@ -443,7 +442,6 @@ pub const FIXED: &[FixedId] = &[
     ERR_FORGE_BOOK_OVER_BUDGET,
     READOUT_FORGE_WAND_STATS,
     ERR_FORGE_MISSING_DELIVERY,
-    ERR_FORGE_TRIGGER_DEPTH_EXCEEDED,
     CANVAS_FORGE_TESTBOX,
     BTN_FORGE_TESTBOX_RESET,
     BTN_FORGE_EXPORT,

@@ -301,7 +301,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 | `select.forge.mat_param` | Sub-Picker | — | Appears when selecting `AlchemicalFlask`, `MaterialBrush`, or `MaterialTrail` — chooses the bound material (`Oil`, `Acid`, `Water`, `Gunpowder`, `Slime`, `ArcaneFlux`, `HexOoze`, etc.) | — |
 | `meter.forge.wand_budget` | Gauge | — | Displays `X / 10` Complexity Points for active Wand | Turns crimson & sets `err.forge.wand_over_budget` if `> 10` |
 | `meter.forge.book_budget` | Gauge | — | Displays `Y / 28` Complexity Points across all 4 Wands | Turns crimson & sets `err.forge.book_over_budget` if `> 28` |
-| `readout.forge.wand_stats` | Readout | — | Live calculated **Mana Cost**, **Cooldown (0–3 turns)**, **Trigger Depth (0–2)**, and **Overcast Risk** | Flags `err.forge.missing_delivery` or `err.forge.trigger_depth_exceeded` |
+| `readout.forge.wand_stats` | Readout | — | Live calculated **Mana Cost**, **Cooldown (0–3 turns)**, **Trigger Depth (0–2)**, and **Overcast Risk** | Flags `err.forge.missing_delivery` or `err.forge.bad_order` (modules in invalid grammar order; the grammar and 5-slot cap already bound triggers to 2) |
 | `canvas.forge.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox containing Stone floor, Wood crate, Water pool, and a dummy target! Click anywhere inside to test-fire the active Wand immediately! | Disabled when active Wand has validation errors |
 | `btn.forge.testbox_reset` | Button | `R` | Resets the testbox arena cleanly | — |
 | `btn.forge.export` | Button | — | Opens `modal.share_code` with compressed Spellbook code + Copy button | Blocked if Spellbook invalid |
@@ -393,7 +393,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 
 ---
 
-### 3.9 Global Modals (`modal.pause`, `modal.settings`, `modal.post_match`)
+### 3.9 Global Modals (`modal.pause`, `modal.settings`, `modal.post_match`, Editor Share/Import/Discard)
 
 #### A. `modal.pause` (`Esc` during match)
 - `btn.pause.resume` (`Esc`): Closes modal (note: online turn timer continues ticking in multiplayer — clearly indicated by `badge.pause.live_clock`!).
@@ -414,6 +414,20 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 - `badge.post.highlight`: Match Award Card (e.g., **Alchemical Masterpiece:** *78 dmg single chain reaction on Round 4*).
 - `btn.post.rematch`: Returns lobby players to `screen.lobby_room` with same settings (or immediately restarts in Local Quick Duel!).
 - `btn.post.main_menu`: Returns cleanly to `screen.title`.
+
+#### D. Shared Editor Modals (`modal.share_code`, `modal.import_code`, `modal.confirm_discard`)
+Used by `screen.spellforge`, `screen.world_canvas`, and `screen.pixel_wardrobe` for share-code export/import and unsaved/invalid exit confirmation:
+
+| Modal | Semantic ID | Role | Action / Transition | Edge / Error State |
+| :--- | :--- | :--- | :--- | :--- |
+| `modal.share_code` | `readout.share.code` | Readout | Displays the compressed Spellbook / Map / Skin share code | — |
+| `modal.share_code` | `btn.share.copy` | Button | Copies share code to clipboard → `toast.share.copied` | Clipboard denied → selects text for manual copy |
+| `modal.share_code` | `btn.share.close` | Button (`Esc`) | Closes `modal.share_code` | — |
+| `modal.import_code` | `input.import.code` | TextInput | Paste a compressed Spellbook, Map, or Skin share code | — |
+| `modal.import_code` | `btn.import.confirm` | Button (`Enter`) | Validates and imports payload into the active editor | Malformed/invalid payload sets `err.import.invalid_spellbook`, `err.canvas.import_failed`, or `err.wardrobe.import_failed` |
+| `modal.import_code` | `btn.import.cancel` | Button (`Esc`) | Closes `modal.import_code` without changes | — |
+| `modal.confirm_discard` | `btn.discard.confirm` | Button | Discards unsaved or invalid editor changes and exits | — |
+| `modal.confirm_discard` | `btn.discard.cancel` | Button (`Esc`) | Closes modal and keeps the editor open | — |
 
 ---
 

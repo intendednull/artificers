@@ -16,8 +16,8 @@ Theme(
     ("noir.amber_warn",   "#F0A53A"),
   ],
   fonts: (
-    header: "fonts/header.ttf",   // TUNE(neon) pixel header font not chosen yet
-    body: "fonts/body.ttf",       // TUNE(neon)
+    header: "fonts/Jacquard12-Regular.ttf",  // TUNE(neon) OFL pixel blackletter (D2 pick)
+    body: "fonts/PixelifySans-Variable.ttf", // TUNE(neon) OFL pixel sans (D2 pick)
     size: 8,                      // TUNE(neon) logical px
   ),
   frames: [
