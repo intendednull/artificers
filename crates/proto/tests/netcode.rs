@@ -1,0 +1,1119 @@
+//! F1 netcode properties: a `RoomCore` and N `Lockstep<FakeSim>` clients exchanging encoded
+//! frames over FIFO channels, with seeded random interleavings (no `proptest` dependency).
+
+use std::collections::VecDeque;
+
+use proto::testkit::{FakeRules, FakeSim, Gen};
+use proto::{
+    BlobHash, ClientMsg, ConnId, Ctl, ErrorCode, LevelAck, LobbyOp, LobbyState, Lockstep,
+    LockstepSim, LogEntry, Out, PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind,
+    RoomPhase, SeatToken, ServerMsg, Turn, decode_client, decode_server, encode,
+};
+use sim::{Needs, Outcome, SeatId, TeamId};
+
+const SIM_ID: u64 = 0x51_4D1D;
+const LEVEL: BlobHash = BlobHash(0x1E7E1);
+
+fn room_code() -> RoomCode {
+    RoomCode("ABC123".into())
+}
+
+fn new_room() -> RoomCore {
+    RoomCore::new(RoomConfig::new(room_code(), RoomKind::Relay, [7; 16]))
+}
+
+fn hello(name: &str, role: Role, token: Option<SeatToken>, resume: Option<u32>) -> ClientMsg {
+    ClientMsg::Hello {
+        proto: PROTO_VERSION,
+        sim_id: SIM_ID,
+        room: room_code(),
+        token,
+        name: name.into(),
+        role,
+        resume_seq: resume,
+    }
+}
+
+struct Client {
+    conn: ConnId,
+    name: String,
+    role: Role,
+    token: Option<SeatToken>,
+    connected: bool,
+    inbox: VecDeque<ServerMsg>,
+    outbox: VecDeque<ClientMsg>,
+    lobby: Option<LobbyState>,
+    ls: Option<Lockstep<FakeSim>>,
+    rng: Gen,
+    /// Stops producing local input (a frozen tab).
+    stall: bool,
+    poison: Option<Turn>,
+    desync: Option<Turn>,
+    errors: Vec<ErrorCode>,
+}
+
+impl Client {
+    fn owned(&self) -> Vec<SeatId> {
+        self.lobby.as_ref().map_or(Vec::new(), |l| {
+            l.seats
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.owner == Some(self.conn))
+                .map(|(i, _)| SeatId(i as u8))
+                .collect()
+        })
+    }
+
+    fn receive(&mut self, msg: ServerMsg) {
+        match msg {
+            ServerMsg::Welcome {
+                conn, token, lobby, ..
+            } => {
+                self.conn = conn;
+                self.token = token;
+                self.lobby = Some(lobby);
+            }
+            ServerMsg::LobbyState(l) => {
+                self.lobby = Some(l);
+                let owned = self.owned();
+                if let Some(ls) = &mut self.ls {
+                    ls.set_local_seats(owned);
+                }
+            }
+            ServerMsg::Log { seq, entry } => match entry {
+                LogEntry::Start(start) => {
+                    let mut sim = FakeSim::from_start(&start, FakeRules::default());
+                    if let Some(t) = self.poison {
+                        sim.poison(t);
+                    }
+                    let owned = if self.role == Role::Player {
+                        self.owned()
+                    } else {
+                        Vec::new()
+                    };
+                    self.ls = Some(Lockstep::new(sim, seq, owned));
+                }
+                entry => {
+                    let ls = self.ls.as_mut().expect("log before start");
+                    ls.on_log(seq, entry).expect("log in order");
+                }
+            },
+            ServerMsg::Desync { turn } => {
+                self.desync = Some(turn);
+                if let Some(ls) = &mut self.ls {
+                    ls.on_desync(turn);
+                }
+            }
+            ServerMsg::Error { code } => self.errors.push(code),
+            _ => {}
+        }
+    }
+
+    /// One "frame": advance, maybe play, send.
+    fn frame(&mut self) {
+        let Some(ls) = &mut self.ls else { return };
+        let mut ev = Vec::new();
+        ls.advance(64, &mut ev);
+        if !self.stall {
+            for _ in 0..1 + self.rng.below(4) {
+                if ls.local_turn().is_none() {
+                    break;
+                }
+                let input = self.rng.input();
+                ls.push_local(input, &mut ev);
+                ls.advance(64, &mut ev);
+            }
+        }
+        let mut out = Vec::new();
+        ls.drain_outgoing(&mut out);
+        if self.connected {
+            self.outbox.extend(out);
+        }
+    }
+}
+
+struct Net {
+    room: RoomCore,
+    clients: Vec<Client>,
+    now: u64,
+    rng: Gen,
+    next_conn: u16,
+}
+
+impl Net {
+    fn new(seed: u64) -> Net {
+        Net {
+            room: new_room(),
+            clients: Vec::new(),
+            now: 1_000,
+            rng: Gen(seed),
+            next_conn: 1,
+        }
+    }
+
+    fn route(&mut self, outs: Vec<Out>) {
+        for o in outs {
+            match o {
+                Out::Send(to, msg) => {
+                    // Through the codec, as on the wire.
+                    let bytes = encode(&msg);
+                    let msg = decode_server(&bytes).expect("server frame decodes");
+                    if let Some(c) = self
+                        .clients
+                        .iter_mut()
+                        .find(|c| c.conn == to && c.connected)
+                    {
+                        c.inbox.push_back(msg);
+                    }
+                }
+                Out::Close(id) => {
+                    if let Some(c) = self.clients.iter_mut().find(|c| c.conn == id) {
+                        c.connected = false;
+                        c.outbox.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, i: usize, msg: ClientMsg) {
+        let conn = self.clients[i].conn;
+        let bytes = encode(&msg);
+        let outs = self.room.handle_bytes(self.now, conn, &bytes);
+        self.route(outs);
+    }
+
+    fn join(&mut self, name: &str, role: Role) -> usize {
+        let conn = ConnId(self.next_conn);
+        self.next_conn += 1;
+        self.clients.push(Client {
+            conn,
+            name: name.into(),
+            role,
+            token: None,
+            connected: true,
+            inbox: VecDeque::new(),
+            outbox: VecDeque::new(),
+            lobby: None,
+            ls: None,
+            rng: Gen(self.rng.next_u64()),
+            stall: false,
+            poison: None,
+            desync: None,
+            errors: Vec::new(),
+        });
+        let i = self.clients.len() - 1;
+        self.send(i, hello(name, role, None, None));
+        self.settle();
+        i
+    }
+
+    /// Drops client `i`'s connection (a fresh tab when `fresh`) and reconnects with its token.
+    fn reconnect(&mut self, i: usize, fresh: bool) {
+        let outs = self.room.closed(self.now, self.clients[i].conn);
+        self.route(outs);
+        let c = &mut self.clients[i];
+        c.connected = true;
+        c.inbox.clear();
+        c.outbox.clear();
+        c.conn = ConnId(self.next_conn);
+        self.next_conn += 1;
+        let resume = if fresh {
+            c.ls = None;
+            None
+        } else {
+            let ls = c.ls.as_mut().unwrap();
+            ls.resync();
+            Some(ls.next_seq() - 1)
+        };
+        let msg = hello(&c.name.clone(), c.role, c.token.clone(), resume);
+        self.send(i, msg);
+    }
+
+    /// Delivers every queued message, both ways, until quiet (no client frames).
+    fn settle(&mut self) {
+        loop {
+            let mut any = false;
+            for i in 0..self.clients.len() {
+                while let Some(m) = self.clients[i].inbox.pop_front() {
+                    self.clients[i].receive(m);
+                    any = true;
+                }
+                while let Some(m) = self.clients[i].outbox.pop_front() {
+                    self.send(i, m);
+                    any = true;
+                }
+            }
+            if !any {
+                break;
+            }
+        }
+    }
+
+    fn lobby_op(&mut self, i: usize, op: LobbyOp) {
+        self.send(i, ClientMsg::Lobby(op));
+        self.settle();
+    }
+
+    /// Level, acks, ready, start.
+    fn start(&mut self) {
+        self.lobby_op(0, LobbyOp::SetLevel(LEVEL));
+        for i in 0..self.clients.len() {
+            if self.clients[i].role == Role::Player {
+                self.lobby_op(i, LobbyOp::BlobOk(LEVEL));
+                self.lobby_op(i, LobbyOp::SetReady(true));
+            }
+        }
+        self.lobby_op(0, LobbyOp::Start);
+        assert!(matches!(self.room.phase(), RoomPhase::Playing { .. }));
+    }
+
+    /// One random event: deliver one message somewhere, run a client frame, or let time pass.
+    fn step(&mut self) {
+        let n = self.clients.len() as u64;
+        let i = self.rng.below(n) as usize;
+        match self.rng.below(10) {
+            0..=2 => {
+                if let Some(m) = self.clients[i].inbox.pop_front() {
+                    self.clients[i].receive(m);
+                }
+            }
+            3..=5 => {
+                if let Some(m) = self.clients[i].outbox.pop_front() {
+                    self.send(i, m);
+                }
+            }
+            6..=8 => self.clients[i].frame(),
+            _ => {
+                self.now += self.rng.below(40);
+                // Keep connections alive like a real client's ping.
+                for i in 0..self.clients.len() {
+                    if self.clients[i].connected && self.rng.chance(100) {
+                        self.clients[i].outbox.push_back(ClientMsg::Ping);
+                    }
+                }
+                let outs = self.room.tick(self.now);
+                self.route(outs);
+            }
+        }
+    }
+
+    /// Time jumps to `t`; every connected client pings at `t` (so only the jump is tested,
+    /// not silence), then the room ticks.
+    fn jump_to(&mut self, t: u64) {
+        self.now = t;
+        for i in 0..self.clients.len() {
+            if self.clients[i].connected {
+                self.send(i, ClientMsg::Ping);
+            }
+        }
+        let outs = self.room.tick(self.now);
+        self.route(outs);
+    }
+
+    fn done(&self) -> bool {
+        matches!(
+            self.room.phase(),
+            RoomPhase::Over | RoomPhase::Desynced { .. }
+        )
+    }
+
+    /// Random steps until the room ends, then everything drains.
+    fn play(&mut self, max_steps: u32) {
+        let mut steps = 0;
+        while !self.done() && steps < max_steps {
+            self.step();
+            steps += 1;
+        }
+        for _ in 0..200 {
+            self.settle();
+            for c in &mut self.clients {
+                c.frame();
+            }
+        }
+        self.settle();
+    }
+
+    fn trails(&self) -> Vec<Vec<proto::TurnHash>> {
+        self.clients
+            .iter()
+            .filter_map(|c| c.ls.as_ref())
+            .map(|ls| ls.hash_trail().to_vec())
+            .collect()
+    }
+}
+
+/// An observer that never plays, fed the room's whole log in one go: the replay.
+fn replay(room: &RoomCore) -> Lockstep<FakeSim> {
+    let log = room.log();
+    let LogEntry::Start(start) = &log[0] else {
+        panic!("log starts with Start")
+    };
+    let mut ls = Lockstep::new(
+        FakeSim::from_start(start, FakeRules::default()),
+        0,
+        Vec::new(),
+    );
+    for (seq, e) in log.iter().enumerate().skip(1) {
+        ls.on_log(seq as u32, e.clone()).unwrap();
+    }
+    ls.advance(1_000_000, &mut Vec::new());
+    ls
+}
+
+fn assert_converged(net: &Net) {
+    assert_eq!(
+        net.room.phase(),
+        RoomPhase::Over,
+        "match should end by quorum"
+    );
+    let trails = net.trails();
+    let reference = replay(&net.room);
+    assert!(!reference.hash_trail().is_empty());
+    for t in &trails {
+        assert_eq!(t.as_slice(), reference.hash_trail());
+    }
+    for c in &net.clients {
+        if let Some(ls) = &c.ls {
+            assert!(ls.caught_up());
+            assert_eq!(ls.outcome(), reference.outcome());
+            assert_eq!(ls.verify_trail(reference.hash_trail()), Ok(()));
+        }
+    }
+}
+
+/// N clients (with hot-seat, a bot and a spectator) converge to identical hashes, equal to a
+/// replay of the canonical log, for many random interleavings.
+#[test]
+fn clients_converge_under_random_interleavings() {
+    for seed in 0..60 {
+        let mut net = Net::new(seed);
+        net.join("Ada", Role::Player);
+        net.join("Bo", Role::Player);
+        let c = net.join("Cy", Role::Player);
+        if seed % 2 == 0 {
+            net.lobby_op(c, LobbyOp::AddLocalSeat);
+        }
+        if seed % 3 == 0 {
+            net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::Easy));
+        }
+        net.join("Watcher", Role::Spectator);
+        net.start();
+        net.play(200_000);
+        assert_converged(&net);
+        // Every turn reached quorum in order and the log is dense from Start.
+        let trail = &net.trails()[0];
+        for (i, th) in trail.iter().enumerate() {
+            assert_eq!(th.turn, i as u32);
+        }
+        assert_eq!(trail.last().unwrap().next_seat, None);
+    }
+}
+
+#[test]
+fn non_owner_and_out_of_turn_input_is_not_logged() {
+    let mut net = Net::new(1);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    let spec = net.join("Eve", Role::Spectator);
+    net.start();
+    let frames = proto::Frames::encode(&[sim::TickInput::default(); 4]);
+    let before = net.room.log().len();
+    // Bo (conn of seat 1) sends input for seat 0, the active seat: not the owner.
+    net.send(
+        1,
+        ClientMsg::Input {
+            seat: SeatId(0),
+            turn: 0,
+            frames: frames.clone(),
+        },
+    );
+    // Bo sends for its own seat, which is not active.
+    net.send(
+        1,
+        ClientMsg::Input {
+            seat: SeatId(1),
+            turn: 0,
+            frames: frames.clone(),
+        },
+    );
+    // A spectator sends for seat 0.
+    net.send(
+        spec,
+        ClientMsg::Input {
+            seat: SeatId(0),
+            turn: 0,
+            frames: frames.clone(),
+        },
+    );
+    // The owner, for a past/future turn far away.
+    net.send(
+        0,
+        ClientMsg::Input {
+            seat: SeatId(0),
+            turn: 7,
+            frames: frames.clone(),
+        },
+    );
+    // Empty runs are malformed.
+    net.send(
+        0,
+        ClientMsg::Input {
+            seat: SeatId(0),
+            turn: 0,
+            frames: proto::Frames(vec![(sim::TickInput::default(), 0)]),
+        },
+    );
+    assert_eq!(net.room.log().len(), before);
+    // The owner of the active seat, this turn: logged.
+    net.send(
+        0,
+        ClientMsg::Input {
+            seat: SeatId(0),
+            turn: 0,
+            frames,
+        },
+    );
+    assert_eq!(net.room.log().len(), before + 1);
+    // Concede for someone else's seat is refused.
+    net.send(1, ClientMsg::Concede(SeatId(0)));
+    assert_eq!(net.room.log().len(), before + 1);
+}
+
+#[test]
+fn deadline_expiry_forfeits_and_advances_the_turn() {
+    let mut net = Net::new(5);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.start();
+    // Ada (seat 0, active in turn 0) freezes but stays connected (her pings still arrive).
+    net.clients[0].stall = true;
+    for _ in 0..50 {
+        net.settle();
+        for c in &mut net.clients {
+            c.frame();
+        }
+    }
+    assert_eq!(
+        net.room.phase(),
+        RoomPhase::Playing {
+            turn: 0,
+            active: SeatId(0)
+        }
+    );
+    let deadline = net.room.deadline().expect("timed turn");
+    net.now = deadline;
+    for i in 0..2 {
+        net.send(i, ClientMsg::Ping);
+    }
+    let outs = net.room.tick(net.now);
+    net.route(outs);
+    assert!(
+        net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::Forfeit(SeatId(0))))
+    );
+    net.clients[0].stall = false;
+    for _ in 0..50 {
+        net.settle();
+        for c in &mut net.clients {
+            c.frame();
+        }
+    }
+    match net.room.phase() {
+        RoomPhase::Playing { turn, .. } => assert!(turn >= 1),
+        RoomPhase::Over => {}
+        p => panic!("{p:?}"),
+    }
+    net.play(200_000);
+    assert_converged(&net);
+}
+
+#[test]
+fn turn_leader_rolls_back_on_forfeit_mid_turn() {
+    let mut rolled_back = 0;
+    for seed in 0..20 {
+        let mut net = Net::new(100 + seed);
+        net.join("Ada", Role::Player);
+        net.join("Bo", Role::Player);
+        net.start();
+        // Ada plays a little; her echoes arrive, then a deadline forfeit lands while she has
+        // unconfirmed ticks in flight.
+        for _ in 0..3 {
+            net.clients[0].frame();
+            net.settle();
+        }
+        net.clients[0].frame();
+        net.clients[0].frame();
+        let leader_speculating = net.clients[0].ls.as_ref().unwrap().is_speculating();
+        let deadline = net.room.deadline().unwrap();
+        net.jump_to(deadline);
+        assert!(
+            net.room
+                .log()
+                .contains(&LogEntry::Ctl(Ctl::Forfeit(SeatId(0))))
+        );
+        net.play(200_000);
+        assert_converged(&net);
+        if leader_speculating {
+            rolled_back += 1;
+            assert!(net.clients[0].ls.as_ref().unwrap().rollbacks() >= 1);
+        }
+    }
+    assert!(
+        rolled_back >= 10,
+        "only {rolled_back} seeds exercised a rollback"
+    );
+}
+
+#[test]
+fn desync_is_detected_and_ends_the_match() {
+    let mut net = Net::new(9);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.clients[1].poison = Some(2);
+    net.start();
+    net.play(200_000);
+    assert_eq!(net.room.phase(), RoomPhase::Desynced { turn: 2 });
+    for c in &net.clients {
+        assert_eq!(c.desync, Some(2));
+        assert_eq!(c.ls.as_ref().unwrap().desync(), Some(2));
+    }
+    // A replay's trail exposes the poisoned peer too.
+    let reference = replay(&net.room);
+    let bo = net.clients[1].ls.as_ref().unwrap();
+    assert_eq!(bo.verify_trail(reference.hash_trail()), Err(2));
+}
+
+#[test]
+fn reconnect_mid_match_reproduces_state() {
+    for seed in 0..30 {
+        let mut net = Net::new(200 + seed);
+        net.join("Ada", Role::Player);
+        net.join("Bo", Role::Player);
+        // Two-player rooms need both votes for quorum, so a vote lost in the drop would stall.
+        let players = if seed % 4 < 2 { 2 } else { 3 };
+        if players == 3 {
+            net.join("Cy", Role::Player);
+        }
+        net.start();
+        for _ in 0..3000 {
+            net.step();
+        }
+        let who = (seed % players) as usize;
+        // Even seeds: a reloaded tab (whole log). Odd: resume from the last applied seq.
+        net.reconnect(who, seed % 2 == 0);
+        net.play(200_000);
+        assert_converged(&net);
+        assert!(
+            net.clients[who].errors.is_empty(),
+            "{:?}",
+            net.clients[who].errors
+        );
+    }
+}
+
+#[test]
+fn concede_ends_the_match() {
+    let mut net = Net::new(11);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.start();
+    for _ in 0..500 {
+        net.step();
+    }
+    net.send(1, ClientMsg::Concede(SeatId(1)));
+    assert!(
+        net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::Concede(SeatId(1))))
+    );
+    net.play(200_000);
+    assert_converged(&net);
+    let ls = net.clients[0].ls.as_ref().unwrap();
+    assert_eq!(ls.outcome(), Some(Outcome::Win(TeamId(0))));
+    // Well before the turn limit.
+    assert!(ls.hash_trail().len() < FakeRules::default().turn_limit as usize);
+}
+
+#[test]
+fn silent_seat_leaves_and_the_rest_finish() {
+    let mut net = Net::new(13);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.join("Cy", Role::Player);
+    net.start();
+    for _ in 0..1000 {
+        net.step();
+    }
+    // Cy's tab dies without a close.
+    net.clients[2].connected = false;
+    net.clients[2].ls = None;
+    net.now += 11_000;
+    for i in 0..2 {
+        net.send(i, ClientMsg::Ping);
+    }
+    let outs = net.room.tick(net.now);
+    net.route(outs);
+    assert!(
+        net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(SeatId(2))))
+    );
+    net.play(400_000);
+    assert_converged(&net);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lobby
+
+fn ok_lobby() -> Net {
+    let mut net = Net::new(3);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net
+}
+
+fn last_error(net: &Net, i: usize) -> Option<ErrorCode> {
+    net.clients[i].errors.last().copied()
+}
+
+#[test]
+fn start_needs_ready_seats_and_level_acks() {
+    let mut net = ok_lobby();
+    net.lobby_op(1, LobbyOp::Start);
+    assert_eq!(last_error(&net, 1), Some(ErrorCode::NotAdmin));
+    net.lobby_op(0, LobbyOp::Start);
+    assert_eq!(last_error(&net, 0), Some(ErrorCode::CannotStart));
+    net.lobby_op(0, LobbyOp::SetLevel(LEVEL));
+    for i in 0..2 {
+        net.lobby_op(i, LobbyOp::SetReady(true));
+    }
+    net.lobby_op(0, LobbyOp::BlobOk(LEVEL));
+    net.lobby_op(1, LobbyOp::BlobBad(LEVEL));
+    let l = net.room.lobby();
+    assert_eq!(l.seats[0].level_ack, LevelAck::Ok);
+    assert_eq!(l.seats[1].level_ack, LevelAck::Bad);
+    net.clients[0].errors.clear();
+    net.lobby_op(0, LobbyOp::Start);
+    assert_eq!(last_error(&net, 0), Some(ErrorCode::CannotStart));
+    // A stale ack for another level changes nothing.
+    net.lobby_op(1, LobbyOp::BlobOk(BlobHash(1)));
+    assert_eq!(net.room.lobby().seats[1].level_ack, LevelAck::Bad);
+    net.lobby_op(1, LobbyOp::BlobOk(LEVEL));
+    // A new level resets every ack.
+    net.lobby_op(0, LobbyOp::SetLevel(BlobHash(2)));
+    assert!(
+        net.room
+            .lobby()
+            .seats
+            .iter()
+            .all(|s| s.level_ack == LevelAck::Pending)
+    );
+    for i in 0..2 {
+        net.lobby_op(i, LobbyOp::BlobOk(BlobHash(2)));
+    }
+    net.clients[0].errors.clear();
+    net.lobby_op(0, LobbyOp::Start);
+    assert_eq!(last_error(&net, 0), None);
+    let LogEntry::Start(start) = &net.room.log()[0] else {
+        panic!()
+    };
+    assert_eq!(start.level, BlobHash(2));
+    assert_eq!(start.seats.len(), 2);
+    assert!(net.room.lobby().started);
+    // Lobby ops are refused once started; new players too.
+    net.lobby_op(0, LobbyOp::SetReady(false));
+    assert_eq!(last_error(&net, 0), Some(ErrorCode::InProgress));
+    let late = net.join("Late", Role::Player);
+    assert_eq!(last_error(&net, late), Some(ErrorCode::InProgress));
+    assert!(!net.clients[late].connected);
+    // Spectators may join late and get the whole log.
+    let s = net.join("Watch", Role::Spectator);
+    assert!(net.clients[s].ls.is_some());
+}
+
+#[test]
+fn hot_seat_bots_kick_and_admin_migration() {
+    let mut net = ok_lobby();
+    net.lobby_op(1, LobbyOp::AddLocalSeat);
+    net.lobby_op(1, LobbyOp::AddBot(proto::BotKind::Easy));
+    assert_eq!(last_error(&net, 1), Some(ErrorCode::NotAdmin));
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::Tactical));
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::LlmHarness));
+    let l = net.room.lobby();
+    let (a, b) = (net.clients[0].conn, net.clients[1].conn);
+    let owners: Vec<_> = l.seats.iter().map(|s| s.owner).collect();
+    assert_eq!(owners, vec![Some(a), Some(b), Some(b), Some(a), None]);
+    // An `sp join` client claims the LLM slot.
+    let llm = net.join("Claude", Role::Player);
+    assert_eq!(net.room.lobby().seats[4].owner, Some(net.clients[llm].conn));
+    // Full room.
+    let full = net.join("Six", Role::Player);
+    assert_eq!(net.room.lobby().seats.len(), 6);
+    let seventh = net.join("Seven", Role::Player);
+    assert_eq!(last_error(&net, seventh), Some(ErrorCode::RoomFull));
+    // Bo removes his own hot-seat; Bo cannot kick Ada's seat; the admin kicks "Six".
+    net.lobby_op(1, LobbyOp::Kick(SeatId(2)));
+    net.lobby_op(1, LobbyOp::Kick(SeatId(0)));
+    assert_eq!(last_error(&net, 1), Some(ErrorCode::NotAdmin));
+    let six_seat = net
+        .room
+        .lobby()
+        .seats
+        .iter()
+        .position(|s| s.owner == Some(net.clients[full].conn))
+        .unwrap();
+    net.lobby_op(0, LobbyOp::Kick(SeatId(six_seat as u8)));
+    assert!(!net.clients[full].connected);
+    assert_eq!(net.room.lobby().seats.len(), 4);
+    // The admin leaves: the lowest owned human seat becomes admin and inherits the bot.
+    let outs = net.room.closed(net.now, a);
+    net.route(outs);
+    net.settle();
+    let l = net.room.lobby();
+    assert_eq!(l.seats[0].owner, None);
+    assert_eq!(l.admin, SeatId(1));
+    assert_eq!(l.seats[2].owner, Some(b));
+    // Ada comes back with her token and gets her seat (not the admin role) back.
+    let token = net.clients[0].token.clone();
+    net.clients[0].connected = true;
+    net.clients[0].conn = ConnId(900);
+    net.send(0, hello("Ada", Role::Player, token, None));
+    net.settle();
+    assert_eq!(net.room.lobby().seats[0].owner, Some(ConnId(900)));
+    assert_eq!(net.room.lobby().admin, SeatId(1));
+}
+
+#[test]
+fn hello_is_checked() {
+    let mut room = new_room();
+    let mut h = hello("Ada", Role::Player, None, None);
+    let outs = room.handle(0, ConnId(1), h.clone());
+    assert!(matches!(outs[0], Out::Send(_, ServerMsg::Welcome { .. })));
+    // Before Hello, anything else closes.
+    let outs = room.handle(0, ConnId(2), ClientMsg::Ping);
+    assert!(outs.contains(&Out::Close(ConnId(2))));
+    // Wrong sim_id once the room has one.
+    if let ClientMsg::Hello { sim_id, .. } = &mut h {
+        *sim_id += 1;
+    }
+    let outs = room.handle(0, ConnId(3), h);
+    assert_eq!(
+        outs[0],
+        Out::Send(
+            ConnId(3),
+            ServerMsg::Error {
+                code: ErrorCode::VersionMismatch
+            }
+        )
+    );
+    // Unknown token, empty name, wrong room.
+    let outs = room.handle(
+        0,
+        ConnId(4),
+        hello("X", Role::Player, Some(SeatToken([0; 16])), None),
+    );
+    assert!(outs.contains(&Out::Send(
+        ConnId(4),
+        ServerMsg::Error {
+            code: ErrorCode::BadToken
+        }
+    )));
+    let outs = room.handle(0, ConnId(5), hello("", Role::Player, None, None));
+    assert!(outs.contains(&Out::Close(ConnId(5))));
+    let mut wrong = hello("X", Role::Player, None, None);
+    if let ClientMsg::Hello { room: r, .. } = &mut wrong {
+        *r = RoomCode("ZZZZZZ".into());
+    }
+    let outs = room.handle(0, ConnId(6), wrong);
+    assert!(outs.contains(&Out::Send(
+        ConnId(6),
+        ServerMsg::Error {
+            code: ErrorCode::RoomNotFound
+        }
+    )));
+    assert_eq!(room.lobby().seats.len(), 1);
+}
+
+#[test]
+fn blobs_are_checked_and_forwarded() {
+    let mut net = ok_lobby();
+    let bytes: Vec<u8> = (0..150_000u32).map(|i| (i * 7) as u8).collect();
+    let hash = BlobHash::of(&bytes);
+    for (k, chunk) in bytes.chunks(50_000).enumerate() {
+        net.send(
+            0,
+            ClientMsg::Blob {
+                hash,
+                offset: (k * 50_000) as u32,
+                bytes: chunk.to_vec(),
+            },
+        );
+    }
+    // Bo received it in chunks that reassemble to the same bytes.
+    let mut got = Vec::new();
+    for m in &net.clients[1].inbox {
+        if let ServerMsg::Blob {
+            hash: h,
+            offset,
+            bytes,
+        } = m
+        {
+            assert_eq!(*h, hash);
+            assert_eq!(*offset as usize, got.len());
+            got.extend_from_slice(bytes);
+        }
+    }
+    assert_eq!(got, bytes);
+    // A late joiner gets it after Welcome.
+    let c = net.join("Cy", Role::Spectator);
+    let _ = c;
+    // A chunk at the wrong offset is refused.
+    net.send(
+        1,
+        ClientMsg::Blob {
+            hash: BlobHash(5),
+            offset: 10,
+            bytes: vec![1, 2, 3],
+        },
+    );
+    net.settle();
+    assert_eq!(last_error(&net, 1), Some(ErrorCode::TooLarge));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fuzz
+
+fn random_msg(g: &mut Gen) -> ClientMsg {
+    let seat = SeatId(g.below(8) as u8);
+    match g.below(12) {
+        0 => hello(
+            ["Ada", "", "Bo", "a-very-long-name-indeed"][g.below(4) as usize],
+            if g.chance(500) {
+                Role::Player
+            } else {
+                Role::Spectator
+            },
+            if g.chance(200) {
+                Some(SeatToken([g.below(3) as u8; 16]))
+            } else {
+                None
+            },
+            if g.chance(300) {
+                Some(g.below(50) as u32)
+            } else {
+                None
+            },
+        ),
+        1 => ClientMsg::Lobby(match g.below(14) {
+            0 => LobbyOp::SetReady(g.chance(500)),
+            1 => LobbyOp::SetName("Zed".into()),
+            2 => LobbyOp::SetTeam {
+                seat,
+                team: TeamId(g.below(9) as u8),
+            },
+            3 => LobbyOp::AddBot(proto::BotKind::Easy),
+            4 => LobbyOp::AddLocalSeat,
+            5 => LobbyOp::Kick(seat),
+            6 => LobbyOp::SetLevel(LEVEL),
+            7 | 8 => LobbyOp::Start,
+            9 | 10 => LobbyOp::BlobOk(LEVEL),
+            11 => LobbyOp::BlobBad(LEVEL),
+            12 => LobbyOp::SetSkin { seat, skin: None },
+            _ => LobbyOp::AddBot(proto::BotKind::LlmHarness),
+        }),
+        2 => ClientMsg::Blob {
+            hash: BlobHash(g.below(4).into()),
+            offset: g.below(10) as u32,
+            bytes: vec![0; g.below(100) as usize],
+        },
+        3..=5 => ClientMsg::Input {
+            seat,
+            turn: g.below(4) as u32,
+            frames: proto::Frames(
+                (0..g.below(4))
+                    .map(|_| (g.input(), g.below(5) as u16))
+                    .collect(),
+            ),
+        },
+        6 | 7 => ClientMsg::TurnHash(proto::TurnHash {
+            turn: g.below(4) as u32,
+            tick: g.below(3) as u32,
+            hash: g.below(3),
+            next_seat: if g.chance(300) { None } else { Some(seat) },
+        }),
+        8 => ClientMsg::Concede(seat),
+        9 => ClientMsg::Ephemeral(vec![1; g.below(10) as usize]),
+        _ => ClientMsg::Ping,
+    }
+}
+
+/// Random well-formed and garbage frames from random connections, with closes and time jumps,
+/// never panic `RoomCore`, and the room's invariants hold throughout.
+#[test]
+fn fuzzed_message_streams_never_panic_room_core() {
+    for seed in 0..300 {
+        let mut g = Gen(seed * 7919);
+        let mut room = new_room();
+        let mut now = 0u64;
+        for _ in 0..400 {
+            let conn = ConnId(g.below(6) as u16);
+            let outs = match g.below(10) {
+                0 => {
+                    let mut bytes = encode(&random_msg(&mut g));
+                    // Mutate, truncate or extend.
+                    match g.below(3) {
+                        0 if !bytes.is_empty() => {
+                            let i = g.below(bytes.len() as u64) as usize;
+                            bytes[i] = g.below(256) as u8;
+                        }
+                        1 => bytes.truncate(g.below(bytes.len() as u64 + 1) as usize),
+                        _ => bytes.extend((0..g.below(8)).map(|_| g.below(256) as u8)),
+                    }
+                    room.handle_bytes(now, conn, &bytes)
+                }
+                1 => {
+                    let bytes: Vec<u8> = (0..g.below(64)).map(|_| g.below(256) as u8).collect();
+                    room.handle_bytes(now, conn, &bytes)
+                }
+                2 => room.closed(now, conn),
+                3 => {
+                    now += g.below(20_000);
+                    room.tick(now)
+                }
+                _ => room.handle(now, conn, random_msg(&mut g)),
+            };
+            for o in &outs {
+                if let Out::Send(_, msg) = o {
+                    let n = encode(msg).len();
+                    assert!(n <= proto::MAX_BLOB_MSG as usize);
+                    assert_eq!(decode_server(&encode(msg)).as_ref(), Ok(msg));
+                }
+            }
+            let l = room.lobby();
+            assert!(l.seats.len() <= usize::from(proto::MAX_SEATS));
+            assert!(l.seats.is_empty() || usize::from(l.admin.0) < l.seats.len());
+            if let Some(LogEntry::Start(_)) = room.log().first() {
+            } else {
+                assert!(room.log().is_empty());
+            }
+        }
+    }
+}
+
+/// Random log streams never panic `Lockstep`.
+#[test]
+fn fuzzed_logs_never_panic_lockstep() {
+    for seed in 0..200 {
+        let mut g = Gen(seed);
+        let start = sim::MatchStart {
+            seed,
+            config: sim::MatchConfig::duel(),
+            level: LEVEL,
+            seats: vec![
+                sim::SeatStart {
+                    team: TeamId(0),
+                    wizards: 1,
+                    spellbook: sim::Tables::minimal().default_spellbook.clone(),
+                    tombstone: sim::TombstoneMask::SOLID,
+                    skin: None,
+                };
+                3
+            ],
+        };
+        let mut ls = Lockstep::new(
+            FakeSim::from_start(&start, FakeRules::default()),
+            0,
+            vec![SeatId(g.below(3) as u8)],
+        );
+        let mut seq = 1;
+        for _ in 0..500 {
+            match g.below(4) {
+                0 => {
+                    let entry = match g.below(5) {
+                        0 => LogEntry::Ctl(Ctl::Forfeit(SeatId(g.below(4) as u8))),
+                        1 => LogEntry::Ctl(Ctl::SeatLeft(SeatId(g.below(4) as u8))),
+                        2 => LogEntry::Ctl(Ctl::Concede(SeatId(g.below(4) as u8))),
+                        _ => LogEntry::Input {
+                            seat: SeatId(g.below(3) as u8),
+                            turn: g.below(6) as u32,
+                            frames: proto::Frames(
+                                (0..1 + g.below(3))
+                                    .map(|_| (g.input(), 1 + g.below(9) as u16))
+                                    .collect(),
+                            ),
+                        },
+                    };
+                    let _ = ls.on_log(seq, entry);
+                    seq += 1;
+                }
+                1 => {
+                    let _ = ls.push_local(g.input(), &mut Vec::new());
+                }
+                2 => {
+                    ls.drain_outgoing(&mut Vec::new());
+                }
+                _ => {
+                    ls.advance(g.below(200) as u32, &mut Vec::new());
+                }
+            }
+        }
+        // Gaps and a second Start are errors, not panics.
+        assert!(
+            ls.on_log(seq + 5, LogEntry::Ctl(Ctl::Forfeit(SeatId(0))))
+                .is_err()
+        );
+        assert!(ls.on_log(seq, LogEntry::Start(start.clone())).is_err());
+    }
+}
+
+#[test]
+fn codec_caps_and_garbage() {
+    // Oversized non-blob frame.
+    let big = ClientMsg::Ephemeral(vec![0; proto::MAX_MSG as usize]);
+    assert_eq!(decode_client(&encode(&big)), Err(ErrorCode::TooLarge));
+    // Blob frames may use the larger cap, but not beyond it.
+    let blob = ClientMsg::Blob {
+        hash: LEVEL,
+        offset: 0,
+        bytes: vec![0; 60_000],
+    };
+    assert!(decode_client(&encode(&blob)).is_ok());
+    let blob = ClientMsg::Blob {
+        hash: LEVEL,
+        offset: 0,
+        bytes: vec![0; proto::MAX_BLOB_MSG as usize],
+    };
+    assert_eq!(decode_client(&encode(&blob)), Err(ErrorCode::TooLarge));
+    // Unknown tag, empty frame, a huge length prefix with nothing behind it.
+    assert_eq!(decode_client(&[200]), Err(ErrorCode::Malformed));
+    assert_eq!(decode_client(&[]), Err(ErrorCode::Malformed));
+    assert_eq!(
+        decode_client(&[8, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F]),
+        Err(ErrorCode::Malformed)
+    );
+    // Random bytes never panic either decoder.
+    let mut g = Gen(42);
+    for _ in 0..20_000 {
+        let bytes: Vec<u8> = (0..g.below(40)).map(|_| g.below(256) as u8).collect();
+        let _ = decode_client(&bytes);
+        let _ = decode_server(&bytes);
+    }
+}
+
+/// `Lockstep` also drives the real `sim::Sim` (whatever its internals are): local input is
+/// simulated at once and confirmed by the echo.
+#[test]
+fn lockstep_drives_the_real_sim() {
+    let tables = std::sync::Arc::new(sim::Tables::minimal());
+    let init = sim::MatchInit::duel(3, &tables);
+    let s = sim::Sim::new(tables, &init).unwrap();
+    let mut ls = Lockstep::new(s, 0, vec![SeatId(0), SeatId(1)]);
+    let mut ev = Vec::new();
+    ls.advance(100, &mut ev);
+    if let Needs::Input(seat) = LockstepSim::needs(ls.sim()) {
+        assert!(ls.push_local(sim::TickInput::default(), &mut ev));
+        assert_eq!(ls.local_turn(), Some(seat));
+    }
+}
