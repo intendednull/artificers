@@ -20,7 +20,7 @@ PM-maintained. Newest state at the top of each section.
 | C1 render spike | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | `../spellpaint-c1` / `c1-render-spike` |
 | D1 UI model + headless walker | `f16168fa-5015-4e61-86b2-06a5164d974d` | `../spellpaint-d1` / `d1-ui-model` |
 | F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | `../spellpaint-f1` / `f1-netcode` |
-| G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | `../spellpaint-g1` / `g1-audio` |
+| G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
 
@@ -57,6 +57,12 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   `Sim::remove_seat` must be legal at any tick (Ctl entries apply where the log reader meets them).
 - **Neon tuning note:** `Burn.ticks_max` is `u8` (≤ 4.25 s per cell); long smoulder must come from
   spread. Additive fix if too short: a per-tick decrement chance like `Decay.p`.
+- **G1 follow-ups:** fill `director:` in `content/audio.ron` once B1 lands (data ready in
+  `crates/audio/tests/fixtures/audio.ron`), then point the fixture test at the real file.
+  (A2) footsteps by material / hover hiss need per-tick wizard state in a SimEvent or stat.
+  (A3/G2) cast sounds layer by Delivery module: client looks up the spellbook, or `SimEvent::Cast`
+  gains `delivery`. (G2/D1) wire the director into the client and into the UI walker via NullBackend.
+  (Neon) zoom attenuation curve; whether Draw gets its own music (now plays Defeat).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
