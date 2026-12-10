@@ -247,6 +247,10 @@ const WARDROBE: ScreenLayout = ScreenLayout {
     backdrop: Backdrop::Slate,
 };
 
+/// Nodes kept in the QA snapshot for agents and walk suites but not drawn: players read the
+/// same fact from a friendlier widget (`hud.retreat.remaining_ms` → the "Retreat 2.8s" bar).
+pub const QA_ONLY: &[&str] = &["hud.retreat.remaining_ms"];
+
 const HUD: ScreenLayout = ScreenLayout {
     regions: &[
         r("world", [0.0, 0.0, 100.0, 100.0], Flow::Column, false),

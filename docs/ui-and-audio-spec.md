@@ -31,7 +31,7 @@ Picture *Noita*'s subterranean mysticism bathed in *Hellboy* / Mignola deep-ink 
 | `noir.brass` | `#B89352` | Active tab frames, antique instrument trim, wind needle |
 | `noir.brass_bright` | `#E4C07A` | Focused / hovered interactive highlight, selected wand border |
 | `noir.parchment` | `#E6DEC8` | Primary readable text, crisp pixel headers |
-| `noir.ash_text` | `#8F95A8` | Secondary labels, cooldown captions, subtle metadata |
+| `noir.ash_text` | `#9CA3B8` | Secondary labels, cooldown captions, subtle metadata (brightened from `#8F95A8` for 12 px caption contrast, P1) |
 | `noir.crimson_wax` | `#C93636` | HP damage, Overcast warning, forfeit/danger CTA, wax seals |
 | `noir.sigil_cyan` | `#46E0D8` | Mana crystal fill, active turn ring, Fly Relay primary healthy indicator |
 | `noir.acid_ok` | `#84E84B` | Ready state, validator pass, valid drop target |
