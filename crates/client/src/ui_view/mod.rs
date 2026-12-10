@@ -39,6 +39,7 @@ pub struct UiViewPlugin;
 impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HitList>()
+            .insert_resource(crate::juice::HudOwnsCallouts)
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
             .init_resource::<Synced>()
@@ -58,6 +59,9 @@ impl Plugin for UiViewPlugin {
     }
 }
 
+/// A render layer nothing in the world uses: the UI camera's (UI nodes ignore render layers).
+const UI_ONLY_LAYER: usize = 26;
+
 /// What the current tree was built from.
 #[derive(Resource, Default)]
 struct Synced {
@@ -68,8 +72,8 @@ struct Synced {
     carry_ms: f32,
 }
 
-fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
-    commands.insert_resource(Theme::load(&mut fonts));
+fn setup(mut commands: Commands, fonts: Res<crate::fonts::Fonts>) {
+    commands.insert_resource(Theme::load(&fonts));
     // The UI draws over the world camera (C2 owns order 0) without clearing it.
     commands.spawn((
         Camera2d,
@@ -79,6 +83,9 @@ fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
             ..default()
         },
         IsDefaultUiCamera,
+        // UI only: as a `Camera2d` it would also draw the world's 2D meshes and sprites at
+        // 1:1 (Neon D2 must-fix: a picture-in-picture arena copy at the screen centre).
+        bevy::camera::visibility::RenderLayers::layer(UI_ONLY_LAYER),
         // Must match C2's cameras on the same window target (sample counts must agree).
         Msaa::Off,
     ));

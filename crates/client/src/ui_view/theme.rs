@@ -4,11 +4,6 @@
 use bevy::prelude::*;
 use bevy::text::{FontSmoothing, FontSource};
 
-/// Header font: Jacquard 12, a pixel blackletter (OFL, `content/fonts/`).
-const HEADER_TTF: &[u8] = include_bytes!("../../../../content/fonts/Jacquard12-Regular.ttf");
-/// Body font: Pixelify Sans (OFL).
-const BODY_TTF: &[u8] = include_bytes!("../../../../content/fonts/PixelifySans-Variable.ttf");
-
 /// Header sizes (px) at which Jacquard 12 is pixel-crisp.
 pub const HEADER_SIZES: [f32; 3] = [24.0, 36.0, 48.0];
 /// Secondary captions: the smallest text the view draws.
@@ -50,7 +45,7 @@ pub fn hex(s: &str) -> Option<Color> {
 }
 
 impl Theme {
-    pub fn load(fonts: &mut Assets<Font>) -> Theme {
+    pub fn load(fonts: &crate::fonts::Fonts) -> Theme {
         let files = content::builtin::files();
         let set = content::load(&files).ok();
         let pres = set
@@ -95,8 +90,8 @@ impl Theme {
             cyan: tok("noir.sigil_cyan", "#46E0D8"),
             acid: tok("noir.acid_ok", "#84E84B"),
             amber: tok("noir.amber_warn", "#F0A53A"),
-            header: fonts.add(Font::from_bytes(HEADER_TTF.to_vec())),
-            body: fonts.add(Font::from_bytes(BODY_TTF.to_vec())),
+            header: fonts.head.clone(),
+            body: fonts.body.clone(),
             body_px: f32::from(size) * 2.0,
             materials,
         }
@@ -168,7 +163,7 @@ mod tests {
     #[test]
     fn theme_reads_shipped_tokens() {
         let mut fonts = Assets::<Font>::default();
-        let t = Theme::load(&mut fonts);
+        let t = Theme::load(&crate::fonts::Fonts::add(&mut fonts));
         assert_eq!(t.brass, Color::srgb_u8(0xB8, 0x93, 0x52));
         assert!(t.materials.iter().any(|(n, _)| n == "Stone"));
         assert_eq!(t.body_px, 16.0);

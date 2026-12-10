@@ -93,6 +93,7 @@ impl Plugin for GamePlugin {
         let clear = data.present.theme.color("noir.void").unwrap_or("#090A0F");
         app.insert_resource(ClearColor(hex_color(clear)))
             .insert_resource(data)
+            .init_resource::<crate::fonts::Fonts>()
             .init_resource::<SimClock>()
             .init_resource::<Actors>()
             .configure_sets(

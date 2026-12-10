@@ -57,9 +57,6 @@ const STAINS: [&str; 9] = [
 const STAIN_BURNING: usize = 2;
 const SHOCKWAVE_MS: f32 = 120.0;
 
-const PIXELIFY: &[u8] = include_bytes!("../../../content/fonts/PixelifySans-Variable.ttf");
-const JACQUARD: &[u8] = include_bytes!("../../../content/fonts/Jacquard12-Regular.ttf");
-
 /// The values Neon set in `render.ron`, for a `render.ron` without a `juice` block.
 pub fn default_juice() -> JuiceTuning {
     let s = |v: &str| v.to_string();
@@ -93,9 +90,14 @@ pub fn default_juice() -> JuiceTuning {
     }
 }
 
-/// A highlight callout (CD §5.4) for the HUD toast or audio stingers.
+/// Present when the UI view runs: its `hud.toast.callout` is the single callout renderer
+/// (fed through `HudFacts.callout`), so juice draws no world-space banner.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct HudOwnsCallouts;
+
+/// A highlight callout (CD §5.4) for the HUD toast (via `crate::play`) and audio stingers.
 #[derive(Message, Clone, Debug)]
-#[allow(dead_code)] // read by the D2 toast / G2 stingers at integration
+#[allow(dead_code)] // `at` / `self_inflicted`: for G2's stingers (backlog)
 pub struct Callout {
     pub text: &'static str,
     /// Cell position it refers to.
@@ -196,6 +198,8 @@ struct Juice {
     ramp: Vec<Color>,
     body_font: Handle<Font>,
     head_font: Handle<Font>,
+    /// The UI view's `hud.toast.callout` shows callouts; no world-space banner.
+    hud_callouts: bool,
     /// Pixels per cell the number fonts were sized for.
     font_ppc: f32,
 }
@@ -328,7 +332,12 @@ fn linear(c: Color) -> Vec3 {
     c.to_linear().to_vec3()
 }
 
-fn setup(mut commands: Commands, data: Res<GameData>, mut fonts: ResMut<Assets<Font>>) {
+fn setup(
+    mut commands: Commands,
+    data: Res<GameData>,
+    fonts: Res<crate::fonts::Fonts>,
+    hud: Option<Res<HudOwnsCallouts>>,
+) {
     let r = &data.present.render;
     let mut tones = vec![[Color::BLACK; 3]; 256];
     for m in &data.set.materials {
@@ -363,8 +372,9 @@ fn setup(mut commands: Commands, data: Res<GameData>, mut fonts: ResMut<Assets<F
         tones,
         seat_colors: r.player_colors.iter().map(|c| color_of(c)).collect(),
         ramp,
-        body_font: fonts.add(Font::from_bytes(PIXELIFY.to_vec())),
-        head_font: fonts.add(Font::from_bytes(JACQUARD.to_vec())),
+        body_font: fonts.body.clone(),
+        head_font: fonts.head.clone(),
+        hud_callouts: hud.is_some(),
         font_ppc: 0.0,
     });
 }
@@ -476,6 +486,9 @@ fn callout(
         at,
         self_inflicted,
     });
+    if j.hud_callouts {
+        return;
+    }
     let color = color_of(if self_inflicted {
         &j.tune.callout_colors.1
     } else {
@@ -1410,6 +1423,7 @@ mod tests {
             ramp: Vec::new(),
             body_font: Handle::default(),
             head_font: Handle::default(),
+            hud_callouts: false,
             font_ppc: 0.0,
         };
         j.burst(

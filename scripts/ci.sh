@@ -10,7 +10,8 @@
 #                                    the full CI at merge time
 #
 # Steps: fmt, dependency table, wasm-bindgen pin, clippy -D warnings (workspace incl. native
-# client, plus optional harness/net features), nextest + doctests on the headless crates, wasm
+# client, plus optional harness/net features), nextest + doctests on the headless crates, nextest
+# on the native client (full mode), wasm
 # client build (trunk), INV-2 cross-target determinism (native vs wasm32-wasip1 under wasmtime).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -57,6 +58,9 @@ cargo nextest run "${HEADLESS[@]}"
 cargo test --doc "${HEADLESS[@]}"
 
 if [[ -z ${CI_HEADLESS:-} ]]; then
+  step "tests (native client: view, services, local match end to end)"
+  cargo nextest run -p client
+
   step "wasm client (trunk)"
   if [[ -n ${CI_WEB_RELEASE:-} ]]; then
     trunk build --release --cargo-profile web

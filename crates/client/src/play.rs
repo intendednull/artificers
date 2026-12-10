@@ -201,8 +201,9 @@ pub struct Net {
     /// A world rebuild is needed (new match sim): the renderer re-uploads everything.
     pub generation: u64,
     pub paused: bool,
-    /// The juice callout currently shown (C3 → `HudFacts.callout`).
+    /// The juice callout currently shown (C3 → `HudFacts.callout`), and its time left.
     pub callout: Option<String>,
+    callout_ms: u32,
 }
 
 /// Drivers of a running (or just finished) match.
@@ -298,6 +299,7 @@ impl Net {
             generation: 0,
             paused: false,
             callout: None,
+            callout_ms: 0,
         };
         n.pump_until(|s| s.lobby().is_some());
         if let Some((_, blob)) = level_table().first() {
@@ -499,8 +501,18 @@ impl Net {
     }
 
     /// Advances the match by `dt_ms` of (possibly manual) time.
+    /// Shows a C3 highlight callout in `hud.toast.callout` for `ms`.
+    pub fn show_callout(&mut self, text: &str, ms: u32) {
+        self.callout = Some(text.to_owned());
+        self.callout_ms = ms;
+    }
+
     fn step(&mut self, dt_ms: u32, human: &mut HumanFrame) {
         self.now += u64::from(dt_ms);
+        self.callout_ms = self.callout_ms.saturating_sub(dt_ms);
+        if self.callout_ms == 0 {
+            self.callout = None;
+        }
         if self.m.is_none() {
             self.pump();
             return;
@@ -852,6 +864,15 @@ impl Net {
     }
 }
 
+/// A finished lobby as the rematch screen shows it: not started, humans unready.
+fn rematch_lobby(mut l: LobbyState) -> LobbyState {
+    l.started = false;
+    for s in l.seats.iter_mut().filter(|s| s.kind == SeatKind::Human) {
+        s.ready = false;
+    }
+    l
+}
+
 fn top_stain(stains: &[u8; sim::view::STATUS_KINDS]) -> Option<(StatusKind, u8)> {
     const KINDS: [StatusKind; sim::view::STATUS_KINDS] = [
         StatusKind::Wet,
@@ -930,6 +951,20 @@ impl ClientRooms {
             self.lobby = now;
         }
         out
+    }
+
+    /// Once the match has ended: the lobby as the rematch screen shows it (not started, humans
+    /// unready), remembered for [`ClientRooms::rebuild`]. `Some` the first time only.
+    fn prepare_rematch(&mut self) -> Option<LobbyState> {
+        if self.rematch.is_some()
+            || !with_net(|n| n.m.as_ref().is_some_and(|m| m.over_sent)).unwrap_or(false)
+        {
+            return None;
+        }
+        let l = rematch_lobby(self.lobby.clone()?);
+        self.rematch = Some((self.name.clone(), l.clone()));
+        self.lobby = Some(l.clone());
+        Some(l)
     }
 
     /// A finished room cannot start again (F1 backlog 3): a fresh room with the same seats.
@@ -1012,6 +1047,7 @@ impl RoomService for ClientRooms {
         if !self.local {
             return self.stub.lobby(op);
         }
+        self.prepare_rematch();
         self.rebuild();
         let before = with_net(|n| n.session.lobby().cloned()).flatten();
         with_net(|n| n.op(op));
@@ -1051,20 +1087,8 @@ impl RoomService for ClientRooms {
         if !self.local {
             return self.stub.tick();
         }
-        if self.rematch.is_none()
-            && with_net(|n| n.m.as_ref().is_some_and(|m| m.over_sent)).unwrap_or(false)
-        {
-            // Keep the last lobby (not started, humans unready) for the rematch screen.
-            if let Some(mut l) = self.lobby.clone() {
-                l.started = false;
-                for s in l.seats.iter_mut().filter(|s| s.kind == SeatKind::Human) {
-                    s.ready = false;
-                }
-                self.rematch = Some((self.name.clone(), l.clone()));
-                self.lobby = Some(l.clone());
-                return vec![UiAction::LobbyChanged(Box::new(l))];
-            }
-            return Vec::new();
+        if let Some(l) = self.prepare_rematch() {
+            return vec![UiAction::LobbyChanged(Box::new(l))];
         }
         if self.rematch.is_some() {
             return Vec::new();
@@ -1185,6 +1209,10 @@ impl SimService for ClientSim {
                 if let Some(p) = n.post_match() {
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
+                // The rematch screen's lobby, before any click can reach the finished room.
+                if let Some(l) = n.lobby_for_model() {
+                    out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
+                }
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
@@ -1216,7 +1244,8 @@ impl Plugin for PlayPlugin {
                 .in_set(ForwardInput)
                 .after(crate::game::GameSet::Input)
                 .before(crate::game::GameSet::Tick),
-        );
+        )
+        .add_systems(Update, route_callouts.after(crate::game::GameSet::Sprites));
         #[cfg(target_arch = "wasm32")]
         app.add_systems(
             bevy::prelude::Startup,
@@ -1269,6 +1298,18 @@ fn forward_input(
             .and_then(|(c, rig)| rig.screen_to_cell(c, actors.size));
         let (x, y) = cell.map_or((0, 0), |c| (c.x, c.y));
         crate::ui_view::world_click(x, y);
+    }
+}
+
+/// C3's callouts become `HudFacts.callout` (D2's `hud.toast.callout` is the one renderer).
+fn route_callouts(
+    mut callouts: bevy::prelude::MessageReader<crate::juice::Callout>,
+    _main: bevy::ecs::system::NonSendMarker,
+) {
+    // TUNE(neon): matches C3's banner time (`callout_ms`).
+    const SHOW_MS: u32 = 1_800;
+    for c in callouts.read() {
+        with_net(|n| n.show_callout(c.text, SHOW_MS));
     }
 }
 

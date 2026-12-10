@@ -9,6 +9,7 @@ mod bench;
 mod camera;
 mod churn;
 mod config;
+mod fonts;
 mod game;
 mod input;
 mod juice;

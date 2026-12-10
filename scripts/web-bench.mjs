@@ -7,6 +7,8 @@
 //   node scripts/web-bench.mjs --query 'churn=low' --shot tests/out/c1-web.png --shot-at 4 --timeout 8
 //   node scripts/web-bench.mjs --shots 'a.png@4,b.png@6.5' --actions '3:keydown:KeyD;3.5:keyup:KeyD;4:move:900,300'
 //
+//   node scripts/web-bench.mjs --script scripts/int1-duel.js --until 'INT1 DONE' --timeout 600
+//
 // --actions: `seconds:kind:arg` separated by `;`. Kinds: keydown/keyup CODE (e.g. KeyD, Space,
 // Digit2, Enter), move X,Y, down X,Y / up X,Y (left button), rdown/rup X,Y (right), wheel DY,
 // focus (give the canvas keyboard focus, as a user's first click would).
@@ -100,6 +102,13 @@ listeners.push((msg) => {
   if (msg.method === 'Runtime.consoleAPICalled') {
     const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ').replace(/%c/g, '');
     console.log(`[page] ${text}`);
+    // A --script can ask for a screenshot: console.log('web-bench:shot <path>').
+    const shot = /^web-bench:shot (\S+)/.exec(text);
+    if (shot) {
+      send('Page.captureScreenshot', { format: 'png' }, sessionId)
+        .then(({ result }) => writeFile(shot[1], Buffer.from(result.data, 'base64')))
+        .then(() => console.log(`web-bench: screenshot -> ${shot[1]}`));
+    }
     if (until && until.test(text)) finish('until');
   } else if (msg.method === 'Runtime.exceptionThrown') {
     console.log(`[page exception] ${JSON.stringify(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text)}`);
@@ -134,6 +143,17 @@ for (const step of (args.actions ?? '').split(';').filter(Boolean)) {
     }
     console.log(`web-bench: t=${at}s ${kind} ${arg}`);
   }, Number(at) * 1000);
+}
+
+// --script FILE: page-side JavaScript evaluated at --script-at seconds (default 3), e.g. a
+// bridge-driven scenario (`window.__brimstroke_ui` / `window.__brimstroke_game`).
+if (args.script) {
+  const code = await readFile(args.script, 'utf8');
+  setTimeout(async () => {
+    const r = await send('Runtime.evaluate', { expression: code, awaitPromise: false }, sessionId);
+    if (r.result?.exceptionDetails) console.log(`web-bench: script threw ${JSON.stringify(r.result.exceptionDetails.exception?.description)}`);
+    else console.log(`web-bench: script started (${args.script})`);
+  }, Number(args['script-at'] ?? 3) * 1000);
 }
 
 const shots = (args.shots ?? '').split(',').filter(Boolean).map((s) => s.split('@'));
