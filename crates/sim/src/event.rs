@@ -63,8 +63,12 @@ pub enum RejectReason {
         short_by: u8,
     },
     SwiftAlreadyUsed,
-    /// The acting wizard cannot cast this turn (e.g. polymorphed).
+    /// The acting wizard cannot cast this turn (e.g. polymorphed, or it already cast).
     CannotCast,
+    /// A [`crate::Act::Sandbox`] tool outside `MatchMode::Sandbox`.
+    NotSandbox,
+    /// A sandbox tool with an out-of-range position, material or wizard.
+    BadTarget,
 }
 
 /// A discrete happening, for particles, audio one-shots, camera, banners, the LLM event log and
@@ -139,6 +143,20 @@ pub enum SimEvent {
     SuddenDeath {
         round: u16,
     },
+    /// A grounded wizard walked another stride (every [`crate::FOOTSTEP_PX`] pixels) on `mat`.
+    Footstep {
+        wizard: WizardId,
+        mat: MatId,
+        at: Px,
+    },
+    /// An airborne wizard touched down on `mat`; `speed` is the vertical speed at contact in
+    /// [`crate::Fx`] per tick.
+    Landed {
+        wizard: WizardId,
+        mat: MatId,
+        at: Px,
+        speed: u16,
+    },
     MatchEnded {
         outcome: Outcome,
     },
@@ -163,6 +181,8 @@ pub struct TickStats {
     pub classes: [SfxStat; TickStats::CLASSES],
     /// Number of chunks the automaton stepped this tick (perf and QA telemetry).
     pub awake_chunks: u16,
+    /// Wizards applying hover thrust this tick (`count`) and their x sum (hover hiss).
+    pub hover: SfxStat,
 }
 
 impl TickStats {

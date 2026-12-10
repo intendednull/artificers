@@ -475,6 +475,8 @@ impl AudioDirector {
                 (EventKey::Knockout, Some(at.x))
             }
             SimEvent::RingOut { at, .. } => (EventKey::RingOut, Some(at.x)),
+            // Footsteps by material and landings: not voiced yet (backlog, track G).
+            SimEvent::Footstep { .. } | SimEvent::Landed { .. } => return,
             SimEvent::SuddenDeath { round } => {
                 self.sudden_death_round = Some(*round);
                 self.set_music(MusicState::SuddenDeath, 0);

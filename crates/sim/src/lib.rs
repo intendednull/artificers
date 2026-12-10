@@ -27,6 +27,7 @@ mod sim;
 mod spellbook;
 mod start;
 pub mod tables;
+pub mod view;
 
 pub use cell::{Cell, CellFlags, MatId, Phase};
 pub use config::{
@@ -40,14 +41,17 @@ pub use fixed::{Angle, FX_ONE, Fx, Px};
 pub use init::{
     Level, MatchInit, ModuleRef, SeatInit, Spellbook, TombstoneMask, UtilityId, WandRef,
 };
-pub use input::{Act, TickInput, buttons};
+pub use input::{Act, SandboxOp, TickInput, buttons};
 pub use sim::{CellViolation, DirtyRect, Sim, fixture};
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
-    validate_spellbook,
+    validate_spellbook, wand_cooldown,
 };
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, Tables};
+pub use view::{
+    BodyKind, BodyView, Facing, STATUS_KINDS, TurnView, WIZARD_H, WIZARD_W, WizardView,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +59,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
 pub const SIM_VERSION: u32 = 2;
+
+/// Pixels a grounded wizard walks per [`SimEvent::Footstep`].
+pub const FOOTSTEP_PX: u16 = 6;
 
 /// The simulation rate. Every duration in the sim is a tick count (tech D6).
 pub const TICKS_PER_SECOND: u32 = 60;

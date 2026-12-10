@@ -1,0 +1,105 @@
+//! Read views of wizards, bodies and the turn machine (tech §2.3, §5.2, §10.1).
+//!
+//! Plain copies of sim state for render, HUD, audio and the agent. Not state; never hashed.
+//! Built on demand by [`crate::Sim::wizards`], [`crate::Sim::bodies`] and [`crate::Sim::turn`].
+
+use serde::{Deserialize, Serialize};
+
+use crate::{BodyId, Fx, MatId, Outcome, Px, SeatId, TeamId, TurnPhase, WizardId};
+
+/// Wizard hitbox width in pixels (CD §1.2).
+pub const WIZARD_W: u16 = 8;
+/// Wizard hitbox height in pixels (CD §1.2).
+pub const WIZARD_H: u16 = 14;
+/// Number of stain/status kinds; [`WizardView::stains`] is indexed by
+/// `crate::tables::StatusKind as usize`.
+pub const STATUS_KINDS: usize = 9;
+
+/// Which way a wizard faces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Facing {
+    Left,
+    #[default]
+    Right,
+}
+
+/// One wizard as render, HUD and agent see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WizardView {
+    pub id: WizardId,
+    /// `None` for a sandbox training dummy.
+    pub seat: Option<SeatId>,
+    pub team: TeamId,
+    /// Centre of the 8×14 hitbox, in pixels.
+    pub pos: Px,
+    /// Velocity in [`Fx`] per tick.
+    pub vx: Fx,
+    pub vy: Fx,
+    pub facing: Facing,
+    pub hp: u16,
+    pub max_hp: u16,
+    /// `0..=100`.
+    pub mana: u8,
+    /// Hover gauge, `0..=100`.
+    pub hover: u8,
+    /// Stain gauges `0..=100`, indexed by `StatusKind as usize`.
+    pub stains: [u8; STATUS_KINDS],
+    /// Standing on a solid or powder cell.
+    pub grounded: bool,
+    /// Hover thrust applied this tick.
+    pub hovering: bool,
+    /// False after a knockout or ring-out. A wizard at 0 HP stays `alive` until `TurnResolve`.
+    pub alive: bool,
+    /// The material under the wizard's feet, when grounded.
+    pub standing_on: Option<MatId>,
+    /// Turns of cooldown left per wand (0 = ready).
+    pub cooldowns: [u8; 4],
+    /// Turns of cooldown left on the swift utility.
+    pub swift_cooldown: u8,
+}
+
+/// What kind of body this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BodyKind {
+    /// A spell projectile: `module` is the delivery module (index into `Tables::modules`).
+    Projectile { module: u8 },
+}
+
+/// One body (projectile, flask, mine, prop) as render and agent see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyView {
+    pub id: BodyId,
+    pub kind: BodyKind,
+    /// The wizard whose cast spawned it.
+    pub owner: WizardId,
+    /// In pixels.
+    pub pos: Px,
+    pub vx: Fx,
+    pub vy: Fx,
+}
+
+/// The turn machine as HUD, audio and agent see it (tech §3.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnView {
+    pub phase: TurnPhase,
+    /// Turns started so far, 0-based.
+    pub turn: u32,
+    /// 1-based; a round ends when every remaining seat has had a turn.
+    pub round: u16,
+    pub active_seat: Option<SeatId>,
+    pub active_wizard: Option<WizardId>,
+    /// Ticks left in the current phase; `None` for untimed phases (unlimited `Action`,
+    /// `Sandbox`). For `Chaos` this is the time to the hard cap.
+    pub ticks_left: Option<u32>,
+    /// Ticks spent in the current phase.
+    pub ticks_in_phase: u32,
+    /// Wind in signed percent (`-100..=100`).
+    pub wind: i8,
+    /// The active wizard cast its primary wand this turn.
+    pub cast_this_turn: bool,
+    pub swift_used: bool,
+    /// The sudden-death director is active.
+    pub sudden_death: bool,
+    /// Set once the match is over.
+    pub outcome: Option<Outcome>,
+}
