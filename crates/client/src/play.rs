@@ -83,6 +83,18 @@ fn build_catalog() -> Result<Catalog, String> {
     c.tables = data.tables.clone();
     c.presets =
         content::spellbooks(&data.set, &data.tables).map_err(|e| format!("spellbooks: {e:?}"))?;
+    // `spellbooks` compiles every def in order (or fails), so books and defs line up.
+    c.wand_names = c
+        .presets
+        .iter()
+        .zip(&data.set.spellbooks)
+        .flat_map(|(b, def)| {
+            b.wands
+                .iter()
+                .cloned()
+                .zip(def.wands.iter().map(|w| w.name.clone()))
+        })
+        .collect();
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
     c.arenas = levels
         .iter()
@@ -90,6 +102,31 @@ fn build_catalog() -> Result<Catalog, String> {
         .collect();
     c.hazards = ["Lava", "Acid"].iter().filter_map(|n| c.mat(n)).collect();
     Ok(c)
+}
+
+/// The post-match highlight line: the heaviest hand; else whoever hurt themselves most (≥ 20);
+/// else cold feet.
+fn highlight(rows: &[PostMatchRow]) -> String {
+    let landed = |r: &PostMatchRow| r.damage_dealt + r.env_damage;
+    if let Some(r) = rows
+        .iter()
+        .max_by_key(|r| landed(r))
+        .filter(|r| landed(r) > 0)
+    {
+        return format!("Heaviest Hand: {} · {} damage", r.name, landed(r));
+    }
+    rows.iter()
+        .max_by_key(|r| r.self_damage)
+        .filter(|r| r.self_damage >= 20)
+        .map_or_else(
+            || "Cold Feet: nobody landed a blow".into(),
+            |r| {
+                format!(
+                    "Own Worst Enemy: {} — {} self-damage",
+                    r.name, r.self_damage
+                )
+            },
+        )
 }
 
 fn level_doc(l: &content::LevelData) -> LevelDoc {
@@ -732,18 +769,7 @@ impl Net {
                 }
             })
             .collect();
-        let highlight = rows
-            .iter()
-            .max_by_key(|r| r.damage_dealt + r.env_damage)
-            .filter(|r| r.damage_dealt + r.env_damage > 0)
-            .map(|r| {
-                format!(
-                    "Heaviest Hand: {} · {} damage",
-                    r.name,
-                    r.damage_dealt + r.env_damage
-                )
-            })
-            .or_else(|| Some("Cold Feet: nobody landed a blow".into()));
+        let highlight = Some(highlight(&rows));
         Some(PostMatchFacts {
             outcome: ls.outcome().or(match ls.sim().needs() {
                 Needs::Finished(o) => Some(o),
@@ -1453,6 +1479,44 @@ mod tests {
     }
 
     #[test]
+    fn highlight_prefers_damage_then_self_harm_then_cold_feet() {
+        let row = |name: &str, dealt, self_damage| PostMatchRow {
+            name: name.into(),
+            team: sim::TeamId(0),
+            survived_ticks: 0,
+            damage_dealt: dealt,
+            env_damage: 0,
+            self_damage,
+            kos: 0,
+        };
+        let h = |rows: &[PostMatchRow]| highlight(rows);
+        assert_eq!(
+            h(&[row("Ash", 30, 50), row("Bo", 0, 0)]),
+            "Heaviest Hand: Ash · 30 damage"
+        );
+        assert_eq!(
+            h(&[row("Ash", 0, 124), row("Bo", 0, 20)]),
+            "Own Worst Enemy: Ash — 124 self-damage"
+        );
+        assert_eq!(
+            h(&[row("Ash", 0, 19), row("Bo", 0, 0)]),
+            "Cold Feet: nobody landed a blow"
+        );
+    }
+
+    #[test]
+    fn catalog_names_the_shipped_wands() {
+        let cat = real_catalog();
+        let ignis = cat
+            .presets
+            .iter()
+            .find(|b| b.name == "Ignis")
+            .expect("Ignis");
+        assert_eq!(cat.wand_name(&ignis.wands[0]), Some("Ember Dart"));
+        assert_eq!(cat.wand_name(&sim::WandRef(Vec::new())), None);
+    }
+
+    #[test]
     fn quick_duel_vs_easy_bot_on_each_map_reaches_a_result_and_rematches() {
         for map in 0..2 {
             let mut c = Core::with_mode(Mode::Real);
@@ -1461,6 +1525,15 @@ mod tests {
             c.tick(100);
             assert_eq!(val(&c, "hud.net.transport").as_deref(), Some("Local"));
             assert!(val(&c, "hud.wizard.0.hp").is_some());
+            // The dock names the spellbook's wands, not their delivery modules.
+            let dock = c.shell.snapshot().nodes[&QaId::parse("btn.hud.wand.0").unwrap()]
+                .label
+                .clone();
+            let named = real_catalog()
+                .wand_names
+                .iter()
+                .any(|(_, n)| dock == format!("[1] {n}"));
+            assert!(named, "dock label {dock:?}");
             let end = play_out(&mut c, 45 * 60 * 1000);
             assert!(
                 end["outcome"].is_object() || end["outcome"] == "draw",

@@ -887,3 +887,64 @@ fn preview_matches_real_flight_for_every_shipped_wand() {
     }
     assert!(checked >= 60, "checked {checked} flights");
 }
+
+/// P1: Ember Dart (Spark Bolt + Material Trail [Fire]) cast in any of 16 directions by a wizard
+/// standing at either spawn of both starter maps never sets its caster Burning within 2 s.
+#[test]
+fn ember_dart_never_burns_its_caster_on_the_starter_maps() {
+    let t = tables();
+    let ignis = book(&t, "Ignis");
+    let levels = content::builtin::levels().expect("levels decode");
+    assert!(levels.len() >= 2, "both starter maps");
+    let mut failures = Vec::new();
+    for (map, data) in &levels {
+        for spawn in 0..2u8 {
+            // Sandbox, one seat; swapping the spawns stands it at the other one.
+            let config = MatchConfig {
+                mode: MatchMode::Sandbox,
+                ..MatchConfig::duel()
+            };
+            let seats = [content::LocalSeat {
+                team: TeamId(0),
+                spellbook: ignis.clone(),
+                skin: None,
+            }];
+            let (start, blobs) =
+                content::local_start(9, config, data, &seats).expect("local start");
+            let mut init = content::resolve(&start, &blobs, &t).expect("resolve");
+            if spawn == 1 {
+                init.level.spawns.swap(0, 1);
+            }
+            let mut base = Lab {
+                t: t.clone(),
+                sim: Sim::new(t.clone(), &init).expect("valid init"),
+                ev: Vec::new(),
+                aim: 0,
+            };
+            base.act(Act::Sandbox(SandboxOp::InfiniteMana(true)));
+            base.run(60);
+            for dir in 0..16u16 {
+                let mut lab = Lab {
+                    t: t.clone(),
+                    sim: base.sim.clone(),
+                    ev: Vec::new(),
+                    aim: 0,
+                };
+                lab.cast(0, dir * 4096, 100);
+                let mut worst = 0;
+                for _ in 0..120 {
+                    lab.run(1);
+                    worst = worst.max(lab.wiz(ME).stains[StatusKind::Burning as usize]);
+                }
+                let fire = lab.damage_to(ME, DamageKind::Burn);
+                if worst > 0 || fire > 0 {
+                    failures.push(format!(
+                        "{map} spawn {spawn} aim {}: burning {worst}, fire dmg {fire}",
+                        dir * 4096
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "self-burn:\n{}", failures.join("\n"));
+}

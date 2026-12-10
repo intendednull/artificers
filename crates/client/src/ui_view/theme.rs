@@ -85,7 +85,7 @@ impl Theme {
             brass: tok("noir.brass", "#B89352"),
             brass_bright: tok("noir.brass_bright", "#E4C07A"),
             parchment: tok("noir.parchment", "#E6DEC8"),
-            ash: tok("noir.ash_text", "#8F95A8"),
+            ash: tok("noir.ash_text", "#9CA3B8"),
             crimson: tok("noir.crimson_wax", "#C93636"),
             cyan: tok("noir.sigil_cyan", "#46E0D8"),
             acid: tok("noir.acid_ok", "#84E84B"),

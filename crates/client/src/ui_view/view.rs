@@ -331,7 +331,11 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
     let mut buckets: BTreeMap<&'static str, Vec<(Placement, &QaId, &UiNode)>> = BTreeMap::new();
     for (id, n) in &snap.nodes {
         let s = id.as_str();
-        if s.starts_with("screen.") || s.starts_with("modal.") || s.starts_with("toast.") {
+        if s.starts_with("screen.")
+            || s.starts_with("modal.")
+            || s.starts_with("toast.")
+            || layout::QA_ONLY.contains(&s)
+        {
             continue;
         }
         let pl = layout::place_screen(sl, id);

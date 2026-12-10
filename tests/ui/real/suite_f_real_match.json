@@ -34,7 +34,7 @@
     {"note": "A real click on the world casts the selected wand (C2 aim at the cursor)."},
     {"do": "canvas", "id": "canvas.hud.world", "op": "click_at", "x": 300, "y": 100},
     {"wait": {"until": {"node": "hud.phase", "value": "retreat"}, "timeout_ms": 3000}},
-    {"expect": {"node": "hud.banner.turn", "value": "Retreat!"}},
+    {"expect": {"node": "hud.banner.turn", "value": "Your Turn"}},
 
     {"note": "The Easy Bot takes its turn, then it is yours again."},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Enemy Turn"}, "timeout_ms": 20000}},

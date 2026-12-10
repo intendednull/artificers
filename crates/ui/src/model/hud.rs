@@ -137,6 +137,9 @@ impl UiModel {
     fn wand_name(&self, w: u8) -> Option<String> {
         let book = self.hud_book();
         let wand = book.wands.get(usize::from(w))?;
+        if let Some(name) = self.cat.wand_name(wand) {
+            return Some(name.to_owned());
+        }
         let mods = &self.cat.tables.modules;
         let pick = wand
             .0
@@ -162,6 +165,29 @@ impl UiModel {
         }
         let me = self.hud_seat();
         me.is_some() && self.hud.facts.active_seat == me
+    }
+
+    /// "Your Turn"; an ally's or (with no seat of our own) anyone's "<Name>'s Turn"; else
+    /// "Enemy Turn". The Sandbox has no turns.
+    fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
+        if phase == Some(TurnPhase::Sandbox) {
+            return "Alchemy Lab".into();
+        }
+        if mine {
+            return "Your Turn".into();
+        }
+        let seat = |s: sim::SeatId| {
+            self.room
+                .as_ref()
+                .and_then(|r| r.lobby.seats.get(usize::from(s.0)))
+        };
+        let active = self.hud.facts.active_seat.and_then(seat);
+        let me = self.room.as_ref().and_then(|r| r.seat).and_then(seat);
+        match (active, me) {
+            (Some(a), Some(m)) if a.team != m.team => "Enemy Turn".into(),
+            (Some(a), _) if !a.name.is_empty() => format!("{}'s Turn", a.name),
+            _ => "Enemy Turn".into(),
+        }
     }
 
     fn active_mana(&self) -> (u16, u8) {
@@ -367,16 +393,10 @@ impl UiModel {
             UiNode::new(Role::Hud, "Phase").val(phase_name(phase)),
         );
         let mine = self.my_turn();
-        let banner = match phase {
-            Some(TurnPhase::Retreat) => "Retreat!",
-            Some(TurnPhase::Chaos | TurnPhase::TurnResolve) => "Resolving...",
-            Some(TurnPhase::Sandbox) => "Alchemy Lab",
-            _ if mine => "Your Turn",
-            _ => "Enemy Turn",
-        };
+        // Whose turn it is, in every phase; `hud.phase` owns the phase label.
         v.put(
             ids::HUD_BANNER_TURN,
-            UiNode::new(Role::Hud, "Turn").val(banner),
+            UiNode::new(Role::Hud, "Turn").val(self.turn_banner(phase, mine)),
         );
         let secs = f.ticks_left.map(|t| t.div_ceil(sim::TICKS_PER_SECOND));
         v.put(

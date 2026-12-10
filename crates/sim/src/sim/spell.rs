@@ -30,6 +30,7 @@ use crate::{
     Angle, BodyId, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, PreviewHit, PreviewImpact,
     Px, RejectReason, ShotPreview, SimEvent, Spellbook, Tables, WizardId,
 };
+use crate::{WIZARD_H, WIZARD_W};
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
@@ -60,6 +61,10 @@ const SPARKS: u8 = 3;
 /// Material Trail: cells per tick and per body.
 const TRAIL_PER_TICK: usize = 4;
 const TRAIL_MAX: u16 = 160;
+/// Spawn grace: no Material Trail cell, and no spark-bolt impact sparks, within this many px
+/// (Chebyshev) of the caster's hitbox, so fire, acid or ice laid at launch cannot spread or fall
+/// back into the caster.
+const TRAIL_GRACE_PX: i32 = 14;
 /// Material Brush: stream length in ticks (CD §3.3: 0.7 s), start distance from the caster's
 /// centre in px. The stream is two cells thick, so its line is `cells / 2` px long.
 const BRUSH_TICKS: u8 = 42;
@@ -653,11 +658,12 @@ impl Sim {
                 b.sparks -= 1;
                 wr.ignite.push((cx, cy));
             }
-            // The trail starts once the body is clear of its caster (no self-immolation).
+            // The trail starts once the body is well clear of its caster (no self-immolation).
             if trail_budget > 0
                 && b.armed
                 && self.cell_mat(lx, ly) == Some(MatId::AIR)
                 && (lx, ly) != (x0, y0)
+                && self.clear_of_owner(b.owner, lx, ly, TRAIL_GRACE_PX)
             {
                 trail_budget -= 1;
                 b.trail_left -= 1;
@@ -668,6 +674,21 @@ impl Sim {
         b.x = nx;
         b.y = ny;
         Step::Flying
+    }
+
+    /// `(x, y)` is at least `grace` px (Chebyshev) outside the owner's hitbox, or the owner is
+    /// gone.
+    fn clear_of_owner(&self, owner: u8, x: i32, y: i32, grace: i32) -> bool {
+        self.state
+            .wizards
+            .iter()
+            .find(|w| w.id == owner)
+            .is_none_or(|w| {
+                let (px, py) = w.px();
+                let dx = (px - x).max(x - (px + i32::from(WIZARD_W) - 1)).max(0);
+                let dy = (py - y).max(y - (py + i32::from(WIZARD_H) - 1)).max(0);
+                dx.max(dy) >= grace
+            })
     }
 
     /// A non-solid cell that fire reacts with: it burns, or it flashes (a fuel gas).
@@ -859,7 +880,13 @@ impl Sim {
         {
             self.release(m, x, y, n.cells, key);
         }
-        if n.kind == DeliveryKind::Bolt && terrain && b.sparks > 0 {
+        // A point-blank cast spark bolt fizzles at its caster's feet (no self-immolation). A
+        // trigger payload (Napalm Brush's fuse) still lights where it is set.
+        if n.kind == DeliveryKind::Bolt
+            && terrain
+            && b.sparks > 0
+            && (b.stage > 0 || self.clear_of_owner(b.owner, x, y, TRAIL_GRACE_PX))
+        {
             self.spark_burst(x, y, key);
         }
         if let Some(blast) = n.blast {
