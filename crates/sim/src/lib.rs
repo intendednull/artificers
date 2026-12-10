@@ -30,7 +30,7 @@ mod sim;
 mod spellbook;
 mod start;
 pub mod tables;
-mod trig;
+pub mod trig;
 pub mod view;
 
 pub use cell::{Cell, CellFlags, MatId, Phase};
