@@ -42,7 +42,7 @@ const OMEGA: f32 = 6.0;
 /// Look-ahead along the aim at 1× zoom, in cells.
 const LOOK_AHEAD: f32 = 40.0;
 /// Render layer of the blit sprite (the world uses the default layer 0).
-const SCREEN_LAYER: usize = 31;
+pub const SCREEN_LAYER: usize = 31;
 
 /// The cell-resolution world camera.
 #[derive(Component)]
@@ -52,9 +52,9 @@ pub struct WorldCamera;
 #[derive(Component)]
 pub struct ScreenCamera;
 
-/// The blit sprite.
+/// The blit sprite (hidden when C3's post composite draws the world instead).
 #[derive(Component)]
-struct WorldBlit;
+pub struct WorldBlit;
 
 /// The offscreen target in native headless mode (screenshots read it).
 #[derive(Resource)]
@@ -154,7 +154,8 @@ fn spawn_cameras(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<As
     commands.spawn((
         Camera2d,
         Camera {
-            order: -1,
+            // C3's post passes use −6..−4 (light) and −1 (composite into the blit's image).
+            order: -2,
             ..default()
         },
         WorldCamera,

@@ -28,7 +28,7 @@ const Z_PROJECTILE: f32 = 11.0;
 
 /// Wand tip glow per wand slot until wands carry an element colour for the client
 /// (placeholder: fire, lightning, acid, arcane).
-const WAND_TIPS: [&str; 4] = ["#FF8C24", "#7DF2FF", "#80FF33", "#D99BFF"];
+pub const WAND_TIPS: [&str; 4] = ["#FF8C24", "#7DF2FF", "#80FF33", "#D99BFF"];
 
 #[derive(Resource)]
 struct SpriteArt {

@@ -28,7 +28,7 @@ PM-maintained. Newest state at the top of each section.
 | D2 bevy_ui view + theme + browser bridge/walker | `a7715d3e-000e-44e4-b806-21a5f5e50fd0` | `../spellpaint-d2` / `d2-ui-view` |
 | A3 spell compiler + statuses + golden replays | `7c56c54c-2b8e-405b-aeb1-786f7a26ebe5` | **merged 272baf7** (handoff: `docs/handoff/a3-spells.md`) |
 | E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | **merged** (handoff: `docs/handoff/e1-agent.md`) |
-| C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | `../spellpaint-c3` / `c3-light-juice` |
+| C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | **merged 49fdcc7** (handoff: `docs/handoff/c3-light-juice.md`) |
 | G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged 2be1431** (handoff: `docs/handoff/g2-webaudio.md`) |
 | A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | `../spellpaint-a4` / `a4-sim-fixes` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
@@ -94,6 +94,18 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   metadata + second material on `CalamityProps::LavaTide`); other three calamities; burning sparks; Slimed,
   Choking, Shocked, Polymorph; `SimEvent::Cast` has no delivery kind (G2); spell-heavy benchmark.
   **After any SIM_VERSION bump, re-record the corpus:** `target/debug/sp replay record-corpus tests/replays`.
+- **Integration 1 wiring (lead's C3 review, GO):** vertical clearance between C3's top-centre callout
+  banner and D2's top HUD bar (or route callouts to `hud.toast.callout`); one shared `Fonts` resource
+  for Pixelify Sans / Jacquard 12 (C3 and D2 both embed them). Non-blocking backlog: wizard sprite
+  upgrade, element colours on wand tips/projectiles, jagged Lightning Arc, tombstones.
+- **Neon rulings on C3/G2 (STRONG GO, 2026-12-10):** keep both `hud.bar.retreat` (D2) and C3's diegetic
+  counter; later trim the feet text to "3/2/1" (amber → crimson under 1.0 s). Callouts: single owner —
+  canonical is D2's `hud.toast.callout` fed by C3's `juice::Callout` → `HudFacts.callout`, below the turn
+  ribbon, Jacquard 12 36 px, 2 px #090A0F shadow + subtle scrim; for Integration 1 C3's Text2d banner may
+  stay if D2 doesn't double-draw (nudge to ~12–14 % from top). Verify the 0.6 s aim arc shows ~8–9 dots.
+  Audio backlog: bind `SwiftCast` → "cast" (or a "swift_cast" patch); delivery-layered cast sounds; hover
+  fuel pitch; `sting_masterpiece` on ALCHEMICAL MASTERPIECE; Neon's audio.ron tuning pass (retreat_pulse
+  → 73.4 or 110 Hz, weightier Landed, ear-test UNDERGROUND_CELLS / impact levels).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).

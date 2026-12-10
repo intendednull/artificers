@@ -42,6 +42,12 @@ pub struct SimClock {
     pub ticks_last_frame: u32,
     pub sim_ns_last_frame: u64,
     events: Vec<SimEvent>,
+    /// Every event of this frame's ticks, in order (C3 juice reads it; cosmetic only).
+    pub frame_events: Vec<SimEvent>,
+    /// Render-side hitstop (C3), seconds: while positive the picture holds still (actor views
+    /// and cell uploads freeze, juice pauses) while the sim keeps ticking on schedule; the
+    /// held changes land on the first frame after. Never touches the sim or its clock.
+    pub hold: f32,
     /// Every sim tick applied this frame, in order: its stats and events (audio director,
     /// cosmetics). Cleared at the start of each frame's tick loop.
     pub frame_ticks: Vec<(sim::TickStats, Vec<SimEvent>)>,
@@ -106,6 +112,8 @@ impl Plugin for GamePlugin {
                 crate::camera::CameraPlugin,
                 crate::sprites::SpritePlugin,
                 crate::bench::BenchPlugin,
+                crate::post::PostPlugin,
+                crate::juice::JuicePlugin,
             ))
             .add_systems(Startup, setup_world)
             .add_systems(Update, tick_world.in_set(GameSet::Tick))
@@ -133,6 +141,7 @@ fn setup_world(
         h,
         chunks: usize::from(w.div_ceil(32)) * usize::from(h.div_ceil(32)),
         dirty: Vec::new(),
+        hold: false,
     });
     commands.insert_resource(source);
     commands.insert_resource(cfg.upload);
@@ -176,10 +185,13 @@ fn tick_world(
     let t0 = Instant::now();
     let clock = &mut *clock;
     clock.ticks_last_frame = 0;
+    clock.frame_events.clear();
+    let dt = time.delta_secs();
+    clock.hold = (clock.hold - dt).max(0.0);
     clock.frame_ticks.clear();
     match &mut *source {
         WorldSource::Sim { sim, .. } => {
-            clock.acc = (clock.acc + time.delta_secs()).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
+            clock.acc = (clock.acc + dt).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
             while clock.acc >= 1.0 / TICK_HZ
                 && clock.ticks_last_frame < MAX_TICKS_PER_FRAME
                 && t0.elapsed().as_millis() < TICK_SLICE_MS
@@ -197,10 +209,13 @@ fn tick_world(
                         SimEvent::InputRejected { .. }
                             | SimEvent::PhaseChanged { .. }
                             | SimEvent::Cast { .. }
+                            | SimEvent::Explosion { .. }
+                            | SimEvent::Knockout { .. }
                     ) {
                         info!("sim t{}: {e:?}", sim.tick_count());
                     }
                 }
+                clock.frame_events.extend_from_slice(&clock.events);
                 clock.frame_ticks.push((*sim.stats(), clock.events.clone()));
                 clock.acc -= 1.0 / TICK_HZ;
                 clock.ticks_last_frame += 1;
@@ -212,15 +227,20 @@ fn tick_world(
         }
     }
     source.drain_render_dirty(&mut feed.dirty);
+    feed.hold = clock.hold > 0.0;
     clock.sim_ns_last_frame = t0.elapsed().as_nanos() as u64;
 }
 
 fn refresh_actors(
+    clock: Res<SimClock>,
     source: Res<WorldSource>,
     keys: Res<ButtonInput<KeyCode>>,
     gate: Res<crate::input::InputGate>,
     mut actors: ResMut<Actors>,
 ) {
+    if clock.hold > 0.0 && !actors.wizards.is_empty() {
+        return; // C3 hitstop: hold the views still.
+    }
     actors.size = source.size();
     actors.wizards = source.wizards();
     actors.bodies = source.bodies();

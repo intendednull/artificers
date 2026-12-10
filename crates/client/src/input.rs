@@ -204,6 +204,7 @@ fn scripted_cast(
     *done = true;
     input.aim_dir = Vec2::from_angle(cfg.aim_deg.to_radians());
     input.aim = angle_of(input.aim_dir);
+    input.wand = cfg.cast_wand;
     input.pending = Some(Act::Cast {
         wand: input.wand,
         power: 85,

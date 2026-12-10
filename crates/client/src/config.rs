@@ -20,6 +20,16 @@
 //! | `shot_at` | seconds before the screenshot | `2` |
 //! | `cast_at` | seconds: queue a full-ish cast of wand 1 for the active seat (headless shots) | none |
 //! | `aim_deg` | aim for `cast_at`, degrees (0 right, 90 up) | `45` |
+//! | `cast_wand` | wand slot `0`–`3` for `cast_at` | `0` |
+//! | `fx` | `0`: every C3 effect off (the C2 picture, for QA and low-end machines) | `1` |
+//! | `light` | `0`, `1`: emissive light + bloom pass (C3) | `1` |
+//! | `rain` | `0`, `1`: skyline-masked noir rain | `1` |
+//! | `vignette` | `0`, `1`: corner vignette | `1` |
+//! | `grain` | `0`, `1`: film grain (the Settings grain toggle) | `1` |
+//! | `juice` | `0`, `1`: particles, damage numbers, callouts, retreat countdown | `1` |
+//! | `shake` | `0`, `50`, `100` (percent; `1` = 100): trauma screen shake (motion setting) | `100` |
+//! | `hitstop` | `0`, `1`: 25–45 ms render-side hitstop on heavy hits | `1` |
+//! | `flash` | `0`: reduced flash (caps explosion/lightning light, a11y) | `1` |
 
 use bevy::prelude::*;
 
@@ -43,6 +53,50 @@ pub struct Config {
     pub shot_at: f32,
     pub cast_at: Option<f32>,
     pub aim_deg: f32,
+    pub cast_wand: u8,
+    pub fx: Fx,
+}
+
+/// C3 effect switches. Each defaults on; `fx=0` turns them all off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fx {
+    pub light: bool,
+    pub rain: bool,
+    pub vignette: bool,
+    pub grain: bool,
+    pub juice: bool,
+    /// Shake scale `0..=1` (the 0/50/100 % setting).
+    pub shake: f32,
+    pub hitstop: bool,
+    /// Reduced-flash setting.
+    pub reduced_flash: bool,
+}
+
+impl Fx {
+    pub const ON: Fx = Fx {
+        light: true,
+        rain: true,
+        vignette: true,
+        grain: true,
+        juice: true,
+        shake: 1.0,
+        hitstop: true,
+        reduced_flash: false,
+    };
+    pub const OFF: Fx = Fx {
+        light: false,
+        rain: false,
+        vignette: false,
+        grain: false,
+        juice: false,
+        shake: 0.0,
+        hitstop: false,
+        reduced_flash: false,
+    };
+    /// Whether the post composite replaces the plain C2 blit.
+    pub fn post(self) -> bool {
+        self.light || self.rain || self.vignette || self.grain
+    }
 }
 
 impl Config {
@@ -63,6 +117,8 @@ impl Config {
             shot_at: 2.0,
             cast_at: None,
             aim_deg: 45.0,
+            cast_wand: 0,
+            fx: Fx::ON,
         };
         let on = |v: &str| v != "0";
         for (k, v) in options() {
@@ -82,6 +138,26 @@ impl Config {
                 "shot_at" => c.shot_at = v.parse().unwrap_or(c.shot_at),
                 "cast_at" => c.cast_at = v.parse().ok(),
                 "aim_deg" => c.aim_deg = v.parse().unwrap_or(c.aim_deg),
+                "cast_wand" => c.cast_wand = v.parse::<u8>().unwrap_or(0).min(3),
+                "fx" => {
+                    let keep = c.fx;
+                    c.fx = if on(&v) { keep } else { Fx::OFF };
+                }
+                "light" => c.fx.light = on(&v),
+                "rain" => c.fx.rain = on(&v),
+                "vignette" => c.fx.vignette = on(&v),
+                "grain" => c.fx.grain = on(&v),
+                "juice" => c.fx.juice = on(&v),
+                "shake" => {
+                    let pct: f32 = v.parse().unwrap_or(100.0);
+                    c.fx.shake = if pct == 1.0 {
+                        1.0
+                    } else {
+                        (pct / 100.0).clamp(0.0, 1.0)
+                    };
+                }
+                "flash" => c.fx.reduced_flash = !on(&v),
+                "hitstop" => c.fx.hitstop = on(&v),
                 _ => warn!("unknown option {k}={v}"),
             }
         }
