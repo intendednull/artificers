@@ -6,9 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::Sim;
-use super::actors::{
-    HOVER_FULL, MAX_BODIES, NO_SEAT, REST_SPEED, Shot, Wizard, damage, decay_stains,
-};
+use super::actors::{HOVER_FULL, MAX_BODIES, NO_SEAT, REST_SPEED, Wizard};
+use super::spell::Origin;
+use super::status;
 use crate::rng::rng;
 use crate::spellbook::{validate_spellbook, wand_cooldown};
 use crate::tables::{CalamityProps, StatusKind};
@@ -170,7 +170,7 @@ impl Sim {
     /// grounded (or floating in a liquid) and below rest speed. Ambient CA activity does not
     /// count.
     fn quiescent(&self) -> bool {
-        self.state.bodies.is_empty()
+        !self.state.bodies.iter().any(|b| b.live())
             && self.state.effects.is_empty()
             && self.state.wizards.iter().filter(|w| w.alive).all(|w| {
                 w.grounded && w.vx.abs() < REST_SPEED && w.vy.abs() < REST_SPEED
@@ -242,6 +242,7 @@ impl Sim {
             self.draw_wind(out);
         }
         let infinite = self.state.turn.infinite_mana;
+        let tables = self.tables.clone();
         if let Some(i) = self.active_index() {
             let w = &mut self.state.wizards[i];
             w.mana = if infinite {
@@ -250,7 +251,7 @@ impl Sim {
                 w.mana.saturating_add(MANA_REGEN).min(MANA_MAX)
             };
             w.hover = HOVER_FULL;
-            decay_stains(w, out);
+            status::turn_start(&tables, w, out);
         }
         self.enter(TurnPhase::TurnIntro, out);
         let t = &self.state.turn;
@@ -360,6 +361,7 @@ impl Sim {
         // The active wizard's cooldowns tick at the end of its own turn, except the wand it
         // just cast (so a 1-turn cooldown skips exactly one turn).
         let (cast, cast_wand) = (self.state.turn.cast, self.state.turn.cast_wand);
+        let swift_used = self.state.turn.swift_used;
         if let Some(i) = self.active_index() {
             let w = &mut self.state.wizards[i];
             for (k, cd) in w.cooldowns.iter_mut().enumerate() {
@@ -367,7 +369,9 @@ impl Sim {
                     *cd = cd.saturating_sub(1);
                 }
             }
-            w.swift_cd = w.swift_cd.saturating_sub(1);
+            if !swift_used {
+                w.swift_cd = w.swift_cd.saturating_sub(1);
+            }
         }
         self.resolve_deaths(out);
         let removed = self.state.turn.removed;
@@ -508,10 +512,14 @@ impl Sim {
                 TurnPhase::Retreat => self.enter(TurnPhase::Chaos, out),
                 _ => {}
             },
-            Act::Swift { .. } => {
-                // Swift utilities are A3's.
-                reject(out, RejectReason::CannotCast);
-            }
+            Act::Swift { power } => match phase {
+                TurnPhase::Action | TurnPhase::Sandbox => {
+                    if let Err(r) = self.swift(power, input.aim, out) {
+                        reject(out, r);
+                    }
+                }
+                _ => reject(out, RejectReason::CannotCast),
+            },
             Act::Cast {
                 wand,
                 power,
@@ -563,8 +571,7 @@ impl Sim {
         };
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadWand)?;
         let cost = costs[usize::from(wand)];
-        let shot = Shot::compile(&self.tables, &book.wands[usize::from(wand)].0)
-            .ok_or(RejectReason::BadWand)?;
+        let node = self.root_node(&w, wand).ok_or(RejectReason::BadWand)?;
         let infinite = self.state.turn.infinite_mana;
         let cd = w.cooldowns[usize::from(wand)];
         if cd > 0 && !infinite {
@@ -590,7 +597,7 @@ impl Sim {
             }
             if backfire {
                 w.mana = 0;
-                damage(w, OVERCAST_DAMAGE, DamageKind::Backfire, out);
+                status::hurt(&self.tables, w, OVERCAST_DAMAGE, DamageKind::Backfire, out);
                 w.stains[StatusKind::Burning as usize] = 100;
                 let r = rng(self.state.seed, self.state.tick, 0, 0, STREAM_WOBBLE);
                 let off = (r % (2 * OVERCAST_WOBBLE + 1)) as i32 - OVERCAST_WOBBLE as i32;
@@ -604,7 +611,16 @@ impl Sim {
             power,
             overcast: backfire,
         });
-        self.spawn_shot(wi, shot, aim, power, out);
+        let c = w.centre();
+        let origin = Origin {
+            owner: w.id,
+            book: w.seat,
+            wand,
+            x: c.x,
+            y: c.y,
+        };
+        let dir = (crate::trig::cos(aim), -crate::trig::sin(aim));
+        self.launch(origin, 0, &node, dir, power, out);
         Ok(())
     }
 

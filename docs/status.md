@@ -18,7 +18,7 @@ PM-maintained. Newest state at the top of each section.
 | A1 sim grid + CA | `55340b0a-0011-444b-bdf5-39ee8d3be1ef` | **merged 24e70f5** (handoff: `docs/handoff/a1-sim-ca.md`) |
 | B1 content + RON | `752fcbb9-84b3-43f7-884e-85173903bb0b` | **merged 2a67994** (handoff: `docs/handoff/b1-content.md`) |
 | C1 render spike | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | **merged 45adfbd** |
-| C2 world pass + client shell | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | `../spellpaint-c2` / `c2-world-pass` |
+| C2 world pass + client shell | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | **merged 679184b** (handoff: `docs/handoff/c2-world-pass.md`) |
 | D1 UI model + headless walker | `f16168fa-5015-4e61-86b2-06a5164d974d` | **merged e1ba6d9** (handoff: `docs/handoff/d1-ui-model.md`) |
 | F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | **merged cc551d4** (handoff: `docs/handoff/f1-netcode.md`) |
 | A2 wizards + turn machine | `1d25b8d5-3913-45f1-97d6-f39b0868d365` | **merged** (handoff: `docs/handoff/a2-wizards-turns.md`) |
@@ -26,8 +26,10 @@ PM-maintained. Newest state at the top of each section.
 | B2 UGC codecs + resolve + starter maps | `64f907db-bd91-49c9-be12-8ddc747c9a02` | **merged** (handoff: `docs/handoff/b2-ugc-codecs.md`) |
 | G1b audio.ron director data | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged cb219a4** |
 | D2 bevy_ui view + theme + browser bridge/walker | `a7715d3e-000e-44e4-b806-21a5f5e50fd0` | `../spellpaint-d2` / `d2-ui-view` |
-| A3 spell compiler + statuses + golden replays | `7c56c54c-2b8e-405b-aeb1-786f7a26ebe5` | `../spellpaint-a3` / `a3-spells` |
-| E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | `../spellpaint-e1` / `e1-agent` |
+| A3 spell compiler + statuses + golden replays | `7c56c54c-2b8e-405b-aeb1-786f7a26ebe5` | **merged 272baf7** (handoff: `docs/handoff/a3-spells.md`) |
+| E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | merged; fixing seat-0-never-casts bot bug on `e1-agent` (handoff: `docs/handoff/e1-agent.md`) |
+| C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | `../spellpaint-c3` / `c3-light-juice` |
+| G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | `../spellpaint-g2` / `g2-webaudio` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -87,6 +89,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - **Playtest watch (Neon):** Gallows Bridges inner-spire crates (x 124..132 / 380..388) sit exactly where
   the outer bridge meets the inner spire, so walking off the bridge meets a 10 px wall (hover, burn or blast
   it). Keep or shift at first playtest.
+- **A3 follow-ups:** tombstones (Tables tombstone material + `BodyKind::Tombstone`); Acid tide (B2 `tide`
+  metadata + second material on `CalamityProps::LavaTide`); other three calamities; burning sparks; Slimed,
+  Choking, Shocked, Polymorph; `SimEvent::Cast` has no delivery kind (G2); spell-heavy benchmark.
+  **After any SIM_VERSION bump, re-record the corpus:** `target/debug/sp replay record-corpus tests/replays`.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).

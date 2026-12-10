@@ -1,0 +1,349 @@
+//! Heuristic bots (UA §3.4 `Easy Bot` / `Tactical Bot`). Each returns a [`TurnPlan`] at the start
+//! of its `Action` phase, which a [`crate::Controller`] then runs like any agent's plan, so bots use
+//! the one input path (tech §5.1). Deterministic given the match seed: all noise comes from
+//! `sim::rng::rng(seed, turn, wizard, ..)`.
+//!
+//! - **Easy:** a random affordable wand, the angle/power whose previewed impact lands closest to
+//!   the nearest enemy, then ±6° and ±12 % of noise. Flees after casting.
+//! - **Tactical:** every affordable wand × 46 angles × 6 powers through the aim preview, scored by
+//!   estimated blast and hit damage to enemies minus twice the damage to itself (and allies);
+//!   the best four are replayed on a cloned sim through the end of the turn and the best real
+//!   outcome is cast. Passes when every option hurts itself more than its enemies.
+
+use sim::{Needs, PreviewHit, PreviewImpact, SeatId, Sim, TickInput, WizardId, WizardView};
+
+use crate::action::{Retreat, Step, TurnPlan, check_cast};
+use crate::aim::{ShotParams, shot_preview};
+use crate::world::dist;
+use crate::{Controller, MatchInfo, angle_from_decideg};
+
+/// Preview horizon for bots: 5 s of flight.
+const HORIZON: u16 = 300;
+/// Ticks a verification replay may run before giving up (a turn is ~1 700 at most).
+const VERIFY_TICKS: u32 = 2_400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotKind {
+    Easy,
+    Tactical,
+}
+
+impl BotKind {
+    pub fn parse(s: &str) -> Option<BotKind> {
+        match s {
+            "easy" => Some(BotKind::Easy),
+            "tactical" => Some(BotKind::Tactical),
+            _ => None,
+        }
+    }
+}
+
+/// A bot seat.
+#[derive(Clone, Copy, Debug)]
+pub struct Bot {
+    pub kind: BotKind,
+    pub seat: SeatId,
+}
+
+/// One aim option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Candidate {
+    wand: u8,
+    /// Tenths of a degree.
+    aim: i32,
+    power: u8,
+    /// Heuristic score (higher is better).
+    score: i32,
+}
+
+impl Bot {
+    pub fn new(kind: BotKind, seat: SeatId) -> Bot {
+        Bot { kind, seat }
+    }
+
+    /// The plan for the current `Action` phase of this bot's seat.
+    pub fn plan(&self, sim: &Sim, info: &MatchInfo) -> TurnPlan {
+        let pass = TurnPlan {
+            steps: vec![Step::EndTurn],
+        };
+        let t = sim.turn();
+        let Some(me) = t
+            .active_wizard
+            .and_then(|id| sim.wizards().into_iter().find(|w| w.id == id))
+        else {
+            return pass;
+        };
+        let cands = candidates(sim, info, &me, self.kind);
+        let chosen = match self.kind {
+            BotKind::Easy => easy(sim, info, &me, &cands),
+            BotKind::Tactical => tactical(sim, info, self.seat, &cands),
+        };
+        match chosen {
+            Some(c) => TurnPlan {
+                steps: vec![Step::Cast {
+                    wand: c.wand,
+                    aim: c.aim,
+                    power: c.power,
+                    overcast: false,
+                    retreat: Retreat::Flee,
+                }],
+            },
+            None => pass,
+        }
+    }
+}
+
+fn rand(info: &MatchInfo, sim: &Sim, me: &WizardView, stream: u8) -> u32 {
+    sim::rng::rng(
+        info.seed ^ 0xB07_B07,
+        sim.turn().turn,
+        u16::from(me.id.0),
+        0,
+        stream,
+    )
+}
+
+fn enemies(sim: &Sim, me: &WizardView) -> Vec<WizardView> {
+    sim.wizards()
+        .into_iter()
+        .filter(|w| w.alive && w.hp > 0 && w.team != me.team)
+        .collect()
+}
+
+/// Estimated HP loss of `w` from a shot ending at `end`.
+fn estimate(sim: &Sim, shot: &ShotParams, end: Option<PreviewImpact>, w: &WizardView) -> i32 {
+    let mut dmg = 0;
+    if let Some(PreviewImpact {
+        hit: PreviewHit::Wizard(id),
+        ..
+    }) = end
+        && id == w.id
+    {
+        dmg += i32::from(shot.damage);
+    }
+    if let (Some(at), Some(b)) = (
+        landing(end),
+        shot.blast
+            .and_then(|b| sim.tables().blasts.get(usize::from(b))),
+    ) {
+        let reach = i32::from(b.radius.min(64)) + 8;
+        let d = dist(w.pos.x - at.x, w.pos.y - at.y);
+        if d < reach {
+            dmg += (i32::from(b.damage) * (reach - d) + reach - 1) / reach;
+        }
+    }
+    dmg.min(i32::from(w.hp))
+}
+
+/// Where a previewed shot takes effect (not when it leaves the map or is still flying).
+fn landing(end: Option<PreviewImpact>) -> Option<sim::Px> {
+    end.filter(|i| i.hit != PreviewHit::OutOfBounds)
+        .map(|i| i.at)
+}
+
+/// Every affordable wand × a grid of angles and powers, scored by the heuristic.
+fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Vec<Candidate> {
+    let foes = enemies(sim, me);
+    let Some(target) = foes
+        .iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))
+        .copied()
+    else {
+        return Vec::new();
+    };
+    let side = if target.pos.x >= me.pos.x { 1 } else { -1 };
+    let mut pv = sim::ShotPreview::default();
+    let book = me
+        .seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&sim.tables().default_spellbook);
+    let all = sim.wizards();
+    let (angles, powers): (Vec<i32>, &[u8]) = match kind {
+        // Toward the nearest enemy only.
+        BotKind::Easy => (
+            (0..=17)
+                .map(|k| if side > 0 { 50 * k } else { 1800 - 50 * k })
+                .collect(),
+            &[45, 60, 75, 90, 100],
+        ),
+        // Both sides, so a bank shot or an overhead lob can win.
+        BotKind::Tactical => (
+            (0..=22).flat_map(|k| [40 * k, 1800 - 40 * k]).collect(),
+            &[35, 50, 65, 80, 90, 100],
+        ),
+    };
+    let mut out = Vec::new();
+    for wand in 0..4u8 {
+        if check_cast(sim, info, me.id, wand, false).is_err() {
+            continue;
+        }
+        let Some(shot) = ShotParams::of_wand(sim.tables(), &book.wands[usize::from(wand)].0) else {
+            continue;
+        };
+        for &aim in &angles {
+            for &power in powers {
+                let aim_a = angle_from_decideg(aim);
+                if shot_preview(sim, info, me.id, wand, aim_a, power, HORIZON, &mut pv).is_err() {
+                    continue;
+                }
+                let end = pv.impact;
+                let score = match kind {
+                    BotKind::Easy => match landing(end) {
+                        Some(at) => -dist(at.x - target.pos.x, at.y - target.pos.y),
+                        None => i32::MIN / 2,
+                    },
+                    BotKind::Tactical => {
+                        let mut s = 0;
+                        for w in all.iter().filter(|w| w.alive && w.hp > 0) {
+                            let d = estimate(sim, &shot, end, w);
+                            if w.id == me.id {
+                                s -= 2 * d;
+                            } else if w.team == me.team {
+                                s -= 3 * d / 2;
+                            } else {
+                                s += 10 * d / 9;
+                                if d >= i32::from(w.hp) {
+                                    s += 40;
+                                }
+                            }
+                        }
+                        // Tie-break towards landing near an enemy (materials, knockback).
+                        match landing(end) {
+                            Some(at) => {
+                                let near = foes
+                                    .iter()
+                                    .map(|w| dist(at.x - w.pos.x, at.y - w.pos.y))
+                                    .min()
+                                    .unwrap_or(999);
+                                s * 16 + (80 - near).max(0) / 4
+                            }
+                            None => i32::MIN / 2,
+                        }
+                    }
+                };
+                out.push(Candidate {
+                    wand,
+                    aim,
+                    power,
+                    score,
+                });
+            }
+        }
+    }
+    // Best first; ties by wand, angle, power for determinism.
+    out.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then(a.wand.cmp(&b.wand))
+            .then(a.aim.cmp(&b.aim))
+            .then(a.power.cmp(&b.power))
+    });
+    out
+}
+
+fn easy(sim: &Sim, info: &MatchInfo, me: &WizardView, cands: &[Candidate]) -> Option<Candidate> {
+    let mut wands: Vec<u8> = cands.iter().map(|c| c.wand).collect();
+    wands.sort_unstable();
+    wands.dedup();
+    if wands.is_empty() {
+        return None;
+    }
+    let wand = wands[(rand(info, sim, me, 1) as usize) % wands.len()];
+    let best = cands.iter().find(|c| c.wand == wand)?;
+    let n_aim = (rand(info, sim, me, 2) % 121) as i32 - 60; // ±6.0°
+    let n_pow = (rand(info, sim, me, 3) % 25) as i32 - 12; // ±12 %
+    Some(Candidate {
+        aim: best.aim + n_aim,
+        power: (i32::from(best.power) + n_pow).clamp(20, 100) as u8, // clamped
+        ..*best
+    })
+}
+
+/// Real outcome of casting `c` now, replayed on a clone through the end of the turn: enemy HP
+/// lost (plus 60 per knockout) minus twice own HP lost (plus 200 for a self-knockout) minus
+/// 1.5× ally HP lost.
+fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: &Candidate) -> i32 {
+    let mut s = sim.clone();
+    let before = s.wizards();
+    let me = s.turn().active_wizard;
+    let turn = s.turn().turn;
+    let mut ctl = Controller::new(seat);
+    ctl.set_plan(
+        &s,
+        &TurnPlan {
+            steps: vec![Step::Cast {
+                wand: c.wand,
+                aim: c.aim,
+                power: c.power,
+                overcast: false,
+                retreat: Retreat::Flee,
+            }],
+        },
+    );
+    let mut ev = Vec::new();
+    for _ in 0..VERIFY_TICKS {
+        if s.turn().turn != turn {
+            break;
+        }
+        let input = match s.needs() {
+            Needs::Input(x) if x == seat => ctl.input(&s, info),
+            Needs::Finished(_) => break,
+            _ => TickInput::default(),
+        };
+        s.tick(input, &mut ev);
+        ev.clear();
+    }
+    let after = s.wizards();
+    let my_team = before.iter().find(|w| Some(w.id) == me).map(|w| w.team);
+    let mut score = 0;
+    for (b, a) in before.iter().zip(&after) {
+        if !b.alive || b.hp == 0 {
+            continue;
+        }
+        let lost = i32::from(b.hp) - i32::from(if a.alive { a.hp } else { 0 });
+        let ko = !a.alive || a.hp == 0;
+        if Some(b.id) == me {
+            score -= 2 * lost + if ko { 200 } else { 0 };
+        } else if Some(b.team) == my_team {
+            score -= 3 * lost / 2;
+        } else {
+            score += lost + if ko { 60 } else { 0 };
+        }
+    }
+    score
+}
+
+fn tactical(sim: &Sim, info: &MatchInfo, seat: SeatId, cands: &[Candidate]) -> Option<Candidate> {
+    let mut shortlist: Vec<Candidate> = Vec::new();
+    for c in cands {
+        if shortlist.len() >= 4 {
+            break;
+        }
+        // Distinct enough from what is already on the list.
+        if shortlist.iter().all(|s| {
+            s.wand != c.wand || (s.aim - c.aim).abs() > 60 || s.power.abs_diff(c.power) > 10
+        }) {
+            shortlist.push(*c);
+        }
+    }
+    let mut best: Option<(i32, Candidate)> = None;
+    for c in shortlist {
+        let v = verify(sim, info, seat, &c);
+        if best.is_none_or(|(bv, _)| v > bv) {
+            best = Some((v, c));
+        }
+    }
+    match best {
+        // Never knowingly hurt itself more than its enemies.
+        Some((v, c)) if v >= 0 => Some(c),
+        _ => None,
+    }
+}
+
+/// The wizard a bot plays this turn, if it is the bot's turn.
+pub fn active_for(sim: &Sim, seat: SeatId) -> Option<WizardId> {
+    let t = sim.turn();
+    (t.active_seat == Some(seat))
+        .then_some(t.active_wizard)
+        .flatten()
+}
