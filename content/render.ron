@@ -21,7 +21,10 @@ Render(
     speed: 220.0,               // TUNE(neon) px/s
     angle_deg: 12.0,            // TUNE(neon) "diagonal rain"
     color: "#8F95A8",           // TUNE(neon) (noir.ash_text)
-    alpha_pct: 35,              // TUNE(neon)
+    alpha_pct: 35,              // TUNE(neon) single-layer fallback
+    wind_deg: 10.0,             // Neon C3: up to +-10 deg from wind
+    layers: [(len: (6, 10), alpha_pct: 28), (len: (4, 6), alpha_pct: 14)],  // fg, bg
+    splash_pct: 40,             // 1 px splash ticks on exposed roofs
   ),
   // Neon's C1 review (2026-12-10):
   occlusion_steps: [(2, 12), (5, 24), (10, 35)],  // depth to nearest exposed cell: 2-4 px -12 %, 5-9 -24 %, >=10 -35 %
@@ -29,4 +32,48 @@ Render(
   warm_rim: Some((pct: 12, tint: "#E4C07A", tint_pct: 15, with: [Wood, Dirt])),
   wet_sheen_tints: [(Oil, "#38284D")],             // faint violet next to Oil
   backdrop: Some((zenith: "#0A0C12", mid: "#141824", horizon: "#1B2030")),  // 8-18 % luminance, never > 20 %
+  // Neon's C3 list (2026-12-10):
+  lighting: Some((
+    gain: 2.2,                  // TUNE(neon) light on albedo
+    flicker_pct: 8,             // Fire/Lava/Ember +-8 %
+    wand_tip: (10, 0.55),
+    eyes: (4, 0.35),
+    projectile: (12, 18, 0.85),
+    explosion: (36, 48),
+    explosion_frames: 10,
+    reduced_flash_max: 0.45,
+    vignette_radius_pct: (65, 100),
+  )),
+  juice: Some((
+    trauma_decay: 2.4,
+    shake_px: 6.0,              // offset = trauma^2 x 6 sim px, pixel-aligned, no rotation
+    kick_impact: 0.18,
+    kick_bomb: 0.45,
+    kick_chain: 0.25,
+    kick_knockout: 0.55,
+    kick_sudden_death: 0.30,
+    bomb_radius: 12,            // TUNE(neon) blasts this big kick as a bomb
+    hitstop_ms: (25, 45),
+    particle_cap: 512,
+    embers: (12, 24),
+    ember_ramp: ["#FFD059", "#FF6A1A", "#2B2E3B"],
+    number_px: 13,
+    number_rise_px: 16,
+    number_ms: 900,
+    number_batch_ms: 250,
+    number_colors: [
+      ("Impact", "#E6DEC8"), ("Blast", "#E6DEC8"), ("Burn", "#FF8C24"), ("Corrode", "#80FF33"),
+      ("Shock", "#7DF2FF"), ("Choke", "#5EDB4F"), ("Fall", "#F0A53A"), ("Self", "#C93636"),
+      ("Backfire", "#C93636"),
+    ],
+    callout_px: 36,
+    callout_ms: 1800,
+    callout_colors: ("#E4C07A", "#C93636"),
+    masterpiece_dmg: 45,
+    arc_ms: 600,
+    arc_every: 4,
+    arc_color: "#E4C07A",
+    arc_overcast_color: "#C93636",
+    arc_scatter_deg: 15,
+  )),
 )
