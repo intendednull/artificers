@@ -66,12 +66,14 @@ const SALT_BLAST: u64 = 0x424C_4153_5400_0000;
 /// land (Phase 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Effect {
-    /// `impulse_pct` scales the knockback to wizards and bodies (a cast's `ImpulsePct`).
+    /// `impulse_pct` scales the knockback to wizards and bodies (a cast's `ImpulsePct`),
+    /// `crater_pct` the crater radius (`CraterPct`).
     Explode {
         x: u16,
         y: u16,
         blast: u8,
         impulse_pct: u16,
+        crater_pct: u16,
     },
     Conduct {
         x: u16,
@@ -207,7 +209,13 @@ fn roll(p: u16, r16: u64) -> bool {
 }
 
 /// Value in `lo..=hi` (either order) from `r`.
-fn in_range(lo: u8, hi: u8, r: u64) -> u8 {
+/// A blast radius scaled by a cast's `CraterPct`, capped at [`BLAST_RADIUS_CAP`].
+pub(super) fn scaled_radius(radius: u16, crater_pct: u16) -> u16 {
+    let r = u32::from(radius) * u32::from(crater_pct) / 100;
+    u16::try_from(r).unwrap_or(u16::MAX).min(BLAST_RADIUS_CAP)
+}
+
+pub(super) fn in_range(lo: u8, hi: u8, r: u64) -> u8 {
     let (lo, hi) = (lo.min(hi), lo.max(hi));
     let span = u64::from(hi - lo) + 1;
     lo + (r % span) as u8 // < span <= 256
@@ -648,6 +656,7 @@ impl Sim {
                     y,
                     blast,
                     impulse_pct: 100,
+                    crater_pct: 100,
                 });
             }
             // A charge never re-seeds a flood: only a real current source (an Electricity cell)
@@ -710,7 +719,7 @@ impl Sim {
         c
     }
 
-    fn apply_flag(&self, t: &Tables, c: &mut Cell, op: FlagOp, r: u64) {
+    pub(super) fn apply_flag(&self, t: &Tables, c: &mut Cell, op: FlagOp, r: u64) {
         let info = self.info(c.mat);
         match op {
             FlagOp::Set(f) => {
@@ -886,9 +895,10 @@ impl Sim {
                     y,
                     blast,
                     impulse_pct,
+                    crater_pct,
                 } => {
-                    self.explode(&tables, x, y, blast, out);
-                    self.blast_actors(&tables, x, y, blast, impulse_pct, out);
+                    self.explode(&tables, x, y, blast, crater_pct, out);
+                    self.blast_actors(x, y, blast, impulse_pct, crater_pct, out);
                 }
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
             }
@@ -898,12 +908,21 @@ impl Sim {
     /// Carves a crater: every cell within the radius whose hardness is at most the blast's power
     /// (and below 255) is destroyed. Explosive cells and one in eight others flash into
     /// [`crate::FlagRules::burning_as`], which carries chain detonation; the rim may leave debris.
-    fn explode(&mut self, t: &Tables, x: u16, y: u16, blast: u8, out: &mut Vec<SimEvent>) {
+    fn explode(
+        &mut self,
+        t: &Tables,
+        x: u16,
+        y: u16,
+        blast: u8,
+        crater_pct: u16,
+        out: &mut Vec<SimEvent>,
+    ) {
         let Some(b) = t.blasts.get(usize::from(blast)) else {
             return;
         };
         let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
-        let rad = i32::from(b.radius.min(BLAST_RADIUS_CAP));
+        let radius = scaled_radius(b.radius, crater_pct);
+        let rad = i32::from(radius);
         let (r2, inner) = (rad * rad, (rad - 1) * (rad - 1));
         let key = tick_key(self.state.seed, self.state.tick, SALT_BLAST);
         for dy in -rad..=rad {
@@ -940,7 +959,7 @@ impl Sim {
                 x: i32::from(x),
                 y: i32::from(y),
             },
-            radius: b.radius,
+            radius,
         });
     }
 

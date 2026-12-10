@@ -18,6 +18,7 @@ proto.workspace = true
 net.workspace = true
 agent.workspace = true
 ui.workspace = true
+audio.workspace = true
 # JSON for the `window.__brimstroke_ui` bridge (tech §5.6, §10.2).
 serde_json.workspace = true
 # Minimal 2D set (tech §6): app, 2D sprites, bevy_ui + text + picking, PNG, WebGL2, a native

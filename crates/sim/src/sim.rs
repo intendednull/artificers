@@ -2,12 +2,15 @@
 //!
 //! A1: the grid, the cellular automaton (`ca`), the reaction-driven effects (`Explode`,
 //! `Conduct`) and the scenario-fixture runner (`fixture`). A2: wizards and projectile bodies
-//! (`actors`) and the turn machine (`turn`). The general spell compiler, swift utilities,
-//! status damage and the other calamities are A3.
+//! (`actors`) and the turn machine (`turn`). A3: the spell compiler and runtime (`spell`),
+//! statuses (`status`) and swift utilities (`swift`).
 
 mod actors;
 mod ca;
 pub mod fixture;
+mod spell;
+mod status;
+mod swift;
 mod turn;
 
 use std::collections::VecDeque;
@@ -22,8 +25,9 @@ use crate::{
     TurnPhase, TurnView, WizardId, WizardView,
 };
 
-use actors::{Body, NO_SEAT, Wizard};
+use actors::{NO_SEAT, Wizard};
 use ca::{Effect, MatInfo, Span};
+use spell::Body;
 use turn::{NONE, TurnState};
 
 /// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
@@ -267,11 +271,15 @@ impl Sim {
             _ => None,
         };
         let panic = self.state.turn.phase == TurnPhase::Retreat;
+        let aim = matches!(needs, Needs::Input(_))
+            .then_some(active)
+            .flatten()
+            .map(|w| (w, input.aim));
 
         // 2. Wizards; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
         // effects for next tick); 6. wizard–world contact; 7. the turn machine.
         self.step_wizards(active, intent, panic, out);
-        self.step_bodies(out);
+        self.step_bodies(aim, out);
         self.run_effects(out);
         self.ca_step();
         self.contact_wizards(out);
@@ -446,7 +454,9 @@ impl Sim {
             .iter()
             .map(|b| BodyView {
                 id: BodyId(b.id),
-                kind: BodyKind::Projectile { module: b.module },
+                kind: BodyKind::Projectile {
+                    module: b.node.module,
+                },
                 owner: WizardId(b.owner),
                 pos: crate::Px {
                     x: b.x >> 8,
@@ -456,6 +466,25 @@ impl Sim {
                 vy: b.vy,
             })
             .collect()
+    }
+
+    /// The aim preview (Fable's ruling, tech §2.3, §5.3): where `wizard`'s `wand` would fly at
+    /// `aim` and `power` if cast now. Pure: no state change, no events. `out` is cleared and
+    /// reused. Frozen world (no automaton, no effects); lead copy only; trigger payloads are not
+    /// followed; no Overcast wobble (`out.overcast` reports it). `max_ticks` is clamped to 600.
+    ///
+    /// Errors: `BadTarget` for an unknown wizard, `BadWand`, `BadPower`, `CannotCast` (a wizard
+    /// that cannot act). Cooldown and mana never block a preview.
+    pub fn preview_shot(
+        &self,
+        wizard: WizardId,
+        wand: u8,
+        aim: crate::Angle,
+        power: u8,
+        max_ticks: u16,
+        out: &mut crate::ShotPreview,
+    ) -> Result<(), crate::RejectReason> {
+        self.preview(wizard, wand, aim, power, max_ticks, out)
     }
 
     /// The turn machine's state.

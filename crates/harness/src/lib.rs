@@ -7,9 +7,16 @@
 //!
 //! [`hash_trail`]: a fixed synthetic match on the churn arena whose per-tick hashes CI compares
 //! between native and `wasm32-wasip1` until the golden replay corpus exists; [`bench`]: tick-time
-//! statistics for tech §2.9. Track E fills the rest.
+//! statistics for tech §2.9.
+//!
+//! # Status (E1)
+//!
+//! [`play`]: headless matches with bot seats through `local_start` → `resolve` → `Lockstep`
+//! (`sp run`, `sp observe`).
 
 pub mod arena;
+pub mod play;
+pub mod replay;
 
 use std::sync::Arc;
 
