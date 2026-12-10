@@ -36,10 +36,28 @@ Author: A4 implementer (Opus). `SIM_VERSION = 5`.
    `status::tests::burning_oil_does_not_coat_or_reannounce`.
 5. Golden corpus re-recorded for `SIM_VERSION` 5.
 
+## Bot sample before/after (`sp run`, seeds 0–19, 4 pairings × 2 maps = 160 per build; rustc 1.97.1 (8bab26f4f 2026-07-14))
+`main` a2a14b3 vs this branch. W1 = seat 0. "Early RO" = matches with a ring-out on T1/T2.
+
+| map, p1:p2 | before W1/W2/draw, early RO | after W1/W2/draw, early RO |
+| :--- | :--- | :--- |
+| apothecary easy:easy | 4/16/0, 0 | 5/13/2, 0 |
+| apothecary easy:tactical | 4/16/0, 0 | 0/19/1, 0 |
+| apothecary tactical:easy | 19/1/0, 0 | 18/0/2, 0 |
+| apothecary tactical:tactical | 10/10/0, 0 | 0/1/19, 0 |
+| gallows easy:easy | 7/13/0, 4 | 12/7/1, 0 |
+| gallows easy:tactical | 0/20/0, 10 | 1/19/0, 0 |
+| gallows tactical:easy | 14/5/1, 5 | 20/0/0, 0 |
+| gallows tactical:tactical | 1/17/2, 10 | 14/5/1, 0 |
+| **total** | **59/98/3, 29 (36 % of Gallows)** | **70/64/26, 0** |
+
 ## Open / backlog
 - UGC maps: nothing checks that a user map's spawn order is fair. Consider making the editor
   place spawns as pairs, or warning when spawns 0 and 1 sit on the same half (contract: `LevelRule`).
 - Fire contact damage is capped by the hottest touching cell (12 HP/s fire, 30 HP/s lava), not
   stacked per cell. Oiled doubles it only while a coat is on, which burning oil now prevents.
+- Tactical mirrors: on Apothecary 19/20 now draw (perfectly mirrored starts → near-symmetric
+  play until sudden death); on Gallows seat 0 wins 14/5 (first-mover edge, or the deliberately
+  asymmetric gallows). Bot/balance question for E/Neon, not a sim bug.
 - The unstick search costs up to 1 225 hitbox probes per tick for each wizard buried in solid
   terrain (bounded; only while buried).
