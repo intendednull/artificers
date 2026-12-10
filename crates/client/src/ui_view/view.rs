@@ -905,7 +905,7 @@ fn select<'a>(
     outer.with_children(|c| {
         c.spawn((
             Node {
-                min_width: Val::Px(if lobby_row { 170.0 } else { 200.0 }),
+                min_width: Val::Px(if lobby_row { 170.0 } else { 140.0 }),
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 justify_content: JustifyContent::SpaceBetween,
@@ -947,10 +947,13 @@ fn slider<'a>(
     let opts = (ctx.options)(id);
     let value = n.value.clone().unwrap_or_default();
     let at = opts.iter().position(|(o, _)| *o == value);
+    // Wraps: label and value on one line, the track below it in narrow rails.
     let mut outer = p.spawn(Node {
         flex_direction: FlexDirection::Row,
+        flex_wrap: FlexWrap::Wrap,
         align_items: AlignItems::Center,
         column_gap: Val::Px(10.0),
+        row_gap: Val::Px(4.0),
         ..default()
     });
     outer.with_children(|c| {
@@ -965,7 +968,10 @@ fn slider<'a>(
         ));
         c.spawn((
             Node {
-                width: Val::Px(240.0),
+                flex_basis: Val::Px(240.0),
+                flex_grow: 1.0,
+                min_width: Val::Px(150.0),
+                max_width: Val::Px(320.0),
                 height: Val::Px(18.0),
                 flex_direction: FlexDirection::Row,
                 border: UiRect::all(Val::Px(1.0)),
@@ -982,6 +988,8 @@ fn slider<'a>(
                 let mut seg = track.spawn((
                     Node {
                         flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        min_width: Val::Px(2.0),
                         height: Val::Percent(100.0),
                         ..default()
                     },
@@ -1250,6 +1258,43 @@ fn heading<'a>(
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
+    // A list whose value is `head: a; b; c` (post-match stats) draws one row per item.
+    if let Some(v) = n.value.as_deref().filter(|v| v.contains("; ")) {
+        let (head, rest) = v.split_once(": ").unwrap_or(("", v));
+        let mut e = p.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(2.0),
+            width: Val::Percent(100.0),
+            ..default()
+        });
+        let (id, label) = (id.clone(), n.label.clone());
+        let (head, items): (String, Vec<String>) = (
+            head.to_owned(),
+            rest.split("; ").map(str::to_owned).collect(),
+        );
+        e.with_children(|c| {
+            c.spawn((
+                Text::new(format!("{label}  {head}").trim().to_uppercase()),
+                t.body_font(0.75),
+                TextColor(t.brass),
+            ));
+            for item in items {
+                c.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                        border: UiRect::bottom(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BorderColor::all(t.ink_border),
+                ))
+                .with_children(|r| {
+                    r.spawn((Text::new(item), t.body_font(1.0), TextColor(t.parchment)));
+                });
+            }
+            let _ = id;
+        });
+        return e;
+    }
     let text = match &n.value {
         Some(v) => format!("{}  {v}", n.label),
         None => n.label.clone(),

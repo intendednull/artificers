@@ -158,7 +158,7 @@ const FORGE: ScreenLayout = ScreenLayout {
         r("top", [1.5, 1.5, 97.0, -1.0], Flow::Row, true),
         r("books", [1.5, 13.0, 15.0, -1.0], Flow::Column, true),
         r("wands", [18.0, 13.0, 55.0, -1.0], Flow::Row, false),
-        r("rail", [18.0, 21.0, 55.0, -1.0], Flow::Row, true),
+        r("rail", [18.0, 21.0, 55.0, -1.0], Flow::Wrap, true),
         r("forge_extra", [18.0, 35.0, 55.0, -1.0], Flow::Wrap, false),
         r("filters", [18.0, 50.0, 55.0, -1.0], Flow::Row, false),
         r("library", [18.0, 57.0, 55.0, -1.0], Flow::Wrap, true),
@@ -396,8 +396,31 @@ pub fn place_modal(id: &QaId) -> Placement {
     }
 }
 
-/// Numeric-aware id comparison, so `wand.10` sorts after `wand.9`.
+/// Declaration rank in the `ui::ids` registry (which follows UA Part III order); families rank
+/// by their declaration too, then by slot.
+fn registry_rank(id: &str) -> usize {
+    if let Some(i) = ui::ids::FIXED.iter().position(|f| f.0 == id) {
+        return i;
+    }
+    ui::ids::FAMILIES
+        .iter()
+        .position(|f| {
+            id.strip_prefix(f.prefix).is_some_and(|r| {
+                r.starts_with('.') && (f.suffix.is_empty() || r.ends_with(f.suffix))
+            })
+        })
+        .map_or(usize::MAX, |i| ui::ids::FIXED.len() + i)
+}
+
+/// Display order of siblings: UA/registry order, then numeric-aware id order (`wand.10` after
+/// `wand.9`).
 pub fn id_order(a: &str, b: &str) -> core::cmp::Ordering {
+    registry_rank(a)
+        .cmp(&registry_rank(b))
+        .then_with(|| natural(a, b))
+}
+
+fn natural(a: &str, b: &str) -> core::cmp::Ordering {
     let mut x = a.split('.');
     let mut y = b.split('.');
     loop {
@@ -505,6 +528,15 @@ mod tests {
         assert_eq!(
             id_order("tab.forge.wand.10", "tab.forge.wand.9"),
             core::cmp::Ordering::Greater
+        );
+        // UA order, not alphabetical: Audio before Accessibility, Master before Ambience.
+        assert_eq!(
+            id_order("tab.settings.audio", "tab.settings.a11y"),
+            core::cmp::Ordering::Less
+        );
+        assert_eq!(
+            id_order("slider.settings.master", "slider.settings.ambience"),
+            core::cmp::Ordering::Less
         );
     }
 }

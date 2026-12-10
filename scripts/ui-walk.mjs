@@ -350,10 +350,11 @@ async function maybeShot(snap, suiteTag, i) {
   if (!shotDir) return;
   const errs = Object.keys(snap.nodes).filter((k) => k.startsWith('err.')).sort();
   const top = snap.open_modals.at(-1) ?? snap.active_screen;
-  const key = `${top}|${errs.join(',')}`;
+  const tabs = Object.entries(snap.nodes).filter(([k, n]) => n.role === 'Tab' && n.selected && /^tab\.(settings|wardrobe)\./.test(k)).map(([k]) => k.split('.').pop());
+  const key = `${top}|${errs.join(',')}|${tabs.join(',')}`;
   if (shotKeys.has(key)) return;
   shotKeys.add(key);
-  const name = `${top}${errs.length ? '--' + errs.join('+') : ''}`.replace(/[^a-z0-9_.+-]/gi, '_').slice(0, 150);
+  const name = `${top}${tabs.length ? '@' + tabs.join('+') : ''}${errs.length ? '--' + errs.join('+') : ''}`.replace(/[^a-z0-9_.+-]/gi, '_').slice(0, 150);
   const { data } = await send('Page.captureScreenshot', { format: 'png' });
   await mkdir(join(shotDir, `${W}x${H}`), { recursive: true });
   await writeFile(join(shotDir, `${W}x${H}`, `${name}.png`), Buffer.from(data, 'base64'));
