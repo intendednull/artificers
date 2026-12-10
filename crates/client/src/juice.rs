@@ -671,6 +671,7 @@ fn events(
                 amount,
                 kind,
                 at,
+                ..
             } => {
                 j.turn.kinds |= kind_bit(kind);
                 j.turn.damage += u32::from(amount);

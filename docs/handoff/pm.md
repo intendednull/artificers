@@ -56,6 +56,15 @@ In flight (Claude Opus medium; the only working implementer provider):
   deploy package verified with local Docker, `docs/deploy/gate-request.md` for the Concierge. No Fly commands.
 - **Neon** reviewing Integration 1 screenshots (`/home/intendednull/concierge/artifacts/spellpaint/int1/`).
 
+## Update (later 2026-12-10)
+E2, P1 (Ember Dart self-burn, SIM_VERSION 6) and QA1 merged. QA1 gate PASS on stability; 18 findings →
+P2a (agent/CLI feedback, `24387a51-…`, `../spellpaint-p2a`) and P2b (sim: boxed-in softlock F1 — the one
+blocker — damage attribution, `bf21dfac-…`, `../spellpaint-p2b`) running in parallel; Neon asked for a fun
+review, a map redesign spec for F5 (enemy unreachable from spawn on both maps) and a side-edge ring-out
+ruling (F4; forward it to P2b, which made it a one-line flag). T1 (`10e3bead-…`) still running. When P2a+P2b
++ map fix land: QA2 re-run (same coordinator pattern, `docs/playtest/llm-playtest.md`), then report
+"verified playable" to the lead.
+
 ## Next
 1. **QA gate (before telling the lead "verified playable"):** LLM playtests via `sp match`:
    - Claude seats: Agent-tool subagents (haiku / sonnet / opus) run `sp match` with Bash per the runbook.
