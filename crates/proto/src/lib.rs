@@ -17,7 +17,7 @@
 //! track F1's.
 
 use serde::{Deserialize, Serialize};
-use sim::{MatchConfig, SeatId, Spellbook, TeamId, TickInput};
+use sim::{MatchConfig, SeatId, Spellbook, TeamId, TickInput, TombstoneMask};
 
 /// The start-of-match types are defined in `sim` (because `content::resolve` consumes them and
 /// `content` may not depend on `proto`, tech §1) and re-exported here as part of the wire
@@ -156,9 +156,13 @@ pub enum LobbyOp {
         seat: SeatId,
         spellbook: Spellbook,
     },
+    /// A seat this connection owns. `tombstone` is the skin's mask, decoded by the client: the
+    /// sequencer never decodes blobs, so it copies the mask into `SeatStart` as given. Any mask
+    /// is legal sim input; a wrong one only makes that player's own tombstone look wrong.
     SetSkin {
         seat: SeatId,
         skin: Option<BlobHash>,
+        tombstone: TombstoneMask,
     },
     /// Admin: team of any seat (UA `btn.lobby.team.<idx>`).
     SetTeam {
@@ -268,6 +272,9 @@ pub struct LobbySeat {
     pub kind: SeatKind,
     pub spellbook: Option<Spellbook>,
     pub skin: Option<BlobHash>,
+    /// The skin's tombstone mask (`TombstoneMask::SOLID` without a skin); copied into
+    /// `SeatStart::tombstone` at the start.
+    pub tombstone: TombstoneMask,
     /// The connection that owns this seat, or `None` while it is disconnected
     /// (UA `badge.lobby.peer_dropped`). One connection may own several seats (hot-seat, bots).
     /// Wizards per seat are not stored: `sim::MatchMode::wizards_per_seat`.
