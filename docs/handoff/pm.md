@@ -65,6 +65,16 @@ ruling (F4; forward it to P2b, which made it a one-line flag). T1 (`10e3bead-…
 + map fix land: QA2 re-run (same coordinator pattern, `docs/playtest/llm-playtest.md`), then report
 "verified playable" to the lead.
 
+## Update (evening 2026-12-10)
+Merged since: P2a, P2b (SIM_VERSION 8: maps redesigned, bottom-only ring-out, longer lobs, damage
+attribution), T1 (musl/wss/deploy package + `docs/deploy/gate-request.md`), QA2 (gate PASS again; 12 new
+findings N1–N12). Running: **P3a** (`11c96cf4-…`, `../spellpaint-p3a`: controller/CLI/bot). Waiting on
+Neon (d782bc32) for three calls (fire damage numbers, Apothecary mortar lane, Gallows edge pocket) → then
+spawn **P3b** (sim N2 death-check timing + those content/map edits; re-record corpus once). After P3a+P3b:
+optional QA3 round, then Integration 2 (online: client rooms via relay/WsWeb, P2P fallback, `sp join` LLM
+seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is current as of 109ad2c; rebuild in
+`../spellpaint-p1` after client-visible merges.
+
 ## Next
 1. **QA gate (before telling the lead "verified playable"):** LLM playtests via `sp match`:
    - Claude seats: Agent-tool subagents (haiku / sonnet / opus) run `sp match` with Bash per the runbook.
