@@ -55,6 +55,10 @@ const IMPACT_MAX: u16 = 20;
 pub(super) const REST_SPEED: Fx = 64;
 /// How far a buried wizard is lifted out of the terrain per tick, at most.
 const UNSTICK_PX: i32 = 24;
+/// Map edges for wizards (QA1 F4, Neon's ruling): `false` = the left and right edges are walls
+/// (only the bottom is the abyss); `true` = walking or flying off a side rings out, as the
+/// bottom does. Bodies always leave through the sides and the bottom; the sky stays open to them.
+pub(super) const SIDE_EDGES_RING_OUT: bool = false;
 /// While the Rising Lava Tide touches a wizard, check this often (ticks) whether it is sealed in
 /// a pocket it cannot fit out of (P2b F1).
 const SEALED_CHECK_TICKS: u32 = 15;
@@ -194,8 +198,13 @@ impl Sim {
             .is_some_and(|m| matches!(self.info(m).phase, Phase::Solid | Phase::Powder))
     }
 
-    /// The hitbox at top-left `(px, py)` overlaps no blocking cell.
+    /// The hitbox at top-left `(px, py)` overlaps no blocking cell and stays inside the map's
+    /// bounds for wizards: below the top edge, and between the side edges unless
+    /// [`SIDE_EDGES_RING_OUT`]. Below the bottom edge is open (the abyss).
     pub(super) fn free(&self, px: i32, py: i32) -> bool {
+        if py < 0 || (!SIDE_EDGES_RING_OUT && (px < 0 || px + W > i32::from(self.state.w))) {
+            return false;
+        }
         (py..py + H).all(|y| (px..px + W).all(|x| !self.blocks(x, y)))
     }
 
@@ -305,9 +314,11 @@ impl Sim {
         n
     }
 
+    /// Rung out: wholly below the bottom edge, or (with [`SIDE_EDGES_RING_OUT`]) wholly past a
+    /// side edge. Symmetric: a hitbox rings out once its last column leaves either side.
     fn off_grid(&self, px: i32, py: i32) -> bool {
         let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
-        py >= h || px + W <= 0 || px >= w
+        py >= h || (SIDE_EDGES_RING_OUT && (px + W <= 0 || px >= w))
     }
 
     // -------------------------------------------------------------------- wizards (step 2)
@@ -363,9 +374,10 @@ impl Sim {
                 }
                 // Encased with no room within reach (e.g. under an overhang while a crust sets
                 // through the hitbox): rise through the terrain, `UNSTICK_PX` a tick, until a
-                // free spot is in reach. The sky above the grid is open, so this ends.
+                // free spot is in reach, at most to the top edge (wizards stay below it; at the
+                // edge itself INV-6 reports the wizard rather than it leaving the map).
                 None if self.overlaps_solid(px, py) => {
-                    py -= UNSTICK_PX;
+                    py = (py - UNSTICK_PX).max(0);
                     w.y = (py << 8) | (w.y & 0xFF);
                     w.vy = w.vy.min(0);
                     w.stuck = w.stuck.saturating_add(1);
