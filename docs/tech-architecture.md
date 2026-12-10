@@ -71,7 +71,7 @@ layer 4   harness        client
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
 | `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`, `serde_json` (UI suite files, JSON-RPC); `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
 | `relay` | `proto`, `net` (`Transport`, `RoomHost`), `tokio`, `axum` | `sim` logic, `content`, Bevy |
-| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set | — |
+| `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set; `serde_json` (`window.__brimstroke_ui` bridge JSON, §5.6) | — |
 
 Why this shape:
 
