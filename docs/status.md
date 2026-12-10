@@ -53,6 +53,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   reaction lookups, nor how a burning solid burns out and what it leaves.
 - **A2:** read views for wizards, bodies, turn state (render, agent, HUD consume them);
   sandbox-only inputs (live paint, spawn dummy, infinite mana).
+- **A2 (obligations from Fable's F1 rulings):** start turn order from `sim::first_seat(seed, seats)`;
+  `Sim::remove_seat` must be legal at any tick (Ctl entries apply where the log reader meets them).
+- **Neon tuning note:** `Burn.ticks_max` is `u8` (≤ 4.25 s per cell); long smoulder must come from
+  spread. Additive fix if too short: a per-tick decrement chance like `Decay.p`.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
