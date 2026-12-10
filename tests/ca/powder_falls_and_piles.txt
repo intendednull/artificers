@@ -1,0 +1,16 @@
+// Powder falls straight down and rests on the floor; a heap slides diagonally into a cone.
+seed 1
+B.......B
+B..ggg..B
+B.......B
+B.......B
+B.......B
+BBBBBBBBB
+ticks 20
+expect grid
+B.......B
+B.......B
+B.......B
+B.......B
+B..ggg..B
+BBBBBBBBB

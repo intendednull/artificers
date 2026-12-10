@@ -6,12 +6,12 @@
 //! work, never panic on input). `clippy.toml` next to this crate's manifest enforces the bans
 //! that lints can see.
 //!
-//! # Status (U0)
+//! # Status (A1)
 //!
 //! The public types here are the **shared contract** the parallel tracks build against (tech §7).
-//! The [`Sim`] behaviour behind them is a deliberately trivial stand-in that satisfies INV-1 and
-//! INV-2 (tech §5.5) and nothing else: no automaton, bodies, wizards or turn machine yet. Track A
-//! replaces the internals without changing the signatures.
+//! A1 landed the grid, the cellular automaton, reaction effects (`Explode`, `Conduct`), the
+//! incremental hash and snapshots, and the scenario-fixture runner ([`fixture`]). Wizards,
+//! bodies, the turn machine and spells (A2/A3) are still a stand-in behind the same signatures.
 //!
 //! Contract changes go through the PM (tech §7, AGENTS.md).
 
@@ -21,6 +21,7 @@ pub mod event;
 pub mod fixed;
 pub mod init;
 pub mod input;
+pub mod phase1;
 pub mod rng;
 mod sim;
 mod spellbook;
@@ -40,7 +41,7 @@ pub use init::{
     Level, MatchInit, ModuleRef, SeatInit, Spellbook, TombstoneMask, UtilityId, WandRef,
 };
 pub use input::{Act, TickInput, buttons};
-pub use sim::{DirtyRect, Sim};
+pub use sim::{CellViolation, DirtyRect, Sim, fixture};
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
     validate_spellbook,

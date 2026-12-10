@@ -1,0 +1,11 @@
+// Ice touching lava melts into water, which then quenches the lava into stone; ice out of
+// reach of the heat survives.
+seed 13
+B......B
+BiiLLiiB
+B######B
+BBBBBBBB
+ticks 400
+expect count(Ice) <= 3
+expect count(Lava) == 0
+expect count(Stone) >= 7

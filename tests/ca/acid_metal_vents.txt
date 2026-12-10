@@ -1,0 +1,9 @@
+// Acid eats metal fast and vents gas (Smoke stands in for Phase 2 ToxicGas).
+seed 7
+B......B
+B.aaaa.B
+BmmmmmmB
+BBBBBBBB
+ticks 200
+expect count(Metal) <= 4
+expect count(Smoke) + count(Acid) >= 1

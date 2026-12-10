@@ -1,0 +1,15 @@
+// Wind pushes smoke: a full-strength easterly carries a plume to the right half.
+seed 15
+wind 100
+BBBBBBBBBBBBBBBBBBBBBBBBB
+B.......................B
+B.......................B
+B.......................B
+B.......................B
+B...........s...........B
+B..........sss..........B
+BBBBBBBBBBBBBBBBBBBBBBBBB
+ticks 40
+expect count(Smoke) >= 3
+expect count(Smoke, 0..8, 13..25) >= 3
+expect count(Smoke, 0..8, 0..12) == 0

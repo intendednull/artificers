@@ -1,0 +1,17 @@
+// "The Chimney": fire ignites a wood beam; it burns, sheds flame and smoke, and leaves
+// embers that fall and cool away.
+seed 8
+B..........B
+B..........B
+B..........B
+B..........B
+Bwwwwwwwww.B
+Bfff.......B
+B..........B
+BBBBBBBBBBBB
+ticks 60
+expect burning >= 1
+ticks 1500
+expect count(Wood) == 0
+expect burning == 0
+expect count(Ember) + count(Fire) == 0

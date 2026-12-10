@@ -1,0 +1,10 @@
+// Electricity floods a metal rail and detonates gunpowder resting on its far end.
+seed 11
+B..........B
+Be.......g.B
+BmmmmmmmmmmB
+B##########B
+BBBBBBBBBBBB
+ticks 60
+expect count(Gunpowder) == 0
+expect explosions >= 1

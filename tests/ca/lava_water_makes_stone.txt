@@ -1,0 +1,11 @@
+// CD §2.2 "Obsidian Bridge": lava under water quenches into stone and bursts of steam.
+seed 1
+B....B
+B~~~~B
+BLLLLB
+B####B
+BBBBBB
+ticks 120
+expect count(Stone) >= 6
+expect count(Lava) + count(Water) <= 2
+expect count(Steam) >= 1
