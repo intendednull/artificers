@@ -154,7 +154,8 @@ fn spawn_cameras(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<As
     commands.spawn((
         Camera2d,
         Camera {
-            order: -1,
+            // C3's post passes use −6..−4 (light) and −1 (composite into the blit's image).
+            order: -2,
             ..default()
         },
         WorldCamera,

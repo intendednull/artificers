@@ -10,12 +10,14 @@
 //!    explosion flashes, sparks) that juice queues each frame. It covers the world target plus
 //!    a [`MARGIN`] so lights just off-screen still spill in.
 //! 2. **Blur H**, 3. **Blur V** (`blur.wesl`): separable Gaussian, `bloom_radius` texels.
-//! 4. **Composite** (`post.wesl`) replaces C2's nearest blit at screen resolution: the world
-//!    target (nearest, one cell per target texel) lit by the light buffer (bilinear), plus
+//! 4. **Composite** (`post.wesl`, camera order −1, cell resolution): the world target lit by
+//!    the light buffer (bilinear), plus
 //!    skyline-masked diagonal rain in cell space, vignette and film grain.
 //!
-//! The light buffer is `Rgba8Unorm` holding `light / LIGHT_RANGE` (no float render targets on
-//! WebGL2 without extensions). With every switch off ([`crate::config::Fx::post`]) none of this
+//! The light buffer is `Rgba8UnormSrgb` holding `light / 2` (no float render targets on WebGL2
+//! without extensions, and a linear `Rgba8Unorm` camera target needs `VIEW_FORMATS`, which
+//! WebGL2 lacks; sRGB storage also gives the dark end more precision).
+//! With every switch off ([`crate::config::Fx::post`]) none of this
 //! is spawned and C2's sprite blit draws the world as before.
 
 use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path};
@@ -33,7 +35,7 @@ use content::present::{Lighting, RenderConsts};
 use content::schema::ContentSet;
 use sim::Phase;
 
-use crate::camera::{CameraRig, SCREEN_LAYER, WorldBlit, WorldCamera};
+use crate::camera::{WorldBlit, WorldCamera};
 use crate::config::Config;
 use crate::game::{Actors, GameSet};
 use crate::palette::hex_linear;
@@ -45,6 +47,7 @@ pub const MARGIN: u32 = 32;
 /// Max cosmetic point lights per frame (uniform array size).
 pub const MAX_LIGHTS: usize = 32;
 
+const COMPOSITE_LAYER: usize = 27;
 const EMIT_LAYER: usize = 28;
 const BLUR_H_LAYER: usize = 29;
 const BLUR_V_LAYER: usize = 30;
@@ -212,14 +215,14 @@ struct Post {
     /// Light buffer size in texels.
     lsize: UVec2,
     world_rt: Option<Handle<Image>>,
+    /// The composited cell-res picture C2's blit shows, and its size.
+    out: Handle<Image>,
+    out_size: UVec2,
     frame: u32,
 }
 
 #[derive(Component)]
 struct PassCamera(usize);
-
-#[derive(Component)]
-struct Composite;
 
 pub struct PostPlugin;
 
@@ -243,8 +246,14 @@ impl Plugin for PostPlugin {
 }
 
 fn light_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
-    let mut img = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8Unorm, None);
+    let mut img = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
     img.sampler = ImageSampler::linear();
+    images.add(img)
+}
+
+fn cell_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
+    let mut img = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
+    img.sampler = ImageSampler::nearest();
     images.add(img)
 }
 
@@ -283,7 +292,6 @@ fn setup(
     mut emits: ResMut<Assets<EmitMaterial>>,
     mut blurs: ResMut<Assets<BlurMaterial>>,
     mut posts: ResMut<Assets<PostMaterial>>,
-    mut blits: Query<&mut Visibility, With<WorldBlit>>,
 ) {
     let r = &data.present.render;
     let (gw, gh) = source.size();
@@ -407,9 +415,9 @@ fn setup(
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
     if fx.light {
-        quad_camera(&mut commands, -4, EMIT_LAYER, a);
-        quad_camera(&mut commands, -3, BLUR_H_LAYER, b);
-        quad_camera(&mut commands, -2, BLUR_V_LAYER, c);
+        quad_camera(&mut commands, -6, EMIT_LAYER, a);
+        quad_camera(&mut commands, -5, BLUR_H_LAYER, b);
+        quad_camera(&mut commands, -4, BLUR_V_LAYER, c);
         commands.spawn((
             Mesh2d(quad.clone()),
             MeshMaterial2d(emit.clone()),
@@ -426,16 +434,15 @@ fn setup(
             RenderLayers::layer(BLUR_V_LAYER),
         ));
     }
+    // After the world camera (−2, camera.rs); C2's blit then shows `out` instead of the raw
+    // world target.
+    let out = cell_target(&mut images, UVec2::splat(2));
+    quad_camera(&mut commands, -1, COMPOSITE_LAYER, out.clone());
     commands.spawn((
         Mesh2d(quad),
         MeshMaterial2d(post.clone()),
-        Transform::default(),
-        RenderLayers::layer(SCREEN_LAYER),
-        Composite,
+        RenderLayers::layer(COMPOSITE_LAYER),
     ));
-    for mut v in &mut blits {
-        *v = Visibility::Hidden;
-    }
     commands.insert_resource(Post {
         emit,
         blur_h,
@@ -446,6 +453,8 @@ fn setup(
         skyline: Vec::new(),
         lsize,
         world_rt: None,
+        out,
+        out_size: UVec2::splat(2),
         frame: 0,
     });
 }
@@ -455,7 +464,6 @@ fn update(
     mut post: ResMut<Post>,
     cfg: Res<Config>,
     data: Res<GameData>,
-    rig: Res<CameraRig>,
     actors: Res<Actors>,
     source: Res<WorldSource>,
     mut lights: ResMut<Lights>,
@@ -464,17 +472,13 @@ fn update(
     mut blurs: ResMut<Assets<BlurMaterial>>,
     mut posts: ResMut<Assets<PostMaterial>>,
     world_cam: Query<(&Transform, &RenderTarget), With<WorldCamera>>,
-    blit: Query<(&Transform, &Sprite), (With<WorldBlit>, Without<Composite>)>,
-    mut composite: Query<
-        &mut Transform,
-        (With<Composite>, Without<WorldBlit>, Without<WorldCamera>),
-    >,
+    mut blit: Query<&mut Sprite, With<WorldBlit>>,
     mut pass_cams: Query<(&PassCamera, &mut RenderTarget), Without<WorldCamera>>,
 ) {
     let post = &mut *post;
     post.frame = post.frame.wrapping_add(1);
-    let (Ok((cam_tf, RenderTarget::Image(world_rt))), Ok((blit_tf, sprite)), Ok(mut comp_tf)) =
-        (world_cam.single(), blit.single(), composite.single_mut())
+    let (Ok((cam_tf, RenderTarget::Image(world_rt))), Ok(mut sprite)) =
+        (world_cam.single(), blit.single_mut())
     else {
         lights.0.clear();
         return;
@@ -484,12 +488,19 @@ fn update(
         return;
     };
     let (gw, gh) = actors.size;
-    // Composite quad: exactly where C2's blit would be.
-    comp_tf.translation = blit_tf.translation;
-    comp_tf.scale = sprite
-        .custom_size
-        .unwrap_or(size.as_vec2() * rig.ppc)
-        .extend(1.0);
+    // The composite output tracks the world target's size; the blit shows it.
+    if size != post.out_size {
+        post.out_size = size;
+        post.out = cell_target(&mut images, size);
+        for (pc, mut target) in &mut pass_cams {
+            if pc.0 == COMPOSITE_LAYER {
+                *target = RenderTarget::Image(post.out.clone().into());
+            }
+        }
+    }
+    if sprite.image != post.out {
+        sprite.image = post.out.clone();
+    }
     // Grid cell of target texel (0, 0): the camera sits on whole world units.
     let whole = cam_tf.translation.truncate();
     let origin = Vec2::new(
@@ -534,7 +545,8 @@ fn update(
             let i = match pc.0 {
                 EMIT_LAYER => 0,
                 BLUR_H_LAYER => 1,
-                _ => 2,
+                BLUR_V_LAYER => 2,
+                _ => continue,
             };
             if let Some(h) = &fresh[i] {
                 *target = RenderTarget::Image(h.clone().into());
