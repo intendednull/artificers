@@ -898,7 +898,7 @@ impl Sim {
                     crater_pct,
                 } => {
                     self.explode(&tables, x, y, blast, crater_pct, out);
-                    self.blast_actors(&tables, x, y, blast, impulse_pct, crater_pct, out);
+                    self.blast_actors(x, y, blast, impulse_pct, crater_pct, out);
                 }
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
             }

@@ -2,8 +2,8 @@
 //!
 //! A1: the grid, the cellular automaton (`ca`), the reaction-driven effects (`Explode`,
 //! `Conduct`) and the scenario-fixture runner (`fixture`). A2: wizards and projectile bodies
-//! (`actors`) and the turn machine (`turn`). The general spell compiler, swift utilities,
-//! status damage and the other calamities are A3.
+//! (`actors`) and the turn machine (`turn`). A3: the spell compiler and runtime (`spell`),
+//! statuses (`status`) and swift utilities (`swift`).
 
 mod actors;
 mod ca;

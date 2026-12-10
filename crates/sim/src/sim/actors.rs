@@ -482,7 +482,6 @@ impl Sim {
     /// falling off linearly from the centre (tech §2.6 step 4, `Impulse`).
     pub(super) fn blast_actors(
         &mut self,
-        t: &Tables,
         x: u16,
         y: u16,
         blast: u8,
@@ -490,6 +489,7 @@ impl Sim {
         crater_pct: u16,
         out: &mut Vec<SimEvent>,
     ) {
+        let t = self.tables.clone();
         let Some(b) = t.blasts.get(usize::from(blast)) else {
             return;
         };
@@ -519,7 +519,7 @@ impl Sim {
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y) {
                 let dmg = (i32::from(b.damage) * fall + reach - 1) / reach;
                 status::hurt(
-                    t,
+                    &t,
                     &mut w,
                     u16::try_from(dmg).unwrap_or(u16::MAX),
                     DamageKind::Blast,

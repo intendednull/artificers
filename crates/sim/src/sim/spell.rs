@@ -987,7 +987,7 @@ impl Sim {
         };
         for _ in 0..n {
             let s = i32::from(b.placed % 2);
-            if b.placed % 2 == 0 && b.placed > 0 {
+            if b.placed.is_multiple_of(2) && b.placed > 0 {
                 let next = point(i32::from(b.head) + 1);
                 if !self.blocks(next.0, next.1) && self.on_grid(next.0, next.1) {
                     b.head += 1;

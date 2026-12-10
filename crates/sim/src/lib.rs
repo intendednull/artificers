@@ -6,15 +6,15 @@
 //! work, never panic on input). `clippy.toml` next to this crate's manifest enforces the bans
 //! that lints can see.
 //!
-//! # Status (A2)
+//! # Status (A3)
 //!
 //! The public types here are the **shared contract** the parallel tracks build against (tech §7).
 //! A1 landed the grid, the cellular automaton, reaction effects (`Explode`, `Conduct`), the
 //! incremental hash and snapshots, and the scenario-fixture runner ([`fixture`]). A2 landed
-//! wizards and projectile bodies (walk, auto-step, hover, gravity, knockback, fall damage,
-//! ring-out, stains and contact damage), the five-phase turn machine, one-delivery wands, and
-//! the read views in [`view`]. The general spell compiler (triggers, payloads), swift
-//! utilities, status damage, tombstones and the other calamities are A3.
+//! wizards and projectile bodies, the five-phase turn machine and the read views in [`view`].
+//! A3 landed the spell compiler and runtime (every delivery, trigger and behaviour modifier),
+//! [`Sim::preview_shot`], status effects, and the swift utilities. Tombstones and the other
+//! calamities are backlog (`docs/handoff/a3-spells.md`).
 //!
 //! Contract changes go through the PM (tech §7, AGENTS.md).
 

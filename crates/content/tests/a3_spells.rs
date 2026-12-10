@@ -4,22 +4,21 @@
 //!
 //! Most scenarios run in Sandbox (one always-interactive phase, infinite mana, training dummies
 //! as targets) on a 512×288 grid with a bedrock floor. Angles: 0 right, 16 384 up, 32 768 left,
-//! 49 152 down.
+//! 49 152 down. Start-of-turn status damage is unit-tested in `sim` (`status.rs`).
 
 use std::sync::Arc;
 
 use sim::tables::{DeliveryKind, ModuleKind, StatusKind};
 use sim::{
     Act, CellFlags, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef, Needs,
-    PreviewHit, SandboxOp, SeatInit, ShotPreview, Sim, SimEvent, Spellbook, Tables, TeamId,
-    TickInput, TombstoneMask, TurnPhase, UtilityId, WandRef, WizardId,
+    SandboxOp, SeatInit, ShotPreview, Sim, SimEvent, Spellbook, Tables, TeamId, TickInput,
+    TombstoneMask, UtilityId, WandRef, WizardId,
 };
 
 const W: u16 = 512;
 const H: u16 = 288;
 const RIGHT: u16 = 0;
 const UP: u16 = 16_384;
-const DOWN: u16 = 49_152;
 
 fn tables() -> Arc<Tables> {
     let set = content::load(&content::builtin::files()).expect("content loads");
@@ -711,26 +710,7 @@ fn trigger_chains_are_at_most_three_casts_and_bounded() {
     assert!(lab.sim.bodies().is_empty());
 }
 
-// ------------------------------------------------------------------------ statuses (duel)
-
-fn duel(t: &Arc<Tables>, lv: Level) -> Sim {
-    let seat = |team| SeatInit {
-        team: TeamId(team),
-        wizards: 1,
-        spellbook: t.default_spellbook.clone(),
-        tombstone: TombstoneMask::SOLID,
-    };
-    let init = MatchInit {
-        seed: 2, // seat 0 first
-        config: MatchConfig {
-            wind: sim::WindPreset::Calm,
-            ..MatchConfig::duel()
-        },
-        level: lv,
-        seats: vec![seat(0), seat(1)],
-    };
-    Sim::new(t.clone(), &init).expect("valid init")
-}
+// ------------------------------------------------------------------------ statuses
 
 /// Oiled + a spark bolt = Inferno: the bolt's 12 plus a 12 burst doubled by Oiled.
 #[test]

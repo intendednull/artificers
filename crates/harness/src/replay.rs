@@ -165,7 +165,7 @@ pub fn run(
         out.clear();
         each(&mut sim)?;
         let done = u64::from(sim.tick_count());
-        if done % every == 0 || k + 1 == ticks {
+        if done.is_multiple_of(every) || k + 1 == ticks {
             trail.push((sim.tick_count(), sim.state_hash()));
         }
     }
@@ -196,14 +196,14 @@ pub fn expected(file: &Value) -> Result<Vec<(u32, u64)>, String> {
 fn bot(sim: &Sim, seed: u64) -> TickInput {
     use sim::buttons::{HOVER, LEFT, RIGHT};
     let turn = sim.turn();
-    let r = sim::rng::rng(seed ^ 0x424F_54, turn.turn, 0, 0, 1);
+    let r = sim::rng::rng(seed ^ 0x0042_4F54, turn.turn, 0, 0, 1);
     let dir = if r & 1 == 0 { LEFT } else { RIGHT };
     let n = turn.ticks_in_phase;
     match turn.phase {
         TurnPhase::Action => {
             let aim = ((r >> 8) % 28_000 + 2_000) as u16; // up, left or right
             let act = match n {
-                10 if r % 3 == 0 => Some(Act::Swift { power: 80 }),
+                10 if r.is_multiple_of(3) => Some(Act::Swift { power: 80 }),
                 45 => Some(Act::Cast {
                     wand: ((r >> 4) & 3) as u8,
                     power: (40 + (r >> 20) % 61) as u8,
@@ -307,7 +307,7 @@ mod tests {
                     .map_err(|v| format!("{name} tick {n}: INV-4 {v:?}"))?;
                 sim.check_actors()
                     .map_err(|v| format!("{name} tick {n}: {v}"))?;
-                if n % 97 == 0 {
+                if n.is_multiple_of(97) {
                     let mut back = sim::Sim::restore(tables.clone(), &sim.snapshot())
                         .map_err(|e| format!("{e:?}"))?;
                     if back.state_hash() != sim.state_hash() {
