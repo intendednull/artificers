@@ -8,13 +8,14 @@ cd "$(dirname "$0")/.."
 declare -A allowed=(
   [sim]="serde postcard xxhash-rust bitflags"
   [content]="sim serde ron serde_json png miniz_oxide base64"
+  [audio]="sim serde ron"
   [proto]="sim serde postcard"
   [net]="proto tokio tokio-tungstenite web-sys"
   [agent]="sim content serde serde_json"
   [ui]="sim content proto agent serde"
-  [harness]="sim content proto agent ui net tokio reqwest"
+  [harness]="sim content proto agent ui audio net tokio reqwest"
   [relay]="proto tokio axum"
-  [client]="sim content proto net agent ui bevy wasm-bindgen"
+  [client]="sim content proto net agent ui audio bevy wasm-bindgen"
 )
 
 meta=$(cargo metadata --no-deps --format-version 1 --offline 2>/dev/null || cargo metadata --no-deps --format-version 1)
