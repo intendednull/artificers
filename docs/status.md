@@ -33,7 +33,7 @@ PM-maintained. Newest state at the top of each section.
 | A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | **merged** (handoff: `docs/handoff/a4-sim-fixes.md`), SIM_VERSION 5 |
 | **Integration 1** local playable (Claude Opus medium) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | **merged 41a70dc** (handoff: `docs/handoff/int1-local-playable.md`) |
 | E2 LLM seats + turn-file playtest CLI | `766ed9df-36af-4c83-8796-395fbfb346e9` | **merged** (handoff: `docs/handoff/e2-llm-seats.md`; runbook `docs/playtest/llm-playtest.md`) |
-| T1 toolchain (musl, wss) + deploy package verified locally (no Fly) | `10e3bead-32b7-44e0-949e-6ce865ee65ef` | `../spellpaint-t1` / `t1-toolchain-deploy` |
+| T1 toolchain (musl, wss) + deploy package verified locally (no Fly) | `10e3bead-32b7-44e0-949e-6ce865ee65ef` | **merged 72d516b** — gate request: `docs/deploy/gate-request.md` |
 | P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | **merged 09760dd** (SIM_VERSION 6); worktree `../spellpaint-p1` kept warm |
 | QA1 multi-model LLM playtest coordinator (Sonnet 5.5): Haiku, Sonnet, Gemini Neon seats | `abe99749-d824-4a83-afd6-a62eedf440fd` | **merged aba1ffd** — gate PASS (4/4 complete, 0 crashes/violations, replay ok); 18 findings in `docs/playtest/qa-report-1.md` |
 | P2a agent/CLI feedback fixes (QA1 F2,F3,F7–F9,F11–F18, E2 move-then-cast guard) | `24387a51-1a27-4aba-b767-881477872e38` | `../spellpaint-p2a` / `p2a-agent-feedback` |
@@ -153,6 +153,13 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   heavy_mortar gravity 150 → ~125 % and faster lobs (240–320 px); full map redesign spec for both maps
   (Wood ropes instead of Metal chains, lowered centre structures, flush drain pipe, duel spawns 288 / 228 px
   apart). Neon's own content tuning pass follows once P2 lands (fire contact 12 HP/s vs Chaos burn).
+- **T1 results:** static-pie relay 2.1 MB; `net` `wss` feature (rustls + aws-lc-rs explicit provider,
+  webpki-roots; relay has no TLS crates); `scripts/stage-deploy.sh [--stage-only|--smoke]`; Docker image
+  54.3 MB (14.1 MB compressed); idle container 752 KiB RSS, 0.04 % CPU; release wasm 26 MB raw / 4.5 MB
+  brotli. F2 musl + wss items done. Open (needs Fly spike after the gate): fly-replay of a WS upgrade,
+  health checks vs auto_stop, open WS counting as load, sibling discovery / cold start, kill_timeout drain.
+  Native client doesn't enable `net/wss` yet. Fable: tech §1 `net` row add rustls/webpki-roots (feature wss).
+  Later: Bevy feature audit to shrink the 26 MB release wasm.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
