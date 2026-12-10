@@ -201,9 +201,7 @@ fn tick_world(
                         info!("sim t{}: {e:?}", sim.tick_count());
                     }
                 }
-                clock
-                    .frame_ticks
-                    .push((*sim.stats(), clock.events.clone()));
+                clock.frame_ticks.push((*sim.stats(), clock.events.clone()));
                 clock.acc -= 1.0 / TICK_HZ;
                 clock.ticks_last_frame += 1;
             }

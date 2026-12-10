@@ -33,5 +33,6 @@ fn main() {
     let mut app = App::new();
     app.insert_resource(cfg.clone()).insert_resource(probe);
     camera::add_platform_plugins(&mut app, &cfg);
-    app.add_plugins((game::GamePlugin, audio::AudioPlugin)).run();
+    app.add_plugins((game::GamePlugin, audio::AudioPlugin))
+        .run();
 }

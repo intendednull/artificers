@@ -267,8 +267,14 @@ mod tests {
         assert_eq!(tones.len(), data.tables.materials.len());
         let tone = |name: &str| tones[usize::from(data.mat(name).0)];
         assert_eq!(tone("Air"), (0.0, 0.0), "no footstep on air");
-        assert!(tone("Water").0 < tone("Stone").0, "splash is lower than a stone tap");
-        assert!(tone("Wood").0 < tone("Stone").0, "hollow wood is lower than stone");
+        assert!(
+            tone("Water").0 < tone("Stone").0,
+            "splash is lower than a stone tap"
+        );
+        assert!(
+            tone("Wood").0 < tone("Stone").0,
+            "hollow wood is lower than stone"
+        );
         assert!(tones.iter().all(|&(hz, g)| hz >= 0.0 && g >= 0.0));
     }
 }
