@@ -19,12 +19,12 @@ PM-maintained. Newest state at the top of each section.
 | B1 content + RON | `752fcbb9-84b3-43f7-884e-85173903bb0b` | **merged 2a67994** (handoff: `docs/handoff/b1-content.md`) |
 | C1 render spike | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | **merged 45adfbd** |
 | C2 world pass + client shell | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | `../spellpaint-c2` / `c2-world-pass` |
-| D1 UI model + headless walker | `f16168fa-5015-4e61-86b2-06a5164d974d` | `../spellpaint-d1` / `d1-ui-model` |
+| D1 UI model + headless walker | `f16168fa-5015-4e61-86b2-06a5164d974d` | **merged e1ba6d9** (handoff: `docs/handoff/d1-ui-model.md`) |
 | F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | **merged cc551d4** (handoff: `docs/handoff/f1-netcode.md`) |
 | A2 wizards + turn machine | `1d25b8d5-3913-45f1-97d6-f39b0868d365` | `../spellpaint-a2` / `a2-wizards-turns` |
 | F2 session + WebSocket + relay | `6d39ab06-4c2b-4a12-b5e1-a01eba6f4ff2` | `../spellpaint-f2` / `f2-transport-relay` |
 | B2 UGC codecs + resolve + starter maps | `64f907db-bd91-49c9-be12-8ddc747c9a02` | `../spellpaint-b2` / `b2-ugc-codecs` |
-| G1b audio.ron director data | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | `../spellpaint-g1b` / `g1b-audio-director-data` |
+| G1b audio.ron director data | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged cb219a4** |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
