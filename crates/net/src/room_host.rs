@@ -4,7 +4,7 @@
 //! (P2P host tab, local hot-seat) or per wakeup (relay). Frames are decoded with the size caps
 //! of tech §4.3; outputs are encoded and sent; `Out::Close` closes the transport.
 
-use proto::{ConnId, Out, RoomConfig, RoomCore, encode};
+use proto::{ConnId, Out, RoomConfig, RoomCore, ServerMsg, encode};
 
 use crate::{Transport, TransportEvent};
 
@@ -19,6 +19,9 @@ pub struct RoomHost<T> {
     /// Open connections, ascending by id.
     conns: Vec<(ConnId, T)>,
     next_id: u16,
+    /// The host is shutting down (relay `SIGTERM`): every connection, including ones welcomed
+    /// later, is told `Draining`; the room runs to completion.
+    draining: bool,
 }
 
 impl<T: Transport> RoomHost<T> {
@@ -28,11 +31,36 @@ impl<T: Transport> RoomHost<T> {
             entropy,
             conns: Vec::new(),
             next_id: 1,
+            draining: false,
         }
     }
 
     pub fn room(&self) -> &RoomCore {
         &self.room
+    }
+
+    /// Open connections.
+    pub fn connections(&self) -> usize {
+        self.conns.len()
+    }
+
+    /// Enters draining (tech §4.5 deploys): sends `ServerMsg::Draining` to every connection now
+    /// and after every later `Welcome`. Idempotent.
+    pub fn set_draining(&mut self, now: u64) {
+        if self.draining {
+            return;
+        }
+        self.draining = true;
+        let outs = self
+            .conns
+            .iter()
+            .map(|(id, _)| Out::Send(*id, ServerMsg::Draining))
+            .collect();
+        self.deliver(now, outs);
+    }
+
+    pub fn draining(&self) -> bool {
+        self.draining
     }
 
     /// Adopts a new connection. `None` when ids are exhausted (65 535 connections in one room).
@@ -75,10 +103,15 @@ impl<T: Transport> RoomHost<T> {
         for o in outs {
             match o {
                 Out::Send(to, msg) => {
-                    if let Some((_, t)) = self.conns.iter_mut().find(|(c, _)| *c == to)
-                        && t.send(&encode(&msg)).is_err()
-                    {
-                        failed.push(to);
+                    let welcome = matches!(msg, ServerMsg::Welcome { .. });
+                    if let Some((_, t)) = self.conns.iter_mut().find(|(c, _)| *c == to) {
+                        let mut ok = t.send(&encode(&msg)).is_ok();
+                        if ok && welcome && self.draining {
+                            ok = t.send(&encode(&ServerMsg::Draining)).is_ok();
+                        }
+                        if !ok {
+                            failed.push(to);
+                        }
                     }
                 }
                 Out::Close(to) => {

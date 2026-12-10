@@ -2,11 +2,14 @@
 //!
 //! `sin`/`cos` read a quarter-wave table in Q14 (16 384 = 1.0) with 1024 steps per quarter
 //! turn, built at compile time by integer-only Taylor series, so every target gets the same bits.
+//!
+//! Public so that code predicting sim behaviour (the agent's aim preview, tech §5.3) uses the
+//! exact same bits as the sim.
 
 use crate::Angle;
 
 /// 1.0 in the table's fixed point.
-pub(crate) const Q14: i32 = 1 << 14;
+pub const Q14: i32 = 1 << 14;
 
 /// Steps per quarter turn.
 const STEPS: usize = 1024;
@@ -38,7 +41,7 @@ const fn build_table() -> [i32; STEPS + 1] {
 }
 
 /// Sine of a binary angle in Q14 (0 = right, 16 384 = up).
-pub(crate) fn sin(a: Angle) -> i32 {
+pub fn sin(a: Angle) -> i32 {
     let quadrant = a >> 14;
     let idx = usize::from((a & 0x3FFF) >> 4);
     match quadrant {
@@ -50,12 +53,12 @@ pub(crate) fn sin(a: Angle) -> i32 {
 }
 
 /// Cosine of a binary angle in Q14.
-pub(crate) fn cos(a: Angle) -> i32 {
+pub fn cos(a: Angle) -> i32 {
     sin(a.wrapping_add(0x4000))
 }
 
 /// `floor(sqrt(n))`.
-pub(crate) fn isqrt(n: u64) -> u64 {
+pub fn isqrt(n: u64) -> u64 {
     if n < 2 {
         return n;
     }

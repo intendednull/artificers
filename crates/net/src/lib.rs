@@ -5,15 +5,32 @@
 //!
 //! Depends on `proto` only; never on `sim` or Bevy.
 //!
-//! # Status (F1)
+//! [`Session`] is the client side of the room protocol over any transport (tech §4.1).
 //!
-//! `Transport`, `Loopback` and `RoomHost`. WebSockets are F2, WebRTC F3.
+//! # Status (F2)
+//!
+//! `Transport`, `Loopback`, `RoomHost`, `Session`, `WsNative` (native) and `WsWeb` (wasm32).
+//! WebRTC is F3.
 
 mod loopback;
 mod room_host;
+pub mod session;
+pub mod testkit;
+#[cfg(not(target_arch = "wasm32"))]
+mod ws_native;
+#[cfg(target_arch = "wasm32")]
+mod ws_web;
 
 pub use loopback::Loopback;
 pub use room_host::RoomHost;
+pub use session::{
+    Badge, BlobStore, Failure, MatchFactory, NotConnected, Session, SessionConfig, SessionEvent,
+    SessionState, TransportKind,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use ws_native::{CONNECT_TIMEOUT, WsNative, ws_config};
+#[cfg(target_arch = "wasm32")]
+pub use ws_web::WsWeb;
 
 /// Why a transport closed.
 #[derive(Clone, Debug, PartialEq, Eq)]

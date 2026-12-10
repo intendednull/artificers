@@ -30,7 +30,7 @@ mod sim;
 mod spellbook;
 mod start;
 pub mod tables;
-mod trig;
+pub mod trig;
 pub mod view;
 
 pub use cell::{Cell, CellFlags, MatId, Phase};
@@ -54,7 +54,8 @@ pub use spellbook::{
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, Tables};
 pub use view::{
-    BodyKind, BodyView, Facing, STATUS_KINDS, TurnView, WIZARD_H, WIZARD_W, WizardView,
+    BodyKind, BodyView, Facing, PreviewHit, PreviewImpact, STATUS_KINDS, ShotPreview, TurnView,
+    WIZARD_H, WIZARD_W, WizardView,
 };
 
 use serde::{Deserialize, Serialize};
