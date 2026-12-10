@@ -187,6 +187,12 @@ pub struct Stain {
 pub struct ContactDamage {
     pub hp_per_second: u16,
     pub kind: DamageKind,
+    /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a wizard takes
+    /// from touching *capped* materials to `n` HP per turn (after status scaling). All capped
+    /// materials share one per-wizard counter that resets at every turn start; each caps it at
+    /// its own `n`. `None`: uncapped (Lava, Acid, Electricity).
+    #[serde(default)]
+    pub turn_cap: Option<u16>,
 }
 
 /// Presentation of a material (tech §11.1). Never reaches the sim or `content_hash`.
