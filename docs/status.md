@@ -31,7 +31,7 @@ PM-maintained. Newest state at the top of each section.
 | C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | **merged 49fdcc7** (handoff: `docs/handoff/c3-light-juice.md`) |
 | G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged 2be1431** (handoff: `docs/handoff/g2-webaudio.md`) |
 | A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | **merged** (handoff: `docs/handoff/a4-sim-fixes.md`), SIM_VERSION 5 |
-| **Integration 1** local playable (Codex GPT-6.1 Sol; Neon spawn failed: Antigravity run_command sandbox "connection reset by peer") | `494b3564-11a0-456b-84e8-1ed42cfbc0df` | `../spellpaint-int1` / `int1-local-playable` |
+| **Integration 1** local playable (Claude Opus medium; Antigravity shell blocked, Codex 401 not logged in) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | `../spellpaint-int1` / `int1-local-playable` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -43,7 +43,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 | U0 | flake, toolchain, workspace, contract stubs | **merged a04417d** |
 | Wave 1 | A1 sim grid/CA, B1 content, C1 render spike, D1 UI model + headless walker, F1 RoomCore/Lockstep, G1 audio director | running (worktrees ../spellpaint-{a1,b1,c1,d1,f1,g1}) |
 | Wave 2 | A2→A3, B2, C2, D2, E1, F2, G2 | — |
-| Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | running (Codex GPT-6.1 Sol) |
+| Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | running (Claude Opus medium) |
 | Integration 2 | relay rooms locally, Suite B, LLM seat; Fly gate | — |
 | QA gate | UI walk A–F headless + browser; multi-model LLM playtest; Neon fun review | — |
 
@@ -112,6 +112,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   over 160 matches 70/64/26 draws; turn-1/2 ring-outs 29 → 0. Feel defaults to confirm (Neon): fire burns oil
   off a dry wizard on contact; an encased wizard may rise through rock as a last resort. UGC spawn-order rule
   (mirrored pairs) not enforced for player maps — editor rule or LevelRule warning (contract change).
+- **Neon D2 review (GO, 2026-12-10):** must-fixes folded into the Integration 1 brief (duplicate PiP arena,
+  no all-caps Jacquard, HUD backing/dedup/phase copy). Backlog: World Canvas material tooltips; wardrobe
+  8×3 swatch grid, preset sprites, hitbox guide, animated preview strip; right-click remove/erase; content
+  display names; column-aligned post-match stats; move the 24-colour wardrobe palette verbatim to theme.ron.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).

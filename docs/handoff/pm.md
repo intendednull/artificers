@@ -38,6 +38,9 @@ if Claude runs out. Never `claude-api`. Antigravity sessions: check `idle` befor
 sandbox server: read unix @->@: recvmsg: connection reset by peer"), so shell-heavy implementers go to
 Codex. Codex's sandbox is the agent's workspace cwd: register the worktree as a Paseo workspace first
 (`create_workspace {isolation: local, path: ../spellpaint-<unit>}`) and pass its `workspaceId`.
+**But Codex returned `401 Unauthorized` (not logged in; `codex-sub-usage` also fails)**, so Integration 1
+runs on `claude/claude-opus-5-5` medium. Until Antigravity's sandbox or Codex login is fixed, Claude is the
+only working implementer provider.
 
 ## State at handoff
 Merged on `main` (all green, INV-2 native==wasm on 3 golden replays): U0, A1, A2, A3, B1, B2(+b), C1, C2,
