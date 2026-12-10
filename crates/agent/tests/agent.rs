@@ -1,9 +1,9 @@
-//! E1 tests on the shipped content and starter maps: the aim preview against the sim's own
-//! projectile integration, observation determinism and size, controllers.
+//! E1 tests on the shipped content and starter maps: the HUD arc, observation determinism and
+//! size, controllers and retreats.
 
 use std::sync::Arc;
 
-use agent::aim::{HUD_TICKS, Launch, PreviewEnd, ShotParams, preview};
+use agent::aim::HUD_TICKS;
 use agent::obs::{Detail, observe};
 use agent::{Controller, MatchInfo, Step, TurnPlan, angle_from_decideg};
 use sim::{Act, MatchConfig, Needs, SeatId, Sim, TeamId, TickInput, TurnPhase};
@@ -62,87 +62,6 @@ fn tick(sim: &mut Sim, input: TickInput, ev: &mut Vec<sim::SimEvent>) {
         _ => TickInput::default(),
     };
     sim.tick(i, ev);
-}
-
-/// The preview's points are exactly where the sim puts the body, tick by tick, for every wand,
-/// a fan of angles and powers, both maps and three winds; and it ends when the body does.
-#[test]
-#[ignore = "the agent mirror is superseded by Sim::preview_shot (A3, tested in content/tests); E1 deletes the mirror"]
-fn preview_matches_the_sim() {
-    let mut compared = 0;
-    let mut ended = 0;
-    for map in ["drowned_apothecary", "gallows_bridges"] {
-        for (seed, wind) in [
-            (3, sim::WindPreset::Calm),
-            (4, sim::WindPreset::Gusty),
-            (5, sim::WindPreset::Gale),
-        ] {
-            let (sim0, info) = duel(map, seed, wind);
-            let me = sim0.turn().active_wizard.expect("active");
-            let seat = sim0.turn().active_seat.expect("seat");
-            let book = info.book(seat).expect("book").clone();
-            let launch = Launch::now(&sim0, info.config.gravity.pct(), me).expect("launch");
-            for wand in 0..4u8 {
-                let shot = ShotParams::of_wand(sim0.tables(), &book.wands[usize::from(wand)].0)
-                    .expect("delivery");
-                for dd in (0..3600).step_by(225) {
-                    for power in [20u8, 55, 100] {
-                        let aim = angle_from_decideg(dd);
-                        let p = preview(&sim0, &launch, &shot, aim, power, HUD_TICKS);
-                        let mut sim = sim0.clone();
-                        let mut ev = Vec::new();
-                        let cast = TickInput {
-                            buttons: 0,
-                            aim,
-                            act: Some(Act::Cast {
-                                wand,
-                                power,
-                                overcast: false,
-                            }),
-                        };
-                        tick(&mut sim, cast, &mut ev);
-                        assert!(
-                            !ev.iter()
-                                .any(|e| matches!(e, sim::SimEvent::InputRejected { .. })),
-                            "{map} wand {wand}: cast rejected"
-                        );
-                        let k = if shot.copies >= 3 { 1 } else { 0 };
-                        let first = sim.bodies().first().map(|b| b.id);
-                        let Some(first) = first else {
-                            // Consumed on the cast tick.
-                            assert!(p.points.is_empty(), "{map} wand {wand} {dd} {power}");
-                            assert_ne!(p.end, PreviewEnd::Flying);
-                            ended += 1;
-                            continue;
-                        };
-                        let id = sim::BodyId(first.0 + k);
-                        for (i, want) in p.points.iter().enumerate() {
-                            if i > 0 {
-                                tick(&mut sim, TickInput::default(), &mut ev);
-                            }
-                            let got = sim.bodies().into_iter().find(|b| b.id == id);
-                            let got = got.unwrap_or_else(|| {
-                                panic!("{map} wand {wand} {dd} {power}: body gone at {i}")
-                            });
-                            assert_eq!(got.pos, *want, "{map} wand {wand} {dd}/10° {power}% t{i}");
-                            compared += 1;
-                        }
-                        if p.end != PreviewEnd::Flying {
-                            tick(&mut sim, TickInput::default(), &mut ev);
-                            assert!(
-                                !sim.bodies().iter().any(|b| b.id == id),
-                                "{map} wand {wand} {dd} {power}: preview ended {:?} but body flies",
-                                p.end
-                            );
-                            ended += 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    assert!(compared > 10_000, "compared {compared} points");
-    assert!(ended > 100, "{ended} flights ended inside the preview");
 }
 
 /// Same state → byte-identical observation; every level within its token target.
@@ -318,43 +237,80 @@ fn illegal_casts_are_reported_not_sent() {
     );
 }
 
-/// The `Sim::preview_shot`-shaped wrapper agrees with the raw preview and keeps its contract:
-/// cooldown and mana do not block it; bad arguments are errors, not panics.
+/// The HUD arc is the sim's preview capped at 0.6 s (instant deliveries trace their ray), and
+/// bad arguments come back as errors, not panics.
 #[test]
-fn shot_preview_wrapper_follows_the_sim_contract() {
-    let (sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Gusty);
+fn hud_arc_is_the_sims_preview_capped_at_0_6_s() {
+    let (sim, _) = duel("drowned_apothecary", 7, sim::WindPreset::Gusty);
     let me = sim.turn().active_wizard.expect("w");
     let mut out = sim::ShotPreview::default();
+    let mut long = sim::ShotPreview::default();
     for wand in 0..4u8 {
-        agent::aim::shot_preview(
-            &sim,
-            &info,
-            me,
-            wand,
-            angle_from_decideg(450),
-            70,
-            HUD_TICKS as u16,
-            &mut out,
-        )
-        .expect("previews");
-        // Instant deliveries trace one point per pixel step, not per tick.
-        assert!(out.instant || out.path.len() <= HUD_TICKS as usize);
-        assert!(!out.overcast, "full mana at the start");
-        // Sim semantics (A3): the path ends at the impact, so the impact tick is the path length;
-        // instant deliveries report tick 0.
-        if let Some(i) = out.impact {
-            if out.instant {
-                assert_eq!(i.tick, 0);
-            } else {
-                assert_eq!(usize::from(i.tick), out.path.len());
-            }
+        let aim = angle_from_decideg(450);
+        agent::aim::hud_arc(&sim, me, wand, aim, 70, &mut out).expect("previews");
+        sim.preview_shot(me, wand, aim, 70, 600, &mut long)
+            .expect("previews");
+        if !out.instant {
+            assert!(out.path.len() <= usize::from(HUD_TICKS), "wand {wand}");
+            assert_eq!(out.path[..], long.path[..out.path.len()], "wand {wand}");
         }
     }
     use sim::RejectReason::{BadPower, BadTarget, BadWand};
-    let mut call =
-        |w, wand, power| agent::aim::shot_preview(&sim, &info, w, wand, 0, power, 36, &mut out);
+    let mut call = |w, wand, power| agent::aim::hud_arc(&sim, w, wand, 0, power, &mut out);
     assert_eq!(call(sim::WizardId(9), 0, 50), Err(BadTarget));
     assert_eq!(call(me, 4, 50), Err(BadWand));
     assert_eq!(call(me, 0, 0), Err(BadPower));
-    assert_eq!(call(me, 0, 101), Err(BadPower));
+}
+
+/// Regression (seat-0 bug): every retreat policy, cast from each wizard's spawn on both maps,
+/// never carries its own wizard off the grid. W1's spawns sit near the left edge; `flee` used to
+/// hop the border wall and drift out (a ring-out in every Tactical verification replay, so the
+/// bot passed every turn as seat 0).
+#[test]
+fn retreats_never_ring_out_their_own_wizard() {
+    let policies = ["flee", "left", "right", "hover_left", "hover_right", "stay"];
+    for map in ["drowned_apothecary", "gallows_bridges"] {
+        for seed in 0..4u64 {
+            let (sim0, info) = duel(map, seed, sim::WindPreset::Calm);
+            // Each seat's first Action phase.
+            let mut sims = vec![sim0.clone()];
+            let mut s1 = sim0.clone();
+            run_plan(
+                &mut s1,
+                &info,
+                &TurnPlan {
+                    steps: vec![Step::EndTurn],
+                },
+            );
+            to_action(&mut s1);
+            sims.push(s1);
+            for base in &sims {
+                let me = base.turn().active_wizard.expect("w");
+                let x = base
+                    .wizards()
+                    .into_iter()
+                    .find(|w| w.id == me)
+                    .expect("me")
+                    .pos
+                    .x;
+                // Shoot straight up and weakly, away from both edges' concerns.
+                for p in policies {
+                    let mut sim = base.clone();
+                    let plan = TurnPlan::from_json(&format!(
+                        r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "retreat": "{p}"}}}}]"#
+                    ))
+                    .expect("parses");
+                    run_plan(&mut sim, &info, &plan);
+                    let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+                    let (gw, _) = sim.size();
+                    assert!(
+                        w.alive && w.pos.x >= 4 && w.pos.x < i32::from(gw) - 4,
+                        "{map} seed {seed} {me:?} (spawn x {x}) retreat {p}: ended at {:?}, alive {}",
+                        w.pos,
+                        w.alive
+                    );
+                }
+            }
+        }
+    }
 }
