@@ -1,0 +1,138 @@
+//! A2 scenarios on the **shipped** content (`content/*.ron`): a real wand kills a wizard and
+//! wins the match; touching liquids stains and burns. The sim's own `tests/scenarios.rs` covers
+//! the turn machine in detail on its Phase 1 stub.
+
+use std::sync::Arc;
+
+use sim::tables::StatusKind;
+use sim::{
+    Act, DamageKind, Level, MatId, MatchConfig, MatchInit, Needs, Outcome, SeatInit, Sim, SimEvent,
+    Tables, TeamId, TickInput, TombstoneMask, TurnPhase, WizardId,
+};
+
+fn tables() -> Arc<Tables> {
+    let set = content::load(&content::builtin::files()).expect("content loads");
+    Arc::new(content::compile(&set).expect("content compiles"))
+}
+
+fn mat(t: &Tables, name: &str) -> MatId {
+    let i = t.materials.iter().position(|m| m.name == name);
+    MatId(u8::try_from(i.expect("material exists")).expect("< 64"))
+}
+
+/// A 512×288 level with a bedrock floor (as `Level::flat`, but by name).
+fn level(t: &Tables, spawns: Vec<(u16, u16)>) -> Level {
+    let mut lv = Level::flat(512, 288);
+    let bedrock = mat(t, "Bedrock");
+    for c in &mut lv.cells[287 * 512..] {
+        *c = bedrock;
+    }
+    lv.spawns = spawns;
+    lv
+}
+
+fn duel(t: &Arc<Tables>, level: Level, hp: u16) -> Sim {
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: t.default_spellbook.clone(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: 2, // first_seat(2, 2) == seat 0
+        config: MatchConfig {
+            hp,
+            wind: sim::WindPreset::Calm,
+            ..MatchConfig::duel()
+        },
+        level,
+        seats: vec![seat(0), seat(1)],
+    };
+    Sim::new(t.clone(), &init).expect("valid init")
+}
+
+fn tick(sim: &mut Sim, input: TickInput, all: &mut Vec<SimEvent>) {
+    let i = match sim.needs() {
+        Needs::Input(_) => input,
+        _ => TickInput::default(),
+    };
+    sim.tick(i, all);
+    sim.check_cells().expect("INV-4");
+    sim.check_actors().expect("INV-5");
+}
+
+#[test]
+fn ignis_mortar_kills_and_wins() {
+    let t = tables();
+    let mut sim = duel(&t, level(&t, vec![(100, 286), (130, 286)]), 20);
+    let mut ev = Vec::new();
+    while sim.turn().phase != TurnPhase::Action {
+        tick(&mut sim, TickInput::default(), &mut ev);
+    }
+    // Ignis wand 3, "Brimstone Mortar" (heavy mortar + lobbed bomb; its trigger payload is
+    // A3's): 9 pts, 65 mana.
+    let cast = TickInput {
+        buttons: 0,
+        aim: 0,
+        act: Some(Act::Cast {
+            wand: 2,
+            power: 100,
+            overcast: false,
+        }),
+    };
+    tick(&mut sim, cast, &mut ev);
+    let w = sim.wizards()[0];
+    assert_eq!(w.mana, 35);
+    assert_eq!(w.cooldowns[2], 2, "8–9 pts: 2 turns");
+    for _ in 0..3000 {
+        if matches!(sim.needs(), Needs::Finished(_)) {
+            break;
+        }
+        tick(&mut sim, TickInput::default(), &mut ev);
+    }
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::Damage {
+            wizard: WizardId(1),
+            kind: DamageKind::Impact,
+            ..
+        }
+    )));
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::Explosion { .. })));
+    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(0))));
+}
+
+#[test]
+fn water_wets_and_lava_burns() {
+    let t = tables();
+    let mut lv = level(&t, vec![(100, 286), (300, 286)]);
+    let (water, lava) = (mat(&t, "Water"), mat(&t, "Lava"));
+    // A water pool round wizard 0, a lava pool round wizard 1 (both walled by bedrock).
+    let bedrock = mat(&t, "Bedrock");
+    for (x0, m) in [(90u16, water), (290, lava)] {
+        for y in 270..287u16 {
+            for x in x0..x0 + 20 {
+                let edge = x == x0 || x == x0 + 19;
+                lv.cells[usize::from(y) * 512 + usize::from(x)] = if edge { bedrock } else { m };
+            }
+        }
+    }
+    let mut sim = duel(&t, lv, 120);
+    let mut ev = Vec::new();
+    for _ in 0..60 {
+        tick(&mut sim, TickInput::default(), &mut ev);
+    }
+    let w = sim.wizards();
+    assert!(w[0].stains[StatusKind::Wet as usize] > 0, "wet");
+    assert!(w[1].stains[StatusKind::Burning as usize] > 0, "burning");
+    assert!(w[1].hp < 120, "lava contact damage");
+    assert_eq!(w[0].hp, 120);
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::Damage {
+            wizard: WizardId(1),
+            kind: DamageKind::Burn,
+            ..
+        }
+    )));
+}
