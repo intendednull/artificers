@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MatchConfig, Spellbook, TeamId, TombstoneMask};
+use crate::{MatchConfig, SeatId, Spellbook, TeamId, TombstoneMask};
 
 /// Content address of a blob (level, skin): `xxh3_128` of its canonical bytes (tech §4.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -51,9 +51,27 @@ pub struct SeatStart {
     pub skin: Option<BlobHash>,
 }
 
+/// The seat that acts in turn 0 (tech §4.3): `seed % seats`, so the room creator does not always
+/// move first. The one rule shared by the sequencer (which never simulates, but must know whose
+/// input to accept in turn 0) and the turn machine. `seats == 0` gives seat 0.
+pub fn first_seat(seed: u64, seats: u8) -> SeatId {
+    match seats {
+        0 => SeatId(0),
+        n => SeatId((seed % u64::from(n)) as u8), // < n
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::BlobHash;
+    use super::{BlobHash, first_seat};
+    use crate::SeatId;
+
+    #[test]
+    fn first_seat_is_seed_mod_seats() {
+        assert_eq!(first_seat(7, 3), SeatId(1));
+        assert_eq!(first_seat(u64::MAX, 6), SeatId((u64::MAX % 6) as u8));
+        assert_eq!(first_seat(5, 0), SeatId(0));
+    }
 
     #[test]
     fn blob_hash_is_xxh3_128() {

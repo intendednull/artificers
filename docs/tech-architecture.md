@@ -144,22 +144,27 @@ impl Sim {
 | :-: | :--- | :--- |
 | 0 | `mat` | Material ID. CD uses 0–27; tables are sized for up to 64. |
 | 1 | `aux` | Per-material counter chosen by the material's `aux` role: remaining lifetime (gas, fire, ember), corrosion budget (acid), or unused. |
-| 2 | `flags` | `MOVED` (tick parity), `BURNING`, `CHARGED`, `DECAL` (reserved, §3.5), four spare. |
+| 2 | `flags` | `MOVED` (transient within a tick, §2.4), `BURNING`, `CHARGED`, `DECAL` (§3.6), four spare. |
 | 3 | `shade` | Colour variant assigned at creation; travels with the cell so moving sand does not shimmer. |
 
 The array is also the GPU texture format (`Rgba8Uint`), so rendering uploads sim memory directly (§2.8).
 
 **Chunks are metadata, not storage.** The grid is covered by 32×32 chunks (16×9 for 512×288; edge chunks are clipped for sizes that are not multiples of 32). Each chunk holds: current and next dirty rectangle, a render-dirty rectangle, a cached hash and a hash-dirty bit. Supported sizes: 512×288 canonical, 640×360 large, hard cap 1024×576.
 
-**Fire and electricity** are each two things: a transient cell material in air (`Fire`, `Electricity`) and a flag on a cell that keeps its material (`BURNING` wood stays wood until it burns out; `CHARGED` metal stays metal). For reaction lookups a flagged cell also counts as the corresponding reagent. Behaviour matches CD §2; this is representation only.
+**Fire and electricity** are each two things: a transient cell material in air (`Fire`, `Electricity`) and a flag on a cell that keeps its material (`BURNING` wood stays wood until it burns out; `CHARGED` metal stays metal). Behaviour matches CD §2; this is representation only.
+
+- **Stand-ins:** `Tables.flags` names the material each flag stands in for (`burning_as`, `charged_as`). A reaction lookup for a cell pair tries, first hit wins: (stand-in a, stand-in b), (stand-in a, b), (a, stand-in b), (a, b). When a rule matches through a stand-in, a "becomes" on that side clears the flag and keeps the material, so water douses burning wood instead of deleting it.
+- **Burning:** a material that can burn has a `burn` block (duration range, what it becomes, flame and smoke chances). The burn timer is the cell's `aux`.
+- **Charge:** a `Conduct` effect sets `CHARGED` for `charge_ticks`; that timer is also the cell's `aux`.
+- **One `aux`, one owner.** Because both timers use `aux`, a material with a `burn` block or the `Conductive` tag must have no other `aux` role, and no material may have both. `content` rejects violations at compile time.
 
 ### 2.4 Cellular automaton
 
 - **Phases:** `Solid` (never moves), `Powder`, `Liquid`, `Gas`, `Energy`. Movement is by phase with per-material parameters (density, flow distance, wind response).
-- **Scan:** only chunks with a non-empty dirty rectangle, rows bottom to top, x direction alternating by tick parity. A cell whose `MOVED` parity equals the tick parity was already updated this tick and is skipped, which covers rising gases in a bottom-up scan.
+- **Scan:** only chunks with a non-empty dirty rectangle, rows bottom to top, x direction alternating by tick parity. A cell written this tick into a position the scan has not reached yet gets the `MOVED` flag, and the scan clears the flag on arrival instead of updating the cell again; this covers rising gases in a bottom-up scan. **`MOVED` is clear on every cell between ticks** (INV-4): a write into a position the scan will not reach this tick (a sleeping chunk, outside the dirty rectangle) must not set it.
 - **Movement:** powders fall, then slide diagonally; liquids fall, then spread up to `flow` cells; gases rise and drift. Denser displaces lighter by swapping. Wind biases the direction choice for materials with `wind > 0`.
 - **Reactions:** each updated cell samples one random 4-neighbour and looks up a dense `N×N` pair table. Entries carry a probability (`u16` threshold), result materials or flag changes, optional spawned by-products, optional aux consumption and an optional `Effect`.
-- **Keep-awake rule:** a cell re-marks itself dirty if any 4-neighbour pair has a table entry, or if it has a running lifetime. Without this, a low-probability reaction (acid on stone) freezes the first time its roll fails and the chunk sleeps.
+- **Keep-awake rule:** a cell re-marks itself dirty if any 4-neighbour pair has a table entry, or if it has a running lifetime, decay, burn or charge timer. Without this, a low-probability reaction (acid on stone) freezes the first time its roll fails and the chunk sleeps.
 - **Bounds:** cells leaving the left, right or bottom edge are deleted (the abyss); the top edge is a ceiling for cells. Bodies and wizards may fly above the top and return; leaving any other edge is a ring-out.
 
 ### 2.5 Solids, loose matter and bodies (D5)
@@ -247,7 +252,7 @@ Material(
   phase: Liquid, density: 120, flow: 4, wind: 0,
   hardness: 0,                                   // blast resistance; 255 = indestructible
   tags: [Corrosive, Hazard],
-  aux: Budget(4),                                // None | Lifetime(min, max, on_expire: Mat) | Budget(n)
+  aux: Budget(4),                                // None | Lifetime(min, max, on_expire) | Decay(p, on_expire) | Budget(n)
   surface: None,                                 // solids: Some((friction: 20, bounce: 0))
   stain: Some((kind: Corroding, rate: 12)),      // gauge points per contact tick
   contact_damage: Some((hp_per_second: 4, kind: Corrode)),
@@ -369,15 +374,19 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 
 ### 4.3 Sequencer rules (`RoomCore`, pure: `handle(now, from, msg) -> outputs`, `tick(now) -> outputs`)
 
-- **Turn tracking without simulating:** at each `TurnResolve` every client sends `TurnHash{turn, tick, hash, next_seat}` (`next_seat` is `None` when the match is over). A strict majority of seated clients defines the turn boundary and the next active seat. Disagreement is a **desync**: the room is flagged, the match ends as no-contest, and each client offers a desync bundle (replay + its hash trail) for `sp replay bisect`.
+- **Turn tracking without simulating:** at each `TurnResolve` every client sends `TurnHash{turn, tick, hash, next_seat}` (`next_seat` is `None` when the match is over). A strict majority of connected, seat-owning connections agreeing on a `TurnHash` advances the turn and names the next active seat. Turn 0's active seat is `sim::first_seat(seed, seats)`, one function used by the sequencer and the sim's turn machine, so the first mover is not always the room creator.
+- **Desync:** any `TurnHash` that differs from another for the same turn is a desync and is always recorded, with a desync bundle (replay + hash trail) offered for `sp replay bisect`. If a strict majority agrees, the dissenting connections are sent `Desync` and their seats leave (`Ctl::SeatLeft`), including a dissenting hash that arrives after the turn advanced; the match continues for the majority. If no strict majority is possible (every 1v1 disagreement), the match ends as no-contest. Spectators' hashes are checked but never count toward the majority.
 - **Deadline:** when turn *n* reaches quorum, turn *n+1* must reach quorum within `(intro + action + retreat + chaos cap + resolve) / 60 s + think allowance + 5 s`. Think allowance is 0 for human seats and a room setting for bot seats (default 45 s), which is how an LLM can play online: its client simply produces ticks late.
-- **`Ctl::Forfeit(seat)`** on a missed deadline: equivalent to `EndTurn` at the next unconsumed interactive tick; later inputs for that turn are dropped. A client that had simulated past that point restores its turn-start snapshot and replays the canonical log.
-- **`Ctl::SeatLeft(seat)`** after 10 s of silence or a close: forfeits if active, and the seat's wizards are removed at the next `TurnResolve`. `Ctl` entries about non-active seats always take effect at `TurnResolve`, so they can never contradict the leader's optimistic ticks.
+- **When a `Ctl` entry applies:** `Lockstep` reads the next log entry only when the sim needs input and has no buffered frames, so the tick at which every entry applies is a function of the log order alone, never of arrival time. A `Ctl` logged during a non-interactive phase therefore applies at the first interactive tick that follows.
+- **Speculation:** the turn leader applies its own inputs before they are echoed. If the log delivers anything other than the echo of its next unconfirmed frames, it restores the snapshot taken where speculation began and replays the canonical log. It sends its `TurnHash` only once all its frames for the turn are confirmed.
+- **`Ctl::Forfeit(seat)`** on a missed deadline: if the sim needs input from `seat` when the entry is read, that tick's input is `EndTurn`, the rest of the turn is fed default inputs, and later frames for the turn are dropped. Read at any other time (the turn already ended in log order) it does nothing.
+- **`Ctl::SeatLeft(seat)`** after 10 s without a connection for the seat, whether the transport went silent or closed, so a dropped WebSocket can reconnect with its token inside the grace. When read it forfeits as above if `seat` is active and then calls `Sim::remove_seat`, which is legal at any tick.
 - **Reconnect and late join:** a client presents its seat token and the last sequence number it applied and receives the rest of the log. A fresh spectator or a reloaded tab receives the whole log and fast-forwards (Phase 1). Phase 2 adds peer-supplied snapshots accepted only when their hash matches the quorum trail.
 - **Seat ownership:** one connection may own several seats. `Welcome` tells a client its `ConnId`, and every `LobbySeat` names its `owner`. `LobbyOp::AddLocalSeat` adds another human seat owned by the same connection, which is how **hot-seat** play works, locally over `Loopback` and in online rooms. **Bot seats** are owned by the lobby admin's connection (`Easy Bot`, `Tactical Bot`) or reserved for an external `sp join` client (`LLM Harness Slot`, UA §3.4). `Input` names its seat, and the sequencer accepts it only from the owner.
 - **Wizards per seat** follow from the mode and the seat count through one function in `sim` (`MatchMode::wizards_per_seat`), used by the sequencer when it builds `MatchStart` and by the lobby UI.
 - **Admin role:** the room creator administers the lobby (map, timers, kick, start). In relay rooms the role passes to the lowest seat if the admin leaves; nothing else depends on it.
-- **`Ctl::Concede(seat)`** is requested by a client with `ClientMsg::Concede(seat)` (the pause-menu forfeit) and, like other non-active `Ctl` entries, applies at `TurnResolve`.
+- **`Ctl::Concede(seat)`** is requested by a client with `ClientMsg::Concede(seat)` (the pause-menu forfeit) and is applied exactly like `SeatLeft`.
+- **Tokens and entropy:** a connection gets one reconnect token covering every seat it owns; bot seats move to the new admin when the admin role migrates. `RoomCore` stays pure by taking fresh random bytes from its host as an argument (the relay's OS generator, the browser's `crypto.getRandomValues`). Tokens and match seeds are those bytes, not values derived from a room secret through a non-cryptographic hash.
 - **Limits:** 6 seats + 8 spectators per room, 4 KB per message (64 KB for blob chunks), per-connection rate limits, unknown tags close the connection.
 
 ### 4.4 Wire protocol
@@ -397,7 +406,7 @@ One binary frame per message: `[tag: u8][postcard body]`. `Hello` carries `proto
                                seats: Vec<SeatStart { team, wizards, spellbook, tombstone: TombstoneMask, skin: Option<BlobHash> }> })
   ```
 
-  with a seed it draws. This is small (well under the 4 KB cap) and needs nothing from `content`.
+  with a seed it draws. This is small (well under the 4 KB cap) and needs nothing from `content`. The tombstone mask is supplied by the seat's owner with its skin (`LobbyOp::SetSkin { seat, skin, tombstone }`); the sequencer cannot derive it because it never decodes blobs. Any 12×14 mask is legal sim input, so a mask that disagrees with the skin art only makes that player's own tombstone look wrong.
 - **Each peer resolves it:** `content::resolve(&MatchStart, &blobs, &tables) -> Result<sim::MatchInit, ResolveError>` decodes the level into cells and spawns, validates level rules and spellbook budgets, and replaces an invalid loadout with the default spellbook deterministically. `sim::MatchInit` (decoded cells, about 147 KB at 512×288) is the sim's input and never travels. Local matches, the harness and replays build a `MatchStart` plus blobs and go through the same function, so there is one start path.
 - A resolve failure after `Start` can only mean a peer acknowledged a level it could not decode; that peer reports a desync and leaves.
 - `Ephemeral` (emotes, chat, cursor) is fanned out but not logged and cannot affect the sim.
@@ -554,7 +563,7 @@ A turn is a list of steps; the agent may send them all at once (CD §6's single-
 | INV-1 | Same replay, same build, two runs → identical per-turn hashes | CI, every batch match (cheap) |
 | INV-2 | **Cross-target:** native versus the sim compiled to `wasm32-wasip1` under `wasmtime` → identical hashes on the golden replay corpus | CI gate |
 | INV-3 | `restore(snapshot(s))` hashes equal to `s`; snapshot + log tail equals full replay | CI, fuzz |
-| INV-4 | Every cell has a valid material and an `aux` in range; flags legal for the material | every tick in fuzz, every turn otherwise |
+| INV-4 | Every cell has a valid material and an `aux` in range; flags legal for the material; no `MOVED` flag set at the end of a tick | every tick in fuzz, every turn otherwise |
 | INV-5 | HP, mana, hover and stain gauges within bounds; cooldowns non-negative | every tick |
 | INV-6 | No living wizard overlaps solid cells for more than 30 consecutive ticks | every tick |
 | INV-7 | Phase durations within caps; a match ends within the configured round limit | per phase / per match |
@@ -822,6 +831,8 @@ UiEffect::Sfx ───────┘    (voice caps, ducking,               �
 ```
 
 - **`audio.ron`** holds the patches of UA §2.2–§2.4 as data: layers of oscillator or noise source, filter, envelope and pitch sweep; the voice cap and bus per patch; the continuous loops and which `TickStats` counter modulates them; the mapping from `SimEvent` kinds, reaction `sfx` classes and UI actions to patches.
+- **Who owns what:** the director section of `audio.ron` (event and class mappings, voice caps, buses, ducking) is read by the `audio` crate; the synth layers are read by the client's WebAudio backend.
+- **`sfx` class names are owned by `content`**, not by `audio.ron`: one ordered list in the content pack defines them, the compiler turns a reaction's `sfx` name into its index, and the names travel in `Tables` (`sfx_classes`). The director looks classes up **by name** at load. Class indices are inside `content_hash`, so if `audio.ron` defined their order, a purely cosmetic audio edit would change `sim_id` and split rooms and replays; this way editing `audio.ron` never can.
 - **`AudioDirector`** is pure: it turns events and stats into commands, enforcing voice caps and ducking. Because the null backend records commands, tests and the UI walker can assert "this action triggered that sound" without audio hardware.
 - **WebAudio only on the web.** The native client is a development tool and stays silent in the prototype. The browser's autoplay rule is handled by creating the audio context on the first user gesture.
 - Audio never feeds back into the sim, so it cannot affect determinism.

@@ -45,8 +45,8 @@ pub use spellbook::{
     BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
     validate_spellbook,
 };
-pub use start::{BlobHash, MatchStart, SeatStart};
-pub use tables::Tables;
+pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
+pub use tables::{Burn, FlagRules, Tables};
 
 use serde::{Deserialize, Serialize};
 
