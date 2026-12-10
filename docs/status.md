@@ -9,14 +9,14 @@ PM-maintained. Newest state at the top of each section.
 - Open between Fable and Neon (non-blocking): tech §8 N11 (relay is the primary transport, P2P
   the fallback; UI map wording and a P2P host/join modal), N12 (public rooms disabled with a
   reason; Quick Duel = local bot match).
-- Next: U0 scaffold (tech §7), then Wave 1 tracks A1, B1, C1, D1, F1, G1 in worktrees.
+- U0 merged (a04417d). Wave 1 running: A1, B1, C1, D1, F1, G1, each Opus medium in its own worktree.
 
 ## Plan (tech §7)
 
 | Step | Units | State |
 | :--- | :--- | :--- |
-| U0 | flake, toolchain, workspace, contract stubs | applying Fable's 8 required changes |
-| Wave 1 | A1 sim grid/CA, B1 content, C1 render spike, D1 UI model + headless walker, F1 RoomCore/Lockstep, G1 audio director | — |
+| U0 | flake, toolchain, workspace, contract stubs | **merged a04417d** |
+| Wave 1 | A1 sim grid/CA, B1 content, C1 render spike, D1 UI model + headless walker, F1 RoomCore/Lockstep, G1 audio director | running (worktrees ../spellpaint-{a1,b1,c1,d1,f1,g1}) |
 | Wave 2 | A2→A3, B2, C2, D2, E1, F2, G2 | — |
 | Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | — |
 | Integration 2 | relay rooms locally, Suite B, LLM seat; Fly gate | — |
