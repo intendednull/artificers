@@ -1338,3 +1338,95 @@ fn shake(
     tf.translation.x = off.x;
     tf.translation.y = off.y;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_juice_defaults_match_render_ron() {
+        let data = GameData::load().unwrap();
+        let mut shipped = data.present.render.juice.clone().unwrap();
+        // The built-in fallback leaves number colours to `BONE`; everything else must agree.
+        shipped.number_colors.clear();
+        assert_eq!(shipped, default_juice());
+    }
+
+    #[test]
+    fn ember_ramp_runs_hot_to_ash() {
+        let ramp: Vec<Color> = ["#FFD059", "#FF6A1A", "#2B2E3B"]
+            .iter()
+            .map(|c| color_of(c))
+            .collect();
+        assert_eq!(ramp_color(&ramp, 0.0), ramp[0]);
+        assert_eq!(ramp_color(&ramp, 0.5), ramp[1]);
+        assert_eq!(ramp_color(&ramp, 1.0), ramp[2]);
+        assert_eq!(ramp_color(&ramp, 7.0), ramp[2]);
+        assert_eq!(ramp_color(&[], 0.3), Color::WHITE);
+    }
+
+    #[test]
+    fn particles_are_a_ring_buffer_at_the_cap() {
+        let data = GameData::load().unwrap();
+        let mut tune = default_juice();
+        tune.particle_cap = 16;
+        let mut j = Juice {
+            tune,
+            light: lighting(&data.present.render),
+            rng: 1,
+            trauma: 0.0,
+            dir: Vec2::Y,
+            frame: 0,
+            parts: Vec::new(),
+            next: 0,
+            rings: Vec::new(),
+            pool: Vec::new(),
+            arc_pool: Vec::new(),
+            preview: ShotPreview::default(),
+            flashes: Vec::new(),
+            floaters: Vec::new(),
+            turn: TurnStats::default(),
+            wand_of: [0; 64],
+            trail: Vec::new(),
+            last: Vec::new(),
+            floor_watch: Vec::new(),
+            retreat: None,
+            blocks: [false; 256],
+            tones: Vec::new(),
+            seat_colors: Vec::new(),
+            ramp: Vec::new(),
+            body_font: Handle::default(),
+            head_font: Handle::default(),
+            font_ppc: 0.0,
+        };
+        j.burst(
+            Vec2::ZERO,
+            40,
+            (1.0, 2.0),
+            0.0,
+            (1.0, 1.0),
+            &[Color::WHITE],
+            false,
+            0.0,
+        );
+        assert_eq!(j.parts.len(), 16);
+        // The newest burst overwrote the oldest slots.
+        j.burst(
+            Vec2::splat(9.0),
+            1,
+            (0.0, 0.0),
+            0.0,
+            (1.0, 1.0),
+            &[Color::BLACK],
+            false,
+            0.0,
+        );
+        assert_eq!(j.parts.len(), 16);
+        assert!(j.parts.iter().filter(|p| p.color == Color::BLACK).count() == 1);
+        // Kicks saturate at 1.
+        j.kick(0.7, None, Vec2::ZERO);
+        j.kick(0.7, Some(Vec2::new(10.0, 0.0)), Vec2::ZERO);
+        assert_eq!(j.trauma, 1.0);
+        assert_eq!(j.dir, Vec2::new(-1.0, 0.0));
+    }
+}

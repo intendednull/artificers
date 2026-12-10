@@ -604,3 +604,16 @@ mod tests {
         assert_eq!(out, vec![2, 1, 4]);
     }
 }
+
+#[cfg(test)]
+mod lighting_tests {
+    use super::*;
+
+    #[test]
+    fn builtin_lighting_defaults_match_render_ron() {
+        let data = GameData::load().unwrap();
+        let mut r = data.present.render.clone();
+        let shipped = r.lighting.take().unwrap();
+        assert_eq!(lighting(&r), shipped);
+    }
+}

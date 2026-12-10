@@ -47,6 +47,11 @@ const TOP_MENISCUS: u32 = 1u;
 const TOP_CRUST: u32 = 2u;
 const TOP_BUBBLES: u32 = 3u;
 const TOP_SHEEN: u32 = 4u;
+
+const EDGE_SOFT: u32 = 2u;
+const EDGE_RUNES: u32 = 3u;
+// Bedrock rune flecks (Neon C3 P2).
+const RUNE_INK: vec3<f32> = vec3(0.0194, 0.0152, 0.0369); // #262036
 // Petrol shimmer partner of the Oil highlight tone (Neon's C2 note: #583E7A / #3B7A8C).
 const SHEEN_TEAL: vec3<f32> = vec3(0.0436, 0.1946, 0.2623);
 
@@ -282,6 +287,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let up = mat_at(p + vec2(0, -1), size);
     let tone = pattern_tone(m, c, p, size, up, t);
     var col = tone_color(m, tone);
+    // Neon C3 carry-over: below the top 3 px, ripple highlights soften 25 % toward mid so deep
+    // water reads calm, not streaky.
+    if tone == 2u && bits(lut_row(m, 5).r) == PAT_RIPPLE && up == m
+        && mat_at(p + vec2(0, -2), size) == m && mat_at(p + vec2(0, -3), size) == m {
+        col = mix(col, tone_color(m, 1u), 0.25);
+    }
     var alpha = prm.r;
     // Oil's 1 px iridescent top: shimmer between its highlight tone and teal.
     if bits(lut_row(m, 5).b) == TOP_SHEEN && up == 0u {
@@ -315,11 +326,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let down = mat_at(p + vec2(0, 1), size);
         let left = mat_at(p + vec2(-1, 0), size);
         let right = mat_at(p + vec2(1, 0), size);
-        if !is_shaded(up) {
+        let edge = bits(lut_row(m, 6).a);
+        // Soft materials break their rim: ~1/3 of 2-px runs drop it, the rest rim at 60 %.
+        let soft = edge == EDGE_SOFT;
+        let rim_k = select(1.0, select(0.6, 0.0, hash2(p.x >> 1u, p.y + 41) < 0.33), soft);
+        if edge == EDGE_RUNES && hash2(p.x, p.y * 3 + 7) < 0.04 {
+            col = RUNE_INK;
+        } else if !is_shaded(up) {
             if bits(lut_row(m, 5).g) == 1u {
-                col = mix(col * (1.0 + params.misc.x), params.warm_tint.rgb, params.misc.y);
+                col = mix(col * (1.0 + params.misc.x * rim_k), params.warm_tint.rgb, params.misc.y * rim_k);
             } else {
-                col = col * (1.0 + params.edges.x) + vec3(0.0, 0.004, 0.012); // cool moonlit
+                col = col * (1.0 + params.edges.x * rim_k) + vec3(0.0, 0.004, 0.012) * rim_k; // cool moonlit
             }
         } else if !is_shaded(down) {
             col *= 1.0 - params.edges.y;

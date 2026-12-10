@@ -7,7 +7,7 @@
 //! | 0–3 | tone 0–3 (sRGB bytes, dark → highlight; short ramps repeat their last tone) | | | |
 //! | 4 | alpha | flags ([`flag`]) | emissive % | anim code ([`anim`]) |
 //! | 5 | pattern code ([`pattern`]) | rim kind (0 cool, 1 warm) | top style ([`top`]) | tone count |
-//! | 6 | glow colour (sRGB bytes) | | | – |
+//! | 6 | glow colour (sRGB bytes) | | | edge style ([`edge`]) |
 //! | 7 | wet-sheen tint this material lends the solids it touches (sRGB bytes) | | | 255 = tinted |
 //!
 //! Names come from the `materials.ron` `render:` blocks (`anim`, `pattern`) and `render.ron`.
@@ -52,6 +52,27 @@ pub mod pattern {
     pub const PANELS: u8 = 3;
     pub const RIPPLE: u8 = 4;
     pub const CLUMPS: u8 = 5;
+}
+
+/// Row 6 A codes, from `render.edge` (Neon C3 P2).
+pub mod edge {
+    /// No style: the plain UA §1.3 rim.
+    pub const NONE: u8 = 0;
+    /// Crisp full rim (Stone, Wood, Metal, Ice, Crystal).
+    pub const HARD: u8 = 1;
+    /// Soft broken rim (Dirt, Sand, Snow).
+    pub const SOFT: u8 = 2;
+    /// Sparse 1 px rune flecks (Bedrock).
+    pub const RUNES: u8 = 3;
+}
+
+fn edge_code(name: Option<&Name>) -> u8 {
+    match name.map(|n| n.0.as_str()) {
+        Some("Hard") => edge::HARD,
+        Some("Soft") => edge::SOFT,
+        Some("Runes") => edge::RUNES,
+        _ => edge::NONE,
+    }
 }
 
 /// Row 5 B codes: what a liquid's exposed top row does, from `render.anim`.
@@ -176,7 +197,7 @@ pub fn lut_image(set: &ContentSet, render: &RenderConsts) -> Image {
             ],
         );
         let g = r.glow.as_deref().map_or([0; 3], hex);
-        put(id, 6, [g[0], g[1], g[2], 255]);
+        put(id, 6, [g[0], g[1], g[2], edge_code(r.edge.as_ref())]);
         if let Some((_, c)) = render.wet_sheen_tints.iter().find(|(n, _)| n.0 == m.name) {
             let t = hex(c);
             put(id, 7, [t[0], t[1], t[2], 255]);
@@ -294,6 +315,11 @@ mod tests {
         // Oil lends a violet tint; Water none.
         assert_eq!(texel(&lut, id("Oil"), 7), [0x38, 0x28, 0x4D, 255]);
         assert_eq!(texel(&lut, id("Water"), 7)[3], 0);
+        // Edge styles (Neon C3 P2): Bedrock runes, Stone hard, Sand soft, Air none.
+        assert_eq!(texel(&lut, id("Bedrock"), 6)[3], edge::RUNES);
+        assert_eq!(texel(&lut, id("Stone"), 6)[3], edge::HARD);
+        assert_eq!(texel(&lut, id("Sand"), 6)[3], edge::SOFT);
+        assert_eq!(texel(&lut, 0, 6)[3], edge::NONE);
         // Air is never shaded and fully transparent.
         let air = texel(&lut, 0, 4);
         assert_eq!((air[0], air[1] & flag::SHADED), (0, 0));
