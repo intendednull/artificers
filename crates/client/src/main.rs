@@ -16,6 +16,7 @@ mod palette;
 mod post;
 mod scene;
 mod sprites;
+mod ui_view;
 mod world_render;
 
 use bevy::prelude::*;
@@ -35,6 +36,9 @@ fn main() {
     let mut app = App::new();
     app.insert_resource(cfg.clone()).insert_resource(probe);
     camera::add_platform_plugins(&mut app, &cfg);
+    if !cfg.headless && !cfg.bench {
+        app.add_plugins(ui_view::UiViewPlugin);
+    }
     app.add_plugins((game::GamePlugin, audio::AudioPlugin))
         .run();
 }

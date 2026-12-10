@@ -1,8 +1,8 @@
 # UI suites (tech §10.2)
 
-One suite definition, two interpreters: the headless walker (`sp ui walk`, `ui::walk`) runs
-these files today; the browser runner (`tests/ui/runner.mjs`, track D3) will read the same files
-and act through real pointer and keyboard events.
+One suite definition, two interpreters: the headless walker (`sp ui walk`, `ui::walk`) and the
+browser walker (`scripts/ui-walk.mjs`, D2), which runs the same files in headless Chromium against
+the trunk build and acts through **real pointer and keyboard events** at each node's `bounds`.
 
 ```sh
 nix develop .#headless --command cargo run -q -p harness --bin sp -- ui walk            # all suite_*.json
@@ -10,6 +10,24 @@ nix develop .#headless --command cargo run -q -p harness --bin sp -- ui walk tes
 nix develop .#headless --command cargo run -q -p harness --bin sp -- ui crawl --seed 7 --steps 3000
 nix develop .#headless --command cargo nextest run -p ui                                 # suites + crawler as tests
 ```
+
+### Browser walker
+
+```sh
+nix develop --command bash -c 'trunk build && node scripts/ui-walk.mjs --shots tests/out/ui'
+node scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_c_spellforge.json   # inside nix develop
+```
+
+It reads `window.__brimstroke_ui` (`snapshot()`, `view()`, `act(action)`, `check(expect)`,
+`options(id)`, `coverage()`, `cmd(…)`), clicks node centres, opens dropdowns and clicks the option
+row, types into focused inputs key by key, drags cards onto rail slots, maps canvas coordinates
+through the canvas's `bounds` (`paint` is Shift+click, `drag_path` a held-button stroke), and asks
+the client's own `ui::walk::check` for every `expect`. It takes the model clock
+(`cmd({manual_clock: true})`) so `tick` and `wait` advance simulated time exactly as headless;
+`reload` swaps in a fresh model over the same in-memory storage (a real page reload needs
+`localStorage`, integration). It reports pass/fail per suite, UI-2 coverage from real input, UI-8
+layout findings (outside the viewport, overlapping actionable nodes) and UI-10 console errors, and
+with `--shots DIR` saves one screenshot per distinct screen / modal / tab / error state.
 
 | File | UA §3.10 | Headless now | Browser |
 | :--- | :--- | :--- | :--- |

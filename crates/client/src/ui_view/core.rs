@@ -1,0 +1,342 @@
+//! The UI core shared by the Bevy view and the browser bridge: the `ui` crate's shell (stub
+//! services for now, tech §10.1), what the walkers need to see (bounds, option rects, canvas
+//! sizes, coverage) and the bridge's JSON surface (`window.__brimstroke_ui`, tech §5.6, §10.2).
+//!
+//! It lives behind a process-wide mutex rather than in a Bevy resource because the bridge is
+//! called synchronously from JavaScript, outside any system. On wasm there is one thread; natively
+//! the lock is uncontended (systems take it briefly, in order).
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard};
+
+use serde_json::{Value, json};
+use ui::shell::HeadlessShell;
+use ui::walk::{self, Coverage, Expect};
+use ui::{QaId, Rect, UiAction, UiSnapshot};
+
+/// The JS global the bridge installs (tech §5.6: one constant, so a retitle is one line).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub const BRIDGE_GLOBAL: &str = "__brimstroke_ui";
+
+/// UI sound patches in `content/audio.ron` (G2 handoff).
+pub const CUE_CLICK: &str = "ui_click";
+pub const CUE_HOVER: &str = "ui_hover";
+pub const CUE_PAGE: &str = "ui_page";
+pub const CUE_ERROR: &str = "ui_error";
+
+/// One selectable option of a select or slider, with its on-screen rect when it has one (an
+/// open dropdown's rows, a slider's track segments).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OptionRect {
+    pub label: String,
+    pub enabled: bool,
+    pub rect: Option<Rect>,
+}
+
+pub struct Core {
+    pub shell: HeadlessShell,
+    pub coverage: Coverage,
+    /// Walkers drive time with `advance` instead of the frame clock (deterministic suites).
+    pub manual_clock: bool,
+    /// Frames the view has completed (layout measured).
+    pub frame: u64,
+    /// Node rects in viewport (CSS) px, from the last layout.
+    pub bounds: BTreeMap<QaId, Rect>,
+    /// Option rects of the open dropdown and of every visible slider.
+    pub options: BTreeMap<QaId, Vec<OptionRect>>,
+    /// Pixel size of each visible canvas node's own coordinate space.
+    pub canvas_sizes: BTreeMap<QaId, (i32, i32)>,
+    /// The view's entity tree matches the current snapshot and has been laid out.
+    pub synced: bool,
+    /// The select whose dropdown is open, if any (view state, exposed for walkers).
+    pub open_select: Option<QaId>,
+    /// The text input with keyboard focus, if any.
+    pub focus: Option<QaId>,
+    /// Bumped on reset/reload so the view drops its per-model state.
+    pub generation: u64,
+    /// UI sound cues (`audio.ron` patch names) for the audio director, drained each frame.
+    pub cues: Vec<&'static str>,
+}
+
+static CORE: Mutex<Option<Core>> = Mutex::new(None);
+
+fn lock() -> MutexGuard<'static, Option<Core>> {
+    CORE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Runs `f` on the core, creating it on first use.
+pub fn with<R>(f: impl FnOnce(&mut Core) -> R) -> R {
+    let mut g = lock();
+    let core = g.get_or_insert_with(Core::new);
+    f(core)
+}
+
+// The JSON bridge half (`call` and what it reaches) only has a caller on wasm.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+impl Core {
+    pub fn new() -> Core {
+        let shell = HeadlessShell::stub();
+        let mut coverage = Coverage::default();
+        coverage.observe(&shell.snapshot());
+        Core {
+            shell,
+            coverage,
+            manual_clock: false,
+            frame: 0,
+            bounds: BTreeMap::new(),
+            options: BTreeMap::new(),
+            canvas_sizes: BTreeMap::new(),
+            synced: false,
+            open_select: None,
+            focus: None,
+            generation: 0,
+            cues: Vec::new(),
+        }
+    }
+
+    /// Applies an action from real input or the bridge, counting activations as the headless
+    /// walker does (UI-2).
+    pub fn act(&mut self, action: UiAction) {
+        let snap = self.shell.snapshot();
+        let usable = |id: &QaId| snap.nodes.get(id).is_some_and(|n| n.enabled);
+        let activated = match &action {
+            UiAction::Click(id) | UiAction::Type { id, .. } | UiAction::Select { id, .. } => {
+                usable(id).then(|| id.clone())
+            }
+            UiAction::Canvas { id, .. } => usable(id).then(|| id.clone()),
+            UiAction::Drag { from, .. } => usable(from).then(|| from.clone()),
+            UiAction::Key(k) => self.shell.model.key_target(k).filter(|id| usable(id)),
+            _ => None,
+        };
+        let clicked = matches!(action, UiAction::Click(_)) && activated.is_some();
+        let screen = snap.active_screen.clone();
+        if let Some(id) = activated {
+            self.coverage.activated.insert(id);
+        }
+        self.shell.act(action);
+        if self.shell.model.last_rejection().is_some() {
+            self.cue(CUE_ERROR);
+        } else if self.shell.snapshot().active_screen != screen {
+            self.cue(CUE_PAGE);
+        } else if clicked {
+            self.cue(CUE_CLICK);
+        }
+        self.observe();
+    }
+
+    /// Queues a UI sound cue (bounded, so a closed audio path cannot grow it).
+    pub fn cue(&mut self, name: &'static str) {
+        if self.cues.len() < 64 {
+            self.cues.push(name);
+        }
+    }
+
+    /// Time passes.
+    pub fn tick(&mut self, dt_ms: u32) {
+        self.shell.tick(dt_ms);
+        self.observe();
+    }
+
+    fn observe(&mut self) {
+        let snap = self.shell.snapshot();
+        self.coverage.observe(&snap);
+        self.synced = false;
+    }
+
+    /// The snapshot with `bounds` filled from the last layout.
+    pub fn snapshot(&self) -> UiSnapshot {
+        let mut s = self.shell.snapshot();
+        for (id, n) in &mut s.nodes {
+            n.bounds = self.bounds.get(id).copied();
+        }
+        s
+    }
+
+    fn reset(&mut self, relay_down: bool) {
+        self.shell = HeadlessShell::stub();
+        self.shell.rooms.relay_up = !relay_down;
+        self.after_swap();
+    }
+
+    fn reload(&mut self) {
+        self.shell = self.shell.reload();
+        self.after_swap();
+    }
+
+    fn after_swap(&mut self) {
+        self.generation += 1;
+        self.open_select = None;
+        self.focus = None;
+        self.observe();
+    }
+
+    /// One bridge call: `method` with a JSON (or plain string) argument, JSON back.
+    pub fn call(&mut self, method: &str, arg: &str) -> String {
+        let r: Result<Value, String> = match method {
+            "snapshot" => serde_json::to_value(self.snapshot()).map_err(|e| e.to_string()),
+            "view" => Ok(self.view_state()),
+            "act" => serde_json::from_str::<UiAction>(arg)
+                .map_err(|e| format!("bad action: {e}"))
+                .map(|a| {
+                    self.act(a);
+                    json!(true)
+                }),
+            "check" => serde_json::from_str::<Expect>(arg)
+                .map_err(|e| format!("bad expectation: {e}"))
+                .map(|e| match walk::check(&self.shell, &e) {
+                    Ok(()) => json!({"ok": true}),
+                    Err(why) => json!({"ok": false, "error": why}),
+                }),
+            "settled" => Ok(json!(self.shell.settled())),
+            "options" => QaId::parse(arg)
+                .ok_or_else(|| format!("unknown id {arg}"))
+                .map(|id| self.options_json(&id)),
+            "coverage" => Ok(self.coverage_json()),
+            "cmd" => serde_json::from_str::<Value>(arg)
+                .map_err(|e| e.to_string())
+                .and_then(|c| self.cmd(&c)),
+            other => Err(format!("unknown bridge method {other}")),
+        };
+        match r {
+            Ok(v) => v.to_string(),
+            Err(e) => json!({"error": e}).to_string(),
+        }
+    }
+
+    fn cmd(&mut self, c: &Value) -> Result<Value, String> {
+        if let Some(r) = c.get("reset") {
+            let down = r
+                .get("relay_down")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            self.reset(down);
+        } else if c.get("reload").is_some() {
+            self.reload();
+        } else if let Some(m) = c.get("manual_clock").and_then(Value::as_bool) {
+            self.manual_clock = m;
+        } else if let Some(ms) = c.get("advance").and_then(Value::as_u64) {
+            let mut left = u32::try_from(ms).unwrap_or(u32::MAX);
+            while left > 0 {
+                let dt = left.min(walk::FRAME_MS);
+                self.tick(dt);
+                left -= dt;
+            }
+        } else if c.get("reset_coverage").is_some() {
+            self.coverage = Coverage::default();
+            self.observe();
+        } else {
+            return Err(format!("unknown command {c}"));
+        }
+        Ok(json!(true))
+    }
+
+    fn view_state(&self) -> Value {
+        let sizes: BTreeMap<&str, (i32, i32)> = self
+            .canvas_sizes
+            .iter()
+            .map(|(k, v)| (k.as_str(), *v))
+            .collect();
+        json!({
+            "frame": self.frame,
+            "synced": self.synced,
+            "settled": self.shell.settled(),
+            "manual_clock": self.manual_clock,
+            "open_select": self.open_select.as_ref().map(QaId::as_str),
+            "focus": self.focus.as_ref().map(QaId::as_str),
+            "canvas_sizes": sizes,
+            "clipboard": self.shell.clipboard,
+        })
+    }
+
+    fn options_json(&self, id: &QaId) -> Value {
+        let model = self.shell.model.options(id);
+        let shown = self.options.get(id);
+        let rows: Vec<Value> = model
+            .iter()
+            .map(|(label, enabled)| {
+                let rect = shown
+                    .and_then(|v| v.iter().find(|o| o.label == *label))
+                    .and_then(|o| o.rect);
+                json!({"label": label, "enabled": enabled, "rect": rect})
+            })
+            .collect();
+        json!(rows)
+    }
+
+    fn coverage_json(&self) -> Value {
+        let r = self.coverage.report();
+        fn ids(v: &[QaId]) -> Vec<&str> {
+            v.iter().map(QaId::as_str).collect()
+        }
+        json!({
+            "summary": r.to_string(),
+            "registry": r.registry,
+            "exempt": r.exempt,
+            "visible": r.visible,
+            "actionable": r.actionable,
+            "activated": r.activated,
+            "unseen": ids(&r.unseen),
+            "unactivated": ids(&r.unactivated),
+        })
+    }
+}
+
+/// Parses a trailing `W×H` from a canvas label (`"Level 512×288"`, `"robe 12×12"`).
+pub fn label_dims(label: &str) -> Option<(i32, i32)> {
+    let last = label.split_whitespace().last()?;
+    let (w, h) = last.split_once('×')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+/// The coordinate space of a canvas node.
+pub fn canvas_size(id: &QaId, label: &str) -> (i32, i32) {
+    label_dims(label).unwrap_or(match id.as_str() {
+        "canvas.forge.testbox" => (160, 120),
+        _ => (i32::from(ui::docs::LEVEL_W), i32::from(ui::docs::LEVEL_H)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_dims_parse() {
+        assert_eq!(label_dims("Level 512×288"), Some((512, 288)));
+        assert_eq!(label_dims("robe 12×12"), Some((12, 12)));
+        assert_eq!(label_dims("World"), None);
+    }
+
+    #[test]
+    fn bridge_round_trip() {
+        let mut c = Core::new();
+        let snap: Value = serde_json::from_str(&c.call("snapshot", "")).unwrap();
+        assert_eq!(snap["active_screen"], "screen.title");
+        assert_eq!(c.call("act", r#"{"Click":"btn.title.settings"}"#), "true");
+        let ok = c.call("check", r#"{"modals":["modal.settings"]}"#);
+        assert!(ok.contains("\"ok\":true"), "{ok}");
+        let bad = c.call("check", r#"{"modals":[]}"#);
+        assert!(bad.contains("\"ok\":false"), "{bad}");
+        let cov: Value = serde_json::from_str(&c.call("coverage", "")).unwrap();
+        assert!(
+            cov["activated"].as_u64().unwrap() >= 1,
+            "click counted: {cov}"
+        );
+        let opts: Value =
+            serde_json::from_str(&c.call("options", "slider.settings.master")).unwrap();
+        assert_eq!(opts.as_array().unwrap().len(), 11);
+        assert!(c.call("act", "{nope").contains("error"));
+        assert_eq!(c.call("cmd", r#"{"advance": 40}"#), "true");
+        assert_eq!(c.call("cmd", r#"{"reload": true}"#), "true");
+        assert_eq!(c.generation, 1);
+        // Clicks, rejections and page changes queue cues for the audio director.
+        c.cues.clear();
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_SPELLFORGE.id()));
+        assert_eq!(c.cues, vec![CUE_PAGE]);
+        c.act(UiAction::Click(ui::ids::BTN_FORGE_SAVE_BACK.id()));
+        c.cues.clear();
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
+        c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));
+        assert_eq!(c.cues, vec![CUE_CLICK, CUE_ERROR], "empty code is rejected");
+    }
+}
