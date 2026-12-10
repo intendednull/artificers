@@ -441,7 +441,7 @@ Phase 2, enabled by the design and not needed for launch: **room resurrection.**
 - **NAT traversal:** a configurable STUN list defaulting to public servers. There is no TURN, so some pairs behind symmetric NATs will not connect; same-LAN play needs nothing.
 - **Limits accepted for v1:** the match ends if the host leaves (no host migration); native desktop P2P is out of scope (native clients are headless bots that use WebSocket or Loopback).
 - When the relay is up it can carry the offer/answer exchange automatically; that is an optimisation, not a dependency.
-- **Transport priority is relay first, P2P as fallback** (operator decision). UA §3.4 words its transport badge the other way round; the four badge states (`P2P`, `Relay`, `Local`, `Reconnecting`) are all supported, only the "fallback" label and colour emphasis need swapping (§8, N11).
+- **Transport priority is relay first, P2P as fallback** (operator decision). UA §3.4 matches: the transport badge has four states (`Relay`, `P2P Fallback`, `Local`, `Reconnecting`), and the invite and answer exchange above is `modal.p2p_host` and `modal.p2p_join`, covered by Suite B.
 - Hot-seat and versus-bot play need no network at all and are the true zero-infrastructure modes. For the game to outlive the relay, the static bundle must also be published somewhere that does not sleep or die (§9, O4).
 
 ---
@@ -681,9 +681,9 @@ All mechanics in CD §1–§4 and the UI map in UA Part III fit the architecture
 | N8 | Alchemy Lab is single-player in v1; the turn-leader model has no second simultaneous input source. | Matches UA §3.3 |
 | N9 | Phase 1 is 17 materials (`Air`, 13 core, 3 by-products), per CD §7. | **Resolved** by Neon |
 | N10 | LLM turns may be multi-step with observations in between, a superset of CD §6. | **Agreed** by Neon |
-| N11 | UA §3.4 treats P2P as the primary transport and the Fly relay as the fallback. The operator's decision is the reverse. All four badge states exist; the wording and colours need swapping. | Open with Neon |
-| N12 | `select.create.visibility = Public Room` and "Instant Matchmaking" need a room directory. The prototype supports private rooms by code or link, and Quick Duel starts a local bot match. A public list can be added later by aggregating over sibling Machines. The select stays in the UI with `Public` disabled and a visible reason. | Provisional |
-| N13 | "Host leaves" (UA §3.4): in relay rooms the admin role migrates and the room continues; in P2P rooms the room ends with `toast.lobby.host_left`. | Provisional |
+| N11 | Transport priority: relay primary, P2P fallback, with dedicated P2P host and join modals for the invite-link flow. | **Resolved** by Neon (UA §3.4) |
+| N12 | `select.create.visibility = Public Room` and "Instant Matchmaking" need a room directory. The prototype supports private rooms by code or link, and Quick Duel starts a local bot match. A public list can be added later by aggregating over sibling Machines. The select stays in the UI with `Public` disabled and a visible reason. | **Agreed** by Neon |
+| N13 | "Host leaves" (UA §3.4): in relay rooms the admin role migrates and the room continues; in P2P rooms the room ends with `toast.lobby.host_left`. | **Agreed** by Neon |
 | N14 | The Spellforge test box and the World Canvas physics test are separate small `Sim` instances, so they cost nothing architecturally. Sandbox-only operations (live paint, spawn dummy, infinite mana) are inputs that only `Sandbox` mode accepts. | Supported |
 
 ---

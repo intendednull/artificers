@@ -316,7 +316,7 @@ Players customize their wizard using curated Occult Noir presets (*The Lamplight
 - **Emissive Lighting Pass:** Active alchemy (`Fire`, `Lava`, `Acid`, `Electricity`, `ArcaneFlux`, `HexOoze`, `Brimstone`) and spell projectiles act as flickering dynamic light sources casting soft additive bloom across dark stone!
 
 ### 5.2 HUD, Camera & Audio Summary
-- **Perimeter Brass & Slate HUD:** Uncluttered aged-parchment / burnished-brass framing keeping `≥ 85%` viewport open for combat. Includes Top Turn Ribbon + animated Wind Vane + Round/Sudden Death countdown, Bottom 4-Wand Action Dock (`1–4`) + Swift Utility (`Q`) + Mana/Hover bars, `0.6s` wind-aware Aim Arc (turning crimson on Overcast), pulsing **`RETREAT! 3.0s`** bar, and explicit **P2P vs. Fly Relay transport indicator**.
+- **Perimeter Brass & Slate HUD:** Uncluttered aged-parchment / burnished-brass framing keeping `≥ 85%` viewport open for combat. Includes Top Turn Ribbon + animated Wind Vane + Round/Sudden Death countdown, Bottom 4-Wand Action Dock (`1–4`) + Swift Utility (`Q`) + Mana/Hover bars, `0.6s` wind-aware Aim Arc (turning crimson on Overcast), pulsing **`RETREAT! 3.0s`** bar, and explicit **Fly Relay (primary) vs. P2P fallback transport indicator**.
 - **Action-Director Camera Framing:** Spring-follow + look-ahead in `ACTION_PHASE` (with right-click pan & scroll zoom), dual-subject zoom-out in `RETREAT_PHASE`, and smart projectile/chain-reaction/knockback tracking during `CHAOS_RESOLUTION`.
 - **Occult Noir WebAudio Engine:** Zero-bloat procedural synthesizer + cellar convolution reverb (`< 200 KB` budget) with aggregated voice-capped material foley (hearth fire crackle, acid sizzle, Tesla-coil crack, apothecary glass shatter, grumpy Cursed Toad croak), tactile chalk/brass/wax-seal UI clicks, noir rain bed, and minimalist D-Dorian contrabass/Rhodes noir stings.
 - **Impact Juice:** `25–45 ms` **hitstop**, directional trauma-based **screen shake**, pure-cosmetic sparks, chunky damage popups, and noir callout badges (`"SELF-OWN!"`, `"CONDUCTED!"`, `"FLOOR GONE!"`, `"TOAD DUNK!"`, `"ALCHEMICAL MASTERPIECE!"`).
@@ -355,7 +355,7 @@ To keep engineering velocity high and ship a **hands-on playable browser prototy
 - Remaining materials (`Crystal`, `BouncyShroom`, `Sand`, `Snow`, `Brimstone`, `Ash`, `Slime`, `ArcaneFlux`, `HexOoze`, `ToxicGas`, `OilVapor`) + **1-Turn Cursed Toad** + all 4 Sudden Death modes.
 - Full **6 Pre-Built Spellbooks** + interactive **Spellforge** custom Wand builder with live testbox & share codes.
 - Full **World Canvas Level Painter** (brushes, symmetry, prefab stamps, validator, PNG carts) + **Pixel Wardrobe** (4 cosmetic slots + epitaphs).
-- Full **Occult Noir WebAudio foley & generative score**, noir rain pass, Action-Director camera polish, and browser multiplayer lobbies (P2P + Fly relay fallback).
+- Full **Occult Noir WebAudio foley & generative score**, noir rain pass, Action-Director camera polish, and browser multiplayer lobbies (Fly Relay primary + WebRTC P2P fallback).
 
 ---
 

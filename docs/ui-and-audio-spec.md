@@ -227,29 +227,49 @@ flowchart TD
 
 ### 3.4 Screen 2 — Multiplayer Modals & `screen.lobby_room`
 
-#### A. `modal.lobby_create` (Create Room)
+#### A. `modal.lobby_create` (Create Fly Relay Room — Primary)
 | Semantic ID | Role | Action / Transition | Edge / Error State |
 | :--- | :--- | :--- | :--- |
 | `input.create.player_name` | TextInput | 1–16 char wizard display name (defaults to `Occultist-XXXX`) | Empty input blocks submit → `err.create.empty_name` |
-| `select.create.visibility` | Select | `Private (Code Only)` / `Public Room` | — |
+| `select.create.visibility` | Select | `Private (Code Only)` selected; `Public Room` disabled in prototype with visible reason (`"No public directory in v1"`) | — |
 | `select.create.mode` | Select | `Quick Duel (1v1)` / `Squad Skirmish (2v2)` / `Arcane Party (FFA)` | — |
-| `btn.create.confirm` | Button | Allocates Fly signaling room → transitions to `screen.lobby_room` | Timeout/5xx shows `err.create.server_failed` + Retry button |
+| `btn.create.confirm` | Button | Allocates **Fly Relay (WebSocket)** room → transitions to `screen.lobby_room` | Timeout/5xx shows `err.create.server_failed` + Retry & one-click `btn.create.p2p_host` fallback |
+| `btn.create.p2p_host` | Button (Secondary) | Switches to **Serverless P2P Fallback (WebRTC)** → opens `screen.lobby_room` in P2P Host mode + opens `modal.p2p_host` | Available even when no Fly Relay server is running |
 | `btn.create.cancel` | Button (`Esc`) | Closes modal → `screen.title` | — |
 
-#### B. `modal.lobby_join` (Join Room)
+#### B. `modal.lobby_join` (Join Fly Relay Room — Primary)
 | Semantic ID | Role | Action / Transition | Edge / Error State |
 | :--- | :--- | :--- | :--- |
-| `input.join.room_code` | TextInput | 6-char alphanumeric room code (auto-uppercase, strips whitespace) | `< 6` chars or invalid format → `err.join.invalid_format` |
+| `input.join.room_code` | TextInput | 6-char alphanumeric Fly Relay room code (auto-uppercase, strips whitespace) | `< 6` chars or invalid format → `err.join.invalid_format` |
 | `input.join.player_name` | TextInput | Player display name | Empty → `err.join.empty_name` |
-| `btn.join.confirm` | Button (`Enter`) | Connects to room via WebRTC + Fly relay fallback → `screen.lobby_room` | Room not found → `err.join.not_found`; Room full → `err.join.room_full`; Match already started → `err.join.in_progress` |
+| `btn.join.confirm` | Button (`Enter`) | Connects to room via **Fly Relay (WebSocket)** → `screen.lobby_room` | Room not found → `err.join.not_found`; Room full → `err.join.room_full`; Match already started → `err.join.in_progress` |
+| `btn.join.p2p_join` | Button (Secondary) | Opens `modal.p2p_join` to join a Serverless P2P Fallback host via invite link/code | — |
 | `btn.join.cancel` | Button (`Esc`) | Closes modal → `screen.title` | — |
 
-#### C. `screen.lobby_room` (Pre-Match Staging Room)
+#### C. `modal.p2p_host` & `modal.p2p_join` (Serverless WebRTC P2P Fallback — Copy-Paste Signaling)
+Used when hosting or joining without a Fly Relay server (star topology; host runs `RoomCore` in-browser):
+
+| Modal | Semantic ID | Role | Action / Transition | Edge / Error State |
+| :--- | :--- | :--- | :--- | :--- |
+| `modal.p2p_host` | `btn.p2p.generate_invite` | Button | Generates one WebRTC SDP offer invite link/code for the next guest | Disabled when lobby at max capacity (`6` seats) |
+| `modal.p2p_host` | `readout.p2p.invite_link` | Readout | Displays generated offer invite link/code | — |
+| `modal.p2p_host` | `btn.p2p.copy_invite` | Button | Copies invite link to clipboard → `toast.p2p.invite_copied` | Clipboard denied → selects text for manual copy |
+| `modal.p2p_host` | `input.p2p.answer_code` | TextInput | Host pastes guest's returned SDP answer code here | Malformed or expired answer → `err.p2p.invalid_answer` |
+| `modal.p2p_host` | `btn.p2p.accept_answer` | Button | Completes guest WebRTC handshake & adds guest to `screen.lobby_room` | ICE/NAT timeout → `err.p2p.ice_failed` |
+| `modal.p2p_host` | `btn.p2p.close` | Button (`Esc`) | Closes invite helper modal (keeps P2P lobby open) | — |
+| `modal.p2p_join` | `input.p2p.invite_code` | TextInput | Guest pastes host's invite code (or auto-filled from `?p2p=...` URL fragment) | Empty/malformed invite → `err.p2p.invalid_invite` |
+| `modal.p2p_join` | `btn.p2p.generate_answer` | Button | Generates guest SDP answer code for host to paste | — |
+| `modal.p2p_join` | `readout.p2p.answer_code` | Readout | Displays generated answer code | — |
+| `modal.p2p_join` | `btn.p2p.copy_answer` | Button | Copies answer code to clipboard → `toast.p2p.answer_copied` | — |
+| `modal.p2p_join` | `badge.p2p.handshake_state` | Status Pill | `Waiting for Host...` → `Connected` (transitions to `screen.lobby_room`) | ICE timeout → `err.p2p.ice_failed` |
+| `modal.p2p_join` | `btn.p2p.cancel` | Button (`Esc`) | Aborts handshake → `screen.title` | — |
+
+#### D. `screen.lobby_room` (Pre-Match Staging Room)
 | Semantic ID | Role | Action / Transition | Edge / Error State |
 | :--- | :--- | :--- | :--- |
-| `badge.lobby.room_code` | Readout + Copy | Displays 6-char room code (or `LOCAL`) | — |
-| `btn.lobby.copy_link` | Button | Copies joinable URL `?room=XXXXXX` to clipboard → shows `toast.lobby.copied` | Clipboard denied → selects code text for manual copy |
-| `badge.lobby.transport` | Status Pill | **Explicit Network Transport Indicator:** `P2P Direct (WebRTC)` (cyan), `Fly Relay (WebSocket Fallback)` (amber), `Local Simulation` (slate), or `Reconnecting...` (pulsing crimson) | Hover tooltip displays RTT ms & peer sync status |
+| `badge.lobby.room_code` | Readout + Copy | Displays 6-char Fly Relay room code, `P2P HOST`, or `LOCAL` | — |
+| `btn.lobby.copy_link` | Button | In Fly Relay rooms: copies `?room=XXXXXX` URL (`toast.lobby.copied`); in P2P Host rooms: opens `modal.p2p_host` to generate a guest invite | Clipboard denied → selects code text for manual copy |
+| `badge.lobby.transport` | Status Pill | **Explicit Network Transport Indicator:** `Fly Relay (WebSocket)` (primary healthy **cyan**), `P2P Fallback (WebRTC)` (**amber**), `Local Simulation` (slate), or `Reconnecting...` (pulsing crimson) | Hover tooltip displays RTT ms & peer sync status |
 | `list.lobby.players` | Slot List (`0..5`) | Shows each connected player/bot: Wizard miniature, Name, Team Color (`btn.lobby.team.<idx>`), Spellbook quick-selector (`select.lobby.spellbook.<idx>`), Ready badge (`badge.lobby.ready.<idx>`), Host Kick (`btn.lobby.kick.<idx>`) | Disconnected peer shows `badge.lobby.peer_dropped` |
 | `btn.lobby.add_bot` | Button (Host) | Adds an AI / LLM Bot opponent to next empty slot (cycles `Easy Bot` / `Tactical Bot` / `LLM Harness Slot`) | Disabled when lobby at max capacity (`6` wizards) |
 | `select.lobby.map` | Select (Host) | Chooses from 6 Starter Arenas or user's saved `World Canvas` maps (renders live thumbnail preview!) | Custom map automatically broadcasts compressed map payload to peers; shows `badge.lobby.map_syncing` until all peers confirm |
@@ -261,7 +281,7 @@ flowchart TD
 | `btn.lobby.open_wardrobe` | Button | Opens `screen.pixel_wardrobe` (with return-to-lobby breadcrumb!) | Unreadies player while editing |
 | `btn.lobby.toggle_ready` | Toggle (`R`) | Marks local player Ready / Not Ready | Disabled if local custom Spellbook has validation errors (`err.lobby.invalid_spellbook`) |
 | `btn.lobby.start_match` | Button (Host) | Launches `screen.match_hud` | Disabled with explicit reason in `err.lobby.cannot_start` if `< 2` wizards, unready players, or map still syncing |
-| `btn.lobby.leave` | Button (`Esc`) | Leaves room → `screen.title` | If Host leaves, cleanly migrates host or returns peers with `toast.lobby.host_left` |
+| `btn.lobby.leave` | Button (`Esc`) | Leaves room → `screen.title` | In **Fly Relay** rooms, admin role migrates cleanly to the next seated player and the room continues; in **P2P Fallback** rooms, host leaving closes the room and returns peers with `toast.lobby.host_left` |
 
 ---
 
@@ -346,7 +366,7 @@ flowchart TD
 | `hud.timer.turn` | Top Center (Ring) | Countdown seconds (`20 → 0`); pulses crimson + ticks audibly below `5s` |
 | `hud.wind.vane` | Top Center-Right | Animated brass arrow + numeric strength (`-1.0` to `+1.0`, e.g., `→ 0.65`); glows briefly when wind shifts on `TURN_INTRO` |
 | `hud.round.counter` | Top Center-Left | `Round 5` + Sudden Death countdown (`Lava Tide in 3!` → pulsing crimson `LAVA TIDE ACTIVE!`) |
-| `hud.net.transport` | Top Right | Compact icon pill: `P2P 24ms` / `Relay 58ms` / `Local` / `Syncing...` |
+| `hud.net.transport` | Top Right | Compact icon pill: `Relay 24ms` (primary cyan) / `P2P 38ms` (fallback amber) / `Local` (slate) / `Syncing...` |
 | `btn.hud.pause` | Top Right (`Esc`) | Opens `modal.pause` |
 | `hud.dock.wands` | Bottom Center | 4 Wand Cards (`btn.hud.wand.<0..3>`, keys `1`–`4`): displays icon, Mana cost, Cooldown overlay (`CD: 2`), active glow border, and hover cast-chain tooltip (`[Bouncy] → [Flask: Oil]`) |
 | `btn.hud.utility` | Bottom Left of Dock (`Q`) | Swift Utility card showing icon, Mana cost, Cooldown overlay, and `USED` dim state after casting this turn |
@@ -403,8 +423,8 @@ Opus's automated UI-walker should run these **6 deterministic traversal suites**
 
 1. **Suite A — Main Menu & Settings Round-Trip:**
    - Boot to `screen.title` → assert all 9 nav nodes visible & enabled → toggle `btn.global.mute` → open `modal.settings` → walk all 4 tabs (`audio`, `video`, `a11y`, `controls`) → toggle colorblind & reduced-flash → close (`Esc`) → assert settings persisted.
-2. **Suite B — Lobby Creation, Transport Badges & Error Recovery:**
-   - Open `modal.lobby_join` → submit empty/malformed code → assert `err.join.invalid_format` → close → open `modal.lobby_create` → create room → assert `screen.lobby_room` renders `badge.lobby.transport` (verify valid P2P / Fly Relay / Local state) → copy link → add Bot → verify `btn.lobby.start_match` enables only when Ready → toggle Ready → start match.
+2. **Suite B — Lobby Creation, Fly Relay / P2P Fallback Badges & Error Recovery:**
+   - Open `modal.lobby_join` → submit empty/malformed 6-char code → assert `err.join.invalid_format` → click `btn.join.p2p_join` → submit malformed invite in `modal.p2p_join` → assert `err.p2p.invalid_invite` → cancel → open `modal.lobby_create` → assert `Public Room` is disabled in `select.create.visibility` → create room (Fly Relay or `btn.create.p2p_host` fallback) → assert `screen.lobby_room` renders `badge.lobby.transport` (`Fly Relay` primary cyan / `P2P Fallback` amber / `Local`) → copy link / generate invite → add Bot → verify `btn.lobby.start_match` enables only when Ready → toggle Ready → start match.
 3. **Suite C — Spellforge Assembly, Validation & Live Testbox:**
    - Navigate `screen.title` → `screen.spellforge` → walk all 6 preset tabs (`tab.forge.preset.0..5`) → switch to `tab.forge.custom.0` → attempt to stack modules past 10 pts → assert `err.forge.wand_over_budget` triggers and Save blocks → clear & assemble valid 3-module combo (`Bouncy` + `Flask[Oil]` → `OnImpact` → `SparkBolt`) → fire inside `canvas.forge.testbox` → reset testbox → export code → import malformed string (assert `err.import.invalid_spellbook`) → import valid code → save & return.
 4. **Suite D — World Canvas Painter & Map Validator:**
