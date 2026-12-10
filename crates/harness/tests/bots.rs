@@ -10,23 +10,10 @@ fn matches(map: &str, p1: SeatKind, p2: SeatKind, seeds: std::ops::Range<u64>) {
     let mut draws = 0;
     for seed in seeds {
         let spec = MatchSpec::duel(map, seed, p1, p2);
-        let mut inv6 = false;
         let r = run(&spec, |sim, _, _| {
-            match sim.check_actors() {
-                Ok(()) => {}
-                // Known sim finding (E1 report, A3 merge): a lava-tide wizard under a lava+water
-                // stone crust is not lifted out (drowned_apothecary seed 10, tick 7442, Easy vs
-                // Tactical). Logged, not failed, until the sim fixes it; INV-5/8 still fail.
-                Err(e) if e.starts_with("INV-6") => {
-                    if !inv6 {
-                        inv6 = true;
-                        eprintln!(
-                            "{map} seed {seed} tick {}: {e} (known sim finding)",
-                            sim.tick_count()
-                        );
-                    }
-                }
-                Err(e) => panic!("{map} seed {seed} tick {}: {e}", sim.tick_count()),
+            // INV-5/6/8 every tick (A4 fixed the INV-6 lava-crust finding; it fails again).
+            if let Err(e) = sim.check_actors() {
+                panic!("{map} seed {seed} tick {}: {e}", sim.tick_count());
             }
             true
         })

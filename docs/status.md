@@ -30,7 +30,7 @@ PM-maintained. Newest state at the top of each section.
 | E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | **merged** (handoff: `docs/handoff/e1-agent.md`) |
 | C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | **merged 49fdcc7** (handoff: `docs/handoff/c3-light-juice.md`) |
 | G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged 2be1431** (handoff: `docs/handoff/g2-webaudio.md`) |
-| A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | `../spellpaint-a4` / `a4-sim-fixes` |
+| A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | **merged** (handoff: `docs/handoff/a4-sim-fixes.md`), SIM_VERSION 5 |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -106,6 +106,11 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   Audio backlog: bind `SwiftCast` → "cast" (or a "swift_cast" patch); delivery-layered cast sounds; hover
   fuel pitch; `sting_masterpiece` on ALCHEMICAL MASTERPIECE; Neon's audio.ron tuning pass (retreat_pulse
   → 73.4 or 110 Hz, weightier Landed, ear-test UNDERGROUND_CELLS / impact levels).
+- **A4 follow-ups (bot balance, for E/Neon):** after the spawn fix, Apothecary Tactical mirrors nearly all
+  draw (symmetric play until sudden death); Gallows Tactical mirrors favour seat 0 (14/5). Per-seat totals
+  over 160 matches 70/64/26 draws; turn-1/2 ring-outs 29 → 0. Feel defaults to confirm (Neon): fire burns oil
+  off a dry wizard on contact; an encased wizard may rise through rock as a last resort. UGC spawn-order rule
+  (mirrored pairs) not enforced for player maps — editor rule or LevelRule warning (contract change).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).

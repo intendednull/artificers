@@ -60,7 +60,8 @@ Author: A3 implementer (Opus). `SIM_VERSION = 4`.
 3. **Statuses.**
    - Inferno happens when an active Oiled wizard touches fire or takes a spark-bolt hit. It
      deals a 12 burst (doubled by Oiled to 24), sets Oiled to 0 and Burning to 100. Wet wizards
-     never catch.
+     never catch. A4: no burst on a wizard already Burning, and fire contact keeps oil from
+     coating a dry wizard that tick (see `a4-sim-fixes.md`).
    - Cryo sets the Chilled gauge to 100. Chilled is inert in Phase 1 because it has no status row.
    - Overcast Burning is still set to 100.
 4. **Deliveries.**

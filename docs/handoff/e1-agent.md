@@ -72,7 +72,7 @@ brief ~533 tokens (target 800), standard ~1 767 (3 500), full ~4 186 (8 000).
   reproducible.
 
 ## Open / backlog
-1. **Sim findings (A3):** (a) INV-6: a wizard in the lava tide under a lava+water stone crust is
+1. **Sim findings (A3) — fixed in A4** (`a4-sim-fixes.md`; bot tests fail on INV-6 again): (a) INV-6: a wizard in the lava tide under a lava+water stone crust is
    not lifted out (`drowned_apothecary` seeds 1, 10, 17 Easy vs Tactical, tick ~7442; W2 at
    (228, 265)). (b) Burn stacking: Easy's Napalm Brush at its own feet (Oiled + Fire) dealt
    1 040 Burn in one turn (`sp run --seed 0 --p1 bot:easy --p2 bot:easy`, before Easy's 40 px

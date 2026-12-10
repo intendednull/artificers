@@ -737,6 +737,65 @@ fn oiled_wizard_hit_by_a_spark_bursts_into_inferno() {
     assert!(lab.wiz(target).stains[StatusKind::Burning as usize] > 0);
 }
 
+/// A4 regression (E1 finding): Easy's Napalm Brush at its own feet (oil, then fire) dealt
+/// 1 040 Burn in one turn: standing in burning oil re-coated the wizard every few ticks and
+/// each fresh coat burst into another Inferno. The burst comes once per ignition; afterwards
+/// only fire contact (12 HP/s, doubled while a coat sits on) and start-of-turn Burning hurt.
+#[test]
+fn napalm_at_own_feet_bursts_into_inferno_once() {
+    let t = tables();
+    let mut lv = level(&t);
+    // A shallow basin round the caster so the oil pools under its feet.
+    fill(&t, &mut lv, 85, 280, 85, H - 2, "Bedrock");
+    fill(&t, &mut lv, 125, 280, 125, H - 2, "Bedrock");
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), lv);
+    lab.run(10);
+    const DOWN_RIGHT: u16 = 55_536; // ~305°
+    lab.cast(3, DOWN_RIGHT, 30);
+    const TICKS: u32 = 1200;
+    let mut most_burning = 0;
+    for _ in 0..TICKS {
+        lab.run(1);
+        most_burning = most_burning.max(lab.count_flag(CellFlags::BURNING) + lab.count("Fire"));
+    }
+    let burn = lab.damage_to(ME, DamageKind::Burn);
+    let bursts = lab
+        .ev
+        .iter()
+        .filter(|e| {
+            matches!(e, SimEvent::Damage { wizard, kind: DamageKind::Burn, amount, .. }
+            if *wizard == ME && *amount >= 20)
+        })
+        .count();
+    let oiled = lab
+        .ev
+        .iter()
+        .filter(|e| {
+            matches!(e, SimEvent::StatusApplied { wizard, status }
+                if *wizard == ME && *status == StatusKind::Oiled as u8)
+        })
+        .count();
+    let w = lab.wiz(ME);
+    eprintln!(
+        "burn {burn} over {TICKS} ticks; bursts {bursts}; Oiled applied {oiled}×; \
+         fire seen {most_burning}; stains {:?}",
+        w.stains
+    );
+    assert!(most_burning > 0, "the napalm lit");
+    assert!(
+        w.stains[StatusKind::Oiled as usize] > 0 || oiled > 0,
+        "the caster was oiled"
+    );
+    assert_eq!(bursts, 1, "one Inferno burst per ignition");
+    assert!(
+        oiled <= 2,
+        "Oiled announced {oiled}× (burning oil re-coating)"
+    );
+    // One burst (12, doubled) + fire contact ≤ 2 × 12 HP/s (sandbox: no turn starts).
+    let bound = 24 + 2 * 12 * TICKS / 60;
+    assert!(burn <= bound, "burn {burn} > {bound}");
+}
+
 // ------------------------------------------------------------------------ aim preview
 
 /// Fable's property: in a quiescent world, the lead body's position every tick equals the
