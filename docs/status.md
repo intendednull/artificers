@@ -25,6 +25,7 @@ PM-maintained. Newest state at the top of each section.
 | F2 session + WebSocket + relay | `6d39ab06-4c2b-4a12-b5e1-a01eba6f4ff2` | `../spellpaint-f2` / `f2-transport-relay` |
 | B2 UGC codecs + resolve + starter maps | `64f907db-bd91-49c9-be12-8ddc747c9a02` | `../spellpaint-b2` / `b2-ugc-codecs` |
 | G1b audio.ron director data | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged cb219a4** |
+| D2 bevy_ui view + theme + browser bridge/walker | `a7715d3e-000e-44e4-b806-21a5f5e50fd0` | `../spellpaint-d2` / `d2-ui-view` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
