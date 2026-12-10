@@ -1,0 +1,850 @@
+//! A3 scenarios on the **shipped** content: every Ignis, Volta and Vial wand fires and does
+//! what CD §3.4's signature play needs; the Phase 1 swift utilities; the other deliveries and
+//! behaviour modifiers; statuses; and the aim preview against real flight.
+//!
+//! Most scenarios run in Sandbox (one always-interactive phase, infinite mana, training dummies
+//! as targets) on a 512×288 grid with a bedrock floor. Angles: 0 right, 16 384 up, 32 768 left,
+//! 49 152 down.
+
+use std::sync::Arc;
+
+use sim::tables::{DeliveryKind, ModuleKind, StatusKind};
+use sim::{
+    Act, CellFlags, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef, Needs,
+    PreviewHit, SandboxOp, SeatInit, ShotPreview, Sim, SimEvent, Spellbook, Tables, TeamId,
+    TickInput, TombstoneMask, TurnPhase, UtilityId, WandRef, WizardId,
+};
+
+const W: u16 = 512;
+const H: u16 = 288;
+const RIGHT: u16 = 0;
+const UP: u16 = 16_384;
+const DOWN: u16 = 49_152;
+
+fn tables() -> Arc<Tables> {
+    let set = content::load(&content::builtin::files()).expect("content loads");
+    Arc::new(content::compile(&set).expect("content compiles"))
+}
+
+fn books(t: &Tables) -> Vec<Spellbook> {
+    let set = content::load(&content::builtin::files()).expect("content loads");
+    content::spellbooks(&set, t).expect("books compile")
+}
+
+fn book(t: &Tables, name: &str) -> Spellbook {
+    books(t)
+        .into_iter()
+        .find(|b| b.name == name)
+        .expect("book exists")
+}
+
+fn mat(t: &Tables, name: &str) -> MatId {
+    let i = t.materials.iter().position(|m| m.name == name);
+    MatId(u8::try_from(i.expect("material exists")).expect("< 64"))
+}
+
+fn module(t: &Tables, id: &str) -> u8 {
+    let i = t.modules.iter().position(|m| m.id == id);
+    u8::try_from(i.unwrap_or_else(|| panic!("module {id}"))).expect("< 256")
+}
+
+fn utility(t: &Tables, id: &str) -> UtilityId {
+    let i = t
+        .utilities
+        .iter()
+        .position(|u| u.id == id)
+        .expect("utility");
+    UtilityId(u8::try_from(i).expect("< 256"))
+}
+
+/// A custom book: four wands of `(module id, material name)` slots.
+fn custom(t: &Tables, wands: [&[(&str, Option<&str>)]; 4], swift: &str) -> Spellbook {
+    let w = |slots: &[(&str, Option<&str>)]| {
+        WandRef(
+            slots
+                .iter()
+                .map(|&(id, m)| ModuleRef {
+                    module: module(t, id),
+                    material: m.map(|n| mat(t, n)),
+                })
+                .collect(),
+        )
+    };
+    let b = Spellbook {
+        name: "Test".into(),
+        wands: [w(wands[0]), w(wands[1]), w(wands[2]), w(wands[3])],
+        swift: utility(t, swift),
+    };
+    sim::validate_spellbook(t, &b).expect("test book is valid");
+    b
+}
+
+/// An empty level with a bedrock floor row.
+fn level(t: &Tables) -> Level {
+    let mut lv = Level::flat(W, H);
+    let bedrock = mat(t, "Bedrock");
+    for c in &mut lv.cells[usize::from(H - 1) * usize::from(W)..] {
+        *c = bedrock;
+    }
+    lv.spawns = vec![(100, H - 2)];
+    lv
+}
+
+fn fill(t: &Tables, lv: &mut Level, x0: u16, y0: u16, x1: u16, y1: u16, name: &str) {
+    let m = mat(t, name);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            lv.cells[usize::from(y) * usize::from(W) + usize::from(x)] = m;
+        }
+    }
+}
+
+/// A sandbox lab: seat 0's wizard (id 0) holds `book`; infinite mana.
+struct Lab {
+    t: Arc<Tables>,
+    sim: Sim,
+    ev: Vec<SimEvent>,
+    aim: u16,
+}
+
+impl Lab {
+    fn new(t: &Arc<Tables>, book: Spellbook, lv: Level) -> Lab {
+        let init = MatchInit {
+            seed: 5,
+            config: MatchConfig {
+                mode: MatchMode::Sandbox,
+                ..MatchConfig::duel()
+            },
+            level: lv,
+            seats: vec![SeatInit {
+                team: TeamId(0),
+                wizards: 1,
+                spellbook: book,
+                tombstone: TombstoneMask::SOLID,
+            }],
+        };
+        let sim = Sim::new(t.clone(), &init).expect("valid init");
+        let mut lab = Lab {
+            t: t.clone(),
+            sim,
+            ev: Vec::new(),
+            aim: 0,
+        };
+        lab.act(Act::Sandbox(SandboxOp::InfiniteMana(true)));
+        lab
+    }
+
+    fn input(&mut self, input: TickInput) {
+        assert!(matches!(self.sim.needs(), Needs::Input(_)));
+        let mut out = Vec::new();
+        self.sim.tick(input, &mut out);
+        self.sim.check_cells().expect("INV-4");
+        self.sim.check_actors().expect("INV-5/6/8");
+        for e in &out {
+            if let SimEvent::InputRejected { reason, .. } = e {
+                panic!("input rejected: {reason:?}");
+            }
+        }
+        self.ev.extend(out);
+    }
+
+    fn act(&mut self, a: Act) {
+        self.input(TickInput {
+            buttons: 0,
+            aim: self.aim,
+            act: Some(a),
+        });
+    }
+
+    fn run(&mut self, n: u32) {
+        for _ in 0..n {
+            self.input(TickInput {
+                aim: self.aim,
+                ..TickInput::default()
+            });
+        }
+    }
+
+    fn dummy(&mut self, x: u16) -> WizardId {
+        let before = self.sim.wizards().len();
+        self.act(Act::Sandbox(SandboxOp::SpawnDummy { x, y: H - 2 }));
+        let id = self.sim.wizards()[before].id;
+        self.run(20);
+        id
+    }
+
+    fn cast(&mut self, wand: u8, aim: u16, power: u8) {
+        self.aim = aim;
+        self.act(Act::Cast {
+            wand,
+            power,
+            overcast: false,
+        });
+    }
+
+    fn swift(&mut self, aim: u16, power: u8) {
+        self.aim = aim;
+        self.act(Act::Swift { power });
+    }
+
+    fn count(&self, name: &str) -> usize {
+        let m = mat(&self.t, name);
+        self.sim.cells().iter().filter(|c| c.mat == m).count()
+    }
+
+    fn count_flag(&self, f: CellFlags) -> usize {
+        self.sim
+            .cells()
+            .iter()
+            .filter(|c| c.flags.contains(f))
+            .count()
+    }
+
+    fn wiz(&self, id: WizardId) -> sim::WizardView {
+        self.sim
+            .wizards()
+            .into_iter()
+            .find(|w| w.id == id)
+            .expect("wizard")
+    }
+
+    fn damage_to(&self, id: WizardId, kind: DamageKind) -> u32 {
+        self.ev
+            .iter()
+            .map(|e| match e {
+                SimEvent::Damage {
+                    wizard,
+                    amount,
+                    kind: k,
+                    ..
+                } if *wizard == id && *k == kind => u32::from(*amount),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    fn explosions(&self) -> Vec<u16> {
+        self.ev
+            .iter()
+            .filter_map(|e| match e {
+                SimEvent::Explosion { radius, .. } => Some(*radius),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn spawned(&self) -> usize {
+        self.ev
+            .iter()
+            .filter(|e| matches!(e, SimEvent::BodySpawned { .. }))
+            .count()
+    }
+}
+
+const ME: WizardId = WizardId(0);
+
+fn root_kind(t: &Tables, w: &WandRef) -> DeliveryKind {
+    w.0.iter()
+        .find_map(|m| match t.modules[usize::from(m.module)].kind {
+            ModuleKind::Delivery(k) => Some(k),
+            _ => None,
+        })
+        .expect("a delivery")
+}
+
+// ------------------------------------------------------------------------ Ignis
+
+#[test]
+fn ignis_ember_dart_trails_fire_and_hits() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), level(&t));
+    let target = lab.dummy(200);
+    lab.run(10);
+    let mut most_fire = 0;
+    lab.cast(0, RIGHT, 100);
+    for _ in 0..30 {
+        lab.run(1);
+        most_fire = most_fire.max(lab.count("Fire"));
+    }
+    assert!(
+        most_fire >= 4,
+        "a ribbon of fire behind the bolt: {most_fire}"
+    );
+    assert_eq!(
+        lab.damage_to(target, DamageKind::Impact),
+        12,
+        "spark bolt direct hit"
+    );
+}
+
+#[test]
+fn ignis_oil_pitcher_bounces_and_spills_oil() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 180, 200, 183, H - 2, "Stone"); // a wall to bank off
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), lv);
+    lab.run(10);
+    lab.cast(1, 2_000, 100);
+    let mut oil = 0;
+    for _ in 0..400 {
+        lab.run(1);
+        oil = oil.max(lab.count("Oil"));
+    }
+    assert!((80..=90).contains(&oil), "a flask's 90 cells of oil: {oil}");
+    assert!(lab.sim.bodies().is_empty());
+}
+
+#[test]
+fn ignis_brimstone_mortar_blasts_then_scatters_brimstone() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), level(&t));
+    lab.run(10);
+    lab.cast(2, 9_000, 70);
+    let mut brim = 0;
+    for _ in 0..400 {
+        lab.run(1);
+        brim = brim.max(lab.count("Brimstone"));
+    }
+    // Heavy Mortar: crater 9 × 135 % = 12.
+    assert!(lab.explosions().contains(&12), "{:?}", lab.explosions());
+    assert!(lab.spawned() >= 2, "bomb, then the on-impact flask");
+    assert!(brim >= 80, "brimstone: {brim}");
+}
+
+#[test]
+fn ignis_napalm_brush_paints_oil_then_lights_it() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), level(&t));
+    lab.run(10);
+    lab.cast(3, RIGHT, 100);
+    lab.run(60);
+    let oil = lab.count("Oil");
+    assert!(oil >= 100, "the stream painted oil: {oil}");
+    let mut burning = 0;
+    for _ in 0..200 {
+        lab.run(1);
+        burning = burning.max(lab.count_flag(CellFlags::BURNING));
+    }
+    assert!(burning > 0, "the fused spark bolt set the oil alight");
+    assert!(lab.count("Oil") < oil, "burning oil is consumed");
+}
+
+#[test]
+fn ignis_gust_wave_shoves_and_clears_gas() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 104, 265, 170, 285, "Smoke");
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), lv);
+    let target = lab.dummy(130);
+    lab.run(5);
+    let x0 = lab.wiz(target).pos.x;
+    let smoke = lab.count("Smoke");
+    lab.swift(RIGHT, 100);
+    assert!(lab.count("Smoke") + 50 < smoke, "gust clears the cone");
+    lab.run(60);
+    assert!(lab.wiz(target).pos.x > x0 + 5, "gust shoved the dummy");
+    assert!(
+        lab.ev
+            .iter()
+            .any(|e| matches!(e, SimEvent::SwiftCast { .. }))
+    );
+}
+
+// ------------------------------------------------------------------------ Volta
+
+#[test]
+fn volta_rainmaker_scatters_three_flasks_of_water() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
+    lab.run(10);
+    lab.cast(0, 8_000, 80);
+    assert_eq!(lab.sim.bodies().len(), 3, "triple cast");
+    lab.run(400);
+    let water = lab.count("Water");
+    // 3 × 90 × 60 % = 162.
+    assert!((150..=162).contains(&water), "water: {water}");
+}
+
+/// Two Wet dummies in a pool: the arc hits the first, doubles on Wet, and jumps to the second.
+#[test]
+fn volta_chain_bolt_shocks_and_chains_through_wet_wizards() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 135, 281, 135, H - 2, "Bedrock");
+    fill(&t, &mut lv, 215, 281, 215, H - 2, "Bedrock");
+    fill(&t, &mut lv, 136, 282, 214, H - 2, "Water");
+    let mut lab = Lab::new(&t, book(&t, "Volta"), lv);
+    let a = lab.dummy(150);
+    let b = lab.dummy(185);
+    lab.run(30);
+    assert!(
+        lab.wiz(a).stains[StatusKind::Wet as usize] >= 30,
+        "dummy a is Wet"
+    );
+    let x0 = lab.wiz(a).pos.x;
+    lab.cast(1, RIGHT, 100);
+    // Knockback Surge: 20 × 70 % = 14, ×2 on Wet.
+    assert!(
+        lab.damage_to(a, DamageKind::Shock) >= 28,
+        "{}",
+        lab.damage_to(a, DamageKind::Shock)
+    );
+    assert!(lab.damage_to(b, DamageKind::Shock) >= 28, "chained to b");
+    lab.run(10);
+    assert!(lab.wiz(a).pos.x > x0, "shock knockback");
+}
+
+#[test]
+fn volta_frost_prism_freezes_water_and_chills() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 150, 270, 150, H - 2, "Bedrock");
+    fill(&t, &mut lv, 230, 270, 230, H - 2, "Bedrock");
+    fill(&t, &mut lv, 151, 278, 229, H - 2, "Water");
+    let mut lab = Lab::new(&t, book(&t, "Volta"), lv);
+    lab.run(10);
+    lab.cast(2, 64_000, 100); // shallow, down into the pool
+    lab.run(60);
+    assert!(lab.count("Ice") > 20, "ice: {}", lab.count("Ice"));
+    let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
+    let target = lab.dummy(180);
+    lab.cast(2, RIGHT, 100);
+    lab.run(40);
+    assert_eq!(
+        lab.wiz(target).stains[StatusKind::Chilled as usize],
+        100,
+        "chilled"
+    );
+    assert_eq!(
+        lab.damage_to(target, DamageKind::Burn),
+        0,
+        "cryo bolts do not ignite"
+    );
+}
+
+/// Up over cover: the bolt bursts at its apex, the water flask falls, and its impact arc
+/// electrifies the puddle.
+#[test]
+fn volta_thunderhead_rains_water_and_shocks_the_puddle() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
+    lab.run(10);
+    lab.cast(3, 13_000, 60);
+    let mut water = 0;
+    let mut charged = 0;
+    for _ in 0..400 {
+        lab.run(1);
+        water = water.max(lab.count("Water"));
+        charged = charged.max(lab.count_flag(CellFlags::CHARGED));
+    }
+    assert!(lab.spawned() >= 3, "bolt, flask, arc");
+    assert!(water >= 80, "the flask rained water: {water}");
+    assert!(charged >= 20, "the arc electrified the puddle: {charged}");
+}
+
+#[test]
+fn volta_blink_step_warps_and_bonks_on_rock() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 140, 200, 150, H - 2, "Stone");
+    let mut lab = Lab::new(&t, book(&t, "Volta"), lv);
+    lab.run(10);
+    let x0 = lab.wiz(ME).pos.x;
+    lab.swift(RIGHT, 100); // into the stone wall
+    assert_eq!(lab.wiz(ME).pos.x, x0, "bonk: no warp through rock");
+    lab.run(30);
+    lab.swift(32_768, 100); // left, open
+    let x1 = lab.wiz(ME).pos.x;
+    assert!((70..=76).contains(&(x0 - x1)), "warped {}", x0 - x1);
+    lab.run(30);
+}
+
+// ------------------------------------------------------------------------ Vial
+
+#[test]
+fn vial_floor_eater_dissolves_the_floor() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 0, 250, W - 1, H - 2, "Dirt");
+    lv.spawns = vec![(100, 249)];
+    let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
+    lab.run(10);
+    let dirt = lab.count("Dirt");
+    lab.cast(0, 60_000, 60);
+    lab.run(600);
+    assert!(
+        lab.count("Dirt") + 30 < dirt,
+        "acid ate dirt: {} of {dirt}",
+        lab.count("Dirt")
+    );
+}
+
+#[test]
+fn vial_miasma_canister_floods_toxic_gas_after_its_fuse() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Vial"), level(&t));
+    lab.run(10);
+    lab.cast(1, 6_000, 70);
+    lab.run(80);
+    assert_eq!(lab.count("ToxicGas"), 0, "nothing before the 1.5 s fuse");
+    lab.run(80);
+    assert!(
+        lab.count("ToxicGas") >= 80,
+        "gas: {}",
+        lab.count("ToxicGas")
+    );
+}
+
+#[test]
+fn vial_volatile_gel_detonates_slime_with_flux() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Vial"), level(&t));
+    lab.run(10);
+    lab.cast(2, 8_000, 70);
+    lab.run(500);
+    assert!(
+        lab.explosions().contains(&8),
+        "slime + flux detonation: {:?}",
+        lab.explosions()
+    );
+}
+
+/// A bouncing spark into a gas-filled bunker sets it off (CD §3.4 Vial signature).
+#[test]
+fn vial_pilot_light_bounces_and_ignites_gas() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 160, 240, 163, H - 2, "Stone");
+    let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
+    lab.run(10);
+    lab.cast(3, RIGHT, 100);
+    lab.run(9);
+    let b = lab.sim.bodies();
+    assert_eq!(b.len(), 1, "it bounced instead of bursting");
+    assert!(b[0].vx < 0, "heading back");
+    lab.run(300);
+    // Now a bunker of toxic gas.
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 200, 240, 300, 241, "Stone");
+    fill(&t, &mut lv, 300, 240, 301, H - 2, "Stone");
+    fill(&t, &mut lv, 200, 250, 299, H - 2, "ToxicGas");
+    let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
+    lab.run(5);
+    lab.cast(3, RIGHT, 100);
+    lab.run(60);
+    assert!(!lab.explosions().is_empty(), "gas flash");
+}
+
+#[test]
+fn vial_cleanse_splash_washes_and_wets() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 90, 282, 90, H - 2, "Bedrock");
+    fill(&t, &mut lv, 110, 282, 110, H - 2, "Bedrock");
+    fill(&t, &mut lv, 91, 283, 109, H - 2, "Oil");
+    let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
+    lab.run(20);
+    assert!(
+        lab.wiz(ME).stains[StatusKind::Oiled as usize] >= 30,
+        "oiled"
+    );
+    lab.swift(RIGHT, 100);
+    let w = lab.wiz(ME);
+    assert_eq!(w.stains[StatusKind::Oiled as usize], 0, "washed off");
+    assert!(w.stains[StatusKind::Wet as usize] >= 30, "briefly Wet");
+    assert!(lab.count("Water") >= 25, "water: {}", lab.count("Water"));
+}
+
+// ------------------------------------------------------------------------ other deliveries
+
+fn others(t: &Tables) -> Spellbook {
+    custom(
+        t,
+        [
+            &[("rune_mine", None)],
+            &[("ricochet_saw", None)],
+            &[("tunnel_drill", None)],
+            &[("homing_drift", None), ("spark_bolt", None)],
+        ],
+        "vine_grapple",
+    )
+}
+
+#[test]
+fn rune_mine_sticks_arms_and_detonates_on_approach() {
+    let t = tables();
+    let mut lab = Lab::new(&t, others(&t), level(&t));
+    lab.run(10);
+    lab.cast(0, 4_000, 60);
+    lab.run(150);
+    let b = lab.sim.bodies();
+    assert_eq!(b.len(), 1, "the mine waits");
+    assert!(lab.explosions().is_empty());
+    let mx = u16::try_from(b[0].pos.x).expect("on grid");
+    let target = lab.dummy(mx + 10);
+    lab.run(5);
+    assert_eq!(lab.explosions(), vec![8]);
+    assert!(lab.damage_to(target, DamageKind::Impact) >= 22);
+    assert!(lab.sim.bodies().is_empty());
+}
+
+#[test]
+fn ricochet_saw_chews_wood_and_bounces_off_stone() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 140, 250, 145, H - 2, "Wood");
+    fill(&t, &mut lv, 200, 200, 205, H - 2, "Stone");
+    let mut lab = Lab::new(&t, others(&t), lv);
+    lab.run(10);
+    let wood = lab.count("Wood");
+    let stone = lab.count("Stone");
+    lab.cast(1, RIGHT, 100);
+    lab.run(20);
+    assert!(lab.count("Wood") < wood, "chewed through wood");
+    assert_eq!(lab.count("Stone"), stone, "stone is not chewed");
+    assert!(
+        lab.ev
+            .iter()
+            .any(|e| matches!(e, SimEvent::BodySpawned { .. }))
+    );
+}
+
+#[test]
+fn tunnel_drill_bores_a_walkable_tunnel_without_self_damage() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 110, 200, 200, H - 2, "Stone");
+    let mut lab = Lab::new(&t, others(&t), lv);
+    lab.run(10);
+    let stone = lab.count("Stone");
+    lab.cast(2, RIGHT, 100);
+    let bored = stone - lab.count("Stone");
+    assert!(bored >= 40 * 13, "bored {bored} cells");
+    assert_eq!(lab.wiz(ME).hp, lab.wiz(ME).max_hp);
+    // Walk in.
+    let x0 = lab.wiz(ME).pos.x;
+    for _ in 0..40 {
+        lab.input(TickInput {
+            buttons: sim::buttons::RIGHT,
+            ..TickInput::default()
+        });
+    }
+    assert!(lab.wiz(ME).pos.x >= x0 + 30, "walked into the tunnel");
+}
+
+#[test]
+fn homing_drift_curves_onto_a_target() {
+    let t = tables();
+    let mut lab = Lab::new(&t, others(&t), level(&t));
+    let target = lab.dummy(170);
+    lab.run(10);
+    lab.cast(3, 3_000, 40); // aimed over its head
+    lab.run(60);
+    assert!(lab.damage_to(target, DamageKind::Impact) > 0, "homed in");
+}
+
+#[test]
+fn vine_grapple_reels_toward_a_ledge() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 140, 240, 200, 245, "Stone");
+    let mut lab = Lab::new(&t, others(&t), lv);
+    lab.run(10);
+    let p0 = lab.wiz(ME).pos;
+    lab.swift(6_000, 100);
+    lab.run(10);
+    let p1 = lab.wiz(ME).pos;
+    assert!(p1.x > p0.x + 20 && p1.y < p0.y - 20, "{p0:?} → {p1:?}");
+}
+
+#[test]
+fn painters_bridge_paints_a_plank() {
+    let t = tables();
+    let b = custom(
+        &t,
+        [
+            &[("spark_bolt", None)],
+            &[("spark_bolt", None)],
+            &[("spark_bolt", None)],
+            &[("spark_bolt", None)],
+        ],
+        "bridge_wood",
+    );
+    let mut lab = Lab::new(&t, b, level(&t));
+    lab.run(10);
+    lab.swift(RIGHT, 100);
+    let wood = lab.count("Wood");
+    assert!((38 * 4..=38 * 5).contains(&wood), "a 38 × 5 plank: {wood}");
+    lab.run(30);
+    assert_eq!(lab.count("Wood"), wood, "a solid plank stays put");
+}
+
+#[test]
+fn trigger_chains_are_at_most_three_casts_and_bounded() {
+    // Triple-cast on all three casts: 27 bodies at most (tech §3.4).
+    let t = tables();
+    let b = custom(
+        &t,
+        [
+            &[
+                ("triple_cast", None),
+                ("canister", None),
+                ("timed_fuse", None),
+                ("triple_cast", None),
+                ("canister", None),
+            ],
+            &[("spark_bolt", None)],
+            &[("spark_bolt", None)],
+            &[("spark_bolt", None)],
+        ],
+        "gust_wave",
+    );
+    let mut lab = Lab::new(&t, b, level(&t));
+    lab.run(10);
+    let mut most = 0;
+    lab.cast(0, UP, 100);
+    for _ in 0..300 {
+        lab.run(1);
+        most = most.max(lab.sim.bodies().len());
+    }
+    assert_eq!(most, 9, "3 canisters, then 3 × 3");
+    assert!(lab.sim.bodies().is_empty());
+}
+
+// ------------------------------------------------------------------------ statuses (duel)
+
+fn duel(t: &Arc<Tables>, lv: Level) -> Sim {
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: t.default_spellbook.clone(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: 2, // seat 0 first
+        config: MatchConfig {
+            wind: sim::WindPreset::Calm,
+            ..MatchConfig::duel()
+        },
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    Sim::new(t.clone(), &init).expect("valid init")
+}
+
+/// Oiled + a spark bolt = Inferno: the bolt's 12 plus a 12 burst doubled by Oiled.
+#[test]
+fn oiled_wizard_hit_by_a_spark_bursts_into_inferno() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 190, 284, 190, H - 2, "Bedrock");
+    fill(&t, &mut lv, 210, 284, 210, H - 2, "Bedrock");
+    fill(&t, &mut lv, 191, 284, 209, H - 2, "Oil");
+    let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
+    let target = lab.dummy(200);
+    lab.run(20);
+    assert!(
+        lab.wiz(target).stains[StatusKind::Oiled as usize] >= 30,
+        "oiled"
+    );
+    lab.cast(3, RIGHT, 100);
+    lab.run(20);
+    assert!(
+        lab.damage_to(target, DamageKind::Burn) >= 24,
+        "inferno burst: {}",
+        lab.damage_to(target, DamageKind::Burn)
+    );
+    assert!(lab.wiz(target).stains[StatusKind::Burning as usize] > 0);
+}
+
+// ------------------------------------------------------------------------ aim preview
+
+/// Fable's property: in a quiescent world, the lead body's position every tick equals the
+/// preview's path up to the first impact, and the impact matches; for every wand of every
+/// shipped book (every flying delivery kind) and random positions, angles and powers.
+#[test]
+fn preview_matches_real_flight_for_every_shipped_wand() {
+    let t = tables();
+    let mut all = books(&t);
+    all.push(others(&t));
+    let mut checked = 0;
+    for (bi, b) in all.iter().enumerate() {
+        for wand in 0..4u8 {
+            for trial in 0..6u32 {
+                let r = sim::rng::rng(77 + bi as u64, trial, u16::from(wand), 0, 9);
+                let x = 60 + (r % 230) as u16; // left of the wall at 300
+                let aim = (r >> 9) as u16;
+                let power = 20 + ((r >> 25) % 81) as u8;
+                let mut lv = level(&t);
+                fill(&t, &mut lv, 300, 180, 330, H - 2, "Stone");
+                fill(&t, &mut lv, 30, 120, 480, 124, "Stone");
+                lv.spawns = vec![(x, H - 2)];
+                let mut lab = Lab::new(&t, b.clone(), lv);
+                lab.dummy(if x < 250 { 420 } else { 80 });
+                lab.run(30);
+                let mut p = ShotPreview::default();
+                lab.sim
+                    .preview_shot(ME, wand, aim, power, 600, &mut p)
+                    .expect("preview");
+                lab.ev.clear();
+                lab.cast(wand, aim, power);
+                let ids: Vec<sim::BodyId> = lab
+                    .ev
+                    .iter()
+                    .filter_map(|e| match e {
+                        SimEvent::BodySpawned { body, .. } => Some(*body),
+                        _ => None,
+                    })
+                    .collect();
+                if p.instant {
+                    // Arc: its impact event sits where the preview ends.
+                    if root_kind(&t, &b.wands[usize::from(wand)]) == DeliveryKind::Arc
+                        && let Some(imp) = p.impact
+                    {
+                        let end = lab.ev.iter().find_map(|e| match e {
+                            SimEvent::Impact { at, .. } => Some(*at),
+                            _ => None,
+                        });
+                        assert_eq!(end, Some(imp.at), "arc end, book {} wand {wand}", b.name);
+                    }
+                    continue;
+                }
+                let lead = ids[ids.len() / 2];
+                let pos = |lab: &Lab| {
+                    lab.sim
+                        .bodies()
+                        .into_iter()
+                        .find(|v| v.id == lead)
+                        .map(|v| v.pos)
+                };
+                for (k, want) in p
+                    .path
+                    .iter()
+                    .enumerate()
+                    .take(p.path.len().saturating_sub(1))
+                {
+                    assert_eq!(
+                        pos(&lab),
+                        Some(*want),
+                        "book {} wand {wand} trial {trial} tick {}: path diverged",
+                        b.name,
+                        k + 1
+                    );
+                    lab.run(1);
+                }
+                // At the preview's end the body is gone, or resting where the preview stopped.
+                if let Some(imp) = p.impact {
+                    lab.run(1);
+                    let now = pos(&lab);
+                    assert!(
+                        now.is_none() || now == Some(imp.at),
+                        "book {} wand {wand} trial {trial}: impact {imp:?}, body at {now:?}",
+                        b.name
+                    );
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 60, "checked {checked} flights");
+}

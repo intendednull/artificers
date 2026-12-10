@@ -196,6 +196,16 @@ impl Sim {
         (py..py + H).all(|y| (px..px + W).all(|x| !self.blocks(x, y)))
     }
 
+    /// The hitbox at top-left `(px, py)` overlaps a `Solid`-phase cell (INV-6).
+    fn overlaps_solid(&self, px: i32, py: i32) -> bool {
+        (py..py + H).any(|y| {
+            (px..px + W).any(|x| {
+                self.cell_mat(x, y)
+                    .is_some_and(|m| self.info(m).phase == Phase::Solid)
+            })
+        })
+    }
+
     /// The material supporting a hitbox at `(px, py)`: the blocking cell under its centre, else
     /// the first under its bottom edge.
     pub(super) fn support_mat(&self, px: i32, py: i32) -> Option<MatId> {
@@ -274,7 +284,10 @@ impl Sim {
                     w.y = (py << 8) | (w.y & 0xFF);
                     w.stuck = 0;
                 }
-                None => w.stuck = w.stuck.saturating_add(1),
+                // INV-6 counts solid overlap only: loose powder (embers, sand) raining through
+                // a hitbox is not "inside terrain" and passes on its own.
+                None if self.overlaps_solid(px, py) => w.stuck = w.stuck.saturating_add(1),
+                None => w.stuck = 0,
             }
         } else {
             w.stuck = 0;

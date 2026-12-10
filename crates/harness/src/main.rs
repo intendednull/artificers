@@ -7,6 +7,9 @@
 //! sp hash-trail [--seed N] [--ticks N] [--every N] one "tick hash" line per sample
 //! sp bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N]
 //!                                                  tick-time statistics (tech §2.9)
+//! sp replay trail FILE                           replay a golden replay; "tick hash" lines
+//! sp replay verify FILE …                          replay and compare with the stored trails
+//! sp replay record-corpus DIR                      re-record the golden corpus into DIR
 //! sp ui walk [suite.json …]                        headless UI suites (default tests/ui/suite_*.json)
 //! sp ui crawl [--seed N] [--steps N]               random UI crawler (UI-3/4/5)
 //! ```
@@ -15,7 +18,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: sp version | sp hash-trail [--seed N] [--ticks N] [--every N] \
                      | sp bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N] \
-                     | sp ui walk [suite.json ...] | sp ui crawl [--seed N] [--steps N]";
+                     | sp replay trail FILE | sp replay verify FILE... \
+                     | sp replay record-corpus DIR | sp ui walk [suite.json ...] | sp ui crawl [--seed N] [--steps N]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,6 +49,7 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Some("replay") => replay(&args[1..]),
         Some("ui") => match args.get(1).map(String::as_str) {
             Some("walk") => ui_walk(&args[2..]),
             Some("crawl") => ui_crawl(&args[2..]),
@@ -229,4 +234,75 @@ fn parse_bench_args(args: &[String]) -> Result<(harness::arena::Scene, u64, u32,
         }
     }
     Ok((scene, seed, warmup, ticks))
+}
+
+fn read_replay(path: &str) -> Result<serde_json::Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))
+}
+
+/// `sp replay …` (tech §5.5 INV-1/INV-2 golden corpus).
+fn replay(args: &[String]) -> ExitCode {
+    match (args.first().map(String::as_str), &args[1.min(args.len())..]) {
+        (Some("trail"), [path]) => match read_replay(path).and_then(|f| harness::replay::trail(&f))
+        {
+            Ok(trail) => {
+                for (tick, hash) in trail {
+                    println!("{tick} {hash:016x}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("sp replay trail: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        (Some("verify"), paths) if !paths.is_empty() => {
+            let mut bad = 0;
+            for p in paths {
+                let r = read_replay(p).and_then(|f| {
+                    let want = harness::replay::expected(&f)?;
+                    let got = harness::replay::trail(&f)?;
+                    match want.iter().zip(&got).position(|(a, b)| a != b) {
+                        _ if want == got => Ok(want.len()),
+                        Some(i) => Err(format!("diverges at tick {}", want[i].0)),
+                        None => Err(format!("{} samples, expected {}", got.len(), want.len())),
+                    }
+                });
+                match r {
+                    Ok(n) => println!("pass {p} ({n} samples)"),
+                    Err(e) => {
+                        println!("FAIL {p}: {e}");
+                        bad += 1;
+                    }
+                }
+            }
+            if bad == 0 {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        (Some("record-corpus"), [dir]) => {
+            for recipe in harness::replay::corpus() {
+                let path = format!("{dir}/{}.json", recipe.name);
+                let r = harness::replay::record(&recipe).and_then(|f| {
+                    let text = serde_json::to_string(&f).map_err(|e| e.to_string())?;
+                    std::fs::write(&path, text + "\n").map_err(|e| e.to_string())
+                });
+                match r {
+                    Ok(()) => println!("recorded {path}"),
+                    Err(e) => {
+                        eprintln!("sp replay record-corpus: {path}: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
 }

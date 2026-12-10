@@ -653,7 +653,11 @@ impl Sim {
                 b.sparks -= 1;
                 wr.ignite.push((cx, cy));
             }
-            if trail_budget > 0 && self.cell_mat(lx, ly) == Some(MatId::AIR) && (lx, ly) != (x0, y0)
+            // The trail starts once the body is clear of its caster (no self-immolation).
+            if trail_budget > 0
+                && b.armed
+                && self.cell_mat(lx, ly) == Some(MatId::AIR)
+                && (lx, ly) != (x0, y0)
             {
                 trail_budget -= 1;
                 b.trail_left -= 1;
@@ -813,8 +817,9 @@ impl Sim {
             Step::Fuse | Step::Expired => {
                 let p = b.px();
                 self.detonate(b, p, false, out);
+                // A body resting on its fuse fires away from the surface it lies on.
                 let dir = if b.vx == 0 && b.vy == 0 {
-                    (0, Q14)
+                    self.outward(p.0, p.1, (0, 0))
                 } else {
                     (b.vx, b.vy)
                 };
@@ -974,8 +979,10 @@ impl Sim {
             SALT_SPELL ^ u64::from(b.id) ^ 3,
         );
         let solid = matches!(self.info(mat).phase, Phase::Solid | Phase::Powder);
+        // A root stream starts clear of its caster; a payload stream at its carrier.
+        let start = if root { BRUSH_START } else { 0 };
         let point = |head: i32| {
-            let d = BRUSH_START + head;
+            let d = start + head;
             (ox + dx * d / Q14, oy + dy * d / Q14)
         };
         for _ in 0..n {

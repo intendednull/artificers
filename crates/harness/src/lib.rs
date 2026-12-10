@@ -10,6 +10,7 @@
 //! statistics for tech §2.9. Track E fills the rest.
 
 pub mod arena;
+pub mod replay;
 
 use std::sync::Arc;
 
