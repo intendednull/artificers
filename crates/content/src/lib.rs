@@ -13,7 +13,7 @@
 //! I/O is bytes in, bytes out: this crate never touches files, sockets or clocks. The shipped
 //! files are embedded ([`builtin`]).
 //!
-//! ```ignore
+//! ```
 //! let files = content::builtin::files();
 //! let set = content::load(&files).unwrap();
 //! let tables = content::compile(&set).unwrap();
@@ -21,42 +21,17 @@
 //! assert!(books.iter().all(|b| content::validate_spellbook(&tables, b).is_ok()));
 //! ```
 
+pub mod builtin;
+mod compile;
+mod load;
 pub mod present;
 mod resolve;
 pub mod schema;
+#[cfg(test)]
+mod tests;
 
-use schema::ContentSet;
-use sim::Spellbook;
-
-/// Content files by path relative to `content/` (`"materials.ron"`, `"spellbooks/ignis.ron"`).
-pub type Files = std::collections::BTreeMap<String, String>;
-
-/// Parses every sim-facing file (B1 body pending).
-pub fn load(files: &Files) -> Result<ContentSet, Vec<ContentError>> {
-    let _ = files;
-    Err(Vec::new())
-}
-
-/// Parses `render.ron`, `theme.ron` and the `patches` of `audio.ron` (B1 body pending).
-pub fn load_presentation(
-    files: &Files,
-    set: &ContentSet,
-) -> Result<present::Presentation, Vec<ContentError>> {
-    let _ = (files, set);
-    Err(Vec::new())
-}
-
-/// Validates the authored content and compiles it to integer [`Tables`] (B1 body pending).
-pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
-    let _ = set;
-    Err(Vec::new())
-}
-
-/// Compiles the pre-built spellbooks to their wire form (B1 body pending).
-pub fn spellbooks(set: &ContentSet, tables: &Tables) -> Result<Vec<Spellbook>, Vec<ContentError>> {
-    let _ = (set, tables);
-    Err(Vec::new())
-}
+pub use compile::{compile, spellbooks};
+pub use load::{Files, PRESENTATION_FILES, SIM_FILES, SPELLBOOK_DIR, load, load_presentation};
 pub use resolve::{Blobs, LevelRule, ResolveError, resolve};
 pub use sim::tables::{self, Tables};
 pub use sim::{

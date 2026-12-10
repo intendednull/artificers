@@ -1,0 +1,127 @@
+//! The reading rule (tech §4.2–§4.3 as ruled by Fable): `Lockstep` reads a log entry only when
+//! the sim needs input and has no buffered frames, so a `Ctl` applies at a sim state fixed by log
+//! order alone.
+
+use proto::testkit::{FakeRules, FakeSim};
+use proto::{Ctl, Frames, Lockstep, LockstepSim, LogEntry};
+use sim::{Act, MatchStart, SeatId, SeatStart, TeamId, TickInput, TurnPhase};
+
+fn start(seats: u8) -> MatchStart {
+    MatchStart {
+        // first_seat(0, n) = seat 0.
+        seed: 0,
+        config: sim::MatchConfig::duel(),
+        level: sim::BlobHash(1),
+        seats: (0..seats)
+            .map(|i| SeatStart {
+                team: TeamId(i),
+                wizards: 1,
+                spellbook: sim::Tables::minimal().default_spellbook.clone(),
+                tombstone: sim::TombstoneMask::SOLID,
+                skin: None,
+            })
+            .collect(),
+    }
+}
+
+fn input(seat: u8, turn: u32, n: usize, end: bool) -> LogEntry {
+    let mut ticks = vec![
+        TickInput {
+            buttons: 1,
+            aim: 7,
+            act: None
+        };
+        n
+    ];
+    if end {
+        ticks.push(TickInput {
+            act: Some(Act::EndTurn),
+            ..TickInput::default()
+        });
+    }
+    LogEntry::Input {
+        seat: SeatId(seat),
+        turn,
+        frames: Frames::encode(&ticks),
+    }
+}
+
+fn observer(seats: u8) -> Lockstep<FakeSim> {
+    Lockstep::new(
+        FakeSim::from_start(&start(seats), FakeRules::default()),
+        0,
+        Vec::new(),
+    )
+}
+
+fn run(log: &[LogEntry], seats: u8) -> Lockstep<FakeSim> {
+    let mut ls = observer(seats);
+    for (i, e) in log.iter().enumerate() {
+        ls.on_log(i as u32 + 1, e.clone()).unwrap();
+    }
+    ls.advance(100_000, &mut Vec::new());
+    ls
+}
+
+fn hash(ls: &Lockstep<FakeSim>) -> u64 {
+    ls.sim().clone().state_hash()
+}
+
+/// `Forfeit(s)` read when the sim does not need input from `s` is a no-op: the turn's last
+/// frames preceded it in log order.
+#[test]
+fn late_forfeit_is_a_no_op() {
+    let plain = [input(0, 0, 5, true), input(1, 1, 8, false)];
+    let with = [
+        input(0, 0, 5, true),
+        LogEntry::Ctl(Ctl::Forfeit(SeatId(0))),
+        input(1, 1, 8, false),
+    ];
+    let (a, b) = (run(&plain, 2), run(&with, 2));
+    assert_eq!(hash(&a), hash(&b));
+    assert_eq!(a.hash_trail(), b.hash_trail());
+    assert_eq!(a.sim().tick_count(), b.sim().tick_count());
+    // A timely forfeit (while seat 0 still needs input) does end the turn early: after 3
+    // frames, and the 5 that follow are discarded.
+    let timely = [
+        input(0, 0, 3, false),
+        LogEntry::Ctl(Ctl::Forfeit(SeatId(0))),
+        input(0, 0, 5, true),
+        input(1, 1, 8, false),
+    ];
+    let c = run(&timely, 2);
+    assert_ne!(hash(&a), hash(&c));
+    let ended_early = [input(0, 0, 3, true), input(1, 1, 8, false)];
+    assert_eq!(hash(&c), hash(&run(&ended_early, 2)));
+}
+
+/// A `Ctl` logged during a non-interactive phase applies at the first interactive tick that
+/// follows, whenever it arrives.
+#[test]
+fn ctl_during_free_run_applies_at_next_interactive_tick() {
+    let concede = LogEntry::Ctl(Ctl::Concede(SeatId(2)));
+    let full = [input(0, 0, 5, true), concede.clone(), input(1, 1, 8, false)];
+    // Early: everything known before simulating.
+    let early = run(&full, 3);
+    // Late: the Concede arrives while the sim free-runs TurnResolve, and later still.
+    for stop_at in [TurnPhase::TurnResolve, TurnPhase::TurnIntro] {
+        let mut ls = observer(3);
+        ls.on_log(1, full[0].clone()).unwrap();
+        let mut guard = 0;
+        while ls.sim().phase() != stop_at && guard < 10_000 {
+            ls.advance(1, &mut Vec::new());
+            guard += 1;
+        }
+        assert_eq!(ls.sim().phase(), stop_at);
+        ls.on_log(2, full[1].clone()).unwrap();
+        ls.on_log(3, full[2].clone()).unwrap();
+        ls.advance(100_000, &mut Vec::new());
+        assert_eq!(hash(&ls), hash(&early));
+        assert_eq!(ls.hash_trail(), early.hash_trail());
+    }
+    // Turn 0's boundary hash was taken before the Concede applied...
+    let without = run(&[input(0, 0, 5, true), input(1, 1, 8, false)], 3);
+    assert_eq!(early.hash_trail()[0], without.hash_trail()[0]);
+    // ...and it did apply before turn 1 went on.
+    assert_ne!(hash(&early), hash(&without));
+}

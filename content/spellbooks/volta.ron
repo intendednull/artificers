@@ -1,0 +1,11 @@
+// Volta, the Stormcaller (CD §3.4). 23/28 pts. Medium.
+Spellbook(
+  name: "Volta",
+  wands: [
+    Wand(name: "Rainmaker",   slots: [Plain("triple_cast"), Bound("flask", Water)]),                                   // 5 pt / 35 m
+    Wand(name: "Chain Bolt",  slots: [Plain("knockback_surge"), Plain("lightning_arc")]),                              // 5 pt / 40 m
+    Wand(name: "Frost Prism", slots: [Plain("cryo"), Plain("spark_bolt")]),                                            // 3 pt / 22 m
+    Wand(name: "Thunderhead", slots: [Plain("spark_bolt"), Plain("airburst"), Bound("flask", Water), Plain("on_impact"), Plain("lightning_arc")]), // 10 pt / 75 m
+  ],
+  swift: "blink_step",
+)
