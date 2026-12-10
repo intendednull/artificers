@@ -1,0 +1,21 @@
+{
+  "cursor": [
+    50,
+    60
+  ],
+  "errors": [],
+  "failed_steps": [
+    0,
+    0
+  ],
+  "plans": [
+    4,
+    4
+  ],
+  "rejected": [
+    0,
+    0
+  ],
+  "violation_total": 0,
+  "violations": []
+}
