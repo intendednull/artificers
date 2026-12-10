@@ -24,7 +24,7 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use sim::{Act, TickInput, buttons};
 
-use crate::camera::WorldCamera;
+use crate::camera::CameraRig;
 use crate::game::{Actors, cell_to_world};
 
 /// Set by the UI view every frame (D2): the cursor is over UI (not the world canvas) or a modal
@@ -93,7 +93,12 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<InputGate>()
             .init_resource::<LocalInput>()
-            .add_systems(Update, read_input.in_set(crate::game::GameSet::Input));
+            .add_systems(
+                Update,
+                (read_input, scripted_cast)
+                    .chain()
+                    .in_set(crate::game::GameSet::Input),
+            );
     }
 }
 
@@ -104,7 +109,7 @@ fn read_input(
     gate: Res<InputGate>,
     time: Res<Time<Real>>,
     windows: Query<&Window>,
-    camera: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    rig: Res<CameraRig>,
     actors: Res<Actors>,
     mut input: ResMut<LocalInput>,
 ) {
@@ -146,13 +151,12 @@ fn read_input(
 
     // Aim: from the active wizard towards the cursor.
     if !gate.pointer_captured
-        && let (Some(cursor), Ok((cam, cam_tf)), Some(w)) = (
+        && let (Some(cursor), Some(w)) = (
             windows.iter().next().and_then(Window::cursor_position),
-            camera.single(),
             actors.active(),
         )
-        && let Ok(world) = cam.viewport_to_world_2d(cam_tf, cursor)
     {
+        let world = rig.screen_to_world(cursor);
         let from = cell_to_world(Vec2::new(w.pos.x as f32, w.pos.y as f32), actors.size);
         let d = world - from;
         if d.length_squared() > 1.0 {
@@ -182,6 +186,29 @@ fn read_input(
         }
     }
     input.buttons = b;
+}
+
+/// `?cast_at=` / `--cast_at`: one scripted cast (for headless screenshots and benches).
+fn scripted_cast(
+    cfg: Res<crate::config::Config>,
+    time: Res<Time<Real>>,
+    mut done: Local<bool>,
+    mut input: ResMut<LocalInput>,
+) {
+    let Some(at) = cfg.cast_at else {
+        return;
+    };
+    if *done || time.elapsed_secs() < at {
+        return;
+    }
+    *done = true;
+    input.aim_dir = Vec2::from_angle(cfg.aim_deg.to_radians());
+    input.aim = angle_of(input.aim_dir);
+    input.pending = Some(Act::Cast {
+        wand: input.wand,
+        power: 85,
+        overcast: false,
+    });
 }
 
 #[cfg(test)]

@@ -187,7 +187,7 @@ fn report(s: &Samples, scene: Scene, upload: &str) {
     let dt = mean(&s.dt_ms);
     info!(
         "BENCH scene={} upload={} frames={} fps={:.1} dt_ms={:.2} dt_p95={:.2} cpu_ms={:.2} \
-         cpu_p95={:.2} sim_us={:.0} ticks_per_frame={:.2} pack_us={:.0} write_us={:.0} \
+         cpu_p95={:.2} sim_us={:.0} ticks_per_frame={:.2} tick_us={:.0} pack_us={:.0} write_us={:.0} \
          kb_per_frame={:.1} writes_per_frame={:.1} dirty_chunks={:.1}",
         scene.name(),
         upload,
@@ -199,6 +199,11 @@ fn report(s: &Samples, scene: Scene, upload: &str) {
         p95(&s.cpu_ms),
         s.sim_us / n,
         s.ticks / n,
+        if s.ticks > 0.0 {
+            s.sim_us / s.ticks
+        } else {
+            0.0
+        },
         s.pack_us / n,
         s.write_us / n,
         s.bytes / n / 1024.0,

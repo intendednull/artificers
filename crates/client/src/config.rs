@@ -18,6 +18,8 @@
 //! | `headless` | native only: no window, render offscreen, wait for the GPU each frame | off |
 //! | `screenshot` | native headless only: PNG path | none |
 //! | `shot_at` | seconds before the screenshot | `2` |
+//! | `cast_at` | seconds: queue a full-ish cast of wand 1 for the active seat (headless shots) | none |
+//! | `aim_deg` | aim for `cast_at`, degrees (0 right, 90 up) | `45` |
 
 use bevy::prelude::*;
 
@@ -39,6 +41,8 @@ pub struct Config {
     pub headless: bool,
     pub screenshot: Option<String>,
     pub shot_at: f32,
+    pub cast_at: Option<f32>,
+    pub aim_deg: f32,
 }
 
 impl Config {
@@ -57,6 +61,8 @@ impl Config {
             headless: false,
             screenshot: None,
             shot_at: 2.0,
+            cast_at: None,
+            aim_deg: 45.0,
         };
         let on = |v: &str| v != "0";
         for (k, v) in options() {
@@ -74,6 +80,8 @@ impl Config {
                 "headless" => c.headless = on(&v),
                 "screenshot" => c.screenshot = Some(v),
                 "shot_at" => c.shot_at = v.parse().unwrap_or(c.shot_at),
+                "cast_at" => c.cast_at = v.parse().ok(),
+                "aim_deg" => c.aim_deg = v.parse().unwrap_or(c.aim_deg),
                 _ => warn!("unknown option {k}={v}"),
             }
         }

@@ -187,6 +187,16 @@ fn tick_world(
                 };
                 clock.events.clear();
                 sim.tick(tick_input, &mut clock.events);
+                for e in &clock.events {
+                    if matches!(
+                        e,
+                        SimEvent::InputRejected { .. }
+                            | SimEvent::PhaseChanged { .. }
+                            | SimEvent::Cast { .. }
+                    ) {
+                        info!("sim t{}: {e:?}", sim.tick_count());
+                    }
+                }
                 clock.acc -= 1.0 / TICK_HZ;
                 clock.ticks_last_frame += 1;
             }

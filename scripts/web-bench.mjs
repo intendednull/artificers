@@ -5,6 +5,11 @@
 //
 //   node scripts/web-bench.mjs --query 'bench=1' --until 'BENCH DONE' --timeout 240
 //   node scripts/web-bench.mjs --query 'churn=low' --shot tests/out/c1-web.png --shot-at 4 --timeout 8
+//   node scripts/web-bench.mjs --shots 'a.png@4,b.png@6.5' --actions '3:keydown:KeyD;3.5:keyup:KeyD;4:move:900,300'
+//
+// --actions: `seconds:kind:arg` separated by `;`. Kinds: keydown/keyup CODE (e.g. KeyD, Space,
+// Digit2, Enter), move X,Y, down X,Y / up X,Y (left button), rdown/rup X,Y (right), wheel DY,
+// focus (give the canvas keyboard focus, as a user's first click would).
 //
 // Chromium comes from the flake's playwright browsers ($PLAYWRIGHT_BROWSERS_PATH). WebGL2 runs
 // on SwiftShader (CPU), a pessimistic proxy for a real GPU. --gpu tries the host GPU instead.
@@ -22,7 +27,7 @@ const args = Object.fromEntries(
     return acc;
   }, []),
 );
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+const root = args.dist ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const timeout = Number(args.timeout ?? 60) * 1000;
 const [w, h] = (args.size ?? '1536x864').split('x').map(Number);
 
@@ -105,13 +110,42 @@ const url = `http://127.0.0.1:${port}/index.html?${args.query ?? ''}`;
 console.log(`web-bench: ${chrome.split('/').slice(-3).join('/')} ${args.gpu ? 'host GPU' : 'SwiftShader'} ${w}x${h} ${url}`);
 await send('Page.navigate', { url }, sessionId);
 
-if (args.shot) {
+const keyText = (code) => (code.startsWith('Key') ? code.slice(3).toLowerCase() : code.startsWith('Digit') ? code.slice(5) : code === 'Space' ? ' ' : '');
+let mouse = { x: w / 2, y: h / 2 };
+for (const step of (args.actions ?? '').split(';').filter(Boolean)) {
+  const [at, kind, arg = ''] = step.split(':');
+  setTimeout(async () => {
+    const [ax, ay] = arg.split(',').map(Number);
+    if (kind === 'keydown' || kind === 'keyup') {
+      const key = keyText(arg) || arg;
+      await send('Input.dispatchKeyEvent', { type: kind === 'keydown' ? 'keyDown' : 'keyUp', code: arg, key, text: kind === 'keydown' ? keyText(arg) : undefined }, sessionId);
+    } else if (kind === 'move') {
+      mouse = { x: ax, y: ay };
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: ax, y: ay }, sessionId);
+    } else if (kind === 'down' || kind === 'up' || kind === 'rdown' || kind === 'rup') {
+      mouse = { x: ax, y: ay };
+      const button = kind.startsWith('r') ? 'right' : 'left';
+      const type = kind.endsWith('down') ? 'mousePressed' : 'mouseReleased';
+      await send('Input.dispatchMouseEvent', { type, x: ax, y: ay, button, clickCount: 1 }, sessionId);
+    } else if (kind === 'focus') {
+      await send('Runtime.evaluate', { expression: "document.querySelector('canvas').focus()" }, sessionId);
+    } else if (kind === 'wheel') {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: mouse.x, y: mouse.y, deltaX: 0, deltaY: Number(arg) }, sessionId);
+    }
+    console.log(`web-bench: t=${at}s ${kind} ${arg}`);
+  }, Number(at) * 1000);
+}
+
+const shots = (args.shots ?? '').split(',').filter(Boolean).map((s) => s.split('@'));
+if (args.shot) shots.push([args.shot, args['shot-at'] ?? 4]);
+let shotsLeft = shots.length;
+for (const [path, at] of shots) {
   setTimeout(async () => {
     const { result } = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
-    await writeFile(args.shot, Buffer.from(result.data, 'base64'));
-    console.log(`web-bench: screenshot -> ${args.shot}`);
-    if (!until) finish('shot');
-  }, Number(args['shot-at'] ?? 4) * 1000);
+    await writeFile(path, Buffer.from(result.data, 'base64'));
+    console.log(`web-bench: screenshot -> ${path}`);
+    if (--shotsLeft === 0 && !until) finish('shot');
+  }, Number(at) * 1000);
 }
 const renderer = setTimeout(async () => {
   const { result } = await send('Runtime.evaluate', {

@@ -151,8 +151,8 @@ fn make_art(mut commands: Commands, data: Res<GameData>, mut images: ResMut<Asse
         .iter()
         .map(|c| images.add(image(WIZ_W, WIZ_H, wizard_pixels(rgba(c)))))
         .collect();
-    // Staff: 1×9 dark wood shaft (pivot at the hand), drawn along +x.
-    let staff = images.add(image(9, 1, rgba("#472D1C").repeat(9)));
+    // Staff: 1×9 wood shaft (pivot at the hand), drawn along +x; highlight tone so it reads.
+    let staff = images.add(image(9, 1, rgba("#805536").repeat(9)));
     let tip = images.add(image(2, 2, [255u8; 4].repeat(4)));
     let pip = images.add(image(3, 3, [255u8; 4].repeat(9)));
     // Projectile: white core, hot-yellow ring, dark ink rim.

@@ -1,20 +1,29 @@
 //! The world camera (CD §5.2 Action-Director framing; UA §3.9 integer scaling).
 //!
+//! **Two-stage pixel pipeline.** The world (cells, sprites) renders once per *cell* into a
+//! small offscreen target ([`WorldCamera`], 1 target pixel = 1 cell), which a second camera
+//! ([`ScreenCamera`]) blits to the window, scaled by `ppc` screen pixels per cell with nearest
+//! sampling. Every per-cell shader cost is paid once per cell instead of once per screen pixel
+//! (4–9× fewer fragments at 2–3×); smooth scrolling comes from offsetting the blit by the
+//! sub-cell remainder of the camera position. C3's light pass can share the cell-res target.
+//!
+//! Framing:
 //! - **Action:** critically damped spring follow of the active wizard, looking ahead along the
 //!   aim. Right-drag pans (and releases the follow until the active wizard changes or `F`).
 //! - **Retreat / Chaos (basic):** frame the centroid of the live bodies and the active wizard.
 //! - **Zoom:** mouse wheel, 1×–3× of the "whole arena fits" scale.
-//! - **Integer scaling** (`?intscale=1`, the default): whole screen pixels per cell, and the
-//!   camera position snaps to screen pixels, so cells never shimmer.
+//! - **Integer scaling** (`?intscale=1`, default): whole screen pixels per cell, and the camera
+//!   snaps to screen pixels, so cells never shimmer. Off: fractional scale, still nearest.
 //!
-//! `Msaa::Off` and no tonemapping: cells are hard-edged pixels (C1 measured 4× MSAA as 3×
-//! slower on software WebGL).
+//! `Msaa::Off` and no tonemapping on both cameras: cells are hard-edged pixels.
 
 use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
-use bevy::camera::{RenderTarget, ScalingMode};
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{ClearColorConfig, RenderTarget, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::image::ImageSampler;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
@@ -32,18 +41,28 @@ pub const HEADLESS_SIZE: (u32, u32) = (1536, 864);
 const OMEGA: f32 = 6.0;
 /// Look-ahead along the aim at 1× zoom, in cells.
 const LOOK_AHEAD: f32 = 40.0;
+/// Render layer of the blit sprite (the world uses the default layer 0).
+const SCREEN_LAYER: usize = 31;
 
-/// Marks the world camera.
+/// The cell-resolution world camera.
 #[derive(Component)]
 pub struct WorldCamera;
 
-/// The offscreen target in native headless mode.
+/// The camera that blits the world target to the window.
+#[derive(Component)]
+pub struct ScreenCamera;
+
+/// The blit sprite.
+#[derive(Component)]
+struct WorldBlit;
+
+/// The offscreen target in native headless mode (screenshots read it).
 #[derive(Resource)]
 pub struct HeadlessTarget(pub Handle<Image>);
 
 #[derive(Resource, Debug)]
 pub struct CameraRig {
-    /// World-space centre.
+    /// World-space centre (cells, y up, arena centred).
     pub center: Vec2,
     vel: Vec2,
     /// 1–3, relative to the fit-the-arena scale.
@@ -52,6 +71,26 @@ pub struct CameraRig {
     last_active: Option<sim::WizardId>,
     /// Screen pixels per cell this frame.
     pub ppc: f32,
+    /// Logical viewport size in screen pixels.
+    pub view: Vec2,
+    /// Current world target size in cells.
+    target_size: UVec2,
+}
+
+impl CameraRig {
+    /// Screen position (logical px, viewport-relative, y down) → world (cells, y up).
+    pub fn screen_to_world(&self, screen: Vec2) -> Vec2 {
+        let d = (screen - self.view / 2.0) / self.ppc.max(0.01);
+        self.center + Vec2::new(d.x, -d.y)
+    }
+
+    /// Screen position → sim cell, for the HUD world canvas (D2). `None` outside the arena.
+    #[allow(dead_code)] // consumed by the D2 world canvas at integration
+    pub fn screen_to_cell(&self, screen: Vec2, size: (u16, u16)) -> Option<IVec2> {
+        let c = world_to_cell(self.screen_to_world(screen), size).floor();
+        let inside = c.x >= 0.0 && c.y >= 0.0 && c.x < f32::from(size.0) && c.y < f32::from(size.1);
+        inside.then(|| IVec2::new(c.x as i32, c.y as i32))
+    }
 }
 
 /// Window and runner plugins: a real window, or (native `--headless`) none plus a loop runner.
@@ -93,21 +132,55 @@ impl Plugin for CameraPlugin {
             follow: true,
             last_active: None,
             ppc: 1.0,
+            view: Vec2::ONE,
+            target_size: UVec2::ZERO,
         })
-        .add_systems(Startup, spawn_camera)
-        .add_systems(Update, drive_camera.in_set(GameSet::Camera));
+        .add_systems(Startup, spawn_cameras)
+        .add_systems(
+            Update,
+            (drive_camera, place_world).chain().in_set(GameSet::Camera),
+        );
     }
 }
 
-fn spawn_camera(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<Assets<Image>>) {
-    let projection = Projection::Orthographic(OrthographicProjection {
-        scaling_mode: ScalingMode::WindowSize,
-        ..OrthographicProjection::default_2d()
-    });
-    let mut camera = commands.spawn((
+fn world_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
+    let mut img = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
+    img.sampler = ImageSampler::nearest();
+    images.add(img)
+}
+
+fn spawn_cameras(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<Assets<Image>>) {
+    let world_rt = world_target(&mut images, UVec2::new(2, 2));
+    commands.spawn((
         Camera2d,
+        Camera {
+            order: -1,
+            ..default()
+        },
         WorldCamera,
-        projection,
+        RenderTarget::Image(world_rt.clone().into()),
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::WindowSize,
+            ..OrthographicProjection::default_2d()
+        }),
+        Tonemapping::None,
+        Msaa::Off,
+    ));
+    commands.spawn((
+        WorldBlit,
+        Sprite::from_image(world_rt),
+        Transform::default(),
+        RenderLayers::layer(SCREEN_LAYER),
+    ));
+    let mut screen = commands.spawn((
+        Camera2d,
+        Camera {
+            order: 0,
+            clear_color: ClearColorConfig::Default,
+            ..default()
+        },
+        ScreenCamera,
+        RenderLayers::layer(SCREEN_LAYER),
         Tonemapping::None,
         Msaa::Off,
     ));
@@ -118,7 +191,7 @@ fn spawn_camera(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<Ass
             TextureFormat::Rgba8UnormSrgb,
             None,
         ));
-        camera.insert(RenderTarget::Image(target.clone().into()));
+        screen.insert(RenderTarget::Image(target.clone().into()));
         commands.insert_resource(HeadlessTarget(target));
     }
 }
@@ -135,14 +208,12 @@ fn drive_camera(
     actors: Res<Actors>,
     input: Res<LocalInput>,
     mut rig: ResMut<CameraRig>,
-    mut camera: Query<(&Camera, &mut Transform, &mut Projection), With<WorldCamera>>,
+    screen: Query<&Camera, With<ScreenCamera>>,
 ) {
-    let Ok((cam, mut tf, mut proj)) = camera.single_mut() else {
+    let Some(view) = screen.single().ok().and_then(Camera::logical_viewport_size) else {
         return;
     };
-    let Some(view) = cam.logical_viewport_size() else {
-        return;
-    };
+    rig.view = view;
     let (gw, gh) = (f32::from(actors.size.0), f32::from(actors.size.1));
     if gw == 0.0 {
         return;
@@ -218,29 +289,80 @@ fn drive_camera(
     } else {
         rig.center.y.clamp(-ay + half.y, ay - half.y)
     };
-
-    let mut pos = rig.center;
     if cfg.int_scale {
-        pos = (pos * ppc).round() / ppc;
-    }
-    tf.translation = pos.extend(tf.translation.z);
-    if let Projection::Orthographic(o) = &mut *proj {
-        o.scaling_mode = ScalingMode::WindowSize;
-        o.scale = 1.0 / ppc;
+        rig.center = (rig.center * ppc).round() / ppc;
     }
 }
 
-/// Screen (logical px, viewport-relative) → sim cell, for the HUD world canvas (D2). `None`
-/// outside the arena.
-#[allow(dead_code)] // consumed by the D2 world canvas at integration
-pub fn screen_to_cell(
-    camera: &Camera,
-    camera_tf: &GlobalTransform,
-    screen: Vec2,
-    size: (u16, u16),
-) -> Option<IVec2> {
-    let world = camera.viewport_to_world_2d(camera_tf, screen).ok()?;
-    let c = world_to_cell(world, size).floor();
-    let inside = c.x >= 0.0 && c.y >= 0.0 && c.x < f32::from(size.0) && c.y < f32::from(size.1);
-    inside.then(|| IVec2::new(c.x as i32, c.y as i32))
+/// Sizes the cell-res target to the view (+2 cells of margin, even), puts the world camera on
+/// whole cells and offsets the blit by the sub-cell remainder.
+#[allow(clippy::type_complexity)]
+fn place_world(
+    mut rig: ResMut<CameraRig>,
+    mut images: ResMut<Assets<Image>>,
+    mut world_cam: Query<(&mut Transform, &mut RenderTarget), With<WorldCamera>>,
+    mut blit: Query<(&mut Transform, &mut Sprite), (With<WorldBlit>, Without<WorldCamera>)>,
+) {
+    let (Ok((mut cam_tf, mut target)), Ok((mut blit_tf, mut sprite))) =
+        (world_cam.single_mut(), blit.single_mut())
+    else {
+        return;
+    };
+    let ppc = rig.ppc.max(0.01);
+    let even = |v: f32| ((v.ceil() as u32 + 2).div_ceil(2) * 2).max(2);
+    let size = UVec2::new(even(rig.view.x / ppc), even(rig.view.y / ppc));
+    if size != rig.target_size {
+        rig.target_size = size;
+        let rt = world_target(&mut images, size);
+        *target = RenderTarget::Image(rt.clone().into());
+        sprite.image = rt;
+    }
+    let whole = rig.center.floor();
+    cam_tf.translation = whole.extend(cam_tf.translation.z);
+    let frac = rig.center - whole;
+    sprite.custom_size = Some(size.as_vec2() * ppc);
+    blit_tf.translation = (-frac * ppc).extend(0.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rig(center: Vec2, ppc: f32, view: Vec2) -> CameraRig {
+        CameraRig {
+            center,
+            vel: Vec2::ZERO,
+            zoom: 1.0,
+            follow: true,
+            last_active: None,
+            ppc,
+            view,
+            target_size: UVec2::ZERO,
+        }
+    }
+
+    #[test]
+    fn screen_maps_through_the_rig() {
+        let r = rig(Vec2::new(10.0, 5.0), 2.0, Vec2::new(1000.0, 500.0));
+        assert_eq!(
+            r.screen_to_world(Vec2::new(500.0, 250.0)),
+            Vec2::new(10.0, 5.0)
+        );
+        // 20 px right and 20 px down on screen = 10 cells right, 10 cells down in the world.
+        assert_eq!(
+            r.screen_to_world(Vec2::new(520.0, 270.0)),
+            Vec2::new(20.0, -5.0)
+        );
+        // Centre of a 512×288 arena at the screen centre → cell (266, 139); off-arena → None.
+        let size = (512, 288);
+        assert_eq!(
+            r.screen_to_cell(Vec2::new(500.0, 250.0), size),
+            Some(IVec2::new(266, 139))
+        );
+        assert_eq!(
+            r.screen_to_cell(Vec2::new(0.0, 0.0), size),
+            Some(IVec2::new(16, 14))
+        );
+        assert_eq!(r.screen_to_cell(Vec2::new(-100.0, 0.0), size), None);
+    }
 }
