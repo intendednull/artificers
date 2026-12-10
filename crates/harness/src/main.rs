@@ -9,13 +9,20 @@
 //!                                                  tick-time statistics (tech §2.9)
 //! sp ui walk [suite.json …]                        headless UI suites (default tests/ui/suite_*.json)
 //! sp ui crawl [--seed N] [--steps N]               random UI crawler (UI-3/4/5)
+//! sp run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet]
+//!                                                  one headless match; K = bot:easy|bot:tactical|pass
+//! sp observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full]
+//!                                                  the observation JSON at the first Action phase
+//!                                                  at or after tick N (default: the first one)
 //! ```
 
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: sp version | sp hash-trail [--seed N] [--ticks N] [--every N] \
                      | sp bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N] \
-                     | sp ui walk [suite.json ...] | sp ui crawl [--seed N] [--steps N]";
+                     | sp ui walk [suite.json ...] | sp ui crawl [--seed N] [--steps N] \
+                     | sp run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet] \
+                     | sp observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,6 +52,8 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Some("run") => sp_run(&args[1..]),
+        Some("observe") => sp_observe(&args[1..]),
         Some("ui") => match args.get(1).map(String::as_str) {
             Some("walk") => ui_walk(&args[2..]),
             Some("crawl") => ui_crawl(&args[2..]),
@@ -229,4 +238,197 @@ fn parse_bench_args(args: &[String]) -> Result<(harness::arena::Scene, u64, u32,
         }
     }
     Ok((scene, seed, warmup, ticks))
+}
+
+/// Flags shared by `sp run` and `sp observe`, plus the observe-only ones.
+struct RunArgs {
+    spec: harness::play::MatchSpec,
+    quiet: bool,
+    tick: u32,
+    seat: Option<u8>,
+    detail: agent::Detail,
+}
+
+fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
+    use harness::play::{MatchSpec, SeatKind};
+    let mut spec = MatchSpec::duel(
+        "drowned_apothecary",
+        1,
+        SeatKind::parse("bot:easy")?,
+        SeatKind::parse("bot:tactical")?,
+    );
+    let mut out = RunArgs {
+        spec: spec.clone(),
+        quiet: false,
+        tick: 0,
+        seat: None,
+        detail: agent::Detail::Standard,
+    };
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        if flag == "--quiet" {
+            out.quiet = true;
+            continue;
+        }
+        let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        let bad = |_| format!("bad value for {flag}: {value}");
+        match flag.as_str() {
+            "--map" => spec.map = value.clone(),
+            "--seed" => spec.seed = value.parse().map_err(bad)?,
+            "--p1" => spec.seats[0] = SeatKind::parse(value)?,
+            "--p2" => spec.seats[1] = SeatKind::parse(value)?,
+            "--books" => {
+                spec.books = value
+                    .split(',')
+                    .map(|b| (b != "default").then(|| b.to_string()))
+                    .collect();
+            }
+            "--max-ticks" => spec.max_ticks = value.parse().map_err(bad)?,
+            "--tick" => out.tick = value.parse().map_err(bad)?,
+            "--seat" => out.seat = Some(value.parse().map_err(bad)?),
+            "--detail" => {
+                out.detail = agent::Detail::parse(value)
+                    .ok_or_else(|| format!("unknown detail {value} (brief, standard, full)"))?
+            }
+            _ => return Err(format!("unknown flag {flag}")),
+        }
+    }
+    out.spec = spec;
+    Ok(out)
+}
+
+/// `sp run`: one headless match; prints a summary and the hash trail.
+fn sp_run(args: &[String]) -> ExitCode {
+    let a = match parse_run_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("sp run: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let r = match harness::play::run(&a.spec, |_, _, _| true) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("sp run: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "match {} seed {} {:?}: {} after {} turns, {} rounds, {} ticks ({} s of play)",
+        a.spec.map,
+        a.spec.seed,
+        a.spec.seats,
+        match r.outcome {
+            Some(sim::Outcome::Win(t)) => format!("team {} wins", agent::team_label(t)),
+            Some(sim::Outcome::Draw) => "draw".into(),
+            None => "NO RESULT (tick cap: softlock)".into(),
+        },
+        r.turns,
+        r.rounds,
+        r.ticks,
+        r.ticks / sim::TICKS_PER_SECOND
+    );
+    for w in &r.wizards {
+        println!(
+            "  {} team {} hp {}/{} {} at [{}, {}]",
+            agent::wizard_label(w.id),
+            agent::team_label(w.team),
+            w.hp,
+            w.max_hp,
+            if w.alive && w.hp > 0 {
+                "standing"
+            } else {
+                "down"
+            },
+            w.pos.x,
+            w.pos.y
+        );
+    }
+    for (i, s) in r.seats.iter().enumerate() {
+        println!(
+            "  seat {i}: {} casts, {} passes, {} failed steps, {} rejected inputs",
+            s.casts, s.passes, s.failed_steps, s.rejected_inputs
+        );
+    }
+    println!(
+        "  replay of the log reproduces the trail: {}",
+        if r.replay_matches { "yes" } else { "NO" }
+    );
+    if !a.quiet {
+        println!("events:");
+        for line in r.events.since(0) {
+            println!("  {line}");
+        }
+    }
+    println!("hash trail (turn tick hash next_seat):");
+    for h in &r.trail {
+        println!(
+            "  {} {} {:016x} {}",
+            h.turn,
+            h.tick,
+            h.hash,
+            h.next_seat.map_or("-".into(), |s| s.0.to_string())
+        );
+    }
+    if r.outcome.is_some() && r.replay_matches {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// `sp observe`: plays the match with its bot seats up to the first `Action` phase at or after
+/// `--tick` and prints the observation for the active seat (or `--seat`).
+fn sp_observe(args: &[String]) -> ExitCode {
+    let a = match parse_run_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("sp observe: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let (_, init, _) = match harness::play::start(&a.spec) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("sp observe: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let info = agent::MatchInfo::from_init(&init);
+    let mut found = None;
+    let res = harness::play::run(&a.spec, |sim, _, log| {
+        let t = sim.turn();
+        if sim.tick_count() >= a.tick
+            && t.phase == sim::TurnPhase::Action
+            && t.ticks_in_phase <= 1
+            && let Some(active) = t.active_seat
+        {
+            let seat = a.seat.map_or(active, sim::SeatId);
+            let events = log.since(0);
+            found = Some(agent::obs::observe(sim, &info, seat, a.detail, &events));
+            return false;
+        }
+        true
+    });
+    if let Err(e) = res {
+        eprintln!("sp observe: {e}");
+        return ExitCode::FAILURE;
+    }
+    match found {
+        Some(o) => {
+            let text = serde_json::to_string_pretty(&o).unwrap_or_default();
+            println!("{text}");
+            eprintln!(
+                "observation: {} chars compact, ~{} tokens (chars/4; target {})",
+                o.to_json().len(),
+                o.approx_tokens(),
+                a.detail.token_target()
+            );
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("sp observe: the match ended before tick {}", a.tick);
+            ExitCode::FAILURE
+        }
+    }
 }
