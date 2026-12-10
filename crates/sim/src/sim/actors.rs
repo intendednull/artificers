@@ -55,6 +55,9 @@ const IMPACT_MAX: u16 = 20;
 pub(super) const REST_SPEED: Fx = 64;
 /// How far a buried wizard is lifted out of the terrain per tick, at most.
 const UNSTICK_PX: i32 = 24;
+/// While the Rising Lava Tide touches a wizard, check this often (ticks) whether it is sealed in
+/// a pocket it cannot fit out of (P2b F1).
+const SEALED_CHECK_TICKS: u32 = 15;
 /// Bodies alive at once (tech §3.4, INV-8).
 pub(super) const MAX_BODIES: usize = 256;
 /// Explosions reach this far beyond their crater radius (half a wizard's height).
@@ -226,6 +229,47 @@ impl Sim {
                     continue;
                 }
                 if let Some(d) = (0..=UNSTICK_PX).find(|&d| self.free(nx, py - d)) {
+                    return Some((nx, py - d));
+                }
+            }
+        }
+        None
+    }
+
+    /// A wizard at `(px, py)` is sealed in: no chain of 1 px moves through free hitbox positions
+    /// (walking, hovering, falling) gets it `UNSTICK_PX` away. If so, the nearest free spot outside
+    /// that pocket (as [`Sim::unstick`]: least sideways first, towards the map centre, then up),
+    /// so a pocket the tide floods is not a death trap (P2b F1). Bounded: a flood fill over at
+    /// most 49 × 49 hitbox positions, then as many probes.
+    fn sealed_escape(&self, px: i32, py: i32) -> Option<(i32, i32)> {
+        const R: i32 = UNSTICK_PX;
+        const SIDE: i32 = 2 * R + 1;
+        let at = |dx: i32, dy: i32| ((dy + R) * SIDE + dx + R) as usize; // |dx|, |dy| ≤ R
+        let mut seen = vec![false; (SIDE * SIDE) as usize];
+        let mut queue = vec![(0i32, 0i32)];
+        seen[at(0, 0)] = true;
+        let mut head = 0;
+        while let Some(&(dx, dy)) = queue.get(head) {
+            head += 1;
+            if dx.abs() == R || dy.abs() == R {
+                return None; // reached the edge of the window: not sealed
+            }
+            for (nx, ny) in [(dx + 1, dy), (dx - 1, dy), (dx, dy + 1), (dx, dy - 1)] {
+                if !seen[at(nx, ny)] && self.free(px + nx, py + ny) {
+                    seen[at(nx, ny)] = true;
+                    queue.push((nx, ny));
+                }
+            }
+        }
+        let grid_w = i32::from(self.state.w);
+        let inward = if px + W / 2 < grid_w / 2 { 1 } else { -1 };
+        for s in 0..R {
+            for dx in [inward * s, -inward * s] {
+                let nx = px + dx;
+                if nx < 0 || nx + W > grid_w {
+                    continue;
+                }
+                if let Some(d) = (0..R).find(|&d| !seen[at(dx, -d)] && self.free(nx, py - d)) {
                     return Some((nx, py - d));
                 }
             }
@@ -661,6 +705,17 @@ impl Sim {
                 status::ignite(&t, &mut w, out);
             }
             status::stain(&t, &mut w, &rates, out);
+            // Sealed in a pocket the tide is flooding: move out of it (P2b F1).
+            if cause == DamageCause::Tide
+                && self.state.tick.is_multiple_of(SEALED_CHECK_TICKS)
+                && let Some((nx, ny)) = self.sealed_escape(px, py)
+            {
+                w.x = (nx << 8) | 0x80;
+                w.y = (ny << 8) | (w.y & 0xFF);
+                w.vx = 0;
+                w.vy = 0;
+                w.fall_top = ny;
+            }
             if hps > 0 {
                 w.contact_acc = w.contact_acc.saturating_add(hps);
                 let dmg = w.contact_acc / 60;
