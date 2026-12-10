@@ -1,7 +1,5 @@
-// "Napalm Pond": a few sparks light an oil slick floating on water; the slick burns down to
-// the waterline and the water stays. Current behaviour: water douses burning oil it touches
-// (it douses anything BURNING), so a one-cell film survives on the water. Open question for
-// the creative lead (A1 report): should burning oil resist dousing?
+// "Napalm Pond": a few sparks light an oil slick floating on water; it burns down to the
+// waterline (Oil is not dousable) and the water stays.
 seed 9
 B........B
 B..fff...B
@@ -11,6 +9,5 @@ B~~~~~~~~B
 B~~~~~~~~B
 BBBBBBBBBB
 ticks 1500
-expect count(Oil) <= 8
-expect count(Oil, 0..3) == 0
+expect count(Oil) == 0
 expect count(Water) >= 14

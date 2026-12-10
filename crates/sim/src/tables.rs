@@ -230,7 +230,7 @@ pub struct Burn {
 /// Reaction lookup for a cell pair tries, first hit wins: `(stand-in a, stand-in b)`,
 /// `(stand-in a, b)`, `(a, stand-in b)`, `(a, b)`, where "stand-in x" exists only for a flagged
 /// cell (`BURNING` first, then `CHARGED`). When a rule matched through a stand-in, its
-/// `*_becomes` on that side **clears the flag** and keeps the material (water douses burning
+/// `*_becomes` on that side **clears the flag** (unless [`Burn::dousable`] is false) and keeps the material (water douses burning
 /// wood instead of deleting it); `*_becomes` equal to the stand-in itself and `*_aux` on that side
 /// are ignored. Flag ops still apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

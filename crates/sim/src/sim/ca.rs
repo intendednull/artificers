@@ -672,7 +672,9 @@ impl Sim {
         let mut c = c;
         match (becomes, via) {
             (Some(m), Some((stand, fl))) => {
-                if m != stand {
+                let doused =
+                    fl != CellFlags::BURNING || self.info(c.mat).burn.is_some_and(|b| b.dousable);
+                if m != stand && doused {
                     c.flags.remove(fl);
                     c.aux = 0;
                 }
