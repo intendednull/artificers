@@ -180,13 +180,14 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   source). Tide detection = tide-material cells in the bottom tide band. **Neon design call (F6):** fire
   contact 12 HP/s while unable to act (71 HP over ~5.75 s in m3) — per-turn contact cap, or lower contact
   burn off-turn? Rod top read as level with the deck. QA1 playtests/m* are SIM 6 (evidence only).
-- **P3b running** (`41f36986-8300-4537-9ff6-539f4b9e30fa`, `../spellpaint-p3b`, branch `p3b-sim-maps`):
-  sim N2 (KO by Chaos burn resolved before the next turn) + Neon's rulings 2026-12-10: Fire contact
-  12→6 HP/s, Ember 6→3, Wood burn flame 0.04 / ticks (180,255); Fire+Ember contact capped at 20 HP per
-  wizard per turn (Lava/Burning/Inferno uncapped); `danger` also when within 8 px of burning terrain/Fire/
-  Lava/Acid (HUD + LLM obs); Apothecary upper shelf moved outward (x 46..104, y 66) opening a central lob
-  vault, pair 0 spawns [126,127]; Gallows outer spires flush to the side walls (no [9,172] pocket).
-  SIM_VERSION 8→9, corpus re-recorded once.
+- **P3b merged** (SIM_VERSION 9; handoff `docs/handoff/p3b.md`): N2 fixed (a turn-start Burning/Corroding KO
+  resolves before the seat is asked to act; skipped turns don't advance the counter); fire tuned per Neon;
+  contract `ContactDamage.turn_cap: Option<u16>` (shared per-wizard counter, reset each turn, off in
+  Sandbox, counted after Wet/Oiled scaling); `danger` = hp ≤ 25% or within 8 px of a burning cell or any
+  contact-damage material (HUD + obs); Apothecary vault/spawns and Gallows flush outer spires (Acid flask at
+  x 84 not 92 — 92 cut the rope). Sanity bots: Fire+Ember contact never > 20/turn. **Follow-ups:** Inferno +
+  Oiled Burning can still do 44 in one turn (Neon to judge); obs `near` shows burning Wood as "Wood"; tech §3
+  schema example could mention `turn_cap` (Fable).
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
