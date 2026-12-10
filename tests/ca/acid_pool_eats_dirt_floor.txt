@@ -1,0 +1,11 @@
+// "Floor-Eater": an acid pool corrodes the dirt floor under it; bedrock is immune.
+seed 6
+B........B
+BaaaaaaaaB
+BaaaaaaaaB
+BddddddddB
+BddddddddB
+BBBBBBBBBB
+ticks 1500
+expect count(Dirt) <= 4
+expect count(Bedrock) == 20

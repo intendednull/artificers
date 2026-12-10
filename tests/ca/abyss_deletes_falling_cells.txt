@@ -1,0 +1,8 @@
+// Cells leaving the bottom or side edges are deleted (tech §2.4 bounds).
+seed 16
+..~~..
+..gg..
+......
+......
+ticks 30
+expect count(Water) + count(Gunpowder) == 0

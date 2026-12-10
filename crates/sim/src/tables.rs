@@ -242,6 +242,11 @@ pub struct Burn {
     /// Per-tick chance (of 65 536) to put `smoke` into the `Air` cell above.
     pub smoke_p: u16,
     pub smoke: Option<MatId>,
+    /// Whether a reaction can put this cell out: when `false`, a rule matched through the
+    /// `BURNING` stand-in leaves the flag alone (its `*_becomes` on that side is ignored), so
+    /// water does not douse it. Oil `false` (a slick on water burns to the waterline, CD §2.2
+    /// "Napalm Pond"), Wood `true`.
+    pub dousable: bool,
 }
 
 /// What the `BURNING` / `CHARGED` flags stand in for (tech §2.3).
@@ -249,7 +254,7 @@ pub struct Burn {
 /// Reaction lookup for a cell pair tries, first hit wins: `(stand-in a, stand-in b)`,
 /// `(stand-in a, b)`, `(a, stand-in b)`, `(a, b)`, where "stand-in x" exists only for a flagged
 /// cell (`BURNING` first, then `CHARGED`). When a rule matched through a stand-in, its
-/// `*_becomes` on that side **clears the flag** and keeps the material (water douses burning
+/// `*_becomes` on that side **clears the flag** (unless [`Burn::dousable`] is false) and keeps the material (water douses burning
 /// wood instead of deleting it); `*_becomes` equal to the stand-in itself and `*_aux` on that side
 /// are ignored. Flag ops still apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

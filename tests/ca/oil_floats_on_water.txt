@@ -1,0 +1,13 @@
+// Density stratification: oil under water swaps upward until it floats on top.
+seed 4
+B......B
+B~~~~~~B
+B~~~~~~B
+BooooooB
+BooooooB
+BBBBBBBB
+ticks 300
+expect count(Oil) == 12
+expect count(Water) == 12
+expect count(Oil, 1..3) == 12
+expect count(Water, 3..5) == 12

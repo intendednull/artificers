@@ -1,0 +1,702 @@
+//! Scripted event sequences through the director into the null backend (G1).
+
+use audio::{
+    AudioCommand, AudioDirector, Bus, ConfigError, Cue, DirectorConfig, MusicState, NullBackend,
+    Settings, View,
+};
+use sim::{
+    BodyId, DamageKind, Outcome, Px, SeatId, SimEvent, TeamId, TickStats, TurnPhase, WizardId,
+};
+
+const CLASSES: [&str; 12] = [
+    "fire",
+    "acid",
+    "quench",
+    "gunpowder",
+    "gas_flash",
+    "electric",
+    "flask",
+    "crystal",
+    "bounce",
+    "slime_flux",
+    "hexooze",
+    "warp",
+];
+const FIRE: u8 = 0;
+const GUNPOWDER: u8 = 3;
+
+const VIEW: View = View {
+    x: 256,
+    width: 512,
+    underground: false,
+};
+
+fn config() -> DirectorConfig {
+    DirectorConfig::from_audio_ron(include_str!("fixtures/audio.ron")).expect("fixture parses")
+}
+
+fn director() -> AudioDirector {
+    AudioDirector::new(&config(), &CLASSES).expect("fixture compiles")
+}
+
+/// Drives one frame with one sim tick; returns the commands it produced.
+struct Rig {
+    d: AudioDirector,
+    b: NullBackend,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        Rig {
+            d: director(),
+            b: NullBackend::default(),
+        }
+    }
+
+    fn tick(&mut self, stats: &TickStats, events: &[SimEvent]) -> Vec<AudioCommand> {
+        self.d.sim_tick(stats, events);
+        self.d.frame(VIEW);
+        self.flush()
+    }
+
+    fn idle(&mut self) -> Vec<AudioCommand> {
+        self.tick(&TickStats::default(), &[])
+    }
+
+    fn cue(&mut self, cue: Cue) -> Vec<AudioCommand> {
+        self.d.cue(&cue);
+        self.flush()
+    }
+
+    fn flush(&mut self) -> Vec<AudioCommand> {
+        let start = self.b.log.len();
+        self.d.drain(&mut self.b);
+        self.b.log[start..].to_vec()
+    }
+}
+
+fn phase(phase: TurnPhase, round: u16) -> SimEvent {
+    SimEvent::PhaseChanged {
+        phase,
+        turn: 1,
+        round,
+    }
+}
+
+fn explosion(x: i32) -> SimEvent {
+    SimEvent::Explosion {
+        at: Px { x, y: 100 },
+        radius: 12,
+    }
+}
+
+fn plays<'a>(cmds: &'a [AudioCommand], patch: &str) -> Vec<&'a AudioCommand> {
+    cmds.iter()
+        .filter(|c| matches!(c, AudioCommand::Play { patch: p, .. } if p == patch))
+        .collect()
+}
+
+#[test]
+fn gunpowder_chain_reaction_stays_within_voice_caps() {
+    let mut r = Rig::new();
+    r.cue(Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+    });
+    let mut max_boom = 0;
+    let mut max_all = 0;
+    let mut booms_started = 0;
+    // 90 ticks of a fuse running across the map: 40 explosions and hundreds of gunpowder
+    // reaction cells every tick.
+    for t in 0..90i32 {
+        let mut stats = TickStats::default();
+        for c in 0..300u16 {
+            stats.record(GUNPOWDER, (t as u16 * 5 + c) % 512);
+        }
+        let events: Vec<SimEvent> = (0..40).map(|i| explosion(t * 5 + i)).collect();
+        let cmds = r.tick(&stats, &events);
+        booms_started += plays(&cmds, "gunpowder").len();
+        max_boom = max_boom.max(r.d.voices_of("gunpowder"));
+        max_all = max_all.max(r.d.active_voices());
+        assert!(
+            plays(&cmds, "gunpowder").len() <= 1,
+            "min_gap 3: at most one start per frame, tick {t}"
+        );
+    }
+    assert!(max_boom <= 4, "UA §2.2 gunpowder cap is 4, saw {max_boom}");
+    assert!(max_all <= 24);
+    // 90 frames, min_gap 3 → 30 starts, not 3600 explosions + 90 bursts.
+    assert_eq!(booms_started, 30);
+    let s = r.d.stats();
+    assert!(s.dropped_gap > 3000, "{s:?}");
+}
+
+#[test]
+fn gunpowder_ducks_ambience_then_restores() {
+    let mut r = Rig::new();
+    r.idle();
+    assert_eq!(r.b.bus_level(Bus::Ambience), Some(1000));
+    r.tick(&TickStats::default(), &[explosion(256)]);
+    assert_eq!(r.b.bus_level(Bus::Ambience), Some(501), "-6 dB");
+    for _ in 0..29 {
+        r.idle();
+    }
+    assert_eq!(r.b.bus_level(Bus::Ambience), Some(501), "held 30 frames");
+    r.idle();
+    assert_eq!(r.b.bus_level(Bus::Ambience), Some(1000), "released");
+}
+
+#[test]
+fn burst_of_triggers_in_one_frame_never_churns() {
+    // A patch with no gap: 50 hits in one frame start `cap` voices and drop the rest; voices
+    // started this frame are never stolen.
+    let mut cfg = config();
+    for p in &mut cfg.patches {
+        if p.name == "flask" {
+            p.min_gap = 0;
+        }
+    }
+    cfg.events.push(audio::EventRule {
+        on: audio::EventKey::Impact,
+        patch: "flask".into(),
+    });
+    let mut d = AudioDirector::new(&cfg, &CLASSES).unwrap();
+    let events: Vec<SimEvent> = (0..50)
+        .map(|i| SimEvent::Impact {
+            body: BodyId(i),
+            at: Px { x: 10, y: 10 },
+            mat: sim::MatId(1),
+        })
+        .collect();
+    d.sim_tick(&TickStats::default(), &events);
+    let mut b = NullBackend::default();
+    d.drain(&mut b);
+    assert_eq!(b.count("flask"), 4);
+    assert!(!b.log.iter().any(|c| matches!(c, AudioCommand::Stop { .. })));
+    // Next frame, a new hit steals the oldest flask voice.
+    d.frame(VIEW);
+    d.sim_tick(&TickStats::default(), &events[..1]);
+    let start = b.log.len();
+    d.drain(&mut b);
+    let new = &b.log[start..];
+    let stop = new
+        .iter()
+        .position(|c| matches!(c, AudioCommand::Stop { .. }));
+    let play = new
+        .iter()
+        .position(|c| matches!(c, AudioCommand::Play { patch, .. } if patch == "flask"));
+    assert!(stop.is_some() && stop < play, "steal before start: {new:?}");
+    assert_eq!(plays(new, "flask").len(), 1);
+    assert_eq!(d.voices_of("flask"), 4);
+}
+
+#[test]
+fn global_budget_steals_lowest_priority_and_spares_ui() {
+    let mut cfg = config();
+    cfg.max_voices = 3;
+    let mut d = AudioDirector::new(&cfg, &CLASSES).unwrap();
+    let mut b = NullBackend::default();
+    d.cue(&Cue::Ui("ui_tab".into())); // priority 100
+    d.frame(VIEW);
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::Impact {
+            body: BodyId(0),
+            at: Px { x: 0, y: 0 },
+            mat: sim::MatId(1),
+        }],
+    ); // impact, priority 50
+    let mut cast = TickStats::default();
+    cast.record(5, 100); // electric, priority 50
+    d.sim_tick(&cast, &[]);
+    d.frame(VIEW);
+    d.drain(&mut b);
+    assert_eq!(d.active_voices(), 3);
+    // A cast (70) must steal the oldest priority-50 voice (the impact), not the UI tab.
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::Cast {
+            wizard: WizardId(0),
+            wand: 0,
+            aim: 0,
+            power: 50,
+            overcast: false,
+        }],
+    );
+    let start = b.log.len();
+    d.drain(&mut b);
+    let new = b.log[start..].to_vec();
+    assert_eq!(
+        new[0],
+        AudioCommand::Stop {
+            voice: audio::VoiceId(2)
+        },
+        "{new:?}"
+    );
+    assert_eq!(d.voices_of("ui_tab"), 1);
+    assert_eq!(d.voices_of("impact"), 0);
+    // A low-priority hit with only higher-priority voices left is dropped.
+    let before = d.stats().dropped_cap;
+    d.frame(VIEW);
+    d.sim_tick(&cast, &[]);
+    assert!(d.voices_of("electric") == 1 && d.stats().dropped_cap == before);
+    d.frame(VIEW);
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::Impact {
+            body: BodyId(1),
+            at: Px { x: 0, y: 0 },
+            mat: sim::MatId(1),
+        }],
+    );
+    assert_eq!(d.active_voices(), 3);
+}
+
+#[test]
+fn retreat_watch_ticks_start_and_stop_with_the_phase() {
+    let mut r = Rig::new();
+    r.cue(Cue::MatchStarted {
+        local_team: None,
+        retreat_ticks: 180,
+    });
+    r.idle();
+    let mut tick_at = Vec::new();
+    let enter = r.tick(&TickStats::default(), &[phase(TurnPhase::Retreat, 1)]);
+    assert_eq!(plays(&enter, "retreat_pulse").len(), 1);
+    assert_eq!(plays(&enter, "watch_tick").len(), 1);
+    tick_at.push(0);
+    assert_eq!(r.b.live_loops(), vec!["rain_bed", "retreat_pulse"]);
+    for t in 1..180 {
+        let cmds = r.idle();
+        if !plays(&cmds, "watch_tick").is_empty() {
+            tick_at.push(t);
+        }
+    }
+    // 2/s (every 30 ticks), every 15 in the final 60 ticks (UA §2.3).
+    assert_eq!(tick_at, vec![0, 30, 60, 90, 120, 135, 150, 165]);
+    let exit = r.tick(&TickStats::default(), &[phase(TurnPhase::Chaos, 1)]);
+    assert!(plays(&exit, "watch_tick").is_empty());
+    assert_eq!(r.b.live_loops(), vec!["rain_bed"], "pulse stopped");
+    for _ in 0..120 {
+        assert!(plays(&r.idle(), "watch_tick").is_empty());
+    }
+}
+
+#[test]
+fn retreat_cut_short_by_match_end_stops_the_watch() {
+    let mut r = Rig::new();
+    r.cue(Cue::MatchStarted {
+        local_team: Some(TeamId(1)),
+        retreat_ticks: 180,
+    });
+    r.tick(&TickStats::default(), &[phase(TurnPhase::Retreat, 1)]);
+    r.idle();
+    let end = r.tick(
+        &TickStats::default(),
+        &[SimEvent::MatchEnded {
+            outcome: Outcome::Win(TeamId(1)),
+        }],
+    );
+    // The pulse loop and the still-ringing watch tick are both cut.
+    let stops = end
+        .iter()
+        .filter(|c| matches!(c, AudioCommand::Stop { .. }))
+        .count();
+    assert_eq!(stops, 2, "{end:?}");
+    assert_eq!(r.b.live_loops(), vec!["rain_bed"]);
+}
+
+#[test]
+fn mute_and_settings_silence_everything() {
+    let mut r = Rig::new();
+    r.idle();
+    assert_eq!(r.b.bus_level(Bus::Master), Some(1000));
+    r.d.set_settings(Settings {
+        muted: true,
+        ..Settings::default()
+    });
+    r.flush();
+    assert_eq!(r.b.bus_level(Bus::Master), Some(0));
+    let mut fire = TickStats::default();
+    fire.record(GUNPOWDER, 30);
+    let cmds = r.tick(&fire, &[explosion(10), phase(TurnPhase::TurnIntro, 1)]);
+    assert!(
+        !cmds.iter().any(|c| matches!(c, AudioCommand::Play { .. })),
+        "{cmds:?}"
+    );
+    assert!(r.cue(Cue::Ui("ui_click".into())).is_empty());
+    assert_eq!(r.d.active_voices(), 0);
+    assert!(r.d.stats().dropped_muted >= 3);
+
+    r.d.set_settings(Settings {
+        master: 80,
+        sfx: 0,
+        ambience: 35,
+        muted: false,
+    });
+    r.flush();
+    assert_eq!(r.b.bus_level(Bus::Master), Some(800));
+    assert_eq!(r.b.bus_level(Bus::Sfx), Some(0));
+    assert_eq!(r.b.bus_level(Bus::Ambience), Some(350));
+    assert_eq!(
+        plays(&r.cue(Cue::Ui("ui_click".into())), "ui_click").len(),
+        1
+    );
+}
+
+#[test]
+fn music_follows_match_phases() {
+    let mut r = Rig::new();
+    r.cue(Cue::Menu);
+    assert_eq!(r.b.music(), Some((MusicState::Menu, 0)));
+    r.cue(Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+    });
+    assert_eq!(r.b.music(), Some((MusicState::Match, 0)));
+    let intro = r.tick(&TickStats::default(), &[phase(TurnPhase::TurnIntro, 1)]);
+    assert_eq!(plays(&intro, "sting_turn_intro").len(), 1);
+
+    let sd = r.tick(&TickStats::default(), &[SimEvent::SuddenDeath { round: 8 }]);
+    assert_eq!(plays(&sd, "sd_trigger").len(), 1);
+    assert_eq!(r.b.music(), Some((MusicState::SuddenDeath, 0)));
+    // Half a step every 2 rounds.
+    for (round, want) in [(8, 0), (9, 0), (10, 1), (11, 1), (12, 2)] {
+        r.tick(&TickStats::default(), &[phase(TurnPhase::TurnIntro, round)]);
+        assert_eq!(
+            r.b.music(),
+            Some((MusicState::SuddenDeath, want)),
+            "round {round}"
+        );
+    }
+    let n = r.b.log.len();
+    r.tick(&TickStats::default(), &[phase(TurnPhase::Action, 12)]);
+    assert!(
+        !r.b.log[n..]
+            .iter()
+            .any(|c| matches!(c, AudioCommand::Music { .. })),
+        "no repeat when unchanged"
+    );
+
+    r.tick(
+        &TickStats::default(),
+        &[SimEvent::MatchEnded {
+            outcome: Outcome::Win(TeamId(0)),
+        }],
+    );
+    assert_eq!(r.b.music(), Some((MusicState::Victory, 0)));
+    r.cue(Cue::Menu);
+    assert_eq!(r.b.music(), Some((MusicState::Menu, 0)));
+
+    for (local, outcome, want) in [
+        (Some(TeamId(0)), Outcome::Win(TeamId(1)), MusicState::Defeat),
+        (Some(TeamId(0)), Outcome::Draw, MusicState::Defeat),
+        (None, Outcome::Win(TeamId(1)), MusicState::Victory),
+    ] {
+        r.cue(Cue::MatchStarted {
+            local_team: local,
+            retreat_ticks: 180,
+        });
+        r.tick(&TickStats::default(), &[SimEvent::MatchEnded { outcome }]);
+        assert_eq!(r.b.music(), Some((want, 0)), "{local:?} {outcome:?}");
+    }
+}
+
+#[test]
+fn fire_loop_follows_intensity_and_pans_from_centroid() {
+    let mut r = Rig::new();
+    let fire = |n: u16, x: u16| {
+        let mut s = TickStats::default();
+        for _ in 0..n {
+            s.record(FIRE, x);
+        }
+        s
+    };
+    // 200 of 400 cells, centred on the right edge of the view.
+    let cmds = r.tick(&fire(200, 512), &[]);
+    let p = plays(&cmds, "fire");
+    assert_eq!(p.len(), 1);
+    let AudioCommand::Play {
+        gain, pan, looping, ..
+    } = p[0]
+    else {
+        unreachable!()
+    };
+    assert_eq!((*gain, *pan, *looping), (500, 833, true));
+    // Saturates at full.
+    let cmds = r.tick(&fire(2000, 0), &[]);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            AudioCommand::Param {
+                gain: 1000,
+                pan: -833,
+                ..
+            }
+        )),
+        "{cmds:?}"
+    );
+    // Steady state sends nothing.
+    assert!(r.tick(&fire(2000, 0), &[]).is_empty());
+    // Fire out: fades at 50/frame, then stops; never more than one fire voice.
+    let mut frames = 0;
+    loop {
+        let cmds = r.idle();
+        frames += 1;
+        assert!(plays(&cmds, "fire").is_empty());
+        if cmds.iter().any(|c| matches!(c, AudioCommand::Stop { .. })) {
+            break;
+        }
+        assert!(frames < 100);
+    }
+    assert_eq!(frames, 20);
+    assert_eq!(r.b.live_loops(), vec!["rain_bed"]);
+}
+
+#[test]
+fn loops_hold_while_no_sim_tick_runs() {
+    let mut r = Rig::new();
+    let mut s = TickStats::default();
+    for _ in 0..100 {
+        s.record(FIRE, 256);
+    }
+    r.tick(&s, &[]);
+    // Frames with no sim tick (pause, waiting on input) change nothing.
+    for _ in 0..30 {
+        r.d.frame(VIEW);
+        assert!(r.flush().is_empty());
+    }
+    assert_eq!(r.b.live_loops(), vec!["fire", "rain_bed"]);
+}
+
+#[test]
+fn pan_follows_uaspec_formula_and_clamps() {
+    let mut r = Rig::new();
+    let at = |x| SimEvent::Damage {
+        wizard: WizardId(0),
+        amount: 5,
+        kind: DamageKind::Impact,
+        at: Px { x, y: 0 },
+    };
+    let mut cfg = config();
+    cfg.events.push(audio::EventRule {
+        on: audio::EventKey::Damage(DamageKind::Impact),
+        patch: "bounce".into(),
+    });
+    for p in &mut cfg.patches {
+        if p.name == "bounce" {
+            p.max_voices = 8;
+        }
+    }
+    r.d = AudioDirector::new(&cfg, &CLASSES).unwrap();
+    let mut pans = Vec::new();
+    for x in [256, 256 + 153, 256 - 153, 10_000, -10_000] {
+        for c in r.tick(&TickStats::default(), &[at(x)]) {
+            if let AudioCommand::Play { pan, patch, .. } = c
+                && patch == "bounce"
+            {
+                pans.push(pan);
+            }
+        }
+    }
+    // (x - cam) / (0.6 · 512): 153 px → 0.498.
+    assert_eq!(pans, vec![0, 498, -498, 850, -850]);
+}
+
+#[test]
+fn ambient_bed_starts_once_and_muffles_underground() {
+    let mut r = Rig::new();
+    let first = r.idle();
+    assert_eq!(plays(&first, "rain_bed").len(), 1);
+    let AudioCommand::Play { gain, bus, .. } = plays(&first, "rain_bed")[0] else {
+        unreachable!()
+    };
+    assert_eq!((*gain, *bus), (501, Bus::Ambience));
+    r.d.frame(View {
+        underground: true,
+        ..VIEW
+    });
+    let cmds = r.flush();
+    assert!(
+        matches!(cmds[..], [AudioCommand::Param { gain: 316, .. }]),
+        "-6 dB then -4 dB: {cmds:?}"
+    );
+    assert!(plays(&r.idle(), "rain_bed").is_empty());
+}
+
+#[test]
+fn ui_cues_play_by_name_with_rate_limit() {
+    let mut r = Rig::new();
+    assert_eq!(
+        plays(&r.cue(Cue::Ui("ui_hover".into())), "ui_hover").len(),
+        1
+    );
+    // ui_hover has min_gap 3.
+    assert!(r.cue(Cue::Ui("ui_hover".into())).is_empty());
+    r.idle();
+    r.idle();
+    assert!(r.cue(Cue::Ui("ui_hover".into())).is_empty());
+    r.idle();
+    assert_eq!(
+        plays(&r.cue(Cue::Ui("ui_hover".into())), "ui_hover").len(),
+        1
+    );
+    assert!(r.cue(Cue::Ui("no_such_patch".into())).is_empty());
+    assert_eq!(r.d.stats().unknown_cue, 1);
+}
+
+#[test]
+fn overcast_and_multikill_layer_extra_sounds() {
+    let mut r = Rig::new();
+    let cast = r.tick(
+        &TickStats::default(),
+        &[SimEvent::Cast {
+            wizard: WizardId(0),
+            wand: 1,
+            aim: 0,
+            power: 90,
+            overcast: true,
+        }],
+    );
+    assert_eq!(
+        cast.iter()
+            .filter_map(|c| match c {
+                AudioCommand::Play { patch, .. } => Some(patch.as_str()),
+                _ => None,
+            })
+            .filter(|p| *p != "rain_bed")
+            .collect::<Vec<_>>(),
+        vec!["overcast", "cast"]
+    );
+    let ko = |w| SimEvent::Knockout {
+        wizard: WizardId(w),
+        at: Px { x: 100, y: 0 },
+    };
+    r.tick(
+        &TickStats::default(),
+        &[SimEvent::TurnBegan {
+            seat: SeatId(0),
+            wizard: WizardId(0),
+        }],
+    );
+    let one = r.tick(&TickStats::default(), &[ko(1)]);
+    assert!(plays(&one, "sting_multikill").is_empty());
+    let two = r.tick(&TickStats::default(), &[ko(2)]);
+    assert_eq!(plays(&two, "sting_multikill").len(), 1);
+    assert_eq!(plays(&two, "ko_bell").len(), 1);
+    // A new turn resets the count.
+    r.tick(
+        &TickStats::default(),
+        &[SimEvent::TurnBegan {
+            seat: SeatId(1),
+            wizard: WizardId(1),
+        }],
+    );
+    assert!(plays(&r.tick(&TickStats::default(), &[ko(3)]), "sting_multikill").is_empty());
+}
+
+/// Same call sequence, same command log (the property that makes audio assertable).
+#[test]
+fn deterministic_command_log() {
+    fn run() -> Vec<AudioCommand> {
+        let mut r = Rig::new();
+        r.cue(Cue::MatchStarted {
+            local_team: Some(TeamId(0)),
+            retreat_ticks: 120,
+        });
+        let mut seed: u32 = 0x1234_5678;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        for t in 0..600u32 {
+            let mut s = TickStats::default();
+            for _ in 0..next() % 64 {
+                let class = (next() % 12) as u8;
+                s.record(class, (next() % 512) as u16);
+            }
+            let mut ev = Vec::new();
+            if t % 200 == 0 {
+                ev.push(phase(TurnPhase::Retreat, 1));
+            }
+            if t % 200 == 130 {
+                ev.push(phase(TurnPhase::Chaos, 1));
+            }
+            for _ in 0..next() % 4 {
+                ev.push(explosion((next() % 512) as i32));
+            }
+            r.tick(&s, &ev);
+            assert!(r.d.active_voices() <= 24);
+        }
+        r.b.log
+    }
+    let a = run();
+    assert!(a.len() > 200);
+    assert_eq!(a, run());
+}
+
+#[test]
+fn config_errors_name_the_problem() {
+    let mut cfg = config();
+    cfg.events.push(audio::EventRule {
+        on: audio::EventKey::RingOut,
+        patch: "nope".into(),
+    });
+    assert!(matches!(
+        AudioDirector::new(&cfg, &CLASSES),
+        Err(ConfigError::UnknownPatch { patch, .. }) if patch == "nope"
+    ));
+    // Classes resolve by name against the content pack's list, never by position in audio.ron.
+    assert!(matches!(
+        AudioDirector::new(&config(), &["fire", "acid"]),
+        Err(ConfigError::UnknownClass(c)) if c == "quench"
+    ));
+    let mut cfg = config();
+    let dup = cfg.patches[0].clone();
+    cfg.patches.push(dup);
+    assert!(matches!(
+        AudioDirector::new(&cfg, &CLASSES),
+        Err(ConfigError::DuplicatePatch(_))
+    ));
+    assert!(matches!(
+        DirectorConfig::from_ron("(patches: [ (name: 3) ])"),
+        Err(ConfigError::Parse(_))
+    ));
+}
+
+#[test]
+fn class_order_comes_from_content() {
+    // Reordering the content pack's list moves the class index; the director follows by name.
+    let mut names = CLASSES;
+    names.swap(0, 3); // fire is now class 3
+    let mut d = AudioDirector::new(&config(), &names).unwrap();
+    let mut s = TickStats::default();
+    for _ in 0..100 {
+        s.record(3, 256);
+    }
+    d.sim_tick(&s, &[]);
+    d.frame(VIEW);
+    let mut b = NullBackend::default();
+    d.drain(&mut b);
+    assert_eq!(b.count("fire"), 1);
+    assert_eq!(b.count("gunpowder"), 0);
+}
+
+#[test]
+fn resolves_classes_from_sim_tables() {
+    // The client passes `&tables.sfx_classes` (tech §11.2, Fable's ruling): owned strings.
+    let mut tables = sim::Tables::minimal();
+    tables.sfx_classes = CLASSES.iter().map(|s| s.to_string()).collect();
+    let mut d = AudioDirector::new(&config(), &tables.sfx_classes).unwrap();
+    let mut s = TickStats::default();
+    s.record(GUNPOWDER, 256);
+    d.sim_tick(&s, &[]);
+    let mut b = NullBackend::default();
+    d.drain(&mut b);
+    assert_eq!(b.count("gunpowder"), 1);
+    // Tables with no classes (e.g. `Tables::minimal`) reject a config that names any.
+    assert!(matches!(
+        AudioDirector::new(&config(), &sim::Tables::minimal().sfx_classes),
+        Err(ConfigError::UnknownClass(_))
+    ));
+}

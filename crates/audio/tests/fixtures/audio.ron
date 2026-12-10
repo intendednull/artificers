@@ -1,0 +1,71 @@
+// Test fixture in the shape of content/audio.ron: `director` is the audio crate's section
+// (G1); `patches` stands in for the synth layers the client reads (G2) and is ignored here.
+// Voice caps from UA §2.2; priorities: UI 100 > retreat watch 90 > KO/stings 80 > foley 40-60.
+Audio(
+    director: (
+        max_voices: 24,
+        patches: [
+            // Material and reaction foley (UA §2.2). Patch names = sfx class names.
+            (name: "fire", max_voices: 1, priority: 30),
+            (name: "acid", max_voices: 1, priority: 30),
+            (name: "quench", max_voices: 3, len: 36, min_gap: 6),
+            (name: "gunpowder", max_voices: 4, priority: 60, len: 40, min_gap: 3,
+                duck: (db: -6.0, frames: 30)),
+            (name: "gas_flash", max_voices: 2, priority: 60, len: 30),
+            (name: "electric", max_voices: 3, len: 20),
+            (name: "flask", max_voices: 4, len: 12),
+            (name: "crystal", max_voices: 4, len: 24),
+            (name: "bounce", max_voices: 4, len: 12),
+            (name: "slime_flux", max_voices: 2, len: 40),
+            (name: "hexooze", max_voices: 2, len: 40),
+            (name: "warp", max_voices: 3, len: 20),
+            // Combat (UA §2.3).
+            (name: "cast", max_voices: 2, priority: 70, len: 12),
+            (name: "overcast", max_voices: 1, priority: 75, len: 40),
+            (name: "impact", max_voices: 4, len: 10, min_gap: 2),
+            (name: "ko_bell", max_voices: 2, priority: 80, len: 132),
+            (name: "sd_trigger", max_voices: 1, priority: 80, len: 180, bus: Ambience),
+            (name: "watch_tick", max_voices: 2, priority: 90, len: 6),
+            (name: "retreat_pulse", bus: Ambience),
+            // Stings and bed (UA §2.4).
+            (name: "sting_turn_intro", max_voices: 1, priority: 80, len: 90, bus: Ambience),
+            (name: "sting_multikill", max_voices: 1, priority: 85, len: 120, bus: Ambience),
+            (name: "rain_bed", bus: Ambience, gain_db: -6.0),
+            // UI (UA §2.3).
+            (name: "ui_hover", max_voices: 2, priority: 100, len: 2, min_gap: 3, gain_db: -18.0),
+            (name: "ui_click", max_voices: 2, priority: 100, len: 3),
+            (name: "ui_tab", max_voices: 1, priority: 100, len: 8),
+            (name: "ui_error", max_voices: 1, priority: 100, len: 6),
+        ],
+        events: [
+            (on: Phase(TurnIntro), patch: "sting_turn_intro"),
+            (on: Cast, patch: "cast"),
+            (on: Overcast, patch: "overcast"),
+            (on: Impact, patch: "impact"),
+            (on: Explosion, patch: "gunpowder"),
+            (on: Knockout, patch: "ko_bell"),
+            (on: MultiKill, patch: "sting_multikill"),
+            (on: SuddenDeath, patch: "sd_trigger"),
+            (on: InputRejected, patch: "ui_error"),
+        ],
+        classes: [
+            (class: "fire", play: Loop(patch: "fire", full: 400)),
+            (class: "acid", play: Loop(patch: "acid", full: 200)),
+            (class: "quench", play: Burst(patch: "quench")),
+            (class: "gunpowder", play: Burst(patch: "gunpowder")),
+            (class: "gas_flash", play: Burst(patch: "gas_flash")),
+            (class: "electric", play: Burst(patch: "electric")),
+            (class: "flask", play: Burst(patch: "flask")),
+            (class: "crystal", play: Burst(patch: "crystal")),
+            (class: "bounce", play: Burst(patch: "bounce")),
+            (class: "slime_flux", play: Burst(patch: "slime_flux")),
+            (class: "hexooze", play: Burst(patch: "hexooze")),
+            (class: "warp", play: Burst(patch: "warp")),
+        ],
+        retreat: (tick: "watch_tick", pulse: "retreat_pulse"),
+        ambience: (bed: "rain_bed", underground_db: -4.0),
+    ),
+    patches: [
+        Patch(name: "gunpowder", layers: [Sine(from: 130, to: 32, secs: 0.35)]),
+    ],
+)
