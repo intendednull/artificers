@@ -25,7 +25,7 @@ PM-maintained. Newest state at the top of each section.
 | F2 session + WebSocket + relay | `6d39ab06-4c2b-4a12-b5e1-a01eba6f4ff2` | **merged** (handoff: `docs/handoff/f2-transport-relay.md`) |
 | B2 UGC codecs + resolve + starter maps | `64f907db-bd91-49c9-be12-8ddc747c9a02` | **merged** (handoff: `docs/handoff/b2-ugc-codecs.md`) |
 | G1b audio.ron director data | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged cb219a4** |
-| D2 bevy_ui view + theme + browser bridge/walker | `a7715d3e-000e-44e4-b806-21a5f5e50fd0` | `../spellpaint-d2` / `d2-ui-view` |
+| D2 bevy_ui view + theme + browser bridge/walker | `a7715d3e-000e-44e4-b806-21a5f5e50fd0` | **merged 1c2efd8** (handoff: `docs/handoff/d2-ui-view.md`) |
 | A3 spell compiler + statuses + golden replays | `7c56c54c-2b8e-405b-aeb1-786f7a26ebe5` | **merged 272baf7** (handoff: `docs/handoff/a3-spells.md`) |
 | E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | **merged** (handoff: `docs/handoff/e1-agent.md`) |
 | C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | **merged 49fdcc7** (handoff: `docs/handoff/c3-light-juice.md`) |
