@@ -739,7 +739,7 @@ impl Net {
                     mana: w.mana,
                     hover: w.hover,
                     stain: top_stain(&w.stains),
-                    danger: w.alive && u32::from(w.hp) * 4 <= u32::from(w.max_hp),
+                    danger: agent::world::danger(sim, w).is_some(),
                 })
                 .collect(),
             wand_cooldowns: active.map_or([0; 4], |w| w.cooldowns),
