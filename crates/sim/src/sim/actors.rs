@@ -206,6 +206,33 @@ impl Sim {
         })
     }
 
+    /// Where a buried hitbox at `(px, py)` goes: straight up by at most `UNSTICK_PX`; failing
+    /// that, if it is inside solid terrain (not just powder raining through), the nearest
+    /// free spot up to `UNSTICK_PX` to either side (towards the map centre first, so mirrored
+    /// spots resolve mirrored) and as far up. Bounded: ≤ 25 + 48 × 25 hitbox probes.
+    fn unstick(&self, px: i32, py: i32) -> Option<(i32, i32)> {
+        if let Some(d) = (1..=UNSTICK_PX).find(|&d| self.free(px, py - d)) {
+            return Some((px, py - d));
+        }
+        if !self.overlaps_solid(px, py) {
+            return None;
+        }
+        let grid_w = i32::from(self.state.w);
+        let inward = if px + W / 2 < grid_w / 2 { 1 } else { -1 };
+        for s in 1..=UNSTICK_PX {
+            for dx in [inward * s, -inward * s] {
+                let nx = px + dx;
+                if nx < 0 || nx + W > grid_w {
+                    continue;
+                }
+                if let Some(d) = (0..=UNSTICK_PX).find(|&d| self.free(nx, py - d)) {
+                    return Some((nx, py - d));
+                }
+            }
+        }
+        None
+    }
+
     /// The material supporting a hitbox at `(px, py)`: the blocking cell under its centre, else
     /// the first under its bottom edge.
     pub(super) fn support_mat(&self, px: i32, py: i32) -> Option<MatId> {
@@ -276,17 +303,31 @@ impl Sim {
         use crate::buttons::{HOVER, LEFT, RIGHT};
         let (mut px, mut py) = w.px();
 
-        // Buried (sand poured in, a painted wall): lift out, bounded (INV-6).
+        // Buried (sand poured in, a painted wall, a crust setting round it): lift out, bounded
+        // (INV-6).
         if !self.free(px, py) {
-            match (1..=UNSTICK_PX).find(|&d| self.free(px, py - d)) {
-                Some(d) => {
-                    py -= d;
+            match self.unstick(px, py) {
+                Some((nx, ny)) => {
+                    if nx != px {
+                        w.x = (nx << 8) | (w.x & 0xFF);
+                        w.vx = 0;
+                        px = nx;
+                    }
+                    py = ny;
                     w.y = (py << 8) | (w.y & 0xFF);
                     w.stuck = 0;
                 }
+                // Encased with no room within reach (e.g. under an overhang while a crust sets
+                // through the hitbox): rise through the terrain, `UNSTICK_PX` a tick, until a
+                // free spot is in reach. The sky above the grid is open, so this ends.
+                None if self.overlaps_solid(px, py) => {
+                    py -= UNSTICK_PX;
+                    w.y = (py << 8) | (w.y & 0xFF);
+                    w.vy = w.vy.min(0);
+                    w.stuck = w.stuck.saturating_add(1);
+                }
                 // INV-6 counts solid overlap only: loose powder (embers, sand) raining through
                 // a hitbox is not "inside terrain" and passes on its own.
-                None if self.overlaps_solid(px, py) => w.stuck = w.stuck.saturating_add(1),
                 None => w.stuck = 0,
             }
         } else {

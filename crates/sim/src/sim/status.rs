@@ -95,12 +95,17 @@ pub(super) fn hurt(
 /// Fire reached `w` (a flame cell, a spark bolt hit): an active Oiled coat flashes into an
 /// Inferno (CD §2.3): `INFERNO_BURST` burn damage at once (Oiled doubles it), the coat is
 /// consumed and the wizard is fully Burning.
+///
+/// The burst comes once per ignition: a wizard already Burning (standing in burning oil, which
+/// re-coats it every few ticks) loses the fresh coat to the flames without another burst.
 pub(super) fn ignite(t: &Tables, w: &mut Wizard, out: &mut Vec<SimEvent>) {
     if !active(t, w, StatusKind::Oiled) || active(t, w, StatusKind::Wet) {
         return;
     }
     let before = w.stains;
-    hurt(t, w, INFERNO_BURST, DamageKind::Burn, out);
+    if !active(t, w, StatusKind::Burning) {
+        hurt(t, w, INFERNO_BURST, DamageKind::Burn, out);
+    }
     w.stains[StatusKind::Oiled as usize] = 0;
     w.stains[StatusKind::Burning as usize] = 100;
     report(t, w, &before, out);
@@ -137,7 +142,9 @@ pub(super) fn turn_start(t: &Tables, w: &mut Wizard, out: &mut Vec<SimEvent>) {
 }
 
 /// Adds contact gauge `rates` (one tick of touching cells). Water washes off fire, oil, acid and
-/// slime; an active Wet coat keeps Burning from taking hold (CD §2.3).
+/// slime; an active Wet coat keeps Burning from taking hold (CD §2.3). Fire touching a dry
+/// wizard burns oil off as it lands, so burning oil does not re-coat (and re-`Inferno`, and
+/// re-announce `Oiled`) every few ticks; the coat it already wore went up in [`ignite`].
 pub(super) fn stain(
     t: &Tables,
     w: &mut Wizard,
@@ -146,8 +153,9 @@ pub(super) fn stain(
 ) {
     let before = w.stains;
     let wet = rates[StatusKind::Wet as usize] > 0 || active(t, w, StatusKind::Wet);
+    let fire = rates[StatusKind::Burning as usize] > 0 && !wet;
     for (k, (g, &r)) in w.stains.iter_mut().zip(rates).enumerate() {
-        if wet && k == StatusKind::Burning as usize {
+        if (wet && k == StatusKind::Burning as usize) || (fire && k == StatusKind::Oiled as usize) {
             continue;
         }
         *g = g.saturating_add(r).min(100);
@@ -304,6 +312,26 @@ mod tests {
         assert_eq!(w.stains[StatusKind::Oiled as usize], 0);
         ignite(&t, &mut w, &mut out);
         assert_eq!(w.hp, 120 - 2 * INFERNO_BURST, "the coat is spent");
+        // Wading through patchy burning oil: three ticks of oil re-coat, the fourth touches
+        // fire. The wizard is already Burning, so the coat burns off without another burst.
+        let mut oil = [0u8; STATUS_KINDS];
+        oil[StatusKind::Oiled as usize] = 10;
+        let mut both = oil;
+        both[StatusKind::Burning as usize] = 25;
+        for i in 0..600 {
+            if i % 4 == 3 {
+                ignite(&t, &mut w, &mut out);
+                stain(&t, &mut w, &both, &mut out);
+            } else {
+                stain(&t, &mut w, &oil, &mut out);
+            }
+        }
+        assert_eq!(w.hp, 120 - 2 * INFERNO_BURST, "no burst while Burning");
+        // Once the fire is out and the gauge lapses, a new coat can burst again.
+        w.stains[StatusKind::Burning as usize] = 0;
+        w.stains[StatusKind::Oiled as usize] = 50;
+        ignite(&t, &mut w, &mut out);
+        assert_eq!(w.hp, 120 - 4 * INFERNO_BURST, "a fresh ignition bursts");
         assert!(
             out.iter()
                 .any(|e| matches!(e, SimEvent::StatusApplied { .. }))
@@ -314,6 +342,38 @@ mod tests {
         v.stains[StatusKind::Wet as usize] = 50;
         ignite(&t, &mut v, &mut out);
         assert_eq!(v.hp, 120, "wet wizards do not catch");
+    }
+
+    /// Fire and oil touching at once: the oil burns off as it lands, so the Oiled gauge never
+    /// climbs and `StatusApplied` is not re-announced every few ticks (E1 finding).
+    #[test]
+    fn burning_oil_does_not_coat_or_reannounce() {
+        let t = tables();
+        let mut w = wizard();
+        let mut both = [0u8; STATUS_KINDS];
+        both[StatusKind::Oiled as usize] = 10;
+        both[StatusKind::Burning as usize] = 25;
+        let mut out = Vec::new();
+        for _ in 0..600 {
+            ignite(&t, &mut w, &mut out);
+            stain(&t, &mut w, &both, &mut out);
+        }
+        assert_eq!(w.stains[StatusKind::Oiled as usize], 0);
+        assert_eq!(w.stains[StatusKind::Burning as usize], 100);
+        let applied: Vec<u8> = out
+            .iter()
+            .filter_map(|e| match e {
+                SimEvent::StatusApplied { status, .. } => Some(*status),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(applied, [StatusKind::Burning as u8], "announced once");
+        // A wet coat keeps fire off, so oil still lands on a wet wizard.
+        let mut v = wizard();
+        v.stains[StatusKind::Wet as usize] = 50;
+        stain(&t, &mut v, &both, &mut out);
+        assert_eq!(v.stains[StatusKind::Oiled as usize], 10);
+        assert_eq!(v.stains[StatusKind::Burning as usize], 0);
     }
 
     #[test]
