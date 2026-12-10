@@ -14,7 +14,7 @@
 //! - **Callouts** (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `ALCHEMICAL MASTERPIECE!`,
 //!   `DOUBLE KO!`): Jacquard 12 banners, upper centre, once per turn each. Also sent as
 //!   [`Callout`] messages, so the HUD can own the toast instead (see the C3 handoff).
-//! - **Retreat countdown** (CD §5.2, diegetic): `RETREAT 3` at the active wizard's feet
+//! - **Retreat countdown** (CD §5.2, diegetic): `Retreat 3` at the active wizard's feet
 //!   (above the head is where damage numbers rise).
 //! - **Aim arc:** `Sim::preview_shot` dots from the wand tip for the local active wizard.
 //! - **Shake:** trauma model, offset = trauma² × `shake_px`, kicked away from the blast,
@@ -1143,7 +1143,7 @@ fn simulate(
             }
             if let Some(f) = &j.retreat {
                 let secs = ticks.div_ceil(60);
-                set_text(&mut texts, f, &format!("RETREAT {secs}"));
+                set_text(&mut texts, f, &format!("Retreat {secs}"));
                 if let Ok((_, mut c, _)) = texts.get_mut(f.texts[4]) {
                     c.0 = color_of(if secs <= 1 { WARN } else { AMBER });
                 }

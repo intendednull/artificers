@@ -68,8 +68,8 @@
           if (drive() && !tookBlast) {
             tookBlast = true;
             // Ember Dart flight + blast: catch it mid-explosion.
-            setTimeout(() => shot(`03-match-${mi}-cast`), 700);
-            setTimeout(() => shot(`04-match-${mi}-blast`), 1300);
+            for (const [i, at] of [400, 800, 1200, 1600, 2000, 2600].entries())
+              setTimeout(() => shot(`03-match-${mi}-after-cast-${i}`), at);
           }
           if (now - t0 < 15000) requestAnimationFrame(frame);
           else done();
