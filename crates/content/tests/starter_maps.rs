@@ -124,10 +124,11 @@ fn noise(x: i32, y: i32, salt: u32, n: i32) -> i32 {
     (h % n as u32) as i32
 }
 
+/// Spawns as mirrored pairs `[L0, R0, L1, R1, …]`. `Sim::new` hands out spawns in wizard order
+/// (seat by seat), so a duel takes the first pair and every 2-seat or 2-team match takes whole
+/// mirrored pairs: one wizard on each half.
 fn mirrored_spawns(left: &[[u16; 2]]) -> Vec<[u16; 2]> {
-    let mut s: Vec<[u16; 2]> = left.to_vec();
-    s.extend(left.iter().map(|&[x, y]| [512 - x, y]));
-    s
+    left.iter().flat_map(|&[x, y]| [[x, y], [512 - x, y]]).collect()
 }
 
 fn level(
@@ -371,13 +372,17 @@ fn maps_are_mirror_fair() {
         // Only the gallows (one post, one beam) is deliberately asymmetric.
         assert!(asym < 200, "{id}: {asym} asymmetric cells");
         let n = level.meta.spawns.len();
-        for &[x, y] in &level.meta.spawns {
+        assert!((2..=4).contains(&n) && n % 2 == 0, "{id}: {n} spawns");
+        // Wizards take spawns in order, so each consecutive pair must be a mirror image with
+        // the left spawn first: a duel (spawns 0, 1) starts one wizard per half.
+        for (k, pair) in level.meta.spawns.chunks(2).enumerate() {
+            let [[lx, ly], [rx, ry]] = [pair[0], pair[1]];
             assert!(
-                level.meta.spawns.contains(&[512 - x, y]),
-                "{id}: spawn {x},{y} unmirrored"
+                lx < 256 && rx == 512 - lx && ry == ly,
+                "{id}: spawn pair {k} {:?} is not a left/right mirror",
+                pair
             );
         }
-        assert!((2..=4).contains(&n));
     }
 }
 
@@ -398,6 +403,16 @@ fn maps_are_stable_for_ten_seconds() {
         let (start, blobs) = local_start(7, MatchConfig::duel(), &level, &seats).unwrap();
         let init = resolve(&start, &blobs, &tables).unwrap();
         let mut sim = Sim::new(tables.clone(), &init).unwrap();
+        // A duel puts one wizard on each half, at mirror-image spots.
+        let wz = sim.wizards();
+        assert_eq!(wz.len(), 2);
+        assert!(
+            wz[0].pos.x < W / 2 && wz[1].pos.x > W / 2 && wz[0].pos.y == wz[1].pos.y,
+            "{id}: duel spawns {:?} vs {:?}",
+            wz[0].pos,
+            wz[1].pos
+        );
+        assert_eq!(wz[0].pos.x + wz[1].pos.x, W, "{id}: duel spawns not mirrored");
         let count = |sim: &Sim| {
             let mut n = [0u32; 64];
             for c in sim.cells() {
