@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::rng::rng;
+use crate::spellbook::validate_spellbook;
 use crate::{
     Cell, CellFlags, InitError, MatchInit, Needs, RestoreError, SIM_VERSION, SeatId, SimEvent,
     Tables, TickInput,
@@ -63,6 +64,9 @@ struct Snapshot {
 }
 
 impl Sim {
+    /// Most wizards in one match (all seats together).
+    pub const MAX_WIZARDS: u16 = 6;
+
     /// Builds the initial state. Validates the `MatchInit` against `tables`; never panics.
     pub fn new(tables: Arc<Tables>, init: &MatchInit) -> Result<Sim, InitError> {
         let level = &init.level;
@@ -79,14 +83,26 @@ impl Sim {
             return Err(InitError::UnknownMaterial { mat });
         }
         let seats = init.seats.len();
-        if seats == 0 || seats > MAX_SEATS || seats != init.config.teams.len() {
+        if seats == 0 || seats > MAX_SEATS {
             return Err(InitError::BadSeats {
                 seats: u8::try_from(seats).unwrap_or(u8::MAX),
-                teams: u8::try_from(init.config.teams.len()).unwrap_or(u8::MAX),
             });
         }
-        if level.spawns.iter().any(|&(x, y)| x >= w || y >= h) {
+        let wizards: u16 = init.seats.iter().map(|s| u16::from(s.wizards)).sum();
+        if init.seats.iter().any(|s| s.wizards == 0) || wizards > Sim::MAX_WIZARDS {
+            return Err(InitError::BadWizards { total: wizards });
+        }
+        if level.spawns.iter().any(|&(x, y)| x >= w || y >= h)
+            || level.spawns.len() < usize::from(wizards)
+        {
             return Err(InitError::BadSpawns);
+        }
+        for (i, seat) in init.seats.iter().enumerate() {
+            if validate_spellbook(&tables, &seat.spellbook).is_err() {
+                return Err(InitError::BadSpellbook {
+                    seat: SeatId(i as u8), // i < MAX_SEATS
+                });
+            }
         }
 
         let mut cells = Vec::with_capacity(n_cells);
@@ -274,29 +290,10 @@ fn fold_input(digest: u64, tick: u32, input: &TickInput) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Act, Level, MatchConfig, SeatInit, Spellbook, TombstoneMask, UtilityId, WandRef};
+    use crate::Act;
 
     fn init(seed: u64) -> MatchInit {
-        let book = Spellbook {
-            name: "Test".into(),
-            wands: [
-                WandRef(vec![]),
-                WandRef(vec![]),
-                WandRef(vec![]),
-                WandRef(vec![]),
-            ],
-            swift: UtilityId(0),
-        };
-        let seat = SeatInit {
-            spellbook: book,
-            tombstone: TombstoneMask::SOLID,
-        };
-        MatchInit {
-            seed,
-            config: MatchConfig::duel(),
-            level: Level::flat(512, 288),
-            seats: vec![seat.clone(), seat],
-        }
+        MatchInit::duel(seed, &Tables::minimal())
     }
 
     fn input_for(tick: u32) -> TickInput {
@@ -417,10 +414,28 @@ mod tests {
             Err(InitError::UnknownMaterial { .. })
         ));
         let mut bad = init(1);
-        bad.seats.pop();
+        bad.seats.clear();
         assert!(matches!(
-            Sim::new(tables, &bad),
+            Sim::new(tables.clone(), &bad),
             Err(InitError::BadSeats { .. })
         ));
+        let mut bad = init(1);
+        bad.seats[1].wizards = 0;
+        assert!(matches!(
+            Sim::new(tables.clone(), &bad),
+            Err(InitError::BadWizards { .. })
+        ));
+        let mut bad = init(1);
+        bad.level.spawns.truncate(1);
+        assert!(matches!(
+            Sim::new(tables.clone(), &bad),
+            Err(InitError::BadSpawns)
+        ));
+        let mut bad = init(1);
+        bad.seats[1].spellbook.wands[2].0.clear();
+        assert_eq!(
+            Sim::new(tables, &bad).unwrap_err(),
+            InitError::BadSpellbook { seat: SeatId(1) }
+        );
     }
 }

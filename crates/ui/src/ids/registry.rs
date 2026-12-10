@@ -11,6 +11,7 @@ pub const SCREEN_MATCH_HUD: FixedId = FixedId("screen.match_hud");
 pub const MODAL_LOBBY_CREATE: FixedId = FixedId("modal.lobby_create");
 pub const MODAL_LOBBY_JOIN: FixedId = FixedId("modal.lobby_join");
 pub const MODAL_P2P_HOST: FixedId = FixedId("modal.p2p_host");
+pub const MODAL_P2P_JOIN: FixedId = FixedId("modal.p2p_join");
 pub const MODAL_PAUSE: FixedId = FixedId("modal.pause");
 pub const MODAL_SETTINGS: FixedId = FixedId("modal.settings");
 pub const MODAL_POST_MATCH: FixedId = FixedId("modal.post_match");
@@ -34,6 +35,7 @@ pub const SELECT_CREATE_MODE: FixedId = FixedId("select.create.mode");
 pub const BTN_CREATE_CONFIRM: FixedId = FixedId("btn.create.confirm");
 pub const BTN_CREATE_CANCEL: FixedId = FixedId("btn.create.cancel");
 pub const BTN_CREATE_RETRY: FixedId = FixedId("btn.create.retry");
+pub const BTN_CREATE_P2P_HOST: FixedId = FixedId("btn.create.p2p_host");
 pub const ERR_CREATE_EMPTY_NAME: FixedId = FixedId("err.create.empty_name");
 pub const ERR_CREATE_SERVER_FAILED: FixedId = FixedId("err.create.server_failed");
 pub const INPUT_JOIN_ROOM_CODE: FixedId = FixedId("input.join.room_code");
@@ -45,6 +47,24 @@ pub const ERR_JOIN_EMPTY_NAME: FixedId = FixedId("err.join.empty_name");
 pub const ERR_JOIN_NOT_FOUND: FixedId = FixedId("err.join.not_found");
 pub const ERR_JOIN_ROOM_FULL: FixedId = FixedId("err.join.room_full");
 pub const ERR_JOIN_IN_PROGRESS: FixedId = FixedId("err.join.in_progress");
+pub const BTN_JOIN_P2P_JOIN: FixedId = FixedId("btn.join.p2p_join");
+pub const BTN_P2P_GENERATE_INVITE: FixedId = FixedId("btn.p2p.generate_invite");
+pub const READOUT_P2P_INVITE_LINK: FixedId = FixedId("readout.p2p.invite_link");
+pub const BTN_P2P_COPY_INVITE: FixedId = FixedId("btn.p2p.copy_invite");
+pub const TOAST_P2P_INVITE_COPIED: FixedId = FixedId("toast.p2p.invite_copied");
+pub const INPUT_P2P_ANSWER_CODE: FixedId = FixedId("input.p2p.answer_code");
+pub const ERR_P2P_INVALID_ANSWER: FixedId = FixedId("err.p2p.invalid_answer");
+pub const BTN_P2P_ACCEPT_ANSWER: FixedId = FixedId("btn.p2p.accept_answer");
+pub const ERR_P2P_ICE_FAILED: FixedId = FixedId("err.p2p.ice_failed");
+pub const BTN_P2P_CLOSE: FixedId = FixedId("btn.p2p.close");
+pub const INPUT_P2P_INVITE_CODE: FixedId = FixedId("input.p2p.invite_code");
+pub const ERR_P2P_INVALID_INVITE: FixedId = FixedId("err.p2p.invalid_invite");
+pub const BTN_P2P_GENERATE_ANSWER: FixedId = FixedId("btn.p2p.generate_answer");
+pub const READOUT_P2P_ANSWER_CODE: FixedId = FixedId("readout.p2p.answer_code");
+pub const BTN_P2P_COPY_ANSWER: FixedId = FixedId("btn.p2p.copy_answer");
+pub const TOAST_P2P_ANSWER_COPIED: FixedId = FixedId("toast.p2p.answer_copied");
+pub const BADGE_P2P_HANDSHAKE_STATE: FixedId = FixedId("badge.p2p.handshake_state");
+pub const BTN_P2P_CANCEL: FixedId = FixedId("btn.p2p.cancel");
 pub const BADGE_LOBBY_ROOM_CODE: FixedId = FixedId("badge.lobby.room_code");
 pub const BTN_LOBBY_COPY_LINK: FixedId = FixedId("btn.lobby.copy_link");
 pub const TOAST_LOBBY_COPIED: FixedId = FixedId("toast.lobby.copied");
@@ -326,6 +346,7 @@ pub const FIXED: &[FixedId] = &[
     MODAL_LOBBY_CREATE,
     MODAL_LOBBY_JOIN,
     MODAL_P2P_HOST,
+    MODAL_P2P_JOIN,
     MODAL_PAUSE,
     MODAL_SETTINGS,
     MODAL_POST_MATCH,
@@ -349,6 +370,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_CREATE_CONFIRM,
     BTN_CREATE_CANCEL,
     BTN_CREATE_RETRY,
+    BTN_CREATE_P2P_HOST,
     ERR_CREATE_EMPTY_NAME,
     ERR_CREATE_SERVER_FAILED,
     INPUT_JOIN_ROOM_CODE,
@@ -360,6 +382,24 @@ pub const FIXED: &[FixedId] = &[
     ERR_JOIN_NOT_FOUND,
     ERR_JOIN_ROOM_FULL,
     ERR_JOIN_IN_PROGRESS,
+    BTN_JOIN_P2P_JOIN,
+    BTN_P2P_GENERATE_INVITE,
+    READOUT_P2P_INVITE_LINK,
+    BTN_P2P_COPY_INVITE,
+    TOAST_P2P_INVITE_COPIED,
+    INPUT_P2P_ANSWER_CODE,
+    ERR_P2P_INVALID_ANSWER,
+    BTN_P2P_ACCEPT_ANSWER,
+    ERR_P2P_ICE_FAILED,
+    BTN_P2P_CLOSE,
+    INPUT_P2P_INVITE_CODE,
+    ERR_P2P_INVALID_INVITE,
+    BTN_P2P_GENERATE_ANSWER,
+    READOUT_P2P_ANSWER_CODE,
+    BTN_P2P_COPY_ANSWER,
+    TOAST_P2P_ANSWER_COPIED,
+    BADGE_P2P_HANDSHAKE_STATE,
+    BTN_P2P_CANCEL,
     BADGE_LOBBY_ROOM_CODE,
     BTN_LOBBY_COPY_LINK,
     TOAST_LOBBY_COPIED,

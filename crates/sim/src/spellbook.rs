@@ -1,8 +1,12 @@
-//! `validate_spellbook` (tech §3.4): one pure function used by the Spellforge UI, the harness and
-//! every peer at match start. Every rejection maps to a visible UI error (UA §3.5).
+//! `validate_spellbook` (tech §3.4): one pure function used by the Spellforge UI, the harness,
+//! `content::resolve` and [`crate::Sim::new`]. Every rejection maps to a visible UI error
+//! (UA §3.5).
+//!
+//! It lives in `sim` (re-exported by `content`) so that `Sim::new` can refuse an invalid book
+//! with `InitError::BadSpellbook` without depending on `content`.
 
-use sim::tables::ModuleKind;
-use sim::{Spellbook, Tables};
+use crate::tables::ModuleKind;
+use crate::{Spellbook, Tables};
 
 /// At most this many modules per wand (and at least one).
 pub const WAND_MAX_MODULES: usize = 5;
@@ -157,10 +161,10 @@ pub fn validate_spellbook(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::tables::{
+    use crate::tables::{
         DeliveryKind, ModuleProps, ModuleStats, TriggerKind, UtilityKind, UtilityProps,
     };
-    use sim::{MatId, ModuleRef, UtilityId, WandRef};
+    use crate::{MatId, ModuleRef, UtilityId, WandRef};
 
     const MODIFIER: u8 = 0; // 1 pt
     const DELIVERY: u8 = 1; // 1 pt

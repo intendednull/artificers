@@ -217,8 +217,9 @@ pub enum UiEffect {
     },
     Lobby(proto::LobbyOp),
     LeaveRoom,
-    /// Start a local match (Quick Duel, Alchemy Lab) with no network.
-    StartLocal(Box<sim::MatchInit>),
+    /// Start a local match (Quick Duel, Alchemy Lab) with no network. The shell resolves it
+    /// with `content::resolve` against its local blobs, like any other start (tech §4.4).
+    StartLocal(Box<sim::MatchStart>),
     Storage(StorageOp),
     CopyToClipboard(String),
     /// A UI sound cue by name (`audio.ron`, tech §11.2).

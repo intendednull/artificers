@@ -23,6 +23,8 @@ pub mod init;
 pub mod input;
 pub mod rng;
 mod sim;
+mod spellbook;
+mod start;
 pub mod tables;
 
 pub use cell::{Cell, CellFlags, MatId, Phase};
@@ -39,6 +41,11 @@ pub use init::{
 };
 pub use input::{Act, TickInput, buttons};
 pub use sim::Sim;
+pub use spellbook::{
+    BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
+    validate_spellbook,
+};
+pub use start::{BlobHash, MatchStart, SeatStart};
 pub use tables::Tables;
 
 use serde::{Deserialize, Serialize};

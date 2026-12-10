@@ -14,7 +14,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Angle, CellFlags, DamageKind, Fx, MatId, Phase, SfxClass};
+use crate::{
+    Angle, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, SfxClass, Spellbook, UtilityId,
+    WandRef,
+};
 
 /// All compiled content the sim runs on. Not part of snapshots; identified by `content_hash`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +35,9 @@ pub struct Tables {
     pub utilities: Vec<UtilityProps>,
     /// Named parameter blocks for `Explode` / `FlashFill` (tech §3.2 `blasts.ron`), by index.
     pub blasts: Vec<BlastProps>,
+    /// The loadout `content::resolve` substitutes for an invalid one (tech §4.4). Must itself
+    /// pass `validate_spellbook`; being in the tables, it is covered by `content_hash`.
+    pub default_spellbook: Spellbook,
 }
 
 impl Tables {
@@ -40,7 +46,9 @@ impl Tables {
         self.materials.get(usize::from(mat.0))
     }
 
-    /// Minimal tables: `Air` (0) and an indestructible solid `Bedrock` (1). For tests and stubs.
+    /// Minimal tables for tests and stubs: `Air` (0), an indestructible solid `Bedrock` (1), one
+    /// delivery module (`spark_bolt`, 1 pt), one utility (`gust_wave`), and a default spellbook
+    /// of four spark bolts.
     pub fn minimal() -> Tables {
         let air = MatProps {
             name: "Air".into(),
@@ -78,9 +86,38 @@ impl Tables {
             materials: vec![air, bedrock],
             reactions: ReactionTable::empty(2),
             statuses: Vec::new(),
-            modules: Vec::new(),
-            utilities: Vec::new(),
+            modules: vec![ModuleProps {
+                id: "spark_bolt".into(),
+                kind: ModuleKind::Delivery(DeliveryKind::Bolt),
+                pts: 1,
+                mana: 10,
+                stats: ModuleStats {
+                    damage: 12,
+                    ..ModuleStats::default()
+                },
+                mods: Vec::new(),
+                behaviours: Vec::new(),
+                materials: Vec::new(),
+            }],
+            utilities: vec![UtilityProps {
+                id: "gust_wave".into(),
+                kind: UtilityKind::Gust,
+                mana: 10,
+                cooldown_turns: 1,
+                range: 70,
+                material: None,
+            }],
             blasts: Vec::new(),
+            default_spellbook: Spellbook {
+                name: "Default".into(),
+                wands: core::array::from_fn(|_| {
+                    WandRef(vec![ModuleRef {
+                        module: 0,
+                        material: None,
+                    }])
+                }),
+                swift: UtilityId(0),
+            },
         }
     }
 }

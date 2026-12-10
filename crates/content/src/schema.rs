@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 use sim::tables::{ModuleKind, StatusKind, StatusMod};
-use sim::{Calamity, DamageKind, GravityPreset, Phase, WindPreset};
+use sim::{Calamity, DamageKind, Phase, WindPreset};
 
 /// A reference to a material (or other closed-by-data name) written as a bare RON identifier:
 /// `Mat(Acid)`, `b_becomes: Air`, `edge: Soft`.
@@ -338,7 +338,10 @@ pub struct Utility {
 // ---------------------------------------------------------------------------------------------
 // §3.6 UGC metadata
 
-/// Level metadata carried in the PNG's `spLv` chunk and in `LevelBlob` (tech §3.6).
+/// Level metadata: JSON in the PNG's private `spLv` chunk and inside `LevelBlob` (tech §3.6).
+///
+/// Integers and strings only (enums serialise as their variant names). Field names are the
+/// spec's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LevelMeta {
     pub format: u16,
@@ -346,10 +349,12 @@ pub struct LevelMeta {
     pub author: String,
     /// Backdrop theme id (cosmetic).
     pub theme: String,
-    pub gravity: GravityPreset,
-    pub wind: WindPreset,
-    /// Suggested sudden death; the lobby may override.
+    /// 100 = normal; presets are 65 / 100 / 135 (`GravityPreset::pct`).
+    pub gravity_pct: u16,
+    pub wind_profile: WindPreset,
+    /// Suggested sudden death; the lobby may override. `null` = none.
     pub sudden_death: Option<Calamity>,
+    /// Spawn pedestals `[x, y]`, 2..=6.
     pub spawns: Vec<[u16; 2]>,
 }
 
@@ -429,5 +434,25 @@ mod tests {
             ms[0].stats.as_ref().and_then(|s| s.blast.clone()),
             Some("bomb".to_string())
         );
+    }
+
+    #[test]
+    fn level_meta_is_plain_json() {
+        let meta = LevelMeta {
+            format: 1,
+            title: "Gallows Bridges".into(),
+            author: "Neon".into(),
+            theme: "gallows_bridges".into(),
+            gravity_pct: 100,
+            wind_profile: WindPreset::Gusty,
+            sudden_death: Some(Calamity::LavaTide),
+            spawns: vec![[96, 200], [416, 200]],
+        };
+        let json = serde_json::to_string(&meta).unwrap();
+        assert_eq!(
+            json,
+            r#"{"format":1,"title":"Gallows Bridges","author":"Neon","theme":"gallows_bridges","gravity_pct":100,"wind_profile":"Gusty","sudden_death":"LavaTide","spawns":[[96,200],[416,200]]}"#
+        );
+        assert_eq!(serde_json::from_str::<LevelMeta>(&json).unwrap(), meta);
     }
 }

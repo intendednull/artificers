@@ -10,37 +10,18 @@
 
 use std::sync::Arc;
 
-use sim::{
-    Act, Level, MatchConfig, MatchInit, Needs, SeatInit, Sim, Spellbook, Tables, TickInput,
-    TombstoneMask, UtilityId, WandRef,
-};
+use sim::{Act, MatchInit, Needs, Sim, Tables, TickInput};
 
 /// Runs a synthetic match for `ticks` ticks and returns `(tick, state_hash)` every `every` ticks
 /// (and after the last tick). Inputs are derived from `seed` with the sim's own stateless rng,
 /// so the trail is a pure function of `(seed, ticks, every)` and the build.
 pub fn hash_trail(seed: u64, ticks: u32, every: u32) -> Vec<(u32, u64)> {
     let every = every.max(1);
-    let book = Spellbook {
-        name: "Synthetic".into(),
-        wands: [
-            WandRef(vec![]),
-            WandRef(vec![]),
-            WandRef(vec![]),
-            WandRef(vec![]),
-        ],
-        swift: UtilityId(0),
-    };
-    let seat = SeatInit {
-        spellbook: book,
-        tombstone: TombstoneMask::SOLID,
-    };
-    let init = MatchInit {
-        seed,
-        config: MatchConfig::duel(),
-        level: Level::flat(512, 288),
-        seats: vec![seat.clone(), seat],
-    };
-    let Ok(mut sim) = Sim::new(Arc::new(Tables::minimal()), &init) else {
+    // U0: built directly. Once B2 lands the level codec this goes through `content::resolve`
+    // like every other start (tech §4.4).
+    let tables = Arc::new(Tables::minimal());
+    let init = MatchInit::duel(seed, &tables);
+    let Ok(mut sim) = Sim::new(tables, &init) else {
         return Vec::new();
     };
     let mut out = Vec::new();

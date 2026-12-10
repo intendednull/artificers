@@ -17,7 +17,12 @@
 //! track F1's.
 
 use serde::{Deserialize, Serialize};
-use sim::{MatchConfig, MatchInit, SeatId, Spellbook, TeamId, TickInput};
+use sim::{MatchConfig, SeatId, Spellbook, TeamId, TickInput};
+
+/// The start-of-match types are defined in `sim` (because `content::resolve` consumes them and
+/// `content` may not depend on `proto`, tech §1) and re-exported here as part of the wire
+/// contract. `BlobHash` is `xxh3_128` of a blob's canonical bytes; `BlobHash::of` computes it.
+pub use sim::{BlobHash, MatchStart, SeatStart};
 
 /// Bumped on any wire-format change. `Hello` carries it.
 pub const PROTO_VERSION: u16 = 1;
@@ -41,10 +46,6 @@ pub struct RoomCode(pub String);
 /// Opaque per-seat reconnect token, issued in [`ServerMsg::Welcome`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SeatToken(pub [u8; 16]);
-
-/// Content address of a blob (level, skin): `xxh3_64` of its canonical bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct BlobHash(pub u64);
 
 /// Identifies a connection within a room (for `Ephemeral` fan-out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -161,13 +162,20 @@ pub enum LobbyOp {
     AddBot(BotKind),
     /// Admin (UA `btn.lobby.kick.<idx>`).
     Kick(SeatId),
-    /// Admin: map, timers, sudden death (UA `select.lobby.*`). `teams` in it is ignored; seats
-    /// carry their teams.
+    /// Admin: mode, timers, sudden death, presets (UA `select.lobby.*`). Teams are per seat.
     SetConfig(MatchConfig),
-    /// Admin: the level, by blob hash (uploaded with `Blob`).
+    /// Admin: the level, by blob hash (uploaded with `Blob`). Resets every seat's
+    /// [`LevelAck`] to `Pending`.
     SetLevel(BlobHash),
-    /// Admin: start when everyone is ready (UA `btn.lobby.start_match`).
+    /// Admin: request the start (UA `btn.lobby.start_match`). The sequencer logs
+    /// `LogEntry::Start` only when every seat is ready **and** every seated client has sent
+    /// `BlobOk` for the current level; otherwise it refuses with [`ErrorCode::CannotStart`].
     Start,
+    /// This client decoded and validated the level blob `hash` (tech §4.4). Clears
+    /// `badge.lobby.map_syncing` once every seat has acked.
+    BlobOk(BlobHash),
+    /// This client could not decode or validate the level blob `hash`; blocks the start.
+    BlobBad(BlobHash),
 }
 
 /// Bot seat kinds (UA `btn.lobby.add_bot`, tech §4.3 seat ownership).
@@ -244,8 +252,21 @@ pub struct LobbySeat {
     pub kind: SeatKind,
     pub spellbook: Option<Spellbook>,
     pub skin: Option<BlobHash>,
+    /// Wizards this seat will control (set by the sequencer from the mode; ≥ 1).
+    pub wizards: u8,
+    /// This seat's client's verdict on the current level blob.
+    pub level_ack: LevelAck,
     /// `false` while the owning connection is gone (UA `badge.lobby.peer_dropped`).
     pub connected: bool,
+}
+
+/// A seat's acknowledgement of the lobby's current level blob (`Lobby(BlobOk | BlobBad)`).
+/// Bot seats are acked by the connection that owns them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LevelAck {
+    Pending,
+    Ok,
+    Bad,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +284,9 @@ pub enum ErrorCode {
     RoomFull,
     InProgress,
     NotAdmin,
+    /// `Start` refused: fewer than 2 seats, someone not ready, or the level not acked by all
+    /// (UA `err.lobby.cannot_start`).
+    CannotStart,
     BadToken,
     TooLarge,
     RateLimited,
@@ -273,9 +297,12 @@ pub enum ErrorCode {
 // The log
 
 /// One canonical log entry (tech §4.2). The match is `Start`, then `Input` and `Ctl` entries.
+///
+/// `Start` carries the small, content-free [`MatchStart`]; every peer turns it into a decoded
+/// `sim::MatchInit` with `content::resolve` (tech §4.4). The decoded form never travels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LogEntry {
-    Start(MatchInit),
+    Start(MatchStart),
     Input {
         seat: SeatId,
         turn: Turn,
@@ -295,12 +322,15 @@ pub enum Ctl {
     Concede(SeatId),
 }
 
-/// A replay file (`.sprp`, tech §3.6): `postcard{sim_id, MatchInit, log entries, turn hashes}`.
-/// `log` excludes the `Start` entry (its `MatchInit` is `init`).
+/// A replay file (`.sprp`, tech §3.6): `postcard{sim_id, MatchStart, referenced blobs, log
+/// entries, turn hashes}`, so a replay starts through the same `content::resolve` as a live
+/// match. `log` excludes the `Start` entry (its `MatchStart` is `start`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Replay {
     pub sim_id: u64,
-    pub init: MatchInit,
+    pub start: MatchStart,
+    /// Every blob `start` references (level, skins), in ascending hash order.
+    pub blobs: Vec<(BlobHash, Vec<u8>)>,
     pub log: Vec<LogEntry>,
     pub turn_hashes: Vec<TurnHash>,
 }
@@ -371,5 +401,33 @@ mod tests {
         let mut trailing = encode(&ClientMsg::Ping);
         trailing.push(0);
         assert_eq!(decode::<ClientMsg>(&trailing), Err(DecodeError));
+    }
+
+    /// tech §4.4: `Start` is small enough for one message even with six full seats.
+    #[test]
+    fn start_entry_fits_the_message_cap() {
+        let tables = sim::Tables::minimal();
+        let seat = SeatStart {
+            team: TeamId(0),
+            wizards: 1,
+            spellbook: sim::Spellbook {
+                name: "A twenty-char name!!".into(),
+                ..tables.default_spellbook.clone()
+            },
+            tombstone: sim::TombstoneMask::SOLID,
+            skin: Some(BlobHash(u128::MAX)),
+        };
+        let start = MatchStart {
+            seed: u64::MAX,
+            config: sim::MatchConfig::duel(),
+            level: BlobHash(u128::MAX),
+            seats: vec![seat; 6],
+        };
+        let msg = ServerMsg::Log {
+            seq: u32::MAX,
+            entry: LogEntry::Start(start),
+        };
+        let n = encode(&msg).len();
+        assert!(n < MAX_MSG as usize / 4, "{n} bytes");
     }
 }

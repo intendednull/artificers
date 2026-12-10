@@ -182,24 +182,18 @@ impl TickStats {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InitError {
     /// `w`/`h` outside the supported range, or `cells.len() != w * h`.
-    BadLevelSize {
-        w: u16,
-        h: u16,
-        cells: u32,
-    },
+    BadLevelSize { w: u16, h: u16, cells: u32 },
     /// A cell's material id is not in `Tables`.
-    UnknownMaterial {
-        mat: MatId,
-    },
-    /// `seats.len()` and `config.teams.len()` disagree, or the seat count is not 1..=6.
-    BadSeats {
-        seats: u8,
-        teams: u8,
-    },
+    UnknownMaterial { mat: MatId },
+    /// The seat count is not 1..=6.
+    BadSeats { seats: u8 },
+    /// A seat with 0 wizards, or more than `Sim::MAX_WIZARDS` in total.
+    BadWizards { total: u16 },
+    /// A spawn outside the grid, or fewer spawns than wizards.
     BadSpawns,
-    BadSpellbook {
-        seat: SeatId,
-    },
+    /// The seat's spellbook fails `validate_spellbook`. `content::resolve` substitutes the
+    /// default book first, so this means a resolve bug or a hand-built `MatchInit`.
+    BadSpellbook { seat: SeatId },
 }
 
 /// Why [`crate::Sim::restore`] refused a snapshot.

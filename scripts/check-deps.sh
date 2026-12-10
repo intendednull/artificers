@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 declare -A allowed=(
   [sim]="serde postcard xxhash-rust bitflags"
-  [content]="sim serde ron png miniz_oxide base64"
+  [content]="sim serde ron serde_json png miniz_oxide base64"
   [proto]="sim serde postcard"
   [net]="proto tokio tokio-tungstenite web-sys"
   [agent]="sim content serde serde_json"

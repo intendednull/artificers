@@ -2,17 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::TeamId;
-
 /// Everything about a match that the lobby chooses, as integers (tech §3.5).
 ///
-/// Lives in the lobby state, travels in `proto::LobbyState`, and ends up in
-/// [`crate::MatchInit::config`].
+/// Lives in the lobby state, travels in `proto::LobbyState` and [`crate::MatchStart`], and ends
+/// up in [`crate::MatchInit::config`]. Teams are per seat ([`crate::SeatStart::team`]), not here.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MatchConfig {
     pub mode: MatchMode,
-    /// Team of each seat, indexed by `SeatId.0`. Its length is the seat count.
-    pub teams: Vec<TeamId>,
     /// Starting (and maximum) HP per wizard. Quick Play default 120 (status.md).
     pub hp: u16,
     pub phase_ticks: PhaseTicks,
@@ -118,7 +114,6 @@ impl MatchConfig {
     pub fn duel() -> MatchConfig {
         MatchConfig {
             mode: MatchMode::Duel,
-            teams: vec![TeamId(0), TeamId(1)],
             hp: 120,
             phase_ticks: PhaseTicks::default(),
             sudden_death: SuddenDeath {

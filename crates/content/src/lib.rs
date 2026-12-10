@@ -12,15 +12,17 @@
 //!
 //! # Status (U0)
 //!
-//! Schema structs and the `Tables` shape are the contract. [`validate_spellbook`] is real (it is
-//! one pure function shared by the Spellforge UI, the harness and every peer). [`compile`] and
-//! the UGC codecs are track B's (B1, B2).
+//! Schema structs, the `Tables` shape and the signatures of [`compile`] and [`resolve`] are the
+//! contract. [`validate_spellbook`] is real (defined in `sim` so `Sim::new` can use it too, and
+//! re-exported here). The bodies of `compile`, `resolve` and the UGC codecs are track B's
+//! (B1, B2).
 
+mod resolve;
 pub mod schema;
-mod spellbook;
 
+pub use resolve::{Blobs, LevelRule, ResolveError, resolve};
 pub use sim::tables::{self, Tables};
-pub use spellbook::{
+pub use sim::{
     BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
     validate_spellbook,
 };

@@ -5,17 +5,20 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MatId, MatchConfig};
+use crate::{MatId, MatchConfig, TeamId};
 
 /// The input to [`crate::Sim::new`]: `(seed, config, level, seats)`. Together with `Tables`
 /// (identified by `content_hash`) and the input log it determines the whole match (tech §2.1).
+///
+/// Produced on each peer by `content::resolve` from a logged [`crate::MatchStart`]. It is about
+/// 147 KB at 512×288 and **never travels** (tech §4.4).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MatchInit {
     /// Drawn by the sequencer when the match starts (tech §4.4).
     pub seed: u64,
     pub config: MatchConfig,
     pub level: Level,
-    /// One entry per seat, indexed by `SeatId.0`; same length as `config.teams`.
+    /// One entry per seat, indexed by `SeatId.0`.
     pub seats: Vec<SeatInit>,
 }
 
@@ -56,10 +59,14 @@ impl Level {
     }
 }
 
-/// Per-seat loadout. Invalid loadouts were already replaced by the default spellbook by every
-/// peer identically (tech §4.4) before the sim sees them.
+/// One seat, decoded. Invalid loadouts were already replaced by the default spellbook by every
+/// peer identically (`content::resolve`, tech §4.4) before the sim sees them; [`crate::Sim::new`]
+/// still refuses an invalid book.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SeatInit {
+    pub team: TeamId,
+    /// Wizards this seat controls (≥ 1; at most `Sim::MAX_WIZARDS` in the match).
+    pub wizards: u8,
     pub spellbook: Spellbook,
     /// The skin's tombstone opacity mask: the only part of a skin that enters sim state,
     /// because the tombstone becomes terrain (tech §3.6).
@@ -103,3 +110,22 @@ pub struct ModuleRef {
 /// Index into `Tables::utilities` (the swift `Q` slot).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UtilityId(pub u8);
+
+impl MatchInit {
+    /// A two-seat duel on [`Level::flat`] with each seat using `tables.default_spellbook`.
+    /// For tests, the harness and stubs; real matches come from `content::resolve`.
+    pub fn duel(seed: u64, tables: &crate::Tables) -> MatchInit {
+        let seat = |team| SeatInit {
+            team: TeamId(team),
+            wizards: 1,
+            spellbook: tables.default_spellbook.clone(),
+            tombstone: TombstoneMask::SOLID,
+        };
+        MatchInit {
+            seed,
+            config: MatchConfig::duel(),
+            level: Level::flat(512, 288),
+            seats: vec![seat(0), seat(1)],
+        }
+    }
+}
