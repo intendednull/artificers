@@ -14,8 +14,12 @@ pub const WAND_MAX_MODULES: usize = 5;
 pub const WAND_MAX_PTS: u16 = 10;
 /// Complexity points per book (all four wands).
 pub const BOOK_MAX_PTS: u16 = 28;
-/// Trigger links per wand, so a cast tree has depth ≤ 3.
+/// Trigger links per wand, so a cast tree has depth ≤ 3. Not a separate validation rule: the
+/// grammar (`D t D t D`) and the slot cap already bound it, which this assertion pins. If the
+/// slot cap is raised, the build fails here and whoever raised it must decide whether a trigger
+/// limit check is needed (tech §3.4).
 pub const MAX_TRIGGERS: u8 = 2;
+const _: () = assert!((WAND_MAX_MODULES - 1) / 2 <= MAX_TRIGGERS as usize);
 
 /// Derived per-wand cost. Mana cost and cooldown are derived, never stored (tech §3.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,8 +42,7 @@ pub const fn wand_cooldown(pts: u16) -> u8 {
 
 /// Why a spellbook is invalid. `wand` is `0..=3`. UI mapping: `WandOverBudget` →
 /// `err.forge.wand_over_budget`, `BookOverBudget` → `err.forge.book_over_budget`,
-/// `MissingDelivery` → `err.forge.missing_delivery`, `TooManyTriggers` →
-/// `err.forge.trigger_depth_exceeded`.
+/// `MissingDelivery` → `err.forge.missing_delivery`, `Grammar` → `err.forge.bad_order`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpellbookError {
     /// 0 or more than 5 modules.
@@ -72,10 +75,6 @@ pub enum SpellbookError {
     Grammar {
         wand: u8,
         slot: u8,
-    },
-    TooManyTriggers {
-        wand: u8,
-        triggers: u8,
     },
     UnknownUtility,
 }
@@ -139,12 +138,6 @@ pub fn validate_spellbook(
         }
         if before_delivery {
             errors.push(SpellbookError::MissingDelivery { wand: wi });
-        }
-        if cost.triggers > MAX_TRIGGERS {
-            errors.push(SpellbookError::TooManyTriggers {
-                wand: wi,
-                triggers: cost.triggers,
-            });
         }
         if cost.pts > WAND_MAX_PTS {
             errors.push(SpellbookError::WandOverBudget {
@@ -294,8 +287,6 @@ mod tests {
     }
 
     /// Three 9-point wands and a 2-point wand are each legal but sum to 29.
-    /// (A third trigger needs 7 slots, so `TooManyTriggers` is unreachable within 5 slots; the
-    /// check stays for safety.)
     #[test]
     fn rejects_book_over_budget() {
         let nine = wand(&[BIG, MODIFIER, MODIFIER, DELIVERY]);

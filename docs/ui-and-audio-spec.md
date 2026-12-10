@@ -301,7 +301,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 | `select.forge.mat_param` | Sub-Picker | — | Appears when selecting `AlchemicalFlask`, `MaterialBrush`, or `MaterialTrail` — chooses the bound material (`Oil`, `Acid`, `Water`, `Gunpowder`, `Slime`, `ArcaneFlux`, `HexOoze`, etc.) | — |
 | `meter.forge.wand_budget` | Gauge | — | Displays `X / 10` Complexity Points for active Wand | Turns crimson & sets `err.forge.wand_over_budget` if `> 10` |
 | `meter.forge.book_budget` | Gauge | — | Displays `Y / 28` Complexity Points across all 4 Wands | Turns crimson & sets `err.forge.book_over_budget` if `> 28` |
-| `readout.forge.wand_stats` | Readout | — | Live calculated **Mana Cost**, **Cooldown (0–3 turns)**, **Trigger Depth (0–2)**, and **Overcast Risk** | Flags `err.forge.missing_delivery`, `err.forge.bad_order` (modules in invalid grammar order), or `err.forge.trigger_depth_exceeded` |
+| `readout.forge.wand_stats` | Readout | — | Live calculated **Mana Cost**, **Cooldown (0–3 turns)**, **Trigger Depth (0–2)**, and **Overcast Risk** | Flags `err.forge.missing_delivery` or `err.forge.bad_order` (modules in invalid grammar order; the grammar and 5-slot cap already bound triggers to 2) |
 | `canvas.forge.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox containing Stone floor, Wood crate, Water pool, and a dummy target! Click anywhere inside to test-fire the active Wand immediately! | Disabled when active Wand has validation errors |
 | `btn.forge.testbox_reset` | Button | `R` | Resets the testbox arena cleanly | — |
 | `btn.forge.export` | Button | — | Opens `modal.share_code` with compressed Spellbook code + Copy button | Blocked if Spellbook invalid |
