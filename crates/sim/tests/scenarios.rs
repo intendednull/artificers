@@ -1163,3 +1163,140 @@ fn capped_contact_damage_stops_at_the_cap_each_turn() {
     assert!(wiz(&sim, 1).alive);
     assert_eq!(wiz(&sim, 0).hp, 80, "20 more in seat 1's turn");
 }
+
+/// P3c (Fable's review of `contact_wizards`): a capped hazard whose per-turn cap is spent no
+/// longer hides an uncapped one touched at the same time. Wizard 0 stands across a capped
+/// 6 HP/s plate (Ember-like) and an uncapped 4 HP/s one (Acid-like): after 20 from the capped
+/// plate, the uncapped one keeps hurting it.
+#[test]
+fn a_spent_contact_cap_does_not_hide_an_uncapped_hazard() {
+    const EMBER: MatId = MatId(1); // Bedrock, made a capped 6 HP/s plate
+    const ACID: MatId = MatId(2); // Stone, made an uncapped 4 HP/s plate
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(EMBER.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: Some(20),
+    });
+    t.materials[usize::from(ACID.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 4,
+        kind: DamageKind::Corrode,
+        turn_cap: None,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    // Wizard 0's feet span x 96..=103: the left half on Ember (the floor), the right on Acid.
+    set(&mut lv, 100, 287, 110, 287, ACID);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(120, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Seat 0's whole turn (5 s Action, timed out). Ember alone would stop at 20 after 3.3 s;
+    // Acid's 4 HP/s keeps going for the rest of it.
+    let ev = run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)),
+    );
+    let by = |want: DamageKind| -> u32 {
+        ev.iter()
+            .filter_map(|e| match *e {
+                SimEvent::Damage {
+                    wizard: WizardId(0),
+                    amount,
+                    kind,
+                    ..
+                } if kind == want => Some(u32::from(amount)),
+                _ => None,
+            })
+            .sum()
+    };
+    assert_eq!(by(DamageKind::Burn), 20, "the capped plate stops at its cap");
+    assert!(
+        by(DamageKind::Corrode) >= 4,
+        "the uncapped plate keeps hurting once the cap is spent: {} Corrode, {} HP",
+        by(DamageKind::Corrode),
+        wiz(&sim, 0).hp
+    );
+}
+
+/// P3c (Fable's review): contact damage is scaled by statuses per second, not per tick. Each
+/// tick deals 0 or 1 HP, so scaling that integer made a Wet wizard (−50% Burn) immune to every
+/// Burn contact. A Wet wizard in a 30 HP/s Burn pool loses about 15 HP/s; an Oiled one (+100%)
+/// about 60 HP/s.
+#[test]
+fn wet_halves_and_oiled_doubles_contact_burn() {
+    const WET_LAVA: MatId = MatId(2); // Stone: 30 HP/s Burn that also keeps a Wet coat on
+    const OILY_LAVA: MatId = MatId(3); // Dirt: 30 HP/s Burn that keeps an Oiled coat on
+    let mut t = (*tables()).clone();
+    let pct = |kind, pct| sim::tables::StatusMod::DamageTakenPct { kind, pct };
+    t.statuses = vec![
+        sim::tables::StatusProps {
+            kind: StatusKind::Wet,
+            threshold: 30,
+            duration_turns: 2,
+            modifiers: vec![pct(DamageKind::Burn, -50), pct(DamageKind::Shock, 100)],
+        },
+        sim::tables::StatusProps {
+            kind: StatusKind::Oiled,
+            threshold: 30,
+            duration_turns: 3,
+            modifiers: vec![pct(DamageKind::Burn, 100)],
+        },
+    ];
+    let lava = Some(sim::tables::ContactDamage {
+        hp_per_second: 30,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    t.materials[usize::from(WET_LAVA.0)].contact_damage = lava;
+    t.materials[usize::from(WET_LAVA.0)].stain = Some(StainProps {
+        kind: StatusKind::Wet,
+        rate: 10,
+    });
+    t.materials[usize::from(OILY_LAVA.0)].contact_damage = lava;
+    t.materials[usize::from(OILY_LAVA.0)].stain = Some(StainProps {
+        kind: StatusKind::Oiled,
+        rate: 10,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    set(&mut lv, 80, 287, 120, 287, WET_LAVA);
+    set(&mut lv, 380, 287, 420, 287, OILY_LAVA);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(200, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Two seconds standing still.
+    let mut n = 0;
+    run(
+        &mut sim,
+        120,
+        |_| TickInput::default(),
+        |_, _| {
+            n += 1;
+            n >= 120
+        },
+    );
+    let wet = 200 - wiz(&sim, 0).hp;
+    let oiled = 200 - wiz(&sim, 1).hp;
+    assert!((26..=34).contains(&wet), "Wet: ~15 HP/s, lost {wet} in 2 s");
+    assert!((112..=122).contains(&oiled), "Oiled: ~60 HP/s, lost {oiled} in 2 s");
+}

@@ -674,6 +674,14 @@ impl Sim {
                 continue;
             }
             let mut rates = [0u8; STATUS_KINDS];
+            // A capped material whose per-turn cap is spent counts as rate 0, so the best
+            // remaining hazard applies (P3c). A sandbox has no turns, so no cap there.
+            let capped = self.state.turn.phase != TurnPhase::Sandbox;
+            let spent = w.capped_contact;
+            let rate = |cd: crate::tables::ContactDamage| match cd.turn_cap {
+                Some(c) if capped && spent >= c => 0,
+                _ => cd.hp_per_second,
+            };
             let mut hps = 0u16;
             let mut kind = DamageKind::Burn;
             let mut cap = None;
@@ -687,23 +695,19 @@ impl Sim {
                     let c = self.state.cells[self.idx(x as u16, y as u16)];
                     let mut touch = |m: MatId| {
                         if let Some(p) = t.mat(m) {
+                            if let Some(s) = p.stain {
+                                let k = s.kind as usize;
+                                rates[k] = rates[k].max(s.rate);
+                            }
                             if let Some(cd) = p.contact_damage
-                                && cd.hp_per_second > hps
+                                && rate(cd) > hps
                             {
                                 cause = if m == tide_mat && y >= tide_top {
                                     DamageCause::Tide
                                 } else {
                                     DamageCause::Contact { mat: m }
                                 };
-                            }
-                            if let Some(s) = p.stain {
-                                let k = s.kind as usize;
-                                rates[k] = rates[k].max(s.rate);
-                            }
-                            if let Some(cd) = p.contact_damage
-                                && cd.hp_per_second > hps
-                            {
-                                hps = cd.hp_per_second;
+                                hps = rate(cd);
                                 kind = cd.kind;
                                 cap = cd.turn_cap;
                             }
@@ -735,19 +739,19 @@ impl Sim {
                 w.fall_top = ny;
             }
             if hps > 0 {
-                w.contact_acc = w.contact_acc.saturating_add(hps);
-                let dmg = w.contact_acc / 60;
+                // Statuses scale the rate, not the per-tick damage (0 or 1 HP at ≤ 60 HP/s,
+                // which a −50% would round to nothing) (P3c).
+                let scaled = status::scaled(&t, &w, hps, kind);
+                w.contact_acc = w.contact_acc.saturating_add(scaled);
+                let mut dmg = w.contact_acc / 60;
                 w.contact_acc %= 60;
-                // Capped per turn (Fire, Ember); the cap counts damage actually dealt. A
-                // sandbox has no turns to reset it, so it is uncapped there.
-                if let Some(cap) = cap.filter(|_| self.state.turn.phase != TurnPhase::Sandbox) {
-                    let left = cap.saturating_sub(w.capped_contact);
-                    let dmg = status::scaled(&t, &w, dmg, kind).min(left);
+                // Capped per turn (Fire, Ember); the cap counts damage actually dealt, after
+                // scaling. A sandbox has no turns to reset it, so it is uncapped there.
+                if let Some(cap) = cap.filter(|_| capped) {
+                    dmg = dmg.min(cap.saturating_sub(w.capped_contact));
                     w.capped_contact = w.capped_contact.saturating_add(dmg);
-                    status::deal(&mut w, dmg, kind, cause, None, out);
-                } else {
-                    status::hurt(&t, &mut w, dmg, kind, cause, None, out);
                 }
+                status::deal(&mut w, dmg, kind, cause, None, out);
             } else {
                 w.contact_acc = 0;
             }
