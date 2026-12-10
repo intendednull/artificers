@@ -202,6 +202,13 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   Easy bot repeats shots by design; greedy move_to runs out of fuel on long climbs.
 - **Release wasm is 44.8 MB raw / 11.4 MB gzip at c321717** (T1 measured 26 MB / 4.5 MB earlier): check
   wasm-opt actually runs in `trunk build --release` and whether something regressed, before any deploy.
+- **Integration 2 running** (Claude Opus medium, spawned 2026-12-10 ~15:15):
+  - **I2a** `a595fcd5-2c24-45cd-a380-f9fe2833061a` (`../spellpaint-p1`, branch `i2a-relay-rooms`, warm Bevy
+    target): client relay rooms via WsWeb (create/join/lobby/match/reconnect), real-relay Suite B, two-page e2e.
+  - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): phase 1 `net::RtcWeb`
+    + browser P2P host (copy-paste signaling, star), two-page proof; phase 2 client wiring after I2a merges.
+  - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10` (`../spellpaint-i2c`, `i2c-sp-join`): LlmHarness claim token,
+    `sp join` seat over the relay, relay e2e with reconnect + load flake, local Docker relay if available.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
