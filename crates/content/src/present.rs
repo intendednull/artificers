@@ -69,6 +69,77 @@ pub struct RenderConsts {
     /// Backdrop colours (zenith, mid structures, horizon), `#RRGGBB`.
     #[serde(default)]
     pub backdrop: Option<BackdropColors>,
+    /// C3 light pass and post tunables. `None`: the client's built-in defaults.
+    #[serde(default)]
+    pub lighting: Option<Lighting>,
+    /// C3 impact juice tunables (CD §5.4). `None`: the client's built-in defaults.
+    #[serde(default)]
+    pub juice: Option<Juice>,
+}
+
+/// Light pass and post (CD §5.1, UA §1.3; Neon's C3 list). Radii are in sim pixels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lighting {
+    /// How strongly the light buffer brightens the surfaces it falls on (multiplies albedo).
+    pub gain: f32,
+    /// Flicker depth on `Flicker` materials, ± percent.
+    pub flicker_pct: u8,
+    /// Sprite lights: `(radius, strength)`.
+    pub wand_tip: (u8, f32),
+    pub eyes: (u8, f32),
+    /// Projectiles: `(min radius, max radius, strength)`.
+    pub projectile: (u8, u8, f32),
+    /// Explosion flash radius `(min, max)`, scaled by blast radius.
+    pub explosion: (u8, u8),
+    /// Explosion flash decay, frames at 60 Hz.
+    pub explosion_frames: u8,
+    /// Reduced-flash setting: cap on explosion/lightning light strength.
+    pub reduced_flash_max: f32,
+    /// Vignette ramp `(start, end)` as percent of the half-diagonal.
+    pub vignette_radius_pct: (u8, u8),
+}
+
+/// Impact juice (CD §5.4; Neon's C3 list). Presentation only: never feeds the sim.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Juice {
+    /// Trauma lost per second.
+    pub trauma_decay: f32,
+    /// Shake offset at trauma 1 (offset = trauma² × this), sim pixels.
+    pub shake_px: f32,
+    /// Trauma added per event.
+    pub kick_impact: f32,
+    pub kick_bomb: f32,
+    pub kick_chain: f32,
+    pub kick_knockout: f32,
+    pub kick_sudden_death: f32,
+    /// Blasts at least this radius count as a bomb (otherwise a chain blast).
+    pub bomb_radius: u8,
+    /// Render-side hitstop, ms: `(heavy blast / conduct / overcast, knockout / multi-kill)`.
+    pub hitstop_ms: (u8, u8),
+    pub particle_cap: u16,
+    /// Blast embers `(min, max)` and their colour ramp over life.
+    pub embers: (u8, u8),
+    pub ember_ramp: Vec<String>,
+    /// Damage numbers: glyph height (sim px), rise (sim px), lifetime and DoT batching (ms).
+    pub number_px: u8,
+    pub number_rise_px: u8,
+    pub number_ms: u16,
+    pub number_batch_ms: u16,
+    /// Number colour by damage kind (`Impact`, `Blast`, `Burn`, `Corrode`, `Shock`, `Choke`,
+    /// `Backfire`, `Fall`, `Self`), `#RRGGBB`.
+    pub number_colors: Vec<(String, String)>,
+    /// Callout banners: glyph height (screen px), lifetime (ms), colours (normal, self-inflicted).
+    pub callout_px: u8,
+    pub callout_ms: u16,
+    pub callout_colors: (String, String),
+    /// Turn damage that earns `ALCHEMICAL MASTERPIECE!` through a chain.
+    pub masterpiece_dmg: u16,
+    /// Aim arc: length (ms of flight), a dot every N ticks, colour, Overcast colour, scatter °.
+    pub arc_ms: u16,
+    pub arc_every: u8,
+    pub arc_color: String,
+    pub arc_overcast_color: String,
+    pub arc_scatter_deg: u8,
 }
 
 /// A warm gaslamp top rim (UA §1.3) for wood-and-earth materials.
@@ -100,6 +171,22 @@ pub struct Rain {
     /// Slant, degrees from vertical.
     pub angle_deg: f32,
     pub color: String,
+    pub alpha_pct: u8,
+    /// Extra slant per unit of wind, up to `±wind_deg` at full wind.
+    #[serde(default)]
+    pub wind_deg: f32,
+    /// Streak layers, front to back. Empty: one layer at `alpha_pct`.
+    #[serde(default)]
+    pub layers: Vec<RainLayer>,
+    /// Splash ticks on exposed roofs, percent alpha. 0 = off.
+    #[serde(default)]
+    pub splash_pct: u8,
+}
+
+/// One rain layer: streak length range (px) and alpha.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RainLayer {
+    pub len: (u8, u8),
     pub alpha_pct: u8,
 }
 
