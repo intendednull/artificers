@@ -32,7 +32,7 @@ PM-maintained. Newest state at the top of each section.
 | G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged 2be1431** (handoff: `docs/handoff/g2-webaudio.md`) |
 | A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | **merged** (handoff: `docs/handoff/a4-sim-fixes.md`), SIM_VERSION 5 |
 | **Integration 1** local playable (Claude Opus medium) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | **merged 41a70dc** (handoff: `docs/handoff/int1-local-playable.md`) |
-| E2 LLM seats + turn-file playtest CLI | `766ed9df-36af-4c83-8796-395fbfb346e9` | `../spellpaint-e2` / `e2-llm-seats` |
+| E2 LLM seats + turn-file playtest CLI | `766ed9df-36af-4c83-8796-395fbfb346e9` | **merged** (handoff: `docs/handoff/e2-llm-seats.md`; runbook `docs/playtest/llm-playtest.md`) |
 | T1 toolchain (musl, wss) + deploy package verified locally (no Fly) | `10e3bead-32b7-44e0-949e-6ce865ee65ef` | `../spellpaint-t1` / `t1-toolchain-deploy` |
 | P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | `../spellpaint-p1` / `p1-trail-polish` (warm Bevy; was int1) |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
@@ -134,6 +134,11 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   approved (hover hint backlog); banner = whose turn, `hud.phase` = phase label; A4 feel defaults approved
   (rise-through-rock only when genuinely entombed). Nits → P1: wand dock shows wand names, hide raw retreat
   ms, caption contrast.
+- **E2 findings:** (Neon, map) on drowned_apothecary the duel spawns have no line of fire to each other —
+  ceiling-to-floor pillars and posts around the central block leave only an ~8 px corridor (likely why
+  Tactical mirrors draw). (E/agent) a failed move_to still fires the queued cast from wherever the wizard
+  ended up (point-blank wall hit −15); hover reports "ok" when it barely moved → add a cast `only_if_moved`
+  option or a self-blast guard. Limits: `sp match` is duels only; no DIR lock.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
