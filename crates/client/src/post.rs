@@ -29,6 +29,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{Material2d, Material2dPlugin};
+use content::present::{Lighting, RenderConsts};
 use content::schema::ContentSet;
 use sim::Phase;
 
@@ -42,11 +43,7 @@ use crate::world_render::CellTexture;
 /// Extra cells of light buffer around the world target on each side.
 pub const MARGIN: u32 = 32;
 /// Max cosmetic point lights per frame (uniform array size).
-pub const MAX_LIGHTS: usize = 24;
-/// Light buffer encoding: stored = light / LIGHT_RANGE.
-const LIGHT_RANGE: f32 = 2.0;
-/// Composite: how strongly light multiplies the lit albedo (terrain near lava turns warm).
-const LIGHT_GAIN: f32 = 2.2;
+pub const MAX_LIGHTS: usize = 32;
 
 const EMIT_LAYER: usize = 28;
 const BLUR_H_LAYER: usize = 29;
@@ -72,6 +69,8 @@ pub struct EmitParams {
     pub origin: Vec4,
     /// xy grid size, z/w flicker Hz range.
     pub grid: Vec4,
+    /// x flicker depth (fraction).
+    pub misc: Vec4,
     /// xyz pos (cells) + radius, then linear colour, per light.
     pub lights: [Vec4; MAX_LIGHTS * 2],
 }
@@ -122,9 +121,15 @@ pub struct PostParams {
     pub grid: Vec4,
     /// x light gain, y bloom strength, z vignette, w grain.
     pub shade: Vec4,
-    /// x drop chance per lane cycle, y speed (cells/s), z slant (tan), w alpha.
+    /// x drop chance per lane cycle (whole rain), y speed (cells/s), z slant (tan, with
+    /// wind), w splash alpha.
     pub rain: Vec4,
     pub rain_color: Vec4,
+    /// Front and back rain layers: x min length, y max length, z alpha, w share of the drops.
+    pub rain_fg: Vec4,
+    pub rain_bg: Vec4,
+    /// x/y vignette ramp start/end (fraction of the half-diagonal).
+    pub vignette: Vec4,
 }
 
 impl PostParams {
@@ -155,6 +160,21 @@ impl Material2d for PostMaterial {
 
 fn shader(path: std::path::PathBuf) -> ShaderRef {
     ShaderRef::Path(AssetPath::from_path_buf(path).with_source("embedded"))
+}
+
+/// `render.ron` `lighting`, or the values Neon set for C3 when the block is absent.
+pub fn lighting(r: &RenderConsts) -> Lighting {
+    r.lighting.clone().unwrap_or(Lighting {
+        gain: 2.2,
+        flicker_pct: 8,
+        wand_tip: (10, 0.55),
+        eyes: (4, 0.35),
+        projectile: (12, 18, 0.85),
+        explosion: (36, 48),
+        explosion_frames: 10,
+        reduced_flash_max: 0.45,
+        vignette_radius_pct: (65, 100),
+    })
 }
 
 /// Which materials stop rain (solids, powders, liquids), by id.
@@ -280,6 +300,7 @@ fn setup(
         params: EmitParams {
             origin: Vec4::new(0.0, 0.0, ds, 0.0),
             grid,
+            misc: Vec4::new(f32::from(lighting(r).flicker_pct) / 100.0, 0.0, 0.0, 0.0),
             lights: [Vec4::ZERO; MAX_LIGHTS * 2],
         },
     });
@@ -329,8 +350,31 @@ fn setup(
     let chance = (f32::from(rain.density) / 100.0) * 64.0 / rain.speed.max(1.0);
     let mut rain_color = hex_linear(&rain.color);
     rain_color.w = f32::from(rain.alpha_pct) / 100.0;
+    let layer = |i: usize, share: f32| {
+        rain.layers.get(i).map_or(Vec4::ZERO, |l| {
+            Vec4::new(
+                f32::from(l.len.0),
+                f32::from(l.len.1.max(l.len.0)),
+                f32::from(l.alpha_pct) / 100.0,
+                share,
+            )
+        })
+    };
+    let (rain_fg, rain_bg) = if rain.layers.is_empty() {
+        (Vec4::new(5.0, 5.0, rain_color.w, 1.0), Vec4::ZERO)
+    } else if rain.layers.len() == 1 {
+        (layer(0, 1.0), Vec4::ZERO)
+    } else {
+        (layer(0, 0.4), layer(1, 0.6))
+    };
+    let lit = lighting(r);
     let post = posts.add(PostMaterial {
-        world: images.add(Image::new_target_texture(2, 2, TextureFormat::Rgba8UnormSrgb, None)),
+        world: images.add(Image::new_target_texture(
+            2,
+            2,
+            TextureFormat::Rgba8UnormSrgb,
+            None,
+        )),
         light: c.clone(),
         skyline: skyline_img.clone(),
         params: PostParams {
@@ -338,7 +382,7 @@ fn setup(
             light: Vec4::new(MARGIN as f32, ds, 2.0, 2.0),
             grid: Vec4::new(f32::from(gw), f32::from(gh), feats as f32, 0.0),
             shade: Vec4::new(
-                LIGHT_GAIN,
+                lit.gain,
                 r.bloom_strength,
                 f32::from(r.vignette_pct) / 100.0,
                 f32::from(r.grain_pct) / 100.0,
@@ -347,9 +391,17 @@ fn setup(
                 chance.min(1.0),
                 rain.speed,
                 rain.angle_deg.to_radians().tan(),
-                0.0,
+                f32::from(rain.splash_pct) / 100.0,
             ),
             rain_color,
+            rain_fg,
+            rain_bg,
+            vignette: Vec4::new(
+                f32::from(lit.vignette_radius_pct.0) / 100.0,
+                f32::from(lit.vignette_radius_pct.1.max(lit.vignette_radius_pct.0 + 1)) / 100.0,
+                0.0,
+                0.0,
+            ),
         },
     });
 
@@ -402,6 +454,7 @@ fn setup(
 fn update(
     mut post: ResMut<Post>,
     cfg: Res<Config>,
+    data: Res<GameData>,
     rig: Res<CameraRig>,
     actors: Res<Actors>,
     source: Res<WorldSource>,
@@ -412,7 +465,10 @@ fn update(
     mut posts: ResMut<Assets<PostMaterial>>,
     world_cam: Query<(&Transform, &RenderTarget), With<WorldCamera>>,
     blit: Query<(&Transform, &Sprite), (With<WorldBlit>, Without<Composite>)>,
-    mut composite: Query<&mut Transform, (With<Composite>, Without<WorldBlit>, Without<WorldCamera>)>,
+    mut composite: Query<
+        &mut Transform,
+        (With<Composite>, Without<WorldBlit>, Without<WorldCamera>),
+    >,
     mut pass_cams: Query<(&PassCamera, &mut RenderTarget), Without<WorldCamera>>,
 ) {
     let post = &mut *post;
@@ -518,6 +574,10 @@ fn update(
         m.params.target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
         m.params.light.z = lsize.x as f32;
         m.params.light.w = lsize.y as f32;
+        // Wind leans the rain up to ±wind_deg.
+        let rain = &data.present.render.rain;
+        let wind = f32::from(actors.turn.map_or(0, |t| t.wind)) / 100.0;
+        m.params.rain.z = (rain.angle_deg + wind * rain.wind_deg).to_radians().tan();
     }
 }
 

@@ -205,6 +205,8 @@ fn tick_world(
                         SimEvent::InputRejected { .. }
                             | SimEvent::PhaseChanged { .. }
                             | SimEvent::Cast { .. }
+                            | SimEvent::Explosion { .. }
+                            | SimEvent::Knockout { .. }
                     ) {
                         info!("sim t{}: {e:?}", sim.tick_count());
                     }

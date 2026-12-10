@@ -5,12 +5,13 @@
 
 import bevy_sprite_render::mesh2d::{vertex_output::VertexOutput, view_bindings::globals};
 
-const MAX_LIGHTS: u32 = 24u;
+const MAX_LIGHTS: u32 = 32u;
 
 struct EmitParams {
     origin: vec4<f32>,   // xy cell of texel (0,0), z downsample, w light count
     grid: vec4<f32>,     // xy grid size, zw flicker Hz range
-    lights: array<vec4<f32>, 48>,
+    misc: vec4<f32>,     // x flicker depth (fraction)
+    lights: array<vec4<f32>, 64>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var cells: texture_2d<u32>;
@@ -20,6 +21,7 @@ struct EmitParams {
 const BURNING: u32 = 2u;
 const CHARGED: u32 = 4u;
 const ANIM_FLICKER: u32 = 1u;
+const TOP_CRUST: u32 = 2u;
 const FIRE_GLOW: vec3<f32> = vec3(1.0, 0.262, 0.018);   // #FF8C24 linear
 const ARC_GLOW: vec3<f32> = vec3(0.205, 0.888, 1.0);    // #7DF2FF linear
 
@@ -56,10 +58,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             var e = p.b;
             if (e > 0.0) {
                 var glow = srgb_to_linear(textureLoad(lut, vec2<i32>(i32(cell.r), 6), 0).rgb);
-                if (u32(round(p.a * 255.0)) == ANIM_FLICKER) {
-                    // Gaslamp flicker: per 8×8-cell patch, a rate in the flicker_hz range.
+                let top = u32(round(textureLoad(lut, vec2<i32>(i32(cell.r), 5), 0).b * 255.0));
+                if (u32(round(p.a * 255.0)) == ANIM_FLICKER || top == TOP_CRUST) {
+                    // Fire/Ember/Lava flicker: per 8×8-cell patch, a rate in the flicker_hz
+                    // range, ± flicker depth. Time-only: deterministic per frame.
                     let hz = mix(params.grid.z, params.grid.w, hash2(c.x >> 3, c.y >> 3));
-                    e *= 0.8 + 0.2 * sin(t * hz * 6.2832 + hash2(c.y >> 3, c.x >> 3) * 6.2832);
+                    let ph = hash2(c.y >> 3, c.x >> 3) * 6.2832;
+                    e *= 1.0 + params.misc.x * sin(t * hz * 6.2832 + ph);
                 }
                 sum += glow * e;
             }

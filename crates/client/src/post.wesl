@@ -5,12 +5,15 @@
 import bevy_sprite_render::mesh2d::{vertex_output::VertexOutput, view_bindings::{globals, view}};
 
 struct PostParams {
-    target: vec4<f32>,      // xy target size (cells), zw grid cell of texel (0,0)
+    frame_rect: vec4<f32>,      // xy target size (cells), zw grid cell of texel (0,0)
     light: vec4<f32>,       // x margin (cells), y downsample, zw light buffer size
     grid: vec4<f32>,        // xy grid size, z feature bits
     shade: vec4<f32>,       // x light gain, y bloom strength, z vignette, w grain
-    rain: vec4<f32>,        // x drop chance per lane cycle, y speed cells/s, z slant (tan)
-    rain_color: vec4<f32>,  // linear rgb, a = alpha
+    rain: vec4<f32>,        // x drop chance per lane cycle, y speed cells/s, z slant (tan), w splash alpha
+    rain_color: vec4<f32>,  // linear rgb
+    rain_fg: vec4<f32>,     // x/y streak length range, z alpha, w share of the drops
+    rain_bg: vec4<f32>,
+    vignette: vec4<f32>,    // x/y ramp start/end, fraction of the half-diagonal
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var world: texture_2d<f32>;
@@ -24,9 +27,8 @@ const F_RAIN: u32 = 2u;
 const F_VIGNETTE: u32 = 4u;
 const F_GRAIN: u32 = 8u;
 const LIGHT_RANGE: f32 = 2.0;
-// Rain lane cycle length (cells) and drop length.
+// Rain lane cycle length (cells).
 const RAIN_PERIOD: f32 = 64.0;
-const RAIN_LEN: f32 = 5.0;
 
 fn hash2(x: i32, y: i32) -> f32 {
     var h = u32(x) * 747796405u + u32(y) * 2891336453u + 1442695041u;
@@ -40,39 +42,51 @@ fn sky_at(x: i32) -> i32 {
     return i32(v.r | (v.g << 8u));
 }
 
-// Rain intensity 0..1 at grid cell c.
+// One rain layer's alpha at grid cell c. `seed` decorrelates layers; `spd_k` slows the back one.
+fn rain_layer(c: vec2<i32>, t: f32, layer: vec4<f32>, seed: i32, spd_k: f32) -> f32 {
+    if (layer.z <= 0.0) {
+        return 0.0;
+    }
+    // Sheared lanes: a drop keeps its lane while falling, so it travels diagonally.
+    let lane = i32(floor(f32(c.x) - f32(c.y) * params.rain.z));
+    let h0 = hash2(lane, 17 + seed);
+    let spd = params.rain.y * spd_k * (0.85 + 0.3 * hash2(lane, 31 + seed));
+    let u = f32(c.y) - t * spd + h0 * RAIN_PERIOD;
+    let k = floor(u / RAIN_PERIOD);
+    let fr = u - k * RAIN_PERIOD;
+    let len = mix(layer.x, layer.y, hash2(lane + seed, i32(k)));
+    // Each drop slot is filled with the layer's share of the configured density.
+    if (fr >= len || hash2(lane * 3 + seed, i32(k)) >= params.rain.x * layer.w) {
+        return 0.0;
+    }
+    // Brightest at the leading (lowest) end.
+    return layer.z * (0.45 + 0.55 * (fr / len));
+}
+
+// Rain alpha at grid cell c: open sky only (above the column's first solid/liquid).
 fn rain_at(c: vec2<i32>, t: f32) -> f32 {
     let grid = vec2<i32>(params.grid.xy);
     if (any(c < vec2(0)) || any(c >= grid)) {
         return 0.0;
     }
     let roof = sky_at(c.x);
-    if (c.y > roof) {
+    if (c.y >= roof) {
         return 0.0;
     }
-    if (c.y == roof - 1 || c.y == roof) {
-        // Splash flecks where rain meets the roofline.
-        let s = hash2(c.x, i32(floor(t * 14.0)));
-        return select(0.0, 0.7, s < params.rain.x * 0.35 && c.y == roof - 1);
+    if (c.y == roof - 1) {
+        // 1 px splash ticks on exposed roofs, held ~2–3 frames (24 Hz).
+        let s = hash2(c.x, i32(floor(t * 24.0)));
+        return select(0.0, params.rain.w, s < params.rain.x * 0.5);
     }
-    // Sheared lanes: a drop keeps its lane while falling, so it travels diagonally.
-    let lane = i32(floor(f32(c.x) - f32(c.y) * params.rain.z));
-    let h0 = hash2(lane, 17);
-    let spd = params.rain.y * (0.85 + 0.3 * hash2(lane, 31));
-    let u = f32(c.y) - t * spd + h0 * RAIN_PERIOD;
-    let k = floor(u / RAIN_PERIOD);
-    let fr = u - k * RAIN_PERIOD;
-    if (fr >= RAIN_LEN || hash2(lane, i32(k)) >= params.rain.x) {
-        return 0.0;
-    }
-    // Brightest at the leading (lowest) end.
-    return 0.35 + 0.65 * (fr / RAIN_LEN);
+    let fg = rain_layer(c, t, params.rain_fg, 0, 1.0);
+    let bg = rain_layer(c, t, params.rain_bg, 101, 0.75);
+    return max(fg, bg);
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let feats = u32(params.grid.z);
-    let size = params.target.xy;
+    let size = params.frame_rect.xy;
     let p = vec2<i32>(clamp(floor(in.uv * size), vec2(0.0), size - vec2(1.0)));
     let base = textureLoad(world, p, 0).rgb;
     var col = base;
@@ -82,19 +96,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let ds = params.light.y;
         let luv = (vec2<f32>(p) + vec2(0.5) + vec2(params.light.x)) / (params.light.zw * ds);
         let l = textureSample(light, light_sampler, luv).rgb * LIGHT_RANGE;
-        col = base + base * l * params.shade.x + l * l * params.shade.y * 0.6;
+        col = base + base * l * params.shade.x + l * params.shade.y * 0.5;
     }
 
-    let cell = vec2<i32>(params.target.zw) + p;
+    let cell = vec2<i32>(params.frame_rect.zw) + p;
     if ((feats & F_RAIN) != 0u) {
-        let r = rain_at(cell, t);
-        col = mix(col, params.rain_color.rgb, r * params.rain_color.a);
+        col = mix(col, params.rain_color.rgb, rain_at(cell, t));
     }
 
     if ((feats & F_VIGNETTE) != 0u) {
         let q = (in.position.xy - view.viewport.xy) / view.viewport.zw * 2.0 - vec2(1.0);
-        let v = smoothstep(0.35, 1.45, length(q * vec2(1.0, 0.85)));
-        col *= 1.0 - params.shade.z * v * 1.6;
+        let v = smoothstep(params.vignette.x, params.vignette.y, length(q) * 0.70711);
+        col *= 1.0 - params.shade.z * v;
     }
 
     if ((feats & F_GRAIN) != 0u) {
