@@ -34,6 +34,7 @@ PM-maintained. Newest state at the top of each section.
 | **Integration 1** local playable (Claude Opus medium) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | **merged 41a70dc** (handoff: `docs/handoff/int1-local-playable.md`) |
 | E2 LLM seats + turn-file playtest CLI | `766ed9df-36af-4c83-8796-395fbfb346e9` | `../spellpaint-e2` / `e2-llm-seats` |
 | T1 toolchain (musl, wss) + deploy package verified locally (no Fly) | `10e3bead-32b7-44e0-949e-6ce865ee65ef` | `../spellpaint-t1` / `t1-toolchain-deploy` |
+| P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | `../spellpaint-p1` / `p1-trail-polish` (warm Bevy; was int1) |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -127,6 +128,12 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   Browser suites A–E run on D1 stub services (real catalog lacks stub modules); only tests/ui/real/ runs real.
 - **QA tooling finding:** Paseo browser tabs are background tabs and never paint, so Bevy doesn't run there:
   LLM playtests can't use Paseo browser tools. Use headless Chromium (scripts/web-bench.mjs) or the `sp` CLI.
+- **Neon Integration 1 review (GO — prototype verified, 2026-12-10):** high-priority bug before fun/LLM
+  playtests: Ember Dart's fire trail sets its caster Burning (bot lost both scripted duels to self-burn) →
+  P1. Rulings: callout 1.8 s kept; "Heaviest Hand"/"Cold Feet" kept + add "Own Worst Enemy"; Add-cycle labels
+  approved (hover hint backlog); banner = whose turn, `hud.phase` = phase label; A4 feel defaults approved
+  (rise-through-rock only when genuinely entombed). Nits → P1: wand dock shows wand names, hide raw retreat
+  ms, caption contrast.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
