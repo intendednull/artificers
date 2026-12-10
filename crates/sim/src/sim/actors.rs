@@ -13,7 +13,7 @@ use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
     DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase, Px, STATUS_KINDS, SeatId, SimEvent,
-    Tables, WIZARD_H, WIZARD_W, WizardId,
+    Tables, TurnPhase, WIZARD_H, WIZARD_W, WizardId,
 };
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
@@ -106,6 +106,9 @@ pub(super) struct Wizard {
     pub stride: u16,
     /// Contact damage owed, in HP/60.
     pub contact_acc: u16,
+    /// Damage taken this turn from materials with a `ContactDamage::turn_cap` (reset at every
+    /// turn start).
+    pub capped_contact: u16,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -140,6 +143,7 @@ impl Wizard {
             fall_top: py,
             stride: 0,
             contact_acc: 0,
+            capped_contact: 0,
             stuck: 0,
             reel: 0,
             reel_x: 0,
@@ -672,6 +676,7 @@ impl Sim {
             let mut rates = [0u8; STATUS_KINDS];
             let mut hps = 0u16;
             let mut kind = DamageKind::Burn;
+            let mut cap = None;
             let mut cause = DamageCause::Contact { mat: MatId::AIR };
             // The hitbox and the row under the feet.
             for y in py..=py + H {
@@ -700,6 +705,7 @@ impl Sim {
                             {
                                 hps = cd.hp_per_second;
                                 kind = cd.kind;
+                                cap = cd.turn_cap;
                             }
                         }
                     };
@@ -732,7 +738,16 @@ impl Sim {
                 w.contact_acc = w.contact_acc.saturating_add(hps);
                 let dmg = w.contact_acc / 60;
                 w.contact_acc %= 60;
-                status::hurt(&t, &mut w, dmg, kind, cause, None, out);
+                // Capped per turn (Fire, Ember); the cap counts damage actually dealt. A
+                // sandbox has no turns to reset it, so it is uncapped there.
+                if let Some(cap) = cap.filter(|_| self.state.turn.phase != TurnPhase::Sandbox) {
+                    let left = cap.saturating_sub(w.capped_contact);
+                    let dmg = status::scaled(&t, &w, dmg, kind).min(left);
+                    w.capped_contact = w.capped_contact.saturating_add(dmg);
+                    status::deal(&mut w, dmg, kind, cause, None, out);
+                } else {
+                    status::hurt(&t, &mut w, dmg, kind, cause, None, out);
+                }
             } else {
                 w.contact_acc = 0;
             }

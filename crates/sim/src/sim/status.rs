@@ -82,8 +82,19 @@ pub(super) fn hurt(
     if amount == 0 || !w.alive {
         return;
     }
-    let amount = scaled(t, w, amount, kind);
-    if amount == 0 {
+    deal(w, scaled(t, w, amount, kind), kind, cause, by, out);
+}
+
+/// Deals `amount` (already scaled by statuses) of `kind` to `w` and reports it.
+pub(super) fn deal(
+    w: &mut Wizard,
+    amount: u16,
+    kind: DamageKind,
+    cause: DamageCause,
+    by: Option<SeatId>,
+    out: &mut Vec<SimEvent>,
+) {
+    if amount == 0 || !w.alive {
         return;
     }
     w.hp = w.hp.saturating_sub(amount);

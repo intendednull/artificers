@@ -114,7 +114,8 @@ impl Sim {
         let first = crate::first_seat(self.state.seed, self.state.seats);
         t.active_seat = first.0;
         self.state.turn = t;
-        self.begin_turn(first.0, &mut Vec::new());
+        // Nobody carries a status at match start, so the first turn always begins.
+        let _ = self.begin_turn(first.0, &mut Vec::new());
         self.state.turn.announce = true;
     }
 
@@ -215,7 +216,11 @@ impl Sim {
 
     /// Entry of `TurnIntro` for `seat`: wizard rotation, wind (first turn of a round), mana,
     /// cooldowns, hover refill, stain decay.
-    fn begin_turn(&mut self, seat: u8, out: &mut Vec<SimEvent>) {
+    ///
+    /// Returns `false` when the wizard's own turn-start status damage knocked it out (QA2 N2):
+    /// the KO is resolved here and the turn is never handed over (no `TurnIntro`, no
+    /// `TurnBegan`); the caller runs the win check and moves on to the next seat.
+    fn begin_turn(&mut self, seat: u8, out: &mut Vec<SimEvent>) -> bool {
         let seat_wizards: Vec<u8> = self
             .state
             .wizards
@@ -238,6 +243,9 @@ impl Sim {
         t.rotation[slot] = u8::try_from((pick + 1) % seat_wizards.len().max(1)).unwrap_or(0);
         t.cast = false;
         t.swift_used = false;
+        for w in &mut self.state.wizards {
+            w.capped_contact = 0;
+        }
         if first_turn {
             self.draw_wind(out);
         }
@@ -252,6 +260,10 @@ impl Sim {
             };
             w.hover = HOVER_FULL;
             status::turn_start(&tables, w, out);
+            if !w.standing() {
+                self.resolve_deaths(out);
+                return false;
+            }
         }
         self.enter(TurnPhase::TurnIntro, out);
         let t = &self.state.turn;
@@ -259,6 +271,7 @@ impl Sim {
             seat: SeatId(t.active_seat),
             wizard: WizardId(t.active_wizard),
         });
+        true
     }
 
     /// Wind shift for a new round (CD §1.3: smooth steps, bounded by the preset).
@@ -382,20 +395,27 @@ impl Sim {
             }
         }
         self.sudden_death(out);
-        if self.win_check(out) {
-            return;
+        // Each skipped turn knocked a wizard out, so this ends within one pass per wizard.
+        for _ in 0..=self.state.wizards.len() {
+            if self.win_check(out) {
+                return;
+            }
+            let Some(next) = self.next_seat() else {
+                self.finish(Outcome::Draw, out);
+                return;
+            };
+            let new_round = self.state.turn.done & (1 << (next & 7)) != 0;
+            if new_round && self.state.turn.round >= self.state.config.round_limit {
+                self.finish(Outcome::Draw, out);
+                return;
+            }
+            self.state.turn.turn = self.state.turn.turn.wrapping_add(1);
+            if self.begin_turn(next, out) {
+                return;
+            }
         }
-        let Some(next) = self.next_seat() else {
-            self.finish(Outcome::Draw, out);
-            return;
-        };
-        let new_round = self.state.turn.done & (1 << (next & 7)) != 0;
-        if new_round && self.state.turn.round >= self.state.config.round_limit {
-            self.finish(Outcome::Draw, out);
-            return;
-        }
-        self.state.turn.turn = self.state.turn.turn.wrapping_add(1);
-        self.begin_turn(next, out);
+        // Unreachable: every wizard was knocked out, and the win check above saw it.
+        self.finish(Outcome::Draw, out);
     }
 
     fn next_seat(&self) -> Option<u8> {
