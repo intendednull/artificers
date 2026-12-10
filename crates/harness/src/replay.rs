@@ -4,7 +4,7 @@
 //! A replay file is JSON:
 //!
 //! ```text
-//! { "name": "...", "sim_version": 5, "content_hash": "…",
+//! { "name": "...", "sim_version": 6, "content_hash": "…",
 //!   "start": "MatchStart as JSON text", "blobs": [[u8…], …],
 //!   "inputs": [[tick, TickInput], …],      // interactive ticks with a non-default input
 //!   "ticks": N, "every": K, "trail": [[tick, "hash hex"], …] }
