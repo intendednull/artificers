@@ -20,6 +20,7 @@ PM-maintained. Newest state at the top of each section.
 | C1 render spike | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | `../spellpaint-c1` / `c1-render-spike` |
 | D1 UI model + headless walker | `f16168fa-5015-4e61-86b2-06a5164d974d` | `../spellpaint-d1` / `d1-ui-model` |
 | F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | `../spellpaint-f1` / `f1-netcode` |
+| A2 wizards + turn machine | `1d25b8d5-3913-45f1-97d6-f39b0868d365` | `../spellpaint-a2` / `a2-wizards-turns` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
