@@ -1,6 +1,6 @@
 //! Synthetic animated grid for the C1 render spike.
 //!
-//! Stands in for the sim until track A lands a real automaton: it owns a flat row-major
+//! `?scene=synthetic-{low,high,max}`: a controllable churn load for benchmarks: it owns a flat row-major
 //! `Vec<Cell>` and reports changed chunks through the same contract as
 //! [`sim::Sim::drain_render_dirty`] (32×32 chunk rects, row-major, clipped). The upload path
 //! only sees `&[Cell]` and `&[DirtyRect]`, so swapping in the sim is a one-line change.
@@ -9,7 +9,24 @@
 
 use sim::{Cell, CellFlags, DirtyRect, MatId};
 
-use crate::palette::mat;
+/// Material ids used by the generator (stable ids, `materials.ron`).
+mod mat {
+    pub const AIR: u8 = 0;
+    pub const BEDROCK: u8 = 1;
+    pub const STONE: u8 = 2;
+    pub const DIRT: u8 = 3;
+    pub const WOOD: u8 = 4;
+    pub const METAL: u8 = 5;
+    pub const CRYSTAL: u8 = 7;
+    pub const SAND: u8 = 9;
+    pub const SNOW: u8 = 12;
+    pub const BRIMSTONE: u8 = 13;
+    pub const WATER: u8 = 15;
+    pub const ACID: u8 = 17;
+    pub const LAVA: u8 = 18;
+    pub const SMOKE: u8 = 22;
+    pub const FIRE: u8 = 26;
+}
 
 pub const W: u16 = 512;
 pub const H: u16 = 288;
@@ -26,24 +43,6 @@ pub enum Churn {
     High,
     /// Every non-air cell re-shaded every frame: every chunk dirty, every byte changes.
     Max,
-}
-
-impl Churn {
-    pub fn parse(s: &str) -> Option<Churn> {
-        match s {
-            "low" => Some(Churn::Low),
-            "high" => Some(Churn::High),
-            "max" => Some(Churn::Max),
-            _ => None,
-        }
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Churn::Low => "low",
-            Churn::High => "high",
-            Churn::Max => "max",
-        }
-    }
 }
 
 struct Grain {
@@ -210,10 +209,6 @@ impl Grid {
                 h: CHUNK.min(H - y),
             });
         }
-    }
-
-    pub fn chunk_count(&self) -> usize {
-        self.dirty.len()
     }
 
     fn mark(&mut self, x: u16, y: u16) {

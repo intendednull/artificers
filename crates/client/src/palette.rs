@@ -1,96 +1,186 @@
-//! Material LUT for the world shader (tech §2.8, §11.1).
+//! Material LUT and world-pass constants, compiled from content (tech §11.1).
 //!
-//! C1 spike: the 28 ramps of UA §1.2 B are hard-coded here. The real source is the `render:`
-//! block of `materials.ron` (track B), compiled into the same texture layout.
+//! The LUT is an `Rgba8Unorm` texture, one column per material id ([`LUT_W`]) and these rows:
 //!
-//! Layout: an `Rgba8UnormSrgb` texture, [`LUT_W`] columns (one per material id) × [`LUT_H`] rows.
-//! Rows 0–2 are the dark, mid and highlight tones; a cell's `shade` byte picks one. Row 3 holds
-//! per-material render parameters: R = alpha (UA §1.2), G = 255 if the material takes terrain
-//! auto-shading (solid or powder), B = emissive strength, A = animation class (0 none, 1 liquid
-//! shimmer, 2 flicker).
+//! | Row | R | G | B | A |
+//! | :-: | :--- | :--- | :--- | :--- |
+//! | 0–3 | tone 0–3 (sRGB bytes, dark → highlight; short ramps repeat their last tone) | | | |
+//! | 4 | alpha | flags ([`flag`]) | emissive % | anim code ([`anim`]) |
+//! | 5 | pattern code ([`pattern`]) | rim kind (0 cool, 1 warm) | top style ([`top`]) | tone count |
+//! | 6 | glow colour (sRGB bytes) | | | – |
+//! | 7 | wet-sheen tint this material lends the solids it touches (sRGB bytes) | | | 255 = tinted |
+//!
+//! Names come from the `materials.ron` `render:` blocks (`anim`, `pattern`) and `render.ron`.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::Image;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
+use bevy::prelude::*;
+use bevy::render::render_resource::{
+    Extent3d, ShaderType, TextureDimension, TextureFormat, TextureUsages,
+};
+use content::present::RenderConsts;
+use content::schema::{ContentSet, Name};
+use sim::Phase;
 
-/// LUT width: one column per material id (tech §2.3 sizes tables for 64).
 pub const LUT_W: u32 = 64;
-/// Three tone rows and one parameter row.
-pub const LUT_H: u32 = 4;
+pub const LUT_H: u32 = 8;
 
-/// Animation classes in parameter row byte A.
-const STILL: u8 = 0;
-const LIQUID: u8 = 1;
-const FLICKER: u8 = 2;
-
-/// `(ramp dark/mid/highlight, alpha %, auto-shaded, emissive %, animation)` per UA §1.2 B.
-#[rustfmt::skip]
-const RAMPS: [([u32; 3], u8, bool, u8, u8); 28] = [
-    ([0x000000, 0x000000, 0x000000],   0, false,   0, STILL),   //  0 Air
-    ([0x0F0D15, 0x181422, 0x262036], 100, true,    0, STILL),   //  1 Bedrock
-    ([0x2B2E3B, 0x3B3F50, 0x52586E], 100, true,    0, STILL),   //  2 Stone
-    ([0x362820, 0x4A372B, 0x614A3B], 100, true,    0, STILL),   //  3 Dirt
-    ([0x472D1C, 0x634028, 0x805536], 100, true,    0, STILL),   //  4 Wood
-    ([0x3C4148, 0x5A5E63, 0x8A7B64], 100, true,    0, STILL),   //  5 Metal
-    ([0x5F8FA8, 0x8CC2DC, 0xCFEFFA], 100, true,   15, STILL),   //  6 Ice
-    ([0x7A528F, 0xBA8CE0, 0xF3E6FF], 100, true,   30, STILL),   //  7 Crystal
-    ([0x235252, 0x369188, 0xD658A4], 100, true,   25, STILL),   //  8 BouncyShroom
-    ([0x7A6648, 0x9E865F, 0xBFA67A], 100, true,    0, STILL),   //  9 Sand
-    ([0x1C1B21, 0x2A2830, 0x45404E], 100, true,    0, STILL),   // 10 Gunpowder
-    ([0xB83214, 0xF06418, 0xFFD059], 100, false,  75, FLICKER), // 11 Ember
-    ([0xA6B4C7, 0xCFDCEB, 0xF2F7FC], 100, true,    0, STILL),   // 12 Snow
-    ([0x8C7719, 0xC9B022, 0xF5DF4D], 100, true,   35, STILL),   // 13 Brimstone
-    ([0x444752, 0x5D616E, 0x7C808F], 100, true,    0, STILL),   // 14 Ash
-    ([0x1A3B5C, 0x285D8A, 0x5BA4CF],  78, false,   0, LIQUID),  // 15 Water
-    ([0x110D17, 0x1E1729, 0x38284D], 100, false,   0, LIQUID),  // 16 Oil
-    ([0x3A8C18, 0x6CE026, 0xC7FF66], 100, false,  85, LIQUID),  // 17 Acid
-    ([0xA31B0B, 0xE84C14, 0xFFBF36], 100, false, 100, LIQUID),  // 18 Lava
-    ([0x3B6B2E, 0x649E3C, 0xA862C9], 100, false,  40, LIQUID),  // 19 Slime
-    ([0x2B6CB8, 0x46E0D8, 0xD658FF], 100, false,  90, LIQUID),  // 20 ArcaneFlux
-    ([0x7A1F5C, 0xC93898, 0xFF85D4], 100, false,  80, LIQUID),  // 21 HexOoze
-    ([0x1E2029, 0x2E3240, 0x43485C],  55, false,   0, STILL),   // 22 Smoke
-    ([0x8896AB, 0xB8C7DB, 0xE3EEFA],  50, false,   0, STILL),   // 23 Steam
-    ([0x244F27, 0x43943E, 0x8CE063],  60, false,  45, STILL),   // 24 ToxicGas
-    ([0x473620, 0x7A5C32, 0xB88C4B],  35, false,   0, STILL),   // 25 OilVapor
-    ([0xCC2914, 0xFF771A, 0xFFF07A], 100, false, 100, FLICKER), // 26 Fire
-    ([0x2EA8FF, 0x99F0FF, 0xFFFFFF], 100, false, 100, FLICKER), // 27 Electricity
-];
-
-/// Material ids the churn generator uses by name.
-pub mod mat {
-    pub const AIR: u8 = 0;
-    pub const BEDROCK: u8 = 1;
-    pub const STONE: u8 = 2;
-    pub const DIRT: u8 = 3;
-    pub const WOOD: u8 = 4;
-    pub const METAL: u8 = 5;
-    pub const CRYSTAL: u8 = 7;
-    pub const SAND: u8 = 9;
-    pub const SNOW: u8 = 12;
-    pub const BRIMSTONE: u8 = 13;
-    pub const WATER: u8 = 15;
-    pub const ACID: u8 = 17;
-    pub const LAVA: u8 = 18;
-    pub const SMOKE: u8 = 22;
-    pub const FIRE: u8 = 26;
+/// Row 4 G bits.
+pub mod flag {
+    /// Solid or powder: takes rims, shadows and occlusion.
+    pub const SHADED: u8 = 1;
+    /// Wets the solids it touches (`render.ron` `wet_sheen_with`).
+    pub const WETTING: u8 = 2;
+    pub const LIQUID: u8 = 4;
+    pub const GAS: u8 = 8;
 }
 
-/// Builds the LUT image. Main-world data is dropped after upload; the LUT never changes in C1.
-pub fn lut_image() -> Image {
+/// Row 4 A codes, from `render.anim`.
+pub mod anim {
+    pub const NONE: u8 = 0;
+    pub const FLICKER: u8 = 1;
+    pub const LIQUID: u8 = 2;
+    pub const WISP: u8 = 3;
+    pub const GLINT: u8 = 4;
+}
+
+/// Row 5 R codes, from `render.pattern`.
+pub mod pattern {
+    pub const GRAIN: u8 = 0;
+    pub const COARSE: u8 = 1;
+    pub const PLANKS: u8 = 2;
+    pub const PANELS: u8 = 3;
+    pub const RIPPLE: u8 = 4;
+    pub const CLUMPS: u8 = 5;
+}
+
+/// Row 5 B codes: what a liquid's exposed top row does, from `render.anim`.
+pub mod top {
+    pub const NONE: u8 = 0;
+    /// 1 px highlight-tone meniscus (Water).
+    pub const MENISCUS: u8 = 1;
+    /// Dark crust over a hot core (Lava).
+    pub const CRUST: u8 = 2;
+    /// Bright bubbles rising through the body (Acid, HexOoze).
+    pub const BUBBLES: u8 = 3;
+    /// 1 px iridescent petrol sheen: highlight tone shimmering to teal (Oil, Neon C2 note).
+    pub const SHEEN: u8 = 4;
+}
+
+fn top_code(name: Option<&Name>) -> u8 {
+    match name.map(|n| n.0.as_str()) {
+        Some("Meniscus") => top::MENISCUS,
+        Some("Sheen") => top::SHEEN,
+        Some("Crust") => top::CRUST,
+        Some("Bubble") => top::BUBBLES,
+        _ => top::NONE,
+    }
+}
+
+fn anim_code(name: Option<&Name>) -> u8 {
+    match name.map(|n| n.0.as_str()) {
+        Some("Flicker" | "Arc") => anim::FLICKER,
+        Some("Meniscus" | "Sheen" | "Bubble" | "Crust" | "Marble" | "Static") => anim::LIQUID,
+        Some("Wisp" | "Shimmer" | "Haze") => anim::WISP,
+        Some("Glint" | "Facets") => anim::GLINT,
+        _ => anim::NONE,
+    }
+}
+
+fn pattern_code(name: Option<&Name>) -> u8 {
+    match name.map(|n| n.0.as_str()) {
+        Some("Coarse") => pattern::COARSE,
+        Some("Planks") => pattern::PLANKS,
+        Some("Panels") => pattern::PANELS,
+        Some("Ripple") => pattern::RIPPLE,
+        Some("Clumps") => pattern::CLUMPS,
+        _ => pattern::GRAIN,
+    }
+}
+
+/// `#RRGGBB` → bytes. Content validated the format, so a bad value only yields black.
+pub fn hex(c: &str) -> [u8; 3] {
+    let v = u32::from_str_radix(c.trim_start_matches('#'), 16).unwrap_or(0);
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+}
+
+/// `#RRGGBB` → Bevy colour.
+pub fn hex_color(c: &str) -> Color {
+    let [r, g, b] = hex(c);
+    Color::srgb_u8(r, g, b)
+}
+
+/// `#RRGGBB` → linear RGB in a `Vec4` (alpha 1), for uniforms.
+pub fn hex_linear(c: &str) -> Vec4 {
+    let l = hex_color(c).to_linear();
+    Vec4::new(l.red, l.green, l.blue, 1.0)
+}
+
+fn pct(p: u8) -> u8 {
+    (u16::from(p.min(100)) * 255 / 100) as u8
+}
+
+pub fn lut_image(set: &ContentSet, render: &RenderConsts) -> Image {
     let mut data = vec![0u8; (LUT_W * LUT_H * 4) as usize];
-    let px = |x: usize, y: usize| (y * LUT_W as usize + x) * 4;
-    for (id, (ramp, alpha, shaded, emissive, anim)) in RAMPS.iter().enumerate() {
-        for (tone, rgb) in ramp.iter().enumerate() {
-            let i = px(id, tone);
-            data[i..i + 4].copy_from_slice(&[(rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8, 255]);
+    let mut put = |x: usize, y: usize, px: [u8; 4]| {
+        let i = (y * LUT_W as usize + x) * 4;
+        data[i..i + 4].copy_from_slice(&px);
+    };
+    let named = |list: &[Name], n: &str| list.iter().any(|m| m.0 == n);
+    for m in &set.materials {
+        let id = usize::from(m.id);
+        if id >= LUT_W as usize {
+            continue;
         }
-        let i = px(id, 3);
-        data[i..i + 4].copy_from_slice(&[
-            pct(*alpha),
-            if *shaded { 255 } else { 0 },
-            pct(*emissive),
-            *anim,
-        ]);
+        let r = &m.render;
+        let tones: Vec<[u8; 3]> = r.palette.iter().map(|c| hex(c)).collect();
+        for row in 0..4 {
+            let t = tones.get(row).or(tones.last()).copied().unwrap_or([0; 3]);
+            put(id, row, [t[0], t[1], t[2], 255]);
+        }
+        let mut flags = 0;
+        if matches!(m.phase, Phase::Solid | Phase::Powder) && m.id != 0 {
+            flags |= flag::SHADED;
+        }
+        if named(&render.wet_sheen_with, &m.name) {
+            flags |= flag::WETTING;
+        }
+        if m.phase == Phase::Liquid {
+            flags |= flag::LIQUID;
+        }
+        if m.phase == Phase::Gas {
+            flags |= flag::GAS;
+        }
+        put(
+            id,
+            4,
+            [
+                pct(r.alpha),
+                flags,
+                pct(r.emissive),
+                anim_code(r.anim.as_ref()),
+            ],
+        );
+        let warm = render
+            .warm_rim
+            .as_ref()
+            .is_some_and(|w| named(&w.with, &m.name));
+        put(
+            id,
+            5,
+            [
+                pattern_code(r.pattern.as_ref()),
+                u8::from(warm),
+                top_code(r.anim.as_ref()),
+                tones.len().min(4) as u8,
+            ],
+        );
+        let g = r.glow.as_deref().map_or([0; 3], hex);
+        put(id, 6, [g[0], g[1], g[2], 255]);
+        if let Some((_, c)) = render.wet_sheen_tints.iter().find(|(n, _)| n.0 == m.name) {
+            let t = hex(c);
+            put(id, 7, [t[0], t[1], t[2], 255]);
+        }
     }
     let mut image = Image::new(
         Extent3d {
@@ -100,8 +190,7 @@ pub fn lut_image() -> Image {
         },
         TextureDimension::D2,
         data,
-        // Linear (not sRGB) so the parameter row reads back exactly; the shader decodes the
-        // tone rows itself.
+        // Linear storage so the parameter rows read back exactly; the shader decodes tones.
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -109,6 +198,119 @@ pub fn lut_image() -> Image {
     image
 }
 
-fn pct(p: u8) -> u8 {
-    (u16::from(p) * 255 / 100) as u8
+/// World-pass uniforms (UA §1.3 via `render.ron`). Percentages are fractions here.
+#[derive(Clone, Copy, Debug, Default, ShaderType)]
+pub struct WorldParams {
+    /// x top rim (cool), y under-shadow row 1, z under-shadow row 2, w wet sheen.
+    pub edges: Vec4,
+    /// x warm rim, y warm tint mix, z feature bits ([`WorldParams::SHADING`] …), w unused.
+    pub misc: Vec4,
+    /// Occlusion step depths in px (ascending; unused steps 255) and their darkening.
+    pub occl_depth: Vec4,
+    pub occl_pct: Vec4,
+    /// Linear colours.
+    pub warm_tint: Vec4,
+    pub zenith: Vec4,
+    pub mid: Vec4,
+    pub horizon: Vec4,
+    /// The 1 px arena border (theme `noir.ink_border`).
+    pub border: Vec4,
+}
+
+impl WorldParams {
+    pub const SHADING: u32 = 1;
+    pub const BACKDROP: u32 = 2;
+
+    pub fn new(render: &RenderConsts, border: &str, features: u32) -> WorldParams {
+        let f = |p: u8| f32::from(p) / 100.0;
+        let mut steps = render.occlusion_steps.clone();
+        if steps.is_empty() && render.inner_occlusion_pct > 0 {
+            steps.push((render.inner_occlusion_depth, render.inner_occlusion_pct));
+        }
+        steps.sort_unstable();
+        let (mut depth, mut amount) = ([255.0; 4], [0.0; 4]);
+        for (i, (d, p)) in steps.iter().take(4).enumerate() {
+            depth[i] = f32::from(*d);
+            amount[i] = f(*p);
+        }
+        let warm = render.warm_rim.as_ref();
+        let bd = render.backdrop.as_ref();
+        WorldParams {
+            edges: Vec4::new(
+                f(render.top_rim_pct),
+                f(render.under_shadow_pct),
+                f(render.under_shadow_2_pct),
+                f(render.wet_sheen_pct),
+            ),
+            misc: Vec4::new(
+                warm.map_or(0.0, |w| f(w.pct)),
+                warm.map_or(0.0, |w| f(w.tint_pct)),
+                features as f32,
+                0.0,
+            ),
+            occl_depth: Vec4::from_array(depth),
+            occl_pct: Vec4::from_array(amount),
+            warm_tint: hex_linear(warm.map_or("#E4C07A", |w| w.tint.as_str())),
+            zenith: hex_linear(bd.map_or("#0A0C12", |b| b.zenith.as_str())),
+            mid: hex_linear(bd.map_or("#141824", |b| b.mid.as_str())),
+            horizon: hex_linear(bd.map_or("#1B2030", |b| b.horizon.as_str())),
+            border: hex_linear(border),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::GameData;
+
+    fn texel(img: &Image, x: usize, y: usize) -> [u8; 4] {
+        let d = img.data.as_ref().unwrap();
+        let i = (y * LUT_W as usize + x) * 4;
+        [d[i], d[i + 1], d[i + 2], d[i + 3]]
+    }
+
+    #[test]
+    fn lut_from_shipped_content() {
+        let data = GameData::load().unwrap();
+        let lut = lut_image(&data.set, &data.present.render);
+        let id = |n: &str| usize::from(data.mat(n).0);
+        // Stone: ramp from materials.ron, shaded, Coarse pattern, cool rim.
+        assert_eq!(texel(&lut, id("Stone"), 0), [0x2B, 0x2E, 0x3B, 255]);
+        assert_eq!(texel(&lut, id("Stone"), 4)[1] & flag::SHADED, flag::SHADED);
+        assert_eq!(texel(&lut, id("Stone"), 5)[0], pattern::COARSE);
+        assert_eq!(texel(&lut, id("Stone"), 5)[1], 0);
+        // Wood takes the warm rim; Dirt too.
+        assert_eq!(texel(&lut, id("Wood"), 5)[1], 1);
+        assert_eq!(texel(&lut, id("Dirt"), 5)[1], 1);
+        // Water: liquid, wetting, 78 % alpha, meniscus top, not shaded.
+        let w = texel(&lut, id("Water"), 4);
+        assert_eq!(
+            w[1] & (flag::LIQUID | flag::WETTING | flag::SHADED),
+            flag::LIQUID | flag::WETTING
+        );
+        assert_eq!(w[0], (78u16 * 255 / 100) as u8);
+        assert_eq!(texel(&lut, id("Water"), 5)[2], top::MENISCUS);
+        // Oil lends a violet tint; Water none.
+        assert_eq!(texel(&lut, id("Oil"), 7), [0x38, 0x28, 0x4D, 255]);
+        assert_eq!(texel(&lut, id("Water"), 7)[3], 0);
+        // Air is never shaded and fully transparent.
+        let air = texel(&lut, 0, 4);
+        assert_eq!((air[0], air[1] & flag::SHADED), (0, 0));
+    }
+
+    #[test]
+    fn params_from_render_ron() {
+        let data = GameData::load().unwrap();
+        let p = WorldParams::new(&data.present.render, "#2B3042", WorldParams::SHADING);
+        assert_eq!(p.occl_depth, Vec4::new(2.0, 5.0, 10.0, 255.0));
+        assert!((p.occl_pct.z - 0.35).abs() < 1e-6);
+        assert!((p.edges.y - 0.28).abs() < 1e-6);
+        assert_eq!(p.misc.z, 1.0);
+        // Backdrop colours stay inside the luminance ceiling (≤ 20 %).
+        for c in [p.zenith, p.mid, p.horizon] {
+            let l = 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+            assert!(l < 0.2, "{c:?}");
+        }
+    }
 }
