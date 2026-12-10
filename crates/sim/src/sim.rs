@@ -315,6 +315,26 @@ impl Sim {
     pub fn tables(&self) -> &Arc<Tables> {
         &self.tables
     }
+
+    /// Takes `seat` out of the match (tech §4.3 `Ctl::SeatLeft` / `Ctl::Concede`): its wizards
+    /// are removed at the next `TurnResolve`, and it is never active again. If it is the active
+    /// seat, its turn is not ended here: `proto::Lockstep` feeds `Act::EndTurn` for that.
+    ///
+    /// `proto::Lockstep` calls this at a point fixed by the log (when it reads the entry), at
+    /// most once per seat. An out-of-range seat is ignored; never panics.
+    ///
+    /// U0 stand-in: folds the removal into the input digest, so the hash depends on it.
+    pub fn remove_seat(&mut self, seat: SeatId) {
+        let s = &mut self.state;
+        if seat.0 >= s.seats {
+            return;
+        }
+        let mut bytes = [0u8; 13];
+        bytes[..8].copy_from_slice(&s.input_digest.to_le_bytes());
+        bytes[8..12].copy_from_slice(&s.tick.to_le_bytes());
+        bytes[12] = seat.0;
+        s.input_digest = xxhash_rust::xxh3::xxh3_64(&bytes);
+    }
 }
 
 fn fold_input(digest: u64, tick: u32, input: &TickInput) -> u64 {
