@@ -178,9 +178,13 @@ sim/proto/content type changes. Two in `ui`, both backward-compatible:
   - `03-match-*-after-cast-*.png`
   - `05-post-match-{0,1}.png`
   - walker shots under `walk/` and `walk-real/`
-- **Browser walker:** `tests/ui/real/suite_f_real_match.json` (Suite F on the real match) passes.
-  A–F on the stubs pass. Full-run results for both sizes are in the report and
-  `tests/out/int1/walk.log`.
+- **Browser walker** (`node scripts/ui-walk.mjs --size 1280x720` and `--size 1920x1080`):
+  - All 7 suites pass at both sizes: A–F on the stubs, plus `real/suite_f_real_match`.
+  - UI-2: 321/321 visible, 225/225 activated. UI-8: 0 findings. UI-10: 0 console errors.
+- **Full gate:** `CI_JOBS=4 scripts/ci.sh` is all green.
+  - 231 headless tests and 26 client tests pass.
+  - The trunk build succeeds.
+  - INV-2 native == wasm on 3 replays.
 
 ## Backlog (found here, not done)
 
