@@ -681,3 +681,22 @@ fn class_order_comes_from_content() {
     assert_eq!(b.count("fire"), 1);
     assert_eq!(b.count("gunpowder"), 0);
 }
+
+#[test]
+fn resolves_classes_from_sim_tables() {
+    // The client passes `&tables.sfx_classes` (tech §11.2, Fable's ruling): owned strings.
+    let mut tables = sim::Tables::minimal();
+    tables.sfx_classes = CLASSES.iter().map(|s| s.to_string()).collect();
+    let mut d = AudioDirector::new(&config(), &tables.sfx_classes).unwrap();
+    let mut s = TickStats::default();
+    s.record(GUNPOWDER, 256);
+    d.sim_tick(&s, &[]);
+    let mut b = NullBackend::default();
+    d.drain(&mut b);
+    assert_eq!(b.count("gunpowder"), 1);
+    // Tables with no classes (e.g. `Tables::minimal`) reject a config that names any.
+    assert!(matches!(
+        AudioDirector::new(&config(), &sim::Tables::minimal().sfx_classes),
+        Err(ConfigError::UnknownClass(_))
+    ));
+}
