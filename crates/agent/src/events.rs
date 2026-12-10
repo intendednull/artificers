@@ -5,6 +5,7 @@
 //! per wizard and kind within a turn, so a burning wizard reads as `T8 W1 took 12 Burn` rather
 //! than twelve lines.
 
+use sim::tables::UtilityKind;
 use sim::{DamageCause, DamageKind, Outcome, SeatId, SimEvent, Tables, TurnPhase, WizardId};
 
 use crate::{decideg_from_angle, team_label, wizard_label};
@@ -71,12 +72,38 @@ fn damage_label(
     format!("{kind:?} ({why})")
 }
 
+/// What a swift utility does, in a few words (the event has no aim; the caster's step report
+/// does).
+pub fn utility_effect(tables: &Tables, u: &sim::tables::UtilityProps) -> String {
+    let r = u.range;
+    match u.kind {
+        UtilityKind::Blink => format!("teleports up to {r} px along its aim"),
+        UtilityKind::Bridge => format!(
+            "paints a {r} x 5 px {} plank along its aim",
+            u.material
+                .and_then(|m| tables.mat(m))
+                .map_or("solid", |p| p.name.as_str())
+        ),
+        UtilityKind::Grapple => format!("reels the caster up to {r} px towards the first surface along its aim"),
+        UtilityKind::Gust => format!(
+            "a 60-degree cone {r} px long along its aim: shoves wizards and shots, clears gas, \
+             fans flames, pushes liquid"
+        ),
+        UtilityKind::Cleanse => format!(
+            "splashes {r} Water cells over the caster: washes off Burning, Oiled, Corroding and \
+             Slimed, leaves it Wet"
+        ),
+    }
+}
+
 /// An append-only log of agent-facing event lines.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EventLog {
     entries: Vec<Entry>,
     /// Turn the last events belonged to (the sim's 0-based turn counter).
     turn: u32,
+    /// Round of the last `round … begins` line.
+    round: u16,
 }
 
 impl EventLog {
@@ -153,8 +180,12 @@ impl EventLog {
                 .map_or_else(|| format!("Mat{}", m.0), |p| p.name.clone())
         };
         match *ev {
-            SimEvent::PhaseChanged { phase, turn, .. } => {
+            SimEvent::PhaseChanged { phase, turn, round } => {
                 self.turn = turn;
+                if round > self.round {
+                    self.round = round;
+                    self.line(format!("T{} round {round} begins", turn + 1));
+                }
                 if phase == TurnPhase::Chaos {
                     self.line(format!("T{} chaos resolves", turn + 1));
                 }
@@ -188,11 +219,11 @@ impl EventLog {
                 ));
             }
             SimEvent::SwiftCast { wizard, utility } => {
-                let name = tables
-                    .utilities
-                    .get(usize::from(utility))
-                    .map_or("a swift utility", |u| u.id.as_str());
-                self.line(format!("T{t} {} used swift {name}", wizard_label(wizard)));
+                let text = match tables.utilities.get(usize::from(utility)) {
+                    Some(u) => format!("{} ({})", u.id, utility_effect(tables, u)),
+                    None => "a swift utility".into(),
+                };
+                self.line(format!("T{t} {} used swift {text}", wizard_label(wizard)));
             }
             SimEvent::Impact { at, mat: m, .. } => {
                 // A direct hit names the wizard, not the cell behind it.

@@ -305,3 +305,42 @@ fn preview_and_act_report_where_you_really_end_up() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// QA2 N1/N9/N12: a turn's lines are in causal order (moved before cast, settled before the
+/// next `to act`), the retreat says where it went (bounded), rounds are announced and a shot
+/// that leaves the map says so.
+#[test]
+fn event_lines_are_causal_and_complete() {
+    let dir = tmp("events");
+    let d = dir.to_str().unwrap();
+    let (code, out) = sp(&[
+        "match", "new", d, "--map", "gallows_bridges", "--seed", "3", "--seats", "llm,pass",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = sp(&[
+        "match",
+        "act",
+        d,
+        "--plan",
+        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":150,"power":1.0,"retreat":"right"}}]"#,
+    ]);
+    assert_eq!(code, 0, "{out}");
+    let at = |needle: &str| {
+        out.find(needle)
+            .unwrap_or_else(|| panic!("no {needle:?} in:\n{out}"))
+    };
+    assert!(at("W1 moved [") < at("W1 cast wand 1"), "{out}");
+    assert!(at("W1 cast wand 1") < at("W1's shot left the map at ["), "{out}");
+    assert!(at("left the map") < at("W1 retreated ["), "{out}");
+    let settled = at("settled (after retreat and chaos)");
+    assert!(settled < at("W2 to act"), "{out}");
+    assert!(out.contains("round 2 begins"), "{out}");
+    // The retreat is bounded (RETREAT_MAX_PX = 72).
+    let line = out.lines().find(|l| l.contains("W1 retreated")).unwrap();
+    let xs: Vec<i32> = line
+        .split('[')
+        .skip(1)
+        .filter_map(|x| x.split(',').next()?.parse().ok())
+        .collect();
+    assert!(xs.len() == 2 && (xs[1] - xs[0]).abs() <= 72, "{line}");
+}

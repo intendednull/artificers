@@ -455,6 +455,17 @@ fn options(
             );
             continue;
         }
+        if let Some(how) = &w.instant {
+            let _ = writeln!(
+                s,
+                "  wand {}: {} ({}), {} mana, {state}; instant: {how}",
+                w.slot,
+                w.modules.join(" + "),
+                w.delivery,
+                w.mana
+            );
+            continue;
+        }
         let _ = writeln!(
             s,
             "  wand {}: {} ({}), {} mana, {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
@@ -465,9 +476,9 @@ fn options(
             w.damage,
             w.blast_radius
                 .map_or(String::new(), |r| format!(", blast r{r}")),
-            w.speed,
-            w.gravity_pct,
-            w.wind_pct
+            w.speed.unwrap_or(0.0),
+            w.gravity_pct.unwrap_or(0),
+            w.wind_pct.unwrap_or(0)
         );
     }
     if let Some(sw) = &obs.swift {
