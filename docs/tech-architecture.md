@@ -205,7 +205,7 @@ The Bevy app holds the sim in a resource. One system in `Update` decides how man
 
 | Stage | What happens |
 | :--- | :--- |
-| Upload | The cell array is one `Rgba8Uint` texture. Each frame, for every chunk with a non-empty render-dirty rectangle, a render-world system calls `write_texture` for that rectangle straight out of the flat array (row stride = grid width × 4, so no staging copy). If more than half the chunks are dirty, do one full upload (590 KB at 512×288). |
+| Upload | The cell array is one `Rgba8Uint` texture. Each frame the extract step copies the merged dirty rectangles (from `Sim::drain_render_dirty`) into one buffer, because Bevy's render world cannot borrow main-world memory; the render world then calls `RenderQueue::write_texture` once per rectangle at its origin (`texSubImage2D` on WebGL2). If more than half the chunks are dirty, do one full upload (590 KB at 512×288). The extract copy measured about 30 µs native and 50–200 µs in WASM. |
 | World pass | One quad with a custom 2D material. The fragment shader does `textureLoad` on the cell texture, looks up a small material LUT texture (colour by `mat` × `shade`, plus per-material render parameters), samples four neighbours for the edge highlight and inner shadow that CD §4.1 calls the polish layer, and animates liquids, `BURNING` and `CHARGED` from a time uniform. |
 | Light pass | Emissive cells, projectiles and wand tips are written to a quarter-resolution target (128×72), blurred separably and added back with flicker (UA §1.3). The prototype ships the simple version; the world pass must render correctly with it switched off (`toggle.settings.bloom`). |
 | Sprites | Wizards, projectiles and props are ordinary nearest-filtered sprites mirrored from sim bodies. Wizard skins are composited on the CPU into a small atlas at match load, with the team rim outline baked in. |
@@ -214,7 +214,7 @@ The Bevy app holds the sim in a resource. One system in `Update` decides how man
 
 Constraints that come with WebGL2: no compute shaders and no storage textures, hence the CPU automaton; plain WGSL/WESL that naga can lower to GLSL ES 3.0; integer textures are read with `textureLoad` only.
 
-**First client task is a one-day render spike** (flat array → `Rgba8Uint` → shader → 60 fps in Chrome and Firefox), because the exact Bevy 0.20 APIs for writing a sub-rectangle of a texture from the render world were not verified for this spec. Fallback if it fights us: mutate the `Image` asset and accept a full upload per frame, which is still within budget at this grid size.
+**Confirmed by the C1 render spike:** sub-rectangle upload through `RenderQueue::write_texture` works on WebGL2 with Bevy 0.20, and the world shader reads the integer texture with `textureLoad`. **Keep `Msaa::Off` on the world camera:** 4× MSAA tripled frame time on software GL, and nearest-sampled pixel art gains nothing from it. The spike measured on software GL and the developer's GPU; the 60 fps budget on the §2.9 reference laptop is still unmeasured.
 
 ### 2.9 Performance budgets
 
@@ -296,7 +296,7 @@ Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct
 
 - **Closed sets in code:** delivery kinds (`Bolt`, `Lob`, `Flask`, `Brush`, `Arc`, `Saw`, `Drill`, `Mine`), trigger kinds (`OnImpact`, `Timer`, `Apex`), behaviour modifiers (`Trail(Mat)`, `Cryo`, `Dig`, `Homing`), utilities. **Open in data:** every number, the stat modifiers (`Copies`, `SpreadDeg`, `DamagePct`, `ImpulsePct`, `GravityPct`, `CraterPct`, `Bounces`, `CellsPct`), allowed material parameters, costs.
 - **Grammar:** `Wand := Cast` and `Cast := Modifier* Delivery (Trigger Cast)?`. Compilation yields a cast tree of depth ≤ 3.
-- **Validation** (`validate_spellbook`, defined in `sim` so `Sim::new` can refuse a bad book, re-exported by `content`; one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, ≤ 2 triggers, at least one delivery, material parameters from the module's allowed list. Mana cost and cooldown are derived, never stored.
+- **Validation** (`validate_spellbook`, defined in `sim` so `Sim::new` can refuse a bad book, re-exported by `content`; one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, at least one delivery per cast, material parameters from the module's allowed list. Mana cost and cooldown are derived, never stored. A trigger limit needs no rule of its own: with 5 slots the grammar allows at most 2 triggers (`D t D t D`), so the cast tree is at most 3 deep. A compile-time assertion ties that bound to the slot cap, so raising the cap forces the question; there is no "too many triggers" error and no UI id for one.
 - **Runtime:** firing instantiates the root cast into 1–3 bodies, each carrying an index to its child cast. When the trigger fires, the child is instantiated at the body's position with a direction rule per trigger kind. Worst case 27 bodies per cast, inside the 256 cap.
 - **Spellbook wire form:** `{name, wands: [[ModuleRef; 1..=5]; 4], swift: UtilityId}` with `ModuleRef = (module index, optional material)`. About 40 bytes in `postcard`, so a share code is about 55 base64url characters.
 
