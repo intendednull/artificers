@@ -268,6 +268,8 @@ struct RowStats {
     self_dmg: u32,
     kos: u8,
     out_at: Option<u32>,
+    /// The seat that last damaged this one (`SimEvent::Damage::by`), credited with its KO.
+    last_by: Option<usize>,
 }
 
 fn entropy() -> Box<dyn FnMut() -> [u8; 16]> {
@@ -652,7 +654,6 @@ impl Net {
                     }
                 }
             }
-            let active = t.active_seat;
             let wizards = sim.wizards();
             let seat_of = |w: WizardId| {
                 wizards
@@ -666,18 +667,23 @@ impl Net {
                     SimEvent::Damage {
                         wizard,
                         amount,
-                        kind,
+                        cause,
+                        by,
                         ..
                     } => {
+                        // Credit the seat the sim names; hazards, the tide, reaction chains and
+                        // falls (`by: None`) are nobody's.
                         let victim = seat_of(wizard);
-                        let by = active.map(|s| usize::from(s.0));
-                        let env = matches!(
-                            kind,
-                            sim::DamageKind::Burn
-                                | sim::DamageKind::Corrode
-                                | sim::DamageKind::Choke
-                                | sim::DamageKind::Shock
+                        let by = by.map(|s| usize::from(s.0));
+                        let env = !matches!(
+                            cause,
+                            sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
                         );
+                        if let Some(v) = victim.filter(|v| *v < m.stats.len())
+                            && by.is_some_and(|b| b != v)
+                        {
+                            m.stats[v].last_by = by;
+                        }
                         if let Some(by) = by.filter(|b| *b < m.stats.len()) {
                             if victim == Some(by) {
                                 m.stats[by].self_dmg += u32::from(amount);
@@ -691,7 +697,7 @@ impl Net {
                     SimEvent::Knockout { wizard, .. } | SimEvent::RingOut { wizard, .. } => {
                         if let Some(v) = seat_of(wizard).filter(|v| *v < m.stats.len()) {
                             m.stats[v].out_at.get_or_insert(sim.tick_count());
-                            if let Some(by) = active.map(|s| usize::from(s.0))
+                            if let Some(by) = m.stats[v].last_by
                                 && by != v
                                 && by < m.stats.len()
                             {
