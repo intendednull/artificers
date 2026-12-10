@@ -322,6 +322,12 @@ fn retreats_never_ring_out_their_own_wizard() {
                     run_plan(&mut sim, &info, &plan);
                     let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
                     let (gw, _) = sim.size();
+                    // QA2 N1: a retreat is a short hop, not a trip across the map.
+                    assert!(
+                        (w.pos.x - x).abs() <= agent::control::RETREAT_MAX_PX + 8,
+                        "{map} seed {seed} {me:?} retreat {p}: x {x} -> {}",
+                        w.pos.x
+                    );
                     assert!(
                         w.alive && w.pos.x >= 4 && w.pos.x < i32::from(gw) - 4,
                         "{map} seed {seed} {me:?} (spawn x {x}) retreat {p}: ended at {:?}, alive {}",
@@ -419,6 +425,111 @@ fn rehearsal_matches_the_real_movement() {
         .expect("me")
         .pos;
     assert_eq!([at.x, at.y], real.reports()[2].ended_at);
+}
+
+/// QA2 N3: for movement plans on both maps and both seats, the rehearsal (what `preview --plan`
+/// shows) ends exactly where the real run casts from, the caster is at rest when it casts from
+/// the ground, and the shot never hits its own caster when the preview says it leaves cleanly.
+#[test]
+fn rehearsed_cast_position_is_the_real_one() {
+    let plans = [
+        r#"[{"walk": {"dir": "right", "px": 30}}]"#,
+        r#"[{"walk": {"dir": "left", "px": 30}}]"#,
+        r#"[{"move_to": {"x": DX60, "y": Y}}]"#,
+        r#"[{"move_to": {"x": DXM60, "y": Y}}]"#,
+        r#"[{"hover": {"dir": "up", "ticks": 15}}, {"walk": {"dir": "right", "px": 20}}]"#,
+    ];
+    let mut checked = 0;
+    for map in ["drowned_apothecary", "gallows_bridges"] {
+        for seed in 0..2u64 {
+            let (sim0, info) = duel(map, seed, sim::WindPreset::Calm);
+            let mut s1 = sim0.clone();
+            run_plan(
+                &mut s1,
+                &info,
+                &TurnPlan {
+                    steps: vec![Step::EndTurn],
+                },
+            );
+            to_action(&mut s1);
+            for base in [&sim0, &s1] {
+                let seat = base.turn().active_seat.expect("seat");
+                let me = base.turn().active_wizard.expect("w");
+                let w0 = base.wizards().into_iter().find(|w| w.id == me).expect("me");
+                for p in plans {
+                    let moves = p
+                        .replace("DXM60", &(w0.pos.x - 60).to_string())
+                        .replace("DX60", &(w0.pos.x + 60).to_string())
+                        .replace("Y", &w0.pos.y.to_string());
+                    let text = format!(
+                        r#"{},{{"cast": {{"wand": 1, "aim_deg": 60, "power": 0.6, "only_if_arrived": false, "allow_self_blast": true}}}}]"#,
+                        moves.trim_end_matches(']')
+                    );
+                    let plan = TurnPlan::from_json(&text).expect("parses");
+                    let r = agent::rehearse(base, &info, seat, &plan.steps).expect("action phase");
+                    let at = r
+                        .sim
+                        .wizards()
+                        .into_iter()
+                        .find(|w| w.id == me)
+                        .expect("me");
+                    let mut sim = base.clone();
+                    let real = run_plan(&mut sim, &info, &plan);
+                    let cast = real.reports().last().expect("cast report");
+                    assert_eq!(cast.name, "cast");
+                    assert_eq!(
+                        [at.pos.x, at.pos.y],
+                        cast.ended_at,
+                        "{map} seed {seed} seat {seat:?} {text}: rehearsal vs real"
+                    );
+                    if at.grounded {
+                        assert_eq!(at.vx, 0, "{map} seed {seed} {text}: cast while sliding");
+                    }
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 40);
+}
+
+/// QA2 N8: `retreat {"to": [x, y]}` holds its target; a mid-air target becomes the footing
+/// under it (said in the cast's note) instead of a hover that bobs and drops back.
+#[test]
+fn retreat_to_holds_its_target() {
+    for (dx, dy, midair) in [(16, 0, false), (8, 0, false), (12, -30, true)] {
+        let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
+        let me = sim.turn().active_wizard.expect("w");
+        let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+        // Towards the middle of the map, along the spawn platform.
+        let inward = if w.pos.x < i32::from(sim.size().0) / 2 {
+            1
+        } else {
+            -1
+        };
+        let (tx, ty) = (w.pos.x + inward * dx, w.pos.y + dy);
+        let plan = TurnPlan::from_json(&format!(
+            r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "allow_self_blast": true, "retreat": {{"to": [{tx}, {ty}]}}}}}}]"#
+        ))
+        .expect("parses");
+        let ctl = run_plan(&mut sim, &info, &plan);
+        let end = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+        let note = ctl.reports()[0].note.clone().unwrap_or_default();
+        assert_eq!(note.contains("mid-air"), midair, "{note}");
+        assert!(
+            (end.pos.x - tx).abs() <= 2 && end.grounded,
+            "to [{tx}, {ty}]: ended at {:?} grounded {}",
+            end.pos,
+            end.grounded
+        );
+        if !midair {
+            assert!(
+                (end.pos.y - ty).abs() <= 10,
+                "to [{tx}, {ty}]: ended at {:?}",
+                end.pos
+            );
+        }
+    }
 }
 
 /// The local map's reported top-left is a rendered pixel (clamped to the grid), and the skyline

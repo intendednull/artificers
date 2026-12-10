@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use sim::tables::StatusKind;
+use sim::tables::{DeliveryKind, ModuleKind, StatusKind, TriggerKind};
 use sim::{MatId, Phase, Px, SeatId, Sim, TurnPhase, WizardView, validate_spellbook};
 
 use crate::world::{
@@ -174,10 +174,18 @@ pub struct WandObs {
     /// Castable only with `overcast: true` (≤ 20 mana short; 10 damage, Burning, wobble).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overcast_only: bool,
+    /// What an instant delivery (brush, ray, drill) does instead of flying; it then has no
+    /// ballistics (QA2 N12: a brush listed projectile stats it never uses).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instant: Option<String>,
     /// Full-power launch speed, px/tick, and gravity percent: enough to reason about arcs.
-    pub speed: f64,
-    pub gravity_pct: u16,
-    pub wind_pct: u16,
+    /// `None` for instant deliveries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gravity_pct: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wind_pct: Option<u16>,
     pub damage: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blast_radius: Option<u16>,
@@ -523,6 +531,49 @@ fn direction(dx: i32, dy: i32) -> &'static str {
     }
 }
 
+/// What an instant delivery does, and the trigger payload after it, if any. `None` for flying
+/// deliveries.
+fn instant_note(sim: &Sim, wand: &[sim::ModuleRef], kind: DeliveryKind) -> Option<String> {
+    let t = sim.tables();
+    let props = |r: &sim::ModuleRef| t.modules.get(usize::from(r.module));
+    let root = wand
+        .iter()
+        .find(|r| props(r).is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_))))?;
+    let m = props(root)?;
+    let what = match kind {
+        DeliveryKind::Brush => format!(
+            "{1} stream ~{0} px along aim, 0.7 s",
+            m.stats.cells / 2,
+            root.material
+                .map_or("material".into(), |x| mat_name(sim, x))
+        ),
+        DeliveryKind::Arc => format!("ray up to {} px along aim", m.stats.range),
+        DeliveryKind::Drill => format!("tunnel up to {} px along aim", m.stats.range),
+        _ => return None,
+    };
+    // A trigger and a later delivery: the payload goes off from where the stream/ray ends.
+    let mut after = wand.iter().skip_while(|r| !std::ptr::eq(*r, root)).skip(1);
+    let trig = after.find_map(|r| match props(r)?.kind {
+        ModuleKind::Trigger(k) => Some(k),
+        _ => None,
+    });
+    let payload = after
+        .find(|r| props(r).is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_))))
+        .and_then(props);
+    Some(match (trig, payload) {
+        (Some(k), Some(p)) => format!(
+            "{what}; {} {} from its end",
+            match k {
+                TriggerKind::Timer { ticks } => format!("{:.1} s later", f64::from(ticks) / 60.0),
+                TriggerKind::OnImpact => "on impact".into(),
+                TriggerKind::Apex => "at its apex".into(),
+            },
+            p.id
+        ),
+        _ => what,
+    })
+}
+
 fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Option<SwiftObs>) {
     let t = sim.tables();
     let book = me
@@ -546,6 +597,8 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Optio
                 })
                 .collect();
         let shot = crate::aim::ShotParams::of_wand(t, &w.0);
+        let instant = shot.and_then(|s| instant_note(sim, &w.0, s.kind));
+        let flies = shot.filter(|_| instant.is_none());
         let mana = costs.map_or(0, |c| c[i].mana);
         let cd = me.cooldowns[i];
         let short = mana.saturating_sub(u16::from(me.mana));
@@ -556,13 +609,14 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Optio
                 .and_then(|s| t.modules.get(usize::from(s.module)))
                 .map_or("none".into(), |m| m.id.clone()),
             modules,
+            instant,
             mana,
             cd,
             ready: castable && short == 0,
             overcast_only: castable && short > 0 && short <= crate::action::OVERCAST_MAX_SHORT,
-            speed: shot.map_or(0.0, |s| f64::from(s.speed) / 256.0),
-            gravity_pct: shot.map_or(0, |s| s.gravity_pct),
-            wind_pct: shot.map_or(0, |s| s.wind_pct),
+            speed: flies.map(|s| f64::from(s.speed) / 256.0),
+            gravity_pct: flies.map(|s| s.gravity_pct),
+            wind_pct: flies.map(|s| s.wind_pct),
             damage: shot.map_or(0, |s| s.damage),
             blast_radius: shot
                 .and_then(|s| s.blast)

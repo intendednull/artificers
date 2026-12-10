@@ -225,7 +225,26 @@ pub struct Live {
     /// Damage taken over the match: wizard, source (`seat 2`, `self: blast`, `lava tide`, …),
     /// total. For `sp match summarize`.
     pub damage: Vec<(sim::WizardId, String, u32)>,
+    track: Track,
 }
+
+/// What the event summaries need from earlier ticks (QA2 N1, N9, N12).
+#[derive(Default)]
+struct Track {
+    /// The active wizard and where it stood when its `Retreat` phase began.
+    retreat_from: Option<(sim::WizardId, [i32; 2])>,
+    /// Airborne wizards: where they left their footing and their highest point since.
+    air: Vec<(sim::WizardId, [i32; 2], i32)>,
+    /// Wizards a settle line reported still falling; their landing gets a line.
+    falling: Vec<sim::WizardId>,
+    /// Bodies in flight after the last tick.
+    bodies: Vec<sim::BodyView>,
+    /// Positions after the last tick.
+    pos: Vec<(sim::WizardId, [i32; 2])>,
+}
+
+/// Falls longer than this hurt (the sim's `FALL_SAFE_PX`, CD §1.2).
+pub const FALL_SAFE_PX: i32 = 70;
 
 /// Why [`Live::drive`] stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,6 +430,7 @@ impl Live {
             last_reports: Vec::new(),
             action_from: None,
             damage: Vec::new(),
+            track: Track::default(),
         };
         // Replay the log tick by tick, rebuilding the event lines.
         let mut ev = Vec::new();
@@ -533,7 +553,19 @@ impl Live {
     /// every wizard's settled position and HP once a turn has fully resolved (after `Retreat`
     /// and `Chaos`: falls included).
     fn record(&mut self, turn_before: u32, events: &[sim::SimEvent]) {
+        // Summaries of the phase that just ended go before this tick's events (QA2 N9: the
+        // action's `moved` before its cast, `settled` before the next `to act`).
+        self.phase_notes(events);
         self.events.push(&self.tables, turn_before, events);
+        self.motion_notes(events);
+        if events
+            .iter()
+            .any(|e| matches!(e, sim::SimEvent::MatchEnded { .. }))
+        {
+            let t = self.ls.sim().turn().turn;
+            self.close_retreat(t);
+            self.settle_note(t + 1);
+        }
         for e in events {
             if let sim::SimEvent::Damage {
                 wizard,
@@ -568,35 +600,37 @@ impl Live {
                 }
             }
         }
+    }
+
+    /// The movement summaries of the `Action` and `Retreat` phases and the settle line.
+    fn phase_notes(&mut self, events: &[sim::SimEvent]) {
         let label = |p: [i32; 2]| format!("[{}, {}]", p[0], p[1]);
         for e in events {
             let (phase, turn) = match *e {
                 sim::SimEvent::PhaseChanged { phase, turn, .. } => (phase, turn),
-                sim::SimEvent::MatchEnded { .. } => {
-                    let t = self.ls.sim().turn().turn;
-                    self.settle_note(t + 1);
-                    continue;
-                }
                 _ => continue,
             };
             let sim = self.ls.sim();
+            let at = |id: sim::WizardId| {
+                sim.wizards()
+                    .into_iter()
+                    .find(|w| w.id == id)
+                    .map(|w| [w.pos.x, w.pos.y])
+            };
             match phase {
                 TurnPhase::Action => {
-                    self.action_from = sim.turn().active_wizard.and_then(|id| {
-                        sim.wizards()
-                            .into_iter()
-                            .find(|w| w.id == id)
-                            .map(|w| (id, [w.pos.x, w.pos.y]))
-                    });
+                    self.action_from = sim
+                        .turn()
+                        .active_wizard
+                        .and_then(|id| at(id).map(|p| (id, p)));
                 }
                 TurnPhase::Retreat | TurnPhase::TurnResolve => {
                     if let Some((id, a)) = self.action_from.take()
-                        && let Some(w) = sim.wizards().into_iter().find(|w| w.id == id)
+                        && let Some(b) = at(id)
                     {
-                        let b = [w.pos.x, w.pos.y];
                         let text = if a == b {
                             format!(
-                                "T{} {} stayed at {}",
+                                "T{} {} stayed at {} in its action",
                                 turn + 1,
                                 agent::wizard_label(id),
                                 label(a)
@@ -611,23 +645,154 @@ impl Live {
                             )
                         };
                         self.events.note(turn, text);
+                        if phase == TurnPhase::Retreat {
+                            self.track.retreat_from = Some((id, b));
+                        }
+                    }
+                    if phase == TurnPhase::TurnResolve {
+                        self.close_retreat(turn);
                     }
                 }
-                TurnPhase::TurnIntro if turn > 0 => self.settle_note(turn),
+                TurnPhase::Chaos => self.close_retreat(turn),
+                TurnPhase::TurnIntro if turn > 0 => {
+                    self.close_retreat(turn - 1);
+                    self.settle_note(turn);
+                }
                 _ => {}
             }
         }
     }
 
+    /// `T{turn} W1 retreated [a] -> [b]` once the retreat window is over (QA2 N1: retreats
+    /// moved wizards with no line at all).
+    fn close_retreat(&mut self, turn: u32) {
+        let Some((id, a)) = self.track.retreat_from.take() else {
+            return;
+        };
+        let Some(w) = self.ls.sim().wizards().into_iter().find(|w| w.id == id) else {
+            return;
+        };
+        let b = [w.pos.x, w.pos.y];
+        if a != b {
+            let text = format!(
+                "T{} {} retreated [{}, {}] -> [{}, {}]{}",
+                turn + 1,
+                agent::wizard_label(id),
+                a[0],
+                a[1],
+                b[0],
+                b[1],
+                if w.grounded { "" } else { ", airborne" }
+            );
+            self.events.note(turn, text);
+        }
+    }
+
+    /// Falls, landings after a settle line, and shots that leave the map (QA2 N9, N12).
+    fn motion_notes(&mut self, events: &[sim::SimEvent]) {
+        let sim = self.ls.sim();
+        let turn = sim.turn().turn;
+        let t = turn + 1;
+        let (gw, gh) = sim.size();
+        let (gw, gh) = (i32::from(gw), i32::from(gh));
+        let wizards = sim.wizards();
+        let mut notes = Vec::new();
+        for w in &wizards {
+            let p = [w.pos.x, w.pos.y];
+            let prev = self
+                .track
+                .pos
+                .iter()
+                .find(|(id, _)| *id == w.id)
+                .map_or(p, |x| x.1);
+            let k = self.track.air.iter().position(|(id, _, _)| *id == w.id);
+            if !w.alive {
+                if let Some(k) = k {
+                    self.track.air.remove(k);
+                }
+                continue;
+            }
+            match (w.grounded, k) {
+                (false, None) => self.track.air.push((w.id, prev, prev[1].min(p[1]))),
+                (false, Some(k)) => self.track.air[k].2 = self.track.air[k].2.min(p[1]),
+                (true, Some(k)) => {
+                    let (_, from, top) = self.track.air.remove(k);
+                    let drop = p[1] - top;
+                    let hurt = events.iter().any(|e| {
+                        matches!(*e, sim::SimEvent::Damage { wizard, cause: sim::DamageCause::Fall, .. } if wizard == w.id)
+                    });
+                    if drop > FALL_SAFE_PX && !hurt {
+                        notes.push(format!(
+                            "T{t} {} fell {drop} px ([{}, {}] -> [{}, {}]) with no fall damage: \
+                             hover thrust or liquid on the way breaks a fall (only an unbroken \
+                             drop of more than {FALL_SAFE_PX} px hurts)",
+                            agent::wizard_label(w.id),
+                            from[0],
+                            from[1],
+                            p[0],
+                            p[1]
+                        ));
+                    }
+                    if let Some(i) = self.track.falling.iter().position(|id| *id == w.id) {
+                        self.track.falling.remove(i);
+                        notes.push(format!(
+                            "T{t} {} landed at [{}, {}]",
+                            agent::wizard_label(w.id),
+                            p[0],
+                            p[1]
+                        ));
+                    }
+                }
+                (true, None) => {}
+            }
+        }
+        self.track.pos = wizards.iter().map(|w| (w.id, [w.pos.x, w.pos.y])).collect();
+        // A body gone without an impact, last seen heading off the grid, left the map.
+        let bodies = sim.bodies();
+        for b in &self.track.bodies {
+            if bodies.iter().any(|x| x.id == b.id)
+                || events
+                    .iter()
+                    .any(|e| matches!(*e, sim::SimEvent::Impact { body, .. } if body == b.id))
+            {
+                continue;
+            }
+            let (nx, ny) = (b.pos.x + b.vx / 256, b.pos.y + b.vy / 256);
+            if nx < 0 || nx >= gw || ny >= gh {
+                notes.push(format!(
+                    "T{t} {}'s shot left the map at [{}, {}] (no impact)",
+                    agent::wizard_label(b.owner),
+                    nx.clamp(0, gw - 1),
+                    ny.clamp(0, gh - 1)
+                ));
+            }
+        }
+        self.track.bodies = bodies;
+        for n in notes {
+            self.events.note(turn, n);
+        }
+    }
+
     /// `T{turn} settled: …` for the turn that just resolved (1-based `turn`).
     fn settle_note(&mut self, turn: u32) {
+        let mut falling = Vec::new();
         let parts: Vec<String> = self
             .ls
             .sim()
             .wizards()
             .iter()
             .map(|w| {
-                if w.alive && w.hp > 0 {
+                if w.alive && w.hp > 0 && !w.grounded && w.vy > 0 {
+                    // QA2 N1: the turn machine moves on while a wizard is still falling.
+                    falling.push(w.id);
+                    format!(
+                        "{} still falling at [{}, {}] hp {} (a 'landed' line follows)",
+                        agent::wizard_label(w.id),
+                        w.pos.x,
+                        w.pos.y,
+                        w.hp
+                    )
+                } else if w.alive && w.hp > 0 {
                     format!(
                         "{} at [{}, {}] hp {}",
                         agent::wizard_label(w.id),
@@ -642,11 +807,9 @@ impl Live {
             .collect();
         self.events.note(
             turn.saturating_sub(1),
-            format!(
-                "T{turn} settled (after retreat and chaos): {}",
-                parts.join("; ")
-            ),
+            format!("T{turn} settled: {}", parts.join("; ")),
         );
+        self.track.falling = falling;
     }
 
     fn check_tick(&mut self) {

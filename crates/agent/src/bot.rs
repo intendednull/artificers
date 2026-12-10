@@ -12,9 +12,11 @@
 //!   best overall (six in all) are replayed on a cloned
 //!   sim through the end of the turn, as is a pass, and the best real outcome is cast unless
 //!   passing scores better (status damage, burning terrain and sudden death count for both).
-//!   Shots that hit terrain within 24 px of the caster are discarded. When no shot scores
-//!   above zero it walks up to 48 px (towards the enemy first) and casts from there if that
-//!   finds a scoring shot.
+//!   Shots that hit terrain within 24 px of the caster are discarded. When no shot really
+//!   beats passing (QA2 N6: it parked in a pocket and shot its own cover every turn), it tries
+//!   up to four spots (a walk of up to 48 px either way, then `move_to` 32/64/96 px towards the
+//!   enemy, hovering as needed) that end on safe footing with walking room, and casts from the
+//!   first whose best shot beats passing there.
 
 use sim::{Needs, PreviewHit, PreviewImpact, SeatId, Sim, TickInput, WizardId, WizardView};
 
@@ -32,8 +34,12 @@ const VERIFY_TICKS: u32 = 2_400;
 /// Tactical discards shots that hit terrain this close to where they leave (point-blank into
 /// a wall: wasted, and often self-damage).
 const MUZZLE_CLEARANCE: i32 = 24;
-/// How far Tactical walks to look for a shot when none from where it stands scores.
+/// How far Tactical walks to look for a shot when none from where it stands beats passing.
 const REPOSITION_PX: i32 = 48;
+/// `move_to` spots Tactical tries (px towards the nearest enemy), after walking.
+const MOVE_SPOTS: [i32; 3] = [32, 64, 96];
+/// Spots tried per turn at most (each costs a rehearsal and up to six turn replays).
+const MAX_SPOTS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BotKind {
@@ -87,15 +93,29 @@ impl Bot {
             return pass;
         };
         let cands = candidates(sim, info, &me, self.kind);
-        if self.kind == BotKind::Tactical
-            && cands.first().is_none_or(|c| c.score <= 0)
-            && let Some(p) = reposition(sim, info, self.seat, &me)
-        {
-            return p;
-        }
         let chosen = match self.kind {
             BotKind::Easy => easy(sim, info, &me, &cands),
-            BotKind::Tactical => tactical(sim, info, self.seat, &cands),
+            BotKind::Tactical => {
+                let best = if cands.first().is_some_and(|c| c.score > 0) {
+                    tactical(sim, info, self.seat, &cands)
+                } else {
+                    None
+                };
+                // QA2 N6: no shot from here does better than passing (it parked in a pocket
+                // and fired into its own cover every turn): move somewhere with a real shot.
+                // The estimate here was wrong if the replay hurt no one: count it as nothing.
+                let here = 0;
+                if best.is_none_or(|(_, hurt)| hurt <= 0)
+                    && let Some(p) = reposition(sim, info, self.seat, &me, here)
+                {
+                    return p;
+                }
+                // Nowhere better to go: the best shot unless passing beats it.
+                match best {
+                    Some((c, _)) => Some(c),
+                    None => tactical(sim, info, self.seat, &cands).map(|(c, _)| c),
+                }
+            }
         };
         match chosen {
             Some(c) => TurnPlan {
@@ -300,7 +320,8 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &WizardView, cands: &[Candidate]) -> Op
 /// Real outcome of casting `c` (or passing, for `None`) now, replayed on a clone through the end
 /// of the turn: enemy HP lost (plus 60 per knockout) minus twice own HP lost (plus 200 for a
 /// self-knockout) minus 1.5× ally HP lost.
-fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> i32 {
+/// Also returns the enemy HP lost alone.
+fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> (i32, i32) {
     let mut s = sim.clone();
     let before = s.wizards();
     let me = s.turn().active_wizard;
@@ -335,6 +356,7 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> i
     let after = s.wizards();
     let my_team = before.iter().find(|w| Some(w.id) == me).map(|w| w.team);
     let mut score = 0;
+    let mut dealt = 0;
     for (b, a) in before.iter().zip(&after) {
         if !b.alive || b.hp == 0 {
             continue;
@@ -347,33 +369,75 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> i
             score -= 3 * lost / 2;
         } else {
             score += lost + if ko { 60 } else { 0 };
+            dealt += lost;
         }
     }
-    score
+    (score, dealt)
 }
 
-/// Tactical with no scoring shot from here: walk up to [`REPOSITION_PX`] either way (towards
-/// the nearest enemy first) and cast from the first spot with a shot that scores. `None` when
-/// no spot helps.
-fn reposition(sim: &Sim, info: &MatchInfo, seat: SeatId, me: &WizardView) -> Option<TurnPlan> {
+/// Tactical with no shot from here that beats passing: try spots up to [`REPOSITION_PX`] away
+/// (walking first, then `move_to`, which hovers over steps and gaps), towards the nearest enemy
+/// first, and cast from the first one whose best shot really beats passing there. A spot must
+/// end on safe footing with room to walk (never a pocket: QA2 N6) and cost no HP. `None` when no
+/// spot helps.
+fn reposition(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    me: &WizardView,
+    here: i32,
+) -> Option<TurnPlan> {
     let foe = enemies(sim, me)
         .into_iter()
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
     let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
+    let dir_of = |d: i32| {
+        if d > 0 {
+            crate::action::Dir::Right
+        } else {
+            crate::action::Dir::Left
+        }
+    };
+    let mut moves = Vec::new();
     for dir in [toward, -toward] {
         let room = crate::world::walk_room(sim, me, dir, REPOSITION_PX);
-        if room < 16 {
-            continue;
+        if room >= 16 {
+            moves.push(Step::Walk {
+                dir: dir_of(dir),
+                px: room as u16, // ≤ REPOSITION_PX
+            });
         }
-        let walk = Step::Walk {
-            dir: if dir > 0 {
-                crate::action::Dir::Right
-            } else {
-                crate::action::Dir::Left
-            },
-            px: room as u16, // ≤ REPOSITION_PX
+    }
+    for dx in MOVE_SPOTS {
+        let x = me.pos.x + toward * dx;
+        // The first surface at or below 40 px above us at that column.
+        if let Some(y) = crate::world::stand_below(sim, x, me.pos.y - 40) {
+            moves.push(Step::MoveTo {
+                x,
+                y,
+                max_ticks: 240,
+            });
+        }
+    }
+    let cast = |c: &Candidate| Step::Cast {
+        wand: c.wand,
+        aim: c.aim,
+        power: c.power,
+        overcast: false,
+        retreat: Retreat::Flee,
+        only_if_arrived: true,
+        allow_self_blast: true,
+    };
+    // No spot with a shot that beats passing: the spot whose best estimated shot beats the one
+    // from here, so the bot does not repeat a shot that does nothing (QA2 N6).
+    let mut fallback: Option<(i32, TurnPlan)> = None;
+    // Failing that, the safe spot nearest the enemy: towards open ground and a line or arc.
+    let mut nearer: Option<(i32, TurnPlan)> = None;
+    let gap = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
+    for mv in moves.into_iter().take(MAX_SPOTS) {
+        let Some(r) = crate::control::rehearse(sim, info, seat, &[mv]) else {
+            continue;
         };
-        let r = crate::control::rehearse(sim, info, seat, &[walk])?;
         if r.reports.iter().any(|x| !x.ok) {
             continue;
         }
@@ -385,30 +449,59 @@ fn reposition(sim: &Sim, info: &MatchInfo, seat: SeatId, me: &WizardView) -> Opt
         else {
             continue;
         };
+        let room = |d| crate::world::walk_room(&r.sim, &there, d, 16);
+        let safe = there.alive
+            && there.grounded
+            && there.hp >= me.hp
+            && there
+                .standing_on
+                .is_none_or(|m| !crate::world::dangerous(&r.sim, m))
+            && room(-1) + room(1) >= 8;
+        if !safe {
+            continue;
+        }
         let cands = candidates(&r.sim, info, &there, BotKind::Tactical);
-        if let Some(c) = cands.first().filter(|c| c.score > 0)
-            && verify(&r.sim, info, seat, Some(c)) >= verify(&r.sim, info, seat, None)
+        let d = dist(foe.pos.x - there.pos.x, foe.pos.y - there.pos.y);
+        let Some(top) = cands.first().filter(|c| c.score > 0) else {
+            if d < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
+                nearer = Some((
+                    d,
+                    TurnPlan {
+                        steps: vec![mv, Step::EndTurn],
+                    },
+                ));
+            }
+            continue;
+        };
+        let best = tactical(&r.sim, info, seat, &cands);
+        if let Some((c, hurt)) = best
+            && hurt > 0
         {
             return Some(TurnPlan {
-                steps: vec![
-                    walk,
-                    Step::Cast {
-                        wand: c.wand,
-                        aim: c.aim,
-                        power: c.power,
-                        overcast: false,
-                        retreat: Retreat::Flee,
-                        only_if_arrived: true,
-                        allow_self_blast: true,
-                    },
-                ],
+                steps: vec![mv, cast(&c)],
             });
         }
+        if top.score > here && fallback.as_ref().is_none_or(|f| top.score > f.0) {
+            // Just the move: a cast that hurts no one, then a flee back, repeats forever.
+            fallback = Some((
+                top.score,
+                TurnPlan {
+                    steps: vec![mv, Step::EndTurn],
+                },
+            ));
+        }
     }
-    None
+    fallback.or(nearer).map(|f| f.1)
 }
 
-fn tactical(sim: &Sim, info: &MatchInfo, seat: SeatId, cands: &[Candidate]) -> Option<Candidate> {
+/// The best shortlisted shot by its real outcome, and the enemy HP it takes that passing would
+/// not; `None` when every shot leaves it worse off than passing.
+fn tactical(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    cands: &[Candidate],
+) -> Option<(Candidate, i32)> {
     // The best shot of every wand first (the heuristic cannot see trails, payloads or the
     // material under the caster: an oiled wizard's fire wand must not crowd out its other
     // wands), then the next best overall, up to six replays.
@@ -433,17 +526,17 @@ fn tactical(sim: &Sim, info: &MatchInfo, seat: SeatId, cands: &[Candidate]) -> O
         }
     }
     // What the turn costs anyway (statuses ticking, terrain burning, sudden death): passing.
-    let baseline = verify(sim, info, seat, None);
-    let mut best: Option<(i32, Candidate)> = None;
+    let (baseline, base_dealt) = verify(sim, info, seat, None);
+    let mut best: Option<(i32, i32, Candidate)> = None;
     for c in shortlist {
-        let v = verify(sim, info, seat, Some(&c));
-        if best.is_none_or(|(bv, _)| v > bv) {
-            best = Some((v, c));
+        let (v, dealt) = verify(sim, info, seat, Some(&c));
+        if best.is_none_or(|(bv, _, _)| v > bv) {
+            best = Some((v, dealt, c));
         }
     }
     match best {
         // Cast unless every option leaves it worse off than passing.
-        Some((v, c)) if v >= baseline => Some(c),
+        Some((v, dealt, c)) if v >= baseline => Some((c, dealt - base_dealt)),
         _ => None,
     }
 }

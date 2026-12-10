@@ -11,7 +11,15 @@ settles) → Resolve (damage, deaths, next wizard). You plan the whole Action ph
 plan; the game runs it, then the opponent's turn, then asks you again. Where your steps "ended"
 is not where you stand next turn: Retreat and Chaos can still move you (falls, knockback). After
 `act`, the line **"after your turn:"** (and `T<n> settled …` in the events) gives every wizard's
-real position and HP once the turn resolved.
+real position and HP once the turn resolved. A wizard still in the air then is listed as `still
+falling at [x, y]`, and a `landed at [x, y]` line follows. A **round** is every wizard acting
+once (`round N begins` in the events); sudden death and the draw count rounds, not turns.
+
+**Events, in order:** `moved [a] -> [b] in its action` (or `stayed at`), then the cast, impacts,
+`shot left the map at [x, y] (no impact)` when it flies off the grid, `retreated [a] -> [b]`,
+chaos, `settled`, the next `to act`. A swift line names the utility and what it does; its aim
+and power are in your step report. A drop of more than 70 px with no damage line says why (hover
+thrust or liquid on the way breaks a fall).
 
 **Economy:** mana 100 max, +25 at your turn start (+10 more if you passed). Mana above 100 is
 lost: passing at the cap wastes the income. Each wand costs mana and may have a cooldown in
@@ -22,11 +30,16 @@ Retreat); a full gauge is about 2 s of thrust.
 **Aiming:** a shot leaves at the wand's `speed` × `power` px/tick (`power` 0–1). Lobbed shots
 fall at `g_px_per_tick2` (in the observation; about 0.19 px/tick² at normal gravity) × the wand's
 `gravity_pct` / 100, and drift with **wind** (`wind` −1..1, positive blows right; scaled by the
-wand's `wind_pct`). Instant deliveries (ray/arc/brush) trace their whole path at once. `sp match
+wand's `wind_pct`). **Instant** deliveries (ray/arc, drill, brush) do not fly: the wand's
+`instant` field says what they do instead and they have no speed/gravity/wind. A `material_brush`
+paints a stream of its material (e.g. ~55 px of Oil) along your aim over 0.7 s; Ignis's Napalm
+Brush then fires a spark_bolt from the stream's end 1.5 s later (its `timed_fuse`). `sp match
 preview` shows where a shot goes: 0.6 s by default (what a human sees as the aim arc), up to
 `--ticks 180` (3 s) to see whether a lob clears a wall. Give it your plan (`--plan` /
 `--plan-file`) and it rehearses your moves on a copy and previews from where they really end,
-warning if you end airborne over a drop. `rel.bearing_deg` is the straight line to a wizard;
+warning if you end airborne over a drop. A sliding wizard comes to rest (up to 0.4 s) before it
+casts, in the preview and in the real turn alike, so the preview's `from [x, y]` is where the
+cast leaves. `rel.bearing_deg` is the straight line to a wizard;
 lobs need a higher angle, and `los.clear` tells you if a straight line is open.
 
 **Hazards and statuses:** the **bottom edge is the abyss: falling into it = instant KO
@@ -34,7 +47,9 @@ lobs need a higher angle, and `los.clear` tells you if a straight line is open.
 Drops over ~70 px hurt (8–20). Lava/fire burn (**Burning**: damage at turn start); touching
 Fire or Ember (burning wood) deals at most 20 HP per wizard per turn, Lava is uncapped; acid
 corrodes; smoke/toxic gas chokes. **Wet**: half fire damage but double electricity. **Oiled**:
-any fire ignites an Inferno burst. Water + lava → stone; oil floats on water and burns;
+any fire ignites an Inferno burst. `stains` are gauges 0–100 per status (`"Burning": 50` =
+Burning gauge 50); the status takes hold at its threshold (Wet 30, Oiled 30, Burning 40,
+Corroding 25) and shows in `status`; a full gauge fades over the status's duration (Burning: 2 of your turns). Water + lava → stone; oil floats on water and burns;
 gunpowder and gas explode from fire or sparks (events report these as chain explosions);
 electricity spreads through water and metal. Explosions knock wizards back: blasting someone off
 a ledge or into lava often beats raw damage. From round 8 (sudden death) a lava tide rises from
@@ -49,15 +64,19 @@ pass. Steps:
 
 - `{"walk": {"dir": "left", "px": 40}}` (stops at walls over 3 px)
 - `{"hover": {"dir": "right", "ticks": 30}}` (`dir` left|right|up; uses fuel)
-- `{"move_to": {"x": 140, "y": 160, "max_ticks": 240}}` (walks and hovers; refuses drops over
-  60 px, the abyss and hazards, but hovers across a gap when it can see footing on the far side
-  within its fuel's reach)
+- `{"move_to": {"x": 140, "y": 160, "max_ticks": 240}}` (walks and hovers; arrives within 2 px
+  across and 10 px up/down; refuses drops over 60 px, the abyss and hazards, but hovers across a
+  gap when it can see footing on the far side within its fuel's reach; climbs over a ledge lip
+  below the target; wedged under a ceiling, it backs off and climbs over)
 - `{"wait": {"ticks": 30}}`
 - `{"swift": {"aim_deg": 45, "power": 0.6}}` (the utility spell; does not end the turn)
 - `{"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "overcast": false, "retreat": "flee"}}`
   — `retreat`: `flee` (away from the shot), `left`, `right`, `hover_left`, `hover_right`,
-  `stay`, or `{"to": [x, y]}`. Every policy, `stay` included, first hovers towards footing if
-  you are airborne over a drop of more than 60 px (the same rule as `move_to`).
+  `stay`, or `{"to": [x, y]}`. Walking and hovering retreats go at most **72 px** across and hover
+  at most 24 px up (a short hop, not a trip across the map). `{"to": [x, y]}` goes to that point
+  within 2 px and stays; a mid-air target becomes the footing under it (the cast's note says so).
+  Every policy, `stay` included, first hovers towards footing if you are airborne over a drop of
+  more than 60 px (the same rule as `move_to`). The events report where the retreat took you.
   Two safety options: `"only_if_arrived"` (default **true**: if an earlier move step was
   blocked, partial or refused, the cast is skipped and you pass rather than fire from the wrong
   spot; set false to cast from wherever you end up) and `"allow_self_blast"` (default

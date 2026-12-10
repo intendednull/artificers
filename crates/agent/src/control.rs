@@ -31,10 +31,28 @@ use crate::{MatchInfo, angle_from_decideg};
 
 /// Drops a walking controller will take on purpose (falls over 70 px hurt, CD §1.2).
 pub const SAFE_DROP: i32 = 60;
+/// How far a walking wizard slides after letting go, rounded up (1 px/tick, friction 48).
+const GROUND_STOP_PX: i32 = 4;
 /// A movement step that makes no horizontal progress for this many ticks is blocked.
 const STALL_TICKS: u16 = 6;
 /// Retreat hover bursts last at most this long before falling back to walking.
 const RETREAT_HOVER_TICKS: u16 = 45;
+/// Walking and hovering retreat policies stop this far (px across) from where the retreat
+/// began (QA2 N1: a whole retreat window of walking carried wizards 180-230 px into edge
+/// pockets).
+pub const RETREAT_MAX_PX: i32 = 72;
+/// Retreat hover bursts stop rising this far above the start: higher, nothing below is within
+/// a safe drop and the airborne rescue flies on looking for footing.
+const RETREAT_RISE_PX: i32 = 24;
+/// Before a cast (or the end of the plan), a wizard still sliding on the ground is let come to
+/// rest for at most this many ticks, so the cast leaves from where it stands (QA2 N3: a shot
+/// fired at walking speed hit its own caster, which the preview cannot show).
+const SETTLE_TICKS: u16 = 24;
+/// A `move_to` wedged with no movement either way for this many ticks backs off and climbs.
+const WEDGED_TICKS: u16 = 8;
+/// Ticks of one back-off (away from the target, hovering); at most [`MAX_BACKOFFS`] per step.
+const BACKOFF_TICKS: u16 = 24;
+const MAX_BACKOFFS: u8 = 2;
 
 /// The outcome of one step (tech §5.3: `{ok, reason?, ended_at?, events}`; events are the
 /// observation's job).
@@ -81,6 +99,11 @@ struct Progress {
     start_hover: u8,
     /// `move_to` is hovering across a gap towards footing it saw on the far side.
     crossing: bool,
+    /// Ticks left of a `move_to` back-off (wedged under a ceiling against a step).
+    backoff: u16,
+    backoffs: u8,
+    /// After a back-off: hover towards the target until past this column (the wedge).
+    climb_past: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +116,9 @@ struct RetreatRun {
     stall: u16,
     hover_ticks: u16,
     crossing: bool,
+    /// Where the retreat began (for [`RETREAT_MAX_PX`] and [`RETREAT_RISE_PX`]).
+    start_x: i32,
+    start_y: i32,
 }
 
 /// Runs one seat's plan.
@@ -118,6 +144,10 @@ pub struct Controller {
     step_start: Option<[i32; 2]>,
     /// The first movement step this turn that did not arrive: `(1-based step, reason)`.
     short: Option<(usize, String)>,
+    /// Ticks spent letting the wizard come to rest before the final step.
+    settle: u16,
+    /// The last input was a settling tick (for [`rehearse`]).
+    settling: bool,
 }
 
 impl Controller {
@@ -136,6 +166,8 @@ impl Controller {
             reports: Vec::new(),
             step_start: None,
             short: None,
+            settle: 0,
+            settling: false,
         }
     }
 
@@ -158,6 +190,8 @@ impl Controller {
             self.reports.clear();
             self.step_start = None;
             self.short = None;
+            self.settle = 0;
+            self.settling = false;
         }
     }
 
@@ -300,11 +334,17 @@ impl Controller {
                 }
             }
         }
+        self.settling = false;
         // At most one step finishes per pass; bounded by the queue length.
         for _ in 0..=self.steps.len() {
             let Some(step) = self.steps.front().copied() else {
                 break;
             };
+            if step.is_final()
+                && let Some(i) = self.settle_input(me, aim)
+            {
+                return i;
+            }
             match step {
                 Step::Cast {
                     wand,
@@ -335,7 +375,29 @@ impl Controller {
                     };
                     match guard.and_then(|()| check_cast(sim, info, wizard, wand, overcast)) {
                         Ok(()) => {
-                            let i = self.report(&step, true, None, me);
+                            // QA2 N8: a mid-air retreat target cannot be held once the fuel and
+                            // the window run out: go to the footing under it, and say so.
+                            let (retreat, note) = match retreat {
+                                Retreat::To([x, y]) => match crate::world::stand_below(sim, x, y) {
+                                    Some(sy) if sy != y => (
+                                        Retreat::To([x, sy]),
+                                        Some(format!(
+                                            "retreat target [{x}, {y}] is mid-air; retreating to \
+                                             the footing under it at [{x}, {sy}]"
+                                        )),
+                                    ),
+                                    Some(_) => (retreat, None),
+                                    None => (
+                                        retreat,
+                                        Some(format!(
+                                            "retreat target [{x}, {y}] has no footing under it \
+                                             (the abyss): you will fall once the fuel runs out"
+                                        )),
+                                    ),
+                                },
+                                r => (r, None),
+                            };
+                            let i = self.push_report(&step, true, false, None, note, me);
                             self.pending_act = Some(i);
                             self.finished = true;
                             self.retreat = Some(RetreatRun {
@@ -346,6 +408,8 @@ impl Controller {
                                 stall: 0,
                                 hover_ticks: 0,
                                 crossing: false,
+                                start_x: me.pos.x,
+                                start_y: me.pos.y,
                             });
                             return TickInput {
                                 buttons: 0,
@@ -417,6 +481,12 @@ impl Controller {
                 },
             }
         }
+        if self.steps.is_empty()
+            && self.cur.is_none()
+            && let Some(i) = self.settle_input(me, aim)
+        {
+            return i;
+        }
         if self.steps.is_empty() && !self.finished && self.auto_pass {
             self.finished = true;
             return TickInput {
@@ -429,6 +499,24 @@ impl Controller {
             aim,
             ..TickInput::default()
         }
+    }
+
+    /// Movement done and a cast (or the end of the plan) next: a wizard still sliding on the
+    /// ground comes to rest first, for at most [`SETTLE_TICKS`].
+    fn settle_input(&mut self, me: &WizardView, aim: sim::Angle) -> Option<TickInput> {
+        let moved = self.reports.iter().any(|r| r.moved != [0, 0]);
+        if self.finished || !moved || !me.grounded || me.vx == 0 || self.settle >= SETTLE_TICKS {
+            return None;
+        }
+        self.settle += 1;
+        self.settling = true;
+        Some(TickInput {
+            // Ground friction brakes; the opposite button would set the walking speed the
+            // other way.
+            buttons: 0,
+            aim,
+            act: None,
+        })
     }
 
     #[allow(clippy::type_complexity)]
@@ -472,6 +560,9 @@ impl Controller {
             start: [me.pos.x, me.pos.y],
             start_hover: me.hover,
             crossing: false,
+            backoff: 0,
+            backoffs: 0,
+            climb_past: None,
         });
         if me.pos.x == p.last_x {
             p.stall = p.stall.saturating_add(1);
@@ -566,7 +657,47 @@ impl Controller {
                 } else {
                     "blocked"
                 };
-                match seek(sim, me, x, y, p.stall, &mut p.crossing) {
+                // Wedged (QA2 N5: a step up ahead, a ceiling 1 px over the head, so walking,
+                // stepping and hovering all stall): back away from the target hovering, then
+                // seek again, which climbs the first wall it meets.
+                let away = -(x - me.pos.x).signum();
+                if p.backoff == 0
+                    && p.backoffs < MAX_BACKOFFS
+                    && p.stall >= WEDGED_TICKS
+                    && p.stall_y >= WEDGED_TICKS
+                    && me.hover > 0
+                    && away != 0
+                {
+                    p.backoff = BACKOFF_TICKS;
+                    p.backoffs += 1;
+                    p.climb_past = Some(me.pos.x - away * (crate::world::W + 4));
+                }
+                let seek_out = if p.backoff > 0 {
+                    p.backoff -= 1;
+                    let h = guarded(sim, me, away);
+                    if p.backoff == 0 || me.hover == 0 || h != dir_button(away) {
+                        // Then hover towards the target at this height until footing.
+                        p.backoff = 0;
+                        p.stall = 0;
+                        p.stall_y = 0;
+                    }
+                    Seek::Go(h | if me.hover > 0 { HOVER } else { 0 })
+                } else if let Some(cx) = p.climb_past
+                    && me.hover > 0
+                    && (cx - me.pos.x) * away < 0
+                {
+                    // Up and over the obstacle (rising along it while blocked), as far as the
+                    // wedge; ordinary seeking, with its drop guard, takes over past it.
+                    if near_edge(sim, top_left(me).0, -away) {
+                        p.climb_past = None;
+                    }
+                    let lift = p.stall >= 1 || me.vy > 0;
+                    Seek::Go(dir_button(-away) | if lift { HOVER } else { 0 })
+                } else {
+                    p.climb_past = None;
+                    seek(sim, me, x, y, p.stall, &mut p.crossing)
+                };
+                match seek_out {
                     Seek::Arrived => Err((true, None)),
                     Seek::Unsafe(why) => Err((
                         false,
@@ -580,7 +711,7 @@ impl Controller {
                             "{part}: max_ticks ({max_ticks}) used up {far} px from target; {fuel}"
                         )),
                     )),
-                    Seek::Go(_) if p.stall >= 40 && p.stall_y >= 40 => Err((
+                    Seek::Go(_) if p.backoff == 0 && p.stall >= 40 && p.stall_y >= 40 => Err((
                         false,
                         Some(format!(
                             "{part}: stuck for 40 ticks {far} px from target ({}); {fuel}",
@@ -608,7 +739,11 @@ impl Controller {
 fn guarded(sim: &Sim, me: &WizardView, dir: i32) -> u8 {
     let (px, py) = top_left(me);
     let toward = me.vx * dir; // Fx/tick in the direction of travel
-    let brake = if me.grounded || toward <= 0 {
+    let brake = if me.grounded {
+        // Walking speed is set at once and slides ~3 px to a stop on release (ground
+        // friction 48 Fx/tick²): look that far ahead too.
+        GROUND_STOP_PX
+    } else if toward <= 0 {
         0
     } else {
         toward * toward / (2 * 16 * 256) + 1
@@ -693,7 +828,9 @@ fn seek(sim: &Sim, me: &WizardView, x: i32, y: i32, stall: u16, crossing: &mut b
     if *crossing && me.hover > 0 && dir != 0 {
         return Seek::Go(HOVER | dir_button(dir));
     }
-    let want_up = dy < -10 || (dir != 0 && stall >= 3);
+    // Airborne and below the target: climb (QA2 N11: bobbing within 10 px under a ledge lip
+    // never cleared it and burned all the fuel).
+    let want_up = dy < -10 || (!me.grounded && dir != 0 && dy < 0) || (dir != 0 && stall >= 3);
     let hover = want_up && me.hover > 0;
     let (px, py) = top_left(me);
     let lift = if hover { HOVER } else { 0 };
@@ -741,7 +878,29 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
     if let Some(b) = rescue(sim, me) {
         return b;
     }
+    // Past (or about to coast past) RETREAT_MAX_PX in `dir`: stop there, braking any drift.
+    let start_x = r.start_x;
+    let low = r.start_y - me.pos.y < RETREAT_RISE_PX;
+    let spent = |dir: i32| -> bool {
+        let toward = (me.vx * dir).max(0);
+        let stop = if me.grounded {
+            GROUND_STOP_PX
+        } else {
+            toward * toward / (2 * 16 * 256)
+        };
+        (me.pos.x + dir * stop - start_x) * dir >= RETREAT_MAX_PX
+    };
+    let halt = |dir: i32| -> u8 {
+        if !me.grounded && me.vx * dir > 0 {
+            dir_button(-dir)
+        } else {
+            coast(sim, me)
+        }
+    };
     let walk = |dir: i32, r: &mut RetreatRun| -> u8 {
+        if spent(dir) {
+            return halt(dir);
+        }
         // Grounded or mid-hop: never towards the edge margin, a long drop or a hazard, braking
         // against momentum. (A hop over the map's border wall used to carry the wizard off the
         // grid: a ring-out.)
@@ -750,7 +909,7 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
             return h;
         }
         // Blocked by a wall: hop over it with a short hover burst.
-        if r.stall >= 3 && me.hover > 0 && r.hover_ticks < RETREAT_HOVER_TICKS {
+        if r.stall >= 3 && me.hover > 0 && r.hover_ticks < RETREAT_HOVER_TICKS && low {
             r.hover_ticks += 1;
             return h | HOVER;
         }
@@ -766,7 +925,9 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
             } else {
                 1
             };
-            if me.hover > 0 && r.hover_ticks < RETREAT_HOVER_TICKS {
+            if spent(dir) {
+                halt(dir)
+            } else if me.hover > 0 && r.hover_ticks < RETREAT_HOVER_TICKS && low {
                 r.hover_ticks += 1;
                 guarded(sim, me, dir) | HOVER
             } else {
@@ -880,14 +1041,11 @@ pub fn rehearse(sim: &Sim, info: &MatchInfo, seat: SeatId, steps: &[Step]) -> Op
     ctl.set_plan(&s, &TurnPlan { steps: moves });
     let mut ev = Vec::new();
     for _ in 0..REHEARSE_TICKS {
-        if ctl.wants_plan(&s)
-            || s.needs() != sim::Needs::Input(seat)
-            || s.turn().phase != TurnPhase::Action
-        {
+        if s.needs() != sim::Needs::Input(seat) || s.turn().phase != TurnPhase::Action {
             break;
         }
         let input = ctl.input(&s, info);
-        if ctl.steps.is_empty() && ctl.cur.is_none() && input.act.is_none() {
+        if ctl.steps.is_empty() && ctl.cur.is_none() && input.act.is_none() && !ctl.settling {
             // The last step just ended: this tick is the one the cast would go out on.
             break;
         }
