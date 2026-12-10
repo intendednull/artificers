@@ -1345,6 +1345,7 @@ fn readout<'a>(
     let t = ctx.theme;
     let s = id.as_str();
     let banner = s == "hud.banner.turn";
+    let callout = s == "hud.toast.callout";
     let actionable = ui::walk::is_actionable(id, n.role);
     let badge = n.role == Role::Badge || actionable;
     let color = if n.role == Role::Badge {
@@ -1375,7 +1376,9 @@ fn readout<'a>(
             max_width: Val::Percent(100.0),
             ..default()
         },
-        BackgroundColor(if badge {
+        BackgroundColor(if callout {
+            t.void.with_alpha(0.45)
+        } else if badge {
             t.void.with_alpha(0.6)
         } else {
             Color::NONE
@@ -1384,6 +1387,23 @@ fn readout<'a>(
         BaseBorder(if badge { color } else { Color::NONE }),
     ));
     e.with_children(|c| {
+        if callout {
+            // Neon: Jacquard 12 at 36 px, 2 px noir.void shadow, over a subtle scrim.
+            c.spawn((
+                Text::new(n.value.clone().unwrap_or_else(|| n.label.clone())),
+                t.header_font(36.0),
+                TextColor(t.brass_bright),
+                TextShadow {
+                    offset: Vec2::splat(2.0),
+                    color: t.void,
+                },
+                Bind {
+                    id: id.clone(),
+                    part: Part::Value,
+                },
+            ));
+            return;
+        }
         if banner {
             c.spawn((
                 Text::new(n.value.clone().unwrap_or_default()),

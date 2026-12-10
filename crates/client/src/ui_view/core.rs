@@ -71,6 +71,8 @@ pub fn with<R>(f: impl FnOnce(&mut Core) -> R) -> R {
     f(core)
 }
 
+// The JSON bridge half (`call` and what it reaches) only has a caller on wasm.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 impl Core {
     pub fn new() -> Core {
         let shell = HeadlessShell::stub();
