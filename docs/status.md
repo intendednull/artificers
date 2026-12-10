@@ -69,6 +69,12 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   (Neon) zoom attenuation curve; whether Draw gets its own music (now plays Defeat).
 - **E1 (from Fable):** wizards are digits `1`–`6` in LLM maps; Slime `l` and Ice `i` are easy to misread
   in transcripts. If it causes trouble, change Slime's glyph (one data line + fixtures).
+- **G2 (Neon ruling):** zoom attenuation: 0 dB at viewport_w ≤ 512 px, linear to −4 dB (~630‰) at
+  ≥ 1024 px; off-screen horizontal rolloff to −6 dB beyond 1.0× viewport width from centre, never muted.
+  Draw keeps Defeat music in Phase 1.
+- **Neon rulings (2026-12-10):** burning Oil → Smoke (OilVapor reserved for Phase 2 indirect heating);
+  Acid contact 4 HP/s (CD "per tick" = periodic tick, not sim tick; same for Choking 6 HP/s);
+  Burn.ticks_max u8 approved for Phase 1; 83 TUNE defaults accepted as Phase 1 baselines.
 - **G2:** wire `SimEvent::Footstep{wizard, mat, at}` / `Landed` and `TickStats.hover` (A2 contract 6c6783b)
   to footstep-by-material and hover-hiss patches.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
