@@ -144,22 +144,27 @@ impl Sim {
 | :-: | :--- | :--- |
 | 0 | `mat` | Material ID. CD uses 0–27; tables are sized for up to 64. |
 | 1 | `aux` | Per-material counter chosen by the material's `aux` role: remaining lifetime (gas, fire, ember), corrosion budget (acid), or unused. |
-| 2 | `flags` | `MOVED` (tick parity), `BURNING`, `CHARGED`, `DECAL` (reserved, §3.5), four spare. |
+| 2 | `flags` | `MOVED` (transient within a tick, §2.4), `BURNING`, `CHARGED`, `DECAL` (§3.6), four spare. |
 | 3 | `shade` | Colour variant assigned at creation; travels with the cell so moving sand does not shimmer. |
 
 The array is also the GPU texture format (`Rgba8Uint`), so rendering uploads sim memory directly (§2.8).
 
 **Chunks are metadata, not storage.** The grid is covered by 32×32 chunks (16×9 for 512×288; edge chunks are clipped for sizes that are not multiples of 32). Each chunk holds: current and next dirty rectangle, a render-dirty rectangle, a cached hash and a hash-dirty bit. Supported sizes: 512×288 canonical, 640×360 large, hard cap 1024×576.
 
-**Fire and electricity** are each two things: a transient cell material in air (`Fire`, `Electricity`) and a flag on a cell that keeps its material (`BURNING` wood stays wood until it burns out; `CHARGED` metal stays metal). For reaction lookups a flagged cell also counts as the corresponding reagent. Behaviour matches CD §2; this is representation only.
+**Fire and electricity** are each two things: a transient cell material in air (`Fire`, `Electricity`) and a flag on a cell that keeps its material (`BURNING` wood stays wood until it burns out; `CHARGED` metal stays metal). Behaviour matches CD §2; this is representation only.
+
+- **Stand-ins:** `Tables.flags` names the material each flag stands in for (`burning_as`, `charged_as`). A reaction lookup for a cell pair tries, first hit wins: (stand-in a, stand-in b), (stand-in a, b), (a, stand-in b), (a, b). When a rule matches through a stand-in, a "becomes" on that side clears the flag and keeps the material, so water douses burning wood instead of deleting it.
+- **Burning:** a material that can burn has a `burn` block (duration range, what it becomes, flame and smoke chances). The burn timer is the cell's `aux`.
+- **Charge:** a `Conduct` effect sets `CHARGED` for `charge_ticks`; that timer is also the cell's `aux`.
+- **One `aux`, one owner.** Because both timers use `aux`, a material with a `burn` block or the `Conductive` tag must have no other `aux` role, and no material may have both. `content` rejects violations at compile time.
 
 ### 2.4 Cellular automaton
 
 - **Phases:** `Solid` (never moves), `Powder`, `Liquid`, `Gas`, `Energy`. Movement is by phase with per-material parameters (density, flow distance, wind response).
-- **Scan:** only chunks with a non-empty dirty rectangle, rows bottom to top, x direction alternating by tick parity. A cell whose `MOVED` parity equals the tick parity was already updated this tick and is skipped, which covers rising gases in a bottom-up scan.
+- **Scan:** only chunks with a non-empty dirty rectangle, rows bottom to top, x direction alternating by tick parity. A cell written this tick into a position the scan has not reached yet gets the `MOVED` flag, and the scan clears the flag on arrival instead of updating the cell again; this covers rising gases in a bottom-up scan. **`MOVED` is clear on every cell between ticks** (INV-4): a write into a position the scan will not reach this tick (a sleeping chunk, outside the dirty rectangle) must not set it.
 - **Movement:** powders fall, then slide diagonally; liquids fall, then spread up to `flow` cells; gases rise and drift. Denser displaces lighter by swapping. Wind biases the direction choice for materials with `wind > 0`.
 - **Reactions:** each updated cell samples one random 4-neighbour and looks up a dense `N×N` pair table. Entries carry a probability (`u16` threshold), result materials or flag changes, optional spawned by-products, optional aux consumption and an optional `Effect`.
-- **Keep-awake rule:** a cell re-marks itself dirty if any 4-neighbour pair has a table entry, or if it has a running lifetime. Without this, a low-probability reaction (acid on stone) freezes the first time its roll fails and the chunk sleeps.
+- **Keep-awake rule:** a cell re-marks itself dirty if any 4-neighbour pair has a table entry, or if it has a running lifetime, decay, burn or charge timer. Without this, a low-probability reaction (acid on stone) freezes the first time its roll fails and the chunk sleeps.
 - **Bounds:** cells leaving the left, right or bottom edge are deleted (the abyss); the top edge is a ceiling for cells. Bodies and wizards may fly above the top and return; leaving any other edge is a ring-out.
 
 ### 2.5 Solids, loose matter and bodies (D5)
@@ -247,7 +252,7 @@ Material(
   phase: Liquid, density: 120, flow: 4, wind: 0,
   hardness: 0,                                   // blast resistance; 255 = indestructible
   tags: [Corrosive, Hazard],
-  aux: Budget(4),                                // None | Lifetime(min, max, on_expire: Mat) | Budget(n)
+  aux: Budget(4),                                // None | Lifetime(min, max, on_expire) | Decay(p, on_expire) | Budget(n)
   surface: None,                                 // solids: Some((friction: 20, bounce: 0))
   stain: Some((kind: Corroding, rate: 12)),      // gauge points per contact tick
   contact_damage: Some((hp_per_second: 4, kind: Corrode)),
@@ -554,7 +559,7 @@ A turn is a list of steps; the agent may send them all at once (CD §6's single-
 | INV-1 | Same replay, same build, two runs → identical per-turn hashes | CI, every batch match (cheap) |
 | INV-2 | **Cross-target:** native versus the sim compiled to `wasm32-wasip1` under `wasmtime` → identical hashes on the golden replay corpus | CI gate |
 | INV-3 | `restore(snapshot(s))` hashes equal to `s`; snapshot + log tail equals full replay | CI, fuzz |
-| INV-4 | Every cell has a valid material and an `aux` in range; flags legal for the material | every tick in fuzz, every turn otherwise |
+| INV-4 | Every cell has a valid material and an `aux` in range; flags legal for the material; no `MOVED` flag set at the end of a tick | every tick in fuzz, every turn otherwise |
 | INV-5 | HP, mana, hover and stain gauges within bounds; cooldowns non-negative | every tick |
 | INV-6 | No living wizard overlaps solid cells for more than 30 consecutive ticks | every tick |
 | INV-7 | Phase durations within caps; a match ends within the configured round limit | per phase / per match |
