@@ -4068,9 +4068,11 @@ dependencies = [
 name = "net"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "proto",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "wasm-bindgen",
  "web-sys",
 ]
 
@@ -5100,6 +5102,7 @@ name = "relay"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "net",
  "proto",
  "tokio",
 ]
