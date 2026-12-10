@@ -36,7 +36,7 @@ PM-maintained. Newest state at the top of each section.
 | T1 toolchain (musl, wss) + deploy package verified locally (no Fly) | `10e3bead-32b7-44e0-949e-6ce865ee65ef` | **merged 72d516b** — gate request: `docs/deploy/gate-request.md` |
 | P1 Ember Dart self-burn + Neon UI polish | `b0db1cef-5407-49e8-b727-2cd6e54fc8b4` | **merged 09760dd** (SIM_VERSION 6); worktree `../spellpaint-p1` kept warm |
 | QA1 multi-model LLM playtest coordinator (Sonnet 5.5): Haiku, Sonnet, Gemini Neon seats | `abe99749-d824-4a83-afd6-a62eedf440fd` | **merged aba1ffd** — gate PASS (4/4 complete, 0 crashes/violations, replay ok); 18 findings in `docs/playtest/qa-report-1.md` |
-| P2a agent/CLI feedback fixes (QA1 F2,F3,F7–F9,F11–F18, E2 move-then-cast guard) | `24387a51-1a27-4aba-b767-881477872e38` | `../spellpaint-p2a` / `p2a-agent-feedback` |
+| P2a agent/CLI feedback fixes (QA1 F2,F3,F7–F9,F11–F18, E2 move-then-cast guard) | `24387a51-1a27-4aba-b767-881477872e38` | **merged** |
 | P2b sim QA fixes (F1 softlock, damage attribution, F6, F10) + Neon rulings: bottom-only ring-out, lob range, both maps redesigned | `bf21dfac-1ef0-4e8f-bb7b-7924642fab9f` | `../spellpaint-p2b` / `p2b-sim-qa-fixes` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
@@ -160,6 +160,11 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   health checks vs auto_stop, open WS counting as load, sibling discovery / cold start, kill_timeout drain.
   Native client doesn't enable `net/wss` yet. Fable: tech §1 `net` row add rustls/webpki-roots (feature wss).
   Later: Bevy feature audit to shrink the 26 MB release wasm.
+- **P2a follow-ups:** relay e2e `three_players_and_a_spectator_play_reconnect_and_converge` flaked twice
+  under load ~40 (`relay.rooms()` (1,1) vs (1,0) at relay/tests/e2e.rs:306; passes alone) — F-track to make
+  the room-drop assertion wait/poll. Sim should export base gravity (agent mirrors `BASE_GRAVITY_FX = 48`).
+  SwiftCast event has no aim field. Settle notes / opponent-move summaries live in the harness, not the
+  client's EventLog. Gap-crossing reach heuristic (0.6 px per fuel unit) to recheck on P2b's new maps.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
