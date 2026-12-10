@@ -27,14 +27,6 @@ impl HitList {
     }
 }
 
-/// Whether the UI took this frame's pointer / keys (C2's `InputGate` reads the same facts once
-/// its `input.rs` is on main).
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UiCapture {
-    pub pointer: bool,
-    pub keys: bool,
-}
-
 #[derive(Default)]
 pub struct Press {
     hit: Option<Hit>,
@@ -76,7 +68,7 @@ pub fn pointer_and_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut kb: MessageReader<KeyboardInput>,
     hits: Res<HitList>,
-    mut capture: ResMut<UiCapture>,
+    mut gate: ResMut<crate::input::InputGate>,
     mut press: Local<Press>,
     mut hovered: Local<Option<QaId>>,
 ) {
@@ -213,10 +205,9 @@ pub fn pointer_and_keys(
         }
 
         let world = matches!(&under, Some((_, Hit::Node(id))) if id.as_str() == "canvas.hud.world");
-        *capture = UiCapture {
-            pointer: modal || (under.is_some() && !world),
-            keys: modal || c.focus.is_some(),
-        };
+        // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
+        gate.pointer_captured = modal || (under.is_some() && !world);
+        gate.keys_captured = modal || c.focus.is_some();
     });
 }
 

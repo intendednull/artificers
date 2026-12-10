@@ -103,3 +103,35 @@ pub struct TurnView {
     /// Set once the match is over.
     pub outcome: Option<Outcome>,
 }
+
+/// The aim preview of one cast ([`crate::Sim::preview_shot`], Fable's ruling): where the lead
+/// projectile would go in the world as it is now. Reused across calls (`path` is cleared).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShotPreview {
+    /// Centre of the lead projectile after each tick from launch; ends at the first impact (or
+    /// where a trigger consumes the carrier: Airburst apex, a spent Timed Fuse).
+    pub path: Vec<Px>,
+    /// `true` for instant deliveries (Arc, Drill, Brush): `path` is the ray traced at launch,
+    /// one entry per pixel step, not one per tick.
+    pub instant: bool,
+    pub impact: Option<PreviewImpact>,
+    /// This cast would Overcast. The wobble is NOT applied to `path`.
+    pub overcast: bool,
+}
+
+/// Where and when the previewed projectile first stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewImpact {
+    /// Ticks from launch (0 for instant deliveries).
+    pub tick: u16,
+    pub at: Px,
+    pub hit: PreviewHit,
+}
+
+/// What the previewed projectile hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PreviewHit {
+    Terrain(MatId),
+    Wizard(WizardId),
+    OutOfBounds,
+}

@@ -1,4 +1,4 @@
-//! World pass and cell-texture upload (tech §2.8): the C1 render spike.
+//! World pass and cell-texture upload (tech §2.8).
 //!
 //! The cell grid lives on the GPU as one `Rgba8Uint` texture (R = `mat`, G = `aux`,
 //! B = `flags`, A = `shade`, tech §2.3). Each frame:
@@ -14,7 +14,9 @@
 //!    rect crosses to the GPU. The `Image` asset is never mutated after creation, so Bevy never
 //!    re-uploads it.
 //! 3. **Draw**: one quad with [`CellMaterial`]; `world.wesl` does `textureLoad` on the cells and
-//!    the material LUT, plus a first pass of UA §1.3 auto-shading.
+//!    the material LUT ([`crate::palette`]), micro-patterns, UA §1.3 auto-shading and the
+//!    parallax backdrop behind `Air`. The quad is one cell larger on each side for the 1 px
+//!    arena border.
 
 use std::sync::{Arc, Mutex};
 
@@ -33,6 +35,9 @@ use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems}
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{Material2d, Material2dPlugin};
 use sim::{Cell, DirtyRect};
+
+use crate::palette::WorldParams;
+use crate::scene::WorldSource;
 
 /// Which upload strategy to use (spike knob; the shipped client uses `Auto`).
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,15 +72,14 @@ impl UploadMode {
     }
 }
 
-/// Main world: the cells to show and the rects changed since the last extraction.
+/// Main world: the rects changed since the last extraction. The cells themselves are read
+/// straight from [`WorldSource`] during extraction (no mirror copy).
 #[derive(Resource)]
 pub struct CellFeed {
     pub w: u16,
     pub h: u16,
     /// Total chunk count, for the "more than half dirty" rule.
     pub chunks: usize,
-    /// The flat row-major array (`Sim::cells()` once the sim drives the client).
-    pub cells: Vec<Cell>,
     /// Accumulated until the GPU texture exists, then drained every frame.
     pub dirty: Vec<DirtyRect>,
 }
@@ -114,10 +118,9 @@ pub struct CellMaterial {
     pub cells: Handle<Image>,
     #[texture(1, sample_type = "float", filterable = false)]
     pub lut: Handle<Image>,
-    /// x = top-rim gain (UA §1.3: +18 %), y = under-shadow (−22 %), z = auto-shading on (1/0),
-    /// w = unused.
+    /// `render.ron` shading constants and feature toggles.
     #[uniform(2)]
-    pub shading: Vec4,
+    pub params: WorldParams,
 }
 
 impl Material2d for CellMaterial {
@@ -203,65 +206,51 @@ fn extract_cells(
     let Some(mut feed) = main.get_resource_mut::<CellFeed>() else {
         return;
     };
-    let feed = &mut *feed;
-    let dirty_chunks = feed.dirty.len();
+    let mut dirty = std::mem::take(&mut feed.dirty);
+    let (w, h, chunks) = (feed.w, feed.h, feed.chunks);
+    let dirty_chunks = dirty.len();
     let full = match mode {
         UploadMode::None => {
-            feed.dirty.clear();
+            dirty.clear();
             false
         }
         UploadMode::Full => dirty_chunks > 0,
-        UploadMode::Auto => dirty_chunks * 2 > feed.chunks,
+        UploadMode::Auto => dirty_chunks * 2 > chunks,
         UploadMode::Rects => false,
     };
     let upload = &mut *upload;
+    let Some(source) = main.get_resource::<WorldSource>() else {
+        return;
+    };
+    let cells = source.cells();
     if full {
-        let all = DirtyRect {
-            x: 0,
-            y: 0,
-            w: feed.w,
-            h: feed.h,
-        };
-        pack(
-            &feed.cells,
-            feed.w,
-            all,
-            &mut upload.packed,
-            &mut upload.rects,
-        );
+        let all = DirtyRect { x: 0, y: 0, w, h };
+        pack(cells, w, all, &mut upload.packed, &mut upload.rects);
     } else {
         // Chunk rects arrive row-major: merge horizontal neighbours into one wider write.
         let mut run: Option<DirtyRect> = None;
-        for r in feed.dirty.iter().copied() {
+        for r in dirty.iter().copied() {
             run = match run {
                 Some(mut cur) if cur.y == r.y && cur.h == r.h && cur.x + cur.w == r.x => {
                     cur.w += r.w;
                     Some(cur)
                 }
                 Some(cur) => {
-                    pack(
-                        &feed.cells,
-                        feed.w,
-                        cur,
-                        &mut upload.packed,
-                        &mut upload.rects,
-                    );
+                    pack(cells, w, cur, &mut upload.packed, &mut upload.rects);
                     Some(r)
                 }
                 None => Some(r),
             };
         }
         if let Some(cur) = run {
-            pack(
-                &feed.cells,
-                feed.w,
-                cur,
-                &mut upload.packed,
-                &mut upload.rects,
-            );
+            pack(cells, w, cur, &mut upload.packed, &mut upload.rects);
         }
     }
-    feed.dirty.clear();
+    // Hand the (cleared) vector back to keep its allocation.
+    dirty.clear();
+    if let Some(mut feed) = main.get_resource_mut::<CellFeed>() {
+        feed.dirty = dirty;
+    }
     if let Ok(mut p) = probe.0.lock() {
         p.pack_ns = t0.elapsed().as_nanos() as u64;
         p.dirty_chunks = dirty_chunks as u32;

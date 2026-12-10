@@ -1,0 +1,337 @@
+//! What the client shows: content loading, the scene picker and the world source.
+//!
+//! [`WorldSource`] is either the real [`Sim`] (ticked at 60 Hz by [`crate::game`]) or the C1
+//! synthetic churn grid. Both expose the same flat `&[Cell]` array and `drain_render_dirty`
+//! contract, which is all the uploader ([`crate::world_render`]) sees.
+//!
+//! Starter maps come from `content::builtin::levels()` through the real match-start path
+//! (`content::local_start` → `content::resolve`), exactly as a local match will. The other sim
+//! scenes build a [`MatchInit`] here from a handmade cavern.
+
+use std::sync::Arc;
+
+use bevy::prelude::*;
+use content::present::Presentation;
+use content::schema::ContentSet;
+use sim::{
+    BodyView, Cell, DirtyRect, Level, MatId, MatchConfig, MatchInit, SeatInit, Sim, Tables, TeamId,
+    TombstoneMask, TurnView, WizardView,
+};
+
+use crate::churn::{self, Churn};
+
+/// Content compiled once at start-up from the embedded `content/` files.
+#[derive(Resource)]
+pub struct GameData {
+    pub tables: Arc<Tables>,
+    pub set: ContentSet,
+    pub present: Presentation,
+}
+
+impl GameData {
+    pub fn load() -> Result<GameData, String> {
+        let files = content::builtin::files();
+        let set = content::load(&files).map_err(|e| format!("content load: {e:?}"))?;
+        let tables = content::compile(&set).map_err(|e| format!("content compile: {e:?}"))?;
+        let present =
+            content::load_presentation(&files, &set).map_err(|e| format!("presentation: {e:?}"))?;
+        Ok(GameData {
+            tables: Arc::new(tables),
+            set,
+            present,
+        })
+    }
+
+    /// Material id by name; `Air` if absent (never panics on other content).
+    pub fn mat(&self, name: &str) -> MatId {
+        self.set
+            .materials
+            .iter()
+            .find(|m| m.name == name)
+            .map_or(MatId::AIR, |m| MatId(m.id))
+    }
+}
+
+/// Which world to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scene {
+    /// A shipped starter map by index into `content::builtin::LEVELS`, as a 1v1 duel.
+    Starter(u8),
+    /// Handmade cavern arena on the real sim: terrain, pool, lava, acid, a wooden bridge.
+    Cavern,
+    /// The cavern with a thick band of sand, water, oil and snow falling in: the CA busy.
+    Storm,
+    /// `MatchInit::duel`: the flat test arena.
+    Flat,
+    /// The C1 synthetic churn grid (no sim).
+    Synthetic(Churn),
+}
+
+impl Scene {
+    pub fn parse(s: &str) -> Option<Scene> {
+        if let Some(i) = content::builtin::LEVELS.iter().position(|(id, _)| *id == s) {
+            return Some(Scene::Starter(i as u8));
+        }
+        Some(match s {
+            "cavern" => Scene::Cavern,
+            "storm" => Scene::Storm,
+            "flat" => Scene::Flat,
+            "synthetic" | "synthetic-low" => Scene::Synthetic(Churn::Low),
+            "synthetic-high" => Scene::Synthetic(Churn::High),
+            "synthetic-max" => Scene::Synthetic(Churn::Max),
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scene::Starter(i) => content::builtin::LEVELS
+                .get(usize::from(i))
+                .map_or("starter?", |(id, _)| id),
+            Scene::Cavern => "cavern",
+            Scene::Storm => "storm",
+            Scene::Flat => "flat",
+            Scene::Synthetic(Churn::Low) => "synthetic-low",
+            Scene::Synthetic(Churn::High) => "synthetic-high",
+            Scene::Synthetic(Churn::Max) => "synthetic-max",
+        }
+    }
+}
+
+/// The cells being shown and whatever drives them.
+#[derive(Resource)]
+pub enum WorldSource {
+    Sim {
+        sim: Box<Sim>,
+        /// Level spawn pedestals, for the stand-in wizards until A2 fills `Sim::wizards`.
+        spawns: Vec<(u16, u16)>,
+    },
+    Synthetic {
+        grid: churn::Grid,
+        cells: Vec<Cell>,
+        churn: Churn,
+    },
+}
+
+impl WorldSource {
+    pub fn build(scene: Scene, seed: u64, data: &GameData) -> Result<WorldSource, String> {
+        let init = match scene {
+            Scene::Synthetic(churn) => {
+                let (grid, cells) = churn::Grid::new(seed);
+                return Ok(WorldSource::Synthetic { grid, cells, churn });
+            }
+            Scene::Flat => MatchInit::duel(seed, &data.tables),
+            Scene::Starter(i) => starter(usize::from(i), seed, &data.tables)?,
+            Scene::Cavern => duel_on(cavern(data, seed, false), seed, &data.tables),
+            Scene::Storm => duel_on(cavern(data, seed, true), seed, &data.tables),
+        };
+        let spawns = init.level.spawns.clone();
+        let sim = Sim::new(data.tables.clone(), &init).map_err(|e| format!("Sim::new: {e:?}"))?;
+        Ok(WorldSource::Sim {
+            sim: Box::new(sim),
+            spawns,
+        })
+    }
+
+    pub fn cells(&self) -> &[Cell] {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.cells(),
+            WorldSource::Synthetic { cells, .. } => cells,
+        }
+    }
+
+    pub fn size(&self) -> (u16, u16) {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.size(),
+            WorldSource::Synthetic { .. } => (churn::W, churn::H),
+        }
+    }
+
+    pub fn drain_render_dirty(&mut self, out: &mut Vec<DirtyRect>) {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.drain_render_dirty(out),
+            WorldSource::Synthetic { grid, .. } => grid.drain_render_dirty(out),
+        }
+    }
+
+    pub fn wizards(&self) -> Vec<WizardView> {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.wizards(),
+            WorldSource::Synthetic { .. } => Vec::new(),
+        }
+    }
+
+    pub fn bodies(&self) -> Vec<BodyView> {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.bodies(),
+            WorldSource::Synthetic { .. } => Vec::new(),
+        }
+    }
+
+    pub fn turn(&self) -> Option<TurnView> {
+        match self {
+            WorldSource::Sim { sim, .. } => Some(sim.turn()),
+            WorldSource::Synthetic { .. } => None,
+        }
+    }
+
+    pub fn spawns(&self) -> &[(u16, u16)] {
+        match self {
+            WorldSource::Sim { spawns, .. } => spawns,
+            WorldSource::Synthetic { .. } => &[],
+        }
+    }
+}
+
+/// A starter level as a local 1v1 duel, through the real start path.
+fn starter(i: usize, seed: u64, tables: &Tables) -> Result<MatchInit, String> {
+    let levels = content::builtin::levels().map_err(|e| format!("starter levels: {e:?}"))?;
+    let (_, level) = levels.get(i).ok_or("no such starter level")?;
+    let seat = |team| content::LocalSeat {
+        team: TeamId(team),
+        spellbook: tables.default_spellbook.clone(),
+        skin: None,
+    };
+    let (start, blobs) =
+        content::local_start(seed, MatchConfig::duel(), level, &[seat(0), seat(1)])
+            .map_err(|e| format!("local_start: {e:?}"))?;
+    content::resolve(&start, &blobs, tables).map_err(|e| format!("resolve: {e:?}"))
+}
+
+fn duel_on(level: Level, seed: u64, tables: &Tables) -> MatchInit {
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: tables.default_spellbook.clone(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    MatchInit {
+        seed,
+        config: MatchConfig::duel(),
+        level,
+        seats: vec![seat(0), seat(1)],
+    }
+}
+
+/// The handmade 512×288 cavern (C1's arena, now on real materials). `storm` adds a band of
+/// loose matter above the terrain.
+fn cavern(data: &GameData, seed: u64, storm: bool) -> Level {
+    const W: usize = 512;
+    const H: usize = 288;
+    let m = |n: &str| data.mat(n);
+    let (air, bedrock, stone, dirt, snow) =
+        (m("Air"), m("Bedrock"), m("Stone"), m("Dirt"), m("Snow"));
+    let mut cells = vec![air; W * H];
+    let tri = |x: i32, period: i32, amp: i32| {
+        let p = x.rem_euclid(period);
+        let half = period / 2;
+        (if p < half { p } else { period - p }) * amp * 2 / period - amp / 2
+    };
+    let mut ground = [0usize; W];
+    for (x, g) in ground.iter_mut().enumerate() {
+        let xi = x as i32;
+        *g = (196 + tri(xi, 170, 44) + tri(xi + 13, 37, 8)) as usize;
+        for y in *g..H {
+            let depth = y - *g;
+            cells[y * W + x] = if y >= H - 4 {
+                bedrock
+            } else if depth < 2 && !(40..170).contains(&x) {
+                snow
+            } else if depth < 9 {
+                dirt
+            } else {
+                stone
+            };
+        }
+    }
+    let blob =
+        |cells: &mut Vec<MatId>, c: (i32, i32), r: (i32, i32), mat: MatId, only: Option<MatId>| {
+            let ((cx, cy), (rx, ry)) = (c, r);
+            for y in (cy - ry).max(0)..(cy + ry).min(H as i32) {
+                for x in (cx - rx).max(0)..(cx + rx).min(W as i32) {
+                    let (dx, dy) = (x - cx, y - cy);
+                    if dx * dx * ry * ry + dy * dy * rx * rx <= rx * rx * ry * ry {
+                        let cell = &mut cells[y as usize * W + x as usize];
+                        if only.is_none_or(|o| *cell == o) {
+                            *cell = mat;
+                        }
+                    }
+                }
+            }
+        };
+    blob(&mut cells, (300, 238), (48, 20), air, None); // cavern
+    blob(&mut cells, (105, 236), (70, 22), air, None); // pool basin
+    blob(&mut cells, (470, 214), (18, 10), air, None); // acid pit
+    blob(&mut cells, (190, 255), (14, 6), m("Crystal"), Some(stone));
+    blob(&mut cells, (450, 262), (22, 5), m("Brimstone"), Some(stone));
+    blob(&mut cells, (380, 250), (12, 5), m("Ice"), Some(stone));
+    blob(&mut cells, (40, 262), (14, 6), m("Metal"), Some(stone));
+    // Tunnels: carved bores show inner occlusion and both rims.
+    for x in 160..250 {
+        let y = 250 + (x as i32 - 205).unsigned_abs() as usize / 8;
+        for dy in 0..6 {
+            cells[(y + dy) * W + x] = air;
+        }
+    }
+    let fill = |cells: &mut Vec<MatId>, x0: usize, x1: usize, surface: usize, mat: MatId| {
+        for y in surface..H {
+            for x in x0..x1 {
+                if cells[y * W + x] == air {
+                    cells[y * W + x] = mat;
+                }
+            }
+        }
+    };
+    fill(&mut cells, 30, 180, 238, m("Water"));
+    fill(&mut cells, 30, 180, 232, m("Oil")); // an oil slick floating on the pool
+    fill(&mut cells, 250, 350, 250, m("Lava"));
+    fill(&mut cells, 450, 490, 216, m("Acid"));
+    // A wooden bridge on metal posts, with a shroom on the far post.
+    for y in 120..124 {
+        for x in 360..450 {
+            cells[y * W + x] = m("Wood");
+        }
+    }
+    for x in [364usize, 444] {
+        for y in 124..ground[x] {
+            for dx in 0..3 {
+                if cells[y * W + x + dx] == air {
+                    cells[y * W + x + dx] = m("Metal");
+                }
+            }
+        }
+    }
+    blob(&mut cells, (405, 117), (5, 3), m("BouncyShroom"), Some(air));
+    if storm {
+        let loose = [
+            m("Sand"),
+            m("Water"),
+            m("Oil"),
+            m("Snow"),
+            m("Sand"),
+            m("Gunpowder"),
+        ];
+        let mut s = seed | 1;
+        for y in 8..110 {
+            for x in 0..W {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                if s % 100 < 45 && cells[y * W + x] == air {
+                    cells[y * W + x] = loose[((s >> 32) % loose.len() as u64) as usize];
+                }
+            }
+        }
+    }
+    // Spawns: standing on the terrain at a quarter and three quarters of the width.
+    let spawns = [128usize, 384]
+        .iter()
+        .map(|&x| (x as u16, ground[x].saturating_sub(1) as u16))
+        .collect();
+    Level {
+        w: W as u16,
+        h: H as u16,
+        cells,
+        spawns,
+    }
+}

@@ -27,7 +27,7 @@ use bevy::window::PrimaryWindow;
 use ui::{QaId, Role};
 
 use self::canvas::CanvasImages;
-use self::input::{HitList, UiCapture};
+use self::input::HitList;
 use self::theme::Theme;
 use self::view::{BaseBorder, Bind, BuildCtx, Hit, Layer, QaTag, UiRoot};
 
@@ -39,7 +39,7 @@ pub struct UiViewPlugin;
 impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HitList>()
-            .init_resource::<UiCapture>()
+            .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
             .init_resource::<Synced>()
             .add_systems(Startup, setup)

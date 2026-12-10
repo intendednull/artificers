@@ -1,0 +1,291 @@
+//! The client app shell around the world: content, the world source, the 60 Hz sim clock and
+//! the per-frame actor views that sprites, camera and input read (tech §2.8).
+//!
+//! Frame order in `Update` ([`GameSet`]): input → tick → actors → camera → sprites.
+//!
+//! **Stand-in wizards.** Until A2 fills `Sim::wizards()`, a sim scene with no wizards shows
+//! client-only stand-ins on the level's spawn pedestals (Tab cycles the active one) so camera,
+//! aim and sprites have something to follow. They never reach the sim; delete
+//! [`stand_ins`] once A2 lands.
+
+use bevy::platform::time::Instant;
+use bevy::prelude::*;
+use sim::view::Facing;
+use sim::{BodyView, Needs, Px, SeatId, SimEvent, TeamId, TurnView, WizardId, WizardView};
+
+use crate::config::Config;
+use crate::input::LocalInput;
+use crate::palette::{WorldParams, hex_color};
+use crate::scene::{GameData, WorldSource};
+use crate::world_render::{CellFeed, CellMaterial, CellTexture};
+
+/// Sim rate (tech §2.6).
+pub const TICK_HZ: f32 = 60.0;
+/// Catch-up cap per frame and its time slice (tech §2.8).
+const MAX_TICKS_PER_FRAME: u32 = 8;
+const TICK_SLICE_MS: u128 = 10;
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GameSet {
+    Input,
+    Tick,
+    Actors,
+    Camera,
+    Sprites,
+}
+
+/// Fixed-step accounting; also read by the benchmark.
+#[derive(Resource, Default, Debug)]
+pub struct SimClock {
+    /// Unspent real time, seconds.
+    acc: f32,
+    pub ticks_last_frame: u32,
+    pub sim_ns_last_frame: u64,
+    events: Vec<SimEvent>,
+}
+
+/// What the world shows this frame: views copied once per frame from the source.
+#[derive(Resource, Default, Debug)]
+pub struct Actors {
+    pub size: (u16, u16),
+    pub wizards: Vec<WizardView>,
+    pub bodies: Vec<BodyView>,
+    pub turn: Option<TurnView>,
+    /// The wizards are client stand-ins (no wizards in the sim yet).
+    pub stand_in: bool,
+    /// Index into `wizards` of the active one.
+    pub active: Option<usize>,
+    /// Stand-in turn order cursor (Tab).
+    stand_in_active: usize,
+}
+
+impl Actors {
+    pub fn active(&self) -> Option<&WizardView> {
+        self.active.and_then(|i| self.wizards.get(i))
+    }
+}
+
+/// Cell coordinates (x right, y down, may be fractional) → world (y up, arena centred, 1 unit
+/// per cell). `p` is a cell-space point, e.g. a wizard's pixel position.
+pub fn cell_to_world(p: Vec2, size: (u16, u16)) -> Vec2 {
+    Vec2::new(p.x - f32::from(size.0) / 2.0, f32::from(size.1) / 2.0 - p.y)
+}
+
+/// Inverse of [`cell_to_world`].
+pub fn world_to_cell(w: Vec2, size: (u16, u16)) -> Vec2 {
+    Vec2::new(w.x + f32::from(size.0) / 2.0, f32::from(size.1) / 2.0 - w.y)
+}
+
+pub struct GamePlugin;
+
+impl Plugin for GamePlugin {
+    fn build(&self, app: &mut App) {
+        let data = GameData::load().unwrap_or_else(|e| panic!("built-in content is broken: {e}"));
+        let clear = data.present.theme.color("noir.void").unwrap_or("#090A0F");
+        app.insert_resource(ClearColor(hex_color(clear)))
+            .insert_resource(data)
+            .init_resource::<SimClock>()
+            .init_resource::<Actors>()
+            .configure_sets(
+                Update,
+                (
+                    GameSet::Input,
+                    GameSet::Tick,
+                    GameSet::Actors,
+                    GameSet::Camera,
+                    GameSet::Sprites,
+                )
+                    .chain(),
+            )
+            .add_plugins((
+                crate::world_render::WorldRenderPlugin,
+                crate::input::InputPlugin,
+                crate::camera::CameraPlugin,
+                crate::sprites::SpritePlugin,
+                crate::bench::BenchPlugin,
+            ))
+            .add_systems(Startup, setup_world)
+            .add_systems(Update, tick_world.in_set(GameSet::Tick))
+            .add_systems(Update, refresh_actors.in_set(GameSet::Actors));
+    }
+}
+
+fn setup_world(
+    mut commands: Commands,
+    cfg: Res<Config>,
+    data: Res<GameData>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<CellMaterial>>,
+) {
+    let mut source = WorldSource::build(cfg.scene, cfg.seed, &data)
+        .unwrap_or_else(|e| panic!("scene {}: {e}", cfg.scene.name()));
+    let (w, h) = source.size();
+    let cell_tex = images.add(crate::world_render::cell_image(w, h, source.cells()));
+    // The texture starts with the whole grid; discard the matching first full drain.
+    let mut initial = Vec::new();
+    source.drain_render_dirty(&mut initial);
+    commands.insert_resource(CellFeed {
+        w,
+        h,
+        chunks: usize::from(w.div_ceil(32)) * usize::from(h.div_ceil(32)),
+        dirty: Vec::new(),
+    });
+    commands.insert_resource(source);
+    commands.insert_resource(cfg.upload);
+    commands.insert_resource(CellTexture(cell_tex.clone()));
+
+    let border = data
+        .present
+        .theme
+        .color("noir.ink_border")
+        .unwrap_or("#2B3042");
+    let mut features = 0;
+    if cfg.shading {
+        features |= WorldParams::SHADING;
+    }
+    if cfg.backdrop {
+        features |= WorldParams::BACKDROP;
+    }
+    let material = materials.add(CellMaterial {
+        cells: cell_tex,
+        lut: images.add(crate::palette::lut_image(&data.set, &data.present.render)),
+        params: WorldParams::new(&data.present.render, border, features),
+    });
+    // One cell larger on each side: the 1 px arena border.
+    commands.spawn((
+        Mesh2d(meshes.add(Rectangle::new(f32::from(w) + 2.0, f32::from(h) + 2.0))),
+        MeshMaterial2d(material),
+        Transform::default(),
+    ));
+}
+
+/// Runs the sim at 60 Hz from real time (0 ticks when starved, up to 8 to catch up within a
+/// 10 ms slice), or steps the synthetic grid once per frame. Then queues the dirty rects.
+fn tick_world(
+    time: Res<Time<Real>>,
+    cfg: Res<Config>,
+    mut clock: ResMut<SimClock>,
+    mut source: ResMut<WorldSource>,
+    mut input: ResMut<LocalInput>,
+    mut feed: ResMut<CellFeed>,
+) {
+    let t0 = Instant::now();
+    let clock = &mut *clock;
+    clock.ticks_last_frame = 0;
+    match &mut *source {
+        WorldSource::Sim { sim, .. } => {
+            clock.acc = (clock.acc + time.delta_secs()).min(MAX_TICKS_PER_FRAME as f32 / TICK_HZ);
+            while clock.acc >= 1.0 / TICK_HZ
+                && clock.ticks_last_frame < MAX_TICKS_PER_FRAME
+                && t0.elapsed().as_millis() < TICK_SLICE_MS
+            {
+                let tick_input = match sim.needs() {
+                    Needs::Input(_) if cfg.local_input => input.take_tick_input(),
+                    Needs::Finished(_) => break,
+                    _ => default(),
+                };
+                clock.events.clear();
+                sim.tick(tick_input, &mut clock.events);
+                for e in &clock.events {
+                    if matches!(
+                        e,
+                        SimEvent::InputRejected { .. }
+                            | SimEvent::PhaseChanged { .. }
+                            | SimEvent::Cast { .. }
+                    ) {
+                        info!("sim t{}: {e:?}", sim.tick_count());
+                    }
+                }
+                clock.acc -= 1.0 / TICK_HZ;
+                clock.ticks_last_frame += 1;
+            }
+        }
+        WorldSource::Synthetic { grid, cells, churn } => {
+            grid.step(cells, *churn);
+            clock.ticks_last_frame = 1;
+        }
+    }
+    source.drain_render_dirty(&mut feed.dirty);
+    clock.sim_ns_last_frame = t0.elapsed().as_nanos() as u64;
+}
+
+fn refresh_actors(
+    source: Res<WorldSource>,
+    keys: Res<ButtonInput<KeyCode>>,
+    gate: Res<crate::input::InputGate>,
+    mut actors: ResMut<Actors>,
+) {
+    actors.size = source.size();
+    actors.wizards = source.wizards();
+    actors.bodies = source.bodies();
+    actors.turn = source.turn();
+    actors.stand_in = false;
+    if actors.wizards.is_empty() && !source.spawns().is_empty() {
+        actors.wizards = stand_ins(source.spawns());
+        actors.stand_in = true;
+        if !gate.keys_captured && keys.just_pressed(KeyCode::Tab) {
+            actors.stand_in_active = (actors.stand_in_active + 1) % actors.wizards.len();
+        }
+        actors.active = Some(actors.stand_in_active % actors.wizards.len());
+        return;
+    }
+    let active = actors.turn.and_then(|t| t.active_wizard);
+    actors.active = active.and_then(|id| actors.wizards.iter().position(|w| w.id == id));
+}
+
+/// Client-only wizards standing on the spawn pedestals (see the module docs).
+fn stand_ins(spawns: &[(u16, u16)]) -> Vec<WizardView> {
+    spawns
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, y))| WizardView {
+            id: WizardId(i as u8),
+            seat: Some(SeatId(i as u8)),
+            team: TeamId(i as u8),
+            // Feet on the pedestal: the 8×14 hitbox centre is 6 rows above the spawn cell.
+            pos: Px {
+                x: i32::from(x),
+                y: i32::from(y) - 6,
+            },
+            vx: 0,
+            vy: 0,
+            facing: if i % 2 == 0 {
+                Facing::Right
+            } else {
+                Facing::Left
+            },
+            hp: 120,
+            max_hp: 120,
+            mana: 100,
+            hover: 100,
+            stains: [0; sim::view::STATUS_KINDS],
+            grounded: true,
+            hovering: false,
+            alive: true,
+            standing_on: None,
+            cooldowns: [0; 4],
+            swift_cooldown: 0,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cell_world_round_trip() {
+        let size = (512, 288);
+        assert_eq!(
+            cell_to_world(Vec2::new(0.0, 0.0), size),
+            Vec2::new(-256.0, 144.0)
+        );
+        assert_eq!(
+            cell_to_world(Vec2::new(512.0, 288.0), size),
+            Vec2::new(256.0, -144.0)
+        );
+        let p = Vec2::new(123.5, 77.25);
+        assert_eq!(world_to_cell(cell_to_world(p, size), size), p);
+    }
+}

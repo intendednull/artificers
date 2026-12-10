@@ -18,14 +18,18 @@ PM-maintained. Newest state at the top of each section.
 | A1 sim grid + CA | `55340b0a-0011-444b-bdf5-39ee8d3be1ef` | **merged 24e70f5** (handoff: `docs/handoff/a1-sim-ca.md`) |
 | B1 content + RON | `752fcbb9-84b3-43f7-884e-85173903bb0b` | **merged 2a67994** (handoff: `docs/handoff/b1-content.md`) |
 | C1 render spike | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | **merged 45adfbd** |
-| C2 world pass + client shell | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | `../spellpaint-c2` / `c2-world-pass` |
+| C2 world pass + client shell | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | **merged 679184b** (handoff: `docs/handoff/c2-world-pass.md`) |
 | D1 UI model + headless walker | `f16168fa-5015-4e61-86b2-06a5164d974d` | **merged e1ba6d9** (handoff: `docs/handoff/d1-ui-model.md`) |
 | F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | **merged cc551d4** (handoff: `docs/handoff/f1-netcode.md`) |
 | A2 wizards + turn machine | `1d25b8d5-3913-45f1-97d6-f39b0868d365` | **merged** (handoff: `docs/handoff/a2-wizards-turns.md`) |
-| F2 session + WebSocket + relay | `6d39ab06-4c2b-4a12-b5e1-a01eba6f4ff2` | `../spellpaint-f2` / `f2-transport-relay` |
+| F2 session + WebSocket + relay | `6d39ab06-4c2b-4a12-b5e1-a01eba6f4ff2` | **merged** (handoff: `docs/handoff/f2-transport-relay.md`) |
 | B2 UGC codecs + resolve + starter maps | `64f907db-bd91-49c9-be12-8ddc747c9a02` | **merged** (handoff: `docs/handoff/b2-ugc-codecs.md`) |
 | G1b audio.ron director data | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged cb219a4** |
 | D2 bevy_ui view + theme + browser bridge/walker | `a7715d3e-000e-44e4-b806-21a5f5e50fd0` | `../spellpaint-d2` / `d2-ui-view` |
+| A3 spell compiler + statuses + golden replays | `7c56c54c-2b8e-405b-aeb1-786f7a26ebe5` | `../spellpaint-a3` / `a3-spells` |
+| E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | `../spellpaint-e1` / `e1-agent` |
+| C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | `../spellpaint-c3` / `c3-light-juice` |
+| G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | `../spellpaint-g2` / `g2-webaudio` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
@@ -82,9 +86,26 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - **C1 findings:** sub-rect upload via `RenderQueue::write_texture` works on WebGL2; extract packs dirty
   rects into one buffer (tech §2.8 "no staging copy" should read "one extract copy of the dirty rects");
   keep `Msaa::Off` (4× MSAA tripled SwiftShader frame time). Fable to update §2.8 wording.
+- **Playtest watch (Neon):** Gallows Bridges inner-spire crates (x 124..132 / 380..388) sit exactly where
+  the outer bridge meets the inner spire, so walking off the bridge meets a 10 px wall (hover, burn or blast
+  it). Keep or shift at first playtest.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
+- **F2 → contract (before the first deploy):** add `x86_64-unknown-linux-musl` to
+  `rust-toolchain.toml` (and a musl linker in the flake) so `deploy/deploy.sh` has a static relay;
+  a NixOS-linked binary cannot run in the distroless image.
+- **F2 → contract (Integration 2 / E2 `sp join`):** `WsNative` is `ws://` only; `wss://` to
+  `<app>.fly.dev` needs a TLS feature on `tokio-tungstenite` (e.g. `rustls-tls-webpki-roots`).
+- **F2 → Fly spike (gate open):** besides tech §4.5's list, confirm the proxy replays a `409` +
+  `fly-replay` answer to a WebSocket upgrade, and whether `/healthz` checks keep a Machine awake
+  (none configured in `deploy/fly.toml` yet).
+- **F2 follow-ups:** a resolve failure at `Start` ends the session (`Failure::Resolve`) but sends no
+  desync report (tech §4.4 says it "reports a desync and leaves"; needs a message or a poisoned
+  `TurnHash`). Lobby-only rooms are dropped when a draining relay exits (clients saw `Draining`;
+  UI should offer to re-create). No per-IP connection cap in the relay beyond the proxy's
+  `hard_limit` and the 10 s first-message timeout. Created-but-unjoined rooms hold a cap slot for
+  120 s.
 - **Neon:** UA §3.1 example ids `hud.badge.stain`, `slot.forge.wand.0` are not in the tables; real
   ones are `hud.wizard.<id>.stain`, `slot.forge.module.<n>`.
 - **Nits:** `proto::encode` returns an empty vec on serialisation error; `SimEvent::StainChanged.stain`

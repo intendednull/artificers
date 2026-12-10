@@ -180,21 +180,26 @@ fn drowned_apothecary() -> LevelData {
         c.rect(x, 176, x + 1, H, STONE);
     }
     // Footing ledge for the cliff spawn stays flat.
-    c.rect(4, 170, 34, 176, DIRT);
+    c.rect(4, 170, 46, 176, DIRT);
+    // Blastable parapet on the outer corner (cover for the cliff spawn).
+    c.rect(0, 154, 8, 170, STONE);
     c.rect(0, 272, 256, H, BEDROCK);
 
     // Central column with a Metal catwalk cap (mirrors to x 230..282).
     c.rect(232, 150, 256, 272, STONE);
     c.rect(214, 145, 256, 150, METAL);
-    // Drain pipe from the catwalk into the basin.
-    c.rect(222, 150, 226, 262, METAL);
+    // Stone parapet on the catwalk.
+    c.rect(218, 133, 226, 145, STONE);
 
-    // Basin: Water under a slick of Oil, rim at y 196.
-    c.rect(54, 244, 232, 272, WATER);
-    c.rect(54, 232, 232, 244, OIL);
+    // Basin: ~30 px of Water under an 8 px slick of Oil, rim at y 196.
+    c.rect(54, 242, 232, 272, WATER);
+    c.rect(54, 234, 232, 242, OIL);
+    // Drain pipe from the catwalk through the Oil into the Water (painted after the liquids),
+    // so a shock on the catwalk reaches the pool.
+    c.rect(222, 150, 226, 255, METAL);
     // Stone stepping stone in the basin (cover from the column, a perch over the oil).
-    c.rect(118, 214, 146, 272, STONE);
-    c.rect(118, 212, 146, 214, DIRT);
+    c.rect(118, 202, 146, 272, STONE);
+    c.rect(118, 200, 146, 202, DIRT);
 
     // Lower shelf, hung on two chains.
     c.rect(66, 120, 180, 124, WOOD);
@@ -221,7 +226,7 @@ fn drowned_apothecary() -> LevelData {
         LevelTheme::DrownedApothecary,
         WindProfile::Calm,
         c,
-        mirrored_spawns(&[[18, 169], [116, 119]]),
+        mirrored_spawns(&[[34, 169], [116, 119]]),
     )
 }
 
@@ -232,7 +237,7 @@ fn gallows_bridges() -> LevelData {
     let mut c = Canvas::new();
 
     // (centre x, top y, top half-width) for the left spires; the central one straddles 256.
-    let spires = [(36, 150, 20), (140, 124, 16), (256, 98, 18)];
+    let spires = [(36, 150, 20), (140, 124, 16), (256, 98, 23)];
     for (i, &(cx, top, hw)) in spires.iter().enumerate() {
         for y in top..H {
             let depth = y - top;
@@ -260,7 +265,7 @@ fn gallows_bridges() -> LevelData {
 
     // Bridges (top surface flush with the spire tops at each end).
     c.plank(56, 150, 124, 124, 10, 3, WOOD);
-    c.plank(156, 124, 238, 98, 12, 3, WOOD);
+    c.plank(156, 124, 233, 98, 12, 3, WOOD);
     // Under-bridge Gunpowder keg on the inner spire's shoulder.
     c.rect(154, 140, 166, 152, WOOD);
     c.rect(156, 142, 164, 150, GUNPOWDER);
@@ -271,7 +276,14 @@ fn gallows_bridges() -> LevelData {
     c.rect(96, 176, 124, 179, STONE);
     c.rect(96, 168, 99, 176, STONE);
     c.rect(98, 170, 118, 176, WATER);
-    c.rect(106, 152, 108, 174, METAL);
+    // Its iron rod runs up through the outer bridge and pokes 2 px above the deck: a
+    // lightning-rod post (painted after the bridge).
+    let deck = (100..H).find(|&y| c.get(106, y) == WOOD).unwrap_or(152);
+    c.rect(106, deck - 2, 108, 174, METAL);
+    // Blastable cover on the outer shoulders: a Stone cairn on the outer spire, a Wood crate
+    // on the inner one.
+    c.rect(16, 136, 26, 150, STONE);
+    c.rect(124, 114, 132, 124, WOOD);
     // The gallows on the central spire: post, beam and brace.
     c.rect(236, 62, 240, 98, WOOD);
     c.rect(236, 62, 256, 65, WOOD);
@@ -281,7 +293,10 @@ fn gallows_bridges() -> LevelData {
     // Undo the mirrored gallows: one post on the left, beam reaching right, a noose-chain.
     c.rect(256, 62, 280, 98, AIR);
     c.rect(256, 62, 276, 65, WOOD);
-    c.rect(266, 65, 268, 76, METAL);
+    // A Crystal flask of Oil hangs from the beam over the spire's centre line (high enough
+    // to walk under), so it is equally far from both sides.
+    c.rect(255, 65, 257, 68, METAL);
+    c.flask(256, 78, OIL);
     level(
         "Gallows Bridges",
         LevelTheme::GallowsBridges,
