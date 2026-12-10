@@ -39,6 +39,7 @@ spellpaint/
 │  ├─ proto/      wire messages, codec, replay format, RoomCore (sequencer), Lockstep (log → sim driver)
 │  ├─ net/        Transport trait + WebSocket (native, wasm), WebRTC (wasm), Loopback implementations
 │  ├─ agent/      Observation builder, Action schema, controllers (macro action → tick inputs), aim preview, bots
+│  ├─ audio/      Bevy-free audio director: events, stats, UI cues → backend commands (§11.2)
 │  ├─ ui/         Bevy-free UI model: screens, modals, forms, validation, UiSnapshot, QA id registry (§10)
 │  ├─ harness/    lib + `sp` CLI: match runner, batch, replay verify/bisect, stdio JSON-RPC, LLM seat, invariants, UI walker
 │  ├─ relay/      Fly binary: HTTP + WebSocket + RoomCore + static files + room routing
@@ -53,7 +54,7 @@ Dependency layers, lowest first. A crate may depend only on crates in lower laye
 
 ```
 layer 0   sim
-layer 1   content        proto (sim's input and hash types only)
+layer 1   content        proto (sim's input and hash types only)   audio
 layer 2   agent          net
 layer 3   ui             relay
 layer 4   harness        client
@@ -66,8 +67,9 @@ layer 4   harness        client
 | `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
 | `net` | `proto`; native: `tokio`, `tokio-tungstenite`; wasm: `web-sys` | Bevy, `sim` |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
+| `audio` | `sim` (event and stats types), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
-| `harness` | `sim`, `content`, `proto`, `agent`, `ui`; `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
+| `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`; `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
 | `relay` | `proto`, `tokio`, `axum` | `sim` logic, `content`, Bevy |
 | `client` | everything except `harness`, `relay`; `bevy` with a minimal 2D feature set | — |
 
