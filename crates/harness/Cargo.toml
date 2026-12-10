@@ -14,7 +14,7 @@ path = "src/main.rs"
 [features]
 default = []
 # Headless lockstep client in a live relay room (`sp join`).
-online = ["dep:net"]
+online = ["dep:net", "net/wss"]
 # OpenAI-compatible chat-completions seat adapter.
 llm = ["dep:tokio", "dep:reqwest"]
 

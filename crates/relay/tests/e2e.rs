@@ -534,3 +534,28 @@ fn static_files_are_served_safely() {
     let (status, body_head, _) = http(relay.addr, "GET", "/healthz", "");
     assert_eq!(status, 200, "{body_head}");
 }
+
+/// Two players through an already-running relay (the deploy image under `docker run`; see
+/// `scripts/stage-deploy.sh --smoke`): create, join, level, ready, start, play to convergence.
+/// `RELAY_EXTERNAL=127.0.0.1:18480 cargo nextest run -p relay --run-ignored only external_relay`
+#[test]
+#[ignore = "needs RELAY_EXTERNAL=host:port of a running relay"]
+fn external_relay_two_players_converge() {
+    let addr: SocketAddr = std::env::var("RELAY_EXTERNAL")
+        .expect("RELAY_EXTERNAL=host:port")
+        .parse()
+        .expect("RELAY_EXTERNAL is host:port");
+    let code = create_room(addr);
+    let mut t = Table::new();
+    t.join(addr, &code, "Ada", Role::Player);
+    t.join(addr, &code, "Bo", Role::Player);
+    t.lobby_and_start();
+    t.until(60, "convergence", Table::converged);
+    let ls = t.clients[0].s.lockstep().unwrap();
+    println!(
+        "external relay {addr}: room {code}, {} turns, outcome {:?}, {} trail hashes agree",
+        ls.turn(),
+        ls.outcome(),
+        ls.hash_trail().len()
+    );
+}

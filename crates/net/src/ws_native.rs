@@ -4,8 +4,8 @@
 //! `tungstenite` that `tokio-tungstenite` re-exports. The TCP connect blocks for at most
 //! [`CONNECT_TIMEOUT`]; the WebSocket handshake and all I/O after it never block.
 //!
-//! `ws://` only. `wss://` (an `sp join` against the Fly relay) needs a TLS feature; see the
-//! backlog in `docs/status.md`.
+//! `ws://` always; `wss://` with the `wss` feature (rustls, aws-lc-rs provider, webpki roots; no
+//! OpenSSL). The relay leaves it off: Fly terminates TLS in front of it.
 
 use std::collections::VecDeque;
 use std::io::ErrorKind;
@@ -15,8 +15,9 @@ use std::time::Duration;
 use tokio_tungstenite::tungstenite::{
     self, ClientHandshake, HandshakeError, Message, WebSocket,
     client::{IntoClientRequest, client_with_config},
-    handshake::MidHandshake,
+    handshake::{MidHandshake, client::Request},
     protocol::WebSocketConfig,
+    stream::MaybeTlsStream,
 };
 
 use crate::{CloseReason, SendError, Transport, TransportEvent};
@@ -37,9 +38,12 @@ pub fn ws_config() -> WebSocketConfig {
         .max_write_buffer_size(MAX_WRITE_BUFFER)
 }
 
+/// The socket under the WebSocket: plain TCP for `ws://`, rustls over TCP for `wss://`.
+type Stream = MaybeTlsStream<TcpStream>;
+
 enum State {
-    Handshaking(MidHandshake<ClientHandshake<TcpStream>>),
-    Open(WebSocket<TcpStream>),
+    Handshaking(MidHandshake<ClientHandshake<Stream>>),
+    Open(WebSocket<Stream>),
     /// Placeholder while moving between states; also the terminal state.
     Done,
 }
@@ -55,7 +59,8 @@ pub struct WsNative {
 }
 
 impl WsNative {
-    /// Starts connecting to `url` (`ws://host:port/path?query`). Never fails: errors surface as
+    /// Starts connecting to `url` (`ws://` or, with the `wss` feature, `wss://`
+    /// `host[:port]/path?query`). Never fails: errors surface as
     /// `TransportEvent::Closed(CloseReason::Error(_))` from [`Transport::poll`].
     pub fn connect(url: &str) -> WsNative {
         let mut ws = WsNative {
@@ -180,7 +185,7 @@ impl WsNative {
 }
 
 /// `Err(None)`: the connection is closed; `Err(Some)`: another error.
-fn flush(ws: &mut WebSocket<TcpStream>) -> Result<(), Option<String>> {
+fn flush(ws: &mut WebSocket<Stream>) -> Result<(), Option<String>> {
     match ws.flush() {
         Ok(()) => Ok(()),
         Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => Ok(()),
@@ -189,17 +194,87 @@ fn flush(ws: &mut WebSocket<TcpStream>) -> Result<(), Option<String>> {
     }
 }
 
-type Started = Result<WebSocket<TcpStream>, MidHandshake<ClientHandshake<TcpStream>>>;
+type Started = Result<WebSocket<Stream>, MidHandshake<ClientHandshake<Stream>>>;
 
-fn start(url: &str) -> Result<Started, String> {
+/// Where a WebSocket URL points.
+#[derive(Debug, PartialEq, Eq)]
+struct Target {
+    host: String,
+    port: u16,
+    tls: bool,
+}
+
+/// Parses and checks `url`: `ws://` (default port 80) or `wss://` (default port 443, needs the
+/// `wss` feature). Everything else is refused before any I/O.
+fn target(url: &str) -> Result<(Request, Target), String> {
     let req = url.into_client_request().map_err(|e| e.to_string())?;
     let uri = req.uri();
-    if uri.scheme_str() != Some("ws") {
-        return Err(format!("unsupported scheme in {url} (ws:// only)"));
-    }
+    let (tls, default_port) = match uri.scheme_str() {
+        Some("ws") => (false, 80),
+        Some("wss") if cfg!(feature = "wss") => (true, 443),
+        Some("wss") => return Err(format!("{url}: wss:// needs the net `wss` feature")),
+        _ => return Err(format!("unsupported scheme in {url} (ws:// or wss://)")),
+    };
     let host = uri.host().ok_or("no host")?.trim_matches(['[', ']']);
-    let port = uri.port_u16().unwrap_or(80);
-    let addr = (host, port)
+    if host.is_empty() {
+        return Err(format!("{url}: no host"));
+    }
+    let t = Target {
+        host: host.to_string(),
+        port: uri.port_u16().unwrap_or(default_port),
+        tls,
+    };
+    Ok((req, t))
+}
+
+/// Starts the client handshake on `tcp`. With TLS, rustls runs its handshake inside the
+/// WebSocket one; on the non-blocking socket both surface `WouldBlock` as `Interrupted` and
+/// resume from `drive`.
+fn handshake(req: Request, tcp: TcpStream, tls: bool) -> Result<Started, String> {
+    #[cfg(feature = "wss")]
+    let result = if tls {
+        use tokio_tungstenite::tungstenite::{Connector, client_tls_with_config};
+        let connector = Connector::Rustls(tls_config()?);
+        client_tls_with_config(req, tcp, Some(ws_config()), Some(connector))
+    } else {
+        client_with_config(req, MaybeTlsStream::Plain(tcp), Some(ws_config()))
+    };
+    #[cfg(not(feature = "wss"))]
+    let result = {
+        debug_assert!(!tls, "target() refuses wss:// without the `wss` feature");
+        client_with_config(req, MaybeTlsStream::Plain(tcp), Some(ws_config()))
+    };
+    match result {
+        Ok((ws, _)) => Ok(Ok(ws)),
+        Err(HandshakeError::Interrupted(mid)) => Ok(Err(mid)),
+        Err(HandshakeError::Failure(e)) => Err(e.to_string()),
+    }
+}
+
+/// One rustls client config per process: the webpki roots and an explicit aws-lc-rs provider
+/// (never the process default, which is ambiguous when another crate enables `ring`).
+#[cfg(feature = "wss")]
+fn tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
+    use std::sync::{Arc, OnceLock};
+    static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            let config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(|e| e.to_string())?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Ok(Arc::new(config))
+        })
+        .clone()
+}
+
+fn start(url: &str) -> Result<Started, String> {
+    let (req, t) = target(url)?;
+    let addr = (t.host.as_str(), t.port)
         .to_socket_addrs()
         .map_err(|e| e.to_string())?
         .next()
@@ -207,11 +282,7 @@ fn start(url: &str) -> Result<Started, String> {
     let tcp = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
     tcp.set_nodelay(true).map_err(|e| e.to_string())?;
     tcp.set_nonblocking(true).map_err(|e| e.to_string())?;
-    match client_with_config(req, tcp, Some(ws_config())) {
-        Ok((ws, _)) => Ok(Ok(ws)),
-        Err(HandshakeError::Interrupted(mid)) => Ok(Err(mid)),
-        Err(HandshakeError::Failure(e)) => Err(e.to_string()),
-    }
+    handshake(req, tcp, t.tls)
 }
 
 impl Transport for WsNative {
@@ -259,5 +330,122 @@ impl Transport for WsNative {
 impl Drop for WsNative {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(url: &str) -> Result<Target, String> {
+        target(url).map(|(_, t)| t)
+    }
+
+    fn at(host: &str, port: u16, tls: bool) -> Result<Target, String> {
+        Ok(Target {
+            host: host.to_string(),
+            port,
+            tls,
+        })
+    }
+
+    #[test]
+    fn ws_urls() {
+        assert_eq!(
+            t("ws://example.com/ws?room=AB12"),
+            at("example.com", 80, false)
+        );
+        assert_eq!(t("ws://127.0.0.1:8080/ws"), at("127.0.0.1", 8080, false));
+        assert_eq!(t("ws://[::1]:9000/ws"), at("::1", 9000, false));
+    }
+
+    #[test]
+    fn other_schemes_are_refused() {
+        for url in [
+            "http://example.com/ws",
+            "https://example.com/ws",
+            "ftp://x/",
+            "example.com",
+        ] {
+            assert!(t(url).is_err(), "{url} accepted");
+        }
+    }
+
+    #[cfg(feature = "wss")]
+    #[test]
+    fn wss_urls() {
+        assert_eq!(
+            t("wss://brim.fly.dev/ws?room=AB12"),
+            at("brim.fly.dev", 443, true)
+        );
+        assert_eq!(t("wss://localhost:8443/ws"), at("localhost", 8443, true));
+        assert!(tls_config().is_ok());
+    }
+
+    #[cfg(not(feature = "wss"))]
+    #[test]
+    fn wss_needs_the_feature() {
+        let err = t("wss://brim.fly.dev/ws").unwrap_err();
+        assert!(err.contains("`wss` feature"), "{err}");
+    }
+
+    #[cfg(feature = "wss")]
+    /// Drives `ws` until it closes or `limit` passes; returns the events seen.
+    fn run(ws: &mut WsNative, limit: Duration) -> Vec<TransportEvent> {
+        let end = std::time::Instant::now() + limit;
+        let mut seen = Vec::new();
+        while std::time::Instant::now() < end {
+            match ws.poll() {
+                Some(e) => {
+                    let done = matches!(e, TransportEvent::Closed(_));
+                    seen.push(e);
+                    if done {
+                        break;
+                    }
+                }
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        seen
+    }
+
+    /// A `wss://` connect really speaks TLS: a server answering in plain HTTP fails the
+    /// handshake with a TLS error instead of upgrading.
+    #[cfg(feature = "wss")]
+    #[test]
+    fn wss_speaks_tls() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut first = [0u8; 1];
+            s.read_exact(&mut first).unwrap();
+            let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n");
+            first[0]
+        });
+        let mut ws = WsNative::connect(&format!("wss://127.0.0.1:{}/ws", addr.port()));
+        let seen = run(&mut ws, Duration::from_secs(5));
+        // 0x16: a TLS handshake record (the ClientHello), not "GET".
+        assert_eq!(server.join().unwrap(), 0x16);
+        assert!(
+            matches!(
+                seen.last(),
+                Some(TransportEvent::Closed(CloseReason::Error(_)))
+            ),
+            "{seen:?}"
+        );
+        assert!(!seen.contains(&TransportEvent::Open), "{seen:?}");
+    }
+
+    /// Manual: a real TLS + WebSocket handshake against a public server (network needed).
+    /// `cargo nextest run -p net --features wss --run-ignored only wss_public`
+    #[cfg(feature = "wss")]
+    #[test]
+    #[ignore = "needs the network"]
+    fn wss_public() {
+        let mut ws = WsNative::connect("wss://echo.websocket.org/");
+        let seen = run(&mut ws, Duration::from_secs(10));
+        assert_eq!(seen.first(), Some(&TransportEvent::Open), "{seen:?}");
     }
 }
