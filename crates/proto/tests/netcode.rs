@@ -785,6 +785,14 @@ fn start_needs_ready_seats_and_level_acks() {
     for i in 0..2 {
         net.lobby_op(i, LobbyOp::BlobOk(BlobHash(2)));
     }
+    net.lobby_op(
+        1,
+        LobbyOp::SetSkin {
+            seat: SeatId(1),
+            skin: None,
+            tombstone: sim::TombstoneMask([0x0F; 21]),
+        },
+    );
     net.clients[0].errors.clear();
     net.lobby_op(0, LobbyOp::Start);
     assert_eq!(last_error(&net, 0), None);
@@ -792,6 +800,9 @@ fn start_needs_ready_seats_and_level_acks() {
         panic!()
     };
     assert_eq!(start.level, BlobHash(2));
+    // The tombstone mask chosen with the skin reaches the start (seat 0 kept the default).
+    assert_eq!(start.seats[1].tombstone, sim::TombstoneMask([0x0F; 21]));
+    assert_eq!(start.seats[0].tombstone, sim::TombstoneMask::SOLID);
     assert_eq!(start.seats.len(), 2);
     assert!(net.room.lobby().started);
     // Lobby ops are refused once started; new players too.
@@ -1000,7 +1011,11 @@ fn random_msg(g: &mut Gen) -> ClientMsg {
             7 | 8 => LobbyOp::Start,
             9 | 10 => LobbyOp::BlobOk(LEVEL),
             11 => LobbyOp::BlobBad(LEVEL),
-            12 => LobbyOp::SetSkin { seat, skin: None },
+            12 => LobbyOp::SetSkin {
+                seat,
+                skin: None,
+                tombstone: sim::TombstoneMask([g.below(256) as u8; 21]),
+            },
             _ => LobbyOp::AddBot(proto::BotKind::LlmHarness),
         }),
         2 => ClientMsg::Blob {

@@ -698,11 +698,17 @@ impl RoomCore {
                 }
                 self.seats[usize::from(seat.0)].s.spellbook = Some(spellbook);
             }
-            LobbyOp::SetSkin { seat, skin } => {
+            LobbyOp::SetSkin {
+                seat,
+                skin,
+                tombstone,
+            } => {
                 if !self.owns(from, seat) {
                     return err(out, from, ErrorCode::NotAdmin);
                 }
-                self.seats[usize::from(seat.0)].s.skin = skin;
+                let s = &mut self.seats[usize::from(seat.0)].s;
+                s.skin = skin;
+                s.tombstone = tombstone;
             }
             LobbyOp::SetTeam { seat, team } => {
                 let Some(s) = self.seats.get_mut(usize::from(seat.0)) else {
@@ -866,8 +872,7 @@ impl RoomCore {
                 // An absent book is invalid on purpose: `content::resolve` substitutes the
                 // default deterministically.
                 spellbook: s.s.spellbook.clone().unwrap_or_else(empty_spellbook),
-                // The sequencer never decodes skins (tech §4.4); see the F1 report.
-                tombstone: TombstoneMask::SOLID,
+                tombstone: s.s.tombstone,
                 skin: s.s.skin,
             })
             .collect();
@@ -1212,6 +1217,7 @@ fn new_seat(name: String, team: TeamId, kind: SeatKind, owner: Option<ConnId>) -
         kind,
         spellbook: None,
         skin: None,
+        tombstone: TombstoneMask::SOLID,
         owner,
         level_ack: LevelAck::Pending,
     }
