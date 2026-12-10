@@ -26,7 +26,7 @@ PM-maintained. Newest state at the top of each section.
 
 - Title **Brimstroke**; Quick Play default 1v1 duel 120 HP; HexOoze = 1-turn Cursed Toad;
   element painting via dedicated spell modules (Neon, CD §9).
-- Deterministic lockstep (tech D1) — the one-way door; confirmed with the lead before A2 starts.
+- Deterministic lockstep (tech D1), the one-way door: **confirmed by the lead 2026-12-10**, with Neon's defaults above.
 - Phase 1 editors (World Canvas, Pixel Wardrobe) ship minimal but functional so UI suites D and E
   pass on the prototype (Neon's recommendation, accepted by PM).
 
