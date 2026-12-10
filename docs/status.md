@@ -188,6 +188,11 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   x 84 not 92 — 92 cut the rope). Sanity bots: Fire+Ember contact never > 20/turn. **Follow-ups:** Inferno +
   Oiled Burning = 44 in one turn — Neon: keep (earned two-step combo); Neon approved all three deviations; obs `near` shows burning Wood as "Wood"; tech §3
   schema example could mention `turn_cap` (Fable).
+- **P3c running** (`b8967c20-ecb9-44d6-bc53-3c209829ea1f`, `../spellpaint-p3c`): Fable's review of P3b found
+  two contact-damage defects in `actors.rs contact_wizards`: (1) a spent Fire/Ember cap hides an uncapped
+  hazard (Acid) touched at the same time; (2) Wet makes a wizard *immune* to contact Burn (scaling a per-tick
+  0/1 integer). Fix + SIM_VERSION 10. Fable approved `turn_cap` and the N2 skip; relay `next_seat` already
+  correct. Neon asked: multi-wizard seat, turn-start KO skips the whole seat's turn — keep or fall through?
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
