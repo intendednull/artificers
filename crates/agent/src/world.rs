@@ -166,10 +166,9 @@ pub fn stand_below(sim: &Sim, x: i32, y: i32) -> Option<i32> {
     let (_, gh) = sim.size();
     let px = x - W / 2;
     let start = y - H / 2;
-    if mat_at(sim, x, y).is_none() {
-        return None;
-    }
-    let py = (start..i32::from(gh)).find(|&py| free(sim, px, py) && support(sim, px, py).is_some())?;
+    mat_at(sim, x, y)?;
+    let py =
+        (start..i32::from(gh)).find(|&py| free(sim, px, py) && support(sim, px, py).is_some())?;
     let cy = py + H / 2;
     Some(if cy - y <= 10 { y } else { cy })
 }

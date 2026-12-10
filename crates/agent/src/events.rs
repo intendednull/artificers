@@ -84,7 +84,9 @@ pub fn utility_effect(tables: &Tables, u: &sim::tables::UtilityProps) -> String 
                 .and_then(|m| tables.mat(m))
                 .map_or("solid", |p| p.name.as_str())
         ),
-        UtilityKind::Grapple => format!("reels the caster up to {r} px towards the first surface along its aim"),
+        UtilityKind::Grapple => {
+            format!("reels the caster up to {r} px towards the first surface along its aim")
+        }
         UtilityKind::Gust => format!(
             "a 60-degree cone {r} px long along its aim: shoves wizards and shots, clears gas, \
              fans flames, pushes liquid"

@@ -444,7 +444,13 @@ fn rehearsed_cast_position_is_the_real_one() {
         for seed in 0..2u64 {
             let (sim0, info) = duel(map, seed, sim::WindPreset::Calm);
             let mut s1 = sim0.clone();
-            run_plan(&mut s1, &info, &TurnPlan { steps: vec![Step::EndTurn] });
+            run_plan(
+                &mut s1,
+                &info,
+                &TurnPlan {
+                    steps: vec![Step::EndTurn],
+                },
+            );
             to_action(&mut s1);
             for base in [&sim0, &s1] {
                 let seat = base.turn().active_seat.expect("seat");
@@ -461,7 +467,12 @@ fn rehearsed_cast_position_is_the_real_one() {
                     );
                     let plan = TurnPlan::from_json(&text).expect("parses");
                     let r = agent::rehearse(base, &info, seat, &plan.steps).expect("action phase");
-                    let at = r.sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+                    let at = r
+                        .sim
+                        .wizards()
+                        .into_iter()
+                        .find(|w| w.id == me)
+                        .expect("me");
                     let mut sim = base.clone();
                     let real = run_plan(&mut sim, &info, &plan);
                     let cast = real.reports().last().expect("cast report");
@@ -491,7 +502,11 @@ fn retreat_to_holds_its_target() {
         let me = sim.turn().active_wizard.expect("w");
         let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
         // Towards the middle of the map, along the spawn platform.
-        let inward = if w.pos.x < i32::from(sim.size().0) / 2 { 1 } else { -1 };
+        let inward = if w.pos.x < i32::from(sim.size().0) / 2 {
+            1
+        } else {
+            -1
+        };
         let (tx, ty) = (w.pos.x + inward * dx, w.pos.y + dy);
         let plan = TurnPlan::from_json(&format!(
             r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "allow_self_blast": true, "retreat": {{"to": [{tx}, {ty}]}}}}}}]"#
@@ -508,7 +523,11 @@ fn retreat_to_holds_its_target() {
             end.grounded
         );
         if !midair {
-            assert!((end.pos.y - ty).abs() <= 10, "to [{tx}, {ty}]: ended at {:?}", end.pos);
+            assert!(
+                (end.pos.y - ty).abs() <= 10,
+                "to [{tx}, {ty}]: ended at {:?}",
+                end.pos
+            );
         }
     }
 }

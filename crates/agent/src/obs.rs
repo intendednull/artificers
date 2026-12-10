@@ -532,7 +532,8 @@ fn instant_note(sim: &Sim, wand: &[sim::ModuleRef], kind: DeliveryKind) -> Optio
         DeliveryKind::Brush => format!(
             "stream of ~{} px of {} along the aim for 0.7 s",
             m.stats.cells / 2,
-            root.material.map_or("material".into(), |x| mat_name(sim, x))
+            root.material
+                .map_or("material".into(), |x| mat_name(sim, x))
         ),
         DeliveryKind::Arc => format!("ray up to {} px along the aim", m.stats.range),
         DeliveryKind::Drill => format!("tunnel up to {} px along the aim", m.stats.range),

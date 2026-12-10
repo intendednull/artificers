@@ -314,7 +314,15 @@ fn event_lines_are_causal_and_complete() {
     let dir = tmp("events");
     let d = dir.to_str().unwrap();
     let (code, out) = sp(&[
-        "match", "new", d, "--map", "gallows_bridges", "--seed", "3", "--seats", "llm,pass",
+        "match",
+        "new",
+        d,
+        "--map",
+        "gallows_bridges",
+        "--seed",
+        "3",
+        "--seats",
+        "llm,pass",
     ]);
     assert_eq!(code, 0, "{out}");
     let (code, out) = sp(&[
@@ -330,7 +338,10 @@ fn event_lines_are_causal_and_complete() {
             .unwrap_or_else(|| panic!("no {needle:?} in:\n{out}"))
     };
     assert!(at("W1 moved [") < at("W1 cast wand 1"), "{out}");
-    assert!(at("W1 cast wand 1") < at("W1's shot left the map at ["), "{out}");
+    assert!(
+        at("W1 cast wand 1") < at("W1's shot left the map at ["),
+        "{out}"
+    );
     assert!(at("left the map") < at("W1 retreated ["), "{out}");
     let settled = at("settled (after retreat and chaos)");
     assert!(settled < at("W2 to act"), "{out}");

@@ -5,15 +5,97 @@
 use agent::BotKind::{Easy, Tactical};
 use harness::play::{MatchSpec, SeatKind, run};
 
+/// Per wizard, its casts that dealt no damage in a row: (wand, aim, power, position).
+/// (wand, aim, power, caster position).
+type Shot = (u8, u16, u8, [i32; 2]);
+
+#[derive(Default)]
+struct Shots {
+    /// The cast of the current turn and whether it has dealt damage yet.
+    open: Option<(sim::WizardId, Shot, bool)>,
+    runs: Vec<(sim::WizardId, Shot, u32)>,
+    turn: u32,
+}
+
+impl Shots {
+    /// Returns the wizard that just completed a third identical fruitless cast.
+    fn see(&mut self, sim: &sim::Sim, ev: &[sim::SimEvent]) -> Option<sim::WizardId> {
+        let mut out = None;
+        // Damage first: the tick that ends a turn still counts for its cast (as the bot's own
+        // replay counts it).
+        for e in ev {
+            if let sim::SimEvent::Damage { wizard, .. } = *e
+                && let Some(o) = self.open.as_mut()
+                && o.0 != wizard
+            {
+                o.2 = true;
+            }
+        }
+        if sim.turn().turn != self.turn {
+            self.turn = sim.turn().turn;
+            if let Some((w, key, dealt)) = self.open.take() {
+                let k = self.runs.iter().position(|r| r.0 == w);
+                match (k, dealt) {
+                    (Some(k), false) if self.runs[k].1 == key => {
+                        self.runs[k].2 += 1;
+                        if self.runs[k].2 >= 3 {
+                            out = Some(w);
+                        }
+                    }
+                    (Some(k), false) => self.runs[k] = (w, key, 1),
+                    (None, false) => self.runs.push((w, key, 1)),
+                    (Some(k), true) => {
+                        self.runs.remove(k);
+                    }
+                    (None, true) => {}
+                }
+            }
+        }
+        for e in ev {
+            if let sim::SimEvent::Cast {
+                wizard,
+                wand,
+                aim,
+                power,
+                ..
+            } = *e
+            {
+                let pos = sim
+                    .wizards()
+                    .into_iter()
+                    .find(|w| w.id == wizard)
+                    .map_or([0, 0], |w| [w.pos.x, w.pos.y]);
+                self.open = Some((wizard, (wand, aim, power, pos), false));
+            }
+        }
+        out
+    }
+}
+
+/// Per `matches` call (see the assertion there).
+const MAX_N6_REPEATS: u32 = 10;
+
 fn matches(map: &str, p1: SeatKind, p2: SeatKind, seeds: std::ops::Range<u64>) {
     let mut wins = [0u32; 2];
     let mut draws = 0;
+    let mut repeats = 0u32;
     for seed in seeds {
         let spec = MatchSpec::duel(map, seed, p1, p2);
-        let r = run(&spec, |sim, _, _| {
+        let mut shots = Shots::default();
+        let r = run(&spec, |sim, ev, _| {
             // INV-5/6/8 every tick (A4 fixed the INV-6 lava-crust finding; it fails again).
             if let Err(e) = sim.check_actors() {
                 panic!("{map} seed {seed} tick {}: {e}", sim.tick_count());
+            }
+            // Tactical only: Easy aims with noise and never repositions by design.
+            if let Some(w) = shots.see(sim, ev)
+                && matches!([p1, p2][usize::from(w.0)], SeatKind::Bot(Tactical))
+            {
+                eprintln!(
+                    "N6 {map} seed {seed} turn {}: {w:?} third identical fruitless shot",
+                    sim.turn().turn + 1
+                );
+                repeats += 1;
             }
             true
         })
@@ -41,7 +123,14 @@ fn matches(map: &str, p1: SeatKind, p2: SeatKind, seeds: std::ops::Range<u64>) {
             assert_eq!(s.failed_steps, 0, "{map} seed {seed} seat {i}: {s:?}");
         }
     }
-    eprintln!("{map} {p1:?} vs {p2:?}: wins {wins:?}, draws {draws}");
+    eprintln!("{map} {p1:?} vs {p2:?}: wins {wins:?}, draws {draws}, N6 repeats {repeats}");
+    // QA2 N6: Tactical fired the same fruitless shot from the same spot three turns running
+    // 302 times over this suite before it learned to reposition (gallows Easy v Tactical: 115);
+    // 17 after. A stateless bot with nowhere reachable to go may still repeat.
+    assert!(
+        repeats <= MAX_N6_REPEATS,
+        "{map} {p1:?} vs {p2:?}: {repeats} third-in-a-row identical fruitless Tactical shots"
+    );
 }
 
 #[test]
