@@ -220,6 +220,8 @@ pub struct Live {
     pub events: EventLog,
     /// Step reports of the last `llm` turn driven.
     pub last_reports: Vec<StepReport>,
+    /// The active wizard and where it stood when its `Action` phase began.
+    action_from: Option<(sim::WizardId, [i32; 2])>,
 }
 
 /// Why [`Live::drive`] stopped.
@@ -404,6 +406,7 @@ impl Live {
             ls,
             events: EventLog::new(),
             last_reports: Vec::new(),
+            action_from: None,
         };
         // Replay the log tick by tick, rebuilding the event lines.
         let mut ev = Vec::new();
@@ -413,7 +416,7 @@ impl Live {
             if live.ls.advance(1, &mut ev) == 0 {
                 break;
             }
-            live.events.push(&live.tables, turn, &ev);
+            live.record(turn, &ev);
         }
         Ok(live)
     }
@@ -461,7 +464,7 @@ impl Live {
             let turn_before = self.ls.sim().turn().turn;
             let ran = self.ls.advance(1, &mut events);
             if ran > 0 {
-                self.events.push(&self.tables, turn_before, &events);
+                self.record(turn_before, &events);
                 self.check_tick();
             }
             let mut acted = false;
@@ -496,7 +499,7 @@ impl Live {
                     if self.file.seat(i) == Seat::Llm {
                         self.last_reports = ctls[i].reports().to_vec();
                     }
-                    self.events.push(&self.tables, s.turn().turn, &events);
+                    self.record(s.turn().turn, &events);
                     self.check_tick();
                 }
             }
@@ -520,6 +523,92 @@ impl Live {
                 ));
             }
         }
+    }
+
+    /// Appends a tick's event lines, plus the movement summary of each `Action` phase and
+    /// every wizard's settled position and HP once a turn has fully resolved (after `Retreat`
+    /// and `Chaos`: falls included).
+    fn record(&mut self, turn_before: u32, events: &[sim::SimEvent]) {
+        self.events.push(&self.tables, turn_before, events);
+        let label = |p: [i32; 2]| format!("[{}, {}]", p[0], p[1]);
+        for e in events {
+            let (phase, turn) = match *e {
+                sim::SimEvent::PhaseChanged { phase, turn, .. } => (phase, turn),
+                sim::SimEvent::MatchEnded { .. } => {
+                    let t = self.ls.sim().turn().turn;
+                    self.settle_note(t + 1);
+                    continue;
+                }
+                _ => continue,
+            };
+            let sim = self.ls.sim();
+            match phase {
+                TurnPhase::Action => {
+                    self.action_from = sim.turn().active_wizard.and_then(|id| {
+                        sim.wizards()
+                            .into_iter()
+                            .find(|w| w.id == id)
+                            .map(|w| (id, [w.pos.x, w.pos.y]))
+                    });
+                }
+                TurnPhase::Retreat | TurnPhase::TurnResolve => {
+                    if let Some((id, a)) = self.action_from.take()
+                        && let Some(w) = sim.wizards().into_iter().find(|w| w.id == id)
+                    {
+                        let b = [w.pos.x, w.pos.y];
+                        let text = if a == b {
+                            format!(
+                                "T{} {} stayed at {}",
+                                turn + 1,
+                                agent::wizard_label(id),
+                                label(a)
+                            )
+                        } else {
+                            format!(
+                                "T{} {} moved {} -> {} in its action",
+                                turn + 1,
+                                agent::wizard_label(id),
+                                label(a),
+                                label(b)
+                            )
+                        };
+                        self.events.note(turn, text);
+                    }
+                }
+                TurnPhase::TurnIntro if turn > 0 => self.settle_note(turn),
+                _ => {}
+            }
+        }
+    }
+
+    /// `T{turn} settled: …` for the turn that just resolved (1-based `turn`).
+    fn settle_note(&mut self, turn: u32) {
+        let parts: Vec<String> = self
+            .ls
+            .sim()
+            .wizards()
+            .iter()
+            .map(|w| {
+                if w.alive && w.hp > 0 {
+                    format!(
+                        "{} at [{}, {}] hp {}",
+                        agent::wizard_label(w.id),
+                        w.pos.x,
+                        w.pos.y,
+                        w.hp
+                    )
+                } else {
+                    format!("{} down", agent::wizard_label(w.id))
+                }
+            })
+            .collect();
+        self.events.note(
+            turn.saturating_sub(1),
+            format!(
+                "T{turn} settled (after retreat and chaos): {}",
+                parts.join("; ")
+            ),
+        );
     }
 
     fn check_tick(&mut self) {

@@ -18,10 +18,13 @@ pub const USAGE: &str = "\
 sp match new DIR [--map M] [--seed N] [--seats llm,bot:easy] [--books ignis,volta] [--hp N]
                                      start a match in DIR (seats: llm, bot:easy, bot:tactical, pass)
 sp match rules                       the rules primer: read it first
-sp match observe DIR [--seat N] [--detail brief|standard|full]
-                                     what your wizard sees, and your options
-sp match preview DIR --wand N --aim DEG --power P [--seat N]
-                                     where a shot flies in its first 0.6 s (the HUD arc)
+sp match observe DIR [--seat N] [--detail brief|standard|full] [--driver shell|file]
+                                     what your wizard sees, and your options (--driver file:
+                                     for players who only write plan files; no commands shown)
+sp match preview DIR (--wand N --aim DEG --power P | --plan JSON | --plan-file F)
+                 [--ticks N] [--seat N]
+                                     where a shot flies: 0.6 s by default (the HUD arc), up to
+                                     180 ticks with --ticks; with a plan, from where its moves end
 sp match act DIR (--plan JSON | --plan-file F) [--seat N]
                                      play your turn; prints what happened
 sp match status DIR                  whose turn, HP, result
@@ -324,7 +327,12 @@ fn viewer(live: &Live, flags: &[(String, String)]) -> Result<SeatId, Usage> {
 }
 
 fn cmd_observe(args: &[String]) -> Result<u8, Usage> {
-    let (dir, flags) = parse(args, &["--seat", "--detail"])?;
+    let (dir, flags) = parse(args, &["--seat", "--detail", "--driver"])?;
+    let file_driver = match flag(&flags, "--driver") {
+        None | Some("shell") => false,
+        Some("file") => true,
+        Some(d) => return Err(Usage(format!("--driver must be shell or file, got {d:?}"))),
+    };
     let detail = match flag(&flags, "--detail") {
         None => Detail::Standard,
         Some(d) => Detail::parse(d).ok_or_else(|| {
@@ -335,7 +343,12 @@ fn cmd_observe(args: &[String]) -> Result<u8, Usage> {
     };
     let live = Live::load(&dir)?;
     let seat = viewer(&live, &flags)?;
-    let out = observe_text(&live, seat, detail);
+    let out = if live.sim().turn().outcome.is_some() {
+        // After MATCH OVER there is nothing to decide: the result only.
+        format!("{}\n", next_line(&live))
+    } else {
+        observe_text(&live, seat, detail, file_driver)
+    };
     live.transcript(&format!(
         "## observe seat {} (turn {})\n\n```\n{out}```\n\n",
         seat.0 + 1,
@@ -346,7 +359,7 @@ fn cmd_observe(args: &[String]) -> Result<u8, Usage> {
 }
 
 /// The observation for `seat`: JSON facts, maps as text grids, then the options block.
-pub fn observe_text(live: &Live, seat: SeatId, detail: Detail) -> String {
+pub fn observe_text(live: &Live, seat: SeatId, detail: Detail, file_driver: bool) -> String {
     let i = usize::from(seat.0);
     let cursor = live.meta.cursor.get(i).copied().unwrap_or(0) as usize;
     let events = live.events.since(cursor);
@@ -397,11 +410,17 @@ pub fn observe_text(live: &Live, seat: SeatId, detail: Detail) -> String {
             }
         }
     }
-    s.push_str(&options(live, seat, &obs, detail));
+    s.push_str(&options(live, seat, &obs, detail, file_driver));
     s
 }
 
-fn options(live: &Live, seat: SeatId, obs: &agent::Observation, detail: Detail) -> String {
+fn options(
+    live: &Live,
+    seat: SeatId,
+    obs: &agent::Observation,
+    detail: Detail,
+    file_driver: bool,
+) -> String {
     let d = live.dir.display();
     let sim = live.sim();
     let Some(me) = wiz(sim, seat) else {
@@ -475,69 +494,218 @@ fn options(live: &Live, seat: SeatId, obs: &agent::Observation, detail: Detail) 
     let wand = obs.wands.iter().find(|w| w.ready).map(|w| w.slot);
     match (obs.your_turn, foe, wand) {
         (true, Some((_, bearing, id)), Some(wand)) => {
-            let aim = if (90..=270).contains(&bearing.rem_euclid(360)) {
-                bearing - 20
-            } else {
-                bearing + 20
-            };
-            let _ = writeln!(
-                s,
-                "  example (illustrative, not advice: {id} is at bearing {bearing}°):\n    \
-                 sp match preview {d} --wand {wand} --aim {aim} --power 0.7{seat_arg}\n    \
-                 sp match act {d}{seat_arg} --plan '{{\"steps\":[{{\"cast\":{{\"wand\":{wand},\
-                 \"aim_deg\":{aim},\"power\":0.7,\"retreat\":\"flee\"}}}}]}}'"
+            let aim = example_aim(bearing);
+            let plan = format!(
+                "{{\"steps\":[{{\"cast\":{{\"wand\":{wand},\"aim_deg\":{aim},\"power\":0.7,\
+                 \"retreat\":\"flee\"}}}}]}}"
             );
+            if file_driver {
+                let _ = writeln!(
+                    s,
+                    "  example plan (illustrative, not advice: {id} is at bearing {bearing}°):\n    \
+                     {plan}"
+                );
+            } else {
+                let _ = writeln!(
+                    s,
+                    "  example (illustrative, not advice: {id} is at bearing {bearing}°):\n    \
+                     sp match preview {d} --wand {wand} --aim {aim} --power 0.7{seat_arg}\n    \
+                     sp match act {d}{seat_arg} --plan '{plan}'"
+                );
+            }
         }
         (true, _, None) => {
-            let _ = writeln!(
-                s,
-                "  no wand is ready: move and/or pass with sp match act {d}{seat_arg} --plan \
-                 '{{\"steps\":[{{\"end_turn\":null}}]}}'"
-            );
+            if file_driver {
+                s.push_str(
+                    "  no wand is ready: move and/or pass with {\"steps\":[\"end_turn\"]}\n",
+                );
+            } else {
+                let _ = writeln!(
+                    s,
+                    "  no wand is ready: move and/or pass with sp match act {d}{seat_arg} --plan \
+                     '{{\"steps\":[{{\"end_turn\":null}}]}}'"
+                );
+            }
         }
         _ => s.push_str("  (not your turn: wait for the other seat)\n"),
     }
     s
 }
 
+/// The worked example's aim: 20° above the direct bearing, in 0..360.
+fn example_aim(bearing: i32) -> i32 {
+    let b = bearing.rem_euclid(360);
+    let aim = if (90..=270).contains(&b) {
+        b - 20
+    } else {
+        b + 20
+    };
+    aim.rem_euclid(360)
+}
+
 // ------------------------------------------------------------------------------- preview
 
 fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
-    let (dir, flags) = parse(args, &["--seat", "--wand", "--aim", "--power"])?;
+    let (dir, flags) = parse(
+        args,
+        &[
+            "--seat",
+            "--wand",
+            "--aim",
+            "--power",
+            "--plan",
+            "--plan-file",
+            "--ticks",
+        ],
+    )?;
     let live = Live::load(&dir)?;
     let seat = viewer(&live, &flags)?;
-    let num = |k: &str| -> Result<f64, Usage> {
-        flag(&flags, k)
-            .ok_or_else(|| Usage(format!("{k} is required")))?
-            .parse::<f64>()
+    let ticks = match flag(&flags, "--ticks") {
+        None => agent::aim::HUD_TICKS,
+        Some(t) => t
+            .parse::<u16>()
             .ok()
-            .filter(|x| x.is_finite())
-            .ok_or_else(|| Usage(format!("{k} needs a number")))
+            .filter(|t| (1..=agent::action::LONG_PREVIEW_TICKS).contains(t))
+            .ok_or_else(|| {
+                Usage(format!(
+                    "--ticks is 1..={} (60 per second)",
+                    agent::action::LONG_PREVIEW_TICKS
+                ))
+            })?,
     };
+    let plan_text = match (flag(&flags, "--plan"), flag(&flags, "--plan-file")) {
+        (Some(p), None) => Some(p.to_string()),
+        (None, Some(f)) => {
+            Some(std::fs::read_to_string(f).map_err(|e| Usage(format!("--plan-file {f}: {e}")))?)
+        }
+        (None, None) => None,
+        _ => return Err(Usage("pass at most one of --plan and --plan-file".into())),
+    };
+    let num = |k: &str| -> Result<Option<f64>, Usage> {
+        flag(&flags, k)
+            .map(|v| {
+                v.parse::<f64>()
+                    .ok()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| Usage(format!("{k} needs a number")))
+            })
+            .transpose()
+    };
+    let (mut steps, mut shot) = (Vec::new(), None);
+    if let Some(text) = plan_text {
+        let plan = match TurnPlan::from_json(&text) {
+            Ok(p) => p,
+            Err(e) => {
+                println!("cannot preview this plan: {e}");
+                return Ok(1);
+            }
+        };
+        for st in &plan.steps {
+            if let agent::Step::Cast {
+                wand,
+                aim,
+                power,
+                retreat,
+                ..
+            } = *st
+            {
+                shot = Some((wand, aim, power, Some(retreat)));
+            }
+        }
+        steps = plan.steps;
+    }
     let (wand, aim, power) = (num("--wand")?, num("--aim")?, num("--power")?);
-    if !(1.0..=4.0).contains(&wand) || !(0.0..=1.0).contains(&power) || power == 0.0 {
-        return Err(Usage("--wand is 1-4, --power is in (0, 1]".into()));
+    if let (Some(wand), Some(aim), Some(power)) = (wand, aim, power) {
+        if !(1.0..=4.0).contains(&wand) || !(0.0..=1.0).contains(&power) || power == 0.0 {
+            return Err(Usage("--wand is 1-4, --power is in (0, 1]".into()));
+        }
+        if aim.abs() > 720.0 {
+            return Err(Usage("--aim is degrees, 0 = right, 90 = up".into()));
+        }
+        let retreat = shot.and_then(|s| s.3);
+        shot = Some((
+            wand as u8 - 1,
+            (aim * 10.0).round() as i32,
+            (power * 100.0).round() as u8,
+            retreat,
+        ));
+    } else if wand.is_some() || aim.is_some() || power.is_some() {
+        return Err(Usage("--wand, --aim and --power go together".into()));
     }
-    if aim.abs() > 720.0 {
-        return Err(Usage("--aim is degrees, 0 = right, 90 = up".into()));
-    }
-    let out = preview_text(
-        &live,
-        seat,
-        wand as u8 - 1,
-        (aim * 10.0).round() as i32,
-        (power * 100.0).round() as u8,
-    );
+    let Some(shot) = shot else {
+        return Err(Usage(
+            "give --wand/--aim/--power, or a plan with a cast step".into(),
+        ));
+    };
+    let out = preview_text(&live, seat, &steps, shot, ticks);
     live.transcript(&format!("## preview\n\n```\n{out}```\n\n"));
     print!("{out}");
     Ok(0)
 }
 
-fn preview_text(live: &Live, seat: SeatId, wand: u8, aim_dd: i32, power: u8) -> String {
-    let sim = live.sim();
-    let Some(me) = wiz(sim, seat) else {
+fn preview_text(
+    live: &Live,
+    seat: SeatId,
+    steps: &[agent::Step],
+    (wand, aim_dd, power, retreat): (u8, i32, u8, Option<agent::Retreat>),
+    ticks: u16,
+) -> String {
+    let Some(me0) = wiz(live.sim(), seat) else {
         return "you have no wizard\n".into();
     };
+    let mut s = String::new();
+    // With movement steps: preview from where they really end, on a clone of the match.
+    let moved;
+    let sim = if steps.iter().any(|st| !st.is_final()) {
+        match agent::rehearse(live.sim(), &live.info, seat, steps) {
+            Some(r) => {
+                s.push_str("your moves (rehearsed on a copy; the match is unchanged):\n");
+                for r in &r.reports {
+                    let _ = writeln!(
+                        s,
+                        "  {}. {} {}{}{} (ends at [{}, {}])",
+                        r.step + 1,
+                        r.name,
+                        if r.ok {
+                            "ok"
+                        } else if r.partial {
+                            "PARTIAL"
+                        } else {
+                            "FAILED"
+                        },
+                        r.note.as_ref().map_or(String::new(), |x| format!(": {x}")),
+                        r.reason
+                            .as_ref()
+                            .map_or(String::new(), |x| format!(": {x}")),
+                        r.ended_at[0],
+                        r.ended_at[1]
+                    );
+                }
+                moved = r.sim;
+                &moved
+            }
+            None => {
+                s.push_str("(not your Action phase: previewing from where you stand)\n");
+                live.sim()
+            }
+        }
+    } else {
+        live.sim()
+    };
+    let me = wiz(sim, seat).unwrap_or(me0);
+    if !me.grounded && !agent::control::footing_below(sim, &me) {
+        let _ = writeln!(
+            s,
+            "  WARNING: you end your moves airborne over a drop of more than {} px (or the \
+             abyss){}",
+            agent::control::SAFE_DROP,
+            if retreat == Some(agent::Retreat::Stay) {
+                "; retreat \"stay\" will try to hover to footing, but if fuel runs out you fall"
+            } else {
+                "; your retreat will try to reach footing first"
+            }
+        );
+    }
     let mut p = sim::ShotPreview::default();
     let head = format!(
         "preview wand {} at {:.1}° power {}%",
@@ -545,22 +713,24 @@ fn preview_text(live: &Live, seat: SeatId, wand: u8, aim_dd: i32, power: u8) -> 
         f64::from(aim_dd) / 10.0,
         power
     );
-    if let Err(r) = agent::aim::hud_arc(
-        sim,
+    if let Err(r) = sim.preview_shot(
         me.id,
         wand,
         agent::angle_from_decideg(aim_dd),
         power.max(1),
+        ticks,
         &mut p,
     ) {
-        return format!(
-            "{head}: cannot preview: {}\n",
+        let _ = writeln!(
+            s,
+            "{head}: cannot preview: {}",
             agent::action::reject_text(r)
         );
+        return s;
     }
-    let mut s = format!("{head} from [{}, {}]", me.pos.x, me.pos.y);
+    let _ = write!(s, "{head} from [{}, {}]", me.pos.x, me.pos.y);
     if p.instant {
-        s.push_str(" (instant ray)");
+        s.push_str(" (instant: the whole ray at once)");
     }
     s.push_str(":\n  path:");
     let step = if p.instant { 8 } else { 6 };
@@ -577,18 +747,37 @@ fn preview_text(live: &Live, seat: SeatId, wand: u8, aim_dd: i32, power: u8) -> 
                 sim::PreviewHit::Wizard(w) => format!("wizard {}", agent::wizard_label(w)),
                 sim::PreviewHit::OutOfBounds => "nothing: it leaves the map".into(),
             };
+            let when = if p.instant {
+                String::new()
+            } else {
+                format!(" after {} ticks", i.tick)
+            };
+            let _ = writeln!(s, "  impact{when} at [{}, {}] on {what}", i.at.x, i.at.y);
+        }
+        None if p.instant => s.push_str("  the ray hits nothing within its range\n"),
+        None => {
             let _ = writeln!(
                 s,
-                "  impact after {} ticks at [{}, {}] on {what}",
-                i.tick, i.at.x, i.at.y
+                "  no impact within {ticks} ticks ({:.1} s); the shot flies on from the last \
+                 point{}",
+                f64::from(ticks) / 60.0,
+                if ticks < agent::action::LONG_PREVIEW_TICKS {
+                    " (--ticks up to 180 looks further)"
+                } else {
+                    ""
+                }
             );
         }
-        None => s.push_str(
-            "  no impact within the first 0.6 s (36 ticks); the shot flies on from the last point\n",
-        ),
     }
     if p.overcast {
         s.push_str("  this cast would OVERCAST (aim wobble not shown)\n");
+    }
+    if let Some(why) = agent::action::self_blast(sim, &live.info, me.id, wand, aim_dd, power) {
+        let _ = writeln!(
+            s,
+            "  WARNING (self-blast guard, the cast would be refused): {}",
+            why.trim_start_matches("not cast: ")
+        );
     }
     for w in sim.wizards() {
         if w.id == me.id || w.team == me.team || !w.alive {
@@ -597,10 +786,7 @@ fn preview_text(live: &Live, seat: SeatId, wand: u8, aim_dd: i32, power: u8) -> 
         if let Some((d, pt)) = p
             .path
             .iter()
-            .map(|pt| {
-                let (dx, dy) = (i64::from(pt.x - w.pos.x), i64::from(pt.y - w.pos.y));
-                (((dx * dx + dy * dy) as f64).sqrt() as i64, *pt)
-            })
+            .map(|pt| (agent::world::dist(pt.x - w.pos.x, pt.y - w.pos.y), *pt))
             .min_by_key(|x| x.0)
         {
             let _ = writeln!(
@@ -743,18 +929,40 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
     for r in &live.last_reports {
         let _ = writeln!(
             out,
-            "  {}. {} {}{} (ended at [{}, {}])",
+            "  {}. {} {}{}{} (ended at [{}, {}], moved [{:+}, {:+}])",
             r.step + 1,
             r.name,
-            if r.ok { "ok" } else { "FAILED" },
+            if r.ok {
+                "ok"
+            } else if r.partial {
+                "PARTIAL"
+            } else {
+                "FAILED"
+            },
+            r.note.as_ref().map_or(String::new(), |x| format!(": {x}")),
             r.reason
                 .as_ref()
                 .map_or(String::new(), |x| format!(": {x}")),
             r.ended_at[0],
-            r.ended_at[1]
+            r.ended_at[1],
+            r.moved[0],
+            r.moved[1]
         );
     }
     let lines = live.events.since(from);
+    // Where everyone really ended up once your turn resolved (retreat and chaos falls included).
+    let settled = format!("T{} settled", turn + 1);
+    if let Some(l) = lines.iter().find(|l| l.starts_with(&settled)) {
+        let _ = writeln!(
+            out,
+            "after your turn: {}",
+            &l[l.find(':').map_or(0, |i| i + 2)..]
+        );
+        let mine = format!("T{} {} took", turn + 1, agent::wizard_label(me.id));
+        for d in lines.iter().filter(|l| l.starts_with(&mine)) {
+            let _ = writeln!(out, "  {}", d.split_once(' ').map_or(d.as_str(), |x| x.1));
+        }
+    }
     let _ = writeln!(out, "what happened since:");
     for l in lines.iter().take(MAX_ACT_LINES) {
         let _ = writeln!(out, "  {l}");
