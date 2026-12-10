@@ -500,7 +500,7 @@ JSON, three detail levels. Token targets: `brief` ≤ 800, `standard` ≤ 3 500,
   "swift": {"name": "Gust Wave", "mana": 10, "cd": 1, "ready": false},
   "hazards": [{"mat": "Fire", "bbox": [130, 196, 150, 204], "cells": 41, "near": "W1, 12 px right"}],
   "skyline": [288, 288, 214, 214, 209, 201, "…64 values: y of the first solid cell per 8 px column…"],
-  "map": {"scale": 8, "legend": {".": "Air", "#": "Stone", "=": "Wood", "~": "Water", "L": "Lava", "1": "W1", "2": "W2"},
+  "map": {"scale": 8, "legend": {".": "Air", "#": "Stone", "w": "Wood", "~": "Water", "L": "Lava", "f": "Fire", "1": "W1", "2": "W2"},
           "rows": ["64 characters per row, 36 rows"]},
   "local": {"center": [122, 201], "scale": 2, "rows": ["48 characters per row, 32 rows"]},
   "events": ["T8 W2 cast Oil Pitcher; impact [131, 203]; 90 Oil released", "T8 W1 took 12 Burn"]
@@ -511,7 +511,7 @@ Design choices behind it:
 
 - **Facts over pictures.** Models misjudge coordinates in ASCII grids, so everything needed to choose a target is stated: relative offsets, line of sight with the first blocker, footing, walkable room, nearby hazards with distance and direction, and hazard regions as bounding boxes with cell counts. The grids are context, not the source of truth.
 - **Downsampling by priority, not majority.** Each map character shows the highest-`obs.priority` material present in its block (one cell is enough for hazards), so a one-pixel gunpowder fuse or fire line survives an 8× reduction.
-- **One glyph alphabet** (`Material.glyph`) is shared by the LLM maps and the CA test fixtures (§5.5).
+- **One glyph alphabet** (`Material.glyph`) is shared by the LLM maps and the CA test fixtures (§5.5). `content/materials.ron` is the source of truth for it; the legend sent to an agent lists only the glyphs present in that map. Digits are wizards.
 - **Events since the agent's last observation** give causal feedback and are the raw material for QA anomaly detection.
 - `brief` omits `map`, `local` and `skyline`. `full` adds a 4×-scale map. An optional `image` (PNG, software-rendered from the palette, no GPU) is available for multimodal models.
 
