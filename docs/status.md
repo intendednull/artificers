@@ -80,6 +80,20 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
+- **F2 → contract (before the first deploy):** add `x86_64-unknown-linux-musl` to
+  `rust-toolchain.toml` (and a musl linker in the flake) so `deploy/deploy.sh` has a static relay;
+  a NixOS-linked binary cannot run in the distroless image.
+- **F2 → contract (Integration 2 / E2 `sp join`):** `WsNative` is `ws://` only; `wss://` to
+  `<app>.fly.dev` needs a TLS feature on `tokio-tungstenite` (e.g. `rustls-tls-webpki-roots`).
+- **F2 → Fly spike (gate open):** besides tech §4.5's list, confirm the proxy replays a `409` +
+  `fly-replay` answer to a WebSocket upgrade, and whether `/healthz` checks keep a Machine awake
+  (none configured in `deploy/fly.toml` yet).
+- **F2 follow-ups:** a resolve failure at `Start` ends the session (`Failure::Resolve`) but sends no
+  desync report (tech §4.4 says it "reports a desync and leaves"; needs a message or a poisoned
+  `TurnHash`). Lobby-only rooms are dropped when a draining relay exits (clients saw `Draining`;
+  UI should offer to re-create). No per-IP connection cap in the relay beyond the proxy's
+  `hard_limit` and the 10 s first-message timeout. Created-but-unjoined rooms hold a cap slot for
+  120 s.
 - **Neon:** UA §3.1 example ids `hud.badge.stain`, `slot.forge.wand.0` are not in the tables; real
   ones are `hud.wizard.<id>.stain`, `slot.forge.module.<n>`.
 - **Nits:** `proto::encode` returns an empty vec on serialisation error; `SimEvent::StainChanged.stain`
