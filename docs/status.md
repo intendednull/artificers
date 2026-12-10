@@ -33,6 +33,7 @@ PM-maintained. Newest state at the top of each section.
 | A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | **merged** (handoff: `docs/handoff/a4-sim-fixes.md`), SIM_VERSION 5 |
 | **Integration 1** local playable (Claude Opus medium) | `f69124c6-cfd4-4701-a683-c75b19c50f5b` | **merged 41a70dc** (handoff: `docs/handoff/int1-local-playable.md`) |
 | E2 LLM seats + turn-file playtest CLI | `766ed9df-36af-4c83-8796-395fbfb346e9` | `../spellpaint-e2` / `e2-llm-seats` |
+| T1 toolchain (musl, wss) + deploy package verified locally (no Fly) | `10e3bead-32b7-44e0-949e-6ce865ee65ef` | `../spellpaint-t1` / `t1-toolchain-deploy` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.

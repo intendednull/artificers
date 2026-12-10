@@ -42,20 +42,30 @@ Codex. Codex's sandbox is the agent's workspace cwd: register the worktree as a 
 runs on `claude/claude-opus-5-5` medium. Until Antigravity's sandbox or Codex login is fixed, Claude is the
 only working implementer provider.
 
-## State at handoff
-Merged on `main` (all green, INV-2 native==wasm on 3 golden replays): U0, A1, A2, A3, B1, B2(+b), C1, C2,
-C3, D1, E1, F1, F2, G1(+b), G2. In flight: D2 (`a7715d3e-…`, `../spellpaint-d2`, browser walker A–F green
-at both sizes), A4 (`9e5ed58f-…`, `../spellpaint-a4`: duel spawn order — both duel wizards spawned on the
-left half — burn stacking, INV-6 crust, StatusApplied refire, corpus re-record). `../spellpaint-c3` is kept
-for its warm Bevy target (reuse for Integration 1).
+## State at handoff (refreshed 2026-12-10, after Integration 1)
+Merged on `main`: every Wave 1/2 unit plus A4 (SIM_VERSION 5, mirrored duel spawns) and **Integration 1
+(41a70dc): the game is playable locally.** Release build served at http://127.0.0.1:8090/ from
+`/storage/projects/spellpaint-play` by the Paseo terminal `brimstroke-play-server`
+(`b58ab021-71eb-4cd3-ae4e-4694689858ba`); keep it up (the lead shared the URL with the operator as a
+pre-QA preview). Rebuild: `trunk build --release` in `../spellpaint-int1` (warm Bevy target), copy `dist/`
+to `/storage/projects/spellpaint-play`.
+In flight (Claude Opus medium; the only working implementer provider):
+- **E2** `766ed9df-36af-4c83-8796-395fbfb346e9` (`../spellpaint-e2`): `sp match` turn-file CLI for LLM
+  playtesters, rules primer, runbook, transcripts, `sp match summarize`.
+- **T1** `10e3bead-32b7-44e0-949e-6ce865ee65ef` (`../spellpaint-t1`): musl static relay, wss in WsNative,
+  deploy package verified with local Docker, `docs/deploy/gate-request.md` for the Concierge. No Fly commands.
+- **Neon** reviewing Integration 1 screenshots (`/home/intendednull/concierge/artifacts/spellpaint/int1/`).
 
-## Next: Integration 1 (local playable)
-Goal: from the real title screen in the browser, Quick Duel vs bot and hot-seat duel on both starter maps,
-real HUD, audio, juice; Suite F passing in the browser; an LLM-drivable bridge. Wire: D1/D2 UI model
-services → real content catalog (B1/B2), real sim via `content::local_start`/`resolve`, `RoomCore` over
-`Loopback` + `net::Session` + `Lockstep` (F1/F2), bots from `agent` (E1) for bot seats, HudFacts from
-`sim::view`, `juice::Callout` → `HudFacts.callout` (remove C3's Text2d banner), shared Fonts resource,
-`window.__brimstroke_game` bridge for LLM seats (observe / TurnPlan / Controller). Then QA gate: UI walk
-A–F headless + browser, multi-model LLM playtest (E2), Neon fun review, report to the lead.
-Before Integration 2 (online): toolchain unit (musl target + TLS for `wss://`), then the Fly gate
-(`docs/deploy-conventions.md`: Concierge `30835b7b-da59-470f-b618-5a079c710fbf` + operator approval).
+## Next
+1. **QA gate (before telling the lead "verified playable"):** LLM playtests via `sp match`:
+   - Claude seats: Agent-tool subagents (haiku / sonnet / opus) run `sp match` with Bash per the runbook.
+   - Gemini seats (lead's instruction): Antigravity can't run shell; the **driver** (a cheap Claude agent or
+     the PM) runs `sp match observe`, writes the observation to a file, prompts an idle Gemini playtester
+     to read it and reply with a TurnPlan JSON, then runs `sp match act`. Gemini Neon vs Claude Opus etc.
+   - Summarize with `sp match summarize`; Neon fun review on transcripts; fix must-fixes; report to the lead.
+2. **Integration 2 (online):** after T1 + E2 merge — client online rooms through the relay (WsWeb), P2P
+   WebRTC fallback (F3), `sp join` LLM seat (claim token), Suite B on the real relay, local Docker relay
+   e2e. Then the Concierge deploy gate (`docs/deploy/gate-request.md` + operator OK). No Fly commands before.
+3. Backlog worth scheduling soon: wizard sprite upgrade (Neon's highest visual ROI), element colours on
+   wand tips/projectiles, SwiftCast audio binding, bot balance (Apothecary mirror draws), Neon's content
+   tuning pass (83 TUNE marks) once playtests give feel data.
