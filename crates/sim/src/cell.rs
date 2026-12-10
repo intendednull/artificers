@@ -22,8 +22,9 @@ bitflags::bitflags! {
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
     #[repr(transparent)]
     pub struct CellFlags: u8 {
-        /// Tick parity at which this cell last moved; a cell whose parity equals the tick's
-        /// was already updated this tick and is skipped (tech §2.4).
+        /// Transient, clear between ticks: set on a cell written this tick into a position the
+        /// scan has not reached yet, so it is not updated twice; the scan clears it on arrival
+        /// (tech §2.4; replaces the tick-parity form, whose stale bits skip woken cells).
         const MOVED   = 1 << 0;
         /// The cell keeps its material and burns (e.g. burning wood). Counts as an igniter.
         const BURNING = 1 << 1;

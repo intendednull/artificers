@@ -46,7 +46,7 @@ pub use spellbook::{
     validate_spellbook,
 };
 pub use start::{BlobHash, MatchStart, SeatStart};
-pub use tables::Tables;
+pub use tables::{Burn, FlagRules, Tables};
 
 use serde::{Deserialize, Serialize};
 

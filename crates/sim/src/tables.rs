@@ -35,6 +35,8 @@ pub struct Tables {
     pub utilities: Vec<UtilityProps>,
     /// Named parameter blocks for `Explode` / `FlashFill` (tech §3.2 `blasts.ron`), by index.
     pub blasts: Vec<BlastProps>,
+    /// What the `BURNING` and `CHARGED` cell flags stand in for (tech §2.3).
+    pub flags: FlagRules,
     /// The loadout `content::resolve` substitutes for an invalid one (tech §4.4). Must itself
     /// pass `validate_spellbook`; being in the tables, it is covered by `content_hash`.
     pub default_spellbook: Spellbook,
@@ -63,6 +65,7 @@ impl Tables {
             surface: None,
             stain: None,
             contact_damage: None,
+            burn: None,
             rubble: None,
             collapses: false,
             obs_priority: 0,
@@ -108,6 +111,7 @@ impl Tables {
                 material: None,
             }],
             blasts: Vec::new(),
+            flags: FlagRules::NONE,
             default_spellbook: Spellbook {
                 name: "Default".into(),
                 wands: core::array::from_fn(|_| {
@@ -144,6 +148,10 @@ pub struct MatProps {
     /// Stain applied to wizards in contact.
     pub stain: Option<StainProps>,
     pub contact_damage: Option<ContactDamage>,
+    /// How a `BURNING` cell of this material burns. `None`: the material cannot hold the flag
+    /// (a `Set(BURNING)` on it is ignored). Materials with `Some` must have [`AuxRole::None`]:
+    /// the burn timer lives in `aux`.
+    pub burn: Option<Burn>,
     /// Phase 2 collapse: what this solid crumbles into when unsupported.
     pub rubble: Option<MatId>,
     pub collapses: bool,
@@ -186,6 +194,57 @@ pub enum AuxRole {
     },
     /// Corrosion budget: reactions with `a_aux: -1` spend it; the cell becomes `Air` at 0.
     Budget(u8),
+    /// Memoryless lifetime for lingering gases: each tick the cell is updated it becomes
+    /// `on_expire` with probability `p / 65 536` (mean life `65 536 / p` ticks; `p = 1` is about
+    /// 18 minutes). `aux` is unused. Use this instead of `Lifetime` when a cloud must outlast a
+    /// turn.
+    Decay {
+        p: u16,
+        on_expire: MatId,
+    },
+}
+
+/// How a `BURNING` cell burns (tech §2.3; CD §2.2 "Wood + Fire"). The cell keeps its material
+/// while burning; the timer is its `aux`, drawn in `ticks_min..=ticks_max` when the flag is set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Burn {
+    pub ticks_min: u8,
+    pub ticks_max: u8,
+    /// What the cell becomes when the timer runs out (e.g. Wood → Ember, Oil → Air).
+    pub becomes: MatId,
+    /// Per-tick chance (of 65 536) to put a [`FlagRules::burning_as`] cell into an `Air`
+    /// 4-neighbour, upward first.
+    pub flame_p: u16,
+    /// Per-tick chance (of 65 536) to put `smoke` into the `Air` cell above.
+    pub smoke_p: u16,
+    pub smoke: Option<MatId>,
+}
+
+/// What the `BURNING` / `CHARGED` flags stand in for (tech §2.3).
+///
+/// Reaction lookup for a cell pair tries, first hit wins: `(stand-in a, stand-in b)`,
+/// `(stand-in a, b)`, `(a, stand-in b)`, `(a, b)`, where "stand-in x" exists only for a flagged
+/// cell (`BURNING` first, then `CHARGED`). When a rule matched through a stand-in, its
+/// `*_becomes` on that side **clears the flag** and keeps the material (water douses burning
+/// wood instead of deleting it); `*_becomes` equal to the stand-in itself and `*_aux` on that side
+/// are ignored. Flag ops still apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlagRules {
+    /// Usually `Fire`. `MatId::AIR` = no stand-in. Also the material explosions flash into.
+    pub burning_as: MatId,
+    /// Usually `Electricity`. `MatId::AIR` = no stand-in.
+    pub charged_as: MatId,
+    /// Ticks a cell stays `CHARGED` after a `Conduct` reaches it (timer in `aux`; conductive
+    /// materials must have [`AuxRole::None`]).
+    pub charge_ticks: u8,
+}
+
+impl FlagRules {
+    pub const NONE: FlagRules = FlagRules {
+        burning_as: MatId::AIR,
+        charged_as: MatId::AIR,
+        charge_ticks: 0,
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
