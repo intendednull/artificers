@@ -867,3 +867,100 @@ fn zoom_and_offscreen_attenuation() {
     // Both: -4 dB · -6 dB.
     assert_eq!(gain_at(1024, 1024), 316);
 }
+
+fn music_config() -> DirectorConfig {
+    let mut cfg = config();
+    for name in [
+        "drone_menu",
+        "match_pulse",
+        "sd_bed",
+        "chord_swell",
+        "sting_victory",
+        "sting_defeat",
+    ] {
+        let mut p = cfg.patches[0].clone();
+        p.name = name.into();
+        p.bus = Bus::Ambience;
+        p.len = 120;
+        cfg.patches.push(p);
+    }
+    cfg.music = Some(audio::Music {
+        menu: vec!["drone_menu".into()],
+        in_match: vec!["match_pulse".into()],
+        sudden_death: vec!["match_pulse".into(), "sd_bed".into()],
+        victory: Some("sting_victory".into()),
+        defeat: Some("sting_defeat".into()),
+        transposed: vec!["sd_bed".into()],
+        swell: Some(audio::Swell {
+            patch: "chord_swell".into(),
+            every: (480, 720),
+        }),
+    });
+    cfg
+}
+
+fn semis_of(cmds: &[AudioCommand], patch: &str) -> Vec<u8> {
+    cmds.iter()
+        .filter_map(|c| match c {
+            AudioCommand::Play {
+                patch: p,
+                semitones,
+                ..
+            } if p == patch => Some(*semitones),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The director, not the backend, plays the score: loops per state, stings, the swell.
+#[test]
+fn music_states_play_their_loops_and_stings() {
+    let mut r = Rig::new();
+    r.d = AudioDirector::new(&music_config(), &CLASSES).unwrap();
+    r.cue(Cue::Menu);
+    r.idle();
+    assert_eq!(r.b.live_loops(), vec!["drone_menu", "rain"]);
+    // Swells every 8–12 s while in the menu, never closer than 480 frames.
+    let mut swells = Vec::new();
+    for f in 0..3000u32 {
+        if !plays(&r.idle(), "chord_swell").is_empty() {
+            swells.push(f);
+        }
+    }
+    assert!(swells.len() >= 4, "{swells:?}");
+    assert!(
+        swells
+            .windows(2)
+            .all(|w| (480..=721).contains(&(w[1] - w[0]))),
+        "{swells:?}"
+    );
+
+    r.cue(Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+    });
+    assert_eq!(r.b.live_loops(), vec!["rain", "match_pulse"]);
+    for _ in 0..800 {
+        assert!(
+            plays(&r.idle(), "chord_swell").is_empty(),
+            "no swell in a match"
+        );
+    }
+    let sd = r.tick(&TickStats::default(), &[SimEvent::SuddenDeath { round: 8 }]);
+    assert_eq!(semis_of(&sd, "sd_bed"), vec![0]);
+    assert_eq!(r.b.live_loops(), vec!["rain", "match_pulse", "sd_bed"]);
+    // Climb: sd_bed restarts a half step up; match_pulse is untouched.
+    let up = r.tick(&TickStats::default(), &[phase(TurnPhase::TurnIntro, 10)]);
+    assert_eq!(semis_of(&up, "sd_bed"), vec![1]);
+    assert!(plays(&up, "match_pulse").is_empty());
+    assert_eq!(r.b.live_loops(), vec!["rain", "match_pulse", "sd_bed"]);
+
+    let end = r.tick(
+        &TickStats::default(),
+        &[SimEvent::MatchEnded {
+            outcome: Outcome::Win(TeamId(0)),
+        }],
+    );
+    assert_eq!(plays(&end, "sting_victory").len(), 1);
+    assert_eq!(r.b.live_loops(), vec!["rain"]);
+}

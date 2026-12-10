@@ -53,6 +53,11 @@ fn every_director_patch_exists_in_patches_and_agrees_on_looping() {
             .iter()
             .flat_map(|a| a.beds.iter().map(String::as_str)),
     );
+    if let Some(m) = &cfg.music {
+        for l in [&m.menu, &m.in_match, &m.sudden_death] {
+            loops.extend(l.iter().map(String::as_str));
+        }
+    }
     loops.extend(cfg.hover.iter().filter_map(|h| match h {
         ClassPlay::Loop { patch, .. } => Some(patch.as_str()),
         ClassPlay::Burst { .. } => None,
@@ -136,6 +141,6 @@ fn shipped_director_runs_a_turn_within_caps() {
     assert_eq!(b.count("sting_turn_intro"), 1);
     assert_eq!(b.count("retreat_pulse"), 1);
     assert_eq!(b.count("fire"), 1);
-    // Retreat ended at 280 (pulse stopped), the fire at 340 (faded out): only the beds remain.
-    assert_eq!(b.live_loops(), vec!["rain", "cellar_wind"]);
+    // Retreat ended at 280 (pulse stopped), the fire at 340 (faded out): only the match music and the beds remain.
+    assert_eq!(b.live_loops(), vec!["match_pulse", "rain", "cellar_wind"]);
 }

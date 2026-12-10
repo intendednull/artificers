@@ -15,10 +15,9 @@ Audio(
   // `len` (frames a one-shot holds its voice, from the envelope above), `min_gap` (frames between
   // starts) and loop `full` (cells per tick at full level) are TUNE(neon).
   // Layer gains live in `patches`; a director `gain_db` would stack on top, so none is set here.
-  // Music: the director sends MusicState {Menu, Match, SuddenDeath(+semitones), Victory, Defeat
-  // (a Draw is Defeat, Neon)};
-  // the backend (G2) maps them to drone_menu + chord_swell, match_pulse, sd_bed, sting_victory,
-  // sting_defeat (G2 backend). Positioned sounds are attenuated by `space` (Neon's ruling).
+  // Music: the director plays each MusicState's loops and stings itself (`music:` below; a Draw
+  // is Defeat, Neon), so the WebAudio backend stays a plain executor (tech §11.2).
+  // Positioned sounds are attenuated by `space` (Neon's ruling).
   director: (
     max_voices: 24,                                   // TUNE(neon)
     patches: [
@@ -52,6 +51,13 @@ Audio(
       (name: "cellar_wind", bus: Ambience),                           // ambient bed (loop)
       (name: "sting_turn_intro", bus: Ambience, max_voices: 1, priority: 80, len: 80),
       (name: "sting_masterpiece", bus: Ambience, max_voices: 1, priority: 85, len: 110),
+      // §2.4 score (loops held by `music:`; stings and the swell are one-shots)
+      (name: "drone_menu", bus: Ambience),
+      (name: "match_pulse", bus: Ambience),
+      (name: "sd_bed", bus: Ambience),
+      (name: "chord_swell", bus: Ambience, max_voices: 1, priority: 70, len: 280),
+      (name: "sting_victory", bus: Ambience, max_voices: 1, priority: 85, len: 200),
+      (name: "sting_defeat", bus: Ambience, max_voices: 1, priority: 85, len: 200),
       // §2.3 UI: above all foley, never stolen by it
       (name: "ui_hover", max_voices: 2, priority: 100, len: 2, min_gap: 3),
       (name: "ui_click", max_voices: 2, priority: 100, len: 3),
@@ -91,6 +97,15 @@ Audio(
     // Any hovering wizard = full hiss (TUNE(neon): fuel pitch-down needs fuel in TickStats).
     hover: Loop(patch: "hover", full: 1, release: 100),
     ambience: (beds: ["rain", "cellar_wind"], underground_db: -4.0),
+    music: (
+      menu: ["drone_menu"],
+      match: ["match_pulse"],
+      sudden_death: ["match_pulse", "sd_bed"],
+      victory: "sting_victory",
+      defeat: "sting_defeat",
+      transposed: ["sd_bed"],                     // +1 semitone every 2 rounds
+      swell: (patch: "chord_swell", every: (480, 720)),   // every 8–12 s in menus
+    ),
     // Neon: 0 dB at <= 512 px view width, -4 dB at >= 1024; -6 dB at >= 1 view width off-centre.
     space: (zoom_near: 512, zoom_far: 1024, zoom_db: -4.0, offscreen_db: -6.0),
   ),

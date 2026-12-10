@@ -33,6 +33,37 @@ pub struct DirectorConfig {
     /// Distance attenuation of positioned sounds (UA §2.1).
     #[serde(default)]
     pub space: Space,
+    /// The generative score (UA §2.4): which loops and stings each music state plays.
+    #[serde(default)]
+    pub music: Option<Music>,
+}
+
+/// Music state → patches (UA §2.4). Loops are held while their state lasts and cross-fade
+/// (Stop + Play) on change; stings are one-shots on entering the state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Music {
+    #[serde(default)]
+    pub menu: Vec<String>,
+    #[serde(rename = "match", default)]
+    pub in_match: Vec<String>,
+    #[serde(default)]
+    pub sudden_death: Vec<String>,
+    #[serde(default)]
+    pub victory: Option<String>,
+    #[serde(default)]
+    pub defeat: Option<String>,
+    /// Loops that follow the sudden-death transposition (restarted a half step up).
+    #[serde(default)]
+    pub transposed: Vec<String>,
+    /// A one-shot repeated during `Menu` every `every.0..=every.1` frames (Rhodes swell).
+    #[serde(default)]
+    pub swell: Option<Swell>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Swell {
+    pub patch: String,
+    pub every: (u16, u16),
 }
 
 /// Distance attenuation of positioned sounds, by camera zoom and horizontal distance (Neon's
@@ -284,6 +315,19 @@ pub(crate) struct Compiled {
     /// Bed patches and the underground muffle gain, per mille.
     pub ambience: Option<(Vec<PatchIx>, u16)>,
     pub space: CSpace,
+    pub music: Option<CMusic>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CMusic {
+    pub menu: Vec<PatchIx>,
+    pub in_match: Vec<PatchIx>,
+    pub sudden_death: Vec<PatchIx>,
+    pub victory: Option<PatchIx>,
+    pub defeat: Option<PatchIx>,
+    pub transposed: Vec<PatchIx>,
+    /// `(patch, min frames, max frames)`.
+    pub swell: Option<(PatchIx, u16, u16)>,
 }
 
 /// Continuous-activity slots: the sfx classes, then hover.
@@ -513,7 +557,40 @@ impl DirectorConfig {
             // "never muted": at least -60 dB
             offscreen_gain: db_to_milli(sp.offscreen_db).clamp(1, 1000),
         };
+        let music = match &self.music {
+            None => None,
+            Some(m) => {
+                let list = |v: &[String], what: &str| -> Result<Vec<PatchIx>, ConfigError> {
+                    v.iter().map(|n| find(n, what)).collect()
+                };
+                let one =
+                    |v: &Option<String>, what: &str| -> Result<Option<PatchIx>, ConfigError> {
+                        v.as_deref().map(|n| find(n, what)).transpose()
+                    };
+                let swell = match &m.swell {
+                    None => None,
+                    Some(sw) => {
+                        if sw.every.0 == 0 || sw.every.1 < sw.every.0 {
+                            return Err(ConfigError::Invalid(
+                                "music.swell: every must be (min > 0, max >= min)".into(),
+                            ));
+                        }
+                        Some((find(&sw.patch, "music.swell")?, sw.every.0, sw.every.1))
+                    }
+                };
+                Some(CMusic {
+                    menu: list(&m.menu, "music.menu")?,
+                    in_match: list(&m.in_match, "music.match")?,
+                    sudden_death: list(&m.sudden_death, "music.sudden_death")?,
+                    victory: one(&m.victory, "music.victory")?,
+                    defeat: one(&m.defeat, "music.defeat")?,
+                    transposed: list(&m.transposed, "music.transposed")?,
+                    swell,
+                })
+            }
+        };
         Ok(Compiled {
+            music,
             max_voices: self.max_voices,
             patches,
             events,

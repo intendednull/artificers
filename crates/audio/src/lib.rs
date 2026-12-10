@@ -44,8 +44,8 @@ use serde::{Deserialize, Serialize};
 use sim::{Outcome, SimEvent, TeamId, TickStats, TurnPhase};
 
 pub use config::{
-    Ambience, ClassPlay, ClassRule, ConfigError, DirectorConfig, Duck, EventKey, EventRule, Patch,
-    Retreat, Space, db_to_milli,
+    Ambience, ClassPlay, ClassRule, ConfigError, DirectorConfig, Duck, EventKey, EventRule, Music,
+    Patch, Retreat, Space, Swell, db_to_milli,
 };
 use config::{CClass, Compiled, PatchIx, SLOTS};
 
@@ -92,6 +92,8 @@ pub enum AudioCommand {
         /// Patch variant: the `MatId` under a footstep or landing, so the backend can retune
         /// the patch per material.
         variant: Option<u8>,
+        /// Transposition in semitones (the sudden-death ostinato's climb).
+        semitones: u8,
     },
     /// Change a playing loop.
     Param {
@@ -107,7 +109,8 @@ pub enum AudioCommand {
         bus: Bus,
         level: u16,
     },
-    /// `transpose` is in semitones above the base (sudden-death climb).
+    /// The score's state, for telemetry and QA. The director itself plays the state's loops
+    /// and stings as ordinary voices; a backend needs no music logic.
     Music {
         state: MusicState,
         transpose: u8,
@@ -314,6 +317,11 @@ pub struct AudioDirector {
     retreat: Option<RetreatClock>,
     sudden_death_round: Option<u16>,
     kos_this_turn: u16,
+    /// Music loops playing: patch, voice, transposition.
+    music_loops: Vec<(PatchIx, VoiceId, u8)>,
+    /// Frame of the next menu swell, and the swell sequence state.
+    swell_at: Option<u64>,
+    swell_seq: u32,
 }
 
 impl AudioDirector {
@@ -344,6 +352,9 @@ impl AudioDirector {
             retreat: None,
             sudden_death_round: None,
             kos_this_turn: 0,
+            music_loops: Vec::new(),
+            swell_at: None,
+            swell_seq: 0,
         })
     }
 
@@ -436,6 +447,14 @@ impl AudioDirector {
         self.view = view;
         self.update_loops();
         self.update_bed();
+        if let Some(at) = self.swell_at
+            && self.now >= at
+            && self.music.0 == MusicState::Menu
+            && let Some((p, _, _)) = self.cfg.music.as_ref().and_then(|m| m.swell)
+        {
+            self.trigger(p, None, None);
+            self.schedule_swell();
+        }
         if let Some((_, until)) = self.duck
             && self.now >= until
         {
@@ -601,10 +620,71 @@ impl AudioDirector {
     }
 
     fn set_music(&mut self, state: MusicState, transpose: u8) {
-        if self.music != (state, transpose) {
-            self.music = (state, transpose);
-            self.out.push(AudioCommand::Music { state, transpose });
+        if self.music == (state, transpose) {
+            return;
         }
+        let entering = self.music.0 != state;
+        self.music = (state, transpose);
+        self.out.push(AudioCommand::Music { state, transpose });
+        let Some(m) = self.cfg.music.clone() else {
+            return;
+        };
+        let want: &[PatchIx] = match state {
+            MusicState::Menu => &m.menu,
+            MusicState::Match => &m.in_match,
+            MusicState::SuddenDeath => &m.sudden_death,
+            MusicState::Silent | MusicState::Victory | MusicState::Defeat => &[],
+        };
+        let semis = |p: PatchIx| {
+            if m.transposed.contains(&p) {
+                transpose
+            } else {
+                0
+            }
+        };
+        // Stop loops leaving the state, or whose transposition changed.
+        let mut keep = Vec::new();
+        for (p, v, t) in core::mem::take(&mut self.music_loops) {
+            if want.contains(&p) && t == semis(p) {
+                keep.push((p, v, t));
+            } else {
+                self.out.push(AudioCommand::Stop { voice: v });
+            }
+        }
+        self.music_loops = keep;
+        for &p in want {
+            if !self.music_loops.iter().any(|&(q, _, _)| q == p) {
+                let t = semis(p);
+                let v = self.start_loop_semis(p, self.patch_gain(p), t);
+                self.music_loops.push((p, v, t));
+            }
+        }
+        if entering {
+            let sting = match state {
+                MusicState::Victory => m.victory,
+                MusicState::Defeat => m.defeat,
+                _ => None,
+            };
+            if let Some(p) = sting {
+                self.trigger(p, None, None);
+            }
+            self.swell_at = None;
+            if state == MusicState::Menu {
+                self.schedule_swell();
+            }
+        }
+    }
+
+    /// Next menu swell: a fixed, well-spread walk through `every` (no randomness, so the
+    /// command log stays deterministic).
+    fn schedule_swell(&mut self) {
+        let Some((_, lo, hi)) = self.cfg.music.as_ref().and_then(|m| m.swell) else {
+            return;
+        };
+        self.swell_seq = self.swell_seq.wrapping_add(1);
+        let span = u32::from(hi - lo) + 1;
+        let step = (self.swell_seq.wrapping_mul(2_654_435_761) >> 7) % span;
+        self.swell_at = Some(self.now + u64::from(lo) + u64::from(step));
     }
 
     fn patch_gain(&self, p: PatchIx) -> u16 {
@@ -660,6 +740,14 @@ impl AudioDirector {
     }
 
     fn start_loop(&mut self, patch: PatchIx, gain: u16, pan: i16) -> VoiceId {
+        self.start_loop_at(patch, gain, pan, 0)
+    }
+
+    fn start_loop_semis(&mut self, patch: PatchIx, gain: u16, semitones: u8) -> VoiceId {
+        self.start_loop_at(patch, gain, 0, semitones)
+    }
+
+    fn start_loop_at(&mut self, patch: PatchIx, gain: u16, pan: i16, semitones: u8) -> VoiceId {
         let voice = self.alloc_voice();
         let p = &self.cfg.patches[usize::from(patch)];
         self.out.push(AudioCommand::Play {
@@ -670,6 +758,7 @@ impl AudioDirector {
             pan,
             looping: true,
             variant: None,
+            semitones,
         });
         voice
     }
@@ -743,6 +832,7 @@ impl AudioDirector {
             pan: self.pan(x),
             looping: false,
             variant,
+            semitones: 0,
         };
         let duck = p.duck;
         self.out.push(cmd);
