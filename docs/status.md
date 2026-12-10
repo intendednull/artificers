@@ -30,6 +30,7 @@ PM-maintained. Newest state at the top of each section.
 | E1 agent observations/actions/bots | `009eeb62-6992-4c5a-85e4-91913d731845` | **merged** (handoff: `docs/handoff/e1-agent.md`) |
 | C3 light, atmosphere + juice | `819f68db-3654-4179-b5db-6d3a2c2352bc` | `../spellpaint-c3` / `c3-light-juice` |
 | G2 WebAudio backend | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged 2be1431** (handoff: `docs/handoff/g2-webaudio.md`) |
+| A4 sim fixes + duel spawn order | `9e5ed58f-d9f4-4710-91a4-7285606ce7a0` | `../spellpaint-a4` / `a4-sim-fixes` |
 | G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
