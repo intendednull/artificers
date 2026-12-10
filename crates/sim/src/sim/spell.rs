@@ -27,8 +27,8 @@ use crate::tables::{
 };
 use crate::trig::{Q14, cos, isqrt, sin};
 use crate::{
-    Angle, BodyId, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, PreviewHit, PreviewImpact,
-    Px, RejectReason, ShotPreview, SimEvent, Spellbook, Tables, WizardId,
+    Angle, BodyId, CellFlags, DamageCause, DamageKind, Fx, MatId, ModuleRef, Phase, PreviewHit,
+    PreviewImpact, Px, RejectReason, ShotPreview, SimEvent, Spellbook, Tables, WizardId,
 };
 use crate::{WIZARD_H, WIZARD_W};
 
@@ -678,6 +678,15 @@ impl Sim {
 
     /// `(x, y)` is at least `grace` px (Chebyshev) outside the owner's hitbox, or the owner is
     /// gone.
+    /// The seat of wizard `owner` (damage attribution), [`NO_SEAT`] if it has none.
+    fn seat_byte(&self, owner: u8) -> u8 {
+        self.state
+            .wizards
+            .iter()
+            .find(|w| w.id == owner)
+            .map_or(NO_SEAT, |w| w.seat)
+    }
+
     fn clear_of_owner(&self, owner: u8, x: i32, y: i32, grace: i32) -> bool {
         self.state
             .wizards
@@ -854,7 +863,16 @@ impl Sim {
     fn direct_hit(&mut self, b: &Body, wi: usize, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         let mut w = self.state.wizards[wi];
-        status::hurt(&t, &mut w, b.node.damage, DamageKind::Impact, out);
+        let by = super::actors::seat(self.seat_byte(b.owner));
+        status::hurt(
+            &t,
+            &mut w,
+            b.node.damage,
+            DamageKind::Impact,
+            DamageCause::Hit,
+            by,
+            out,
+        );
         if b.node.blast.is_none() {
             let imp = HIT_IMPULSE * i32::from(b.node.impulse_pct) / 100;
             let (ux, uy) = normalise((b.vx, b.vy));
@@ -896,6 +914,7 @@ impl Sim {
                 blast,
                 impulse_pct: n.impulse_pct,
                 crater_pct: n.crater_pct,
+                by: self.seat_byte(b.owner),
             });
         }
         if n.cryo {
@@ -1038,7 +1057,16 @@ impl Sim {
                 b.hit = true;
                 let t = self.tables.clone();
                 let mut w = self.state.wizards[wi];
-                status::hurt(&t, &mut w, b.node.damage, DamageKind::Impact, out);
+                let by = super::actors::seat(self.seat_byte(b.owner));
+                status::hurt(
+                    &t,
+                    &mut w,
+                    b.node.damage,
+                    DamageKind::Impact,
+                    DamageCause::Hit,
+                    by,
+                    out,
+                );
                 self.state.wizards[wi] = w;
             }
         }
@@ -1308,6 +1336,7 @@ impl Sim {
         out: &mut Vec<SimEvent>,
     ) {
         let t = self.tables.clone();
+        let by = super::actors::seat(self.seat_byte(o.owner));
         let id = self.flash_id();
         out.push(SimEvent::BodySpawned {
             body: BodyId(id),
@@ -1359,7 +1388,15 @@ impl Sim {
             let mut w = self.state.wizards[wi];
             struck.push(w.id);
             let wet = status::active(&t, &w, StatusKind::Wet);
-            status::hurt(&t, &mut w, node.damage, DamageKind::Shock, out);
+            status::hurt(
+                &t,
+                &mut w,
+                node.damage,
+                DamageKind::Shock,
+                DamageCause::Arc,
+                by,
+                out,
+            );
             let c = w.centre();
             let (ux, uy) = normalise((c.x - from.0, c.y - from.1));
             let mut imp = ARC_IMPULSE * i32::from(node.impulse_pct) / 100;
@@ -1418,6 +1455,7 @@ impl Sim {
         out: &mut Vec<SimEvent>,
     ) {
         let t = self.tables.clone();
+        let by = super::actors::seat(self.seat_byte(o.owner));
         let id = self.flash_id();
         out.push(SimEvent::BodySpawned {
             body: BodyId(id),
@@ -1448,7 +1486,15 @@ impl Sim {
                 (c.x - p.0).pow(2) + (c.y - p.1).pow(2) <= (half + 2).pow(2)
             });
             if inside {
-                status::hurt(&t, &mut w, node.damage, DamageKind::Impact, out);
+                status::hurt(
+                    &t,
+                    &mut w,
+                    node.damage,
+                    DamageKind::Impact,
+                    DamageCause::Hit,
+                    by,
+                    out,
+                );
                 self.state.wizards[i] = w;
             }
         }

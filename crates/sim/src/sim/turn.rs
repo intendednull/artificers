@@ -13,8 +13,8 @@ use crate::rng::rng;
 use crate::spellbook::{validate_spellbook, wand_cooldown};
 use crate::tables::{CalamityProps, StatusKind};
 use crate::{
-    Act, Calamity, DamageKind, MatchMode, Needs, Outcome, RejectReason, SandboxOp, SeatId,
-    SimEvent, TeamId, TickInput, TurnPhase, WindPreset, WizardId,
+    Act, Calamity, DamageCause, DamageKind, MatchMode, Needs, Outcome, RejectReason, SandboxOp,
+    SeatId, SimEvent, TeamId, TickInput, TurnPhase, WindPreset, WizardId,
 };
 
 /// Start-of-turn mana (CD §1.3).
@@ -597,7 +597,16 @@ impl Sim {
             }
             if backfire {
                 w.mana = 0;
-                status::hurt(&self.tables, w, OVERCAST_DAMAGE, DamageKind::Backfire, out);
+                let by = super::actors::seat(w.seat);
+                status::hurt(
+                    &self.tables,
+                    w,
+                    OVERCAST_DAMAGE,
+                    DamageKind::Backfire,
+                    DamageCause::Backfire,
+                    by,
+                    out,
+                );
                 w.stains[StatusKind::Burning as usize] = 100;
                 let r = rng(self.state.seed, self.state.tick, 0, 0, STREAM_WOBBLE);
                 let off = (r % (2 * OVERCAST_WOBBLE + 1)) as i32 - OVERCAST_WOBBLE as i32;

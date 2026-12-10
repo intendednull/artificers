@@ -50,6 +50,33 @@ pub enum DamageKind {
     Backfire,
 }
 
+/// What dealt a [`SimEvent::Damage`]: the mechanism, for damage explanations, banners and the
+/// post-match "dealt / self / environment" tally. The responsible seat travels beside it in
+/// `SimEvent::Damage::by`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum DamageCause {
+    /// A projectile, beam or brush stream hit the wizard directly.
+    Hit,
+    /// An explosion: a spell's detonation (`by` its caster) or a reaction chain (`by: None`).
+    Blast,
+    /// A lightning arc.
+    Arc,
+    /// Start-of-turn damage from an active status; `stain` is the `StatusKind` index.
+    Status { stain: u8 },
+    /// Fire reached an Oiled coat (CD §2.3).
+    Inferno,
+    /// Touching a damaging material (fire, lava, acid, charged water, ...).
+    Contact { mat: MatId },
+    /// Touching the Rising Lava Tide (sudden death, CD §1.4).
+    Tide,
+    /// A long fall.
+    Fall,
+    /// Hitting a wall at speed.
+    Slam,
+    /// Overcast self-damage (CD §3.2).
+    Backfire,
+}
+
 /// Why an input was ignored (tech §2.2 rule 7, §5.3). Every peer rejects identically.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RejectReason {
@@ -117,11 +144,15 @@ pub enum SimEvent {
         at: Px,
         radius: u16,
     },
+    /// `by` is the seat responsible (`None` for the environment: hazards, reaction chains, falls,
+    /// status damage-over-time; `Some(own seat)` for self-inflicted damage).
     Damage {
         wizard: WizardId,
         amount: u16,
         kind: DamageKind,
         at: Px,
+        cause: DamageCause,
+        by: Option<SeatId>,
     },
     StainChanged {
         wizard: WizardId,

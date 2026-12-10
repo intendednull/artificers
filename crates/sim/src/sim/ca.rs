@@ -74,6 +74,8 @@ pub(super) enum Effect {
         blast: u8,
         impulse_pct: u16,
         crater_pct: u16,
+        /// The seat that set it off (damage attribution), `actors::NO_SEAT` for none.
+        by: u8,
     },
     Conduct {
         x: u16,
@@ -657,6 +659,7 @@ impl Sim {
                     blast,
                     impulse_pct: 100,
                     crater_pct: 100,
+                    by: super::actors::NO_SEAT,
                 });
             }
             // A charge never re-seeds a flood: only a real current source (an Electricity cell)
@@ -896,9 +899,10 @@ impl Sim {
                     blast,
                     impulse_pct,
                     crater_pct,
+                    by,
                 } => {
                     self.explode(&tables, x, y, blast, crater_pct, out);
-                    self.blast_actors(x, y, blast, impulse_pct, crater_pct, out);
+                    self.blast_actors(x, y, blast, impulse_pct, crater_pct, by, out);
                 }
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
             }
