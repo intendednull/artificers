@@ -18,7 +18,7 @@ Audio(
   // Music: the director sends MusicState {Menu, Match, SuddenDeath(+semitones), Victory, Defeat
   // (a Draw is Defeat, Neon)};
   // the backend (G2) maps them to drone_menu + chord_swell, match_pulse, sd_bed, sting_victory,
-  // sting_defeat. `footstep`, `hover` and `cellar_wind` have no director binding yet (backlog).
+  // sting_defeat (G2 backend). Positioned sounds are attenuated by `space` (Neon's ruling).
   director: (
     max_voices: 24,                                   // TUNE(neon)
     patches: [
@@ -44,8 +44,12 @@ Audio(
       (name: "retreat_tick", max_voices: 2, priority: 90, len: 3),
       (name: "retreat_pulse", bus: Ambience),                         // loop held for Retreat
       (name: "impact", max_voices: 4, len: 6, min_gap: 2),            // TUNE(neon)
+      // §2.3 movement: footstep filter retuned per material by the backend (variant = MatId)
+      (name: "footstep", max_voices: 3, priority: 40, len: 3, min_gap: 4),   // TUNE(neon)
+      (name: "hover", max_voices: 1, priority: 30),                   // loop
       // §2.4 soundscape and stings
       (name: "rain", bus: Ambience),                                  // ambient bed (loop)
+      (name: "cellar_wind", bus: Ambience),                           // ambient bed (loop)
       (name: "sting_turn_intro", bus: Ambience, max_voices: 1, priority: 80, len: 80),
       (name: "sting_masterpiece", bus: Ambience, max_voices: 1, priority: 85, len: 110),
       // §2.3 UI: above all foley, never stolen by it
@@ -58,6 +62,8 @@ Audio(
       (on: Phase(TurnIntro), patch: "sting_turn_intro"),
       (on: Cast, patch: "cast"),
       (on: Impact, patch: "impact"),
+      (on: Footstep, patch: "footstep"),
+      (on: Landed, patch: "footstep"),
       (on: Overcast, patch: "overcast"),
       (on: Explosion, patch: "gunpowder"),          // spell blasts share the cellar BOOM
       (on: Knockout, patch: "ko_bell"),
@@ -82,7 +88,11 @@ Audio(
     ],
     // UA §2.3: 2x/s, accelerating in the final 1.0 s, over a pulse loop held for the phase.
     retreat: (tick: "retreat_tick", pulse: "retreat_pulse", interval: 30, final_window: 60, final_interval: 15),
-    ambience: (bed: "rain", underground_db: -4.0),
+    // Any hovering wizard = full hiss (TUNE(neon): fuel pitch-down needs fuel in TickStats).
+    hover: Loop(patch: "hover", full: 1, release: 100),
+    ambience: (beds: ["rain", "cellar_wind"], underground_db: -4.0),
+    // Neon: 0 dB at <= 512 px view width, -4 dB at >= 1024; -6 dB at >= 1 view width off-centre.
+    space: (zoom_near: 512, zoom_far: 1024, zoom_db: -4.0, offscreen_db: -6.0),
   ),
 
   patches: [
