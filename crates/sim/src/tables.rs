@@ -15,8 +15,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Angle, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, SfxClass, Spellbook, UtilityId,
-    WandRef,
+    Angle, Calamity, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, SfxClass, Spellbook,
+    UtilityId, WandRef,
 };
 
 /// All compiled content the sim runs on. Not part of snapshots; identified by `content_hash`.
@@ -37,6 +37,13 @@ pub struct Tables {
     pub blasts: Vec<BlastProps>,
     /// What the `BURNING` and `CHARGED` cell flags stand in for (tech §2.3).
     pub flags: FlagRules,
+    /// Sudden-death parameters (`content/calamities.ron`), at most one row per [`Calamity`].
+    /// A calamity with no row is unavailable (Phase 1 ships only `LavaTide`).
+    pub calamities: Vec<CalamityProps>,
+    /// Audio class names (`content/sfx.ron`); index = [`SfxClass`], at most
+    /// [`crate::TickStats::CLASSES`]. In the tables (and so in `content_hash`) so the audio
+    /// director resolves classes by name and editing `audio.ron` cannot change `sim_id`.
+    pub sfx_classes: Vec<String>,
     /// The loadout `content::resolve` substitutes for an invalid one (tech §4.4). Must itself
     /// pass `validate_spellbook`; being in the tables, it is covered by `content_hash`.
     pub default_spellbook: Spellbook,
@@ -46,6 +53,21 @@ impl Tables {
     /// Properties of `mat`, or `None` if the id is out of range.
     pub fn mat(&self, mat: MatId) -> Option<&MatProps> {
         self.materials.get(usize::from(mat.0))
+    }
+
+    /// Parameters of `calamity`, or `None` if the content does not provide it.
+    pub fn calamity(&self, calamity: Calamity) -> Option<&CalamityProps> {
+        self.calamities.iter().find(|c| c.calamity() == calamity)
+    }
+
+    /// The hash these tables should carry in [`Tables::content_hash`]: `xxh3_64` of their
+    /// `postcard` encoding with `content_hash` set to 0. `content::compile` stores it; anything
+    /// that builds tables by hand may call it too.
+    pub fn compute_content_hash(&self) -> u64 {
+        let mut t = self.clone();
+        t.content_hash = 0;
+        let bytes = postcard::to_allocvec(&t).unwrap_or_default();
+        xxhash_rust::xxh3::xxh3_64(&bytes)
     }
 
     /// Minimal tables for tests and stubs: `Air` (0), an indestructible solid `Bedrock` (1), one
@@ -112,6 +134,8 @@ impl Tables {
             }],
             blasts: Vec::new(),
             flags: FlagRules::NONE,
+            calamities: Vec::new(),
+            sfx_classes: Vec::new(),
             default_spellbook: Spellbook {
                 name: "Default".into(),
                 wands: core::array::from_fn(|_| {
@@ -366,6 +390,28 @@ pub struct BlastProps {
     pub impulse: Fx,
     /// Powder left at crater rims, if any.
     pub debris: Option<MatId>,
+}
+
+/// Parameters of one sudden-death calamity (CD §1.4), run by the director at `TurnResolve`.
+///
+/// Closed like [`Calamity`]: a variant per calamity, its numbers open in data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CalamityProps {
+    /// Rising Lava Tide: a bottom plane of real `mat` cells rises `rise_px` rows per round.
+    LavaTide {
+        rise_px: u16,
+        mat: MatId,
+        /// Rounds of warning (rumble) before the first rise.
+        warning_rounds: u8,
+    },
+}
+
+impl CalamityProps {
+    pub const fn calamity(&self) -> Calamity {
+        match self {
+            CalamityProps::LavaTide { .. } => Calamity::LavaTide,
+        }
+    }
 }
 
 /// Wizard statuses and stains (CD §2.3). Closed: polymorph's hitbox and input restriction are

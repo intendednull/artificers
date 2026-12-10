@@ -1,0 +1,242 @@
+//! Presentation data (tech §11): `render.ron`, `theme.ron` and the synth patches of
+//! `audio.ron`. Owned by the creative lead; read by the client. Never reaches the sim or
+//! `content_hash`, so decimals are fine here.
+//!
+//! `audio.ron` is shared: this module reads its `patches` (synth recipes, UA §2.2–§2.4); the
+//! `audio` crate reads its `director` section (voice caps, buses, event → patch bindings). Each
+//! side ignores the other's fields.
+
+use serde::{Deserialize, Serialize};
+
+use crate::schema::Name;
+
+/// Everything presentation-only, as loaded by [`crate::load_presentation`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Presentation {
+    pub render: RenderConsts,
+    pub theme: Theme,
+    pub audio: AudioPatches,
+}
+
+// ---------------------------------------------------------------------------------------------
+// render.ron (UA §1.3)
+
+/// Shading and post constants: uniforms of the world, light and post passes (tech §11.1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Render")]
+pub struct RenderConsts {
+    /// Exposed top edge (air above solid): brightness `+pct`, 1 px.
+    pub top_rim_pct: u8,
+    /// Exposed bottom edge (air below solid): brightness `-pct`, 1 px.
+    pub under_shadow_pct: u8,
+    /// Solid pixels at least this deep darken by `inner_occlusion_pct`.
+    pub inner_occlusion_depth: u8,
+    pub inner_occlusion_pct: u8,
+    /// Solids touching one of these materials get the wet sheen.
+    pub wet_sheen_with: Vec<Name>,
+    pub wet_sheen_pct: u8,
+    /// Emissive buffer downsampling factor (4 = quarter resolution).
+    pub bloom_downsample: u8,
+    pub bloom_blur_passes: u8,
+    /// Gaussian radius in emissive-buffer pixels.
+    pub bloom_radius: f32,
+    pub bloom_strength: f32,
+    /// Gaslamp flicker noise frequency range, Hz.
+    pub flicker_hz: (f32, f32),
+    /// Max vignette opacity at the corners, percent.
+    pub vignette_pct: u8,
+    /// Film/parchment grain strength when the Settings toggle is on, percent.
+    pub grain_pct: u8,
+    /// Player rim outline colours by seat (UA §1.4), `#RRGGBB`.
+    pub player_colors: Vec<String>,
+    pub outline_px: u8,
+    pub rain: Rain,
+}
+
+/// Noir rain parameters (backdrop pass).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rain {
+    /// Drops per 100 columns per second.
+    pub density: u16,
+    /// Fall speed, px/s.
+    pub speed: f32,
+    /// Slant, degrees from vertical.
+    pub angle_deg: f32,
+    pub color: String,
+    pub alpha_pct: u8,
+}
+
+// ---------------------------------------------------------------------------------------------
+// theme.ron (UA §1.2 A)
+
+/// UI theme for the `bevy_ui` view (tech §11.1). The `ui` model never names a colour.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Theme")]
+pub struct Theme {
+    /// `noir.*` colour tokens: `("noir.void", "#090A0F")`.
+    pub colors: Vec<(String, String)>,
+    pub fonts: Fonts,
+    /// 9-slice frames by name.
+    pub frames: Vec<Frame>,
+    /// Spacing scale in logical px (`space.0`, `space.1` …).
+    pub spacing: Vec<u8>,
+}
+
+impl Theme {
+    /// The hex value of a colour token.
+    pub fn color(&self, token: &str) -> Option<&str> {
+        self.colors
+            .iter()
+            .find(|(t, _)| t == token)
+            .map(|(_, c)| c.as_str())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Fonts {
+    /// Asset path of the header (pixel) font.
+    pub header: String,
+    pub body: String,
+    /// Base size in logical px; headers use multiples.
+    pub size: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Frame")]
+pub struct Frame {
+    pub name: String,
+    /// Fill and border colour tokens.
+    pub fill: String,
+    pub border: String,
+    pub border_px: u8,
+    /// 9-slice inset in px.
+    pub slice: u8,
+}
+
+// ---------------------------------------------------------------------------------------------
+// audio.ron `patches` (UA §2.2–§2.4)
+
+/// The synth side of `audio.ron`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Audio")]
+pub struct AudioPatches {
+    pub patches: Vec<Patch>,
+}
+
+/// One procedural sound: layers summed, then sent to the bus the director assigns.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Patch")]
+pub struct Patch {
+    /// Referenced by the director (reaction sfx classes use the class name).
+    pub name: String,
+    pub layers: Vec<Layer>,
+    /// Continuous loop driven by a level (e.g. `fire_intensity`), not a one-shot.
+    #[serde(default)]
+    pub looped: bool,
+    /// Convolution tail (cellar reverb) send, percent.
+    #[serde(default)]
+    pub reverb_pct: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Layer")]
+pub struct Layer {
+    pub source: Source,
+    #[serde(default)]
+    pub filter: Option<Filter>,
+    pub env: Env,
+    /// Layer gain, dB.
+    #[serde(default)]
+    pub gain_db: f32,
+    /// Start offset after the trigger, ms.
+    #[serde(default)]
+    pub delay_ms: u16,
+    /// Amplitude modulation rate (bubble pops, flutter), Hz.
+    #[serde(default)]
+    pub am_hz: Option<f32>,
+    /// Bit-crush depth.
+    #[serde(default)]
+    pub crush_bits: Option<u8>,
+    /// Soft-clip drive, percent.
+    #[serde(default)]
+    pub drive_pct: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Source {
+    /// Oscillator with a pitch path in Hz over `Env` length.
+    Osc {
+        wave: Wave,
+        hz: Sweep,
+    },
+    Noise(NoiseColor),
+    /// Sum of fixed partials (Hz), e.g. glass.
+    Partials(Vec<f32>),
+    /// FM: carrier path, modulator ratio and index.
+    Fm {
+        hz: Sweep,
+        ratio: f32,
+        index: f32,
+    },
+    /// Stochastic clicks per second, filtered by the layer filter.
+    Clicks {
+        rate: (f32, f32),
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Wave {
+    Sine,
+    Triangle,
+    Saw,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoiseColor {
+    White,
+    Pink,
+    Brown,
+}
+
+/// A frequency path: `points` reached in equal steps over `ms` (a single point = constant).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sweep {
+    pub points: Vec<f32>,
+    #[serde(default)]
+    pub ms: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Filter {
+    pub kind: FilterKind,
+    pub hz: Sweep,
+    #[serde(default = "default_q")]
+    pub q: f32,
+}
+
+fn default_q() -> f32 {
+    0.707
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FilterKind {
+    Lowpass,
+    Highpass,
+    Bandpass,
+}
+
+/// ADSR in ms; `sustain` 0..=1. A one-shot's length is `attack + decay + release`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Env {
+    #[serde(default)]
+    pub attack_ms: u16,
+    pub decay_ms: u16,
+    #[serde(default)]
+    pub sustain: f32,
+    #[serde(default)]
+    pub release_ms: u16,
+    /// Reverse envelope (swell into the hit).
+    #[serde(default)]
+    pub reverse: bool,
+}
