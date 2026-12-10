@@ -34,6 +34,10 @@ spawn that it can run `nix develop` / `cargo` — Antigravity's `run_command` sa
 "connection reset by peer" bug). Fallback: **`codex/gpt-6.1-sol`** (`modeId: "auto-review"`,
 `thinkingOptionId: "high"`). Reserve: `antigravity-acp-2/claude-opus-5-5-medium` only for a hard sim bug
 if Claude runs out. Never `claude-api`. Antigravity sessions: check `idle` before messaging.
+**Confirmed 2026-12-10:** an Antigravity implementer could not run any shell command ("connecting to
+sandbox server: read unix @->@: recvmsg: connection reset by peer"), so shell-heavy implementers go to
+Codex. Codex's sandbox is the agent's workspace cwd: register the worktree as a Paseo workspace first
+(`create_workspace {isolation: local, path: ../spellpaint-<unit>}`) and pass its `workspaceId`.
 
 ## State at handoff
 Merged on `main` (all green, INV-2 native==wasm on 3 golden replays): U0, A1, A2, A3, B1, B2(+b), C1, C2,
