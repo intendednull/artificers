@@ -1,0 +1,768 @@
+//! The observation (tech §5.2): JSON at three detail levels, facts first, grids as context.
+//!
+//! | Level | Contents | Token target (chars/4) |
+//! | :--- | :--- | :--- |
+//! | `brief` | turn, wizards with relations, wands, swift, hazards, events | ≤ 800 |
+//! | `standard` | + skyline, 8× map (64×36), 2× local map around you (48×32) | ≤ 3 500 |
+//! | `full` | + 4× map (128×72) | ≤ 8 000 |
+//!
+//! Coordinates are pixels, `x` right, `y` **down**; a wizard's `pos` is its hitbox centre (8×14).
+//! `rel.up` is positive when the other wizard is higher. Maps show each block's highest
+//! `obs_priority` material (ties: the most frequent, then the lower id), so a one-pixel fuse
+//! survives downsampling; wizards are digits `1`–`9` (`W1` = `1`).
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use sim::tables::StatusKind;
+use sim::{MatId, Phase, Px, SeatId, Sim, TurnPhase, WizardView, validate_spellbook};
+
+use crate::world::{
+    blocks, dangerous, dist, feet, line_of_sight, mat_at, mat_name, phase_of, walk_room,
+};
+use crate::{MatchInfo, team_label, wizard_label};
+
+/// Observation format version.
+pub const OBS_VERSION: u32 = 1;
+
+/// How much to include.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Detail {
+    Brief,
+    Standard,
+    Full,
+}
+
+impl Detail {
+    pub fn parse(s: &str) -> Option<Detail> {
+        match s {
+            "brief" => Some(Detail::Brief),
+            "standard" => Some(Detail::Standard),
+            "full" => Some(Detail::Full),
+            _ => None,
+        }
+    }
+
+    /// Token target (tech §5.2), measured as chars/4.
+    pub fn token_target(self) -> usize {
+        match self {
+            Detail::Brief => 800,
+            Detail::Standard => 3_500,
+            Detail::Full => 8_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Observation {
+    pub v: u32,
+    pub turn: u32,
+    pub round: u16,
+    pub phase: TurnPhase,
+    /// Your wizard: the active one if it belongs to you, else your first living one.
+    pub you: Option<String>,
+    /// It is your turn and the sim is waiting for your plan.
+    pub your_turn: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticks_left: Option<u32>,
+    /// `-1.0..=1.0`; positive blows right.
+    pub wind: f64,
+    /// Relative to normal (1.0).
+    pub gravity: f64,
+    pub sudden_death: SuddenDeathObs,
+    pub wizards: Vec<WizardObs>,
+    pub wands: Vec<WandObs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swift: Option<SwiftObs>,
+    pub hazards: Vec<HazardObs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skyline: Option<Vec<i32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map: Option<MapObs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_fine: Option<MapObs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local: Option<MapObs>,
+    pub events: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SuddenDeathObs {
+    pub mode: Option<String>,
+    pub starts_round: u16,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WizardObs {
+    pub id: String,
+    pub team: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub you: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ally: bool,
+    pub pos: [i32; 2],
+    pub hp: u16,
+    pub mana: u8,
+    pub hover: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knocked_out: bool,
+    pub grounded: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stains: BTreeMap<String, u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standing_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub walk_room: Option<WalkRoom>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub below: Option<String>,
+    /// Relative to you (others only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rel: Option<Rel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub los: Option<Los>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub near: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WalkRoom {
+    pub left: i32,
+    pub right: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Rel {
+    pub dx: i32,
+    pub up: i32,
+    pub dist: i32,
+    /// Direct angle from you, degrees (0 = right, 90 = up).
+    pub bearing_deg: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Los {
+    pub clear: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[i32; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WandObs {
+    pub slot: u8,
+    pub modules: Vec<String>,
+    pub delivery: String,
+    pub mana: u16,
+    pub cd: u8,
+    pub ready: bool,
+    /// Castable only with `overcast: true` (≤ 20 mana short; 10 damage, Burning, wobble).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overcast_only: bool,
+    /// Full-power launch speed, px/tick, and gravity percent: enough to reason about arcs.
+    pub speed: f64,
+    pub gravity_pct: u16,
+    pub wind_pct: u16,
+    pub damage: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blast_radius: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SwiftObs {
+    pub name: String,
+    pub mana: u8,
+    pub cd: u8,
+    pub ready: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HazardObs {
+    pub mat: String,
+    /// `[x0, y0, x1, y1]`, inclusive pixels.
+    pub bbox: [i32; 4],
+    pub cells: u32,
+    pub near: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MapObs {
+    pub scale: u16,
+    /// Top-left pixel of the map (non-zero only for `local`).
+    #[serde(skip_serializing_if = "is_origin")]
+    pub origin: [i32; 2],
+    pub legend: BTreeMap<String, String>,
+    pub rows: Vec<String>,
+}
+
+fn is_origin(o: &[i32; 2]) -> bool {
+    *o == [0, 0]
+}
+
+/// Builds the observation for `seat`. `events` are the lines since this seat's last
+/// observation ([`crate::EventLog::since`]); the last 30 are kept (12 at `brief`).
+pub fn observe(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    detail: Detail,
+    events: &[String],
+) -> Observation {
+    let t = sim.turn();
+    let wizards = sim.wizards();
+    let mine = |w: &WizardView| w.seat == Some(seat);
+    let me = t
+        .active_wizard
+        .and_then(|id| wizards.iter().find(|w| w.id == id && mine(w)))
+        .or_else(|| wizards.iter().find(|w| mine(w) && w.alive))
+        .or_else(|| wizards.iter().find(|w| mine(w)))
+        .copied();
+    let my_team = info.seats.get(usize::from(seat.0)).map(|s| s.team);
+    let your_turn = matches!(t.phase, TurnPhase::Action) && t.active_seat == Some(seat);
+
+    let wiz_obs: Vec<WizardObs> = wizards
+        .iter()
+        .filter(|w| w.alive || detail != Detail::Brief)
+        .map(|w| wizard_obs(sim, w, me.as_ref(), my_team, detail))
+        .collect();
+
+    let (wands, swift) = match me {
+        Some(me) => loadout(sim, info, &me),
+        None => (Vec::new(), None),
+    };
+    let max_hazards = if detail == Detail::Brief { 5 } else { 10 };
+    let keep = if detail == Detail::Brief { 12 } else { 30 };
+    let events = events[events.len().saturating_sub(keep)..].to_vec();
+    let sd = info.config.sudden_death;
+    let (map, map_fine, local, skyline) = if detail >= Detail::Standard {
+        let local = me.map(|me| {
+            let (lw, lh, s) = (48, 32, 2);
+            let origin = Px {
+                x: me.pos.x - lw * s / 2,
+                y: me.pos.y - lh * s / 2,
+            };
+            glyph_map(sim, &wizards, origin, s, lw, lh)
+        });
+        (
+            Some(glyph_map(sim, &wizards, Px { x: 0, y: 0 }, 8, 64, 36)),
+            (detail == Detail::Full)
+                .then(|| glyph_map(sim, &wizards, Px { x: 0, y: 0 }, 4, 128, 72)),
+            local,
+            Some(skyline(sim, 8)),
+        )
+    } else {
+        (None, None, None, None)
+    };
+    Observation {
+        v: OBS_VERSION,
+        turn: t.turn + 1,
+        round: t.round,
+        phase: t.phase,
+        you: me.map(|w| wizard_label(w.id)),
+        your_turn,
+        ticks_left: t.ticks_left,
+        wind: f64::from(t.wind) / 100.0,
+        gravity: f64::from(info.config.gravity.pct()) / 100.0,
+        sudden_death: SuddenDeathObs {
+            mode: sd.calamity.map(|c| format!("{c:?}")),
+            starts_round: sd.start_round,
+            active: t.sudden_death,
+        },
+        wizards: wiz_obs,
+        wands,
+        swift,
+        hazards: hazards(sim, &wizards, max_hazards),
+        skyline,
+        map,
+        map_fine,
+        local,
+        events,
+        outcome: t.outcome.map(|o| match o {
+            sim::Outcome::Win(team) => format!("team {} wins", team_label(team)),
+            sim::Outcome::Draw => "draw".into(),
+        }),
+    }
+}
+
+fn stain_name(i: usize) -> &'static str {
+    const NAMES: [&str; sim::STATUS_KINDS] = [
+        "Wet",
+        "Oiled",
+        "Burning",
+        "Corroding",
+        "Slimed",
+        "Choking",
+        "Chilled",
+        "Shocked",
+        "Polymorphed",
+    ];
+    // Keep in step with StatusKind's order.
+    const _: () = assert!(StatusKind::Polymorphed as usize == 8);
+    NAMES.get(i).copied().unwrap_or("?")
+}
+
+fn wizard_obs(
+    sim: &Sim,
+    w: &WizardView,
+    me: Option<&WizardView>,
+    my_team: Option<sim::TeamId>,
+    detail: Detail,
+) -> WizardObs {
+    let you = me.is_some_and(|m| m.id == w.id);
+    let stains = w
+        .stains
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| **g > 0)
+        .map(|(i, g)| (stain_name(i).to_string(), *g))
+        .collect();
+    let (rel, los) = match me {
+        Some(m) if !you && w.alive => {
+            let (dx, dy) = (w.pos.x - m.pos.x, w.pos.y - m.pos.y);
+            let bearing = crate::decideg_from_angle(bearing(dx, -dy));
+            let los = match line_of_sight(sim, m.pos, w.pos) {
+                None => Los {
+                    clear: true,
+                    blocked_by: None,
+                    at: None,
+                },
+                Some((at, mat)) => Los {
+                    clear: false,
+                    blocked_by: Some(mat_name(sim, mat)),
+                    at: Some([at.x, at.y]),
+                },
+            };
+            (
+                Some(Rel {
+                    dx,
+                    up: -dy,
+                    dist: dist(dx, dy),
+                    bearing_deg: (bearing + 5) / 10 % 360,
+                }),
+                Some(los),
+            )
+        }
+        _ => (None, None),
+    };
+    let alive = w.alive && w.hp > 0;
+    WizardObs {
+        id: wizard_label(w.id),
+        team: team_label(w.team),
+        you,
+        ally: !you && my_team == Some(w.team),
+        pos: [w.pos.x, w.pos.y],
+        hp: w.hp,
+        mana: w.mana,
+        hover: w.hover,
+        knocked_out: !alive,
+        grounded: w.grounded,
+        stains,
+        standing_on: w.standing_on.map(|m| mat_name(sim, m)),
+        walk_room: (you && alive && w.grounded).then(|| WalkRoom {
+            left: walk_room(sim, w, -1, 64),
+            right: walk_room(sim, w, 1, 64),
+        }),
+        below: if alive { below(sim, w) } else { None },
+        rel,
+        los,
+        near: if alive && detail != Detail::Brief || you {
+            near(sim, w, 24, 4)
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// Binary angle of the vector `(dx, up)` by integer search over the sim's own sine table.
+pub fn bearing(dx: i32, up: i32) -> sim::Angle {
+    if dx == 0 && up == 0 {
+        return 0;
+    }
+    // Coarse-to-fine search on the cross product sign: deterministic and float-free.
+    let score = |a: sim::Angle| {
+        let (c, s) = (i64::from(sim::trig::cos(a)), i64::from(sim::trig::sin(a)));
+        // Dot product: larger is closer.
+        i64::from(dx) * c + i64::from(up) * s
+    };
+    let mut best: sim::Angle = 0;
+    let mut best_s = i64::MIN;
+    for k in 0..64u32 {
+        let a = (k * 1024) as sim::Angle; // < 65 536
+        let s = score(a);
+        if s > best_s {
+            best_s = s;
+            best = a;
+        }
+    }
+    let mut step: i32 = 512;
+    while step >= 1 {
+        for d in [-step, step] {
+            let a = (i32::from(best) + d).rem_euclid(65_536) as sim::Angle;
+            let s = score(a);
+            if s > best_s {
+                best_s = s;
+                best = a;
+            }
+        }
+        step /= 2;
+    }
+    best
+}
+
+/// The first dangerous or liquid thing straight below the wizard, or the abyss.
+fn below(sim: &Sim, w: &WizardView) -> Option<String> {
+    let f = feet(w);
+    let (_, h) = sim.size();
+    let mut solid_seen = false;
+    for y in f.y + 1..i32::from(h) {
+        let Some(m) = mat_at(sim, f.x, y) else {
+            break;
+        };
+        if dangerous(sim, m) || (phase_of(sim, m) == Phase::Liquid) {
+            return Some(format!("{}, {} px down", mat_name(sim, m), y - f.y));
+        }
+        if blocks(sim, f.x, y) {
+            solid_seen = true;
+            if y - f.y > 160 {
+                break;
+            }
+        }
+    }
+    (!solid_seen).then(|| "abyss (no ground below)".into())
+}
+
+/// Notable materials (not Air, not plain terrain) within `r` px, nearest first, one per kind.
+fn near(sim: &Sim, w: &WizardView, r: i32, max: usize) -> Vec<String> {
+    let mut found: Vec<(i32, MatId, i32, i32)> = Vec::new();
+    for dy in (-r..=r).step_by(2) {
+        for dx in (-r..=r).step_by(2) {
+            let (x, y) = (w.pos.x + dx, w.pos.y + dy);
+            let Some(m) = mat_at(sim, x, y) else { continue };
+            if m == MatId::AIR {
+                continue;
+            }
+            let notable = dangerous(sim, m)
+                || matches!(phase_of(sim, m), Phase::Liquid | Phase::Gas)
+                || sim
+                    .tables()
+                    .mat(m)
+                    .is_some_and(|p| p.tags.contains(sim::tables::MatTags::FLAMMABLE));
+            if !notable {
+                continue;
+            }
+            let d = dist(dx, dy);
+            match found.iter_mut().find(|f| f.1 == m) {
+                Some(f) if d < f.0 => *f = (d, m, dx, dy),
+                Some(_) => {}
+                None => found.push((d, m, dx, dy)),
+            }
+        }
+    }
+    found.sort_by_key(|f| (f.0, f.1));
+    found
+        .into_iter()
+        .take(max)
+        .map(|(d, m, dx, dy)| format!("{} {d} px {}", mat_name(sim, m), direction(dx, dy)))
+        .collect()
+}
+
+fn direction(dx: i32, dy: i32) -> &'static str {
+    let (ax, ay) = (dx.abs(), dy.abs());
+    if ax <= 2 && ay <= 2 {
+        "here"
+    } else if ax >= 2 * ay {
+        if dx < 0 { "left" } else { "right" }
+    } else if ay >= 2 * ax {
+        if dy < 0 { "above" } else { "below" }
+    } else {
+        match (dx < 0, dy < 0) {
+            (true, true) => "up-left",
+            (false, true) => "up-right",
+            (true, false) => "down-left",
+            (false, false) => "down-right",
+        }
+    }
+}
+
+fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Option<SwiftObs>) {
+    let t = sim.tables();
+    let book = me
+        .seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&t.default_spellbook);
+    let costs = validate_spellbook(t, book).ok();
+    let mut wands = Vec::new();
+    for (i, w) in book.wands.iter().enumerate() {
+        let modules: Vec<String> =
+            w.0.iter()
+                .map(|r| {
+                    let id = t
+                        .modules
+                        .get(usize::from(r.module))
+                        .map_or("?", |m| m.id.as_str());
+                    match r.material {
+                        Some(m) => format!("{id}[{}]", mat_name(sim, m)),
+                        None => id.to_string(),
+                    }
+                })
+                .collect();
+        let shot = crate::aim::ShotParams::of_wand(t, &w.0);
+        let mana = costs.map_or(0, |c| c[i].mana);
+        let cd = me.cooldowns[i];
+        let short = mana.saturating_sub(u16::from(me.mana));
+        let castable = costs.is_some() && shot.is_some() && cd == 0;
+        wands.push(WandObs {
+            slot: (i + 1) as u8, // ≤ 4
+            delivery: shot
+                .and_then(|s| t.modules.get(usize::from(s.module)))
+                .map_or("none".into(), |m| m.id.clone()),
+            modules,
+            mana,
+            cd,
+            ready: castable && short == 0,
+            overcast_only: castable && short > 0 && short <= crate::action::OVERCAST_MAX_SHORT,
+            speed: shot.map_or(0.0, |s| f64::from(s.speed) / 256.0),
+            gravity_pct: shot.map_or(0, |s| s.gravity_pct),
+            wind_pct: shot.map_or(0, |s| s.wind_pct),
+            damage: shot.map_or(0, |s| s.damage),
+            blast_radius: shot
+                .and_then(|s| s.blast)
+                .and_then(|b| t.blasts.get(usize::from(b)))
+                .map(|b| b.radius),
+        });
+    }
+    let swift = t
+        .utilities
+        .get(usize::from(book.swift.0))
+        .map(|u| SwiftObs {
+            name: u.id.clone(),
+            mana: u.mana,
+            cd: me.swift_cooldown,
+            ready: me.swift_cooldown == 0 && u.mana <= me.mana && !sim.turn().swift_used,
+        });
+    (wands, swift)
+}
+
+/// Dangerous regions: per material, 4-px blocks joined 8-way, largest first.
+fn hazards(sim: &Sim, wizards: &[WizardView], max: usize) -> Vec<HazardObs> {
+    const B: i32 = 4;
+    let (w, h) = sim.size();
+    let (bw, bh) = ((i32::from(w) + B - 1) / B, (i32::from(h) + B - 1) / B);
+    // Per block: the dangerous material with most cells and its count.
+    let mut grid: Vec<Option<(MatId, u32)>> = vec![None; (bw * bh) as usize]; // ≥ 0
+    for by in 0..bh {
+        for bx in 0..bw {
+            let mut counts: Vec<(MatId, u32)> = Vec::new();
+            for y in by * B..(by * B + B).min(i32::from(h)) {
+                for x in bx * B..(bx * B + B).min(i32::from(w)) {
+                    if let Some(m) = mat_at(sim, x, y)
+                        && dangerous(sim, m)
+                    {
+                        match counts.iter_mut().find(|c| c.0 == m) {
+                            Some(c) => c.1 += 1,
+                            None => counts.push((m, 1)),
+                        }
+                    }
+                }
+            }
+            grid[(by * bw + bx) as usize] = counts.into_iter().max_by_key(|c| (c.1, !c.0.0));
+        }
+    }
+    let mut seen = vec![false; grid.len()];
+    let mut out: Vec<(u32, HazardObs)> = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..grid.len() {
+        let Some((m, _)) = grid[start] else { continue };
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let (mut x0, mut y0, mut x1, mut y1, mut cells) = (i32::MAX, i32::MAX, 0, 0, 0u32);
+        while let Some(i) = stack.pop() {
+            let (bx, by) = (i as i32 % bw, i as i32 / bw); // < grid size
+            cells += grid[i].map_or(0, |g| g.1);
+            x0 = x0.min(bx * B);
+            y0 = y0.min(by * B);
+            x1 = x1.max(bx * B + B - 1);
+            y1 = y1.max(by * B + B - 1);
+            for (dx, dy) in [
+                (-1, -1),
+                (0, -1),
+                (1, -1),
+                (-1, 0),
+                (1, 0),
+                (-1, 1),
+                (0, 1),
+                (1, 1),
+            ] {
+                let (nx, ny) = (bx + dx, by + dy);
+                if nx < 0 || ny < 0 || nx >= bw || ny >= bh {
+                    continue;
+                }
+                let j = (ny * bw + nx) as usize; // in range
+                if !seen[j] && grid[j].is_some_and(|g| g.0 == m) {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        let near = wizards
+            .iter()
+            .filter(|w| w.alive)
+            .map(|w| {
+                let dx = if w.pos.x < x0 {
+                    x0 - w.pos.x
+                } else if w.pos.x > x1 {
+                    w.pos.x - x1
+                } else {
+                    0
+                };
+                let dy = if w.pos.y < y0 {
+                    y0 - w.pos.y
+                } else if w.pos.y > y1 {
+                    w.pos.y - y1
+                } else {
+                    0
+                };
+                (dist(dx, dy), w)
+            })
+            .min_by_key(|(d, w)| (*d, w.id))
+            .map_or(String::new(), |(d, w)| {
+                if d == 0 {
+                    format!("{} is in it", wizard_label(w.id))
+                } else {
+                    format!("{}, {d} px", wizard_label(w.id))
+                }
+            });
+        out.push((
+            cells,
+            HazardObs {
+                mat: mat_name(sim, m),
+                bbox: [x0, y0, x1.min(i32::from(w) - 1), y1.min(i32::from(h) - 1)],
+                cells,
+                near,
+            },
+        ));
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.bbox.cmp(&b.1.bbox)));
+    out.into_iter().take(max).map(|(_, h)| h).collect()
+}
+
+/// Per `step`-px column, the `y` of the first blocking cell from the top (`h` when none).
+pub fn skyline(sim: &Sim, step: i32) -> Vec<i32> {
+    let (w, h) = sim.size();
+    (0..(i32::from(w) + step - 1) / step)
+        .map(|c| {
+            (c * step..((c + 1) * step).min(i32::from(w)))
+                .map(|x| {
+                    (0..i32::from(h))
+                        .find(|&y| blocks(sim, x, y))
+                        .unwrap_or(i32::from(h))
+                })
+                .min()
+                .unwrap_or(i32::from(h))
+        })
+        .collect()
+}
+
+/// A glyph map: `cols × rows` characters, each covering `scale × scale` pixels from `origin`.
+/// Off-grid blocks are blank (` `).
+pub fn glyph_map(
+    sim: &Sim,
+    wizards: &[WizardView],
+    origin: Px,
+    scale: i32,
+    cols: i32,
+    rows: i32,
+) -> MapObs {
+    let t = sim.tables();
+    let mut used: Vec<MatId> = Vec::new();
+    let mut lines = Vec::with_capacity(rows as usize); // small
+    let mut counts: Vec<(MatId, u16)> = Vec::new();
+    let mut wiz_used = Vec::new();
+    for r in 0..rows {
+        let mut line = String::with_capacity(cols as usize); // small
+        for c in 0..cols {
+            let (x0, y0) = (origin.x + c * scale, origin.y + r * scale);
+            if let Some(w) = wizards.iter().find(|w| {
+                w.alive
+                    && w.pos.x >= x0
+                    && w.pos.x < x0 + scale
+                    && w.pos.y >= y0
+                    && w.pos.y < y0 + scale
+            }) {
+                let d = (u32::from(w.id.0) + 1).min(9);
+                line.push(char::from_digit(d, 10).unwrap_or('?'));
+                wiz_used.push(w.id);
+                continue;
+            }
+            counts.clear();
+            for y in y0..y0 + scale {
+                for x in x0..x0 + scale {
+                    if let Some(m) = mat_at(sim, x, y) {
+                        match counts.iter_mut().find(|e| e.0 == m) {
+                            Some(e) => e.1 += 1,
+                            None => counts.push((m, 1)),
+                        }
+                    }
+                }
+            }
+            let best = counts
+                .iter()
+                .max_by_key(|(m, n)| (t.mat(*m).map_or(0, |p| p.obs_priority), *n, !m.0));
+            match best {
+                Some(&(m, _)) => {
+                    let g = t.mat(m).map_or(b'?', |p| p.glyph);
+                    line.push(char::from(g));
+                    if !used.contains(&m) {
+                        used.push(m);
+                    }
+                }
+                None => line.push(' '),
+            }
+        }
+        lines.push(line);
+    }
+    used.sort();
+    let mut legend: BTreeMap<String, String> = used
+        .into_iter()
+        .map(|m| {
+            let p = t.mat(m);
+            (
+                char::from(p.map_or(b'?', |p| p.glyph)).to_string(),
+                mat_name(sim, m),
+            )
+        })
+        .collect();
+    wiz_used.sort();
+    wiz_used.dedup();
+    for id in wiz_used {
+        let d = (u32::from(id.0) + 1).min(9);
+        legend.insert(
+            char::from_digit(d, 10).unwrap_or('?').to_string(),
+            wizard_label(id),
+        );
+    }
+    MapObs {
+        scale: scale as u16, // ≤ 8
+        origin: [origin.x, origin.y],
+        legend,
+        rows: lines,
+    }
+}
+
+impl Observation {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// The chars/4 token proxy used for the §5.2 targets.
+    pub fn approx_tokens(&self) -> usize {
+        self.to_json().len().div_ceil(4)
+    }
+}

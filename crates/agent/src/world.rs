@@ -1,0 +1,139 @@
+//! Grid and wizard queries over a [`Sim`], mirroring the sim's own collision rules (solid and
+//! powder cells block; off the grid is open). Read-only and integer-only.
+
+use sim::tables::MatTags;
+use sim::{MatId, Phase, Px, Sim, WIZARD_H, WIZARD_W, WizardView};
+
+pub(crate) const W: i32 = WIZARD_W as i32;
+pub(crate) const H: i32 = WIZARD_H as i32;
+
+/// The material at `(x, y)`, or `None` off the grid.
+pub fn mat_at(sim: &Sim, x: i32, y: i32) -> Option<MatId> {
+    let (w, h) = sim.size();
+    if x < 0 || y < 0 || x >= i32::from(w) || y >= i32::from(h) {
+        return None;
+    }
+    let i = (y as usize) * usize::from(w) + x as usize; // in range: checked above
+    sim.cells().get(i).map(|c| c.mat)
+}
+
+pub(crate) fn phase_of(sim: &Sim, m: MatId) -> Phase {
+    sim.tables().mat(m).map_or(Phase::Solid, |p| p.phase)
+}
+
+/// Material name for agent-facing text.
+pub fn mat_name(sim: &Sim, m: MatId) -> String {
+    sim.tables()
+        .mat(m)
+        .map_or_else(|| format!("Mat{}", m.0), |p| p.name.clone())
+}
+
+/// Solid and powder cells block wizards and bodies (as `Sim::blocks`).
+pub fn blocks(sim: &Sim, x: i32, y: i32) -> bool {
+    mat_at(sim, x, y).is_some_and(|m| matches!(phase_of(sim, m), Phase::Solid | Phase::Powder))
+}
+
+/// A cell an agent should be warned about: hazard, explosive, or a damaging contact.
+pub fn dangerous(sim: &Sim, m: MatId) -> bool {
+    sim.tables().mat(m).is_some_and(|p| {
+        p.tags.intersects(MatTags::HAZARD | MatTags::EXPLOSIVE) || p.contact_damage.is_some()
+    })
+}
+
+/// Top-left pixel of a wizard's hitbox from its view (`pos` is the hitbox centre).
+pub fn top_left(w: &WizardView) -> (i32, i32) {
+    (w.pos.x - W / 2, w.pos.y - H / 2)
+}
+
+/// The feet row of a wizard (bottom row of its hitbox).
+pub fn feet(w: &WizardView) -> Px {
+    Px {
+        x: w.pos.x,
+        y: w.pos.y - H / 2 + H - 1,
+    }
+}
+
+/// The hitbox at top-left `(px, py)` overlaps no blocking cell.
+pub fn free(sim: &Sim, px: i32, py: i32) -> bool {
+    (py..py + H).all(|y| (px..px + W).all(|x| !blocks(sim, x, y)))
+}
+
+/// The blocking material under a hitbox at `(px, py)` (as the sim's `support`).
+pub fn support(sim: &Sim, px: i32, py: i32) -> Option<MatId> {
+    let y = py + H;
+    core::iter::once(px + W / 2)
+        .chain(px..px + W)
+        .find(|&x| blocks(sim, x, y))
+        .and_then(|x| mat_at(sim, x, y))
+}
+
+/// Is it safe for a grounded wizard with top-left `(px, py)` to take a step in `dir`? Unsafe
+/// when the column just ahead drops more than `max_drop` px (or into the abyss), or the first
+/// thing below it is a dangerous material. A wall ahead is "safe" (walking just stops).
+pub fn safe_ahead(sim: &Sim, px: i32, py: i32, dir: i32, max_drop: i32) -> bool {
+    let x = if dir > 0 { px + W + 1 } else { px - 2 };
+    let feet = py + H - 1;
+    // Wall or step: the sim handles it.
+    if (feet - 3..=feet).any(|y| blocks(sim, x, y)) {
+        return true;
+    }
+    for d in 1..=max_drop {
+        let y = feet + d;
+        match mat_at(sim, x, y) {
+            None => return false,
+            Some(m) if dangerous(sim, m) => return false,
+            Some(m) if matches!(phase_of(sim, m), Phase::Solid | Phase::Powder) => return true,
+            Some(_) => {}
+        }
+    }
+    false
+}
+
+/// Pixels a grounded wizard could walk in `dir` before a wall it cannot step up, an unsafe drop
+/// or `limit`. A kinematic approximation of the sim's walk (3 px auto-step, 3 px snap down).
+pub fn walk_room(sim: &Sim, w: &WizardView, dir: i32, limit: i32) -> i32 {
+    let (mut px, mut py) = top_left(w);
+    let mut n = 0;
+    while n < limit {
+        if !safe_ahead(sim, px, py, dir, 24) {
+            break;
+        }
+        if free(sim, px + dir, py) {
+            px += dir;
+        } else if let Some(k) =
+            (1..=3).find(|&k| free(sim, px + dir, py - k) && free(sim, px, py - k))
+        {
+            px += dir;
+            py -= k;
+        } else {
+            break;
+        }
+        if support(sim, px, py).is_none() {
+            match (1..=3).find(|&k| support(sim, px, py + k).is_some() && free(sim, px, py + k)) {
+                Some(k) => py += k,
+                None => break,
+            }
+        }
+        n += 1;
+    }
+    n
+}
+
+/// Integer distance.
+pub fn dist(dx: i32, dy: i32) -> i32 {
+    let d2 = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);
+    i32::try_from(sim::trig::isqrt(d2.unsigned_abs())).unwrap_or(i32::MAX)
+}
+
+/// The first blocking cell on the line from `a` to `b` (exclusive of `a`), or `None` if clear.
+pub fn line_of_sight(sim: &Sim, a: Px, b: Px) -> Option<(Px, MatId)> {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let n = dx.abs().max(dy.abs());
+    for k in 1..=n {
+        let (x, y) = (a.x + dx * k / n, a.y + dy * k / n);
+        if blocks(sim, x, y) {
+            return mat_at(sim, x, y).map(|m| (Px { x, y }, m));
+        }
+    }
+    None
+}
