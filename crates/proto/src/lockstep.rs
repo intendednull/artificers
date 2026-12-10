@@ -8,11 +8,12 @@
 //! that moment is a pure function of the entries already read, so it is the same on every peer.
 //! `Ctl` entries take effect exactly then:
 //!
-//! - `Forfeit(s)`, `SeatLeft(s)` and `Concede(s)` read while the sim needs input from `s` forfeit
-//!   that turn: `Act::EndTurn` is fed on every remaining interactive tick of it, and later frames
-//!   for it are discarded.
-//! - `SeatLeft(s)` and `Concede(s)` also call [`LockstepSim::remove_seat`] (once per seat); the
-//!   sim removes the wizards at the next `TurnResolve`.
+//! - `Forfeit(s)` read while the sim needs input from `s` forfeits that turn: `Act::EndTurn` is
+//!   fed on every remaining interactive tick of it, and later frames for it are discarded.
+//! - `SeatLeft(s)` and `Concede(s)` call [`LockstepSim::remove_seat`] (once per seat) and nothing
+//!   else (tech §4.3). The sim does the rest: if `s` was active in an interactive phase it stops
+//!   needing input and ends that phase itself on the next tick; if at most one team is left, an
+//!   `Action` phase ends that way whoever's turn it is; the wizards go at the next `TurnResolve`.
 //!
 //! Read when the sim does *not* need input from `s`, `Forfeit(s)` is a no-op: that turn's last
 //! frames preceded it in log order. A `Ctl` logged while the sim free-runs a non-interactive
@@ -191,6 +192,12 @@ impl<S: LockstepSim> Driver<S> {
         let needs = self.sim.needs();
         self.settle_hash(needs);
         match needs {
+            // Entries logged after the end (frames sent before the sender saw it) change
+            // nothing; consume them so the driver reports caught up.
+            Needs::Finished(_) if self.cursor < log.len() => {
+                self.cursor += 1;
+                Step::Read
+            }
             Needs::Finished(_) => Step::Blocked,
             Needs::Nothing => {
                 self.frames = None;
@@ -246,16 +253,19 @@ impl<S: LockstepSim> Driver<S> {
                 }
             }
             LogEntry::Ctl(ctl) => {
-                let (seat, remove) = match *ctl {
-                    Ctl::Forfeit(s) => (s, false),
-                    Ctl::SeatLeft(s) | Ctl::Concede(s) => (s, true),
-                };
-                if remove && !self.removed.contains(&seat) {
-                    self.removed.push(seat);
-                    self.sim.remove_seat(seat);
-                }
-                if seat == active {
-                    self.forfeit = Some((seat, self.turn));
+                match *ctl {
+                    Ctl::Forfeit(seat) => {
+                        if seat == active {
+                            self.forfeit = Some((seat, self.turn));
+                        }
+                    }
+                    // tech §4.3: remove_seat and nothing else; the sim ends the phase itself.
+                    Ctl::SeatLeft(seat) | Ctl::Concede(seat) => {
+                        if !self.removed.contains(&seat) {
+                            self.removed.push(seat);
+                            self.sim.remove_seat(seat);
+                        }
+                    }
                 }
             }
         }

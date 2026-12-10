@@ -130,6 +130,8 @@ impl Sim {
     pub fn tick(&mut self, input: TickInput, out: &mut Vec<SimEvent>);   // exactly one tick
     pub fn stats(&self) -> &TickStats;               // continuous activity of the last tick, §2.6
     pub fn drain_render_dirty(&mut self, out: &mut Vec<DirtyRect>);  // cell rects changed since the last drain, §2.8
+    pub fn preview_shot(&self, wizard: WizardId, wand: u8, aim: Angle, power: u8,
+                        max_ticks: u16, out: &mut ShotPreview) -> Result<(), RejectReason>;  // §5.3
     pub fn state_hash(&mut self) -> u64;             // incremental, see §2.7
     pub fn snapshot(&self) -> Vec<u8>;
     pub fn restore(tables: Arc<Tables>, bytes: &[u8]) -> Result<Sim, RestoreError>;
@@ -536,7 +538,8 @@ A turn is a list of steps; the agent may send them all at once (CD §6's single-
 
 - Degrees are quantised to 0.1°, power to 1 %.
 - Every step returns `{ok, reason?, ended_at?, events}`. Rejections are specific ("wand 3 is on cooldown for 2 more turns") and never crash or desync. After three rejected submissions or a think timeout the seat passes, and the lapse is counted in the results.
-- **Aim assistance is a per-seat setting,** not a game rule: `none`; `preview` (the same first 0.6 s trajectory a human sees, CD §5.2); `solve` (candidate angle/power pairs for a target, found by ballistic search on a cloned sim). Default `preview`; `solve` exists so weaker models still exercise mechanics.
+- **Aim assistance is a per-seat setting,** not a game rule: `none`; `preview` (the same first 0.6 s trajectory a human sees, CD §5.2); `solve` (candidate angle/power pairs for a target, found by searching over longer previews). Default `preview`; `solve` exists so weaker models still exercise mechanics.
+- **The sim owns the preview** (`Sim::preview_shot`), so the HUD arc, the bots and the LLM tools cannot drift from the spell compiler. It is pure (`&self`, no events, not hashed) and uses the same launch and per-tick projectile step as the tick pipeline, never a second implementation. It follows the lead projectile only, against the world frozen as it is now: terrain, wizards and wind do not change, child casts are not followed, and Overcast wobble is reported as a flag, not applied. Under those conditions it equals the real flight tick for tick, which a property test in `sim` checks. How many ticks a caller may ask for is policy and lives in `agent`: 36 for the HUD and `preview`, more for `solve`.
 
 ### 5.4 Harness and batch runner (`sp`)
 
