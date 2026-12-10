@@ -258,12 +258,14 @@ Material(
   aux: Budget(4),                                // None | Lifetime(min, max, on_expire) | Decay(p, on_expire) | Budget(n)
   surface: None,                                 // solids: Some((friction: 20, bounce: 0))
   stain: Some((kind: Corroding, rate: 12)),      // gauge points per contact tick
-  contact_damage: Some((hp_per_second: 4, kind: Corrode)),
+  contact_damage: Some((hp_per_second: 4, kind: Corrode)),   // optional turn_cap: Some(n), see below
   rubble: None, collapses: false,
   render: (palette: ["#7CFC00", "#66E000", "#93FF2B", "#58C800"], emissive: 40, edge: Soft, anim: Bubble),
   obs: (priority: 8, hazard: Corrode),           // drives downsampling and hazard summaries (§5.2)
 )
 ```
+
+`contact_damage.turn_cap` (default `None`) limits what a wizard takes per turn from touching capped materials (Fire and Ember, 20 each). All capped materials share one per-wizard counter in sim state, reset at every turn start (any seat's); a material stops hurting once the counter reaches that material's own cap. The counter counts damage dealt, after status scaling. There is no cap in Sandbox, which has no turns. Burning cells touch as `flags.burning_as`, so they inherit its cap.
 
 ### 3.2 Reactions
 
@@ -307,7 +309,7 @@ Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct
 
 | Phase | Ticks (default) | Interactive | Ends when |
 | :--- | :-: | :-: | :--- |
-| `TurnIntro` | 60 | no | timer. Entry applies wind shift, mana, cooldowns, hover refill, status ticks. |
+| `TurnIntro` | 60 | no | timer. Entry applies wind shift, mana, cooldowns, hover refill, status ticks. If the status tick knocks the wizard out, the turn is skipped in the same tick: no `TurnIntro`, no `TurnBegan`, `turn` does not advance, and the win check runs before the next seat is tried. |
 | `Action` | 1200 (900 / 1200 / 1800 / unlimited) | **yes** | primary cast → `Retreat`; `EndTurn` or timer → `TurnResolve` |
 | `Retreat` | 180 (120–300) | **yes** | timer |
 | `Chaos` | 90 min, 480 cap | no | quiescent after the minimum, or cap |
