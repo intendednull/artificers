@@ -5,7 +5,8 @@ use audio::{
     Settings, View,
 };
 use sim::{
-    BodyId, DamageKind, Outcome, Px, SeatId, SimEvent, TeamId, TickStats, TurnPhase, WizardId,
+    BodyId, DamageCause, DamageKind, Outcome, Px, SeatId, SimEvent, TeamId, TickStats, TurnPhase,
+    WizardId,
 };
 
 const CLASSES: [&str; 12] = [
@@ -477,6 +478,8 @@ fn pan_follows_uaspec_formula_and_clamps() {
         amount: 5,
         kind: DamageKind::Impact,
         at: Px { x, y: 0 },
+        cause: DamageCause::Hit,
+        by: None,
     };
     let mut cfg = config();
     cfg.events.push(audio::EventRule {
@@ -841,6 +844,8 @@ fn zoom_and_offscreen_attenuation() {
                 amount: 1,
                 kind: DamageKind::Impact,
                 at: Px { x, y: 0 },
+                cause: DamageCause::Hit,
+                by: None,
             }],
         );
         let mut b = NullBackend::default();
