@@ -67,6 +67,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   (A3/G2) cast sounds layer by Delivery module: client looks up the spellbook, or `SimEvent::Cast`
   gains `delivery`. (G2/D1) wire the director into the client and into the UI walker via NullBackend.
   (Neon) zoom attenuation curve; whether Draw gets its own music (now plays Defeat).
+- **E1 (from Fable):** wizards are digits `1`–`6` in LLM maps; Slime `l` and Ice `i` are easy to misread
+  in transcripts. If it causes trouble, change Slime's glyph (one data line + fixtures).
+- **G2:** wire `SimEvent::Footstep{wizard, mat, at}` / `Landed` and `TickStats.hover` (A2 contract 6c6783b)
+  to footstep-by-material and hover-hiss patches.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
