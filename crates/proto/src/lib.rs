@@ -177,17 +177,18 @@ pub enum LobbyOp {
     /// Admin: mode, timers, sudden death, presets (UA `select.lobby.*`). Teams are per seat.
     SetConfig(MatchConfig),
     /// Admin: the level, by blob hash (uploaded with `Blob`). Resets every seat's
-    /// `level_ok` to `false`.
+    /// `level_ack` to [`LevelAck::Pending`].
     SetLevel(BlobHash),
     /// Admin: request the start (UA `btn.lobby.start_match`). The sequencer logs
     /// `LogEntry::Start` only when every seat is ready **and** every seated client has sent
     /// `BlobOk` for the current level; otherwise it refuses with [`ErrorCode::CannotStart`].
     Start,
-    /// This client decoded and validated the level blob `hash` (tech §4.4): sets `level_ok` on
-    /// every seat it owns. `badge.lobby.map_syncing` clears once every seat is `level_ok`.
+    /// This client decoded and validated the level blob `hash` (tech §4.4): sets `level_ack` to
+    /// [`LevelAck::Ok`] on every seat it owns. `badge.lobby.map_syncing` clears once every seat
+    /// is `Ok`.
     BlobOk(BlobHash),
-    /// This client could not decode or validate the level blob `hash`: its seats stay
-    /// `level_ok = false`, which blocks the start.
+    /// This client could not decode or validate the level blob `hash`: sets `level_ack` to
+    /// [`LevelAck::Bad`] on every seat it owns, which blocks the start with a visible reason.
     BlobBad(BlobHash),
 }
 
@@ -271,9 +272,21 @@ pub struct LobbySeat {
     /// (UA `badge.lobby.peer_dropped`). One connection may own several seats (hot-seat, bots).
     /// Wizards per seat are not stored: `sim::MatchMode::wizards_per_seat`.
     pub owner: Option<ConnId>,
-    /// The owner acknowledged the current level blob with `BlobOk` (drives
-    /// `badge.lobby.map_syncing`).
-    pub level_ok: bool,
+    /// The owner's acknowledgement of the current level blob (drives
+    /// `badge.lobby.map_syncing` and the "cannot start" reason).
+    pub level_ack: LevelAck,
+}
+
+/// A seat's acknowledgement of the current level blob (tech §4.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LevelAck {
+    /// No `BlobOk`/`BlobBad` yet for the current level (still syncing).
+    #[default]
+    Pending,
+    /// The owner sent `BlobOk`.
+    Ok,
+    /// The owner sent `BlobBad`: its client cannot decode or validate this level.
+    Bad,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
