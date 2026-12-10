@@ -1,0 +1,16 @@
+// A column of water spreads sideways until the basin's floor is covered evenly.
+seed 2
+B~.........B
+B~.........B
+B~.........B
+B~.........B
+B~.........B
+B~.........B
+B~.........B
+B~.........B
+B~.........B
+B~.........B
+BBBBBBBBBBBB
+ticks 200
+expect count(Water) == 10
+expect count(Water, 9..10) == 10

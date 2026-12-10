@@ -433,6 +433,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "serde",
+ "sim",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2357,6 +2366,7 @@ dependencies = [
  "base64 0.23.1",
  "miniz_oxide 0.9.1",
  "png",
+ "postcard",
  "ron",
  "serde",
  "serde_json",
@@ -3175,6 +3185,7 @@ dependencies = [
  "net",
  "proto",
  "reqwest",
+ "serde_json",
  "sim",
  "tokio",
  "ui",
@@ -4057,9 +4068,11 @@ dependencies = [
 name = "net"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "proto",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "wasm-bindgen",
  "web-sys",
 ]
 
@@ -5089,6 +5102,7 @@ name = "relay"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "net",
  "proto",
  "tokio",
 ]

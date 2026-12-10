@@ -1,0 +1,12 @@
+// "The Conductive Bath": one spark charges a whole pool at once.
+seed 12
+B.e..........B
+B~~~~~~~~~~~~B
+B~~~~~~~~~~~~B
+B~~~~~~~~~~~~B
+BBBBBBBBBBBBBB
+ticks 6
+expect charged >= 30
+ticks 200
+expect charged == 0
+expect count(Water) == 36

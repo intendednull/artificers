@@ -1,0 +1,10 @@
+// The same beam with no water on it burns away (embers float off on the lava).
+seed 17
+B...................B
+B...................B
+BwwwwwwwwwwwwwwwwwwwB
+BLLLLLLLLLLLLLLLLLLLB
+B###################B
+BBBBBBBBBBBBBBBBBBBBB
+ticks 900
+expect count(Wood) <= 2

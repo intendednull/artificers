@@ -1,0 +1,152 @@
+// Procedural audio (UA Part II, tech §11.2).
+//
+// Shared file: `patches` (synth recipes) is read by content::present for the client's WebAudio
+// backend; `director` (voice caps, buses, ducking, SimEvent / sfx class / UI -> patch bindings,
+// loops and music) belongs to the `audio` crate (G1) and is added by that track. Each side
+// ignores the other's fields.
+//
+// Recipes transcribe UA §2.2–§2.4. Gains, envelope times the UA does not state, and every
+// music/sting voicing are TUNE(neon).
+// Sweep: (points: [Hz...], ms: n) = path through the points over n ms; one point = constant.
+Audio(
+  patches: [
+    // ---------------------------------------------------------------- §2.2 materials, reactions
+    Patch(name: "fire", looped: true, layers: [   // level = fire_intensity
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [180.0])))
+            , env: (attack_ms: 200, decay_ms: 0, sustain: 1.0, release_ms: 300), gain_db: -6.0),
+      Layer(source: Clicks(rate: (4.0, 18.0)), filter: Some((kind: Highpass, hz: (points: [2400.0])))
+            , env: (decay_ms: 0, sustain: 1.0, release_ms: 200), gain_db: -12.0),   // 2.4–5 kHz snaps
+    ]),
+    Patch(name: "acid", looped: true, layers: [
+      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [1800.0, 4200.0], ms: 400), q: 3.0))
+            , env: (attack_ms: 50, decay_ms: 0, sustain: 1.0, release_ms: 200), am_hz: Some(18.0), gain_db: -10.0),
+    ]),
+    Patch(name: "quench", reverb_pct: 30, layers: [
+      Layer(source: Noise(Pink), filter: Some((kind: Highpass, hz: (points: [4000.0, 900.0], ms: 600)))
+            , env: (attack_ms: 10, decay_ms: 600), gain_db: -4.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [110.0])), env: (attack_ms: 2, decay_ms: 180), gain_db: -6.0),
+    ]),
+    Patch(name: "gunpowder", reverb_pct: 40, layers: [
+      Layer(source: Osc(wave: Sine, hz: (points: [130.0, 32.0], ms: 350)), env: (attack_ms: 2, decay_ms: 350), gain_db: 0.0),
+      Layer(source: Noise(White), filter: Some((kind: Lowpass, hz: (points: [3000.0, 400.0], ms: 300)))
+            , env: (attack_ms: 1, decay_ms: 250), drive_pct: 60, gain_db: -4.0),
+      Layer(source: Clicks(rate: (20.0, 40.0)), filter: Some((kind: Highpass, hz: (points: [3000.0])))
+            , env: (decay_ms: 500), delay_ms: 180, gain_db: -16.0),          // falling grit
+    ]),
+    Patch(name: "gas_flash", reverb_pct: 35, layers: [
+      Layer(source: Noise(Pink), env: (attack_ms: 80, decay_ms: 0, reverse: true), gain_db: -6.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [95.0, 28.0], ms: 400)), env: (attack_ms: 2, decay_ms: 400), delay_ms: 80, gain_db: 0.0),
+    ]),
+    Patch(name: "electric", layers: [
+      Layer(source: Osc(wave: Saw, hz: (points: [180.0])), env: (attack_ms: 1, decay_ms: 60), crush_bits: Some(4), gain_db: -6.0),
+      Layer(source: Noise(White), env: (attack_ms: 1, decay_ms: 60), crush_bits: Some(4), gain_db: -8.0),
+      Layer(source: Osc(wave: Saw, hz: (points: [120.0])), filter: Some((kind: Lowpass, hz: (points: [800.0])))
+            , env: (decay_ms: 250), delay_ms: 60, gain_db: -10.0),            // buzz tail
+    ]),
+    Patch(name: "flask", layers: [
+      Layer(source: Partials([2800.0, 3700.0, 5100.0, 6400.0]), env: (attack_ms: 1, decay_ms: 90), gain_db: -8.0),
+      Layer(source: Noise(Pink), filter: Some((kind: Bandpass, hz: (points: [320.0, 780.0], ms: 150), q: 4.0))
+            , env: (attack_ms: 5, decay_ms: 150), gain_db: -8.0),             // liquid bloop
+    ]),
+    Patch(name: "crystal", reverb_pct: 50, layers: [
+      Layer(source: Fm(hz: (points: [1400.0]), ratio: 2.76, index: 2.0), env: (attack_ms: 1, decay_ms: 600), gain_db: -8.0),
+    ]),
+    Patch(name: "bounce", reverb_pct: 25, layers: [
+      Layer(source: Osc(wave: Triangle, hz: (points: [140.0, 310.0, 190.0], ms: 180)), env: (attack_ms: 2, decay_ms: 180), gain_db: -6.0),
+    ]),
+    Patch(name: "slime_flux", reverb_pct: 40, layers: [
+      Layer(source: Noise(Pink), filter: Some((kind: Lowpass, hz: (points: [2000.0, 200.0], ms: 400), q: 6.0))
+            , env: (attack_ms: 5, decay_ms: 400), gain_db: -6.0),
+      Layer(source: Osc(wave: Saw, hz: (points: [220.0])), env: (attack_ms: 5, decay_ms: 250), gain_db: -12.0),
+      Layer(source: Osc(wave: Saw, hz: (points: [311.1])), env: (attack_ms: 5, decay_ms: 250), gain_db: -12.0),   // tritone
+      Layer(source: Osc(wave: Sine, hz: (points: [90.0, 30.0], ms: 350)), env: (attack_ms: 2, decay_ms: 350), gain_db: -2.0),
+    ]),
+    Patch(name: "hexooze", layers: [
+      Layer(source: Noise(Pink), env: (attack_ms: 5, decay_ms: 120), gain_db: -10.0),
+      Layer(source: Osc(wave: Saw, hz: (points: [160.0, 120.0], ms: 300)), filter: Some((kind: Lowpass, hz: (points: [900.0])))
+            , env: (attack_ms: 10, decay_ms: 300), am_hz: Some(22.0), delay_ms: 100, gain_db: -8.0),  // croak
+    ]),
+    Patch(name: "warp", reverb_pct: 45, layers: [
+      Layer(source: Osc(wave: Sine, hz: (points: [900.0, 220.0, 1400.0], ms: 150)), env: (attack_ms: 2, decay_ms: 150), gain_db: -6.0),
+    ]),
+
+    // ---------------------------------------------------------------- §2.3 combat, movement, UI
+    Patch(name: "footstep", layers: [   // filter retuned per MaterialId under the hitbox by the backend
+      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [1200.0]), q: 2.0)), env: (attack_ms: 1, decay_ms: 30), gain_db: -18.0),
+    ]),
+    Patch(name: "hover", looped: true, layers: [   // level = remaining fuel (pitches down)
+      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [900.0]), q: 1.5))
+            , env: (attack_ms: 60, decay_ms: 0, sustain: 1.0, release_ms: 120), gain_db: -14.0),
+      Layer(source: Osc(wave: Triangle, hz: (points: [220.0])), env: (attack_ms: 60, decay_ms: 0, sustain: 1.0, release_ms: 120), gain_db: -18.0),
+      Layer(source: Osc(wave: Triangle, hz: (points: [222.5])), env: (attack_ms: 60, decay_ms: 0, sustain: 1.0, release_ms: 120), gain_db: -18.0),
+    ]),
+    Patch(name: "cast", layers: [   // general thwip; delivery-specific layering is director/backend
+      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [3000.0, 1200.0], ms: 80), q: 2.0)), env: (attack_ms: 1, decay_ms: 80), gain_db: -10.0),
+    ]),
+    Patch(name: "overcast", layers: [
+      Layer(source: Fm(hz: (points: [1900.0, 1700.0], ms: 300), ratio: 1.41, index: 5.0), env: (attack_ms: 2, decay_ms: 300), gain_db: -10.0),
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [600.0]))), env: (attack_ms: 10, decay_ms: 400), gain_db: -8.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [55.0])), env: (attack_ms: 2, decay_ms: 120), delay_ms: 250, gain_db: -6.0),   // heartbeat thump
+    ]),
+    Patch(name: "retreat_tick", layers: [   // 2x/s, accelerating in the final 1.0 s (director)
+      Layer(source: Noise(White), filter: Some((kind: Highpass, hz: (points: [5000.0]))), env: (attack_ms: 0, decay_ms: 12), gain_db: -12.0),
+    ]),
+    Patch(name: "ko_bell", reverb_pct: 60, layers: [
+      Layer(source: Partials([73.4, 110.0, 174.6]), env: (attack_ms: 2, decay_ms: 2200), gain_db: -4.0),   // D2 + A2 + F3
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [300.0]))), env: (attack_ms: 1, decay_ms: 250), delay_ms: 150, gain_db: -4.0),
+    ]),
+    Patch(name: "ui_hover", layers: [
+      Layer(source: Noise(White), filter: Some((kind: Highpass, hz: (points: [6000.0]))), env: (attack_ms: 0, decay_ms: 18), gain_db: -18.0),
+    ]),
+    Patch(name: "ui_click", layers: [
+      Layer(source: Osc(wave: Triangle, hz: (points: [820.0])), env: (attack_ms: 0, decay_ms: 15), gain_db: -10.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [190.0])), env: (attack_ms: 1, decay_ms: 45), gain_db: -10.0),
+    ]),
+    Patch(name: "ui_page", layers: [
+      Layer(source: Noise(Pink), filter: Some((kind: Bandpass, hz: (points: [800.0, 2400.0], ms: 120), q: 1.2)), env: (attack_ms: 20, decay_ms: 100), gain_db: -14.0),
+    ]),
+    Patch(name: "ui_error", layers: [
+      Layer(source: Osc(wave: Square, hz: (points: [145.0])), filter: Some((kind: Lowpass, hz: (points: [900.0]))), env: (attack_ms: 1, decay_ms: 90), gain_db: -12.0),
+      Layer(source: Osc(wave: Square, hz: (points: [154.0])), filter: Some((kind: Lowpass, hz: (points: [900.0]))), env: (attack_ms: 1, decay_ms: 90), gain_db: -12.0),
+    ]),
+    Patch(name: "sudden_death", reverb_pct: 60, layers: [
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [200.0]))), env: (attack_ms: 400, decay_ms: 2500), gain_db: -6.0),
+      Layer(source: Osc(wave: Saw, hz: (points: [36.7])), filter: Some((kind: Lowpass, hz: (points: [400.0]))), env: (attack_ms: 300, decay_ms: 2500), gain_db: -10.0),  // D1
+      Layer(source: Osc(wave: Saw, hz: (points: [55.4])), filter: Some((kind: Lowpass, hz: (points: [400.0]))), env: (attack_ms: 300, decay_ms: 2500), gain_db: -10.0),  // A1, detuned
+    ]),
+
+    // ---------------------------------------------------------------- §2.4 soundscape and music
+    Patch(name: "rain", looped: true, layers: [
+      Layer(source: Noise(Pink), filter: Some((kind: Highpass, hz: (points: [1500.0]))), env: (attack_ms: 1500, decay_ms: 0, sustain: 1.0, release_ms: 1500), gain_db: -22.0),
+      Layer(source: Clicks(rate: (30.0, 60.0)), filter: Some((kind: Bandpass, hz: (points: [3500.0]), q: 2.0)), env: (decay_ms: 0, sustain: 1.0, release_ms: 1500), gain_db: -26.0),
+    ]),
+    Patch(name: "cellar_wind", looped: true, layers: [
+      Layer(source: Noise(Brown), filter: Some((kind: Bandpass, hz: (points: [250.0, 400.0, 250.0], ms: 8000), q: 1.0)), env: (attack_ms: 2000, decay_ms: 0, sustain: 1.0, release_ms: 2000), gain_db: -26.0),
+    ]),
+    Patch(name: "drone_menu", looped: true, layers: [   // D-Dorian upright bass drone
+      Layer(source: Osc(wave: Triangle, hz: (points: [73.4])), filter: Some((kind: Lowpass, hz: (points: [500.0]))), env: (attack_ms: 3000, decay_ms: 0, sustain: 1.0, release_ms: 3000), gain_db: -18.0),
+    ]),
+    Patch(name: "chord_swell", reverb_pct: 50, layers: [   // Rhodes minor-9th, every 8–12 s (director)
+      Layer(source: Partials([146.8, 174.6, 220.0, 261.6, 329.6]), env: (attack_ms: 1200, decay_ms: 3500), gain_db: -20.0),
+    ]),
+    Patch(name: "match_pulse", looped: true, layers: [
+      Layer(source: Osc(wave: Sine, hz: (points: [55.0])), env: (attack_ms: 2000, decay_ms: 0, sustain: 1.0, release_ms: 2000), am_hz: Some(1.5), gain_db: -22.0),
+    ]),
+    Patch(name: "sting_turn_intro", reverb_pct: 50, layers: [
+      Layer(source: Osc(wave: Saw, hz: (points: [293.7])), filter: Some((kind: Lowpass, hz: (points: [600.0, 1400.0], ms: 900))), env: (attack_ms: 400, decay_ms: 900), gain_db: -16.0),
+    ]),
+    Patch(name: "sting_masterpiece", reverb_pct: 60, layers: [
+      Layer(source: Partials([73.4, 146.8, 174.6, 220.0, 293.7]), env: (attack_ms: 20, decay_ms: 1800), gain_db: -8.0),
+      Layer(source: Osc(wave: Saw, hz: (points: [146.8])), filter: Some((kind: Lowpass, hz: (points: [1800.0]))), env: (attack_ms: 10, decay_ms: 400), gain_db: -10.0),
+    ]),
+    Patch(name: "sting_victory", reverb_pct: 60, layers: [   // D minor-major 9th
+      Layer(source: Partials([146.8, 174.6, 220.0, 277.2, 329.6]), env: (attack_ms: 300, decay_ms: 3000), gain_db: -12.0),
+    ]),
+    Patch(name: "sting_defeat", reverb_pct: 60, layers: [    // tritone fade
+      Layer(source: Partials([146.8, 207.7]), env: (attack_ms: 300, decay_ms: 3000), gain_db: -12.0),
+    ]),
+    Patch(name: "sd_bed", looped: true, layers: [            // contrabass ostinato; +1 semitone / 2 rounds (director)
+      Layer(source: Osc(wave: Saw, hz: (points: [41.2])), filter: Some((kind: Lowpass, hz: (points: [300.0]))), env: (attack_ms: 10, decay_ms: 0, sustain: 1.0, release_ms: 200), am_hz: Some(4.0), gain_db: -16.0),
+    ]),
+  ],
+)

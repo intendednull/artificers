@@ -1,0 +1,16 @@
+// Named blast parameter blocks for Explode / FlashFill and module `blast:` (tech §3.2).
+// radius: crater radius px. power: vs material hardness. damage: splash HP at centre (a
+// module's `damage` is the direct hit on top).
+// impulse: knockback px/tick at centre. debris: powder left on crater rims.
+[
+  // CD §3.3 Lobbed Bomb "carves 18 px crater + strong knockback": read as diameter. TUNE(neon)
+  Blast(name: "bomb", radius: 9, power: 120, damage: 12, impulse: 4.0, debris: Sand),
+  // Rune Mine detonation (22 px trigger radius is the module's `range`). TUNE(neon)
+  Blast(name: "mine", radius: 8, power: 100, damage: 10, impulse: 4.0),
+  // One gunpowder cell; chains carve the trench. TUNE(neon)
+  Blast(name: "gunpowder_cell", radius: 4, power: 60, damage: 6, impulse: 2.0),
+  // Fuel-air flash across a connected cloud: "medium impulse + flash burn". TUNE(neon)
+  Blast(name: "gas_flash", radius: 4, power: 20, damage: 10, impulse: 2.5),
+  // Slime + Flux/Electricity "violet detonation (high knockback + crater)". TUNE(neon)
+  Blast(name: "slime_flux", radius: 8, power: 90, damage: 14, impulse: 6.0),
+]

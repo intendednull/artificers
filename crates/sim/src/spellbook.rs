@@ -25,6 +25,17 @@ pub struct WandCost {
     pub triggers: u8,
 }
 
+/// A wand's cooldown in turns, derived from its complexity points (CD §3.2): 1–4 → 0,
+/// 5–7 → 1, 8–9 → 2, 10 → 3.
+pub const fn wand_cooldown(pts: u16) -> u8 {
+    match pts {
+        0..=4 => 0,
+        5..=7 => 1,
+        8..=9 => 2,
+        _ => 3,
+    }
+}
+
 /// Why a spellbook is invalid. `wand` is `0..=3`. UI mapping: `WandOverBudget` →
 /// `err.forge.wand_over_budget`, `BookOverBudget` → `err.forge.book_over_budget`,
 /// `MissingDelivery` → `err.forge.missing_delivery`, `TooManyTriggers` →
@@ -170,6 +181,12 @@ mod tests {
     const DELIVERY: u8 = 1; // 1 pt
     const TRIGGER: u8 = 2; // 1 pt
     const BIG: u8 = 3; // modifier, 6 pts
+
+    #[test]
+    fn cooldown_follows_points() {
+        let cds: Vec<u8> = (1..=10).map(wand_cooldown).collect();
+        assert_eq!(cds, [0, 0, 0, 0, 1, 1, 1, 2, 2, 3]);
+    }
     const FLASK: u8 = 4; // delivery taking Water (15)
 
     fn module(kind: ModuleKind, pts: u8, materials: Vec<MatId>) -> ModuleProps {

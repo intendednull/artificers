@@ -11,14 +11,24 @@
 //! [`ClientMsg`] / [`ServerMsg`] *is* that frame: variant order is the tag and must never be
 //! reordered — only appended to, with a `PROTO_VERSION` bump.
 //!
-//! # Status (U0)
+//! # Modules
 //!
-//! Message, lobby and log types plus the codec are the contract. `RoomCore` and `Lockstep` are
-//! track F1's.
+//! [`room`] holds [`RoomCore`], the pure sequencer; [`lockstep`] holds [`Lockstep`], which drives
+//! a sim from the log; [`testkit`] has a tiny deterministic turn-based sim for netcode tests.
 
 use serde::{Deserialize, Serialize};
-use sim::{MatchConfig, SeatId, Spellbook, TeamId, TickInput};
 
+pub mod lockstep;
+pub mod room;
+pub mod testkit;
+
+pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};
+pub use room::{Out, RateLimit, RoomConfig, RoomCore, RoomKind, RoomPhase};
+use sim::{MatchConfig, Spellbook, TeamId, TickInput, TombstoneMask};
+
+/// Seat ids name seats on the wire (`Input`, `Concede`, `LobbyOp`), so transports and tools can
+/// use them without depending on `sim`.
+pub use sim::SeatId;
 /// The start-of-match types are defined in `sim` (because `content::resolve` consumes them and
 /// `content` may not depend on `proto`, tech §1) and re-exported here as part of the wire
 /// contract. `BlobHash` is `xxh3_128` of a blob's canonical bytes; `BlobHash::of` computes it.
@@ -156,9 +166,13 @@ pub enum LobbyOp {
         seat: SeatId,
         spellbook: Spellbook,
     },
+    /// A seat this connection owns. `tombstone` is the skin's mask, decoded by the client: the
+    /// sequencer never decodes blobs, so it copies the mask into `SeatStart` as given. Any mask
+    /// is legal sim input; a wrong one only makes that player's own tombstone look wrong.
     SetSkin {
         seat: SeatId,
         skin: Option<BlobHash>,
+        tombstone: TombstoneMask,
     },
     /// Admin: team of any seat (UA `btn.lobby.team.<idx>`).
     SetTeam {
@@ -268,6 +282,9 @@ pub struct LobbySeat {
     pub kind: SeatKind,
     pub spellbook: Option<Spellbook>,
     pub skin: Option<BlobHash>,
+    /// The skin's tombstone mask (`TombstoneMask::SOLID` without a skin); copied into
+    /// `SeatStart::tombstone` at the start.
+    pub tombstone: TombstoneMask,
     /// The connection that owns this seat, or `None` while it is disconnected
     /// (UA `badge.lobby.peer_dropped`). One connection may own several seats (hot-seat, bots).
     /// Wizards per seat are not stored: `sim::MatchMode::wizards_per_seat`.
@@ -374,6 +391,33 @@ pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, DecodeError>
         Ok((msg, [])) => Ok(msg),
         _ => Err(DecodeError),
     }
+}
+
+/// Wire tag of `ClientMsg::Blob` and `ServerMsg::Blob`: the only frames allowed above
+/// [`MAX_MSG`] (up to [`MAX_BLOB_MSG`]).
+pub const BLOB_TAG: u8 = 2;
+
+/// Checks a frame against the size caps of tech §4.3 before decoding.
+pub fn check_size(bytes: &[u8]) -> Result<(), ErrorCode> {
+    let len = bytes.len();
+    if len > MAX_BLOB_MSG as usize || (len > MAX_MSG as usize && bytes.first() != Some(&BLOB_TAG)) {
+        return Err(ErrorCode::TooLarge);
+    }
+    Ok(())
+}
+
+/// Decodes a client frame with the size caps applied: [`ErrorCode::TooLarge`] or
+/// [`ErrorCode::Malformed`] (unknown tag, truncated, trailing bytes). Never panics, and never
+/// allocates much more than the frame (serde caps preallocation by the remaining input).
+pub fn decode_client(bytes: &[u8]) -> Result<ClientMsg, ErrorCode> {
+    check_size(bytes)?;
+    decode(bytes).map_err(|DecodeError| ErrorCode::Malformed)
+}
+
+/// Decodes a sequencer frame with the size caps applied; see [`decode_client`].
+pub fn decode_server(bytes: &[u8]) -> Result<ServerMsg, ErrorCode> {
+    check_size(bytes)?;
+    decode(bytes).map_err(|DecodeError| ErrorCode::Malformed)
 }
 
 #[cfg(test)]

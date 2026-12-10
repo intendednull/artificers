@@ -35,7 +35,12 @@ impl<'de> Deserialize<'de> for Name {
     }
 }
 
-/// Every authored table, as loaded from `content/`. Input to [`crate::compile`].
+/// Every authored table that reaches the sim, as loaded from `content/` by [`crate::load`].
+/// Input to [`crate::compile`]. One field per file (`spellbooks` is the `spellbooks/` folder).
+///
+/// Presentation (`render.ron`, `theme.ron`, `audio.ron`) is [`crate::present::Presentation`]
+/// and never reaches the sim or `content_hash`; the per-material `render` blocks live here only
+/// because they are authored beside the material.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ContentSet {
     pub materials: Vec<Material>,
@@ -44,6 +49,14 @@ pub struct ContentSet {
     pub modules: Vec<Module>,
     pub utilities: Vec<Utility>,
     pub blasts: Vec<Blast>,
+    pub calamities: Vec<CalamityDef>,
+    /// What the `BURNING` / `CHARGED` flags stand in for (`flags.ron`, tech §2.3).
+    pub flags: FlagsDef,
+    /// Audio classes (`sfx.ron`): index = `sim::SfxClass`, at most `TickStats::CLASSES`.
+    /// Reactions name them in `sfx:`; the audio director maps them to patches.
+    pub sfx_classes: Vec<String>,
+    /// Pre-built spellbooks (`spellbooks/*.ron`), in file-name order.
+    pub spellbooks: Vec<SpellbookDef>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -71,6 +84,10 @@ pub struct Material {
     pub tags: Vec<Tag>,
     #[serde(default)]
     pub aux: Aux,
+    /// How a `BURNING` cell of this material burns; `None` = cannot burn. A material with a
+    /// burn block must have `aux: None` and must not be `Conductive` (tech §2.3).
+    #[serde(default)]
+    pub burn: Option<BurnDef>,
     /// Solids only.
     #[serde(default)]
     pub surface: Option<Surface>,
@@ -104,13 +121,53 @@ pub enum Tag {
     Soft,
 }
 
-/// `aux` role: `None | Lifetime(min, max, on_expire: Mat) | Budget(n)` (tech §3.1).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `aux` role: `None | Lifetime(min, max, on_expire) | Decay(p, on_expire) | Budget(n)`
+/// (tech §3.1). `Decay`'s `p` is a per-tick probability, `0.0..=1.0`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Aux {
     #[default]
     None,
     Lifetime(u8, u8, Name),
+    Decay(f64, Name),
     Budget(u8),
+}
+
+/// `burn: Some((ticks: (90, 180), becomes: Ember, flame: 0.08, smoke: (Smoke, 0.05)))`.
+/// `flame` and the smoke chance are per-tick probabilities.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BurnDef {
+    pub ticks: (u8, u8),
+    pub becomes: Name,
+    pub flame: f64,
+    #[serde(default)]
+    pub smoke: Option<(Name, f64)>,
+    /// Whether water (any rule matched through the `BURNING` stand-in) can put it out.
+    /// Default `true`; Oil is `false` (burns down to the waterline).
+    #[serde(default = "yes")]
+    pub dousable: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `flags.ron`: `(burning_as: Fire, charged_as: Electricity, charge_ticks: 20)`.
+/// `Air` = no stand-in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlagsDef {
+    pub burning_as: Name,
+    pub charged_as: Name,
+    pub charge_ticks: u8,
+}
+
+impl Default for FlagsDef {
+    fn default() -> FlagsDef {
+        FlagsDef {
+            burning_as: Name("Air".into()),
+            charged_as: Name("Air".into()),
+            charge_ticks: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,14 +194,25 @@ pub struct ContactDamage {
 /// `edge` and `anim` are free names until Neon and track C fix their closed sets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Render {
-    /// `#RRGGBB` tones, selected by the cell's `shade`.
+    /// `#RRGGBB` tones, dark → highlight (UA §1.2 B), selected by the cell's `shade`.
     pub palette: Vec<String>,
+    /// Opacity in percent (100 = opaque; water 78, smoke 55 …).
+    #[serde(default = "full_alpha")]
+    pub alpha: u8,
+    /// Emissive glow colour `#RRGGBB`, if the material glows.
+    #[serde(default)]
+    pub glow: Option<String>,
+    /// Emissive strength in percent (0 = none).
     #[serde(default)]
     pub emissive: u8,
     #[serde(default)]
     pub edge: Option<Name>,
     #[serde(default)]
     pub anim: Option<Name>,
+}
+
+fn full_alpha() -> u8 {
+    100
 }
 
 /// LLM observation hints (tech §5.2).
@@ -333,6 +401,55 @@ pub struct Utility {
     pub range: u16,
     #[serde(default)]
     pub material: Option<Name>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Calamities (CD §1.4, tech §3.5)
+
+/// One sudden-death calamity's parameters (`calamities.ron`). Compiled to
+/// `sim::tables::CalamityProps`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CalamityDef {
+    /// `LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1)`.
+    LavaTide {
+        rise_px: u16,
+        mat: Name,
+        warning_rounds: u8,
+    },
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pre-built spellbooks (CD §3.4)
+
+/// A pre-built spellbook as authored (`spellbooks/<name>.ron`): modules and utilities by id,
+/// materials by name. Compiled to the wire form `sim::Spellbook` by [`crate::spellbooks`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename = "Spellbook")]
+pub struct SpellbookDef {
+    /// Display name, 1–20 chars.
+    pub name: String,
+    /// The book `content::resolve` substitutes for an invalid one. Exactly one book sets it.
+    #[serde(default)]
+    pub default: bool,
+    /// Exactly four wands, hotkeys 1–4.
+    pub wands: Vec<WandDef>,
+    /// Utility id for the `Q` slot.
+    pub swift: String,
+}
+
+/// One wand of a pre-built book. `name` is display text (not on the wire).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename = "Wand")]
+pub struct WandDef {
+    pub name: String,
+    pub slots: Vec<Slot>,
+}
+
+/// A module slot: `Plain("spark_bolt")` or `Bound("flask", Oil)`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Slot {
+    Plain(String),
+    Bound(String, Name),
 }
 
 // ---------------------------------------------------------------------------------------------

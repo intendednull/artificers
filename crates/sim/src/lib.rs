@@ -6,12 +6,12 @@
 //! work, never panic on input). `clippy.toml` next to this crate's manifest enforces the bans
 //! that lints can see.
 //!
-//! # Status (U0)
+//! # Status (A1)
 //!
 //! The public types here are the **shared contract** the parallel tracks build against (tech §7).
-//! The [`Sim`] behaviour behind them is a deliberately trivial stand-in that satisfies INV-1 and
-//! INV-2 (tech §5.5) and nothing else: no automaton, bodies, wizards or turn machine yet. Track A
-//! replaces the internals without changing the signatures.
+//! A1 landed the grid, the cellular automaton, reaction effects (`Explode`, `Conduct`), the
+//! incremental hash and snapshots, and the scenario-fixture runner ([`fixture`]). Wizards,
+//! bodies, the turn machine and spells (A2/A3) are still a stand-in behind the same signatures.
 //!
 //! Contract changes go through the PM (tech §7, AGENTS.md).
 
@@ -21,11 +21,13 @@ pub mod event;
 pub mod fixed;
 pub mod init;
 pub mod input;
+pub mod phase1;
 pub mod rng;
 mod sim;
 mod spellbook;
 mod start;
 pub mod tables;
+pub mod view;
 
 pub use cell::{Cell, CellFlags, MatId, Phase};
 pub use config::{
@@ -39,21 +41,27 @@ pub use fixed::{Angle, FX_ONE, Fx, Px};
 pub use init::{
     Level, MatchInit, ModuleRef, SeatInit, Spellbook, TombstoneMask, UtilityId, WandRef,
 };
-pub use input::{Act, TickInput, buttons};
-pub use sim::{DirtyRect, Sim};
+pub use input::{Act, SandboxOp, TickInput, buttons};
+pub use sim::{CellViolation, DirtyRect, Sim, fixture};
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
-    validate_spellbook,
+    validate_spellbook, wand_cooldown,
 };
-pub use start::{BlobHash, MatchStart, SeatStart};
-pub use tables::Tables;
+pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
+pub use tables::{Burn, FlagRules, Tables};
+pub use view::{
+    BodyKind, BodyView, Facing, STATUS_KINDS, TurnView, WIZARD_H, WIZARD_W, WizardView,
+};
 
 use serde::{Deserialize, Serialize};
 
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 1;
+pub const SIM_VERSION: u32 = 2;
+
+/// Pixels a grounded wizard walks per [`SimEvent::Footstep`].
+pub const FOOTSTEP_PX: u16 = 6;
 
 /// The simulation rate. Every duration in the sim is a tick count (tech D6).
 pub const TICKS_PER_SECOND: u32 = 60;

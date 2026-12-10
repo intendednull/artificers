@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::MatId;
+use crate::WizardId;
 use crate::fixed::Angle;
 
 /// Bits of [`TickInput::buttons`].
@@ -40,6 +42,28 @@ pub enum Act {
     Cast { wand: u8, power: u8, overcast: bool },
     /// The swift utility slot. Does not end the turn.
     Swift { power: u8 },
-    /// Pass: ends `Action` without casting.
+    /// Pass: ends `Action` without casting (and `Retreat` early).
     EndTurn,
+    /// Alchemy Lab tools. Accepted only in `MatchMode::Sandbox`; rejected with
+    /// [`crate::RejectReason::NotSandbox`] otherwise.
+    Sandbox(SandboxOp),
+}
+
+/// Sandbox-only tools (CD §1.1 Alchemy Lab, tech §3.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SandboxOp {
+    /// Paints a disc of `mat` (radius `0..=16` cells) centred on `(x, y)`; `Air` erases.
+    /// Indestructible cells are left alone. Unknown materials are rejected.
+    Paint {
+        x: u16,
+        y: u16,
+        mat: MatId,
+        radius: u8,
+    },
+    /// Spawns a training dummy (no seat, its own team) with its feet at `(x, y)`.
+    SpawnDummy { x: u16, y: u16 },
+    /// Infinite mana: casts cost no mana and set no cooldown, for every wizard.
+    InfiniteMana(bool),
+    /// Hands the controls to another living wizard (a dummy included).
+    Control { wizard: WizardId },
 }

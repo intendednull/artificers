@@ -1,0 +1,1006 @@
+//! The cellular automaton (tech §2.4) and the grid effects it queues (tech §2.6 step 4).
+//!
+//! # Scan
+//!
+//! Only chunks with a non-empty dirty rectangle ([`Span`]) are scanned: rows bottom to top over
+//! the whole grid, chunk columns and cells left-to-right on even ticks and right-to-left on odd
+//! ones. Every write marks its 3×3 neighbourhood dirty for the **next** tick; the rectangles
+//! scanned this tick are fixed when the tick starts. A cell written into a position the scan has
+//! not reached yet (inside this tick's rectangles, above the current row or ahead in it) gets
+//! `MOVED`; the scan clears that flag on arrival instead of updating the cell a second time. No
+//! other write sets it, so `MOVED` is clear on every cell between ticks (INV-4).
+//!
+//! # One cell update
+//!
+//! 1. Timers: `Lifetime` counts down and `Decay` rolls; a `BURNING` cell counts its burn timer,
+//!    emits flame and smoke, and becomes [`crate::Burn::becomes`] at 0; a `CHARGED` cell counts
+//!    its charge down. Any running timer keeps the cell awake.
+//! 2. Reaction: sample one rng-chosen 4-neighbour, look the pair up with the flag stand-ins of
+//!    [`crate::FlagRules`], roll, apply. If the cell's material changed, stop.
+//! 3. Movement by phase. `Powder` falls, then slides diagonally. `Liquid` falls, slides
+//!    diagonally, then spreads up to `flow` cells sideways (wind-biased if `wind > 0`). Both
+//!    displace lighter liquid, gas and energy cells by swapping. `Gas` rises and drifts into `Air`
+//!    only, spreading sideways under a ceiling. `Energy` with `density > 0` (Fire) flickers
+//!    straight or diagonally upward into `Air` one tick in four on average; `density == 0`
+//!    (Electricity) stays put.
+//! 4. Keep-awake: a cell that did not move stays dirty if a timer runs or if any 4-neighbour
+//!    pair (with stand-ins) has a reaction rule.
+//!
+//! Leaving the left, right or bottom edge deletes the cell (the abyss); the top is a ceiling.
+//!
+//! # Randomness
+//!
+//! One 64-bit draw per updated cell, `mix64(tick_key ^ (x, y))` with a per-tick key derived from
+//! the seed: the same counter-based scheme as [`crate::rng::rng`] at one mix per cell. Bit
+//! fields: `0..2` neighbour, `2..18` reaction roll, `18..34` decay roll, `34..50` wind roll,
+//! `50`, `51` direction choices. Further draws (`new_cell`, spawns, burning) re-mix with salts.
+
+use serde::{Deserialize, Serialize};
+
+use super::{CHUNK, Sim};
+use crate::rng::mix64;
+use crate::tables::{AuxRole, FlagOp, MatTags, ReactionEffect, ReactionRule, SpawnAt};
+use crate::{Burn, Cell, CellFlags, MatId, Phase, Px, SimEvent, Tables};
+
+/// Effects resolved per tick; the rest stay queued (tech §2.9: explosions ≤ 16 per tick).
+pub(super) const EFFECTS_PER_TICK: u32 = 16;
+/// Effects queued beyond this are dropped (deterministically), so the queue drains in bounded
+/// time (INV-8: well under 600 ticks at 16 per tick).
+pub(super) const EFFECT_QUEUE_CAP: usize = 4096;
+/// `Conduct` flood radius, in cells (CD §2.2: 90 px).
+pub(super) const CONDUCT_RADIUS: i32 = 90;
+/// Cells visited per flood-fill effect (tech §2.9).
+pub(super) const FLOOD_CAP: usize = 4096;
+/// Crater radius cap, so one explosion touches at most ~12 900 cells.
+pub(super) const BLAST_RADIUS_CAP: u16 = 64;
+
+pub(super) const SALT_INIT: u64 = 0x494E_4954;
+const SALT_TICK: u64 = 0x4341_5354_4550;
+const SALT_NEW: u64 = 0x4E45_5743_454C_4C00;
+const SALT_SPAWN: u64 = 0x5350_4157_4E00_0000;
+const SALT_BURN: u64 = 0x4255_524E_0000_0000;
+const SALT_BLAST: u64 = 0x424C_4153_5400_0000;
+
+/// A queued grid effect (tech §2.6 step 4). `Warp` and `Polymorph` act on wizards (A3) and are
+/// not queued by the automaton; `FlashFill` is queued as an `Explode` until its gas materials
+/// land (Phase 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Effect {
+    Explode { x: u16, y: u16, blast: u8 },
+    Conduct { x: u16, y: u16 },
+}
+
+/// A chunk's dirty rectangle in chunk-local cells, inclusive. Empty when `x0 > x1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Span {
+    pub x0: u8,
+    pub y0: u8,
+    pub x1: u8,
+    pub y1: u8,
+}
+
+impl Span {
+    pub const EMPTY: Span = Span {
+        x0: u8::MAX,
+        y0: u8::MAX,
+        x1: 0,
+        y1: 0,
+    };
+
+    pub fn is_empty(self) -> bool {
+        self.x0 > self.x1
+    }
+
+    fn include(&mut self, x0: u8, y0: u8, x1: u8, y1: u8) {
+        if self.is_empty() {
+            *self = Span { x0, y0, x1, y1 };
+        } else {
+            self.x0 = self.x0.min(x0);
+            self.y0 = self.y0.min(y0);
+            self.x1 = self.x1.max(x1);
+            self.y1 = self.y1.max(y1);
+        }
+    }
+
+    fn contains(self, lx: u8, ly: u8) -> bool {
+        lx >= self.x0 && lx <= self.x1 && ly >= self.y0 && ly <= self.y1
+    }
+}
+
+/// Where the scan is: the cell being updated and the row direction.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ScanPos {
+    x: u16,
+    y: u16,
+    ltr: bool,
+}
+
+/// A material's properties as the automaton reads them. 256 entries; ids without a material
+/// are inert solids (cells never hold them: `new` and `restore` validate).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MatInfo {
+    pub valid: bool,
+    pub phase: Phase,
+    pub density: u8,
+    pub flow: u8,
+    pub wind: u8,
+    pub hardness: u8,
+    pub conductive: bool,
+    pub explosive: bool,
+    pub aux: AuxRole,
+    pub burn: Option<Burn>,
+    /// Bit `b` set when the table has a rule `(this, b)`.
+    pub row: u64,
+    /// A solid with no reactions, timers or flags to run: nothing to do when updated.
+    pub inert: bool,
+}
+
+pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo]> {
+    let mut v = vec![
+        MatInfo {
+            valid: false,
+            phase: Phase::Solid,
+            density: 255,
+            flow: 0,
+            wind: 0,
+            hardness: 255,
+            conductive: false,
+            explosive: false,
+            aux: AuxRole::None,
+            burn: None,
+            row: 0,
+            inert: true,
+        };
+        256
+    ];
+    for (i, m) in t.materials.iter().enumerate().take(256) {
+        let a = MatId(i as u8); // i < 256
+        let mut row = 0u64;
+        for b in 0..t.reactions.n {
+            if t.reactions.get(a, MatId(b)).is_some() {
+                row |= bit(MatId(b));
+            }
+        }
+        v[i] = MatInfo {
+            valid: true,
+            phase: m.phase,
+            density: m.density,
+            flow: m.flow,
+            wind: m.wind,
+            hardness: m.hardness,
+            conductive: m.tags.contains(MatTags::CONDUCTIVE),
+            explosive: m.tags.contains(MatTags::EXPLOSIVE),
+            aux: m.aux,
+            burn: m.burn,
+            row,
+            inert: m.phase == Phase::Solid && row == 0 && matches!(m.aux, AuxRole::None),
+        };
+    }
+    v.into()
+}
+
+const fn bit(m: MatId) -> u64 {
+    if m.0 < 64 { 1u64 << m.0 } else { 0 }
+}
+
+pub(super) fn tick_key(seed: u64, tick: u32, salt: u64) -> u64 {
+    mix64(seed ^ mix64(u64::from(tick) ^ salt))
+}
+
+#[inline]
+pub(super) fn cell_rng(key: u64, x: u16, y: u16) -> u64 {
+    mix64(key ^ (u64::from(x) << 16 | u64::from(y)))
+}
+
+#[inline]
+fn roll(p: u16, r16: u64) -> bool {
+    p == u16::MAX || (r16 & 0xFFFF) < u64::from(p)
+}
+
+/// Value in `lo..=hi` (either order) from `r`.
+fn in_range(lo: u8, hi: u8, r: u64) -> u8 {
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let span = u64::from(hi - lo) + 1;
+    lo + (r % span) as u8 // < span <= 256
+}
+
+/// The neighbour of `(x, y)` in direction `d` (0 up, 1 right, 2 down, 3 left), if on the grid.
+#[inline]
+fn neighbour(x: u16, y: u16, d: u64, w: u16, h: u16) -> Option<(u16, u16)> {
+    match d & 3 {
+        0 => y.checked_sub(1).map(|y| (x, y)),
+        1 => (x + 1 < w).then_some((x + 1, y)),
+        2 => (y + 1 < h).then_some((x, y + 1)),
+        _ => x.checked_sub(1).map(|x| (x, y)),
+    }
+}
+
+/// What a flagged cell stands in for in reaction lookups.
+#[inline]
+fn stand_in(c: Cell, t: &Tables) -> Option<(MatId, CellFlags)> {
+    if c.flags.contains(CellFlags::BURNING) && t.flags.burning_as != MatId::AIR {
+        Some((t.flags.burning_as, CellFlags::BURNING))
+    } else if c.flags.contains(CellFlags::CHARGED) && t.flags.charged_as != MatId::AIR {
+        Some((t.flags.charged_as, CellFlags::CHARGED))
+    } else {
+        None
+    }
+}
+
+type Via = Option<(MatId, CellFlags)>;
+
+fn via_charged(v: Via) -> bool {
+    v.is_some_and(|(_, f)| f == CellFlags::CHARGED)
+}
+
+/// The rule for the pair, trying stand-ins first (tech §2.3, [`crate::FlagRules`]).
+fn lookup(t: &Tables, a: Cell, b: Cell) -> Option<(&ReactionRule, Via, Via)> {
+    let (sa, sb) = (stand_in(a, t), stand_in(b, t));
+    let r = &t.reactions;
+    if let (Some(x), Some(y)) = (sa, sb)
+        && let Some(rule) = r.get(x.0, y.0)
+    {
+        return Some((rule, sa, sb));
+    }
+    if let Some(x) = sa
+        && let Some(rule) = r.get(x.0, b.mat)
+    {
+        return Some((rule, sa, None));
+    }
+    if let Some(y) = sb
+        && let Some(rule) = r.get(a.mat, y.0)
+    {
+        return Some((rule, None, sb));
+    }
+    r.get(a.mat, b.mat).map(|rule| (rule, None, None))
+}
+
+impl Sim {
+    #[inline]
+    fn idx(&self, x: u16, y: u16) -> usize {
+        usize::from(y) * usize::from(self.state.w) + usize::from(x)
+    }
+
+    #[inline]
+    fn chunk_of(&self, x: u16, y: u16) -> usize {
+        usize::from(y / CHUNK) * usize::from(self.cw) + usize::from(x / CHUNK)
+    }
+
+    #[inline]
+    fn info(&self, m: MatId) -> MatInfo {
+        self.mats[usize::from(m.0)]
+    }
+
+    /// A fresh cell of `mat`: `aux` initialised by its role, shade from `r`.
+    pub(super) fn new_cell(&self, mat: MatId, r: u64) -> Cell {
+        let r = mix64(r ^ SALT_NEW);
+        let aux = match self.info(mat).aux {
+            AuxRole::Lifetime { min, max, .. } => in_range(min, max, r >> 8).max(1),
+            AuxRole::Budget(n) => n,
+            AuxRole::None | AuxRole::Decay { .. } => 0,
+        };
+        Cell {
+            mat,
+            aux,
+            flags: CellFlags::empty(),
+            shade: (r & 3) as u8,
+        }
+    }
+
+    /// Marks every cell dirty for the next tick (after `new`).
+    pub(super) fn wake_all(&mut self) {
+        let (w, h) = (self.state.w, self.state.h);
+        for (ci, sp) in self.state.awake.iter_mut().enumerate() {
+            let ci = ci as u16; // at most 32 × 18 chunks
+            let (bx, by) = ((ci % self.cw) * CHUNK, (ci / self.cw) * CHUNK);
+            let x1 = (w - bx).min(CHUNK) - 1;
+            let y1 = (h - by).min(CHUNK) - 1;
+            *sp = Span {
+                x0: 0,
+                y0: 0,
+                x1: x1 as u8,
+                y1: y1 as u8,
+            };
+        }
+    }
+
+    /// Marks the cells `x0..=x1 × y0..=y1` (on the grid) dirty for the next tick.
+    #[inline]
+    fn wake_rect(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {
+        for cy in (y0 / CHUNK)..=(y1 / CHUNK) {
+            for cx in (x0 / CHUNK)..=(x1 / CHUNK) {
+                let (bx, by) = (cx * CHUNK, cy * CHUNK);
+                let ci = usize::from(cy) * usize::from(self.cw) + usize::from(cx);
+                self.state.awake[ci].include(
+                    (x0.max(bx) - bx) as u8,
+                    (y0.max(by) - by) as u8,
+                    (x1.min(bx + CHUNK - 1) - bx) as u8,
+                    (y1.min(by + CHUNK - 1) - by) as u8,
+                );
+            }
+        }
+    }
+
+    /// Marks `(x, y)` and its 8 neighbours dirty for the next tick.
+    #[inline]
+    fn wake(&mut self, x: u16, y: u16) {
+        let (lx, ly) = (x % CHUNK, y % CHUNK);
+        if (1..CHUNK - 1).contains(&lx) && (1..CHUNK - 1).contains(&ly) {
+            // Interior of one chunk (and so of the grid): one rectangle, no clipping.
+            let ci = self.chunk_of(x, y);
+            let (lx, ly) = (lx as u8, ly as u8);
+            self.state.awake[ci].include(lx - 1, ly - 1, lx + 1, ly + 1);
+            return;
+        }
+        let (w, h) = (self.state.w, self.state.h);
+        self.wake_rect(
+            x.saturating_sub(1),
+            y.saturating_sub(1),
+            (x + 1).min(w - 1),
+            (y + 1).min(h - 1),
+        );
+    }
+
+    fn keep_awake(&mut self, x: u16, y: u16) {
+        self.wake_rect(x, y, x, y);
+    }
+
+    /// Whether the scan still reaches `(x, y)` this tick.
+    fn ahead(&self, x: u16, y: u16) -> bool {
+        let Some(p) = self.scan else {
+            return false;
+        };
+        let later = y < p.y || (y == p.y && if p.ltr { x > p.x } else { x < p.x });
+        later && self.cur[self.chunk_of(x, y)].contains((x % CHUNK) as u8, (y % CHUNK) as u8)
+    }
+
+    fn mark_changed(&mut self, x: u16, y: u16) {
+        let ci = self.chunk_of(x, y);
+        self.chunk_dirty[ci] = true;
+        self.render_dirty[ci] = true;
+    }
+
+    /// Writes `cell` at `(x, y)`, sets or clears `MOVED` by [`Sim::ahead`], and wakes the 3×3
+    /// neighbourhood.
+    fn put(&mut self, x: u16, y: u16, cell: Cell) {
+        self.put_quiet(x, y, cell);
+        self.wake(x, y);
+    }
+
+    /// Writes `cell` in place at the scan position (a timer tick): keeps only this cell awake.
+    fn set_here(&mut self, x: u16, y: u16, cell: Cell) {
+        let i = self.idx(x, y);
+        if self.state.cells[i] != cell {
+            self.state.cells[i] = cell;
+            self.mark_changed(x, y);
+        }
+        self.keep_awake(x, y);
+    }
+
+    /// Writes without waking; the caller wakes.
+    #[inline]
+    fn put_quiet(&mut self, x: u16, y: u16, mut cell: Cell) {
+        cell.flags.set(CellFlags::MOVED, self.ahead(x, y));
+        let i = self.idx(x, y);
+        if self.state.cells[i] != cell {
+            self.state.cells[i] = cell;
+            self.mark_changed(x, y);
+        }
+    }
+
+    /// Exchanges two cells at most `flow` apart in a row, or neighbours; wakes the union of
+    /// their neighbourhoods once.
+    fn swap(&mut self, x: u16, y: u16, nx: u16, ny: u16) {
+        let a = self.state.cells[self.idx(x, y)];
+        let b = self.state.cells[self.idx(nx, ny)];
+        self.put_quiet(nx, ny, a);
+        self.put_quiet(x, y, b);
+        let (w, h) = (self.state.w, self.state.h);
+        self.wake_rect(
+            x.min(nx).saturating_sub(1),
+            y.min(ny).saturating_sub(1),
+            (x.max(nx) + 1).min(w - 1),
+            (y.max(ny) + 1).min(h - 1),
+        );
+    }
+
+    // ---------------------------------------------------------------- automaton
+
+    /// Tech §2.6 step 5.
+    pub(super) fn ca_step(&mut self) {
+        let tables = self.tables.clone();
+        let t = &*tables;
+        self.cur.clear();
+        self.cur.extend_from_slice(&self.state.awake);
+        for sp in &mut self.state.awake {
+            *sp = Span::EMPTY;
+        }
+        self.stats.awake_chunks = self.cur.iter().filter(|s| !s.is_empty()).count() as u16;
+
+        let (h, cw) = (self.state.h, self.cw);
+        let ltr = self.state.tick & 1 == 0;
+        let key = tick_key(self.state.seed, self.state.tick, SALT_TICK);
+        for y in (0..h).rev() {
+            let (cy, ly) = (y / CHUNK, (y % CHUNK) as u8);
+            for k in 0..cw {
+                let cx = if ltr { k } else { cw - 1 - k };
+                let sp = self.cur[usize::from(cy) * usize::from(cw) + usize::from(cx)];
+                if sp.is_empty() || ly < sp.y0 || ly > sp.y1 {
+                    continue;
+                }
+                let bx = cx * CHUNK;
+                for j in 0..=(sp.x1 - sp.x0) {
+                    let lx = if ltr { sp.x0 + j } else { sp.x1 - j };
+                    let x = bx + u16::from(lx);
+                    self.scan = Some(ScanPos { x, y, ltr });
+                    self.update(t, key, x, y);
+                }
+            }
+        }
+        self.scan = None;
+    }
+
+    fn update(&mut self, t: &Tables, key: u64, x: u16, y: u16) {
+        let i = self.idx(x, y);
+        let c = self.state.cells[i];
+        if c.flags.contains(CellFlags::MOVED) {
+            self.state.cells[i].flags.remove(CellFlags::MOVED);
+            self.mark_changed(x, y);
+            return;
+        }
+        let info = self.info(c.mat);
+        let flagged = c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED);
+        if c.mat == MatId::AIR || (info.inert && !flagged) {
+            return;
+        }
+        let r = cell_rng(key, x, y);
+        let mut timer = false;
+
+        // 1. Timers.
+        match info.aux {
+            AuxRole::Lifetime { on_expire, .. } => {
+                if c.aux <= 1 {
+                    let fresh = self.new_cell(on_expire, r);
+                    self.put(x, y, fresh);
+                    return;
+                }
+                self.set_here(
+                    x,
+                    y,
+                    Cell {
+                        aux: c.aux - 1,
+                        ..c
+                    },
+                );
+                timer = true;
+            }
+            AuxRole::Decay { p, on_expire } => {
+                if roll(p, r >> 18) {
+                    let fresh = self.new_cell(on_expire, r);
+                    self.put(x, y, fresh);
+                    return;
+                }
+                timer = true;
+            }
+            AuxRole::None | AuxRole::Budget(_) => {}
+        }
+        let mut c = self.state.cells[i];
+        if c.flags.contains(CellFlags::BURNING) {
+            match info.burn {
+                Some(b) => {
+                    if c.aux <= 1 {
+                        let fresh = self.new_cell(b.becomes, r);
+                        self.put(x, y, fresh);
+                        return;
+                    }
+                    c.aux -= 1;
+                    self.set_here(x, y, c);
+                    self.burn_emit(t, b, x, y, r);
+                    timer = true;
+                }
+                None => {
+                    c.flags.remove(CellFlags::BURNING);
+                    self.set_here(x, y, c);
+                }
+            }
+        }
+        let mut c = self.state.cells[i];
+        if c.flags.contains(CellFlags::CHARGED) {
+            if c.aux <= 1 || !info.conductive {
+                c.flags.remove(CellFlags::CHARGED);
+                c.aux = 0;
+            } else {
+                c.aux -= 1;
+            }
+            self.set_here(x, y, c);
+            timer = true;
+        }
+
+        // 2. Reaction.
+        if self.react(t, x, y, r) {
+            return;
+        }
+
+        // 3. Movement.
+        let c = self.state.cells[i];
+        let moved = match info.phase {
+            Phase::Solid => false,
+            Phase::Powder => self.fall(c, x, y, r, false),
+            Phase::Liquid => self.fall(c, x, y, r, true),
+            Phase::Gas => self.rise(info, x, y, r),
+            Phase::Energy => info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, x, y, r),
+        };
+
+        // 4. Keep-awake.
+        if !moved && (timer || self.reactive_neighbour(t, x, y)) {
+            self.keep_awake(x, y);
+        }
+    }
+
+    /// A burning cell's flame and smoke.
+    fn burn_emit(&mut self, t: &Tables, b: Burn, x: u16, y: u16, r: u64) {
+        let r2 = mix64(r ^ SALT_BURN);
+        let (w, h) = (self.state.w, self.state.h);
+        if t.flags.burning_as != MatId::AIR && roll(b.flame_p, r2) {
+            let side = if (r2 >> 32) & 1 == 0 { 1 } else { 3 };
+            for d in [0, side, (side + 2) & 3] {
+                if let Some((nx, ny)) = neighbour(x, y, d, w, h)
+                    && self.state.cells[self.idx(nx, ny)].mat == MatId::AIR
+                {
+                    let fresh = self.new_cell(t.flags.burning_as, r2);
+                    self.put(nx, ny, fresh);
+                    break;
+                }
+            }
+        }
+        if let Some(smoke) = b.smoke
+            && roll(b.smoke_p, r2 >> 16)
+            && y > 0
+            && self.state.cells[self.idx(x, y - 1)].mat == MatId::AIR
+        {
+            let fresh = self.new_cell(smoke, r2 >> 8);
+            self.put(x, y - 1, fresh);
+        }
+    }
+
+    fn reactive_neighbour(&self, t: &Tables, x: u16, y: u16) -> bool {
+        let c = self.state.cells[self.idx(x, y)];
+        let mut mask = self.info(c.mat).row;
+        if let Some((s, _)) = stand_in(c, t) {
+            mask |= self.info(s).row;
+        }
+        if mask == 0 {
+            return false;
+        }
+        let (w, h) = (self.state.w, self.state.h);
+        (0..4).any(|d| {
+            neighbour(x, y, d, w, h).is_some_and(|(nx, ny)| {
+                let n = self.state.cells[self.idx(nx, ny)];
+                let bits = bit(n.mat) | stand_in(n, t).map_or(0, |(s, _)| bit(s));
+                mask & bits != 0
+            })
+        })
+    }
+
+    /// Samples one neighbour and applies its reaction. Returns whether the cell's material
+    /// changed (then the update stops).
+    fn react(&mut self, t: &Tables, x: u16, y: u16, r: u64) -> bool {
+        let (w, h) = (self.state.w, self.state.h);
+        let Some((nx, ny)) = neighbour(x, y, r, w, h) else {
+            return false;
+        };
+        let a = self.state.cells[self.idx(x, y)];
+        let b = self.state.cells[self.idx(nx, ny)];
+        // Fast path: no rule for any combination of the pair and its stand-ins.
+        let sa = stand_in(a, t).map_or(0, |(s, _)| self.info(s).row);
+        let sb = stand_in(b, t).map_or(0, |(s, _)| bit(s));
+        if (self.info(a.mat).row | sa) & (bit(b.mat) | sb) == 0 {
+            return false;
+        }
+        let Some((rule, av, bv)) = lookup(t, a, b) else {
+            return false;
+        };
+        if !roll(rule.p, r >> 2) {
+            return false;
+        }
+        let ra = mix64(r ^ 0xA);
+        let rb = mix64(r ^ 0xB);
+        let na = self.react_side(t, a, av, rule.a_becomes, rule.a_flag, rule.a_aux, ra);
+        let nb = self.react_side(t, b, bv, rule.b_becomes, rule.b_flag, rule.b_aux, rb);
+        if nb != b {
+            self.put(nx, ny, nb);
+        }
+        if na != a {
+            self.put(x, y, na);
+        }
+        for (k, s) in rule.spawn.iter().enumerate() {
+            let rs = mix64(r ^ SALT_SPAWN ^ k as u64);
+            if !roll(s.p, rs) {
+                continue;
+            }
+            let at = match s.at {
+                SpawnAt::Above => neighbour(x, y, 0, w, h),
+                SpawnAt::Below => neighbour(x, y, 2, w, h),
+                SpawnAt::Adjacent => (0..4)
+                    .filter_map(|d| neighbour(x, y, d, w, h))
+                    .find(|&(sx, sy)| self.state.cells[self.idx(sx, sy)].mat == MatId::AIR),
+            };
+            if let Some((sx, sy)) = at
+                && self.state.cells[self.idx(sx, sy)].mat == MatId::AIR
+            {
+                let fresh = self.new_cell(s.mat, rs >> 16);
+                self.put(sx, sy, fresh);
+            }
+        }
+        match rule.effect {
+            Some(ReactionEffect::Explode { blast } | ReactionEffect::FlashFill { blast }) => {
+                self.enqueue(Effect::Explode { x, y, blast });
+            }
+            // A charge never re-seeds a flood: only a real current source (an Electricity cell)
+            // conducts, or a charged pool would recharge itself forever.
+            Some(ReactionEffect::Conduct) if !via_charged(av) && !via_charged(bv) => {
+                let ok =
+                    |c: Cell| self.info(c.mat).conductive && !c.flags.contains(CellFlags::CHARGED);
+                if ok(na) {
+                    self.enqueue(Effect::Conduct { x, y });
+                } else if ok(nb) {
+                    self.enqueue(Effect::Conduct { x: nx, y: ny });
+                }
+            }
+            // Wizard effects (A3).
+            Some(ReactionEffect::Conduct | ReactionEffect::Warp | ReactionEffect::Polymorph)
+            | None => {}
+        }
+        if let Some(class) = rule.sfx {
+            self.stats.record(class, x);
+        }
+        na.mat != a.mat
+    }
+
+    /// One side of a fired reaction: the cell it leaves behind.
+    #[allow(clippy::too_many_arguments)]
+    fn react_side(
+        &self,
+        t: &Tables,
+        c: Cell,
+        via: Via,
+        becomes: Option<MatId>,
+        flag: Option<FlagOp>,
+        aux: i8,
+        r: u64,
+    ) -> Cell {
+        let mut c = c;
+        match (becomes, via) {
+            (Some(m), Some((stand, fl))) => {
+                let doused =
+                    fl != CellFlags::BURNING || self.info(c.mat).burn.is_some_and(|b| b.dousable);
+                if m != stand && doused {
+                    c.flags.remove(fl);
+                    c.aux = 0;
+                }
+            }
+            (Some(m), None) => c = self.new_cell(m, r),
+            (None, _) => {}
+        }
+        if let Some(op) = flag {
+            self.apply_flag(t, &mut c, op, r);
+        }
+        if via.is_none() && aux != 0 {
+            c.aux = (i16::from(c.aux) + i16::from(aux)).clamp(0, 255) as u8;
+            if let AuxRole::Budget(_) = self.info(c.mat).aux
+                && c.aux == 0
+            {
+                c = self.new_cell(MatId::AIR, r);
+            }
+        }
+        c
+    }
+
+    fn apply_flag(&self, t: &Tables, c: &mut Cell, op: FlagOp, r: u64) {
+        let info = self.info(c.mat);
+        match op {
+            FlagOp::Set(f) => {
+                if f.contains(CellFlags::BURNING)
+                    && !c.flags.contains(CellFlags::BURNING)
+                    && let Some(b) = info.burn
+                {
+                    c.flags.insert(CellFlags::BURNING);
+                    c.aux = in_range(b.ticks_min, b.ticks_max, r >> 24).max(2);
+                }
+                if f.contains(CellFlags::CHARGED) && info.conductive {
+                    c.flags.insert(CellFlags::CHARGED);
+                    c.aux = t.flags.charge_ticks.max(1);
+                }
+                c.flags.insert(f & CellFlags::DECAL);
+            }
+            FlagOp::Clear(f) => {
+                if c.flags
+                    .intersects(f & (CellFlags::BURNING | CellFlags::CHARGED))
+                {
+                    c.aux = 0;
+                }
+                c.flags
+                    .remove(f & (CellFlags::BURNING | CellFlags::CHARGED | CellFlags::DECAL));
+            }
+        }
+    }
+
+    /// Whether a powder or liquid `mover` may swap into `(x, y)`.
+    fn displaces(&self, mover: Cell, x: u16, y: u16) -> bool {
+        let tc = self.state.cells[self.idx(x, y)];
+        if tc.mat == MatId::AIR {
+            return true;
+        }
+        let ti = self.info(tc.mat);
+        matches!(ti.phase, Phase::Liquid | Phase::Gas | Phase::Energy)
+            && ti.density < self.info(mover.mat).density
+    }
+
+    fn delete(&mut self, x: u16, y: u16, r: u64) {
+        let air = self.new_cell(MatId::AIR, r);
+        self.put(x, y, air);
+    }
+
+    /// Powders and liquids: down, then diagonally down, then (liquids) sideways.
+    fn fall(&mut self, c: Cell, x: u16, y: u16, r: u64, liquid: bool) -> bool {
+        let (w, h) = (self.state.w, self.state.h);
+        if y + 1 == h {
+            self.delete(x, y, r);
+            return true;
+        }
+        if self.displaces(c, x, y + 1) {
+            self.swap(x, y, x, y + 1);
+            return true;
+        }
+        let first: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
+        for s in [first, -first] {
+            let nx = i32::from(x) + s;
+            if nx < 0 || nx >= i32::from(w) {
+                continue;
+            }
+            let nx = nx as u16;
+            if self.displaces(c, nx, y + 1) && self.displaces(c, nx, y) {
+                self.swap(x, y, nx, y + 1);
+                return true;
+            }
+        }
+        if !liquid {
+            return false;
+        }
+        let info = self.info(c.mat);
+        let first = self.drift(info, first, r);
+        for s in [first, -first] {
+            let mut best: Option<u16> = None;
+            for k in 1..=i32::from(info.flow) {
+                let nx = i32::from(x) + s * k;
+                if nx < 0 || nx >= i32::from(w) {
+                    // Flowed over the side edge into the abyss.
+                    if best.is_none() && k == 1 {
+                        self.delete(x, y, r);
+                        return true;
+                    }
+                    break;
+                }
+                let nx = nx as u16;
+                if !self.displaces(c, nx, y) {
+                    break;
+                }
+                best = Some(nx);
+                if self.displaces(c, nx, y + 1) {
+                    break;
+                }
+            }
+            if let Some(nx) = best {
+                self.swap(x, y, nx, y);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The preferred horizontal direction: wind for materials that feel it, else `fallback`.
+    fn drift(&self, info: MatInfo, fallback: i32, r: u64) -> i32 {
+        let wind = i32::from(self.state.wind);
+        if info.wind > 0 && wind != 0 {
+            // |wind| % × wind response / 255, as a 16-bit threshold.
+            let p = wind.unsigned_abs() * u32::from(info.wind) * 65_536 / (100 * 255);
+            if ((r >> 34) & 0xFFFF) < u64::from(p) {
+                return wind.signum();
+            }
+        }
+        fallback
+    }
+
+    /// Gases and flames: up (drifting), then sideways; into `Air` only.
+    fn rise(&mut self, info: MatInfo, x: u16, y: u16, r: u64) -> bool {
+        let w = self.state.w;
+        let side: i32 = if (r >> 50) & 1 == 0 { -1 } else { 1 };
+        let dx = match self.drift(info, 0, r) {
+            0 => [-1, 0, 1][((r >> 52) % 3) as usize],
+            d => d,
+        };
+        let mut tries: [(i32, i32); 4] = [(dx, -1), (0, -1), (dx, 0), (0, 0)];
+        if dx == 0 {
+            tries[1] = (side, -1);
+            tries[2] = (side, 0);
+            tries[3] = (-side, 0);
+        } else {
+            tries[3] = (-dx, 0);
+        }
+        // Flames only lick upward; gases also spread along ceilings.
+        let n = if info.phase == Phase::Energy { 2 } else { 4 };
+        for &(ddx, ddy) in &tries[..n] {
+            if ddx == 0 && ddy == 0 {
+                continue;
+            }
+            let nx = i32::from(x) + ddx;
+            let ny = i32::from(y) + ddy;
+            if ny < 0 {
+                continue;
+            }
+            if nx < 0 || nx >= i32::from(w) {
+                self.delete(x, y, r);
+                return true;
+            }
+            let (nx, ny) = (nx as u16, ny as u16);
+            if self.state.cells[self.idx(nx, ny)].mat == MatId::AIR {
+                self.swap(x, y, nx, ny);
+                return true;
+            }
+        }
+        false
+    }
+
+    // ---------------------------------------------------------------- effects
+
+    fn enqueue(&mut self, e: Effect) {
+        if self.state.effects.len() < EFFECT_QUEUE_CAP {
+            self.state.effects.push_back(e);
+        }
+    }
+
+    /// Tech §2.6 step 4: up to [`EFFECTS_PER_TICK`] effects, first-in first-out.
+    pub(super) fn run_effects(&mut self, out: &mut Vec<SimEvent>) {
+        let tables = self.tables.clone();
+        for _ in 0..EFFECTS_PER_TICK {
+            let Some(e) = self.state.effects.pop_front() else {
+                break;
+            };
+            match e {
+                Effect::Explode { x, y, blast } => self.explode(&tables, x, y, blast, out),
+                Effect::Conduct { x, y } => self.conduct(&tables, x, y),
+            }
+        }
+    }
+
+    /// Carves a crater: every cell within the radius whose hardness is at most the blast's power
+    /// (and below 255) is destroyed. Explosive cells and one in eight others flash into
+    /// [`crate::FlagRules::burning_as`], which carries chain detonation; the rim may leave debris.
+    fn explode(&mut self, t: &Tables, x: u16, y: u16, blast: u8, out: &mut Vec<SimEvent>) {
+        let Some(b) = t.blasts.get(usize::from(blast)) else {
+            return;
+        };
+        let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
+        let rad = i32::from(b.radius.min(BLAST_RADIUS_CAP));
+        let (r2, inner) = (rad * rad, (rad - 1) * (rad - 1));
+        let key = tick_key(self.state.seed, self.state.tick, SALT_BLAST);
+        for dy in -rad..=rad {
+            let yy = i32::from(y) + dy;
+            if yy < 0 || yy >= h {
+                continue;
+            }
+            for dx in -rad..=rad {
+                let xx = i32::from(x) + dx;
+                let d2 = dx * dx + dy * dy;
+                if xx < 0 || xx >= w || d2 > r2 {
+                    continue;
+                }
+                let (xx, yy) = (xx as u16, yy as u16);
+                let c = self.state.cells[self.idx(xx, yy)];
+                let info = self.info(c.mat);
+                if c.mat == MatId::AIR || info.hardness == u8::MAX || info.hardness > b.power {
+                    continue;
+                }
+                let rr = cell_rng(key, xx, yy);
+                let mat = if info.explosive || rr.is_multiple_of(8) {
+                    t.flags.burning_as
+                } else if d2 > inner && (rr >> 8) & 1 == 0 {
+                    b.debris.unwrap_or(MatId::AIR)
+                } else {
+                    MatId::AIR
+                };
+                let fresh = self.new_cell(mat, rr);
+                self.put(xx, yy, fresh);
+            }
+        }
+        out.push(SimEvent::Explosion {
+            at: Px {
+                x: i32::from(x),
+                y: i32::from(y),
+            },
+            radius: b.radius,
+        });
+    }
+
+    /// Floods `CHARGED` through connected conductive cells from `(x, y)`, within
+    /// [`CONDUCT_RADIUS`] and [`FLOOD_CAP`] cells, breadth first in a fixed neighbour order.
+    fn conduct(&mut self, t: &Tables, x: u16, y: u16) {
+        let (w, h) = (self.state.w, self.state.h);
+        if x >= w || y >= h {
+            return;
+        }
+        let charge = t.flags.charge_ticks.max(1);
+        let ok = |s: &Sim, cx: u16, cy: u16| {
+            let c = s.state.cells[s.idx(cx, cy)];
+            s.info(c.mat).conductive && !c.flags.contains(CellFlags::CHARGED)
+        };
+        if !ok(self, x, y) {
+            return;
+        }
+        let mut queue = core::mem::take(&mut self.flood);
+        queue.clear();
+        let charge_at = |s: &mut Sim, cx: u16, cy: u16, q: &mut Vec<(u16, u16)>| {
+            let mut c = s.state.cells[s.idx(cx, cy)];
+            c.flags.insert(CellFlags::CHARGED);
+            c.aux = charge;
+            s.put(cx, cy, c);
+            q.push((cx, cy));
+        };
+        charge_at(self, x, y, &mut queue);
+        let mut head = 0;
+        'flood: while head < queue.len() {
+            let (cx, cy) = queue[head];
+            head += 1;
+            for d in 0..4 {
+                let Some((nx, ny)) = neighbour(cx, cy, d, w, h) else {
+                    continue;
+                };
+                let (dx, dy) = (i32::from(nx) - i32::from(x), i32::from(ny) - i32::from(y));
+                if dx * dx + dy * dy > CONDUCT_RADIUS * CONDUCT_RADIUS || !ok(self, nx, ny) {
+                    continue;
+                }
+                if queue.len() >= FLOOD_CAP {
+                    break 'flood;
+                }
+                charge_at(self, nx, ny, &mut queue);
+            }
+        }
+        self.flood = queue;
+    }
+
+    // ---------------------------------------------------------------- INV-4
+
+    pub(super) fn cell_violation(&self, c: Cell) -> Option<&'static str> {
+        let info = self.info(c.mat);
+        if !info.valid {
+            return Some("unknown material");
+        }
+        if c.flags.contains(CellFlags::MOVED) {
+            return Some("MOVED set between ticks");
+        }
+        if c.flags.contains(CellFlags::BURNING) {
+            let Some(b) = info.burn else {
+                return Some("BURNING on a material without burn properties");
+            };
+            if c.aux == 0 || c.aux > b.ticks_min.max(b.ticks_max) {
+                return Some("burn timer out of range");
+            }
+            return None;
+        }
+        if c.flags.contains(CellFlags::CHARGED) {
+            if !info.conductive {
+                return Some("CHARGED on a non-conductive material");
+            }
+            if c.aux == 0 || c.aux > self.tables.flags.charge_ticks.max(1) {
+                return Some("charge timer out of range");
+            }
+            return None;
+        }
+        let ok = match info.aux {
+            AuxRole::None | AuxRole::Decay { .. } => c.aux == 0,
+            AuxRole::Lifetime { min, max, .. } => c.aux >= 1 && c.aux <= min.max(max),
+            AuxRole::Budget(n) => c.aux <= n,
+        };
+        (!ok).then_some("aux out of range for the material's role")
+    }
+}

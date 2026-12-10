@@ -1,0 +1,13 @@
+// Lava ignites the wood above it, but water standing on the wood keeps dousing it (the
+// BURNING stand-in: Water + Fire clears the flag and keeps the wood), so most of the wood
+// survives. Compare lava_burns_dry_wood.txt.
+seed 17
+B~~~~~~~~~~~~~~~~~~~B
+B~~~~~~~~~~~~~~~~~~~B
+BwwwwwwwwwwwwwwwwwwwB
+BLLLLLLLLLLLLLLLLLLLB
+B###################B
+BBBBBBBBBBBBBBBBBBBBB
+ticks 900
+expect count(Wood) >= 12
+expect count(Steam) + count(Water) >= 30

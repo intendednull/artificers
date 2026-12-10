@@ -9,7 +9,10 @@ publish.workspace = true
 
 [dependencies]
 proto.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
+net.workspace = true
+tokio = { workspace = true, features = [
+  "rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util", "fs",
+] }
 axum = { workspace = true, features = ["http1", "tokio", "ws"] }
 
 [lints.rust]

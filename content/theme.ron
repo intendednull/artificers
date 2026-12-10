@@ -1,0 +1,33 @@
+// UI theme tokens (UA §1.2 A, tech §11.1). The ui model never names a colour; the bevy_ui view
+// reads these.
+Theme(
+  colors: [
+    ("noir.void",         "#090A0F"),
+    ("noir.slate_bg",     "#12151E"),
+    ("noir.slate_panel",  "#1A1E2B"),
+    ("noir.ink_border",   "#2B3042"),
+    ("noir.brass",        "#B89352"),
+    ("noir.brass_bright", "#E4C07A"),
+    ("noir.parchment",    "#E6DEC8"),
+    ("noir.ash_text",     "#8F95A8"),
+    ("noir.crimson_wax",  "#C93636"),
+    ("noir.sigil_cyan",   "#46E0D8"),
+    ("noir.acid_ok",      "#84E84B"),
+    ("noir.amber_warn",   "#F0A53A"),
+  ],
+  fonts: (
+    header: "fonts/header.ttf",   // TUNE(neon) pixel header font not chosen yet
+    body: "fonts/body.ttf",       // TUNE(neon)
+    size: 8,                      // TUNE(neon) logical px
+  ),
+  frames: [
+    // TUNE(neon): frame styles are B1 defaults built from the UA token usage notes.
+    Frame(name: "panel",        fill: "noir.slate_bg",    border: "noir.ink_border",   border_px: 1, slice: 4),
+    Frame(name: "card",         fill: "noir.slate_panel", border: "noir.ink_border",   border_px: 1, slice: 4),
+    Frame(name: "tab_active",   fill: "noir.slate_panel", border: "noir.brass",        border_px: 1, slice: 4),
+    Frame(name: "focus",        fill: "noir.slate_panel", border: "noir.brass_bright", border_px: 1, slice: 4),
+    Frame(name: "danger",       fill: "noir.slate_panel", border: "noir.crimson_wax",  border_px: 1, slice: 4),
+    Frame(name: "modal_scrim",  fill: "noir.void",        border: "noir.void",         border_px: 0, slice: 0),
+  ],
+  spacing: [0, 2, 4, 8, 12, 16, 24],   // TUNE(neon)
+)

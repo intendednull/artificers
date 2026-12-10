@@ -15,12 +15,16 @@ PM-maintained. Newest state at the top of each section.
 
 | Unit | Agent id | Worktree / branch |
 | :--- | :--- | :--- |
-| A1 sim grid + CA | `55340b0a-0011-444b-bdf5-39ee8d3be1ef` | `../spellpaint-a1` / `a1-sim-ca` |
-| B1 content + RON | `752fcbb9-84b3-43f7-884e-85173903bb0b` | `../spellpaint-b1` / `b1-content` |
+| A1 sim grid + CA | `55340b0a-0011-444b-bdf5-39ee8d3be1ef` | **merged 24e70f5** (handoff: `docs/handoff/a1-sim-ca.md`) |
+| B1 content + RON | `752fcbb9-84b3-43f7-884e-85173903bb0b` | **merged 2a67994** (handoff: `docs/handoff/b1-content.md`) |
 | C1 render spike | `48e2c6b2-9c13-4a23-a9e7-4c2979088300` | `../spellpaint-c1` / `c1-render-spike` |
 | D1 UI model + headless walker | `f16168fa-5015-4e61-86b2-06a5164d974d` | `../spellpaint-d1` / `d1-ui-model` |
-| F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | `../spellpaint-f1` / `f1-netcode` |
-| G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | `../spellpaint-g1` / `g1-audio` |
+| F1 RoomCore + Lockstep | `2d592e33-af78-4955-a2cb-56f090bfa0ee` | **merged cc551d4** (handoff: `docs/handoff/f1-netcode.md`) |
+| A2 wizards + turn machine | `1d25b8d5-3913-45f1-97d6-f39b0868d365` | `../spellpaint-a2` / `a2-wizards-turns` |
+| F2 session + WebSocket + relay | `6d39ab06-4c2b-4a12-b5e1-a01eba6f4ff2` | `../spellpaint-f2` / `f2-transport-relay` |
+| B2 UGC codecs + resolve + starter maps | `64f907db-bd91-49c9-be12-8ddc747c9a02` | `../spellpaint-b2` / `b2-ugc-codecs` |
+| G1b audio.ron director data | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | `../spellpaint-g1b` / `g1b-audio-director-data` |
+| G1 audio director | `2c772648-9d17-443a-a4eb-91b2cfb4b760` | **merged** |
 
 All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fable ruling → `main` → tracks merge `main`.
 
@@ -53,6 +57,26 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   reaction lookups, nor how a burning solid burns out and what it leaves.
 - **A2:** read views for wizards, bodies, turn state (render, agent, HUD consume them);
   sandbox-only inputs (live paint, spawn dummy, infinite mana).
+- **A2 (obligations from Fable's F1 rulings):** start turn order from `sim::first_seat(seed, seats)`;
+  `Sim::remove_seat` must be legal at any tick (Ctl entries apply where the log reader meets them).
+- **Neon tuning note:** `Burn.ticks_max` is `u8` (≤ 4.25 s per cell); long smoulder must come from
+  spread. Additive fix if too short: a per-tick decrement chance like `Decay.p`.
+- **G1 follow-ups:** fill `director:` in `content/audio.ron` once B1 lands (data ready in
+  `crates/audio/tests/fixtures/audio.ron`), then point the fixture test at the real file.
+  (A2) footsteps by material / hover hiss need per-tick wizard state in a SimEvent or stat.
+  (A3/G2) cast sounds layer by Delivery module: client looks up the spellbook, or `SimEvent::Cast`
+  gains `delivery`. (G2/D1) wire the director into the client and into the UI walker via NullBackend.
+  (Neon) zoom attenuation curve; whether Draw gets its own music (now plays Defeat).
+- **E1 (from Fable):** wizards are digits `1`–`6` in LLM maps; Slime `l` and Ice `i` are easy to misread
+  in transcripts. If it causes trouble, change Slime's glyph (one data line + fixtures).
+- **G2 (Neon ruling):** zoom attenuation: 0 dB at viewport_w ≤ 512 px, linear to −4 dB (~630‰) at
+  ≥ 1024 px; off-screen horizontal rolloff to −6 dB beyond 1.0× viewport width from centre, never muted.
+  Draw keeps Defeat music in Phase 1.
+- **Neon rulings (2026-12-10):** burning Oil → Smoke (OilVapor reserved for Phase 2 indirect heating);
+  Acid contact 4 HP/s (CD "per tick" = periodic tick, not sim tick; same for Choking 6 HP/s);
+  Burn.ticks_max u8 approved for Phase 1; 83 TUNE defaults accepted as Phase 1 baselines.
+- **G2:** wire `SimEvent::Footstep{wizard, mat, at}` / `Landed` and `TickStats.hover` (A2 contract 6c6783b)
+  to footstep-by-material and hover-hiss patches.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).

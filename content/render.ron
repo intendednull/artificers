@@ -1,0 +1,26 @@
+// Shading and post constants (UA §1.3, tech §11.1). Uniforms of the world, light and post passes.
+// Material colours live in materials.ron `render:` blocks.
+Render(
+  top_rim_pct: 18,              // exposed top edge, +18 %, 1 px
+  under_shadow_pct: 22,         // exposed bottom edge, -22 %, 1 px
+  inner_occlusion_depth: 3,     // solids >= 3 px deep
+  inner_occlusion_pct: 10,      //   darken -10 %
+  wet_sheen_with: [Water, Oil],
+  wet_sheen_pct: 12,            // TUNE(neon) "subtle glossy highlight"
+  bloom_downsample: 4,          // 1/4 res, 128 x 72
+  bloom_blur_passes: 2,         // 2-pass separable Gaussian
+  bloom_radius: 3.0,            // TUNE(neon) px in the emissive buffer
+  bloom_strength: 0.8,          // TUNE(neon)
+  flicker_hz: (6.0, 12.0),
+  vignette_pct: 18,
+  grain_pct: 6,                 // TUNE(neon) when the Settings toggle is on
+  player_colors: ["#46E0D8", "#F0A53A", "#E85D75", "#A6E854", "#C084FC", "#F8FAFC"],
+  outline_px: 1,
+  rain: (
+    density: 40,                // TUNE(neon) drops per 100 columns per second
+    speed: 220.0,               // TUNE(neon) px/s
+    angle_deg: 12.0,            // TUNE(neon) "diagonal rain"
+    color: "#8F95A8",           // TUNE(neon) (noir.ash_text)
+    alpha_pct: 35,              // TUNE(neon)
+  ),
+)
