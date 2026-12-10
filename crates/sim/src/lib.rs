@@ -54,7 +54,8 @@ pub use spellbook::{
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, Tables};
 pub use view::{
-    BodyKind, BodyView, Facing, STATUS_KINDS, TurnView, WIZARD_H, WIZARD_W, WizardView,
+    BodyKind, BodyView, Facing, PreviewHit, PreviewImpact, STATUS_KINDS, ShotPreview, TurnView,
+    WIZARD_H, WIZARD_W, WizardView,
 };
 
 use serde::{Deserialize, Serialize};
@@ -62,7 +63,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 3;
+pub const SIM_VERSION: u32 = 4;
 
 /// Pixels a grounded wizard walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

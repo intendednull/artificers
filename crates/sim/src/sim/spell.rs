@@ -1,0 +1,1757 @@
+//! The spell compiler and runtime (tech §3.4, CD §3.3): wands compile to a cast tree
+//! (`Cast := Modifier* Delivery (Trigger Cast)?`, at most 3 casts deep), casts instantiate
+//! bodies, bodies fly, and triggers instantiate the next cast where they fire.
+//!
+//! **Compile.** [`compile`] turns a wand into up to three [`Node`]s, one per cast. A node holds
+//! the delivery's stats with the stat modifiers before it applied, its behaviour modifiers, and
+//! the trigger after it (which fires node `stage + 1`). It is recompiled from the spellbook when
+//! a trigger fires, so a body carries only its own node and `(book, wand, stage)`.
+//!
+//! **Bodies.** [`Sim::advance`] moves one flying body one tick against a read-only world and
+//! returns what happened plus the grid writes it wants (trail cells, dug cells, ignitions). The
+//! tick pipeline applies those writes; [`Sim::preview_shot`] discards them. Both run the same
+//! function, so the aim preview cannot drift from the real flight (Fable's ruling).
+//!
+//! **Bounded work.** At most 3 casts per wand, 3 copies per cast (27 bodies), 256 bodies, 12 px
+//! of sweep per body per tick, fixed caps on every cell write (trail, brush, flask, drill,
+//! cryo), at most two `Conduct` effects per arc.
+
+use serde::{Deserialize, Serialize};
+
+use super::Sim;
+use super::actors::{GRAVITY, MAX_BODIES, MAX_SPEED, NO_SEAT, Wizard, clamp_speed};
+use super::ca::{Effect, cell_rng, scaled_radius, tick_key};
+use super::status;
+use crate::tables::{
+    Behaviour, DeliveryKind, FlagOp, MatTags, ModuleKind, StatMod, StatusKind, TriggerKind,
+};
+use crate::trig::{Q14, cos, isqrt, sin};
+use crate::{
+    Angle, BodyId, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, PreviewHit, PreviewImpact,
+    Px, RejectReason, ShotPreview, SimEvent, Spellbook, Tables, WizardId,
+};
+
+// ------------------------------------------------------------------------ tuning (TUNE(neon))
+
+/// Direct-hit soft cap per cast (CD §3.2: "~40–45 HP"), split across copies.
+const DIRECT_CAP: u16 = 45;
+/// Launch power of a cast fired by a trigger, percent of its module speed.
+const TRIGGER_POWER: u8 = 60;
+/// Airburst fires at the apex or after this many ticks of flight (CD §3.3: 1.2 s).
+const APEX_TICKS: u16 = 72;
+/// A projectile that has not hit anything after this many ticks detonates where it is.
+const BODY_LIFETIME: u16 = 600;
+/// Wind acceleration on a body at wind 100 % and `wind_pct` 100, Fx/tick².
+const WIND_ACCEL: i32 = 8;
+/// Fallback launch speeds when a module's `speed` is 0, Fx/tick.
+const BOLT_SPEED: Fx = 9 * 256;
+const LOB_SPEED: Fx = 6 * 256;
+/// Direct-hit knockback for projectiles without a blast, Fx/tick.
+const HIT_IMPULSE: Fx = 256;
+/// Lightning Arc knockback, Fx/tick ("high shock knockback"); Wet targets take 3/2.
+const ARC_IMPULSE: Fx = 3 * 256;
+/// Wet chaining: an arc that hits a Wet wizard jumps to the nearest other wizard this close.
+const ARC_CHAIN_PX: i32 = 60;
+const ARC_CHAIN_HOPS: usize = 2;
+/// Homing Drift steering, Fx/tick² ("gently curves").
+const HOMING_ACCEL: Fx = 40;
+/// Cells a spark bolt may set alight in flight, and around its impact.
+const SPARKS: u8 = 3;
+/// Material Trail: cells per tick and per body.
+const TRAIL_PER_TICK: usize = 4;
+const TRAIL_MAX: u16 = 160;
+/// Material Brush: stream length in ticks (CD §3.3: 0.7 s), start distance from the caster's
+/// centre in px. The stream is two cells thick, so its line is `cells / 2` px long.
+const BRUSH_TICKS: u8 = 42;
+const BRUSH_START: i32 = 7;
+/// Tunnel Drill: tunnel width in px (CD §3.3) and the hardest material it bores.
+const DRILL_WIDTH: i32 = 14;
+const DRILL_POWER: u8 = 120;
+/// Rune Mine: in Sandbox (no turns) a stuck mine arms after this many ticks.
+const MINE_ARM_TICKS: u16 = 60;
+/// Cryo freezes and chills within this radius, or the blast's crater if larger.
+const CRYO_RADIUS: u16 = 10;
+/// Flask and brush cells spread at most this far from their point (Chebyshev rings).
+const RELEASE_RADIUS: i32 = 16;
+/// rng salt for spell cell writes.
+const SALT_SPELL: u64 = 0x5350_454C_4C00_0000;
+
+// ------------------------------------------------------------------------ compiled casts
+
+/// One compiled cast (a delivery with its modifiers and the trigger after it). Not authored:
+/// derived from a wand and the tables at cast time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Node {
+    pub module: u8,
+    pub kind: DeliveryKind,
+    /// The delivery's bound material (Flask, Brush).
+    pub mat: Option<MatId>,
+    pub speed: Fx,
+    pub gravity_pct: u16,
+    pub wind_pct: u16,
+    /// Direct damage per copy, after `DamagePct` and the soft cap.
+    pub damage: u16,
+    pub blast: Option<u8>,
+    pub impulse_pct: u16,
+    pub crater_pct: u16,
+    pub bounces: u8,
+    pub copies: u8,
+    pub spread: Angle,
+    pub cells: u16,
+    pub range: u16,
+    pub trail: Option<MatId>,
+    pub cryo: bool,
+    pub dig: bool,
+    /// Homing Drift radius in px; 0 = none.
+    pub homing: u16,
+    /// The trigger after this delivery; it fires the next node.
+    pub trigger: Option<TriggerKind>,
+}
+
+/// Compiles a wand into its cast tree, root first (tech §3.4). `None` if the wand breaks the
+/// grammar or names an unknown module (a validated spellbook never does).
+pub(super) fn compile(t: &Tables, wand: &[ModuleRef]) -> Option<Vec<Node>> {
+    let mut nodes: Vec<Node> = Vec::with_capacity(3);
+    let (mut dmg, mut imp, mut grav, mut crater, mut cells) =
+        (100u32, 100u32, 100u32, 100u32, 100u32);
+    let (mut bounces, mut copies, mut spread) = (0u8, 1u8, 0u16);
+    let (mut trail, mut cryo, mut dig, mut homing) = (None, false, false, 0u16);
+    let mut open = true; // before this cast's delivery
+    for mref in wand {
+        let m = t.modules.get(usize::from(mref.module))?;
+        match (m.kind, open) {
+            (ModuleKind::Modifier, true) => {
+                for md in &m.mods {
+                    match *md {
+                        StatMod::Copies(n) => copies = n.clamp(1, 3),
+                        StatMod::Spread(a) => spread = a,
+                        StatMod::DamagePct(p) => dmg = dmg * u32::from(p) / 100,
+                        StatMod::ImpulsePct(p) => imp = imp * u32::from(p) / 100,
+                        StatMod::GravityPct(p) => grav = grav * u32::from(p) / 100,
+                        StatMod::CraterPct(p) => crater = crater * u32::from(p) / 100,
+                        StatMod::Bounces(n) => bounces = bounces.saturating_add(n),
+                        StatMod::CellsPct(p) => cells = cells * u32::from(p) / 100,
+                    }
+                }
+                for b in &m.behaviours {
+                    match *b {
+                        Behaviour::Trail => trail = mref.material,
+                        Behaviour::Cryo => cryo = true,
+                        Behaviour::Dig => dig = true,
+                        Behaviour::Homing { radius } => homing = radius,
+                    }
+                }
+            }
+            (ModuleKind::Delivery(kind), true) => {
+                let s = m.stats;
+                let pct = |v: u32, p: u32| u16::try_from(v * p / 100).unwrap_or(u16::MAX);
+                let speed = match (s.speed, kind) {
+                    (v, _) if v > 0 => v,
+                    (_, DeliveryKind::Bolt) => BOLT_SPEED,
+                    _ => LOB_SPEED,
+                };
+                let cap = DIRECT_CAP / u16::from(copies);
+                nodes.push(Node {
+                    module: mref.module,
+                    kind,
+                    mat: mref.material,
+                    speed: speed.min(MAX_SPEED),
+                    gravity_pct: pct(u32::from(s.gravity_pct), grav),
+                    wind_pct: s.wind_pct,
+                    damage: pct(u32::from(s.damage), dmg).min(cap),
+                    blast: s.blast,
+                    impulse_pct: pct(100, imp),
+                    crater_pct: pct(100, crater),
+                    bounces: bounces.saturating_add(s.bounces),
+                    copies,
+                    spread,
+                    cells: pct(u32::from(s.cells), cells),
+                    range: s.range,
+                    trail,
+                    cryo,
+                    dig,
+                    homing,
+                    trigger: None,
+                });
+                open = false;
+            }
+            (ModuleKind::Trigger(k), false) => {
+                nodes.last_mut()?.trigger = Some(k);
+                (dmg, imp, grav, crater, cells) = (100, 100, 100, 100, 100);
+                (bounces, copies, spread) = (0, 1, 0);
+                (trail, cryo, dig, homing) = (None, false, false, 0);
+                open = true;
+            }
+            _ => return None,
+        }
+    }
+    if open || nodes.len() > 3 {
+        return None;
+    }
+    Some(nodes)
+}
+
+// ------------------------------------------------------------------------ bodies
+
+/// What a body is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Mode {
+    /// In flight (or resting while a Timed Fuse burns).
+    Fly,
+    /// A Rune Mine stuck to terrain.
+    Stuck,
+    /// A Material Brush stream; `left` ticks to go.
+    Brush { left: u8 },
+    /// A waiting point for a Timed Fuse after an instant delivery or a brush stream.
+    Marker,
+}
+
+/// A spell body (state).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Body {
+    pub id: u32,
+    pub owner: u8,
+    /// Whose spellbook (seat index, or `NO_SEAT` for the default book), which wand, which cast.
+    pub book: u8,
+    pub wand: u8,
+    pub stage: u8,
+    pub node: Node,
+    pub x: Fx,
+    pub y: Fx,
+    pub vx: Fx,
+    pub vy: Fx,
+    pub age: u16,
+    /// Bounces left.
+    pub bounces: u8,
+    /// Has bounced at least once (a Ricochet Sawblade may then hit its caster).
+    pub bounced: bool,
+    /// Has left the owner's hitbox; until then it cannot hit its owner.
+    pub armed: bool,
+    pub mode: Mode,
+    /// The turn it was cast in (Rune Mines arm once it is over).
+    pub turn: u32,
+    /// Spark bolt ignitions left.
+    pub sparks: u8,
+    /// Trail cells left.
+    pub trail_left: u16,
+    /// Direct damage dealt (resting fuse bodies, brushes hit once).
+    pub hit: bool,
+    /// Brush: origin (child streams; a root stream follows its caster) and direction (Q14),
+    /// line length so far in px and cells placed.
+    pub ox: i16,
+    pub oy: i16,
+    pub dx: i16,
+    pub dy: i16,
+    pub head: u16,
+    pub placed: u16,
+}
+
+impl Body {
+    /// Counts for quiescence: everything but a mine lying in wait (tech §3.5).
+    pub(super) fn live(&self) -> bool {
+        self.mode != Mode::Stuck
+    }
+
+    fn px(&self) -> (i32, i32) {
+        (self.x >> 8, self.y >> 8)
+    }
+}
+
+/// What one tick of flight did ([`Sim::advance`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Flying,
+    /// Left the grid (sides or bottom).
+    Gone,
+    /// Hit terrain at `at` (the blocking cell) or a wizard (index), last free pixel `free`.
+    Impact {
+        at: (i32, i32),
+        free: (i32, i32),
+        wizard: Option<usize>,
+    },
+    /// A body waiting on a Timed Fuse came to rest instead of detonating.
+    Settled {
+        wizard: Option<usize>,
+    },
+    /// A Rune Mine stuck to terrain.
+    Stuck,
+    /// Airburst: apex or flight cap.
+    Apex,
+    /// Timed Fuse ran out.
+    Fuse,
+    /// Lifetime cap.
+    Expired,
+}
+
+/// Grid writes a tick of flight asks for; applied by the pipeline, ignored by the preview.
+#[derive(Default)]
+pub(super) struct Writes {
+    pub dig: Vec<(i32, i32)>,
+    pub ignite: Vec<(i32, i32)>,
+    pub trail: Vec<(i32, i32)>,
+}
+
+impl Writes {
+    fn clear(&mut self) {
+        self.dig.clear();
+        self.ignite.clear();
+        self.trail.clear();
+    }
+}
+
+/// `(x, y)` rotated by `off` binary-angle units (y down, positive counter-clockwise on
+/// screen), Q14 vectors. Rotates by `|off|` and flips the sine, so a fan is exactly symmetric.
+fn rotate((x, y): (i32, i32), off: i32) -> (i32, i32) {
+    let a = u16::try_from(off.unsigned_abs()).unwrap_or(u16::MAX);
+    let (c, s) = (cos(a), sin(a) * off.signum());
+    ((x * c + y * s) / Q14, (-x * s + y * c) / Q14)
+}
+
+/// Unit direction (Q14) of `aim`.
+fn aim_dir(aim: Angle) -> (i32, i32) {
+    (cos(aim), -sin(aim))
+}
+
+/// `(x, y)` scaled to length `Q14`; straight down for a zero vector.
+fn normalise((x, y): (i32, i32)) -> (i32, i32) {
+    let len = isqrt((i64::from(x).pow(2) + i64::from(y).pow(2)) as u64);
+    match i32::try_from(len) {
+        Ok(l) if l > 0 => (x * Q14 / l, y * Q14 / l),
+        _ => (0, Q14),
+    }
+}
+
+/// Direction of copy `k` of `n` across `spread`.
+fn copy_dir(dir: (i32, i32), node: &Node, k: u8) -> (i32, i32) {
+    let n = node.copies.max(1);
+    if n == 1 {
+        return dir;
+    }
+    let off = i32::from(node.spread) * i32::from(k) / i32::from(n - 1) - i32::from(node.spread) / 2;
+    rotate(dir, off)
+}
+
+/// The copy whose path the preview follows: the centre one.
+fn lead_copy(node: &Node) -> u8 {
+    node.copies.max(1) / 2
+}
+
+/// Launch velocity for `dir` at `power` percent.
+fn launch_velocity(node: &Node, dir: (i32, i32), power: u8) -> (Fx, Fx) {
+    let speed = node.speed * i32::from(power.clamp(1, 100)) / 100;
+    (speed * dir.0 / Q14, speed * dir.1 / Q14)
+}
+
+/// Where a cast is fired from.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Origin {
+    pub owner: u8,
+    pub book: u8,
+    pub wand: u8,
+    /// Pixel position.
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Sim {
+    fn book(&self, book: u8) -> Option<&Spellbook> {
+        if book == NO_SEAT {
+            Some(&self.tables.default_spellbook)
+        } else {
+            self.state.books.get(usize::from(book))
+        }
+    }
+
+    /// The compiled cast `stage` of a wand, or `None` past its last trigger.
+    fn node_of(&self, book: u8, wand: u8, stage: u8) -> Option<Node> {
+        let b = self.book(book)?;
+        let w = b.wands.get(usize::from(wand))?;
+        compile(&self.tables, &w.0)?
+            .get(usize::from(stage))
+            .copied()
+    }
+
+    /// The root cast of wizard `w`'s wand (its seat's book, or the default for a dummy).
+    pub(super) fn root_node(&self, w: &Wizard, wand: u8) -> Option<Node> {
+        self.node_of(if w.seat == NO_SEAT { NO_SEAT } else { w.seat }, wand, 0)
+    }
+
+    fn info_tags(&self, m: MatId) -> MatTags {
+        self.tables.mat(m).map_or(MatTags::empty(), |p| p.tags)
+    }
+
+    fn on_grid(&self, x: i32, y: i32) -> bool {
+        x >= 0 && y >= 0 && x < i32::from(self.state.w) && y < i32::from(self.state.h)
+    }
+
+    /// A fresh flying body for copy `k` of `node`.
+    fn new_body(&self, o: &Origin, stage: u8, node: &Node, dir: (i32, i32), power: u8) -> Body {
+        let (vx, vy) = launch_velocity(node, dir, power);
+        let (dx, dy) = (
+            i16::try_from(dir.0).unwrap_or(0),
+            i16::try_from(dir.1).unwrap_or(0),
+        );
+        Body {
+            id: self.state.next_body,
+            owner: o.owner,
+            book: o.book,
+            wand: o.wand,
+            stage,
+            node: *node,
+            x: (o.x << 8) | 0x80,
+            y: (o.y << 8) | 0x80,
+            vx,
+            vy,
+            age: 0,
+            bounces: node.bounces,
+            bounced: false,
+            armed: false,
+            mode: Mode::Fly,
+            turn: self.state.turn.turn,
+            sparks: if node.kind == DeliveryKind::Bolt && !node.cryo {
+                SPARKS
+            } else {
+                0
+            },
+            trail_left: if node.trail.is_some() { TRAIL_MAX } else { 0 },
+            hit: false,
+            ox: i16::try_from(o.x).unwrap_or(0),
+            oy: i16::try_from(o.y).unwrap_or(0),
+            dx,
+            dy,
+            head: 0,
+            placed: 0,
+        }
+    }
+
+    fn push_body(&mut self, mut b: Body, out: &mut Vec<SimEvent>) -> bool {
+        if self.state.bodies.len() >= MAX_BODIES {
+            return false;
+        }
+        b.id = self.state.next_body;
+        self.state.next_body = self.state.next_body.wrapping_add(1);
+        out.push(SimEvent::BodySpawned {
+            body: BodyId(b.id),
+            at: Px {
+                x: b.x >> 8,
+                y: b.y >> 8,
+            },
+        });
+        self.state.bodies.push(b);
+        true
+    }
+
+    /// A fresh event id for an instant delivery (it has no body, but its spawn and impact
+    /// events pair up by id).
+    fn flash_id(&mut self) -> u32 {
+        let id = self.state.next_body;
+        self.state.next_body = self.state.next_body.wrapping_add(1);
+        id
+    }
+
+    /// Instantiates cast `stage` of the origin's wand: every copy along `dir` (Q14) at `power`.
+    pub(super) fn launch(
+        &mut self,
+        o: Origin,
+        stage: u8,
+        node: &Node,
+        dir: (i32, i32),
+        power: u8,
+        out: &mut Vec<SimEvent>,
+    ) {
+        for k in 0..node.copies.max(1) {
+            let d = copy_dir(dir, node, k);
+            match node.kind {
+                DeliveryKind::Arc => self.arc(&o, stage, node, d, out),
+                DeliveryKind::Drill => self.drill(&o, stage, node, d, out),
+                DeliveryKind::Brush => {
+                    let mut b = self.new_body(&o, stage, node, d, power);
+                    b.mode = Mode::Brush { left: BRUSH_TICKS };
+                    b.vx = 0;
+                    b.vy = 0;
+                    self.push_body(b, out);
+                }
+                _ => {
+                    let b = self.new_body(&o, stage, node, d, power);
+                    self.push_body(b, out);
+                }
+            }
+        }
+    }
+
+    /// The trigger of `node` fired at `(x, y)`: launches the next cast of the wand.
+    fn fire_child(&mut self, b: &Body, x: i32, y: i32, dir: (i32, i32), out: &mut Vec<SimEvent>) {
+        if b.node.trigger.is_none() {
+            return;
+        }
+        let stage = b.stage + 1;
+        let Some(child) = self.node_of(b.book, b.wand, stage) else {
+            return;
+        };
+        let o = Origin {
+            owner: b.owner,
+            book: b.book,
+            wand: b.wand,
+            x,
+            y,
+        };
+        self.launch(o, stage, &child, normalise(dir), TRIGGER_POWER, out);
+    }
+
+    // -------------------------------------------------------------------- flight (pure)
+
+    /// One tick of flight for a `Mode::Fly` body against the current, unchanged world: forces,
+    /// homing, then a pixel sweep with wizard hits, bounces, digging and the trigger clocks.
+    /// Grid writes it wants go to `wr`. Shared by the tick pipeline and [`Sim::preview_shot`].
+    pub(super) fn advance(&self, b: &mut Body, wr: &mut Writes) -> Step {
+        let n = &b.node;
+        b.age = b.age.saturating_add(1);
+        // Homing Drift: steer toward the nearest wizard in reach (the caster too, once clear).
+        if n.homing > 0 {
+            let (bx, by) = b.px();
+            let r = i32::from(n.homing);
+            let target = self
+                .state
+                .wizards
+                .iter()
+                .filter(|w| w.standing() && (b.armed || w.id != b.owner))
+                .map(|w| {
+                    let c = w.centre();
+                    let (dx, dy) = (c.x - bx, c.y - by);
+                    (dx * dx + dy * dy, dx, dy)
+                })
+                .filter(|&(d2, _, _)| d2 <= r * r)
+                .min_by_key(|&(d2, _, _)| d2);
+            if let Some((_, dx, dy)) = target {
+                let (ux, uy) = normalise((dx, dy));
+                b.vx = clamp_speed(b.vx + HOMING_ACCEL * ux / Q14);
+                b.vy = clamp_speed(b.vy + HOMING_ACCEL * uy / Q14);
+            }
+        }
+        let gravity = GRAVITY * i32::from(self.state.config.gravity.pct()) / 100;
+        let wind = i32::from(self.state.wind);
+        let vy0 = b.vy;
+        b.vy = clamp_speed(b.vy + gravity * i32::from(n.gravity_pct) / 100);
+        b.vx = clamp_speed(b.vx + WIND_ACCEL * wind * i32::from(n.wind_pct) / 10_000);
+
+        match n.trigger {
+            Some(TriggerKind::Apex) if (vy0 < 0 && b.vy >= 0) || b.age >= APEX_TICKS => {
+                return Step::Apex;
+            }
+            Some(TriggerKind::Timer { ticks }) if b.age >= ticks => return Step::Fuse,
+            _ => {}
+        }
+        if b.age >= BODY_LIFETIME {
+            return Step::Expired;
+        }
+
+        let waits = matches!(n.trigger, Some(TriggerKind::Timer { .. }));
+        let (x0, y0) = b.px();
+        let (nx, ny) = (b.x + b.vx, b.y + b.vy);
+        let (dx, dy) = ((nx >> 8) - x0, (ny >> 8) - y0);
+        let steps = dx.abs().max(dy.abs());
+        let (mut lx, mut ly) = (x0, y0);
+        let mut trail_budget = TRAIL_PER_TICK.min(usize::from(b.trail_left));
+        for k in 1..=steps {
+            let (cx, cy) = (x0 + dx * k / steps, y0 + dy * k / steps);
+            if cx < 0 || cx >= i32::from(self.state.w) || cy >= i32::from(self.state.h) {
+                return Step::Gone;
+            }
+            // Wizard hit test (ascending id). Mines fly through wizards.
+            if n.kind != DeliveryKind::Mine && !b.hit {
+                let can_hit_owner = if n.kind == DeliveryKind::Saw {
+                    b.bounced
+                } else {
+                    b.armed
+                };
+                let hit = self.state.wizards.iter().position(|w| {
+                    w.alive && (can_hit_owner || w.id != b.owner) && w.contains(cx, cy)
+                });
+                if let Some(wi) = hit {
+                    if waits {
+                        b.x = (lx << 8) | 0x80;
+                        b.y = (ly << 8) | 0x80;
+                        b.vx = 0;
+                        b.vy = 0;
+                        return Step::Settled { wizard: Some(wi) };
+                    }
+                    return Step::Impact {
+                        at: (cx, cy),
+                        free: (lx, ly),
+                        wizard: Some(wi),
+                    };
+                }
+            }
+            if !b.armed
+                && let Some(o) = self.state.wizards.iter().find(|w| w.id == b.owner)
+                && !o.contains(cx, cy)
+            {
+                b.armed = true;
+            }
+            if self.blocks(cx, cy) {
+                let mat = self.cell_mat(cx, cy).unwrap_or(MatId::AIR);
+                let soft = self.info_tags(mat).contains(MatTags::SOFT);
+                if soft && (n.dig || n.kind == DeliveryKind::Saw) {
+                    wr.dig.push((cx, cy));
+                    (lx, ly) = (cx, cy);
+                    continue;
+                }
+                let surface = self
+                    .tables
+                    .mat(mat)
+                    .and_then(|p| p.surface)
+                    .map_or(0, |s| s.bounce);
+                let free_bounce = surface > 0;
+                if free_bounce || b.bounces > 0 {
+                    if !free_bounce {
+                        b.bounces -= 1;
+                    }
+                    b.bounced = true;
+                    // Spark bolts mirror off reflective surfaces (CD: Crystal) at full speed.
+                    let rest = match (free_bounce, n.kind) {
+                        (true, DeliveryKind::Bolt) => 100,
+                        (true, _) => i32::from(surface).max(30),
+                        (false, _) => 75,
+                    };
+                    let hx = self.blocks(cx, ly);
+                    let hy = self.blocks(lx, cy);
+                    if hx || !hy {
+                        b.vx = -b.vx * rest / 100;
+                    }
+                    if hy || !hx {
+                        b.vy = -b.vy * rest / 100;
+                    }
+                    b.x = (lx << 8) | 0x80;
+                    b.y = (ly << 8) | 0x80;
+                    return Step::Flying;
+                }
+                if n.kind == DeliveryKind::Mine {
+                    b.x = (lx << 8) | 0x80;
+                    b.y = (ly << 8) | 0x80;
+                    b.vx = 0;
+                    b.vy = 0;
+                    return Step::Stuck;
+                }
+                if waits {
+                    b.x = (lx << 8) | 0x80;
+                    b.y = (ly << 8) | 0x80;
+                    b.vx = 0;
+                    b.vy = 0;
+                    return Step::Settled { wizard: None };
+                }
+                return Step::Impact {
+                    at: (cx, cy),
+                    free: (lx, ly),
+                    wizard: None,
+                };
+            }
+            // A spark bolt sets flammable liquids and gases alight as it passes (CD §3.3).
+            if b.sparks > 0
+                && let Some(m) = self.cell_mat(cx, cy)
+                && self.flammable_fluid(m)
+            {
+                b.sparks -= 1;
+                wr.ignite.push((cx, cy));
+            }
+            if trail_budget > 0 && self.cell_mat(lx, ly) == Some(MatId::AIR) && (lx, ly) != (x0, y0)
+            {
+                trail_budget -= 1;
+                b.trail_left -= 1;
+                wr.trail.push((lx, ly));
+            }
+            (lx, ly) = (cx, cy);
+        }
+        b.x = nx;
+        b.y = ny;
+        Step::Flying
+    }
+
+    /// A non-solid cell that fire reacts with: it burns, or it flashes (a fuel gas).
+    fn flammable_fluid(&self, m: MatId) -> bool {
+        let info = self.info(m);
+        m != MatId::AIR
+            && matches!(info.phase, Phase::Liquid | Phase::Gas)
+            && (info.burn.is_some()
+                || self
+                    .tables
+                    .reactions
+                    .get(m, self.tables.flags.burning_as)
+                    .is_some())
+    }
+
+    // -------------------------------------------------------------------- bodies (step 3)
+
+    /// Tech §2.6 step 3. `aim`: the active wizard's aim this tick, when interactive (a root
+    /// brush stream follows it).
+    pub(super) fn step_bodies(&mut self, aim: Option<(u8, Angle)>, out: &mut Vec<SimEvent>) {
+        let first_new = self.state.next_body;
+        let mut wr = Writes::default();
+        let mut i = 0;
+        while i < self.state.bodies.len() {
+            let mut b = self.state.bodies[i];
+            // Bodies spawned this tick (trigger payloads) first move next tick.
+            if b.id >= first_new {
+                i += 1;
+                continue;
+            }
+            let keep = match b.mode {
+                Mode::Fly => {
+                    wr.clear();
+                    let step = self.advance(&mut b, &mut wr);
+                    self.apply_writes(&b, &wr);
+                    self.after_step(&mut b, step, out)
+                }
+                Mode::Stuck => self.step_mine(&mut b, out),
+                Mode::Brush { left } => self.step_brush(&mut b, left, aim, out),
+                Mode::Marker => {
+                    b.age = b.age.saturating_add(1);
+                    match b.node.trigger {
+                        Some(TriggerKind::Timer { ticks }) if b.age < ticks => true,
+                        _ => {
+                            let (x, y) = b.px();
+                            self.fire_child(&b, x, y, (0, Q14), out);
+                            false
+                        }
+                    }
+                }
+            };
+            // `after_step` may have pushed children; our index is unchanged (they append).
+            if keep {
+                self.state.bodies[i] = b;
+                i += 1;
+            } else {
+                self.state.bodies.remove(i);
+            }
+        }
+    }
+
+    fn apply_writes(&mut self, b: &Body, wr: &Writes) {
+        let key = tick_key(
+            self.state.seed,
+            self.state.tick,
+            SALT_SPELL ^ u64::from(b.id),
+        );
+        for &(x, y) in &wr.dig {
+            // Digging Aura carves a 3×3 bore; a sawblade chews its own pixel.
+            let r = if b.node.dig { 1 } else { 0 };
+            for yy in y - r..=y + r {
+                for xx in x - r..=x + r {
+                    if let Some(m) = self.cell_mat(xx, yy)
+                        && self.info_tags(m).contains(MatTags::SOFT)
+                        && self.blocks(xx, yy)
+                    {
+                        let air = self.new_cell(MatId::AIR, cell_rng(key, xx as u16, yy as u16));
+                        self.put(xx as u16, yy as u16, air); // on the grid (cell_mat)
+                    }
+                }
+            }
+        }
+        for &(x, y) in &wr.ignite {
+            self.ignite_cell(x, y, cell_rng(key ^ 1, x as u16, y as u16));
+        }
+        if let Some(m) = b.node.trail
+            && self.tables.mat(m).is_some()
+        {
+            for &(x, y) in &wr.trail {
+                if self.cell_mat(x, y) == Some(MatId::AIR) {
+                    let c = self.new_cell(m, cell_rng(key ^ 2, x as u16, y as u16));
+                    self.put(x as u16, y as u16, c);
+                }
+            }
+        }
+    }
+
+    /// Applies a flight step's outcome. Returns whether the body lives on.
+    fn after_step(&mut self, b: &mut Body, step: Step, out: &mut Vec<SimEvent>) -> bool {
+        match step {
+            Step::Flying => true,
+            Step::Gone => false,
+            Step::Stuck => {
+                b.mode = Mode::Stuck;
+                b.age = 0;
+                out.push(SimEvent::Impact {
+                    body: BodyId(b.id),
+                    at: Px {
+                        x: b.x >> 8,
+                        y: b.y >> 8,
+                    },
+                    mat: MatId::AIR,
+                });
+                true
+            }
+            Step::Settled { wizard } => {
+                if let Some(wi) = wizard {
+                    b.hit = true;
+                    self.direct_hit(b, wi, out);
+                }
+                true
+            }
+            Step::Impact { at, free, wizard } => {
+                out.push(SimEvent::Impact {
+                    body: BodyId(b.id),
+                    at: Px { x: at.0, y: at.1 },
+                    mat: self.cell_mat(at.0, at.1).unwrap_or(MatId::AIR),
+                });
+                if let Some(wi) = wizard {
+                    self.direct_hit(b, wi, out);
+                }
+                self.detonate(b, free, wizard.is_none(), out);
+                let dir = match (wizard, b.node.trigger) {
+                    (_, Some(TriggerKind::Apex)) => (0, Q14),
+                    (Some(_), _) => (0, -Q14),
+                    (None, _) => self.outward(free.0, free.1, (b.vx, b.vy)),
+                };
+                self.fire_child(b, free.0, free.1, dir, out);
+                false
+            }
+            Step::Apex => {
+                let p = b.px();
+                self.detonate(b, p, false, out);
+                self.fire_child(b, p.0, p.1, (0, Q14), out);
+                false
+            }
+            Step::Fuse | Step::Expired => {
+                let p = b.px();
+                self.detonate(b, p, false, out);
+                let dir = if b.vx == 0 && b.vy == 0 {
+                    (0, Q14)
+                } else {
+                    (b.vx, b.vy)
+                };
+                self.fire_child(b, p.0, p.1, dir, out);
+                false
+            }
+        }
+    }
+
+    /// Direct damage and knockback (or effects) of a body hitting wizard `wi`.
+    fn direct_hit(&mut self, b: &Body, wi: usize, out: &mut Vec<SimEvent>) {
+        let t = self.tables.clone();
+        let mut w = self.state.wizards[wi];
+        status::hurt(&t, &mut w, b.node.damage, DamageKind::Impact, out);
+        if b.node.blast.is_none() {
+            let imp = HIT_IMPULSE * i32::from(b.node.impulse_pct) / 100;
+            let (ux, uy) = normalise((b.vx, b.vy));
+            w.vx = clamp_speed(w.vx + imp * ux / Q14);
+            w.vy = clamp_speed(w.vy + imp * uy / Q14);
+        }
+        if b.node.kind == DeliveryKind::Bolt && !b.node.cryo {
+            status::ignite(&t, &mut w, out);
+        }
+        self.state.wizards[wi] = w;
+    }
+
+    /// A body's own payload where it ends: flask cells, blast, sparks, frost.
+    fn detonate(&mut self, b: &Body, (x, y): (i32, i32), terrain: bool, out: &mut Vec<SimEvent>) {
+        let n = b.node;
+        let key = tick_key(
+            self.state.seed,
+            self.state.tick,
+            SALT_SPELL ^ u64::from(b.id) ^ 7,
+        );
+        if n.kind == DeliveryKind::Flask
+            && let Some(m) = n.mat
+        {
+            self.release(m, x, y, n.cells, key);
+        }
+        if n.kind == DeliveryKind::Bolt && terrain && b.sparks > 0 {
+            self.spark_burst(x, y, key);
+        }
+        if let Some(blast) = n.blast {
+            self.enqueue(Effect::Explode {
+                x: x.clamp(0, i32::from(self.state.w) - 1) as u16, // clamped to the grid
+                y: y.clamp(0, i32::from(self.state.h) - 1) as u16,
+                blast,
+                impulse_pct: n.impulse_pct,
+                crater_pct: n.crater_pct,
+            });
+        }
+        if n.cryo {
+            let r = n
+                .blast
+                .and_then(|bl| self.tables.blasts.get(usize::from(bl)))
+                .map_or(CRYO_RADIUS, |bp| {
+                    scaled_radius(bp.radius, n.crater_pct).max(CRYO_RADIUS)
+                });
+            self.freeze(x, y, r.min(16), out);
+        }
+    }
+
+    /// The direction away from terrain around `(x, y)`: minus the sum of offsets to blocking
+    /// cells in the 5×5 box; the reverse of `v` when the box is open (or balanced).
+    fn outward(&self, x: i32, y: i32, v: (Fx, Fx)) -> (i32, i32) {
+        let (mut sx, mut sy) = (0, 0);
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                if self.blocks(x + dx, y + dy) {
+                    sx += dx;
+                    sy += dy;
+                }
+            }
+        }
+        if sx == 0 && sy == 0 {
+            if v == (0, 0) { (0, -Q14) } else { (-v.0, -v.1) }
+        } else {
+            (-sx, -sy)
+        }
+    }
+
+    // -------------------------------------------------------------------- mines, brushes
+
+    fn step_mine(&mut self, b: &mut Body, out: &mut Vec<SimEvent>) -> bool {
+        b.age = b.age.saturating_add(1);
+        let (x, y) = b.px();
+        // Terrain blasted away underneath: fall again.
+        if !(-1..=1).any(|dy| (-1..=1).any(|dx| self.blocks(x + dx, y + dy))) {
+            b.mode = Mode::Fly;
+            return true;
+        }
+        let armed = if self.state.turn.phase == crate::TurnPhase::Sandbox {
+            b.age >= MINE_ARM_TICKS
+        } else {
+            self.state.turn.turn != b.turn
+        };
+        if !armed {
+            return true;
+        }
+        let r = i32::from(b.node.range.max(1));
+        let victim = self.state.wizards.iter().position(|w| {
+            let c = w.centre();
+            w.standing() && (c.x - x).pow(2) + (c.y - y).pow(2) <= r * r
+        });
+        let Some(wi) = victim else {
+            return true;
+        };
+        out.push(SimEvent::Impact {
+            body: BodyId(b.id),
+            at: Px { x, y },
+            mat: MatId::AIR,
+        });
+        self.direct_hit(b, wi, out);
+        self.detonate(b, (x, y), false, out);
+        let dir = self.outward(x, y, (0, 0));
+        self.fire_child(b, x, y, dir, out);
+        false
+    }
+
+    /// One tick of a Material Brush stream: about `cells / 42` cells two thick along the line
+    /// from the origin, the head advancing a pixel per two cells; the stream piles up where the
+    /// head meets terrain. A root stream starts at its caster and follows the live aim.
+    fn step_brush(
+        &mut self,
+        b: &mut Body,
+        left: u8,
+        aim: Option<(u8, Angle)>,
+        out: &mut Vec<SimEvent>,
+    ) -> bool {
+        b.age = b.age.saturating_add(1);
+        let root = b.stage == 0;
+        if root {
+            if let Some(w) = self.state.wizards.iter().find(|w| w.id == b.owner) {
+                let c = w.centre();
+                b.ox = i16::try_from(c.x).unwrap_or(b.ox);
+                b.oy = i16::try_from(c.y).unwrap_or(b.oy);
+            }
+            if let Some((who, a)) = aim
+                && who == b.owner
+            {
+                let (dx, dy) = aim_dir(a);
+                b.dx = i16::try_from(dx).unwrap_or(b.dx);
+                b.dy = i16::try_from(dy).unwrap_or(b.dy);
+            }
+        }
+        let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
+            return false;
+        };
+        let total = u32::from(b.node.cells);
+        let k = u32::from(BRUSH_TICKS - left.min(BRUSH_TICKS));
+        let n = total * (k + 1) / u32::from(BRUSH_TICKS) - total * k / u32::from(BRUSH_TICKS);
+        let (dx, dy) = (i32::from(b.dx), i32::from(b.dy));
+        let (ox, oy) = (i32::from(b.ox), i32::from(b.oy));
+        let key = tick_key(
+            self.state.seed,
+            self.state.tick,
+            SALT_SPELL ^ u64::from(b.id) ^ 3,
+        );
+        let solid = matches!(self.info(mat).phase, Phase::Solid | Phase::Powder);
+        let point = |head: i32| {
+            let d = BRUSH_START + head;
+            (ox + dx * d / Q14, oy + dy * d / Q14)
+        };
+        for _ in 0..n {
+            let s = i32::from(b.placed % 2);
+            if b.placed % 2 == 0 && b.placed > 0 {
+                let next = point(i32::from(b.head) + 1);
+                if !self.blocks(next.0, next.1) && self.on_grid(next.0, next.1) {
+                    b.head += 1;
+                }
+            }
+            let (hx, hy) = point(i32::from(b.head));
+            // Perpendicular offset: (-dy, dx).
+            let (px, py) = (hx + (-dy * s) / Q14, hy + (dx * s) / Q14);
+            let placed = self.place_near(mat, px, py, solid, cell_rng(key, b.placed, 0));
+            b.placed = b.placed.saturating_add(1);
+            if !placed {
+                continue;
+            }
+            if !b.hit
+                && let Some(wi) = self
+                    .state
+                    .wizards
+                    .iter()
+                    .position(|w| w.alive && w.id != b.owner && w.contains(hx, hy))
+            {
+                b.hit = true;
+                let t = self.tables.clone();
+                let mut w = self.state.wizards[wi];
+                status::hurt(&t, &mut w, b.node.damage, DamageKind::Impact, out);
+                self.state.wizards[wi] = w;
+            }
+        }
+        let (hx, hy) = point(i32::from(b.head));
+        b.x = (hx << 8) | 0x80;
+        b.y = (hy << 8) | 0x80;
+        if left > 1 {
+            b.mode = Mode::Brush { left: left - 1 };
+            return true;
+        }
+        // The stream is spent.
+        match b.node.trigger {
+            Some(TriggerKind::Timer { ticks }) if b.age < ticks => {
+                b.mode = Mode::Marker;
+                true
+            }
+            Some(_) => {
+                self.fire_child(b, hx, hy, (dx, dy), out);
+                false
+            }
+            None => false,
+        }
+    }
+
+    // -------------------------------------------------------------------- cell writes
+
+    /// Puts one cell of `mat` at `(x, y)` or the nearest open cell around it (Chebyshev rings,
+    /// fixed order). Open: `Air`, or any gas when `mat` is not one. Solid and powder cells
+    /// avoid wizard hitboxes. Returns whether a cell was placed.
+    pub(super) fn place_near(&mut self, mat: MatId, x: i32, y: i32, solid: bool, r: u64) -> bool {
+        for ring in 0..=4i32 {
+            for dy in -ring..=ring {
+                for dx in -ring..=ring {
+                    if dx.abs().max(dy.abs()) != ring {
+                        continue;
+                    }
+                    let (xx, yy) = (x + dx, y + dy);
+                    if self.open_for(mat, xx, yy, solid) {
+                        let c = self.new_cell(mat, r);
+                        self.put(xx as u16, yy as u16, c); // on the grid (open_for)
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn open_for(&self, mat: MatId, x: i32, y: i32, solid: bool) -> bool {
+        let Some(m) = self.cell_mat(x, y) else {
+            return false;
+        };
+        let gas = |m: MatId| self.info(m).phase == Phase::Gas;
+        let open = m == MatId::AIR || (gas(m) && !gas(mat) && m != mat);
+        open && !(solid
+            && self
+                .state
+                .wizards
+                .iter()
+                .any(|w| w.alive && w.contains(x, y)))
+    }
+
+    /// Releases up to `n` cells of `mat` round `(x, y)` (a shattered flask), nearest first.
+    fn release(&mut self, mat: MatId, x: i32, y: i32, n: u16, key: u64) {
+        if self.tables.mat(mat).is_none() {
+            return;
+        }
+        let solid = matches!(self.info(mat).phase, Phase::Solid | Phase::Powder);
+        let mut left = n;
+        for ring in 0..=RELEASE_RADIUS {
+            for dy in -ring..=ring {
+                for dx in -ring..=ring {
+                    if left == 0 {
+                        return;
+                    }
+                    if dx.abs().max(dy.abs()) != ring || dx * dx + dy * dy > ring * ring + ring {
+                        continue;
+                    }
+                    let (xx, yy) = (x + dx, y + dy);
+                    if self.open_for(mat, xx, yy, solid) {
+                        let c = self.new_cell(mat, cell_rng(key, xx as u16, yy as u16));
+                        self.put(xx as u16, yy as u16, c); // on the grid (open_for)
+                        left -= 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sets `(x, y)` alight: a burnable cell gets `BURNING`, an air or gas cell becomes flame.
+    fn ignite_cell(&mut self, x: i32, y: i32, r: u64) {
+        let Some(m) = self.cell_mat(x, y) else {
+            return;
+        };
+        let (xx, yy) = (x as u16, y as u16); // on the grid (cell_mat)
+        let t = self.tables.clone();
+        let mut c = self.state.cells[self.idx(xx, yy)];
+        if self.info(m).burn.is_some() {
+            self.apply_flag(&t, &mut c, FlagOp::Set(CellFlags::BURNING), r);
+            self.put(xx, yy, c);
+        } else if (m == MatId::AIR || self.info(m).phase == Phase::Gas)
+            && t.flags.burning_as != MatId::AIR
+        {
+            let fire = self.new_cell(t.flags.burning_as, r);
+            self.put(xx, yy, fire);
+        }
+    }
+
+    /// A spark bolt's impact: up to [`SPARKS`] cells alight round `(x, y)`, burnable first.
+    fn spark_burst(&mut self, x: i32, y: i32, key: u64) {
+        let mut left = SPARKS;
+        for pass in 0..2 {
+            for dy in -2..=2i32 {
+                for dx in -2..=2i32 {
+                    if left == 0 {
+                        return;
+                    }
+                    let (xx, yy) = (x + dx, y + dy);
+                    let Some(m) = self.cell_mat(xx, yy) else {
+                        continue;
+                    };
+                    let burns = self.info(m).burn.is_some()
+                        && !self.state.cells[self.idx(xx as u16, yy as u16)]
+                            .flags
+                            .contains(CellFlags::BURNING);
+                    let fits = if pass == 0 {
+                        burns
+                    } else {
+                        m == MatId::AIR || self.flammable_fluid(m)
+                    };
+                    if fits {
+                        self.ignite_cell(xx, yy, cell_rng(key, xx as u16, yy as u16));
+                        left -= 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cryo (CD §3.3): within `r`, liquids freeze into the solid that melts into them, hot
+    /// liquids quench into what water turns them into (Water → Ice, Lava → Stone), flames go
+    /// out, and wizards are Chilled. The mapping is derived from the reaction table.
+    fn freeze(&mut self, x: i32, y: i32, r: u16, out: &mut Vec<SimEvent>) {
+        let t = self.tables.clone();
+        let fire = t.flags.burning_as;
+        let n = t.materials.len().min(64);
+        let mut to = [None::<MatId>; 64];
+        for (i, p) in t.materials.iter().enumerate().take(n) {
+            let s = MatId(i as u8); // < 64
+            if p.phase == Phase::Solid
+                && let Some(rule) = t.reactions.get(s, fire)
+                && let Some(l) = rule.a_becomes
+                && self.info(l).phase == Phase::Liquid
+            {
+                to[usize::from(l.0) & 63] = Some(s);
+            }
+        }
+        for (i, p) in t.materials.iter().enumerate().take(n) {
+            let l = MatId(i as u8); // < 64
+            if p.phase != Phase::Liquid || to[i].is_some() {
+                continue;
+            }
+            let melts = to;
+            for (j, f) in melts.iter().enumerate().take(n) {
+                if f.is_none() {
+                    continue;
+                }
+                if let Some(rule) = t.reactions.get(l, MatId(j as u8))
+                    && let Some(s) = rule.a_becomes
+                    && self.info(s).phase == Phase::Solid
+                {
+                    to[i] = Some(s);
+                }
+            }
+        }
+        let r = i32::from(r);
+        let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ 0xC0);
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let (xx, yy) = (x + dx, y + dy);
+                if dx * dx + dy * dy > r * r {
+                    continue;
+                }
+                let Some(m) = self.cell_mat(xx, yy) else {
+                    continue;
+                };
+                let (ux, uy) = (xx as u16, yy as u16); // on the grid (cell_mat)
+                let mut c = self.state.cells[self.idx(ux, uy)];
+                let rr = cell_rng(key, ux, uy);
+                if let Some(s) = to[usize::from(m.0) & 63] {
+                    let fresh = self.new_cell(s, rr);
+                    self.put(ux, uy, fresh);
+                } else if m == fire && fire != MatId::AIR {
+                    let air = self.new_cell(MatId::AIR, rr);
+                    self.put(ux, uy, air);
+                } else if c.flags.contains(CellFlags::BURNING) {
+                    c.flags.remove(CellFlags::BURNING);
+                    c.aux = 0;
+                    self.put(ux, uy, c);
+                }
+            }
+        }
+        let before: Vec<[u8; crate::STATUS_KINDS]> =
+            self.state.wizards.iter().map(|w| w.stains).collect();
+        for (i, w) in self.state.wizards.iter_mut().enumerate() {
+            let c = w.centre();
+            if w.alive && (c.x - x).pow(2) + (c.y - y).pow(2) <= (r + 8).pow(2) {
+                w.stains[StatusKind::Chilled as usize] = 100;
+                w.stains[StatusKind::Burning as usize] = 0;
+                status::report(&t, w, &before[i], out);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------- instant deliveries
+
+    /// Traces a ray from `(x, y)` along `dir` for `range` px: the last open pixel and what
+    /// stopped it (terrain, a wizard other than `owner`, the grid edge, or the range).
+    /// `path` receives every pixel visited. Pure.
+    fn ray(
+        &self,
+        (x, y): (i32, i32),
+        dir: (i32, i32),
+        range: u16,
+        owner: u8,
+        mut path: Option<&mut Vec<Px>>,
+    ) -> ((i32, i32), Option<PreviewHit>) {
+        let mut last = (x, y);
+        for k in 1..=i32::from(range) {
+            let p = (x + dir.0 * k / Q14, y + dir.1 * k / Q14);
+            if !self.on_grid(p.0, p.1) {
+                return (last, Some(PreviewHit::OutOfBounds));
+            }
+            if let Some(w) = self
+                .state
+                .wizards
+                .iter()
+                .find(|w| w.alive && w.id != owner && w.contains(p.0, p.1))
+            {
+                return (last, Some(PreviewHit::Wizard(WizardId(w.id))));
+            }
+            if self.blocks(p.0, p.1) {
+                return (
+                    last,
+                    Some(PreviewHit::Terrain(
+                        self.cell_mat(p.0, p.1).unwrap_or(MatId::AIR),
+                    )),
+                );
+            }
+            if let Some(v) = path.as_deref_mut() {
+                v.push(Px { x: p.0, y: p.1 });
+            }
+            last = p;
+        }
+        (last, None)
+    }
+
+    /// Lightning Arc (CD §3.3): an instant bolt that stops at terrain or the first wizard,
+    /// jumps from Wet wizards to the next, and starts a `Conduct` flood in the first
+    /// conductive cell on its path and round its end.
+    fn arc(
+        &mut self,
+        o: &Origin,
+        stage: u8,
+        node: &Node,
+        dir: (i32, i32),
+        out: &mut Vec<SimEvent>,
+    ) {
+        let t = self.tables.clone();
+        let id = self.flash_id();
+        out.push(SimEvent::BodySpawned {
+            body: BodyId(id),
+            at: Px { x: o.x, y: o.y },
+        });
+        let (end, hit) = self.ray((o.x, o.y), dir, node.range, o.owner, None);
+        // Conduct: the first conductive cell on the path, then round the end.
+        let mut floods = 0;
+        for k in 0..=i32::from(node.range) {
+            let p = (o.x + dir.0 * k / Q14, o.y + dir.1 * k / Q14);
+            if self.conductive_at(p.0, p.1) {
+                self.enqueue(Effect::Conduct {
+                    x: p.0 as u16, // on the grid (conductive_at)
+                    y: p.1 as u16,
+                });
+                floods += 1;
+                break;
+            }
+            if p == end {
+                break;
+            }
+        }
+        'end: for dy in -2..=2 {
+            for dx in -2..=2 {
+                let (xx, yy) = (end.0 + dx, end.1 + dy);
+                if floods < 2 && self.conductive_at(xx, yy) {
+                    self.enqueue(Effect::Conduct {
+                        x: xx as u16, // on the grid (conductive_at)
+                        y: yy as u16,
+                    });
+                    break 'end;
+                }
+            }
+        }
+        let spark = t.flags.charged_as;
+        if spark != MatId::AIR && self.cell_mat(end.0, end.1) == Some(MatId::AIR) {
+            let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
+            let c = self.new_cell(spark, cell_rng(key, end.0 as u16, end.1 as u16));
+            self.put(end.0 as u16, end.1 as u16, c); // on the grid (cell_mat)
+        }
+        // Damage, knockback and Wet chaining.
+        let mut struck: Vec<u8> = Vec::with_capacity(ARC_CHAIN_HOPS + 1);
+        let mut next = match hit {
+            Some(PreviewHit::Wizard(w)) => self.wizard_index(w.0),
+            _ => None,
+        };
+        let mut from = (o.x, o.y);
+        while let Some(wi) = next {
+            let mut w = self.state.wizards[wi];
+            struck.push(w.id);
+            let wet = status::active(&t, &w, StatusKind::Wet);
+            status::hurt(&t, &mut w, node.damage, DamageKind::Shock, out);
+            let c = w.centre();
+            let (ux, uy) = normalise((c.x - from.0, c.y - from.1));
+            let mut imp = ARC_IMPULSE * i32::from(node.impulse_pct) / 100;
+            if wet {
+                imp = imp * 3 / 2;
+            }
+            w.vx = clamp_speed(w.vx + imp * ux / Q14);
+            w.vy = clamp_speed(w.vy + imp * uy / Q14 - imp / 3);
+            w.grounded = false;
+            w.hovering = false;
+            self.state.wizards[wi] = w;
+            from = (c.x, c.y);
+            next = None;
+            if wet && struck.len() <= ARC_CHAIN_HOPS {
+                next = self
+                    .state
+                    .wizards
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| v.standing() && v.id != o.owner && !struck.contains(&v.id))
+                    .map(|(j, v)| {
+                        let d = v.centre();
+                        (j, (d.x - c.x).pow(2) + (d.y - c.y).pow(2))
+                    })
+                    .filter(|&(_, d2)| d2 <= ARC_CHAIN_PX * ARC_CHAIN_PX)
+                    .min_by_key(|&(_, d2)| d2)
+                    .map(|(j, _)| j);
+            }
+        }
+        out.push(SimEvent::Impact {
+            body: BodyId(id),
+            at: Px { x: end.0, y: end.1 },
+            mat: match hit {
+                Some(PreviewHit::Terrain(m)) => m,
+                _ => MatId::AIR,
+            },
+        });
+        self.instant_child(o, stage, node, end, (-dir.0, -dir.1), out);
+    }
+
+    fn conductive_at(&self, x: i32, y: i32) -> bool {
+        self.cell_mat(x, y).is_some_and(|m| self.info(m).conductive)
+            && !self.state.cells[self.idx(x as u16, y as u16)]
+                .flags
+                .contains(CellFlags::CHARGED)
+    }
+
+    /// Tunnel Drill (CD §3.3): bores a `DRILL_WIDTH` tunnel `range` px long through anything
+    /// up to Stone hardness, stopping at harder cells; hurts other wizards in the bore.
+    fn drill(
+        &mut self,
+        o: &Origin,
+        stage: u8,
+        node: &Node,
+        dir: (i32, i32),
+        out: &mut Vec<SimEvent>,
+    ) {
+        let t = self.tables.clone();
+        let id = self.flash_id();
+        out.push(SimEvent::BodySpawned {
+            body: BodyId(id),
+            at: Px { x: o.x, y: o.y },
+        });
+        let len = self.drill_len((o.x, o.y), dir, node.range);
+        let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
+        let half = DRILL_WIDTH / 2;
+        for k in 0..=len {
+            for s in -half..half {
+                let px = o.x + (dir.0 * k - dir.1 * s) / Q14;
+                let py = o.y + (dir.1 * k + dir.0 * s) / Q14;
+                if self.borable(px, py) {
+                    let air = self.new_cell(MatId::AIR, cell_rng(key, px as u16, py as u16));
+                    self.put(px as u16, py as u16, air); // on the grid (borable)
+                }
+            }
+        }
+        let end = (o.x + dir.0 * len / Q14, o.y + dir.1 * len / Q14);
+        for i in 0..self.state.wizards.len() {
+            let mut w = self.state.wizards[i];
+            if !w.alive || w.id == o.owner {
+                continue;
+            }
+            let c = w.centre();
+            let inside = (0..=len).step_by(2).any(|k| {
+                let p = (o.x + dir.0 * k / Q14, o.y + dir.1 * k / Q14);
+                (c.x - p.0).pow(2) + (c.y - p.1).pow(2) <= (half + 2).pow(2)
+            });
+            if inside {
+                status::hurt(&t, &mut w, node.damage, DamageKind::Impact, out);
+                self.state.wizards[i] = w;
+            }
+        }
+        out.push(SimEvent::Impact {
+            body: BodyId(id),
+            at: Px { x: end.0, y: end.1 },
+            mat: MatId::AIR,
+        });
+        self.instant_child(o, stage, node, end, dir, out);
+    }
+
+    /// The drill's bore length: `range`, or up to the first cell on its centre line too hard
+    /// to bore. Pure.
+    fn drill_len(&self, (x, y): (i32, i32), dir: (i32, i32), range: u16) -> i32 {
+        for k in 1..=i32::from(range) {
+            let p = (x + dir.0 * k / Q14, y + dir.1 * k / Q14);
+            if !self.on_grid(p.0, p.1) {
+                return k - 1;
+            }
+            if self.blocks(p.0, p.1) && !self.borable(p.0, p.1) {
+                return k - 1;
+            }
+        }
+        i32::from(range)
+    }
+
+    fn borable(&self, x: i32, y: i32) -> bool {
+        self.cell_mat(x, y).is_some_and(|m| {
+            let i = self.info(m);
+            m != MatId::AIR
+                && matches!(i.phase, Phase::Solid | Phase::Powder)
+                && i.hardness < u8::MAX
+                && i.hardness <= DRILL_POWER
+        })
+    }
+
+    /// The trigger after an instant delivery: at once, or a marker that waits out a fuse.
+    fn instant_child(
+        &mut self,
+        o: &Origin,
+        stage: u8,
+        node: &Node,
+        at: (i32, i32),
+        dir: (i32, i32),
+        out: &mut Vec<SimEvent>,
+    ) {
+        let Some(trigger) = node.trigger else {
+            return;
+        };
+        let mut b = self.new_body(o, stage, node, dir, 100);
+        b.x = (at.0 << 8) | 0x80;
+        b.y = (at.1 << 8) | 0x80;
+        b.vx = 0;
+        b.vy = 0;
+        match trigger {
+            TriggerKind::Timer { .. } => {
+                b.mode = Mode::Marker;
+                self.push_body(b, out);
+            }
+            TriggerKind::Apex => self.fire_child(&b, at.0, at.1, (0, Q14), out),
+            TriggerKind::OnImpact => self.fire_child(&b, at.0, at.1, dir, out),
+        }
+    }
+
+    // -------------------------------------------------------------------- preview
+
+    /// The aim preview (Fable's ruling; tech §2.3, §5.3): where wizard `wizard`'s `wand` would
+    /// go at `aim` and `power`, in the world as it is now. Pure: runs the same launch code and
+    /// the same per-tick step ([`Sim::advance`]) as the tick pipeline, but writes nothing.
+    pub(super) fn preview(
+        &self,
+        wizard: WizardId,
+        wand: u8,
+        aim: Angle,
+        power: u8,
+        max_ticks: u16,
+        out: &mut ShotPreview,
+    ) -> Result<(), RejectReason> {
+        out.path.clear();
+        out.instant = false;
+        out.impact = None;
+        out.overcast = false;
+        let wi = self.wizard_index(wizard.0).ok_or(RejectReason::BadTarget)?;
+        if wand > 3 {
+            return Err(RejectReason::BadWand);
+        }
+        if !(1..=100).contains(&power) {
+            return Err(RejectReason::BadPower);
+        }
+        let w = self.state.wizards[wi];
+        if !w.standing() {
+            return Err(RejectReason::CannotCast);
+        }
+        let book = if w.seat == NO_SEAT { NO_SEAT } else { w.seat };
+        let costs = self
+            .book(book)
+            .and_then(|b| crate::validate_spellbook(&self.tables, b).ok())
+            .ok_or(RejectReason::BadWand)?;
+        let node = self.root_node(&w, wand).ok_or(RejectReason::BadWand)?;
+        let infinite = self.state.turn.infinite_mana;
+        out.overcast = !infinite && costs[usize::from(wand)].mana > u16::from(w.mana);
+        let c = w.centre();
+        let o = Origin {
+            owner: w.id,
+            book,
+            wand,
+            x: c.x,
+            y: c.y,
+        };
+        let dir = copy_dir(aim_dir(aim), &node, lead_copy(&node));
+        match node.kind {
+            DeliveryKind::Arc => {
+                out.instant = true;
+                let (end, hit) = self.ray((c.x, c.y), dir, node.range, w.id, Some(&mut out.path));
+                out.impact = hit.map(|hit| PreviewImpact {
+                    tick: 0,
+                    at: Px { x: end.0, y: end.1 },
+                    hit,
+                });
+                return Ok(());
+            }
+            DeliveryKind::Drill => {
+                out.instant = true;
+                let len = self.drill_len((c.x, c.y), dir, node.range);
+                for k in 1..=len {
+                    out.path.push(Px {
+                        x: c.x + dir.0 * k / Q14,
+                        y: c.y + dir.1 * k / Q14,
+                    });
+                }
+                return Ok(());
+            }
+            DeliveryKind::Brush => {
+                out.instant = true;
+                let len = u16::try_from(i32::from(node.cells) / 2 + BRUSH_START).unwrap_or(0);
+                let (end, hit) = self.ray((c.x, c.y), dir, len, w.id, Some(&mut out.path));
+                out.impact = hit.map(|hit| PreviewImpact {
+                    tick: 0,
+                    at: Px { x: end.0, y: end.1 },
+                    hit,
+                });
+                return Ok(());
+            }
+            _ => {}
+        }
+        let mut b = self.new_body(&o, 0, &node, dir, power);
+        let mut wr = Writes::default();
+        for tick in 1..=max_ticks.min(BODY_LIFETIME) {
+            wr.clear();
+            let step = self.advance(&mut b, &mut wr);
+            let (x, y) = b.px();
+            let at = |p: (i32, i32)| Px { x: p.0, y: p.1 };
+            let impact = |hit| {
+                Some(PreviewImpact {
+                    tick,
+                    at: Px { x, y },
+                    hit,
+                })
+            };
+            match step {
+                Step::Flying => out.path.push(Px { x, y }),
+                Step::Gone => {
+                    out.impact = impact(PreviewHit::OutOfBounds);
+                    return Ok(());
+                }
+                Step::Impact {
+                    at: hp,
+                    free,
+                    wizard,
+                } => {
+                    out.path.push(at(free));
+                    let hit = match wizard {
+                        Some(i) => PreviewHit::Wizard(WizardId(self.state.wizards[i].id)),
+                        None => {
+                            PreviewHit::Terrain(self.cell_mat(hp.0, hp.1).unwrap_or(MatId::AIR))
+                        }
+                    };
+                    out.impact = Some(PreviewImpact {
+                        tick,
+                        at: at(free),
+                        hit,
+                    });
+                    return Ok(());
+                }
+                Step::Settled { .. } | Step::Stuck => {
+                    out.path.push(Px { x, y });
+                    let hit = match wizard_of(step) {
+                        Some(i) => PreviewHit::Wizard(WizardId(self.state.wizards[i].id)),
+                        None => PreviewHit::Terrain(self.support_below(x, y)),
+                    };
+                    out.impact = impact(hit);
+                    return Ok(());
+                }
+                _ => {
+                    // Apex, fuse or lifetime: the carrier ends in the air.
+                    out.path.push(Px { x, y });
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The first blocking material round a resting point (for preview reports).
+    fn support_below(&self, x: i32, y: i32) -> MatId {
+        for (dx, dy) in [
+            (0, 1),
+            (1, 0),
+            (-1, 0),
+            (0, -1),
+            (1, 1),
+            (-1, 1),
+            (1, -1),
+            (-1, -1),
+        ] {
+            if self.blocks(x + dx, y + dy) {
+                return self.cell_mat(x + dx, y + dy).unwrap_or(MatId::AIR);
+            }
+        }
+        MatId::AIR
+    }
+}
+
+fn wizard_of(step: Step) -> Option<usize> {
+    match step {
+        Step::Settled { wizard } => wizard,
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::{ModuleProps, ModuleStats};
+
+    fn module(kind: ModuleKind, mods: Vec<StatMod>, behaviours: Vec<Behaviour>) -> ModuleProps {
+        ModuleProps {
+            id: String::new(),
+            kind,
+            pts: 1,
+            mana: 5,
+            stats: ModuleStats {
+                damage: 30,
+                speed: 1024,
+                gravity_pct: 100,
+                cells: 100,
+                ..ModuleStats::default()
+            },
+            mods,
+            behaviours,
+            materials: vec![],
+        }
+    }
+
+    const MOD: u8 = 0;
+    const BOLT: u8 = 1;
+    const IMPACT: u8 = 2;
+    const TRIPLE: u8 = 3;
+    const FUSE: u8 = 4;
+    const CRYO: u8 = 5;
+
+    fn tables() -> Tables {
+        let mut t = Tables::minimal();
+        t.modules = vec![
+            module(
+                ModuleKind::Modifier,
+                vec![StatMod::DamagePct(50), StatMod::Bounces(2)],
+                vec![],
+            ),
+            module(ModuleKind::Delivery(DeliveryKind::Bolt), vec![], vec![]),
+            module(ModuleKind::Trigger(TriggerKind::OnImpact), vec![], vec![]),
+            module(
+                ModuleKind::Modifier,
+                vec![
+                    StatMod::Copies(3),
+                    StatMod::Spread(3277),
+                    StatMod::CellsPct(60),
+                ],
+                vec![],
+            ),
+            module(
+                ModuleKind::Trigger(TriggerKind::Timer { ticks: 90 }),
+                vec![],
+                vec![],
+            ),
+            module(ModuleKind::Modifier, vec![], vec![Behaviour::Cryo]),
+        ];
+        t
+    }
+
+    fn wand(ids: &[u8]) -> Vec<ModuleRef> {
+        ids.iter()
+            .map(|&m| ModuleRef {
+                module: m,
+                material: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn grammar_compiles_to_a_cast_tree() {
+        let t = tables();
+        let n = compile(&t, &wand(&[MOD, BOLT, IMPACT, CRYO, BOLT, FUSE, BOLT])).unwrap();
+        assert_eq!(n.len(), 3);
+        // Modifiers apply only to the cast they precede.
+        assert_eq!((n[0].damage, n[0].bounces, n[0].cryo), (15, 2, false));
+        assert_eq!((n[1].damage, n[1].bounces, n[1].cryo), (30, 0, true));
+        assert_eq!(n[0].trigger, Some(TriggerKind::OnImpact));
+        assert_eq!(n[1].trigger, Some(TriggerKind::Timer { ticks: 90 }));
+        assert_eq!(n[2].trigger, None);
+        // Out of grammar.
+        assert!(compile(&t, &wand(&[BOLT, MOD])).is_none());
+        assert!(compile(&t, &wand(&[BOLT, IMPACT])).is_none());
+        assert!(compile(&t, &wand(&[IMPACT, BOLT])).is_none());
+        assert!(compile(&t, &wand(&[MOD])).is_none());
+    }
+
+    #[test]
+    fn copies_split_the_direct_hit_cap() {
+        let mut t = tables();
+        t.modules[usize::from(BOLT)].stats.damage = 200;
+        let one = compile(&t, &wand(&[BOLT])).unwrap();
+        assert_eq!(one[0].damage, DIRECT_CAP);
+        let three = compile(&t, &wand(&[TRIPLE, BOLT])).unwrap();
+        assert_eq!((three[0].copies, three[0].damage), (3, DIRECT_CAP / 3));
+        assert_eq!(three[0].cells, 60);
+    }
+
+    #[test]
+    fn fan_is_symmetric_and_the_lead_copy_is_the_centre() {
+        let t = tables();
+        let n = compile(&t, &wand(&[TRIPLE, BOLT])).unwrap()[0];
+        let d = aim_dir(0);
+        assert_eq!(copy_dir(d, &n, lead_copy(&n)), d);
+        let (a, b) = (copy_dir(d, &n, 0), copy_dir(d, &n, 2));
+        assert_eq!(a.0, b.0);
+        assert_eq!(a.1, -b.1);
+        assert!(a.1 > 0, "copy 0 is the lower edge of the fan");
+    }
+}

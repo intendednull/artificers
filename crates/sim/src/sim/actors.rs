@@ -8,12 +8,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::Sim;
-use super::ca::Effect;
-use crate::tables::{ModuleKind, StatusKind};
-use crate::trig::{Q14, cos, isqrt, sin};
+use super::status;
+use crate::tables::StatusKind;
+use crate::trig::isqrt;
 use crate::{
-    Angle, BodyId, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase, Px, STATUS_KINDS, SimEvent, Tables,
-    WIZARD_H, WIZARD_W, WizardId,
+    DamageKind, FOOTSTEP_PX, Fx, MatId, Phase, Px, STATUS_KINDS, SimEvent, Tables, WIZARD_H,
+    WIZARD_W, WizardId,
 };
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
@@ -25,7 +25,7 @@ const PANIC_PCT: i32 = 125;
 /// Walking while at least half submerged in a liquid.
 const LIQUID_WALK_PCT: i32 = 60;
 /// Gravity at 100 %, Fx/tick² (0.19 px/tick²).
-const GRAVITY: Fx = 48;
+pub(super) const GRAVITY: Fx = 48;
 /// Hover thrust, Fx/tick², applied against gravity (net 0.16 px/tick² upward at 100 % gravity).
 const HOVER_THRUST: Fx = 88;
 /// Fastest hover climb, Fx/tick.
@@ -39,7 +39,7 @@ const AIR_CONTROL: Fx = 16;
 /// Ground friction on a sliding (knocked-back) wizard, Fx/tick².
 const GROUND_DECEL: Fx = 48;
 /// Speed cap for wizards and bodies, so sweeps are bounded (tech §2.5: 12 px/tick).
-const MAX_SPEED: Fx = 12 * 256;
+pub(super) const MAX_SPEED: Fx = 12 * 256;
 /// Liquid drag cap on speed, Fx/tick.
 const LIQUID_MAX_SPEED: Fx = 384;
 /// Auto-step height in pixels (CD §1.2: 1–3 px).
@@ -57,20 +57,12 @@ pub(super) const REST_SPEED: Fx = 64;
 const UNSTICK_PX: i32 = 24;
 /// Bodies alive at once (tech §3.4, INV-8).
 pub(super) const MAX_BODIES: usize = 256;
-/// A projectile that has not hit anything after this many ticks detonates where it is.
-const BODY_LIFETIME: u16 = 600;
-/// Wind acceleration on a body at wind 100 % and `wind_pct` 100, Fx/tick².
-const WIND_ACCEL: i32 = 8;
 /// Explosions reach this far beyond their crater radius (half a wizard's height).
 const BLAST_REACH: i32 = 8;
-/// Fallback launch speeds when a module's `speed` is 0, Fx/tick.
-const BOLT_SPEED: Fx = 9 * 256;
-const LOB_SPEED: Fx = 6 * 256;
-/// Direct-hit knockback for projectiles without a blast, Fx/tick.
-const HIT_IMPULSE: Fx = 256;
-/// Stain gauges lose this much at the start of their wizard's own turn (so a full stain
-/// lasts two turns, CD §2.3 "Burning lasts 2 turns").
-pub(super) const STAIN_DECAY_PER_TURN: u8 = 50;
+/// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).
+const REEL_SPEED: Fx = 6 * 256;
+/// The reel ends this close to the anchor, in pixels.
+const REEL_DONE_PX: i32 = 10;
 /// No seat: a sandbox training dummy.
 pub(super) const NO_SEAT: u8 = u8::MAX;
 
@@ -109,6 +101,10 @@ pub(super) struct Wizard {
     pub contact_acc: u16,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
+    /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
+    pub reel: u8,
+    pub reel_x: i16,
+    pub reel_y: i16,
 }
 
 impl Wizard {
@@ -138,6 +134,9 @@ impl Wizard {
             stride: 0,
             contact_acc: 0,
             stuck: 0,
+            reel: 0,
+            reel_x: 0,
+            reel_y: 0,
         }
     }
 
@@ -154,7 +153,7 @@ impl Wizard {
         }
     }
 
-    fn contains(&self, x: i32, y: i32) -> bool {
+    pub(super) fn contains(&self, x: i32, y: i32) -> bool {
         let (px, py) = self.px();
         x >= px && x < px + W && y >= py && y < py + H
     }
@@ -165,102 +164,8 @@ impl Wizard {
     }
 }
 
-/// A projectile body (state).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Body {
-    pub id: u32,
-    pub owner: u8,
-    pub module: u8,
-    pub x: Fx,
-    pub y: Fx,
-    pub vx: Fx,
-    pub vy: Fx,
-    pub gravity_pct: u16,
-    pub wind_pct: u16,
-    pub damage: u16,
-    pub blast: Option<u8>,
-    pub impulse_pct: u16,
-    pub bounces: u8,
-    pub age: u16,
-    /// Has left the owner's hitbox; until then it cannot hit its owner.
-    pub armed: bool,
-}
-
-/// What a cast spawns, compiled from a wand (A2: the first delivery and the stat modifiers
-/// before it; triggers and payloads are A3's spell compiler).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Shot {
-    pub module: u8,
-    pub speed: Fx,
-    pub gravity_pct: u16,
-    pub wind_pct: u16,
-    pub damage: u16,
-    pub blast: Option<u8>,
-    pub impulse_pct: u16,
-    pub bounces: u8,
-    pub copies: u8,
-    pub spread: Angle,
-}
-
-impl Shot {
-    pub(super) fn compile(t: &Tables, wand: &[crate::ModuleRef]) -> Option<Shot> {
-        use crate::tables::{DeliveryKind, StatMod};
-        let (mut dmg_pct, mut imp_pct, mut grav_pct) = (100u32, 100u32, 100u32);
-        let (mut bounces, mut copies, mut spread) = (0u8, 1u8, 0u16);
-        for mref in wand {
-            let m = t.modules.get(usize::from(mref.module))?;
-            for md in &m.mods {
-                match *md {
-                    StatMod::Copies(n) => copies = n.clamp(1, 3),
-                    StatMod::Spread(a) => spread = a,
-                    StatMod::DamagePct(p) => dmg_pct = dmg_pct * u32::from(p) / 100,
-                    StatMod::ImpulsePct(p) => imp_pct = imp_pct * u32::from(p) / 100,
-                    StatMod::GravityPct(p) => grav_pct = grav_pct * u32::from(p) / 100,
-                    StatMod::Bounces(n) => bounces = bounces.saturating_add(n),
-                    StatMod::CraterPct(_) | StatMod::CellsPct(_) => {}
-                }
-            }
-            if let ModuleKind::Delivery(kind) = m.kind {
-                let s = m.stats;
-                let speed = match (s.speed, kind) {
-                    (v, _) if v > 0 => v,
-                    (_, DeliveryKind::Bolt) => BOLT_SPEED,
-                    _ => LOB_SPEED,
-                };
-                let pct = |v: u32, p: u32| u16::try_from(v * p / 100).unwrap_or(u16::MAX);
-                return Some(Shot {
-                    module: mref.module,
-                    speed: speed.min(MAX_SPEED),
-                    gravity_pct: pct(u32::from(s.gravity_pct), grav_pct),
-                    wind_pct: s.wind_pct,
-                    damage: pct(u32::from(s.damage), dmg_pct),
-                    blast: s.blast,
-                    impulse_pct: pct(100, imp_pct),
-                    bounces: bounces.saturating_add(s.bounces),
-                    copies,
-                    spread,
-                });
-            }
-        }
-        None
-    }
-}
-
-fn clamp_speed(v: Fx) -> Fx {
+pub(super) fn clamp_speed(v: Fx) -> Fx {
     v.clamp(-MAX_SPEED, MAX_SPEED)
-}
-
-fn hurt(w: &mut Wizard, amount: u16, kind: DamageKind, out: &mut Vec<SimEvent>) {
-    if amount == 0 || !w.alive {
-        return;
-    }
-    w.hp = w.hp.saturating_sub(amount);
-    out.push(SimEvent::Damage {
-        wizard: WizardId(w.id),
-        amount,
-        kind,
-        at: w.centre(),
-    });
 }
 
 fn impact_damage(excess: i32, per: i32) -> u16 {
@@ -272,7 +177,7 @@ fn impact_damage(excess: i32, per: i32) -> u16 {
 
 impl Sim {
     /// The cell at `(x, y)`, or `None` off the grid.
-    fn cell_mat(&self, x: i32, y: i32) -> Option<MatId> {
+    pub(super) fn cell_mat(&self, x: i32, y: i32) -> Option<MatId> {
         let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
         if x < 0 || y < 0 || x >= w || y >= h {
             return None;
@@ -287,7 +192,7 @@ impl Sim {
     }
 
     /// The hitbox at top-left `(px, py)` overlaps no blocking cell.
-    fn free(&self, px: i32, py: i32) -> bool {
+    pub(super) fn free(&self, px: i32, py: i32) -> bool {
         (py..py + H).all(|y| (px..px + W).all(|x| !self.blocks(x, y)))
     }
 
@@ -334,6 +239,7 @@ impl Sim {
         panic: bool,
         out: &mut Vec<SimEvent>,
     ) {
+        let t = self.tables.clone();
         for i in 0..self.state.wizards.len() {
             let mut w = self.state.wizards[i];
             if !w.alive {
@@ -344,12 +250,19 @@ impl Sim {
             } else {
                 0
             };
-            self.step_wizard(&mut w, my_intent, panic, out);
+            self.step_wizard(&t, &mut w, my_intent, panic, out);
             self.state.wizards[i] = w;
         }
     }
 
-    fn step_wizard(&mut self, w: &mut Wizard, intent: u8, panic: bool, out: &mut Vec<SimEvent>) {
+    fn step_wizard(
+        &mut self,
+        t: &Tables,
+        w: &mut Wizard,
+        intent: u8,
+        panic: bool,
+        out: &mut Vec<SimEvent>,
+    ) {
         use crate::buttons::{HOVER, LEFT, RIGHT};
         let (mut px, mut py) = w.px();
 
@@ -394,7 +307,24 @@ impl Sim {
         }
 
         // Vertical: hover, gravity.
-        let gravity = GRAVITY * i32::from(self.state.config.gravity.pct()) / 100;
+        let mut gravity = GRAVITY * i32::from(self.state.config.gravity.pct()) / 100;
+        // Vine Grapple: reel straight toward the anchor, weightless, until close or blocked.
+        if w.reel > 0 {
+            let c = w.centre();
+            let (dx, dy) = (i32::from(w.reel_x) - c.x, i32::from(w.reel_y) - c.y);
+            let d = i32::try_from(isqrt((dx * dx + dy * dy) as u64)).unwrap_or(i32::MAX);
+            if d <= REEL_DONE_PX {
+                w.reel = 0;
+                w.vx /= 4;
+                w.vy /= 4;
+            } else {
+                w.reel -= 1;
+                w.vx = REEL_SPEED * dx / d;
+                w.vy = REEL_SPEED * dy / d;
+                w.fall_top = py;
+                gravity = 0;
+            }
+        }
         w.hovering = intent & HOVER != 0 && w.hover > 0;
         if w.hovering {
             w.hover = w.hover.saturating_sub(HOVER_DRAIN);
@@ -407,7 +337,7 @@ impl Sim {
                 .x_sum
                 .saturating_add(u64::try_from(w.centre().x.max(0)).unwrap_or(0));
         }
-        if grounded && w.vy >= 0 {
+        if grounded && w.vy >= 0 && w.reel == 0 {
             w.vy = 0;
         } else {
             w.vy += gravity;
@@ -441,13 +371,16 @@ impl Sim {
             }
             walked += 1;
         }
+        if blocked_x && w.reel > 0 {
+            w.reel = 0;
+        }
         if blocked_x {
             let slam = w.vx.abs();
             w.vx = 0;
             w.x = (px << 8) | 0x80;
             if slam >= SLAM_SPEED {
                 let dmg = impact_damage((slam - SLAM_SPEED) >> 8, 1);
-                hurt(w, dmg, DamageKind::Impact, out);
+                status::hurt(t, w, dmg, DamageKind::Impact, out);
             }
         } else {
             w.x = nx;
@@ -479,6 +412,7 @@ impl Sim {
             }
         }
         if blocked_y {
+            w.reel = 0;
             let landing = s > 0 && !grounded;
             let speed = u16::try_from(w.vy.max(0)).unwrap_or(u16::MAX);
             w.vy = 0;
@@ -497,7 +431,7 @@ impl Sim {
                 let drop = py - w.fall_top;
                 if drop > FALL_SAFE_PX {
                     let dmg = impact_damage(drop - FALL_SAFE_PX, 5);
-                    hurt(w, dmg, DamageKind::Impact, out);
+                    status::hurt(t, w, dmg, DamageKind::Impact, out);
                 }
             }
         } else {
@@ -529,179 +463,6 @@ impl Sim {
         }
     }
 
-    // -------------------------------------------------------------------- casting
-
-    /// Spawns a cast's projectiles from wizard `wi` along `aim` at `power` percent.
-    pub(super) fn spawn_shot(
-        &mut self,
-        wi: usize,
-        shot: Shot,
-        aim: Angle,
-        power: u8,
-        out: &mut Vec<SimEvent>,
-    ) {
-        let Some(w) = self.state.wizards.get(wi).copied() else {
-            return;
-        };
-        let c = w.centre();
-        let speed = shot.speed * i32::from(power.clamp(1, 100)) / 100;
-        let n = shot.copies.max(1);
-        for k in 0..n {
-            if self.state.bodies.len() >= MAX_BODIES {
-                break;
-            }
-            let a = if n == 1 {
-                aim
-            } else {
-                let off = i32::from(shot.spread) * i32::from(k) / i32::from(n - 1)
-                    - i32::from(shot.spread) / 2;
-                aim.wrapping_add(off as u16) // wrapping angle arithmetic
-            };
-            let id = self.state.next_body;
-            self.state.next_body = self.state.next_body.wrapping_add(1);
-            self.state.bodies.push(Body {
-                id,
-                owner: w.id,
-                module: shot.module,
-                x: (c.x << 8) | 0x80,
-                y: (c.y << 8) | 0x80,
-                vx: speed * cos(a) / Q14,
-                vy: -speed * sin(a) / Q14,
-                gravity_pct: shot.gravity_pct,
-                wind_pct: shot.wind_pct,
-                damage: shot.damage,
-                blast: shot.blast,
-                impulse_pct: shot.impulse_pct,
-                bounces: shot.bounces,
-                age: 0,
-                armed: false,
-            });
-            out.push(SimEvent::BodySpawned {
-                body: BodyId(id),
-                at: c,
-            });
-        }
-    }
-
-    // -------------------------------------------------------------------- bodies (step 3)
-
-    pub(super) fn step_bodies(&mut self, out: &mut Vec<SimEvent>) {
-        let gravity = GRAVITY * i32::from(self.state.config.gravity.pct()) / 100;
-        let wind = i32::from(self.state.wind);
-        let mut i = 0;
-        while i < self.state.bodies.len() {
-            let mut b = self.state.bodies[i];
-            b.age = b.age.saturating_add(1);
-            b.vy = clamp_speed(b.vy + gravity * i32::from(b.gravity_pct) / 100);
-            b.vx = clamp_speed(b.vx + WIND_ACCEL * wind * i32::from(b.wind_pct) / 10_000);
-            let (x0, y0) = (b.x >> 8, b.y >> 8);
-            let (nx, ny) = (b.x + b.vx, b.y + b.vy);
-            let (dx, dy) = ((nx >> 8) - x0, (ny >> 8) - y0);
-            let n = dx.abs().max(dy.abs());
-            let mut done: Option<(i32, i32, Option<usize>)> = None;
-            let mut gone = false;
-            let mut bounced = false;
-            let (mut lx, mut ly) = (x0, y0);
-            for k in 1..=n {
-                let (cx, cy) = (x0 + dx * k / n, y0 + dy * k / n);
-                if self.off_grid_point(cx, cy) {
-                    gone = true;
-                    break;
-                }
-                // Wizard hit test (ascending id).
-                let hit =
-                    self.state.wizards.iter().position(|w| {
-                        w.alive && (b.armed || w.id != b.owner) && w.contains(cx, cy)
-                    });
-                if let Some(wi) = hit {
-                    done = Some((cx, cy, Some(wi)));
-                    break;
-                }
-                if !b.armed
-                    && let Some(o) = self.state.wizards.iter().find(|w| w.id == b.owner)
-                    && !o.contains(cx, cy)
-                {
-                    b.armed = true;
-                }
-                if self.blocks(cx, cy) {
-                    if b.bounces > 0 {
-                        b.bounces -= 1;
-                        let hx = self.blocks(cx, ly);
-                        let hy = self.blocks(lx, cy);
-                        if hx || !hy {
-                            b.vx = -b.vx * 3 / 4;
-                        }
-                        if hy || !hx {
-                            b.vy = -b.vy * 3 / 4;
-                        }
-                        b.x = (lx << 8) | 0x80;
-                        b.y = (ly << 8) | 0x80;
-                        bounced = true;
-                    } else {
-                        done = Some((cx, cy, None));
-                    }
-                    break;
-                }
-                (lx, ly) = (cx, cy);
-            }
-            if !bounced && done.is_none() {
-                b.x = nx;
-                b.y = ny;
-            }
-            if done.is_none() && !gone && b.age >= BODY_LIFETIME {
-                done = Some((b.x >> 8, b.y >> 8, None));
-            }
-            if gone {
-                self.state.bodies.remove(i);
-                continue;
-            }
-            if let Some((hx, hy, wizard)) = done {
-                self.state.bodies.remove(i);
-                self.impact(&b, hx, hy, wizard, out);
-                continue;
-            }
-            self.state.bodies[i] = b;
-            i += 1;
-        }
-    }
-
-    fn off_grid_point(&self, x: i32, y: i32) -> bool {
-        let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
-        x < 0 || x >= w || y >= h
-    }
-
-    fn impact(&mut self, b: &Body, x: i32, y: i32, wizard: Option<usize>, out: &mut Vec<SimEvent>) {
-        let at = Px { x, y };
-        out.push(SimEvent::Impact {
-            body: BodyId(b.id),
-            at,
-            mat: self.cell_mat(x, y).unwrap_or(MatId::AIR),
-        });
-        if let Some(wi) = wizard {
-            let mut w = self.state.wizards[wi];
-            hurt(&mut w, b.damage, DamageKind::Impact, out);
-            if b.blast.is_none() {
-                let imp = HIT_IMPULSE * i32::from(b.impulse_pct) / 100;
-                let len = isqrt((i64::from(b.vx).pow(2) + i64::from(b.vy).pow(2)) as u64).max(1);
-                let len = i32::try_from(len).unwrap_or(i32::MAX);
-                w.vx = clamp_speed(w.vx + imp * b.vx / len);
-                w.vy = clamp_speed(w.vy + imp * b.vy / len);
-            }
-            self.state.wizards[wi] = w;
-        }
-        if let Some(blast) = b.blast {
-            let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
-            let ex = x.clamp(0, gw - 1) as u16; // clamped to the grid
-            let ey = y.clamp(0, gh - 1) as u16;
-            self.enqueue(Effect::Explode {
-                x: ex,
-                y: ey,
-                blast,
-                impulse_pct: b.impulse_pct,
-            });
-        }
-    }
-
     // -------------------------------------------------------------------- explosions (step 4)
 
     /// Damage and knockback from an explosion at `(x, y)` to wizards and bodies in reach,
@@ -713,13 +474,14 @@ impl Sim {
         y: u16,
         blast: u8,
         impulse_pct: u16,
+        crater_pct: u16,
         out: &mut Vec<SimEvent>,
     ) {
         let Some(b) = t.blasts.get(usize::from(blast)) else {
             return;
         };
         let imp_pct = i32::from(impulse_pct);
-        let reach = i32::from(b.radius.min(64)) + BLAST_REACH;
+        let reach = i32::from(super::ca::scaled_radius(b.radius, crater_pct)) + BLAST_REACH;
         let (x, y) = (i32::from(x), i32::from(y));
         let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32| -> Option<i32> {
             let d = i32::try_from(isqrt((dx * dx + dy * dy) as u64)).unwrap_or(i32::MAX);
@@ -743,17 +505,19 @@ impl Sim {
             let c = w.centre();
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y) {
                 let dmg = (i32::from(b.damage) * fall + reach - 1) / reach;
-                hurt(
+                status::hurt(
+                    t,
                     &mut w,
                     u16::try_from(dmg).unwrap_or(u16::MAX),
                     DamageKind::Blast,
                     out,
                 );
                 w.grounded = false;
+                w.reel = 0;
             }
             self.state.wizards[i] = w;
         }
-        for body in &mut self.state.bodies {
+        for body in self.state.bodies.iter_mut().filter(|b| b.live()) {
             let _ = push(
                 &mut body.vx,
                 &mut body.vy,
@@ -817,61 +581,20 @@ impl Sim {
                     }
                 }
             }
-            self.apply_stains(&mut w, &rates, out);
+            // Fire on an Oiled coat: Inferno (CD §2.3).
+            if rates[StatusKind::Burning as usize] > 0 {
+                status::ignite(&t, &mut w, out);
+            }
+            status::stain(&t, &mut w, &rates, out);
             if hps > 0 {
                 w.contact_acc = w.contact_acc.saturating_add(hps);
                 let dmg = w.contact_acc / 60;
                 w.contact_acc %= 60;
-                hurt(&mut w, dmg, kind, out);
+                status::hurt(&t, &mut w, dmg, kind, out);
             } else {
                 w.contact_acc = 0;
             }
             self.state.wizards[i] = w;
         }
     }
-
-    fn apply_stains(&self, w: &mut Wizard, rates: &[u8; STATUS_KINDS], out: &mut Vec<SimEvent>) {
-        let before = w.stains;
-        for (g, &r) in w.stains.iter_mut().zip(rates) {
-            *g = g.saturating_add(r).min(100);
-        }
-        // Water washes off fire, oil, acid and slime (CD §2.3).
-        if rates[StatusKind::Wet as usize] > 0 {
-            for k in [
-                StatusKind::Burning,
-                StatusKind::Oiled,
-                StatusKind::Corroding,
-                StatusKind::Slimed,
-            ] {
-                w.stains[k as usize] = 0;
-            }
-        }
-        report_stains(w, &before, out);
-    }
-}
-
-/// `StainChanged` when a gauge crosses a quarter mark or empties, not on every tick.
-pub(super) fn report_stains(w: &Wizard, before: &[u8; STATUS_KINDS], out: &mut Vec<SimEvent>) {
-    for (k, (&a, &b)) in before.iter().zip(&w.stains).enumerate() {
-        if a / 25 != b / 25 || (a > 0 && b == 0) {
-            out.push(SimEvent::StainChanged {
-                wizard: WizardId(w.id),
-                stain: k as u8, // < STATUS_KINDS
-                gauge: b,
-            });
-        }
-    }
-}
-
-/// Spends `drop` from every stain gauge (start of the wizard's own turn).
-pub(super) fn decay_stains(w: &mut Wizard, out: &mut Vec<SimEvent>) {
-    let before = w.stains;
-    for g in &mut w.stains {
-        *g = g.saturating_sub(STAIN_DECAY_PER_TURN);
-    }
-    report_stains(w, &before, out);
-}
-
-pub(super) fn damage(w: &mut Wizard, amount: u16, kind: DamageKind, out: &mut Vec<SimEvent>) {
-    hurt(w, amount, kind, out);
 }
