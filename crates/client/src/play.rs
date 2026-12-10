@@ -88,7 +88,12 @@ fn build_catalog() -> Result<Catalog, String> {
         .presets
         .iter()
         .zip(&data.set.spellbooks)
-        .flat_map(|(b, def)| b.wands.iter().cloned().zip(def.wands.iter().map(|w| w.name.clone())))
+        .flat_map(|(b, def)| {
+            b.wands
+                .iter()
+                .cloned()
+                .zip(def.wands.iter().map(|w| w.name.clone()))
+        })
         .collect();
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
     c.arenas = levels
@@ -103,7 +108,11 @@ fn build_catalog() -> Result<Catalog, String> {
 /// else cold feet.
 fn highlight(rows: &[PostMatchRow]) -> String {
     let landed = |r: &PostMatchRow| r.damage_dealt + r.env_damage;
-    if let Some(r) = rows.iter().max_by_key(|r| landed(r)).filter(|r| landed(r) > 0) {
+    if let Some(r) = rows
+        .iter()
+        .max_by_key(|r| landed(r))
+        .filter(|r| landed(r) > 0)
+    {
         return format!("Heaviest Hand: {} · {} damage", r.name, landed(r));
     }
     rows.iter()
@@ -111,7 +120,12 @@ fn highlight(rows: &[PostMatchRow]) -> String {
         .filter(|r| r.self_damage >= 20)
         .map_or_else(
             || "Cold Feet: nobody landed a blow".into(),
-            |r| format!("Own Worst Enemy: {} — {} self-damage", r.name, r.self_damage),
+            |r| {
+                format!(
+                    "Own Worst Enemy: {} — {} self-damage",
+                    r.name, r.self_damage
+                )
+            },
         )
 }
 
@@ -1493,7 +1507,11 @@ mod tests {
     #[test]
     fn catalog_names_the_shipped_wands() {
         let cat = real_catalog();
-        let ignis = cat.presets.iter().find(|b| b.name == "Ignis").expect("Ignis");
+        let ignis = cat
+            .presets
+            .iter()
+            .find(|b| b.name == "Ignis")
+            .expect("Ignis");
         assert_eq!(cat.wand_name(&ignis.wands[0]), Some("Ember Dart"));
         assert_eq!(cat.wand_name(&sim::WandRef(Vec::new())), None);
     }

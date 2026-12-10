@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 
 use super::Sim;
 use super::actors::{GRAVITY, MAX_BODIES, MAX_SPEED, NO_SEAT, Wizard, clamp_speed};
-use crate::{WIZARD_H, WIZARD_W};
 use super::ca::{Effect, cell_rng, scaled_radius, tick_key};
 use super::status;
 use crate::tables::{
@@ -31,6 +30,7 @@ use crate::{
     Angle, BodyId, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, PreviewHit, PreviewImpact,
     Px, RejectReason, ShotPreview, SimEvent, Spellbook, Tables, WizardId,
 };
+use crate::{WIZARD_H, WIZARD_W};
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
