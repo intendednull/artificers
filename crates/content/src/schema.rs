@@ -141,6 +141,14 @@ pub struct BurnDef {
     pub flame: f64,
     #[serde(default)]
     pub smoke: Option<(Name, f64)>,
+    /// Whether water (any rule matched through the `BURNING` stand-in) can put it out.
+    /// Default `true`; Oil is `false` (burns down to the waterline).
+    #[serde(default = "yes")]
+    pub dousable: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// `flags.ron`: `(burning_as: Fire, charged_as: Electricity, charge_ticks: 20)`.

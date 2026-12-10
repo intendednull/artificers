@@ -149,7 +149,7 @@
     stain: Some((kind: Oiled, rate: 10)),             // TUNE(neon)
     // TUNE(neon): CD says burning oil vents OilVapor; venting it next to its own flames would
     // flash-chain every oil fire, so the smoke here is Smoke until that is designed.
-    burn: Some((ticks: (60, 120), becomes: Air, flame: 0.15, smoke: (Smoke, 0.05))),
+    burn: Some((ticks: (60, 120), becomes: Air, flame: 0.15, smoke: (Smoke, 0.05), dousable: false)), // burns to the waterline (CD "Napalm Pond")
     render: (palette: ["#110D17", "#1E1729", "#38284D"], anim: Sheen),
     obs: (priority: 7, hazard: Burn),
   ),

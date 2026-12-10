@@ -456,6 +456,7 @@ impl Ctx {
             flame_p,
             smoke_p,
             smoke,
+            dousable: b.dousable,
         }
     }
 
