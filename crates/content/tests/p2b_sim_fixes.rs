@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use sim::{
-    Calamity, DamageCause, Level, MatId, MatchConfig, MatchInit, Needs, PhaseTicks, SeatInit, Sim,
-    SimEvent, SuddenDeath, Tables, TeamId, TickInput, TombstoneMask, TurnPhase, WindPreset,
-    WizardId, buttons,
+    Calamity, DamageCause, Level, MatId, MatchConfig, MatchInit, ModuleRef, Needs, PhaseTicks,
+    SeatInit, ShotPreview, Sim, SimEvent, Spellbook, SuddenDeath, Tables, TeamId, TickInput,
+    TombstoneMask, TurnPhase, WandRef, WindPreset, WizardId, buttons,
 };
 
 fn tables() -> Arc<Tables> {
@@ -223,4 +223,95 @@ fn m1_pocket_tide_frees_a_sealed_wizard() {
     eprintln!("freed in round {round} at {p:?} with {hp} HP; tide damage {tide}");
     assert!(sim.wizards()[0].alive);
     assert!(tide <= 12, "tide burned {tide} before the rescue");
+}
+
+// ------------------------------------------------------------------------ range (Neon's ruling B)
+
+fn book(t: &Tables, name: &str) -> Spellbook {
+    let set = content::load(&content::builtin::files()).expect("content loads");
+    content::spellbooks(&set, t)
+        .expect("books compile")
+        .into_iter()
+        .find(|b| b.name == name)
+        .expect("book exists")
+}
+
+/// The farthest a wand lands on flat ground at full power, Calm wind, best 1° aim between 5° and
+/// 85°, from a wizard standing at x = 20 (through the aim preview: up to 600 ticks).
+fn max_flat_range(t: &Arc<Tables>, wand_slots: WandRef) -> i32 {
+    let mut b = book(t, "Ignis");
+    b.wands[1] = wand_slots;
+    let mut seat0 = init(
+        t,
+        level(t, vec![(20, 286), (500, 286)]),
+        MatchConfig {
+            wind: WindPreset::Calm,
+            ..MatchConfig::duel()
+        },
+    );
+    seat0.seats[0].spellbook = b;
+    let mut sim = Sim::new(t.clone(), &seat0).expect("init");
+    let mut ev = Vec::new();
+    while sim.turn().phase != TurnPhase::Action {
+        tick(&mut sim, TickInput::default(), &mut ev);
+    }
+    let x0 = sim.wizards()[0].pos.x;
+    let mut out = ShotPreview::default();
+    let mut best = 0;
+    for deg in 5..=85u32 {
+        let aim = u16::try_from(deg * 65_536 / 360).expect("< 2^16");
+        sim.preview_shot(WizardId(0), 1, aim, 100, 600, &mut out)
+            .expect("preview");
+        if let Some(i) = out.impact
+            && i.at.y >= 280
+        {
+            best = best.max(i.at.x - x0);
+        }
+    }
+    best
+}
+
+fn wand(t: &Tables, slots: &[(&str, Option<&str>)]) -> WandRef {
+    WandRef(
+        slots
+            .iter()
+            .map(|&(id, m)| ModuleRef {
+                module: u8::try_from(
+                    t.modules
+                        .iter()
+                        .position(|x| x.id == id)
+                        .expect("module exists"),
+                )
+                .expect("< 256"),
+                material: m.map(|m| mat(t, m)),
+            })
+            .collect(),
+    )
+}
+
+/// Neon's ruling B: a full-power lob comfortably spans ~240–320 px on flat ground (Ignis wand 3,
+/// the Brimstone Mortar, and a plain flask).
+#[test]
+fn full_power_lobs_span_the_duel_distance() {
+    let t = tables();
+    let mortar = max_flat_range(
+        &t,
+        wand(
+            &t,
+            &[
+                ("heavy_mortar", None),
+                ("lobbed_bomb", None),
+                ("on_impact", None),
+                ("flask", Some("Brimstone")),
+            ],
+        ),
+    );
+    let bomb = max_flat_range(&t, wand(&t, &[("lobbed_bomb", None)]));
+    let flask = max_flat_range(&t, wand(&t, &[("flask", Some("Oil"))]));
+    eprintln!(
+        "max flat range: Brimstone Mortar {mortar} px, lobbed bomb {bomb} px, flask {flask} px"
+    );
+    for (name, r) in [("mortar", mortar), ("bomb", bomb), ("flask", flask)] {
+        assert!((240..=330).contains(&r), "{name} spans {r} px");
+    }
 }
