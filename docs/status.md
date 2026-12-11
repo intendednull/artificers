@@ -210,6 +210,12 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     + browser P2P host (copy-paste signaling, star), two-page proof; phase 2 client wiring after I2a merges.
   - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10` (`../spellpaint-i2c`, `i2c-sp-join`): LlmHarness claim token,
     `sp join` seat over the relay, relay e2e with reconnect + load flake, local Docker relay if available.
+- **I2 contracts on main:** I2c claim token (`ServerMsg::ClaimToken`, PROTO_VERSION 2; Fable approved) and
+  per-room LLM think allowance (`LobbyState.llm_think_s` default 120 s, `LobbyOp::SetLlmThink`, clamp
+  15..=600; Fable ruling §4.3); I2b web-sys WebRTC features. Client compiles on main (2eefc4c). Neon
+  (`ae3cb452`) asked for the lobby ids: claim-token readout/copy (I2a proposed `readout.lobby.llm_token.<idx>`,
+  `btn.lobby.copy_llm_token.<idx>`) and the think-allowance picker.
+- **:8090** now serves the `--cargo-profile web` build of 860b528 (26.8 MB wasm), built in `../spellpaint-play-build`.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
