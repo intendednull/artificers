@@ -214,8 +214,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     relay play exposes none. Neon's copy for phase 2: `modal.p2p_host` and `modal.p2p_join` carry
     `value = "Share P2P codes only with people you trust — codes and direct play reveal your IP address."`, which the
     view renders as a wrapping subtitle under the modal header (`body_font(0.75)`, `t.amber`); UA §3.4 C row goes
-    in with phase 2. Now: `Failure::HostLeft` contract + pagehide/timer pumping; phase 2 client wiring
-    after I2a merges (needs web-sys Crypto+Window). Firefox interop untested.
+    in with phase 2. Follow-ups merged: P2P Session never reconnects (`Failure::HostLeft` on close or
+    `P2P_LEAVE_GRACE_MS` 10 s silence; Reconnecting from 8 s), `P2pHost::shutdown()` for pagehide. Claude unit
+    done. **Phase 2 (client wiring) → Gemini Neon after I2a merges**; brief from `docs/handoff/i2b.md` (needs
+    web-sys Crypto/Window/EventTarget). Firefox interop untested.
   - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10`: **merged** (handoff `docs/handoff/i2c.md`). `sp join URL --room
     --token --dir D [--bot]` holds the LLM slot over the relay and mirrors it into an ordinary match DIR
     (observe/preview/act/replay-check unchanged; `status --wait`); `sp host` creates a room (http only). join_e2e in
