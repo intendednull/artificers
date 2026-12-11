@@ -40,6 +40,12 @@ pub const PROTO_VERSION: u16 = 2;
 /// Maximum message size in bytes (tech §4.3); blob chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;
 pub const MAX_BLOB_MSG: u32 = 64 * 1024;
+/// Default think allowance of `LLM Harness Slot` seats, seconds (tech §4.3,
+/// [`LobbyState::llm_think_s`]).
+pub const DEFAULT_LLM_THINK_S: u16 = 120;
+/// Smallest think allowance the sequencer accepts for `LLM Harness Slot` seats, seconds.
+pub const MIN_LLM_THINK_S: u16 = 15;
+
 /// Seats and spectators per room (tech §4.3).
 pub const MAX_SEATS: u8 = 6;
 pub const MAX_SPECTATORS: u8 = 8;
@@ -227,6 +233,10 @@ pub enum LobbyOp {
     /// This client could not decode or validate the level blob `hash`: sets `level_ack` to
     /// [`LevelAck::Bad`] on every seat it owns, which blocks the start with a visible reason.
     BlobBad(BlobHash),
+    /// Admin, lobby only: the think allowance of `LLM Harness Slot` seats in seconds
+    /// ([`LobbyState::llm_think_s`]). The sequencer clamps it to
+    /// [`MIN_LLM_THINK_S`]`..=RoomConfig::llm_think_max_s`.
+    SetLlmThink(u16),
 }
 
 /// Bot seat kinds (UA `btn.lobby.add_bot`, tech §4.3 seat ownership).
@@ -303,6 +313,10 @@ pub struct LobbyState {
     pub admin: SeatId,
     /// `true` once `Start` has been logged.
     pub started: bool,
+    /// Think allowance per turn of `LLM Harness Slot` seats, seconds (tech §4.3; default
+    /// [`DEFAULT_LLM_THINK_S`]). Wall-clock: lives only in the sequencer, never in
+    /// `MatchConfig`, `MatchStart`, `sim_id` or a replay.
+    pub llm_think_s: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
