@@ -143,6 +143,12 @@ pub enum SessionEvent {
     Reconnecting,
     Reconnected,
     Failed(Failure),
+    /// (Admin only) the claim token of an `LLM Harness Slot` seat; see
+    /// [`Session::claim_tokens`].
+    ClaimToken {
+        seat: SeatId,
+        token: SeatToken,
+    },
 }
 
 /// Blobs (levels, skins) by hash: complete ones, and partial uploads being assembled.
@@ -241,6 +247,8 @@ pub struct Session<T, S, F> {
     /// The server sent a fatal error; the close that follows is final.
     fatal: Option<ErrorCode>,
     desync: Option<Turn>,
+    /// Claim tokens of `LLM Harness Slot` seats (admin only), one per seat.
+    claims: Vec<(SeatId, SeatToken)>,
 }
 
 impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
@@ -276,6 +284,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             retry_at: 0,
             fatal: None,
             desync: None,
+            claims: Vec::new(),
         }
     }
 
@@ -297,6 +306,22 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
     pub fn blobs(&self) -> &BlobStore {
         &self.blobs
+    }
+    /// The claim token of each current `LLM Harness Slot` seat, as last announced to this
+    /// (admin) client: show it so an external `sp join --token` client can take the seat.
+    pub fn claim_tokens(&self) -> Vec<(SeatId, SeatToken)> {
+        let Some(l) = &self.lobby else {
+            return Vec::new();
+        };
+        self.claims
+            .iter()
+            .filter(|(s, _)| {
+                l.seats
+                    .get(usize::from(s.0))
+                    .is_some_and(|x| x.kind == proto::SeatKind::Bot(proto::BotKind::LlmHarness))
+            })
+            .cloned()
+            .collect()
     }
     pub fn draining(&self) -> bool {
         self.draining
@@ -650,6 +675,11 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 if is_fatal(code) {
                     self.fatal = Some(code);
                 }
+            }
+            ServerMsg::ClaimToken { seat, token } => {
+                self.claims.retain(|(s, t)| *s != seat && *t != token);
+                self.claims.push((seat, token.clone()));
+                self.events.push(SessionEvent::ClaimToken { seat, token });
             }
             ServerMsg::Pong => {
                 if let Some(at) = self.ping_at.take() {
