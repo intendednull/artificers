@@ -208,8 +208,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     target): client relay rooms via WsWeb (create/join/lobby/match/reconnect), real-relay Suite B, two-page e2e.
   - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
     (`net::signal` packed invite/answer codes, `net::RtcWeb`, `net::P2pHost`; `scripts/p2p-proof.sh` two-tab
-    Chromium match, same hash trail, in full CI). Fable asked: packed codes vs "deflated" (§4.6), client STUN =
-    `RtcConfig::public()`. Now: `Failure::HostLeft` contract + pagehide/timer pumping; phase 2 client wiring
+    Chromium match, same hash trail, in full CI). Fable approved packed codes and client STUN = `RtcConfig::public()`
+    (§4.6, d89a4ad); HostLeft = transport Closed or 10 s silence. **Lead FYI (P2P privacy):** STUN
+    (stun.l.google.com) sees the player's IP; codes contain the maker's addresses; peers learn each other's IPs;
+    relay play exposes none. Neon asked for a "codes only for people you trust" line in the P2P modals. Now: `Failure::HostLeft` contract + pagehide/timer pumping; phase 2 client wiring
     after I2a merges (needs web-sys Crypto+Window). Firefox interop untested.
   - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10` (`../spellpaint-i2c`, `i2c-sp-join`): LlmHarness claim token,
     `sp join` seat over the relay, relay e2e with reconnect + load flake, local Docker relay if available.
