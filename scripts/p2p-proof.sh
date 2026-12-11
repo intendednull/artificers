@@ -25,10 +25,13 @@ cat >"$out/index.html" <<'HTML'
   await init();
   window.p2p = p2p;
   window.p2p_status = '{}';
-  window.p2p_run = () => setInterval(() => {
+  window.p2p_stop = () => clearInterval(window.p2p_timer);
+  window.p2p_run = () => window.p2p_timer = setInterval(() => {
     try { window.p2p_status = p2p.frame(performance.now()); }
     catch (e) { window.p2p_status = JSON.stringify({ state: 'Error', note: String(e) }); }
   }, 16);
+  // What the client does on pagehide: close every link so guests learn at once.
+  addEventListener('pagehide', () => { try { p2p.host_shutdown(); } catch {} });
   window.p2p_ready = true;
 </script>
 HTML

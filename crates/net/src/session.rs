@@ -103,7 +103,16 @@ pub enum Failure {
     GaveUp,
     /// The level acknowledged in the lobby could not be resolved at `Start` (tech §4.4).
     Resolve(String),
+    /// P2P only: the link to the host tab closed, or was silent for [`P2P_LEAVE_GRACE_MS`].
+    /// The host *is* the room, so there is nothing to reconnect to (tech §4.6 v1 limit; UA
+    /// `toast.lobby.host_left`).
+    HostLeft,
 }
+
+/// P2P: silence on the host link before [`Failure::HostLeft`]; the room's leave grace (tech §4.3,
+/// `RoomConfig::leave_grace_ms` default). Between `dead_ms` and this the session shows
+/// `Reconnecting` on the same link.
+pub const P2P_LEAVE_GRACE_MS: u64 = 10_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionState {
@@ -242,6 +251,9 @@ pub struct Session<T, S, F> {
     rtt: Option<u64>,
     /// Reconnect bookkeeping: when the connection was lost, attempts since, next try.
     lost_at: Option<u64>,
+    /// P2P: the state to restore when the quiet host link speaks again (we show
+    /// `Reconnecting` meanwhile).
+    quiet: Option<SessionState>,
     attempts: usize,
     retry_at: u64,
     /// The server sent a fatal error; the close that follows is final.
@@ -280,6 +292,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             ping_at: None,
             rtt: None,
             lost_at: None,
+            quiet: None,
             attempts: 0,
             retry_at: 0,
             fatal: None,
@@ -433,6 +446,13 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 Some(TransportEvent::Open) => self.hello(now),
                 Some(TransportEvent::Message(bytes)) => {
                     self.last_heard = now;
+                    if let Some(was) = self.quiet.take()
+                        && self.state == SessionState::Reconnecting
+                    {
+                        // P2P: ICE recovered on the same link.
+                        self.state = was;
+                        self.events.push(SessionEvent::Reconnected);
+                    }
                     match decode_server(&bytes) {
                         Ok(msg) => self.receive(now, msg),
                         Err(_) => self.drop_transport(now),
@@ -453,9 +473,30 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             } else {
                 self.connected_at
             };
-            if now.saturating_sub(since) >= self.cfg.dead_ms {
+            let silent = now.saturating_sub(since);
+            let p2p = self.cfg.kind == TransportKind::P2p;
+            // P2P: the link is the only one there will ever be, so it is kept until the room's
+            // leave grace; past `dead_ms` it only shows `Reconnecting` (ICE may recover).
+            let limit = if p2p {
+                P2P_LEAVE_GRACE_MS
+            } else {
+                self.cfg.dead_ms
+            };
+            if silent >= limit {
                 self.drop_transport(now);
-            } else if self.welcomed
+                self.flush_at(now);
+                return;
+            }
+            if p2p
+                && self.welcomed
+                && silent >= self.cfg.dead_ms
+                && matches!(self.state, SessionState::Lobby | SessionState::Playing)
+            {
+                self.quiet = Some(self.state.clone());
+                self.state = SessionState::Reconnecting;
+                self.events.push(SessionEvent::Reconnecting);
+            }
+            if self.welcomed
                 && self
                     .last_ping
                     .is_none_or(|at| now.saturating_sub(at) >= self.cfg.ping_ms)
@@ -587,6 +628,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         if self.ls.as_ref().is_some_and(|ls| ls.outcome().is_some()) {
             self.state = SessionState::Ended;
             return;
+        }
+        if self.cfg.kind == TransportKind::P2p {
+            return self.fail(Failure::HostLeft);
         }
         let lost_at = *self.lost_at.get_or_insert(now);
         if now.saturating_sub(lost_at) >= self.cfg.give_up_ms {

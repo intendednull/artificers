@@ -36,8 +36,8 @@ pub use room_host::RoomHost;
 #[cfg(target_arch = "wasm32")]
 pub use rtc_web::{PUBLIC_STUN, RtcConfig, RtcWeb};
 pub use session::{
-    Badge, BlobStore, Failure, MatchFactory, NotConnected, Session, SessionConfig, SessionEvent,
-    SessionState, TransportKind,
+    Badge, BlobStore, Failure, MatchFactory, NotConnected, P2P_LEAVE_GRACE_MS, Session,
+    SessionConfig, SessionEvent, SessionState, TransportKind,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use ws_native::{CONNECT_TIMEOUT, WsNative, ws_config};

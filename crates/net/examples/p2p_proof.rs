@@ -144,6 +144,16 @@ mod web {
         })?
     }
 
+    /// Host: the tab is leaving (`pagehide`).
+    #[wasm_bindgen]
+    pub fn host_shutdown() -> Result<(), JsValue> {
+        with(|p| {
+            if let Mode::Host(h) = &mut p.role {
+                h.host.shutdown();
+            }
+        })
+    }
+
     /// Guest: answers an invite. The answer code shows up in `take_answer`.
     #[wasm_bindgen]
     pub fn guest_new(stun: &str, invite: &str, seed: u32) -> Result<(), JsValue> {

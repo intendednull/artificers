@@ -106,7 +106,9 @@ async function tab(name) {
     await sleep(100);
   }
   const status = async () => JSON.parse(await evaluate('window.p2p_status'));
-  return { name, targetId, evaluate, status };
+  // Page.close runs the page's unload handlers (pagehide), like a user closing the tab.
+  const close = () => cdp(sessionId, 'Page.close');
+  return { name, targetId, evaluate, status, close };
 }
 
 async function until(what, ms, f) {
@@ -178,22 +180,46 @@ try {
   check(h.outcome === g.outcome, `same outcome (${h.outcome})`);
 
   // v1 limit (tech §4.6): the host leaving ends the room. A fresh pair; the host tab closes in
-  // the lobby and the guest must notice (its Session drops the dead link and cannot reconnect).
-  const host2 = await tab('host2');
-  const guest2 = await tab('guest2');
-  await host2.evaluate(`p2p.host_new(${S}, 3); p2p_run(); p2p.host_invite()`);
-  const invite2 = await until('invite code 2', 20_000, () => host2.evaluate('p2p.take_invite()'));
-  await guest2.evaluate(`p2p.guest_new(${S}, ${JSON.stringify(invite2)}, 4); p2p_run(); true`);
-  const answer2 = await until('answer code 2', 20_000, () => guest2.evaluate('p2p.take_answer()'));
-  await host2.evaluate(`p2p.host_accept(${JSON.stringify(answer2)})`);
-  await until('guest 2 in the lobby', 20_000, async () => (await guest2.status()).state === 'Lobby');
-  const tLeave = Date.now();
-  await cdp(undefined, 'Target.closeTarget', { targetId: host2.targetId });
-  const left = await until('guest notices the host left', 15_000, async () => {
-    const s = await guest2.status();
-    return s.state !== 'Lobby' && s;
-  }).catch(() => null);
-  check(!!left, `guest leaves the lobby state after the host tab closed (${left ? left.state + ' in ' + (Date.now() - tLeave) + ' ms' : 'still Lobby after 15 s'})`);
+  // the lobby (pagehide closes its links) and the guest must fail with HostLeft at once.
+  // A fresh host/guest pair in the lobby.
+  const pair = async (n) => {
+    const h = await tab(`host${n}`);
+    const g = await tab(`guest${n}`);
+    await h.evaluate(`p2p.host_new(${S}, ${n}); p2p_run(); p2p.host_invite()`);
+    const inv = await until(`invite code ${n}`, 20_000, () => h.evaluate('p2p.take_invite()'));
+    await g.evaluate(`p2p.guest_new(${S}, ${JSON.stringify(inv)}, ${n + 10}); p2p_run(); true`);
+    const ans = await until(`answer code ${n}`, 20_000, () => g.evaluate('p2p.take_answer()'));
+    await h.evaluate(`p2p.host_accept(${JSON.stringify(ans)})`);
+    await until(`guest ${n} in the lobby`, 20_000, async () => (await g.status()).state === 'Lobby');
+    return [h, g];
+  };
+  const waitState = async (g, from, pred, ms) => {
+    const s = await until('guest state', ms, async () => {
+      const s = await g.status();
+      return pred(s.state) && s;
+    }).catch(() => null);
+    return s ? `${s.state} in ${Date.now() - from} ms` : `still ${(await g.status()).state}`;
+  };
+
+  // v1 limit (tech §4.6): the host leaving ends the room. The host tab closes (pagehide closes
+  // its links): the guest fails with HostLeft at once.
+  {
+    const [h, g] = await pair(2);
+    const t = Date.now();
+    await h.close();
+    const r = await waitState(g, t, (st) => st !== 'Lobby', 5_000);
+    check(/^Failed\(HostLeft\) in \d+ ms$/.test(r) && Date.now() - t < 3_000, `closed host tab: guest ${r}`);
+  }
+  // A host that freezes without closing (crashed tab): Reconnecting from 8 s on the same link,
+  // HostLeft at the 10 s leave grace.
+  {
+    const [h, g] = await pair(3);
+    const t = Date.now();
+    await h.evaluate('p2p_stop()');
+    const r1 = await waitState(g, t, (st) => st === 'Reconnecting', 12_000);
+    const r2 = await waitState(g, t, (st) => st.startsWith('Failed'), 6_000);
+    check(/^Reconnecting/.test(r1) && /^Failed\(HostLeft\)/.test(r2), `silent host: guest ${r1}, then ${r2}`);
+  }
 
   check(errors.length === 0, `no console errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
