@@ -32,3 +32,8 @@ web-sys = { workspace = true, features = [
 ] }
 wasm-bindgen.workspace = true
 js-sys.workspace = true
+
+# Browser proof of the P2P fallback (scripts/p2p-proof.sh); never part of the client.
+[[example]]
+name = "p2p_proof"
+crate-type = ["cdylib"]
