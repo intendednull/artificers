@@ -50,6 +50,8 @@ struct Client {
     poison: Option<Turn>,
     desync: Option<Turn>,
     errors: Vec<ErrorCode>,
+    /// `ServerMsg::ClaimToken`s received (admin only).
+    claims: Vec<(SeatId, SeatToken)>,
 }
 
 impl Client {
@@ -105,6 +107,7 @@ impl Client {
                 }
             }
             ServerMsg::Error { code } => self.errors.push(code),
+            ServerMsg::ClaimToken { seat, token } => self.claims.push((seat, token)),
             _ => {}
         }
     }
@@ -193,6 +196,11 @@ impl Net {
     }
 
     fn join(&mut self, name: &str, role: Role) -> usize {
+        self.join_with(name, role, None)
+    }
+
+    /// Joins presenting `token` (an `sp join` client with a claim token).
+    fn join_with(&mut self, name: &str, role: Role, token: Option<SeatToken>) -> usize {
         let conn = ConnId(self.next_conn);
         self.next_conn += 1;
         self.clients.push(Client {
@@ -210,9 +218,10 @@ impl Net {
             poison: None,
             desync: None,
             errors: Vec::new(),
+            claims: Vec::new(),
         });
         let i = self.clients.len() - 1;
-        self.send(i, hello(name, role, None, None));
+        self.send(i, hello(name, role, token, None));
         self.settle();
         i
     }
@@ -274,7 +283,12 @@ impl Net {
             }
         }
         self.lobby_op(0, LobbyOp::Start);
-        assert!(matches!(self.room.phase(), RoomPhase::Playing { .. }));
+        assert!(
+            matches!(self.room.phase(), RoomPhase::Playing { .. }),
+            "{:#?} {:?}",
+            self.room.lobby(),
+            self.clients.iter().map(|c| &c.errors).collect::<Vec<_>>()
+        );
     }
 
     /// One random event: deliver one message somewhere, run a client frame, or let time pass.
@@ -828,8 +842,12 @@ fn hot_seat_bots_kick_and_admin_migration() {
     let (a, b) = (net.clients[0].conn, net.clients[1].conn);
     let owners: Vec<_> = l.seats.iter().map(|s| s.owner).collect();
     assert_eq!(owners, vec![Some(a), Some(b), Some(b), Some(a), None]);
-    // An `sp join` client claims the LLM slot.
-    let llm = net.join("Claude", Role::Player);
+    // An `sp join` client claims the LLM slot with the token only the admin was sent.
+    assert_eq!(net.clients[0].claims.len(), 1);
+    assert!(net.clients[1].claims.is_empty());
+    let (slot, claim) = net.clients[0].claims[0].clone();
+    assert_eq!(slot, SeatId(4));
+    let llm = net.join_with("Claude", Role::Player, Some(claim));
     assert_eq!(net.room.lobby().seats[4].owner, Some(net.clients[llm].conn));
     // Full room.
     let full = net.join("Six", Role::Player);
@@ -1211,4 +1229,109 @@ fn lockstep_drives_the_real_sim() {
         assert!(ls.push_local(sim::TickInput::default(), &mut ev));
         assert_eq!(ls.local_turn(), Some(seat));
     }
+}
+
+/// F2/E2 backlog: the `LLM Harness Slot` is taken only by a client presenting its claim token,
+/// which only the admin receives; the token also reconnects the seat mid-match.
+#[test]
+fn llm_harness_slot_is_claimed_by_token_only_and_reconnects() {
+    let mut net = ok_lobby();
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::LlmHarness));
+    let l = net.room.lobby();
+    assert_eq!(l.seats.len(), 3);
+    assert_eq!(l.seats[2].owner, None);
+    assert!(!l.seats[2].ready);
+    // Only the admin hears the token; it is not in the broadcast lobby.
+    let (slot, claim) = net.clients[0]
+        .claims
+        .last()
+        .cloned()
+        .expect("admin got the claim");
+    assert_eq!(slot, SeatId(2));
+    assert!(net.clients[1].claims.is_empty());
+    assert!(!format!("{l:?}").contains(&format!("{:?}", claim.0)));
+    // A tokenless player gets a seat of their own, never the slot.
+    let walk_in = net.join("Mallory", Role::Player);
+    let l = net.room.lobby();
+    assert_eq!(l.seats.len(), 4);
+    assert_eq!(l.seats[2].owner, None);
+    assert_eq!(l.seats[3].owner, Some(net.clients[walk_in].conn));
+    // A wrong token is refused outright.
+    let mut wrong = claim.clone();
+    wrong.0[0] ^= 1;
+    let liar = net.join_with("Liar", Role::Player, Some(wrong));
+    assert_eq!(last_error(&net, liar), Some(ErrorCode::BadToken));
+    assert!(!net.clients[liar].connected);
+    // The admin kicks the walk-in; the claim holder takes the slot and names it.
+    net.lobby_op(0, LobbyOp::Kick(SeatId(3)));
+    let llm = net.join_with("Claude", Role::Player, Some(claim.clone()));
+    let l = net.room.lobby();
+    assert_eq!(l.seats.len(), 3);
+    assert_eq!(l.seats[2].owner, Some(net.clients[llm].conn));
+    assert_eq!(l.seats[2].name, "Claude");
+    assert_eq!(
+        l.seats[2].kind,
+        proto::SeatKind::Bot(proto::BotKind::LlmHarness)
+    );
+    assert_eq!(net.clients[llm].token.as_ref(), Some(&claim));
+    assert!(net.clients[llm].claims.is_empty());
+    // Bot think time applies to the slot; play, drop the LLM's socket mid-match, resume by token.
+    net.start();
+    for _ in 0..3000 {
+        net.step();
+    }
+    net.reconnect(llm, false);
+    net.play(400_000);
+    assert_converged(&net);
+    assert!(
+        net.clients[llm].errors.is_empty(),
+        "{:?}",
+        net.clients[llm].errors
+    );
+    let played = net
+        .room
+        .log()
+        .iter()
+        .any(|e| matches!(e, LogEntry::Input { seat, .. } if *seat == SeatId(2)));
+    assert!(played, "the claimed seat played");
+    // A second client with the same token takes the seat over (the old connection closes).
+    let again = net.join_with("Claude2", Role::Player, Some(claim));
+    assert!(!net.clients[llm].connected);
+    assert_eq!(
+        net.room.lobby().seats[2].owner,
+        Some(net.clients[again].conn)
+    );
+}
+
+/// The claim token follows the admin role, and a kick that renumbers seats re-announces it.
+#[test]
+fn claim_tokens_follow_the_admin() {
+    let mut net = Net::new(5);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.join("Cy", Role::Player);
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::LlmHarness));
+    let (_, claim) = net.clients[0].claims[0].clone();
+    // Ada closes her tab: Bo becomes admin and is told the token.
+    let outs = net.room.closed(net.now, net.clients[0].conn);
+    net.route(outs);
+    net.settle();
+    assert_eq!(net.room.lobby().admin, SeatId(1));
+    assert_eq!(net.clients[1].claims, vec![(SeatId(3), claim.clone())]);
+    assert!(net.clients[2].claims.is_empty());
+    // Bo kicks Ada's empty seat: the slot is now seat 2 and Bo hears it again.
+    net.lobby_op(1, LobbyOp::Kick(SeatId(0)));
+    assert_eq!(net.room.lobby().admin, SeatId(0));
+    assert_eq!(
+        net.clients[1].claims.last(),
+        Some(&(SeatId(2), claim.clone()))
+    );
+    // Bo's socket drops: Cy (the lowest owned human seat) becomes admin and hears the token;
+    // Bo comes back with his seat but not the admin role, so he is not told again.
+    let n = net.clients[1].claims.len();
+    net.reconnect(1, true);
+    net.settle();
+    assert_eq!(net.room.lobby().admin, SeatId(1));
+    assert_eq!(net.clients[2].claims, vec![(SeatId(2), claim)]);
+    assert_eq!(net.clients[1].claims.len(), n);
 }

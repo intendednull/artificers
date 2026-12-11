@@ -466,6 +466,10 @@ impl RoomCore {
                         if s.token.as_ref() == Some(&token) {
                             s.s.owner = Some(from);
                             s.gone_since = None;
+                            // An `sp join` client presenting the claim token names the slot.
+                            if s.s.kind == SeatKind::Bot(BotKind::LlmHarness) {
+                                s.s.name = name.clone();
+                            }
                         }
                     }
                     for id in old {
@@ -481,16 +485,10 @@ impl RoomCore {
                     if !matches!(self.phase, Phase::Lobby) {
                         return refuse(out, ErrorCode::InProgress);
                     }
+                    // A tokenless player never takes an `LlmHarness` slot: that needs the
+                    // slot's claim token (sent to the admin only, `ServerMsg::ClaimToken`).
                     let token = SeatToken(fresh);
-                    let harness = self.seats.iter().position(|s| {
-                        s.s.kind == SeatKind::Bot(BotKind::LlmHarness) && s.token.is_none()
-                    });
-                    if let Some(i) = harness {
-                        let s = &mut self.seats[i];
-                        s.token = Some(token.clone());
-                        s.s.owner = Some(from);
-                        s.s.name = name.clone();
-                    } else if self.seats.len() < usize::from(MAX_SEATS) {
+                    if self.seats.len() < usize::from(MAX_SEATS) {
                         let team = TeamId(self.seats.len() as u8); // < MAX_SEATS
                         self.seats.push(Seat {
                             s: new_seat(name.clone(), team, SeatKind::Human, Some(from)),
@@ -538,7 +536,43 @@ impl RoomCore {
                 },
             ));
         }
+        if self.is_admin(from) {
+            self.send_claims(from, out);
+        }
         self.broadcast_lobby_except(from, out);
+    }
+
+    /// Sends the admin's connection the claim token of every `LlmHarness` seat (tech §4.3: the
+    /// admin shows it so an external `sp join` client can take the seat).
+    fn send_claims(&self, to: ConnId, out: &mut Vec<Out>) {
+        for (i, s) in self.seats.iter().enumerate() {
+            if s.s.kind == SeatKind::Bot(BotKind::LlmHarness)
+                && let Some(token) = &s.token
+            {
+                out.push(Out::Send(
+                    to,
+                    ServerMsg::ClaimToken {
+                        seat: SeatId(i as u8), // < MAX_SEATS
+                        token: token.clone(),
+                    },
+                ));
+            }
+        }
+    }
+
+    /// The connection that owns the admin seat.
+    fn admin_conn(&self) -> Option<ConnId> {
+        self.seats.get(usize::from(self.admin.0))?.s.owner
+    }
+
+    /// After anything that may move the admin role: the new admin gets the claim tokens.
+    fn claims_to_new_admin(&self, before: Option<ConnId>, out: &mut Vec<Out>) {
+        let now = self.admin_conn();
+        if let Some(to) = now
+            && now != before
+        {
+            self.send_claims(to, out);
+        }
     }
 
     /// Forgets a connection: its seats lose their owner (and later leave the match).
@@ -552,7 +586,9 @@ impl RoomCore {
             }
         }
         if self.cfg.kind == RoomKind::Relay {
+            let before = self.admin_conn();
             self.migrate_admin();
+            self.claims_to_new_admin(before, out);
         }
         self.broadcast_lobby(out);
     }
@@ -674,7 +710,13 @@ impl RoomCore {
         match op {
             LobbyOp::SetReady(ready) => {
                 for s in &mut self.seats {
-                    if s.s.owner == Some(from) && s.s.kind == SeatKind::Human {
+                    // Admin bots are ready when added; a claimed LLM slot readies itself.
+                    if s.s.owner == Some(from)
+                        && matches!(
+                            s.s.kind,
+                            SeatKind::Human | SeatKind::Bot(BotKind::LlmHarness)
+                        )
+                    {
                         s.s.ready = ready;
                     }
                 }
@@ -730,7 +772,8 @@ impl RoomCore {
                     BotKind::LlmHarness => "LLM Harness Slot",
                 };
                 let (owner, token, ready) = match kind {
-                    BotKind::LlmHarness => (None, None, false),
+                    // Unowned until a client presents this claim token in `Hello`.
+                    BotKind::LlmHarness => (None, Some(SeatToken(fresh)), false),
                     BotKind::Easy | BotKind::Tactical => {
                         let token = self
                             .conn_index(from)
@@ -752,6 +795,13 @@ impl RoomCore {
                     gone_since: None,
                     out: false,
                 });
+                if kind == BotKind::LlmHarness {
+                    let seat = SeatId((self.seats.len() - 1) as u8); // < MAX_SEATS
+                    let token = self.seats[usize::from(seat.0)].token.clone();
+                    if let (Some(to), Some(token)) = (self.admin_conn(), token) {
+                        out.push(Out::Send(to, ServerMsg::ClaimToken { seat, token }));
+                    }
+                }
             }
             LobbyOp::AddLocalSeat => {
                 if !is_player || self.owned(from).next().is_none() {
@@ -814,6 +864,10 @@ impl RoomCore {
                     self.conns[ci].role = Role::Spectator;
                 }
                 self.fix_admin();
+                // Seat ids after `i` shifted (and the admin may have changed): re-announce.
+                if let Some(to) = self.admin_conn() {
+                    self.send_claims(to, out);
+                }
             }
             LobbyOp::SetConfig(config) => self.config = config,
             LobbyOp::SetLevel(hash) => {
