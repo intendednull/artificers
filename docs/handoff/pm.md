@@ -42,6 +42,18 @@ Codex. Codex's sandbox is the agent's workspace cwd: register the worktree as a 
 runs on `claude/claude-opus-5-5` medium. Until Antigravity's sandbox or Codex login is fixed, Claude is the
 only working implementer provider.
 
+### Routing update (operator directive via Concierge → lead, 2026-12-11) — supersedes the above
+**All NEW implementer units go to `antigravity-acp-2/gemini-4-neon-{medium|high}`** (Gemini allowance ~88% unused,
+resets 2026-12-14 00:46 UTC). In-flight Claude sessions (I2a, I2b, I2c) finish their current unit; don't interrupt.
+- Settings: `modeId: "auto"`, `features: { auto_accept: true }`, `thinkingOptionId` `high` for Bevy/client/net
+  wiring or hard sim work, `medium` for straightforward fixes/tests. Verify `runtimeInfo.model` with
+  `get_agent_status` right after launch. Check the session is not `running` before every message (ISS-012).
+- **Shell:** the Antigravity command sandbox is broken on this host. Brief every Neon implementer that
+  `run_command` with **`BypassSandbox: true`** (under `auto` + `auto_accept`) works for `nix develop`, `cargo`,
+  `trunk`, `git` and tests, and is the operator-sanctioned route until the sandbox is fixed.
+- Neon implementers sometimes end a turn before committing: verify the worktree, run the test yourself, and commit
+  with `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
+
 ## State at handoff (refreshed 2026-12-10, after Integration 1)
 Merged on `main`: every Wave 1/2 unit plus A4 (SIM_VERSION 5, mirrored duel spawns) and **Integration 1
 (41a70dc): the game is playable locally.** Release build served at http://127.0.0.1:8090/ from
