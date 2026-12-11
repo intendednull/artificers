@@ -11,6 +11,13 @@
 //! - `meta.json`: plan/rejection counters, per-seat event cursors, invariant violations, errors.
 //! - `transcript.md`: every observation, plan and result, appended automatically.
 //!
+//! A **joined** DIR (`sp join`, I2c) has the same files, but `log.jsonl`, `trail.jsonl` and
+//! `start.json` are a mirror of a live relay room written by the `sp join` process, the level
+//! (and skins) sit in `blobs/<hash>.bin`, `match.json` has a `joined` block, the other seats are
+//! `remote`, and `join.json` is that process's state (whose turn, step reports). Commands read
+//! it; only `act` writes `plan.json`, which the process picks up and plays (see
+//! `crate::join`).
+//!
 //! Every command rebuilds the sim by replaying `log.jsonl` (no bot re-planning, so it is fast),
 //! runs bots and non-interactive phases until an `llm` seat must decide (or the match ends) and
 //! writes the files back atomically. Nothing is written for a rejected plan except the
@@ -38,12 +45,15 @@ pub enum Seat {
     Llm,
     Bot(BotKind),
     Pass,
+    /// Joined DIRs: played by another client in the relay room.
+    Remote,
 }
 
 impl Seat {
     pub fn parse(s: &str) -> Result<Seat, String> {
         match s {
             "llm" => Ok(Seat::Llm),
+            "remote" => Ok(Seat::Remote),
             _ => match SeatKind::parse(s) {
                 Ok(SeatKind::Bot(k)) => Ok(Seat::Bot(k)),
                 Ok(SeatKind::Pass) => Ok(Seat::Pass),
@@ -66,14 +76,29 @@ pub struct MatchFile {
     pub books: Vec<Option<String>>,
     pub hp: u16,
     pub max_ticks: u32,
+    /// Set for a DIR mirrored by `sp join`.
+    pub joined: Option<Joined>,
+}
+
+/// `match.json`'s `joined` block: where the live match is and which seat is ours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joined {
+    pub url: String,
+    pub room: String,
+    /// 0-based.
+    pub seat: u8,
 }
 
 impl MatchFile {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "v": self.v, "sim_version": self.sim_version, "map": self.map, "seed": self.seed,
             "seats": self.seats, "books": self.books, "hp": self.hp, "max_ticks": self.max_ticks,
-        })
+        });
+        if let Some(j) = &self.joined {
+            v["joined"] = json!({"url": j.url, "room": j.room, "seat": j.seat});
+        }
+        v
     }
 
     pub fn from_json(v: &Value) -> Result<MatchFile, String> {
@@ -100,6 +125,26 @@ impl MatchFile {
             books: strs("books")?,
             hp: u16::try_from(num("hp")?).map_err(|_| bad("hp"))?,
             max_ticks: u32::try_from(num("max_ticks")?).map_err(|_| bad("max_ticks"))?,
+            joined: match v.get("joined") {
+                None | Some(Value::Null) => None,
+                Some(j) => Some(Joined {
+                    url: j
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| bad("joined.url"))?
+                        .into(),
+                    room: j
+                        .get("room")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| bad("joined.room"))?
+                        .into(),
+                    seat: j
+                        .get("seat")
+                        .and_then(Value::as_u64)
+                        .and_then(|s| u8::try_from(s).ok())
+                        .ok_or_else(|| bad("joined.seat"))?,
+                }),
+            },
         })
     }
 
@@ -226,6 +271,8 @@ pub struct Live {
     /// total. For `sp match summarize`.
     pub damage: Vec<(sim::WizardId, String, u32)>,
     track: Track,
+    /// Joined DIRs: `join.json` as read at load (the `sp join` process's state).
+    pub join: Option<Value>,
 }
 
 /// What the event summaries need from earlier ticks (QA2 N1, N9, N12).
@@ -260,19 +307,19 @@ fn io<E: std::fmt::Display>(path: &Path) -> impl Fn(E) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
 }
 
-fn read_json(path: &Path) -> Result<Value, String> {
+pub fn read_json(path: &Path) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(io(path))?;
     serde_json::from_str(&text).map_err(io(path))
 }
 
 /// Writes through a temp file and a rename, so a crash never leaves a half-written file.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, text).map_err(io(&tmp))?;
     std::fs::rename(&tmp, path).map_err(io(path))
 }
 
-fn append(path: &Path, text: &str) {
+pub fn append(path: &Path, text: &str) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -297,7 +344,9 @@ impl Live {
             ));
         }
         for s in &file.seats {
-            Seat::parse(s)?;
+            if Seat::parse(s)? == Seat::Remote {
+                return Err("remote seats exist only in DIRs made by `sp join`".into());
+            }
         }
         if dir.join("match.json").exists() {
             return Err(format!(
@@ -395,19 +444,28 @@ impl Live {
         }
         let mut meta = Meta::from_json(&read_json(&dir.join("meta.json"))?)?;
         meta.fit(file.seats.len());
-        let (start, init) = Self::build_start(&file)?;
         let path = dir.join("start.json");
         let stored: MatchStart =
             serde_json::from_str(&std::fs::read_to_string(&path).map_err(io(&path))?)
                 .map_err(io(&path))?;
-        if stored != start {
-            return Err(
-                "start.json differs from a rebuild of match.json: content changed \
-                        since this match was created"
-                    .into(),
-            );
-        }
         let (tables, _) = crate::play::content()?;
+        let (init, join) = if file.joined.is_some() {
+            // The start came from the relay; its blobs were saved beside it.
+            let blobs = read_blobs(dir, &stored)?;
+            let init = content::resolve(&stored, &blobs, &tables)
+                .map_err(|e| format!("resolve: {e:?}"))?;
+            (init, read_json(&dir.join("join.json")).ok())
+        } else {
+            let (start, init) = Self::build_start(&file)?;
+            if stored != start {
+                return Err(
+                    "start.json differs from a rebuild of match.json: content changed \
+                            since this match was created"
+                        .into(),
+                );
+            }
+            (init, None)
+        };
         let sim0 = Sim::new(tables.clone(), &init).map_err(|e| format!("Sim::new: {e:?}"))?;
         let all: Vec<SeatId> = (0..file.seats.len()).map(seat_of).collect();
         let mut ls = Lockstep::new(sim0.clone(), 0, all);
@@ -431,6 +489,7 @@ impl Live {
             action_from: None,
             damage: Vec::new(),
             track: Track::default(),
+            join,
         };
         // Replay the log tick by tick, rebuilding the event lines.
         let mut ev = Vec::new();
@@ -466,7 +525,23 @@ impl Live {
             return None;
         }
         let s = self.ls.local_turn()?;
-        (self.file.seat(usize::from(s.0)) == Seat::Llm && t.phase == TurnPhase::Action).then_some(s)
+        if self.file.seat(usize::from(s.0)) != Seat::Llm || t.phase != TurnPhase::Action {
+            return None;
+        }
+        // Joined: only once the `sp join` process says it waits for this turn's plan (not while
+        // it is still playing the last one).
+        if self.file.joined.is_some() {
+            let j = self.join.as_ref()?;
+            let waiting = j.get("state").and_then(Value::as_str) == Some("your_turn")
+                && j.get("turn").and_then(Value::as_u64) == Some(u64::from(t.turn));
+            return waiting.then_some(s);
+        }
+        Some(s)
+    }
+
+    /// `true` for a DIR mirrored by `sp join`.
+    pub fn is_joined(&self) -> bool {
+        self.file.joined.is_some()
     }
 
     fn violation(&mut self, what: String) {
@@ -498,6 +573,9 @@ impl Live {
                 if ctls[i].wants_plan(&s) {
                     let p = match self.file.seat(i) {
                         Seat::Bot(k) => Bot::new(k, seat).plan(&s, &self.info),
+                        Seat::Remote => {
+                            return Err("a remote seat cannot be driven locally".into());
+                        }
                         Seat::Pass => TurnPlan {
                             steps: vec![agent::Step::EndTurn],
                         },
@@ -837,8 +915,12 @@ impl Live {
         Ok(())
     }
 
-    /// Writes the log, trail and meta back.
+    /// Writes the log, trail and meta back (joined DIRs: meta only; the `sp join` process owns
+    /// the mirror).
     pub fn save(&self) -> Result<(), String> {
+        if self.is_joined() {
+            return self.save_meta();
+        }
         let mut log = String::new();
         for e in self.ls.log() {
             log.push_str(&serde_json::to_string(e).map_err(|e| e.to_string())?);
@@ -901,4 +983,21 @@ impl Live {
         }
         Ok(stored.len())
     }
+}
+
+/// Where a joined DIR keeps blob `h`.
+pub fn blob_path(dir: &Path, h: sim::BlobHash) -> PathBuf {
+    dir.join("blobs").join(format!("{:032x}.bin", h.0))
+}
+
+/// The blobs `start` references, from `blobs/`.
+fn read_blobs(dir: &Path, start: &MatchStart) -> Result<content::Blobs, String> {
+    let mut blobs = content::Blobs::new();
+    let wanted = std::iter::once(start.level).chain(start.seats.iter().filter_map(|s| s.skin));
+    for h in wanted {
+        let p = blob_path(dir, h);
+        let bytes = std::fs::read(&p).map_err(io(&p))?;
+        blobs.insert(h, bytes);
+    }
+    Ok(blobs)
 }

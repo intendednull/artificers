@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use agent::{Detail, TurnPlan};
 use serde_json::Value;
@@ -27,7 +28,8 @@ sp match preview DIR (--wand N --aim DEG --power P | --plan JSON | --plan-file F
                                      180 ticks with --ticks; with a plan, from where its moves end
 sp match act DIR (--plan JSON | --plan-file F) [--seat N]
                                      play your turn; prints what happened
-sp match status DIR                  whose turn, HP, result
+sp match status DIR [--wait SECS]    whose turn, HP, result (--wait: in a DIR made by sp join,
+                                     block until it is your turn or the match is over)
 sp match replay-check DIR            replay the log and compare the hash trail
 sp match summarize DIR...            one table over several matches
 Seats are numbered from 1 (seat 1 plays W1).";
@@ -43,10 +45,7 @@ pub fn main(args: &[String]) -> u8 {
         Some("observe") => cmd_observe(&args[1..]),
         Some("preview") => cmd_preview(&args[1..]),
         Some("act") => cmd_act(&args[1..]),
-        Some("status") => with_dir(&args[1..], |live, _| {
-            println!("{}", status(&live));
-            Ok(0)
-        }),
+        Some("status") => cmd_status(&args[1..]),
         Some("replay-check") => with_dir(&args[1..], |live, _| match live.replay_check() {
             Ok(n) => {
                 println!(
@@ -203,11 +202,75 @@ fn next_line(live: &Live) -> String {
                 s.0 + 1
             )
         }
+        None if live.is_joined() => joined_next(live),
         None => format!(
             "NEXT: no llm seat is waiting (tick {}); this is a softlock, report it",
             live.sim().tick_count()
         ),
     }
+}
+
+/// `next_line` for a joined DIR when it is not our turn.
+fn joined_next(live: &Live) -> String {
+    let d = live.dir.display();
+    let j = live.join.as_ref();
+    let state = j
+        .and_then(|j| j.get("state"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let who = live
+        .sim()
+        .turn()
+        .active_seat
+        .map_or("the room".to_string(), |s| {
+            format!(
+                "seat {} ({})",
+                s.0 + 1,
+                live.file
+                    .seats
+                    .get(usize::from(s.0))
+                    .map_or("?", String::as_str)
+            )
+        });
+    match state {
+        "failed" | "ended" => format!(
+            "NEXT: the `sp join` process stopped ({state}: {}); see join.json",
+            j.and_then(|j| j.get("error"))
+                .and_then(Value::as_str)
+                .unwrap_or("no reason")
+        ),
+        "lobby" | "connecting" => {
+            format!("NEXT: the match has not started. Run: sp match status {d} --wait 300")
+        }
+        _ => format!(
+            "NEXT: waiting for {who} to play (live room). Run: sp match status {d} --wait 300"
+        ),
+    }
+}
+
+/// `sp match status DIR [--wait SECS]`: with `--wait` on a joined DIR, blocks until it is our
+/// turn, the match is over, or SECS pass.
+fn cmd_status(args: &[String]) -> Result<u8, Usage> {
+    let (dir, flags) = parse(args, &["--wait"])?;
+    if let Some(w) = flag(&flags, "--wait") {
+        let secs: u64 = w
+            .parse()
+            .map_err(|_| Usage(format!("--wait takes seconds, got {w:?}")))?;
+        let t0 = Instant::now();
+        while dir.join("join.json").exists() && t0.elapsed() < Duration::from_secs(secs) {
+            let j = join_state(&dir)?;
+            let state = j.get("state").and_then(Value::as_str).unwrap_or("");
+            if matches!(state, "your_turn" | "over" | "failed" | "ended") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    } else if dir.join("join.json").exists() {
+        join_state(&dir)?;
+    }
+    let live = Live::load(&dir)?;
+    println!("{}", status(&live));
+    Ok(0)
 }
 
 fn status(live: &Live) -> String {
@@ -294,6 +357,7 @@ fn cmd_new(args: &[String]) -> Result<u8, Usage> {
             .map_err(|_| Usage("--hp too large".into()))?,
         max_ticks: u32::try_from(num("--max-ticks", 400_000)?)
             .map_err(|_| Usage("--max-ticks too large".into()))?,
+        joined: None,
     };
     let (live, stop) = Live::create(&dir, file)?;
     let mut out = format!("created match in {}\n", dir.display());
@@ -909,6 +973,9 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
     let from = live.events.len();
     live.meta.cursor[i] = from as u32; // < 2^32 lines
     live.meta.plans[i] += 1;
+    if live.is_joined() {
+        return act_joined(live, &dir, seat, turn, &plan, me.id, hp_before, from);
+    }
     let driven = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         live.drive(Some((seat, plan.clone())))
     }))
@@ -944,34 +1011,78 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
         }
     };
     live.save()?;
+    let steps = step_lines(&live.last_reports);
+    let out = act_result(
+        &live,
+        seat,
+        turn,
+        &plan,
+        me.id,
+        &hp_before,
+        from,
+        &steps,
+        stop == Stop::TickCap,
+    );
+    live.transcript(&format!(
+        "## act seat {} turn {}\n\nplan: `{}`\n\n```\n{out}```\n\n",
+        seat.0 + 1,
+        turn + 1,
+        plan.to_json()
+    ));
+    print!("{out}");
+    Ok(0)
+}
+
+/// One line per step report (`act`'s "your steps").
+pub fn step_lines(reports: &[agent::StepReport]) -> Vec<String> {
+    reports
+        .iter()
+        .map(|r| {
+            format!(
+                "{}. {} {}{}{} (ended at [{}, {}], moved [{:+}, {:+}])",
+                r.step + 1,
+                r.name,
+                if r.ok {
+                    "ok"
+                } else if r.partial {
+                    "PARTIAL"
+                } else {
+                    "FAILED"
+                },
+                r.note.as_ref().map_or(String::new(), |x| format!(": {x}")),
+                r.reason
+                    .as_ref()
+                    .map_or(String::new(), |x| format!(": {x}")),
+                r.ended_at[0],
+                r.ended_at[1],
+                r.moved[0],
+                r.moved[1]
+            )
+        })
+        .collect()
+}
+
+/// What `act` prints once the turn has run: steps, settled positions, events, HP, what next.
+#[allow(clippy::too_many_arguments)]
+fn act_result(
+    live: &Live,
+    seat: SeatId,
+    turn: u32,
+    plan: &TurnPlan,
+    me: sim::WizardId,
+    hp_before: &[(String, u16)],
+    from: usize,
+    steps: &[String],
+    tick_cap: bool,
+) -> String {
     let mut out = format!(
         "== seat {} turn {}: plan accepted ({} steps) ==\nyour steps:\n",
         seat.0 + 1,
         turn + 1,
         plan.steps.len()
     );
-    for r in &live.last_reports {
-        let _ = writeln!(
-            out,
-            "  {}. {} {}{}{} (ended at [{}, {}], moved [{:+}, {:+}])",
-            r.step + 1,
-            r.name,
-            if r.ok {
-                "ok"
-            } else if r.partial {
-                "PARTIAL"
-            } else {
-                "FAILED"
-            },
-            r.note.as_ref().map_or(String::new(), |x| format!(": {x}")),
-            r.reason
-                .as_ref()
-                .map_or(String::new(), |x| format!(": {x}")),
-            r.ended_at[0],
-            r.ended_at[1],
-            r.moved[0],
-            r.moved[1]
-        );
+    for l in steps {
+        let _ = writeln!(out, "  {l}");
     }
     let lines = live.events.since(from);
     // Where everyone really ended up once your turn resolved (retreat and chaos falls included).
@@ -982,7 +1093,7 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
             "after your turn: {}",
             &l[l.find(':').map_or(0, |i| i + 2)..]
         );
-        let mine = format!("T{} {} took", turn + 1, agent::wizard_label(me.id));
+        let mine = format!("T{} {} took", turn + 1, agent::wizard_label(me));
         for d in lines.iter().filter(|l| l.starts_with(&mine)) {
             let _ = writeln!(out, "  {}", d.split_once(' ').map_or(d.as_str(), |x| x.1));
         }
@@ -1009,7 +1120,7 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
         })
         .collect();
     let _ = writeln!(out, "hp: {}", hp.join("; "));
-    if stop == Stop::TickCap {
+    if tick_cap {
         out.push_str("TICK CAP reached: softlock, report it\n");
     }
     if live.meta.violation_total > 0 {
@@ -1019,8 +1130,100 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
             live.meta.violation_total
         );
     }
-    out.push_str(&next_line(&live));
+    out.push_str(&next_line(live));
     out.push('\n');
+    out
+}
+
+/// How long `act` waits for the `sp join` process to play a turn (the room's deadline for an
+/// LLM seat is far shorter, so this only trips if the process is stuck).
+const JOINED_ACT_TIMEOUT: Duration = Duration::from_secs(300);
+/// `join.json` older than this means the `sp join` process is gone.
+const JOIN_STALE_MS: u64 = 10_000;
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64) // fits u64 for 500M years
+}
+
+/// The `sp join` process's state file, if it is fresh.
+fn join_state(dir: &Path) -> Result<Value, String> {
+    let j = crate::matchdir::read_json(&dir.join("join.json"))?;
+    let updated = j.get("updated_ms").and_then(Value::as_u64).unwrap_or(0);
+    let state = j.get("state").and_then(Value::as_str).unwrap_or("");
+    let finished = matches!(state, "over" | "failed" | "ended");
+    if !finished && unix_ms().saturating_sub(updated) > JOIN_STALE_MS {
+        return Err(format!(
+            "the `sp join` process for {} is not running (join.json last updated {} s ago); \
+             start it again with the same command and token to reconnect",
+            dir.display(),
+            unix_ms().saturating_sub(updated) / 1000
+        ));
+    }
+    Ok(j)
+}
+
+/// `act` on a joined DIR: hand the checked plan to the `sp join` process through `plan.json`,
+/// wait until it has played the turn and the turn has resolved in the room, then report from
+/// the mirrored log like a local `act`.
+#[allow(clippy::too_many_arguments)]
+fn act_joined(
+    live: Live,
+    dir: &Path,
+    seat: SeatId,
+    turn: u32,
+    plan: &TurnPlan,
+    me: sim::WizardId,
+    hp_before: Vec<(String, u16)>,
+    from: usize,
+) -> Result<u8, Usage> {
+    join_state(dir)?;
+    live.save_meta()?;
+    let req = serde_json::json!({"turn": turn, "seat": seat.0, "plan": plan.to_json()});
+    crate::matchdir::write_atomic(&dir.join("plan.json"), &req.to_string())?;
+    let t0 = Instant::now();
+    let j = loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let j = join_state(dir)?;
+        let done = j.get("done_turn").and_then(Value::as_u64);
+        let state = j.get("state").and_then(Value::as_str).unwrap_or("");
+        if done.is_some_and(|d| d >= u64::from(turn))
+            || matches!(state, "over" | "failed" | "ended")
+        {
+            break j;
+        }
+        if t0.elapsed() > JOINED_ACT_TIMEOUT {
+            return Err(Usage(format!(
+                "the `sp join` process did not finish turn {} within {} s",
+                turn + 1,
+                JOINED_ACT_TIMEOUT.as_secs()
+            )));
+        }
+    };
+    let mut live = Live::load(dir)?;
+    let steps: Vec<String> = j
+        .get("steps")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out = act_result(&live, seat, turn, plan, me, &hp_before, from, &steps, false);
+    if let Some(note) = j
+        .get("note")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+    {
+        out.insert_str(0, &format!("note from sp join: {note}\n"));
+    }
+    live.meta.failed_steps[usize::from(seat.0)] += steps
+        .iter()
+        .filter(|l| l.contains(" FAILED") || l.contains(" PARTIAL"))
+        .count() as u32;
+    live.save_meta()?;
     live.transcript(&format!(
         "## act seat {} turn {}\n\nplan: `{}`\n\n```\n{out}```\n\n",
         seat.0 + 1,
