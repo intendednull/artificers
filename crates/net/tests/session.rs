@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use net::testkit::{BAD_LEVEL, FakeFactory, play_frame};
 use net::{
-    Badge, CloseReason, Failure, Loopback, RoomHost, SendError, Session, SessionConfig,
-    SessionEvent, SessionState, Transport, TransportEvent, TransportKind,
+    Badge, CloseReason, Failure, Loopback, P2P_LEAVE_GRACE_MS, RoomHost, SendError, Session,
+    SessionConfig, SessionEvent, SessionState, Transport, TransportEvent, TransportKind,
 };
 use proto::testkit::{FakeRules, FakeSim, Gen};
 use proto::{ErrorCode, LevelAck, LobbyOp, Role, RoomCode, RoomConfig, RoomKind, RoomPhase};
@@ -357,6 +357,74 @@ fn silence_is_detected_and_the_session_gives_up() {
     assert_eq!(w.s(a).state(), &SessionState::Failed(Failure::GaveUp));
     // dead_ms (8 s) to notice, then give_up_ms (30 s) of retries.
     assert!(w.now >= 38_000, "{}", w.now);
+}
+
+#[test]
+fn p2p_guest_fails_with_host_left_at_once_and_never_reconnects() {
+    let mut w = World::new();
+    let p2p = |name: &str| {
+        SessionConfig::new(
+            RoomCode(ROOM.into()),
+            name,
+            Role::Player,
+            7,
+            TransportKind::P2p,
+        )
+    };
+    let a = w.join_cfg(p2p("Ada"));
+    let b = w.join_cfg(p2p("Bo"));
+    w.steps(3);
+    assert_eq!(w.s(a).state(), &SessionState::Lobby);
+    assert_eq!(w.s(a).badge(), Badge::P2p);
+    // The link closes (the host tab closed its channels on pagehide).
+    w.cut(a);
+    w.step();
+    assert_eq!(w.s(a).state(), &SessionState::Failed(Failure::HostLeft));
+    assert!(!w.events(a).contains(&SessionEvent::Reconnecting));
+    assert!(w.pending.borrow().is_empty(), "no reconnect attempt");
+    // A host that goes silent without closing (crashed tab): `Reconnecting` on the same link at
+    // dead_ms (8 s), `HostLeft` at the leave grace (10 s), never a second transport.
+    let mut saw_reconnecting_at = None;
+    while !matches!(w.s(b).state(), SessionState::Failed(_)) && w.now < 20_000 {
+        w.now += 16;
+        let now = w.now;
+        w.s(b).pump(now);
+        if saw_reconnecting_at.is_none() && w.s(b).state() == &SessionState::Reconnecting {
+            saw_reconnecting_at = Some(now);
+        }
+    }
+    assert_eq!(w.s(b).state(), &SessionState::Failed(Failure::HostLeft));
+    assert!(w.pending.borrow().is_empty(), "no reconnect attempt");
+    let quiet_from = w.now - P2P_LEAVE_GRACE_MS;
+    let r = saw_reconnecting_at.unwrap() - quiet_from;
+    assert!((7_950..8_100).contains(&r), "Reconnecting after {r} ms");
+}
+
+#[test]
+fn p2p_quiet_link_that_recovers_restores_the_state() {
+    let mut w = World::new();
+    let a = w.join_cfg(SessionConfig::new(
+        RoomCode(ROOM.into()),
+        "Ada",
+        Role::Player,
+        7,
+        TransportKind::P2p,
+    ));
+    w.steps(3);
+    // 9 s of silence (ICE trouble), then the host speaks again on the same link.
+    let until = w.now + 9_000;
+    while w.now < until {
+        w.now += 16;
+        let now = w.now;
+        w.s(a).pump(now);
+    }
+    assert_eq!(w.s(a).state(), &SessionState::Reconnecting);
+    w.steps(3);
+    assert_eq!(w.s(a).state(), &SessionState::Lobby);
+    let evs = w.events(a);
+    assert!(evs.contains(&SessionEvent::Reconnecting));
+    assert!(evs.contains(&SessionEvent::Reconnected));
+    assert!(w.pending.borrow().is_empty(), "no reconnect attempt");
 }
 
 /// A transport that replays fixed events and refuses every send (the peer already closed).
