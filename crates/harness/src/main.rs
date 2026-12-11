@@ -17,6 +17,9 @@
 //! sp observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full]
 //!                                                  the observation JSON at the first Action phase
 //!                                                  at or after tick N (default: the first one)
+//! sp join URL --room CODE --dir D [--token HEX] [--bot easy|tactical]
+//! sp host URL --dir D [--bot …] [--llm-slots N] [--map M] [--hp N] [--llm-think S]
+//!                                                  live relay rooms (feature `online`, I2c)
 //! sp match new|rules|observe|preview|act|status|replay-check|summarize …
 //!                                                  turn-file matches for LLM seats (E2;
 //!                                                  `sp match` alone prints its usage)
@@ -30,7 +33,7 @@ const USAGE: &str = "usage: sp version | sp hash-trail [--seed N] [--ticks N] [-
                      | sp replay record-corpus DIR | sp ui walk [suite.json ...] | sp ui crawl [--seed N] [--steps N] \
                      | sp run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet] \
                      | sp observe [run flags] [--tick N] [--seat S] [--detail brief|standard|full] \
-                     | sp match …";
+                     | sp match … | sp join … | sp host … (feature online)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -62,6 +65,17 @@ fn main() -> ExitCode {
         },
         Some("run") => sp_run(&args[1..]),
         Some("match") => ExitCode::from(harness::matchcmd::main(&args[1..])),
+        #[cfg(feature = "online")]
+        Some("join") => ExitCode::from(harness::join::main_join(&args[1..])),
+        #[cfg(feature = "online")]
+        Some("host") => ExitCode::from(harness::join::main_host(&args[1..])),
+        #[cfg(not(feature = "online"))]
+        Some("join" | "host") => {
+            eprintln!(
+                "sp join/host need the `online` feature: cargo build -p harness --features online"
+            );
+            ExitCode::from(2)
+        }
         Some("observe") => sp_observe(&args[1..]),
         Some("replay") => replay(&args[1..]),
         Some("ui") => match args.get(1).map(String::as_str) {

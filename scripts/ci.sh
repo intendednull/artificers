@@ -62,6 +62,9 @@ cargo nextest run "${HEADLESS[@]}"
 cargo test --doc "${HEADLESS[@]}"
 # WsNative wss:// (rustls) only builds with the feature; the relay never enables it.
 cargo nextest run -p net --features wss
+# sp join / sp host over real relay processes (I2c): the tests spawn target/debug/relay.
+cargo build -q -p relay
+cargo nextest run -p harness --features online -E 'binary(join_e2e)'
 
 if [[ -z ${CI_HEADLESS:-} ]]; then
   step "tests (native client: view, services, local match end to end)"

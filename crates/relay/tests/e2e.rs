@@ -303,7 +303,12 @@ fn three_players_and_a_spectator_play_reconnect_and_converge() {
     for c in &t.clients {
         assert!(c.s.rtt().is_some());
     }
-    assert_eq!(relay.rooms(), (1, 0));
+    // The clients agree as soon as each has its outcome, but the relay ends the match only once
+    // its room task has read a quorum of the final `TurnHash`es, which can lag under load (the
+    // P2a flake: (1, 1) here). Keep pumping until it has.
+    t.until(10, "the relay to see the match over", |_| {
+        relay.rooms() == (1, 0)
+    });
 }
 
 #[test]
