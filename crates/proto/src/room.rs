@@ -55,8 +55,10 @@ pub struct RoomConfig {
     pub kind: RoomKind,
     /// The room's `sim_id`; `None` lets the first `Hello` fix it.
     pub sim_id: Option<u64>,
-    /// Think allowance for bot seats (tech §4.3, default 45 s).
+    /// Think allowance for the admin's Easy/Tactical bot seats (tech §4.3, default 45 s).
     pub bot_think_ms: u64,
+    /// Largest `LobbyOp::SetLlmThink` the room accepts, seconds (default 600).
+    pub llm_think_max_s: u16,
     /// Silence, or time since a close, before a seat is logged as `SeatLeft` (default 10 s).
     /// A close is given the same grace as silence so a dropped socket can reconnect.
     pub leave_grace_ms: u64,
@@ -70,6 +72,7 @@ impl RoomConfig {
             kind,
             sim_id: None,
             bot_think_ms: 45_000,
+            llm_think_max_s: 600,
             leave_grace_ms: 10_000,
             rate: RateLimit {
                 per_sec: 60,
@@ -165,6 +168,8 @@ pub struct RoomCore {
     config: sim::MatchConfig,
     level: Option<BlobHash>,
     admin: SeatId,
+    /// `LobbyState::llm_think_s`.
+    llm_think_s: u16,
     phase: Phase,
     log: Vec<LogEntry>,
     blobs: Vec<(BlobHash, Vec<u8>)>,
@@ -182,6 +187,7 @@ impl RoomCore {
             config: sim::MatchConfig::duel(),
             level: None,
             admin: SeatId(0),
+            llm_think_s: crate::DEFAULT_LLM_THINK_S,
             phase: Phase::Lobby,
             log: Vec::new(),
             blobs: Vec::new(),
@@ -201,6 +207,7 @@ impl RoomCore {
             level: self.level,
             admin: self.admin,
             started: !matches!(self.phase, Phase::Lobby),
+            llm_think_s: self.llm_think_s,
         }
     }
 
@@ -703,6 +710,7 @@ impl RoomCore {
                 | LobbyOp::SetConfig(_)
                 | LobbyOp::SetLevel(_)
                 | LobbyOp::Start
+                | LobbyOp::SetLlmThink(_)
         );
         if admin_only && !self.is_admin(from) {
             return err(out, from, ErrorCode::NotAdmin);
@@ -870,6 +878,10 @@ impl RoomCore {
                 }
             }
             LobbyOp::SetConfig(config) => self.config = config,
+            LobbyOp::SetLlmThink(s) => {
+                let max = self.cfg.llm_think_max_s.max(crate::MIN_LLM_THINK_S);
+                self.llm_think_s = s.clamp(crate::MIN_LLM_THINK_S, max);
+            }
             LobbyOp::SetLevel(hash) => {
                 self.level = Some(hash);
                 for s in &mut self.seats {
@@ -962,11 +974,11 @@ impl RoomCore {
             + u64::from(t.retreat)
             + u64::from(t.chaos_cap)
             + u64::from(t.resolve);
-        let bot = self
-            .seats
-            .get(usize::from(active.0))
-            .is_some_and(|s| matches!(s.s.kind, SeatKind::Bot(_)));
-        let think = if bot { self.cfg.bot_think_ms } else { 0 };
+        let think = match self.seats.get(usize::from(active.0)).map(|s| s.s.kind) {
+            Some(SeatKind::Bot(BotKind::LlmHarness)) => u64::from(self.llm_think_s) * 1000,
+            Some(SeatKind::Bot(BotKind::Easy | BotKind::Tactical)) => self.cfg.bot_think_ms,
+            Some(SeatKind::Human) | None => 0,
+        };
         Some(now + ticks * 1000 / u64::from(sim::TICKS_PER_SECOND) + think + 5000)
     }
 

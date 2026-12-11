@@ -367,6 +367,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         self.send(&ClientMsg::Lobby(op))
     }
 
+    /// Admin, lobby only: the think allowance of `LLM Harness Slot` seats, seconds (the room
+    /// clamps it; the result shows in [`LobbyState::llm_think_s`]).
+    pub fn set_llm_think(&mut self, secs: u16) -> Result<(), NotConnected> {
+        self.lobby_op(LobbyOp::SetLlmThink(secs))
+    }
+
     pub fn concede(&mut self, seat: SeatId) -> Result<(), NotConnected> {
         self.send(&ClientMsg::Concede(seat))
     }

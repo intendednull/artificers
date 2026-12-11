@@ -1335,3 +1335,85 @@ fn claim_tokens_follow_the_admin() {
     assert_eq!(net.clients[2].claims, vec![(SeatId(2), claim)]);
     assert_eq!(net.clients[1].claims.len(), n);
 }
+
+/// Tech §4.3 (Fable's ruling): `LobbyState.llm_think_s`, set by the admin in the lobby with
+/// `SetLlmThink`, clamped to 15..=`llm_think_max_s`.
+#[test]
+fn llm_think_is_admin_only_lobby_only_and_clamped() {
+    let mut net = ok_lobby();
+    assert_eq!(net.room.lobby().llm_think_s, proto::DEFAULT_LLM_THINK_S);
+    assert_eq!(proto::DEFAULT_LLM_THINK_S, 120);
+    net.lobby_op(1, LobbyOp::SetLlmThink(300));
+    assert_eq!(last_error(&net, 1), Some(ErrorCode::NotAdmin));
+    assert_eq!(net.room.lobby().llm_think_s, 120);
+    for (asked, got) in [
+        (300, 300),
+        (5, 15),
+        (0, 15),
+        (15, 15),
+        (600, 600),
+        (601, 600),
+        (u16::MAX, 600),
+    ] {
+        net.lobby_op(0, LobbyOp::SetLlmThink(asked));
+        assert_eq!(net.room.lobby().llm_think_s, got, "asked {asked}");
+        // Everyone sees it in the lobby.
+        assert_eq!(net.clients[1].lobby.as_ref().unwrap().llm_think_s, got);
+    }
+    // The host's cap.
+    let mut cfg = RoomConfig::new(room_code(), RoomKind::Relay);
+    cfg.llm_think_max_s = 200;
+    net.room = RoomCore::new(cfg);
+    net.clients.clear();
+    net.join("Ada", Role::Player);
+    net.lobby_op(0, LobbyOp::SetLlmThink(500));
+    assert_eq!(net.room.lobby().llm_think_s, 200);
+    // Lobby only.
+    net.join("Bo", Role::Player);
+    net.start();
+    net.lobby_op(0, LobbyOp::SetLlmThink(60));
+    assert_eq!(last_error(&net, 0), Some(ErrorCode::InProgress));
+    assert_eq!(net.room.lobby().llm_think_s, 200);
+}
+
+/// Ada (human) and a claimed LLM slot; `think` seconds for the slot.
+fn llm_duel(think: u16) -> Net {
+    let mut net = Net::new(31);
+    net.join("Ada", Role::Player);
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::LlmHarness));
+    net.lobby_op(0, LobbyOp::SetLlmThink(think));
+    let (_, claim) = net.clients[0].claims[0].clone();
+    net.join_with("Claude", Role::Player, Some(claim));
+    net.start();
+    net
+}
+
+/// The LLM slot's turn deadline carries `llm_think_s`; the human's carries none.
+#[test]
+fn llm_turn_deadline_uses_llm_think() {
+    let (mut a, mut b) = (llm_duel(100), llm_duel(250));
+    let active = |n: &Net| match n.room.phase() {
+        RoomPhase::Playing { active, .. } => Some(active),
+        _ => None,
+    };
+    // Turn 1 is Ada's: same deadline whatever the LLM allowance.
+    assert_eq!(active(&a), Some(SeatId(0)));
+    assert_eq!(a.room.deadline(), b.room.deadline());
+    let human_slack = a.room.deadline().unwrap() - a.now;
+    let mut steps = 0;
+    while active(&a) != Some(SeatId(1)) {
+        a.step();
+        b.step();
+        steps += 1;
+        assert!(steps < 200_000, "the LLM seat never got a turn");
+    }
+    assert_eq!(active(&b), Some(SeatId(1)));
+    let (da, db) = (a.room.deadline().unwrap(), b.room.deadline().unwrap());
+    assert_eq!(db - da, 150_000);
+    // Turn start + the same phase budget as the human's turn + 100 s.
+    assert!(
+        da >= a.now + 100_000 && da <= a.now + human_slack + 100_000,
+        "{da} {}",
+        a.now
+    );
+}

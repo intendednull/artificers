@@ -145,6 +145,7 @@ impl LoopbackRooms {
             level: Some(self.level),
             admin: SeatId(0),
             started: false,
+            llm_think_s: proto::DEFAULT_LLM_THINK_S,
         }
     }
 
