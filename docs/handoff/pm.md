@@ -1,8 +1,8 @@
 # PM handoff (Opus PM `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`), written 2026-12-10 before Integration 1
 
 For a successor PM. Read `AGENTS.md`, `docs/status.md` (roster + backlog, the live board) and the
-unit handoffs in `docs/handoff/` first. Lead: `1bfbada4-3f1c-4dd5-9aaf-6aa8f8972d60` (Neon, Antigravity —
-check `idle` before messaging). Creative lead Neon: `d782bc32-3567-4e12-991a-37d6e0623058` (Antigravity;
+unit handoffs in `docs/handoff/` first. Lead: `caa75341-bce0-4e83-ab93-03ac2d818ccd` (Gemini 4 Neon, Antigravity —
+check it is not `running` before messaging; see `docs/lead-handoff.md`). Creative lead Neon: `d782bc32-3567-4e12-991a-37d6e0623058` (Antigravity;
 its sessions have closed twice — if `closed`, ask the lead to revive it). Fable (technical designer):
 `b08eb958-bded-49d2-ae13-568da6902fff`.
 
@@ -47,8 +47,7 @@ Merged on `main`: every Wave 1/2 unit plus A4 (SIM_VERSION 5, mirrored duel spaw
 (41a70dc): the game is playable locally.** Release build served at http://127.0.0.1:8090/ from
 `/storage/projects/spellpaint-play` by the Paseo terminal `brimstroke-play-server`
 (`b58ab021-71eb-4cd3-ae4e-4694689858ba`); keep it up (the lead shared the URL with the operator as a
-pre-QA preview). Rebuild: `trunk build --release` in `../spellpaint-int1` (warm Bevy target), copy `dist/`
-to `/storage/projects/spellpaint-play`.
+pre-QA preview). Rebuild: see "Preview build" below.
 In flight (Claude Opus medium; the only working implementer provider):
 - **E2** `766ed9df-36af-4c83-8796-395fbfb346e9` (`../spellpaint-e2`): `sp match` turn-file CLI for LLM
   playtesters, rules primer, runbook, transcripts, `sp match summarize`.
@@ -88,3 +87,19 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
 3. Backlog worth scheduling soon: wizard sprite upgrade (Neon's highest visual ROI), element colours on
    wand tips/projectiles, SwiftCast audio binding, bot balance (Apothecary mirror draws), Neon's content
    tuning pass (83 TUNE marks) once playtests give feel data.
+
+## Update (2026-12-11, after the Claude weekly-limit pause)
+- Merged since: P3a, P3b, P3c (SIM_VERSION 10). Lead is now `caa75341-bce0-4e83-ab93-03ac2d818ccd`.
+- **Integration 2 running:** I2a `a595fcd5-…` (`../spellpaint-p1`, `i2a-relay-rooms`), I2b `4999779f-…`
+  (`../spellpaint-i2b`, `i2b-p2p-webrtc`; web-sys contract on main 62543f5), I2c `37b0365c-…`
+  (`../spellpaint-i2c`, `i2c-sp-join`; proto claim-token contract to cherry-pick + route to Fable).
+  All three hit the Claude weekly limit on 2026-12-10 and were resumed on 2026-12-11.
+- **Preview build (:8090):** a dedicated worktree `../spellpaint-play-build` (detached, own Bevy target) so it
+  never fights an implementer's target lock. `git -C ../spellpaint-play-build checkout --detach main`, then
+  `nice -n 10 nix develop -c trunk build --release --cargo-profile web` there (**`--cargo-profile web` is
+  the shipped profile**; plain `--release` gives a 45 MB wasm instead of ~27 MB), then
+  `rsync -a --delete ../spellpaint-play-build/dist/ /storage/projects/spellpaint-play/`. Server: Paseo
+  terminal `brimstroke-play-server` running `python3 -m http.server 8090 --bind 127.0.0.1` in
+  `/storage/projects/spellpaint-play` (re-create it after a reboot).
+- Claude usage: three parallel Opus-medium implementers burned through the weekly limit in one evening;
+  keep parallelism ≤ 3 and expect to pause again.
