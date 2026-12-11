@@ -10,9 +10,10 @@
 #                                    the full CI at merge time
 #
 # Steps: fmt, dependency table, wasm-bindgen pin, clippy -D warnings (workspace incl. native
-# client, plus optional harness/net features), nextest + doctests on the headless crates, nextest
-# on the native client (full mode), wasm
-# client build (trunk), INV-2 cross-target determinism (native vs wasm32-wasip1 under wasmtime).
+# client, plus optional harness/net features; net on wasm32), nextest + doctests on the headless
+# crates, nextest on the native client (full mode), wasm client build (trunk), the P2P two-tab
+# browser proof (full mode), INV-2 cross-target determinism (native vs wasm32-wasip1 under
+# wasmtime).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -53,6 +54,9 @@ else
   cargo clippy -p harness -p net --all-features --all-targets -- -D warnings
 fi
 
+step "clippy -D warnings (net on wasm32: WsWeb, RtcWeb, P2pHost, the p2p_proof example)"
+cargo clippy -p net --target wasm32-unknown-unknown --all-targets -- -D warnings
+
 step "tests (headless crates)"
 cargo nextest run "${HEADLESS[@]}"
 cargo test --doc "${HEADLESS[@]}"
@@ -70,6 +74,11 @@ if [[ -z ${CI_HEADLESS:-} ]]; then
     trunk build
   fi
   ls -l dist/*.wasm
+
+  step "P2P fallback: two Chromium tabs, copy-paste WebRTC handshake, lockstep match (tech §4.6)"
+  scripts/p2p-proof.sh
+else
+  step "P2P browser proof skipped (CI_HEADLESS: needs the full shell; run scripts/p2p-proof.sh)"
 fi
 
 step "INV-2: native vs wasm32-wasip1 (wasmtime)"

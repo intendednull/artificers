@@ -7,14 +7,22 @@
 //!
 //! [`Session`] is the client side of the room protocol over any transport (tech §4.1).
 //!
-//! # Status (F2)
+//! [`signal`] encodes the copy-paste WebRTC invite and answer codes (target-independent);
+//! `RtcWeb` and `P2pHost` (wasm32) are the P2P fallback of tech §4.6.
 //!
-//! `Transport`, `Loopback`, `RoomHost`, `Session`, `WsNative` (native) and `WsWeb` (wasm32).
-//! WebRTC is F3.
+//! # Status (I2b)
+//!
+//! `Transport`, `Loopback`, `RoomHost`, `Session`, `WsNative` (native), `WsWeb`, `RtcWeb` and
+//! `P2pHost` (wasm32). The client does not use the P2P pieces yet.
 
 mod loopback;
+#[cfg(target_arch = "wasm32")]
+mod p2p_host;
 mod room_host;
+#[cfg(target_arch = "wasm32")]
+mod rtc_web;
 pub mod session;
+pub mod signal;
 pub mod testkit;
 #[cfg(not(target_arch = "wasm32"))]
 mod ws_native;
@@ -22,7 +30,11 @@ mod ws_native;
 mod ws_web;
 
 pub use loopback::Loopback;
+#[cfg(target_arch = "wasm32")]
+pub use p2p_host::{HostError, HostEvent, MAX_PENDING, P2pHost};
 pub use room_host::RoomHost;
+#[cfg(target_arch = "wasm32")]
+pub use rtc_web::{PUBLIC_STUN, RtcConfig, RtcWeb};
 pub use session::{
     Badge, BlobStore, Failure, MatchFactory, NotConnected, Session, SessionConfig, SessionEvent,
     SessionState, TransportKind,
@@ -63,4 +75,18 @@ pub trait Transport {
     fn send(&mut self, bytes: &[u8]) -> Result<(), SendError>;
     fn poll(&mut self) -> Option<TransportEvent>;
     fn close(&mut self);
+}
+
+/// Mixed transports behind one `RoomHost` (the P2P host serves `RtcWeb` guests and its own
+/// `Loopback` seat).
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), SendError> {
+        (**self).send(bytes)
+    }
+    fn poll(&mut self) -> Option<TransportEvent> {
+        (**self).poll()
+    }
+    fn close(&mut self) {
+        (**self).close();
+    }
 }
