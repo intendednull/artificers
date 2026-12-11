@@ -7,6 +7,15 @@
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
+//   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
+//   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
+//
+// --relay / --e2e start scripts/relay-local.sh (two relays + the fly-replay dev proxy on :18080,
+// serving dist/) unless one already answers on :18080, and load the page from the proxy so the
+// client's relay URL (the page origin) is the real one. --e2e: one page creates a room, the other
+// joins by code, they play over the relay (casting through the game bridge), the guest's socket
+// is dropped mid-match and must reconnect, then the guest forfeits (--full: play to the natural
+// end); both pages must end with the same outcome and confirmed turn hash.
 //
 // Needs `trunk build` first (dist/), and $PLAYWRIGHT_BROWSERS_PATH from the flake (`nix develop`).
 //
@@ -37,8 +46,14 @@ const shotDir = opt.shots ?? null;
 const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
+const e2e = !!opt.e2e;
+const relay = !!opt.relay || e2e;
+const RELAY = 'http://127.0.0.1:18080';
 
-if (files.length === 0) {
+if (files.length === 0 && relay) {
+  for (const f of (await readdir(join(repo, 'tests/ui/relay'))).sort())
+    if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/relay', f));
+} else if (files.length === 0) {
   for (const f of (await readdir(join(repo, 'tests/ui'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui', f));
   // Real services (local RoomCore + lockstep sim + bots): browser-only suites.
@@ -61,6 +76,22 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
+
+// --- The real relay (tech §4.5 local verification).
+const healthy = () => fetch(`${RELAY}/healthz`).then((r) => r.ok, () => false);
+let relayProc = null;
+if (relay && !(await healthy())) {
+  relayProc = spawn(join(repo, 'scripts/relay-local.sh'), [], { cwd: repo, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+  const t0 = Date.now();
+  while (!(await healthy())) {
+    if (relayProc.exitCode !== null) throw new Error('relay-local.sh exited');
+    if (Date.now() - t0 > 600_000) throw new Error('relay never became healthy on :18080');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+const stopRelay = () => { if (relayProc) try { process.kill(-relayProc.pid, 'SIGTERM'); } catch {} };
+process.on('exit', stopRelay);
+const pageUrl = relay ? `${RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
 
 // --- Chromium over CDP.
 const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
@@ -105,7 +136,7 @@ ws.addEventListener('message', (ev) => {
   }
 });
 let session;
-const send = (method, params = {}) =>
+const send = (method, params = {}, sid = session) =>
   new Promise((resolve, reject) => {
     const id = nextId++;
     const t = setTimeout(() => reject(new Error(`CDP ${method} timed out`)), STEP_TIMEOUT);
@@ -113,7 +144,7 @@ const send = (method, params = {}) =>
       clearTimeout(t);
       m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result);
     });
-    ws.send(JSON.stringify({ id, method, params, sessionId: session }));
+    ws.send(JSON.stringify({ id, method, params, ...(sid ? { sessionId: sid } : {}) }));
   });
 
 const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
@@ -121,16 +152,26 @@ const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
 await send('Runtime.enable');
 await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-await send('Page.navigate', { url: `http://127.0.0.1:${port}/index.html` });
+if (!e2e) await send('Page.navigate', { url: pageUrl });
 
-const evaluate = async (expr) => {
-  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+const evaluate = async (expr, sid = session) => {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sid);
   if (r.exceptionDetails) throw new Error(`page: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
   return r.result.value;
 };
 const ui = (method, arg) =>
   evaluate(`window.__brimstroke_ui.${method}(${arg === undefined ? '' : JSON.stringify(arg)})`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+if (e2e) {
+  const { runE2e } = await import('./relay-e2e.mjs');
+  const code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+  ws.close();
+  proc.kill();
+  server.close();
+  stopRelay();
+  process.exit(code);
+}
 
 // Wait for the bridge and the first laid-out frame.
 {
@@ -386,7 +427,7 @@ const results = [];
 for (const f of files) {
   const suite = JSON.parse(await readFile(f, 'utf8'));
   // Suites under tests/ui/real/ run on the real local services; the others on D1's stubs.
-  const real = f.split(/[\\/]/).includes('real');
+  const real = f.split(/[\\/]/).some((d) => d === 'real' || d === 'relay');
   await ui('cmd', { reset: { relay_down: !!suite.setup?.relay_down, real } });
   await synced();
   const tag = basename(f, '.json');
@@ -426,4 +467,5 @@ if (opt.json) await writeFile(opt.json, JSON.stringify({ size: `${W}x${H}`, resu
 ws.close();
 proc.kill();
 server.close();
+stopRelay();
 process.exit(failed ? 1 : 0);
