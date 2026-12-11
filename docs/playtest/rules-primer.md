@@ -94,3 +94,10 @@ rejected with a reason and nothing happens; fix it and send again.
 
 If you only write plan files (no shell), the coordinator runs `observe --driver file` and you
 are not shown commands; ask the coordinator for a preview instead.
+
+**Live rooms (`sp join`).** If your match DIR was made by `sp join` (a real online room), the
+commands are the same, with two differences. The other seat is `remote`: while it plays, run
+`sp match status DIR --wait 300`, which returns as soon as it is your turn. And there is a clock:
+each of your turns has a think allowance (shown to the room admin; 120 s by default) for
+observing, previewing and acting together. If it runs out, your turn is passed. `act` waits
+until your turn has played out in the room before it prints the result.

@@ -22,6 +22,43 @@ match lives in a directory and each command is one short call whose stdout is th
    turns, accepted/rejected plans, failed steps, invariant violations, errors, replay check).
    `sp match replay-check DIR` re-verifies one match (the log replays to the same hash trail).
 
+## Live relay rooms (`sp join`, `sp host`)
+
+The same turn files work in a real online room. `sp join` is a long-running process that holds
+the seat over the relay (WebSocket, lockstep, reconnects) and mirrors the match into DIR. The
+playtester keeps using `sp match observe|preview|act|status DIR` exactly as above.
+
+1. Build with the online feature: `nix develop .#headless -c cargo build -j 4 -p harness
+   --features online --release` (the binary is still `target/release/sp`).
+2. A room with an `LLM Harness Slot`:
+   - **Browser:** the admin adds "LLM Harness Slot" in the lobby and copies its claim token
+     (32 hex digits), the room code, and the relay URL.
+   - **Headless:** `sp host http://127.0.0.1:8080 --dir target/playtest/h1 --bot tactical
+     [--map gallows_bridges] [--hp 80] [--llm-think 300]` creates the room on a local or
+     Docker relay (plain http only). It takes seat 1 itself with a bot brain, adds the slot, and
+     prints `ROOM <code>` and `TOKEN seat 2 <hex>` (also in `h1/room.json`). It starts when
+     everyone is ready and plays to the end.
+3. Run `sp join ws://127.0.0.1:8080 --room CODE --token HEX --dir target/playtest/m1 &` and
+   leave it running; it exits 0 when the match is over. `--bot easy|tactical` instead plays the
+   seat with a bot (automated matches). Without `--token` it takes an ordinary seat with no think
+   allowance, which only suits bots. `wss://` URLs work (TLS via the `online` feature).
+4. Brief the playtester as usual with DIR = `target/playtest/m1`, adding: "The other seat is
+   remote. While it plays, run `sp match status {DIR} --wait 300`. You have about {N} seconds
+   per turn."
+5. If `sp join` dies, start it again with the same command: the token reconnects the seat and
+   the whole log is replayed. The room keeps the seat for 10 s after a drop, then the seat
+   leaves the match.
+
+Per turn, the room allows the slot `llm_think_s` seconds (default 120, at least 15, at most
+600 on the relay). The admin sets it in the lobby, or with `sp host --llm-think`. It covers
+all of observe/preview/act; a lapse forfeits the turn, and `act` then says so.
+
+Extra files in a joined DIR: `join.json` (the process's state and heartbeat: `state`,
+`done_turn`, step reports, `final_hash`), `plan.json` (written by `act`, consumed by the
+process), `blobs/` (the room's level), `room.json` (`sp host` only). `sp match replay-check DIR`
+checks the mirrored log against the trail the live client computed; two DIRs of the same room
+hold byte-identical `log.jsonl` and `trail.jsonl`.
+
 ## Files in a match DIR
 
 `match.json` (setup), `start.json`, `log.jsonl` (the canonical input log), `trail.jsonl` (turn
