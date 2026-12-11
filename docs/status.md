@@ -216,8 +216,15 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     view renders as a wrapping subtitle under the modal header (`body_font(0.75)`, `t.amber`); UA §3.4 C row goes
     in with phase 2. Now: `Failure::HostLeft` contract + pagehide/timer pumping; phase 2 client wiring
     after I2a merges (needs web-sys Crypto+Window). Firefox interop untested.
-  - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10` (`../spellpaint-i2c`, `i2c-sp-join`): LlmHarness claim token,
-    `sp join` seat over the relay, relay e2e with reconnect + load flake, local Docker relay if available.
+  - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10`: **merged** (handoff `docs/handoff/i2c.md`). `sp join URL --room
+    --token --dir D [--bot]` holds the LLM slot over the relay and mirrors it into an ordinary match DIR
+    (observe/preview/act/replay-check unchanged; `status --wait`); `sp host` creates a room (http only). join_e2e in
+    CI (bot vs bot via 2 relays + dev proxy; scripted LLM with SIGKILL + reconnect by token; bad token refused).
+    Relay e2e flake root-caused (asserted room-over before the relay read the final hashes): 2/40 → 0/40 under
+    load. One match through the unchanged `deploy/Dockerfile` image in rootless Docker (1.3 MiB, 0.05 % CPU).
+    **Before any deploy: re-run `scripts/stage-deploy.sh --smoke`** (gate evidence predates PROTO_VERSION 2).
+    Backlog: `sp host` over https; `--book` on join/host; mid-match socket drop via real sim through `sp join`;
+    Fly spike should also test `sp join wss://<app>.fly.dev`.
 - **I2 contracts on main:** I2c claim token (`ServerMsg::ClaimToken`, PROTO_VERSION 2; Fable approved) and
   per-room LLM think allowance (`LobbyState.llm_think_s` default 120 s, `LobbyOp::SetLlmThink`, clamp
   15..=600; Fable ruling §4.3); I2b web-sys WebRTC features. Client compiles on main (2eefc4c). Neon
