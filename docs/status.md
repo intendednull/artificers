@@ -206,8 +206,11 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - **Integration 2 running** (Claude Opus medium, spawned 2026-12-10 ~15:15):
   - **I2a** `a595fcd5-2c24-45cd-a380-f9fe2833061a` (`../spellpaint-p1`, branch `i2a-relay-rooms`, warm Bevy
     target): client relay rooms via WsWeb (create/join/lobby/match/reconnect), real-relay Suite B, two-page e2e.
-  - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): phase 1 `net::RtcWeb`
-    + browser P2P host (copy-paste signaling, star), two-page proof; phase 2 client wiring after I2a merges.
+  - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
+    (`net::signal` packed invite/answer codes, `net::RtcWeb`, `net::P2pHost`; `scripts/p2p-proof.sh` two-tab
+    Chromium match, same hash trail, in full CI). Fable asked: packed codes vs "deflated" (§4.6), client STUN =
+    `RtcConfig::public()`. Now: `Failure::HostLeft` contract + pagehide/timer pumping; phase 2 client wiring
+    after I2a merges (needs web-sys Crypto+Window). Firefox interop untested.
   - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10` (`../spellpaint-i2c`, `i2c-sp-join`): LlmHarness claim token,
     `sp join` seat over the relay, relay e2e with reconnect + load flake, local Docker relay if available.
 - **I2 contracts on main:** I2c claim token (`ServerMsg::ClaimToken`, PROTO_VERSION 2; Fable approved) and
