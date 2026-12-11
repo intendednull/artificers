@@ -173,6 +173,9 @@ pub enum UiAction {
     },
     /// The network transport changed (UA `badge.lobby.transport`, `hud.net.transport`).
     Transport(TransportState),
+    /// (Admin) the claim token of each LLM Harness Slot seat, display form (32 hex digits,
+    /// `SeatToken::to_hex`): `readout.lobby.llm_token.<idx>` while the slot is unclaimed.
+    ClaimTokens(Vec<(sim::SeatId, String)>),
     Saved {
         key: String,
     },

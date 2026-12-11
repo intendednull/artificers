@@ -17,6 +17,17 @@ const VISIBILITY: &[&str] = &["Private (Code Only)", "Public Room"];
 const TURN_TIMERS: &[&str] = &["15s", "20s (Default)", "30s", "Unlimited"];
 const TURN_TICKS: [Option<u32>; 4] = [Some(900), Some(1200), Some(1800), None];
 const RETREAT_TIMERS: &[&str] = &["2s", "3s (Default)", "4s", "5s"];
+/// LLM think allowance presets (seconds, `LobbyOp::SetLlmThink`).
+const LLM_THINKS: &[&str] = &["45s", "120s (Default)", "300s", "600s"];
+const LLM_THINK_S: &[u16] = &[45, 120, 300, 600];
+
+/// The think-allowance option for `s` seconds; any other value reads `"{s}s"`.
+fn llm_think_label(s: u16) -> String {
+    LLM_THINK_S
+        .iter()
+        .position(|x| *x == s)
+        .map_or_else(|| format!("{s}s"), |i| LLM_THINKS[i].to_owned())
+}
 const RETREAT_TICKS: [u32; 4] = [120, 180, 240, 300];
 const SUDDEN_DEATH: &[&str] = &[
     "Rising Lava Tide",
@@ -88,11 +99,25 @@ pub struct RoomState {
     /// Quick Duel: rematch restarts locally.
     pub quick: bool,
     bot_cycle: u8,
+    /// (Admin) claim tokens of LLM Harness Slot seats, as last announced by the room.
+    pub(super) claim_tokens: Vec<(SeatId, String)>,
 }
 
 impl RoomState {
     pub fn is_admin(&self) -> bool {
         self.seat == Some(self.lobby.admin)
+    }
+
+    /// The claim token of seat `seat` while it is an unclaimed LLM Harness Slot.
+    fn claim_token(&self, seat: SeatId) -> Option<&str> {
+        let s = self.lobby.seats.get(usize::from(seat.0))?;
+        if s.kind != SeatKind::Bot(BotKind::LlmHarness) || s.owner.is_some() {
+            return None;
+        }
+        self.claim_tokens
+            .iter()
+            .find(|(x, _)| *x == seat)
+            .map(|(_, t)| t.as_str())
     }
 
     fn my_seat(&self) -> Option<&proto::LobbySeat> {
@@ -131,6 +156,7 @@ impl UiModel {
             "select.create.mode" => s(MODES),
             "select.lobby.turn_timer" => s(TURN_TIMERS),
             "select.lobby.retreat_timer" => s(RETREAT_TIMERS),
+            "select.lobby.llm_think" => s(LLM_THINKS),
             "select.lobby.sudden_death" => s(SUDDEN_DEATH),
             "select.lobby.sd_round" => s(SD_ROUNDS),
             "select.lobby.map" => self.map_options().into_iter().map(|o| (o, true)).collect(),
@@ -210,6 +236,12 @@ impl UiModel {
         let Some(room) = &self.room else {
             return Vec::new();
         };
+        if id.as_str() == "select.lobby.llm_think" {
+            let Some(i) = LLM_THINKS.iter().position(|o| *o == option) else {
+                return Vec::new();
+            };
+            return vec![UiEffect::Lobby(LobbyOp::SetLlmThink(LLM_THINK_S[i]))];
+        }
         let mut config = room.lobby.config.clone();
         match id.as_str() {
             "select.lobby.turn_timer" => config.phase_ticks.action = TURN_TICKS[pos(TURN_TIMERS)],
@@ -489,6 +521,7 @@ impl UiModel {
             map_name,
             quick,
             bot_cycle: 0,
+            claim_tokens: Vec::new(),
         });
         self.modals.clear();
         self.clear_errs("err.");
@@ -579,6 +612,13 @@ impl UiModel {
         }
         if let Some(seat) = seat_of("btn.lobby.kick.") {
             return vec![UiEffect::Lobby(LobbyOp::Kick(seat))];
+        }
+        if let Some(seat) = seat_of("btn.lobby.copy_llm_token.") {
+            let Some(token) = r.claim_token(seat).map(str::to_owned) else {
+                return Vec::new();
+            };
+            self.toast(ids::TOAST_LOBBY_COPIED, "Claim token copied");
+            return vec![UiEffect::CopyToClipboard(token)];
         }
         let my_ready = r.my_seat().is_some_and(|s| s.ready);
         match s {
@@ -724,6 +764,19 @@ impl UiModel {
             if admin && !mine {
                 v.fam(ids::BTN_LOBBY_KICK, i, UiNode::new(Role::Button, "Kick"));
             }
+            if admin && let Some(token) = r.claim_token(SeatId(i as u8)) {
+                // TUNE(neon): copy.
+                v.fam(
+                    ids::READOUT_LOBBY_LLM_TOKEN,
+                    i,
+                    UiNode::new(Role::Readout, "Token").val(token),
+                );
+                v.fam(
+                    ids::BTN_LOBBY_COPY_LLM_TOKEN,
+                    i,
+                    UiNode::new(Role::Button, "Copy Token"),
+                );
+            }
         }
         if seats
             .iter()
@@ -787,6 +840,17 @@ impl UiModel {
                 .on(admin)
                 .val(opt(RETREAT_TIMERS, pos_r as u8)),
         );
+        if seats
+            .iter()
+            .any(|s| s.kind == SeatKind::Bot(BotKind::LlmHarness))
+        {
+            v.put(
+                ids::SELECT_LOBBY_LLM_THINK,
+                UiNode::new(Role::Select, "LLM Think Time")
+                    .on(admin)
+                    .val(llm_think_label(r.lobby.llm_think_s)),
+            );
+        }
         v.put(
             ids::SELECT_LOBBY_SUDDEN_DEATH,
             UiNode::new(Role::Select, "Sudden Death")

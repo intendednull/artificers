@@ -150,10 +150,27 @@ impl LoopbackRooms {
     }
 
     fn changed(&self) -> Vec<UiAction> {
-        self.room
+        let mut out: Vec<UiAction> = self
+            .room
             .iter()
             .map(|l| UiAction::LobbyChanged(Box::new(l.clone())))
-            .collect()
+            .collect();
+        // The relay announces each LLM Harness Slot's claim token to the admin (PROTO 2).
+        if let Some(l) = &self.room
+            && self.is_admin()
+        {
+            let tokens: Vec<(SeatId, String)> = l
+                .seats
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.kind == SeatKind::Bot(BotKind::LlmHarness))
+                .map(|(i, _)| (SeatId(i as u8), format!("{:032x}", 0xC1A1_0000 + i))) // ≤ MAX_SEATS
+                .collect();
+            if !tokens.is_empty() {
+                out.push(UiAction::ClaimTokens(tokens));
+            }
+        }
+        out
     }
 
     fn is_admin(&self) -> bool {
@@ -278,6 +295,9 @@ impl RoomService for LoopbackRooms {
                 }
             }
             LobbyOp::SetConfig(c) if admin => l.config = c.clone(),
+            LobbyOp::SetLlmThink(s) if admin && !l.started => {
+                l.llm_think_s = (*s).clamp(proto::MIN_LLM_THINK_S, 600);
+            }
             LobbyOp::SetLevel(h) if admin => {
                 l.level = Some(*h);
                 for s in &mut l.seats {

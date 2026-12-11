@@ -268,6 +268,14 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "the stub lobby never drops a peer (F1 RoomCore)",
     ),
     (
+        "readout.lobby.llm_token.0",
+        "seat 0 is the admin's own human seat in stub rooms, never an LLM Harness Slot",
+    ),
+    (
+        "btn.lobby.copy_llm_token.0",
+        "seat 0 is the admin's own human seat in stub rooms, never an LLM Harness Slot",
+    ),
+    (
         "btn.lobby.kick.0",
         "seat 0 is the admin in stub rooms and an admin cannot kick itself; needs admin migration (F1)",
     ),

@@ -385,6 +385,12 @@ impl UiModel {
                 self.hud.net = Some(t);
                 Vec::new()
             }
+            UiAction::ClaimTokens(t) => {
+                if let Some(r) = &mut self.room {
+                    r.claim_tokens = t;
+                }
+                Vec::new()
+            }
             UiAction::P2p(ev) => self.p2p_event(ev),
             UiAction::Saved { .. } => Vec::new(),
             UiAction::Loaded { key, bytes } => {

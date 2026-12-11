@@ -76,6 +76,8 @@ pub const SELECT_LOBBY_MAP: FixedId = FixedId("select.lobby.map");
 pub const BADGE_LOBBY_MAP_SYNCING: FixedId = FixedId("badge.lobby.map_syncing");
 pub const SELECT_LOBBY_TURN_TIMER: FixedId = FixedId("select.lobby.turn_timer");
 pub const SELECT_LOBBY_RETREAT_TIMER: FixedId = FixedId("select.lobby.retreat_timer");
+/// Think allowance of LLM Harness Slot seats (`LobbyOp::SetLlmThink`), shown with one.
+pub const SELECT_LOBBY_LLM_THINK: FixedId = FixedId("select.lobby.llm_think");
 pub const SELECT_LOBBY_SUDDEN_DEATH: FixedId = FixedId("select.lobby.sudden_death");
 pub const SELECT_LOBBY_SD_ROUND: FixedId = FixedId("select.lobby.sd_round");
 pub const BTN_LOBBY_OPEN_FORGE: FixedId = FixedId("btn.lobby.open_forge");
@@ -229,6 +231,18 @@ pub const BTN_LOBBY_KICK: FamilyId = FamilyId {
     family: Family::Indexed(0, 6),
 };
 /// Preset spellbooks (Ignis, Volta, Vial, Terra, Jinx, Glacier).
+/// The claim token of an unclaimed LLM Harness Slot, shown to the admin (I2, PROTO 2).
+pub const READOUT_LOBBY_LLM_TOKEN: FamilyId = FamilyId {
+    prefix: "readout.lobby.llm_token",
+    suffix: "",
+    family: Family::Indexed(0, 6),
+};
+/// Copies that claim token (`toast.lobby.copied`).
+pub const BTN_LOBBY_COPY_LLM_TOKEN: FamilyId = FamilyId {
+    prefix: "btn.lobby.copy_llm_token",
+    suffix: "",
+    family: Family::Indexed(0, 6),
+};
 pub const TAB_FORGE_PRESET: FamilyId = FamilyId {
     prefix: "tab.forge.preset",
     suffix: "",
@@ -423,6 +437,7 @@ pub const FIXED: &[FixedId] = &[
     BADGE_LOBBY_MAP_SYNCING,
     SELECT_LOBBY_TURN_TIMER,
     SELECT_LOBBY_RETREAT_TIMER,
+    SELECT_LOBBY_LLM_THINK,
     SELECT_LOBBY_SUDDEN_DEATH,
     SELECT_LOBBY_SD_ROUND,
     BTN_LOBBY_OPEN_FORGE,
@@ -555,6 +570,8 @@ pub const FAMILIES: &[FamilyId] = &[
     SELECT_LOBBY_SPELLBOOK,
     BADGE_LOBBY_READY,
     BTN_LOBBY_KICK,
+    READOUT_LOBBY_LLM_TOKEN,
+    BTN_LOBBY_COPY_LLM_TOKEN,
     TAB_FORGE_PRESET,
     TAB_FORGE_CUSTOM,
     TAB_FORGE_WAND,
