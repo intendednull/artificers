@@ -35,8 +35,9 @@ client wiring (phase 2, after I2a merges).
   `scripts/p2p-proof.sh` (build, `wasm-bindgen --target web`) + `scripts/p2p-proof.mjs` (CDP, no
   npm). Two Chromium tabs: malformed invite/answer refused; offer → answer → connected; both in
   the lobby with 2 seats, `Badge::P2p`; ready, start; `FakeSim` match (20 turns) to the same
-  hash trail and outcome in both tabs; then a fresh pair where the host tab closes in the lobby
-  and the guest leaves `Lobby`. ~14 s in the browser, ~18 s with an incremental build. Runs in
+  hash trail and outcome in both tabs; a fresh pair where the host tab closes in the lobby
+  (`pagehide` → `shutdown()`; guest `Failed(HostLeft)` in ~50 ms); and a pair whose host freezes
+  (guest `Reconnecting` at 8 s, `HostLeft` at 10 s). ~16 s in the browser. Runs in
   `scripts/ci.sh` full mode (needs the default shell); `CI_HEADLESS` prints a skip line. Both
   modes now run `cargo clippy -p net --target wasm32-unknown-unknown --all-targets`.
 
@@ -45,12 +46,12 @@ client wiring (phase 2, after I2a merges).
 - `scripts/p2p-proof.sh` (plain-IP host candidates, as CI), `--mdns` (Chrome's default mDNS
   candidates; passes here), `--stun stun:stun.l.google.com:19302` (needs internet), `--verbose`.
 
-## Deviations to confirm
-1. **Tech §4.6 says "deflated"**: codes are packed SDP essentials instead (smaller than
-   deflated SDP, no compression dependency; `miniz_oxide` is not on `net`'s allow-list). Fable.
+## Decisions (approved by Fable, tech §4.6 updated on main)
+1. **Tech §4.6 said "deflated"**: codes are packed SDP essentials instead (smaller than
+   deflated SDP, no compression dependency; `miniz_oxide` is not on `net`'s allow-list). Approved.
 2. **STUN default**: tech §4.6 says "defaulting to public servers"; my brief said none for
    LAN/localhost. `RtcConfig::default()` is empty; phase 2 should pick the client default
-   (recommend `RtcConfig::public()` in the client, empty in tests). Fable/PM.
+   Approved: the client uses `RtcConfig::public()`; tests use the empty default.
 
 ## Phase 2: client wiring (against `ui` P2P effects and modals)
 All in the browser shell's `RoomService`; the UI model and its ids need no change.
@@ -78,24 +79,33 @@ All in the browser shell's `RoomService`; the UI model and its ids need no chang
   `Connected`). `P2pOp::Abort` → drop the link. ICE failure before open: `local_code()` is
   `Some(Err)` or the link's `poll` yields `Closed` → `Failed(IceFailed)`. Auto-fill from
   `?p2p=` / `#p2p=`: pass the whole URL to `RtcWeb::answer`; it finds the code.
-- **Host leaves (`toast.lobby.host_left`)**: today the guest's `Session` treats the dead link as
-  a drop: `Reconnecting` after the 8 s silence rule (the proof saw 8.0 s: closing a tab does not
-  fire the peer's `onclose` promptly), then `Failed(GaveUp)` after 30 s. Phase 2 needs, in `net`
-  `Session`, a P2P rule: kind `P2p` never reconnects; losing the link ends with a distinct
-  failure (e.g. `Failure::HostLeft`, a pub `net` type change via the PM) that the shell maps to
-  `toast.lobby.host_left` + `screen.title`. The host tab should also `close()` its links in
-  `pagehide`/`beforeunload` so guests learn at once instead of after 8 s.
-- **Host tab in the background**: the room lives in the host's frame loop. Bevy's web loop runs
-  on `requestAnimationFrame`, which stops in hidden tabs, and timers there are throttled to 1 Hz
-  (then once a minute after 5 min). Pump `P2pHost` (and the host's `Session`) from a
-  `setInterval` as well, and show a "keep this tab visible" hint; a hidden host otherwise stalls
-  every guest's turn deadline.
+- **Host leaves (`toast.lobby.host_left`)** (net side done, contract `bcf93e2`, tech §4.6): a
+  `TransportKind::P2p` `Session` never opens a second transport. The link's `Closed` →
+  `SessionState::Failed(Failure::HostLeft)` at once; silence → `Reconnecting` (+
+  `SessionEvent::Reconnecting`) on the same link from `dead_ms` (8 s), back to the previous state
+  (+ `Reconnected`) if the host speaks again, `HostLeft` at `P2P_LEAVE_GRACE_MS` (10 s).
+  Client: map `Failed(HostLeft)` → `toast.lobby.host_left` + `screen.title`; `Reconnecting` →
+  `TransportState::Reconnecting` (`badge.lobby.transport` / `hud.net.transport`).
+- **Host `pagehide`** (net side done: `P2pHost::shutdown()`, `RoomHost::close_all()`): the client
+  registers `addEventListener('pagehide', …)` (web-sys `Window` + `EventTarget`, or a tiny JS
+  shim in `index.html` calling an exported fn) that calls `shutdown()` on the hosted room. Guests
+  then get `Closed` → `HostLeft` within ~50 ms (proof) instead of 10 s. Also call it from
+  `btn.lobby.leave` on the host, before dropping the `P2pHost`.
+- **Host tab in the background**: Bevy's web loop runs on `requestAnimationFrame`, which stops
+  in hidden tabs. `P2pHost::pump(now)` (and the host player's `Session::pump`) are safe to call
+  extra times, so the client should hold them as `Rc<RefCell<…>>` shared between the Bevy system
+  and a `setInterval(…, 50)` closure (`now` = `performance.now()` as ms, monotonic), and pump
+  from both. Hidden-tab timers are throttled to 1 Hz, and to once a minute after 5 min hidden
+  (Chrome intensive throttling), so also show a "keep this tab visible while hosting" hint; at
+  1 Hz guests' inputs still flow, just slowly. The host's own lockstep needs no pumping while
+  hidden (it is not the active player then, or the turn deadline applies).
 - `LoopbackRooms`' scripted P2P paths in `ui::shell` stay as the headless stand-in; suite B keeps
   passing because the prefixes match.
 
 ## Follow-ups (not done)
-1. `Session` P2P rule and `Failure::HostLeft` (above).
-2. Host `pagehide` close and background pumping (above).
+1. Client half of `HostLeft`, `pagehide` and timer pumping (above), in phase 2.
+2. Web-sys `Crypto` + `Window` (+ `EventTarget` if `pagehide` is bound from Rust) on `client`:
+   ask the PM when phase 2 starts.
 3. The proof uses `FakeSim`; a real-`Sim` P2P match is covered once the client is wired (UI suite).
 4. `--stun` with a public server was not run here (no external network test in CI by design).
 5. Firefox interop not tested (the flake ships Chromium only); the rebuilt SDP follows the

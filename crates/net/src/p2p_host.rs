@@ -116,7 +116,18 @@ impl P2pHost {
         self.pending.retain(|(l, _)| l.invite_id() != Some(id));
     }
 
-    /// Advances handshakes and the room. Call once per frame.
+    /// The host tab is leaving (`pagehide`): closes every guest link and pending invite now,
+    /// so guests fail with `Failure::HostLeft` at once instead of after the 8 s silence rule.
+    /// The host's own `Loopback` session sees its link close too. Idempotent.
+    pub fn shutdown(&mut self) {
+        self.pending.clear();
+        self.host.close_all();
+    }
+
+    /// Advances handshakes and the room. Call once per frame, and also from a timer
+    /// (`setInterval`): the room lives in this tab, and `requestAnimationFrame` stops while the
+    /// tab is hidden, which would stall every guest. Extra calls are harmless (`now` in ms,
+    /// monotonic).
     pub fn pump(&mut self, now: u64) -> Vec<HostEvent> {
         let mut out = Vec::new();
         let mut i = 0;

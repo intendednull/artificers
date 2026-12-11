@@ -63,6 +63,15 @@ impl<T: Transport> RoomHost<T> {
         self.draining
     }
 
+    /// Closes every connection without telling the room (the host itself is going away: the
+    /// P2P host tab's `pagehide`). Peers see their transport close at once.
+    pub fn close_all(&mut self) {
+        for (_, t) in &mut self.conns {
+            t.close();
+        }
+        self.conns.clear();
+    }
+
     /// Adopts a new connection. `None` when ids are exhausted (65 535 connections in one room).
     pub fn accept(&mut self, transport: T) -> Option<ConnId> {
         let id = ConnId(self.next_id);
