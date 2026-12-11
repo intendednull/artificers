@@ -200,8 +200,9 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   fruitless shots 302 → 17). **Sim backlog:** owner arming should use the caster's post-move position (or
   preview_shot model owner contact); the turn machine advances while a wizard is mid-fall. Agent backlog:
   Easy bot repeats shots by design; greedy move_to runs out of fuel on long climbs.
-- **Release wasm is 44.8 MB raw / 11.4 MB gzip at c321717** (T1 measured 26 MB / 4.5 MB earlier): check
-  wasm-opt actually runs in `trunk build --release` and whether something regressed, before any deploy.
+- **Wasm size: no regression.** The 44.8 MB was a PM build with plain `--release`; the shipped profile
+  `trunk build --release --cargo-profile web` gives 26.8 MB raw / 7.5 MB gzip at c321717 (Bevy feature audit
+  still worth doing). Preview builds now happen in `../spellpaint-play-build` (see `docs/handoff/pm.md`).
 - **Integration 2 running** (Claude Opus medium, spawned 2026-12-10 ~15:15):
   - **I2a** `a595fcd5-2c24-45cd-a380-f9fe2833061a` (`../spellpaint-p1`, branch `i2a-relay-rooms`, warm Bevy
     target): client relay rooms via WsWeb (create/join/lobby/match/reconnect), real-relay Suite B, two-page e2e.

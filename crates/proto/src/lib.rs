@@ -35,7 +35,7 @@ pub use sim::SeatId;
 pub use sim::{BlobHash, MatchStart, SeatStart};
 
 /// Bumped on any wire-format change. `Hello` carries it.
-pub const PROTO_VERSION: u16 = 1;
+pub const PROTO_VERSION: u16 = 2;
 
 /// Maximum message size in bytes (tech §4.3); blob chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;
@@ -53,9 +53,32 @@ pub type Turn = u32;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RoomCode(pub String);
 
-/// Opaque per-seat reconnect token, issued in [`ServerMsg::Welcome`].
+/// Opaque per-seat reconnect token, issued in [`ServerMsg::Welcome`] (and, for an
+/// `LlmHarness` slot, in [`ServerMsg::ClaimToken`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SeatToken(pub [u8; 16]);
+
+impl SeatToken {
+    /// 32 lowercase hex digits: how a claim token is shown to the admin and typed into
+    /// `sp join --token`.
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Parses [`SeatToken::to_hex`] (either case; surrounding whitespace ignored).
+    pub fn from_hex(s: &str) -> Option<SeatToken> {
+        let s = s.trim().as_bytes();
+        if s.len() != 32 {
+            return None;
+        }
+        let mut b = [0u8; 16];
+        for (i, pair) in s.chunks(2).enumerate() {
+            let pair = std::str::from_utf8(pair).ok()?;
+            b[i] = u8::from_str_radix(pair, 16).ok()?;
+        }
+        Some(SeatToken(b))
+    }
+}
 
 /// Identifies a connection within a room (for `Ephemeral` fan-out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -258,6 +281,14 @@ pub enum ServerMsg {
         code: ErrorCode,
     },
     Pong,
+    /// To the admin's connection only: the claim token of an `LLM Harness Slot` seat. An
+    /// external client (`sp join`) that sends it as `Hello.token` takes that seat, and the same
+    /// token reconnects it later; a `Hello` without it never gets the slot. Sent when the slot
+    /// is added, whenever a connection becomes admin, and again after a `Kick` renumbers seats.
+    ClaimToken {
+        seat: SeatId,
+        token: SeatToken,
+    },
 }
 
 /// The lobby as everyone sees it.
@@ -449,6 +480,35 @@ mod tests {
         assert_eq!(encode(&ClientMsg::Ping), vec![7]);
         assert_eq!(encode(&ServerMsg::Pong), vec![8]);
         assert_eq!(encode(&ServerMsg::Desync { turn: 3 })[0], 5);
+        let claim = ServerMsg::ClaimToken {
+            seat: SeatId(1),
+            token: SeatToken([9; 16]),
+        };
+        assert_eq!(encode(&claim)[0], 9);
+    }
+
+    #[test]
+    fn seat_token_hex_round_trips() {
+        let t = SeatToken([
+            0, 1, 0xab, 0xff, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 0x80,
+        ]);
+        let hex = t.to_hex();
+        assert_eq!(hex.len(), 32);
+        assert_eq!(&hex[..8], "0001abff");
+        assert_eq!(SeatToken::from_hex(&hex), Some(t.clone()));
+        assert_eq!(
+            SeatToken::from_hex(&format!(" {} ", hex.to_uppercase())),
+            Some(t)
+        );
+        for bad in [
+            "",
+            "00",
+            &"g".repeat(32),
+            &"0".repeat(33),
+            "é0000000000000000000000000000000",
+        ] {
+            assert_eq!(SeatToken::from_hex(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
