@@ -211,7 +211,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     Chromium match, same hash trail, in full CI). Fable approved packed codes and client STUN = `RtcConfig::public()`
     (§4.6, d89a4ad); HostLeft = transport Closed or 10 s silence. **Lead FYI (P2P privacy):** STUN
     (stun.l.google.com) sees the player's IP; codes contain the maker's addresses; peers learn each other's IPs;
-    relay play exposes none. Neon asked for a "codes only for people you trust" line in the P2P modals. Now: `Failure::HostLeft` contract + pagehide/timer pumping; phase 2 client wiring
+    relay play exposes none. Neon's copy for phase 2: `modal.p2p_host` and `modal.p2p_join` carry
+    `value = "Share P2P codes only with people you trust — codes and direct play reveal your IP address."`, which the
+    view renders as a wrapping subtitle under the modal header (`body_font(0.75)`, `t.amber`); UA §3.4 C row goes
+    in with phase 2. Now: `Failure::HostLeft` contract + pagehide/timer pumping; phase 2 client wiring
     after I2a merges (needs web-sys Crypto+Window). Firefox interop untested.
   - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10` (`../spellpaint-i2c`, `i2c-sp-join`): LlmHarness claim token,
     `sp join` seat over the relay, relay e2e with reconnect + load flake, local Docker relay if available.
