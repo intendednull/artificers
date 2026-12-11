@@ -30,7 +30,7 @@
 | **Project Lead (Neon)** | `caa75341-bce0-4e83-ab93-03ac2d818ccd` | `antigravity-acp-2/gemini-4-neon` | high | Current lead; `run_command` sandbox hits `connection reset by peer`, use Paseo terminals (`create_terminal`) |
 | **Opus PM** | `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1` | `claude/claude-opus-5-5` | high | Owns sequencing, merges, contract cherry-picks, worktrees (`docs/handoff/pm.md`); resumes on prompt |
 | **Fable Technical Designer** | `b08eb958-bded-49d2-ae13-568da6902fff` | `claude/claude-fable-5-2` | high | Architecture & contract semantics (`docs/tech-architecture.md`); resumes on prompt |
-| **Neon Creative Lead** | `d782bc32-3567-4e12-991a-37d6e0623058` | `antigravity-acp-2/gemini-4-neon-high` | high | Mechanics, art, sound, UI/UX (`docs/creative-design.md`, `docs/ui-and-audio-spec.md`). **Closed; may be pruned — check/relaunch from docs when creative/UI review is needed. Always check `idle` before messaging (ISS-012).** |
+| **Neon Creative Lead** | `ae3cb452-e112-4151-b63d-c40389ae5252` | `antigravity-acp-2/gemini-4-neon-high` | high | Mechanics, art, sound, UI/UX (`docs/creative-design.md`, `docs/ui-and-audio-spec.md`). **Closed; may be pruned — check/relaunch from docs when creative/UI review is needed. Always check `idle` before messaging (ISS-012).** |
 | **I2a Implementer** | `a595fcd5-2c24-45cd-a380-f9fe2833061a` | `claude/claude-opus-5-5` | medium | `../spellpaint-p1` (`i2a-relay-rooms`) |
 | **I2b Implementer** | `4999779f-1aa3-48b1-b51c-09225c15f697` | `claude/claude-opus-5-5` | medium | `../spellpaint-i2b` (`i2b-p2p-webrtc`) |
 | **I2c Implementer** | `37b0365c-a5f9-4d51-8f17-5d46c8694f10` | `claude/claude-opus-5-5` | medium | `../spellpaint-i2c` (`i2c-sp-join`) |
