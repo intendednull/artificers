@@ -58,8 +58,23 @@ impl DevProxy {
         let mut i = self.next.fetch_add(1, Ordering::Relaxed) % self.backends.len();
         let mut src: Option<String> = None;
         for _ in 0..=MAX_REPLAYS {
-            let (id, addr) = &self.backends[i];
-            let mut backend = TcpStream::connect(addr).await.ok()?;
+            let mut connected = None;
+            let tries = if src.is_none() {
+                self.backends.len()
+            } else {
+                1
+            };
+            for offset in 0..tries {
+                let idx = (i + offset) % self.backends.len();
+                let (_, addr) = &self.backends[idx];
+                if let Ok(s) = TcpStream::connect(addr).await {
+                    i = idx;
+                    connected = Some(s);
+                    break;
+                }
+            }
+            let mut backend = connected?;
+            let (id, _) = &self.backends[i];
             let mut req = head.clone();
             if let Some(src) = &src {
                 // Insert before the blank line that ends the head.

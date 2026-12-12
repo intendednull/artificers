@@ -11,7 +11,7 @@
 //! | Variable | Default | Meaning |
 //! | :--- | :--- | :--- |
 //! | `RELAY_ADDR` | `0.0.0.0:8080` | public listener |
-//! | `RELAY_INTERNAL_ADDR` | `fly-local-6pn:8081` on Fly, else `127.0.0.1:8081` | `/internal/owns` listener |
+//! | `RELAY_INTERNAL_ADDR` | `fly-local-6pn:8081` on Fly, else `127.0.0.1:8081` | `/internal/owns` and `/internal/adopt` listener |
 //! | `RELAY_STATIC_DIR` | `dist` | trunk output served at `/` |
 //! | `FLY_MACHINE_ID` / `RELAY_MACHINE_ID` | `local` | this Machine's id for `fly-replay` |
 //! | `RELAY_SIBLINGS` | — | comma-separated sibling internal `host:port`s (local runs) |

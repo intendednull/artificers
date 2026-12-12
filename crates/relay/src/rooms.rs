@@ -11,15 +11,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use net::RoomHost;
-use proto::{RoomCode, RoomConfig, RoomKind, RoomPhase};
+use net::{RoomHost, Transport};
+use proto::{RoomCode, RoomConfig, RoomCore, RoomKind, RoomPhase, Turn};
 use tokio::sync::{Notify, mpsc};
 
 use crate::chan::{ChanTransport, SocketEnds, channel};
+use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 
 /// A room with no connections for this long is dropped (covers a created room nobody joined,
 /// and a finished one everybody left). Well above the 10 s reconnect grace.
 pub const ROOM_IDLE_TTL_MS: u64 = 120_000;
+/// Maximum wait after SIGTERM before a room in play is handed off without waiting for the next
+/// turn-hash quorum (tech §4.5).
+pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
 /// Room tasks pump at least this often (deadlines, silence) even without traffic.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -99,18 +103,32 @@ impl Default for Clock {
     }
 }
 
+/// Why [`Rooms::adopt`] refused to register an imported room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdoptRefuse {
+    Draining,
+    AtCapacity,
+    AlreadyOwned,
+    Stopped,
+}
+
 struct Handle {
     joins: mpsc::UnboundedSender<ChanTransport>,
     wake: Arc<Notify>,
-    /// The room is mid-match (draining waits for these).
+    /// The room is mid-match (draining waits for these if handoff falls back).
     playing: Arc<AtomicBool>,
+    /// True while a drain handoff for this room has not yet completed or fallen back.
+    handoff_pending: Arc<AtomicBool>,
 }
 
 struct Spawn {
     code: String,
+    /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
+    adopted: Option<RoomCore>,
     joins: mpsc::UnboundedReceiver<ChanTransport>,
     wake: Arc<Notify>,
     playing: Arc<AtomicBool>,
+    handoff_pending: Arc<AtomicBool>,
 }
 
 /// Every room on this Machine.
@@ -118,18 +136,31 @@ pub struct Rooms {
     map: Mutex<BTreeMap<String, Handle>>,
     spawn: mpsc::UnboundedSender<Spawn>,
     draining: AtomicBool,
+    siblings: Siblings,
+    machine_id: String,
+    handoff_deadline_ms: AtomicU64,
+    adopt_timeout_ms: AtomicU64,
     pub entropy: Entropy,
     pub clock: Clock,
 }
 
 impl Rooms {
     /// Starts the room thread.
-    pub fn start(entropy: Entropy, clock: Clock) -> std::io::Result<Arc<Rooms>> {
+    pub fn start(
+        entropy: Entropy,
+        clock: Clock,
+        siblings: Siblings,
+        machine_id: String,
+    ) -> std::io::Result<Arc<Rooms>> {
         let (tx, mut rx) = mpsc::unbounded_channel::<Spawn>();
         let rooms = Arc::new(Rooms {
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
             draining: AtomicBool::new(false),
+            siblings,
+            machine_id,
+            handoff_deadline_ms: AtomicU64::new(HANDOFF_DEADLINE_MS),
+            adopt_timeout_ms: AtomicU64::new(ADOPT_TIMEOUT.as_millis() as u64),
             entropy,
             clock,
         });
@@ -151,6 +182,14 @@ impl Rooms {
         Ok(rooms)
     }
 
+    pub fn set_handoff_deadline_ms(&self, ms: u64) {
+        self.handoff_deadline_ms.store(ms, Ordering::Relaxed);
+    }
+
+    pub fn set_adopt_timeout_ms(&self, ms: u64) {
+        self.adopt_timeout_ms.store(ms, Ordering::Relaxed);
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Handle>> {
         // A poisoned lock only means another thread panicked mid-update of a plain map.
         self.map.lock().unwrap_or_else(|e| e.into_inner())
@@ -167,36 +206,50 @@ impl Rooms {
     pub fn playing(&self) -> usize {
         self.lock()
             .values()
-            .filter(|h| h.playing.load(Ordering::Relaxed))
+            .filter(|h| h.playing.load(Ordering::SeqCst))
+            .count()
+    }
+
+    pub fn handoffs_pending(&self) -> usize {
+        self.lock()
+            .values()
+            .filter(|h| h.handoff_pending.load(Ordering::SeqCst))
             .count()
     }
 
     pub fn draining(&self) -> bool {
-        self.draining.load(Ordering::Relaxed)
+        self.draining.load(Ordering::SeqCst)
     }
 
-    /// No new rooms; every room tells its connections `Draining` (tech §4.5).
+    /// No new rooms; every room tells its connections `Draining` and begins handoff (tech §4.5).
     pub fn set_draining(&self) {
-        self.draining.store(true, Ordering::Relaxed);
-        for h in self.lock().values() {
+        let map = self.lock();
+        if self.draining.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        for h in map.values() {
+            h.handoff_pending.store(true, Ordering::SeqCst);
             h.wake.notify_one();
         }
     }
 
-    /// Creates a room with `code` unless it exists here. `false` if it does.
+    /// Creates a room with `code` unless it exists here or this Machine is draining.
     pub fn create(&self, code: &str) -> bool {
         let mut map = self.lock();
-        if map.contains_key(code) {
+        if self.draining() || map.contains_key(code) {
             return false;
         }
         let (joins_tx, joins_rx) = mpsc::unbounded_channel();
         let wake = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(false));
+        let handoff_pending = Arc::new(AtomicBool::new(false));
         let spawn = Spawn {
             code: code.to_string(),
+            adopted: None,
             joins: joins_rx,
             wake: Arc::clone(&wake),
             playing: Arc::clone(&playing),
+            handoff_pending: Arc::clone(&handoff_pending),
         };
         if self.spawn.send(spawn).is_err() {
             return false;
@@ -207,9 +260,51 @@ impl Rooms {
                 joins: joins_tx,
                 wake,
                 playing,
+                handoff_pending,
             },
         );
         true
+    }
+
+    /// Registers an adopted room (from `POST /internal/adopt`) atomically before the HTTP handler
+    /// answers `200`, refusing when draining, at capacity, or already owned.
+    pub fn adopt(&self, code: &str, room: RoomCore, max_rooms: usize) -> Result<(), AdoptRefuse> {
+        let mut map = self.lock();
+        if self.draining() {
+            return Err(AdoptRefuse::Draining);
+        }
+        if map.len() >= max_rooms {
+            return Err(AdoptRefuse::AtCapacity);
+        }
+        if map.contains_key(code) {
+            return Err(AdoptRefuse::AlreadyOwned);
+        }
+        let is_playing = matches!(room.phase(), RoomPhase::Playing { .. });
+        let (joins_tx, joins_rx) = mpsc::unbounded_channel();
+        let wake = Arc::new(Notify::new());
+        let playing = Arc::new(AtomicBool::new(is_playing));
+        let handoff_pending = Arc::new(AtomicBool::new(false));
+        let spawn = Spawn {
+            code: code.to_string(),
+            adopted: Some(room),
+            joins: joins_rx,
+            wake: Arc::clone(&wake),
+            playing: Arc::clone(&playing),
+            handoff_pending: Arc::clone(&handoff_pending),
+        };
+        if self.spawn.send(spawn).is_err() {
+            return Err(AdoptRefuse::Stopped);
+        }
+        map.insert(
+            code.to_string(),
+            Handle {
+                joins: joins_tx,
+                wake,
+                playing,
+                handoff_pending,
+            },
+        );
+        Ok(())
     }
 
     /// Hands a new socket to room `code`: the socket task's ends, or `None` if not here.
@@ -220,6 +315,11 @@ impl Rooms {
         h.joins.send(t).ok()?;
         h.wake.notify_one();
         Some(ends)
+    }
+
+    /// Unconditionally removes `code` from the registry (after handoff succeeded or timed out).
+    fn remove(&self, code: &str) {
+        self.lock().remove(code);
     }
 
     /// Removes `code` if no join is in flight. Called by the room task under the map lock, so a
@@ -238,19 +338,76 @@ impl Rooms {
     }
 }
 
+struct DrainState {
+    since: u64,
+    start_turn: Option<Turn>,
+    fallback: bool,
+}
+
+/// Exports the room, posts it to a sibling, and on `Adopted` or `Ambiguous` deletes the room and
+/// closes every socket (returning `true` so `room_task` exits). On `Refused`, returns `false` so
+/// the room keeps running locally until `kill_timeout`.
+async fn try_handoff(
+    rooms: &Rooms,
+    code: &str,
+    host: &mut RoomHost<ChanTransport>,
+    joins: &mut mpsc::UnboundedReceiver<ChanTransport>,
+    now: u64,
+) -> bool {
+    let bytes = host.room().export(now);
+    let timeout = Duration::from_millis(rooms.adopt_timeout_ms.load(Ordering::Relaxed));
+    let outcome = rooms
+        .siblings
+        .adopt_with_timeout(code, &bytes, timeout)
+        .await;
+    match outcome {
+        AdoptOutcome::Adopted | AdoptOutcome::Ambiguous => {
+            let label = match outcome {
+                AdoptOutcome::Adopted => "handed_off",
+                AdoptOutcome::Ambiguous => "ambiguous_deleted",
+                AdoptOutcome::Refused => unreachable!(),
+            };
+            println!(
+                "relay: handoff machine={} room={code} outcome={label}",
+                rooms.machine_id
+            );
+            rooms.remove(code);
+            host.close_all();
+            while let Ok(mut t) = joins.try_recv() {
+                t.close();
+            }
+            true
+        }
+        AdoptOutcome::Refused => {
+            println!(
+                "relay: handoff machine={} room={code} outcome=refused(fallback)",
+                rooms.machine_id
+            );
+            false
+        }
+    }
+}
+
 async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
         code,
+        adopted,
         mut joins,
         wake,
         playing,
+        handoff_pending,
     } = s;
     let entropy_rooms = Arc::clone(&rooms);
-    let mut host: RoomHost<ChanTransport> = RoomHost::new(
-        RoomConfig::new(RoomCode(code.clone()), RoomKind::Relay),
-        Box::new(move || entropy_rooms.entropy.bytes16()),
-    );
+    let entropy = Box::new(move || entropy_rooms.entropy.bytes16());
+    let mut host: RoomHost<ChanTransport> = match adopted {
+        Some(room) => RoomHost::from_room(room, entropy),
+        None => RoomHost::new(
+            RoomConfig::new(RoomCode(code.clone()), RoomKind::Relay),
+            entropy,
+        ),
+    };
     let mut empty_since = rooms.clock.now();
+    let mut drain_state: Option<DrainState> = None;
     loop {
         tokio::select! {
             j = joins.recv() => {
@@ -265,21 +422,67 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             host.accept(t);
         }
         let now = rooms.clock.now();
+        let turn_before = match host.room().phase() {
+            RoomPhase::Playing { turn, .. } => Some(turn),
+            _ => None,
+        };
         if rooms.draining() {
             host.set_draining(now);
         }
         host.pump(now);
-        playing.store(
-            matches!(host.room().phase(), RoomPhase::Playing { .. }),
-            Ordering::Relaxed,
-        );
+        let phase = host.room().phase();
+        playing.store(matches!(phase, RoomPhase::Playing { .. }), Ordering::SeqCst);
+
+        if rooms.draining() {
+            let ds = drain_state.get_or_insert_with(|| DrainState {
+                since: now,
+                start_turn: turn_before.or(match phase {
+                    RoomPhase::Playing { turn, .. } => Some(turn),
+                    _ => None,
+                }),
+                fallback: false,
+            });
+            if !ds.fallback {
+                match phase {
+                    RoomPhase::Over | RoomPhase::Desynced { .. } => {
+                        handoff_pending.store(false, Ordering::SeqCst);
+                    }
+                    RoomPhase::Lobby
+                        if host.connections() == 0 && host.room().lobby().seats.is_empty() =>
+                    {
+                        handoff_pending.store(false, Ordering::SeqCst);
+                    }
+                    RoomPhase::Lobby => {
+                        if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
+                            return;
+                        }
+                        ds.fallback = true;
+                        handoff_pending.store(false, Ordering::SeqCst);
+                    }
+                    RoomPhase::Playing { turn, .. } => {
+                        let quorum_reached = ds.start_turn.is_some_and(|t0| turn != t0);
+                        let deadline_hit = now.saturating_sub(ds.since)
+                            >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
+                        if quorum_reached || deadline_hit || host.connections() == 0 {
+                            if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
+                                return;
+                            }
+                            ds.fallback = true;
+                            handoff_pending.store(false, Ordering::SeqCst);
+                        }
+                    }
+                }
+            }
+        }
+
         if host.connections() > 0 {
             empty_since = now;
             continue;
         }
         let idle = now.saturating_sub(empty_since);
-        // Draining: rooms nobody is connected to go at once.
-        if idle >= ROOM_IDLE_TTL_MS || rooms.draining() {
+        // Draining: rooms nobody is connected to go at once (once any handoff resolved).
+        let can_retire_draining = rooms.draining() && !handoff_pending.load(Ordering::SeqCst);
+        if idle >= ROOM_IDLE_TTL_MS || can_retire_draining {
             match rooms.retire(&code, &mut joins) {
                 Some(t) => {
                     host.accept(t);

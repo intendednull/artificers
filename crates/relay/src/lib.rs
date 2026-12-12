@@ -7,8 +7,10 @@
 //!   siblings over the private listener ([`siblings`]). Nobody owns it: the socket is upgraded
 //!   and told `Error{RoomNotFound}` (UA `err.join.not_found`).
 //! - Draining ([`Relay::drain`], on `SIGTERM`): no new rooms (`fly-replay: elsewhere=true`);
-//!   every room is told `Draining` and runs to completion; the process ends when no room is
-//!   mid-match.
+//!   every room is told `Draining` and handed off to a healthy sibling via private
+//!   `POST /internal/adopt` (lobby rooms at once; mid-match rooms at the next turn-hash quorum
+//!   or 20 s after `SIGTERM`). If no sibling accepts, rooms fall back to running locally until
+//!   completion (`kill_timeout`).
 //! - Idle: the relay holds no connections of its own, so Fly's proxy can stop the Machine once
 //!   clients leave (`auto_stop_machines = "stop"`).
 //!
@@ -19,11 +21,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{Request, State, WebSocketUpgrade};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Request, State, WebSocketUpgrade};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use proto::{ErrorCode, ServerMsg, encode};
+use proto::{ErrorCode, ImportError, RoomCode, RoomConfig, RoomCore, RoomKind, ServerMsg, encode};
 use tokio::net::TcpListener;
 
 pub mod chan;
@@ -32,13 +35,15 @@ pub mod rooms;
 pub mod siblings;
 pub mod statics;
 
-use rooms::{Clock, Entropy, Rooms, normalize_code};
+use rooms::{AdoptRefuse, Clock, Entropy, Rooms, normalize_code};
 use siblings::{Owners, Siblings};
 
 /// Default soft cap of rooms per Machine (tech §4.5, to be measured).
 pub const DEFAULT_MAX_ROOMS: usize = 300;
 /// Codes drawn before giving up on creation (collisions are ~1e-9 per draw at 300 rooms).
 const CODE_DRAWS: usize = 8;
+/// Largest accepted `/internal/adopt` payload (covers `MAX_ROOM_BLOB_BYTES` 8 MiB + log + overhead).
+const MAX_ADOPT_BODY: usize = 12 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -115,7 +120,12 @@ pub struct Relay {
 impl Relay {
     /// Binds both listeners and serves on the current tokio runtime.
     pub async fn start(cfg: Config) -> std::io::Result<Relay> {
-        let rooms = Rooms::start(Entropy::open()?, Clock::new())?;
+        let rooms = Rooms::start(
+            Entropy::open()?,
+            Clock::new(),
+            cfg.siblings.clone(),
+            cfg.machine_id.clone(),
+        )?;
         let app = Arc::new(App {
             rooms: Arc::clone(&rooms),
             owners: Owners::new(cfg.siblings.clone()),
@@ -129,8 +139,13 @@ impl Relay {
             .route("/ws", get(ws))
             .fallback(statics_handler)
             .with_state(Arc::clone(&app));
+        // Private 6PN listener ONLY: `/internal/owns` and `/internal/adopt` (contains seat tokens).
         let internal = Router::new()
             .route("/internal/owns", get(owns))
+            .route(
+                "/internal/adopt",
+                post(adopt).layer(DefaultBodyLimit::max(MAX_ADOPT_BODY)),
+            )
             .with_state(Arc::clone(&app));
         let listener = TcpListener::bind(&cfg.addr).await?;
         let internal_listener = TcpListener::bind(&cfg.internal_addr).await?;
@@ -154,18 +169,32 @@ impl Relay {
         self.rooms.set_draining();
     }
 
+    /// Overrides the mid-match drain handoff deadline (default 20 s, tech §4.5). For tests.
+    pub fn set_handoff_deadline_ms(&self, ms: u64) {
+        self.rooms.set_handoff_deadline_ms(ms);
+    }
+
+    /// Overrides the per-sibling `POST /internal/adopt` HTTP timeout (default 5 s). For tests.
+    pub fn set_adopt_timeout_ms(&self, ms: u64) {
+        self.rooms.set_adopt_timeout_ms(ms);
+    }
+
     /// Rooms on this Machine, and how many are mid-match.
     pub fn rooms(&self) -> (usize, usize) {
         (self.rooms.count(), self.rooms.playing())
     }
 
-    /// Resolves once draining and no room is mid-match: the process may exit.
+    /// Resolves once draining, all pending handoffs have finished or fallen back, and no room is
+    /// mid-match: the process may exit.
     pub async fn drained(&self) {
         loop {
-            if self.rooms.draining() && self.rooms.playing() == 0 {
+            if self.rooms.draining()
+                && self.rooms.playing() == 0
+                && self.rooms.handoffs_pending() == 0
+            {
                 return;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
 }
@@ -335,6 +364,80 @@ async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
     match query_param(req.uri().query(), "room").and_then(normalize_code) {
         Some(code) if app.rooms.owns(&code) => app.machine_id.clone().into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// `POST /internal/adopt?room=<code>` (private listener ONLY): adopts an exported room from a
+/// draining sibling (tech §4.5). Registers the room before answering `200`. Refuses when
+/// draining, at room capacity, already owned, or on version/payload mismatch. Never logs `body`
+/// (contains seat tokens).
+async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
+    let Some(code) = query_param(uri.query(), "room").and_then(normalize_code) else {
+        return (StatusCode::BAD_REQUEST, "bad room code").into_response();
+    };
+    if app.rooms.draining() {
+        println!(
+            "relay: handoff machine={} room={code} outcome=refused(draining)",
+            app.machine_id
+        );
+        return (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response();
+    }
+    if app.rooms.count() >= app.max_rooms {
+        println!(
+            "relay: handoff machine={} room={code} outcome=refused(capacity)",
+            app.machine_id
+        );
+        return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
+    }
+    let cfg = RoomConfig::new(RoomCode(code.clone()), RoomKind::Relay);
+    let now = app.rooms.clock.now();
+    let room = match RoomCore::import(cfg, &body, now) {
+        Ok(r) => r,
+        Err(ImportError::VersionMismatch) => {
+            println!(
+                "relay: handoff machine={} room={code} outcome=refused(version)",
+                app.machine_id
+            );
+            return (StatusCode::UNPROCESSABLE_ENTITY, "version mismatch").into_response();
+        }
+        Err(ImportError::Malformed) => {
+            println!(
+                "relay: handoff machine={} room={code} outcome=refused(malformed)",
+                app.machine_id
+            );
+            return (StatusCode::BAD_REQUEST, "malformed").into_response();
+        }
+    };
+    match app.rooms.adopt(&code, room, app.max_rooms) {
+        Ok(()) => {
+            println!(
+                "relay: handoff machine={} room={code} outcome=adopted",
+                app.machine_id
+            );
+            (StatusCode::OK, app.machine_id.clone()).into_response()
+        }
+        Err(AdoptRefuse::Draining) => {
+            println!(
+                "relay: handoff machine={} room={code} outcome=refused(draining)",
+                app.machine_id
+            );
+            (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response()
+        }
+        Err(AdoptRefuse::AtCapacity) => {
+            println!(
+                "relay: handoff machine={} room={code} outcome=refused(capacity)",
+                app.machine_id
+            );
+            (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response()
+        }
+        Err(AdoptRefuse::AlreadyOwned) => {
+            println!(
+                "relay: handoff machine={} room={code} outcome=refused(already_owned)",
+                app.machine_id
+            );
+            (StatusCode::CONFLICT, "already owned").into_response()
+        }
+        Err(AdoptRefuse::Stopped) => (StatusCode::SERVICE_UNAVAILABLE, "stopped").into_response(),
     }
 }
 
