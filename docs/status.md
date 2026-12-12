@@ -35,6 +35,15 @@ PM-maintained. Newest state at the top of each section.
      **Map-1** camera, blast-front action director, edge arrows, per-level fuel/tide pacing, bot time-slicing:
      after Mobile lands (`camera.rs`, `input.rs`, sim pacing). **Map-2** World Canvas S/M/L, zoom/pan/brushes/prefab
      stamps, flagship map "The Belltower Foundry": paired with Prof-1 and the Workshop UX track.
+  5. **Community Gallery (approved 2026-12-12, after Workshop UX):** Tigris-only (no DB), content-addressed blobs,
+     per-type index objects + 60 s relay RAM cache, strict server-side validation + canonical re-encoding +
+     server-rendered thumbnails, client re-validation of everything downloaded. Names + fixed tags only (no
+     creator blurb); popularity from deduplicated downloads with decay (no likes in v1); anonymous publisher key
+     minted on first publish (reused if cloud sync is enabled later). Publish terms: "Published creations are
+     public and free for other players to play and remix in Brimstroke." V1 removal tools ship with it: client
+     Hide/Mute, 3-report auto-quarantine, a private-6PN-only `sp gallery` takedown CLI (via `fly proxy`, separate
+     Fly admin secret held by path only). AI moderation stays in Backlog. **Critical security review before it
+     ships** (as for Prof-2). Prep done: `Item.provenance` reserved in the profile format.
   4. **Ongoing Workshop UX (Pixel Wardrobe + World Canvas)** as a standing track: Neon owns
      the UX direction; AGENTS rules 11–12 (features first, then simple presentation; deep, intuitive and
      optional; mobile in mind over time); pairs with Profiles & Sharing and Map Sizes. Waves sequenced alongside
