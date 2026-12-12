@@ -795,20 +795,22 @@ impl UiModel {
                 SeatKind::Bot(BotKind::Tactical) => " (Tactical Bot)",
                 SeatKind::Bot(BotKind::LlmHarness) => " (LLM Harness Slot)",
             };
+            let base = if kind.is_empty() || s.name.contains(kind.trim().trim_matches(['(', ')'])) {
+                s.name.clone()
+            } else {
+                format!("{}{kind}", s.name)
+            };
+            let label = if mine && s.kind == SeatKind::Human {
+                format!("{base} (You)")
+            } else {
+                base
+            };
             v.fam(
                 ids::BTN_LOBBY_TEAM,
                 i,
-                UiNode::new(
-                    Role::Button,
-                    // A bot named for its kind (`Easy Bot`) is not tagged twice.
-                    if kind.is_empty() || s.name.contains(kind.trim().trim_matches(['(', ')'])) {
-                        s.name.clone()
-                    } else {
-                        format!("{}{kind}", s.name)
-                    },
-                )
-                .on(admin)
-                .val(format!("Team {}", s.team.0 + 1)),
+                UiNode::new(Role::Button, label)
+                    .on(admin)
+                    .val(format!("Team {}", s.team.0 + 1)),
             );
             let effective = s
                 .spellbook
@@ -1191,5 +1193,71 @@ mod tests {
             .get(&crate::ids::BADGE_LOBBY_TRANSPORT.id())
             .and_then(|n| n.value.as_deref());
         assert_eq!(tr, Some("P2P Fallback (WebRTC) —"));
+    }
+
+    #[test]
+    fn lobby_tags_local_human_seat_with_you_and_skips_spectators() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let lobby = LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats: vec![
+                LobbySeat {
+                    name: "Morgana".into(),
+                    kind: SeatKind::Human,
+                    team: sim::TeamId(0),
+                    ready: false,
+                    spellbook: None,
+                    skin: None,
+                    tombstone: sim::TombstoneMask::SOLID,
+                    owner: Some(ConnId(1)),
+                    level_ack: LevelAck::Ok,
+                },
+                LobbySeat {
+                    name: "Hecate".into(),
+                    kind: SeatKind::Human,
+                    team: sim::TeamId(1),
+                    ready: false,
+                    spellbook: None,
+                    skin: None,
+                    tombstone: sim::TombstoneMask::SOLID,
+                    owner: Some(ConnId(2)),
+                    level_ack: LevelAck::Ok,
+                },
+            ],
+            started: false,
+        };
+        let mut guest = UiModel::new(cat.clone(), 1);
+        let _ = guest.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby.clone()),
+            seat: Some(SeatId(1)),
+        });
+        let s = guest.view();
+        assert_eq!(
+            s.nodes[&crate::ids::BTN_LOBBY_TEAM.at(0).unwrap()].label,
+            "Morgana"
+        );
+        assert_eq!(
+            s.nodes[&crate::ids::BTN_LOBBY_TEAM.at(1).unwrap()].label,
+            "Hecate (You)"
+        );
+
+        let mut spectator = UiModel::new(cat, 2);
+        let _ = spectator.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: None,
+        });
+        let s = spectator.view();
+        assert_eq!(
+            s.nodes[&crate::ids::BTN_LOBBY_TEAM.at(0).unwrap()].label,
+            "Morgana"
+        );
+        assert_eq!(
+            s.nodes[&crate::ids::BTN_LOBBY_TEAM.at(1).unwrap()].label,
+            "Hecate"
+        );
     }
 }

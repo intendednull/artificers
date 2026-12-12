@@ -37,7 +37,7 @@
     {"expect": {"node": "hud.banner.turn", "value": "Your Turn"}},
 
     {"note": "The Easy Bot takes its turn, then it is yours again."},
-    {"wait": {"until": {"node": "hud.banner.turn", "value": "Enemy Turn"}, "timeout_ms": 20000}},
+    {"wait": {"until": {"node": "hud.banner.turn", "value_contains": "Easy Bot"}, "timeout_ms": 20000}},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Your Turn"}, "timeout_ms": 60000}},
 
     {"note": "Forfeit → post-match → rematch → forfeit → title."},
