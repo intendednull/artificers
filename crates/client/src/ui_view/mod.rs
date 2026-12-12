@@ -204,6 +204,19 @@ fn sync(
         let my_turn = model.my_turn();
         let local_seat = model.hud_seat();
         let max_hp = model.room().map_or(120, |r| r.lobby.config.hp).max(1);
+        let retreat_ticks = model
+            .room()
+            .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
+            .max(1);
+        let hud_book = model
+            .room()
+            .and_then(|r| local_seat.and_then(|s| r.lobby.seats.get(usize::from(s.0))))
+            .and_then(|s| s.spellbook.as_ref())
+            .unwrap_or(&model.custom_books()[0]);
+        let wand_tips: [[u8; 3]; 4] = std::array::from_fn(|i| {
+            crate::elements::wand_element(&model.catalog().tables, hud_book, i as u8).tip
+        });
+        let wand_colors: [Color; 4] = wand_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let key = view::structure_key(
             &snap,
             behind,
@@ -214,9 +227,18 @@ fn sync(
             max_hp,
             my_turn,
             local_seat,
+            wand_tips,
         );
         if key == synced.key && !new_image && !roots.is_empty() {
-            view::refresh(&snap, c.focus.as_ref(), hud, max_hp, &mut texts, &mut fills);
+            view::refresh(
+                &snap,
+                c.focus.as_ref(),
+                hud,
+                max_hp,
+                retreat_ticks,
+                &mut texts,
+                &mut fills,
+            );
             return;
         }
         // Rects of the last layout, in UI logical px (anchor for the dropdown).
@@ -239,8 +261,10 @@ fn sync(
             options: &options,
             hud,
             max_hp,
+            retreat_ticks,
             my_turn,
             local_seat,
+            wand_colors,
         };
         view::build(&mut commands, &ctx, &snap, behind.cloned().as_ref());
         // The dropdown anchors on last frame's rect; rebuild once more after layout if it was

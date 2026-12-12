@@ -74,6 +74,8 @@ pub const BADGE_LOBBY_PEER_DROPPED: FixedId = FixedId("badge.lobby.peer_dropped"
 pub const BTN_LOBBY_ADD_BOT: FixedId = FixedId("btn.lobby.add_bot");
 pub const SELECT_LOBBY_MAP: FixedId = FixedId("select.lobby.map");
 pub const BADGE_LOBBY_MAP_SYNCING: FixedId = FixedId("badge.lobby.map_syncing");
+/// Collapsible `Match Rules` drawer toggle in the lobby right panel (U2).
+pub const BTN_LOBBY_TOGGLE_RULES: FixedId = FixedId("btn.lobby.toggle_rules");
 pub const SELECT_LOBBY_TURN_TIMER: FixedId = FixedId("select.lobby.turn_timer");
 pub const SELECT_LOBBY_RETREAT_TIMER: FixedId = FixedId("select.lobby.retreat_timer");
 /// Think allowance of LLM Harness Slot seats (`LobbyOp::SetLlmThink`), shown with one.
@@ -435,6 +437,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_LOBBY_ADD_BOT,
     SELECT_LOBBY_MAP,
     BADGE_LOBBY_MAP_SYNCING,
+    BTN_LOBBY_TOGGLE_RULES,
     SELECT_LOBBY_TURN_TIMER,
     SELECT_LOBBY_RETREAT_TIMER,
     SELECT_LOBBY_LLM_THINK,
