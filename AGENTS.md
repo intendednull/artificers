@@ -60,6 +60,11 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    Backlog (or in your report) with enough context to pick up later.
 9. **Everything ends with something that runs:** tests, a fixture, a headless match, a walk
    suite. Report the exact command and its output.
+10. **Keep the repo publishable.** It will probably be open-sourced later (no decision yet; git stays
+    local, no license chosen). Never commit secrets, token values, private credentials or private
+    data. Record the license of every Cargo dependency, bundled asset (fonts, images, sounds) and any
+    generated content's source model (e.g. the soundtrack's music model), so the repo can be released
+    cleanly under an open-source license later.
 
 ## Layout (target, tech §1)
 

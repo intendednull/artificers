@@ -281,6 +281,9 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   the observation's blast radius comes from `sim::wand_blast_radius` (contract, read-only); strict move_to
   tolerance; sky-exit/expiry/arc lines; true fall apex; `sp host|join --help`. SIM_VERSION stays 10.
   Brief obs ~543 tokens.
+- **Publishability (AGENTS rule 10):** build a license inventory before any public release: Cargo deps (e.g. a
+  `cargo deny check licenses` style report from the flake), bundled fonts (Pixelify Sans, Jacquard 12 — verify
+  OFL), any images/sounds, and the soundtrack model's output terms. Audit git history for secrets once.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
