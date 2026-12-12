@@ -27,6 +27,11 @@ State as of main `5c21a63` (2026-12-12).
   (Fable mobile ruling §2: P2P cannot reconnect). Compact layout will warn on "Host P2P".
 - **Firefox/Safari** P2P and client untested; **relay/P2P rematch** missing; `?room=` deep link only partial.
 - **Tactical bot planning is synchronous** in a frame (wasm hitch risk).
+- **QA-Driver findings (2026-12-12), for QA5 to confirm:** at 844×390 the roster label `Morgana (You)` truncates to
+  `Morgana (...`, clipping "(You)"; post-match `list.post.stats` showed `dealt 0, env 0, self 12` for both players
+  although both took Burning/Corroding damage (status-tick damage accounting?); `#brimstroke-kb-done` closes only
+  on a DOM `click`, so a raw touch sequence doesn't close it (the seat uses a tap gesture); `hud.timer.turn` reads
+  the 1 s intro countdown during `turn_intro` before showing the action timer.
 
 ## §3 Accepted by design (do not report)
 
