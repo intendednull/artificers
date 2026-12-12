@@ -33,6 +33,8 @@
 //! | `perf` | `1`: on-screen perf readout (fps, frame CPU ms, max tick ms, wasm memory) | `0` |
 //! | `debug` | `gpu`: on-screen WebGL2 / render-pipeline diagnostics overlay with Copy button | off |
 //! | `show` | `out`, `world`, `light`: texture drawn by the final on-screen blit | `out` |
+//! | `blit` | `sprite`, `split`, `mesh`: how `WorldBlit` draws the world/post texture | `sprite` |
+//! | `probe` | `sprites`: bright top-left 1-instance vs 2-instance `Sprite` batch probe | off |
 //! | `dpr` | explicit backing-store scale factor (`0.5`–`4.0`; overrides phone 2× cap) | auto |
 
 use bevy::prelude::*;
@@ -71,6 +73,37 @@ impl ShowStage {
     }
 }
 
+/// How `WorldBlit` draws the cell-resolution world/post texture to the screen (`?blit=`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlitMode {
+    /// Default single `Sprite`.
+    #[default]
+    Sprite,
+    /// Two half-image `Sprite`s of the same texture at adjacent depth (one 2-instance batch).
+    Split,
+    /// Textured `Mesh2d` quad with `ColorMaterial` (non-instanced mesh path).
+    Mesh,
+}
+
+impl BlitMode {
+    pub fn parse(s: &str) -> Option<BlitMode> {
+        match s {
+            "sprite" => Some(BlitMode::Sprite),
+            "split" => Some(BlitMode::Split),
+            "mesh" => Some(BlitMode::Mesh),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BlitMode::Sprite => "sprite",
+            BlitMode::Split => "split",
+            BlitMode::Mesh => "mesh",
+        }
+    }
+}
+
 #[derive(Resource, Clone, Debug)]
 pub struct Config {
     pub scene: Scene,
@@ -96,6 +129,10 @@ pub struct Config {
     pub debug_gpu: bool,
     /// Texture displayed by the final on-screen blit (`?show=world|light|out`).
     pub show: ShowStage,
+    /// How `WorldBlit` draws to the screen (`?blit=sprite|split|mesh`).
+    pub blit: BlitMode,
+    /// Draw the `?probe=sprites` 1-instance vs 2-instance sprite batch probe on `SCREEN_LAYER`.
+    pub probe_sprites: bool,
     /// Explicit `?dpr=` backing-store scale override (overrides the 2× phone cap).
     pub dpr: Option<f32>,
     /// True when `?fx=` was explicitly supplied (disables auto quality tier & stored quality).
@@ -169,6 +206,8 @@ impl Config {
             perf: false,
             debug_gpu: false,
             show: ShowStage::Out,
+            blit: BlitMode::Sprite,
+            probe_sprites: false,
             dpr: None,
             fx_override: false,
             light_override: false,
@@ -218,6 +257,8 @@ impl Config {
                 "perf" => c.perf = on(&v),
                 "debug" => c.debug_gpu = v == "gpu",
                 "show" => c.show = ShowStage::parse(&v).unwrap_or(c.show),
+                "blit" => c.blit = BlitMode::parse(&v).unwrap_or(c.blit),
+                "probe" => c.probe_sprites = v == "sprites",
                 "dpr" => {
                     c.dpr = v
                         .parse::<f32>()
@@ -301,6 +342,17 @@ mod tests {
         assert_eq!(ShowStage::Out.name(), "out");
         assert_eq!(ShowStage::World.name(), "world");
         assert_eq!(ShowStage::Light.name(), "light");
+    }
+
+    #[test]
+    fn blit_mode_parses_and_formats() {
+        assert_eq!(BlitMode::parse("sprite"), Some(BlitMode::Sprite));
+        assert_eq!(BlitMode::parse("split"), Some(BlitMode::Split));
+        assert_eq!(BlitMode::parse("mesh"), Some(BlitMode::Mesh));
+        assert_eq!(BlitMode::parse("bogus"), None);
+        assert_eq!(BlitMode::Sprite.name(), "sprite");
+        assert_eq!(BlitMode::Split.name(), "split");
+        assert_eq!(BlitMode::Mesh.name(), "mesh");
     }
 
     #[test]

@@ -649,6 +649,7 @@ export function lifecycle_update_gpu_debug(
   fxVignette,
   fxGrain,
   showStage,
+  blitMode,
   qualityTier,
 ) {
   ensureConsoleCapture();
@@ -681,7 +682,7 @@ export function lifecycle_update_gpu_debug(
     `DPR: native=${Number(nativeDpr).toFixed(3)} applied=${Number(appliedDpr).toFixed(3)}`,
     `CANVAS: ${canvasW | 0}x${canvasH | 0} (css ${cssW}x${cssH})`,
     `WORLD_RT: ${worldRtW | 0}x${worldRtH | 0}  PPC=${Number(ppc).toFixed(2)}`,
-    `FX: post=${fxPost ? 1 : 0} light=${fxLight ? 1 : 0} rain=${fxRain ? 1 : 0} vig=${fxVignette ? 1 : 0} grain=${fxGrain ? 1 : 0}  SHOW=${showStage}  TIER=${qualityTier}`,
+    `FX: post=${fxPost ? 1 : 0} light=${fxLight ? 1 : 0} rain=${fxRain ? 1 : 0} vig=${fxVignette ? 1 : 0} grain=${fxGrain ? 1 : 0}  SHOW=${showStage}  BLIT=${blitMode}  TIER=${qualityTier}`,
     `CONTEXT_LOST: ${contextLostCount}`,
     `CONSOLE (${logs.length}/20):${logs.length === 0 ? ' none' : ''}`,
   );
@@ -717,6 +718,7 @@ export function lifecycle_update_gpu_debug(
       grain: !!fxGrain,
     },
     show: showStage,
+    blit: blitMode,
     quality_tier: qualityTier,
     context_lost_count: contextLostCount,
     logs: logs.slice(),
