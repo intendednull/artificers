@@ -48,7 +48,12 @@ PM-maintained. Newest state at the top of each section.
      review) `/api/share` on Tigris, short links (unlisted 128-bit `#s=` ids, no listing endpoint, 90-day expiry, `RELAY_SHARE_ENABLED=0` kill
      switch, `share rm <id>` deny list: **lead accepted**), takedown. **Order (lead):** SB-0..SB-4 → Prof-1 +
      Share-1 → Prof-2 + Share-3 (critical security review) → Share-2 (PROTO 5) → Map Sizes → Workshop UX →
-     Community Gallery (critical security review). PM
+     Community Gallery (critical security review).
+     **Codec-1** (small unit, after SB-0..SB-3, alongside Prof-1's pure half, before its storage half): skin and map
+     item bytes become versioned `content` codecs (today `ui::docs::{SkinDoc, LevelDoc}::to_bytes()` are interim,
+     unversioned); the UI switches to them. Skin model (SkinDoc 4 layers + 1 colour vs `content::Skin` 16-colour
+     palette) is Neon's call via Fable. Specs: `docs/handoff/artificer-spec.md` and profiles-spec §10 (ed34fbf).
+     Budgets: standard spells ≤ 35 total, each Ultimate ≤ 20, no whole-book cap. PM
      decisions: `BUNDLE` flag reserved in format 1; format code lives in `content::profile` (relay will depend on
      `content` from Share-3).
   4. **Map Sizes** (S 512×288, M 768×432, L 1024×576; Neon + Fable study): **Map-0** plumbing and S/M/L benchmarks
