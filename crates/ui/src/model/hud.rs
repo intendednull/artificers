@@ -10,9 +10,6 @@ use crate::{
     UiNode,
 };
 
-/// How far short of mana an overcast may be (CD §3.3).
-const OVERCAST_MAX_DEFICIT: u16 = 20;
-
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
     pub(super) active: bool,
@@ -23,9 +20,9 @@ pub struct HudState {
     cheatsheet: bool,
     post: Option<PostMatchFacts>,
     pub(super) readout: Option<String>,
-    inf_mana: bool,
+    no_cooldowns: bool,
     paint_mat: u8,
-    /// Why the last cast was refused (shown on `badge.hud.overcast_warn`).
+    /// Why the last cast was refused (shown on `badge.hud.cast_warn`).
     warn: Option<String>,
 }
 
@@ -121,17 +118,6 @@ impl UiModel {
             .unwrap_or_else(|| self.books[0].clone())
     }
 
-    fn wand_mana(&self, w: u8) -> u16 {
-        let book = self.hud_book();
-        book.wands.get(usize::from(w)).map_or(0, |wand| {
-            wand.0
-                .iter()
-                .filter_map(|r| self.cat.tables.modules.get(usize::from(r.module)))
-                .map(|m| u16::from(m.mana))
-                .sum()
-        })
-    }
-
     /// Display name of wand `w` in the HUD seat's spellbook: its first delivery module (else its
     /// first module), prettified (`ember_dart` becomes "Ember Dart").
     fn wand_name(&self, w: u8) -> Option<String> {
@@ -190,11 +176,11 @@ impl UiModel {
         }
     }
 
-    fn active_mana(&self) -> (u16, u8) {
+    fn active_hover(&self) -> u8 {
         let f = &self.hud.facts;
         f.active_wizard
             .and_then(|id| f.wizards.iter().find(|w| w.id == id))
-            .map_or((0, 0), |w| (u16::from(w.mana), w.hover))
+            .map_or(0, |w| w.hover)
     }
 
     fn can_act(&self) -> bool {
@@ -253,9 +239,9 @@ impl UiModel {
                 }];
             }
             "toggle.sandbox.no_cooldowns" => {
-                self.hud.inf_mana = !self.hud.inf_mana;
+                self.hud.no_cooldowns = !self.hud.no_cooldowns;
                 return vec![UiEffect::Sandbox(SandboxOp::NoCooldowns(
-                    self.hud.inf_mana,
+                    self.hud.no_cooldowns,
                 ))];
             }
             "btn.sandbox.spawn_dummy" => return vec![UiEffect::Sandbox(SandboxOp::SpawnDummy)],
@@ -318,18 +304,16 @@ impl UiModel {
                     return Vec::new();
                 }
                 let w = self.hud.selected_wand.min(3);
-                let cd = self.hud.facts.wand_cooldowns[usize::from(w)];
-                let cost = self.wand_mana(w);
-                let (mana, _) = self.active_mana();
-                let mana = if self.hud.inf_mana { u16::MAX } else { mana };
+                let cd = if self.hud.no_cooldowns {
+                    0
+                } else {
+                    self.hud.facts.wand_cooldowns[usize::from(w)]
+                };
                 if cd > 0 {
-                    self.hud.warn = Some(format!("Wand {} is on cooldown for {cd} turns", w + 1));
-                    self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
-                    return Vec::new();
-                }
-                if cost > mana.saturating_add(OVERCAST_MAX_DEFICIT) {
                     self.hud.warn = Some(format!(
-                        "Not enough mana: {cost} needed, {mana} available (overcast covers 20)"
+                        "Wand {} is on cooldown for {cd} turn{}",
+                        w + 1,
+                        if cd == 1 { "" } else { "s" }
                     ));
                     self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
                     return Vec::new();
@@ -431,10 +415,13 @@ impl UiModel {
         v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
         v.put(ids::HUD_DOCK_WANDS, UiNode::new(Role::Panel, "Wands"));
         let act = self.can_act();
-        let (mana, hover) = self.active_mana();
+        let hover = self.active_hover();
         for w in 0..4u8 {
-            let cd = f.wand_cooldowns[usize::from(w)];
-            let cost = self.wand_mana(w);
+            let cd = if h.no_cooldowns {
+                0
+            } else {
+                f.wand_cooldowns[usize::from(w)]
+            };
             v.fam(
                 ids::BTN_HUD_WAND,
                 usize::from(w),
@@ -448,12 +435,13 @@ impl UiModel {
                 .on(act && cd == 0)
                 .sel(h.selected_wand == w)
                 .val(if cd > 0 {
-                    format!("{cost}m · CD: {cd}")
+                    format!("CD: {cd}")
                 } else {
-                    format!("{cost}m")
+                    "ready".to_owned()
                 }),
             );
         }
+        let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
         v.put(
             ids::BTN_HUD_UTILITY,
             UiNode::new(
@@ -463,17 +451,15 @@ impl UiModel {
                     self.swift_name().unwrap_or_else(|| "Swift".into())
                 ),
             )
-            .on(act && !f.swift_used && f.swift_cooldown == 0)
+            .on(act && !f.swift_used && swift_cd == 0)
             .val(if f.swift_used {
                 "USED".to_owned()
-            } else if f.swift_cooldown > 0 {
-                format!("CD: {}", f.swift_cooldown)
+            } else if swift_cd > 0 {
+                format!("CD: {swift_cd}")
             } else {
                 "ready".to_owned()
             }),
         );
-        let sel_cost = self.wand_mana(h.selected_wand);
-        let overcast = phase == Some(TurnPhase::Action) && mine && sel_cost > mana && !h.inf_mana;
         v.put(
             ids::HUD_BAR_HOVER,
             UiNode::new(Role::Meter, "Hover").val(format!("{hover}/100")),
@@ -521,21 +507,10 @@ impl UiModel {
             }
             _ => {}
         }
-        let hovered_wand = self
-            .hovered
-            .as_ref()
-            .and_then(|id| id.as_str().strip_prefix("btn.hud.wand."))
-            .and_then(|i| i.parse::<u8>().ok());
-        let hover_overcast = hovered_wand.is_some_and(|w| self.wand_mana(w) > mana) && mine;
         if let Some(w) = &h.warn {
             let mut n = UiNode::new(Role::Badge, "Cannot cast");
             n.error_text = Some(w.clone());
             v.put(ids::BADGE_HUD_CAST_WARN, n);
-        } else if overcast || hover_overcast {
-            v.put(
-                ids::BADGE_HUD_CAST_WARN,
-                UiNode::new(Role::Badge, "Overcast: -10 HP + ±15° Wobble!"),
-            );
         }
         for wz in &f.wizards {
             let i = usize::from(wz.id.0);
@@ -562,7 +537,7 @@ impl UiModel {
             );
             v.put(
                 ids::TOGGLE_SANDBOX_NO_COOLDOWNS,
-                UiNode::new(Role::Toggle, "No Cooldowns").sel(h.inf_mana),
+                UiNode::new(Role::Toggle, "No Cooldowns").sel(h.no_cooldowns),
             );
             let mat = self
                 .cat

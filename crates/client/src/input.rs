@@ -12,7 +12,7 @@
 //! | S, ↓ | down (drop through / crouch) |
 //! | mouse | aim from the active wizard |
 //! | 1–4 | select wand |
-//! | hold left button | charge (`CHARGE` bit); release casts the selected wand, Shift = overcast |
+//! | hold left button | charge (`CHARGE` bit); release casts the selected wand |
 //! | Q | swift utility at full power |
 //! | Enter | end turn |
 //!

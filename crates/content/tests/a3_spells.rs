@@ -2,7 +2,7 @@
 //! what CD §3.4's signature play needs; the Phase 1 swift utilities; the other deliveries and
 //! behaviour modifiers; statuses; and the aim preview against real flight.
 //!
-//! Most scenarios run in Sandbox (one always-interactive phase, infinite mana, training dummies
+//! Most scenarios run in Sandbox (one always-interactive phase, no cooldowns, training dummies
 //! as targets) on a 512×288 grid with a bedrock floor. Angles: 0 right, 16 384 up, 32 768 left,
 //! 49 152 down. Start-of-turn status damage is unit-tested in `sim` (`status.rs`).
 
@@ -98,7 +98,7 @@ fn fill(t: &Tables, lv: &mut Level, x0: u16, y0: u16, x1: u16, y1: u16, name: &s
     }
 }
 
-/// A sandbox lab: seat 0's wizard (id 0) holds `book`; infinite mana.
+/// A sandbox lab: seat 0's wizard (id 0) holds `book`; no cooldowns.
 struct Lab {
     t: Arc<Tables>,
     sim: Sim,

@@ -305,7 +305,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 | `select.forge.mat_param` | Sub-Picker | — | Appears when selecting `AlchemicalFlask`, `MaterialBrush`, or `MaterialTrail` — chooses the bound material (`Oil`, `Acid`, `Water`, `Gunpowder`, `Slime`, `ArcaneFlux`, `HexOoze`, etc.) | — |
 | `meter.forge.wand_budget` | Gauge | — | Displays `X / 10` Complexity Points for active Wand | Turns crimson & sets `err.forge.wand_over_budget` if `> 10` |
 | `meter.forge.book_budget` | Gauge | — | Displays `Y / 28` Complexity Points across all 4 Wands | Turns crimson & sets `err.forge.book_over_budget` if `> 28` |
-| `readout.forge.wand_stats` | Readout | — | Live calculated **Mana Cost**, **Cooldown (0–3 turns)**, **Trigger Depth (0–2)**, and **Overcast Risk** | Flags `err.forge.missing_delivery` or `err.forge.bad_order` (modules in invalid grammar order; the grammar and 5-slot cap already bound triggers to 2) |
+| `readout.forge.wand_stats` | Readout | — | Live calculated **Cooldown (0–3 turns)** and **Trigger Depth (0–2)** | Flags `err.forge.missing_delivery`, `err.forge.bad_order` (modules in invalid grammar order; the grammar and 5-slot cap already bound triggers to 2), or `err.forge.no_zero_cd` (at least one wand must be 4 points or fewer, 0-turn cooldown) |
 | `canvas.forge.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox containing Stone floor, Wood crate, Water pool, and a dummy target! Click anywhere inside to test-fire the active Wand immediately! | Disabled when active Wand has validation errors |
 | `btn.forge.testbox_reset` | Button | `R` | Resets the testbox arena cleanly | — |
 | `btn.forge.export` | Button | — | Opens `modal.share_code` with compressed Spellbook code + Copy button | Blocked if Spellbook invalid |
@@ -372,9 +372,8 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 | `hud.round.counter` | Top Center-Left | `Round 5` + Sudden Death countdown (`Lava Tide in 3!` → pulsing crimson `LAVA TIDE ACTIVE!`) |
 | `hud.net.transport` | Top Right | Compact icon pill: `Relay 24ms` (primary cyan) / `P2P 38ms` (fallback amber) / `Local` (slate) / `Syncing...` |
 | `btn.hud.pause` | Top Right (`Esc`) | Opens `modal.pause` |
-| `hud.dock.wands` | Bottom Center | 4 Wand Cards (`btn.hud.wand.<0..3>`, keys `1`–`4`): displays icon, Mana cost, Cooldown overlay (`CD: 2`), active glow border, and hover cast-chain tooltip (`[Bouncy] → [Flask: Oil]`) |
-| `btn.hud.utility` | Bottom Left of Dock (`Q`) | Swift Utility card showing icon, Mana cost, Cooldown overlay, and `USED` dim state after casting this turn |
-| `hud.bar.mana` | Bottom Dock | Cyan sigil bar (`0..100` Mana) showing projected post-cast Mana preview (hatched crimson segment if **Overcasting!**) |
+| `hud.dock.wands` | Bottom Center | 4 Wand Cards (`btn.hud.wand.<0..3>`, keys `1`–`4`): displays icon, Cooldown overlay (`CD: 2`), active glow border, and hover cast-chain tooltip (`[Bouncy] → [Flask: Oil]`) |
+| `btn.hud.utility` | Bottom Left of Dock (`Q`) | Swift Utility card showing icon, Cooldown overlay, and `USED` dim state after casting this turn |
 | `hud.bar.hover` | Bottom Dock | Amber-brass fuel bar (`0..100` Hover Stamina); flashes bright during `RETREAT_PHASE` `+30` emergency refill |
 | `hud.toast.callout` | Upper Center (Transient) | Dramatic noir typography banner for highlight events (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `TOAD DUNK!`, `ALCHEMICAL MASTERPIECE!`) |
 
@@ -382,7 +381,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 | Phase | Active Controls & Visual Overlays | QA Verification Hooks |
 | :--- | :--- | :--- |
 | **`TURN_INTRO`** | Controls locked (`1.0s`); `hud.banner.turn` slides in; floating `+25 MANA` and start-of-turn status damage numbers pop above active wizard. | `hud.phase == "turn_intro"` |
-| **`ACTION_PHASE`** | Full movement (`A`/`D` walk, `W`/`Space` hover), mouse aim + **diegetic `0.6s` dotted aim arc** (`hud.world.aim_arc`), charge power bar (`Left-Click hold` for lobbed spells or `Click` for instant bolts). Hovering an Overcast-eligible wand shows `badge.hud.overcast_warn` (`-10 HP + ±15° Wobble!`). Right-click drag / scroll pans & zooms camera freely. | `hud.phase == "action"`, `hud.aim.angle`, `hud.aim.power`, `hud.selected_wand` |
+| **`ACTION_PHASE`** | Full movement (`A`/`D` walk, `W`/`Space` hover), mouse aim + **diegetic `0.6s` dotted aim arc** (`hud.world.aim_arc`), charge power bar (`Left-Click hold` for lobbed spells or `Click` for instant bolts). Attempting to cast a wand on cooldown shows `badge.hud.cast_warn`. Right-click drag / scroll pans & zooms camera freely. | `hud.phase == "action"`, `hud.aim.angle`, `hud.aim.power`, `hud.selected_wand` |
 | **`RETREAT_PHASE`** | Wand dock locks; prominent **`hud.bar.retreat`** (`RETREAT! 3.0s`) pulses top-center with subtle edge speedlines; wizard movement & emergency hover burst active while spell erupts live. | `hud.phase == "retreat"`, `hud.retreat.remaining_ms` |
 | **`CHAOS_RESOLUTION`** | All wizard controls locked; `badge.hud.camera_director` shows auto-tracking icon; players can still press `Tab` to view scoreboard/turn order. Runs until quiescence or `8.0s` cap. | `hud.phase == "chaos_resolution"` |
 | **`TURN_RESOLVE`** | Cumulative damage summary pops; KO'd wizards drop Tombstone + floating epitaph; Sudden Death step triggers; transitions to next turn or `modal.post_match`. | `hud.phase == "turn_resolve"` |
@@ -393,7 +392,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 - `hud.wizard.<id>.danger`: Pulsing crimson `!` warning pip when standing on burning `Wood`, `Oiled` near `Fire`, or `Wet` on electrified `Metal`.
 
 #### D. Alchemy Lab Sandbox Extra Bar (`screen.match_hud` when `mode == sandbox`)
-- `hud.sandbox.toolbar`: Toggle `Infinite Mana` (`toggle.sandbox.inf_mana`), `Live Paint Material` dropdown (`select.sandbox.paint_mat`), `Spawn Dummy Wizard` (`btn.sandbox.spawn_dummy`), `Reset Arena` (`btn.sandbox.reset`), `Open Spellforge` (`btn.sandbox.forge`).
+- `hud.sandbox.toolbar`: Toggle `No Cooldowns` (`toggle.sandbox.no_cooldowns`), `Live Paint Material` dropdown (`select.sandbox.paint_mat`), `Spawn Dummy Wizard` (`btn.sandbox.spawn_dummy`), `Reset Arena` (`btn.sandbox.reset`), `Open Spellforge` (`btn.sandbox.forge`).
 
 ---
 
@@ -450,4 +449,4 @@ Opus's automated UI-walker should run these **6 deterministic traversal suites**
 5. **Suite E — Pixel Wardrobe & Anti-Camouflage Check:**
    - Navigate to `screen.pixel_wardrobe` → walk all 4 slots (`hat`, `robe`, `wand`, `tombstone`) → erase robe completely → assert `err.wardrobe.too_transparent` blocks save → select *Plague Alchemist* preset → enter custom epitaph → toggle `toggle.wardrobe.preview_bg` → assert validator passes → save.
 6. **Suite F — Full Match HUD 5-Phase Walk & Post-Match:**
-   - Launch Local 1v1 Quick Duel (`btn.title.quick_duel`) → assert `TURN_INTRO` → `ACTION_PHASE` → verify `hud.wind.vane`, `hud.bar.mana`, `hud.bar.hover`, `btn.hud.wand.0..3`, `btn.hud.utility` → cast Swift Utility (`Q`) → verify still in `ACTION_PHASE` → fire Primary Wand `1` → assert immediate transition to `RETREAT_PHASE` (`hud.bar.retreat` visible) → assert `CHAOS_RESOLUTION` settles within `8.0s` → assert `TURN_RESOLVE` → test `modal.pause` (`Esc`) → open `modal.confirm_forfeit` → confirm forfeit → assert `modal.post_match` renders stats & `btn.post.rematch` cleanly returns to lobby/rematch without leaked state!
+   - Launch Local 1v1 Quick Duel (`btn.title.quick_duel`) → assert `TURN_INTRO` → `ACTION_PHASE` → verify `hud.wind.vane`, `hud.bar.hover`, `btn.hud.wand.0..3`, `btn.hud.utility` → cast Swift Utility (`Q`) → verify still in `ACTION_PHASE` → fire Primary Wand `1` → assert immediate transition to `RETREAT_PHASE` (`hud.bar.retreat` visible) → assert `CHAOS_RESOLUTION` settles within `8.0s` → assert `TURN_RESOLVE` → test `modal.pause` (`Esc`) → open `modal.confirm_forfeit` → confirm forfeit → assert `modal.post_match` renders stats & `btn.post.rematch` cleanly returns to lobby/rematch without leaked state!

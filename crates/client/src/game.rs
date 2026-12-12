@@ -473,7 +473,6 @@ fn stand_ins(spawns: &[(u16, u16)]) -> Vec<WizardView> {
             },
             hp: 120,
             max_hp: 120,
-            mana: 100,
             hover: 100,
             stains: [0; sim::view::STATUS_KINDS],
             grounded: true,

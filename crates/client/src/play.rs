@@ -973,7 +973,6 @@ impl Net {
                     id: w.id,
                     team: w.team,
                     hp: w.hp,
-                    mana: w.mana,
                     hover: w.hover,
                     stain: top_stain(&w.stains),
                     danger: agent::world::danger(sim, w).is_some(),
@@ -2028,7 +2027,7 @@ impl Plugin for PlayPlugin {
 }
 
 /// C2's controls → [`HumanFrame`]; a released charge becomes a world click through the UI
-/// model (which validates cooldown and mana and owns the overcast warning), aimed by C2 and
+/// model (which validates cooldown and owns the cast warning), aimed by C2 and
 /// powered by the charge. Q / 1–4 reach the model as keys already.
 fn forward_input(
     mut input: ResMut<crate::input::LocalInput>,

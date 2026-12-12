@@ -366,9 +366,9 @@ mod tests {
 
         // Volta
         let volta = by_name("Volta");
-        assert_eq!(wand_element(&t, volta, 0), c_water(), "Rainmaker");
-        assert_eq!(wand_element(&t, volta, 1), c_electric(), "Chain Bolt");
-        assert_eq!(wand_element(&t, volta, 2), c_ice(), "Frost Prism");
+        assert_eq!(wand_element(&t, volta, 0), c_ice(), "Frost Prism");
+        assert_eq!(wand_element(&t, volta, 1), c_water(), "Rainmaker");
+        assert_eq!(wand_element(&t, volta, 2), c_electric(), "Chain Bolt");
         assert_eq!(wand_element(&t, volta, 3), c_water(), "Thunderhead");
     }
 

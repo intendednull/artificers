@@ -1287,8 +1287,6 @@ fn meter<'a>(
     let (frac, over) = meter_fraction(&value).unwrap_or((0.0, false));
     let fill = if over {
         t.crimson
-    } else if id.as_str().contains("mana") {
-        t.cyan
     } else if id.as_str().contains("hover") {
         t.acid
     } else if id.as_str().contains("retreat") {
@@ -1296,8 +1294,8 @@ fn meter<'a>(
     } else {
         t.brass
     };
-    // Mana and Hover float over the world: an 85% slate backing keeps them legible.
-    let backed = matches!(id.as_str(), "hud.bar.mana" | "hud.bar.hover");
+    // Hover floats over the world: an 85% slate backing keeps it legible.
+    let backed = id.as_str() == "hud.bar.hover";
     let mut outer = p.spawn((
         Node {
             flex_direction: FlexDirection::Column,

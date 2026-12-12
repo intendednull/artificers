@@ -16,7 +16,7 @@
     {"note": "TURN_INTRO -> ACTION on the real sim; the seed decides who opens, so wait for your turn."},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Your Turn"}, "timeout_ms": 60000}},
     {"wait": {"until": {"node": "hud.phase", "value": "action"}, "timeout_ms": 5000}},
-    {"expect": {"nodes": ["hud.wind.vane", "hud.bar.mana", "hud.bar.hover", "hud.round.counter", "hud.timer.turn", "hud.net.transport", "hud.dock.wands", "hud.aim.angle", "hud.aim.power", "hud.wizard.0.hp", "hud.wizard.1.hp", "canvas.hud.world"]}},
+    {"expect": {"nodes": ["hud.wind.vane", "hud.bar.hover", "hud.round.counter", "hud.timer.turn", "hud.net.transport", "hud.dock.wands", "hud.aim.angle", "hud.aim.power", "hud.wizard.0.hp", "hud.wizard.1.hp", "canvas.hud.world"]}},
     {"expect": {"absent": ["hud.wizard.2.hp"]}},
     {"expect": {"node": "hud.net.transport", "value": "Local"}},
     {"expect": {"enabled": true, "nodes": ["btn.hud.wand.0", "btn.hud.wand.1", "btn.hud.utility"]}},
