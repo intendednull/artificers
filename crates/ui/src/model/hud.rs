@@ -98,7 +98,7 @@ impl UiModel {
 
     /// The seat the HUD speaks for: the active seat when it is a human seat this client owns
     /// (hot-seat: control passes on each turn), else this client's own seat.
-    fn hud_seat(&self) -> Option<sim::SeatId> {
+    pub fn hud_seat(&self) -> Option<sim::SeatId> {
         let r = self.room.as_ref()?;
         let me = r.seat?;
         let owner = r.lobby.seats.get(usize::from(me.0))?.owner;
@@ -159,7 +159,7 @@ impl UiModel {
             .map(|u| pretty_id(&u.id))
     }
 
-    fn my_turn(&self) -> bool {
+    pub fn my_turn(&self) -> bool {
         if self.hud.sandbox {
             return true;
         }

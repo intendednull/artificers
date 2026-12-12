@@ -747,6 +747,19 @@ impl Net {
         teams.all(|t| t == first).then_some(first)
     }
 
+    /// The local human seat this client currently speaks for: the active seat when it is one of
+    /// our owned human seats (hot-seat), else our first owned human seat (`None` for spectators).
+    pub fn local_human_seat(&self) -> Option<SeatId> {
+        let m = self.m.as_ref()?;
+        let is_local_human = |s: SeatId| {
+            m.local.contains(&s) && m.kinds.get(usize::from(s.0)) == Some(&SeatKind::Human)
+        };
+        let active = self.sim().and_then(|s| s.turn().active_seat);
+        active
+            .filter(|&s| is_local_human(s))
+            .or_else(|| m.local.iter().copied().find(|&s| is_local_human(s)))
+    }
+
     /// The active seat is a local human's (aim arc, mouse casts).
     pub fn human_turn(&self) -> bool {
         self.sim()
@@ -959,6 +972,8 @@ impl Net {
             .active_wizard
             .and_then(|id| wizards.iter().find(|w| w.id == id));
         let human_turn = t.active_seat.is_some_and(|s| self.human_seat(s));
+        let local_seat = self.local_human_seat();
+        let names = self.m.as_ref().map(|m| m.names.as_slice()).unwrap_or(&[]);
         Some(HudFacts {
             phase: Some(t.phase),
             turn: t.turn,
@@ -977,6 +992,14 @@ impl Net {
                     hover: w.hover,
                     stain: top_stain(&w.stains),
                     danger: agent::world::danger(sim, w).is_some(),
+                    name: w
+                        .seat
+                        .and_then(|s| names.get(usize::from(s.0)))
+                        .cloned()
+                        .unwrap_or_default(),
+                    seat: w.seat,
+                    is_local: local_seat.is_some() && w.seat == local_seat,
+                    is_active: t.active_wizard == Some(w.id),
                 })
                 .collect(),
             wand_cooldowns: active.map_or([0; 4], |w| w.cooldowns),

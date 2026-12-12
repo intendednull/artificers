@@ -495,6 +495,9 @@ impl ScriptedSim {
         }
         self.facts.active_seat = Some(SeatId(next));
         self.facts.active_wizard = Some(WizardId(next));
+        for w in &mut self.facts.wizards {
+            w.is_active = w.id.0 == next;
+        }
         self.facts.wind_pct = ((self.facts.turn * 37 % 200) as i32 - 100) as i8;
         self.enter(TurnPhase::TurnIntro);
     }
@@ -569,6 +572,10 @@ impl SimService for ScriptedSim {
                     hover: 100,
                     stain: None,
                     danger: false,
+                    name: s.name.clone(),
+                    seat: Some(SeatId(i as u8)),
+                    is_local: local == Some(SeatId(i as u8)),
+                    is_active: i == 0,
                 })
                 .collect(),
             ..HudFacts::default()
@@ -594,6 +601,10 @@ impl SimService for ScriptedSim {
                 hover: 100,
                 stain: None,
                 danger: false,
+                name: "Sandbox".into(),
+                seat: Some(SeatId(0)),
+                is_local: true,
+                is_active: true,
             }],
             ..HudFacts::default()
         };

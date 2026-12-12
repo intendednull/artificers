@@ -245,6 +245,9 @@ impl UiModel {
     pub fn room(&self) -> Option<&RoomState> {
         self.room.as_ref()
     }
+    pub fn hud_facts(&self) -> &crate::HudFacts {
+        &self.hud.facts
+    }
     pub fn level_doc(&self) -> &docs::LevelDoc {
         &self.canvas.doc
     }
