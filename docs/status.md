@@ -24,8 +24,14 @@ PM-maintained. Newest state at the top of each section.
      `docs/playtest/known-issues.md` (AGENTS rule 13).
   2. **Artificer 5+2 spellbook refactor (operator, 2026-12-12), lands right before Prof-1:** drop "wand" everywhere;
      the class is the **Artificer**, players **craft** spells in a **spellbook** of **5 standard + 2 Ultimate** spell
-     slots (was 4 wands). Spec in progress (Neon + Fable). **Prof-1 is on hold until it lands**, so `.brimstroke`
-     files are born with 5+2 slots. UI docks should be data-driven by spell count (note for Mob-2).
+     slots (was 4 wands). **Fable's contract spec accepted** (→ `docs/handoff/artificer-spec.md`; Neon reconciling the
+     numbers): `Spellbook { spells: [SpellRef; 5], ultimates: [SpellRef; 2], swift }`, flat `slot` 0..=6,
+     `ultimate_only` modules, `spell_cooldown(pts, ultimate)`, versioned `bsb2.` spellbook bytes (old `bsb1.` codes
+     refused, no converter: lead ruling), SIM 13 / PROTO 4 / OBS 3. **Units:** SB-0 contract on main by the PM
+     after Mob-1/2/3 and Q4F merge, with no worktree open (Pass A identifier rename gated on identical hash
+     trails, then the types and version bumps); then SB-1 sim + content + codec, SB-2 agent + harness + bot
+     budget, SB-3 ui + client 7-slot dock and editor in parallel; SB-4 Ultimates (Neon specs) can trail into
+     Prof-1. Then `frozen_ids.ron`, then **Prof-1 (on hold until then)**. Mob-2: docks data-driven by spell count.
   3. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
      browser persistence (fixes the MemStorage backlog item), portable `.brimstroke` profile file
      (export/import, Merge/Replace/Cancel, untrusted-input validation + fuzz), honor-system Grimoire Feats and
