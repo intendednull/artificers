@@ -192,10 +192,17 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~05:20 UTC)
-- **PI1-A is merged.** U1 47dd7c7; C4 1539ff6; M1 0725baf; corpus re-recorded fe144e7 (SIM 11, PROTO 3); fixes
-  0e8ada6, 524703b, 7e12fe5. Combined tree: full CI green (326 tests, P2P proof, INV-2 seeds 1/7/42 + 3 replays),
-  walk A–F 332/332 ids, 0 layout findings, 0 console errors; real-relay Suite B green.
-- Contract for the clipboard unit on main: 95dcc08 (web-sys features).
-- Next: Wave PI1-B (U2 + clipboard/localStorage) on Gemini Neon, then gitleaks + push main, deploy #4, QA4.
-- The scratch worktree `../spellpaint-sim11` (detached) and `../spellpaint-deploy3` can be removed.
+## Resume point (2026-12-12 ~05:20 local)
+- **Shipped:** PI1, Q4F (SIM 12), Mobile Landscape (Mob-1/2/3) all on main and pushed; **runebreak.fly.dev live
+  and verified** (smoke, cross-Machine fly-replay joins, live e2e incl. 60 s away + context-loss rejoin, scale to
+  zero; `docs/deploy/fly-spike-results.md`). Evidence sent to the lead so the Concierge retires `brimstroke`
+  (never deploy to or destroy it ourselves). Deploy command and token path: private memory, not in git.
+- **Running:** **SB-0** (`c4feea84-da70-49a1-94d3-1b69b23b030f`, `../spellpaint-sb0`, branch `sb0-contract`): Pass A
+  rename gated on identical hash trails, then the §1 types, SIM 13 / PROTO 4 / OBS bump, starter books padded to
+  7 slots. No other worktree open on purpose.
+- **Next after SB-0 merges:** SB-1 (sim + content + codec, incl. the decoder up-convert rule and `Copies` clamp 5),
+  SB-2 (agent + harness), SB-3 (ui + client + Pass B + Keys-0 + "Rune" copy + Runebreak names), Codec-1 (reusable
+  indexed-pixel codec), QA-Driver (`scripts/qa-seat.mjs`), Nat-0 and Nat-2; then Prof-1 (one `Storage` adapter in
+  `profile_store.rs`) + Share-1 + Keys-1 in parallel with Lives-1..3. Specs: `docs/handoff/{artificer,profiles,
+  lives,live-and-wego,replays-and-inspect,seats-and-keys,items,native,world-direction,mobile}-spec.md`.
+- Locked order and every operator decision: `docs/status.md` top.

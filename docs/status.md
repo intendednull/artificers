@@ -10,7 +10,8 @@ PM-maintained. Newest state at the top of each section.
      tree: incl. 60 s away + context-loss rejoin e2e); **Mob-2 merged 1a77c67** (integrated with Mob-1/Mob-3 by
      Mob-2b `8a9a021a` after the 04:05 reboot; local gate: CI, A–F 337/337, `--mobile` 844×390 + 800×360 with real
      portrait gate / keyboard bar / hold / slingshot / pinch, relay, e2e, P2P all green). **Mobile Landscape is on
-     main.** → first runebreak.fly.dev deploy and verification (in progress) (retire `brimstroke`, no redirector) → QA-Driver.
+     main.** → **runebreak.fly.dev live and verified** (a753451/1f9a83e; brimstroke retirement handed to the Concierge)
+     → **SB-0 running** (`c4feea84`, `../spellpaint-sb0`); QA-Driver, Nat-0, Nat-2 and SB-1..3 after it merges. (retire `brimstroke`, no redirector) → QA-Driver.
   2. **SB-0 hold released (lead, 2026-12-12).** Crafted items (5 paintable jewelry/armor items with socketed runes,
      anvil + hammer animation, rune-driven item VFX) land as an additive **Items-1** unit (`ItemLooks`, Ultimates
      swap into a Legendary slot): no change to SB-0 or Prof-1. Spec → `docs/handoff/items-spec.md` (Fable).
