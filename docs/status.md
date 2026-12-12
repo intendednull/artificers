@@ -201,6 +201,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Community Gallery Moderation (deferred until Community Sharing ships; operator, 2026-12-12):** light, fully
+  AI-managed moderation with no human queue: a vision model checks rendered pixel art and text checks run on
+  publish, on report and in a periodic sweep; hide/remove with logs; the API key is a Fly secret (never in git).
+
 From Fable's U0 contract review (2026-12-10). Named track proposes the shape to the PM; Fable approves.
 
 - **A1 + B1 (early):** `AuxRole::Lifetime` is a `u8` tick count (max 4.25 s), too short for
