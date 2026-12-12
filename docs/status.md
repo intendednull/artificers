@@ -40,6 +40,14 @@ PM-maintained. Newest state at the top of each section.
      Prof-2 ships:** a critical security review of sync-key auth and `/api/profile`; the Tigris bucket and
      credentials are provisioned by the Concierge/lead (never `fly storage create` here; paths and Fly secrets
      only). The pure profile-codec work may start before Mobile lands if it doesn't touch Mobile's files.
+     **Sharing (Fable addendum → profiles-spec §10):** one share bundle (`.brimstroke` with `flags` bit 0 =
+     `BUNDLE`, items only, zero PII) carries inline `#share=` links, short `#s=` links, files and party fetches.
+     Units: **Share-1** (with/after Prof-1) bundle + import + inline links + file fallback + `modal.share_import` +
+     library browser (Default + Mine); **Share-2** (after Prof-1, PROTO 5) lobby "shelf" catalogs + on-demand
+     fetch in `RoomCore`, Party source, device-local auto-share toggles; **Share-3** (with Prof-2 + its security
+     review) `/api/share` on Tigris, short links (unlisted, 90-day expiry: lead to confirm), takedown. PM
+     decisions: `BUNDLE` flag reserved in format 1; format code lives in `content::profile` (relay will depend on
+     `content` from Share-3).
   4. **Map Sizes** (S 512×288, M 768×432, L 1024×576; Neon + Fable study): **Map-0** plumbing and S/M/L benchmarks
      (`content`/`agent`/`harness`/tests only, closed presets, observation scaling with an `OBS_VERSION` bump, M/L
      INV and hash-trail suites, native + wasm flood and gunpowder benchmarks at S/M/L to measure L before promising
