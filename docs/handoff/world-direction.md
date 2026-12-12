@@ -2,7 +2,7 @@
 
 **Owner:** Creative Lead (Neon)
 **Supersedes:** "Occult Noir *Noita*" world framing across `AGENTS.md`, `docs/creative-design.md`, and `docs/ui-and-audio-spec.md`
-**Status:** Creative lock — ready for PM commit & staged visual/audio rollout *(provisional title review in §5 awaits operator decision via Concierge)*
+**Status:** Operator-approved creative lock — official title **`Runebreak`** locked (2026-12-12)
 
 ---
 
@@ -99,17 +99,24 @@ Make the **Language of the Ancients** visually tactile without sacrificing insta
   - **Palette:** Warm tape-worn analog synth pads + resonant plucked hammered dulcimer / marimba / kalimba (ancient stone & bronze resonance) + deep warm sub-bass + sparkling crystalline runic arpeggios + punchy driving electronic/hand-drum percussion in combat.
   - **Arc:** Ancient wonder on Menu → kinetic, mischievous experimental groove in Match → runaway runic reactor overdrive in Sudden Death → shimmering major-ninth ancient chord swell on Victory → wry simulator power-down cadence on Defeat.
 
-### 4.2 Ready-to-Render Prompts for Next Music Demo Iteration (All Strictly Instrumental, Zero Vocals)
-1. **`menu` (Seamless Loop, `90 BPM`, `~60 s`):**
-   > `"Instrumental atmospheric post-civilization sci-fantasy synth-acoustic soundtrack, 90 BPM, D Dorian, warm tape-worn analog synth pads, resonant hammered dulcimer and kalimba plucks evoking ancient glowing runes in weathered stone ruins, gentle pulsing warm sub-bass, subtle crystalline chime arpeggios, mysterious yet inviting sense of discovery and wonder, spacious headroom, clean seamless loop, no vocals, no lyrics"`
-2. **`match` (Seamless Loop, `118 BPM`, `~75 s`):**
-   > `"Instrumental energetic indie action-strategy video game soundtrack, 118 BPM, D minor, playful punchy fusion of warm retro analog synths, crisp pitched wooden marimba and metallic bronze percussion, funky syncopated synth bassline, sparkling arpeggiated arcane rune leads, mischievous laboratory energy like Risk of Rain meets Hyper Light Drifter and Noita, driving steady groove with clear headroom for game SFX, clean seamless loop, no vocals, no lyrics"`
-3. **`sudden_death` (Seamless Loop, `138 BPM`, `~45 s`):**
-   > `"Instrumental urgent high-energy climactic video game battle soundtrack, 138 BPM, D Phrygian, distorted analog synth bass ostinato, relentless driving percussion with metallic anvil hits and resonant drums, soaring bright crystalline lead synth arpeggios and warm brass-synth stabs, runaway ancient rune reactor meltdown energy, chaotic exhilarating tension, clean seamless loop, no vocals, no lyrics"`
-4. **`victory` (One-Shot Sting, `~5 s`):**
-   > `"Instrumental triumphant ancient sci-fantasy video game victory fanfare stinger, 5 seconds, bright shimmering major-ninth chord swell on warm analog brass synth, sparkling crystalline rune arpeggio resolving cleanly with resonant bronze bell shimmer and warm sub-bass hit, crisp decay tail, no vocals"`
-5. **`defeat` (One-Shot Sting, `~4 s`):**
-   > `"Instrumental wry mysterious video game defeat stinger, 4 seconds, descending warm analog synth chord powering down like an ancient rune simulator resetting, gentle muted marimba cadence and soft metallic chime tail, playful bittersweet tone, no vocals"`
+### 4.2 Ready-to-Render Vibe Prompts for Next Music Iteration (All Instrumental)
+
+**Prompting rule (operator guidance, 2026-12-12):** Keep prompts loose and evocative — paint the **Runebreak** world and what each cue is *for*, then let the models (and Fable composer, if given another pass) exercise real musical creativity. Keep `instrumental` / `no vocals`; do **not** prescribe exact BPMs, exact keys, instrument checklists, or studio production specs.
+
+1. **`menu` (Seamless loop, ~60 s — Title, Lobby & Spellcraft):**
+   > `"Instrumental video game menu theme for Runebreak: travelers on a quiet post-civilization planet uncovering glowing ancient ruins and forgotten runic magic. Curious, mysterious, warm, and inviting — the calm sense of wonder before stepping into an ancient simulator to experiment. Seamless loop, no vocals."`
+2. **`match` (Seamless loop, ~75 s — Live Artificer Duels):**
+   > `"Instrumental video game battle theme for Runebreak: rival artificers testing wildly chaotic runic spells inside an ancient simulator. Playful, mischievous, energetic, and kinetic — clever experimentation meeting absurd chain-reaction mayhem, with space for explosions and spell effects to breathe. Seamless loop, no vocals."`
+3. **`sudden_death` (Seamless loop, ~45 s — Rising Hazard Climax):**
+   > `"Instrumental video game climax theme for Runebreak: the ancient runic simulator is overloading as rising lava consumes the arena. Urgent, exhilarating, runaway magical chaos and high-stakes spectacle as artificers scramble for survival. Seamless loop, no vocals."`
+4. **`victory` (Short one-shot sting, ~5 s — Match Won):**
+   > `"Instrumental short video game victory fanfare for Runebreak: triumphant ancient magic resolving in a bright, celebratory, wonder-filled flourish after winning a chaotic runic trial. No vocals."`
+5. **`defeat` (Short one-shot sting, ~4 s — Match Lost):**
+   > `"Instrumental short video game defeat sting for Runebreak: wry, playful, bittersweet power-down moment as an ancient runic simulator resets after a wild experiment backfires. No vocals."`
+
+**Fable Composer Brief (same light touch, if another procedural/MIDI pass runs):**
+- Evoke **Runebreak**: weathered post-civilization ruins, glowing ancient runes, curious Artificers pushing a magical Simulator past its limits.
+- Match each cue's emotional job above (`menu`: curious wonder; `match`: mischievous kinetic experimentation; `sudden_death`: exhilarating runaway overload; `victory`: bright ancient flourish; `defeat`: wry simulator reset). Own your own tempo, harmonic flavor, and timbre choices freely — leave headroom for in-game elemental SFX.
 
 ### 4.3 Light Procedural SFX Tweaks (`content/audio.ron`)
 - Keep all elemental chaos SFX (blasts, fire, acid, lightning, hover, footsteps) as-is.
@@ -117,29 +124,19 @@ Make the **Language of the Ancients** visually tactile without sacrificing insta
 
 ---
 
-## 5. Title Evaluation — Does "Brimstroke" Still Fit? *(Operator Decision Needed)*
+## 5. Official Game Title — **Runebreak** *(LOCKED, operator 2026-12-12)*
 
-**Honest Creative Verdict:** **Provisional title `"Brimstroke"` no longer cleanly fits the new world — I recommend considering a rename before launch, while leaving the call 100% to the operator** (zero unilateral renames; crate/folder names remain title-neutral `spellpaint`).
-- *Why:* `"Brimstone"` carries strong gothic/occult hellfire baggage from the retired "occult noir" theme, and `"stroke"` leans toward "painting app" rather than "ancient-rune Artificer Simulator" (especially after shifting to 5+2 Runic Spellcraft).
-
-### Proposed Candidates (Operator Pick)
-1. **Top Pick — `Runebreak`** *(2 syllables, punchy, distinctive)*
-   - Captures both halves of the backstory in one electric word: **ancient Runes** + **breaking the limits of power** inside the Simulator (shattering arenas, breaking physics, wildly OP chain reactions). Zero gothic/noir baggage and distinct from RuneScape/Minecraft.
-2. **Alternative A — `Runework`**
-   - Echoes the operator's exact phrasing (*"construct spells for all manner of work — especially the fun sorts of work"*). Warm, tactile, Artificer-craft forward (*Clockwork* meets ancient magic).
-3. **Alternative B — `Artifex`**
-   - Bold, mythic single-word title centering the **Artificer** class and post-civilization wonder (sits naturally beside *Noita*, *Tunic*, *Sable*).
-4. **Alternative C — Keep `Brimstroke`**
-   - Zero rebranding churn (already live on `brimstroke.fly.dev` and `github.com/intendednull/brimstroke`) if the operator already feels attached to the fiery alchemy + brushstroke energy.
+**Locked Title:** **`Runebreak`** *(approved by operator via Concierge, 2026-12-12; replaces provisional `"Brimstroke"` across UI/docs/branding during the `SB-0`/`SB-3` rename pass; crate and folder names stay title-neutral `spellpaint`).*
+- Captures both halves of the backstory in one electric, two-syllable word: **ancient Runes** + **breaking the limits of power** inside the Simulator (shattering arenas, breaking physics, wildly OP chain reactions).
 
 ---
 
 ## 6. Ready-to-Commit Doc Update Snippets (For Opus PM)
 
 ### Replacement Opening Paragraph for `AGENTS.md`
-> **What it is:** a free, turn-based 2D browser PvP party sandbox. *Noita*-style reactive falling-sand world, *Worms*-style move/aim/cast turns with a short live retreat window, and **Artificers** who craft modular **5+2 Spellbooks** from ancient **Runes** and test the limits of their power inside a **Runic Simulator**. Look and sound: **"post-civilization runic artifice"** — weathered ruins, salvaged bronze, and glowing ancient runes backed by warm synth-acoustic music. Provisional title **Brimstroke** *(title review open)*; crate and folder names stay title-neutral.
+> **What it is:** a free, turn-based 2D browser PvP party sandbox. *Noita*-style reactive falling-sand world, *Worms*-style move/aim/cast turns with a short live retreat window, and **Artificers** who craft modular **5+2 Spellbooks** from ancient **Runes** and test the limits of their power inside a **Runic Simulator**. Look and sound: **"post-civilization runic artifice"** — weathered ruins, salvaged bronze, and glowing ancient runes backed by warm synth-acoustic music. Title **Runebreak** (formerly "Brimstroke"); crate and folder names stay title-neutral.
 
 ### Key Alignment Notes for `docs/creative-design.md` & `docs/ui-and-audio-spec.md`
-- Replace all `"occult noir"` / `"1930s gaslamp"` / `"noir jazz"` aesthetic framing with **Post-Civilization Runic Artifice & The Simulator** (§0–§4 above).
+- Replace all `"occult noir"` / `"1930s gaslamp"` / `"noir jazz"` aesthetic framing with **Post-Civilization Runic Artifice & The Simulator** (§0–§4 above) and provisional `"Brimstroke"` with **`Runebreak`**.
 - Replace `"Wizard"` → **`Artificer`**, `"Wand"` → **`Spell`** (`5 Standard + 2 Ultimate`), `"Spellforge"` → **`Spellcraft`**, `"Alchemy Lab"` → **`Trial Lab`**, `"Wardrobe Wand"` → **`Focus`**, `"Occultist-1234"` → **`Artificer-1234`**.
-- Adopt updated `content/theme.ron` / `content/render.ron` palette hexes, Simulator corner-bracket border, procedural 7×7/9×9 pixel Rune glyphs, and new synth-acoustic music prompts (§1, §3, §4).
+- Adopt updated `content/theme.ron` / `content/render.ron` palette hexes, Simulator corner-bracket border, procedural 7×7/9×9 pixel Rune glyphs, and new loose vibe-level music prompts (§1, §3, §4).
