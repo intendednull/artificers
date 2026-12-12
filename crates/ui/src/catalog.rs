@@ -10,7 +10,7 @@ use std::sync::Arc;
 use sim::tables::{
     DeliveryKind, ModuleKind, ModuleProps, ModuleStats, TriggerKind, UtilityKind, UtilityProps,
 };
-use sim::{MatId, ModuleRef, Phase, Spellbook, Tables, UtilityId, WandRef};
+use sim::{MatId, ModuleRef, Phase, SpellRef, Spellbook, Tables, UtilityId};
 
 use crate::docs::{LevelDoc, SkinDoc};
 
@@ -26,9 +26,9 @@ pub struct Catalog {
     pub skins: Vec<(String, SkinDoc)>,
     /// Materials a spawn may not stand on (`err.canvas.safe_footing`).
     pub hazards: Vec<MatId>,
-    /// Display names of known wands (the shipped spellbooks' `WandDef::name`), matched by wand
-    /// content: the HUD dock shows the name of the wand held, else its delivery module.
-    pub wand_names: Vec<(sim::WandRef, String)>,
+    /// Display names of known spells (the shipped spellbooks' `SpellDef::name`), matched by spell
+    /// content: the HUD dock shows the name of the spell held, else its delivery module.
+    pub spell_names: Vec<(sim::SpellRef, String)>,
 }
 
 impl Catalog {
@@ -51,9 +51,9 @@ impl Catalog {
             .and_then(|i| u8::try_from(i).ok())
     }
 
-    /// The display name of a wand with exactly these modules, if the catalog knows one.
-    pub fn wand_name(&self, wand: &sim::WandRef) -> Option<&str> {
-        self.wand_names
+    /// The display name of a spell with exactly these modules, if the catalog knows one.
+    pub fn spell_name(&self, wand: &sim::SpellRef) -> Option<&str> {
+        self.spell_names
             .iter()
             .find(|(w, _)| w == wand)
             .map(|(_, n)| n.as_str())
@@ -189,7 +189,7 @@ impl Catalog {
                 .unwrap_or(0)
         };
         let wand = |mods: &[(&str, Option<MatId>)]| {
-            WandRef(
+            SpellRef(
                 mods.iter()
                     .map(|&(n, material)| ModuleRef {
                         module: m(n),
@@ -201,7 +201,7 @@ impl Catalog {
         let oil = Some(id("Oil"));
         let water = Some(id("Water"));
         let acid = Some(id("Acid"));
-        let book = |name: &str, wands: [WandRef; 4], swift: u8| Spellbook {
+        let book = |name: &str, wands: [SpellRef; 4], swift: u8| Spellbook {
             name: name.into(),
             wands,
             swift: UtilityId(swift),
@@ -298,7 +298,7 @@ impl Catalog {
             arenas,
             skins,
             hazards,
-            wand_names: Vec::new(),
+            spell_names: Vec::new(),
         }
     }
 }

@@ -11,7 +11,7 @@
 //! removals, checks for a winner and the turn limit, and passes the turn to the next seat still
 //! in play. Turn 0 belongs to `sim::first_seat(seed, seats)`. Every input, removal and tick folds into a digest.
 
-use sim::{Act, Needs, Outcome, SeatId, SimEvent, TeamId, TickInput, TurnPhase, WizardId};
+use sim::{Act, ArtificerId, Needs, Outcome, SeatId, SimEvent, TeamId, TickInput, TurnPhase};
 
 use crate::{LockstepSim, MatchStart};
 
@@ -165,7 +165,7 @@ impl FakeSim {
         self.enter(TurnPhase::TurnIntro, out);
         out.push(SimEvent::TurnBegan {
             seat: self.active,
-            wizard: WizardId(next),
+            artificer: ArtificerId(next),
         });
     }
 }

@@ -39,7 +39,7 @@ pub struct LevelDoc {
     pub h: u16,
     /// Row-major material ids.
     pub cells: Arc<Vec<u8>>,
-    /// Pedestals `(x, y)`: the cell the wizard stands on top of is `(x, y + 1)`.
+    /// Pedestals `(x, y)`: the cell the artificer stands on top of is `(x, y + 1)`.
     pub spawns: Vec<(u16, u16)>,
     pub theme: u8,
     pub gravity: u8,
@@ -280,7 +280,7 @@ pub const EPITAPH_MAX: usize = 32;
 /// Minimum robe fill for the anti-camouflage check.
 pub const CORE_FILL_PCT: u32 = 40;
 
-/// A wizard skin being edited in Pixel Wardrobe.
+/// A artificer skin being edited in Pixel Wardrobe.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkinDoc {
     /// One pixel grid per [`SKIN_LAYERS`] entry, row-major, sized by [`SKIN_SIZES`].
@@ -298,7 +298,7 @@ impl SkinDoc {
             (0..h)
                 .flat_map(|y| (0..w).map(move |x| (x, y)))
                 .map(|(x, y)| {
-                    // Robe and tombstone solid; hat a cone; wand a stick.
+                    // Robe and tombstone solid; hat a cone; spell a stick.
                     let on = match l {
                         0 => y >= 2 && x + y >= 8 && x <= 7 + y,
                         2 => y == 1 || y == 2,

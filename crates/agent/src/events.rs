@@ -2,20 +2,20 @@
 //! seat can be shown only what happened since its last observation.
 //!
 //! Noise is dropped (footsteps, landings, body spawns, stain gauge ticks) and damage is summed
-//! per wizard and kind within a turn, so a burning wizard reads as `T8 W1 took 12 Burn` rather
+//! per artificer and kind within a turn, so a burning artificer reads as `T8 W1 took 12 Burn` rather
 //! than twelve lines.
 
 use sim::tables::UtilityKind;
-use sim::{DamageCause, DamageKind, Outcome, SeatId, SimEvent, Tables, TurnPhase, WizardId};
+use sim::{ArtificerId, DamageCause, DamageKind, Outcome, SeatId, SimEvent, Tables, TurnPhase};
 
-use crate::{decideg_from_angle, team_label, wizard_label};
+use crate::{artificer_label, decideg_from_angle, team_label};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     turn: u32,
     text: String,
-    /// For merging damage lines within a turn: wizard, label, total.
-    damage: Option<(WizardId, String, u32)>,
+    /// For merging damage lines within a turn: artificer, label, total.
+    damage: Option<(ArtificerId, String, u32)>,
     /// For merging chain explosions within a turn: count, radius range, bbox.
     chain: Option<Chain>,
 }
@@ -34,8 +34,8 @@ struct TickCtx {
     /// primary `Explosion` (within 2 px); additional explosions on the same tick (crater
     /// gunpowder secondaries) group as chain explosions (Q4-7).
     impacts: Vec<sim::Px>,
-    /// Direct-hit or lightning-arc damage this tick: the wizard and where it stood.
-    hits: Vec<(WizardId, sim::Px)>,
+    /// Direct-hit or lightning-arc damage this tick: the artificer and where it stood.
+    hits: Vec<(ArtificerId, sim::Px)>,
     /// Whether a primary cast occurred this tick (distinguishes instant rays/drills from mines).
     cast_this_tick: bool,
     /// Whether the most recent `Explosion` in this tick was a chain explosion (Q4-7).
@@ -151,11 +151,11 @@ impl EventLog {
             match *ev {
                 SimEvent::Impact { at, .. } => ctx.impacts.push(at),
                 SimEvent::Damage {
-                    wizard,
+                    artificer,
                     cause: DamageCause::Hit | DamageCause::Arc,
                     at,
                     ..
-                } => ctx.hits.push((wizard, at)),
+                } => ctx.hits.push((artificer, at)),
                 SimEvent::Cast { .. } => ctx.cast_this_tick = true,
                 _ => {}
             }
@@ -240,8 +240,8 @@ impl EventLog {
             SimEvent::WindChanged { wind } => {
                 self.line(format!("T{t} wind now {:+.2}", f64::from(wind) / 100.0));
             }
-            SimEvent::TurnBegan { wizard, .. } => {
-                self.line(format!("T{t} {} to act", wizard_label(wizard)));
+            SimEvent::TurnBegan { artificer, .. } => {
+                self.line(format!("T{t} {} to act", artificer_label(artificer)));
             }
             SimEvent::InputRejected { reason, .. } => {
                 self.line(format!(
@@ -250,33 +250,36 @@ impl EventLog {
                 ));
             }
             SimEvent::Cast {
-                wizard,
+                artificer,
                 wand,
                 aim,
                 power,
             } => {
                 self.line(format!(
                     "T{t} {} cast wand {} at {:.1}° power {}%",
-                    wizard_label(wizard),
+                    artificer_label(artificer),
                     wand + 1,
                     f64::from(decideg_from_angle(aim)) / 10.0,
                     power
                 ));
             }
-            SimEvent::SwiftCast { wizard, utility } => {
+            SimEvent::SwiftCast { artificer, utility } => {
                 let text = match tables.utilities.get(usize::from(utility)) {
                     Some(u) => format!("{} ({})", u.id, utility_effect(tables, u)),
                     None => "a swift utility".into(),
                 };
-                self.line(format!("T{t} {} used swift {text}", wizard_label(wizard)));
+                self.line(format!(
+                    "T{t} {} used swift {text}",
+                    artificer_label(artificer)
+                ));
             }
             SimEvent::Impact { at, mat: m, .. } => {
-                // A direct hit (projectile or lightning arc) names the wizard, not the cell behind it.
+                // A direct hit (projectile or lightning arc) names the artificer, not the cell behind it.
                 let hit = ctx
                     .hits
                     .iter()
                     .filter(|(_, p)| (p.x - at.x).abs() <= 12 && (p.y - at.y).abs() <= 16)
-                    .map(|(w, _)| wizard_label(*w))
+                    .map(|(w, _)| artificer_label(*w))
                     .next();
                 match hit {
                     Some(w) => self.line(format!("T{t} impact [{}, {}] on {w}", at.x, at.y)),
@@ -364,7 +367,7 @@ impl EventLog {
                 }
             }
             SimEvent::Damage {
-                wizard,
+                artificer,
                 amount,
                 kind,
                 cause,
@@ -381,29 +384,29 @@ impl EventLog {
                     .find(|e| {
                         e.damage
                             .as_ref()
-                            .is_some_and(|(w, k, _)| *w == wizard && *k == kind)
+                            .is_some_and(|(w, k, _)| *w == artificer && *k == kind)
                     });
                 match open {
                     Some(e) => {
                         let total = e.damage.as_ref().map_or(0, |d| d.2) + u32::from(amount);
-                        e.text = format!("T{t} {} took {total} {kind}", wizard_label(wizard));
-                        e.damage = Some((wizard, kind, total));
+                        e.text = format!("T{t} {} took {total} {kind}", artificer_label(artificer));
+                        e.damage = Some((artificer, kind, total));
                     }
                     None => self.entries.push(Entry {
                         turn,
-                        text: format!("T{t} {} took {amount} {kind}", wizard_label(wizard)),
-                        damage: Some((wizard, kind, u32::from(amount))),
+                        text: format!("T{t} {} took {amount} {kind}", artificer_label(artificer)),
+                        damage: Some((artificer, kind, u32::from(amount))),
                         chain: None,
                     }),
                 }
             }
-            SimEvent::StatusApplied { wizard, status } => {
+            SimEvent::StatusApplied { artificer, status } => {
                 let name = tables
                     .statuses
                     .get(usize::from(status))
                     .map_or_else(|| format!("status {status}"), |s| format!("{:?}", s.kind));
                 // A gauge hovering at its threshold re-applies every tick: say it once a turn.
-                let text = format!("T{t} {} is now {name}", wizard_label(wizard));
+                let text = format!("T{t} {} is now {name}", artificer_label(artificer));
                 let turn = self.turn;
                 if !self
                     .entries
@@ -415,18 +418,18 @@ impl EventLog {
                     self.line(text);
                 }
             }
-            SimEvent::Knockout { wizard, at } => {
+            SimEvent::Knockout { artificer, at } => {
                 self.line(format!(
                     "T{t} {} knocked out at [{}, {}]",
-                    wizard_label(wizard),
+                    artificer_label(artificer),
                     at.x,
                     at.y
                 ));
             }
-            SimEvent::RingOut { wizard, at } => {
+            SimEvent::RingOut { artificer, at } => {
                 self.line(format!(
                     "T{t} {} rang out at [{}, {}]",
-                    wizard_label(wizard),
+                    artificer_label(artificer),
                     at.x,
                     at.y
                 ));
@@ -460,17 +463,17 @@ mod tests {
     }
 
     #[test]
-    fn direct_hits_name_the_wizard_and_falls_say_so() {
+    fn direct_hits_name_the_artificer_and_falls_say_so() {
         let t = tables();
         let mut log = EventLog::new();
-        let w2 = WizardId(1);
+        let w2 = ArtificerId(1);
         let at = Px { x: 100, y: 50 };
         log.push(
             &t,
             0,
             &[
                 SimEvent::Damage {
-                    wizard: w2,
+                    artificer: w2,
                     amount: 12,
                     kind: DamageKind::Impact,
                     at,
@@ -489,13 +492,13 @@ mod tests {
             0,
             &[
                 SimEvent::Landed {
-                    wizard: w2,
+                    artificer: w2,
                     mat: MatId::AIR,
                     at,
                     speed: 900,
                 },
                 SimEvent::Damage {
-                    wizard: w2,
+                    artificer: w2,
                     amount: 9,
                     kind: DamageKind::Impact,
                     at,
@@ -550,7 +553,7 @@ mod tests {
             &[
                 SimEvent::WindChanged { wind: -12 },
                 SimEvent::Damage {
-                    wizard: WizardId(1),
+                    artificer: ArtificerId(1),
                     amount: 10,
                     kind: DamageKind::Burn,
                     at: Px { x: 400, y: 122 },
@@ -564,7 +567,7 @@ mod tests {
                 },
                 SimEvent::TurnBegan {
                     seat: SeatId(1),
-                    wizard: WizardId(1),
+                    artificer: ArtificerId(1),
                 },
             ],
         );
@@ -581,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn lightning_arc_names_wizard_on_hit_and_avoids_air_on_miss() {
+    fn lightning_arc_names_artificer_on_hit_and_avoids_air_on_miss() {
         let t = tables();
         let mut log = EventLog::new();
         // Arc hitting W2: names W2, not Air.
@@ -590,13 +593,13 @@ mod tests {
             0,
             &[
                 SimEvent::Cast {
-                    wizard: WizardId(0),
+                    artificer: ArtificerId(0),
                     wand: 0,
                     aim: 0,
                     power: 100,
                 },
                 SimEvent::Damage {
-                    wizard: WizardId(1),
+                    artificer: ArtificerId(1),
                     amount: 20,
                     kind: DamageKind::Shock,
                     at: Px { x: 366, y: 116 },
@@ -616,7 +619,7 @@ mod tests {
             1,
             &[
                 SimEvent::Cast {
-                    wizard: WizardId(0),
+                    artificer: ArtificerId(0),
                     wand: 0,
                     aim: 16_384,
                     power: 100,
@@ -633,7 +636,7 @@ mod tests {
             2,
             &[
                 SimEvent::Cast {
-                    wizard: WizardId(0),
+                    artificer: ArtificerId(0),
                     wand: 0,
                     aim: 8_192,
                     power: 100,
@@ -675,7 +678,7 @@ mod tests {
     fn q4_7_crater_secondaries_group_with_ca_chain_blasts_and_attribute_consistently() {
         let t = tables();
         let mut log = EventLog::new();
-        let w2 = WizardId(1);
+        let w2 = ArtificerId(1);
         // Tick 1: mortar impacts at [330, 124], detonates r14, and triggers 4 same-tick r6 crater
         // gunpowder secondaries (by seat 1).
         log.push(
@@ -692,7 +695,7 @@ mod tests {
                     radius: 14,
                 },
                 SimEvent::Damage {
-                    wizard: w2,
+                    artificer: w2,
                     amount: 10,
                     kind: DamageKind::Blast,
                     at: Px { x: 340, y: 124 },
@@ -704,7 +707,7 @@ mod tests {
                     radius: 6,
                 },
                 SimEvent::Damage {
-                    wizard: w2,
+                    artificer: w2,
                     amount: 5,
                     kind: DamageKind::Blast,
                     at: Px { x: 340, y: 124 },
@@ -735,7 +738,7 @@ mod tests {
                     radius: 7,
                 },
                 SimEvent::Damage {
-                    wizard: w2,
+                    artificer: w2,
                     amount: 4,
                     kind: DamageKind::Blast,
                     at: Px { x: 340, y: 124 },

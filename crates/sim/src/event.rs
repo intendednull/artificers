@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Angle, BodyId, MatId, Px, SeatId, TeamId, WizardId};
+use crate::{Angle, ArtificerId, BodyId, MatId, Px, SeatId, TeamId};
 
 /// What the sim needs before the next [`crate::Sim::tick`] (tech §2.3, §4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +53,7 @@ pub enum DamageKind {
 /// `SimEvent::Damage::by`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum DamageCause {
-    /// A projectile, beam or brush stream hit the wizard directly.
+    /// A projectile, beam or brush stream hit the artificer directly.
     Hit,
     /// An explosion: a spell's detonation (`by` its caster) or a reaction chain (`by: None`).
     Blast,
@@ -77,17 +77,17 @@ pub enum DamageCause {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RejectReason {
     NotInteractive,
-    BadWand,
+    BadSpell,
     BadPower,
     OnCooldown {
         turns: u8,
     },
     SwiftAlreadyUsed,
-    /// The acting wizard cannot cast this turn (e.g. polymorphed, or it already cast).
+    /// The acting artificer cannot cast this turn (e.g. polymorphed, or it already cast).
     CannotCast,
     /// A [`crate::Act::Sandbox`] tool outside `MatchMode::Sandbox`.
     NotSandbox,
-    /// A sandbox tool with an out-of-range position, material or wizard.
+    /// A sandbox tool with an out-of-range position, material or artificer.
     BadTarget,
 }
 
@@ -106,27 +106,27 @@ pub enum SimEvent {
     },
     TurnBegan {
         seat: SeatId,
-        wizard: WizardId,
+        artificer: ArtificerId,
     },
     InputRejected {
         seat: SeatId,
         reason: RejectReason,
     },
     Cast {
-        wizard: WizardId,
+        artificer: ArtificerId,
         wand: u8,
         aim: Angle,
         power: u8,
     },
     SwiftCast {
-        wizard: WizardId,
+        artificer: ArtificerId,
         utility: u8,
     },
     BodySpawned {
         body: BodyId,
         at: Px,
     },
-    /// A body hit terrain or a wizard and was consumed or triggered.
+    /// A body hit terrain or a artificer and was consumed or triggered.
     Impact {
         body: BodyId,
         at: Px,
@@ -139,7 +139,7 @@ pub enum SimEvent {
     /// `by` is the seat responsible (`None` for the environment: hazards, reaction chains, falls,
     /// status damage-over-time; `Some(own seat)` for self-inflicted damage).
     Damage {
-        wizard: WizardId,
+        artificer: ArtificerId,
         amount: u16,
         kind: DamageKind,
         at: Px,
@@ -147,35 +147,35 @@ pub enum SimEvent {
         by: Option<SeatId>,
     },
     StainChanged {
-        wizard: WizardId,
+        artificer: ArtificerId,
         stain: u8,
         gauge: u8,
     },
     StatusApplied {
-        wizard: WizardId,
+        artificer: ArtificerId,
         status: u8,
     },
     Knockout {
-        wizard: WizardId,
+        artificer: ArtificerId,
         at: Px,
     },
     RingOut {
-        wizard: WizardId,
+        artificer: ArtificerId,
         at: Px,
     },
     SuddenDeath {
         round: u16,
     },
-    /// A grounded wizard walked another stride (every [`crate::FOOTSTEP_PX`] pixels) on `mat`.
+    /// A grounded artificer walked another stride (every [`crate::FOOTSTEP_PX`] pixels) on `mat`.
     Footstep {
-        wizard: WizardId,
+        artificer: ArtificerId,
         mat: MatId,
         at: Px,
     },
-    /// An airborne wizard touched down on `mat`; `speed` is the vertical speed at contact in
+    /// An airborne artificer touched down on `mat`; `speed` is the vertical speed at contact in
     /// [`crate::Fx`] per tick.
     Landed {
-        wizard: WizardId,
+        artificer: ArtificerId,
         mat: MatId,
         at: Px,
         speed: u16,
@@ -204,7 +204,7 @@ pub struct TickStats {
     pub classes: [SfxStat; TickStats::CLASSES],
     /// Number of chunks the automaton stepped this tick (perf and QA telemetry).
     pub awake_chunks: u16,
-    /// Wizards applying hover thrust this tick (`count`) and their x sum (hover hiss).
+    /// Artificers applying hover thrust this tick (`count`) and their x sum (hover hiss).
     pub hover: SfxStat,
 }
 
@@ -230,9 +230,9 @@ pub enum InitError {
     UnknownMaterial { mat: MatId },
     /// The seat count is not 1..=6.
     BadSeats { seats: u8 },
-    /// A seat with 0 wizards, or more than `Sim::MAX_WIZARDS` in total.
-    BadWizards { total: u16 },
-    /// A spawn outside the grid, or fewer spawns than wizards.
+    /// A seat with 0 artificers, or more than `Sim::MAX_ARTIFICERS` in total.
+    BadArtificers { total: u16 },
+    /// A spawn outside the grid, or fewer spawns than artificers.
     BadSpawns,
     /// The seat's spellbook fails `validate_spellbook`. `content::resolve` substitutes the
     /// default book first, so this means a resolve bug or a hand-built `MatchInit`.

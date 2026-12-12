@@ -1,16 +1,16 @@
-//! Wizards and projectiles mirrored from the sim views (tech §2.8 Sprites, UA §1.4, Neon V1 spec).
+//! Artificers and projectiles mirrored from the sim views (tech §2.8 Sprites, UA §1.4, Neon V1 spec).
 //!
-//! - **4 Occult Noir wizard archetypes** (`seat % 4`): *The Lamplighter*, *The Plague Alchemist*,
+//! - **4 Occult Noir artificer archetypes** (`seat % 4`): *The Lamplighter*, *The Plague Alchemist*,
 //!   *The Cinder Friar*, and *The Wax-Seal Medium* — each `16×20` inside `18×22` with a mandatory
 //!   1 px 4-neighbour `player_colors` rim, darkened 2 px collar sash, visible boots, 3-tone
 //!   chiaroscuro cloak, dynamic state eye tints, and procedural `idle`/`walk`/`hover`/`charge`/
 //!   `cast`/`hurt` animation frames.
 //! - **Resting & active staffs:** `10×1` shaft with gloved hand, wood grain, tarnished brass
-//!   ferrule and a `2×2` element-tinted tip. Inactive wizards hold their staff at `-35°` with a
-//!   dimmed tip; the active wizard aims live along `aim_dir` with a bright charging tip and cast
+//!   ferrule and a `2×2` element-tinted tip. Inactive artificers hold their staff at `-35°` with a
+//!   dimmed tip; the active artificer aims live along `aim_dir` with a bright charging tip and cast
 //!   punch.
 //! - **Team pip:** `3×3` diamond sigil with a `1 px #090A0F` outline, bobbing `±1 px` on the
-//!   active turn wizard only.
+//!   active turn artificer only.
 //! - **Projectiles:** 4 tiny ink-rimmed pixel silhouettes (`Bolt` 5×5, `Flask` 5×6, `Bomb`/
 //!   `Canister` 6×6 with flickering fuse spark, `Saw` 7×7 rotating star, `Mine` 5×5 pulsing rune)
 //!   tinted by each spell's resolved [`crate::elements::ElementColors`].
@@ -26,7 +26,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::tables::StatusKind;
 use sim::view::Facing;
-use sim::{BodyId, SimEvent, WizardId};
+use sim::{ArtificerId, BodyId, SimEvent};
 
 use crate::elements::{ElementColors, ProjectileShape};
 use crate::game::{Actors, GameSet, SimClock, cell_to_world};
@@ -34,10 +34,10 @@ use crate::input::LocalInput;
 use crate::palette::hex;
 use crate::scene::GameData;
 
-/// Wizard art incl. the 1 px rim margin on every side.
+/// Artificer art incl. the 1 px rim margin on every side.
 const WIZ_W: u32 = 18;
 const WIZ_H: u32 = 22;
-const Z_WIZARD: f32 = 10.0;
+const Z_ARTIFICER: f32 = 10.0;
 const Z_PROJECTILE: f32 = 11.0;
 
 /// Animation timings (seconds), per Neon V1 spec.
@@ -48,7 +48,7 @@ const CAST_TOTAL_S: f32 = 0.18;
 const CAST_PUNCH_S: f32 = 0.07;
 const HURT_TOTAL_S: f32 = 0.18;
 const HURT_FLASH_S: f32 = 0.06;
-/// Horizontal speed threshold (`Fx`, 256 = 1 px/tick) above which a grounded wizard plays `walk`.
+/// Horizontal speed threshold (`Fx`, 256 = 1 px/tick) above which a grounded artificer plays `walk`.
 const WALK_VX_THRESHOLD: i32 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,13 +237,13 @@ fn pose_spec(pose: Pose) -> PoseSpec {
 
 #[derive(Resource)]
 struct SpriteArt {
-    /// Pre-baked `[seat_slot][pose]` wizard frames (18×22 with 1 px player rim).
-    wizards: Vec<[Handle<Image>; POSE_COUNT]>,
+    /// Pre-baked `[seat_slot][pose]` artificer frames (18×22 with 1 px player rim).
+    artificers: Vec<[Handle<Image>; POSE_COUNT]>,
     staff: Handle<Image>,
     tip: Handle<Image>,
     pip: Handle<Image>,
     eye_pair: Handle<Image>,
-    /// 29×29 soft radial lantern glow (`radius 14 px`) beneath the active wizard's boots.
+    /// 29×29 soft radial lantern glow (`radius 14 px`) beneath the active artificer's boots.
     footlight: Handle<Image>,
     player_colors: Vec<Color>,
     /// Cached tiny projectile textures keyed by `(shape, element_colors, anim_frame)`.
@@ -251,10 +251,10 @@ struct SpriteArt {
 }
 
 #[derive(Component)]
-struct WizardSprite(WizardId);
+struct ArtificerSprite(ArtificerId);
 
 #[derive(Component)]
-struct WizardAnim {
+struct ArtificerAnim {
     seat: usize,
     clock: f32,
     cast_t: f32,
@@ -284,7 +284,7 @@ impl Plugin for SpritePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, make_art).add_systems(
             Update,
-            (sync_wizards, sync_projectiles).in_set(GameSet::Sprites),
+            (sync_artificers, sync_projectiles).in_set(GameSet::Sprites),
         );
     }
 }
@@ -338,7 +338,7 @@ fn eye_coords(arch: Archetype, pose: Pose) -> (i32, i32) {
 
 /// Renders one `18×22` occultist sprite (`16×20` silhouette + 1 px 4-neighbour `rim`).
 /// Base orientation faces right (`+x`).
-fn wizard_pixels(arch: Archetype, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
+fn artificer_pixels(arch: Archetype, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
     let (w, h) = (WIZ_W as i32, WIZ_H as i32);
     let mut px = vec![0u8; (w * h * 4) as usize];
     let mut set_sil = |x: i32, y: i32, c: [u8; 4]| {
@@ -867,17 +867,17 @@ fn projectile_image(shape: ProjectileShape, el: ElementColors, frame: u8) -> Ima
 
 fn make_art(mut commands: Commands, data: Res<GameData>, mut images: ResMut<Assets<Image>>) {
     let colors = &data.present.render.player_colors;
-    let wizards = colors
+    let artificers = colors
         .iter()
         .enumerate()
         .map(|(seat, c)| {
             let rim = rgba(c);
             let arch = Archetype::from_seat(seat);
-            ALL_POSES.map(|pose| images.add(image(WIZ_W, WIZ_H, wizard_pixels(arch, pose, rim))))
+            ALL_POSES.map(|pose| images.add(image(WIZ_W, WIZ_H, artificer_pixels(arch, pose, rim))))
         })
         .collect();
     commands.insert_resource(SpriteArt {
-        wizards,
+        artificers,
         staff: images.add(staff_image()),
         tip: images.add(image(2, 2, [255u8; 4].repeat(4))),
         pip: images.add(pip_image()),
@@ -892,7 +892,7 @@ fn make_art(mut commands: Commands, data: Res<GameData>, mut images: ResMut<Asse
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn sync_wizards(
+fn sync_artificers(
     mut commands: Commands,
     time: Res<Time<Real>>,
     data: Res<GameData>,
@@ -900,10 +900,10 @@ fn sync_wizards(
     art: Option<Res<SpriteArt>>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
-    mut wizards: Query<(
+    mut artificers: Query<(
         Entity,
-        &WizardSprite,
-        &mut WizardAnim,
+        &ArtificerSprite,
+        &mut ArtificerAnim,
         &mut Transform,
         &mut Sprite,
         &mut Visibility,
@@ -913,7 +913,7 @@ fn sync_wizards(
         (&mut Transform, &mut Visibility),
         (
             With<StaffPivot>,
-            Without<WizardSprite>,
+            Without<ArtificerSprite>,
             Without<StaffTip>,
             Without<TeamPip>,
             Without<EyeOverlay>,
@@ -924,7 +924,7 @@ fn sync_wizards(
         &mut Sprite,
         (
             With<StaffTip>,
-            Without<WizardSprite>,
+            Without<ArtificerSprite>,
             Without<TeamPip>,
             Without<EyeOverlay>,
             Without<Footlight>,
@@ -934,7 +934,7 @@ fn sync_wizards(
         &mut Transform,
         (
             With<TeamPip>,
-            Without<WizardSprite>,
+            Without<ArtificerSprite>,
             Without<StaffPivot>,
             Without<EyeOverlay>,
             Without<Footlight>,
@@ -944,7 +944,7 @@ fn sync_wizards(
         (&mut Transform, &mut Sprite, &mut Visibility),
         (
             With<EyeOverlay>,
-            Without<WizardSprite>,
+            Without<ArtificerSprite>,
             Without<StaffPivot>,
             Without<StaffTip>,
             Without<TeamPip>,
@@ -955,7 +955,7 @@ fn sync_wizards(
         (&mut Sprite, &mut Visibility),
         (
             With<Footlight>,
-            Without<WizardSprite>,
+            Without<ArtificerSprite>,
             Without<StaffPivot>,
             Without<StaffTip>,
             Without<TeamPip>,
@@ -981,17 +981,17 @@ fn sync_wizards(
     };
     let active = actors.active().map(|w| w.id);
 
-    // Spawn missing wizards.
-    for w in &actors.wizards {
-        if wizards.iter().any(|(_, s, ..)| s.0 == w.id) {
+    // Spawn missing artificers.
+    for w in &actors.artificers {
+        if artificers.iter().any(|(_, s, ..)| s.0 == w.id) {
             continue;
         }
         let seat = usize::from(w.seat.map_or(w.team.0, |s| s.0));
-        let frames = &art.wizards[seat % art.wizards.len().max(1)];
+        let frames = &art.artificers[seat % art.artificers.len().max(1)];
         commands
             .spawn((
-                WizardSprite(w.id),
-                WizardAnim {
+                ArtificerSprite(w.id),
+                ArtificerAnim {
                     seat,
                     clock: f32::from(w.id.0) * 0.37,
                     cast_t: 0.0,
@@ -999,11 +999,11 @@ fn sync_wizards(
                     hurt_t: 0.0,
                 },
                 Sprite::from_image(frames[Pose::Idle0 as usize].clone()),
-                Transform::from_xyz(0.0, 0.0, Z_WIZARD),
+                Transform::from_xyz(0.0, 0.0, Z_ARTIFICER),
                 Visibility::Visible,
             ))
             .with_children(|p| {
-                // Subtle radial lantern glow beneath the active wizard's boots (29×29, r=14 px).
+                // Subtle radial lantern glow beneath the active artificer's boots (29×29, r=14 px).
                 p.spawn((
                     Footlight,
                     Sprite {
@@ -1052,22 +1052,24 @@ fn sync_wizards(
     }
 
     // Collect cast & hurt triggers from this frame's sim events.
-    let mut cast_ids: Vec<WizardId> = Vec::new();
-    let mut hurt_ids: Vec<WizardId> = Vec::new();
+    let mut cast_ids: Vec<ArtificerId> = Vec::new();
+    let mut hurt_ids: Vec<ArtificerId> = Vec::new();
     for e in &clock.frame_events {
         match *e {
-            SimEvent::Cast { wizard, .. } | SimEvent::SwiftCast { wizard, .. } => {
-                cast_ids.push(wizard);
+            SimEvent::Cast { artificer, .. } | SimEvent::SwiftCast { artificer, .. } => {
+                cast_ids.push(artificer);
             }
-            SimEvent::Damage { wizard, amount, .. } if amount > 0 => {
-                hurt_ids.push(wizard);
+            SimEvent::Damage {
+                artificer, amount, ..
+            } if amount > 0 => {
+                hurt_ids.push(artificer);
             }
             _ => {}
         }
     }
 
-    for (entity, ws, mut anim, mut tf, mut sprite, mut vis, kids) in &mut wizards {
-        let Some(w) = actors.wizards.iter().find(|w| w.id == ws.0) else {
+    for (entity, ws, mut anim, mut tf, mut sprite, mut vis, kids) in &mut artificers {
+        let Some(w) = actors.artificers.iter().find(|w| w.id == ws.0) else {
             commands.entity(entity).despawn();
             continue;
         };
@@ -1108,16 +1110,16 @@ fn sync_wizards(
         let feet_y = w.pos.y as f32 + 7.0;
         let centre = Vec2::new(w.pos.x as f32, feet_y - (WIZ_H as f32 - 1.0) / 2.0);
         let p = cell_to_world(centre, actors.size);
-        tf.translation = Vec3::new(p.x.round(), p.y.round(), Z_WIZARD);
+        tf.translation = Vec3::new(p.x.round(), p.y.round(), Z_ARTIFICER);
         sprite.flip_x = facing_left;
 
         let charge = if is_active { input.charge() } else { None };
-        let wand_slot = if is_active {
+        let spell_slot = if is_active {
             input.wand
         } else {
-            actors.cast_wand[usize::from(w.id.0 % 64)]
+            actors.cast_spell[usize::from(w.id.0 % 64)]
         };
-        let element = actors.wand_element(w, wand_slot, &data.tables);
+        let element = actors.spell_element(w, spell_slot, &data.tables);
 
         // Select pose and hurt flash tint.
         let (pose, body_tint) = if anim.hurt_t > 0.0 {
@@ -1152,7 +1154,7 @@ fn sync_wizards(
             (if f == 0 { Pose::Idle0 } else { Pose::Idle1 }, Color::WHITE)
         };
 
-        let frames = &art.wizards[anim.seat % art.wizards.len().max(1)];
+        let frames = &art.artificers[anim.seat % art.artificers.len().max(1)];
         sprite.image = frames[pose as usize].clone();
         sprite.color = body_tint;
 
@@ -1374,7 +1376,7 @@ mod tests {
         for seat in 0..4 {
             let arch = Archetype::from_seat(seat);
             for pose in ALL_POSES {
-                let px = wizard_pixels(arch, pose, rim);
+                let px = artificer_pixels(arch, pose, rim);
                 assert_eq!(px.len(), (WIZ_W * WIZ_H * 4) as usize);
                 let rim_count = px.chunks_exact(4).filter(|c| *c == rim).count();
                 assert!(
@@ -1389,7 +1391,7 @@ mod tests {
     fn archetypes_have_distinct_silhouettes() {
         let rim = rgba("#46E0D8");
         let imgs: Vec<Vec<u8>> = (0..4)
-            .map(|s| wizard_pixels(Archetype::from_seat(s), Pose::Idle0, rim))
+            .map(|s| artificer_pixels(Archetype::from_seat(s), Pose::Idle0, rim))
             .collect();
         for i in 0..4 {
             for j in (i + 1)..4 {

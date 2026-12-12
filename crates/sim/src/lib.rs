@@ -11,7 +11,7 @@
 //! The public types here are the **shared contract** the parallel tracks build against (tech §7).
 //! A1 landed the grid, the cellular automaton, reaction effects (`Explode`, `Conduct`), the
 //! incremental hash and snapshots, and the scenario-fixture runner ([`fixture`]). A2 landed
-//! wizards and projectile bodies, the five-phase turn machine and the read views in [`view`].
+//! artificers and projectile bodies, the five-phase turn machine and the read views in [`view`].
 //! A3 landed the spell compiler and runtime (every delivery, trigger and behaviour modifier),
 //! [`Sim::preview_shot`], status effects, and the swift utilities. Tombstones and the other
 //! calamities are backlog (`docs/handoff/a3-spells.md`).
@@ -43,19 +43,19 @@ pub use event::{
 };
 pub use fixed::{Angle, FX_ONE, Fx, Px};
 pub use init::{
-    Level, MatchInit, ModuleRef, SeatInit, Spellbook, TombstoneMask, UtilityId, WandRef,
+    Level, MatchInit, ModuleRef, SeatInit, SpellRef, Spellbook, TombstoneMask, UtilityId,
 };
 pub use input::{Act, SandboxOp, TickInput, buttons};
-pub use sim::{CellViolation, DirtyRect, Sim, fixture, wand_blast_radius};
+pub use sim::{CellViolation, DirtyRect, Sim, fixture, spell_blast_radius};
 pub use spellbook::{
-    BOOK_MAX_PTS, MAX_TRIGGERS, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS, WandCost,
-    validate_spellbook, wand_cooldown,
+    BOOK_MAX_PTS, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost, SpellbookError,
+    spell_cooldown, validate_spellbook,
 };
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, Tables};
 pub use view::{
-    BodyKind, BodyView, Facing, PreviewHit, PreviewImpact, STATUS_KINDS, ShotPreview, TurnView,
-    WIZARD_H, WIZARD_W, WizardView,
+    ARTIFICER_H, ARTIFICER_W, ArtificerView, BodyKind, BodyView, Facing, PreviewHit, PreviewImpact,
+    STATUS_KINDS, ShotPreview, TurnView,
 };
 
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ use serde::{Deserialize, Serialize};
 /// Peers and replays with a different `sim_id` cannot play together.
 pub const SIM_VERSION: u32 = 12;
 
-/// Pixels a grounded wizard walks per [`SimEvent::Footstep`].
+/// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;
 
 /// The simulation rate. Every duration in the sim is a tick count (tech D6).
@@ -79,9 +79,9 @@ pub struct SeatId(pub u8);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TeamId(pub u8);
 
-/// Identifies one wizard. Wizards are iterated in ascending id (tech §2.2 rule 4).
+/// Identifies one artificer. Artificers are iterated in ascending id (tech §2.2 rule 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct WizardId(pub u8);
+pub struct ArtificerId(pub u8);
 
 /// Identifies one body (projectile, flask, mine, prop). Stable and ascending for the body's life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

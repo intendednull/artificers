@@ -23,12 +23,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use proto::{BotKind, ConnId, LevelAck, LobbyOp, LobbySeat, LobbyState, RoomCode, SeatKind};
-use sim::{Act, MatchConfig, MatchMode, Outcome, SeatId, TeamId, TurnPhase, WizardId};
+use sim::{Act, ArtificerId, MatchConfig, MatchMode, Outcome, SeatId, TeamId, TurnPhase};
 
 use crate::catalog::Catalog;
 use crate::model::Screen;
 use crate::{
-    HudFacts, HudWizard, P2pError, P2pEvent, P2pOp, PostMatchFacts, PostMatchRow, RoomTransport,
+    HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PostMatchFacts, PostMatchRow, RoomTransport,
     StorageOp, TestboxOp, TransportState, UiAction, UiEffect, UiModel, UiSnapshot, ids,
 };
 
@@ -448,7 +448,7 @@ pub struct ScriptedSim {
     physics_ticks: Option<u32>,
     testbox_shots: u32,
     damage: Vec<u32>,
-    /// Per-seat wand cooldowns; `facts.wand_cooldowns` shows the active seat's.
+    /// Per-seat spell cooldowns; `facts.spell_cooldowns` shows the active seat's.
     cooldowns: Vec<[u8; 4]>,
 }
 
@@ -469,8 +469,8 @@ impl ScriptedSim {
         self.in_phase = 0;
         self.facts.ticks_left = phase_len(p);
         if p == TurnPhase::TurnIntro {
-            let wz = self.facts.active_wizard.map_or(0, |w| w.0);
-            if let Some(w) = self.facts.wizards.iter_mut().find(|w| w.id.0 == wz) {
+            let wz = self.facts.active_artificer.map_or(0, |w| w.0);
+            if let Some(w) = self.facts.artificers.iter_mut().find(|w| w.id.0 == wz) {
                 w.hover = 100;
             }
             let seat = usize::from(self.facts.active_seat.map_or(0, |s| s.0));
@@ -478,7 +478,7 @@ impl ScriptedSim {
                 for c in cds.iter_mut() {
                     *c = c.saturating_sub(1);
                 }
-                self.facts.wand_cooldowns = *cds;
+                self.facts.spell_cooldowns = *cds;
             }
             self.facts.swift_cooldown = self.facts.swift_cooldown.saturating_sub(1);
             self.facts.swift_used = false;
@@ -486,15 +486,15 @@ impl ScriptedSim {
     }
 
     fn next_turn(&mut self) {
-        let n = self.facts.wizards.len().max(1) as u8;
+        let n = self.facts.artificers.len().max(1) as u8;
         let next = self.facts.active_seat.map_or(0, |s| (s.0 + 1) % n);
         self.facts.turn += 1;
         if next == 0 {
             self.facts.round += 1;
         }
         self.facts.active_seat = Some(SeatId(next));
-        self.facts.active_wizard = Some(WizardId(next));
-        for w in &mut self.facts.wizards {
+        self.facts.active_artificer = Some(ArtificerId(next));
+        for w in &mut self.facts.artificers {
             w.is_active = w.id.0 == next;
         }
         self.facts.wind_pct = ((self.facts.turn * 37 % 200) as i32 - 100) as i8;
@@ -521,7 +521,7 @@ impl ScriptedSim {
 
     fn cast(&mut self, wand: u8) {
         let seat = self.facts.active_seat.map_or(0, |s| s.0);
-        if let Some(target) = self.facts.wizards.iter_mut().find(|w| w.id.0 != seat) {
+        if let Some(target) = self.facts.artificers.iter_mut().find(|w| w.id.0 != seat) {
             target.hp = target.hp.saturating_sub(12);
             if let Some(d) = self.damage.get_mut(usize::from(seat)) {
                 *d += 12;
@@ -532,7 +532,7 @@ impl ScriptedSim {
             if let Some(c) = cds.get_mut(usize::from(wand)) {
                 *c = 2;
             }
-            self.facts.wand_cooldowns = *cds;
+            self.facts.spell_cooldowns = *cds;
         }
         self.enter(TurnPhase::Retreat);
     }
@@ -554,13 +554,13 @@ impl SimService for ScriptedSim {
             round: 1,
             wind_pct: 35,
             active_seat: Some(SeatId(0)),
-            active_wizard: Some(WizardId(0)),
-            wizards: lobby
+            active_artificer: Some(ArtificerId(0)),
+            artificers: lobby
                 .seats
                 .iter()
                 .enumerate()
-                .map(|(i, s)| HudWizard {
-                    id: WizardId(i as u8),
+                .map(|(i, s)| HudArtificer {
+                    id: ArtificerId(i as u8),
                     team: s.team,
                     hp: lobby.config.hp,
                     hover: 100,
@@ -586,9 +586,9 @@ impl SimService for ScriptedSim {
             phase: Some(TurnPhase::Sandbox),
             round: 1,
             active_seat: Some(SeatId(0)),
-            active_wizard: Some(WizardId(0)),
-            wizards: vec![HudWizard {
-                id: WizardId(0),
+            active_artificer: Some(ArtificerId(0)),
+            artificers: vec![HudArtificer {
+                id: ArtificerId(0),
                 team: TeamId(0),
                 hp: 120,
                 hover: 100,

@@ -473,7 +473,7 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Cast wand 4 (Napalm Brush: 3-way Oil brush + timed spark_bolt) across our deck and stay put
+    // Cast spell 4 (Napalm Brush: 3-way Oil brush + timed spark_bolt) across our deck and stay put
     // so W1 catches Burning before the turn settles, then observe start-of-turn Burn ordering on
     // round 2. (With Q4-5 BRUSH_START = 18 px, aiming 270° shoots below the thin wood deck.)
     let ignite = r#"{"steps":[{"cast":{"wand":4,"aim_deg":15,"power":1.0,"retreat":"stay","allow_self_blast":true}}]}"#;
@@ -778,7 +778,7 @@ fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Q4-3: `sp match preview` reports a rising `airburst` (Volta Wand 4 `Thunderhead`) as
+/// Q4-3: `sp match preview` reports a rising `airburst` (Volta Spell 4 `Thunderhead`) as
 /// `airburst after N ticks at [x, y]` instead of `no impact within 120 ticks ... flies on`.
 #[test]
 fn q4_3_preview_reports_airburst_at_apex() {
@@ -798,7 +798,7 @@ fn q4_3_preview_reports_airburst_at_apex() {
         "volta,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Volta wand 4 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
+    // Volta spell 4 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
     // aimed gently upward (8° power 50%) reaches apex in ~16 ticks well inside --ticks 120.
     let (code, pv) = sp(&[
         "match", "preview", d, "--wand", "4", "--aim", "8", "--power", "0.5", "--ticks", "120",
@@ -835,8 +835,8 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
         "volta,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // On turn 1, Volta's 3-CD wand 4 starts on cd 1 (Q4-1); use swift blink_step + cast wand 2
-    // (1 CD) so on turn 3 both swift (cd 2) and wand 2 (cd 1) are on cooldown!
+    // On turn 1, Volta's 3-CD spell 4 starts on cd 1 (Q4-1); use swift blink_step + cast spell 2
+    // (1 CD) so on turn 3 both swift (cd 2) and spell 2 (cd 1) are on cooldown!
     let (code, obs1) = sp(&["match", "observe", d, "--detail", "brief"]);
     assert_eq!(code, 0, "{obs1}");
     let opts1 = obs1.split("YOUR OPTIONS").nth(1).expect("options block");
@@ -899,7 +899,7 @@ fn q4_7_crater_gunpowder_secondaries_group_consistently() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Pass turn 1 so Ignis wand 3 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
+    // Pass turn 1 so Ignis spell 3 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
     assert_eq!(
         sp(&["match", "act", d, "--plan", r#"{"steps":["end_turn"]}"#]).0,
         0

@@ -9,7 +9,8 @@ use super::status;
 use crate::tables::{StatusKind, UtilityKind, UtilityProps};
 use crate::trig::{Q14, cos, sin};
 use crate::{
-    Angle, CellFlags, MatId, Phase, RejectReason, SimEvent, TurnPhase, WIZARD_H, WIZARD_W, WizardId,
+    ARTIFICER_H, ARTIFICER_W, Angle, ArtificerId, CellFlags, MatId, Phase, RejectReason, SimEvent,
+    TurnPhase,
 };
 
 // TUNE(neon) throughout.
@@ -29,11 +30,11 @@ const BRIDGE_THICK: i32 = 5;
 const CLEANSE_WET: u8 = 60;
 const SALT_SWIFT: u64 = 0x5357_4946_5400_0000;
 
-const W: i32 = WIZARD_W as i32;
-const H: i32 = WIZARD_H as i32;
+const W: i32 = ARTIFICER_W as i32;
+const H: i32 = ARTIFICER_H as i32;
 
 impl Sim {
-    /// `Act::Swift` from the active wizard (tech §3.5). Sandbox allows it every tick.
+    /// `Act::Swift` from the active artificer (tech §3.5). Sandbox allows it every tick.
     pub(super) fn swift(
         &mut self,
         power: u8,
@@ -44,9 +45,9 @@ impl Sim {
             return Err(RejectReason::BadPower);
         }
         let wi = self
-            .wizard_index(self.state.turn.active_wizard)
+            .artificer_index(self.state.turn.active_artificer)
             .ok_or(RejectReason::CannotCast)?;
-        let w = self.state.wizards[wi];
+        let w = self.state.artificers[wi];
         if !w.standing() {
             return Err(RejectReason::CannotCast);
         }
@@ -74,7 +75,7 @@ impl Sim {
             return Err(RejectReason::OnCooldown { turns: w.swift_cd });
         }
         {
-            let w = &mut self.state.wizards[wi];
+            let w = &mut self.state.artificers[wi];
             if !no_cd {
                 w.swift_cd = u.cooldown_turns;
             }
@@ -82,7 +83,7 @@ impl Sim {
         }
         self.state.turn.swift_used = true;
         out.push(SimEvent::SwiftCast {
-            wizard: WizardId(w.id),
+            artificer: ArtificerId(w.id),
             utility: id.0,
         });
         let dir = (cos(aim), -sin(aim));
@@ -99,7 +100,7 @@ impl Sim {
     /// Blink Step: warp the hitbox centre up to `range × power %` px along `dir`, if the line
     /// there is open and the hitbox fits (backing off up to 8 px); otherwise fizzle.
     fn blink(&mut self, wi: usize, dir: (i32, i32), range: u16, power: u8) {
-        let w = self.state.wizards[wi];
+        let w = self.state.artificers[wi];
         let c = w.centre();
         let dist = (i32::from(range) * i32::from(power) / 100).max(8);
         for k in 1..=dist {
@@ -113,7 +114,7 @@ impl Sim {
             if tx < 0 || tx + W > gw || ty + H > gh || !self.free(tx, ty) {
                 continue;
             }
-            let w = &mut self.state.wizards[wi];
+            let w = &mut self.state.artificers[wi];
             w.x = (tx << 8) | 0x80;
             w.y = ty << 8;
             w.vx = 0;
@@ -125,12 +126,12 @@ impl Sim {
     }
 
     /// Painter's Bridge: a `range × 5` plank of the utility's material along `dir`, starting
-    /// just past the hitbox. Fills open cells only, never inside a wizard.
+    /// just past the hitbox. Fills open cells only, never inside a artificer.
     fn bridge(&mut self, wi: usize, dir: (i32, i32), u: &UtilityProps) {
         let Some(mat) = u.material.filter(|m| self.tables.mat(*m).is_some()) else {
             return;
         };
-        let c = self.state.wizards[wi].centre();
+        let c = self.state.artificers[wi].centre();
         let key = tick_key(self.state.seed, self.state.tick, SALT_SWIFT);
         let start = 6;
         for t in 0..i32::from(u.range) {
@@ -148,7 +149,7 @@ impl Sim {
 
     /// Vine Grapple: a line up to `range` px; on terrain, reel straight in (v1, CD §3.3).
     fn grapple(&mut self, wi: usize, dir: (i32, i32), range: u16) {
-        let c = self.state.wizards[wi].centre();
+        let c = self.state.artificers[wi].centre();
         let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
         let mut last = (c.x, c.y);
         for k in 1..=i32::from(range) {
@@ -160,7 +161,7 @@ impl Sim {
                 if k <= 10 {
                     return;
                 }
-                let w = &mut self.state.wizards[wi];
+                let w = &mut self.state.artificers[wi];
                 w.reel = REEL_TICKS;
                 w.reel_x = i16::try_from(last.0).unwrap_or(0);
                 w.reel_y = i16::try_from(last.1).unwrap_or(0);
@@ -183,23 +184,23 @@ impl Sim {
         ((dx * dir.0 + dy * dir.1) / d >= GUST_COS).then_some(d)
     }
 
-    /// Gust Wave: a 60° cone of `range` px that shoves wizards and bodies, clears gases, fans
+    /// Gust Wave: a 60° cone of `range` px that shoves artificers and bodies, clears gases, fans
     /// flames downwind and pushes liquid along (CD §3.3).
     fn gust(&mut self, wi: usize, dir: (i32, i32), range: u16) {
-        let me = self.state.wizards[wi];
+        let me = self.state.artificers[wi];
         let c = me.centre();
         let c = (c.x, c.y);
         let r = i32::from(range);
         let push = |d: i32| GUST_IMPULSE * (r - d).max(0) / r.max(1);
-        for i in 0..self.state.wizards.len() {
-            let w = self.state.wizards[i];
+        for i in 0..self.state.artificers.len() {
+            let w = self.state.artificers[i];
             let wc = w.centre();
             if !w.alive || w.id == me.id {
                 continue;
             }
             if let Some(d) = self.in_cone(c, dir, r, wc.x, wc.y) {
                 let m = push(d);
-                let w = &mut self.state.wizards[i];
+                let w = &mut self.state.artificers[i];
                 w.vx = clamp_speed(w.vx + m * dir.0 / Q14);
                 w.vy = clamp_speed(w.vy + m * dir.1 / Q14 - m / 4);
                 w.grounded = false;
@@ -279,7 +280,7 @@ impl Sim {
             .position(|m| m.stain.is_some_and(|s| s.kind == StatusKind::Wet))
             .and_then(|i| u8::try_from(i).ok())
             .map(MatId);
-        let mut w = self.state.wizards[wi];
+        let mut w = self.state.artificers[wi];
         let before = w.stains;
         for k in [
             StatusKind::Burning,
@@ -292,7 +293,7 @@ impl Sim {
         let g = &mut w.stains[StatusKind::Wet as usize];
         *g = (*g).max(CLEANSE_WET);
         status::report(&t, &w, &before, out);
-        self.state.wizards[wi] = w;
+        self.state.artificers[wi] = w;
         if let Some(water) = water {
             let c = w.centre();
             let key = tick_key(self.state.seed, self.state.tick, SALT_SWIFT ^ 2);

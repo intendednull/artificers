@@ -1322,7 +1322,7 @@ fn fuzzed_logs_never_panic_lockstep() {
             seats: vec![
                 sim::SeatStart {
                     team: TeamId(0),
-                    wizards: 1,
+                    artificers: 1,
                     spellbook: sim::Tables::minimal().default_spellbook.clone(),
                     tombstone: sim::TombstoneMask::SOLID,
                     skin: None,

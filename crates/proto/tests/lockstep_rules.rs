@@ -15,7 +15,7 @@ fn start(seats: u8) -> MatchStart {
         seats: (0..seats)
             .map(|i| SeatStart {
                 team: TeamId(i),
-                wizards: 1,
+                artificers: 1,
                 spellbook: sim::Tables::minimal().default_spellbook.clone(),
                 tombstone: sim::TombstoneMask::SOLID,
                 skin: None,

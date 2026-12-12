@@ -1,21 +1,21 @@
-//! Read views of wizards, bodies and the turn machine (tech §2.3, §5.2, §10.1).
+//! Read views of artificers, bodies and the turn machine (tech §2.3, §5.2, §10.1).
 //!
 //! Plain copies of sim state for render, HUD, audio and the agent. Not state; never hashed.
-//! Built on demand by [`crate::Sim::wizards`], [`crate::Sim::bodies`] and [`crate::Sim::turn`].
+//! Built on demand by [`crate::Sim::artificers`], [`crate::Sim::bodies`] and [`crate::Sim::turn`].
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BodyId, Fx, MatId, Outcome, Px, SeatId, TeamId, TurnPhase, WizardId};
+use crate::{ArtificerId, BodyId, Fx, MatId, Outcome, Px, SeatId, TeamId, TurnPhase};
 
-/// Wizard hitbox width in pixels (CD §1.2).
-pub const WIZARD_W: u16 = 8;
-/// Wizard hitbox height in pixels (CD §1.2).
-pub const WIZARD_H: u16 = 14;
-/// Number of stain/status kinds; [`WizardView::stains`] is indexed by
+/// Artificer hitbox width in pixels (CD §1.2).
+pub const ARTIFICER_W: u16 = 8;
+/// Artificer hitbox height in pixels (CD §1.2).
+pub const ARTIFICER_H: u16 = 14;
+/// Number of stain/status kinds; [`ArtificerView::stains`] is indexed by
 /// `crate::tables::StatusKind as usize`.
 pub const STATUS_KINDS: usize = 9;
 
-/// Which way a wizard faces.
+/// Which way a artificer faces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Facing {
     Left,
@@ -23,10 +23,10 @@ pub enum Facing {
     Right,
 }
 
-/// One wizard as render, HUD and agent see it.
+/// One artificer as render, HUD and agent see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WizardView {
-    pub id: WizardId,
+pub struct ArtificerView {
+    pub id: ArtificerId,
     /// `None` for a sandbox training dummy.
     pub seat: Option<SeatId>,
     pub team: TeamId,
@@ -46,11 +46,11 @@ pub struct WizardView {
     pub grounded: bool,
     /// Hover thrust applied this tick.
     pub hovering: bool,
-    /// False after a knockout or ring-out. A wizard at 0 HP stays `alive` until `TurnResolve`.
+    /// False after a knockout or ring-out. A artificer at 0 HP stays `alive` until `TurnResolve`.
     pub alive: bool,
-    /// The material under the wizard's feet, when grounded.
+    /// The material under the artificer's feet, when grounded.
     pub standing_on: Option<MatId>,
-    /// Turns of cooldown left per wand (0 = ready).
+    /// Turns of cooldown left per spell (0 = ready).
     pub cooldowns: [u8; 4],
     /// Turns of cooldown left on the swift utility.
     pub swift_cooldown: u8,
@@ -68,8 +68,8 @@ pub enum BodyKind {
 pub struct BodyView {
     pub id: BodyId,
     pub kind: BodyKind,
-    /// The wizard whose cast spawned it.
-    pub owner: WizardId,
+    /// The artificer whose cast spawned it.
+    pub owner: ArtificerId,
     /// In pixels.
     pub pos: Px,
     pub vx: Fx,
@@ -85,7 +85,7 @@ pub struct TurnView {
     /// 1-based; a round ends when every remaining seat has had a turn.
     pub round: u16,
     pub active_seat: Option<SeatId>,
-    pub active_wizard: Option<WizardId>,
+    pub active_artificer: Option<ArtificerId>,
     /// Ticks left in the current phase; `None` for untimed phases (unlimited `Action`,
     /// `Sandbox`). For `Chaos` this is the time to the hard cap.
     pub ticks_left: Option<u32>,
@@ -93,7 +93,7 @@ pub struct TurnView {
     pub ticks_in_phase: u32,
     /// Wind in signed percent (`-100..=100`).
     pub wind: i8,
-    /// The active wizard cast its primary wand this turn.
+    /// The active artificer cast its primary spell this turn.
     pub cast_this_turn: bool,
     pub swift_used: bool,
     /// The sudden-death director is active.
@@ -128,6 +128,6 @@ pub struct PreviewImpact {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PreviewHit {
     Terrain(MatId),
-    Wizard(WizardId),
+    Artificer(ArtificerId),
     OutOfBounds,
 }

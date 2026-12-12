@@ -33,7 +33,7 @@ pub struct Level {
     pub h: u16,
     /// Row-major material ids, `w * h` long, row 0 at the top.
     pub cells: Vec<MatId>,
-    /// Wizard spawn pedestals `(x, y)` in cells, 2..=6 (CD §4.2).
+    /// Artificer spawn pedestals `(x, y)` in cells, 2..=6 (CD §4.2).
     pub spawns: Vec<(u16, u16)>,
 }
 
@@ -65,8 +65,8 @@ impl Level {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SeatInit {
     pub team: TeamId,
-    /// Wizards this seat controls (≥ 1; at most `Sim::MAX_WIZARDS` in the match).
-    pub wizards: u8,
+    /// Artificers this seat controls (≥ 1; at most `Sim::MAX_ARTIFICERS` in the match).
+    pub artificers: u8,
     pub spellbook: Spellbook,
     /// The skin's tombstone opacity mask: the only part of a skin that enters sim state,
     /// because the tombstone becomes terrain (tech §3.6).
@@ -91,13 +91,13 @@ impl TombstoneMask {
 pub struct Spellbook {
     /// Display name, 1–20 chars (UA `input.forge.book_name`). Not used by the sim.
     pub name: String,
-    pub wands: [WandRef; 4],
+    pub wands: [SpellRef; 4],
     pub swift: UtilityId,
 }
 
-/// One wand: 1..=5 modules in cast-chain order (`Cast := Modifier* Delivery (Trigger Cast)?`).
+/// One spell: 1..=5 modules in cast-chain order (`Cast := Modifier* Delivery (Trigger Cast)?`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct WandRef(pub Vec<ModuleRef>);
+pub struct SpellRef(pub Vec<ModuleRef>);
 
 /// A module slot: index into `Tables::modules`, plus the bound material for modules that take one
 /// (Flask, Material Brush, Material Trail).
@@ -117,7 +117,7 @@ impl MatchInit {
     pub fn duel(seed: u64, tables: &crate::Tables) -> MatchInit {
         let seat = |team| SeatInit {
             team: TeamId(team),
-            wizards: 1,
+            artificers: 1,
             spellbook: tables.default_spellbook.clone(),
             tombstone: TombstoneMask::SOLID,
         };

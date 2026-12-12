@@ -268,11 +268,11 @@ pub struct HudFacts {
     pub ticks_left: Option<u32>,
     pub wind_pct: i8,
     pub active_seat: Option<sim::SeatId>,
-    /// The wizard whose turn it is; its hover fills the dock bar.
-    pub active_wizard: Option<sim::WizardId>,
-    pub wizards: Vec<HudWizard>,
-    /// Turns of cooldown left per wand of the active seat (0 = ready), for the `CD: n` overlay.
-    pub wand_cooldowns: [u8; 4],
+    /// The artificer whose turn it is; its hover fills the dock bar.
+    pub active_artificer: Option<sim::ArtificerId>,
+    pub artificers: Vec<HudArtificer>,
+    /// Turns of cooldown left per spell of the active seat (0 = ready), for the `CD: n` overlay.
+    pub spell_cooldowns: [u8; 4],
     /// Turns of cooldown left on the swift utility.
     pub swift_cooldown: u8,
     /// The swift utility was already cast this turn (`USED` dim state).
@@ -292,23 +292,23 @@ pub struct HudAim {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HudWizard {
-    pub id: sim::WizardId,
+pub struct HudArtificer {
+    pub id: sim::ArtificerId,
     pub team: sim::TeamId,
     pub hp: u16,
     pub hover: u8,
     pub stain: Option<(sim::tables::StatusKind, u8)>,
     pub danger: bool,
-    /// Display name of the wizard's seat (real player / bot name, empty if unknown).
+    /// Display name of the artificer's seat (real player / bot name, empty if unknown).
     #[serde(default)]
     pub name: String,
-    /// Owning seat in the match (`None` for unseated / neutral wizards).
+    /// Owning seat in the match (`None` for unseated / neutral artificers).
     #[serde(default)]
     pub seat: Option<sim::SeatId>,
-    /// True when this wizard belongs to the local human seat (respecting hot-seat).
+    /// True when this artificer belongs to the local human seat (respecting hot-seat).
     #[serde(default)]
     pub is_local: bool,
-    /// True when this wizard is the active turn wizard.
+    /// True when this artificer is the active turn artificer.
     #[serde(default)]
     pub is_active: bool,
 }
@@ -333,7 +333,7 @@ pub enum UiEffect {
     P2p(P2pOp),
     /// Pause-menu forfeit for the local seat(s) (`proto::ClientMsg::Concede`).
     Concede,
-    /// A match action from the HUD: wand dock, swift utility, a click on the world canvas.
+    /// A match action from the HUD: spell dock, swift utility, a click on the world canvas.
     /// `target` is the world-canvas point to aim at, when the action came from one.
     MatchAct {
         act: sim::Act,
@@ -430,7 +430,7 @@ pub enum SandboxOp {
 /// Spellforge testbox requests.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TestboxOp {
-    /// Fire wand `wand` of `spellbook` at `(x, y)` in the 160×120 testbox.
+    /// Fire spell `wand` of `spellbook` at `(x, y)` in the 160×120 testbox.
     Fire {
         spellbook: Box<sim::Spellbook>,
         wand: u8,
@@ -453,7 +453,7 @@ pub struct PaintedCell {
 pub struct PostMatchFacts {
     /// `None` = no contest (desync).
     pub outcome: Option<sim::Outcome>,
-    /// One row per wizard.
+    /// One row per artificer.
     pub rows: Vec<PostMatchRow>,
     /// Award card text, if any (`badge.post.highlight`).
     pub highlight: Option<String>,

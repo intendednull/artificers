@@ -1,7 +1,7 @@
 //! [`Sim`]: the state, its hash and snapshots, and the tick pipeline of tech §2.6.
 //!
 //! A1: the grid, the cellular automaton (`ca`), the reaction-driven effects (`Explode`,
-//! `Conduct`) and the scenario-fixture runner (`fixture`). A2: wizards and projectile bodies
+//! `Conduct`) and the scenario-fixture runner (`fixture`). A2: artificers and projectile bodies
 //! (`actors`) and the turn machine (`turn`). A3: the spell compiler and runtime (`spell`),
 //! statuses (`status`) and swift utilities (`swift`).
 
@@ -20,14 +20,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::spellbook::validate_spellbook;
 use crate::{
-    BodyId, BodyKind, BodyView, Cell, Facing, InitError, MatchConfig, MatchInit, Needs,
-    RestoreError, SIM_VERSION, SeatId, SimEvent, Spellbook, Tables, TeamId, TickInput, TickStats,
-    TurnPhase, TurnView, WizardId, WizardView,
+    ArtificerId, ArtificerView, BodyId, BodyKind, BodyView, Cell, Facing, InitError, MatchConfig,
+    MatchInit, Needs, RestoreError, SIM_VERSION, SeatId, SimEvent, Spellbook, Tables, TeamId,
+    TickInput, TickStats, TurnPhase, TurnView,
 };
 
-pub use spell::wand_blast_radius;
+pub use spell::spell_blast_radius;
 
-use actors::{NO_SEAT, Wizard};
+use actors::{Artificer, NO_SEAT};
 use ca::{Effect, MatInfo, Span};
 use spell::Body;
 use turn::{NONE, TurnState};
@@ -96,7 +96,7 @@ struct State {
     /// Spellbooks by seat.
     books: Vec<Spellbook>,
     /// Ascending id.
-    wizards: Vec<Wizard>,
+    artificers: Vec<Artificer>,
     /// Ascending id.
     bodies: Vec<Body>,
     next_body: u32,
@@ -112,8 +112,8 @@ struct Snapshot {
 }
 
 impl Sim {
-    /// Most wizards in one match (all seats together).
-    pub const MAX_WIZARDS: u16 = 6;
+    /// Most artificers in one match (all seats together).
+    pub const MAX_ARTIFICERS: u16 = 6;
 
     /// Builds the initial state. Validates the `MatchInit` against `tables`; never panics.
     pub fn new(tables: Arc<Tables>, init: &MatchInit) -> Result<Sim, InitError> {
@@ -136,12 +136,12 @@ impl Sim {
                 seats: u8::try_from(seats).unwrap_or(u8::MAX),
             });
         }
-        let wizards: u16 = init.seats.iter().map(|s| u16::from(s.wizards)).sum();
-        if init.seats.iter().any(|s| s.wizards == 0) || wizards > Sim::MAX_WIZARDS {
-            return Err(InitError::BadWizards { total: wizards });
+        let artificers: u16 = init.seats.iter().map(|s| u16::from(s.artificers)).sum();
+        if init.seats.iter().any(|s| s.artificers == 0) || artificers > Sim::MAX_ARTIFICERS {
+            return Err(InitError::BadArtificers { total: artificers });
         }
         if level.spawns.iter().any(|&(x, y)| x >= w || y >= h)
-            || level.spawns.len() < usize::from(wizards)
+            || level.spawns.len() < usize::from(artificers)
         {
             return Err(InitError::BadSpawns);
         }
@@ -164,16 +164,16 @@ impl Sim {
         sim.state.books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
-            for _ in 0..seat.wizards {
+            for _ in 0..seat.artificers {
                 let spawn = level.spawns[usize::from(id)];
-                sim.state.wizards.push(Wizard::new(
+                sim.state.artificers.push(Artificer::new(
                     id,
                     si as u8, // < MAX_SEATS
                     seat.team.0,
                     spawn,
                     init.config.hp,
                 ));
-                id += 1; // ≤ MAX_WIZARDS
+                id += 1; // ≤ MAX_ARTIFICERS
             }
         }
         sim.start_turns();
@@ -206,7 +206,7 @@ impl Sim {
                 ..MatchConfig::duel()
             },
             books: Vec::new(),
-            wizards: Vec::new(),
+            artificers: Vec::new(),
             bodies: Vec::new(),
             next_body: 0,
             turn: TurnState::sandbox(),
@@ -268,19 +268,19 @@ impl Sim {
         };
         let active = match self.state.turn.phase {
             TurnPhase::Action | TurnPhase::Retreat | TurnPhase::Sandbox => {
-                Some(self.state.turn.active_wizard).filter(|&w| w != NONE)
+                Some(self.state.turn.active_artificer).filter(|&w| w != NONE)
             }
             _ => None,
         };
         let panic = self.state.turn.phase == TurnPhase::Retreat;
 
-        // 2. Wizards; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
-        // effects for next tick); 6. wizard–world contact; 7. the turn machine.
-        self.step_wizards(active, intent, panic, out);
+        // 2. Artificers; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
+        // effects for next tick); 6. artificer–world contact; 7. the turn machine.
+        self.step_artificers(active, intent, panic, out);
         self.step_bodies(out);
         self.run_effects(out);
         self.ca_step();
-        self.contact_wizards(out);
+        self.contact_artificers(out);
         self.step_turn(out);
 
         self.state.tick = self.state.tick.wrapping_add(1);
@@ -314,7 +314,7 @@ impl Sim {
                 buf.extend_from_slice(&self.chunk_hash[ci].to_le_bytes());
             }
         }
-        // Non-grid state, in canonical order: bodies, wizards, effects, turn state, tick.
+        // Non-grid state, in canonical order: bodies, artificers, effects, turn state, tick.
         buf.extend_from_slice(&s.seed.to_le_bytes());
         buf.push(s.seats);
         buf.push(s.wind as u8);
@@ -323,7 +323,7 @@ impl Sim {
             &s.awake,
             &s.bodies,
             s.next_body,
-            &s.wizards,
+            &s.artificers,
             &s.effects,
             &s.turn,
             &s.config,
@@ -366,7 +366,7 @@ impl Sim {
             || s.h > MAX_H
             || s.cells.len() != usize::from(s.w) * usize::from(s.h)
             || s.awake.len() != usize::from(s.w.div_ceil(CHUNK)) * usize::from(s.h.div_ceil(CHUNK))
-            || s.wizards.len() > 16
+            || s.artificers.len() > 16
             || s.bodies.len() > actors::MAX_BODIES
             || usize::from(s.seats) > MAX_SEATS
         {
@@ -406,15 +406,15 @@ impl Sim {
         }
     }
 
-    /// Every wizard in ascending id, dead ones included.
-    pub fn wizards(&self) -> Vec<WizardView> {
+    /// Every artificer in ascending id, dead ones included.
+    pub fn artificers(&self) -> Vec<ArtificerView> {
         self.state
-            .wizards
+            .artificers
             .iter()
             .map(|w| {
                 let (px, py) = w.px();
-                WizardView {
-                    id: WizardId(w.id),
+                ArtificerView {
+                    id: ArtificerId(w.id),
                     seat: (w.seat != NO_SEAT).then_some(SeatId(w.seat)),
                     team: TeamId(w.team),
                     pos: w.centre(),
@@ -454,7 +454,7 @@ impl Sim {
                 kind: BodyKind::Projectile {
                     module: b.node.module,
                 },
-                owner: WizardId(b.owner),
+                owner: ArtificerId(b.owner),
                 pos: crate::Px {
                     x: b.x >> 8,
                     y: b.y >> 8,
@@ -465,23 +465,23 @@ impl Sim {
             .collect()
     }
 
-    /// The aim preview (Fable's ruling, tech §2.3, §5.3): where `wizard`'s `wand` would fly at
+    /// The aim preview (Fable's ruling, tech §2.3, §5.3): where `artificer`'s `wand` would fly at
     /// `aim` and `power` if cast now. Pure: no state change, no events. `out` is cleared and
     /// reused. Frozen world (no automaton, no effects); lead copy only; trigger payloads are not
     /// followed. `max_ticks` is clamped to 600.
     ///
-    /// Errors: `BadTarget` for an unknown wizard, `BadWand`, `BadPower`, `CannotCast` (a wizard
+    /// Errors: `BadTarget` for an unknown artificer, `BadSpell`, `BadPower`, `CannotCast` (a artificer
     /// that cannot act). Cooldown never blocks a preview.
     pub fn preview_shot(
         &self,
-        wizard: WizardId,
+        artificer: ArtificerId,
         wand: u8,
         aim: crate::Angle,
         power: u8,
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview(wizard, wand, aim, power, max_ticks, out)
+        self.preview(artificer, wand, aim, power, max_ticks, out)
     }
 
     /// The turn machine's state.
@@ -492,9 +492,10 @@ impl Sim {
             phase: t.phase,
             turn: t.turn,
             round: t.round,
-            active_seat: (!sandbox || !self.state.wizards.is_empty())
+            active_seat: (!sandbox || !self.state.artificers.is_empty())
                 .then_some(SeatId(t.active_seat)),
-            active_wizard: (t.active_wizard != NONE).then_some(WizardId(t.active_wizard)),
+            active_artificer: (t.active_artificer != NONE)
+                .then_some(ArtificerId(t.active_artificer)),
             ticks_left: self.ticks_left(),
             ticks_in_phase: t.ticks_in_phase,
             wind: self.state.wind,
@@ -505,12 +506,12 @@ impl Sim {
         }
     }
 
-    /// INV-5, INV-6, INV-8 and INV-12 (tech §5.5): HP, hover, stain gauges and wand cooldowns
-    /// within bounds; no living wizard inside terrain for over 30 ticks; at most 256 bodies;
-    /// in `Action`, the active wizard has at least one wand with cooldown 0 unless a status
+    /// INV-5, INV-6, INV-8 and INV-12 (tech §5.5): HP, hover, stain gauges and spell cooldowns
+    /// within bounds; no living artificer inside terrain for over 30 ticks; at most 256 bodies;
+    /// in `Action`, the active artificer has at least one spell with cooldown 0 unless a status
     /// forbids casting. Returns the first violation.
     pub fn check_actors(&self) -> Result<(), &'static str> {
-        for w in &self.state.wizards {
+        for w in &self.state.artificers {
             if w.hp > w.max_hp {
                 return Err("hp above max");
             }
@@ -536,9 +537,9 @@ impl Sim {
         if self.state.turn.phase == TurnPhase::Action
             && let Some(w) = self
                 .state
-                .wizards
+                .artificers
                 .iter()
-                .find(|w| w.id == self.state.turn.active_wizard && w.standing())
+                .find(|w| w.id == self.state.turn.active_artificer && w.standing())
             && !status::active(&self.tables, w, crate::tables::StatusKind::Polymorphed)
             && !w.cooldowns.contains(&0)
         {
@@ -576,7 +577,7 @@ impl Sim {
     /// whole instruction: `proto::Lockstep` must not also feed `EndTurn`.
     ///
     /// The seat stops counting for the win check at once and is never active again; its
-    /// wizards stay in the world, inert, until the next `TurnResolve` removes them. If the seat
+    /// artificers stay in the world, inert, until the next `TurnResolve` removes them. If the seat
     /// is active in `Action` or `Retreat`, [`Sim::needs`] turns to `Nothing` and the machine
     /// ends the phase on the next tick (`Action` → `TurnResolve`, `Retreat` → `Chaos`). If the
     /// removal leaves at most one team in play, any `Action` phase ends the same way, whoever's
@@ -766,10 +767,10 @@ mod tests {
             Err(InitError::BadSeats { .. })
         ));
         let mut bad = init(1);
-        bad.seats[1].wizards = 0;
+        bad.seats[1].artificers = 0;
         assert!(matches!(
             Sim::new(tables.clone(), &bad),
-            Err(InitError::BadWizards { .. })
+            Err(InitError::BadArtificers { .. })
         ));
         let mut bad = init(1);
         bad.level.spawns.truncate(1);

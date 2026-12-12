@@ -13,7 +13,7 @@ use crate::{SpellbookError, Tables, validate_spellbook};
 use sim::Spellbook;
 
 /// Format byte leading a spellbook share code's inflated bytes.
-pub const SPELLBOOK_CODE_FORMAT: u8 = 1;
+pub const SPELLBOOK_FORMAT: u8 = 1;
 /// Longest accepted spellbook share code, in characters (real ones are ~60).
 pub const SPELLBOOK_CODE_MAX: usize = 512;
 /// Longest spellbook display name, in chars (UA `input.forge.book_name`).
@@ -74,7 +74,7 @@ impl SpellbookCodeError {
 
 /// Encodes a spellbook as a share code. The book is not validated here; export validates first.
 pub fn spellbook_code(book: &Spellbook) -> String {
-    let mut bytes = vec![SPELLBOOK_CODE_FORMAT];
+    let mut bytes = vec![SPELLBOOK_FORMAT];
     bytes.extend(to_postcard(book));
     b64_encode(&deflate(&bytes))
 }
@@ -90,7 +90,7 @@ fn decode_spellbook_bytes(code: &str) -> Option<Spellbook> {
     let packed = b64_decode(code, SPELLBOOK_CODE_MAX)?;
     let bytes = inflate(&packed, 4096)?;
     let (&format, body) = bytes.split_first()?;
-    if format != SPELLBOOK_CODE_FORMAT {
+    if format != SPELLBOOK_FORMAT {
         return None;
     }
     let book: Spellbook = from_postcard_exact(body)?;

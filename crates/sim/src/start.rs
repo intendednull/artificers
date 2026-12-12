@@ -40,8 +40,9 @@ pub struct MatchStart {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SeatStart {
     pub team: TeamId,
-    /// Wizards this seat controls (≥ 1).
-    pub wizards: u8,
+    /// Artificers this seat controls (≥ 1).
+    #[serde(rename = "wizards")]
+    pub artificers: u8,
     /// As chosen in the lobby; may be invalid; `content::resolve` substitutes the default
     /// spellbook deterministically.
     pub spellbook: Spellbook,

@@ -1,9 +1,9 @@
-//! Wizards and bodies (tech §2.5, CD §1.2): axis-aligned boxes swept against the grid one pixel
+//! Artificers and bodies (tech §2.5, CD §1.2): axis-aligned boxes swept against the grid one pixel
 //! at a time, plus explosion damage and knockback, stains and contact damage (tech §2.6 steps
 //! 2, 3, 4 and 6).
 //!
-//! Bodies collide with the grid, not with each other; the only body–wizard interaction is a
-//! projectile's hit test against wizard hitboxes. Wizards pass through each other.
+//! Bodies collide with the grid, not with each other; the only body–artificer interaction is a
+//! projectile's hit test against artificer hitboxes. Artificers pass through each other.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +12,8 @@ use super::status;
 use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
-    DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase, Px, STATUS_KINDS, SeatId, SimEvent,
-    Tables, TurnPhase, WIZARD_H, WIZARD_W, WizardId,
+    ARTIFICER_H, ARTIFICER_W, ArtificerId, DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase,
+    Px, STATUS_KINDS, SeatId, SimEvent, Tables, TurnPhase,
 };
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
@@ -36,9 +36,9 @@ pub(super) const HOVER_FULL: u16 = 10_000;
 const HOVER_DRAIN: u16 = 84;
 /// Horizontal acceleration under air control, Fx/tick².
 const AIR_CONTROL: Fx = 16;
-/// Ground friction on a sliding (knocked-back) wizard, Fx/tick².
+/// Ground friction on a sliding (knocked-back) artificer, Fx/tick².
 const GROUND_DECEL: Fx = 48;
-/// Speed cap for wizards and bodies, so sweeps are bounded (tech §2.5: 12 px/tick).
+/// Speed cap for artificers and bodies, so sweeps are bounded (tech §2.5: 12 px/tick).
 pub(super) const MAX_SPEED: Fx = 12 * 256;
 /// Liquid drag cap on speed, Fx/tick.
 const LIQUID_MAX_SPEED: Fx = 384;
@@ -51,20 +51,20 @@ const SLAM_SPEED: Fx = 6 * 256;
 /// Fall/slam damage range (CD §1.2: 8–20 HP).
 const IMPACT_MIN: u16 = 8;
 const IMPACT_MAX: u16 = 20;
-/// Below this speed a wizard counts as at rest for quiescence, Fx/tick.
+/// Below this speed a artificer counts as at rest for quiescence, Fx/tick.
 pub(super) const REST_SPEED: Fx = 64;
-/// How far a buried wizard is lifted out of the terrain per tick, at most.
+/// How far a buried artificer is lifted out of the terrain per tick, at most.
 const UNSTICK_PX: i32 = 24;
-/// Map edges for wizards (QA1 F4, Neon's ruling): `false` = the left and right edges are walls
+/// Map edges for artificers (QA1 F4, Neon's ruling): `false` = the left and right edges are walls
 /// (only the bottom is the abyss); `true` = walking or flying off a side rings out, as the
 /// bottom does. Bodies always leave through the sides and the bottom; the sky stays open to them.
 pub(super) const SIDE_EDGES_RING_OUT: bool = false;
-/// While the Rising Lava Tide touches a wizard, check this often (ticks) whether it is sealed in
+/// While the Rising Lava Tide touches a artificer, check this often (ticks) whether it is sealed in
 /// a pocket it cannot fit out of (P2b F1).
 const SEALED_CHECK_TICKS: u32 = 15;
 /// Bodies alive at once (tech §3.4, INV-8).
 pub(super) const MAX_BODIES: usize = 256;
-/// Explosions reach this far beyond their crater radius (half a wizard's height).
+/// Explosions reach this far beyond their crater radius (half a artificer's height).
 const BLAST_REACH: i32 = 8;
 /// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).
 const REEL_SPEED: Fx = 6 * 256;
@@ -73,14 +73,14 @@ const REEL_DONE_PX: i32 = 10;
 /// No seat: a sandbox training dummy.
 pub(super) const NO_SEAT: u8 = u8::MAX;
 
-const W: i32 = WIZARD_W as i32;
-const H: i32 = WIZARD_H as i32;
+const W: i32 = ARTIFICER_W as i32;
+const H: i32 = ARTIFICER_H as i32;
 
 // ------------------------------------------------------------------------ state
 
-/// A wizard (state). `x`, `y` are the top-left of the 8×14 hitbox in Fx.
+/// A artificer (state). `x`, `y` are the top-left of the 8×14 hitbox in Fx.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Wizard {
+pub(super) struct Artificer {
     pub id: u8,
     pub seat: u8,
     pub team: u8,
@@ -99,7 +99,7 @@ pub(super) struct Wizard {
     pub grounded: bool,
     pub hovering: bool,
     pub alive: bool,
-    /// Highest (smallest) top row since the wizard was last supported, for fall damage.
+    /// Highest (smallest) top row since the artificer was last supported, for fall damage.
     pub fall_top: i32,
     /// Pixels walked since the last footstep.
     pub stride: u16,
@@ -116,11 +116,11 @@ pub(super) struct Wizard {
     pub reel_y: i16,
 }
 
-impl Wizard {
-    pub(super) fn new(id: u8, seat: u8, team: u8, feet: (u16, u16), hp: u16) -> Wizard {
+impl Artificer {
+    pub(super) fn new(id: u8, seat: u8, team: u8, feet: (u16, u16), hp: u16) -> Artificer {
         let px = i32::from(feet.0) - W / 2;
         let py = i32::from(feet.1) - (H - 1);
-        Wizard {
+        Artificer {
             id,
             seat,
             team,
@@ -201,7 +201,7 @@ impl Sim {
     }
 
     /// The hitbox at top-left `(px, py)` overlaps no blocking cell and stays inside the map's
-    /// bounds for wizards: below the top edge, and between the side edges unless
+    /// bounds for artificers: below the top edge, and between the side edges unless
     /// [`SIDE_EDGES_RING_OUT`]. Below the bottom edge is open (the abyss).
     pub(super) fn free(&self, px: i32, py: i32) -> bool {
         if py < 0 || (!SIDE_EDGES_RING_OUT && (px < 0 || px + W > i32::from(self.state.w))) {
@@ -225,7 +225,7 @@ impl Sim {
     ///   nearest free spot up to `UNSTICK_PX` sideways (towards the map centre first) and up.
     /// - When overlapping only `Powder`: lift by at most `STEP_UP` only if the overlap is settled
     ///   powder burying the feet (bottom `STEP_UP` rows, supported below). Loose/falling grains
-    ///   (embers, ash, sand raining past a hitbox) never teleport the wizard upward (Q4-8).
+    ///   (embers, ash, sand raining past a hitbox) never teleport the artificer upward (Q4-8).
     ///
     /// Bounded: ≤ 25 + 48 × 25 hitbox probes.
     fn unstick(&self, px: i32, py: i32) -> Option<(i32, i32)> {
@@ -260,7 +260,7 @@ impl Sim {
         None
     }
 
-    /// A wizard at `(px, py)` is sealed in: no chain of 1 px moves through free hitbox positions
+    /// A artificer at `(px, py)` is sealed in: no chain of 1 px moves through free hitbox positions
     /// (walking, hovering, falling) gets it `UNSTICK_PX` away. If so, the nearest free spot outside
     /// that pocket (as [`Sim::unstick`]: least sideways first, towards the map centre, then up),
     /// so a pocket the tide floods is not a death trap (P2b F1). Bounded: a flood fill over at
@@ -336,10 +336,10 @@ impl Sim {
         py >= h || (SIDE_EDGES_RING_OUT && (px + W <= 0 || px >= w))
     }
 
-    // -------------------------------------------------------------------- wizards (step 2)
+    // -------------------------------------------------------------------- artificers (step 2)
 
-    /// Moves every living wizard one tick. `intent` (buttons) applies to `active` only.
-    pub(super) fn step_wizards(
+    /// Moves every living artificer one tick. `intent` (buttons) applies to `active` only.
+    pub(super) fn step_artificers(
         &mut self,
         active: Option<u8>,
         intent: u8,
@@ -347,8 +347,8 @@ impl Sim {
         out: &mut Vec<SimEvent>,
     ) {
         let t = self.tables.clone();
-        for i in 0..self.state.wizards.len() {
-            let mut w = self.state.wizards[i];
+        for i in 0..self.state.artificers.len() {
+            let mut w = self.state.artificers[i];
             if !w.alive {
                 continue;
             }
@@ -357,15 +357,15 @@ impl Sim {
             } else {
                 0
             };
-            self.step_wizard(&t, &mut w, my_intent, panic, out);
-            self.state.wizards[i] = w;
+            self.step_artificer(&t, &mut w, my_intent, panic, out);
+            self.state.artificers[i] = w;
         }
     }
 
-    fn step_wizard(
+    fn step_artificer(
         &mut self,
         t: &Tables,
-        w: &mut Wizard,
+        w: &mut Artificer,
         intent: u8,
         panic: bool,
         out: &mut Vec<SimEvent>,
@@ -389,8 +389,8 @@ impl Sim {
                 }
                 // Encased with no room within reach (e.g. under an overhang while a crust sets
                 // through the hitbox): rise through the terrain, `UNSTICK_PX` a tick, until a
-                // free spot is in reach, at most to the top edge (wizards stay below it; at the
-                // edge itself INV-6 reports the wizard rather than it leaving the map).
+                // free spot is in reach, at most to the top edge (artificers stay below it; at the
+                // edge itself INV-6 reports the artificer rather than it leaving the map).
                 None if self.overlaps_solid(px, py) => {
                     py = (py - UNSTICK_PX).max(0);
                     w.y = (py << 8) | (w.y & 0xFF);
@@ -545,7 +545,7 @@ impl Sim {
             if landing {
                 let mat = self.support(px, py).unwrap_or(MatId::AIR);
                 out.push(SimEvent::Landed {
-                    wizard: WizardId(w.id),
+                    artificer: ArtificerId(w.id),
                     mat,
                     at: Px {
                         x: px + W / 2,
@@ -577,7 +577,7 @@ impl Sim {
             if w.stride >= FOOTSTEP_PX {
                 w.stride %= FOOTSTEP_PX;
                 out.push(SimEvent::Footstep {
-                    wizard: WizardId(w.id),
+                    artificer: ArtificerId(w.id),
                     mat: self.support(px, py).unwrap_or(MatId::AIR),
                     at: Px {
                         x: px + W / 2,
@@ -590,7 +590,7 @@ impl Sim {
 
     // -------------------------------------------------------------------- explosions (step 4)
 
-    /// Damage and knockback from an explosion at `(x, y)` to wizards and bodies in reach,
+    /// Damage and knockback from an explosion at `(x, y)` to artificers and bodies in reach,
     /// falling off linearly from the centre (tech §2.6 step 4, `Impulse`). `by` is the seat that
     /// set it off, [`NO_SEAT`] for none.
     #[allow(clippy::too_many_arguments)]
@@ -625,8 +625,8 @@ impl Sim {
             *vy = clamp_speed(*vy + mag * uy / dd - mag / 3);
             Some(fall)
         };
-        for i in 0..self.state.wizards.len() {
-            let mut w = self.state.wizards[i];
+        for i in 0..self.state.artificers.len() {
+            let mut w = self.state.artificers[i];
             if !w.alive {
                 continue;
             }
@@ -645,7 +645,7 @@ impl Sim {
                 w.grounded = false;
                 w.reel = 0;
             }
-            self.state.wizards[i] = w;
+            self.state.artificers[i] = w;
         }
         for body in self.state.bodies.iter_mut().filter(|b| b.live()) {
             let _ = push(
@@ -660,7 +660,7 @@ impl Sim {
     // -------------------------------------------------------------------- contact (step 6)
 
     /// Stains and contact damage from touching cells; ring-out.
-    pub(super) fn contact_wizards(&mut self, out: &mut Vec<SimEvent>) {
+    pub(super) fn contact_artificers(&mut self, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         // Cells the Rising Lava Tide has filled: its material, from row `tide_top` down.
         let tide_mat = match t.calamity(crate::Calamity::LavaTide) {
@@ -668,8 +668,8 @@ impl Sim {
             _ => MatId::AIR,
         };
         let tide_top = i32::from(self.state.h) - i32::from(self.state.turn.tide);
-        for i in 0..self.state.wizards.len() {
-            let mut w = self.state.wizards[i];
+        for i in 0..self.state.artificers.len() {
+            let mut w = self.state.artificers[i];
             if !w.alive {
                 continue;
             }
@@ -678,10 +678,10 @@ impl Sim {
                 w.hp = 0;
                 w.alive = false;
                 out.push(SimEvent::RingOut {
-                    wizard: WizardId(w.id),
+                    artificer: ArtificerId(w.id),
                     at: w.centre(),
                 });
-                self.state.wizards[i] = w;
+                self.state.artificers[i] = w;
                 continue;
             }
             let mut rates = [0u8; STATUS_KINDS];
@@ -766,7 +766,7 @@ impl Sim {
             } else {
                 w.contact_acc = 0;
             }
-            self.state.wizards[i] = w;
+            self.state.artificers[i] = w;
         }
     }
 }

@@ -212,15 +212,15 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
         let costs = validate_spellbook(&t, book).unwrap();
         let got: Vec<(u16, u8)> = costs
             .iter()
-            .map(|c| (c.pts, sim::wand_cooldown(c.pts)))
+            .map(|c| (c.pts, sim::spell_cooldown(c.pts)))
             .collect();
         assert_eq!(got, wands.to_vec(), "{name} wand costs");
         assert!(
-            costs.iter().any(|c| sim::wand_cooldown(c.pts) == 0),
+            costs.iter().any(|c| sim::spell_cooldown(c.pts) == 0),
             "{name} must include a 0-CD wand"
         );
         assert_eq!(
-            sim::wand_cooldown(costs[0].pts),
+            sim::spell_cooldown(costs[0].pts),
             0,
             "{name} slot 1 should be 0-CD"
         );
@@ -470,7 +470,7 @@ fn invalid_spellbooks_are_rejected_with_their_name() {
     let e = errors_of(&set);
     assert!(has(&e, |e| matches!(e,
         ContentError::Invalid { file, message, .. }
-            if file == "spellbooks/Vial" && message.contains("WandOverBudget"))));
+            if file == "spellbooks/Vial" && message.contains("SpellOverBudget"))));
 
     // A material the module does not allow.
     let mut set = shipped();

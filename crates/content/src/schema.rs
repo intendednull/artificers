@@ -190,9 +190,9 @@ pub struct Stain {
 pub struct ContactDamage {
     pub hp_per_second: u16,
     pub kind: DamageKind,
-    /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a wizard takes
+    /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a artificer takes
     /// from touching *capped* materials to `n` HP per turn (after status scaling). All capped
-    /// materials share one per-wizard counter that resets at every turn start; each caps it at
+    /// materials share one per-artificer counter that resets at every turn start; each caps it at
     /// its own `n`. `None`: uncapped (Lava, Acid, Electricity).
     #[serde(default)]
     pub turn_cap: Option<u16>,
@@ -340,7 +340,7 @@ pub struct Status {
 }
 
 // ---------------------------------------------------------------------------------------------
-// §3.4 Spells and wands
+// §3.4 Spells and spells
 
 /// One spell module (tech §3.4).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -449,16 +449,16 @@ pub struct SpellbookDef {
     /// The book `content::resolve` substitutes for an invalid one. Exactly one book sets it.
     #[serde(default)]
     pub default: bool,
-    /// Exactly four wands, hotkeys 1–4.
-    pub wands: Vec<WandDef>,
+    /// Exactly four spells, hotkeys 1–4.
+    pub wands: Vec<SpellDef>,
     /// Utility id for the `Q` slot.
     pub swift: String,
 }
 
-/// One wand of a pre-built book. `name` is display text (not on the wire).
+/// One spell of a pre-built book. `name` is display text (not on the wire).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename = "Wand")]
-pub struct WandDef {
+pub struct SpellDef {
     pub name: String,
     pub slots: Vec<Slot>,
 }

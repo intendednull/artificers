@@ -11,9 +11,9 @@
 //! | A / D, ← / →, `hold.hud.touch.left\|right` | walk |
 //! | W, Space, `hold.hud.touch.hover` | hover |
 //! | S, ↓ | down (drop through / crouch) |
-//! | mouse / touch slingshot | aim from the active wizard |
-//! | 1–4 | select wand |
-//! | hold left button / pull-back slingshot | charge (`CHARGE` bit); release casts selected wand |
+//! | mouse / touch slingshot | aim from the active artificer |
+//! | 1–4 | select spell |
+//! | hold left button / pull-back slingshot | charge (`CHARGE` bit); release casts selected spell |
 //! | Q | swift utility at full power |
 //! | Enter | end turn |
 //!
@@ -47,7 +47,7 @@ pub struct LocalInput {
     pub aim: u16,
     /// Unit aim vector in world space (y up), for the camera look-ahead and the staff sprite.
     pub aim_dir: Vec2,
-    /// Selected wand `0..=3`.
+    /// Selected spell `0..=3`.
     pub wand: u8,
     /// Seconds the desktop cast button has been held, while charging.
     pub charging: Option<f32>,
@@ -265,7 +265,7 @@ fn scripted_cast(
     *done = true;
     input.aim_dir = Vec2::from_angle(cfg.aim_deg.to_radians());
     input.aim = angle_of(input.aim_dir);
-    input.wand = cfg.cast_wand;
+    input.wand = cfg.cast_spell;
     input.pending = Some(Act::Cast {
         wand: input.wand,
         power: 85,
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn held_touch_buttons_move_active_wizard_in_sim() {
+    fn held_touch_buttons_move_active_artificer_in_sim() {
         let data = crate::scene::GameData::load().unwrap();
         let mut init = sim::MatchInit::duel(42, &data.tables);
         init.config.phase_ticks.intro = 2;
@@ -322,8 +322,14 @@ mod tests {
             }
         }
         assert_eq!(sim.turn().phase, sim::TurnPhase::Action);
-        let active = sim.turn().active_wizard.unwrap();
-        let start_x = sim.wizards().iter().find(|w| w.id == active).unwrap().pos.x;
+        let active = sim.turn().active_artificer.unwrap();
+        let start_x = sim
+            .artificers()
+            .iter()
+            .find(|w| w.id == active)
+            .unwrap()
+            .pos
+            .x;
 
         // Hold RIGHT (+ HOVER) via `combine_held_buttons` into `LocalInput` and tick 30 frames.
         let mut local = LocalInput {
@@ -333,7 +339,13 @@ mod tests {
         for _ in 0..30 {
             sim.tick(local.take_tick_input(), &mut evs);
         }
-        let end_x = sim.wizards().iter().find(|w| w.id == active).unwrap().pos.x;
+        let end_x = sim
+            .artificers()
+            .iter()
+            .find(|w| w.id == active)
+            .unwrap()
+            .pos
+            .x;
         assert!(
             end_x > start_x,
             "held RIGHT bit must move wizard right ({start_x} -> {end_x})"

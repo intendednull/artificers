@@ -334,7 +334,7 @@ pub struct LobbySeat {
     pub tombstone: TombstoneMask,
     /// The connection that owns this seat, or `None` while it is disconnected
     /// (UA `badge.lobby.peer_dropped`). One connection may own several seats (hot-seat, bots).
-    /// Wizards per seat are not stored: `sim::MatchMode::wizards_per_seat`.
+    /// Artificers per seat are not stored: `sim::MatchMode::artificers_per_seat`.
     pub owner: Option<ConnId>,
     /// The owner's acknowledgement of the current level blob (drives
     /// `badge.lobby.map_syncing` and the "cannot start" reason).
@@ -400,7 +400,7 @@ pub enum LogEntry {
 pub enum Ctl {
     /// Missed deadline: `EndTurn` at the next unconsumed interactive tick.
     Forfeit(SeatId),
-    /// Silence or close; forfeits if active, wizards removed at the next `TurnResolve`.
+    /// Silence or close; forfeits if active, artificers removed at the next `TurnResolve`.
     SeatLeft(SeatId),
     /// Pause-menu forfeit; applies at `TurnResolve`.
     Concede(SeatId),
@@ -550,7 +550,7 @@ mod tests {
         let tables = sim::Tables::minimal();
         let seat = SeatStart {
             team: TeamId(0),
-            wizards: 1,
+            artificers: 1,
             spellbook: sim::Spellbook {
                 name: "A twenty-char name!!".into(),
                 ..tables.default_spellbook.clone()

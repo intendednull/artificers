@@ -255,7 +255,7 @@ const WARDROBE: ScreenLayout = ScreenLayout {
 /// Nodes kept in the QA snapshot for agents and walk suites but not drawn: players read the
 /// same fact from a friendlier widget (`hud.retreat.remaining_ms` → the "Retreat 2.8s" bar,
 /// `hud.world.aim_arc` / `hud.aim.*` → the world-space aim arc, `hud.selected_wand` → the
-/// brass-highlighted wand button in the dock, `hud.dock.wands` → the wand cards themselves).
+/// brass-highlighted spell button in the dock, `hud.dock.wands` → the spell cards themselves).
 pub const QA_ONLY: &[&str] = &[
     "hud.dock.wands",
     "hud.retreat.remaining_ms",

@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use sim::{
-    Calamity, DamageCause, Level, MatId, MatchConfig, MatchInit, ModuleRef, Needs, PhaseTicks,
-    SeatInit, ShotPreview, Sim, SimEvent, Spellbook, SuddenDeath, Tables, TeamId, TickInput,
-    TombstoneMask, TurnPhase, WandRef, WindPreset, WizardId, buttons,
+    ArtificerId, Calamity, DamageCause, Level, MatId, MatchConfig, MatchInit, ModuleRef, Needs,
+    PhaseTicks, SeatInit, ShotPreview, Sim, SimEvent, SpellRef, Spellbook, SuddenDeath, Tables,
+    TeamId, TickInput, TombstoneMask, TurnPhase, WindPreset, buttons,
 };
 
 fn tables() -> Arc<Tables> {
@@ -50,7 +50,7 @@ fn init(t: &Arc<Tables>, level: Level, config: MatchConfig) -> MatchInit {
         seats: (0..2)
             .map(|team| SeatInit {
                 team: TeamId(team),
-                wizards: 1,
+                artificers: 1,
                 spellbook: t.default_spellbook.clone(),
                 tombstone: TombstoneMask::SOLID,
             })
@@ -72,7 +72,7 @@ fn tick(sim: &mut Sim, input: TickInput, all: &mut Vec<SimEvent>) {
 
 /// The m1 T20 pocket (QA1 F1, `playtests/m1-haiku-vs-bot`), cut from the replayed grid at
 /// x 210..=251, y 225..=267: a metal drain pipe on the left, a stone slope over the right, a
-/// 6 px gap above an 8 px wizard. `.` air, `#` stone, `m` metal, `~` water, `o` oil, `L` lava.
+/// 6 px gap above an 8 px artificer. `.` air, `#` stone, `m` metal, `~` water, `o` oil, `L` lava.
 const M1_POCKET: [&str; 43] = [
     "............mmmm......####################",
     "............mmmm......####################",
@@ -157,14 +157,14 @@ fn m1_pocket(t: &Tables) -> Level {
     lv
 }
 
-/// QA1 F1 (blocker): in the m1 pocket hover and walking cannot get the 8 px wizard through the
+/// QA1 F1 (blocker): in the m1 pocket hover and walking cannot get the 8 px artificer through the
 /// 6 px gap, and the lava tide burned it to death. It still cannot hover out, but once the tide
-/// floods the sealed pocket the wizard is moved out of it after a few ticks' burn.
+/// floods the sealed pocket the artificer is moved out of it after a few ticks' burn.
 #[test]
-fn m1_pocket_tide_frees_a_sealed_wizard() {
+fn m1_pocket_tide_frees_a_sealed_artificer() {
     let t = tables();
     let mut sim = Sim::new(t.clone(), &init(&t, m1_pocket(&t), tide_config())).expect("init");
-    let start = sim.wizards()[0].pos;
+    let start = sim.artificers()[0].pos;
     assert_eq!((start.x, start.y), (230, 253), "the m1 position");
     let mut ev = Vec::new();
 
@@ -173,7 +173,7 @@ fn m1_pocket_tide_frees_a_sealed_wizard() {
     while probe.turn().phase != TurnPhase::Action {
         tick(&mut probe, TickInput::default(), &mut ev);
     }
-    assert_eq!(probe.turn().active_wizard, Some(WizardId(0)));
+    assert_eq!(probe.turn().active_artificer, Some(ArtificerId(0)));
     for k in 0..110 {
         let side = if k < 55 {
             buttons::LEFT
@@ -186,7 +186,7 @@ fn m1_pocket_tide_frees_a_sealed_wizard() {
         };
         tick(&mut probe, input, &mut ev);
     }
-    let p = probe.wizards()[0].pos;
+    let p = probe.artificers()[0].pos;
     assert!(
         p.y >= 250 && (226..=236).contains(&p.x),
         "still boxed in: {p:?}"
@@ -200,7 +200,7 @@ fn m1_pocket_tide_frees_a_sealed_wizard() {
             break;
         }
         tick(&mut sim, TickInput::default(), &mut ev);
-        let w = sim.wizards()[0];
+        let w = sim.artificers()[0];
         if freed.is_none() && !(222..=240).contains(&w.pos.x) {
             freed = Some((sim.turn().round, w.pos, w.hp));
             break;
@@ -211,7 +211,7 @@ fn m1_pocket_tide_frees_a_sealed_wizard() {
         .iter()
         .map(|e| match e {
             SimEvent::Damage {
-                wizard: WizardId(0),
+                artificer: ArtificerId(0),
                 amount,
                 cause: DamageCause::Tide,
                 by: None,
@@ -221,7 +221,7 @@ fn m1_pocket_tide_frees_a_sealed_wizard() {
         })
         .sum();
     eprintln!("freed in round {round} at {p:?} with {hp} HP; tide damage {tide}");
-    assert!(sim.wizards()[0].alive);
+    assert!(sim.artificers()[0].alive);
     assert!(tide <= 12, "tide burned {tide} before the rescue");
 }
 
@@ -236,11 +236,11 @@ fn book(t: &Tables, name: &str) -> Spellbook {
         .expect("book exists")
 }
 
-/// The farthest a wand lands on flat ground at full power, Calm wind, best 1° aim between 5° and
-/// 85°, from a wizard standing at x = 20 (through the aim preview: up to 600 ticks).
-fn max_flat_range(t: &Arc<Tables>, wand_slots: WandRef) -> i32 {
+/// The farthest a spell lands on flat ground at full power, Calm wind, best 1° aim between 5° and
+/// 85°, from a artificer standing at x = 20 (through the aim preview: up to 600 ticks).
+fn max_flat_range(t: &Arc<Tables>, spell_slots: SpellRef) -> i32 {
     let mut b = book(t, "Ignis");
-    b.wands[1] = wand_slots;
+    b.wands[1] = spell_slots;
     let mut seat0 = init(
         t,
         level(t, vec![(20, 286), (500, 286)]),
@@ -255,12 +255,12 @@ fn max_flat_range(t: &Arc<Tables>, wand_slots: WandRef) -> i32 {
     while sim.turn().phase != TurnPhase::Action {
         tick(&mut sim, TickInput::default(), &mut ev);
     }
-    let x0 = sim.wizards()[0].pos.x;
+    let x0 = sim.artificers()[0].pos.x;
     let mut out = ShotPreview::default();
     let mut best = 0;
     for deg in 5..=85u32 {
         let aim = u16::try_from(deg * 65_536 / 360).expect("< 2^16");
-        sim.preview_shot(WizardId(0), 1, aim, 100, 600, &mut out)
+        sim.preview_shot(ArtificerId(0), 1, aim, 100, 600, &mut out)
             .expect("preview");
         if let Some(i) = out.impact
             && i.at.y >= 280
@@ -271,8 +271,8 @@ fn max_flat_range(t: &Arc<Tables>, wand_slots: WandRef) -> i32 {
     best
 }
 
-fn wand(t: &Tables, slots: &[(&str, Option<&str>)]) -> WandRef {
-    WandRef(
+fn wand(t: &Tables, slots: &[(&str, Option<&str>)]) -> SpellRef {
+    SpellRef(
         slots
             .iter()
             .map(|&(id, m)| ModuleRef {
@@ -289,7 +289,7 @@ fn wand(t: &Tables, slots: &[(&str, Option<&str>)]) -> WandRef {
     )
 }
 
-/// Neon's ruling B: a full-power lob comfortably spans ~240–320 px on flat ground (Ignis wand 3,
+/// Neon's ruling B: a full-power lob comfortably spans ~240–320 px on flat ground (Ignis spell 3,
 /// the Brimstone Mortar, and a plain flask).
 #[test]
 fn full_power_lobs_span_the_duel_distance() {

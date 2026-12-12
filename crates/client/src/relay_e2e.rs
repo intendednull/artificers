@@ -240,7 +240,7 @@ fn join_room(c: &mut Core, name: &str) {
     });
 }
 
-/// The active local seat casts wand 1 toward the nearest other wizard each turn, through the
+/// The active local seat casts spell 1 toward the nearest other artificer each turn, through the
 /// game bridge (as an LLM would). Returns once the post-match modal is open.
 fn play_turns(c: &mut Core, planned: &mut Option<Value>) {
     let s = state();

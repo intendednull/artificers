@@ -10,12 +10,12 @@
 //! ```
 //!
 //! Degrees: 0 = right, 90 = up, 180 = left (counter-clockwise, y up), quantised to 0.1°.
-//! Power: a fraction in `(0, 1]`, quantised to 1 %. Wands are numbered 1–4 as in the
+//! Power: a fraction in `(0, 1]`, quantised to 1 %. Spells are numbered 1–4 as in the
 //! observation. Coordinates are pixels, `x` right and `y` **down**, the same frame as the
-//! observation's `pos` (a wizard's hitbox centre).
+//! observation's `pos` (a artificer's hitbox centre).
 
 use serde::{Deserialize, Serialize};
-use sim::{RejectReason, Sim, TurnPhase, WizardId, validate_spellbook};
+use sim::{ArtificerId, RejectReason, Sim, TurnPhase, validate_spellbook};
 
 use crate::MatchInfo;
 
@@ -94,7 +94,7 @@ pub enum Step {
         /// Skip the cast (and pass) when an earlier movement step this turn did not arrive
         /// (blocked, partial, refused a drop, ran out of time). JSON default `true`.
         only_if_arrived: bool,
-        /// Cast even when the full-length preview impacts within the wand's blast radius of
+        /// Cast even when the full-length preview impacts within the spell's blast radius of
         /// the caster. JSON default `false`: such a cast is refused and the turn passes.
         allow_self_blast: bool,
     },
@@ -413,15 +413,20 @@ impl TurnPlan {
         Ok(())
     }
 
-    /// Game-state rules for `wizard` now: it is its `Action` phase, and every cast and swift
+    /// Game-state rules for `artificer` now: it is its `Action` phase, and every cast and swift
     /// would be accepted (cooldown).
-    pub fn check(&self, sim: &Sim, info: &MatchInfo, wizard: WizardId) -> Result<(), ActionError> {
+    pub fn check(
+        &self,
+        sim: &Sim,
+        info: &MatchInfo,
+        artificer: ArtificerId,
+    ) -> Result<(), ActionError> {
         self.check_shape()?;
         let t = sim.turn();
         if t.outcome.is_some() {
             return Err(err(None, "the match is over"));
         }
-        if t.active_wizard != Some(wizard) {
+        if t.active_artificer != Some(artificer) {
             return Err(err(None, "it is not your turn"));
         }
         if t.phase != TurnPhase::Action {
@@ -442,10 +447,10 @@ impl TurnPlan {
                     ));
                 }
                 Step::Cast { wand, .. } => {
-                    check_cast(sim, info, wizard, wand).map_err(|m| err(Some(i), m))?;
+                    check_cast(sim, info, artificer, wand).map_err(|m| err(Some(i), m))?;
                 }
                 Step::Swift { .. } => {
-                    check_swift(sim, info, wizard).map_err(|m| err(Some(i), m))?;
+                    check_swift(sim, info, artificer).map_err(|m| err(Some(i), m))?;
                 }
                 _ => {}
             }
@@ -454,13 +459,18 @@ impl TurnPlan {
     }
 }
 
-/// Would the sim accept a cast of `wand` (0-based) by `wizard` now? Mirrors the sim's checks in
+/// Would the sim accept a cast of `wand` (0-based) by `artificer` now? Mirrors the sim's checks in
 /// order; the message is phrased for an agent.
-pub fn check_cast(sim: &Sim, info: &MatchInfo, wizard: WizardId, wand: u8) -> Result<(), String> {
+pub fn check_cast(
+    sim: &Sim,
+    info: &MatchInfo,
+    artificer: ArtificerId,
+    wand: u8,
+) -> Result<(), String> {
     let w = sim
-        .wizards()
+        .artificers()
         .into_iter()
-        .find(|w| w.id == wizard)
+        .find(|w| w.id == artificer)
         .ok_or("no such wizard")?;
     if !w.alive || w.hp == 0 {
         return Err("you are knocked out".into());
@@ -474,7 +484,7 @@ pub fn check_cast(sim: &Sim, info: &MatchInfo, wizard: WizardId, wand: u8) -> Re
     if costs.get(usize::from(wand)).is_none() {
         return Err(format!("wand {} does not exist (1..=4)", wand + 1));
     }
-    if crate::aim::ShotParams::of_wand(sim.tables(), &book.wands[usize::from(wand)].0).is_none() {
+    if crate::aim::ShotParams::of_spell(sim.tables(), &book.wands[usize::from(wand)].0).is_none() {
         return Err(format!("wand {} has no delivery module", wand + 1));
     }
     let cd = w.cooldowns[usize::from(wand)];
@@ -494,31 +504,31 @@ pub fn check_cast(sim: &Sim, info: &MatchInfo, wizard: WizardId, wand: u8) -> Re
 /// How far ahead the self-blast guard and an LLM's long preview look (3 s).
 pub const LONG_PREVIEW_TICKS: u16 = 180;
 
-/// The cast's spellbook for `wizard`.
-fn book_of<'a>(sim: &'a Sim, info: &'a MatchInfo, w: &sim::WizardView) -> &'a sim::Spellbook {
+/// The cast's spellbook for `artificer`.
+fn book_of<'a>(sim: &'a Sim, info: &'a MatchInfo, w: &sim::ArtificerView) -> &'a sim::Spellbook {
     w.seat
         .and_then(|s| info.book(s))
         .unwrap_or(&sim.tables().default_spellbook)
 }
 
 /// The self-blast guard: `Some(why)` when the shot, previewed for [`LONG_PREVIEW_TICKS`] from
-/// where the caster stands now, impacts within the wand's largest blast radius (plus a wizard's
-/// height) of the caster. `None` when safe, or the wand has no blast.
+/// where the caster stands now, impacts within the spell's largest blast radius (plus a artificer's
+/// height) of the caster. `None` when safe, or the spell has no blast.
 pub fn self_blast(
     sim: &Sim,
     info: &MatchInfo,
-    wizard: WizardId,
+    artificer: ArtificerId,
     wand: u8,
     aim: i32,
     power: u8,
 ) -> Option<String> {
-    let me = sim.wizards().into_iter().find(|w| w.id == wizard)?;
+    let me = sim.artificers().into_iter().find(|w| w.id == artificer)?;
     let t = sim.tables();
     let refs = &book_of(sim, info, &me).wands.get(usize::from(wand))?.0;
-    let radius = i32::from(sim::wand_blast_radius(t, refs)?);
+    let radius = i32::from(sim::spell_blast_radius(t, refs)?);
     let mut p = sim::ShotPreview::default();
     sim.preview_shot(
-        wizard,
+        artificer,
         wand,
         crate::angle_from_decideg(aim),
         power,
@@ -538,11 +548,11 @@ pub fn self_blast(
     })
 }
 
-/// The swift utility's name for `wizard` (for step reports).
-pub fn swift_name(sim: &Sim, info: &MatchInfo, wizard: WizardId) -> String {
-    sim.wizards()
+/// The swift utility's name for `artificer` (for step reports).
+pub fn swift_name(sim: &Sim, info: &MatchInfo, artificer: ArtificerId) -> String {
+    sim.artificers()
         .into_iter()
-        .find(|w| w.id == wizard)
+        .find(|w| w.id == artificer)
         .and_then(|w| {
             let i = usize::from(book_of(sim, info, &w).swift.0);
             sim.tables().utilities.get(i).map(|u| u.id.clone())
@@ -552,11 +562,11 @@ pub fn swift_name(sim: &Sim, info: &MatchInfo, wizard: WizardId) -> String {
 
 /// Would the swift utility be worth sending? Checks what the observation knows (used this turn,
 /// cooldown).
-pub fn check_swift(sim: &Sim, _info: &MatchInfo, wizard: WizardId) -> Result<(), String> {
+pub fn check_swift(sim: &Sim, _info: &MatchInfo, artificer: ArtificerId) -> Result<(), String> {
     let w = sim
-        .wizards()
+        .artificers()
         .into_iter()
-        .find(|w| w.id == wizard)
+        .find(|w| w.id == artificer)
         .ok_or("no such wizard")?;
     if sim.turn().swift_used {
         return Err("the swift utility was already used this turn".into());
@@ -574,7 +584,7 @@ pub fn check_swift(sim: &Sim, _info: &MatchInfo, wizard: WizardId) -> Result<(),
 pub fn reject_text(r: RejectReason) -> String {
     match r {
         RejectReason::NotInteractive => "not your input phase".into(),
-        RejectReason::BadWand => "that wand cannot be cast".into(),
+        RejectReason::BadSpell => "that wand cannot be cast".into(),
         RejectReason::BadPower => "power out of range".into(),
         RejectReason::OnCooldown { turns } => format!("on cooldown for {turns} more turn(s)"),
         RejectReason::SwiftAlreadyUsed => "swift already used this turn".into(),

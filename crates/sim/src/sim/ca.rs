@@ -61,12 +61,12 @@ const SALT_SPAWN: u64 = 0x5350_4157_4E00_0000;
 const SALT_BURN: u64 = 0x4255_524E_0000_0000;
 const SALT_BLAST: u64 = 0x424C_4153_5400_0000;
 
-/// A queued grid effect (tech §2.6 step 4). `Warp` and `Polymorph` act on wizards (A3) and are
+/// A queued grid effect (tech §2.6 step 4). `Warp` and `Polymorph` act on artificers (A3) and are
 /// not queued by the automaton; `FlashFill` is queued as an `Explode` until its gas materials
 /// land (Phase 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Effect {
-    /// `impulse_pct` scales the knockback to wizards and bodies (a cast's `ImpulsePct`),
+    /// `impulse_pct` scales the knockback to artificers and bodies (a cast's `ImpulsePct`),
     /// `crater_pct` the crater radius (`CraterPct`).
     Explode {
         x: u16,
@@ -673,7 +673,7 @@ impl Sim {
                     self.enqueue(Effect::Conduct { x: nx, y: ny });
                 }
             }
-            // Wizard effects (A3).
+            // Artificer effects (A3).
             Some(ReactionEffect::Conduct | ReactionEffect::Warp | ReactionEffect::Polymorph)
             | None => {}
         }

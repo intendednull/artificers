@@ -1387,14 +1387,14 @@ fn slug(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::{ModuleRef, Spellbook, UtilityId, WandRef};
+    use sim::{ModuleRef, SpellRef, Spellbook, UtilityId};
 
     #[test]
     fn invalid_stored_spellbook_falls_back_to_default() {
         let cat = Arc::new(Catalog::stub());
         // Module index 5 is `heavy_payload` (3 pts), index 1 is `lobbed_bomb` (3 pts) -> 6 pts
-        // (1-turn CD). Four 6-pt wands total 24 <= 28, but fail `NoZeroCdWand`.
-        let heavy_wand = WandRef(vec![
+        // (1-turn CD). Four 6-pt spells total 24 <= 28, but fail `NoZeroCdSpell`.
+        let heavy_spell = SpellRef(vec![
             ModuleRef {
                 module: 5,
                 material: None,
@@ -1407,16 +1407,16 @@ mod tests {
         let invalid_book = Spellbook {
             name: "Legacy No-Zero-CD".into(),
             wands: [
-                heavy_wand.clone(),
-                heavy_wand.clone(),
-                heavy_wand.clone(),
-                heavy_wand,
+                heavy_spell.clone(),
+                heavy_spell.clone(),
+                heavy_spell.clone(),
+                heavy_spell,
             ],
             swift: UtilityId(0),
         };
         assert_eq!(
             sim::validate_spellbook(&cat.tables, &invalid_book).unwrap_err(),
-            vec![sim::SpellbookError::NoZeroCdWand]
+            vec![sim::SpellbookError::NoZeroCdSpell]
         );
         let bytes = proto::encode(&invalid_book);
         let mut model = UiModel::new(cat.clone(), 42);

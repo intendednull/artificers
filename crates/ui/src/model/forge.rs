@@ -2,7 +2,7 @@
 //! library, budget meters, the live testbox and share codes. Validation is `validate_spellbook`.
 
 use sim::tables::ModuleKind;
-use sim::{ModuleRef, Spellbook, SpellbookError, WAND_MAX_MODULES, WAND_MAX_PTS};
+use sim::{ModuleRef, SPELL_MAX_MODULES, SPELL_MAX_PTS, Spellbook, SpellbookError};
 
 use super::{DocKind, Modal, NodeExt, Screen, UiModel, View, slug};
 use crate::docs;
@@ -52,8 +52,8 @@ impl Default for ForgeState {
     }
 }
 
-/// Derived per-wand numbers for the readout (`sim::wand_cooldown` turns `pts` into cooldown).
-fn wand_numbers(m: &UiModel, book: &Spellbook, w: usize) -> (u16, u8) {
+/// Derived per-spell numbers for the readout (`sim::spell_cooldown` turns `pts` into cooldown).
+fn spell_numbers(m: &UiModel, book: &Spellbook, w: usize) -> (u16, u8) {
     let mods = book.wands.get(w).map_or(&[][..], |x| &x.0[..]);
     let mut pts = 0u16;
     let mut triggers = 0u8;
@@ -68,15 +68,15 @@ fn wand_numbers(m: &UiModel, book: &Spellbook, w: usize) -> (u16, u8) {
     (pts, triggers)
 }
 
-/// The `err.forge.*` id and message for one validation error, and the wand it belongs to
+/// The `err.forge.*` id and message for one validation error, and the spell it belongs to
 /// (`None` = whole book).
 fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
     use SpellbookError as E;
     match *e {
-        E::WandOverBudget { wand, pts } => (
+        E::SpellOverBudget { wand, pts } => (
             Some(wand),
             ids::ERR_FORGE_WAND_OVER_BUDGET,
-            format!("Wand {} is {pts} / {WAND_MAX_PTS} points", wand + 1),
+            format!("Wand {} is {pts} / {SPELL_MAX_PTS} points", wand + 1),
         ),
         E::BookOverBudget { pts } => (
             None,
@@ -122,7 +122,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_FORGE_BAD_ORDER,
             "Unknown swift utility".to_owned(),
         ),
-        E::NoZeroCdWand => (
+        E::NoZeroCdSpell => (
             None,
             ids::ERR_FORGE_NO_ZERO_CD,
             "At least one wand must be 4 points or fewer (0-turn cooldown)".to_owned(),
@@ -264,7 +264,7 @@ impl UiModel {
         let wand = &mut self.edit_book().wands[w].0;
         let r = ModuleRef { module, material };
         let idx = match at {
-            Some(i) if i < wand.len() && wand.len() >= WAND_MAX_MODULES => {
+            Some(i) if i < wand.len() && wand.len() >= SPELL_MAX_MODULES => {
                 wand[i] = r;
                 i
             }
@@ -272,7 +272,7 @@ impl UiModel {
                 wand.insert(i, r);
                 i
             }
-            _ if wand.len() < WAND_MAX_MODULES => {
+            _ if wand.len() < SPELL_MAX_MODULES => {
                 wand.push(r);
                 wand.len() - 1
             }
@@ -468,7 +468,7 @@ impl UiModel {
         })]
     }
 
-    /// `err.forge.*` nodes for the active book and wand.
+    /// `err.forge.*` nodes for the active book and spell.
     pub(super) fn forge_errors(&self, v: &mut View) {
         let book = self.active_book();
         if let Err(errs) = sim::validate_spellbook(&self.cat.tables, &book) {
@@ -487,7 +487,7 @@ impl UiModel {
         let errs = sim::validate_spellbook(&self.cat.tables, &book)
             .err()
             .unwrap_or_default();
-        let wand_bad = |w: u8| errs.iter().any(|e| err_for(e).0 == Some(w));
+        let spell_bad = |w: u8| errs.iter().any(|e| err_for(e).0 == Some(w));
         for i in 0..self.cat.presets.len().min(6) {
             v.fam(
                 ids::TAB_FORGE_PRESET,
@@ -517,7 +517,7 @@ impl UiModel {
                 usize::from(w),
                 UiNode::new(Role::Tab, format!("Wand {}", w + 1))
                     .sel(f.wand == w)
-                    .err(wand_bad(w).then(|| "invalid".to_owned())),
+                    .err(spell_bad(w).then(|| "invalid".to_owned())),
             );
         }
         let util_name = self
@@ -544,7 +544,7 @@ impl UiModel {
             }
         }
         let wand = &book.wands[usize::from(f.wand.min(3))].0;
-        for s in 0..WAND_MAX_MODULES {
+        for s in 0..SPELL_MAX_MODULES {
             let r = wand.get(s);
             let label = r
                 .and_then(|r| self.cat.tables.modules.get(usize::from(r.module)))
@@ -575,8 +575,8 @@ impl UiModel {
                 UiNode::new(Role::Tab, *name).sel(usize::from(f.filter) == i),
             );
         }
-        let (wpts, _) = wand_numbers(self, &book, usize::from(f.wand));
-        let full = wand.len() >= WAND_MAX_MODULES;
+        let (wpts, _) = spell_numbers(self, &book, usize::from(f.wand));
+        let full = wand.len() >= SPELL_MAX_MODULES;
         for m in &self.cat.tables.modules {
             let cat_ok = matches!(
                 (f.filter, m.kind),
@@ -588,7 +588,7 @@ impl UiModel {
             if !cat_ok {
                 continue;
             }
-            let over = wpts + u16::from(m.pts) > WAND_MAX_PTS;
+            let over = wpts + u16::from(m.pts) > SPELL_MAX_PTS;
             v.named(
                 ids::CARD_FORGE_MODULE,
                 &slug(&m.id),
@@ -611,13 +611,13 @@ impl UiModel {
                 UiNode::new(Role::Select, "Bound Material").val(cur),
             );
         }
-        let book_pts: u16 = (0..4).map(|w| wand_numbers(self, &book, w).0).sum();
-        let (pts, triggers) = wand_numbers(self, &book, usize::from(f.wand));
+        let book_pts: u16 = (0..4).map(|w| spell_numbers(self, &book, w).0).sum();
+        let (pts, triggers) = spell_numbers(self, &book, usize::from(f.wand));
         v.put(
             ids::METER_FORGE_WAND_BUDGET,
             UiNode::new(Role::Meter, "Wand Complexity")
-                .val(format!("{pts} / {WAND_MAX_PTS}"))
-                .err((pts > WAND_MAX_PTS).then(|| "over budget".to_owned())),
+                .val(format!("{pts} / {SPELL_MAX_PTS}"))
+                .err((pts > SPELL_MAX_PTS).then(|| "over budget".to_owned())),
         );
         v.put(
             ids::METER_FORGE_BOOK_BUDGET,
@@ -629,11 +629,11 @@ impl UiModel {
             ids::READOUT_FORGE_WAND_STATS,
             UiNode::new(Role::Readout, "Wand Stats").val(format!(
                 "cooldown {} · trigger depth {triggers}",
-                sim::wand_cooldown(pts)
+                sim::spell_cooldown(pts)
             )),
         );
         self.forge_errors(v);
-        let mut tb = UiNode::new(Role::Canvas, "Testbox 160×120").on(!wand_bad(f.wand));
+        let mut tb = UiNode::new(Role::Canvas, "Testbox 160×120").on(!spell_bad(f.wand));
         if let Some(r) = &f.testbox_readout {
             tb = tb.val(r.clone());
         }

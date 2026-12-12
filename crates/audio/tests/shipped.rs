@@ -157,7 +157,7 @@ fn swift_cast_triggers_dedicated_swift_cast_patch() {
     d.sim_tick(
         &TickStats::default(),
         &[SimEvent::SwiftCast {
-            wizard: sim::WizardId(0),
+            artificer: sim::ArtificerId(0),
             utility: 0,
         }],
     );

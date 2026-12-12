@@ -102,7 +102,7 @@ fn observations_are_deterministic_and_within_targets() {
 #[test]
 fn downsampling_keeps_a_single_hazard_cell() {
     let (sim, _) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
-    let w = sim.wizards();
+    let w = sim.artificers();
     let m = agent::obs::glyph_map(&sim, &w, sim::Px { x: 0, y: 0 }, 8, 64, 36);
     // The full-resolution map of the same area has every glyph the coarse one has.
     let fine = agent::obs::glyph_map(&sim, &w, sim::Px { x: 0, y: 0 }, 1, 512, 288);
@@ -124,7 +124,7 @@ fn downsampling_keeps_a_single_hazard_cell() {
 
 fn run_plan(sim: &mut Sim, info: &MatchInfo, plan: &TurnPlan) -> Controller {
     let seat = sim.turn().active_seat.expect("seat");
-    plan.check(sim, info, sim.turn().active_wizard.expect("w"))
+    plan.check(sim, info, sim.turn().active_artificer.expect("w"))
         .expect("plan is legal");
     let mut ctl = Controller::new(seat);
     ctl.set_plan(sim, plan);
@@ -150,13 +150,17 @@ fn run_plan(sim: &mut Sim, info: &MatchInfo, plan: &TurnPlan) -> Controller {
     ctl
 }
 
-/// Movement steps report where they ended; a walk moves the wizard; the plan passes when it
+/// Movement steps report where they ended; a walk moves the artificer; the plan passes when it
 /// runs out; a cast then retreats.
 #[test]
 fn controllers_run_movement_and_casts() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
-    let me = sim.turn().active_wizard.expect("w");
-    let start = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+    let me = sim.turn().active_artificer.expect("w");
+    let start = sim
+        .artificers()
+        .into_iter()
+        .find(|w| w.id == me)
+        .expect("me");
     let room = agent::world::walk_room(&sim, &start, 1, 64)
         .max(agent::world::walk_room(&sim, &start, -1, 64));
     assert!(room > 4, "spawn has walking room");
@@ -197,8 +201,8 @@ fn controllers_run_movement_and_casts() {
 #[test]
 fn illegal_casts_are_reported_not_sent() {
     let (mut sim, info) = duel("gallows_bridges", 7, sim::WindPreset::Calm);
-    let me = sim.turn().active_wizard.expect("w");
-    // Q4-1: Brimstone Mortar (wand 3, 9 pts -> 3 CD) starts on cd 1 on turn 1; advance one round
+    let me = sim.turn().active_artificer.expect("w");
+    // Q4-1: Brimstone Mortar (spell 3, 9 pts -> 3 CD) starts on cd 1 on turn 1; advance one round
     // so it is ready to test the self-blast guard and its full 3-turn post-cast cooldown.
     for _ in 0..2 {
         run_plan(
@@ -210,7 +214,7 @@ fn illegal_casts_are_reported_not_sent() {
         );
         to_action(&mut sim);
     }
-    assert_eq!(sim.turn().active_wizard, Some(me));
+    assert_eq!(sim.turn().active_artificer, Some(me));
     let mortar = TurnPlan::from_json(
         r#"[{"cast": {"wand": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
@@ -238,7 +242,7 @@ fn illegal_casts_are_reported_not_sent() {
     for _ in 0..2 {
         // Skip the other seat's turn by passing.
         to_action(&mut sim);
-        if sim.turn().active_wizard == Some(me) {
+        if sim.turn().active_artificer == Some(me) {
             break;
         }
         run_plan(
@@ -249,7 +253,7 @@ fn illegal_casts_are_reported_not_sent() {
             },
         );
     }
-    assert_eq!(sim.turn().active_wizard, Some(me));
+    assert_eq!(sim.turn().active_artificer, Some(me));
     let e = mortar.check(&sim, &info, me).expect_err("on cooldown");
     assert!(e.message.contains("wand 3 is on cooldown for"), "{e}");
     // Run anyway (bypassing check): reported, not sent; then the plan passes.
@@ -273,7 +277,7 @@ fn illegal_casts_are_reported_not_sent() {
 #[test]
 fn hud_arc_is_the_sims_preview_capped_at_0_6_s() {
     let (sim, _) = duel("drowned_apothecary", 7, sim::WindPreset::Gusty);
-    let me = sim.turn().active_wizard.expect("w");
+    let me = sim.turn().active_artificer.expect("w");
     let mut out = sim::ShotPreview::default();
     let mut long = sim::ShotPreview::default();
     for wand in 0..4u8 {
@@ -286,19 +290,19 @@ fn hud_arc_is_the_sims_preview_capped_at_0_6_s() {
             assert_eq!(out.path[..], long.path[..out.path.len()], "wand {wand}");
         }
     }
-    use sim::RejectReason::{BadPower, BadTarget, BadWand};
+    use sim::RejectReason::{BadPower, BadSpell, BadTarget};
     let mut call = |w, wand, power| agent::aim::hud_arc(&sim, w, wand, 0, power, &mut out);
-    assert_eq!(call(sim::WizardId(9), 0, 50), Err(BadTarget));
-    assert_eq!(call(me, 4, 50), Err(BadWand));
+    assert_eq!(call(sim::ArtificerId(9), 0, 50), Err(BadTarget));
+    assert_eq!(call(me, 4, 50), Err(BadSpell));
     assert_eq!(call(me, 0, 0), Err(BadPower));
 }
 
-/// Regression (seat-0 bug): every retreat policy, cast from each wizard's spawn on both maps,
-/// never carries its own wizard off the grid. W1's spawns sit near the left edge; `flee` used to
+/// Regression (seat-0 bug): every retreat policy, cast from each artificer's spawn on both maps,
+/// never carries its own artificer off the grid. W1's spawns sit near the left edge; `flee` used to
 /// hop the border wall and drift out (a ring-out in every Tactical verification replay, so the
 /// bot passed every turn as seat 0).
 #[test]
-fn retreats_never_ring_out_their_own_wizard() {
+fn retreats_never_ring_out_their_own_artificer() {
     let policies = ["flee", "left", "right", "hover_left", "hover_right", "stay"];
     for map in ["drowned_apothecary", "gallows_bridges"] {
         for seed in 0..4u64 {
@@ -316,9 +320,9 @@ fn retreats_never_ring_out_their_own_wizard() {
             to_action(&mut s1);
             sims.push(s1);
             for base in &sims {
-                let me = base.turn().active_wizard.expect("w");
+                let me = base.turn().active_artificer.expect("w");
                 let x = base
-                    .wizards()
+                    .artificers()
                     .into_iter()
                     .find(|w| w.id == me)
                     .expect("me")
@@ -332,7 +336,11 @@ fn retreats_never_ring_out_their_own_wizard() {
                     ))
                     .expect("parses");
                     run_plan(&mut sim, &info, &plan);
-                    let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+                    let w = sim
+                        .artificers()
+                        .into_iter()
+                        .find(|w| w.id == me)
+                        .expect("me");
                     let (gw, _) = sim.size();
                     // QA2 N1: a retreat is a short hop, not a trip across the map.
                     assert!(
@@ -358,8 +366,12 @@ fn retreats_never_ring_out_their_own_wizard() {
 fn casts_wait_for_arrival_unless_told_otherwise() {
     for (flag, casts) in [("", false), (r#", "only_if_arrived": false"#, true)] {
         let (mut sim, info) = duel("gallows_bridges", 7, sim::WindPreset::Calm);
-        let me = sim.turn().active_wizard.expect("w");
-        let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+        let me = sim.turn().active_artificer.expect("w");
+        let w = sim
+            .artificers()
+            .into_iter()
+            .find(|w| w.id == me)
+            .expect("me");
         let (mw, _) = sim.size();
         // Far across the map with one tick to get there: never arrives.
         let x = if w.pos.x < i32::from(mw) / 2 {
@@ -420,7 +432,7 @@ fn hover_reports_partial_and_displacement() {
 fn rehearsal_matches_the_real_movement() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
     let seat = sim.turn().active_seat.expect("seat");
-    let me = sim.turn().active_wizard.expect("w");
+    let me = sim.turn().active_artificer.expect("w");
     let plan = TurnPlan::from_json(
         r#"[{"hover": {"dir": "up", "ticks": 20}}, {"wait": {"ticks": 40}}, {"cast": {"wand": 1, "aim_deg": 45, "power": 0.6, "allow_self_blast": true}}]"#,
     )
@@ -431,7 +443,7 @@ fn rehearsal_matches_the_real_movement() {
     assert_eq!(real.reports()[1].ended_at, r.reports[1].ended_at);
     let at = r
         .sim
-        .wizards()
+        .artificers()
         .into_iter()
         .find(|w| w.id == me)
         .expect("me")
@@ -466,8 +478,12 @@ fn rehearsed_cast_position_is_the_real_one() {
             to_action(&mut s1);
             for base in [&sim0, &s1] {
                 let seat = base.turn().active_seat.expect("seat");
-                let me = base.turn().active_wizard.expect("w");
-                let w0 = base.wizards().into_iter().find(|w| w.id == me).expect("me");
+                let me = base.turn().active_artificer.expect("w");
+                let w0 = base
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.id == me)
+                    .expect("me");
                 for p in plans {
                     let moves = p
                         .replace("DXM60", &(w0.pos.x - 60).to_string())
@@ -481,7 +497,7 @@ fn rehearsed_cast_position_is_the_real_one() {
                     let r = agent::rehearse(base, &info, seat, &plan.steps).expect("action phase");
                     let at = r
                         .sim
-                        .wizards()
+                        .artificers()
                         .into_iter()
                         .find(|w| w.id == me)
                         .expect("me");
@@ -511,8 +527,12 @@ fn rehearsed_cast_position_is_the_real_one() {
 fn retreat_to_holds_its_target() {
     for (dx, dy, midair) in [(16, 0, false), (8, 0, false), (12, -30, true)] {
         let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
-        let me = sim.turn().active_wizard.expect("w");
-        let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+        let me = sim.turn().active_artificer.expect("w");
+        let w = sim
+            .artificers()
+            .into_iter()
+            .find(|w| w.id == me)
+            .expect("me");
         // Towards the middle of the map, along the spawn platform.
         let inward = if w.pos.x < i32::from(sim.size().0) / 2 {
             1
@@ -525,7 +545,11 @@ fn retreat_to_holds_its_target() {
         ))
         .expect("parses");
         let ctl = run_plan(&mut sim, &info, &plan);
-        let end = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+        let end = sim
+            .artificers()
+            .into_iter()
+            .find(|w| w.id == me)
+            .expect("me");
         let note = ctl.reports()[0].note.clone().unwrap_or_default();
         assert_eq!(note.contains("mid-air"), midair, "{note}");
         assert!(
@@ -545,7 +569,7 @@ fn retreat_to_holds_its_target() {
 }
 
 /// The local map's reported top-left is a rendered pixel (clamped to the grid), and the skyline
-/// only lists surfaces a wizard could stand on.
+/// only lists surfaces a artificer could stand on.
 #[test]
 fn local_origin_is_clamped_and_skyline_is_standable() {
     for map in ["drowned_apothecary", "gallows_bridges"] {
@@ -561,14 +585,17 @@ fn local_origin_is_clamped_and_skyline_is_standable() {
             );
             assert!(l.origin[0] + 96 <= i32::from(w) && l.origin[1] + 64 <= i32::from(h));
             for y in o.skyline.expect("skyline") {
-                assert!(y == i32::from(h) || y >= sim::WIZARD_H as i32, "{map}: {y}");
+                assert!(
+                    y == i32::from(h) || y >= sim::ARTIFICER_H as i32,
+                    "{map}: {y}"
+                );
             }
             assert!(o.g_px_per_tick2 > 0.1 && o.g_px_per_tick2 < 0.3);
         }
     }
 }
 
-/// Neon's P3b danger rule: hot terrain within 8 px of the hitbox (or HP ≤ 25 %) puts a wizard in
+/// Neon's P3b danger rule: hot terrain within 8 px of the hitbox (or HP ≤ 25 %) puts a artificer in
 /// danger; the observation says why.
 #[test]
 fn danger_flags_hot_terrain_within_eight_px() {
@@ -582,10 +609,10 @@ fn danger_flags_hot_terrain_within_eight_px() {
     let put = |init: &mut sim::MatchInit, x: usize, y: usize| {
         init.level.cells[y * 512 + x] = lava;
     };
-    put(&mut init, 103 + 7, 280); // 7 px right of wizard 0's hitbox
-    put(&mut init, 403 + DANGER_PX as usize + 1, 280); // 9 px right of wizard 1's
+    put(&mut init, 103 + 7, 280); // 7 px right of artificer 0's hitbox
+    put(&mut init, 403 + DANGER_PX as usize + 1, 280); // 9 px right of artificer 1's
     let sim = Sim::new(t, &init).expect("sim");
-    let wz = sim.wizards();
+    let wz = sim.artificers();
     assert_eq!(
         danger(&sim, &wz[0]),
         Some(Danger::Hot {
@@ -597,14 +624,14 @@ fn danger_flags_hot_terrain_within_eight_px() {
     assert_eq!(danger(&sim, &wz[1]), None);
     let info = MatchInfo::from_init(&init);
     let obs = observe(&sim, &info, SeatId(0), Detail::Brief, &[]);
-    assert_eq!(obs.wizards[0].danger.as_deref(), Some("Lava 7 px"));
-    assert_eq!(obs.wizards[1].danger, None);
+    assert_eq!(obs.artificers[0].danger.as_deref(), Some("Lava 7 px"));
+    assert_eq!(obs.artificers[1].danger, None);
 }
 
 /// QA3 R4: observation's `blast_radius` matches the real detonation radius from the sim
 /// (`heavy_mortar` + `lobbed_bomb` = 14, not the unscaled 11).
 #[test]
-fn wand_blast_radius_matches_sim_explosion_radius() {
+fn spell_blast_radius_matches_sim_explosion_radius() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
     // Q4-1: advance one round so the 3-CD Brimstone Mortar is off its turn-1 cooldown.
     for _ in 0..2 {
@@ -619,13 +646,13 @@ fn wand_blast_radius_matches_sim_explosion_radius() {
     }
     let seat = sim.turn().active_seat.expect("seat");
     let obs = observe(&sim, &info, seat, Detail::Brief, &[]);
-    let wand3 = obs.wands.iter().find(|w| w.slot == 3).expect("wand 3");
+    let spell3 = obs.spells.iter().find(|w| w.slot == 3).expect("wand 3");
     assert_eq!(
-        wand3.blast_radius,
+        spell3.blast_radius,
         Some(14),
         "heavy_mortar + lobbed_bomb scales r11 * 135% -> r14"
     );
-    // Fire wand 3 and confirm the sim emits Explosion { radius: 14 }.
+    // Fire spell 3 and confirm the sim emits Explosion { radius: 14 }.
     let mut ctl = Controller::new(seat);
     let plan = TurnPlan::from_json(
         r#"[{"cast": {"wand": 3, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
@@ -653,7 +680,7 @@ fn wand_blast_radius_matches_sim_explosion_radius() {
             break;
         }
     }
-    assert_eq!(explosion_r, wand3.blast_radius);
+    assert_eq!(explosion_r, spell3.blast_radius);
 }
 
 /// QA3 R3: `retreat {"to": [x, y]}` targeting a coordinate inside solid ground searches up to
@@ -662,8 +689,12 @@ fn wand_blast_radius_matches_sim_explosion_radius() {
 #[test]
 fn retreat_to_inside_solid_terrain_snaps_up_to_surface() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
-    let me = sim.turn().active_wizard.expect("w");
-    let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+    let me = sim.turn().active_artificer.expect("w");
+    let w = sim
+        .artificers()
+        .into_iter()
+        .find(|w| w.id == me)
+        .expect("me");
     // 6 px down from standing centre puts the hitbox inside the solid floor under the deck.
     let (tx, ty) = (w.pos.x, w.pos.y + 6);
     let plan = TurnPlan::from_json(&format!(
@@ -680,7 +711,11 @@ fn retreat_to_inside_solid_terrain_snaps_up_to_surface() {
         !note.contains("mid-air"),
         "buried target must not say mid-air: {note:?}"
     );
-    let end = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+    let end = sim
+        .artificers()
+        .into_iter()
+        .find(|w| w.id == me)
+        .expect("me");
     assert!(
         (end.pos.y - w.pos.y).abs() <= 4 && end.grounded,
         "should stay on upper surface near y={}, got {:?}",
@@ -695,7 +730,7 @@ fn retreat_to_inside_solid_terrain_snaps_up_to_surface() {
 fn move_to_across_gap_lands_grounded_and_safe() {
     let (mut sim, info) = duel("drowned_apothecary", 11, sim::WindPreset::Calm);
     // Advance to W1's turn if W2 goes first.
-    if sim.turn().active_wizard != Some(sim::WizardId(0)) {
+    if sim.turn().active_artificer != Some(sim::ArtificerId(0)) {
         run_plan(
             &mut sim,
             &info,
@@ -705,8 +740,13 @@ fn move_to_across_gap_lands_grounded_and_safe() {
         );
         to_action(&mut sim);
     }
-    let me = sim.turn().active_wizard.expect("w");
-    let hp0 = sim.wizards().into_iter().find(|w| w.id == me).unwrap().hp;
+    let me = sim.turn().active_artificer.expect("w");
+    let hp0 = sim
+        .artificers()
+        .into_iter()
+        .find(|w| w.id == me)
+        .unwrap()
+        .hp;
     let plan = TurnPlan::from_json(
         r#"[{"move_to": {"x": 240, "y": 160, "max_ticks": 240}},
             {"cast": {"wand": 1, "aim_deg": 45, "power": 0.5, "retreat": "stay", "allow_self_blast": true}}]"#,
@@ -715,7 +755,7 @@ fn move_to_across_gap_lands_grounded_and_safe() {
     let r = agent::rehearse(&sim, &info, sim.turn().active_seat.unwrap(), &plan.steps)
         .expect("rehearse");
     assert!(r.reports[0].ok, "move_to should succeed: {:?}", r.reports);
-    let at_cast = r.sim.wizards().into_iter().find(|w| w.id == me).unwrap();
+    let at_cast = r.sim.artificers().into_iter().find(|w| w.id == me).unwrap();
     assert!(
         at_cast.grounded,
         "move_to ok must end grounded, ended at {:?} vy {}",
@@ -728,7 +768,7 @@ fn move_to_across_gap_lands_grounded_and_safe() {
     );
     let ctl = run_plan(&mut sim, &info, &plan);
     assert!(ctl.reports()[0].ok, "{:?}", ctl.reports());
-    let after = sim.wizards().into_iter().find(|w| w.id == me).unwrap();
+    let after = sim.artificers().into_iter().find(|w| w.id == me).unwrap();
     assert_eq!(
         after.hp, hp0,
         "no fall damage after move_to ok + cast (hp {hp0} -> {})",
@@ -741,7 +781,7 @@ fn move_to_across_gap_lands_grounded_and_safe() {
 #[test]
 fn move_to_honours_vertical_tolerance_and_returns_partial_on_roof() {
     let (mut sim, info) = duel("gallows_bridges", 12, sim::WindPreset::Calm);
-    let me = sim.turn().active_wizard.expect("w");
+    let me = sim.turn().active_artificer.expect("w");
     let plan =
         TurnPlan::from_json(r#"[{"move_to": {"x": 248, "y": 118, "max_ticks": 240}}, "end_turn"]"#)
             .expect("parses");
@@ -755,7 +795,7 @@ fn move_to_honours_vertical_tolerance_and_returns_partial_on_roof() {
             r.ended_at
         );
     } else {
-        let w = sim.wizards().into_iter().find(|w| w.id == me).unwrap();
+        let w = sim.artificers().into_iter().find(|w| w.id == me).unwrap();
         assert!(r.ok && w.grounded, "{r:?}");
     }
 }

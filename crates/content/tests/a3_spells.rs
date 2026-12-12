@@ -1,4 +1,4 @@
-//! A3 scenarios on the **shipped** content: every Ignis, Volta and Vial wand fires and does
+//! A3 scenarios on the **shipped** content: every Ignis, Volta and Vial spell fires and does
 //! what CD §3.4's signature play needs; the Phase 1 swift utilities; the other deliveries and
 //! behaviour modifiers; statuses; and the aim preview against real flight.
 //!
@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use sim::tables::{DeliveryKind, ModuleKind, StatusKind};
 use sim::{
-    Act, CellFlags, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef, Needs,
-    SandboxOp, SeatInit, ShotPreview, Sim, SimEvent, Spellbook, Tables, TeamId, TickInput,
-    TombstoneMask, UtilityId, WandRef, WizardId,
+    Act, ArtificerId, CellFlags, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode,
+    ModuleRef, Needs, SandboxOp, SeatInit, ShotPreview, Sim, SimEvent, SpellRef, Spellbook, Tables,
+    TeamId, TickInput, TombstoneMask, UtilityId,
 };
 
 const W: u16 = 512;
@@ -56,10 +56,10 @@ fn utility(t: &Tables, id: &str) -> UtilityId {
     UtilityId(u8::try_from(i).expect("< 256"))
 }
 
-/// A custom book: four wands of `(module id, material name)` slots.
+/// A custom book: four spells of `(module id, material name)` slots.
 fn custom(t: &Tables, wands: [&[(&str, Option<&str>)]; 4], swift: &str) -> Spellbook {
     let w = |slots: &[(&str, Option<&str>)]| {
-        WandRef(
+        SpellRef(
             slots
                 .iter()
                 .map(|&(id, m)| ModuleRef {
@@ -98,7 +98,7 @@ fn fill(t: &Tables, lv: &mut Level, x0: u16, y0: u16, x1: u16, y1: u16, name: &s
     }
 }
 
-/// A sandbox lab: seat 0's wizard (id 0) holds `book`; no cooldowns.
+/// A sandbox lab: seat 0's artificer (id 0) holds `book`; no cooldowns.
 struct Lab {
     t: Arc<Tables>,
     sim: Sim,
@@ -117,7 +117,7 @@ impl Lab {
             level: lv,
             seats: vec![SeatInit {
                 team: TeamId(0),
-                wizards: 1,
+                artificers: 1,
                 spellbook: book,
                 tombstone: TombstoneMask::SOLID,
             }],
@@ -164,10 +164,10 @@ impl Lab {
         }
     }
 
-    fn dummy(&mut self, x: u16) -> WizardId {
-        let before = self.sim.wizards().len();
+    fn dummy(&mut self, x: u16) -> ArtificerId {
+        let before = self.sim.artificers().len();
         self.act(Act::Sandbox(SandboxOp::SpawnDummy { x, y: H - 2 }));
-        let id = self.sim.wizards()[before].id;
+        let id = self.sim.artificers()[before].id;
         self.run(20);
         id
     }
@@ -195,24 +195,24 @@ impl Lab {
             .count()
     }
 
-    fn wiz(&self, id: WizardId) -> sim::WizardView {
+    fn wiz(&self, id: ArtificerId) -> sim::ArtificerView {
         self.sim
-            .wizards()
+            .artificers()
             .into_iter()
             .find(|w| w.id == id)
             .expect("wizard")
     }
 
-    fn damage_to(&self, id: WizardId, kind: DamageKind) -> u32 {
+    fn damage_to(&self, id: ArtificerId, kind: DamageKind) -> u32 {
         self.ev
             .iter()
             .map(|e| match e {
                 SimEvent::Damage {
-                    wizard,
+                    artificer,
                     amount,
                     kind: k,
                     ..
-                } if *wizard == id && *k == kind => u32::from(*amount),
+                } if *artificer == id && *k == kind => u32::from(*amount),
                 _ => 0,
             })
             .sum()
@@ -236,9 +236,9 @@ impl Lab {
     }
 }
 
-const ME: WizardId = WizardId(0);
+const ME: ArtificerId = ArtificerId(0);
 
-fn root_kind(t: &Tables, w: &WandRef) -> DeliveryKind {
+fn root_kind(t: &Tables, w: &SpellRef) -> DeliveryKind {
     w.0.iter()
         .find_map(|m| match t.modules[usize::from(m.module)].kind {
             ModuleKind::Delivery(k) => Some(k),
@@ -375,7 +375,7 @@ fn volta_rainmaker_scatters_three_flasks_of_water() {
 
 /// Two Wet dummies in a pool: the arc hits the first, doubles on Wet, and jumps to the second.
 #[test]
-fn volta_chain_bolt_shocks_and_chains_through_wet_wizards() {
+fn volta_chain_bolt_shocks_and_chains_through_wet_artificers() {
     let t = tables();
     let mut lv = level(&t);
     fill(&t, &mut lv, 135, 281, 135, H - 2, "Bedrock");
@@ -723,7 +723,7 @@ fn trigger_chains_are_at_most_three_casts_and_bounded() {
 
 /// Oiled + a spark bolt = Inferno: the bolt's 12 plus a 12 burst doubled by Oiled.
 #[test]
-fn oiled_wizard_hit_by_a_spark_bursts_into_inferno() {
+fn oiled_artificer_hit_by_a_spark_bursts_into_inferno() {
     let t = tables();
     let mut lv = level(&t);
     fill(&t, &mut lv, 190, 284, 190, H - 2, "Bedrock");
@@ -747,7 +747,7 @@ fn oiled_wizard_hit_by_a_spark_bursts_into_inferno() {
 }
 
 /// A4 regression (E1 finding): Easy's Napalm Brush at its own feet (oil, then fire) dealt
-/// 1 040 Burn in one turn: standing in burning oil re-coated the wizard every few ticks and
+/// 1 040 Burn in one turn: standing in burning oil re-coated the artificer every few ticks and
 /// each fresh coat burst into another Inferno. The burst comes once per ignition; afterwards
 /// only fire contact (12 HP/s, doubled while a coat sits on) and start-of-turn Burning hurt.
 #[test]
@@ -781,16 +781,16 @@ fn napalm_at_own_feet_bursts_into_inferno_once() {
         .ev
         .iter()
         .filter(|e| {
-            matches!(e, SimEvent::Damage { wizard, kind: DamageKind::Burn, amount, .. }
-            if *wizard == ME && *amount >= 20)
+            matches!(e, SimEvent::Damage { artificer, kind: DamageKind::Burn, amount, .. }
+            if *artificer == ME && *amount >= 20)
         })
         .count();
     let oiled = lab
         .ev
         .iter()
         .filter(|e| {
-            matches!(e, SimEvent::StatusApplied { wizard, status }
-                if *wizard == ME && *status == StatusKind::Oiled as u8)
+            matches!(e, SimEvent::StatusApplied { artificer, status }
+                if *artificer == ME && *status == StatusKind::Oiled as u8)
         })
         .count();
     let w = lab.wiz(ME);
@@ -817,10 +817,10 @@ fn napalm_at_own_feet_bursts_into_inferno_once() {
 // ------------------------------------------------------------------------ aim preview
 
 /// Fable's property: in a quiescent world, the lead body's position every tick equals the
-/// preview's path up to the first impact, and the impact matches; for every wand of every
+/// preview's path up to the first impact, and the impact matches; for every spell of every
 /// shipped book (every flying delivery kind) and random positions, angles and powers.
 #[test]
-fn preview_matches_real_flight_for_every_shipped_wand() {
+fn preview_matches_real_flight_for_every_shipped_spell() {
     let t = tables();
     let mut all = books(&t);
     all.push(others(&t));
@@ -906,7 +906,7 @@ fn preview_matches_real_flight_for_every_shipped_wand() {
     assert!(checked >= 60, "checked {checked} flights");
 }
 
-/// P1: Ember Dart (Spark Bolt + Material Trail [Fire]) cast in any of 16 directions by a wizard
+/// P1: Ember Dart (Spark Bolt + Material Trail [Fire]) cast in any of 16 directions by a artificer
 /// standing at either spawn of both starter maps never sets its caster Burning within 2 s.
 #[test]
 fn ember_dart_never_burns_its_caster_on_the_starter_maps() {
@@ -967,7 +967,7 @@ fn ember_dart_never_burns_its_caster_on_the_starter_maps() {
     assert!(failures.is_empty(), "self-burn:\n{}", failures.join("\n"));
 }
 
-/// Q4-5: `BRUSH_START = 22` + launch-locked brush origin/direction + Ignis Wand 4 (`Napalm Brush`:
+/// Q4-5: `BRUSH_START = 22` + launch-locked brush origin/direction + Ignis Spell 4 (`Napalm Brush`:
 /// `triple_cast + material_brush[Gunpowder] + timed_fuse + spark_bolt`). Casting forward and
 /// retreating away sprays a 3-way Gunpowder fan that self-ignites into chain explosions with 0
 /// self-damage; and a liquid brush cast from a ledge followed by a retreat never wets the caster.
@@ -979,7 +979,7 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
     lv.spawns = vec![(100, H - 2), (400, H - 2)];
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: ignis.clone(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -997,9 +997,9 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
     while sim.turn().phase != sim::TurnPhase::Action {
         sim.tick(TickInput::default(), &mut ev);
     }
-    let caster = sim.turn().active_wizard.expect("active");
+    let caster = sim.turn().active_artificer.expect("active");
     let start_pos = sim
-        .wizards()
+        .artificers()
         .into_iter()
         .find(|w| w.id == caster)
         .unwrap()
@@ -1015,7 +1015,7 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
         sim::buttons::RIGHT
     };
 
-    // Cast wand 4 (index 3, Napalm Brush: 7 pts, 2 CD -> ready on Turn 1).
+    // Cast spell 4 (index 3, Napalm Brush: 7 pts, 2 CD -> ready on Turn 1).
     ev.clear();
     sim.tick(
         TickInput {
@@ -1058,11 +1058,17 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
             _ => TickInput::default(),
         };
         sim.tick(input, &mut ev);
-        let w = sim.wizards().into_iter().find(|w| w.id == caster).unwrap();
+        let w = sim
+            .artificers()
+            .into_iter()
+            .find(|w| w.id == caster)
+            .unwrap();
         max_burn_stain = max_burn_stain.max(w.stains[StatusKind::Burning as usize]);
         for e in &ev {
             match *e {
-                SimEvent::Damage { wizard, amount, .. } if wizard == caster => {
+                SimEvent::Damage {
+                    artificer, amount, ..
+                } if artificer == caster => {
                     caster_dmg += amount;
                 }
                 SimEvent::Explosion { .. } => explosions += 1,
@@ -1116,7 +1122,7 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
     let wb = custom(&t, [water_brush, sb, sb, sb], "gust_wave");
     let seat2 = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: wb.clone(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -1146,7 +1152,7 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
             &mut ev,
         );
     }
-    let w0 = sim2.turn().active_wizard.unwrap();
+    let w0 = sim2.turn().active_artificer.unwrap();
     sim2.tick(
         TickInput {
             buttons: 0,
@@ -1169,7 +1175,7 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
             _ => TickInput::default(),
         };
         sim2.tick(input, &mut ev);
-        let w = sim2.wizards().into_iter().find(|w| w.id == w0).unwrap();
+        let w = sim2.artificers().into_iter().find(|w| w.id == w0).unwrap();
         max_wet = max_wet.max(w.stains[StatusKind::Wet as usize]);
         if sim2.turn().phase == sim::TurnPhase::TurnResolve {
             break;

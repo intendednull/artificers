@@ -9,8 +9,8 @@ use sim::tables::{
     StainProps, StatusKind, StatusProps, Surface, UtilityKind, UtilityProps,
 };
 use sim::{
-    CellFlags, FX_ONE, Fx, MatId, ModuleRef, Phase, SfxClass, Spellbook, Tables, TickStats,
-    UtilityId, WandRef,
+    CellFlags, FX_ONE, Fx, MatId, ModuleRef, Phase, SfxClass, SpellRef, Spellbook, Tables,
+    TickStats, UtilityId,
 };
 
 use crate::ContentError;
@@ -139,7 +139,7 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
         ));
         return Err(errors);
     }
-    let mut wands: Vec<WandRef> = Vec::new();
+    let mut wands: Vec<SpellRef> = Vec::new();
     for w in &def.wands {
         let mut refs = Vec::new();
         for slot in &w.slots {
@@ -167,7 +167,7 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
                 material,
             });
         }
-        wands.push(WandRef(refs));
+        wands.push(SpellRef(refs));
     }
     let swift = match tables.utilities.iter().position(|u| u.id == def.swift) {
         Some(i) => UtilityId(i as u8),
@@ -179,7 +179,7 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
     if !errors.is_empty() {
         return Err(errors);
     }
-    let Ok(wands) = <[WandRef; 4]>::try_from(wands) else {
+    let Ok(wands) = <[SpellRef; 4]>::try_from(wands) else {
         return Err(vec![invalid(def.name.clone(), "needs 4 wands".into())]);
     };
     let book = Spellbook {

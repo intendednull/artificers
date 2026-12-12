@@ -2,25 +2,25 @@
 //!
 //! | Level | Contents | Token target (chars/4) |
 //! | :--- | :--- | :--- |
-//! | `brief` | turn, wizards with relations, wands, swift, hazards, events | ≤ 800 |
+//! | `brief` | turn, artificers with relations, spells, swift, hazards, events | ≤ 800 |
 //! | `standard` | + skyline, 8× map (64×36), 2× local map around you (48×32) | ≤ 3 500 |
 //! | `full` | + 4× map (128×72) | ≤ 8 000 |
 //!
-//! Coordinates are pixels, `x` right, `y` **down**; a wizard's `pos` is its hitbox centre (8×14).
-//! `rel.up` is positive when the other wizard is higher. Maps show each block's highest
+//! Coordinates are pixels, `x` right, `y` **down**; a artificer's `pos` is its hitbox centre (8×14).
+//! `rel.up` is positive when the other artificer is higher. Maps show each block's highest
 //! `obs_priority` material (ties: the most frequent, then the lower id), so a one-pixel fuse
-//! survives downsampling; wizards are digits `1`–`9` (`W1` = `1`).
+//! survives downsampling; artificers are digits `1`–`9` (`W1` = `1`).
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 use sim::tables::{DeliveryKind, ModuleKind, StatusKind, TriggerKind};
-use sim::{MatId, Phase, Px, SeatId, Sim, TurnPhase, WizardView, validate_spellbook};
+use sim::{ArtificerView, MatId, Phase, Px, SeatId, Sim, TurnPhase, validate_spellbook};
 
 use crate::world::{
     blocks, dangerous, dist, feet, line_of_sight, mat_at, mat_name, phase_of, walk_room,
 };
-use crate::{MatchInfo, team_label, wizard_label};
+use crate::{MatchInfo, artificer_label, team_label};
 
 /// Observation format version.
 pub const OBS_VERSION: u32 = 2;
@@ -60,7 +60,7 @@ pub struct Observation {
     pub turn: u32,
     pub round: u16,
     pub phase: TurnPhase,
-    /// Your wizard: the active one if it belongs to you, else your first living one.
+    /// Your artificer: the active one if it belongs to you, else your first living one.
     pub you: Option<String>,
     /// It is your turn and the sim is waiting for your plan.
     pub your_turn: bool,
@@ -70,13 +70,15 @@ pub struct Observation {
     pub wind: f64,
     /// Relative to normal (1.0).
     pub gravity: f64,
-    /// Downward acceleration of a wand with `gravity_pct` 100 in this match, px/tick²
-    /// (multiply by the wand's `gravity_pct` / 100). A shot leaves at the wand's `speed` ×
+    /// Downward acceleration of a spell with `gravity_pct` 100 in this match, px/tick²
+    /// (multiply by the spell's `gravity_pct` / 100). A shot leaves at the spell's `speed` ×
     /// `power` px/tick.
     pub g_px_per_tick2: f64,
     pub sudden_death: SuddenDeathObs,
-    pub wizards: Vec<WizardObs>,
-    pub wands: Vec<WandObs>,
+    #[serde(rename = "wizards")]
+    pub artificers: Vec<ArtificerObs>,
+    #[serde(rename = "wands")]
+    pub spells: Vec<SpellObs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub swift: Option<SwiftObs>,
     pub hazards: Vec<HazardObs>,
@@ -101,7 +103,7 @@ pub struct SuddenDeathObs {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct WizardObs {
+pub struct ArtificerObs {
     pub id: String,
     pub team: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -163,11 +165,11 @@ pub struct Los {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct WandObs {
+pub struct SpellObs {
     pub slot: u8,
     pub modules: Vec<String>,
     pub delivery: String,
-    /// Turns this wand rests after a cast (derived from complexity points).
+    /// Turns this spell rests after a cast (derived from complexity points).
     pub cooldown: u8,
     /// Turns of cooldown left now (`0` = ready).
     pub cd: u8,
@@ -232,24 +234,24 @@ pub fn observe(
     events: &[String],
 ) -> Observation {
     let t = sim.turn();
-    let wizards = sim.wizards();
-    let mine = |w: &WizardView| w.seat == Some(seat);
+    let artificers = sim.artificers();
+    let mine = |w: &ArtificerView| w.seat == Some(seat);
     let me = t
-        .active_wizard
-        .and_then(|id| wizards.iter().find(|w| w.id == id && mine(w)))
-        .or_else(|| wizards.iter().find(|w| mine(w) && w.alive))
-        .or_else(|| wizards.iter().find(|w| mine(w)))
+        .active_artificer
+        .and_then(|id| artificers.iter().find(|w| w.id == id && mine(w)))
+        .or_else(|| artificers.iter().find(|w| mine(w) && w.alive))
+        .or_else(|| artificers.iter().find(|w| mine(w)))
         .copied();
     let my_team = info.seats.get(usize::from(seat.0)).map(|s| s.team);
     let your_turn = matches!(t.phase, TurnPhase::Action) && t.active_seat == Some(seat);
 
-    let wiz_obs: Vec<WizardObs> = wizards
+    let wiz_obs: Vec<ArtificerObs> = artificers
         .iter()
         .filter(|w| w.alive || detail != Detail::Brief)
-        .map(|w| wizard_obs(sim, w, me.as_ref(), my_team, detail))
+        .map(|w| artificer_obs(sim, w, me.as_ref(), my_team, detail))
         .collect();
 
-    let (wands, swift) = match me {
+    let (spells, swift) = match me {
         Some(me) => loadout(sim, info, &me),
         None => (Vec::new(), None),
     };
@@ -266,12 +268,12 @@ pub fn observe(
                 x: (me.pos.x - lw * s / 2).clamp(0, (i32::from(gw) - lw * s).max(0)),
                 y: (me.pos.y - lh * s / 2).clamp(0, (i32::from(gh) - lh * s).max(0)),
             };
-            glyph_map(sim, &wizards, origin, s, lw, lh)
+            glyph_map(sim, &artificers, origin, s, lw, lh)
         });
         (
-            Some(glyph_map(sim, &wizards, Px { x: 0, y: 0 }, 8, 64, 36)),
+            Some(glyph_map(sim, &artificers, Px { x: 0, y: 0 }, 8, 64, 36)),
             (detail == Detail::Full)
-                .then(|| glyph_map(sim, &wizards, Px { x: 0, y: 0 }, 4, 128, 72)),
+                .then(|| glyph_map(sim, &artificers, Px { x: 0, y: 0 }, 4, 128, 72)),
             local,
             Some(skyline(sim, 8)),
         )
@@ -283,7 +285,7 @@ pub fn observe(
         turn: t.turn + 1,
         round: t.round,
         phase: t.phase,
-        you: me.map(|w| wizard_label(w.id)),
+        you: me.map(|w| artificer_label(w.id)),
         your_turn,
         ticks_left: t.ticks_left,
         wind: f64::from(t.wind) / 100.0,
@@ -295,10 +297,10 @@ pub fn observe(
             starts_round: sd.start_round,
             active: t.sudden_death,
         },
-        wizards: wiz_obs,
-        wands,
+        artificers: wiz_obs,
+        spells,
         swift,
-        hazards: hazards(sim, &wizards, max_hazards),
+        hazards: hazards(sim, &artificers, max_hazards),
         skyline,
         map,
         map_fine,
@@ -328,13 +330,13 @@ pub fn stain_name(i: usize) -> &'static str {
     NAMES.get(i).copied().unwrap_or("?")
 }
 
-fn wizard_obs(
+fn artificer_obs(
     sim: &Sim,
-    w: &WizardView,
-    me: Option<&WizardView>,
+    w: &ArtificerView,
+    me: Option<&ArtificerView>,
     my_team: Option<sim::TeamId>,
     detail: Detail,
-) -> WizardObs {
+) -> ArtificerObs {
     let you = me.is_some_and(|m| m.id == w.id);
     let stains = w
         .stains
@@ -372,8 +374,8 @@ fn wizard_obs(
         _ => (None, None),
     };
     let alive = w.alive && w.hp > 0;
-    WizardObs {
-        id: wizard_label(w.id),
+    ArtificerObs {
+        id: artificer_label(w.id),
         team: team_label(w.team),
         you,
         ally: !you && my_team == Some(w.team),
@@ -455,8 +457,8 @@ pub fn bearing(dx: i32, up: i32) -> sim::Angle {
     best
 }
 
-/// The first dangerous or liquid thing straight below the wizard, or the abyss.
-fn below(sim: &Sim, w: &WizardView) -> Option<String> {
+/// The first dangerous or liquid thing straight below the artificer, or the abyss.
+fn below(sim: &Sim, w: &ArtificerView) -> Option<String> {
     let f = feet(w);
     let (_, h) = sim.size();
     let mut solid_seen = false;
@@ -478,7 +480,7 @@ fn below(sim: &Sim, w: &WizardView) -> Option<String> {
 }
 
 /// Notable materials (not Air, not plain terrain) within `r` px, nearest first, one per kind.
-fn near(sim: &Sim, w: &WizardView, r: i32, max: usize) -> Vec<String> {
+fn near(sim: &Sim, w: &ArtificerView, r: i32, max: usize) -> Vec<String> {
     let mut found: Vec<(i32, MatId, i32, i32)> = Vec::new();
     for dy in (-r..=r).step_by(2) {
         for dx in (-r..=r).step_by(2) {
@@ -573,7 +575,7 @@ fn instant_note(sim: &Sim, wand: &[sim::ModuleRef], kind: DeliveryKind) -> Optio
     })
 }
 
-fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Option<SwiftObs>) {
+fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, Option<SwiftObs>) {
     let t = sim.tables();
     let book = me
         .seat
@@ -595,13 +597,13 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Optio
                     }
                 })
                 .collect();
-        let shot = crate::aim::ShotParams::of_wand(t, &w.0);
+        let shot = crate::aim::ShotParams::of_spell(t, &w.0);
         let instant = shot.and_then(|s| instant_note(sim, &w.0, s.kind));
         let flies = shot.filter(|_| instant.is_none());
-        let cooldown = costs.map_or(0, |c| sim::wand_cooldown(c[i].pts));
+        let cooldown = costs.map_or(0, |c| sim::spell_cooldown(c[i].pts));
         let cd = me.cooldowns[i];
         let castable = costs.is_some() && shot.is_some() && cd == 0;
-        wands.push(WandObs {
+        wands.push(SpellObs {
             slot: (i + 1) as u8, // ≤ 4
             delivery: shot
                 .and_then(|s| t.modules.get(usize::from(s.module)))
@@ -631,7 +633,7 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Optio
 }
 
 /// Dangerous regions: per material, 4-px blocks joined 8-way, largest first.
-fn hazards(sim: &Sim, wizards: &[WizardView], max: usize) -> Vec<HazardObs> {
+fn hazards(sim: &Sim, artificers: &[ArtificerView], max: usize) -> Vec<HazardObs> {
     const B: i32 = 4;
     let (w, h) = sim.size();
     let (bw, bh) = ((i32::from(w) + B - 1) / B, (i32::from(h) + B - 1) / B);
@@ -694,7 +696,7 @@ fn hazards(sim: &Sim, wizards: &[WizardView], max: usize) -> Vec<HazardObs> {
                 }
             }
         }
-        let near = wizards
+        let near = artificers
             .iter()
             .filter(|w| w.alive)
             .map(|w| {
@@ -717,9 +719,9 @@ fn hazards(sim: &Sim, wizards: &[WizardView], max: usize) -> Vec<HazardObs> {
             .min_by_key(|(d, w)| (*d, w.id))
             .map_or(String::new(), |(d, w)| {
                 if d == 0 {
-                    format!("{} is in it", wizard_label(w.id))
+                    format!("{} is in it", artificer_label(w.id))
                 } else {
-                    format!("{}, {d} px", wizard_label(w.id))
+                    format!("{}, {d} px", artificer_label(w.id))
                 }
             });
         out.push((
@@ -740,7 +742,7 @@ fn hazards(sim: &Sim, wizards: &[WizardView], max: usize) -> Vec<HazardObs> {
 const BASE_GRAVITY_FX: i32 = 48;
 
 /// Per `step`-px column, the `y` of the highest standable surface: a blocking cell with a
-/// wizard's height of open grid above it (so a roof at the top edge does not count). `h` when
+/// artificer's height of open grid above it (so a roof at the top edge does not count). `h` when
 /// the column has none.
 pub fn skyline(sim: &Sim, step: i32) -> Vec<i32> {
     let (w, h) = sim.size();
@@ -773,7 +775,7 @@ pub fn skyline(sim: &Sim, step: i32) -> Vec<i32> {
 /// Off-grid blocks are blank (` `).
 pub fn glyph_map(
     sim: &Sim,
-    wizards: &[WizardView],
+    artificers: &[ArtificerView],
     origin: Px,
     scale: i32,
     cols: i32,
@@ -788,15 +790,15 @@ pub fn glyph_map(
         let mut line = String::with_capacity(cols as usize); // small
         for c in 0..cols {
             let (x0, y0) = (origin.x + c * scale, origin.y + r * scale);
-            if let Some(w) = wizards.iter().find(|w| {
+            if let Some(w) = artificers.iter().find(|w| {
                 w.alive
                     && w.pos.x >= x0
                     && w.pos.x < x0 + scale
                     && w.pos.y >= y0
                     && w.pos.y < y0 + scale
             }) {
-                // A wizard beside a wall must not erase the wall: keep the terrain glyph when
-                // half the block or more blocks, and say where the wizard is in the legend.
+                // A artificer beside a wall must not erase the wall: keep the terrain glyph when
+                // half the block or more blocks, and say where the artificer is in the legend.
                 let solid = (y0..y0 + scale)
                     .flat_map(|y| (x0..x0 + scale).map(move |x| (x, y)))
                     .filter(|&(x, y)| blocks(sim, x, y))
@@ -856,9 +858,9 @@ pub fn glyph_map(
             match hidden {
                 Some([x, y]) => format!(
                     "{} (not drawn: its block is mostly terrain; at [{x}, {y}])",
-                    wizard_label(id)
+                    artificer_label(id)
                 ),
-                None => wizard_label(id),
+                None => artificer_label(id),
             },
         );
     }

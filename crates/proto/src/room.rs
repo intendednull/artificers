@@ -10,7 +10,7 @@
 //! match seed when the message needs one. The same calls produce the same outputs.
 
 use serde::{Deserialize, Serialize};
-use sim::{MatchMode, SeatId, Spellbook, TeamId, TombstoneMask, UtilityId, WandRef};
+use sim::{MatchMode, SeatId, SpellRef, Spellbook, TeamId, TombstoneMask, UtilityId};
 
 use crate::{
     BlobHash, BotKind, ClientMsg, ConnId, Ctl, ErrorCode, LevelAck, LobbyOp, LobbySeat, LobbyState,
@@ -1174,9 +1174,9 @@ impl RoomCore {
         } else {
             2
         };
-        let wizards = self.config.mode.wizards_per_seat(n as u8); // n <= MAX_SEATS
+        let artificers = self.config.mode.artificers_per_seat(n as u8); // n <= MAX_SEATS
         let ok = n >= min
-            && usize::from(wizards) * n <= usize::from(sim::Sim::MAX_WIZARDS)
+            && usize::from(artificers) * n <= usize::from(sim::Sim::MAX_ARTIFICERS)
             && self.level.is_some()
             && self
                 .seats
@@ -1193,7 +1193,7 @@ impl RoomCore {
             .iter()
             .map(|s| SeatStart {
                 team: s.s.team,
-                wizards,
+                artificers,
                 // An absent book is invalid on purpose: `content::resolve` substitutes the
                 // default deterministically.
                 spellbook: s.s.spellbook.clone().unwrap_or_else(empty_spellbook),
@@ -1552,10 +1552,10 @@ fn empty_spellbook() -> Spellbook {
     Spellbook {
         name: String::new(),
         wands: [
-            WandRef(Vec::new()),
-            WandRef(Vec::new()),
-            WandRef(Vec::new()),
-            WandRef(Vec::new()),
+            SpellRef(Vec::new()),
+            SpellRef(Vec::new()),
+            SpellRef(Vec::new()),
+            SpellRef(Vec::new()),
         ],
         swift: UtilityId(0),
     }

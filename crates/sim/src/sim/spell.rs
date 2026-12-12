@@ -1,8 +1,8 @@
-//! The spell compiler and runtime (tech §3.4, CD §3.3): wands compile to a cast tree
+//! The spell compiler and runtime (tech §3.4, CD §3.3): spells compile to a cast tree
 //! (`Cast := Modifier* Delivery (Trigger Cast)?`, at most 3 casts deep), casts instantiate
 //! bodies, bodies fly, and triggers instantiate the next cast where they fire.
 //!
-//! **Compile.** [`compile`] turns a wand into up to three [`Node`]s, one per cast. A node holds
+//! **Compile.** [`compile`] turns a spell into up to three [`Node`]s, one per cast. A node holds
 //! the delivery's stats with the stat modifiers before it applied, its behaviour modifiers, and
 //! the trigger after it (which fires node `stage + 1`). It is recompiled from the spellbook when
 //! a trigger fires, so a body carries only its own node and `(book, wand, stage)`.
@@ -12,25 +12,25 @@
 //! tick pipeline applies those writes; [`Sim::preview_shot`] discards them. Both run the same
 //! function, so the aim preview cannot drift from the real flight (Fable's ruling).
 //!
-//! **Bounded work.** At most 3 casts per wand, 3 copies per cast (27 bodies), 256 bodies, 12 px
+//! **Bounded work.** At most 3 casts per spell, 3 copies per cast (27 bodies), 256 bodies, 12 px
 //! of sweep per body per tick, fixed caps on every cell write (trail, brush, flask, drill,
 //! cryo), at most two `Conduct` effects per arc.
 
 use serde::{Deserialize, Serialize};
 
 use super::Sim;
-use super::actors::{GRAVITY, MAX_BODIES, MAX_SPEED, NO_SEAT, Wizard, clamp_speed};
+use super::actors::{Artificer, GRAVITY, MAX_BODIES, MAX_SPEED, NO_SEAT, clamp_speed};
 use super::ca::{Effect, cell_rng, scaled_radius, tick_key};
 use super::status;
 use crate::tables::{
     Behaviour, DeliveryKind, FlagOp, MatTags, ModuleKind, StatMod, StatusKind, TriggerKind,
 };
 use crate::trig::{Q14, cos, isqrt, sin};
+use crate::{ARTIFICER_H, ARTIFICER_W};
 use crate::{
-    Angle, BodyId, CellFlags, DamageCause, DamageKind, Fx, MatId, ModuleRef, Phase, PreviewHit,
-    PreviewImpact, Px, RejectReason, ShotPreview, SimEvent, Spellbook, Tables, WizardId,
+    Angle, ArtificerId, BodyId, CellFlags, DamageCause, DamageKind, Fx, MatId, ModuleRef, Phase,
+    PreviewHit, PreviewImpact, Px, RejectReason, ShotPreview, SimEvent, Spellbook, Tables,
 };
-use crate::{WIZARD_H, WIZARD_W};
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
@@ -51,7 +51,7 @@ const LOB_SPEED: Fx = 6 * 256;
 const HIT_IMPULSE: Fx = 256;
 /// Lightning Arc knockback, Fx/tick ("high shock knockback"); Wet targets take 3/2.
 const ARC_IMPULSE: Fx = 3 * 256;
-/// Wet chaining: an arc that hits a Wet wizard jumps to the nearest other wizard this close.
+/// Wet chaining: an arc that hits a Wet artificer jumps to the nearest other artificer this close.
 const ARC_CHAIN_PX: i32 = 60;
 const ARC_CHAIN_HOPS: usize = 2;
 /// Homing Drift steering, Fx/tick² ("gently curves").
@@ -84,7 +84,7 @@ const SALT_SPELL: u64 = 0x5350_454C_4C00_0000;
 // ------------------------------------------------------------------------ compiled casts
 
 /// One compiled cast (a delivery with its modifiers and the trigger after it). Not authored:
-/// derived from a wand and the tables at cast time.
+/// derived from a spell and the tables at cast time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Node {
     pub module: u8,
@@ -113,7 +113,7 @@ pub(super) struct Node {
     pub trigger: Option<TriggerKind>,
 }
 
-/// Compiles a wand into its cast tree, root first (tech §3.4). `None` if the wand breaks the
+/// Compiles a spell into its cast tree, root first (tech §3.4). `None` if the spell breaks the
 /// grammar or names an unknown module (a validated spellbook never does).
 pub(super) fn compile(t: &Tables, wand: &[ModuleRef]) -> Option<Vec<Node>> {
     let mut nodes: Vec<Node> = Vec::with_capacity(3);
@@ -196,12 +196,12 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef]) -> Option<Vec<Node>> {
     Some(nodes)
 }
 
-/// The largest blast radius a wand can detonate with (after `CraterPct` modifiers and the sim's
+/// The largest blast radius a spell can detonate with (after `CraterPct` modifiers and the sim's
 /// crater cap, across all compiled cast stages), or `None` when no stage has a blast.
 ///
 /// Shares [`compile`] and [`scaled_radius`] with the runtime so observations, guards and bots
 /// report the exact radius that `SimEvent::Explosion` emits.
-pub fn wand_blast_radius(t: &Tables, wand: &[ModuleRef]) -> Option<u16> {
+pub fn spell_blast_radius(t: &Tables, wand: &[ModuleRef]) -> Option<u16> {
     compile(t, wand)?
         .into_iter()
         .filter_map(|n| {
@@ -231,7 +231,7 @@ pub(super) enum Mode {
 pub(super) struct Body {
     pub id: u32,
     pub owner: u8,
-    /// Whose spellbook (seat index, or `NO_SEAT` for the default book), which wand, which cast.
+    /// Whose spellbook (seat index, or `NO_SEAT` for the default book), which spell, which cast.
     pub book: u8,
     pub wand: u8,
     pub stage: u8,
@@ -283,15 +283,15 @@ pub(super) enum Step {
     Flying,
     /// Left the grid (sides or bottom).
     Gone,
-    /// Hit terrain at `at` (the blocking cell) or a wizard (index), last free pixel `free`.
+    /// Hit terrain at `at` (the blocking cell) or a artificer (index), last free pixel `free`.
     Impact {
         at: (i32, i32),
         free: (i32, i32),
-        wizard: Option<usize>,
+        artificer: Option<usize>,
     },
     /// A body waiting on a Timed Fuse came to rest instead of detonating.
     Settled {
-        wizard: Option<usize>,
+        artificer: Option<usize>,
     },
     /// A Rune Mine stuck to terrain.
     Stuck,
@@ -382,7 +382,7 @@ impl Sim {
         }
     }
 
-    /// The compiled cast `stage` of a wand, or `None` past its last trigger.
+    /// The compiled cast `stage` of a spell, or `None` past its last trigger.
     fn node_of(&self, book: u8, wand: u8, stage: u8) -> Option<Node> {
         let b = self.book(book)?;
         let w = b.wands.get(usize::from(wand))?;
@@ -391,8 +391,8 @@ impl Sim {
             .copied()
     }
 
-    /// The root cast of wizard `w`'s wand (its seat's book, or the default for a dummy).
-    pub(super) fn root_node(&self, w: &Wizard, wand: u8) -> Option<Node> {
+    /// The root cast of artificer `w`'s spell (its seat's book, or the default for a dummy).
+    pub(super) fn root_node(&self, w: &Artificer, wand: u8) -> Option<Node> {
         self.node_of(if w.seat == NO_SEAT { NO_SEAT } else { w.seat }, wand, 0)
     }
 
@@ -469,7 +469,7 @@ impl Sim {
         id
     }
 
-    /// Instantiates cast `stage` of the origin's wand: every copy along `dir` (Q14) at `power`.
+    /// Instantiates cast `stage` of the origin's spell: every copy along `dir` (Q14) at `power`.
     pub(super) fn launch(
         &mut self,
         o: Origin,
@@ -499,7 +499,7 @@ impl Sim {
         }
     }
 
-    /// The trigger of `node` fired at `(x, y)`: launches the next cast of the wand.
+    /// The trigger of `node` fired at `(x, y)`: launches the next cast of the spell.
     fn fire_child(&mut self, b: &Body, x: i32, y: i32, dir: (i32, i32), out: &mut Vec<SimEvent>) {
         if b.node.trigger.is_none() {
             return;
@@ -521,18 +521,18 @@ impl Sim {
     // -------------------------------------------------------------------- flight (pure)
 
     /// One tick of flight for a `Mode::Fly` body against the current, unchanged world: forces,
-    /// homing, then a pixel sweep with wizard hits, bounces, digging and the trigger clocks.
+    /// homing, then a pixel sweep with artificer hits, bounces, digging and the trigger clocks.
     /// Grid writes it wants go to `wr`. Shared by the tick pipeline and [`Sim::preview_shot`].
     pub(super) fn advance(&self, b: &mut Body, wr: &mut Writes) -> Step {
         let n = &b.node;
         b.age = b.age.saturating_add(1);
-        // Homing Drift: steer toward the nearest wizard in reach (the caster too, once clear).
+        // Homing Drift: steer toward the nearest artificer in reach (the caster too, once clear).
         if n.homing > 0 {
             let (bx, by) = b.px();
             let r = i32::from(n.homing);
             let target = self
                 .state
-                .wizards
+                .artificers
                 .iter()
                 .filter(|w| w.standing() && (b.armed || w.id != b.owner))
                 .map(|w| {
@@ -577,14 +577,14 @@ impl Sim {
             if cx < 0 || cx >= i32::from(self.state.w) || cy >= i32::from(self.state.h) {
                 return Step::Gone;
             }
-            // Wizard hit test (ascending id). Mines fly through wizards.
+            // Artificer hit test (ascending id). Mines fly through artificers.
             if n.kind != DeliveryKind::Mine && !b.hit {
                 let can_hit_owner = if n.kind == DeliveryKind::Saw {
                     b.bounced
                 } else {
                     b.armed
                 };
-                let hit = self.state.wizards.iter().position(|w| {
+                let hit = self.state.artificers.iter().position(|w| {
                     w.alive && (can_hit_owner || w.id != b.owner) && w.contains(cx, cy)
                 });
                 if let Some(wi) = hit {
@@ -593,17 +593,19 @@ impl Sim {
                         b.y = (ly << 8) | 0x80;
                         b.vx = 0;
                         b.vy = 0;
-                        return Step::Settled { wizard: Some(wi) };
+                        return Step::Settled {
+                            artificer: Some(wi),
+                        };
                     }
                     return Step::Impact {
                         at: (cx, cy),
                         free: (lx, ly),
-                        wizard: Some(wi),
+                        artificer: Some(wi),
                     };
                 }
             }
             if !b.armed
-                && let Some(o) = self.state.wizards.iter().find(|w| w.id == b.owner)
+                && let Some(o) = self.state.artificers.iter().find(|w| w.id == b.owner)
                 && !o.contains(cx, cy)
             {
                 b.armed = true;
@@ -657,12 +659,12 @@ impl Sim {
                     b.y = (ly << 8) | 0x80;
                     b.vx = 0;
                     b.vy = 0;
-                    return Step::Settled { wizard: None };
+                    return Step::Settled { artificer: None };
                 }
                 return Step::Impact {
                     at: (cx, cy),
                     free: (lx, ly),
-                    wizard: None,
+                    artificer: None,
                 };
             }
             // A spark bolt sets flammable liquids and gases alight as it passes (CD §3.3).
@@ -693,10 +695,10 @@ impl Sim {
 
     /// `(x, y)` is at least `grace` px (Chebyshev) outside the owner's hitbox, or the owner is
     /// gone.
-    /// The seat of wizard `owner` (damage attribution), [`NO_SEAT`] if it has none.
+    /// The seat of artificer `owner` (damage attribution), [`NO_SEAT`] if it has none.
     fn seat_byte(&self, owner: u8) -> u8 {
         self.state
-            .wizards
+            .artificers
             .iter()
             .find(|w| w.id == owner)
             .map_or(NO_SEAT, |w| w.seat)
@@ -704,13 +706,13 @@ impl Sim {
 
     fn clear_of_owner(&self, owner: u8, x: i32, y: i32, grace: i32) -> bool {
         self.state
-            .wizards
+            .artificers
             .iter()
             .find(|w| w.id == owner)
             .is_none_or(|w| {
                 let (px, py) = w.px();
-                let dx = (px - x).max(x - (px + i32::from(WIZARD_W) - 1)).max(0);
-                let dy = (py - y).max(y - (py + i32::from(WIZARD_H) - 1)).max(0);
+                let dx = (px - x).max(x - (px + i32::from(ARTIFICER_W) - 1)).max(0);
+                let dy = (py - y).max(y - (py + i32::from(ARTIFICER_H) - 1)).max(0);
                 dx.max(dy) >= grace
             })
     }
@@ -827,24 +829,28 @@ impl Sim {
                 });
                 true
             }
-            Step::Settled { wizard } => {
-                if let Some(wi) = wizard {
+            Step::Settled { artificer } => {
+                if let Some(wi) = artificer {
                     b.hit = true;
                     self.direct_hit(b, wi, out);
                 }
                 true
             }
-            Step::Impact { at, free, wizard } => {
+            Step::Impact {
+                at,
+                free,
+                artificer,
+            } => {
                 out.push(SimEvent::Impact {
                     body: BodyId(b.id),
                     at: Px { x: at.0, y: at.1 },
                     mat: self.cell_mat(at.0, at.1).unwrap_or(MatId::AIR),
                 });
-                if let Some(wi) = wizard {
+                if let Some(wi) = artificer {
                     self.direct_hit(b, wi, out);
                 }
-                self.detonate(b, free, wizard.is_none(), out);
-                let dir = match (wizard, b.node.trigger) {
+                self.detonate(b, free, artificer.is_none(), out);
+                let dir = match (artificer, b.node.trigger) {
                     (_, Some(TriggerKind::Apex)) => (0, Q14),
                     (Some(_), _) => (0, -Q14),
                     (None, _) => self.outward(free.0, free.1, (b.vx, b.vy)),
@@ -873,10 +879,10 @@ impl Sim {
         }
     }
 
-    /// Direct damage and knockback (or effects) of a body hitting wizard `wi`.
+    /// Direct damage and knockback (or effects) of a body hitting artificer `wi`.
     fn direct_hit(&mut self, b: &Body, wi: usize, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
-        let mut w = self.state.wizards[wi];
+        let mut w = self.state.artificers[wi];
         let by = super::actors::seat(self.seat_byte(b.owner));
         status::hurt(
             &t,
@@ -896,7 +902,7 @@ impl Sim {
         if b.node.kind == DeliveryKind::Bolt && !b.node.cryo {
             status::ignite(&t, &mut w, out);
         }
-        self.state.wizards[wi] = w;
+        self.state.artificers[wi] = w;
     }
 
     /// A body's own payload where it ends: flask cells, blast, sparks, frost.
@@ -980,7 +986,7 @@ impl Sim {
             return true;
         }
         let r = i32::from(b.node.range.max(1));
-        let victim = self.state.wizards.iter().position(|w| {
+        let victim = self.state.artificers.iter().position(|w| {
             let c = w.centre();
             w.standing() && (c.x - x).pow(2) + (c.y - y).pow(2) <= r * r
         });
@@ -1045,13 +1051,13 @@ impl Sim {
             if !b.hit
                 && let Some(wi) = self
                     .state
-                    .wizards
+                    .artificers
                     .iter()
                     .position(|w| w.alive && w.id != b.owner && w.contains(hx, hy))
             {
                 b.hit = true;
                 let t = self.tables.clone();
-                let mut w = self.state.wizards[wi];
+                let mut w = self.state.artificers[wi];
                 let by = super::actors::seat(self.seat_byte(b.owner));
                 status::hurt(
                     &t,
@@ -1062,7 +1068,7 @@ impl Sim {
                     by,
                     out,
                 );
-                self.state.wizards[wi] = w;
+                self.state.artificers[wi] = w;
             }
         }
         let (hx, hy) = point(i32::from(b.head));
@@ -1090,7 +1096,7 @@ impl Sim {
 
     /// Puts one cell of `mat` at `(x, y)` or the nearest open cell around it (Chebyshev rings,
     /// fixed order). Open: `Air`, or any gas when `mat` is not one. Solid and powder cells
-    /// avoid wizard hitboxes. Returns whether a cell was placed.
+    /// avoid artificer hitboxes. Returns whether a cell was placed.
     pub(super) fn place_near(&mut self, mat: MatId, x: i32, y: i32, solid: bool, r: u64) -> bool {
         for ring in 0..=4i32 {
             for dy in -ring..=ring {
@@ -1119,7 +1125,7 @@ impl Sim {
         open && !(solid
             && self
                 .state
-                .wizards
+                .artificers
                 .iter()
                 .any(|w| w.alive && w.contains(x, y)))
     }
@@ -1210,7 +1216,7 @@ impl Sim {
 
     /// Cryo (CD §3.3): within `r`, liquids freeze into the solid that melts into them, hot
     /// liquids quench into what water turns them into (Water → Ice, Lava → Stone), flames go
-    /// out, and wizards are Chilled. The mapping is derived from the reaction table.
+    /// out, and artificers are Chilled. The mapping is derived from the reaction table.
     fn freeze(&mut self, x: i32, y: i32, r: u16, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         let fire = t.flags.burning_as;
@@ -1272,8 +1278,8 @@ impl Sim {
             }
         }
         let before: Vec<[u8; crate::STATUS_KINDS]> =
-            self.state.wizards.iter().map(|w| w.stains).collect();
-        for (i, w) in self.state.wizards.iter_mut().enumerate() {
+            self.state.artificers.iter().map(|w| w.stains).collect();
+        for (i, w) in self.state.artificers.iter_mut().enumerate() {
             let c = w.centre();
             if w.alive && (c.x - x).pow(2) + (c.y - y).pow(2) <= (r + 8).pow(2) {
                 w.stains[StatusKind::Chilled as usize] = 100;
@@ -1286,7 +1292,7 @@ impl Sim {
     // -------------------------------------------------------------------- instant deliveries
 
     /// Traces a ray from `(x, y)` along `dir` for `range` px: the last open pixel and what
-    /// stopped it (terrain, a wizard other than `owner`, the grid edge, or the range).
+    /// stopped it (terrain, a artificer other than `owner`, the grid edge, or the range).
     /// `path` receives every pixel visited. Pure.
     fn ray(
         &self,
@@ -1304,11 +1310,11 @@ impl Sim {
             }
             if let Some(w) = self
                 .state
-                .wizards
+                .artificers
                 .iter()
                 .find(|w| w.alive && w.id != owner && w.contains(p.0, p.1))
             {
-                return (last, Some(PreviewHit::Wizard(WizardId(w.id))));
+                return (last, Some(PreviewHit::Artificer(ArtificerId(w.id))));
             }
             if self.blocks(p.0, p.1) {
                 return (
@@ -1326,8 +1332,8 @@ impl Sim {
         (last, None)
     }
 
-    /// Lightning Arc (CD §3.3): an instant bolt that stops at terrain or the first wizard,
-    /// jumps from Wet wizards to the next, and starts a `Conduct` flood in the first
+    /// Lightning Arc (CD §3.3): an instant bolt that stops at terrain or the first artificer,
+    /// jumps from Wet artificers to the next, and starts a `Conduct` flood in the first
     /// conductive cell on its path and round its end.
     fn arc(
         &mut self,
@@ -1382,12 +1388,12 @@ impl Sim {
         // Damage, knockback and Wet chaining.
         let mut struck: Vec<u8> = Vec::with_capacity(ARC_CHAIN_HOPS + 1);
         let mut next = match hit {
-            Some(PreviewHit::Wizard(w)) => self.wizard_index(w.0),
+            Some(PreviewHit::Artificer(w)) => self.artificer_index(w.0),
             _ => None,
         };
         let mut from = (o.x, o.y);
         while let Some(wi) = next {
-            let mut w = self.state.wizards[wi];
+            let mut w = self.state.artificers[wi];
             struck.push(w.id);
             let wet = status::active(&t, &w, StatusKind::Wet);
             status::hurt(
@@ -1409,13 +1415,13 @@ impl Sim {
             w.vy = clamp_speed(w.vy + imp * uy / Q14 - imp / 3);
             w.grounded = false;
             w.hovering = false;
-            self.state.wizards[wi] = w;
+            self.state.artificers[wi] = w;
             from = (c.x, c.y);
             next = None;
             if wet && struck.len() <= ARC_CHAIN_HOPS {
                 next = self
                     .state
-                    .wizards
+                    .artificers
                     .iter()
                     .enumerate()
                     .filter(|(_, v)| v.standing() && v.id != o.owner && !struck.contains(&v.id))
@@ -1447,7 +1453,7 @@ impl Sim {
     }
 
     /// Tunnel Drill (CD §3.3): bores a `DRILL_WIDTH` tunnel `range` px long through anything
-    /// up to Stone hardness, stopping at harder cells; hurts other wizards in the bore.
+    /// up to Stone hardness, stopping at harder cells; hurts other artificers in the bore.
     fn drill(
         &mut self,
         o: &Origin,
@@ -1477,8 +1483,8 @@ impl Sim {
             }
         }
         let end = (o.x + dir.0 * len / Q14, o.y + dir.1 * len / Q14);
-        for i in 0..self.state.wizards.len() {
-            let mut w = self.state.wizards[i];
+        for i in 0..self.state.artificers.len() {
+            let mut w = self.state.artificers[i];
             if !w.alive || w.id == o.owner {
                 continue;
             }
@@ -1497,7 +1503,7 @@ impl Sim {
                     by,
                     out,
                 );
-                self.state.wizards[i] = w;
+                self.state.artificers[i] = w;
             }
         }
         out.push(SimEvent::Impact {
@@ -1563,12 +1569,12 @@ impl Sim {
 
     // -------------------------------------------------------------------- preview
 
-    /// The aim preview (Fable's ruling; tech §2.3, §5.3): where wizard `wizard`'s `wand` would
+    /// The aim preview (Fable's ruling; tech §2.3, §5.3): where artificer `artificer`'s `wand` would
     /// go at `aim` and `power`, in the world as it is now. Pure: runs the same launch code and
     /// the same per-tick step ([`Sim::advance`]) as the tick pipeline, but writes nothing.
     pub(super) fn preview(
         &self,
-        wizard: WizardId,
+        artificer: ArtificerId,
         wand: u8,
         aim: Angle,
         power: u8,
@@ -1578,14 +1584,16 @@ impl Sim {
         out.path.clear();
         out.instant = false;
         out.impact = None;
-        let wi = self.wizard_index(wizard.0).ok_or(RejectReason::BadTarget)?;
+        let wi = self
+            .artificer_index(artificer.0)
+            .ok_or(RejectReason::BadTarget)?;
         if wand > 3 {
-            return Err(RejectReason::BadWand);
+            return Err(RejectReason::BadSpell);
         }
         if !(1..=100).contains(&power) {
             return Err(RejectReason::BadPower);
         }
-        let w = self.state.wizards[wi];
+        let w = self.state.artificers[wi];
         if !w.standing() {
             return Err(RejectReason::CannotCast);
         }
@@ -1593,8 +1601,8 @@ impl Sim {
         let _costs = self
             .book(book)
             .and_then(|b| crate::validate_spellbook(&self.tables, b).ok())
-            .ok_or(RejectReason::BadWand)?;
-        let node = self.root_node(&w, wand).ok_or(RejectReason::BadWand)?;
+            .ok_or(RejectReason::BadSpell)?;
+        let node = self.root_node(&w, wand).ok_or(RejectReason::BadSpell)?;
         let c = w.centre();
         let o = Origin {
             owner: w.id,
@@ -1662,11 +1670,11 @@ impl Sim {
                 Step::Impact {
                     at: hp,
                     free,
-                    wizard,
+                    artificer,
                 } => {
                     out.path.push(at(free));
-                    let hit = match wizard {
-                        Some(i) => PreviewHit::Wizard(WizardId(self.state.wizards[i].id)),
+                    let hit = match artificer {
+                        Some(i) => PreviewHit::Artificer(ArtificerId(self.state.artificers[i].id)),
                         None => {
                             PreviewHit::Terrain(self.cell_mat(hp.0, hp.1).unwrap_or(MatId::AIR))
                         }
@@ -1680,8 +1688,8 @@ impl Sim {
                 }
                 Step::Settled { .. } | Step::Stuck => {
                     out.path.push(Px { x, y });
-                    let hit = match wizard_of(step) {
-                        Some(i) => PreviewHit::Wizard(WizardId(self.state.wizards[i].id)),
+                    let hit = match artificer_of(step) {
+                        Some(i) => PreviewHit::Artificer(ArtificerId(self.state.artificers[i].id)),
                         None => PreviewHit::Terrain(self.support_below(x, y)),
                     };
                     out.impact = impact(hit);
@@ -1717,9 +1725,9 @@ impl Sim {
     }
 }
 
-fn wizard_of(step: Step) -> Option<usize> {
+fn artificer_of(step: Step) -> Option<usize> {
     match step {
-        Step::Settled { wizard } => wizard,
+        Step::Settled { artificer } => artificer,
         _ => None,
     }
 }
@@ -1834,7 +1842,7 @@ mod tests {
     }
 
     #[test]
-    fn wand_blast_radius_applies_crater_pct_and_cap() {
+    fn spell_blast_radius_applies_crater_pct_and_cap() {
         let mut t = tables();
         t.blasts.push(crate::tables::BlastProps {
             name: "bomb".into(),
@@ -1869,15 +1877,15 @@ mod tests {
             behaviours: vec![],
             materials: vec![],
         });
-        assert_eq!(wand_blast_radius(&t, &wand(&[BOLT])), None);
-        assert_eq!(wand_blast_radius(&t, &wand(&[bomb_mod])), Some(9));
+        assert_eq!(spell_blast_radius(&t, &wand(&[BOLT])), None);
+        assert_eq!(spell_blast_radius(&t, &wand(&[bomb_mod])), Some(9));
         assert_eq!(
-            wand_blast_radius(&t, &wand(&[mortar_mod, bomb_mod])),
+            spell_blast_radius(&t, &wand(&[mortar_mod, bomb_mod])),
             Some(12)
         );
         // Triggered payload blast also uses its own stage's CraterPct.
         assert_eq!(
-            wand_blast_radius(&t, &wand(&[BOLT, IMPACT, mortar_mod, bomb_mod])),
+            spell_blast_radius(&t, &wand(&[BOLT, IMPACT, mortar_mod, bomb_mod])),
             Some(12)
         );
     }
