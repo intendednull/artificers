@@ -142,6 +142,13 @@ pub enum DocKind {
     Skin,
 }
 
+/// The last clipboard operation requested, so `UiAction::ClipboardFailed` gives honest feedback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClipboardOp {
+    Copy(FixedId),
+    Paste(FixedId),
+}
+
 /// The UI model. Plain data, `Clone`; see the module docs.
 #[derive(Clone, Debug)]
 pub struct UiModel {
@@ -175,6 +182,8 @@ pub struct UiModel {
     maps: Vec<docs::LevelDoc>,
     /// The saved skin (persisted).
     skin: SkinDoc,
+    /// Last clipboard operation, for honest `ClipboardFailed` feedback.
+    last_clipboard: Option<ClipboardOp>,
 }
 
 impl UiModel {
@@ -214,6 +223,7 @@ impl UiModel {
             books,
             maps: Vec::new(),
             skin,
+            last_clipboard: None,
             cat,
         }
     }
@@ -401,7 +411,7 @@ impl UiModel {
                 Vec::new()
             }
             UiAction::ClipboardFailed => {
-                // Manual-copy fallback: the code stays selected in its readout.
+                self.clipboard_failed();
                 Vec::new()
             }
             UiAction::HudFacts(f) => {
@@ -490,6 +500,57 @@ impl UiModel {
     fn toast(&mut self, id: FixedId, text: &str) {
         self.toasts.retain(|t| t.0 != id.id());
         self.toasts.push((id.id(), text.to_owned(), TOAST_MS));
+    }
+
+    pub(super) fn copy_effect(
+        &mut self,
+        toast: FixedId,
+        ok_msg: &str,
+        text: String,
+    ) -> Vec<UiEffect> {
+        self.last_clipboard = Some(ClipboardOp::Copy(toast));
+        self.toast(toast, ok_msg);
+        vec![UiEffect::CopyToClipboard(text)]
+    }
+
+    pub(super) fn paste_effect(&mut self, input: FixedId) -> Vec<UiEffect> {
+        self.last_clipboard = Some(ClipboardOp::Paste(input));
+        vec![UiEffect::PasteFromClipboard(input.id())]
+    }
+
+    fn clipboard_failed(&mut self) {
+        const COPY_ERR: &str = "Copy failed — select and copy manually";
+        const PASTE_ERR: &str = "Paste failed — tap the field and press Ctrl+V";
+        match self.last_clipboard.take() {
+            Some(ClipboardOp::Copy(toast)) => self.toast(toast, COPY_ERR),
+            Some(ClipboardOp::Paste(input)) => match (self.modals.last(), input) {
+                (Some(Modal::LobbyJoin), ids::INPUT_JOIN_ROOM_CODE) => {
+                    self.reject(ids::ERR_JOIN_INVALID_FORMAT, PASTE_ERR);
+                }
+                (Some(Modal::P2pHost), ids::INPUT_P2P_ANSWER_CODE) => {
+                    self.reject(ids::ERR_P2P_INVALID_ANSWER, PASTE_ERR);
+                }
+                (Some(Modal::P2pJoin), ids::INPUT_P2P_INVITE_CODE) => {
+                    self.reject(ids::ERR_P2P_INVALID_INVITE, PASTE_ERR);
+                }
+                (Some(Modal::ImportCode), ids::INPUT_IMPORT_CODE) => {
+                    let err = match self.import.0 {
+                        DocKind::Spellbook => ids::ERR_IMPORT_INVALID_SPELLBOOK,
+                        DocKind::Level => ids::ERR_CANVAS_IMPORT_FAILED,
+                        DocKind::Skin => ids::ERR_WARDROBE_IMPORT_FAILED,
+                    };
+                    self.reject(err, PASTE_ERR);
+                }
+                _ => {}
+            },
+            None => match (self.modals.last(), self.screen) {
+                (Some(Modal::P2pHost), _) => self.toast(ids::TOAST_P2P_INVITE_COPIED, COPY_ERR),
+                (Some(Modal::P2pJoin), _) => self.toast(ids::TOAST_P2P_ANSWER_COPIED, COPY_ERR),
+                (Some(Modal::ShareCode), _) => self.toast(ids::TOAST_SHARE_COPIED, COPY_ERR),
+                (None, Screen::LobbyRoom) => self.toast(ids::TOAST_LOBBY_COPIED, COPY_ERR),
+                _ => {}
+            },
+        }
     }
 
     fn open(&mut self, m: Modal) {
@@ -807,8 +868,8 @@ impl UiModel {
     fn share_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         match id.as_str() {
             "btn.share.copy" => {
-                self.toast(ids::TOAST_SHARE_COPIED, "Share code copied");
-                vec![UiEffect::CopyToClipboard(self.share.clone())]
+                let code = self.share.clone();
+                self.copy_effect(ids::TOAST_SHARE_COPIED, "Share code copied", code)
             }
             "btn.share.close" => {
                 self.close(Modal::ShareCode);
@@ -821,6 +882,7 @@ impl UiModel {
 
     fn import_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         match id.as_str() {
+            "btn.import.paste" => self.paste_effect(ids::INPUT_IMPORT_CODE),
             "btn.import.cancel" => {
                 self.close(Modal::ImportCode);
                 self.clear_import_errs();
@@ -1105,6 +1167,7 @@ impl UiModel {
             ids::INPUT_IMPORT_CODE,
             UiNode::new(Role::TextInput, "Paste a share code").val(self.import.1.clone()),
         );
+        v.put(ids::BTN_IMPORT_PASTE, UiNode::new(Role::Button, "Paste"));
         v.put(
             ids::BTN_IMPORT_CONFIRM,
             UiNode::new(Role::Button, "Import").on(!self.import.1.trim().is_empty()),

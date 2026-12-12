@@ -77,6 +77,8 @@ pub fn pointer_and_keys(
     let cursor = window.cursor_position();
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let meta = keys.pressed(KeyCode::SuperLeft) || keys.pressed(KeyCode::SuperRight);
+    let mod_cmd = ctrl || meta;
     let under = cursor.and_then(|c| hits.at(c).map(|(r, h)| (*r, h.clone())));
 
     core::with(|c| {
@@ -124,6 +126,7 @@ pub fn pointer_and_keys(
             }
             if !matches!((&press.hit, &c.focus), (Some(Hit::Node(a)), Some(b)) if a == b) {
                 c.focus = None;
+                c.select_all = false;
             }
             c.synced = false;
         }
@@ -163,23 +166,54 @@ pub fn pointer_and_keys(
                 let edited = match (&ev.logical_key, ev.key_code) {
                     (_, KeyCode::Enter | KeyCode::NumpadEnter) => {
                         c.focus = None;
+                        c.select_all = false;
                         c.act(UiAction::Key("Enter".into()));
                         None
                     }
                     (_, KeyCode::Escape) | (_, KeyCode::Tab) => {
                         c.focus = None;
+                        c.select_all = false;
                         if ev.key_code == KeyCode::Escape {
                             c.act(UiAction::Key("Escape".into()));
                         }
                         None
                     }
-                    (_, KeyCode::Backspace) => {
-                        let mut s = cur.clone();
-                        s.pop();
-                        Some(s)
+                    (_, KeyCode::KeyA) if mod_cmd => {
+                        c.select_all = true;
+                        None
                     }
-                    (Key::Space, _) => Some(format!("{cur} ")),
-                    (Key::Character(t), _) if !ctrl => Some(format!("{cur}{t}")),
+                    (_, KeyCode::KeyV) if mod_cmd => {
+                        // Handled by browser `paste` / capture `keydown` listener on wasm.
+                        None
+                    }
+                    (_, KeyCode::Backspace) => {
+                        if c.select_all {
+                            c.select_all = false;
+                            Some(String::new())
+                        } else {
+                            let mut s = cur.clone();
+                            s.pop();
+                            Some(s)
+                        }
+                    }
+                    (Key::Space, _) => {
+                        let next = if c.select_all {
+                            c.select_all = false;
+                            " ".to_owned()
+                        } else {
+                            format!("{cur} ")
+                        };
+                        Some(next)
+                    }
+                    (Key::Character(t), _) if !mod_cmd => {
+                        let next = if c.select_all {
+                            c.select_all = false;
+                            t.to_string()
+                        } else {
+                            format!("{cur}{t}")
+                        };
+                        Some(next)
+                    }
                     _ => None,
                 };
                 if let Some(text) = edited
@@ -268,6 +302,7 @@ fn release_action(
                 Some(Hit::Node(_)) => match role {
                     Role::TextInput => {
                         c.focus = Some(id);
+                        c.select_all = false;
                         c.synced = false;
                         None
                     }

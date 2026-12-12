@@ -104,6 +104,8 @@
     {"do": "click", "id": "btn.share.close"},
     {"do": "click", "id": "btn.forge.import"},
     {"expect": {"modals": ["modal.import_code"]}},
+    {"do": "click", "id": "btn.import.paste"},
+    {"expect": {"node": "input.import.code", "value_contains": "bsb1."}},
     {"do": "type", "id": "input.import.code", "text": "bsb1.this-is-not-a-spellbook"},
     {"do": "click", "id": "btn.import.confirm"},
     {"expect": {"node": "err.import.invalid_spellbook"}},

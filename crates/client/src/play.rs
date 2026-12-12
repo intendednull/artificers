@@ -65,6 +65,10 @@ pub enum Mode {
 /// Sim ticks per frame at most, and per `tick(dt)` call in total (a long manual-clock advance is
 /// split by the caller into frame-sized calls).
 const MAX_TICKS_PER_CALL: u32 = 8;
+/// Fast-forward ticks per frame when catching up on canonical log entries (e.g. after page reload),
+/// additionally bounded by a 10 ms wall-clock slice (tech §2.8, §2.9).
+const MAX_CATCHUP_TICKS: u32 = 64;
+const CATCHUP_SLICE_MS: u64 = 10;
 /// Pump round trips per call while the lockstep waits on the room.
 const MAX_PUMPS: u32 = 4;
 /// Retained per-tick records for the renderer / audio (drained every frame).
@@ -202,6 +206,11 @@ fn once_transport(t: AnyTransport) -> Box<dyn FnMut() -> AnyTransport> {
 /// Runs `f` on the live local room, if any.
 pub fn with_net<R>(f: impl FnOnce(&mut Net) -> R) -> Option<R> {
     NET.with(|n| n.borrow_mut().as_mut().map(f))
+}
+
+#[cfg(test)]
+pub fn current_seat_token() -> Option<proto::SeatToken> {
+    with_net(|n| n.session.token().cloned()).flatten()
 }
 
 /// The local human's controls this frame (C2 input), written before the UI clock ticks.
@@ -369,16 +378,29 @@ impl Net {
         kind: TransportKind,
         connect: Box<dyn FnMut() -> AnyTransport>,
     ) -> Net {
+        Self::new_with_token(link, room, name, kind, None, connect)
+    }
+
+    fn new_with_token(
+        link: Link,
+        room: &str,
+        name: &str,
+        kind: TransportKind,
+        token: Option<proto::SeatToken>,
+        connect: Box<dyn FnMut() -> AnyTransport>,
+    ) -> Net {
         let tables = real_catalog().tables.clone();
         let init = Rc::new(RefCell::new(None));
+        let mut cfg = SessionConfig::new(
+            RoomCode(room.into()),
+            name,
+            Role::Player,
+            sim::sim_id(tables.content_hash),
+            kind,
+        );
+        cfg.token = token;
         let session = Session::new(
-            SessionConfig::new(
-                RoomCode(room.into()),
-                name,
-                Role::Player,
-                sim::sim_id(tables.content_hash),
-                kind,
-            ),
+            cfg,
             connect,
             Factory {
                 tables: tables.clone(),
@@ -445,9 +467,22 @@ impl Net {
     /// Connects to room `code` on the relay. Nothing is waited for: the welcome, the lobby and
     /// every refusal arrive as session events on later pumps.
     fn connect(code: &str, name: &str) -> Net {
+        Self::connect_with_token(code, name, None)
+    }
+
+    /// Connects to room `code` on the relay, optionally presenting a stored seat token to reclaim
+    /// seats and replay the canonical log (e.g. after a page reload).
+    fn connect_with_token(code: &str, name: &str, token: Option<proto::SeatToken>) -> Net {
         let code_c = code.to_owned();
         let connect = Box::new(move || with_endpoint(|e| e.connect(&code_c)));
-        Net::new(Link::Remote, code, name, TransportKind::Relay, connect)
+        Net::new_with_token(
+            Link::Remote,
+            code,
+            name,
+            TransportKind::Relay,
+            token,
+            connect,
+        )
     }
 
     /// Hosts a serverless WebRTC P2P room in this tab (tech §4.6), ready with the first starter
@@ -810,9 +845,19 @@ impl Net {
             self.pump();
             return;
         }
-        let total = self.sub_ms + dt_ms.min(1_000) * sim::TICKS_PER_SECOND;
-        let ticks = (total / 1000).min(MAX_TICKS_PER_CALL);
-        self.sub_ms = total % 1000;
+        let catchup = self
+            .session
+            .lockstep()
+            .is_some_and(|ls| !ls.caught_up() && !ls.is_speculating());
+        let ticks = if catchup {
+            MAX_CATCHUP_TICKS
+        } else {
+            let total = self.sub_ms + dt_ms.min(1_000) * sim::TICKS_PER_SECOND;
+            let ticks = (total / 1000).min(MAX_TICKS_PER_CALL);
+            self.sub_ms = total % 1000;
+            ticks
+        };
+        let slice_start = catchup.then(wall_ms);
         let mut pumps = 0;
         let mut done = 0;
         while done < ticks {
@@ -822,9 +867,18 @@ impl Net {
             };
             let turn_before = ls.sim().turn().turn;
             if ls.advance(1, &mut ev) > 0 {
+                let still_behind = catchup && !ls.caught_up() && !ls.is_speculating();
                 done += 1;
-                self.record(turn_before, ev);
+                self.record(turn_before, ev, still_behind);
+                if let Some(t0) = slice_start
+                    && (!still_behind || wall_ms().saturating_sub(t0) >= CATCHUP_SLICE_MS)
+                {
+                    break;
+                }
                 continue;
+            }
+            if catchup {
+                break;
             }
             let Some(seat) = ls.local_turn() else {
                 if pumps >= MAX_PUMPS {
@@ -843,7 +897,7 @@ impl Net {
                     m.ctls[usize::from(seat.0)].observe(&ev);
                 }
                 done += 1;
-                self.record(turn_before, ev);
+                self.record(turn_before, ev, false);
             } else {
                 break;
             }
@@ -888,7 +942,7 @@ impl Net {
         ctl.input(&sim, &m.info)
     }
 
-    fn record(&mut self, turn_before: u32, ev: Vec<SimEvent>) {
+    fn record(&mut self, turn_before: u32, ev: Vec<SimEvent>, catching_up: bool) {
         let Some(ls) = self.session.lockstep() else {
             return;
         };
@@ -967,11 +1021,13 @@ impl Net {
                 }
             }
         }
-        if self.records.len() < MAX_RECORDS {
-            self.records.push((*sim.stats(), ev));
-        }
-        if local_turn_began {
-            self.show_callout("Your Turn!", 900);
+        if !catching_up {
+            if self.records.len() < MAX_RECORDS {
+                self.records.push((*sim.stats(), ev));
+            }
+            if local_turn_began {
+                self.show_callout("Your Turn!", 900);
+            }
         }
     }
 
@@ -1283,6 +1339,9 @@ enum OnlinePhase {
     Joining {
         create: Option<MatchMode>,
     },
+    /// Silent auto-rejoin from a stored `localStorage` seat token on page load; on refusal,
+    /// clears storage and stays on the title screen without popping a join error modal.
+    Rejoining,
     InRoom,
 }
 
@@ -1388,6 +1447,7 @@ impl ClientRooms {
 
     /// Drops the current real room (and any pending P2P guest handshake), if any.
     fn close_room(&mut self) {
+        crate::seat_storage::clear();
         #[cfg(target_arch = "wasm32")]
         GUEST_HANDSHAKE.with(|g| *g.borrow_mut() = None);
         if self.local {
@@ -1401,6 +1461,37 @@ impl ClientRooms {
         self.online = None;
         self.lobby = None;
         self.rematch = None;
+    }
+
+    /// Rejoins a relay room using a stored seat token (reloaded tab). Never opens a modal on
+    /// refusal; if the room is gone or the token is rejected, clears storage silently.
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    pub fn rejoin_stored(&mut self, code: &str, token: proto::SeatToken) -> Vec<UiAction> {
+        if self.mode != Mode::Real {
+            return Vec::new();
+        }
+        if self.local {
+            with_net(|n| {
+                n.session.leave();
+                n.shutdown_host();
+            });
+            NET.with(|n| *n.borrow_mut() = None);
+        }
+        let net = Net::connect_with_token(code, "Player", Some(token));
+        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.local = true;
+        self.lobby = None;
+        self.rematch = None;
+        self.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Rejoining,
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        self.online_tick()
     }
 
     /// A relay handshake that ended before `Welcome`: the model's create or join error.
@@ -1503,7 +1594,15 @@ impl ClientRooms {
         }
         for e in events {
             match (r.phase, e) {
-                (OnlinePhase::Joining { create }, SessionEvent::Welcome { seat, .. }) => {
+                (
+                    OnlinePhase::Joining { .. } | OnlinePhase::Rejoining,
+                    SessionEvent::Welcome { seat, .. },
+                ) => {
+                    let was_rejoining = matches!(r.phase, OnlinePhase::Rejoining);
+                    let create = match r.phase {
+                        OnlinePhase::Joining { create } => create,
+                        _ => None,
+                    };
                     if let Some(mode) = create {
                         with_net(|n| {
                             if let Some((_, blob)) = level_table().first() {
@@ -1526,8 +1625,18 @@ impl ClientRooms {
                             self.close_room();
                             return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
                         }
+                        if was_rejoining {
+                            self.close_room();
+                            return Vec::new();
+                        }
                         return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
                     };
+                    if r.kind == OnlineKind::Relay
+                        && seat.is_some()
+                        && let Some(token) = with_net(|n| n.session.token().cloned()).flatten()
+                    {
+                        crate::seat_storage::save(&l.room.0, &token);
+                    }
                     out.push(UiAction::RoomJoined {
                         lobby: Box::new(l),
                         seat,
@@ -1535,6 +1644,10 @@ impl ClientRooms {
                     let ts = transport_state(r.kind, rtt);
                     r.shown = Some(ts);
                     out.push(UiAction::Transport(ts));
+                }
+                (OnlinePhase::Rejoining, SessionEvent::Failed(_) | SessionEvent::Reconnecting) => {
+                    self.close_room();
+                    return Vec::new();
                 }
                 (OnlinePhase::Joining { create }, SessionEvent::Failed(f)) => {
                     if r.kind == OnlineKind::P2pGuest {
@@ -1613,6 +1726,9 @@ impl ClientRooms {
             }
             if !r.over && with_net(|n| n.m.as_ref().is_some_and(|m| m.over_sent)).unwrap_or(false) {
                 r.over = true;
+                if r.kind == OnlineKind::Relay {
+                    crate::seat_storage::clear();
+                }
             }
             // The RTT read-out follows the pings once the badge is not "Reconnecting".
             let ts = transport_state(r.kind, rtt);
@@ -1891,6 +2007,7 @@ impl RoomService for ClientRooms {
         match &self.online {
             Some(r) => match r.phase {
                 OnlinePhase::Creating { .. } | OnlinePhase::Joining { .. } => true,
+                OnlinePhase::Rejoining => false,
                 OnlinePhase::InRoom => {
                     let now = wall_ms();
                     let awaiting = r.waiting_since.is_some_and(|t| {
@@ -2022,6 +2139,7 @@ impl SimService for ClientSim {
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
+                crate::seat_storage::clear();
             }
             out
         });

@@ -39,6 +39,7 @@ pub const BTN_CREATE_P2P_HOST: FixedId = FixedId("btn.create.p2p_host");
 pub const ERR_CREATE_EMPTY_NAME: FixedId = FixedId("err.create.empty_name");
 pub const ERR_CREATE_SERVER_FAILED: FixedId = FixedId("err.create.server_failed");
 pub const INPUT_JOIN_ROOM_CODE: FixedId = FixedId("input.join.room_code");
+pub const BTN_JOIN_PASTE_CODE: FixedId = FixedId("btn.join.paste_code");
 pub const INPUT_JOIN_PLAYER_NAME: FixedId = FixedId("input.join.player_name");
 pub const BTN_JOIN_CONFIRM: FixedId = FixedId("btn.join.confirm");
 pub const BTN_JOIN_CANCEL: FixedId = FixedId("btn.join.cancel");
@@ -53,11 +54,13 @@ pub const READOUT_P2P_INVITE_LINK: FixedId = FixedId("readout.p2p.invite_link");
 pub const BTN_P2P_COPY_INVITE: FixedId = FixedId("btn.p2p.copy_invite");
 pub const TOAST_P2P_INVITE_COPIED: FixedId = FixedId("toast.p2p.invite_copied");
 pub const INPUT_P2P_ANSWER_CODE: FixedId = FixedId("input.p2p.answer_code");
+pub const BTN_P2P_PASTE_ANSWER: FixedId = FixedId("btn.p2p.paste_answer");
 pub const ERR_P2P_INVALID_ANSWER: FixedId = FixedId("err.p2p.invalid_answer");
 pub const BTN_P2P_ACCEPT_ANSWER: FixedId = FixedId("btn.p2p.accept_answer");
 pub const ERR_P2P_ICE_FAILED: FixedId = FixedId("err.p2p.ice_failed");
 pub const BTN_P2P_CLOSE: FixedId = FixedId("btn.p2p.close");
 pub const INPUT_P2P_INVITE_CODE: FixedId = FixedId("input.p2p.invite_code");
+pub const BTN_P2P_PASTE_INVITE: FixedId = FixedId("btn.p2p.paste_invite");
 pub const ERR_P2P_INVALID_INVITE: FixedId = FixedId("err.p2p.invalid_invite");
 pub const BTN_P2P_GENERATE_ANSWER: FixedId = FixedId("btn.p2p.generate_answer");
 pub const READOUT_P2P_ANSWER_CODE: FixedId = FixedId("readout.p2p.answer_code");
@@ -202,6 +205,7 @@ pub const READOUT_SHARE_CODE: FixedId = FixedId("readout.share.code");
 pub const TOAST_SHARE_COPIED: FixedId = FixedId("toast.share.copied");
 pub const BTN_SHARE_CLOSE: FixedId = FixedId("btn.share.close");
 pub const INPUT_IMPORT_CODE: FixedId = FixedId("input.import.code");
+pub const BTN_IMPORT_PASTE: FixedId = FixedId("btn.import.paste");
 pub const BTN_IMPORT_CONFIRM: FixedId = FixedId("btn.import.confirm");
 pub const BTN_IMPORT_CANCEL: FixedId = FixedId("btn.import.cancel");
 pub const BTN_DISCARD_CONFIRM: FixedId = FixedId("btn.discard.confirm");
@@ -402,6 +406,7 @@ pub const FIXED: &[FixedId] = &[
     ERR_CREATE_EMPTY_NAME,
     ERR_CREATE_SERVER_FAILED,
     INPUT_JOIN_ROOM_CODE,
+    BTN_JOIN_PASTE_CODE,
     INPUT_JOIN_PLAYER_NAME,
     BTN_JOIN_CONFIRM,
     BTN_JOIN_CANCEL,
@@ -416,11 +421,13 @@ pub const FIXED: &[FixedId] = &[
     BTN_P2P_COPY_INVITE,
     TOAST_P2P_INVITE_COPIED,
     INPUT_P2P_ANSWER_CODE,
+    BTN_P2P_PASTE_ANSWER,
     ERR_P2P_INVALID_ANSWER,
     BTN_P2P_ACCEPT_ANSWER,
     ERR_P2P_ICE_FAILED,
     BTN_P2P_CLOSE,
     INPUT_P2P_INVITE_CODE,
+    BTN_P2P_PASTE_INVITE,
     ERR_P2P_INVALID_INVITE,
     BTN_P2P_GENERATE_ANSWER,
     READOUT_P2P_ANSWER_CODE,
@@ -560,6 +567,7 @@ pub const FIXED: &[FixedId] = &[
     TOAST_SHARE_COPIED,
     BTN_SHARE_CLOSE,
     INPUT_IMPORT_CODE,
+    BTN_IMPORT_PASTE,
     BTN_IMPORT_CONFIRM,
     BTN_IMPORT_CANCEL,
     BTN_DISCARD_CONFIRM,

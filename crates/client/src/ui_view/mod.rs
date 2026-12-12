@@ -47,7 +47,7 @@ impl Plugin for UiViewPlugin {
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
             .add_systems(
                 Update,
-                (scale_to_window, clock, sync, audio_out)
+                (scale_to_window, drain_clipboard, clock, sync, audio_out)
                     .chain()
                     .after(crate::play::ForwardInput)
                     .before(crate::game::GameSet::Tick),
@@ -96,8 +96,9 @@ fn setup(
     #[cfg(target_arch = "wasm32")]
     {
         bridge::install_bridge();
+        crate::clipboard::install_listeners();
         // Auto-fill `modal.p2p_join` when opened from a `#p2p=...` or `?p2p=...` invite link
-        // (UA §3.4 C, handoff i2b §Phase 2).
+        // (UA §3.4 C, handoff i2b §Phase 2); otherwise auto-rejoin a stored relay seat if present.
         if let Some(invite) = crate::p2p_link::url_p2p_invite() {
             core::with(|c| {
                 c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
@@ -107,6 +108,8 @@ fn setup(
                     text: invite,
                 });
             });
+        } else if let Some((room, token)) = crate::seat_storage::load() {
+            core::with(|c| c.rejoin_stored(&room, token));
         }
     }
     core::with(|c| c.synced = false);
@@ -144,6 +147,14 @@ fn scale_to_window(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResM
     let s = (s * 4.0).floor() / 4.0;
     if (scale.0 - s).abs() > f32::EPSILON {
         scale.0 = s;
+    }
+}
+
+/// Delivers asynchronous browser clipboard results before layout sync (runs even under manual clock).
+fn drain_clipboard(_main: bevy::ecs::system::NonSendMarker) {
+    let replies = crate::clipboard::drain_replies();
+    if !replies.is_empty() {
+        core::with(|c| c.apply_clipboard_replies(replies));
     }
 }
 

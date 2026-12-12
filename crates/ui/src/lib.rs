@@ -313,6 +313,9 @@ pub enum UiEffect {
     },
     Storage(StorageOp),
     CopyToClipboard(String),
+    /// Request clipboard text to paste into `target` (a `Role::TextInput` node). The shell replies
+    /// with [`UiAction::Type`] on success or [`UiAction::ClipboardFailed`] on failure.
+    PasteFromClipboard(QaId),
     /// A UI sound cue by name (`audio.ron`, tech §11.2).
     Sfx(String),
     /// Apply settings (volumes, toggles, scale) to the shell.

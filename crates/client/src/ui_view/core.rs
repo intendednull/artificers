@@ -40,6 +40,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         sim: ClientSim::default(),
         effects: Vec::new(),
         clipboard: None,
+        external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
     };
     s.boot();
     s
@@ -87,6 +88,10 @@ pub struct Core {
     pub open_select: Option<QaId>,
     /// The text input with keyboard focus, if any.
     pub focus: Option<QaId>,
+    /// True after Ctrl/Cmd+A on the focused text input: next edit or paste replaces the text.
+    pub select_all: bool,
+    /// Index into `shell.effects` up to which side effects were forwarded to browser APIs.
+    effects_seen: usize,
     /// Bumped on reset/reload so the view drops its per-model state.
     pub generation: u64,
     /// UI sound cues (`audio.ron` patch names) for the audio director, drained each frame.
@@ -115,6 +120,7 @@ impl Core {
 
     pub fn with_mode(mode: Mode) -> Core {
         let shell = new_shell(mode, true);
+        let effects_seen = shell.effects.len();
         let mut coverage = Coverage::default();
         coverage.observe(&shell.snapshot());
         Core {
@@ -129,6 +135,8 @@ impl Core {
             synced: false,
             open_select: None,
             focus: None,
+            select_all: false,
+            effects_seen,
             generation: 0,
             cues: Vec::new(),
         }
@@ -154,6 +162,7 @@ impl Core {
             self.coverage.activated.insert(id);
         }
         self.shell.act(action);
+        self.flush_effects();
         if self.shell.model.last_rejection().is_some() {
             self.cue(CUE_ERROR);
         } else if self.shell.snapshot().active_screen != screen {
@@ -162,6 +171,73 @@ impl Core {
             self.cue(CUE_CLICK);
         }
         self.observe();
+    }
+
+    /// Forwards newly emitted clipboard effects to the browser on wasm32 (`Mode::Real`).
+    fn flush_effects(&mut self) {
+        if self.effects_seen > self.shell.effects.len() {
+            self.effects_seen = 0;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.shell.external_clipboard {
+            for eff in &self.shell.effects[self.effects_seen..] {
+                match eff {
+                    ui::UiEffect::CopyToClipboard(text) => crate::clipboard::write_text(text),
+                    ui::UiEffect::PasteFromClipboard(id) => {
+                        crate::clipboard::read_text_into(id.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.effects_seen = self.shell.effects.len();
+    }
+
+    /// Applies queued asynchronous browser clipboard replies (`writeText` failures, Paste button
+    /// `readText`, and DOM `paste` events into the focused text input).
+    pub fn apply_clipboard_replies(&mut self, replies: Vec<crate::clipboard::ClipboardReply>) {
+        use crate::clipboard::ClipboardReply;
+        for reply in replies {
+            match reply {
+                ClipboardReply::Replace { id, text } => {
+                    self.select_all = false;
+                    self.act(UiAction::Type { id, text });
+                }
+                ClipboardReply::InsertFocused { text } => {
+                    let Some(fid) = self.focus.clone() else {
+                        continue;
+                    };
+                    let cur = self
+                        .shell
+                        .snapshot()
+                        .nodes
+                        .get(&fid)
+                        .and_then(|n| n.value.clone())
+                        .unwrap_or_default();
+                    let next = if self.select_all || cur.is_empty() {
+                        text
+                    } else {
+                        format!("{cur}{text}")
+                    };
+                    self.select_all = false;
+                    self.act(UiAction::Type {
+                        id: fid,
+                        text: next,
+                    });
+                }
+                ClipboardReply::Failed => {
+                    self.act(UiAction::ClipboardFailed);
+                }
+            }
+        }
+    }
+
+    /// Silently rejoins a relay room from a persisted seat token (`localStorage`).
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    pub fn rejoin_stored(&mut self, room: &str, token: proto::SeatToken) {
+        for a in self.shell.rooms.rejoin_stored(room, token) {
+            self.act(a);
+        }
     }
 
     /// Queues a UI sound cue (bounded, so a closed audio path cannot grow it).
@@ -177,6 +253,7 @@ impl Core {
         let paused = !self.shell.model.view().open_modals.is_empty();
         crate::play::with_net(|n| n.paused = paused);
         self.shell.tick(dt_ms);
+        self.flush_effects();
         self.observe();
     }
 
@@ -215,6 +292,8 @@ impl Core {
         self.generation += 1;
         self.open_select = None;
         self.focus = None;
+        self.select_all = false;
+        self.effects_seen = self.shell.effects.len();
         self.observe();
     }
 

@@ -239,7 +239,8 @@ flowchart TD
 #### B. `modal.lobby_join` (Join Fly Relay Room — Primary)
 | Semantic ID | Role | Action / Transition | Edge / Error State |
 | :--- | :--- | :--- | :--- |
-| `input.join.room_code` | TextInput | 6-char alphanumeric Fly Relay room code (auto-uppercase, strips whitespace) | `< 6` chars or invalid format → `err.join.invalid_format` |
+| `input.join.room_code` | TextInput | 6-char alphanumeric Fly Relay room code (auto-uppercase, strips whitespace; extracts `?room=` links) | `< 6` chars or invalid format → `err.join.invalid_format` |
+| `btn.join.paste_code` | Button | Pastes room code (or `?room=` link) from clipboard into `input.join.room_code` | Clipboard denied → `err.join.invalid_format` with manual paste hint |
 | `input.join.player_name` | TextInput | Player display name | Empty → `err.join.empty_name` |
 | `btn.join.confirm` | Button (`Enter`) | Connects to room via **Fly Relay (WebSocket)** → `screen.lobby_room` | Room not found → `err.join.not_found`; Room full → `err.join.room_full`; Match already started → `err.join.in_progress` |
 | `btn.join.p2p_join` | Button (Secondary) | Opens `modal.p2p_join` to join a Serverless P2P Fallback host via invite link/code | — |
@@ -255,9 +256,11 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 | `modal.p2p_host` | `readout.p2p.invite_link` | Readout | Displays generated offer invite link/code | — |
 | `modal.p2p_host` | `btn.p2p.copy_invite` | Button | Copies invite link to clipboard → `toast.p2p.invite_copied` | Clipboard denied → selects text for manual copy |
 | `modal.p2p_host` | `input.p2p.answer_code` | TextInput | Host pastes guest's returned SDP answer code here | Malformed or expired answer → `err.p2p.invalid_answer` |
+| `modal.p2p_host` | `btn.p2p.paste_answer` | Button | Pastes guest's answer code from clipboard into `input.p2p.answer_code` | Clipboard denied → `err.p2p.invalid_answer` with manual paste hint |
 | `modal.p2p_host` | `btn.p2p.accept_answer` | Button | Completes guest WebRTC handshake & adds guest to `screen.lobby_room` | ICE/NAT timeout → `err.p2p.ice_failed` |
 | `modal.p2p_host` | `btn.p2p.close` | Button (`Esc`) | Closes invite helper modal (keeps P2P lobby open) | — |
 | `modal.p2p_join` | `input.p2p.invite_code` | TextInput | Guest pastes host's invite code (or auto-filled from `?p2p=...` URL fragment) | Empty/malformed invite → `err.p2p.invalid_invite` |
+| `modal.p2p_join` | `btn.p2p.paste_invite` | Button | Pastes host's invite code from clipboard into `input.p2p.invite_code` | Clipboard denied → `err.p2p.invalid_invite` with manual paste hint |
 | `modal.p2p_join` | `btn.p2p.generate_answer` | Button | Generates guest SDP answer code for host to paste | — |
 | `modal.p2p_join` | `readout.p2p.answer_code` | Readout | Displays generated answer code | — |
 | `modal.p2p_join` | `btn.p2p.copy_answer` | Button | Copies answer code to clipboard → `toast.p2p.answer_copied` | — |
@@ -427,6 +430,7 @@ Used by `screen.spellforge`, `screen.world_canvas`, and `screen.pixel_wardrobe` 
 | `modal.share_code` | `btn.share.copy` | Button | Copies share code to clipboard → `toast.share.copied` | Clipboard denied → selects text for manual copy |
 | `modal.share_code` | `btn.share.close` | Button (`Esc`) | Closes `modal.share_code` | — |
 | `modal.import_code` | `input.import.code` | TextInput | Paste a compressed Spellbook, Map, or Skin share code | — |
+| `modal.import_code` | `btn.import.paste` | Button | Pastes share code from clipboard into `input.import.code` | Clipboard denied → active editor's import error with manual paste hint |
 | `modal.import_code` | `btn.import.confirm` | Button (`Enter`) | Validates and imports payload into the active editor | Malformed/invalid payload sets `err.import.invalid_spellbook`, `err.canvas.import_failed`, or `err.wardrobe.import_failed` |
 | `modal.import_code` | `btn.import.cancel` | Button (`Esc`) | Closes `modal.import_code` without changes | — |
 | `modal.confirm_discard` | `btn.discard.confirm` | Button | Discards unsaved or invalid editor changes and exits | — |
