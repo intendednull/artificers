@@ -781,18 +781,35 @@ fn preview_text(
         live.sim()
     };
     let me = wiz(sim, seat).unwrap_or(me0);
-    if !me.grounded && !agent::control::footing_below(sim, &me) {
-        let _ = writeln!(
-            s,
-            "  WARNING: you end your moves airborne over a drop of more than {} px (or the \
-             abyss){}",
-            agent::control::SAFE_DROP,
-            if retreat == Some(agent::Retreat::Stay) {
-                "; retreat \"stay\" will try to hover to footing, but if fuel runs out you fall"
+    if !me.grounded {
+        let (fall_dmg, ring_out, landed_at) = preview_fall_risk(sim, me.id);
+        if ring_out || !agent::control::footing_below(sim, &me) {
+            let extra = if fall_dmg > 0 {
+                format!(" ({fall_dmg} HP fall damage on landing)")
             } else {
-                "; your retreat will try to reach footing first"
-            }
-        );
+                String::new()
+            };
+            let _ = writeln!(
+                s,
+                "  WARNING: you end your moves airborne over a drop of more than {} px (or the \
+                 abyss){extra}{}",
+                agent::control::SAFE_DROP,
+                if retreat == Some(agent::Retreat::Stay) {
+                    "; retreat \"stay\" will try to hover to footing, but if fuel runs out you fall"
+                } else {
+                    "; your retreat will try to reach footing first"
+                }
+            );
+        } else if fall_dmg > 0 {
+            let where_land = landed_at.map_or(String::new(), |p| format!(" at [{}, {}]", p.x, p.y));
+            let _ = writeln!(
+                s,
+                "  WARNING: you end your moves airborne at [{}, {}] with damaging fall momentum \
+                 (landing{where_land} deals {fall_dmg} HP fall damage unless hover breaks the \
+                 fall)",
+                me.pos.x, me.pos.y
+            );
+        }
     }
     let mut p = sim::ShotPreview::default();
     let head = format!(
@@ -889,6 +906,46 @@ fn preview_text(
         }
     }
     s
+}
+
+/// Checks what happens if an airborne wizard stops hovering at the end of its moves (QA3 R1):
+/// simulates idle ticks on a clone until it lands or rings out (up to 180 ticks) and returns
+/// `(fall_damage_hp, ringed_out, landed_pos)`.
+fn preview_fall_risk(sim: &sim::Sim, id: sim::WizardId) -> (u16, bool, Option<sim::Px>) {
+    let mut s = sim.clone();
+    let mut ev = Vec::new();
+    let mut fall_dmg = 0u16;
+    let mut ring_out = false;
+    for _ in 0..180 {
+        ev.clear();
+        s.tick(sim::TickInput::default(), &mut ev);
+        for e in &ev {
+            match *e {
+                sim::SimEvent::Damage {
+                    wizard,
+                    amount,
+                    cause: sim::DamageCause::Fall,
+                    ..
+                } if wizard == id => {
+                    fall_dmg = fall_dmg.saturating_add(amount);
+                }
+                sim::SimEvent::RingOut { wizard, .. } if wizard == id => {
+                    ring_out = true;
+                }
+                _ => {}
+            }
+        }
+        let Some(w) = s.wizards().into_iter().find(|w| w.id == id) else {
+            break;
+        };
+        if ring_out || !w.alive {
+            break;
+        }
+        if w.grounded {
+            return (fall_dmg, false, Some(w.pos));
+        }
+    }
+    (fall_dmg, ring_out, None)
 }
 
 // ----------------------------------------------------------------------------------- act
