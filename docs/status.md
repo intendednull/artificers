@@ -10,8 +10,20 @@ PM-maintained. Newest state at the top of each section.
   2. They want even more chain reactions.
   3. The UI needs to be a lot simpler.
   4. They're unsure about mana; the friend couldn't cast anything on the last turn.
-  Neon (`ae3cb452`) is drafting the Playtest Iteration 1 Creative Spec. After deploy #3, hold unrelated backlog
-  tracks and spin Gemini Neon units on these four pillars.
+  **Playtest Iteration 1 plan (Neon spec, lead-approved; AGENTS rule 11 sets the order):**
+  - **Wave PI1-A, features, in parallel on Gemini Neon after deploy #3 and Fable's M1/C4 ruling:**
+    - **M1, pure-cooldown casting with no mana:** `wand_cooldown(pts)` maps 1–4→0, 5–6→1, 7–8→2, 9–10→3; new
+      `NoZeroCdWand` book rule; swap Volta slots 1↔3; Sandbox "No Cooldowns"; mana removed from sim, HUD,
+      agent and bots.
+    - **C4, chain-reaction overdrive:** fix 3 `Sim::explode` suppressors (gunpowder secondaries, keep and ignite
+      crater liquids, ignite the Wood rim plus Embers); `CONDUCT_RADIUS` 90→120; RON tuning; overhead
+      lantern/vat/keg rigs on both maps; 100-match soak and worst-case tick bench.
+    - M1 and C4 share **one** SIM_VERSION bump, 10→11, with one corpus re-record.
+    - **U1, player identity:** lobby colour and name carried into the match, "(You)", a `▼ YOU` marker with a
+      ring pulse, a glow under the caster, an unmistakable YOUR TURN versus a muted enemy turn.
+  - **Wave PI1-B, after A lands:** **U2, UI simplification pass**: a play-first title screen, lobby
+    `Match Rules ▸` collapsed by default, a single HUD pill, a clean wand dock; Suites A–F updated; Neon
+    visual GO. No feature is cut.
 
 - **DEPLOYED 2026-12-12 ~01:44 UTC: https://brimstroke.fly.dev** (app `brimstroke`, org `personal`, sjc, 2 Machines,
   image 14 MB, main 5509e66). Gate: Integration 2 merged; full CI + walker A–F + real-relay Suite B on identical
