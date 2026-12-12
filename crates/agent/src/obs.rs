@@ -23,7 +23,7 @@ use crate::world::{
 use crate::{MatchInfo, artificer_label, team_label};
 
 /// Observation format version.
-pub const OBS_VERSION: u32 = 2;
+pub const OBS_VERSION: u32 = 3;
 
 /// How much to include.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]

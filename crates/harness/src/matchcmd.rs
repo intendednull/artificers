@@ -506,45 +506,55 @@ fn options(
             "not ready".to_string()
         }
     };
-    for w in &obs.spells {
-        let state = cd_state(w.ready, w.cd, false);
-        if matches!(detail, Detail::Brief) {
-            // Brief: the ballistics are already in the JSON `wands` above; keep this line short so
-            // the brief printout stays within its token target (tech §5.2).
+    if matches!(detail, Detail::Brief) {
+        // Brief: ballistics are in the JSON above; pack ready spells onto one line and keep full
+        // unambiguous cooldown phrasing for spells on cooldown so 7 slots stay under 800 tokens.
+        let ready: Vec<String> = obs
+            .spells
+            .iter()
+            .filter(|w| w.ready)
+            .map(|w| format!("{} {}", w.slot, w.delivery))
+            .collect();
+        if !ready.is_empty() {
+            let _ = writeln!(s, "  ready: {}", ready.join(", "));
+        }
+        for w in obs.spells.iter().filter(|w| !w.ready) {
+            let state = cd_state(w.ready, w.cd, false);
             let _ = writeln!(
                 s,
                 "  wand {}: {}, cooldown {} · {state}",
-                w.slot,
-                w.modules.join(" + "),
-                w.cooldown
+                w.slot, w.delivery, w.cooldown
             );
-            continue;
         }
-        if let Some(how) = &w.instant {
+    } else {
+        for w in &obs.spells {
+            let state = cd_state(w.ready, w.cd, false);
+            if let Some(how) = &w.instant {
+                let _ = writeln!(
+                    s,
+                    "  wand {}: {} ({}), cooldown {} · {state}; instant: {how}",
+                    w.slot,
+                    w.modules.join(" + "),
+                    w.delivery,
+                    w.cooldown
+                );
+                continue;
+            }
             let _ = writeln!(
                 s,
-                "  wand {}: {} ({}), cooldown {} · {state}; instant: {how}",
+                "  wand {}: {} ({}), cooldown {} · {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
                 w.slot,
                 w.modules.join(" + "),
                 w.delivery,
-                w.cooldown
+                w.cooldown,
+                w.damage,
+                w.blast_radius
+                    .map_or(String::new(), |r| format!(", blast r{r}")),
+                w.speed.unwrap_or(0.0),
+                w.gravity_pct.unwrap_or(0),
+                w.wind_pct.unwrap_or(0)
             );
-            continue;
         }
-        let _ = writeln!(
-            s,
-            "  wand {}: {} ({}), cooldown {} · {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
-            w.slot,
-            w.modules.join(" + "),
-            w.delivery,
-            w.cooldown,
-            w.damage,
-            w.blast_radius
-                .map_or(String::new(), |r| format!(", blast r{r}")),
-            w.speed.unwrap_or(0.0),
-            w.gravity_pct.unwrap_or(0),
-            w.wind_pct.unwrap_or(0)
-        );
     }
     if let Some(sw) = &obs.swift {
         let sw_state = cd_state(sw.ready, sw.cd, sim.turn().swift_used);

@@ -65,8 +65,5 @@ pub enum SandboxOp {
     /// No cooldowns: casts set no cooldown, for every artificer.
     NoCooldowns(bool),
     /// Hands the controls to another living artificer (a dummy included).
-    Control {
-        #[serde(rename = "wizard")]
-        artificer: ArtificerId,
-    },
+    Control { artificer: ArtificerId },
 }

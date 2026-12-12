@@ -833,7 +833,7 @@ fn preview_matches_real_flight_for_every_shipped_spell() {
     all.push(others(&t));
     let mut checked = 0;
     for (bi, b) in all.iter().enumerate() {
-        for wand in 0..4u8 {
+        for wand in 0..sim::SLOTS as u8 {
             for trial in 0..6u32 {
                 let r = sim::rng::rng(77 + bi as u64, trial, u16::from(wand), 0, 9);
                 let x = 60 + (r % 230) as u16; // left of the wall at 300

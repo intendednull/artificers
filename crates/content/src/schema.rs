@@ -453,10 +453,8 @@ pub struct SpellbookDef {
     #[serde(default)]
     pub default: bool,
     /// Five standard spells (flat slots `0..=4`).
-    #[serde(alias = "wands")]
     pub spells: Vec<SpellDef>,
     /// Two Ultimate spells (flat slots `5..=6`).
-    #[serde(default)]
     pub ultimates: Vec<SpellDef>,
     /// Utility id for the `Q` slot.
     pub swift: String,
@@ -464,7 +462,7 @@ pub struct SpellbookDef {
 
 /// One spell of a pre-built book. `name` is display text (not on the wire).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename = "Wand")]
+#[serde(rename = "Spell")]
 pub struct SpellDef {
     pub name: String,
     pub slots: Vec<Slot>,

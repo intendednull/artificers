@@ -41,7 +41,6 @@ pub struct MatchStart {
 pub struct SeatStart {
     pub team: TeamId,
     /// Artificers this seat controls (≥ 1).
-    #[serde(rename = "wizards")]
     pub artificers: u8,
     /// As chosen in the lobby; may be invalid; `content::resolve` substitutes the default
     /// spellbook deterministically.

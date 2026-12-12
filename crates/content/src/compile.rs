@@ -166,10 +166,7 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
             }
             out
         };
-    let legacy_four = def.spells.len() == 4 && def.ultimates.is_empty();
-    if !legacy_four
-        && (def.spells.len() != sim::STANDARD_SLOTS || def.ultimates.len() != sim::ULTIMATE_SLOTS)
-    {
+    if def.spells.len() != sim::STANDARD_SLOTS || def.ultimates.len() != sim::ULTIMATE_SLOTS {
         errors.push(invalid(
             def.name.clone(),
             format!(
@@ -182,17 +179,8 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
         ));
         return Err(errors);
     }
-    let mut spells = compile_list(&def.spells, &mut errors);
-    let mut ultimates = compile_list(&def.ultimates, &mut errors);
-    if legacy_four {
-        let pad = SpellRef(vec![ModuleRef {
-            module: 0,
-            material: None,
-        }]);
-        spells.push(pad.clone());
-        ultimates.push(pad.clone());
-        ultimates.push(pad);
-    }
+    let spells = compile_list(&def.spells, &mut errors);
+    let ultimates = compile_list(&def.ultimates, &mut errors);
     let swift = match tables.utilities.iter().position(|u| u.id == def.swift) {
         Some(i) => UtilityId(i as u8),
         None => {

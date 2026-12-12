@@ -1,11 +1,17 @@
-// Vial, the Mad Alchemist (CD §3.4). 15/28 pts. Medium.
+// Vial, the Mad Alchemist (CD §3.4, SB-0 5+2 padded with existing modules; SB-1 replaces with Neon's books).
+// Standard total: 16/28 pts.
 Spellbook(
   name: "Vial",
-  wands: [
-    Wand(name: "Floor-Eater",     slots: [Bound("flask", Acid)]),                                                      // 2 pt / 0 CD
-    Wand(name: "Miasma Canister", slots: [Plain("bouncy"), Plain("canister"), Plain("timed_fuse"), Bound("material_brush", ToxicGas)]), // 5 pt / 1 CD
-    Wand(name: "Volatile Gel",    slots: [Bound("flask", Slime), Plain("on_impact"), Bound("flask", ArcaneFlux)]),     // 6 pt / 1 CD
-    Wand(name: "Pilot Light",     slots: [Plain("bouncy"), Plain("spark_bolt")]),                                      // 2 pt / 0 CD
+  spells: [
+    Spell(name: "Floor-Eater",     slots: [Bound("flask", Acid)]),                                                      // 2 pt / 0 CD
+    Spell(name: "Miasma Canister", slots: [Plain("bouncy"), Plain("canister"), Plain("timed_fuse"), Bound("material_brush", ToxicGas)]), // 5 pt / 1 CD
+    Spell(name: "Volatile Gel",    slots: [Bound("flask", Slime), Plain("on_impact"), Bound("flask", ArcaneFlux)]),     // 6 pt / 1 CD
+    Spell(name: "Pilot Light",     slots: [Plain("bouncy"), Plain("spark_bolt")]),                                      // 2 pt / 0 CD
+    Spell(name: "Caustic Dart",    slots: [Plain("spark_bolt")]),                                                       // 1 pt / 0 CD (SB-0 pad)
+  ],
+  ultimates: [
+    Spell(name: "Acid Bomb",       slots: [Plain("lobbed_bomb")]),                                                      // 3 pt / 3 CD (SB-0 pad)
+    Spell(name: "Alchemical Saw",  slots: [Plain("ricochet_saw")]),                                                     // 2 pt / 3 CD (SB-0 pad)
   ],
   swift: "cleanse_splash",
 )

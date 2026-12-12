@@ -1815,7 +1815,7 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
 #[test]
 fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
     // PROTO_VERSION must stay unchanged by handoff.
-    assert_eq!(PROTO_VERSION, 3);
+    assert_eq!(PROTO_VERSION, 4);
     assert_eq!(HANDOFF_VERSION, 1);
 
     let mut net = Net::new(19);

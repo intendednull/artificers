@@ -13,7 +13,7 @@ use crate::{SpellbookError, Tables, validate_spellbook};
 use sim::Spellbook;
 
 /// Format byte leading a spellbook share code's inflated bytes.
-pub const SPELLBOOK_FORMAT: u8 = 1;
+pub const SPELLBOOK_FORMAT: u8 = 2;
 /// Longest accepted spellbook share code, in characters (real ones are ~60).
 pub const SPELLBOOK_CODE_MAX: usize = 512;
 /// Longest spellbook display name, in chars (UA `input.forge.book_name`).
