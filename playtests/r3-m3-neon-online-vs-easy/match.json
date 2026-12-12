@@ -1,0 +1,21 @@
+{
+  "books": [
+    "",
+    ""
+  ],
+  "hp": 120,
+  "joined": {
+    "room": "0Y5YPD",
+    "seat": 1,
+    "url": "ws://127.0.0.1:18080/ws?room=0Y5YPD"
+  },
+  "map": "relay level 4bedacd3",
+  "max_ticks": 400000,
+  "seats": [
+    "remote",
+    "llm"
+  ],
+  "seed": 10014923198209305955,
+  "sim_version": 10,
+  "v": 1
+}
