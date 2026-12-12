@@ -51,7 +51,12 @@ const args = [
 // Plain-IP host candidates: mDNS (`<uuid>.local`) resolution needs multicast, which a sandboxed
 // CI box may not have. `--mdns` keeps Chrome's default to exercise that path.
 if (!flag('mdns')) args.push('--disable-features=WebRtcHideLocalIpsWithMdns');
-const proc = spawn(chrome, [...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const proc = spawn(chrome, [...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+// Always take the whole browser process group down: on normal exit, an uncaught throw, or a signal
+// (a thrown top-level error used to leave Chromium running, orphaned to the user's systemd).
+const killBrowser = () => { try { process.kill(-proc.pid, 'SIGKILL'); } catch {} };
+process.on('exit', killBrowser);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(128 + (sig === 'SIGINT' ? 2 : sig === 'SIGTERM' ? 15 : 1)));
 const wsUrl = await new Promise((resolve, reject) => {
   let buf = '';
   proc.stderr.on('data', (d) => {

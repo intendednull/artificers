@@ -60,7 +60,12 @@ const flags = [
               : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
   'about:blank',
 ];
-const proc = spawn(chrome, flags, { stdio: ['ignore', 'ignore', 'pipe'] });
+const proc = spawn(chrome, flags, { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+// Always take the whole browser process group down: on normal exit, an uncaught throw, or a signal
+// (a thrown top-level error used to leave Chromium running, orphaned to the user's systemd).
+const killBrowser = () => { try { process.kill(-proc.pid, 'SIGKILL'); } catch {} };
+process.on('exit', killBrowser);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(128 + (sig === 'SIGINT' ? 2 : sig === 'SIGTERM' ? 15 : 1)));
 const wsUrl = await new Promise((resolve, reject) => {
   let buf = '';
   proc.stderr.on('data', (d) => {
