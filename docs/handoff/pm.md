@@ -51,6 +51,10 @@ resets 2026-12-14 00:46 UTC). In-flight Claude sessions (I2a, I2b, I2c) finish t
 - **Shell:** the Antigravity command sandbox is broken on this host. Brief every Neon implementer that
   `run_command` with **`BypassSandbox: true`** (under `auto` + `auto_accept`) works for `nix develop`, `cargo`,
   `trunk`, `git` and tests, and is the operator-sanctioned route until the sandbox is fixed.
+- **Neon implementers end their turn while a build runs in the background, and Antigravity does not wake them
+  when it finishes.** Brief them to run builds and tests in the foreground and stay in-turn. If one stops anyway,
+  wait on the build's PID (`while kill -0 PID; do sleep 10; done` in a background Bash; never `pgrep -f` a
+  pattern that matches the waiting command itself), then re-prompt the agent.
 - Neon implementers sometimes end a turn before committing: verify the worktree, run the test yourself, and commit
   with `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
 
