@@ -108,7 +108,10 @@ pub fn structure_key(
             u8::from(n.error_text.is_some())
         );
         // Values that change the shape of a widget, not just its text.
-        if matches!(n.role, Role::Slider | Role::Toggle | Role::Slot) || id.as_str() == "hud.phase"
+        if matches!(
+            n.role,
+            Role::Slider | Role::Toggle | Role::Slot | Role::Screen | Role::Modal
+        ) || id.as_str() == "hud.phase"
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
         }
@@ -410,6 +413,16 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                             t.body_font(1.0),
                             TextColor(t.ash),
                         ));
+                    } else if let Some(sub) = n.value.as_deref().filter(|s| !s.is_empty()) {
+                        rg.spawn((
+                            Text::new(sub),
+                            t.body_font(0.75),
+                            TextColor(t.amber),
+                            Node {
+                                margin: UiRect::right(Val::Px(8.0)),
+                                ..default()
+                            },
+                        ));
                     }
                 }
                 // Grouped families: one row per index.
@@ -514,10 +527,11 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         LAYER_MODAL,
     ))
     .with_children(|scrim| {
-        let label = snap
-            .nodes
-            .get(modal)
-            .map_or_else(|| modal.to_string(), |n| n.label.clone());
+        let modal_node = snap.nodes.get(modal);
+        let label = modal_node.map_or_else(|| modal.to_string(), |n| n.label.clone());
+        let subtitle = modal_node
+            .and_then(|n| n.value.as_deref())
+            .filter(|s| !s.is_empty());
         let mut buckets: BTreeMap<&'static str, Vec<(usize, &QaId, &UiNode)>> = BTreeMap::new();
         for (id, n) in &snap.nodes {
             let s = id.as_str();
@@ -570,6 +584,17 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                             TextColor(t.brass_bright),
                         ));
                     });
+                if let Some(sub) = subtitle {
+                    panel.spawn((
+                        Text::new(sub),
+                        t.body_font(0.75),
+                        TextColor(t.amber),
+                        Node {
+                            max_width: Val::Percent(100.0),
+                            ..default()
+                        },
+                    ));
+                }
                 for (name, dir) in [
                     ("tabs", FlexDirection::Row),
                     ("body", FlexDirection::Column),
@@ -1544,6 +1569,11 @@ fn readout<'a>(
                     color
                 },
             ),
+            TextLayout::linebreak(if long {
+                bevy::text::LineBreak::AnyCharacter
+            } else {
+                bevy::text::LineBreak::WordBoundary
+            }),
             Bind {
                 id: id.clone(),
                 part: Part::Value,

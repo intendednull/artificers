@@ -897,10 +897,16 @@ impl UiModel {
     /// The snapshot (tech §10.1). Pure.
     pub fn view(&self) -> UiSnapshot {
         let mut v = View::default();
-        v.put(
-            self.screen.id(),
-            UiNode::new(Role::Screen, screen_label(self.screen)),
-        );
+        let mut screen_node = UiNode::new(Role::Screen, screen_label(self.screen));
+        if self.screen == Screen::LobbyRoom
+            && self
+                .room
+                .as_ref()
+                .is_some_and(|r| r.kind == lobby::RoomKind::P2pHost)
+        {
+            screen_node = screen_node.val("Keep this tab visible while hosting");
+        }
+        v.put(self.screen.id(), screen_node);
         match self.modals.last() {
             None => match self.screen {
                 Screen::Title => self.view_title(&mut v),
@@ -911,7 +917,11 @@ impl UiModel {
                 Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
             },
             Some(&m) => {
-                v.put(m.id(), UiNode::new(Role::Modal, modal_label(m)));
+                let mut modal_node = UiNode::new(Role::Modal, modal_label(m));
+                if let Some(sub) = modal_subtitle(m) {
+                    modal_node = modal_node.val(sub);
+                }
+                v.put(m.id(), modal_node);
                 match m {
                     Modal::LobbyCreate | Modal::LobbyJoin | Modal::P2pHost | Modal::P2pJoin => {
                         self.view_lobby_modal(&mut v, m)
@@ -1136,6 +1146,16 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::ImportCode => "Import Code",
         Modal::ConfirmDiscard => "Discard Changes?",
         Modal::ConfirmForfeit => "Forfeit the Match?",
+    }
+}
+
+/// Privacy / caution subtitle carried as `UiNode.value` on the modal node itself (UA §3.4 C).
+fn modal_subtitle(m: Modal) -> Option<&'static str> {
+    match m {
+        Modal::P2pHost | Modal::P2pJoin => Some(
+            "Share P2P codes only with people you trust — codes and direct play reveal your IP address.",
+        ),
+        _ => None,
     }
 }
 

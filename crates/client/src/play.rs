@@ -6,9 +6,10 @@
 //!   a real [`proto::RoomCore`] served by [`net::RoomHost`] over [`net::Loopback`], joined by a
 //!   [`net::Session`] whose [`proto::Lockstep`] runs the real [`Sim`] (`content::resolve` →
 //!   `Sim::new` in [`Factory`]). Relay rooms (create, join by code) run the same session over
-//!   a WebSocket to the relay ([`crate::relay_link`], Integration 2): nothing in the lobby or
-//!   the match blocks on the network, so every relay result arrives through
-//!   [`RoomService::tick`]. P2P stays on the scripted stub (I2b).
+//!   a WebSocket to the relay ([`crate::relay_link`], Integration 2a), and P2P fallback rooms
+//!   run over WebRTC (`net::P2pHost` / `net::RtcWeb`, [`crate::p2p_link`], Integration 2b-2):
+//!   nothing in the lobby or match blocks on the network, so every online result arrives through
+//!   [`RoomService::tick`].
 //! - [`ClientSim`]: HUD facts from `sim::view`, local seats driven tick by tick: the active human
 //!   seat from C2's input ([`HumanFrame`]), bot seats by [`agent::Bot`] through
 //!   [`agent::Controller`], and any seat an LLM has given a plan through the game bridge
@@ -50,8 +51,8 @@ use ui::catalog::Catalog;
 use ui::docs::LevelDoc;
 use ui::shell::{LoopbackRooms, RoomService, ScriptedSim, SimService};
 use ui::{
-    HudAim, HudFacts, HudWizard, P2pOp, PostMatchFacts, PostMatchRow, RoomTransport, TestboxOp,
-    TransportState, UiAction,
+    HudAim, HudFacts, HudWizard, P2pError, P2pEvent, P2pOp, PostMatchFacts, PostMatchRow,
+    RoomTransport, TestboxOp, TransportState, UiAction,
 };
 
 /// Real (local rooms + real sim) or the D1 stubs (scripted suites).
@@ -166,6 +167,36 @@ fn level_table() -> &'static [(BlobHash, Vec<u8>)] {
 thread_local! {
     static NET: RefCell<Option<Net>> = const { RefCell::new(None) };
     static HUMAN: RefCell<HumanFrame> = RefCell::new(HumanFrame::default());
+    #[cfg(target_arch = "wasm32")]
+    static GUEST_HANDSHAKE: RefCell<Option<crate::p2p_link::GuestHandshake>> =
+        const { RefCell::new(None) };
+}
+
+/// Called by the P2P host's 50 ms `setInterval` timer so a hidden host tab keeps pumping both
+/// `P2pHost` and its own `Session` even when `requestAnimationFrame` is paused (handoff i2b).
+#[cfg(target_arch = "wasm32")]
+fn pump_p2p_host_from_timer() {
+    let _ = NET.try_with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut()
+            && let Some(net) = guard.as_mut()
+            && matches!(net.link, Link::P2pHost(_))
+        {
+            net.pump();
+        }
+    });
+}
+
+/// Yields `t` once, then a closed loopback (P2P sessions never reconnect on a second transport).
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+fn once_transport(t: AnyTransport) -> Box<dyn FnMut() -> AnyTransport> {
+    let mut t = Some(t);
+    Box::new(move || {
+        t.take().unwrap_or_else(|| {
+            let (mut a, _b) = Loopback::pair();
+            net::Transport::close(&mut a);
+            AnyTransport(Box::new(a))
+        })
+    })
 }
 
 /// Runs `f` on the live local room, if any.
@@ -233,7 +264,10 @@ enum Link {
         host: Box<RoomHost<Loopback>>,
         pending: Rc<RefCell<Vec<Loopback>>>,
     },
-    /// Elsewhere (the relay; later a P2P host): only our session's transport.
+    /// P2P host tab: `net::P2pHost` runs `RoomCore` over our loopback seat + guests' `RtcWeb`.
+    #[cfg(target_arch = "wasm32")]
+    P2pHost(crate::p2p_link::HostHandle),
+    /// Elsewhere (the relay or a P2P host): only our session's transport.
     Remote,
 }
 
@@ -416,16 +450,70 @@ impl Net {
         Net::new(Link::Remote, code, name, TransportKind::Relay, connect)
     }
 
-    pub fn is_remote(&self) -> bool {
-        matches!(self.link, Link::Remote)
+    /// Hosts a serverless WebRTC P2P room in this tab (tech §4.6), ready with the first starter
+    /// level and `pagehide` / `setInterval` lifecycle hooks.
+    #[cfg(target_arch = "wasm32")]
+    fn open_p2p_host(name: &str, mode: MatchMode) -> Net {
+        let (handle, mine) =
+            crate::p2p_link::HostHandle::new(crate::p2p_link::P2P_ROOM, pump_p2p_host_from_timer);
+        let mut n = Net::new(
+            Link::P2pHost(handle),
+            crate::p2p_link::P2P_ROOM,
+            name,
+            TransportKind::P2p,
+            once_transport(AnyTransport(Box::new(mine))),
+        );
+        n.pump_until(|s| s.lobby().is_some());
+        if let Some((_, blob)) = level_table().first() {
+            let _ = n.session.set_level(blob.clone());
+            n.pump_level();
+        }
+        if mode != MatchMode::Duel
+            && let Some(mut c) = n.session.lobby().map(|l| l.config.clone())
+        {
+            c.mode = mode;
+            let _ = n.session.lobby_op(LobbyOp::SetConfig(c));
+            n.pump();
+        }
+        n.fill_spellbooks();
+        n.pump();
+        // Welcome was already handled synchronously here; later events go to `online_tick`.
+        n.events.clear();
+        n
     }
 
-    /// The session's clock: the UI clock for a room in this tab (deterministic tests), the
-    /// wall clock for a remote one.
+    /// Joins a P2P host over an already-open WebRTC link (created only after `RtcWeb::is_open`).
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    fn connect_p2p_guest(room: &str, name: &str, link: AnyTransport) -> Net {
+        Net::new(
+            Link::Remote,
+            room,
+            name,
+            TransportKind::P2p,
+            once_transport(link),
+        )
+    }
+
+    /// Closes all guest links immediately on a P2P host (before dropping the room).
+    fn shutdown_host(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Link::P2pHost(h) = &mut self.link {
+            h.shutdown();
+        }
+    }
+
+    /// Online multiplayer room (relay, P2P host, or P2P guest): runs on wall clock, never pauses
+    /// on modal open, and uses asynchronous lobby ops.
+    pub fn is_remote(&self) -> bool {
+        !matches!(self.link, Link::Local { .. })
+    }
+
+    /// The session's clock: the UI clock for a local room (deterministic tests), the wall clock
+    /// for online rooms (relay and P2P).
     fn clock(&self) -> u64 {
         match self.link {
             Link::Local { .. } => self.now,
-            Link::Remote => wall_ms(),
+            _ => wall_ms(),
         }
     }
 
@@ -434,13 +522,25 @@ impl Net {
     fn pump(&mut self) {
         let now = self.clock();
         self.session.flush();
-        if let Link::Local { host, pending } = &mut self.link {
-            for t in pending.borrow_mut().drain(..) {
-                let _ = host.accept(t);
+        match &mut self.link {
+            Link::Local { host, pending } => {
+                for t in pending.borrow_mut().drain(..) {
+                    let _ = host.accept(t);
+                }
+                host.pump(now);
             }
-            host.pump(now);
+            #[cfg(target_arch = "wasm32")]
+            Link::P2pHost(h) => {
+                h.pump(now);
+            }
+            Link::Remote => {}
         }
         self.session.pump(now);
+        #[cfg(target_arch = "wasm32")]
+        if let Link::P2pHost(h) = &mut self.link {
+            // Answer our own Loopback messages in the same frame.
+            h.pump(now);
+        }
         for e in self.session.drain_events() {
             match &e {
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
@@ -1080,16 +1180,15 @@ pub fn bridge_call(method: &str, arg: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // The UI services
 
-/// Rooms: real local and relay rooms in [`Mode::Real`], the scripted stub otherwise (and for
-/// P2P until I2b wires `RtcWeb` in).
+/// Rooms: real local, relay, and P2P rooms in [`Mode::Real`], the scripted stub otherwise.
 #[derive(Clone, Debug)]
 pub struct ClientRooms {
     pub mode: Mode,
     pub stub: LoopbackRooms,
-    /// The current room is a real one (local or relay) in [`NET`].
+    /// The current room is a real one (local, relay, or P2P) in [`NET`].
     local: bool,
-    /// The current room is on the relay: where its handshake is.
-    relay: Option<RelayRoom>,
+    /// The current room is online (relay or P2P): where its handshake is.
+    online: Option<OnlineRoom>,
     /// The lobby as last handed to the model.
     lobby: Option<LobbyState>,
     /// Replays a finished room's seats into a fresh one before the next lobby action.
@@ -1097,10 +1196,27 @@ pub struct ClientRooms {
     name: String,
 }
 
-/// A relay room's progress (tech §4.5): create (`POST /api/rooms`), connect and `Welcome`.
+/// Which online transport backs an [`OnlineRoom`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OnlineKind {
+    Relay,
+    #[cfg(target_arch = "wasm32")]
+    P2pHost,
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    P2pGuest,
+}
+
+impl OnlineKind {
+    fn is_p2p(self) -> bool {
+        !matches!(self, OnlineKind::Relay)
+    }
+}
+
+/// An online room's progress (tech §4.5, §4.6): create, connect and `Welcome`.
 #[derive(Clone, Debug)]
-struct RelayRoom {
-    phase: RelayPhase,
+struct OnlineRoom {
+    kind: OnlineKind,
+    phase: OnlinePhase,
     /// The transport badge last sent to the model.
     shown: Option<TransportState>,
     /// A lobby request is in flight since this wall-clock ms (walkers wait for the answer).
@@ -1110,12 +1226,12 @@ struct RelayRoom {
     /// LLM Harness Slot claim tokens last sent to the model (admin only).
     tokens: Vec<(SeatId, String)>,
     /// The match ended: the room's later lobby states no longer reach the model (no rematch on
-    /// the relay yet, F1 backlog 3).
+    /// online rooms yet, F1 backlog 3).
     over: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RelayPhase {
+enum OnlinePhase {
     /// Waiting for the relay to make a room.
     Creating {
         mode: MatchMode,
@@ -1134,9 +1250,12 @@ const RELAY_ANSWER_MS: u64 = 3_000;
 /// long (requests are not acknowledged one by one, and a change may answer an earlier one).
 const RELAY_QUIET_MS: u64 = 250;
 
-fn rtt_state(rtt: Option<u64>) -> TransportState {
-    TransportState::Relay {
-        rtt_ms: rtt.map_or(0, |r| r.min(u64::from(u16::MAX)) as u16),
+fn transport_state(kind: OnlineKind, rtt: Option<u64>) -> TransportState {
+    let rtt_ms = rtt.map_or(0, |r| r.min(u64::from(u16::MAX)) as u16);
+    if kind.is_p2p() {
+        TransportState::P2p { rtt_ms }
+    } else {
+        TransportState::Relay { rtt_ms }
     }
 }
 
@@ -1146,7 +1265,7 @@ impl ClientRooms {
             mode,
             stub: LoopbackRooms::new(level),
             local: false,
-            relay: None,
+            online: None,
             lobby: None,
             rematch: None,
             name: String::new(),
@@ -1224,14 +1343,19 @@ impl ClientRooms {
         });
     }
 
-    /// Drops the current real room, if any.
+    /// Drops the current real room (and any pending P2P guest handshake), if any.
     fn close_room(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        GUEST_HANDSHAKE.with(|g| *g.borrow_mut() = None);
         if self.local {
-            with_net(|n| n.session.leave());
+            with_net(|n| {
+                n.session.leave();
+                n.shutdown_host();
+            });
             NET.with(|n| *n.borrow_mut() = None);
         }
         self.local = false;
-        self.relay = None;
+        self.online = None;
         self.lobby = None;
         self.rematch = None;
     }
@@ -1246,12 +1370,48 @@ impl ClientRooms {
         }
     }
 
-    /// Relay rooms: the create request, the session's events, the lobby and the badge.
-    fn relay_tick(&mut self) -> Vec<UiAction> {
-        let Some(mut r) = self.relay.clone() else {
+    /// Advances a pending P2P guest handshake (gathering the answer code, waiting for
+    /// `RtcWeb::is_open`, then creating the guest `Session`).
+    #[cfg(target_arch = "wasm32")]
+    fn poll_guest_handshake(&mut self) -> Vec<UiAction> {
+        use crate::p2p_link::GuestPoll;
+        let poll = GUEST_HANDSHAKE.with(|g| g.borrow_mut().as_mut().map(|hs| hs.poll(wall_ms())));
+        match poll {
+            None | Some(GuestPoll::Pending) => Vec::new(),
+            Some(GuestPoll::Answer(code)) => vec![UiAction::P2p(P2pEvent::Answer(code))],
+            Some(GuestPoll::Failed(why)) => {
+                bevy::log::warn!("p2p guest handshake failed: {why}");
+                GUEST_HANDSHAKE.with(|g| *g.borrow_mut() = None);
+                vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))]
+            }
+            Some(GuestPoll::Open) => {
+                let Some(hs) = GUEST_HANDSHAKE.with(|g| g.borrow_mut().take()) else {
+                    return Vec::new();
+                };
+                let (link, room, name) = hs.into_open();
+                let net = Net::connect_p2p_guest(&room, &name, link);
+                NET.with(|n| *n.borrow_mut() = Some(net));
+                self.local = true;
+                self.online = Some(OnlineRoom {
+                    kind: OnlineKind::P2pGuest,
+                    phase: OnlinePhase::Joining { create: None },
+                    shown: None,
+                    waiting_since: None,
+                    last_change: 0,
+                    tokens: Vec::new(),
+                    over: false,
+                });
+                Vec::new()
+            }
+        }
+    }
+
+    /// Online rooms (relay and P2P): the create request, host/session events, lobby and badge.
+    fn online_tick(&mut self) -> Vec<UiAction> {
+        let Some(mut r) = self.online.clone() else {
             return Vec::new();
         };
-        if let RelayPhase::Creating { mode } = r.phase {
+        if let OnlinePhase::Creating { mode } = r.phase {
             match with_endpoint(|e| e.poll_create()) {
                 None => return Vec::new(),
                 Some(Err(why)) => {
@@ -1262,22 +1422,45 @@ impl ClientRooms {
                     let net = Net::connect(&code, &self.name);
                     NET.with(|n| *n.borrow_mut() = Some(net));
                     self.local = true;
-                    r.phase = RelayPhase::Joining { create: Some(mode) };
+                    r.phase = OnlinePhase::Joining { create: Some(mode) };
                 }
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        let mut host_events = Vec::new();
         let Some((events, rtt, reconnecting)) = with_net(|n| {
             n.pump();
+            #[cfg(target_arch = "wasm32")]
+            if let Link::P2pHost(h) = &n.link {
+                host_events = h.drain_events();
+            }
             let reconnecting = *n.session.state() == SessionState::Reconnecting;
             (std::mem::take(&mut n.events), n.session.rtt(), reconnecting)
         }) else {
-            self.relay = None;
+            self.online = None;
             return Vec::new();
         };
         let mut out = Vec::new();
+        #[cfg(target_arch = "wasm32")]
+        for ev in host_events {
+            match ev {
+                net::HostEvent::Invite { code, .. } => {
+                    out.push(UiAction::P2p(P2pEvent::Invite(
+                        crate::p2p_link::invite_link(&code),
+                    )));
+                }
+                net::HostEvent::GuestConnected { id } => {
+                    bevy::log::info!("p2p host: guest invite {id} connected");
+                }
+                net::HostEvent::GuestFailed { id, why } => {
+                    bevy::log::warn!("p2p host: guest invite {id} failed: {why}");
+                    out.push(UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed)));
+                }
+            }
+        }
         for e in events {
             match (r.phase, e) {
-                (RelayPhase::Joining { create }, SessionEvent::Welcome { seat, .. }) => {
+                (OnlinePhase::Joining { create }, SessionEvent::Welcome { seat, .. }) => {
                     if let Some(mode) = create {
                         with_net(|n| {
                             if let Some((_, blob)) = level_table().first() {
@@ -1293,52 +1476,68 @@ impl ClientRooms {
                         });
                         r.waiting_since = Some(wall_ms());
                     }
-                    r.phase = RelayPhase::InRoom;
+                    r.phase = OnlinePhase::InRoom;
                     self.lobby = with_net(|n| n.lobby_for_model()).flatten();
                     let Some(l) = self.lobby.clone() else {
+                        if r.kind == OnlineKind::P2pGuest {
+                            self.close_room();
+                            return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
+                        }
                         return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
                     };
                     out.push(UiAction::RoomJoined {
                         lobby: Box::new(l),
                         seat,
                     });
-                    r.shown = Some(rtt_state(rtt));
-                    out.push(UiAction::Transport(rtt_state(rtt)));
+                    let ts = transport_state(r.kind, rtt);
+                    r.shown = Some(ts);
+                    out.push(UiAction::Transport(ts));
                 }
-                (RelayPhase::Joining { create }, SessionEvent::Failed(f)) => {
+                (OnlinePhase::Joining { create }, SessionEvent::Failed(f)) => {
+                    if r.kind == OnlineKind::P2pGuest {
+                        self.close_room();
+                        return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
+                    }
                     let code = match f {
                         Failure::Refused(c) => c,
                         _ => ErrorCode::RoomNotFound,
                     };
                     return self.relay_refused(create.is_some(), code);
                 }
-                // Never welcomed and the connection is gone: the relay is unreachable or
-                // refused the upgrade.
-                (RelayPhase::Joining { create }, SessionEvent::Reconnecting) => {
+                // Never welcomed and the connection is gone: unreachable or refused upgrade.
+                (OnlinePhase::Joining { create }, SessionEvent::Reconnecting) => {
+                    if r.kind == OnlineKind::P2pGuest {
+                        self.close_room();
+                        return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
+                    }
                     return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
                 }
-                (RelayPhase::InRoom, SessionEvent::Error(code)) => {
+                (OnlinePhase::InRoom, SessionEvent::Error(code)) => {
                     r.waiting_since = None;
                     if matches!(code, ErrorCode::NotAdmin | ErrorCode::CannotStart) {
                         out.push(UiAction::JoinFailed(code));
                     } else {
-                        bevy::log::warn!("relay: room refused a request: {code:?}");
+                        bevy::log::warn!("online: room refused a request: {code:?}");
                     }
                 }
-                (RelayPhase::InRoom, SessionEvent::Reconnecting) => {
+                (OnlinePhase::InRoom, SessionEvent::Reconnecting) => {
                     r.shown = Some(TransportState::Reconnecting);
                     out.push(UiAction::Transport(TransportState::Reconnecting));
                 }
-                (RelayPhase::InRoom, SessionEvent::Reconnected) => {
-                    r.shown = Some(rtt_state(rtt));
-                    out.push(UiAction::Transport(rtt_state(rtt)));
+                (OnlinePhase::InRoom, SessionEvent::Reconnected) => {
+                    let ts = transport_state(r.kind, rtt);
+                    r.shown = Some(ts);
+                    out.push(UiAction::Transport(ts));
                 }
-                // Kicked (the token no longer holds a seat), the room is gone, or the relay
-                // stayed unreachable: back to the title (the model says why).
-                (RelayPhase::InRoom, SessionEvent::Failed(f)) => {
+                // Kicked (the token no longer holds a seat), P2P host left (`Failure::HostLeft`),
+                // the room is gone, or the relay stayed unreachable: back to the title with
+                // `toast.lobby.host_left`.
+                (OnlinePhase::InRoom, SessionEvent::Failed(f)) => {
                     let code = match f {
                         Failure::Refused(c) => c,
-                        _ => ErrorCode::RoomNotFound,
+                        Failure::HostLeft | Failure::GaveUp | Failure::Resolve(_) => {
+                            ErrorCode::RoomNotFound
+                        }
                     };
                     self.close_room();
                     out.push(UiAction::JoinFailed(code));
@@ -1346,10 +1545,10 @@ impl ClientRooms {
                 }
                 // Read whole from the session below.
                 (_, SessionEvent::ClaimToken { .. }) => {}
-                (_, e) => bevy::log::info!("relay: {e:?}"),
+                (_, e) => bevy::log::info!("online: {e:?}"),
             }
         }
-        if r.phase == RelayPhase::InRoom {
+        if r.phase == OnlinePhase::InRoom {
             if !r.over {
                 let changed = self.changed();
                 if !changed.is_empty() {
@@ -1373,16 +1572,15 @@ impl ClientRooms {
                 r.over = true;
             }
             // The RTT read-out follows the pings once the badge is not "Reconnecting".
-            if !reconnecting
-                && r.shown != Some(TransportState::Reconnecting)
-                && r.shown != Some(rtt_state(rtt))
+            let ts = transport_state(r.kind, rtt);
+            if !reconnecting && r.shown != Some(TransportState::Reconnecting) && r.shown != Some(ts)
             {
-                r.shown = Some(rtt_state(rtt));
-                out.push(UiAction::Transport(rtt_state(rtt)));
+                r.shown = Some(ts);
+                out.push(UiAction::Transport(ts));
             }
         }
-        if self.relay.is_some() {
-            self.relay = Some(r);
+        if self.online.is_some() {
+            self.online = Some(r);
         }
         out
     }
@@ -1390,7 +1588,7 @@ impl ClientRooms {
 
 impl RoomService for ClientRooms {
     fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction> {
-        if self.mode == Mode::Stub || transport == RoomTransport::P2pHost {
+        if self.mode == Mode::Stub {
             self.close_room();
             return self.stub.create(name, mode, transport);
         }
@@ -1398,8 +1596,9 @@ impl RoomService for ClientRooms {
         self.name = name.to_owned();
         if transport == RoomTransport::Relay {
             with_endpoint(|e| e.create());
-            self.relay = Some(RelayRoom {
-                phase: RelayPhase::Creating { mode },
+            self.online = Some(OnlineRoom {
+                kind: OnlineKind::Relay,
+                phase: OnlinePhase::Creating { mode },
                 shown: None,
                 waiting_since: None,
                 last_change: 0,
@@ -1407,7 +1606,46 @@ impl RoomService for ClientRooms {
                 over: false,
             });
             // A native endpoint answers at once; the browser's `fetch` on a later tick.
-            return self.relay_tick();
+            return self.online_tick();
+        }
+        if transport == RoomTransport::P2pHost {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let net = Net::open_p2p_host(name, mode);
+                let seat = net.session.owned_seats().first().copied();
+                NET.with(|n| *n.borrow_mut() = Some(net));
+                self.local = true;
+                self.lobby = with_net(|n| n.lobby_for_model()).flatten();
+                return match self.lobby.clone() {
+                    Some(l) => {
+                        let ts = TransportState::P2p { rtt_ms: 0 };
+                        self.online = Some(OnlineRoom {
+                            kind: OnlineKind::P2pHost,
+                            phase: OnlinePhase::InRoom,
+                            shown: Some(ts),
+                            waiting_since: None,
+                            last_change: 0,
+                            tokens: Vec::new(),
+                            over: false,
+                        });
+                        vec![
+                            UiAction::RoomJoined {
+                                lobby: Box::new(l),
+                                seat,
+                            },
+                            UiAction::Transport(ts),
+                        ]
+                    }
+                    None => {
+                        self.close_room();
+                        vec![UiAction::CreateFailed]
+                    }
+                };
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                return vec![UiAction::CreateFailed];
+            }
         }
         let net = Net::open(name, mode);
         let seat = net.session.owned_seats().first().copied();
@@ -1435,23 +1673,24 @@ impl RoomService for ClientRooms {
         let net = Net::connect(&code.0, name);
         NET.with(|n| *n.borrow_mut() = Some(net));
         self.local = true;
-        self.relay = Some(RelayRoom {
-            phase: RelayPhase::Joining { create: None },
+        self.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Joining { create: None },
             shown: None,
             waiting_since: None,
             last_change: 0,
             tokens: Vec::new(),
             over: false,
         });
-        self.relay_tick()
+        self.online_tick()
     }
 
     fn lobby(&mut self, op: &LobbyOp) -> Vec<UiAction> {
         if !self.local {
             return self.stub.lobby(op);
         }
-        if let Some(r) = &mut self.relay {
-            if r.phase == RelayPhase::InRoom {
+        if let Some(r) = &mut self.online {
+            if r.phase == OnlinePhase::InRoom {
                 with_net(|n| n.op(op));
                 r.waiting_since = Some(wall_ms());
             }
@@ -1483,13 +1722,103 @@ impl RoomService for ClientRooms {
     }
 
     fn p2p(&mut self, op: &P2pOp) -> Vec<UiAction> {
-        self.close_room();
-        self.stub.p2p(op)
+        if self.mode == Mode::Stub {
+            self.close_room();
+            return self.stub.p2p(op);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            match op {
+                P2pOp::GenerateInvite => {
+                    let res = with_net(|n| match &mut n.link {
+                        Link::P2pHost(h) => Some(h.invite(wall_ms())),
+                        _ => None,
+                    })
+                    .flatten();
+                    match res {
+                        Some(Ok(_)) => Vec::new(),
+                        Some(Err(net::HostError::InvalidAnswer(_))) => {
+                            vec![UiAction::P2p(P2pEvent::Failed(P2pError::InvalidAnswer))]
+                        }
+                        Some(Err(net::HostError::Busy)) | None => {
+                            vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))]
+                        }
+                    }
+                }
+                P2pOp::AcceptAnswer(answer) => {
+                    let res = with_net(|n| match &mut n.link {
+                        Link::P2pHost(h) => Some(h.accept(answer)),
+                        _ => None,
+                    })
+                    .flatten();
+                    match res {
+                        Some(Ok(_)) => Vec::new(),
+                        Some(Err(net::HostError::InvalidAnswer(_))) => {
+                            vec![UiAction::P2p(P2pEvent::Failed(P2pError::InvalidAnswer))]
+                        }
+                        Some(Err(net::HostError::Busy)) | None => {
+                            vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))]
+                        }
+                    }
+                }
+                P2pOp::GenerateAnswer { invite, name } => {
+                    self.close_room();
+                    self.name = name.clone();
+                    match crate::p2p_link::GuestHandshake::start(invite, name, wall_ms()) {
+                        Ok(hs) => {
+                            GUEST_HANDSHAKE.with(|g| *g.borrow_mut() = Some(hs));
+                            Vec::new()
+                        }
+                        Err(_) => vec![UiAction::P2p(P2pEvent::Failed(P2pError::InvalidInvite))],
+                    }
+                }
+                P2pOp::Abort => {
+                    self.close_room();
+                    Vec::new()
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match op {
+                P2pOp::Abort => {
+                    self.close_room();
+                    Vec::new()
+                }
+                P2pOp::GenerateAnswer { invite, .. } => {
+                    if net::signal::Signal::decode(invite, net::signal::SignalKind::Invite).is_err()
+                    {
+                        vec![UiAction::P2p(P2pEvent::Failed(P2pError::InvalidInvite))]
+                    } else {
+                        vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))]
+                    }
+                }
+                P2pOp::AcceptAnswer(answer) => {
+                    if net::signal::Signal::decode(answer, net::signal::SignalKind::Answer).is_err()
+                    {
+                        vec![UiAction::P2p(P2pEvent::Failed(P2pError::InvalidAnswer))]
+                    } else {
+                        vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))]
+                    }
+                }
+                P2pOp::GenerateInvite => {
+                    vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))]
+                }
+            }
+        }
     }
 
     fn tick(&mut self) -> Vec<UiAction> {
-        if self.relay.is_some() {
-            return self.relay_tick();
+        #[cfg(target_arch = "wasm32")]
+        let mut out = self.poll_guest_handshake();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut out = Vec::new();
+        if self.online.is_some() {
+            out.extend(self.online_tick());
+            return out;
+        }
+        if !out.is_empty() {
+            return out;
         }
         if !self.local {
             return self.stub.tick();
@@ -1512,10 +1841,14 @@ impl RoomService for ClientRooms {
     }
 
     fn busy(&self) -> bool {
-        match &self.relay {
+        #[cfg(target_arch = "wasm32")]
+        if GUEST_HANDSHAKE.with(|g| g.borrow().as_ref().is_some_and(|hs| hs.waiting_for_code())) {
+            return true;
+        }
+        match &self.online {
             Some(r) => match r.phase {
-                RelayPhase::Creating { .. } | RelayPhase::Joining { .. } => true,
-                RelayPhase::InRoom => {
+                OnlinePhase::Creating { .. } | OnlinePhase::Joining { .. } => true,
+                OnlinePhase::InRoom => {
                     let now = wall_ms();
                     let awaiting = r.waiting_since.is_some_and(|t| {
                         now.saturating_sub(t) < RELAY_ANSWER_MS
@@ -2013,5 +2346,80 @@ mod tests {
             }
         }
         panic!("control never passed: {seen:?} {}", state());
+    }
+
+    #[test]
+    fn p2p_modals_carry_privacy_copy_and_host_left_toasts_guest() {
+        const PRIVACY: &str = "Share P2P codes only with people you trust — codes and direct play reveal your IP address.";
+        // Stub mode: verify modal.p2p_join, modal.p2p_host privacy copy and host-tab visibility hint.
+        let mut c = Core::with_mode(Mode::Stub);
+        click(&mut c, "btn.title.join_room");
+        click(&mut c, "btn.join.p2p_join");
+        assert_eq!(val(&c, "modal.p2p_join").as_deref(), Some(PRIVACY));
+        click(&mut c, "btn.p2p.cancel");
+        click(&mut c, "btn.title.create_room");
+        click(&mut c, "btn.create.p2p_host");
+        assert_eq!(val(&c, "modal.p2p_host").as_deref(), Some(PRIVACY));
+        click(&mut c, "btn.p2p.close");
+        assert_eq!(
+            val(&c, "screen.lobby_room").as_deref(),
+            Some("Keep this tab visible while hosting")
+        );
+        click(&mut c, "btn.lobby.leave");
+
+        // Real mode: a P2P guest session whose host closes the link fails with Failure::HostLeft
+        // and lands on screen.title with toast.lobby.host_left.
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.title.join_room");
+        click(&mut c, "btn.join.p2p_join");
+        let mut host = RoomHost::new(
+            RoomConfig::new(RoomCode("P2PH05".into()), RoomKind::P2pHost),
+            entropy(),
+        );
+        let (guest_end, host_end) = Loopback::pair();
+        assert!(host.accept(host_end).is_some());
+        let net = Net::connect_p2p_guest("P2PH05", "Guest", AnyTransport(Box::new(guest_end)));
+        NET.with(|n| *n.borrow_mut() = Some(net));
+        c.shell.rooms.local = true;
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::P2pGuest,
+            phase: OnlinePhase::Joining { create: None },
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        for _ in 0..16 {
+            host.pump(wall_ms());
+            c.tick(16);
+            if screen(&c) == "screen.lobby_room" {
+                break;
+            }
+        }
+        assert_eq!(screen(&c), "screen.lobby_room");
+        assert!(
+            val(&c, "badge.lobby.transport").is_some_and(|v| v.contains("P2P Fallback")),
+            "{:?}",
+            val(&c, "badge.lobby.transport")
+        );
+        // Host closes all links (as `P2pHost::shutdown()` does on `pagehide`).
+        host.close_all();
+        for _ in 0..16 {
+            c.tick(16);
+            if screen(&c) == "screen.title" {
+                break;
+            }
+        }
+        assert_eq!(screen(&c), "screen.title");
+        let snap = c.shell.snapshot();
+        let toast = snap
+            .nodes
+            .get(&QaId::parse("toast.lobby.host_left").unwrap())
+            .expect("toast.lobby.host_left");
+        assert!(
+            toast.label.contains("host left"),
+            "unexpected toast: {toast:?}"
+        );
     }
 }

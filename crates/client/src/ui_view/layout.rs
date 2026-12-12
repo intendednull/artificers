@@ -119,7 +119,7 @@ const TITLE: ScreenLayout = ScreenLayout {
 
 const LOBBY: ScreenLayout = ScreenLayout {
     regions: &[
-        r("top", [2.0, 2.0, 96.0, -1.0], Flow::Row, true),
+        r("top", [2.0, 2.0, 96.0, -1.0], Flow::Wrap, true),
         r("players", [2.0, 14.0, 60.0, -1.0], Flow::Column, true),
         r("settings", [64.0, 14.0, 34.0, -1.0], Flow::Column, true),
         r("bottom", [2.0, 84.0, 96.0, -1.0], Flow::Row, true),

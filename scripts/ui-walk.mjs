@@ -9,6 +9,7 @@
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
+//   scripts/ui-walk.mjs --p2p [--shots DIR]              two browser contexts play a serverless P2P match
 //
 // --relay / --e2e start scripts/relay-local.sh (two relays + the fly-replay dev proxy on :18080,
 // serving dist/) unless one already answers on :18080, and load the page from the proxy so the
@@ -47,6 +48,7 @@ const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
 const e2e = !!opt.e2e;
+const p2p = !!opt.p2p;
 const relay = !!opt.relay || e2e;
 const RELAY = 'http://127.0.0.1:18080';
 
@@ -99,12 +101,15 @@ if (!browsers) throw new Error('PLAYWRIGHT_BROWSERS_PATH unset: run inside `nix 
 const dir = (await readdir(browsers)).find((d) => d.startsWith('chromium-'));
 const chrome = join(browsers, dir, 'chrome-linux64', 'chrome');
 const profile = await mkdtemp(join(tmpdir(), 'ui-walk-'));
-const proc = spawn(chrome, [
+const chromeArgs = [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   `--window-size=${W},${H}`, '--no-first-run', '--no-default-browser-check',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', 'about:blank',
-], { stdio: ['ignore', 'ignore', 'pipe'] });
+  '--disable-backgrounding-occluded-windows',
+  '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+];
+if (p2p && !opt.mdns) chromeArgs.push('--disable-features=WebRtcHideLocalIpsWithMdns');
+const proc = spawn(chrome, [...chromeArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const wsUrl = await new Promise((resolve, reject) => {
   let buf = '';
   proc.stderr.on('data', (d) => {
@@ -152,7 +157,7 @@ const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
 await send('Runtime.enable');
 await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-if (!e2e) await send('Page.navigate', { url: pageUrl });
+if (!e2e && !p2p) await send('Page.navigate', { url: pageUrl });
 
 const evaluate = async (expr, sid = session) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sid);
@@ -166,6 +171,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (e2e) {
   const { runE2e } = await import('./relay-e2e.mjs');
   const code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+  ws.close();
+  proc.kill();
+  server.close();
+  stopRelay();
+  process.exit(code);
+}
+if (p2p) {
+  const { runP2pE2e } = await import('./p2p-e2e.mjs');
+  const code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
   ws.close();
   proc.kill();
   server.close();

@@ -444,10 +444,16 @@ impl UiModel {
                 E::BadToken | E::RoomNotFound | E::RoomFull | E::InProgress | E::TooLarge
             )
         {
-            // The room is lost to us (kicked: our token holds no seat; the room closed; the
-            // relay stayed unreachable): back to the title, saying so.
+            // The room is lost to us (kicked: our token holds no seat; the P2P host left; the
+            // room closed or the relay stayed unreachable): back to the title, saying so.
+            let is_p2p_guest = self
+                .room
+                .as_ref()
+                .is_some_and(|r| r.kind == RoomKind::P2pGuest);
             let msg = if code == E::BadToken {
                 "You were removed from the room"
+            } else if is_p2p_guest {
+                "The P2P host left the room"
             } else {
                 "Lost the room: it closed or the relay is unreachable"
             };

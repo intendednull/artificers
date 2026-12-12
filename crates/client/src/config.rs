@@ -158,6 +158,8 @@ impl Config {
                 }
                 "flash" => c.fx.reduced_flash = !on(&v),
                 "hitstop" => c.fx.hitstop = on(&v),
+                // Deep-link parameters handled by the UI/lobby layer.
+                "p2p" | "room" => {}
                 _ => warn!("unknown option {k}={v}"),
             }
         }

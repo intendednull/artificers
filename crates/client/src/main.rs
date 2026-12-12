@@ -13,6 +13,7 @@ mod fonts;
 mod game;
 mod input;
 mod juice;
+mod p2p_link;
 mod palette;
 mod play;
 mod post;

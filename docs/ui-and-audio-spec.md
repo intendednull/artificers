@@ -251,6 +251,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 
 | Modal | Semantic ID | Role | Action / Transition | Edge / Error State |
 | :--- | :--- | :--- | :--- | :--- |
+| `modal.p2p_host` / `modal.p2p_join` | `modal.p2p_host` / `modal.p2p_join` | Modal | Carries privacy subtitle `value = "Share P2P codes only with people you trust — codes and direct play reveal your IP address."` rendered as wrapping amber caption text under the modal header (tech §4.6). While hosting P2P, `screen.lobby_room` also carries `"Keep this tab visible while hosting"` | — |
 | `modal.p2p_host` | `btn.p2p.generate_invite` | Button | Generates one WebRTC SDP offer invite link/code for the next guest | Disabled when lobby at max capacity (`6` seats) |
 | `modal.p2p_host` | `readout.p2p.invite_link` | Readout | Displays generated offer invite link/code | — |
 | `modal.p2p_host` | `btn.p2p.copy_invite` | Button | Copies invite link to clipboard → `toast.p2p.invite_copied` | Clipboard denied → selects text for manual copy |
