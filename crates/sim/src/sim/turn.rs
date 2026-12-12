@@ -100,6 +100,20 @@ impl Sim {
             self.state.turn = t;
             return;
         }
+        // Q4-1: heavy wands (base cooldown >= 3) start on cd 1 in non-Sandbox matches so
+        // Turn 1 cannot open with an uncontested haymaker; they are ready on each wizard's
+        // second turn (end_turn ticks down by 1).
+        for w in &mut self.state.wizards {
+            if let Some(book) = self.state.books.get(usize::from(w.seat))
+                && let Ok(costs) = validate_spellbook(&self.tables, book)
+            {
+                for (cd, cost) in w.cooldowns.iter_mut().zip(costs.iter()) {
+                    if wand_cooldown(cost.pts) >= 3 {
+                        *cd = 1;
+                    }
+                }
+            }
+        }
         let first = crate::first_seat(self.state.seed, self.state.seats);
         t.active_seat = first.0;
         self.state.turn = t;
@@ -117,7 +131,7 @@ impl Sim {
         }
         match t.phase {
             TurnPhase::Sandbox => Needs::Input(SeatId(0)),
-            TurnPhase::Action if self.removal_decides() => Needs::Nothing,
+            TurnPhase::Action if self.match_decided() => Needs::Nothing,
             TurnPhase::Action | TurnPhase::Retreat if t.removed & (1 << t.active_seat) == 0 => {
                 Needs::Input(SeatId(t.active_seat))
             }
@@ -125,12 +139,9 @@ impl Sim {
         }
     }
 
-    /// A seat was removed and at most one team is left in play: the match is decided, so an
-    /// `Action` phase ends at once instead of waiting for the active seat (Fable, tech §4.3).
-    fn removal_decides(&self) -> bool {
-        if self.state.turn.removed == 0 {
-            return false;
-        }
+    /// At most one team has a standing wizard in play (counting non-removed seats): the match is
+    /// decided (Q4-6, tech §4.3).
+    fn match_decided(&self) -> bool {
         let mut teams: Vec<u8> = self
             .state
             .wizards
@@ -315,12 +326,26 @@ impl Sim {
         match self.state.turn.phase {
             TurnPhase::Sandbox => self.resolve_deaths(out),
             TurnPhase::TurnIntro => {
-                if n >= pt.intro {
+                if self.match_decided() {
+                    if self.state.turn.turn == 0 {
+                        // Turn 0 has no prior TurnResolve hash; enter TurnResolve so Lockstep
+                        // emits TurnHash { turn: 0, next_seat: None } for the sequencer.
+                        self.enter(TurnPhase::TurnResolve, out);
+                    } else {
+                        // Turn > 0 still holds Turn (t - 1)'s pending hash in Lockstep; roll back
+                        // the aborted turn counter and finish directly so that hash settles with
+                        // next_seat: None and no dead Action phase begins (Q4-6).
+                        self.state.turn.turn = self.state.turn.turn.wrapping_sub(1);
+                        self.resolve_deaths(out);
+                        self.clear_removed_seats();
+                        self.win_check(out);
+                    }
+                } else if n >= pt.intro {
                     self.enter(TurnPhase::Action, out);
                 }
             }
             TurnPhase::Action => {
-                if active_gone || active_down || self.removal_decides() {
+                if active_gone || active_down || self.match_decided() {
                     self.enter(TurnPhase::TurnResolve, out);
                 } else if pt.action.is_some_and(|a| n >= a) {
                     self.pass(out);
@@ -357,6 +382,16 @@ impl Sim {
         }
     }
 
+    fn clear_removed_seats(&mut self) {
+        let removed = self.state.turn.removed;
+        for w in &mut self.state.wizards {
+            if w.alive && w.seat != NO_SEAT && removed & (1 << (w.seat & 7)) != 0 {
+                w.alive = false;
+                w.hp = 0;
+            }
+        }
+    }
+
     /// Exit of `TurnResolve`: cooldowns, deaths, removed seats, sudden death, win check, next
     /// seat.
     fn end_turn(&mut self, out: &mut Vec<SimEvent>) {
@@ -376,13 +411,7 @@ impl Sim {
             }
         }
         self.resolve_deaths(out);
-        let removed = self.state.turn.removed;
-        for w in &mut self.state.wizards {
-            if w.alive && w.seat != NO_SEAT && removed & (1 << (w.seat & 7)) != 0 {
-                w.alive = false;
-                w.hp = 0;
-            }
-        }
+        self.clear_removed_seats();
         self.sudden_death(out);
         // Each skipped turn knocked a wizard out, so this ends within one pass per wizard.
         for _ in 0..=self.state.wizards.len() {

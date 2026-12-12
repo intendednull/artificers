@@ -23,8 +23,10 @@ thrust or liquid on the way breaks a fall).
 
 **Economy:** pure per-wand cooldowns (no mana, no Overcast). A wand's cooldown in turns comes
 from its complexity points (`1–4 → 0`, `5–6 → 1`, `7–8 → 2`, `9–10 → 3`); every valid spellbook
-has at least one 0-cooldown wand, so you always have a ready shot. In the observation each wand
-lists `cooldown` (turns it rests after casting), `cd` (turns left now) and `ready`. The swift
+has at least one 0-cooldown wand, so you always have a ready shot. Heavy wands (cooldown 3) start
+at `cd 1` on each wizard's first turn and are ready on their second. In the observation each wand
+lists `cooldown` (turns it rests after casting), `cd` (turns left now) and `ready` (`YOUR OPTIONS`
+shows `cooldown <base> · READY` or `cooldown <base> · <N> turns left`). The swift
 utility is once per turn and has its own cooldown. Cooldowns tick down by 1 at the end of your own
 turn (except the wand you just cast). Hover fuel refills to 100 every turn (+30 burst in Retreat);
 a full gauge is about 2 s of thrust.
@@ -34,9 +36,9 @@ fall at `g_px_per_tick2` (in the observation; about 0.19 px/tick² at normal gra
 `gravity_pct` / 100, and drift with **wind** (`wind` −1..1, positive blows right; scaled by the
 wand's `wind_pct`). **Instant** deliveries (ray/arc, drill, brush) do not fly: the wand's
 `instant` field says what they do instead and they have no speed/gravity/wind. A `material_brush`
-paints a stream of its material (e.g. ~55 px of Oil) along your aim over 0.7 s; Ignis's Napalm
-Brush then fires a spark_bolt from the stream's end 1.5 s later (its `timed_fuse`). `sp match
-preview` shows where a shot goes: 0.6 s by default (what a human sees as the aim arc), up to
+paints a fixed stream of its material ahead of your launch point along your aim over 0.7 s (Ignis's
+Napalm Brush sprays a 3-way Gunpowder fan, then fires `spark_bolt`s from each stream's end 1.5 s later). `sp match
+preview` shows where a shot goes (including where an `airburst` or `timed_fuse` triggers): 0.6 s by default (what a human sees as the aim arc), up to
 `--ticks 180` (3 s) to see whether a lob clears a wall. Give it your plan (`--plan` /
 `--plan-file`) and it rehearses your moves on a copy and previews from where they really end,
 warning if you end airborne over a drop or with damaging fall momentum. A sliding wizard comes to rest (up to 0.4 s) before it

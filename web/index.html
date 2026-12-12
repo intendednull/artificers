@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0A0C12" />
     <title>Brimstroke</title>
     <!-- wasm-opt runs in release builds only. Rust's wasm32 target emits these features by
          default; binaryen must be told, or it rejects the module. -->
@@ -10,11 +13,201 @@
           data-wasm-opt="s"
           data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
     <style>
-      html, body { margin: 0; height: 100%; background: #0b0a0d; overflow: hidden; }
-      canvas#brimstroke { display: block; width: 100%; height: 100%; outline: none; }
+      :root {
+        --sat: env(safe-area-inset-top, 0px);
+        --sar: env(safe-area-inset-right, 0px);
+        --sab: env(safe-area-inset-bottom, 0px);
+        --sal: env(safe-area-inset-left, 0px);
+      }
+
+      html, body {
+        margin: 0;
+        width: 100vw;
+        height: 100dvh;
+        background: #0A0C12;
+        overflow: hidden;
+        overscroll-behavior: none;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+
+      canvas#brimstroke {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        outline: none;
+      }
+
+      /* Portrait orientation gate (mobile spec §1.1): pure HTML/CSS, never tears down WASM/WebGL. */
+      #brimstroke-portrait-gate {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: max(16px, var(--sat)) max(16px, var(--sar)) max(16px, var(--sab)) max(16px, var(--sal));
+        box-sizing: border-box;
+        background: #0A0C12F2;
+        pointer-events: auto;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      @media (orientation: portrait) and (pointer: coarse) {
+        #brimstroke-portrait-gate {
+          display: flex;
+        }
+      }
+
+      html[data-force-portrait="1"] #brimstroke-portrait-gate {
+        display: flex;
+      }
+
+      #brimstroke-portrait-gate .brimstroke-gate-card {
+        background: #0D0E14;
+        border: 2px solid #C9A45C;
+        max-width: 320px;
+        width: 100%;
+        padding: 24px;
+        box-sizing: border-box;
+        text-align: center;
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
+      }
+
+      #brimstroke-portrait-gate .brimstroke-gate-glyph {
+        display: block;
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 14px;
+        color: #C9A45C;
+      }
+
+      #brimstroke-portrait-gate .brimstroke-gate-title {
+        margin: 0 0 10px;
+        font-size: 20px;
+        line-height: 1.25;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        color: #E6E2D8;
+      }
+
+      #brimstroke-portrait-gate .brimstroke-gate-copy {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.45;
+        color: #9CA3B8;
+      }
+
+      /* Virtual keyboard proxy bar (mobile spec §4.1, §7.4): 16px input font prevents iOS zoom. */
+      #brimstroke-kb-bar {
+        position: fixed;
+        top: 6px;
+        left: max(8px, var(--sal));
+        right: max(8px, var(--sar));
+        z-index: 9000;
+        display: none;
+        align-items: center;
+        gap: 8px;
+        min-height: 52px;
+        padding: 6px 10px;
+        box-sizing: border-box;
+        background: #0D0E14;
+        border: 2px solid #C9A45C;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.8);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        pointer-events: auto;
+        touch-action: manipulation;
+      }
+
+      #brimstroke-kb-bar[data-open="1"] {
+        display: flex;
+      }
+
+      #brimstroke-kb-label {
+        color: #9CA3B8;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        max-width: 120px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      #brimstroke-kb-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 40px;
+        padding: 0 10px;
+        box-sizing: border-box;
+        background: #12151F;
+        color: #E6E2D8;
+        border: 1px solid #2B3042;
+        border-radius: 2px;
+        font-size: 16px;
+        line-height: 1.25;
+        outline: none;
+        -webkit-user-select: text;
+        user-select: text;
+        touch-action: manipulation;
+      }
+
+      #brimstroke-kb-input:focus {
+        border-color: #C9A45C;
+      }
+
+      #brimstroke-kb-paste,
+      #brimstroke-kb-done {
+        flex: 0 0 auto;
+        min-height: 44px;
+        min-width: 44px;
+        padding: 0 12px;
+        box-sizing: border-box;
+        font-size: 14px;
+        font-weight: 600;
+        color: #E6E2D8;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+
+      #brimstroke-kb-paste {
+        background: #171B28;
+        border: 1px solid #4A526B;
+      }
+
+      #brimstroke-kb-done {
+        min-width: 58px;
+        padding: 0 14px;
+        background: #1B1710;
+        border: 2px solid #C9A45C;
+      }
     </style>
   </head>
   <body>
     <canvas id="brimstroke"></canvas>
+
+    <div id="brimstroke-kb-bar" role="region" aria-label="Text input">
+      <span id="brimstroke-kb-label"></span>
+      <input id="brimstroke-kb-input" type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" />
+      <button id="brimstroke-kb-paste" type="button" hidden>Paste</button>
+      <button id="brimstroke-kb-done" type="button">Done</button>
+    </div>
+
+    <div id="brimstroke-portrait-gate" role="dialog" aria-modal="true" aria-labelledby="brimstroke-gate-heading">
+      <div class="brimstroke-gate-card">
+        <svg class="brimstroke-gate-glyph" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect x="10" y="14" width="22" height="36" rx="3" stroke="currentColor" stroke-width="2.5" opacity="0.45" />
+          <circle cx="21" cy="45" r="1.5" fill="currentColor" opacity="0.45" />
+          <rect x="24" y="28" width="32" height="22" rx="3" fill="#0D0E14" stroke="currentColor" stroke-width="2.5" />
+          <circle cx="51" cy="39" r="1.5" fill="currentColor" />
+          <path d="M36 12 C46 12 52 17 53 24" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+          <path d="M48 21 L53 25 L57 19" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <h1 id="brimstroke-gate-heading" class="brimstroke-gate-title">Rotate to Landscape</h1>
+        <p class="brimstroke-gate-copy">Brimstroke plays in landscape so you have room to aim and cast.</p>
+      </div>
+    </div>
   </body>
 </html>

@@ -1368,3 +1368,243 @@ fn a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard() {
     // The turn counts once: seat 0, seat 1, seat 0 again.
     assert_eq!(sim.turn().turn, 2);
 }
+
+/// Q4-1: in non-Sandbox matches, wands with base `wand_cooldown(pts) >= 3` start on `cd 1` for
+/// both seats (ready on each wizard's second turn); all other wands start on `cd 0`. Sandbox
+/// starts every wand on `cd 0`.
+#[test]
+fn q4_1_heavy_wands_start_on_cd_1_in_matches_and_0_in_sandbox() {
+    let mut t = (*tables()).clone();
+    // Add a 9-pt delivery module (wand_cooldown(9) == 3).
+    let heavy_mod = t.modules.len() as u8;
+    let mut m = t.modules[0].clone();
+    m.id = "heavy_9pt".into();
+    m.pts = 9;
+    t.modules.push(m);
+    let t = Arc::new(t);
+
+    let mut b = book();
+    // Slot 0: 3-pt (0 CD), Slot 1: 1-pt (0 CD), Slot 2: 7-pt (2 CD), Slot 3: 9-pt (3 CD).
+    b.wands[3] = WandRef(vec![ModuleRef {
+        module: heavy_mod,
+        material: None,
+    }]);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: b.clone(),
+        tombstone: TombstoneMask::SOLID,
+    };
+
+    // 1. Sandbox: every wand starts at cd 0.
+    let sb_init = MatchInit {
+        seed: SEED,
+        config: MatchConfig {
+            mode: MatchMode::Sandbox,
+            ..config(120, 600)
+        },
+        level: level(vec![(100, 286)]),
+        seats: vec![seat(0)],
+    };
+    let sb = Sim::new(t.clone(), &sb_init).expect("sandbox init");
+    assert_eq!(sb.wizards()[0].cooldowns, [0, 0, 0, 0], "sandbox keeps 0");
+
+    // 2. Duel: both seats start with cd 1 on slot 3 (3-CD wand) and 0 on slots 0..=2.
+    let duel_init = MatchInit {
+        seed: SEED,
+        config: config(120, 600),
+        level: level(vec![(100, 286), (400, 286)]),
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(t, &duel_init).expect("duel init");
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 1], "seat 0 turn 1");
+    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 1], "seat 1 turn 1");
+
+    // Round 1: seat 0 cannot cast slot 3 on turn 1; passing ticks it 1 -> 0.
+    settle(&mut sim);
+    assert_eq!(sim.turn().active_seat, Some(SeatId(0)));
+    let ev = run(&mut sim, 1, |_| cast(3, 100, 0x2000), |_, _| true);
+    assert!(ev.contains(&SimEvent::InputRejected {
+        seat: SeatId(0),
+        reason: RejectReason::OnCooldown { turns: 1 }
+    }));
+    run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
+
+    // Seat 1's first turn: still cd 1 on slot 3; passing ticks it 1 -> 0.
+    run(
+        &mut sim,
+        2000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)) && s.turn().phase == TurnPhase::Action,
+    );
+    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 1], "seat 1 still cd 1");
+    let ev = run(&mut sim, 1, |_| cast(3, 100, 0x6000), |_, _| true);
+    assert!(ev.contains(&SimEvent::InputRejected {
+        seat: SeatId(1),
+        reason: RejectReason::OnCooldown { turns: 1 }
+    }));
+    run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
+
+    // Round 2: both seats now have slot 3 ready (cd 0).
+    run(
+        &mut sim,
+        2000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
+    );
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0], "seat 0 ready T2");
+    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 0], "seat 1 ready T2");
+    let ev = run(&mut sim, 1, |_| cast(3, 100, 0x2000), |_, _| true);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Cast { wand: 3, .. })),
+        "seat 0 casts heavy wand on its second turn: {ev:?}"
+    );
+}
+
+/// Q4-6: a non-active wizard KO'd by world damage during `TurnIntro` or early `Action` ends the
+/// decided match promptly so the survivor never plays a dead turn.
+#[test]
+fn q4_6_non_active_ko_in_intro_or_action_ends_decided_match_promptly() {
+    const LAVA: MatId = MatId(2); // Stone repurposed as a 60 HP/s hot floor
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(LAVA.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 60,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    let t = Arc::new(t);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+
+    // Case 1: non-active wizard 0 dies during Turn 2's TurnIntro (seat 1's turn).
+    // Wizard 0 spawns on LAVA (60 HP/s = 1 HP/tick) with 140 HP: Turn 1 has 60 intro + 1 action +
+    // 60 resolve = 121 ticks (19 HP left when Turn 2 TurnIntro begins), so wizard 0 hits 0 HP on
+    // tick 19 of Turn 2's TurnIntro — seat 1 must NEVER be asked for Action input.
+    let mut lv1 = level(vec![(100, 286), (400, 286)]);
+    set(&mut lv1, 90, 287, 110, 287, LAVA);
+    let init1 = MatchInit {
+        seed: SEED,
+        config: config(140, 600),
+        level: lv1,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim1 = Sim::new(t.clone(), &init1).expect("init");
+    settle(&mut sim1);
+    assert_eq!(sim1.turn().active_seat, Some(SeatId(0)));
+    // Seat 0 passes immediately on Turn 1.
+    run(&mut sim1, 1, |_| act(Act::EndTurn, 0), |_, _| true);
+    let mut asked_seat1 = false;
+    let ev1 = run(
+        &mut sim1,
+        500,
+        |s| {
+            if s.turn().active_seat == Some(SeatId(1)) {
+                asked_seat1 = true;
+            }
+            TickInput::default()
+        },
+        |_, _| false,
+    );
+    assert!(!asked_seat1, "seat 1 must never play a dead turn");
+    assert_eq!(sim1.needs(), Needs::Finished(Outcome::Win(TeamId(1))));
+    assert!(ev1.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(1))
+    }));
+    // Aborted Turn 2 rolled back so turn count matches the 1 TurnResolve hash.
+    assert_eq!(sim1.turn().turn, 0);
+
+    // Case 2: non-active wizard 0 dies during early Action of Turn 2 (seat 1's turn).
+    // With 190 HP: 121 + 60 = 181 ticks of damage by Turn 2 Action start (9 HP left); wizard 0
+    // hits 0 HP 9 ticks into seat 1's Action -> Action ends into TurnResolve immediately instead
+    // of running the 600-tick Action timer.
+    let mut lv2 = level(vec![(100, 286), (400, 286)]);
+    set(&mut lv2, 90, 287, 110, 287, LAVA);
+    let init2 = MatchInit {
+        seed: SEED,
+        config: config(190, 600),
+        level: lv2,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim2 = Sim::new(t, &init2).expect("init");
+    settle(&mut sim2);
+    run(&mut sim2, 1, |_| act(Act::EndTurn, 0), |_, _| true);
+    run(
+        &mut sim2,
+        500,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)) && s.turn().phase == TurnPhase::Action,
+    );
+    let action_start_tick = sim2.tick_count();
+    let ev2 = run(&mut sim2, 500, |_| TickInput::default(), |_, _| false);
+    assert_eq!(sim2.needs(), Needs::Finished(Outcome::Win(TeamId(1))));
+    assert!(ev2.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(1))
+    }));
+    let elapsed = sim2.tick_count() - action_start_tick;
+    assert!(
+        elapsed < 100,
+        "decided Action should end in ~9 + 60 ticks, not wait for 600-tick timer (took {elapsed})"
+    );
+}
+
+/// Q4-8: falling powder grains (e.g. Ember from burning wood) passing through a grounded wizard's
+/// hitbox must never trigger `unstick` to teleport the wizard upward; settled powder at the feet
+/// still lifts gently within `STEP_UP`.
+#[test]
+fn q4_8_falling_powder_does_not_levitate_grounded_wizard() {
+    let mut t = (*tables()).clone();
+    // Add a falling Powder material (like Ember) by cloning an existing row.
+    let ember = MatId(t.materials.len() as u8);
+    let mut m = t.materials[usize::from(STONE.0)].clone();
+    m.name = "Ember".into();
+    m.glyph = b'*';
+    m.phase = sim::Phase::Powder;
+    m.density = 150;
+    m.hardness = 10;
+    t.materials.push(m);
+    let t = Arc::new(t);
+    let mut lv = level(vec![(100, 286)]);
+    // Wizard 0 stands on a small ledge at x=102..106, y=287 so column 96..101 is open air below.
+    set(&mut lv, 90, 287, 101, 287, MatId::AIR);
+    // Drop a stream of falling Ember pixels down column 96 (left edge of wizard's hitbox) from
+    // above its head.
+    for y in [260, 264, 268, 272, 276] {
+        set(&mut lv, 96, y, 96, y, ember);
+    }
+    let init = MatchInit {
+        seed: SEED,
+        config: MatchConfig {
+            mode: MatchMode::Sandbox,
+            ..config(120, 600)
+        },
+        level: lv,
+        seats: vec![SeatInit {
+            team: TeamId(0),
+            wizards: 1,
+            spellbook: book(),
+            tombstone: TombstoneMask::SOLID,
+        }],
+    };
+    let mut sim = Sim::new(t, &init).expect("init");
+    let start_y = wiz(&sim, 0).pos.y;
+    let mut min_y = start_y;
+    run(
+        &mut sim,
+        60,
+        |_| TickInput::default(),
+        |s, _| {
+            min_y = min_y.min(wiz(s, 0).pos.y);
+            false
+        },
+    );
+    assert_eq!(
+        min_y, start_y,
+        "falling powder must not lift wizard upward (start y={start_y}, min y={min_y})"
+    );
+    assert!(wiz(&sim, 0).grounded, "wizard stays grounded");
+}

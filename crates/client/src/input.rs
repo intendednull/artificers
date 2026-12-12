@@ -1,4 +1,5 @@
-//! Local keyboard and mouse → [`TickInput`] for the active local seat (tech §3.5, CD §5.2).
+//! Local keyboard, mouse and touch → [`TickInput`] for the active local seat (tech §3.5, CD §5.2,
+//! mobile spec §3 & §7).
 //!
 //! A thin layer: it keeps the held buttons, the aim and at most one pending discrete [`Act`].
 //! [`crate::game`] takes one [`TickInput`] per interactive tick. Integration routes the same
@@ -7,17 +8,17 @@
 //!
 //! | Input | Effect |
 //! | :--- | :--- |
-//! | A / D, ← / → | walk |
-//! | W, Space | hover |
+//! | A / D, ← / →, `hold.hud.touch.left\|right` | walk |
+//! | W, Space, `hold.hud.touch.hover` | hover |
 //! | S, ↓ | down (drop through / crouch) |
-//! | mouse | aim from the active wizard |
+//! | mouse / touch slingshot | aim from the active wizard |
 //! | 1–4 | select wand |
-//! | hold left button | charge (`CHARGE` bit); release casts the selected wand |
+//! | hold left button / pull-back slingshot | charge (`CHARGE` bit); release casts selected wand |
 //! | Q | swift utility at full power |
 //! | Enter | end turn |
 //!
-//! The UI view (D2) gets first pick: it sets [`InputGate`] in `PreUpdate`, and world input
-//! ignores the pointer or keys while captured.
+//! The UI view (D2) gets first pick: it sets [`InputGate`] in `PreUpdate`, routes mouse and
+//! multi-touch through [`crate::pointer::Pointer`], and world input ignores captured controls.
 
 use std::f32::consts::TAU;
 
@@ -26,6 +27,7 @@ use sim::{Act, TickInput, buttons};
 
 use crate::camera::CameraRig;
 use crate::game::{Actors, cell_to_world};
+use crate::pointer::Pointer;
 
 /// Set by the UI view every frame (D2): the cursor is over UI (not the world canvas) or a modal
 /// is open; a text field has focus or a modal is open.
@@ -35,7 +37,7 @@ pub struct InputGate {
     pub keys_captured: bool,
 }
 
-/// Seconds of held charge for a full-power cast.
+/// Seconds of held charge for a full-power desktop cast.
 const FULL_CHARGE_SECS: f32 = 1.2;
 
 #[derive(Resource, Debug)]
@@ -47,8 +49,11 @@ pub struct LocalInput {
     pub aim_dir: Vec2,
     /// Selected wand `0..=3`.
     pub wand: u8,
-    /// Seconds the cast button has been held, while charging.
+    /// Seconds the desktop cast button has been held, while charging.
     pub charging: Option<f32>,
+    /// Instant pull-distance power fraction (`0.05..=1.0`) while a touch slingshot is pulled
+    /// outside the 16 px deadzone (mobile spec §3.3).
+    pub slingshot_power: Option<f32>,
     pending: Option<Act>,
 }
 
@@ -60,6 +65,7 @@ impl Default for LocalInput {
             aim_dir: Vec2::X,
             wand: 0,
             charging: None,
+            slingshot_power: None,
             pending: None,
         }
     }
@@ -80,9 +86,10 @@ impl LocalInput {
         self.pending.take()
     }
 
-    /// Charge fraction `0..=1` while charging (for the HUD aim arc).
+    /// Charge fraction `0..=1` while charging (for the HUD aim arc and staff tip flare).
     pub fn charge(&self) -> Option<f32> {
-        self.charging.map(|s| (s / FULL_CHARGE_SECS).min(1.0))
+        self.slingshot_power
+            .or_else(|| self.charging.map(|s| (s / FULL_CHARGE_SECS).min(1.0)))
     }
 }
 
@@ -90,6 +97,11 @@ impl LocalInput {
 pub fn angle_of(dir: Vec2) -> u16 {
     let a = dir.y.atan2(dir.x).rem_euclid(TAU);
     ((a / TAU * 65536.0).round() as u32 % 65536) as u16
+}
+
+/// Combines keyboard movement bits with the UI model's held `Role::Hold` touch bits (§7.1).
+pub fn combine_held_buttons(keyboard_buttons: u8, model_held: u8) -> u8 {
+    keyboard_buttons | model_held
 }
 
 pub struct InputPlugin;
@@ -116,8 +128,18 @@ fn read_input(
     windows: Query<&Window>,
     rig: Res<CameraRig>,
     actors: Res<Actors>,
+    has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    mut pointer: ResMut<Pointer>,
     mut input: ResMut<LocalInput>,
 ) {
+    // When running without `UiViewPlugin` (`--headless` / `--bench`), keep `Pointer::mouse` synced.
+    if has_ui.is_none() {
+        pointer.sync_mouse(
+            windows.iter().next().and_then(Window::cursor_position),
+            &mouse,
+        );
+    }
+
     let mut b = 0;
     if !gate.keys_captured {
         let held = |ks: &[KeyCode]| ks.iter().any(|k| keys.pressed(*k));
@@ -154,40 +176,76 @@ fn read_input(
         }
     }
 
-    // Aim: from the active wizard towards the cursor.
-    if !gate.pointer_captured
-        && let (Some(cursor), Some(w)) = (
-            windows.iter().next().and_then(Window::cursor_position),
-            actors.active(),
-        )
-    {
-        let world = rig.screen_to_world(cursor);
-        let from = cell_to_world(Vec2::new(w.pos.x as f32, w.pos.y as f32), actors.size);
-        let d = world - from;
-        if d.length_squared() > 1.0 {
-            input.aim_dir = d.normalize();
-            input.aim = angle_of(input.aim_dir);
-        }
+    // OR `UiModel::held()` (`Role::Hold` touch movement pads) into `LocalInput.buttons` (§7.1).
+    if has_ui.is_some() {
+        let held = crate::ui_view::core::with(|c| c.shell.held());
+        b = combine_held_buttons(b, held);
     }
 
-    // Charge and cast.
-    let start = !gate.pointer_captured && mouse.just_pressed(MouseButton::Left);
-    if start {
-        input.charging = Some(0.0);
-    }
-    if let Some(s) = input.charging.as_mut() {
-        *s += time.delta_secs();
-        b |= buttons::CHARGE;
-        if mouse.just_released(MouseButton::Left) || !mouse.pressed(MouseButton::Left) {
-            let power = ((*s / FULL_CHARGE_SECS).min(1.0) * 100.0).round().max(1.0) as u8;
-            input.pending = Some(Act::Cast {
-                wand: input.wand,
-                power,
-            });
+    // Touch pull-back slingshot (mobile spec §3.3) takes priority over desktop mouse while active.
+    if let Some(rel) = pointer.take_slingshot_release() {
+        input.aim_dir = rel.aim_dir;
+        input.aim = angle_of(rel.aim_dir);
+        input.slingshot_power = None;
+        input.charging = None;
+        input.pending = Some(Act::Cast {
+            wand: input.wand,
+            power: rel.power,
+        });
+        b &= !buttons::CHARGE;
+    } else if let Some(sling) = pointer.slingshot {
+        input.charging = None;
+        if !sling.in_deadzone
+            && let (Some(dir), Some(pf)) = (sling.aim_dir, sling.power_frac)
+        {
+            input.aim_dir = dir;
+            input.aim = angle_of(dir);
+            input.slingshot_power = Some(pf);
+            b |= buttons::CHARGE;
+        } else {
+            input.slingshot_power = None;
+            b &= !buttons::CHARGE;
+        }
+    } else {
+        input.slingshot_power = None;
+
+        // Desktop mouse aim & charge (routed through `Pointer::mouse`; suppressed during touch).
+        if !pointer.touch_active() {
+            if !gate.pointer_captured
+                && let (Some(cursor), Some(w)) = (pointer.mouse.pos, actors.active())
+            {
+                let world = rig.screen_to_world(cursor);
+                let from = cell_to_world(Vec2::new(w.pos.x as f32, w.pos.y as f32), actors.size);
+                let d = world - from;
+                if d.length_squared() > 1.0 {
+                    input.aim_dir = d.normalize();
+                    input.aim = angle_of(input.aim_dir);
+                }
+            }
+
+            let start = !gate.pointer_captured && pointer.mouse.left_just_pressed;
+            if start {
+                input.charging = Some(0.0);
+            }
+            if let Some(s) = input.charging.as_mut() {
+                *s += time.delta_secs();
+                b |= buttons::CHARGE;
+                if pointer.mouse.left_just_released || !pointer.mouse.left_pressed {
+                    let power = ((*s / FULL_CHARGE_SECS).min(1.0) * 100.0).round().max(1.0) as u8;
+                    input.pending = Some(Act::Cast {
+                        wand: input.wand,
+                        power,
+                    });
+                    input.charging = None;
+                    b &= !buttons::CHARGE;
+                }
+            }
+        } else if input.charging.is_some() {
             input.charging = None;
             b &= !buttons::CHARGE;
         }
     }
+
     input.buttons = b;
 }
 
@@ -236,5 +294,49 @@ mod tests {
         assert_eq!(i.take_tick_input().act, Some(Act::EndTurn));
         let next = i.take_tick_input();
         assert_eq!((next.act, next.buttons), (None, buttons::LEFT));
+    }
+
+    #[test]
+    fn slingshot_power_drives_charge_and_held_bits_or_into_buttons() {
+        let mut i = LocalInput {
+            slingshot_power: Some(0.68),
+            ..default()
+        };
+        assert_eq!(i.charge(), Some(0.68));
+        i.buttons = combine_held_buttons(buttons::HOVER, buttons::RIGHT);
+        assert_eq!(i.take_tick_input().buttons, buttons::HOVER | buttons::RIGHT);
+    }
+
+    #[test]
+    fn held_touch_buttons_move_active_wizard_in_sim() {
+        let data = crate::scene::GameData::load().unwrap();
+        let mut init = sim::MatchInit::duel(42, &data.tables);
+        init.config.phase_ticks.intro = 2;
+        let mut sim = sim::Sim::new(data.tables.clone(), &init).unwrap();
+        let mut evs = Vec::new();
+        // Advance past TurnIntro into Action.
+        for _ in 0..10 {
+            sim.tick(TickInput::default(), &mut evs);
+            if sim.turn().phase == sim::TurnPhase::Action {
+                break;
+            }
+        }
+        assert_eq!(sim.turn().phase, sim::TurnPhase::Action);
+        let active = sim.turn().active_wizard.unwrap();
+        let start_x = sim.wizards().iter().find(|w| w.id == active).unwrap().pos.x;
+
+        // Hold RIGHT (+ HOVER) via `combine_held_buttons` into `LocalInput` and tick 30 frames.
+        let mut local = LocalInput {
+            buttons: combine_held_buttons(0, buttons::RIGHT | buttons::HOVER),
+            ..default()
+        };
+        for _ in 0..30 {
+            sim.tick(local.take_tick_input(), &mut evs);
+        }
+        let end_x = sim.wizards().iter().find(|w| w.id == active).unwrap().pos.x;
+        assert!(
+            end_x > start_x,
+            "held RIGHT bit must move wizard right ({start_x} -> {end_x})"
+        );
     }
 }

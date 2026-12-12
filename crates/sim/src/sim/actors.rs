@@ -220,16 +220,29 @@ impl Sim {
         })
     }
 
-    /// Where a buried hitbox at `(px, py)` goes: straight up by at most `UNSTICK_PX`; failing
-    /// that, if it is inside solid terrain (not just powder raining through), the nearest
-    /// free spot up to `UNSTICK_PX` to either side (towards the map centre first, so mirrored
-    /// spots resolve mirrored) and as far up. Bounded: ≤ 25 + 48 × 25 hitbox probes.
+    /// Where a buried hitbox at `(px, py)` goes:
+    /// - When overlapping `Solid` terrain (INV-6): straight up by at most `UNSTICK_PX`, else the
+    ///   nearest free spot up to `UNSTICK_PX` sideways (towards the map centre first) and up.
+    /// - When overlapping only `Powder`: lift by at most `STEP_UP` only if the overlap is settled
+    ///   powder burying the feet (bottom `STEP_UP` rows, supported below). Loose/falling grains
+    ///   (embers, ash, sand raining past a hitbox) never teleport the wizard upward (Q4-8).
+    ///
+    /// Bounded: ≤ 25 + 48 × 25 hitbox probes.
     fn unstick(&self, px: i32, py: i32) -> Option<(i32, i32)> {
+        if !self.overlaps_solid(px, py) {
+            let feet_top = py + H - STEP_UP;
+            let settled_at_feet = (py..py + H).all(|y| {
+                (px..px + W).all(|x| !self.blocks(x, y) || (y >= feet_top && self.blocks(x, y + 1)))
+            });
+            if !settled_at_feet {
+                return None;
+            }
+            return (1..=STEP_UP)
+                .find(|&d| self.free(px, py - d))
+                .map(|d| (px, py - d));
+        }
         if let Some(d) = (1..=UNSTICK_PX).find(|&d| self.free(px, py - d)) {
             return Some((px, py - d));
-        }
-        if !self.overlaps_solid(px, py) {
-            return None;
         }
         let grid_w = i32::from(self.state.w);
         let inward = if px + W / 2 < grid_w / 2 { 1 } else { -1 };

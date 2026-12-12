@@ -316,15 +316,25 @@ fn ignis_napalm_brush_paints_oil_then_lights_it() {
     lab.run(10);
     lab.cast(3, RIGHT, 100);
     lab.run(60);
-    let oil = lab.count("Oil");
-    assert!(oil >= 100, "the stream painted oil: {oil}");
-    let mut burning = 0;
+    let gp = lab.count("Gunpowder");
+    assert!(gp >= 100, "the 3-way fan painted gunpowder: {gp}");
+    let mut blasts = 0usize;
     for _ in 0..200 {
         lab.run(1);
-        burning = burning.max(lab.count_flag(CellFlags::BURNING));
+        blasts = lab
+            .ev
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Explosion { .. }))
+            .count();
     }
-    assert!(burning > 0, "the fused spark bolt set the oil alight");
-    assert!(lab.count("Oil") < oil, "burning oil is consumed");
+    assert!(
+        blasts > 0,
+        "the fused spark bolts set off gunpowder explosions"
+    );
+    assert!(
+        lab.count("Gunpowder") < gp,
+        "detonating gunpowder is consumed"
+    );
 }
 
 #[test]
@@ -746,11 +756,20 @@ fn napalm_at_own_feet_bursts_into_inferno_once() {
     let mut lv = level(&t);
     // A shallow basin round the caster so the oil pools under its feet.
     fill(&t, &mut lv, 85, 280, 85, H - 2, "Bedrock");
-    fill(&t, &mut lv, 125, 280, 125, H - 2, "Bedrock");
-    let mut lab = Lab::new(&t, book(&t, "Ignis"), lv);
+    fill(&t, &mut lv, 132, 280, 132, H - 2, "Bedrock");
+    let oil_brush: &[(&str, Option<&str>)] = &[
+        ("material_brush", Some("Oil")),
+        ("timed_fuse", None),
+        ("spark_bolt", None),
+    ];
+    let sb: &[(&str, Option<&str>)] = &[("spark_bolt", None)];
+    let b = custom(&t, [sb, sb, sb, oil_brush], "gust_wave");
+    let mut lab = Lab::new(&t, b, lv);
     lab.run(10);
-    const DOWN_RIGHT: u16 = 55_536; // ~305°
-    lab.cast(3, DOWN_RIGHT, 30);
+    // With Q4-5 BRUSH_START = 22 px, aiming ~355° sprays right into the x=132 basin wall so oil
+    // pools across the floor under the caster's feet before the timed-fuse Spark Bolt ignites it.
+    const INTO_BASIN: u16 = 64_626; // ~355°
+    lab.cast(3, INTO_BASIN, 30);
     const TICKS: u32 = 1200;
     let mut most_burning = 0;
     for _ in 0..TICKS {
@@ -946,4 +965,218 @@ fn ember_dart_never_burns_its_caster_on_the_starter_maps() {
         }
     }
     assert!(failures.is_empty(), "self-burn:\n{}", failures.join("\n"));
+}
+
+/// Q4-5: `BRUSH_START = 22` + launch-locked brush origin/direction + Ignis Wand 4 (`Napalm Brush`:
+/// `triple_cast + material_brush[Gunpowder] + timed_fuse + spark_bolt`). Casting forward and
+/// retreating away sprays a 3-way Gunpowder fan that self-ignites into chain explosions with 0
+/// self-damage; and a liquid brush cast from a ledge followed by a retreat never wets the caster.
+#[test]
+fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_caster() {
+    let t = tables();
+    let ignis = book(&t, "Ignis");
+    let mut lv = level(&t);
+    lv.spawns = vec![(100, H - 2), (400, H - 2)];
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: ignis.clone(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: 7,
+        config: MatchConfig {
+            wind: sim::WindPreset::Calm,
+            ..MatchConfig::duel()
+        },
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(t.clone(), &init).expect("duel init");
+    let mut ev = Vec::new();
+    while sim.turn().phase != sim::TurnPhase::Action {
+        sim.tick(TickInput::default(), &mut ev);
+    }
+    let caster = sim.turn().active_wizard.expect("active");
+    let start_pos = sim
+        .wizards()
+        .into_iter()
+        .find(|w| w.id == caster)
+        .unwrap()
+        .pos;
+    // Aim straight forward (0° right or 180° left) and retreat opposite during Retreat: the 3-way
+    // ±18° fan spreads vertically in flight and the lower spark bolt ignites the gunpowder carpet.
+    let right = start_pos.x < i32::from(W) / 2;
+    let aim_deg: u32 = if right { 0 } else { 180 };
+    let aim = u16::try_from(aim_deg * 65_536 / 360).unwrap();
+    let retreat_btn = if right {
+        sim::buttons::LEFT
+    } else {
+        sim::buttons::RIGHT
+    };
+
+    // Cast wand 4 (index 3, Napalm Brush: 7 pts, 2 CD -> ready on Turn 1).
+    ev.clear();
+    sim.tick(
+        TickInput {
+            buttons: 0,
+            aim,
+            act: Some(Act::Cast {
+                wand: 3,
+                power: 100,
+            }),
+        },
+        &mut ev,
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Cast { wand: 3, .. })),
+        "Napalm Brush cast succeeded: {ev:?}"
+    );
+    // Triple-cast spawns 3 brush bodies.
+    assert_eq!(
+        sim.bodies().len(),
+        3,
+        "triple_cast material_brush spawns 3 streams"
+    );
+
+    let gp_id = mat(&t, "Gunpowder");
+    let mut max_gp_y_span = 0i32;
+    let mut explosions = 0usize;
+    let mut max_burn_stain = 0u8;
+    let mut caster_dmg = 0u16;
+
+    // Run through Retreat (retreating away from the stream) and Chaos until TurnResolve.
+    for _ in 0..500 {
+        ev.clear();
+        let input = match sim.needs() {
+            Needs::Input(_) if sim.turn().phase == sim::TurnPhase::Retreat => TickInput {
+                buttons: retreat_btn,
+                aim,
+                act: None,
+            },
+            _ => TickInput::default(),
+        };
+        sim.tick(input, &mut ev);
+        let w = sim.wizards().into_iter().find(|w| w.id == caster).unwrap();
+        max_burn_stain = max_burn_stain.max(w.stains[StatusKind::Burning as usize]);
+        for e in &ev {
+            match *e {
+                SimEvent::Damage { wizard, amount, .. } if wizard == caster => {
+                    caster_dmg += amount;
+                }
+                SimEvent::Explosion { .. } => explosions += 1,
+                _ => {}
+            }
+        }
+        // Measure vertical spread of Gunpowder cells in mid-spray (proves the 3-way fan actually fans!).
+        let (gw, gh) = sim.size();
+        let (mut min_y, mut max_y) = (i32::MAX, i32::MIN);
+        for y in 0..i32::from(gh) {
+            for x in 0..i32::from(gw) {
+                let c = sim.cells()[y as usize * usize::from(gw) + x as usize];
+                if c.mat == gp_id {
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        if min_y <= max_y {
+            max_gp_y_span = max_gp_y_span.max(max_y - min_y);
+        }
+        if sim.turn().phase == sim::TurnPhase::TurnResolve {
+            break;
+        }
+    }
+
+    assert!(
+        max_gp_y_span >= 12,
+        "3-way 18° fan must span vertically (got {max_gp_y_span} px)"
+    );
+    assert!(
+        explosions > 0,
+        "timed_fuse spark_bolts must detonate the gunpowder fan"
+    );
+    assert_eq!(
+        max_burn_stain, 0,
+        "retreating caster must not be Burned (got {max_burn_stain})"
+    );
+    assert_eq!(
+        caster_dmg, 0,
+        "retreating caster must take 0 self-damage (got {caster_dmg})"
+    );
+
+    // Also verify launch-lock + BRUSH_START = 22 on a liquid brush cast from a ledge + retreat:
+    // the nozzle must never follow the retreating caster or put Water on them.
+    let mut lv2 = level(&t);
+    fill(&t, &mut lv2, 40, 200, 110, 204, "Bedrock");
+    lv2.spawns = vec![(104, 199), (400, H - 2)];
+    let water_brush: &[(&str, Option<&str>)] = &[("material_brush", Some("Water"))];
+    let sb: &[(&str, Option<&str>)] = &[("spark_bolt", None)];
+    let wb = custom(&t, [water_brush, sb, sb, sb], "gust_wave");
+    let seat2 = |team| SeatInit {
+        team: TeamId(team),
+        wizards: 1,
+        spellbook: wb.clone(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init2 = MatchInit {
+        seed: 1,
+        config: MatchConfig {
+            wind: sim::WindPreset::Calm,
+            ..MatchConfig::duel()
+        },
+        level: lv2,
+        seats: vec![seat2(0), seat2(1)],
+    };
+    let mut sim2 = Sim::new(t.clone(), &init2).expect("duel init2");
+    // Advance until seat 0 (on the x=104 ledge) is active.
+    loop {
+        while sim2.turn().phase != sim::TurnPhase::Action {
+            sim2.tick(TickInput::default(), &mut ev);
+        }
+        if sim2.turn().active_seat == Some(sim::SeatId(0)) {
+            break;
+        }
+        sim2.tick(
+            TickInput {
+                act: Some(Act::EndTurn),
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+    }
+    let w0 = sim2.turn().active_wizard.unwrap();
+    sim2.tick(
+        TickInput {
+            buttons: 0,
+            aim: RIGHT,
+            act: Some(Act::Cast {
+                wand: 0,
+                power: 100,
+            }),
+        },
+        &mut ev,
+    );
+    let mut max_wet = 0u8;
+    for _ in 0..120 {
+        let input = match sim2.needs() {
+            Needs::Input(_) if sim2.turn().phase == sim::TurnPhase::Retreat => TickInput {
+                buttons: sim::buttons::LEFT,
+                aim: RIGHT,
+                act: None,
+            },
+            _ => TickInput::default(),
+        };
+        sim2.tick(input, &mut ev);
+        let w = sim2.wizards().into_iter().find(|w| w.id == w0).unwrap();
+        max_wet = max_wet.max(w.stains[StatusKind::Wet as usize]);
+        if sim2.turn().phase == sim::TurnPhase::TurnResolve {
+            break;
+        }
+    }
+    assert_eq!(
+        max_wet, 0,
+        "launch-locked liquid brush followed by retreat must not wet caster (got {max_wet})"
+    );
 }

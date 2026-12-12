@@ -695,7 +695,7 @@ impl Live {
             .iter()
             .any(|e| matches!(e, sim::SimEvent::MatchEnded { .. }))
         {
-            let t = self.ls.sim().turn().turn;
+            let t = self.ls.sim().turn().turn.max(turn_before);
             self.close_retreat(t);
             self.settle_note(t + 1, None);
         }
@@ -1025,8 +1025,8 @@ impl Live {
                 let (hp, alive) = hp_override
                     .and_then(|v| v.iter().find(|(id, _, _)| *id == w.id).map(|x| (x.1, x.2)))
                     .unwrap_or((w.hp, w.alive));
-                if alive && hp > 0 && !w.grounded && w.vy > 0 {
-                    // QA2 N1: the turn machine moves on while a wizard is still falling.
+                if alive && hp > 0 && !w.grounded && w.vy != 0 {
+                    // QA2 N1 / Q4-8: the turn machine moves on while a wizard is still airborne.
                     falling.push(w.id);
                     format!(
                         "{} still falling at [{}, {}] hp {} (a 'landed' line follows)",

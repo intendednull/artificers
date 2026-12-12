@@ -198,7 +198,19 @@ fn controllers_run_movement_and_casts() {
 fn illegal_casts_are_reported_not_sent() {
     let (mut sim, info) = duel("gallows_bridges", 7, sim::WindPreset::Calm);
     let me = sim.turn().active_wizard.expect("w");
-    // Brimstone Mortar (wand 3) costs 65; cast it, then next own turn it is on cooldown.
+    // Q4-1: Brimstone Mortar (wand 3, 9 pts -> 3 CD) starts on cd 1 on turn 1; advance one round
+    // so it is ready to test the self-blast guard and its full 3-turn post-cast cooldown.
+    for _ in 0..2 {
+        run_plan(
+            &mut sim,
+            &info,
+            &TurnPlan {
+                steps: vec![Step::EndTurn],
+            },
+        );
+        to_action(&mut sim);
+    }
+    assert_eq!(sim.turn().active_wizard, Some(me));
     let mortar = TurnPlan::from_json(
         r#"[{"cast": {"wand": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
@@ -594,6 +606,17 @@ fn danger_flags_hot_terrain_within_eight_px() {
 #[test]
 fn wand_blast_radius_matches_sim_explosion_radius() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
+    // Q4-1: advance one round so the 3-CD Brimstone Mortar is off its turn-1 cooldown.
+    for _ in 0..2 {
+        run_plan(
+            &mut sim,
+            &info,
+            &TurnPlan {
+                steps: vec![Step::EndTurn],
+            },
+        );
+        to_action(&mut sim);
+    }
     let seat = sim.turn().active_seat.expect("seat");
     let obs = observe(&sim, &info, seat, Detail::Brief, &[]);
     let wand3 = obs.wands.iter().find(|w| w.slot == 3).expect("wand 3");
