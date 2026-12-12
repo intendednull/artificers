@@ -2236,12 +2236,14 @@ dependencies = [
  "audio",
  "bevy",
  "content",
+ "js-sys",
  "net",
  "proto",
  "serde_json",
  "sim",
  "ui",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
