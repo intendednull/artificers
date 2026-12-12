@@ -28,8 +28,13 @@ PM-maintained. Newest state at the top of each section.
      **Live-1..4** (benchmarks as we go) + **WeGo-1..4** (reuses Live-1's multi-seat tick and Lives respawn; sealed at
      the sequencer in v1, P2P host-trust caveat) → **Replay-1..2** (IndexedDB `replays` store: 5 recent + 100 starred,
      64 MiB; `.rbreplay` / `RBRP`; `#r=<id>&t=<tick>`) + in-match Inspect / Cast Log UI.
-     **Native Desktop Client (scoped by Fable + Neon; waiting on the Concierge's OK for unsigned early-access
-     GitHub Releases):** Nat-0 GitHub Actions 3-OS build + S/M/L bench (independent); Nat-1 `wss` online cross-play
+     **Native Desktop Client (APPROVED by the operator, 2026-12-12; spec → `docs/handoff/native-spec.md`, Fable):**
+     unsigned early-access GitHub Releases on github.com/intendednull/runebreak (every release carries macOS
+     Privacy & Security and Windows SmartScreen "More info → Run anyway" notes; no paid signing yet); relay-only v1
+     (P2P buttons hidden on native, a paste hint on P2P codes); a static `version.json` check on Create/Join
+     (compiled-in Releases URL); release-on-deploy for every deploy that changes sim/content/proto (first public
+     release after SB + Lives). **Nat-0 and Nat-2 are independent and start right after the first runebreak
+     deploy.** Units: Nat-0 GitHub Actions 3-OS build + S/M/L bench (independent); Nat-1 `wss` online cross-play
      (relay-only v1), clipboard/paste/CLI, desktop window/quit UX (after Mob-2 and SB-3); Nat-2 native Rust synth
      behind `AudioCommand` (`bevy_audio`/`rodio`/`cpal`) with mandatory `--no-audio` for dev shells (parallel);
      Nat-3 OS file-backed `Storage` + `rfd` dialogs (after Prof-1); Nat-4 packaging + `modal.version_mismatch` +
