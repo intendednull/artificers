@@ -227,6 +227,18 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     Follow-ups: relay rematch; badge shows "0ms" before the first pong; a new admin after migration doesn't drive
     bots; reload loses the seat (no localStorage); `?room=` deep link; draining has no UI; an unclaimed LLM slot
     blocks Start (Neon).
+  - **Neon visual sign-off on I2a: GO** (2026-12-11). Rulings: kicked/room-lost reuse `toast.lobby.host_left`
+    (copy already distinct; note all three causes in UA §3.4 D); keep Start blocked while the LLM slot is
+    unclaimed. **P5 polish, client/ui, after I2b-2 and before deploy:**
+    - gate `badge.lobby.map_syncing` on `owner.is_some()`, and say "LLM Harness Slot is not ready (unclaimed)";
+    - the latency badge shows "—" until the first pong;
+    - keep `[Token …][Copy Token]` together when wrapping;
+    - the unclaimed slot shows "Preset: Ignis";
+    - the forfeit modal's Cancel gets a danger border (`view.rs:662` matches "forfeit"; it should match
+      "forfeit.confirm");
+    - QA-only HUD nodes render visibly (`hud.world.aim_arc`, `hud.aim.angle`, `hud.aim.power`,
+      `hud.selected_wand` → `layout::QA_ONLY`);
+    - `hud.toast.callout` should use the readout's Jacquard 36 px style.
   - **I2b-2 (P2P client wiring)** on **Gemini Neon high** `ed4eae20-dd58-41ca-b502-09326db8605e`
     (`../spellpaint-p1`, `i2b-p2p-client`): P2P modals → `P2pHost`/`RtcWeb`, pagehide/setInterval, HostLeft
     toast, Neon's privacy subtitle, P2P two-browser e2e, screenshots for Neon.
