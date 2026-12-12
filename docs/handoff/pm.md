@@ -169,3 +169,19 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `git merge-base --is-ancestor $(git ls-remote origin refs/heads/main | cut -f1) main`. Last pushed: see
   `git ls-remote origin refs/heads/main`. Keep tracked files free of local paths, org slugs, private IPs
   (AGENTS rule 10).
+
+## Resume point (2026-12-12 ~04:30 UTC, before compaction)
+- Deploy #3 (H1) is done and reported; the live handoff is proven. Main and origin are in sync through 76609b2
+  (later commits are docs only; push them with the next batch after a gitleaks scan).
+- **PI1-A units are running their final CI in their worktrees.** These Antigravity agents don't wake when a
+  background command ends, so re-prompt each when its CI has finished:
+  - **U1** `26e2ed91` (`../spellpaint-p1`, `u1-player-identity`): full CI was running; `docs/handoff/u1.md`
+    is untracked. Re-prompt it to read the CI result, commit the handoff, and run the walker plus `--relay`.
+    Neon's visual GO is still needed.
+  - **M1** `5f182e1a` (`../spellpaint-m1`) and **C4** `31eab034` (`../spellpaint-c4`): CI was running.
+- **Merge order:**
+  1. U1 (client track: merge main in p1, run full CI and the walker, then ff/--no-ff).
+  2. M1 and C4 back to back. Both set SIM 11; M1 brings PROTO 3. After the second merge, re-record the corpus
+     once and apply `~/.cache/spellpaint-pm/sim11-ignore-r3-tests.patch`.
+  3. Then spawn U2 and the clipboard/localStorage unit on Gemini Neon.
+  4. Push main, deploy at a quiet moment, and run a QA4 playtest.
