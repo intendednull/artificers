@@ -327,7 +327,13 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
         &mut sim,
         1,
         |_| {
-            act(Act::Cast { wand: 1, power: 100 }, 0x4000)
+            act(
+                Act::Cast {
+                    wand: 1,
+                    power: 100,
+                },
+                0x4000,
+            )
         },
         |_, _| true,
     );
@@ -348,9 +354,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
     let ev = run(
         &mut sim,
         1,
-        |_| {
-            act(Act::Cast { wand: 1, power: 50 }, 0)
-        },
+        |_| act(Act::Cast { wand: 1, power: 50 }, 0),
         |_, _| true,
     );
     assert!(ev.contains(&SimEvent::InputRejected {
@@ -411,7 +415,13 @@ fn timer_expiry_resolves_with_consolation_mana() {
         &mut sim,
         1,
         |_| {
-            act(Act::Cast { wand: 2, power: 100 }, 0x2000)
+            act(
+                Act::Cast {
+                    wand: 2,
+                    power: 100,
+                },
+                0x2000,
+            )
         },
         |_, _| true,
     );
@@ -1012,7 +1022,13 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
         &mut sim,
         1,
         |_| {
-            act(Act::Cast { wand: 2, power: 100 }, 0x2000)
+            act(
+                Act::Cast {
+                    wand: 2,
+                    power: 100,
+                },
+                0x2000,
+            )
         },
         |_, _| true,
     );

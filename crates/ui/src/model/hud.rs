@@ -254,9 +254,7 @@ impl UiModel {
             }
             "toggle.sandbox.no_cooldowns" => {
                 self.hud.inf_mana = !self.hud.inf_mana;
-                return vec![UiEffect::Sandbox(SandboxOp::NoCooldowns(
-                    self.hud.inf_mana,
-                ))];
+                return vec![UiEffect::Sandbox(SandboxOp::NoCooldowns(self.hud.inf_mana))];
             }
             "btn.sandbox.spawn_dummy" => return vec![UiEffect::Sandbox(SandboxOp::SpawnDummy)],
             "btn.sandbox.reset" => return vec![UiEffect::Sandbox(SandboxOp::Reset)],
