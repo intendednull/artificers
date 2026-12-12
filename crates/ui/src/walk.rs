@@ -37,13 +37,19 @@ pub struct Setup {
     /// The fake relay refuses room creation.
     #[serde(default)]
     pub relay_down: bool,
+    /// Layout the suite runs in (A–F: desktop, the default).
+    #[serde(default)]
+    pub layout: crate::LayoutMode,
+    /// Browser viewport in CSS px for this suite, if not the walker's default.
+    #[serde(default)]
+    pub viewport: Option<(u32, u32)>,
 }
 
 /// One step: exactly one of `do`, `wait`, `expect` (or only a `note`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
-    /// `click`, `hover`, `type`, `select`, `key`, `drag`, `canvas`, `tick`, `reload`.
+    /// `click`, `hover`, `type`, `select`, `key`, `drag`, `canvas`, `hold`, `tick`, `reload`.
     #[serde(rename = "do", default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,6 +73,9 @@ pub struct Step {
     pub y: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<Vec<(i32, i32)>>,
+    /// `hold`: press (`true`) or release (`false`) a `Role::Hold` node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub down: Option<bool>,
     /// `tick`: simulated milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ms: Option<u32>,
@@ -531,6 +540,15 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
             };
             cov.activated.insert(id.clone());
             UiAction::Canvas { id, op }
+        }
+        "hold" => {
+            let id = need(&step.id, "id")?;
+            let down = need(&step.down, "down")?;
+            if down {
+                usable(shell, &id)?;
+                cov.activated.insert(id.clone());
+            }
+            UiAction::Hold { id, down }
         }
         "tick" => {
             let mut left = need(&step.ms, "ms")?;

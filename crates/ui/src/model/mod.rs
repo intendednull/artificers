@@ -152,6 +152,7 @@ pub(super) enum ClipboardOp {
 /// The UI model. Plain data, `Clone`; see the module docs.
 #[derive(Clone, Debug)]
 pub struct UiModel {
+    layout: crate::LayoutMode,
     cat: Arc<Catalog>,
     screen: Screen,
     modals: Vec<Modal>,
@@ -201,6 +202,7 @@ impl UiModel {
             .map(|(_, s)| s.clone())
             .unwrap_or_else(|| SkinDoc::preset(0));
         UiModel {
+            layout: crate::LayoutMode::Desktop,
             screen: Screen::Title,
             modals: Vec::new(),
             settings: Settings::default(),
@@ -344,6 +346,8 @@ impl UiModel {
                     Vec::new()
                 }
             }
+            // Contract stub: no `Role::Hold` nodes exist yet (Mob-2 adds them and the hold state).
+            UiAction::Hold { .. } => Vec::new(),
             UiAction::Hover(id) => {
                 if self.visible_node(&id).is_some() {
                     self.hovered = Some(id);
@@ -1021,7 +1025,24 @@ impl UiModel {
             open_modals: self.modals.iter().map(|m| m.id().id()).collect(),
             nodes: v.nodes,
             settled: self.pending.is_none() && self.toasts.is_empty(),
+            layout: self.layout,
         }
+    }
+
+    /// Sets the layout (host-side: the client's detection or a test override). Legal at any time;
+    /// changes visibility only. Contract stub (Mob-2 implements visibility and hold release).
+    pub fn set_layout(&mut self, layout: crate::LayoutMode) {
+        self.layout = layout;
+    }
+
+    pub fn layout(&self) -> crate::LayoutMode {
+        self.layout
+    }
+
+    /// `sim::buttons` bits of the `Role::Hold` nodes currently held; the client ORs them into its
+    /// local input. Contract stub: Mob-2 implements holds.
+    pub fn held(&self) -> u8 {
+        0
     }
 
     fn err_owner_visible(&self, id: &QaId, v: &View) -> bool {

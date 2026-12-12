@@ -57,4 +57,16 @@ web-sys = { workspace = true, features = [
     "Document",
     "Event",
     "Storage",
+    # Mobile shell and lifecycle (Mob-1, Mob-3): keyboard proxy, layout detection, visibility,
+    # WebGL context loss. Wake lock and Web Share go through small JS shims (unstable in web-sys).
+    "Element",
+    "HtmlElement",
+    "HtmlInputElement",
+    "HtmlCanvasElement",
+    "MediaQueryList",
+    "VisualViewport",
+    "VisibilityState",
+    "DomRect",
+    "WebGlContextEvent",
+    "PointerEvent",
 ] }

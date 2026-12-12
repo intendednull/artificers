@@ -1918,9 +1918,13 @@ fn widget_styled(
     let t = ctx.theme;
     let actionable = ui::walk::is_actionable(id, n.role);
     let mut e = match n.role {
-        Role::Button | Role::Tool | Role::Tab | Role::Slot | Role::Card | Role::Toggle => {
-            button_like(p, ctx, id, n, dim)
-        }
+        Role::Button
+        | Role::Tool
+        | Role::Tab
+        | Role::Slot
+        | Role::Card
+        | Role::Toggle
+        | Role::Hold => button_like(p, ctx, id, n, dim),
         Role::Swatch => swatch(p, ctx, id, n),
         Role::TextInput => text_input(p, ctx, id, n),
         Role::Select => select(p, ctx, id, n),

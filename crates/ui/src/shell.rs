@@ -791,6 +791,16 @@ impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
         self.model.view()
     }
 
+    /// See [`UiModel::set_layout`]. A shell setter, not a `UiAction`, so crawlers never toggle it.
+    pub fn set_layout(&mut self, layout: crate::LayoutMode) {
+        self.model.set_layout(layout);
+    }
+
+    /// See [`UiModel::held`].
+    pub fn held(&self) -> u8 {
+        self.model.held()
+    }
+
     /// Applies one action and everything it cascades into.
     pub fn act(&mut self, action: UiAction) {
         let mut q = VecDeque::new();
