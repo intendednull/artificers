@@ -114,6 +114,12 @@ pub enum Failure {
 /// `Reconnecting` on the same link.
 pub const P2P_LEAVE_GRACE_MS: u64 = 10_000;
 
+/// Initial join (before the first `Welcome`): total retry budget for transient transport errors
+/// (e.g. cold Machine wake / 502), kept well under the UI's 10 s join timeout.
+const INITIAL_JOIN_GIVE_UP_MS: u64 = 4_000;
+/// Per-attempt handshake timeout before the first `Welcome`.
+const INITIAL_CONNECT_DEAD_MS: u64 = 4_000;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionState {
     /// First connection, before `Welcome`.
@@ -475,10 +481,15 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             };
             let silent = now.saturating_sub(since);
             let p2p = self.cfg.kind == TransportKind::P2p;
+            let initial = self.conn.is_none();
             // P2P: the link is the only one there will ever be, so it is kept until the room's
             // leave grace; past `dead_ms` it only shows `Reconnecting` (ICE may recover).
+            // Before the first `Welcome`, bound each connect attempt so a stalled cold-start
+            // handshake retries inside the UI's join timeout.
             let limit = if p2p {
                 P2P_LEAVE_GRACE_MS
+            } else if initial {
+                self.cfg.dead_ms.min(INITIAL_CONNECT_DEAD_MS)
             } else {
                 self.cfg.dead_ms
             };
@@ -632,21 +643,41 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         if self.cfg.kind == TransportKind::P2p {
             return self.fail(Failure::HostLeft);
         }
+        let initial = self.conn.is_none();
+        let give_up = if initial {
+            self.cfg.give_up_ms.min(INITIAL_JOIN_GIVE_UP_MS)
+        } else {
+            self.cfg.give_up_ms
+        };
         let lost_at = *self.lost_at.get_or_insert(now);
-        if now.saturating_sub(lost_at) >= self.cfg.give_up_ms {
+        if now.saturating_sub(lost_at) >= give_up {
             return self.fail(Failure::GaveUp);
         }
-        if self.state != SessionState::Reconnecting {
-            self.state = SessionState::Reconnecting;
-            self.events.push(SessionEvent::Reconnecting);
-        }
+        // Before the first `Welcome`, skip a 0 ms first delay so a transient 502 or cold sibling
+        // lookup has a moment to warm up, and stay in `Connecting` (never emitting `Reconnecting`)
+        // so join callers keep waiting until `Welcome` or `GaveUp`.
+        let backoff_idx = if initial
+            && self.cfg.backoff_ms.first() == Some(&0)
+            && self.cfg.backoff_ms.len() > 1
+        {
+            self.attempts + 1
+        } else {
+            self.attempts
+        };
         let delay = self
             .cfg
             .backoff_ms
-            .get(self.attempts)
+            .get(backoff_idx)
             .or(self.cfg.backoff_ms.last())
             .copied()
             .unwrap_or(1_000);
+        if initial && now.saturating_add(delay).saturating_sub(lost_at) > give_up {
+            return self.fail(Failure::GaveUp);
+        }
+        if !initial && self.state != SessionState::Reconnecting {
+            self.state = SessionState::Reconnecting;
+            self.events.push(SessionEvent::Reconnecting);
+        }
         self.attempts += 1;
         self.retry_at = now.saturating_add(delay);
     }
@@ -669,12 +700,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 lobby,
                 log_from: _,
             } => {
+                let reconnected = self.conn.is_some();
                 self.welcomed = true;
                 self.conn = Some(conn);
                 if token.is_some() {
                     self.token = token;
                 }
-                let reconnected = self.state == SessionState::Reconnecting;
                 self.state = if lobby.started || self.ls.is_some() {
                     SessionState::Playing
                 } else {

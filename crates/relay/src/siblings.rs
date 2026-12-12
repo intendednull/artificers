@@ -18,7 +18,24 @@ use tokio::net::TcpStream;
 use tokio::task::JoinSet;
 
 /// Per-sibling budget for one lookup (connect + request + response).
-const ASK_TIMEOUT: Duration = Duration::from_millis(800);
+/// Generous enough for a cold first 6PN WireGuard handshake between freshly started Fly Machines.
+const ASK_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Backoff delays between retries on a join lookup when siblings were unreachable or Fly DNS was
+/// still warming up.
+const STATIC_RETRY_DELAYS: &[Duration] = &[
+    Duration::from_millis(150),
+    Duration::from_millis(300),
+    Duration::from_millis(600),
+];
+const FLY_RETRY_DELAYS: &[Duration] = &[
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_millis(750),
+    Duration::from_millis(1000),
+];
+/// Single quick DNS re-check for FlyDns when all currently listed siblings answered 404, in case
+/// a freshly started third Machine has not propagated into `<app>.internal` yet.
+const FLY_DNS_RECHECK_DELAY: Duration = Duration::from_millis(300);
 /// How long an ownership answer is trusted.
 const CACHE_TTL: Duration = Duration::from_secs(30);
 const CACHE_MAX: usize = 4096;
@@ -58,6 +75,18 @@ impl Siblings {
     }
 }
 
+enum Probe {
+    Owns(String),
+    NotHere,
+    Unreachable,
+}
+
+struct Lookup {
+    owner: Option<String>,
+    addrs: usize,
+    unreachable: usize,
+}
+
 /// Ownership lookups with a small cache.
 pub struct Owners {
     siblings: Siblings,
@@ -72,49 +101,123 @@ impl Owners {
         }
     }
 
-    /// The machine id of the sibling that owns `code`, if any answers yes.
-    pub async fn find(&self, code: &str) -> Option<String> {
-        {
-            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((id, at)) = cache.get(code)
-                && at.elapsed() < CACHE_TTL
-            {
-                return Some(id.clone());
+    fn cached(&self, code: &str) -> Option<String> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .get(code)
+            .filter(|(_, at)| at.elapsed() < CACHE_TTL)
+            .map(|(id, _)| id.clone())
+    }
+
+    fn remember(&self, code: &str, id: &str) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= CACHE_MAX {
+            cache.retain(|_, (_, at)| at.elapsed() < CACHE_TTL);
+            if cache.len() >= CACHE_MAX {
+                cache.clear();
             }
         }
+        cache.insert(code.to_string(), (id.to_string(), Instant::now()));
+    }
+
+    /// Single-pass sibling ownership lookup.
+    async fn find_once(&self, code: &str) -> Lookup {
+        if let Some(id) = self.cached(code) {
+            return Lookup {
+                owner: Some(id),
+                addrs: 0,
+                unreachable: 0,
+            };
+        }
         let addrs = self.siblings.addrs().await;
+        let total = addrs.len();
         let mut asks = JoinSet::new();
         for addr in addrs {
             let path = format!("/internal/owns?room={code}");
             asks.spawn(async move {
-                tokio::time::timeout(ASK_TIMEOUT, get(addr, &path))
-                    .await
-                    .ok()
-                    .flatten()
+                match tokio::time::timeout(ASK_TIMEOUT, get(addr, &path)).await {
+                    Ok(Some((200, body))) => {
+                        let id = body.trim().to_string();
+                        if id.is_empty() {
+                            Probe::Unreachable
+                        } else {
+                            Probe::Owns(id)
+                        }
+                    }
+                    Ok(Some((404, _))) => Probe::NotHere,
+                    _ => Probe::Unreachable,
+                }
             });
         }
         let mut found = None;
+        let mut unreachable = 0;
         while let Some(r) = asks.join_next().await {
-            if let Ok(Some((200, body))) = r {
-                let id = body.trim().to_string();
-                if !id.is_empty() {
+            match r {
+                Ok(Probe::Owns(id)) => {
                     found = Some(id);
                     break;
                 }
+                Ok(Probe::NotHere) => {}
+                Ok(Probe::Unreachable) | Err(_) => unreachable += 1,
             }
         }
         asks.abort_all();
         if let Some(id) = &found {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.len() >= CACHE_MAX {
-                cache.retain(|_, (_, at)| at.elapsed() < CACHE_TTL);
-                if cache.len() >= CACHE_MAX {
-                    cache.clear();
-                }
-            }
-            cache.insert(code.to_string(), (id.clone(), Instant::now()));
+            self.remember(code, id);
         }
-        found
+        Lookup {
+            owner: found,
+            addrs: total,
+            unreachable,
+        }
+    }
+
+    /// Single-pass lookup (fast path for room-code collision checks during `POST /api/rooms`).
+    pub async fn find(&self, code: &str) -> Option<String> {
+        self.find_once(code).await.owner
+    }
+
+    /// Join-path lookup: retries with short bounded backoff when a sibling is unreachable or
+    /// `<app>.internal` DNS is still warming up on a freshly started Machine. Returns immediately
+    /// when every static sibling cleanly answered 404.
+    pub async fn find_for_join(&self, code: &str, machine_id: &str) -> Option<String> {
+        if matches!(self.siblings, Siblings::None) {
+            return None;
+        }
+        let t0 = Instant::now();
+        let mut res = self.find_once(code).await;
+        if res.owner.is_some() {
+            return res.owner;
+        }
+        let mut attempts = 1usize;
+        let delays: &[Duration] = match self.siblings {
+            Siblings::None => &[],
+            Siblings::Static(_) if res.unreachable > 0 => STATIC_RETRY_DELAYS,
+            Siblings::Static(_) => &[],
+            Siblings::FlyDns { .. } if res.unreachable > 0 || res.addrs < 2 => FLY_RETRY_DELAYS,
+            Siblings::FlyDns { .. } => std::slice::from_ref(&FLY_DNS_RECHECK_DELAY),
+        };
+        for &delay in delays {
+            tokio::time::sleep(delay).await;
+            attempts += 1;
+            res = self.find_once(code).await;
+            if res.owner.is_some() {
+                break;
+            }
+            if matches!(self.siblings, Siblings::Static(_)) && res.unreachable == 0 {
+                break;
+            }
+        }
+        if attempts > 1 || res.unreachable > 0 || t0.elapsed() >= Duration::from_millis(200) {
+            println!(
+                "relay: lookup machine={machine_id} room={code} attempts={attempts} addrs={} unreachable={} found={} ms={}",
+                res.addrs,
+                res.unreachable,
+                res.owner.is_some(),
+                t0.elapsed().as_millis()
+            );
+        }
+        res.owner
     }
 
     /// Forgets a cached owner (it answered that it no longer has the room).

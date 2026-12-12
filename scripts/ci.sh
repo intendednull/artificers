@@ -85,11 +85,12 @@ else
 fi
 
 step "INV-2: native vs wasm32-wasip1 (wasmtime)"
+tgt=${CARGO_TARGET_DIR:-target}
 cargo build -q -p harness --bin sp
 cargo build -q -p harness --bin sp --target wasm32-wasip1
 for seed in 1 7 42; do
-  native=$(target/debug/sp hash-trail --seed "$seed" --ticks 1200 --every 60)
-  wasm=$(wasmtime run target/wasm32-wasip1/debug/sp.wasm hash-trail --seed "$seed" --ticks 1200 --every 60)
+  native=$("$tgt/debug/sp" hash-trail --seed "$seed" --ticks 1200 --every 60)
+  wasm=$(wasmtime run "$tgt/wasm32-wasip1/debug/sp.wasm" hash-trail --seed "$seed" --ticks 1200 --every 60)
   if [[ "$native" != "$wasm" ]]; then
     echo "INV-2 FAILED for seed $seed:" >&2
     diff <(echo "$native") <(echo "$wasm") >&2 || true
@@ -101,10 +102,10 @@ done
 # The golden replay corpus (tech §5.5): real matches on the shipped content and starter maps.
 # Native must reproduce each stored trail (INV-1 across builds; re-record with
 # `sp replay record-corpus tests/replays` when SIM_VERSION is bumped) and wasm must match native.
-target/debug/sp replay verify tests/replays/*.json
+"$tgt/debug/sp" replay verify tests/replays/*.json
 for f in tests/replays/*.json; do
-  native=$(target/debug/sp replay trail "$f")
-  wasm=$(wasmtime run --dir=. target/wasm32-wasip1/debug/sp.wasm replay trail "$f")
+  native=$("$tgt/debug/sp" replay trail "$f")
+  wasm=$(wasmtime run --dir=. "$tgt/wasm32-wasip1/debug/sp.wasm" replay trail "$f")
   if [[ "$native" != "$wasm" ]]; then
     echo "INV-2 FAILED for $f:" >&2
     diff <(echo "$native") <(echo "$wasm") >&2 || true

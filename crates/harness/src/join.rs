@@ -15,12 +15,12 @@
 //! - `plan.json`: written by `sp match act` (`{turn, seat, plan}`), read and deleted here.
 //!
 //! With `--bot easy|tactical` the seat is played by `agent::Bot` instead of `plan.json`.
-//! `sp host` additionally creates the room (`POST /api/rooms`, plain `http://` only), takes
+//! `sp host` additionally creates the room (`POST /api/rooms`, `http://` or `https://`), takes
 //! seat 1 as admin with a bot brain, adds `LLM Harness Slot` seats, uploads the level, prints
 //! each slot's claim token, and starts once every seat is ready.
 
 use std::cell::RefCell;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -48,7 +48,7 @@ sp join URL --room CODE --dir D [--token HEX] [--bot easy|tactical] [--name N]
       the built-in bot.
 sp host URL --dir D [--bot easy|tactical] [--llm-slots N] [--players N] [--map M] [--hp N]
       [--llm-think SECS] [--name N]
-      create a room on a relay (http://host:port; plain http only), seat yourself as admin
+      create a room on a relay (http:// or https://), seat yourself as admin
       with a bot brain (default easy), add N LLM Harness Slots (default 1), upload the map,
       print ROOM and TOKEN lines (also in D/room.json), start once N players (default 2) are
       seated and ready, and play to the end.
@@ -188,35 +188,36 @@ pub fn ws_url(base: &str, room: &str) -> String {
     }
 }
 
-/// `POST /api/rooms` on a plain-http relay: the new room code.
-pub fn create_room(base: &str) -> Result<String, String> {
-    let rest = base
-        .strip_prefix("http://")
-        .or_else(|| base.strip_prefix("ws://"))
-        .ok_or_else(|| {
-            format!(
-                "sp host creates rooms over plain http:// only (a local or Docker relay), got \
-                 {base:?}; on a public relay create the room in the browser and use sp join"
-            )
-        })?;
+/// `http(s)://host[:port]/api/rooms` for a relay base URL (`http://`, `https://`, `ws://`, `wss://`).
+pub fn rooms_url(base: &str) -> Result<String, String> {
+    let (scheme, rest) = if let Some(r) = base.strip_prefix("http://") {
+        ("http", r)
+    } else if let Some(r) = base.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = base.strip_prefix("ws://") {
+        ("http", r)
+    } else if let Some(r) = base.strip_prefix("wss://") {
+        ("https", r)
+    } else {
+        return Err(format!(
+            "sp host needs an http(s):// or ws(s):// relay URL, got {base:?}"
+        ));
+    };
     let authority = rest.split(['/', '?']).next().unwrap_or(rest);
-    let mut s = std::net::TcpStream::connect(authority).map_err(|e| format!("{authority}: {e}"))?;
-    s.set_read_timeout(Some(Duration::from_secs(10)))
-        .map_err(|e| e.to_string())?;
-    write!(
-        s,
-        "POST /api/rooms HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-    )
-    .map_err(|e| e.to_string())?;
-    let mut buf = Vec::new();
-    let _ = s.read_to_end(&mut buf);
-    let text = String::from_utf8_lossy(&buf);
-    let status = text.split_whitespace().nth(1).unwrap_or("");
-    let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
-    if status != "201" {
+    if authority.is_empty() {
+        return Err(format!("missing host in {base:?}"));
+    }
+    Ok(format!("{scheme}://{authority}/api/rooms"))
+}
+
+/// `POST /api/rooms` on an `http://` or `https://` relay: returns the new room code.
+pub fn create_room(base: &str) -> Result<String, String> {
+    let url = rooms_url(base)?;
+    let (status, body) = net::http_post(&url).map_err(|e| format!("{url}: {e}"))?;
+    if status != 201 {
         return Err(format!("POST /api/rooms answered {status}: {body}"));
     }
-    let v: Value = serde_json::from_str(body).map_err(|e| format!("{body:?}: {e}"))?;
+    let v: Value = serde_json::from_str(&body).map_err(|e| format!("{body:?}: {e}"))?;
     v.get("room")
         .and_then(Value::as_str)
         .map(str::to_string)
@@ -1003,9 +1004,29 @@ mod tests {
     }
 
     #[test]
-    fn host_needs_plain_http() {
-        let e = create_room("https://x.fly.dev").unwrap_err();
-        assert!(e.contains("plain http"), "{e}");
+    fn rooms_urls_from_http_https_ws_wss() {
+        for (base, want) in [
+            ("http://127.0.0.1:8080", "http://127.0.0.1:8080/api/rooms"),
+            ("http://127.0.0.1:8080/", "http://127.0.0.1:8080/api/rooms"),
+            (
+                "https://brimstroke.fly.dev",
+                "https://brimstroke.fly.dev/api/rooms",
+            ),
+            (
+                "https://brimstroke.fly.dev/",
+                "https://brimstroke.fly.dev/api/rooms",
+            ),
+            ("ws://127.0.0.1:8080/ws", "http://127.0.0.1:8080/api/rooms"),
+            (
+                "wss://brimstroke.fly.dev/ws?room=ABC123",
+                "https://brimstroke.fly.dev/api/rooms",
+            ),
+        ] {
+            assert_eq!(rooms_url(base).as_deref(), Ok(want), "{base}");
+        }
+        for bad in ["ftp://x.fly.dev", "x.fly.dev", "https://"] {
+            assert!(rooms_url(bad).is_err(), "{bad} accepted");
+        }
     }
 
     #[test]

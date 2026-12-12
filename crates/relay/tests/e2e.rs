@@ -379,6 +379,71 @@ fn joins_are_routed_to_the_relay_that_owns_the_room() {
     }
 }
 
+/// Reproduces a cold sibling lookup on a freshly started Machine: the sibling's private
+/// `/internal/owns` endpoint fails the first two attempts (closing the connection before answering)
+/// and succeeds on the third. With join-path retry/backoff, `m-b` recovers, replays the join to
+/// `m-a`, and the guest enters the lobby instead of receiving `RoomNotFound`.
+#[test]
+fn cold_sibling_lookup_retries_and_replays_join() {
+    let rt = runtime();
+    let a = start(&rt, "m-a", Siblings::None);
+    let code = create_room(a.addr);
+
+    // A TCP gate in front of A's internal listener: drops the first 2 probes (cold 6PN / starting
+    // sibling), then forwards every subsequent probe cleanly to A.
+    let gate_listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let gate_addr = gate_listener.local_addr().unwrap();
+    let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let probes_bg = Arc::clone(&probes);
+    let a_internal = a.internal_addr;
+    rt.spawn(async move {
+        while let Ok((mut client, _)) = gate_listener.accept().await {
+            let n = probes_bg.fetch_add(1, Ordering::Relaxed);
+            if n < 2 {
+                drop(client);
+                continue;
+            }
+            tokio::spawn(async move {
+                if let Ok(mut target) = tokio::net::TcpStream::connect(a_internal).await {
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut target).await;
+                }
+            });
+        }
+    });
+
+    let b = start(&rt, "m-b", Siblings::Static(vec![gate_addr.to_string()]));
+    let proxy = DevProxy::new(vec![("m-b".into(), b.addr), ("m-a".into(), a.addr)]);
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    rt.spawn(Arc::clone(&proxy).run(listener));
+
+    // Join lands on B first; B sees 2 failed probes then succeeds on attempt 3 and replays to A.
+    let mut t = Table::new();
+    t.join(proxy_addr, &code, "Hecate", Role::Player);
+    t.until(10, "welcomed after sibling retry", |t| {
+        t.state(0) == &SessionState::Lobby
+    });
+    assert!(probes.load(Ordering::Relaxed) >= 3);
+    assert!(proxy.stats.replays.load(Ordering::Relaxed) >= 1);
+
+    // Once the sibling answers cleanly (404), unknown rooms on B still fail fast without retrying.
+    let before = probes.load(Ordering::Relaxed);
+    let mut lost = Table::new();
+    lost.join(b.addr, "ZZZZZZ", "Ghost", Role::Player);
+    lost.until(5, "fast refusal", |t| {
+        matches!(t.state(0), SessionState::Failed(_))
+    });
+    assert_eq!(
+        lost.state(0),
+        &SessionState::Failed(net::Failure::Refused(ErrorCode::RoomNotFound))
+    );
+    assert_eq!(probes.load(Ordering::Relaxed), before + 1);
+}
+
 #[test]
 fn malformed_traffic_never_takes_the_relay_down() {
     let rt = runtime();

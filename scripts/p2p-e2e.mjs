@@ -23,12 +23,40 @@ import { join } from 'node:path';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PRIVACY = 'Share P2P codes only with people you trust — codes and direct play reveal your IP address.';
 
-export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H }) {
-  const t0 = Date.now();
-  const log = (m) => console.log(`[p2p-e2e ${((Date.now() - t0) / 1000).toFixed(1)}s] ${m}`);
+function diag(s) {
+  const errs = Object.entries(s.nodes ?? {})
+    .filter(([k]) => k.startsWith('err.'))
+    .map(([k, n]) => `${k}=${JSON.stringify(n.error_text ?? n.label ?? '')}`);
+  const toasts = Object.entries(s.nodes ?? {})
+    .filter(([k]) => k.startsWith('toast.'))
+    .map(([k, n]) => `${k}=${JSON.stringify(n.label ?? '')}`);
+  const parts = [`screen=${s.active_screen}`, `modals=${JSON.stringify(s.open_modals)}`];
+  if (errs.length) parts.push(`errs=[${errs.join(', ')}]`);
+  if (toasts.length) parts.push(`toasts=[${toasts.join(', ')}]`);
+  return parts.join(' ');
+}
 
+export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H }) {
+  const overallSecs = Number(process.env.P2P_E2E_TIMEOUT_S ?? process.env.E2E_TIMEOUT_S ?? 300);
+  const peerGraceMs = Number(process.env.E2E_PEER_GRACE_MS ?? 20_000);
+  const t0 = Date.now();
+  const deadline = t0 + overallSecs * 1000;
+  const log = (m) => console.log(`[p2p-e2e ${((Date.now() - t0) / 1000).toFixed(1)}s] ${m}`);
+  let timedOut = false;
+  const contexts = new Set();
+
+  function checkDeadline(phase) {
+    if (timedOut || Date.now() >= deadline) {
+      timedOut = true;
+      throw new Error(`p2p-e2e: overall timeout after ${overallSecs}s (during ${phase})`);
+    }
+  }
+
+  async function body() {
   async function openPage(name, url = pageUrl, { reset = true } = {}) {
+    checkDeadline(`openPage(${name})`);
     const { browserContextId } = await send('Target.createBrowserContext', {}, '');
+    contexts.add(browserContextId);
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
     await send('Runtime.enable', {}, sessionId);
@@ -49,6 +77,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
       view: () => p.ui('view'),
       close: () => send('Page.close', {}, sessionId),
       dispose: async () => {
+        contexts.delete(browserContextId);
         await send('Target.disposeBrowserContext', { browserContextId }, '').catch(() => {});
       },
       shot: async (tag) => {
@@ -68,6 +97,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     };
     const w0 = Date.now();
     while (!(await p.eval('!!window.__brimstroke_ui && !!window.__brimstroke_game').catch(() => false))) {
+      checkDeadline(`loading ${name}`);
       if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
       await sleep(250);
     }
@@ -78,13 +108,11 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   async function until(p, what, secs, pred) {
     const w0 = Date.now();
     for (;;) {
+      checkDeadline(`${p.name} waiting for ${what}`);
       const s = await p.snap();
       if (await pred(s)) return s;
       if (Date.now() - w0 > secs * 1000) {
-        const errs = Object.entries(s.nodes)
-          .filter(([k]) => k.startsWith('err.'))
-          .map(([k, n]) => `${k}=${n.error_text ?? n.label}`);
-        throw new Error(`${p.name}: timed out waiting for ${what} (screen ${s.active_screen}, modals ${JSON.stringify(s.open_modals)}, errs ${JSON.stringify(errs)})`);
+        throw new Error(`${p.name}: timed out waiting for ${what} (${diag(s)})`);
       }
       await sleep(80);
     }
@@ -209,18 +237,29 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // Play real-Sim match to natural end.
   let shotMid = false;
   const over = new Set();
-  const wMatch = Date.now();
+  let firstOverAt = null;
   while (over.size < 2) {
-    if (Date.now() - wMatch > 900_000) throw new Error('P2P match did not finish within 15 min');
+    checkDeadline('part 1 match loop');
     for (const p of [host, guest]) {
       if (over.has(p.name)) continue;
       const st = await play(p);
       const s = await p.snap();
       if (s.open_modals.includes('modal.post_match')) {
         over.add(p.name);
+        firstOverAt ??= Date.now();
         log(`${p.name}: post-match (${val(s, 'readout.post.winner') ?? '?'})`);
         await p.shot(`07-p2p-post-match-${p.name}`);
         continue;
+      }
+      if (s.active_screen !== 'screen.match_hud') {
+        throw new Error(
+          `${p.name}: lost its seat during the P2P match (${diag(s)}, transport=${st.transport ?? '?'})`,
+        );
+      }
+      if (firstOverAt !== null && Date.now() - firstOverAt > peerGraceMs) {
+        throw new Error(
+          `P2P match finished for ${[...over].join(', ')} but ${p.name} did not reach post-match within ${(peerGraceMs / 1000).toFixed(0)}s (${diag(s)}, transport=${st.transport ?? '?'}, running=${st.running})`,
+        );
       }
       if (!shotMid && p === host && st.turn >= 2) {
         shotMid = true;
@@ -299,4 +338,22 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   );
   for (const e of errors.slice(0, 10)) console.log(`  ${e}`);
   return matchOk && fastClose && errors.length === 0 ? 0 : 1;
+  }
+
+  let timer;
+  const watchdog = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error(`p2p-e2e: overall timeout after ${overallSecs}s`));
+    }, overallSecs * 1000);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([body(), watchdog]);
+  } finally {
+    clearTimeout(timer);
+    for (const browserContextId of contexts) {
+      await send('Target.disposeBrowserContext', { browserContextId }, '').catch(() => {});
+    }
+  }
 }
