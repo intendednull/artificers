@@ -79,3 +79,20 @@ Suite B, relay e2e with page reload, real-clipboard P2P e2e, Neon GO on every un
   localStorage and caught up in 17.8 s**; both pages finished with the same outcome and final hash
   `6bc6f54993ebbd64`; 0 console errors.
 - Log scan: no 32+ hex strings other than `sha256:` digests.
+
+## First deploy of `runebreak` (2026-12-12 ~05:05 local): new app, Runebreak title
+New Fly app `runebreak` (https://runebreak.fly.dev), its own app-pinned token passed by path; the old `brimstroke`
+app is retired by the Concierge (no redirector, operator decision). Built from main `915e451`: PI1 + Q4F (SIM 12) +
+Mobile Landscape (Mob-1/2/3). `stage-deploy --smoke` green first: wasm 4.62 MB brotli (budget 5 MB), image 55.7 MB
+(14 MB compressed), a two-client match through the container, idle 784 KiB / 0.03 % CPU.
+- `deploy.sh` created two Machines in sjc. flyctl again failed to allocate public IPs on a first deploy, so a free
+  **shared** IPv4 and an IPv6 were allocated by hand (no paid dedicated IPv4).
+- Live: `/healthz` 200 over normal DNS; `/` serves `client-27421b698f5dd9db_bg.wasm` (4,843,356 B, `br`); both
+  relays log `proto 3` with their Machine ids.
+- **Cross-Machine joins, direct proof:** `relay: join machine=8dd9e2fe… room=A1J9FS outcome=replayed
+  target=8410e0f2… (fly-replay)` then `machine=8410e0f2… outcome=welcomed via=fly-replay` (3 such pairs).
+- **Two-browser e2e against the live app** (`RELAY_ORIGIN=https://<app>.fly.dev node scripts/ui-walk.mjs --e2e`):
+  WS drop + reconnect; guest away 60 s while the host advanced turns 20–25 by forfeit, guest resumed in 8.7 s with
+  its seat; WebGL context loss → "Reload & Rejoin" → rejoined and caught up in 18.9 s; both pages finished with
+  the same outcome and final hash `0613960772d10053` (29 hashes); 0 console errors.
+- Log token scan: no 32+ hex strings other than `sha256:` digests.
