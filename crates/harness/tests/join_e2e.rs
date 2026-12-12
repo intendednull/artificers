@@ -299,7 +299,7 @@ fn scripted_llm_vs_bot_with_reconnect_by_token() {
     relay(&mut procs, &dir, "m-solo", port, internal, "");
     let url = format!("http://127.0.0.1:{port}");
     let (h, l) = (dir.join("host"), dir.join("llm"));
-    let (room, token) = host(&mut procs, &url, &h, &["--bot", "easy", "--hp", "80"]);
+    let (room, token) = host(&mut procs, &url, &h, &["--bot", "easy", "--hp", "120"]);
     let ls = l.to_str().unwrap();
     let mut joiner = join(&url, &room, &token, &l, &["--name", "Scripted"]);
     let plans = [
