@@ -239,3 +239,22 @@ All spawns MUST remain `LevelReport::ok()` (`16×22` Air clearance, `8 px` non-h
 | `SIM_VERSION` bump | M1 + C4 | Recommend single combined `10 → 11` bump across M1 + C4 if merged sequentially before re-recording `tests/replays` |
 
 *(Fable's contract rulings for M1 & C4 — including `Act::Cast.overcast`, `HudFacts`/obs mana fields, and `Sim::explode` secondary-blast throttle caps — will be linked/appended here by PM prior to M1/C4 merge.)*
+
+## Fable's rulings (2026-12-12) — binding for M1 and C4
+See tech-architecture §3.2, §3.4, §3.5, §5 and the INV table (commit after b8bd5c2). In short:
+- **M1:** delete mana everywhere (no deprecation): `Wizard.mana`, `WandCost.mana`, `ModuleProps.mana`, utility
+  mana, `RejectReason::NotEnoughMana`, `SimEvent::Cast.overcast`, `ShotPreview.overcast`, Overcast damage
+  variants, `MANA_*`, consolation mana. **Remove `overcast` from `Act::Cast` and bump PROTO_VERSION.**
+  `SandboxOp::InfiniteMana` → `NoCooldowns` (same tag). Obs wand = `{…, "cooldown": n, "cd": left, "ready": bool}`.
+  Test `NoZeroCdWand` as `wand_cooldown(pts) == 0`; new **INV-12**: in Action the active wizard has a cd-0 wand
+  unless a status forbids casting. Every shipped book must pass (content test); the client re-validates stored
+  books and falls back to the default. `content` rejects a utility with `cooldown_turns: 0`.
+- **C4:** chains terminate structurally (`content` rejects a blast whose debris or halo is explosive); secondaries
+  inherit `by` and run full-size; queue drops stay deterministic (an unqueued cell still becomes Fire). **Liquids
+  stay in place (no scatter)**; set BURNING via `apply_flag`, only on materials with `burn` props. **No material
+  names in the sim:** `Blast.ignite_pct`, `Blast.halo_spawn: Some((mat, one_in))`, `flags.chain_blast`, each
+  decision from its own `rr` bits, integer percentages. Required fixture: a 64×64 gunpowder block detonated by a
+  bomb, reporting max tick time, max queue length, ticks to drain and damage to a wizard 10 px away
+  (+ `rustc --version`).
+- **One SIM_VERSION bump 10 → 11** shared by M1 and C4 if they merge back to back with no deploy between; the
+  corpus is re-recorded once, after the second merge.
