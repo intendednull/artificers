@@ -60,11 +60,11 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    Backlog (or in your report) with enough context to pick up later.
 9. **Everything ends with something that runs:** tests, a fixture, a headless match, a walk
    suite. Report the exact command and its output.
-10. **Keep the repo publishable.** It will probably be open-sourced later (no decision yet; git stays
-    local, no license chosen). Never commit secrets, token values, private credentials or private
-    data. Record the license of every Cargo dependency, bundled asset (fonts, images, sounds) and any
-    generated content's source model (e.g. the soundtrack's music model), so the repo can be released
-    cleanly under an open-source license later.
+10. **Keep the repo publishable.** It is public at github.com/intendednull/brimstroke under
+    MIT OR Apache-2.0 (operator, 2026-12-11); only the operator authorises pushes. Never commit
+    secrets, token values, private credentials or private data. Record the license of every Cargo
+    dependency, bundled asset (fonts, images, sounds) and any generated content's source model
+    (e.g. a soundtrack's music model), so the repo stays cleanly releasable.
 11. **Build features first, then work out how to present them simply.** Simplifying the presentation
     is a pass that comes after the feature work. Never hold back or cut a feature to keep the UI simple
     up front (operator guideline, 2026-12-12).
