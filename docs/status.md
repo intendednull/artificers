@@ -28,7 +28,7 @@ PM-maintained. Newest state at the top of each section.
     - **U1** `26e2ed91-1426-4313-9252-122cbaad9ce4` (`../spellpaint-p1`, `u1-player-identity`).
     Merge M1 and C4 back to back (shared SIM 11, PROTO 3), with no deploy between them, then re-record the
     corpus once. **C4 and U1 contracts are on main; M1's early contract pick was reverted** (b93432a): it broke 4
-    tests. **M1 merges whole.** At the SIM 11 merge, re-apply `/tmp/sim11-ignore-r3-tests.patch` (or re-derive):
+    tests. **M1 merges whole.** At the SIM 11 merge, re-apply `~/.cache/spellpaint-pm/sim11-ignore-r3-tests.patch` (or re-derive):
     three match_cli QA3 repro tests replay SIM 10 playtest logs. **Deploy #3 (H1) must be built from c31f9b5**,
     since main now carries the PI1 contracts.
   - **Wave PI1-B, after A lands:** **U2, UI simplification pass**: a play-first title screen, lobby
