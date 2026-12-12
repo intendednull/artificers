@@ -144,3 +144,25 @@ fn shipped_director_runs_a_turn_within_caps() {
     // Retreat ended at 280 (pulse stopped), the fire at 340 (faded out): only the match music and the beds remain.
     assert_eq!(b.live_loops(), vec!["match_pulse", "rain", "cellar_wind"]);
 }
+
+#[test]
+fn swift_cast_triggers_dedicated_swift_cast_patch() {
+    let (_, mut d) = shipped();
+    let mut b = NullBackend::default();
+    let view = View {
+        x: 256,
+        width: 512,
+        underground: false,
+    };
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::SwiftCast {
+            wizard: sim::WizardId(0),
+            utility: 0,
+        }],
+    );
+    d.frame(view);
+    d.drain(&mut b);
+    assert_eq!(b.count("swift_cast"), 1);
+    assert_eq!(b.count("cast"), 0);
+}

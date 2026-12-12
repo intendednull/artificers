@@ -37,6 +37,7 @@ Audio(
       (name: "warp", max_voices: 3, len: 20, min_gap: 2),             // TUNE(neon)
       // §2.3 combat
       (name: "cast", max_voices: 2, priority: 70, len: 6),
+      (name: "swift_cast", max_voices: 2, priority: 70, len: 6),
       (name: "overcast", max_voices: 1, priority: 75, len: 40),
       (name: "ko_bell", max_voices: 2, priority: 80, len: 132),
       (name: "sudden_death", bus: Ambience, max_voices: 1, priority: 80, len: 170),
@@ -67,6 +68,7 @@ Audio(
     events: [
       (on: Phase(TurnIntro), patch: "sting_turn_intro"),
       (on: Cast, patch: "cast"),
+      (on: SwiftCast, patch: "swift_cast"),
       (on: Impact, patch: "impact"),
       (on: Footstep, patch: "footstep"),
       (on: Landed, patch: "footstep"),
@@ -186,6 +188,10 @@ Audio(
     ]),
     Patch(name: "cast", layers: [   // general thwip; delivery-specific layering is director/backend
       Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [3000.0, 1200.0], ms: 80), q: 2.0)), env: (attack_ms: 1, decay_ms: 80), gain_db: -10.0),
+    ]),
+    Patch(name: "swift_cast", reverb_pct: 20, layers: [   // Neon V1: airy upward flick + faint chime
+      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [1400.0, 4200.0], ms: 60), q: 2.2)), env: (attack_ms: 1, decay_ms: 60), gain_db: -11.0),
+      Layer(source: Osc(wave: Triangle, hz: (points: [520.0, 1040.0], ms: 55)), env: (attack_ms: 1, decay_ms: 55), gain_db: -15.0),
     ]),
     Patch(name: "overcast", layers: [
       Layer(source: Fm(hz: (points: [1900.0, 1700.0], ms: 300), ratio: 1.41, index: 5.0), env: (attack_ms: 2, decay_ms: 300), gain_db: -10.0),
