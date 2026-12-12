@@ -28,9 +28,14 @@ PM-maintained. Newest state at the top of each section.
     **For Neon:** soak wins seat 0 = 70, seat 1 = 29, draws 1 (first-move edge?); M1 Volta order follows the
     spec's numbered list `[1] Frost Prism, [2] Rainmaker, [3] Chain Bolt, [4] Thunderhead`, not a literal 1↔3 swap;
     U1 nit: brighten the `!` danger pip on amber cards; some `ui-and-audio-spec.md` prose still says mana (U2).
-  - **Wave PI1-B, after A lands:** **U2, UI simplification pass**: a play-first title screen, lobby
-    `Match Rules ▸` collapsed by default, a single HUD pill, a clean wand dock; Suites A–F updated; Neon
-    visual GO. No feature is cut.
+  - **Wave PI1-B (spawned 05:27, Gemini Neon high):**
+    - **U2** UI simplification `039e31d9-ffc7-4522-ada1-e86426ecbaf2`: **MERGED 72624d0** (CI green; walk A–F
+      333/333 at 1280×720 and 1920×1080, 0 layout findings, 0 console errors; real-relay Suite B; Neon STRONG
+      VISUAL GO, "zero tweaks").
+    - **CLIP** real clipboard + Paste buttons + localStorage seat rejoin `fb75cb38-81b3-4b9e-88bb-64406259168c`
+      (`../spellpaint-clip`, `clip-clipboard`; web-sys contract 95dcc08 on main). Must merge main (U2) before its
+      final gate.
+    - Then: gitleaks + push, deploy #4 at zero live rooms, refresh :8090, QA4 playtest.
 
 - **DEPLOYED 2026-12-12 ~01:44 UTC: https://brimstroke.fly.dev** (app `brimstroke`, org `<org>`, sjc, 2 Machines,
   image 14 MB, main 5509e66). Gate: Integration 2 merged; full CI + walker A–F + real-relay Suite B on identical
