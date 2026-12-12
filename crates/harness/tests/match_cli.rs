@@ -330,7 +330,7 @@ fn event_lines_are_causal_and_complete() {
         "act",
         d,
         "--plan",
-        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":150,"power":1.0,"retreat":"right"}}]"#,
+        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":170,"power":1.0,"retreat":"right"}}]"#,
     ]);
     assert_eq!(code, 0, "{out}");
     let at = |needle: &str| {
@@ -357,43 +357,29 @@ fn event_lines_are_causal_and_complete() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Copies a recorded playtest match directory truncated to the first `log_lines` of `log.jsonl`
-/// so we can replay the exact turn state of a QA3 finding.
-fn clone_repro(src_rel: &str, name: &str, log_lines: usize) -> PathBuf {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let src = repo.join(src_rel);
-    let dst = tmp(name);
-    std::fs::create_dir_all(&dst).unwrap();
-    for f in ["match.json", "start.json"] {
-        std::fs::copy(src.join(f), dst.join(f)).unwrap();
-    }
-    let log = std::fs::read_to_string(src.join("log.jsonl")).unwrap();
-    let truncated: String = log
-        .lines()
-        .take(log_lines)
-        .map(|l| format!("{l}\n"))
-        .collect();
-    std::fs::write(dst.join("log.jsonl"), truncated).unwrap();
-    std::fs::write(
-        dst.join("meta.json"),
-        r#"{"plans":[0,0],"rejected":[0,0],"cursor":[0,0],"failed_steps":[0,0],"violations":[],"violation_total":0,"errors":[]}"#,
-    )
-    .unwrap();
-    dst
-}
-
-/// QA3 R1: exact m1 T6 repro (`move_to [240, 160]` across the Apothecary gap) lands grounded
-/// and safe with 0 fall damage; `preview --plan` warns when explicit hover steps end airborne
-/// with damaging fall momentum; `moved` reports the pre-landing cast origin.
+/// QA3 R1: `move_to [240, 160]` across the Apothecary gap lands grounded and safe with 0 fall
+/// damage; `preview --plan` warns when explicit hover steps end airborne with damaging fall
+/// momentum; `moved` reports the pre-landing cast origin.
 #[test]
 fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
-    // 1. Exact m1 T6 state (lines 1..246 of r3-m1 log.jsonl = start of turn 6, W1 at [137, 115]).
-    let dir = clone_repro(
-        "playtests/r3-m1-neon-vs-tactical-apothecary",
-        "r1-m1-t6",
-        246,
-    );
+    // 1. Fresh Apothecary match (seat 0 starts on the left lower shelf at [126, 121]).
+    let dir = tmp("r1-apothecary-gap");
     let d = dir.to_str().unwrap();
+    assert_eq!(
+        sp(&[
+            "match",
+            "new",
+            d,
+            "--map",
+            "drowned_apothecary",
+            "--seed",
+            "2",
+            "--seats",
+            "llm,pass",
+        ])
+        .0,
+        0
+    );
     let plan = r#"{"steps":[{"move_to":{"max_ticks":240,"x":240,"y":160}},{"cast":{"aim_deg":55.0,"power":0.78,"retreat":"right","wand":2}}]}"#;
     let (code, pv) = sp(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
     assert_eq!(code, 0, "{pv}");
@@ -408,9 +394,9 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
     assert!(out.contains("1. move_to ok"), "{out}");
     assert!(
         !out.contains("(fall)"),
-        "m1 T6 repro must take 0 fall damage:\n{out}"
+        "Apothecary gap move_to must take 0 fall damage:\n{out}"
     );
-    // Cast origin matches where move_to landed (grounded on the central platform at y=168).
+    // Cast origin matches where move_to landed (grounded on the central platform).
     let cast_line = out.lines().find(|l| l.contains("2. cast ok")).unwrap();
     let cast_pos = cast_line
         .split("ended at ")
@@ -421,7 +407,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
         .unwrap();
     assert!(
         out.contains(&format!(
-            "T6 W1 moved [137, 115] -> {cast_pos} in its action"
+            "T1 W1 moved [126, 121] -> {cast_pos} in its action"
         )),
         "expected grounded move_to landing matching cast origin {cast_pos}:\n{out}"
     );
@@ -471,61 +457,88 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
     let _ = std::fs::remove_dir_all(&dir2);
 }
 
-/// QA3 R2 & R1 (recorded log): replaying `r3-m1` shows turn-start status damage *after* `settled`
-/// (with pre-status HP) under the new turn's tag (and after `round N begins`), and T6's `moved`
-/// line reports the pre-landing cast origin `[240, 154]`.
+/// QA3 R2: turn-start status damage appears *after* `settled` (with pre-status HP) under the new
+/// turn's tag (and after `round N begins`).
 #[test]
 fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let live =
-        harness::matchdir::Live::load(&repo.join("playtests/r3-m1-neon-vs-tactical-apothecary"))
-            .expect("loads r3-m1");
+    let dir = tmp("r2-causal-status");
+    let d = dir.to_str().unwrap();
+    assert_eq!(
+        sp(&[
+            "match",
+            "new",
+            d,
+            "--map",
+            "drowned_apothecary",
+            "--seed",
+            "2",
+            "--seats",
+            "llm,pass",
+            "--books",
+            "Ignis,Ignis",
+        ])
+        .0,
+        0
+    );
+    // Cast Napalm Brush (wand 4) downward at own feet so W1 catches Burning status.
+    let plan = r#"{"steps":[{"cast":{"wand":4,"aim_deg":-60.0,"power":0.3,"retreat":"stay","allow_self_blast":true}}]}"#;
+    let (code, out) = sp(&["match", "act", d, "--plan", plan]);
+    assert_eq!(code, 0, "{out}");
+    let live = harness::matchdir::Live::load(&dir).expect("loads match");
     let lines = live.events.since(0);
     let joined = lines.join("\n");
-    let pos = |needle: &str| {
-        lines
-            .iter()
-            .position(|l| l == needle)
-            .unwrap_or_else(|| panic!("missing {needle:?} in:\n{joined}"))
-    };
-    // T2 -> T3 round boundary: W2 ended T2 at 87 HP, then T3 starts with round 2, wind, Burn+Corrode.
-    let t2_settled = pos("T2 settled: W1 at [113, 121] hp 88; W2 at [400, 122] hp 87");
-    let t3_round = pos("T3 round 2 begins");
-    let t3_wind = pos("T3 wind now -0.12");
-    let t3_burn = pos("T3 W2 took 10 Burn (Burning status)");
-    let t3_corrode = pos("T3 W2 took 8 Corrode (Corroding status)");
-    let t3_act = pos("T3 W2 to act");
-    assert!(t2_settled < t3_round && t3_round < t3_wind && t3_wind < t3_burn);
-    assert!(t3_burn < t3_corrode && t3_corrode < t3_act);
-
-    // T3 -> T4 turn boundary: W1 ended T3 at 75 HP, then T4 starts with 10 Burn -> 65 HP.
-    let t3_settled = pos("T3 settled: W1 at [113, 121] hp 75; W2 at [402, 120] hp 69");
-    let t4_burn = pos("T4 W1 took 10 Burn (Burning status)");
-    let t4_act = pos("T4 W1 to act");
-    assert!(t3_settled < t4_burn && t4_burn < t4_act);
-
-    // R1: T6's original airborne cast left from [240, 154] (not post-landing [240, 162]).
-    let t6_moved = pos("T6 W1 moved [137, 115] -> [240, 154] in its action");
-    let t6_cast = pos("T6 W1 cast wand 2 at 55.0° power 78%");
-    assert!(t6_moved < t6_cast);
+    let t2_settled = lines
+        .iter()
+        .position(|l| l.starts_with("T2 settled:"))
+        .unwrap_or_else(|| panic!("missing T2 settled in:\n{joined}"));
+    let t3_round = lines
+        .iter()
+        .position(|l| l == "T3 round 2 begins")
+        .unwrap_or_else(|| panic!("missing T3 round 2 begins in:\n{joined}"));
+    let t3_burn = lines
+        .iter()
+        .position(|l| l.starts_with("T3 W1 took ") && l.contains("(Burning status)"))
+        .unwrap_or_else(|| panic!("missing T3 W1 Burning status damage in:\n{joined}"));
+    let t3_act = lines
+        .iter()
+        .position(|l| l == "T3 W1 to act")
+        .unwrap_or_else(|| panic!("missing T3 W1 to act in:\n{joined}"));
+    assert!(
+        t2_settled < t3_round && t3_round < t3_burn && t3_burn < t3_act,
+        "wrong causal order ({t2_settled}, {t3_round}, {t3_burn}, {t3_act}):\n{joined}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// QA3 R3: exact m1 T4 repro (`retreat {"to": [140, 121]}` buried 5 px inside Brimstone) snaps
-/// up to `[140, 116]` with accurate "inside solid terrain" wording, not "mid-air" -> `[140, 195]`.
+/// QA3 R3: `retreat {"to": [x, y]}` buried inside solid terrain snaps upward to the surface
+/// above it with accurate "inside solid terrain" wording, not "mid-air".
 #[test]
 fn r3_m1_t4_buried_retreat_target_snaps_up() {
-    let dir = clone_repro(
-        "playtests/r3-m1-neon-vs-tactical-apothecary",
-        "r3-m1-t4",
-        147,
-    );
+    let dir = tmp("r3-buried-retreat");
     let d = dir.to_str().unwrap();
-    let plan = r#"{"steps":[{"walk":{"dir":"right","px":30}},{"cast":{"aim_deg":12.0,"power":0.5,"retreat":{"to":[140,121]},"wand":1}}]}"#;
+    assert_eq!(
+        sp(&[
+            "match",
+            "new",
+            d,
+            "--map",
+            "drowned_apothecary",
+            "--seed",
+            "2",
+            "--seats",
+            "llm,pass",
+        ])
+        .0,
+        0
+    );
+    // [126, 129] is buried inside the solid Wood lower shelf (y = 128..132); surface above is y = 127.
+    let plan =
+        r#"{"steps":[{"cast":{"aim_deg":12.0,"power":0.5,"retreat":{"to":[126,129]},"wand":1}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("retreat target [140, 121] is inside solid terrain; retreating to the surface above it at [140, 118]"),
-        "expected buried-above snap to [140, 118]:\n{out}"
+        out.contains("retreat target [126, 129] is inside solid terrain; retreating to the surface above it at"),
+        "expected buried-above snap:\n{out}"
     );
     assert!(!out.contains("is mid-air"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);

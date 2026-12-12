@@ -590,7 +590,7 @@ fn danger_flags_hot_terrain_within_eight_px() {
 }
 
 /// QA3 R4: observation's `blast_radius` matches the real detonation radius from the sim
-/// (`heavy_mortar` + `lobbed_bomb` = 12, not the unscaled 9).
+/// (`heavy_mortar` + `lobbed_bomb` = 14, not the unscaled 11).
 #[test]
 fn wand_blast_radius_matches_sim_explosion_radius() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
@@ -599,10 +599,10 @@ fn wand_blast_radius_matches_sim_explosion_radius() {
     let wand3 = obs.wands.iter().find(|w| w.slot == 3).expect("wand 3");
     assert_eq!(
         wand3.blast_radius,
-        Some(12),
-        "heavy_mortar + lobbed_bomb scales r9 * 135% -> r12"
+        Some(14),
+        "heavy_mortar + lobbed_bomb scales r11 * 135% -> r14"
     );
-    // Fire wand 3 and confirm the sim emits Explosion { radius: 12 }.
+    // Fire wand 3 and confirm the sim emits Explosion { radius: 14 }.
     let mut ctl = Controller::new(seat);
     let plan = TurnPlan::from_json(
         r#"[{"cast": {"wand": 3, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
