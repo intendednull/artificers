@@ -5,7 +5,7 @@ Author: I2a implementer (Claude Opus 5.5), 2026-12-11.
 ## Play it
 
 ```fish
-bash -c 'cd /storage/projects/spellpaint-p1 && nix develop --command trunk build && scripts/relay-local.sh'
+bash -c 'cd ../spellpaint-p1 && nix develop --command trunk build && scripts/relay-local.sh'
 ```
 
 Open <http://127.0.0.1:18080/> in two browser profiles (or one normal and one private window).

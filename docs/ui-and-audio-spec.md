@@ -1,5 +1,5 @@
 # Occult Noir Art Direction, Audio & Complete UI/QA Map
-**Project:** `Brimstroke` *(working repo: `/storage/projects/spellpaint`)*  
+**Project:** `Brimstroke` *(working repo: `.`)*  
 **Parent Spec:** [creative-design.md](./creative-design.md)  
 **Owner:** Creative Lead & Game Designer (Neon)  
 **Consumers:** Fable (Technical Architecture & QA Harness), Opus (Implementation & Automated UI-Walking QA)  

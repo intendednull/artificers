@@ -48,8 +48,11 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    1-minute load under ~12. Prefer `nix develop .#headless` + `cargo nextest -p <crate>` for the
    inner loop.
 5. **Git.** Work in your assigned worktree and branch (`../spellpaint-<task>`), never in the
-   main checkout unless told to. Commit locally; the PM merges to `main`. **No `git push`, no
-   remotes.** Credit the model that actually wrote the commit with a trailer, e.g.
+   main checkout unless told to. Commit locally; the PM merges to `main`. **Only the PM pushes, and
+   only `main`, to `origin` (github.com/intendednull/brimstroke) after each merged batch.** Before
+   every push, run `gitleaks git --log-opts=<last-pushed>..main --redact` on the new commits. Never
+   force-push. Feature branches and worktrees stay local. Credit the model that actually wrote the
+   commit with a trailer, e.g.
    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or
    `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
 6. **Dependencies and contract types change on `main` only**, through the PM, so `Cargo.lock`
@@ -61,8 +64,11 @@ you: outcome first, then evidence (commits, commands and their output), then dec
 9. **Everything ends with something that runs:** tests, a fixture, a headless match, a walk
    suite. Report the exact command and its output.
 10. **Keep the repo publishable.** It is public at github.com/intendednull/brimstroke under
-    MIT OR Apache-2.0 (operator, 2026-12-11); only the operator authorises pushes. Never commit
-    secrets, token values, private credentials or private data. Record the license of every Cargo
+    MIT OR Apache-2.0 (operator, 2026-12-11). Never commit secrets, token values, private
+    credentials or private data, and keep tracked files free of absolute local paths (home or
+    `/storage` paths, token paths, concierge notes/artifacts), Fly org slugs or other app names,
+    private IPs (use RFC 5737 `192.0.2.x` / `203.0.113.x` in fixtures) and host network details.
+    Use placeholders such as `$TOKEN_PATH`, `<org>`, `<concierge>/…` or repo-relative paths. Record the license of every Cargo
     dependency, bundled asset (fonts, images, sounds) and any generated content's source model
     (e.g. a soundtrack's music model), so the repo stays cleanly releasable.
 11. **Build features first, then work out how to present them simply.** Simplifying the presentation

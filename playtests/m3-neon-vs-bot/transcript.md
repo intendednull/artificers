@@ -5,12 +5,12 @@ map `gallows_bridges`, seed 13, seats ["llm", "bot:tactical"], books [None, None
 ## new
 
 ```
-created match in /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot
+created match in ../spellpaint-qa1/playtests/m3-neon-vs-bot
 match gallows_bridges seed 13 | turn 2 round 1 | wind -0.01 | tick 450
   W1 seat 1 (llm) team A: hp 120/120 at [36, 143]
   W2 seat 2 (bot:tactical) team B: hp 120/120 at [496, 129]
   plans accepted [0, 0], rejected [0, 0] (per seat); invariant violations 0; errors 0
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa1/playtests/m3-neon-vs-bot
 New to the game? Run: sp match rules
 ```
 
@@ -123,7 +123,7 @@ what happened since:
   T3 impact [36, 150] on Dirt
   T4 W1 to act
 hp: W1 120 -> 120 now at [49, 143]; W2 120 -> 108 now at [496, 129]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa1/playtests/m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 4)
@@ -211,8 +211,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 2°):
-    sp match preview /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot --wand 1 --aim 22 --power 0.7
-    sp match act /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":22,"power":0.7,"retreat":"flee"}}]}'
+    sp match preview ../spellpaint-qa1/playtests/m3-neon-vs-bot --wand 1 --aim 22 --power 0.7
+    sp match act ../spellpaint-qa1/playtests/m3-neon-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":22,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 4
@@ -235,7 +235,7 @@ what happened since:
   T5 impact [162, 125] on Wood
   T6 W1 to act
 hp: W1 120 -> 120 now at [133, 107]; W2 108 -> 96 now at [496, 129]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa1/playtests/m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 6)
@@ -323,8 +323,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 356°):
-    sp match preview /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot --wand 1 --aim 376 --power 0.7
-    sp match act /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":376,"power":0.7,"retreat":"flee"}}]}'
+    sp match preview ../spellpaint-qa1/playtests/m3-neon-vs-bot --wand 1 --aim 376 --power 0.7
+    sp match act ../spellpaint-qa1/playtests/m3-neon-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":376,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 6
@@ -359,7 +359,7 @@ what happened since:
   T8 W1 to act
   T8 W1 took 12 Burn
 hp: W1 120 -> 40 now at [251, 61]; W2 96 -> 84 now at [496, 129]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa1/playtests/m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 8)
@@ -447,8 +447,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 345°):
-    sp match preview /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot --wand 1 --aim 365 --power 0.7
-    sp match act /storage/projects/spellpaint-qa1/playtests/m3-neon-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":365,"power":0.7,"retreat":"flee"}}]}'
+    sp match preview ../spellpaint-qa1/playtests/m3-neon-vs-bot --wand 1 --aim 365 --power 0.7
+    sp match act ../spellpaint-qa1/playtests/m3-neon-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":365,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 8

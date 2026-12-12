@@ -1,7 +1,7 @@
 # First Fly deploy and post-deploy spike (2026-12-12)
 
-**URL:** https://brimstroke.fly.dev. App `brimstroke`, org `personal`, region `sjc`, own network. Deployed from main
-`5509e66` at about 01:44 UTC with `deploy/deploy.sh --org personal --app brimstroke --token-path <app-pinned token
+**URL:** https://brimstroke.fly.dev. App `brimstroke`, org `<org>`, region `sjc`, own network. Deployed from main
+`5509e66` at about 01:44 UTC with `deploy/deploy.sh --org <org> --app brimstroke --token-path <app-pinned token
 path> --i-have-the-gate`. The token moved only as a file path. The user-wide flyctl login was not used, and no other
 app was touched.
 
@@ -14,7 +14,7 @@ app was touched.
   - image 54.6 MB (14 MB compressed); static-pie relay 2.1 MB; wasm 26 MB (4.6 MB brotli);
   - a two-client match through the container;
   - idle 752 KiB and 0.04 % CPU.
-- Read-only token check: `flyctl status --app brimstroke` reported org `personal` and 0 Machines.
+- Read-only token check: `flyctl status --app brimstroke` reported org `<org>` and 0 Machines.
 
 ## Deploy fixes
 1. **Image build.** The app-pinned token gets `401` from Fly's org-level Depot builder. `deploy.sh` now uses
@@ -38,7 +38,7 @@ app was touched.
 | Idle footprint | Stopped Machines use no CPU or RAM (rootfs only: 54.6 MB image). A running idle relay measured 752 KiB RSS and 0.04 % CPU in the local container. |
 
 ## Notes
-- This host's resolver (nscd plus Tailscale MagicDNS) cached NXDOMAIN for `brimstroke.fly.dev` for ~1 h after the
+- This host's local resolver cache (nscd) held NXDOMAIN for `brimstroke.fly.dev` for ~1 h after the
   first lookup, which happened before the IPs existed. Public resolvers answered at once. Tests used Chromium
   `--host-resolver-rules`, and a rootless `unshare -rm` namespace with its own resolv.conf and nscd bypassed for
   `sp join`. System DNS was not changed.

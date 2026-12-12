@@ -3,7 +3,7 @@
 Source: the Concierge (`30835b7b-da59-470f-b618-5a079c710fbf`), relayed by the project lead on
 2026-12-10. These apply from day one.
 
-- **Parameterize org and app names** through env vars or script args. Never hardcode `personal`:
+- **Parameterize org and app names** through env vars or script args. Never hardcode the org slug:
   the operator creates a dedicated org for this project.
 - **Region:** `sjc`.
 - **Scale to zero:** `auto_stop_machines = "stop"`, `auto_start_machines = true`,
@@ -13,7 +13,7 @@ Source: the Concierge (`30835b7b-da59-470f-b618-5a079c710fbf`), relayed by the p
   if rooms live in one machine's memory.
 - **Credentials:** never use the user-wide `flyctl` login. Deploy scripts take a `TOKEN_PATH`
   file path (`FLY_API_TOKEN="$(cat "$TOKEN_PATH")"`); never embed token values anywhere. Never
-  touch other apps or `intendednull-sprites-2`.
+  touch other apps or orgs.
 - **Deploy gate:** build and verify locally first. **No `fly apps create`, `fly launch` or
   `fly deploy`** until the Concierge has received the app layout (1 app or 2), `fly.toml`,
   `Dockerfile`, verification evidence and the expected idle footprint, and the operator has OKed

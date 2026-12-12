@@ -5,7 +5,7 @@ Author: Integration 1 implementer (Claude Opus 5.5), 2026-12-10.
 ## Play it
 
 ```fish
-bash -c 'cd /storage/projects/spellpaint-int1 && nix develop --command trunk serve --release --port 8080'
+bash -c 'cd ../spellpaint-int1 && nix develop --command trunk serve --release --port 8080'
 ```
 
 Then open <http://127.0.0.1:8080/>. **Quick Duel** starts a local room with an Easy Bot. In the

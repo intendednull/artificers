@@ -61,7 +61,7 @@ resets 2026-12-14 00:46 UTC). In-flight Claude sessions (I2a, I2b, I2c) finish t
 ## State at handoff (refreshed 2026-12-10, after Integration 1)
 Merged on `main`: every Wave 1/2 unit plus A4 (SIM_VERSION 5, mirrored duel spawns) and **Integration 1
 (41a70dc): the game is playable locally.** Release build served at http://127.0.0.1:8090/ from
-`/storage/projects/spellpaint-play` by the Paseo terminal `brimstroke-play-server`
+`../spellpaint-play` by the Paseo terminal `brimstroke-play-server`
 (`b58ab021-71eb-4cd3-ae4e-4694689858ba`); keep it up (the lead shared the URL with the operator as a
 pre-QA preview). Rebuild: see "Preview build" below.
 In flight (Claude Opus medium; the only working implementer provider):
@@ -69,7 +69,7 @@ In flight (Claude Opus medium; the only working implementer provider):
   playtesters, rules primer, runbook, transcripts, `sp match summarize`.
 - **T1** `10e3bead-32b7-44e0-949e-6ce865ee65ef` (`../spellpaint-t1`): musl static relay, wss in WsNative,
   deploy package verified with local Docker, `docs/deploy/gate-request.md` for the Concierge. No Fly commands.
-- **Neon** reviewing Integration 1 screenshots (`/home/intendednull/concierge/artifacts/spellpaint/int1/`).
+- **Neon** reviewing Integration 1 screenshots (`<concierge>/artifacts/spellpaint/int1/`).
 
 ## Update (later 2026-12-10)
 E2, P1 (Ember Dart self-burn, SIM_VERSION 6) and QA1 merged. QA1 gate PASS on stability; 18 findings →
@@ -117,14 +117,14 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   (the old `../spellpaint-play-build` was removed for disk). `git worktree add --detach <dir> main`, then
   `nice -n 10 nix develop -c trunk build --release --cargo-profile web` there (**`--cargo-profile web` is
   the shipped profile**; plain `--release` gives a 45 MB wasm instead of ~27 MB), then
-  `rsync -a --delete ../spellpaint-play-build/dist/ /storage/projects/spellpaint-play/`. Server: Paseo
+  `rsync -a --delete ../spellpaint-play-build/dist/ ../spellpaint-play/`. Server: Paseo
   terminal `brimstroke-play-server` running `python3 -m http.server 8090 --bind 127.0.0.1` in
-  `/storage/projects/spellpaint-play` (re-create it after a reboot).
+  `../spellpaint-play` (re-create it after a reboot).
 - Claude usage: three parallel Opus-medium implementers burned through the weekly limit in one evening;
   keep parallelism ≤ 3 and expect to pause again.
 
 ## Update (2026-12-12, after deploys #1–#2)
-- **Live:** https://brimstroke.fly.dev (app `brimstroke`, org `personal`, sjc, 2 Machines, scale to zero). Deploy
+- **Live:** https://brimstroke.fly.dev (app `brimstroke`, org `<org>`, sjc, 2 Machines, scale to zero). Deploy
   #1: Integration 2 + P5, at 5509e66. Deploy #2: F1 + V1, at a980de9. Evidence is in
   `docs/deploy/fly-spike-results.md` and `docs/status.md`.
 - **Deploy procedure:**
@@ -132,12 +132,12 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   2. `CARGO_TARGET_DIR=~/.cache/spellpaint-target/deploy scripts/stage-deploy.sh --smoke`.
   3. Confirm **0 live rooms**: `flyctl machines list` shows all stopped. Other people play here, so wait for
      autostop; don't deploy over a live room.
-  4. `CARGO_TARGET_DIR=… STAGE_REUSE_WEB=1 deploy/deploy.sh --org personal --app brimstroke --token-path
-     /home/intendednull/.config/fly-secrets/spellpaint/brimstroke.token --i-have-the-gate`. It builds the image
+  4. `CARGO_TARGET_DIR=… STAGE_REUSE_WEB=1 deploy/deploy.sh --org <org> --app brimstroke --token-path
+     $TOKEN_PATH --i-have-the-gate`. It builds the image
      locally (the app-pinned token can't use Depot) and now starts every Machine first, so a drain can hand rooms
      off (Concierge-approved).
   5. Smoke the live site; refresh :8090 with `rsync -a --delete --exclude '*.br' deploy/stage/dist/
-     /storage/projects/spellpaint-play/`.
+     ../spellpaint-play/`.
   6. Report to the lead for the Concierge.
 - **Every flyctl call:** `FLY_API_TOKEN="$(cat "$TP")" flyctl … --app brimstroke`. Never the user-wide login. Never
   another app.
@@ -151,7 +151,7 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   rolling deploy during it; expect a handoff log, both clients finishing with the same hash, and autostop
   back to 0 afterwards.
 - **Queued:** music integration, waiting on the operator's model pick (demos under
-  `~/concierge/artifacts/brimstroke-music-demos/`).
+  `<concierge>/artifacts/brimstroke-music-demos/`).
 - **Backlog worth doing next:** a QA4 LLM playtest on SIM 10 plus the online path; Neon's content tuning pass;
   a Bevy feature audit (26 MB wasm); rematch for relay/P2P; reload keeping the seat (localStorage); a `?room=`
   deep link; Firefox P2P interop.

@@ -99,8 +99,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 20 --power 0.7
-    sp match act /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    sp match preview ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 20 --power 0.7
+    sp match act ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -149,7 +149,7 @@ what happened since:
   T3 W1 to act
   T2 settled (after retreat and chaos): W1 at [9, 172] hp 120; W2 at [503, 172] hp 88
 hp: W1 120 -> 120 now at [9, 172]; W2 120 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## observe seat 1 (turn 3)
@@ -237,8 +237,8 @@ YOUR OPTIONS (W1: mana 60, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 0°):
-    sp match preview /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 20 --power 0.7
-    sp match act /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
+    sp match preview ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 20 --power 0.7
+    sp match act ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":20,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -276,7 +276,7 @@ what happened since:
   T5 W1 to act
   T4 settled (after retreat and chaos): W1 at [13, 147] hp 100; W2 at [503, 172] hp 88
 hp: W1 120 -> 100 now at [13, 147]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## observe seat 1 (turn 5)
@@ -292,8 +292,8 @@ YOUR OPTIONS (W1: mana 63, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, READY
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 357°):
-    sp match preview /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 17 --power 0.7
-    sp match act /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":17,"power":0.7,"retreat":"flee"}}]}'
+    sp match preview ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 17 --power 0.7
+    sp match act ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":17,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 5
@@ -321,7 +321,7 @@ what happened since:
   T7 W1 to act
   T6 settled (after retreat and chaos): W1 at [142, 119] hp 100; W2 at [503, 172] hp 88
 hp: W1 100 -> 100 now at [142, 119]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## preview
@@ -468,7 +468,7 @@ what happened since:
   T9 6 chain explosions r4 between [325, 124] and [335, 131] (explosive material set off by fire, sparks or a blast)
   T9 W1 took 2 Burn (touching Fire)
 hp: W1 100 -> 37 now at [294, 119]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## observe seat 1 (turn 9)
@@ -484,8 +484,8 @@ YOUR OPTIONS (W1: mana 26, hover fuel 100):
   wand 4: material_brush[Oil] + timed_fuse + spark_bolt (material_brush), 33 mana, only with overcast: true (costs 10 HP + Burning, aim wobbles)
   swift (once a turn, does not end it): gust_wave, 10 mana, READY
   example (illustrative, not advice: W2 is at bearing 346°):
-    sp match preview /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 6 --power 0.7
-    sp match act /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":6,"power":0.7,"retreat":"flee"}}]}'
+    sp match preview ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 6 --power 0.7
+    sp match act ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":6,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## act seat 1 turn 9
@@ -512,7 +512,7 @@ what happened since:
   T11 W1 to act
   T10 settled (after retreat and chaos): W1 at [253, 106] hp 27; W2 at [503, 172] hp 88
 hp: W1 37 -> 27 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 11
@@ -538,7 +538,7 @@ what happened since:
   T13 W1 to act
   T12 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 27 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 13
@@ -563,7 +563,7 @@ what happened since:
   T15 W1 to act
   T14 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## observe seat 1 (turn 15)
@@ -651,8 +651,8 @@ YOUR OPTIONS (W1: mana 100, hover fuel 100):
   steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn
   angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. 60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{"to":[x,y]}
   example (illustrative, not advice: W2 is at bearing 345°):
-    sp match preview /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 5 --power 0.7
-    sp match act /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":5,"power":0.7,"retreat":"flee"}}]}'
+    sp match preview ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --wand 1 --aim 5 --power 0.7
+    sp match act ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot --plan '{"steps":[{"cast":{"wand":1,"aim_deg":5,"power":0.7,"retreat":"flee"}}]}'
 ```
 
 ## preview
@@ -697,7 +697,7 @@ what happened since:
   T17 W1 to act
   T16 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 17
@@ -721,7 +721,7 @@ what happened since:
   T19 W1 to act
   T18 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 19
@@ -745,7 +745,7 @@ what happened since:
   T21 W1 to act
   T20 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 21
@@ -769,7 +769,7 @@ what happened since:
   T23 W1 to act
   T22 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 23
@@ -793,7 +793,7 @@ what happened since:
   T25 W1 to act
   T24 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 25
@@ -817,7 +817,7 @@ what happened since:
   T27 W1 to act
   T26 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 27
@@ -841,7 +841,7 @@ what happened since:
   T29 W1 to act
   T28 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 29
@@ -865,7 +865,7 @@ what happened since:
   T31 W1 to act
   T30 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 88
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 88 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 31
@@ -891,7 +891,7 @@ what happened since:
   T33 W1 to act
   T32 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 84
 hp: W1 17 -> 17 now at [253, 106]; W2 88 -> 84 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 33
@@ -917,7 +917,7 @@ what happened since:
   T35 W1 to act
   T34 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 59
 hp: W1 17 -> 17 now at [253, 106]; W2 84 -> 59 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 35
@@ -944,7 +944,7 @@ what happened since:
   T37 W1 to act
   T36 settled (after retreat and chaos): W1 at [253, 106] hp 17; W2 at [503, 172] hp 25
 hp: W1 17 -> 17 now at [253, 106]; W2 59 -> 25 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m2-sonnet-vs-bot
 ```
 
 ## act seat 1 turn 37

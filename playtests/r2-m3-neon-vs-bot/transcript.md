@@ -304,7 +304,7 @@ what happened since:
   T4 W1 to act
   T3 settled (after retreat and chaos): W1 at [377, 119] hp 80; W2 at [503, 172] hp 120
 hp: W1 86 -> 80 now at [377, 119]; W2 120 -> 120 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 4)
@@ -419,7 +419,7 @@ what happened since:
   T6 W1 to act
   T5 settled (after retreat and chaos): W1 at [281, 113] hp 74; W2 at [503, 172] hp 120
 hp: W1 80 -> 74 now at [281, 113]; W2 120 -> 120 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 6)
@@ -622,7 +622,7 @@ what happened since:
   T8 W1 to act
   T7 settled (after retreat and chaos): W1 at [262, 111] hp 74; W2 at [503, 172] hp 120
 hp: W1 74 -> 74 now at [262, 111]; W2 120 -> 120 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 8)
@@ -741,7 +741,7 @@ what happened since:
   T10 W1 to act
   T9 settled (after retreat and chaos): W1 at [189, 125] hp 74; W2 at [503, 172] hp 120
 hp: W1 74 -> 74 now at [189, 125]; W2 120 -> 120 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 10)
@@ -950,7 +950,7 @@ what happened since:
   T11 settled (after retreat and chaos): W1 down; W2 at [503, 172] hp 120
   T12 W1 took 12 Burn (touching Fire)
 hp: W1 74 -> 0 (down) now at [168, 121]; W2 120 -> 120 now at [503, 172]
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 12)
@@ -1047,7 +1047,7 @@ plan: `{"steps":[{"end_turn":true}]}`
 
 ```
 REJECTED (nothing was applied; the match is unchanged): bad plan: invalid type: boolean `true`, expected unit. Expected {"steps": [ ... ]} with steps walk, hover, move_to, wait, swift, cast, end_turn
-NEXT: seat 1 (W1, llm) to act. Run: sp match observe /storage/projects/spellpaint-qa2/playtests/r2-m3-neon-vs-bot
+NEXT: seat 1 (W1, llm) to act. Run: sp match observe ../spellpaint-qa2/playtests/r2-m3-neon-vs-bot
 ```
 
 ## observe seat 1 (turn 12)

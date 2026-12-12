@@ -35,7 +35,7 @@ PM-maintained. Newest state at the top of each section.
     `Match Rules ▸` collapsed by default, a single HUD pill, a clean wand dock; Suites A–F updated; Neon
     visual GO. No feature is cut.
 
-- **DEPLOYED 2026-12-12 ~01:44 UTC: https://brimstroke.fly.dev** (app `brimstroke`, org `personal`, sjc, 2 Machines,
+- **DEPLOYED 2026-12-12 ~01:44 UTC: https://brimstroke.fly.dev** (app `brimstroke`, org `<org>`, sjc, 2 Machines,
   image 14 MB, main 5509e66). Gate: Integration 2 merged; full CI + walker A–F + real-relay Suite B on identical
   code; Neon GO on relay and P2P screens; `stage-deploy --smoke` green. Deploy fixes:
   - `--local-only` image build (9522154): the app-pinned token gets 401 from Depot;
@@ -49,7 +49,7 @@ PM-maintained. Newest state at the top of each section.
     with a mid-match reconnect (~200 ms RTT);
   - native `sp join wss://brimstroke.fly.dev` was welcomed (21 ms RTT);
   - auto_stop stopped an idle Machine within ~8 min.
-  This host's resolver (nscd + Tailscale) cached NXDOMAIN for ~1 h after deploy; public DNS resolved at once.
+  This host's local resolver cache held NXDOMAIN for ~1 h after deploy; public DNS resolved at once.
   **Spike complete → `docs/deploy/fly-spike-results.md`:** scale to zero confirmed (0 of 1 left running); cold start
   0.81 s; 6/6 cross-Machine joins with both Machines up; drain holds a mid-match Machine until the match ends.
   **Open:** (a) the first guest join after deploy timed out once (20 s), not reproduced; (b) a reconnect during a
@@ -98,16 +98,15 @@ PM-maintained. Newest state at the top of each section.
   - **V1** `fc0824e6-6f11-460d-8f63-9ac48e3686b7` (`../spellpaint-p1`, `v1-visual-polish`): wizard sprite upgrade
     (spec from Neon), element colours on wand tips and projectiles, SwiftCast audio, and the P2P GUEST label.
 
-- **Fly GO from the operator (2026-12-11, via Concierge → lead).** Org `personal`; the Concierge is provisioning
-  **app `brimstroke` exists** (https://brimstroke.fly.dev, own network, standalone: no gs-control / games
-  network). Token path will be `~/.config/fly-secrets/spellpaint/brimstroke.token` (app-pinned rwcdC, else read),
+- **Fly GO from the operator (2026-12-11, via Concierge → lead).** Org `<org>` (the operator's); the Concierge is provisioning
+  **app `brimstroke` exists** (https://brimstroke.fly.dev, own network, standalone: no shared services). Token path will be `$TOKEN_PATH (an operator-provided file)` (app-pinned rwcdC, else read),
   **minted 2026-12-11** (0600, expires 2027-03-12; the Concierge verified it reads brimstroke, is denied on
-  other apps, and `apps list -o personal` returns only brimstroke, so deploy.sh's preflight works). deploy.sh now runs flyctl from `deploy/` (4c1d2a7). **Deploy only when ALL hold:** (1) Integration 2 is fully merged
+  other apps, and `apps list -o <org>` returns only brimstroke, so deploy.sh's preflight works). deploy.sh now runs flyctl from `deploy/` (4c1d2a7). **Deploy only when ALL hold:** (1) Integration 2 is fully merged
   (I2a, I2b phase 2, I2c); (2) full CI, UI walk A–F, real-relay Suite B and Neon's visual sign-off on the
   online/P2P screens all pass; (3) `scripts/stage-deploy.sh --smoke` is green on the merged build; (4) app and
-  token path have arrived. Command: `deploy/deploy.sh --org personal --app <app> --token-path <path>
+  token path have arrived. Command: `deploy/deploy.sh --org <org> --app <app> --token-path <path>
   --i-have-the-gate`. The token moves as a path only. Never use the user-wide flyctl login. Never touch another
-  app (`gs-*`, `gs-control`, `ejs-fio`, `datapacket-flowstall-lab`) or another org. First validate the token
+  app in the org, or another org. First validate the token
   read-only (`flyctl status --app <app> --json`). If the app-pinned token can't run `apps list --org`, switch
   deploy.sh's org check to `flyctl status` + `.Organization.Slug`. The post-deploy Fly spike is part of the
   deploy: fly-replay WS upgrade across 2 Machines, auto_stop vs open WS, 6PN sibling discovery, kill_timeout
@@ -168,7 +167,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 | U0 | flake, toolchain, workspace, contract stubs | **merged a04417d** |
 | Wave 1 | A1 sim grid/CA, B1 content, C1 render spike, D1 UI model + headless walker, F1 RoomCore/Lockstep, G1 audio director | running (worktrees ../spellpaint-{a1,b1,c1,d1,f1,g1}) |
 | Wave 2 | A2→A3, B2, C2, D2, E1, F2, G2 | — |
-| Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | **merged 41a70dc** — playable; release build served at http://127.0.0.1:8090/ (Paseo terminal `brimstroke-play-server`, dir `/storage/projects/spellpaint-play`) |
+| Integration 1 | local playable duel in browser (hot-seat + bot), Suite F | **merged 41a70dc** — playable; release build served at http://127.0.0.1:8090/ (Paseo terminal `brimstroke-play-server`, dir `../spellpaint-play`) |
 | Integration 2 | relay rooms locally, Suite B, LLM seat; Fly gate | — |
 | QA gate | UI walk A–F headless + browser; multi-model LLM playtest; Neon fun review | — |
 
@@ -317,7 +316,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     (create/join by code at the page origin, lobby incl. LLM slot/claim token/think time, lockstep match, concede,
     reconnect by token; badge from session events). Walker `--relay` (Suite B on the real relay) and `--e2e`
     (two browser contexts, reconnect, same hash) pass; stub A–F 332/332 ids. No gate-request change (same-origin
-    `POST /api/rooms`, `/ws?room=`). Screens for Neon's sign-off are in `~/concierge/artifacts/spellpaint/i2a/`.
+    `POST /api/rooms`, `/ws?room=`). Screens for Neon's sign-off are in `<concierge>/artifacts/spellpaint/i2a/`.
     Follow-ups: relay rematch; badge shows "0ms" before the first pong; a new admin after migration doesn't drive
     bots; reload loses the seat (no localStorage); `?room=` deep link; draining has no UI; an unclaimed LLM slot
     blocks Start (Neon).
@@ -338,7 +337,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     host; the host lobby shows "Keep this tab visible while hosting"; `#p2p=` auto-fills the code; HostLeft shows a
     toast; Neon's privacy subtitle is in place. Two-browser serverless real-Sim match: identical hash (26 turns),
     HostLeft in 163 ms. Full CI is green on the merged tree (p1 worktree), with stub walker 332/332. Screens for
-    Neon are in `~/concierge/artifacts/spellpaint/i2b2/`. Follow-ups: rematch, real `navigator.clipboard`,
+    Neon are in `<concierge>/artifacts/spellpaint/i2b2/`. Follow-ups: rematch, real `navigator.clipboard`,
     display name on p2p_join, external STUN and Firefox test, relay-assisted signaling.
   - **INTEGRATION 2 IS FULLY MERGED.** Neon visual GO on P2P (2026-12-11): both creative deploy conditions
     are cleared. Backlog nit: the P2P guest top bar shows a synthetic room code `P2PH05`; it should show `P2P GUEST`.

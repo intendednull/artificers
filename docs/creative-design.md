@@ -1,5 +1,5 @@
 # Creative & Game Design Specification
-**Provisional Game Title:** **`Brimstroke`** *(working repo: `/storage/projects/spellpaint`; see Section 8)*  
+**Provisional Game Title:** **`Brimstroke`** *(working repo: `.`; see Section 8)*  
 **Aesthetic Anchor:** **Occult Noir *Noita*** *(see full Art, Audio & UI-Walking QA spec in [ui-and-audio-spec.md](./ui-and-audio-spec.md))*  
 **Owner:** Creative Lead & Game Designer (Neon)  
 **Target Stack:** Browser-first Rust / Bevy / WASM deterministic falling-sand simulation + LLM-playable QA harness  
