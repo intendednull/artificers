@@ -40,6 +40,22 @@ SIM_VERSION 11, PROTO_VERSION 3.
 - **Long sessions**: rematches, many rooms per Machine, relay memory over hours.
 - **Sudden death / Lava Tide** reached deliberately (QA matches end in 5–7 turns).
 
+## 3a. Customization and sharing flows (operator addendum to rule 13, 2026-12-12)
+
+Playtests cover the creative UIs, not only matches. Browser eyes-and-hands seats get **real creative tasks**
+and report UX friction and confusion as well as bugs; the automated walk suites grow alongside to cover each
+flow end to end.
+
+| Flow | Automated today | Agent-playtested | Example creative task for a seat |
+| :--- | :--- | :--- | :--- |
+| Spellforge / Spellcraft (4 wands now; 5+2 with Ultimates after SB) | Suite C (headless + browser) | no | "Craft a chaotic Ultimate and win a duel with it" |
+| World Canvas (S/M/L + custom sizes after Map-0/2) | Suite D | no | "Paint a map with a chain-reaction trap and play it" |
+| Pixel Wardrobe / Artificer look | Suite E | no | "Make an Artificer look and share it with a friend" |
+| Profiles: export / import / merge / sync (Prof-1/2) | not built | no | "Import a friend's profile without losing your own" |
+| Unified Library Browser, search and filters | not built | no | "Find a Medium map someone shared in your party" |
+| 1-click Share, Party Auto-Share | not built (share codes: Suite C/D/E export) | no | "Share your spellbook link; the friend equips it" |
+| Community Gallery (publish, browse, remix, report) | not built | no | "Remix a popular map and publish it" |
+
 ## 4. Findings that became regression tests
 
 | Finding | Test |
