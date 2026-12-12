@@ -25,7 +25,8 @@ PM-maintained. Newest state at the top of each section.
     `docs/handoff/playtest-iter-1.md`):**
     - **M1** `5f182e1a-5dbe-43e3-8f55-09b1ebc79eac` (`../spellpaint-m1`, `m1-cooldowns`, target on /home);
     - **C4** `31eab034-9281-4e2b-a998-895705fffc1c` (`../spellpaint-c4`, `c4-chain-reactions`, target on /home);
-    - **U1** `26e2ed91-1426-4313-9252-122cbaad9ce4` (`../spellpaint-p1`, `u1-player-identity`).
+    - **U1** `26e2ed91-1426-4313-9252-122cbaad9ce4`: **MERGED 47dd7c7** (CI green, walk A–F 332/332, real-relay
+      Suite B, 0 console errors, Neon STRONG VISUAL GO; optional nit: brighten the `!` danger pip on amber cards).
     Merge M1 and C4 back to back (shared SIM 11, PROTO 3), with no deploy between them, then re-record the
     corpus once. **C4 and U1 contracts are on main; M1's early contract pick was reverted** (b93432a): it broke 4
     tests. **M1 merges whole.** At the SIM 11 merge, re-apply `~/.cache/spellpaint-pm/sim11-ignore-r3-tests.patch` (or re-derive):
