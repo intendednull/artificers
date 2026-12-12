@@ -7,7 +7,8 @@ PM-maintained. Newest state at the top of each section.
 - **Fly GO from the operator (2026-12-11, via Concierge → lead).** Org `personal`; the Concierge is provisioning
   **app `brimstroke` exists** (https://brimstroke.fly.dev, own network, standalone: no gs-control / games
   network). Token path will be `~/.config/fly-secrets/spellpaint/brimstroke.token` (app-pinned rwcdC, else read),
-  **not minted yet**; the lead pings when it exists. deploy.sh now runs flyctl from `deploy/` (4c1d2a7). **Deploy only when ALL hold:** (1) Integration 2 is fully merged
+  **minted 2026-12-11** (0600, expires 2027-03-12; the Concierge verified it reads brimstroke, is denied on
+  other apps, and `apps list -o personal` returns only brimstroke, so deploy.sh's preflight works). deploy.sh now runs flyctl from `deploy/` (4c1d2a7). **Deploy only when ALL hold:** (1) Integration 2 is fully merged
   (I2a, I2b phase 2, I2c); (2) full CI, UI walk A–F, real-relay Suite B and Neon's visual sign-off on the
   online/P2P screens all pass; (3) `scripts/stage-deploy.sh --smoke` is green on the merged build; (4) app and
   token path have arrived. Command: `deploy/deploy.sh --org personal --app <app> --token-path <path>
