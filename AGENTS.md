@@ -81,6 +81,13 @@ you: outcome first, then evidence (commits, commands and their output), then dec
     not a bug to nerf, as long as matches stay fun and readable. Apply this to spell, cooldown and damage
     tuning and to QA/playtest and soak rubrics: judge crashes, softlocks, readability and fun, not burst KOs or
     seat skew as competitive-balance bugs (operator guideline, 2026-12-12).
+13. **QA and playtest coverage is a standing track, not one-off rounds.** Widen it every cycle: automated suites
+    and live agent exploration, rendered browser visual playtests, more seeds, maps and map sizes, 5+2
+    spellbooks, player counts, relay and P2P, desktop and mobile-landscape viewports, and real-device mobile
+    smoke checks once Mobile lands. Turn each real finding into a permanent automated regression test. Track it
+    in `docs/playtest/coverage-map.md` (covered vs uncovered; finding → test) and
+    `docs/playtest/known-issues.md` (suppression and regression-watch ledger). Judge findings under rule 12
+    (operator directive, 2026-12-12).
 
 ## Layout (target, tech §1)
 

@@ -14,6 +14,14 @@ PM-maintained. Newest state at the top of each section.
      Mob-1 merges). Profiles spec committed (2e29cd5, §6 c00be08); Prof-1's pure codec (new files under
      `crates/ui/src/profile/**`, plus the frozen-ids content rule as its standalone contract commit) starts when
      machine load allows.
+     **QA-Driver** (small Gemini Neon unit, right after Mobile lands, before QA5): `scripts/qa-seat.mjs`, an
+     eyes-and-hands browser seat (real `screen.png` + raw `ui.md` snapshot; real hit-tested mouse/touch/keyboard
+     input via an append-only `commands.jsonl` with monotonic acks, never semantic bridge clicks) with a
+     multi-seat smoke test. **QA5+** then puts Gemini Neon agents in browser seats with rotating archetypes
+     (Visual Auditor, Mechanic/Chaos Auditor, a firewalled Naive First-Timer given no specs or known-issues) on
+     desktop 1280×720 and mobile 844×390 / 800×360 touch, with widened turn timers for LLM seats, adjudicating
+     findings against the specs and rule 12 before fixing. Living docs: `docs/playtest/coverage-map.md`,
+     `docs/playtest/known-issues.md` (AGENTS rule 13).
   2. **Artificer 5+2 spellbook refactor (operator, 2026-12-12), lands right before Prof-1:** drop "wand" everywhere;
      the class is the **Artificer**, players **craft** spells in a **spellbook** of **5 standard + 2 Ultimate** spell
      slots (was 4 wands). Spec in progress (Neon + Fable). **Prof-1 is on hold until it lands**, so `.brimstroke`

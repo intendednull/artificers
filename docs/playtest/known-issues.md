@@ -1,0 +1,44 @@
+# Known issues: suppression and regression-watch ledger
+
+Living document (AGENTS rule 13). QA briefings point playtesters here so known items are not
+re-reported, and so recently fixed items are re-verified by a *different* seat or archetype than the
+one that found them. (The "firewalled naive first-timer" archetype is deliberately **not** given this
+file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
+State as of main `5c21a63` (2026-12-12).
+
+## §1 Recently fixed: re-verify with a rotated seat
+
+| Item | Fixed in | Re-verify by |
+| :--- | :--- | :--- |
+| QA3 R1–R8 (move_to fall damage, event order, retreat snap, blast radius, sky expiry, fall coords, `sp host --help`) | P4 | Verified by QA4 (Neon CLI); re-check in a visual browser seat |
+| No real clipboard; P2P host could not paste the answer | CLIP a54e7a8 | A human or visual-seat P2P host on a second browser |
+| Page reload lost the relay seat | CLIP a54e7a8 | Visual seat reloads mid-match on the live deploy (passed scripted on deploy #4) |
+| Mana / overcast confusion | M1 0725baf | QA5 first-timer: does cooldown-only casting read clearly? |
+| Players could not tell which wizard was theirs | U1 47dd7c7 | QA5 first-timer (the original reporter's situation) |
+| Q4-1 turn-1 heavy alpha strike; Q4-5 Napalm Brush self-burn | Q4F (pending) | QA5 Mechanic/Chaos Auditor |
+
+## §2 Known open
+
+- **Q4-2…Q4-8** (blink_step coordinates, airburst preview, brief `cd` wording, non-active KO ending, chain-blast
+  grouping, unexplained post-settle shift): in Q4F.
+- **Player creations live in memory only** (`MemStorage`): custom spellbooks, skins, maps and settings are lost on
+  reload. Fixed by Prof-1 (after the Artificer refactor).
+- **Reload catch-up is slow**: 17.8 s after a mid-match reload on the live deploy (wasm download + replay).
+- **P2P on phones**: a backgrounded phone guest is out after 10 s; a backgrounded phone *host* ends the room
+  (Fable mobile ruling §2: P2P cannot reconnect). Compact layout will warn on "Host P2P".
+- **Firefox/Safari** P2P and client untested; **relay/P2P rematch** missing; `?room=` deep link only partial.
+- **Tactical bot planning is synchronous** in a frame (wasm hitch risk).
+
+## §3 Accepted by design (do not report)
+
+- **Big burst KOs, runaway chain reactions, seat-1 win skew** in soaks: rule 12 (wildly OP party balance). Report
+  only if a match becomes unreadable or unfun (e.g. a player loses before acting at all: see Q4-1).
+- Local and P2P matches do not survive a page reload or a lost WebGL context; only relay matches rejoin.
+- World Canvas and Pixel Wardrobe are desktop-only on phones (Play-First editor gate), by the mobile spec.
+
+## §4 Out of scope for current QA
+
+- Accounts, cloud sync and the Community Gallery (not built yet; Prof-2 and Gallery get their own critical
+  security reviews).
+- AI moderation (deferred backlog).
+- Music (model pick pending).
