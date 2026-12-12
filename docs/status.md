@@ -4,6 +4,15 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **First human playtest (operator + a friend on brimstroke.fly.dev, 2026-12-12):** "the bones are there", "pretty
+  kewl". Feedback:
+  1. The friend couldn't tell which wizard was theirs for 3 rounds (player identity).
+  2. They want even more chain reactions.
+  3. The UI needs to be a lot simpler.
+  4. They're unsure about mana; the friend couldn't cast anything on the last turn.
+  Neon (`ae3cb452`) is drafting the Playtest Iteration 1 Creative Spec. After deploy #3, hold unrelated backlog
+  tracks and spin Gemini Neon units on these four pillars.
+
 - **DEPLOYED 2026-12-12 ~01:44 UTC: https://brimstroke.fly.dev** (app `brimstroke`, org `personal`, sjc, 2 Machines,
   image 14 MB, main 5509e66). Gate: Integration 2 merged; full CI + walker A–F + real-relay Suite B on identical
   code; Neon GO on relay and P2P screens; `stage-deploy --smoke` green. Deploy fixes:
