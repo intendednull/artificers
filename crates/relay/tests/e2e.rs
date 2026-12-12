@@ -605,6 +605,484 @@ fn static_files_are_served_safely() {
     assert_eq!(status, 200, "{body_head}");
 }
 
+/// Blocking HTTP/1.1 POST with a binary body: `(status, raw head, body)`.
+fn http_post_bytes(addr: SocketAddr, path: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    write!(
+        s,
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    s.write_all(body).unwrap();
+    let mut buf = Vec::new();
+    let _ = s.read_to_end(&mut buf);
+    let end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("response head");
+    let head = String::from_utf8_lossy(&buf[..end]).to_string();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, head, buf[end + 4..].to_vec())
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn wait_tcp(addr: SocketAddr) {
+    let t0 = Instant::now();
+    while TcpStream::connect(addr).is_err() {
+        assert!(t0.elapsed() < Duration::from_secs(15), "{addr} never bound");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+struct ChildGuard(Vec<std::process::Child>);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        for c in &mut self.0 {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// Tech §4.5 room handoff end-to-end with real relay processes + `DevProxy`:
+/// start a match on A, send real OS `SIGTERM` to A, A hands off at the next turn-hash quorum
+/// and exits cleanly, both clients reconnect through `DevProxy` and finish on B with an
+/// identical hash trail, and neither relay log leaks seat tokens.
+#[test]
+fn sigterm_hands_off_running_match_to_sibling_and_converges() {
+    let rt = runtime();
+    let bin = env!("CARGO_BIN_EXE_relay");
+    let dir = std::env::temp_dir().join(format!("relay-sigterm-handoff-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let [pa, pb, ia, ib] = [(); 4].map(|()| free_port());
+    let addr_a: SocketAddr = format!("127.0.0.1:{pa}").parse().unwrap();
+    let addr_b: SocketAddr = format!("127.0.0.1:{pb}").parse().unwrap();
+    let int_b: SocketAddr = format!("127.0.0.1:{ib}").parse().unwrap();
+
+    let mut procs = ChildGuard(Vec::new());
+    let spawn_relay = |procs: &mut ChildGuard, id: &str, port: u16, internal: u16, sib: u16| {
+        let log = std::fs::File::create(dir.join(format!("relay-{id}.log"))).unwrap();
+        let child = std::process::Command::new(bin)
+            .env("RELAY_MACHINE_ID", id)
+            .env("RELAY_ADDR", format!("127.0.0.1:{port}"))
+            .env("RELAY_INTERNAL_ADDR", format!("127.0.0.1:{internal}"))
+            .env("RELAY_SIBLINGS", format!("127.0.0.1:{sib}"))
+            .env("RELAY_STATIC_DIR", &dir)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .expect("spawn relay");
+        procs.0.push(child);
+    };
+    spawn_relay(&mut procs, "m-a", pa, ia, ib);
+    spawn_relay(&mut procs, "m-b", pb, ib, ia);
+    wait_tcp(addr_a);
+    wait_tcp(addr_b);
+
+    let proxy = DevProxy::new(vec![("m-a".into(), addr_a), ("m-b".into(), addr_b)]);
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    rt.spawn(Arc::clone(&proxy).run(listener));
+
+    // Create the room on A and play through the proxy until turn >= 2.
+    let code = create_room(addr_a);
+    let mut t = Table::new();
+    t.join(proxy_addr, &code, "Ada", Role::Player);
+    t.join(proxy_addr, &code, "Bo", Role::Player);
+    t.lobby_and_start();
+    t.until(20, "turn 2 on A", |t| {
+        t.clients[0].s.lockstep().is_some_and(|l| l.turn() >= 2)
+    });
+    assert!(!t.converged());
+
+    // Capture both seat tokens to verify they are never logged.
+    let tokens: Vec<String> = t
+        .clients
+        .iter()
+        .map(|c| c.s.token().expect("seat token").to_hex())
+        .collect();
+
+    // Send real OS SIGTERM to relay A while the match is running.
+    let pid_a = procs.0[0].id();
+    let kill_status = std::process::Command::new("kill")
+        .args(["-TERM", &pid_a.to_string()])
+        .status()
+        .expect("kill -TERM");
+    assert!(kill_status.success());
+
+    // Pump clients while A hands off at the next turn-hash quorum, exits cleanly, and both
+    // clients reconnect via the proxy and finish the match on B.
+    let mut a_exited = None;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !t.converged() || a_exited.is_none() {
+        assert!(Instant::now() < deadline, "timed out finishing match on B");
+        t.step();
+        if a_exited.is_none()
+            && let Some(status) = procs.0[0].try_wait().unwrap()
+        {
+            a_exited = Some(status);
+        }
+    }
+    assert!(
+        a_exited.unwrap().success(),
+        "relay A did not exit 0 cleanly after SIGTERM"
+    );
+
+    // B now owns the room, both clients saw Reconnected, and both agree on outcome & hash trail.
+    let owner = rt.block_on(relay::siblings::get(
+        int_b,
+        &format!("/internal/owns?room={code}"),
+    ));
+    assert_eq!(owner, Some((200, "m-b".to_string())));
+    for c in &t.clients {
+        assert!(
+            c.events.contains(&SessionEvent::Reconnected),
+            "client did not reconnect onto B: {:?}",
+            c.events
+        );
+    }
+    let ls = t.clients[0].s.lockstep().unwrap();
+    assert!(ls.hash_trail().len() >= 4);
+
+    // Neither relay log may contain any seat token.
+    let log_a = std::fs::read_to_string(dir.join("relay-m-a.log")).unwrap();
+    let log_b = std::fs::read_to_string(dir.join("relay-m-b.log")).unwrap();
+    assert!(
+        log_a.contains(&format!("room={code} outcome=handed_off")),
+        "missing handed_off log on A:\n{log_a}"
+    );
+    assert!(
+        log_b.contains(&format!("room={code} outcome=adopted")),
+        "missing adopted log on B:\n{log_b}"
+    );
+    for tok in &tokens {
+        assert!(!log_a.contains(tok), "relay A log leaked seat token!");
+        assert!(!log_b.contains(tok), "relay B log leaked seat token!");
+    }
+}
+
+/// Lobby rooms are handed off immediately on drain; reconnected clients finish setup and play
+/// to convergence on B.
+#[test]
+fn handoff_lobby_room_moves_at_once_on_drain() {
+    let rt = runtime();
+    let [ia, ib] = [(); 2].map(|()| free_port());
+    let a = rt
+        .block_on(Relay::start(Config {
+            addr: "127.0.0.1:0".into(),
+            internal_addr: format!("127.0.0.1:{ia}"),
+            static_dir: static_dir(),
+            machine_id: "m-a".into(),
+            siblings: Siblings::Static(vec![format!("127.0.0.1:{ib}")]),
+            max_rooms: 300,
+        }))
+        .unwrap();
+    let b = rt
+        .block_on(Relay::start(Config {
+            addr: "127.0.0.1:0".into(),
+            internal_addr: format!("127.0.0.1:{ib}"),
+            static_dir: static_dir(),
+            machine_id: "m-b".into(),
+            siblings: Siblings::Static(vec![format!("127.0.0.1:{ia}")]),
+            max_rooms: 300,
+        }))
+        .unwrap();
+    let proxy = DevProxy::new(vec![("m-a".into(), a.addr), ("m-b".into(), b.addr)]);
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    rt.spawn(Arc::clone(&proxy).run(listener));
+
+    let code = create_room(a.addr);
+    let mut t = Table::new();
+    t.join(proxy_addr, &code, "Ada", Role::Player);
+    t.join(proxy_addr, &code, "Bo", Role::Player);
+    t.until(10, "both seated in lobby on A", |t| {
+        t.all_in(&SessionState::Lobby)
+            && t.clients
+                .iter()
+                .all(|c| c.s.lobby().is_some_and(|l| l.seats.len() == 2))
+    });
+    let admin = t.admin();
+    t.clients[admin].s.set_level(vec![9; 70_000]).unwrap();
+    t.until(10, "level acked on A", |t| {
+        t.clients[admin]
+            .s
+            .lobby()
+            .is_some_and(|l| l.seats.iter().all(|s| s.level_ack == proto::LevelAck::Ok))
+    });
+
+    // Drain A: lobby room hands off at once to B.
+    a.drain();
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), a.drained())
+            .await
+            .expect("A drained after lobby handoff")
+    });
+    assert_eq!(a.rooms(), (0, 0));
+    assert_eq!(b.rooms(), (1, 0));
+
+    // Clients reconnect onto B, ready up, start, and converge.
+    t.until(10, "both reconnected to lobby on B", |t| {
+        t.all_in(&SessionState::Lobby)
+            && t.clients
+                .iter()
+                .all(|c| c.events.contains(&SessionEvent::Reconnected))
+    });
+    for c in &mut t.clients {
+        c.s.lobby_op(LobbyOp::SetReady(true)).unwrap();
+    }
+    t.until(10, "ready on B", |t| {
+        t.clients[admin]
+            .s
+            .lobby()
+            .is_some_and(|l| l.seats.iter().all(|s| s.ready))
+    });
+    t.clients[admin].s.lobby_op(LobbyOp::Start).unwrap();
+    t.until(10, "match started on B", |t| {
+        t.all_in(&SessionState::Playing)
+    });
+    t.until(60, "convergence on B", Table::converged);
+}
+
+/// Refused handoff (draining sibling, over-cap sibling, version mismatch, public listener
+/// rejection) falls back cleanly to today's behaviour (A runs the match to completion).
+#[test]
+fn handoff_refused_falls_back_to_local_completion() {
+    let rt = runtime();
+    // Sibling B is draining -> refuses `/internal/adopt` with 503.
+    let b = start(&rt, "m-b", Siblings::None);
+    b.drain();
+    // Sibling C is at capacity (max_rooms = 0) -> refuses `/internal/adopt` with 503.
+    let c = rt
+        .block_on(Relay::start(Config {
+            addr: "127.0.0.1:0".into(),
+            internal_addr: "127.0.0.1:0".into(),
+            static_dir: static_dir(),
+            machine_id: "m-c".into(),
+            siblings: Siblings::None,
+            max_rooms: 0,
+        }))
+        .unwrap();
+    // Healthy sibling D for direct `/internal/adopt` validation checks.
+    let d = start(&rt, "m-d", Siblings::None);
+
+    // `/internal/adopt` MUST NOT be served on the public listener.
+    let (pub_status, _, _) = http_post_bytes(d.addr, "/internal/adopt?room=ABC234", b"SPHO");
+    assert!(
+        pub_status == 404 || pub_status == 405,
+        "public listener must not serve /internal/adopt: {pub_status}"
+    );
+    // Version mismatch on private listener -> 422.
+    let mut bad_ver = proto::RoomCore::new(proto::RoomConfig::new(
+        RoomCode("ABC234".into()),
+        proto::RoomKind::Relay,
+    ))
+    .export(0);
+    bad_ver[6..8].copy_from_slice(&(proto::PROTO_VERSION + 1).to_le_bytes());
+    assert_eq!(
+        http_post_bytes(d.internal_addr, "/internal/adopt?room=ABC234", &bad_ver).0,
+        422
+    );
+    // Draining sibling -> 503; over-cap sibling -> 503.
+    let good = proto::RoomCore::new(proto::RoomConfig::new(
+        RoomCode("ABC234".into()),
+        proto::RoomKind::Relay,
+    ))
+    .export(0);
+    assert_eq!(
+        http_post_bytes(b.internal_addr, "/internal/adopt?room=ABC234", &good).0,
+        503
+    );
+    assert_eq!(
+        http_post_bytes(c.internal_addr, "/internal/adopt?room=ABC234", &good).0,
+        503
+    );
+
+    // Now start a match on A whose siblings are B (draining) and C (at capacity).
+    let a = start(
+        &rt,
+        "m-a",
+        Siblings::Static(vec![
+            b.internal_addr.to_string(),
+            c.internal_addr.to_string(),
+        ]),
+    );
+    let code = create_room(a.addr);
+    let mut t = Table::new();
+    t.join(a.addr, &code, "Ada", Role::Player);
+    t.join(a.addr, &code, "Bo", Role::Player);
+    t.lobby_and_start();
+
+    a.drain();
+    t.until(5, "Draining announced", |t| {
+        t.clients.iter().all(|c| c.s.draining())
+    });
+    // Wait for at least one turn boundary so handoff is attempted and refused, then finish on A.
+    t.until(
+        60,
+        "match finishes on A after refused handoff",
+        Table::converged,
+    );
+    // Neither B nor C adopted the room, and neither client dropped.
+    assert_eq!(b.rooms(), (0, 0));
+    assert_eq!(c.rooms(), (0, 0));
+    for c in &t.clients {
+        assert!(!c.events.contains(&SessionEvent::Reconnected));
+    }
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), a.drained())
+            .await
+            .expect("A drains once fallback match completes")
+    });
+}
+
+/// On an ambiguous handoff result (timeout after sending to a sibling), the draining Machine
+/// still deletes the room and closes its sockets so two Machines cannot both own it.
+#[test]
+fn handoff_ambiguous_timeout_deletes_room_anyway() {
+    let rt = runtime();
+    // Mock sibling that accepts TCP, reads the adopt request, and hangs without responding.
+    let hang_listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let hang_addr = hang_listener.local_addr().unwrap();
+    rt.spawn(async move {
+        use tokio::io::AsyncReadExt;
+        while let Ok((mut s, _)) = hang_listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            });
+        }
+    });
+
+    let a = start(&rt, "m-a", Siblings::Static(vec![hang_addr.to_string()]));
+    a.set_handoff_deadline_ms(150);
+    a.set_adopt_timeout_ms(250);
+    let code = create_room(a.addr);
+    let mut t = Table::new();
+    t.join(a.addr, &code, "Ada", Role::Player);
+    t.join(a.addr, &code, "Bo", Role::Player);
+    t.lobby_and_start();
+
+    a.drain();
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), a.drained())
+            .await
+            .expect("A deletes room and drains on ambiguous timeout")
+    });
+    assert_eq!(a.rooms(), (0, 0));
+}
+
+/// Tech §4.5 owner-cache confirmation: a Machine that cached A as the room's owner confirms with
+/// one `/internal/owns` probe before replaying, and after A hands the room off to B, invalidates
+/// its cache and replays to B instead of stale A.
+#[test]
+fn owner_cache_confirms_before_fly_replay_after_handoff() {
+    let rt = runtime();
+    let b = start(&rt, "m-b", Siblings::None);
+    let a = start(
+        &rt,
+        "m-a",
+        Siblings::Static(vec![b.internal_addr.to_string()]),
+    );
+
+    // Put counting TCP forwarders in front of A's and B's internal listeners for C's probes.
+    let wrap = |target: SocketAddr| {
+        let listener = rt
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count_bg = Arc::clone(&count);
+        rt.spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                count_bg.fetch_add(1, Ordering::Relaxed);
+                tokio::spawn(async move {
+                    if let Ok(mut upstream) = tokio::net::TcpStream::connect(target).await {
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+                    }
+                });
+            }
+        });
+        (addr, count)
+    };
+    let (a_gate, a_probes) = wrap(a.internal_addr);
+    let (b_gate, b_probes) = wrap(b.internal_addr);
+
+    let c = start(
+        &rt,
+        "m-c",
+        Siblings::Static(vec![a_gate.to_string(), b_gate.to_string()]),
+    );
+    let code = create_room(a.addr);
+    // Seat one player on A so A hands the lobby room off on drain.
+    let mut t = Table::new();
+    t.join(a.addr, &code, "Ada", Role::Player);
+    t.until(10, "Ada seated on A", |t| t.all_in(&SessionState::Lobby));
+
+    let ws_hdrs = "Upgrade: websocket\r\nConnection: close, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+    // 1. First join hitting C discovers m-a and caches (m-a, a_gate).
+    let (status, head, _) = http(c.addr, "GET", &format!("/ws?room={code}"), ws_hdrs);
+    assert_eq!(status, 409, "{head}");
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("fly-replay: instance=m-a"),
+        "{head}"
+    );
+
+    // 2. Second join hitting C confirms cached m-a with ONE probe to A (0 new probes to B).
+    let a_before = a_probes.load(Ordering::Relaxed);
+    let b_before = b_probes.load(Ordering::Relaxed);
+    let (status, head, _) = http(c.addr, "GET", &format!("/ws?room={code}"), ws_hdrs);
+    assert_eq!(status, 409, "{head}");
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("fly-replay: instance=m-a"),
+        "{head}"
+    );
+    assert_eq!(a_probes.load(Ordering::Relaxed), a_before + 1);
+    assert_eq!(b_probes.load(Ordering::Relaxed), b_before);
+
+    // 3. A drains and hands the room off to B (A is still listening, answering 404 for the room).
+    a.drain();
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), a.drained())
+            .await
+            .expect("A handed off to B")
+    });
+    assert_eq!(a.rooms(), (0, 0));
+    assert_eq!(b.rooms(), (1, 0));
+
+    // 4. Third join hitting C probes stale cached A (404), invalidates cache, scans siblings,
+    // and replays to B (never stale A).
+    let (status, head, _) = http(c.addr, "GET", &format!("/ws?room={code}"), ws_hdrs);
+    assert_eq!(status, 409, "{head}");
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("fly-replay: instance=m-b"),
+        "expected fly-replay to m-b after handoff, got:\n{head}"
+    );
+}
+
 /// Two players through an already-running relay (the deploy image under `docker run`; see
 /// `scripts/stage-deploy.sh --smoke`): create, join, level, ready, start, play to convergence.
 /// `RELAY_EXTERNAL=127.0.0.1:18480 cargo nextest run -p relay --run-ignored only external_relay`

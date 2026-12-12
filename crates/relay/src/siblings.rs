@@ -55,6 +55,21 @@ pub enum Siblings {
     FlyDns { app: String, port: u16 },
 }
 
+/// Default budget for one `POST /internal/adopt` handoff request (connect + body + status).
+pub const ADOPT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Result of attempting to hand off a room to siblings via `POST /internal/adopt`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdoptOutcome {
+    /// A sibling adopted and registered the room before answering `200`.
+    Adopted,
+    /// No sibling was available, or every sibling refused cleanly without adopting.
+    Refused,
+    /// Request bytes were sent to a sibling, then timed out or broke before a status arrived.
+    /// The draining Machine must still delete the room to avoid two owners.
+    Ambiguous,
+}
+
 impl Siblings {
     async fn addrs(&self) -> Vec<SocketAddr> {
         match self {
@@ -76,10 +91,38 @@ impl Siblings {
             }
         }
     }
+
+    /// Posts an exported room payload to the first sibling that accepts `POST /internal/adopt`.
+    /// Never logs `body` (contains seat tokens).
+    pub async fn adopt(&self, code: &str, body: &[u8]) -> AdoptOutcome {
+        self.adopt_with_timeout(code, body, ADOPT_TIMEOUT).await
+    }
+
+    /// Like [`Siblings::adopt`], with an explicit per-sibling timeout.
+    pub async fn adopt_with_timeout(
+        &self,
+        code: &str,
+        body: &[u8],
+        timeout: Duration,
+    ) -> AdoptOutcome {
+        let addrs = self.addrs().await;
+        if addrs.is_empty() {
+            return AdoptOutcome::Refused;
+        }
+        let path = format!("/internal/adopt?room={code}");
+        for addr in addrs {
+            match post_adopt(addr, &path, body, timeout).await {
+                AdoptOutcome::Adopted => return AdoptOutcome::Adopted,
+                AdoptOutcome::Ambiguous => return AdoptOutcome::Ambiguous,
+                AdoptOutcome::Refused => continue,
+            }
+        }
+        AdoptOutcome::Refused
+    }
 }
 
 enum Probe {
-    Owns(String),
+    Owns(String, SocketAddr),
     NotHere,
     Unreachable,
 }
@@ -90,10 +133,18 @@ struct Lookup {
     unreachable: usize,
 }
 
-/// Ownership lookups with a small cache.
+struct CachedOwner {
+    id: String,
+    addr: SocketAddr,
+    at: Instant,
+}
+
+/// Ownership lookups with a small cache. Every cached owner is confirmed with one
+/// `/internal/owns` probe before use so a stale cache cannot replay to a Machine that handed the
+/// room away (tech §4.5).
 pub struct Owners {
     siblings: Siblings,
-    cache: Mutex<BTreeMap<String, (String, Instant)>>,
+    cache: Mutex<BTreeMap<String, CachedOwner>>,
     started_at: Instant,
 }
 
@@ -110,33 +161,51 @@ impl Owners {
         }
     }
 
-    fn cached(&self, code: &str) -> Option<String> {
+    fn cached(&self, code: &str) -> Option<(String, SocketAddr)> {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache
             .get(code)
-            .filter(|(_, at)| at.elapsed() < CACHE_TTL)
-            .map(|(id, _)| id.clone())
+            .filter(|c| c.at.elapsed() < CACHE_TTL)
+            .map(|c| (c.id.clone(), c.addr))
     }
 
-    fn remember(&self, code: &str, id: &str) {
+    fn remember(&self, code: &str, id: &str, addr: SocketAddr) {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.len() >= CACHE_MAX {
-            cache.retain(|_, (_, at)| at.elapsed() < CACHE_TTL);
+            cache.retain(|_, c| c.at.elapsed() < CACHE_TTL);
             if cache.len() >= CACHE_MAX {
                 cache.clear();
             }
         }
-        cache.insert(code.to_string(), (id.to_string(), Instant::now()));
+        cache.insert(
+            code.to_string(),
+            CachedOwner {
+                id: id.to_string(),
+                addr,
+                at: Instant::now(),
+            },
+        );
     }
 
-    /// Single-pass sibling ownership lookup.
+    /// Single-pass sibling ownership lookup. Confirms any cached owner with one targeted
+    /// `/internal/owns` probe before returning it; on 404 or error, invalidates the cache entry
+    /// and scans every sibling.
     async fn find_once(&self, code: &str) -> Lookup {
-        if let Some(id) = self.cached(code) {
-            return Lookup {
-                owner: Some(id),
-                addrs: 0,
-                unreachable: 0,
-            };
+        if let Some((_, addr)) = self.cached(code) {
+            let path = format!("/internal/owns?room={code}");
+            if let Ok(Some((200, body))) = tokio::time::timeout(ASK_TIMEOUT, get(addr, &path)).await
+            {
+                let id = body.trim().to_string();
+                if !id.is_empty() {
+                    self.remember(code, &id, addr);
+                    return Lookup {
+                        owner: Some(id),
+                        addrs: 1,
+                        unreachable: 0,
+                    };
+                }
+            }
+            self.forget(code);
         }
         let addrs = self.siblings.addrs().await;
         let total = addrs.len();
@@ -150,7 +219,7 @@ impl Owners {
                         if id.is_empty() {
                             Probe::Unreachable
                         } else {
-                            Probe::Owns(id)
+                            Probe::Owns(id, addr)
                         }
                     }
                     Ok(Some((404, _))) => Probe::NotHere,
@@ -162,8 +231,8 @@ impl Owners {
         let mut unreachable = 0;
         while let Some(r) = asks.join_next().await {
             match r {
-                Ok(Probe::Owns(id)) => {
-                    found = Some(id);
+                Ok(Probe::Owns(id, addr)) => {
+                    found = Some((id, addr));
                     break;
                 }
                 Ok(Probe::NotHere) => {}
@@ -171,11 +240,12 @@ impl Owners {
             }
         }
         asks.abort_all();
-        if let Some(id) = &found {
-            self.remember(code, id);
-        }
+        let owner = found.map(|(id, addr)| {
+            self.remember(code, &id, addr);
+            id
+        });
         Lookup {
-            owner: found,
+            owner,
             addrs: total,
             unreachable,
         }
@@ -270,6 +340,55 @@ pub async fn get(addr: SocketAddr, path: &str) -> Option<(u16, String)> {
     Some((status, body.to_string()))
 }
 
+/// Minimal HTTP/1.1 `POST` (internal network only) for `/internal/adopt`. Never logs `body`.
+async fn post_adopt(addr: SocketAddr, path: &str, body: &[u8], timeout: Duration) -> AdoptOutcome {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let connect_budget = ASK_TIMEOUT.min(timeout);
+    let Ok(Ok(mut s)) = tokio::time::timeout(connect_budget, TcpStream::connect(addr)).await else {
+        return AdoptOutcome::Refused;
+    };
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let write_res = tokio::time::timeout_at(deadline, async {
+        s.write_all(head.as_bytes()).await?;
+        s.write_all(body).await?;
+        s.flush().await
+    })
+    .await;
+    // Even if writing stopped early (e.g. sibling rejected with 503/413 and closed), try to read
+    // the status line so an explicit refusal is not mistaken for an ambiguous timeout.
+    let status = read_http_status(&mut s, deadline).await;
+    match (write_res, status) {
+        (Ok(Ok(())), Some(200)) => AdoptOutcome::Adopted,
+        (_, Some(code)) if code != 200 => AdoptOutcome::Refused,
+        _ => AdoptOutcome::Ambiguous,
+    }
+}
+
+async fn read_http_status(s: &mut TcpStream, deadline: tokio::time::Instant) -> Option<u16> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 512];
+    loop {
+        if let Some(end) = buf.windows(2).position(|w| w == b"\r\n") {
+            let line = std::str::from_utf8(&buf[..end]).ok()?;
+            return line.split_whitespace().nth(1)?.parse().ok();
+        }
+        if buf.len() > MAX_RESPONSE {
+            return None;
+        }
+        let n = tokio::time::timeout_at(deadline, s.read(&mut chunk))
+            .await
+            .ok()?
+            .ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,5 +481,151 @@ mod tests {
         );
 
         server.abort();
+    }
+
+    /// Starts a tiny mock internal HTTP server answering `/internal/owns` based on `owned`.
+    async fn mock_owns_server(
+        id: &'static str,
+        owned: Arc<std::sync::atomic::AtomicBool>,
+        probes: Arc<AtomicUsize>,
+    ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                probes.fetch_add(1, Ordering::Relaxed);
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf).await;
+                let resp = if owned.load(Ordering::SeqCst) {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{id}",
+                        id.len()
+                    )
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                };
+                let _ = s.write_all(resp.as_bytes()).await;
+            }
+        });
+        (addr, handle)
+    }
+
+    #[tokio::test]
+    async fn cached_owner_is_confirmed_before_use_and_invalidated_on_handoff() {
+        use std::sync::atomic::AtomicBool;
+        let a_owns = Arc::new(AtomicBool::new(true));
+        let b_owns = Arc::new(AtomicBool::new(false));
+        let a_probes = Arc::new(AtomicUsize::new(0));
+        let b_probes = Arc::new(AtomicUsize::new(0));
+        let (a_addr, ha) =
+            mock_owns_server("m-a", Arc::clone(&a_owns), Arc::clone(&a_probes)).await;
+        let (b_addr, hb) =
+            mock_owns_server("m-b", Arc::clone(&b_owns), Arc::clone(&b_probes)).await;
+
+        let owners = Owners::new(Siblings::Static(vec![
+            a_addr.to_string(),
+            b_addr.to_string(),
+        ]));
+
+        // First lookup discovers m-a and caches (m-a, a_addr).
+        assert_eq!(owners.find("ABC234").await.as_deref(), Some("m-a"));
+
+        // Second lookup confirms with ONE targeted probe to A, without probing B.
+        let a_before = a_probes.load(Ordering::Relaxed);
+        let b_before = b_probes.load(Ordering::Relaxed);
+        assert_eq!(owners.find("ABC234").await.as_deref(), Some("m-a"));
+        assert_eq!(a_probes.load(Ordering::Relaxed), a_before + 1);
+        assert_eq!(b_probes.load(Ordering::Relaxed), b_before);
+
+        // Room hands off from A to B. Next lookup probes A (gets 404), invalidates cache,
+        // scans siblings, and returns m-b.
+        a_owns.store(false, Ordering::SeqCst);
+        b_owns.store(true, Ordering::SeqCst);
+        assert_eq!(owners.find("ABC234").await.as_deref(), Some("m-b"));
+
+        ha.abort();
+        hb.abort();
+    }
+
+    #[tokio::test]
+    async fn adopt_distinguishes_accepted_refused_and_ambiguous_timeout() {
+        // Sibling 1: refuses with 503.
+        let l_refuse = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_refuse = l_refuse.local_addr().unwrap();
+        let h_refuse = tokio::spawn(async move {
+            while let Ok((mut s, _)) = l_refuse.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf).await;
+                let _ = s
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        // Sibling 2: accepts with 200.
+        let l_ok = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_ok = l_ok.local_addr().unwrap();
+        let h_ok = tokio::spawn(async move {
+            while let Ok((mut s, _)) = l_ok.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf).await;
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nm-b",
+                    )
+                    .await;
+            }
+        });
+        // Sibling 3: accepts connection and hangs after reading (ambiguous timeout).
+        let l_hang = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_hang = l_hang.local_addr().unwrap();
+        let second_hit = Arc::new(AtomicUsize::new(0));
+        let h_hang = tokio::spawn(async move {
+            while let Ok((mut s, _)) = l_hang.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = s.read(&mut buf).await;
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        });
+        let l_never = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_never = l_never.local_addr().unwrap();
+        let second_hit_bg = Arc::clone(&second_hit);
+        let h_never = tokio::spawn(async move {
+            while let Ok((_s, _)) = l_never.accept().await {
+                second_hit_bg.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+
+        // Refusing sibling is skipped; next sibling adopts.
+        let sibs = Siblings::Static(vec![a_refuse.to_string(), a_ok.to_string()]);
+        assert_eq!(
+            sibs.adopt_with_timeout("ABC234", b"payload", Duration::from_secs(1))
+                .await,
+            AdoptOutcome::Adopted
+        );
+
+        // Only refusing sibling -> Refused.
+        let only_refuse = Siblings::Static(vec![a_refuse.to_string()]);
+        assert_eq!(
+            only_refuse
+                .adopt_with_timeout("ABC234", b"payload", Duration::from_secs(1))
+                .await,
+            AdoptOutcome::Refused
+        );
+
+        // Hang after sending -> Ambiguous, and MUST NOT try a second sibling.
+        let hang_first = Siblings::Static(vec![a_hang.to_string(), a_never.to_string()]);
+        assert_eq!(
+            hang_first
+                .adopt_with_timeout("ABC234", b"payload", Duration::from_millis(150))
+                .await,
+            AdoptOutcome::Ambiguous
+        );
+        assert_eq!(second_hit.load(Ordering::Relaxed), 0);
+
+        h_refuse.abort();
+        h_ok.abort();
+        h_hang.abort();
+        h_never.abort();
     }
 }
