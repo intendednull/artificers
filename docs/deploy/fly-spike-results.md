@@ -63,4 +63,6 @@ started both Machines.
   - The match finished **30 turns, a draw, the same final hash `f150ebe6f99630ba` on both pages**, tick 12732.
     Host reconnects 2, guest 3 (two handoffs plus the scripted mid-match drop). 0 console errors.
 - **Token scan of `flyctl logs`:** the only 32+ hex strings are `sha256:` image digests (6/6).
+- **Autostop back to 0:** at 04:25:01 and 04:25:22 the proxy logged "excess capacity, autostopping" ("0 out of 1
+  machines left running"); both relays logged `drained, exiting`.
 - So deploys no longer end live matches. The `kill_timeout` limit no longer applies while a sibling is running.
