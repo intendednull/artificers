@@ -90,7 +90,9 @@ gallery and may not depend on `ui`.
   is refused at `Hello` instead of failing to decode another player's skin.
 
 **Never in a profile, the file or the cloud object:** the sync key, the relay seat token
-(`runebreak.seat.v1`), device-local settings (§2.4), replays.
+(`runebreak.seat.v1`), device-local settings (§2.4), key bindings (`runebreak.keys.v1`,
+`docs/handoff/seats-and-keys-spec.md` §2), replays. Replays have their own device-local library
+and their own file type (`docs/handoff/replays-and-inspect-spec.md`).
 
 ## 2. The `.runebreak` format (version 1)
 
@@ -193,8 +195,8 @@ entries it does not know and writes them back unchanged. Anything else (a new st
 - **`SyncedSettings`** (in the profile): `master`, `sfx`, `ambience`, `muted`, `colorblind`,
   `outline`, `reduced_flash`.
 - **`DeviceSettings`** (browser storage key `runebreak.device.v1`, never in a profile): `bloom`,
-  `rain`, `film_grain`, `shake`, `scale`, plus the mobile quality tier, pixel-scale cap and layout
-  override.
+  `rain`, `film_grain`, `shake`, `scale`, plus the mobile quality tier, pixel-scale cap, layout
+  override and the three Party Auto-Share toggles (§10.4).
 
 Signing in on a phone must never change how the game looks on a desktop. Neon may move a setting
 between the two lists in §6.
@@ -844,7 +846,9 @@ pub fn import_bundle(local: &Profile, bundle: &[Item], now_ms: u64,
 
 ### 10.3 Short-link API (`Share-3`, built with `Prof-2`)
 
-Same origin, same store client and same review as §7.
+Same origin, same store client and same review as §7. The same endpoint also stores replay
+containers for `#r=` links, validated by the replay rules instead of the bundle rules
+(`docs/handoff/replays-and-inspect-spec.md` §5 and §9).
 
 | Request | Result |
 | :--- | :--- |
