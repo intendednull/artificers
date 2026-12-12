@@ -267,10 +267,151 @@ Capture under `tests/out/mobile/`:
 
 ---
 
-## 7. Technical & Contract Rulings (Fable — Pending)
+## 7. Technical & Contract Rulings (Fable)
 
-*Reserved for Fable (`b08eb958`) to append before PM dispatches `Mob-1` / `Mob-2` / `Mob-3`:*
-1. **`LayoutMode` & Mobile `UiQaId` Contract:** Whether `btn.hud.touch.*` and `panel.mobile.editor_gate` register in `crates/ui/src/ids/registry.rs` (and how UI-2 coverage handles `CompactTouch`-only IDs) vs staying view-only with bridge exposure.
-2. **Non-Active / Background Tab Grace:** Relay disconnect/reconnect grace window when a mobile player briefly switches apps (e.g. sharing a room link or taking a call).
-3. **WebGL Context-Loss Recovery:** `webglcontextlost` listener + clean reload-and-auto-rejoin via existing `brimstroke.seat.v1` `localStorage` token (`CLIP`).
-4. **Mobile Quality & Perf Budgets:** DPR cap, default C3 FX settings (`light`/`rain`/`grain`), texture/memory ceiling, and frame-time target on mobile WebGL2.
+Ruled by Fable (`b08eb958`) on 2026-12-12, with the PM's decisions where this section and §1–§6
+differed. **Where this section disagrees with an earlier one, this section wins**; the differences
+are listed in §7.7. Nothing here changes `SIM_VERSION`, `PROTO_VERSION`, `TickInput`, the log or the
+room handoff format. The long-form version is in `docs/tech-architecture.md` §4.3 and §10.
+
+### 7.1 `LayoutMode` and ids (`crates/ui`)
+
+```rust
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutMode { #[default] Desktop, CompactTouch }
+
+pub struct UiSnapshot { /* … */ #[serde(default)] pub layout: LayoutMode }
+pub enum Role { /* … */ Hold }                         // held, not clicked
+pub enum UiAction { /* … */ Hold { id: QaId, down: bool } }
+pub enum Scope { Both, Desktop, CompactTouch }         // per registered id; default Both
+pub const MIN_TOUCH_TARGET: u32 = 44;                  // CSS px, checked by UI-8 in CompactTouch
+impl HeadlessShell { pub fn set_layout(&mut self, m: LayoutMode); pub fn held(&self) -> u8; } // sim::buttons bits
+pub struct Setup { /* … */ #[serde(default)] pub layout: LayoutMode, #[serde(default)] pub viewport: Option<(u32, u32)> }
+```
+
+- **The model owns the mode; the client only sets it.** `set_layout` is legal at any time, changes
+  visibility only, and releases every hold. It is a shell setter, not a `UiAction`.
+- **Trigger.** Override first: URL `?layout=compact_touch|desktop`, bridge
+  `cmd({"layout": "compact_touch" | "desktop" | null})` (null = auto). Otherwise auto-detect with
+  §1.3's thresholds: `(pointer: coarse) && min(vw, vh) <= 520`, or `vw <= 960 && vh <= 480`, CSS px.
+  `view_state` reports `layout`.
+- **All mobile ids are registered** in `crates/ui/src/ids/registry.rs`; none is view-only.
+
+| Id | Role | Scope |
+| :--- | :--- | :--- |
+| `hold.hud.touch.left`, `hold.hud.touch.right`, `hold.hud.touch.hover` | `Hold` | `CompactTouch` |
+| `btn.hud.touch.pass`, `btn.hud.touch.cancel_cast` | `Button` | `CompactTouch` |
+| `panel.mobile.editor_gate` | panel | `CompactTouch` |
+| ids inside World Canvas and Pixel Wardrobe | as today | `Desktop` |
+| everything else, including Spellforge | as today | `Both` |
+
+- **Holds.** `Hold{down: true}` marks the node `selected` and sets its bit in `held()`; the client
+  ORs `held()` into `LocalInput.buttons`. Holds release on a screen change, an opened modal, blur,
+  and when the pad is disabled off-turn (§3.2). Slide-to-steer is the client sending `down: false`
+  for the pad it left and `down: true` for the one it entered; one finger may hold two pads.
+  There is no `down` hold.
+- **Taps.** `btn.hud.touch.pass` (the two-tap confirm and its 1.8 s timer are model state, driven
+  by `Tick`) and `btn.hud.touch.cancel_cast` (visible while `HudFacts` reports charging) are
+  ordinary `Click` buttons.
+- **Aim** (§3.3 slingshot, §3.4 pinch) is client input on `canvas.hud.world` through `LocalInput`.
+- **UI-2 coverage is per layout against `Scope`:** the desktop run owes `Both + Desktop`, the
+  compact run owes `Both + CompactTouch`. **UI-8** in compact also checks `MIN_TOUCH_TARGET` and the
+  safe-area insets the view reports. **UI-7** (headless equals browser) holds per layout.
+- **Suites.** A–F carry no `layout`, so they run `Desktop` at 1280×720 unchanged. Phone suites live
+  in `tests/ui/mobile/` with `"layout": "compact_touch"`, run at 844×390 and 800×360, and gain a
+  `{"do": "hold", "id": …, "down": true}` step. `scripts/ui-walk.mjs --mobile` loads
+  `?layout=compact_touch`. Real touch gestures (slingshot, pinch, slide-to-steer) are Playwright
+  only; the headless walker covers holds, taps and screens.
+
+### 7.2 Away grace (`proto::RoomCore` policy; no wire change)
+
+- `leave_grace_ms` = 10 s, as today: a connection silent that long is closed and its seats become
+  ownerless.
+- New `RoomConfig.away_grace_ms` = 120 s: only then is an ownerless seat logged as `Ctl::SeatLeft`.
+- If the **active** seat is ownerless and has been gone 10 s, log `Ctl::Forfeit(seat)` for that turn.
+  A seat already away when its turn starts forfeits on the next room tick.
+- Result: at most 10 s of stall per turn for an absent player; they lose turns, then the seat after
+  120 s; back within 120 s, they resume. "Away" is shown from the existing `LobbySeat.owner == None`.
+- **Client half, required:** a relay `net::Session` gives up after 130 s (not 30 s; a frozen tab
+  wakes with that already spent) and, on `visibilitychange → visible`, retries at once with its
+  backoff reset.
+- P2P links cannot reconnect: a phone guest away more than 10 s is out, and a phone host that is
+  backgrounded ends the room. §4.2's hint stands.
+
+### 7.3 Context loss, wake lock, audio
+
+- **Context loss.** Listen for `webglcontextlost` on `#brimstroke`. Show a DOM overlay
+  (`data-qa="overlay.shell.context_lost"`) with one button that calls `location.reload()`; CLIP's
+  `brimstroke.seat.v1` path rejoins. If the page becomes visible with the context already lost,
+  reload automatically, at most once per 30 s (timestamp in `sessionStorage`). Nothing is saved at
+  loss time: the token is stored at `Welcome`. Local and P2P matches do not survive a reload, and
+  the overlay says so when not on relay.
+- **Test:** Playwright loses the context mid relay match
+  (`canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`), taps the
+  overlay, and the match ends with an identical hash trail (extends CLIP's reload e2e).
+- **Wake lock.** `navigator.wakeLock.request('screen')` in a lobby room and in a match; re-request on
+  `visible`; release on leaving. Feature-detect; fail silently.
+- **Audio.** §1.2, plus `pointerup` and `click` in the gesture list.
+
+### 7.4 Keyboard bar (§4.1)
+
+§4.1's visible `#brimstroke-kb-bar` is the design. Technical requirements on top of it:
+
+- The view publishes the rectangles of visible `Role::TextInput` nodes each layout. A capture-phase
+  `pointerup` listener hit-tests them **in JS** and focuses the `<input>` inside the gesture. Bevy
+  sees the touch a frame later, which is too late for iOS.
+- **It triggers on touch pointers in either layout**, not only in `CompactTouch`: an iPad is
+  `Desktop` by §1.3 and still has no physical keyboard.
+- DOM `input` events queue `{id, text}`; Rust drains the queue each frame into `UiAction::Type`.
+  CLIP's `paste` listener ignores events whose target is the bar.
+- Viewport meta gets `interactive-widget=overlays-content` so the canvas does not resize under the
+  keyboard on Android.
+- JS holds no game state. These shell elements (portrait gate, keyboard bar, context-lost overlay)
+  stay out of the `UiQaId` registry and are asserted by DOM selector.
+
+### 7.5 Track boundaries (replaces §6)
+
+The PM lands one contract commit first: the `ui` items in §7.1 as stubs, an empty
+`client::pointer::Pointer` resource, `shell` and `lifecycle` plugin stubs in `main.rs`, `web-sys`
+features, `RoomConfig.away_grace_ms`. After it the tracks share no file.
+
+| Track | Owns | Must not touch |
+| :--- | :--- | :--- |
+| **Mob-1** Touch & Shell | `web/index.html`; new `client/src/{pointer.rs, shell.rs, shell.js}` (keyboard bar, portrait gate, layout detection, safe area, `navigator.share`); `client/src/{input.rs, camera.rs, juice.rs, p2p_link.rs}` and `ui_view/input.rs` (mouse → `Pointer`, touch roles, slingshot, pinch, sending `Hold`, OR-ing `held()`); `audio.js` gesture list | `crates/ui`, `ui_view/{core,layout,view,theme,mod}.rs` |
+| **Mob-2** Layout & Controls | `crates/ui/**`; `ui_view/{core,layout,view,theme,mod}.rs`; `tests/ui/mobile/**`; `scripts/ui-walk.mjs`; UA spec ids; the §5.2 screenshots | `client/src/input.rs`, `ui_view/input.rs`, `web/` |
+| **Mob-3** Lifecycle & Perf | `proto/src/room.rs` and its tests; `net/src/session.rs`; `relay` config; new `client/src/{lifecycle.rs, lifecycle.js}` (context loss, wake lock, visibility, quality tier, perf readout); `client/src/{play.rs, seat_storage.rs, post.rs, config.rs}` | everything above |
+
+Mob-1 and Mob-3 start at once. Mob-2's model work starts at once; its Playwright steps that need
+Mob-1's DOM (portrait gate, keyboard bar, real touch) run after Mob-1 merges.
+
+**Touch ownership (§3.1) in contract terms:** each touch is hit-tested on its own. A touch on a
+`Hold` node is a hold; a touch on a button is a click; the first touch on open `canvas.hud.world`
+is the aim pointer; a second one there turns both into pinch.
+
+### 7.6 Perf and size (Mob-3)
+
+No phone has run the game yet, so these are guardrails and a way to get numbers, not budgets met.
+
+1. **`?perf=1` on-screen readout first:** fps, frame CPU ms, max tick ms, wasm memory bytes. It is
+   how the operator reports from a real phone.
+2. **Frame time:** aim for 60 fps, accept 30. Start at full quality; if the average frame time over
+   the first seconds of a match is above 20 ms, switch to `light=0` and remember it in
+   `localStorage`. `?fx=` and `?light=` still override. A Settings toggle is a follow-up (it needs
+   a `UiQaId`).
+3. **Backing store:** cap the device-pixel scale at 2 in `CompactTouch` (`?dpr=` overrides); measure
+   before and after with item 1.
+4. **Memory:** no ceiling is set until item 1 has produced numbers on an iPhone and an Android
+   phone. Mob-3 records them in its handoff with the device and browser versions.
+5. **Size:** CI fails if the brotli wasm exceeds a budget set just above the current build. Try a
+   build without Bevy's `ui_picking` (the view hit-tests its own rects); whether anything needs it
+   is unverified. One `twiggy top` in the handoff.
+
+### 7.7 Where this section overrides §1–§6
+
+| Earlier text | Now |
+| :--- | :--- |
+| §1.3, §5.1: `?mobile=1`, `?mobile=0`, `cmd({layout_mode: …})` | `?layout=compact_touch\|desktop`, `cmd({"layout": …})` |
+| §3.2, §3.7, §5.1: `btn.hud.touch.left\|right\|hover` | `hold.hud.touch.left\|right\|hover`, `Role::Hold`, driven by `Hold` |
+| §4.1: file `mobile_input.rs`; bar shown only in `CompactTouch` | `shell.rs` + `shell.js`; shown for touch pointers in either layout |
+| §6 track split | §7.5 |
