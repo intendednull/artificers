@@ -9,13 +9,41 @@
 //! `crypto.getRandomValues` in a tab, fixed values in tests), which become a seat token or a
 //! match seed when the message needs one. The same calls produce the same outputs.
 
+use serde::{Deserialize, Serialize};
 use sim::{MatchMode, SeatId, Spellbook, TeamId, TombstoneMask, UtilityId, WandRef};
 
 use crate::{
     BlobHash, BotKind, ClientMsg, ConnId, Ctl, ErrorCode, LevelAck, LobbyOp, LobbySeat, LobbyState,
     LogEntry, MAX_SEATS, MAX_SPECTATORS, MatchStart, PROTO_VERSION, Role, RoomCode, SeatKind,
-    SeatStart, SeatToken, Seq, ServerMsg, Turn, TurnHash, decode_client,
+    SeatStart, SeatToken, Seq, ServerMsg, Turn, TurnHash, decode, decode_client, encode,
 };
+
+/// Handoff wire format version carried in [`RoomCore::export`] alongside [`PROTO_VERSION`].
+pub const HANDOFF_VERSION: u16 = 1;
+/// Fixed magic prefix of [`RoomCore::export`] payloads.
+const HANDOFF_MAGIC: [u8; 4] = *b"SPHO";
+/// Header length: magic (4) + handoff version (2) + proto version (2).
+const HANDOFF_HEADER_LEN: usize = 8;
+
+/// Why [`RoomCore::import`] refused a handoff payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportError {
+    /// Handoff format version, [`PROTO_VERSION`], or `sim_id` does not match this build.
+    VersionMismatch,
+    /// Truncated, wrong magic, trailing bytes, or inconsistent room state.
+    Malformed,
+}
+
+impl std::fmt::Display for ImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ImportError::VersionMismatch => f.write_str("room handoff version mismatch"),
+            ImportError::Malformed => f.write_str("malformed room handoff payload"),
+        }
+    }
+}
+
+impl std::error::Error for ImportError {}
 
 /// Largest single blob (a level or skin) a room stores.
 pub const MAX_BLOB_BYTES: usize = 1 << 20;
@@ -244,6 +272,202 @@ impl RoomCore {
             Phase::Playing(p) => p.deadline,
             _ => None,
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Handoff (tech §4.5)
+
+    /// Serialises the whole room (lobby, seats with their tokens, config, log, blobs, turn and
+    /// hash state) without connections and with deadlines stored as time remaining from `now`.
+    ///
+    /// **Security:** the returned bytes contain seat tokens. Never log them or send them outside
+    /// the private relay network.
+    pub fn export(&self, now: u64) -> Vec<u8> {
+        let seats = self
+            .seats
+            .iter()
+            .map(|seat| {
+                let mut s = seat.s.clone();
+                s.owner = None;
+                HandoffSeat {
+                    s,
+                    token: seat.token.clone(),
+                    out: seat.out,
+                }
+            })
+            .collect();
+        let phase = match &self.phase {
+            Phase::Lobby => HandoffPhase::Lobby,
+            Phase::Playing(p) => HandoffPhase::Playing {
+                turn: p.turn,
+                active: p.active,
+                deadline_remaining_ms: p.deadline.map(|d| d.saturating_sub(now)),
+                forfeited: p.forfeited,
+                ticks: p.ticks,
+                hashes: p.hashes.clone(),
+                canon: p.canon.clone(),
+            },
+            Phase::Over => HandoffPhase::Over,
+            Phase::Desynced(t) => HandoffPhase::Desynced(*t),
+        };
+        let body = HandoffBody {
+            room: self.cfg.room.clone(),
+            sim_id: self.cfg.sim_id,
+            seats,
+            config: self.config.clone(),
+            level: self.level,
+            admin: self.admin,
+            llm_think_s: self.llm_think_s,
+            phase,
+            log: self.log.clone(),
+            blobs: self.blobs.clone(),
+        };
+        let encoded = encode(&body);
+        let mut out = Vec::with_capacity(HANDOFF_HEADER_LEN + encoded.len());
+        out.extend_from_slice(&HANDOFF_MAGIC);
+        out.extend_from_slice(&HANDOFF_VERSION.to_le_bytes());
+        out.extend_from_slice(&PROTO_VERSION.to_le_bytes());
+        out.extend_from_slice(&encoded);
+        out
+    }
+
+    /// Rebuilds a room from [`RoomCore::export`] bytes at `now` (tech §4.5). Every seat starts
+    /// unowned, and both the leave grace and any active turn deadline restart from `now`.
+    /// Refuses payloads with a different [`HANDOFF_VERSION`] or [`PROTO_VERSION`], or malformed
+    /// state. Never panics.
+    pub fn import(mut cfg: RoomConfig, bytes: &[u8], now: u64) -> Result<RoomCore, ImportError> {
+        if bytes.len() < HANDOFF_HEADER_LEN || bytes[..4] != HANDOFF_MAGIC {
+            return Err(ImportError::Malformed);
+        }
+        let handoff_version = u16::from_le_bytes([bytes[4], bytes[5]]);
+        let proto_version = u16::from_le_bytes([bytes[6], bytes[7]]);
+        if handoff_version != HANDOFF_VERSION || proto_version != PROTO_VERSION {
+            return Err(ImportError::VersionMismatch);
+        }
+        let body: HandoffBody =
+            decode(&bytes[HANDOFF_HEADER_LEN..]).map_err(|_| ImportError::Malformed)?;
+        if body.room != cfg.room {
+            return Err(ImportError::Malformed);
+        }
+        if let (Some(expected), Some(actual)) = (cfg.sim_id, body.sim_id)
+            && expected != actual
+        {
+            return Err(ImportError::VersionMismatch);
+        }
+        cfg.sim_id = body.sim_id.or(cfg.sim_id);
+
+        if body.seats.len() > usize::from(MAX_SEATS) {
+            return Err(ImportError::Malformed);
+        }
+        for seat in &body.seats {
+            if !valid_name(&seat.s.name) || seat.s.team.0 >= MAX_SEATS {
+                return Err(ImportError::Malformed);
+            }
+        }
+        if body.seats.is_empty() {
+            if body.admin != SeatId(0) {
+                return Err(ImportError::Malformed);
+            }
+        } else if usize::from(body.admin.0) >= body.seats.len() {
+            return Err(ImportError::Malformed);
+        }
+        if u32::try_from(body.log.len()).is_err() {
+            return Err(ImportError::Malformed);
+        }
+
+        let mut total_blob_bytes = 0usize;
+        for (i, (hash, blob)) in body.blobs.iter().enumerate() {
+            if blob.len() > MAX_BLOB_BYTES {
+                return Err(ImportError::Malformed);
+            }
+            total_blob_bytes = total_blob_bytes
+                .checked_add(blob.len())
+                .ok_or(ImportError::Malformed)?;
+            if total_blob_bytes > MAX_ROOM_BLOB_BYTES || BlobHash::of(blob) != *hash {
+                return Err(ImportError::Malformed);
+            }
+            if i > 0 && body.blobs[i - 1].0 >= *hash {
+                return Err(ImportError::Malformed);
+            }
+        }
+
+        let phase = match body.phase {
+            HandoffPhase::Lobby => Phase::Lobby,
+            HandoffPhase::Playing {
+                turn,
+                active,
+                deadline_remaining_ms,
+                forfeited,
+                ticks,
+                hashes,
+                canon,
+            } => {
+                if body.seats.is_empty()
+                    || usize::from(active.0) >= body.seats.len()
+                    || body.log.is_empty()
+                    || canon.len() > HASH_TURNS_KEPT as usize
+                    || hashes.len() > usize::from(MAX_SEATS)
+                {
+                    return Err(ImportError::Malformed);
+                }
+                for (i, (tok, _)) in hashes.iter().enumerate() {
+                    if hashes[..i].iter().any(|(prev, _)| prev == tok) {
+                        return Err(ImportError::Malformed);
+                    }
+                }
+                let deadline = if forfeited {
+                    None
+                } else {
+                    deadline_remaining_ms.map(|rem| now.saturating_add(rem))
+                };
+                Phase::Playing(Play {
+                    turn,
+                    active,
+                    deadline,
+                    forfeited,
+                    ticks,
+                    hashes,
+                    checks: Vec::new(),
+                    canon,
+                    early: Vec::new(),
+                })
+            }
+            HandoffPhase::Over => Phase::Over,
+            HandoffPhase::Desynced(t) => Phase::Desynced(t),
+        };
+
+        let playing = matches!(phase, Phase::Playing(_));
+        let seats = body
+            .seats
+            .into_iter()
+            .map(|mut seat| {
+                seat.s.owner = None;
+                Seat {
+                    s: seat.s,
+                    token: seat.token,
+                    gone_since: (!seat.out && playing).then_some(now),
+                    out: seat.out,
+                }
+            })
+            .collect();
+
+        let max_think = cfg.llm_think_max_s.max(crate::MIN_LLM_THINK_S);
+        let llm_think_s = body.llm_think_s.clamp(crate::MIN_LLM_THINK_S, max_think);
+
+        Ok(RoomCore {
+            cfg,
+            conns: Vec::new(),
+            seats,
+            config: body.config,
+            level: body.level,
+            admin: body.admin,
+            llm_think_s,
+            phase,
+            log: body.log,
+            blobs: body.blobs,
+            uploads: Vec::new(),
+            desyncs: Vec::new(),
+        })
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1315,6 +1539,43 @@ fn send_blob(out: &mut Vec<Out>, to: ConnId, hash: BlobHash, bytes: &[u8]) {
         ));
         offset += chunk.len();
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct HandoffSeat {
+    s: LobbySeat,
+    token: Option<SeatToken>,
+    out: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+enum HandoffPhase {
+    Lobby,
+    Playing {
+        turn: Turn,
+        active: SeatId,
+        deadline_remaining_ms: Option<u64>,
+        forfeited: bool,
+        ticks: u32,
+        hashes: Vec<(SeatToken, TurnHash)>,
+        canon: Vec<TurnHash>,
+    },
+    Over,
+    Desynced(Turn),
+}
+
+#[derive(Serialize, Deserialize)]
+struct HandoffBody {
+    room: RoomCode,
+    sim_id: Option<u64>,
+    seats: Vec<HandoffSeat>,
+    config: sim::MatchConfig,
+    level: Option<BlobHash>,
+    admin: SeatId,
+    llm_think_s: u16,
+    phase: HandoffPhase,
+    log: Vec<LogEntry>,
+    blobs: Vec<(BlobHash, Vec<u8>)>,
 }
 
 #[cfg(test)]

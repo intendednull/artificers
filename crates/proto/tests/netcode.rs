@@ -5,9 +5,10 @@ use std::collections::VecDeque;
 
 use proto::testkit::{FakeRules, FakeSim, Gen};
 use proto::{
-    BlobHash, ClientMsg, ConnId, Ctl, ErrorCode, LevelAck, LobbyOp, LobbyState, Lockstep,
-    LockstepSim, LogEntry, Out, PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind,
-    RoomPhase, SeatToken, ServerMsg, Turn, decode_client, decode_server, encode,
+    BlobHash, ClientMsg, ConnId, Ctl, ErrorCode, HANDOFF_VERSION, ImportError, LevelAck, LobbyOp,
+    LobbyState, Lockstep, LockstepSim, LogEntry, Out, PROTO_VERSION, Role, RoomCode, RoomConfig,
+    RoomCore, RoomKind, RoomPhase, SeatToken, ServerMsg, Turn, decode_client, decode_server,
+    encode,
 };
 use sim::{Needs, Outcome, SeatId, TeamId};
 
@@ -1415,5 +1416,345 @@ fn llm_turn_deadline_uses_llm_think() {
         da >= a.now + 100_000 && da <= a.now + human_slack + 100_000,
         "{da} {}",
         a.now
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Room handoff: RoomCore::export / RoomCore::import (tech §4.5)
+
+/// Lobby export/import preserves seats, tokens (including admin bots and unclaimed LLM claim
+/// tokens), blobs, config and llm_think_s; clears all owners; reconnected clients resume and
+/// start the match normally.
+#[test]
+fn handoff_lobby_round_trip_preserves_state_and_resumes() {
+    let mut net = Net::new(71);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::Tactical));
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::LlmHarness));
+    net.lobby_op(0, LobbyOp::SetLlmThink(240));
+    let (_, claim) = net.clients[0].claims[0].clone();
+
+    let level_bytes = vec![0x5Au8; 70_000];
+    let level_hash = BlobHash::of(&level_bytes);
+    for (i, chunk) in level_bytes.chunks(proto::room::BLOB_CHUNK).enumerate() {
+        net.send(
+            0,
+            ClientMsg::Blob {
+                hash: level_hash,
+                offset: (i * proto::room::BLOB_CHUNK) as u32,
+                bytes: chunk.to_vec(),
+            },
+        );
+    }
+    net.lobby_op(0, LobbyOp::SetLevel(level_hash));
+    net.lobby_op(0, LobbyOp::BlobOk(level_hash));
+    net.lobby_op(1, LobbyOp::BlobOk(level_hash));
+    net.lobby_op(0, LobbyOp::SetReady(true));
+    net.settle();
+
+    let before = net.room.lobby();
+    let exported = net.room.export(net.now);
+
+    // Import on a fresh host with a completely different monotonic clock.
+    let imported = RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &exported, 42)
+        .expect("import lobby");
+    assert!(imported.is_empty());
+    assert_eq!(imported.phase(), RoomPhase::Lobby);
+    let after = imported.lobby();
+    assert_eq!(after.room, before.room);
+    assert_eq!(after.config, before.config);
+    assert_eq!(after.level, Some(level_hash));
+    assert_eq!(after.admin, before.admin);
+    assert_eq!(after.llm_think_s, 240);
+    assert_eq!(after.seats.len(), 4);
+    for (a, b) in after.seats.iter().zip(&before.seats) {
+        assert_eq!(a.owner, None);
+        assert_eq!(a.name, b.name);
+        assert_eq!(a.team, b.team);
+        assert_eq!(a.kind, b.kind);
+        assert_eq!(a.ready, b.ready);
+        assert_eq!(a.level_ack, b.level_ack);
+    }
+
+    // Move the room onto the new host; Ada & Bo reconnect by token, LLM claims with its token.
+    net.room = imported;
+    net.now = 42;
+    net.clients[0].claims.clear();
+    for i in [1, 0] {
+        // Non-admin reconnects first: admin stays Ada (seat 0).
+        let c = &mut net.clients[i];
+        c.connected = true;
+        c.inbox.clear();
+        c.outbox.clear();
+        c.conn = ConnId(net.next_conn);
+        net.next_conn += 1;
+        let msg = hello(&c.name.clone(), c.role, c.token.clone(), None);
+        net.send(i, msg);
+    }
+    net.settle();
+    assert_eq!(net.room.lobby().admin, SeatId(0));
+    // Admin reclaimed her human seat + Tactical bot seat and re-received the LLM claim token.
+    assert_eq!(net.clients[0].owned(), vec![SeatId(0), SeatId(2)]);
+    assert_eq!(net.clients[0].claims, vec![(SeatId(3), claim.clone())]);
+    // LLM client claims the slot, acks the level (which was forwarded from imported blobs), readies.
+    let llm = net.join_with("Claude", Role::Player, Some(claim));
+    net.lobby_op(llm, LobbyOp::BlobOk(level_hash));
+    net.lobby_op(llm, LobbyOp::SetReady(true));
+    net.lobby_op(1, LobbyOp::SetReady(true));
+    net.lobby_op(0, LobbyOp::Start);
+    assert!(matches!(net.room.phase(), RoomPhase::Playing { .. }));
+}
+
+/// Mid-match export/import stores the turn deadline as time remaining, restarts both the leave
+/// grace and turn deadline from the new `now`, preserves log/hashes/canon, and lets reconnected
+/// clients finish the match with identical trails.
+#[test]
+fn handoff_playing_restarts_deadlines_and_finishes_match() {
+    let mut net = Net::new(88);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.join("Eve", Role::Spectator);
+    net.start();
+
+    // Advance into turn 2 so canon, log and turn state are non-trivial.
+    let mut steps = 0;
+    while !matches!(net.room.phase(), RoomPhase::Playing { turn, .. } if turn >= 2) {
+        net.step();
+        steps += 1;
+        assert!(steps < 200_000, "match never reached turn 2");
+    }
+    net.settle();
+
+    // Export at a high monotonic timestamp on the old Machine.
+    net.now = 90_000;
+    let old_deadline = net.room.deadline().expect("active turn deadline");
+    // Give ourselves a known remaining budget by stepping if needed.
+    let export_now = old_deadline.saturating_sub(12_345);
+    let expected_remaining = old_deadline.saturating_sub(export_now);
+    let old_phase = net.room.phase();
+    let old_log = net.room.log().to_vec();
+    let bytes = net.room.export(export_now);
+
+    // Import on a fresh Machine whose clock is only at 500 ms.
+    let import_now = 500;
+    let cfg = RoomConfig::new(room_code(), RoomKind::Relay);
+    let grace = cfg.leave_grace_ms;
+    let imported = RoomCore::import(cfg, &bytes, import_now).expect("import playing");
+    assert!(imported.is_empty());
+    assert_eq!(imported.phase(), old_phase);
+    assert_eq!(imported.log(), old_log.as_slice());
+    assert_eq!(imported.deadline(), Some(import_now + expected_remaining));
+    assert!(imported.lobby().seats.iter().all(|s| s.owner.is_none()));
+
+    // Verify leave grace restarted at `import_now`: 1 ms before grace expires, no SeatLeft;
+    // at `import_now + grace`, seats that never reconnected leave.
+    let mut grace_check = imported.clone();
+    assert!(grace_check.tick(import_now + grace - 1).is_empty());
+    let outs = grace_check.tick(import_now + grace);
+    assert!(outs.is_empty()); // no conns to broadcast to, but log records SeatLeft for both seats
+    let left_count = grace_check
+        .log()
+        .iter()
+        .skip(old_log.len())
+        .filter(|e| matches!(e, LogEntry::Ctl(Ctl::SeatLeft(_))))
+        .count();
+    assert_eq!(left_count, 2);
+
+    // Swap in the imported room and reconnect all three clients via the ordinary resume path.
+    net.room = imported;
+    net.now = import_now + 200;
+    for i in 0..net.clients.len() {
+        let c = &mut net.clients[i];
+        c.connected = true;
+        c.inbox.clear();
+        c.outbox.clear();
+        c.conn = ConnId(net.next_conn);
+        net.next_conn += 1;
+        let ls = c.ls.as_mut().unwrap();
+        ls.resync();
+        let resume = Some(ls.next_seq() - 1);
+        let msg = hello(&c.name.clone(), c.role, c.token.clone(), resume);
+        net.send(i, msg);
+    }
+    net.settle();
+
+    // Finish the match and confirm all clients converge with identical trails and zero desyncs.
+    let mut steps = 0;
+    while !net.done() {
+        net.step();
+        steps += 1;
+        assert!(steps < 500_000, "match never finished after handoff");
+    }
+    net.settle();
+    for c in &mut net.clients {
+        c.frame();
+    }
+    assert_eq!(net.room.phase(), RoomPhase::Over);
+    assert!(net.room.desyncs().is_empty());
+    let l0 = net.clients[0].ls.as_ref().unwrap();
+    assert!(l0.outcome().is_some());
+    for c in &net.clients[1..] {
+        let l = c.ls.as_ref().unwrap();
+        assert_eq!(l.outcome(), l0.outcome());
+        assert_eq!(l.hash_trail(), l0.hash_trail());
+    }
+}
+
+/// Export/import refuses version mismatches (handoff version, PROTO_VERSION, sim_id), wrong room
+/// code, corrupt blobs, truncation, trailing bytes, and arbitrary fuzz bytes without panicking.
+#[test]
+fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
+    // PROTO_VERSION must stay unchanged by handoff.
+    assert_eq!(PROTO_VERSION, 2);
+    assert_eq!(HANDOFF_VERSION, 1);
+
+    let mut net = Net::new(19);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.start();
+    let valid = net.room.export(net.now);
+
+    // Wrong handoff version -> VersionMismatch.
+    let mut bad_hv = valid.clone();
+    bad_hv[4..6].copy_from_slice(&(HANDOFF_VERSION + 1).to_le_bytes());
+    assert_eq!(
+        RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &bad_hv, 0).unwrap_err(),
+        ImportError::VersionMismatch
+    );
+
+    // Wrong PROTO_VERSION -> VersionMismatch.
+    let mut bad_pv = valid.clone();
+    bad_pv[6..8].copy_from_slice(&(PROTO_VERSION + 1).to_le_bytes());
+    assert_eq!(
+        RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &bad_pv, 0).unwrap_err(),
+        ImportError::VersionMismatch
+    );
+
+    // Mismatched sim_id -> VersionMismatch.
+    let mut wrong_sim = RoomConfig::new(room_code(), RoomKind::Relay);
+    wrong_sim.sim_id = Some(SIM_ID ^ 1);
+    assert_eq!(
+        RoomCore::import(wrong_sim, &valid, 0).unwrap_err(),
+        ImportError::VersionMismatch
+    );
+
+    // Wrong room code -> Malformed.
+    assert_eq!(
+        RoomCore::import(
+            RoomConfig::new(RoomCode("ZZZZZZ".into()), RoomKind::Relay),
+            &valid,
+            0
+        )
+        .unwrap_err(),
+        ImportError::Malformed
+    );
+
+    // Bad magic, truncated, trailing bytes -> Malformed.
+    let mut bad_magic = valid.clone();
+    bad_magic[0] ^= 0xff;
+    assert_eq!(
+        RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &bad_magic, 0).unwrap_err(),
+        ImportError::Malformed
+    );
+    assert_eq!(
+        RoomCore::import(
+            RoomConfig::new(room_code(), RoomKind::Relay),
+            &valid[..valid.len() - 1],
+            0
+        )
+        .unwrap_err(),
+        ImportError::Malformed
+    );
+    let mut trailing = valid.clone();
+    trailing.push(0);
+    assert_eq!(
+        RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &trailing, 0).unwrap_err(),
+        ImportError::Malformed
+    );
+
+    // Random and mutated inputs never panic.
+    let mut g = Gen(12345);
+    for _ in 0..200 {
+        let len = g.below(128) as usize;
+        let junk: Vec<u8> = (0..len).map(|_| g.next_u64() as u8).collect();
+        let _ = RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &junk, 0);
+        let mut mutated = valid.clone();
+        let at = g.below(mutated.len() as u64) as usize;
+        mutated[at] ^= 1 << g.below(8);
+        let _ = RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &mutated, 0);
+    }
+}
+
+/// Partial `TurnHash` votes and recent canonical turn hashes survive export/import.
+#[test]
+fn handoff_preserves_partial_hash_votes_and_canon_desync_check() {
+    let mut net = Net::new(44);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.join("Cy", Role::Player);
+    net.start();
+
+    // Advance past turn 0 so turn 0 is in `canon`.
+    let mut steps = 0;
+    while !matches!(net.room.phase(), RoomPhase::Playing { turn, .. } if turn >= 1) {
+        net.step();
+        steps += 1;
+        assert!(steps < 200_000);
+    }
+    net.settle();
+    let RoomPhase::Playing { turn: cur_turn, .. } = net.room.phase() else {
+        panic!("expected playing");
+    };
+    let turn0_hash = net.clients[0].ls.as_ref().unwrap().hash_trail()[0];
+
+    // Record one vote for `cur_turn` from Ada before export (1 of 3 -> no quorum yet).
+    let vote = proto::TurnHash {
+        turn: cur_turn,
+        tick: 999,
+        hash: 0xDEAD_BEEF,
+        next_seat: Some(SeatId(1)),
+    };
+    net.send(0, ClientMsg::TurnHash(vote));
+    assert!(matches!(net.room.phase(), RoomPhase::Playing { turn, .. } if turn == cur_turn));
+
+    let bytes = net.room.export(net.now);
+    let mut imported =
+        RoomCore::import(RoomConfig::new(room_code(), RoomKind::Relay), &bytes, 1000)
+            .expect("import");
+    let mut next_conn = 50u16;
+    let mut reconn = |i: usize, room: &mut RoomCore| -> ConnId {
+        let id = ConnId(next_conn);
+        next_conn += 1;
+        let c = &net.clients[i];
+        let _ = room.handle(
+            1000,
+            id,
+            hello(&c.name, c.role, c.token.clone(), Some(0)),
+            [0u8; 16],
+        );
+        id
+    };
+    let _c0 = reconn(0, &mut imported);
+    let c1 = reconn(1, &mut imported);
+    let c2 = reconn(2, &mut imported);
+
+    // Late dissenting hash for turn 0 (in `canon`) from Cy still triggers Desync.
+    let mut wrong_turn0 = turn0_hash;
+    wrong_turn0.hash ^= 1;
+    let outs = imported.handle(1010, c2, ClientMsg::TurnHash(wrong_turn0), [0u8; 16]);
+    assert!(
+        outs.iter()
+            .any(|o| matches!(o, Out::Send(c, ServerMsg::Desync { turn: 0 }) if *c == c2))
+    );
+
+    // Bo's matching vote combines with Ada's pre-handoff vote (2 of 2 remaining) -> quorum!
+    let _ = imported.handle(1020, c1, ClientMsg::TurnHash(vote), [0u8; 16]);
+    assert_eq!(
+        imported.phase(),
+        RoomPhase::Playing {
+            turn: cur_turn + 1,
+            active: SeatId(1),
+        }
     );
 }
