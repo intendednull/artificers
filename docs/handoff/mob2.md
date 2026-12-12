@@ -142,3 +142,17 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from flake).
    - Suites A–F + F (real): all 7 pass
    - `UI-2 coverage (browser, real input): visible 337/337 registered ids (100%), activated 236/236 actionable (100%), 29 exempt`
    - `UI-8 layout findings at 1920x1080: 0` · `UI-10 console errors: 0`
+
+## Integration with Mob-1 and Mob-3 (Mob-2b, merged as 1a77c67)
+- **One safe-area source:** `SafeAreaInsets` lives in `crates/client/src/shell.rs` (fed by Mob-1's DOM probe) and is
+  re-exported by `ui_view`; the duplicate `TextInputRects` is gone. `shell::web::publish_targets` reads `ui_view`
+  bounds filtered through `HitList::at` (topmost hit). `shell.js` accepts a `cmd({ safe_area })` override.
+- **Mob-3's Host-P2P warning** (`lifecycle::p2p_compact_warning(layout)`) shows in compact `modal.lobby_create`,
+  `modal.p2p_host` and `modal.p2p_join`.
+- **Mob-1 checks un-pended** in `scripts/ui-walk.mjs --mobile`: real `Input.dispatchTouchEvent`, portrait gate
+  (390×844 → landscape), `#brimstroke-kb-bar` code-input sync, live Quick Duel hold-move, slingshot cancel/cast,
+  2-finger pinch ("Mobile DOM & Multi-Touch Real Checks").
+- **Gate on the merged tree (local):** CI all green; walk A–F 337/337; `--mobile` 844×390 and 800×360 255/255 with
+  the real checks; `--relay`; `--e2e` (WS drop + 60 s away + context-loss reload, identical hash); `--p2p` (real
+  clipboard, identical hash). 0 layout findings and 0 console errors everywhere. Neon STRONG VISUAL GO on the 5
+  integration frames.
