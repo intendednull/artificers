@@ -97,9 +97,9 @@ pub const MISC: Region = r("misc", [1.0, 90.0, 60.0, -1.0], Flow::Wrap, false);
 const TITLE: ScreenLayout = ScreenLayout {
     regions: &[
         r("brand", [6.0, 8.0, 40.0, -1.0], Flow::Column, false),
-        r("rail", [6.0, 26.0, 24.0, -1.0], Flow::Column, true),
-        r("corner", [66.0, 86.0, 32.0, -1.0], Flow::Row, false),
-        r("topright", [86.0, 2.0, 12.0, -1.0], Flow::Row, false),
+        r("rail", [6.0, 26.0, 29.0, -1.0], Flow::Column, true),
+        r("corner", [66.0, 89.0, 32.0, -1.0], Flow::Row, false),
+        r("topright", [74.0, 2.0, 24.0, -1.0], Flow::Row, false),
     ],
     rules: &[
         p("btn.title.quick_duel", "rail"),
@@ -109,8 +109,8 @@ const TITLE: ScreenLayout = ScreenLayout {
         p("btn.title.world_canvas", "rail"),
         p("btn.title.wardrobe", "rail"),
         p("btn.title.sandbox", "rail"),
-        p("btn.title.settings", "rail"),
         p("badge.title.", "corner"),
+        p("btn.title.settings", "topright"),
         p("btn.global.mute", "topright"),
     ],
     header: Some(("brand", 48.0)),
@@ -120,10 +120,10 @@ const TITLE: ScreenLayout = ScreenLayout {
 const LOBBY: ScreenLayout = ScreenLayout {
     regions: &[
         r("top", [2.0, 2.0, 96.0, -1.0], Flow::Wrap, true),
-        r("players", [2.0, 14.0, 60.0, -1.0], Flow::Column, true),
-        r("settings", [64.0, 14.0, 34.0, -1.0], Flow::Column, true),
-        r("bottom", [2.0, 84.0, 96.0, -1.0], Flow::Row, true),
-        r("errors", [2.0, 76.0, 60.0, -1.0], Flow::Column, false),
+        r("players", [2.0, 12.0, 60.0, -1.0], Flow::Column, true),
+        r("settings", [64.0, 12.0, 34.0, -1.0], Flow::Column, true),
+        r("bottom", [2.0, 85.0, 96.0, -1.0], Flow::Row, true),
+        r("errors", [2.0, 77.0, 60.0, -1.0], Flow::Column, false),
     ],
     rules: &[
         p("badge.lobby.room_code", "top"),
@@ -154,7 +154,7 @@ const LOBBY: ScreenLayout = ScreenLayout {
         p("btn.lobby.leave", "bottom"),
         p("err.lobby.", "errors"),
     ],
-    header: Some(("top", 36.0)),
+    header: Some(("top", 24.0)),
     backdrop: Backdrop::Slate,
 };
 
@@ -268,22 +268,23 @@ pub const QA_ONLY: &[&str] = &[
 const HUD: ScreenLayout = ScreenLayout {
     regions: &[
         r("world", [0.0, 0.0, 100.0, 100.0], Flow::Column, false),
-        rc("top", [22.0, 1.0, 56.0, -1.0], Flow::Row, true),
-        r("pause", [93.0, 1.0, 6.0, -1.0], Flow::Row, false),
+        rc("top", [22.0, 1.0, 56.0, -1.0], Flow::Row, false),
+        r("pause", [80.0, 1.0, 19.0, -1.0], Flow::Row, false),
         r("wizards", [1.0, 1.0, 20.0, -1.0], Flow::Column, true),
-        rc("alerts", [30.0, 12.0, 40.0, -1.0], Flow::Column, false),
-        rc("dock", [18.0, 86.0, 64.0, -1.0], Flow::Row, true),
-        rc("bars", [18.0, 79.0, 64.0, -1.0], Flow::Row, false),
-        r("sandbox", [82.0, 12.0, 17.0, -1.0], Flow::Column, true),
+        rc("alerts", [30.0, 10.5, 40.0, -1.0], Flow::Column, false),
+        rc("bars", [20.0, 84.5, 60.0, -1.0], Flow::Row, false),
+        rc("dock", [4.0, 89.5, 92.0, -1.0], Flow::Row, false),
+        r("sandbox", [82.0, 11.0, 17.0, -1.0], Flow::Column, true),
     ],
     rules: &[
         p("canvas.hud.world", "world"),
         p("hud.banner.turn", "top"),
         p("hud.phase", "top"),
+        p("hud.bar.retreat", "top"),
         p("hud.timer.turn", "top"),
         p("hud.round.counter", "top"),
         p("hud.wind.vane", "top"),
-        p("hud.net.transport", "top"),
+        p("hud.net.transport", "pause"),
         p("btn.hud.pause", "pause"),
         g("hud.wizard.", "wizards"),
         p("badge.hud.", "alerts"),

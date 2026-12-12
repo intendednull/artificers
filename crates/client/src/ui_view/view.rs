@@ -60,6 +60,8 @@ pub enum Part {
     Error,
     /// Meter fill width, from a `"a / b"` value.
     MeterFill,
+    /// Match HUD top-pill retreat countdown fill width (live-updated from `HudFacts`).
+    RetreatFill,
     /// Match roster micro HP bar fill width (live-updated from `HudFacts`).
     WizardHpFill,
     /// Text input contents (with the caret when focused).
@@ -91,8 +93,11 @@ pub struct BuildCtx<'a> {
     pub options: &'a dyn Fn(&QaId) -> Vec<(String, bool)>,
     pub hud: &'a ui::HudFacts,
     pub max_hp: u16,
+    pub retreat_ticks: u32,
     pub my_turn: bool,
     pub local_seat: Option<sim::SeatId>,
+    /// V1 element accent colours for Wands 1–4 (`btn.hud.wand.0..3`).
+    pub wand_colors: [Color; 4],
 }
 
 /// A structural fingerprint: when it changes, the tree is rebuilt.
@@ -107,6 +112,7 @@ pub fn structure_key(
     max_hp: u16,
     my_turn: bool,
     local_seat: Option<sim::SeatId>,
+    wand_tips: [[u8; 3]; 4],
 ) -> String {
     use core::fmt::Write;
     let mut k = String::with_capacity(4096);
@@ -120,11 +126,16 @@ pub fn structure_key(
         backdrop.map_or(0, |b| b.nodes.len())
     );
     if snap.active_screen.as_str() == "screen.match_hud" {
+        let timer_low = hud
+            .ticks_left
+            .is_some_and(|t| t.div_ceil(sim::TICKS_PER_SECOND) <= 5);
         let _ = write!(
             k,
-            "|mt:{}|ls:{:?}|mhp:{max_hp}",
+            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|wc:{wand_tips:?}",
             u8::from(my_turn),
-            local_seat
+            local_seat,
+            hud.wind_pct.signum(),
+            u8::from(timer_low),
         );
         for w in &hud.wizards {
             let low = w.hp.saturating_mul(4) <= max_hp;
@@ -160,6 +171,10 @@ pub fn structure_key(
         ) || id.as_str().starts_with("hud.wizard.") && id.as_str().ends_with(".stain")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
+        } else if id.as_str() == "hud.net.transport" {
+            let _ = write!(k, "=loc:{}", u8::from(n.value.as_deref() == Some("Local")));
+        } else if id.as_str().starts_with("btn.hud.wand.") || id.as_str() == "btn.hud.utility" {
+            let _ = write!(k, "=rdy:{}", u8::from(n.value.as_deref() == Some("ready")));
         }
     }
     k
@@ -213,6 +228,81 @@ pub fn redundant(label: &str, value: Option<&str>) -> bool {
     })
 }
 
+/// Display-only shortening for `badge.lobby.transport` (snapshot keeps full strings for suites).
+pub fn compact_transport(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix("Fly Relay (WebSocket)") {
+        format!("Relay{rest}")
+    } else if let Some(rest) = raw.strip_prefix("P2P Fallback (WebRTC)") {
+        format!("P2P{rest}")
+    } else if raw == "Local Simulation" {
+        "Local".to_owned()
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// Display-only shortening for built-in spellbook dropdowns (`Preset: Ignis` → `Ignis`).
+pub fn compact_spellbook(raw: &str) -> String {
+    raw.strip_prefix("Preset: ").unwrap_or(raw).to_owned()
+}
+
+/// Compact Title profile pill (`Occultist-1234 · Grimoire 1 · v0.1.0` → `Occultist-1234 · Grimoire 1`).
+fn compact_profile(raw: &str) -> String {
+    raw.rsplit_once(" · v")
+        .map_or_else(|| raw.to_owned(), |(head, _)| head.to_owned())
+}
+
+/// Parses `hud.wind.vane` (`"+0.00"`, `"-0.40"`, `"+0.13"`) into `(sign, magnitude_or_calm)`.
+pub fn compact_wind(raw: &str) -> (i8, String) {
+    let trimmed = raw.trim();
+    let (sign, rest) = if let Some(r) = trimmed.strip_prefix('-') {
+        (-1i8, r)
+    } else if let Some(r) = trimmed.strip_prefix('+') {
+        (1i8, r)
+    } else {
+        (1i8, trimmed)
+    };
+    let mag: f32 = rest.parse().unwrap_or(0.0);
+    if mag < 0.005 {
+        return (0, "· Calm".to_owned());
+    }
+    let s = format!("{mag:.2}");
+    let clean = if s.ends_with('0') && !s.ends_with(".00") {
+        s[..s.len() - 1].to_owned()
+    } else if s.ends_with(".00") {
+        format!("{}.0", &s[..s.len() - 3])
+    } else {
+        s
+    };
+    (sign, clean)
+}
+
+/// `"Round 2"` → `"Rd 2"`.
+fn compact_round(raw: &str) -> String {
+    raw.strip_prefix("Round ")
+        .map_or_else(|| raw.to_owned(), |n| format!("Rd {n}"))
+}
+
+/// `"18"` → `"18s"`, `"∞"` stays `"∞"`.
+fn compact_timer(raw: &str) -> String {
+    if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
+        format!("{raw}s")
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// Ready wand cards show no suffix; cooldowns show `"· CD 2"`, used swift shows `"· USED"`.
+fn compact_wand_value(raw: &str) -> String {
+    if raw.is_empty() || raw == "ready" {
+        String::new()
+    } else if let Some(n) = raw.strip_prefix("CD: ") {
+        format!("· CD {n}")
+    } else {
+        format!("· {raw}")
+    }
+}
+
 /// Display text of a readout's value part.
 pub fn value_text(id: &QaId, n: &UiNode) -> String {
     if n.role == Role::Toast {
@@ -220,7 +310,13 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
     }
     let v = n.value.clone().unwrap_or_default();
     match id.as_str() {
-        s if s.starts_with("btn.hud.wand.") => format!("· {v}"),
+        s if s.starts_with("btn.hud.wand.") || s == "btn.hud.utility" => compact_wand_value(&v),
+        "badge.lobby.transport" => compact_transport(&v),
+        s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
+        "badge.title.profile_preview" => compact_profile(&v),
+        "hud.timer.turn" => compact_timer(&v),
+        "hud.round.counter" => compact_round(&v),
+        "hud.wind.vane" => compact_wind(&v).1,
         "hud.phase" => phase_text(&v),
         "hud.banner.turn" | "hud.toast.callout" => display_case(&v),
         // The snapshot keeps the whole claim token for walkers; the screen shows `a1b2…9f0e`.
@@ -423,7 +519,10 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
     }
     screen.with_children(|s| {
         let regions = sl.regions.iter().chain([&layout::MISC]);
-        let is_match = snap.active_screen.as_str() == "screen.match_hud";
+        let screen_str = snap.active_screen.as_str();
+        let is_title = screen_str == "screen.title";
+        let is_lobby = screen_str == "screen.lobby_room";
+        let is_match = screen_str == "screen.match_hud";
         let is_sandbox = snap
             .nodes
             .get(&ui::ids::HUD_PHASE.id())
@@ -441,28 +540,23 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             }
             let dock_dim = is_match && r.name == "dock" && !ctx.my_turn;
             let mut rnode = region_node(r);
-            if r.panel && is_match && r.name == "top" && local_turn {
-                rnode.border = UiRect::all(Val::Px(2.0));
+            if (is_title && matches!(r.name, "topright" | "corner"))
+                || (is_match && r.name == "pause")
+            {
+                rnode.justify_content = JustifyContent::FlexEnd;
+            }
+            if is_lobby && r.name == "top" {
+                rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(6.0));
+            }
+            if is_lobby && r.name == "bottom" {
+                rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(8.0));
             }
             let mut e = s.spawn(rnode);
             if r.panel {
-                if is_match && r.name == "top" && local_turn {
-                    // YOUR TURN: 2 px player_color border + 14% player_color tint over slate.
-                    e.insert((
-                        BackgroundColor(t.slate_bg.mix(&local_color, 0.14).with_alpha(0.94)),
-                        BorderColor::all(local_color),
-                    ));
-                } else if dock_dim {
-                    e.insert((
-                        BackgroundColor(t.slate_bg.with_alpha(0.92 * 0.40)),
-                        BorderColor::all(t.ink_border.with_alpha(0.40)),
-                    ));
-                } else {
-                    e.insert((
-                        BackgroundColor(t.slate_bg.with_alpha(0.92)),
-                        BorderColor::all(t.ink_border),
-                    ));
-                }
+                e.insert((
+                    BackgroundColor(t.slate_bg.with_alpha(0.92)),
+                    BorderColor::all(t.ink_border),
+                ));
             }
             if !live {
                 e.insert(BackgroundColor(Color::NONE));
@@ -498,6 +592,26 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                             },
                         ));
                     }
+                }
+                if is_title && r.name == "rail" {
+                    spawn_title_rail(rg, ctx, &items, lay);
+                    return;
+                }
+                if is_lobby && r.name == "bottom" {
+                    spawn_lobby_bottom(rg, ctx, &items, lay);
+                    return;
+                }
+                if is_match && r.name == "top" {
+                    spawn_hud_top_pill(rg, ctx, &items, snap, local_turn, local_color, lay);
+                    return;
+                }
+                if is_match && r.name == "pause" {
+                    spawn_hud_pause(rg, ctx, &items, lay);
+                    return;
+                }
+                if is_match && r.name == "dock" {
+                    spawn_hud_dock(rg, ctx, &items, dock_dim, lay);
+                    return;
                 }
                 // Grouped families: one row per index.
                 let mut rows: BTreeMap<u16, Vec<(&QaId, &UiNode)>> = BTreeMap::new();
@@ -537,6 +651,622 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             BackgroundColor(t.void.with_alpha(0.72)),
         ));
     }
+}
+
+/// 2-tier Play-first title rail (U2 §1):
+/// Tier 1: full-width hero `Quick Duel` CTA + side-by-side `Create Room` / `Join Room`.
+/// Hairline divider (`1 px #2B3042`).
+/// Tier 2: compact 2×2 Workshop grid (`Spellforge`, `World Canvas`, `Wardrobe`, `Alchemy Lab`).
+fn spawn_title_rail(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+
+    if let Some((id, n)) = find("btn.title.quick_duel") {
+        let fill = t.slate_panel.mix(&t.brass, 0.14);
+        let border = t.brass_bright;
+        let mut e = rg.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
+                border: UiRect::all(Val::Px(2.0)),
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(border),
+            BaseBorder::all(border),
+        ));
+        if let Some(layer) = live {
+            e.insert((QaTag(id.clone()), layer));
+            if n.enabled {
+                e.insert(Hit::Node(id.clone()));
+            }
+        }
+        e.with_children(|b| {
+            b.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(20.0),
+                TextColor(t.brass_bright),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
+                },
+            ));
+            b.spawn((Text::new("vs Bot"), t.body_font(0.75), TextColor(t.ash)));
+        });
+    }
+
+    // Online pairing directly under Quick Duel.
+    let online = [find("btn.title.create_room"), find("btn.title.join_room")];
+    if online.iter().any(Option::is_some) {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(8.0),
+            margin: UiRect::top(Val::Px(2.0)),
+            ..default()
+        })
+        .with_children(|row| {
+            for entry in online.into_iter().flatten() {
+                let (id, n) = entry;
+                let border = t.brass;
+                let mut e = row.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(t.slate_panel),
+                    BorderColor::all(border),
+                    BaseBorder::all(border),
+                ));
+                if let Some(layer) = live {
+                    e.insert((QaTag(id.clone()), layer));
+                    if n.enabled {
+                        e.insert(Hit::Node(id.clone()));
+                    }
+                }
+                e.with_children(|b| {
+                    b.spawn((
+                        Text::new(n.label.clone()),
+                        t.body_font(1.0),
+                        TextColor(t.parchment),
+                        Bind {
+                            id: id.clone(),
+                            part: Part::Label,
+                        },
+                    ));
+                });
+            }
+        });
+    }
+
+    // Hairline divider separating Play from Workshop.
+    rg.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(1.0),
+            margin: UiRect::vertical(Val::Px(6.0)),
+            ..default()
+        },
+        BackgroundColor(t.ink_border),
+    ));
+
+    // Tier 2: compact 2×2 Workshop grid.
+    let grid = [
+        [
+            ("btn.title.spellforge", "Spellforge"),
+            ("btn.title.world_canvas", "World Canvas"),
+        ],
+        [
+            ("btn.title.wardrobe", "Wardrobe"),
+            ("btn.title.sandbox", "Alchemy Lab"),
+        ],
+    ];
+    for pair in grid {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(8.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for (wanted, display) in pair {
+                let Some((id, n)) = find(wanted) else {
+                    continue;
+                };
+                let fill = t.slate_bg.mix(&t.slate_panel, 0.65);
+                let border = t.ink_border;
+                let mut e = row.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(fill),
+                    BorderColor::all(border),
+                    BaseBorder::all(border),
+                ));
+                if let Some(layer) = live {
+                    e.insert((QaTag(id.clone()), layer));
+                    if n.enabled {
+                        e.insert(Hit::Node(id.clone()));
+                    }
+                }
+                e.with_children(|b| {
+                    b.spawn((
+                        Text::new(display),
+                        t.body_font(1.0),
+                        TextColor(t.parchment.with_alpha(0.92)),
+                    ));
+                });
+            }
+        });
+    }
+}
+
+/// Lobby bottom action bar (U2 §2):
+/// Left: subtle secondary editors (`Edit Spellbook`, `Edit Wizard`).
+/// Right (`margin-left: auto`): prominent `Ready` toggle → hero brass `Start Match` → muted `Leave`.
+fn spawn_lobby_bottom(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let left_ids = ["btn.lobby.open_forge", "btn.lobby.open_wardrobe"];
+    let right_ids = [
+        "btn.lobby.toggle_ready",
+        "btn.lobby.start_match",
+        "btn.lobby.leave",
+    ];
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+
+    rg.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(8.0),
+        ..default()
+    })
+    .with_children(|left| {
+        for wanted in left_ids {
+            if let Some((id, n)) = find(wanted) {
+                widget(left, ctx, id, n, live);
+            }
+        }
+    });
+
+    rg.spawn(Node {
+        margin: UiRect::left(Val::Auto),
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(10.0),
+        ..default()
+    })
+    .with_children(|right| {
+        for wanted in right_ids {
+            if let Some((id, n)) = find(wanted) {
+                widget(right, ctx, id, n, live);
+            }
+        }
+    });
+}
+
+fn spawn_pill_divider(p: &mut ChildSpawnerCommands, t: &Theme) {
+    p.spawn((
+        Node {
+            width: Val::Px(1.0),
+            height: Val::Px(14.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(t.ash.with_alpha(0.35)),
+    ));
+}
+
+/// Match HUD single top-center turn pill (U2 §3):
+/// Normal: `YOUR TURN · 18s | Rd 2 | ← 0.4` (or `· Calm`).
+/// Retreat: amber border & tint, `Retreat! 2.4s | Rd 2 | ← 0.4` + slim 3 px amber countdown bar.
+fn spawn_hud_top_pill(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    snap: &UiSnapshot,
+    local_turn: bool,
+    local_color: Color,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+    let phase_raw = snap
+        .nodes
+        .get(&ui::ids::HUD_PHASE.id())
+        .and_then(|n| n.value.as_deref());
+    let is_retreat = phase_raw == Some("retreat");
+    let is_chaos = phase_raw == Some("chaos_resolution");
+    let is_sandbox = phase_raw == Some("sandbox");
+
+    let (border_px, border_col, bg_col) = if is_retreat {
+        (
+            2.0,
+            t.amber,
+            t.slate_bg.mix(&t.amber, 0.16).with_alpha(0.94),
+        )
+    } else if local_turn {
+        (
+            2.0,
+            local_color,
+            t.slate_bg.mix(&local_color, 0.14).with_alpha(0.94),
+        )
+    } else {
+        (1.0, t.ink_border, t.slate_bg.with_alpha(0.90))
+    };
+
+    rg.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            border: UiRect::all(Val::Px(border_px)),
+            ..default()
+        },
+        BackgroundColor(bg_col),
+        BorderColor::all(border_col),
+    ))
+    .with_children(|pill| {
+        pill.spawn(Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(10.0),
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
+            ..default()
+        })
+        .with_children(|row| {
+            if is_retreat {
+                if let Some((phase_id, phase_node)) = find("hud.phase") {
+                    let mut e = row.spawn(Node::default());
+                    if let Some(layer) = live {
+                        e.insert((QaTag(phase_id.clone()), layer));
+                    }
+                    e.with_children(|c| {
+                        c.spawn((
+                            Text::new(value_text(phase_id, phase_node)),
+                            t.header_font(24.0),
+                            TextColor(t.amber),
+                            TextShadow {
+                                offset: Vec2::splat(2.0),
+                                color: t.void,
+                            },
+                            Bind {
+                                id: phase_id.clone(),
+                                part: Part::Value,
+                            },
+                        ));
+                    });
+                }
+                if let Some((ret_id, ret_node)) = find("hud.bar.retreat") {
+                    let mut e = row.spawn(Node::default());
+                    if let Some(layer) = live {
+                        e.insert((QaTag(ret_id.clone()), layer));
+                    }
+                    e.with_children(|c| {
+                        c.spawn((
+                            Text::new(value_text(ret_id, ret_node)),
+                            t.body_font(1.0),
+                            TextColor(t.amber),
+                            Bind {
+                                id: ret_id.clone(),
+                                part: Part::Value,
+                            },
+                        ));
+                    });
+                }
+            } else {
+                if let Some((banner_id, banner_node)) = find("hud.banner.turn") {
+                    let mut e = row.spawn(Node::default());
+                    if let Some(layer) = live {
+                        e.insert((QaTag(banner_id.clone()), layer));
+                    }
+                    e.with_children(|c| {
+                        if local_turn {
+                            c.spawn((
+                                Text::new(value_text(banner_id, banner_node)),
+                                t.header_font(24.0),
+                                TextColor(local_color),
+                                TextShadow {
+                                    offset: Vec2::splat(2.0),
+                                    color: t.void,
+                                },
+                                Bind {
+                                    id: banner_id.clone(),
+                                    part: Part::Value,
+                                },
+                            ));
+                        } else if is_sandbox {
+                            c.spawn((
+                                Text::new(value_text(banner_id, banner_node)),
+                                t.header_font(24.0),
+                                TextColor(t.brass_bright),
+                                Bind {
+                                    id: banner_id.clone(),
+                                    part: Part::Value,
+                                },
+                            ));
+                        } else {
+                            c.spawn((
+                                Text::new(value_text(banner_id, banner_node)),
+                                t.body_font(1.0),
+                                TextColor(t.ash),
+                                Bind {
+                                    id: banner_id.clone(),
+                                    part: Part::Value,
+                                },
+                            ));
+                        }
+                    });
+                }
+                if is_chaos {
+                    if let Some((phase_id, phase_node)) = find("hud.phase") {
+                        row.spawn((Text::new("·"), t.body_font(0.75), TextColor(t.ash)));
+                        let mut e = row.spawn(Node::default());
+                        if let Some(layer) = live {
+                            e.insert((QaTag(phase_id.clone()), layer));
+                        }
+                        e.with_children(|c| {
+                            c.spawn((
+                                Text::new(value_text(phase_id, phase_node)),
+                                t.body_font(0.75),
+                                TextColor(t.ash),
+                                Bind {
+                                    id: phase_id.clone(),
+                                    part: Part::Value,
+                                },
+                            ));
+                        });
+                    }
+                } else if !is_sandbox && let Some((timer_id, timer_node)) = find("hud.timer.turn") {
+                    let timer_low = ctx
+                        .hud
+                        .ticks_left
+                        .is_some_and(|tk| tk.div_ceil(sim::TICKS_PER_SECOND) <= 5);
+                    row.spawn((
+                        Text::new("·"),
+                        t.body_font(1.0),
+                        TextColor(t.ash.with_alpha(0.6)),
+                    ));
+                    let mut e = row.spawn(Node::default());
+                    if let Some(layer) = live {
+                        e.insert((QaTag(timer_id.clone()), layer));
+                    }
+                    e.with_children(|c| {
+                        c.spawn((
+                            Text::new(value_text(timer_id, timer_node)),
+                            t.body_font(1.0),
+                            TextColor(if timer_low { t.crimson } else { t.parchment }),
+                            Bind {
+                                id: timer_id.clone(),
+                                part: Part::Value,
+                            },
+                        ));
+                    });
+                }
+            }
+
+            if let Some((rd_id, rd_node)) = find("hud.round.counter") {
+                spawn_pill_divider(row, t);
+                let mut e = row.spawn(Node::default());
+                if let Some(layer) = live {
+                    e.insert((QaTag(rd_id.clone()), layer));
+                }
+                e.with_children(|c| {
+                    c.spawn((
+                        Text::new(value_text(rd_id, rd_node)),
+                        t.body_font(1.0),
+                        TextColor(t.parchment),
+                        Bind {
+                            id: rd_id.clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                });
+            }
+
+            if let Some((wind_id, wind_node)) = find("hud.wind.vane") {
+                spawn_pill_divider(row, t);
+                let (sign, mag_text) = compact_wind(wind_node.value.as_deref().unwrap_or(""));
+                let mut e = row.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(5.0),
+                    ..default()
+                });
+                if let Some(layer) = live {
+                    e.insert((QaTag(wind_id.clone()), layer));
+                }
+                e.with_children(|c| {
+                    if sign < 0 {
+                        c.spawn((
+                            Node {
+                                width: Val::Px(14.0),
+                                height: Val::Px(10.0),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            ImageNode::new(t.wind_left.clone()).with_color(t.brass),
+                        ));
+                    } else if sign > 0 {
+                        c.spawn((
+                            Node {
+                                width: Val::Px(14.0),
+                                height: Val::Px(10.0),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            ImageNode::new(t.wind_right.clone()).with_color(t.brass),
+                        ));
+                    }
+                    c.spawn((
+                        Text::new(mag_text),
+                        t.body_font(1.0),
+                        TextColor(if sign == 0 { t.ash } else { t.parchment }),
+                        Bind {
+                            id: wind_id.clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                });
+            }
+        });
+
+        // Slim 3 px amber countdown bar along the bottom edge of the top pill during Retreat.
+        if is_retreat {
+            let frac = (ctx.hud.ticks_left.unwrap_or(0) as f32 / ctx.retreat_ticks.max(1) as f32)
+                .clamp(0.0, 1.0);
+            pill.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(3.0),
+                    ..default()
+                },
+                BackgroundColor(t.void.with_alpha(0.75)),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    Node {
+                        width: Val::Percent(frac * 100.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(t.amber),
+                    Bind {
+                        id: ui::ids::HUD_BAR_RETREAT.id(),
+                        part: Part::RetreatFill,
+                    },
+                ));
+            });
+        }
+    });
+}
+
+/// Top-right Match HUD corner (U2 §3): subtle `10 px` ash transport readout (hidden visually in
+/// `Local` while kept in `UiSnapshot`) beside the `Pause` button.
+fn spawn_hud_pause(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    for (_, id, n) in items {
+        if id.as_str() == "hud.net.transport" {
+            if n.value.as_deref() == Some("Local") {
+                continue;
+            }
+            let mut e = rg.spawn((
+                Node {
+                    padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                    ..default()
+                },
+                BackgroundColor(t.slate_bg.with_alpha(0.72)),
+            ));
+            if let Some(layer) = live {
+                e.insert((QaTag((*id).clone()), layer));
+            }
+            e.with_children(|c| {
+                c.spawn((
+                    Text::new(value_text(id, n)),
+                    t.body_font_px(10.0),
+                    TextColor(t.ash),
+                    Bind {
+                        id: (*id).clone(),
+                        part: Part::Value,
+                    },
+                ));
+            });
+            continue;
+        }
+        widget(rg, ctx, id, n, live);
+    }
+}
+
+/// Bottom Match HUD wand dock (U2 §3): fit-content centered slate frame around the 4 elemental
+/// wand cards + hairline divider + `[Q]` Swift card, dimmed to 40% opacity off-turn.
+fn spawn_hud_dock(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    dock_dim: bool,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let bg = if dock_dim {
+        t.slate_bg.with_alpha(0.92 * 0.40)
+    } else {
+        t.slate_bg.with_alpha(0.92)
+    };
+    let border = if dock_dim {
+        t.ink_border.with_alpha(0.40)
+    } else {
+        t.ink_border
+    };
+    rg.spawn((
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderColor::all(border),
+    ))
+    .with_children(|dock| {
+        for (_, id, n) in items {
+            if id.as_str() == "btn.hud.utility" {
+                dock.spawn((
+                    Node {
+                        width: Val::Px(1.0),
+                        height: Val::Px(22.0),
+                        margin: UiRect::horizontal(Val::Px(2.0)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(border),
+                ));
+            }
+            widget_styled(dock, ctx, id, n, live, dock_dim);
+        }
+    });
 }
 
 fn spawn_rows(
@@ -810,18 +1540,23 @@ fn spawn_wizard_row(
             if let Some((danger_id, _)) = danger_item {
                 let mut e = stats.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
                     },
-                    BackgroundColor(t.crimson.with_alpha(0.25)),
-                    BorderColor::all(t.crimson),
+                    // High-contrast crimson badge so `!` pops on both cyan and amber-tinted active cards.
+                    BackgroundColor(t.crimson),
+                    BorderColor::all(Color::srgb_u8(0xFF, 0x6B, 0x6B)),
                 ));
                 if let Some(layer) = live {
                     e.insert((QaTag((*danger_id).clone()), layer));
                 }
                 e.with_children(|c| {
-                    c.spawn((Text::new("!"), t.body_font(0.75), TextColor(t.crimson)));
+                    c.spawn((
+                        Text::new("!"),
+                        t.body_font(0.75),
+                        TextColor(Color::srgb_u8(0xFF, 0xF5, 0xF5)),
+                    ));
                 });
             }
         });
@@ -982,6 +1717,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     .with_children(|list| {
         for (label, enabled) in opts {
             let on = label == current;
+            let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
+                compact_spellbook(&label)
+            } else {
+                label.clone()
+            };
             list.spawn((
                 Node {
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
@@ -993,13 +1733,13 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 BaseBorder::all(Color::NONE),
                 Hit::Option {
                     select: sel.clone(),
-                    option: label.clone(),
+                    option: label,
                 },
                 LAYER_DROPDOWN,
             ))
             .with_children(|row| {
                 row.spawn((
-                    Text::new(label),
+                    Text::new(display),
                     t.body_font(1.0),
                     TextColor(if !enabled {
                         t.ash.with_alpha(0.5)
@@ -1041,6 +1781,13 @@ fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     );
     let fill = if !n.enabled {
         t.slate_bg
+    } else if s == "btn.lobby.start_match" {
+        t.slate_panel.mix(&t.brass, 0.16)
+    } else if s == "btn.lobby.leave"
+        || s == "btn.lobby.open_forge"
+        || s == "btn.lobby.open_wardrobe"
+    {
+        t.slate_bg.mix(&t.slate_panel, 0.65)
     } else if n.selected {
         t.ink_border
     } else {
@@ -1048,6 +1795,12 @@ fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     };
     let border = if !n.enabled {
         t.ink_border
+    } else if s == "btn.lobby.start_match" {
+        t.brass_bright
+    } else if s == "btn.lobby.toggle_ready" {
+        if n.selected { t.acid } else { t.brass }
+    } else if s == "btn.lobby.leave" {
+        t.crimson.with_alpha(0.55)
     } else if n.selected {
         t.brass
     } else if danger {
@@ -1082,6 +1835,8 @@ fn status_color(t: &Theme, id: &QaId, n: &UiNode) -> Color {
         t.amber
     } else if v.contains("relay") {
         t.cyan
+    } else if v.contains("local") {
+        t.ash
     } else {
         t.parchment
     }
@@ -1150,20 +1905,126 @@ fn button_like<'a>(
     dim: bool,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
-    let (mut fill, mut border) = frame_colors(t, id, n);
     let s = id.as_str();
+    // Collapsible `Match Rules` drawer header (U2 §2): clean chevron + collapsed 1-line summary.
+    if s == "btn.lobby.toggle_rules" {
+        let border = if n.selected { t.brass } else { t.ink_border };
+        let fill = if n.selected {
+            t.slate_panel
+        } else {
+            t.slate_bg.mix(&t.slate_panel, 0.55)
+        };
+        let mut e = p.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Stretch,
+                row_gap: Val::Px(3.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                margin: UiRect::top(Val::Px(4.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(border),
+            BaseBorder::all(border),
+        ));
+        e.with_children(|b| {
+            b.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(8.0),
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn((
+                    Text::new(n.label.clone()),
+                    t.body_font(1.0),
+                    TextColor(if n.selected {
+                        t.brass_bright
+                    } else {
+                        t.parchment
+                    }),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Label,
+                    },
+                ));
+                if n.selected {
+                    hdr.spawn((
+                        Node {
+                            width: Val::Px(10.0),
+                            height: Val::Px(7.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        ImageNode::new(t.down_arrow.clone()).with_color(t.brass),
+                    ));
+                } else {
+                    hdr.spawn((
+                        Node {
+                            width: Val::Px(7.0),
+                            height: Val::Px(10.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        ImageNode::new(t.active_arrow.clone()).with_color(t.brass),
+                    ));
+                }
+            });
+            if !n.selected
+                && let Some(summary) = &n.value
+            {
+                b.spawn((
+                    Text::new(summary.clone()),
+                    t.body_font(0.75),
+                    TextColor(t.ash),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Value,
+                    },
+                ));
+            }
+        });
+        return e;
+    }
+
+    let (mut fill, mut border) = frame_colors(t, id, n);
     let seat_color = s
         .strip_prefix("btn.lobby.team.")
         .and_then(|i| i.parse::<usize>().ok())
         .map(|i| t.player_color(i));
-    let wide = s.starts_with("btn.title.")
-        || s.starts_with("btn.pause.")
+    let wand_stripe = s
+        .strip_prefix("btn.hud.wand.")
+        .and_then(|i| i.parse::<usize>().ok())
+        .and_then(|i| ctx.wand_colors.get(i).copied())
+        .or_else(|| (s == "btn.hud.utility").then_some(t.brass));
+    let left_accent = seat_color.or_else(|| {
+        wand_stripe.map(|c| {
+            if dim {
+                dim_alpha(c, 0.40)
+            } else if !n.enabled {
+                dim_alpha(c, 0.45)
+            } else {
+                c
+            }
+        })
+    });
+    let wide = s.starts_with("btn.pause.")
         || s.starts_with("tab.forge.preset.")
         || s.starts_with("tab.forge.custom.")
         || s.starts_with("list.wardrobe.preset.")
         || s.starts_with("tab.wardrobe.slot.");
     let card = matches!(n.role, Role::Card | Role::Slot);
-    let big = s.starts_with("btn.title.");
+    let hero_lobby = s == "btn.lobby.start_match";
+    let ready_lobby = s == "btn.lobby.toggle_ready";
+    let border_w = if n.selected || (hero_lobby && n.enabled) {
+        2.0
+    } else {
+        1.0
+    };
     let mut node = Node {
         flex_direction: if card {
             FlexDirection::Column
@@ -1176,12 +2037,14 @@ fn button_like<'a>(
             AlignItems::Center
         },
         column_gap: Val::Px(8.0),
-        padding: if big {
+        padding: if hero_lobby {
             UiRect::axes(Val::Px(16.0), Val::Px(8.0))
+        } else if ready_lobby {
+            UiRect::axes(Val::Px(12.0), Val::Px(7.0))
         } else {
             UiRect::axes(Val::Px(10.0), Val::Px(5.0))
         },
-        border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
+        border: UiRect::all(Val::Px(border_w)),
         // Buttons keep their one-line label; read-outs and badges are what wrap in a full row.
         flex_shrink: 0.0,
         ..default()
@@ -1201,12 +2064,12 @@ fn button_like<'a>(
             bottom: Val::Px(if n.selected { 0.0 } else { 1.0 }),
         };
     }
-    if seat_color.is_some() {
+    if left_accent.is_some() {
         node.border = UiRect {
             left: Val::Px(3.0),
-            top: Val::Px(1.0),
-            right: Val::Px(1.0),
-            bottom: Val::Px(1.0),
+            top: Val::Px(border_w),
+            right: Val::Px(border_w),
+            bottom: Val::Px(border_w),
         };
     }
     let empty_slot = n.role == Role::Slot && n.label.starts_with('(');
@@ -1214,9 +2077,9 @@ fn button_like<'a>(
         fill = dim_alpha(fill, 0.40);
         border = dim_alpha(border, 0.40);
     }
-    let border_color = match seat_color {
-        Some(pc) => BorderColor {
-            left: pc,
+    let border_color = match left_accent {
+        Some(ac) => BorderColor {
+            left: ac,
             top: border,
             right: border,
             bottom: border,
@@ -1229,7 +2092,7 @@ fn button_like<'a>(
         border_color,
         BaseBorder {
             all: border,
-            left: seat_color,
+            left: left_accent,
         },
     ));
     e.with_children(|b| {
@@ -1242,13 +2105,24 @@ fn button_like<'a>(
                     border: UiRect::all(Val::Px(1.0)),
                     ..default()
                 },
-                BackgroundColor(if n.selected { t.brass } else { t.void }),
-                BorderColor::all(t.brass),
+                BackgroundColor(if n.selected {
+                    if ready_lobby { t.acid } else { t.brass }
+                } else {
+                    t.void
+                }),
+                BorderColor::all(if ready_lobby && n.selected {
+                    t.acid
+                } else {
+                    t.brass
+                }),
             ));
         }
-        let label_size = if big { 1.25 } else { 1.0 };
         let dup = redundant(&n.label, n.value.as_deref());
         let mut label_color = if empty_slot {
+            t.ash
+        } else if hero_lobby && n.enabled {
+            t.brass_bright
+        } else if s == "btn.lobby.leave" {
             t.ash
         } else if let Some(pc) = seat_color {
             // Keep lobby seat names crisp even when guests cannot edit teams (`!n.enabled`).
@@ -1265,7 +2139,7 @@ fn button_like<'a>(
         }
         b.spawn((
             Text::new(if dup { String::new() } else { pretty(&n.label) }),
-            t.body_font(label_size),
+            t.body_font(1.0),
             TextColor(label_color),
             Bind {
                 id: id.clone(),
@@ -1273,19 +2147,26 @@ fn button_like<'a>(
             },
         ));
         if n.value.is_some() {
-            let mut val_color = seat_color.unwrap_or(t.ash);
-            if dim {
-                val_color = dim_alpha(val_color, 0.40);
+            let shown_val = value_text(id, n);
+            if !shown_val.is_empty() {
+                let mut val_color = if ready_lobby {
+                    if n.selected { t.acid } else { t.parchment }
+                } else {
+                    seat_color.unwrap_or(t.ash)
+                };
+                if dim {
+                    val_color = dim_alpha(val_color, 0.40);
+                }
+                b.spawn((
+                    Text::new(shown_val),
+                    t.body_font(if ready_lobby { 1.0 } else { 0.75 }),
+                    TextColor(val_color),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Value,
+                    },
+                ));
             }
-            b.spawn((
-                Text::new(value_text(id, n)),
-                t.body_font(0.75),
-                TextColor(val_color),
-                Bind {
-                    id: id.clone(),
-                    part: Part::Value,
-                },
-            ));
         }
     });
     e
@@ -1436,7 +2317,7 @@ fn select<'a>(
         ))
         .with_children(|b| {
             b.spawn((
-                Text::new(n.value.clone().unwrap_or_default()),
+                Text::new(value_text(id, n)),
                 t.body_font(1.0),
                 TextColor(text_color(t, n)),
                 Bind {
@@ -1643,34 +2524,64 @@ fn meter<'a>(
     let t = ctx.theme;
     let value = n.value.clone().unwrap_or_default();
     let (frac, over) = meter_fraction(&value).unwrap_or((0.0, false));
+    // Sleek centered Hover bar (U2 §3): `160 × 6 px`, amber-brass `#E4C07A` fill, directly above dock.
+    if id.as_str() == "hud.bar.hover" {
+        let mut outer = p.spawn((
+            Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(8.0),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(t.slate_bg.with_alpha(0.84)),
+            BorderColor::all(t.ink_border),
+        ));
+        outer.with_children(|c| {
+            c.spawn((Text::new("Hover"), t.body_font(0.75), TextColor(t.ash)));
+            c.spawn((
+                Node {
+                    width: Val::Px(160.0),
+                    height: Val::Px(6.0),
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                },
+                BackgroundColor(t.void),
+                BorderColor::all(t.ink_border),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    Node {
+                        width: Val::Percent(frac * 100.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(t.brass_bright),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::MeterFill,
+                    },
+                ));
+            });
+        });
+        return outer;
+    }
     let fill = if over {
         t.crimson
-    } else if id.as_str().contains("hover") {
-        t.acid
     } else if id.as_str().contains("retreat") {
         t.amber
     } else {
         t.brass
     };
-    // Hover floats over the world: an 85% slate backing keeps it legible.
-    let backed = id.as_str() == "hud.bar.hover";
     let mut outer = p.spawn((
         Node {
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(2.0),
             min_width: Val::Px(180.0),
-            padding: if backed {
-                UiRect::axes(Val::Px(8.0), Val::Px(4.0))
-            } else {
-                UiRect::ZERO
-            },
             ..default()
         },
-        BackgroundColor(if backed {
-            t.slate_bg.with_alpha(0.85)
-        } else {
-            Color::NONE
-        }),
+        BackgroundColor(Color::NONE),
     ));
     outer.with_children(|c| {
         c.spawn((
@@ -1882,8 +2793,12 @@ fn readout<'a>(
     let is_your_turn_callout = callout && n.label.eq_ignore_ascii_case("Your Turn!");
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Alchemy Lab");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
+    let is_profile = s == "badge.title.profile_preview";
+    let is_transport = s == "badge.lobby.transport";
     let color = if n.role == Role::Badge {
         status_color(t, id, n)
+    } else if is_profile {
+        t.ash
     } else {
         t.parchment
     };
@@ -1897,6 +2812,8 @@ fn readout<'a>(
     };
     let frame_border = if is_your_turn_callout {
         local_color
+    } else if is_profile {
+        t.ink_border
     } else if badge {
         color
     } else {
@@ -1930,6 +2847,8 @@ fn readout<'a>(
         },
         BackgroundColor(if is_your_turn_callout {
             t.slate_bg.mix(&local_color, 0.14).with_alpha(0.90)
+        } else if is_profile {
+            t.slate_bg.with_alpha(0.82)
         } else if callout {
             t.void.with_alpha(0.45)
         } else if badge {
@@ -2002,7 +2921,7 @@ fn readout<'a>(
             }
             return;
         }
-        if !redundant(&n.label, n.value.as_deref()) {
+        if !is_transport && !redundant(&n.label, n.value.as_deref()) {
             c.spawn((
                 Text::new(n.label.clone()),
                 t.body_font(0.75),
@@ -2015,7 +2934,7 @@ fn readout<'a>(
         }
         c.spawn((
             Text::new(value_text(id, n)),
-            t.body_font(if long { 0.75 } else { 1.0 }),
+            t.body_font(if long || is_profile { 0.75 } else { 1.0 }),
             TextColor(
                 if s == "hud.phase" && n.value.as_deref() == Some("retreat") {
                     t.amber
@@ -2054,6 +2973,7 @@ pub fn refresh(
     focus: Option<&QaId>,
     hud: &ui::HudFacts,
     max_hp: u16,
+    retreat_ticks: u32,
     texts: &mut Query<(&Bind, &mut Text)>,
     fills: &mut Query<(&Bind, &mut Node), Without<Text>>,
 ) {
@@ -2081,13 +3001,14 @@ pub fn refresh(
             },
             Part::Error => n.error_text.clone().unwrap_or_else(|| n.label.clone()),
             Part::Input => input_text(n.value.as_deref().unwrap_or(""), focus == Some(&b.id)),
-            Part::MeterFill | Part::WizardHpFill => continue,
+            Part::MeterFill | Part::RetreatFill | Part::WizardHpFill => continue,
         };
         if text.0 != want {
             text.0 = want;
         }
     }
     let max_hp = max_hp.max(1);
+    let retreat_ticks = retreat_ticks.max(1);
     for (b, mut node) in fills.iter_mut() {
         let frac = match b.part {
             Part::MeterFill => {
@@ -2098,6 +3019,9 @@ pub fn refresh(
                     .as_deref()
                     .and_then(meter_fraction)
                     .map_or(0.0, |f| f.0)
+            }
+            Part::RetreatFill => {
+                (hud.ticks_left.unwrap_or(0) as f32 / retreat_ticks as f32).clamp(0.0, 1.0)
             }
             Part::WizardHpFill => {
                 let wid =
@@ -2169,5 +3093,36 @@ mod tests {
     fn forfeit_cancel_is_not_danger() {
         assert!(is_danger("btn.forfeit.confirm"));
         assert!(!is_danger("btn.forfeit.cancel"));
+    }
+
+    #[test]
+    fn u2_compact_display_transforms() {
+        assert_eq!(
+            compact_transport("Fly Relay (WebSocket) 24ms"),
+            "Relay 24ms"
+        );
+        assert_eq!(compact_transport("Fly Relay (WebSocket) —"), "Relay —");
+        assert_eq!(compact_transport("P2P Fallback (WebRTC) 44ms"), "P2P 44ms");
+        assert_eq!(compact_transport("Local Simulation"), "Local");
+        assert_eq!(compact_transport("Reconnecting..."), "Reconnecting...");
+
+        assert_eq!(compact_spellbook("Preset: Ignis"), "Ignis");
+        assert_eq!(
+            compact_spellbook("Custom 1: Grimoire 1"),
+            "Custom 1: Grimoire 1"
+        );
+
+        assert_eq!(compact_wind("+0.00"), (0, "· Calm".to_owned()));
+        assert_eq!(compact_wind("-0.40"), (-1, "0.4".to_owned()));
+        assert_eq!(compact_wind("+0.13"), (1, "0.13".to_owned()));
+        assert_eq!(compact_wind("+1.00"), (1, "1.0".to_owned()));
+
+        assert_eq!(compact_round("Round 2"), "Rd 2");
+        assert_eq!(compact_timer("18"), "18s");
+        assert_eq!(compact_timer("∞"), "∞");
+
+        assert_eq!(compact_wand_value("ready"), "");
+        assert_eq!(compact_wand_value("CD: 2"), "· CD 2");
+        assert_eq!(compact_wand_value("USED"), "· USED");
     }
 }

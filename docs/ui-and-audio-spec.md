@@ -32,10 +32,10 @@ Picture *Noita*'s subterranean mysticism bathed in *Hellboy* / Mignola deep-ink 
 | `noir.brass_bright` | `#E4C07A` | Focused / hovered interactive highlight, selected wand border |
 | `noir.parchment` | `#E6DEC8` | Primary readable text, crisp pixel headers |
 | `noir.ash_text` | `#9CA3B8` | Secondary labels, cooldown captions, subtle metadata (brightened from `#8F95A8` for 12 px caption contrast, P1) |
-| `noir.crimson_wax` | `#C93636` | HP damage, Overcast warning, forfeit/danger CTA, wax seals |
-| `noir.sigil_cyan` | `#46E0D8` | Mana crystal fill, active turn ring, Fly Relay primary healthy indicator |
+| `noir.crimson_wax` | `#C93636` | HP damage, cooldown/cast warning, forfeit/danger CTA, wax seals |
+| `noir.sigil_cyan` | `#46E0D8` | Player 1 accent, active turn ring, Fly Relay primary healthy indicator |
 | `noir.acid_ok` | `#84E84B` | Ready state, validator pass, valid drop target |
-| `noir.amber_warn` | `#F0A53A` | WebRTC P2P fallback badge, retreat timer urgency, overcast caution |
+| `noir.amber_warn` | `#F0A53A` | Player 2 accent, WebRTC P2P fallback badge, retreat timer urgency |
 
 #### B. Physical Material Pixel Ramps (28 IDs — Base + Dither Grain + Emissive)
 Each material hashes `(x, y)` (or carries a 2-bit visual variant) across a 3-tone ramp so solid masses have tactile pixel grain:
@@ -127,7 +127,6 @@ To keep browser initial load instant (`< 200 KB` audio budget) and ensure determ
 | **Wizard Footsteps** | Material-aware taps (wet stone, hollow wood, crunch snow, splash water) | Tiny `30ms` filtered noise bursts tuned to the `MaterialId` directly under hitbox |
 | **Arcane Hover Boots** | Whispering occult jet hiss + soft chalk-hum | Bandpass air rush (`900 Hz`) + soft `220 Hz` detuned triangle hum pitching down as fuel runs low |
 | **Wand Cast (General)** | Snappy occult incantation *thwip* | Layered by primary Delivery module (e.g., spark snap, mortar hollow *THUNK*, spray hiss) |
-| **Overcast Backfire** | Strained glass crack + sizzling burn gasp | Dissonant metallic screech + flame burst + muffled heartbeat thump |
 | **Retreat Phase Start** | Ticking pocket-watch + hurried noir pulse | Crisp antique escapement ticks (`2×/sec` accelerating in final `1.0s`) |
 | **Wizard KO & Tombstone** | Deep cathedral bass bell + stone *THUD* | Dark minor bell (`D2 + A2 + F3` partials, `2.2s` decay) + heavy granite drop impact |
 | **UI Hover** | Dry chalk touch on slate | Ultra-subtle `18ms` highpass noise tick (`-18 dB`) |
@@ -160,7 +159,7 @@ Every interactive screen, tab, modal, button, input, and HUD state in `Brimstrok
      - `open_modals`: ordered stack of open modal IDs (`modal.*`)
      - `visible_nodes`: map of `UiQaId -> { role, label, enabled, selected, value, error_text, bounds }`
    - QA harness supports semantic actions: `click(qa_id)`, `hover(qa_id)`, `type(qa_id, text)`, `select(qa_id, option)`, `key(key_name)`, `drag(src_qa_id, dst_qa_id)`, and `assert_state(...)`.
-3. **Zero Silent Failures:** Every blocked action (over-budget wand, invalid map, empty room code, disconnected relay, overcast mana deficit) MUST populate a deterministic visible error/warning node (`err.*` or `badge.*`) so QA can assert both happy paths AND error states!
+3. **Zero Silent Failures:** Every blocked action (over-budget wand, invalid map, empty room code, disconnected relay, cooldown-locked cast) MUST populate a deterministic visible error/warning node (`err.*` or `badge.*`) so QA can assert both happy paths AND error states!
 
 ### 3.2 Global Navigation & Modal State Machine
 ```mermaid
@@ -218,7 +217,7 @@ flowchart TD
 | `btn.title.spellforge` | Button | `F` | Navigates to `screen.spellforge` | Always available offline |
 | `btn.title.world_canvas` | Button | `W` | Navigates to `screen.world_canvas` | Always available offline |
 | `btn.title.wardrobe` | Button | `P` | Navigates to `screen.pixel_wardrobe` | Always available offline |
-| `btn.title.sandbox` | Button | `L` | Launches `screen.match_hud` in **Alchemy Lab Sandbox** (1 wizard, infinite mana toggle, live brush) | Always available offline |
+| `btn.title.sandbox` | Button | `L` | Launches `screen.match_hud` in **Alchemy Lab Sandbox** (1 wizard, no-cooldowns toggle, live brush) | Always available offline |
 | `btn.title.settings` | Button | `,` | Opens `modal.settings` | — |
 | `btn.global.mute` | Toggle | `M` | Toggles global audio mute (persists across all screens!) | Updates icon `muted` / `unmuted` |
 | `badge.title.profile_preview` | Readout | — | Displays current Wizard miniature (`16×20` upscaled), active Spellbook name, and build version | Clicking shortcuts to `screen.pixel_wardrobe` |
@@ -291,7 +290,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 ---
 
 ### 3.5 Screen 3 — `screen.spellforge` (Spellbook & Modular Wand Crafter)
-**Visual Layout:** Left column: Spellbook Presets & Custom Slots (`1–6` Presets + `3` Custom Grimoire slots). Top center: Active Wand Tabs (`Wand 1`–`4` + `Swift Utility`) and the **5-Slot Horizontal Cast-Chain Rail** (`Slot 0 → Slot 1 → Slot 2 → Slot 3 → Slot 4`). Bottom center: Filterable Module Library. Right column: **Live Mini-Sandbox Test Box** (`160 × 120` real pixel sim dummy cavern!) + Complexity/Mana/Cooldown gauges.
+**Visual Layout:** Left column: Spellbook Presets & Custom Slots (`1–6` Presets + `3` Custom Grimoire slots). Top center: Active Wand Tabs (`Wand 1`–`4` + `Swift Utility`) and the **5-Slot Horizontal Cast-Chain Rail** (`Slot 0 → Slot 1 → Slot 2 → Slot 3 → Slot 4`). Bottom center: Filterable Module Library. Right column: **Live Mini-Sandbox Test Box** (`160 × 120` real pixel sim dummy cavern!) + Complexity & Cooldown gauges.
 
 | Semantic ID | Role | Shortcut | Action / Transition | Edge / Error State |
 | :--- | :--- | :---: | :--- | :--- |
@@ -381,7 +380,7 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 #### B. Phase-Specific HUD & Diegetic In-World States
 | Phase | Active Controls & Visual Overlays | QA Verification Hooks |
 | :--- | :--- | :--- |
-| **`TURN_INTRO`** | Controls locked (`1.0s`); `hud.banner.turn` slides in; floating `+25 MANA` and start-of-turn status damage numbers pop above active wizard. | `hud.phase == "turn_intro"` |
+| **`TURN_INTRO`** | Controls locked (`1.0s`); `hud.banner.turn` slides in; start-of-turn status damage numbers pop above active wizard. | `hud.phase == "turn_intro"` |
 | **`ACTION_PHASE`** | Full movement (`A`/`D` walk, `W`/`Space` hover), mouse aim + **diegetic `0.6s` dotted aim arc** (`hud.world.aim_arc`), charge power bar (`Left-Click hold` for lobbed spells or `Click` for instant bolts). Attempting to cast a wand on cooldown shows `badge.hud.cast_warn`. Right-click drag / scroll pans & zooms camera freely. | `hud.phase == "action"`, `hud.aim.angle`, `hud.aim.power`, `hud.selected_wand` |
 | **`RETREAT_PHASE`** | Wand dock locks; prominent **`hud.bar.retreat`** (`RETREAT! 3.0s`) pulses top-center with subtle edge speedlines; wizard movement & emergency hover burst active while spell erupts live. | `hud.phase == "retreat"`, `hud.retreat.remaining_ms` |
 | **`CHAOS_RESOLUTION`** | All wizard controls locked; `badge.hud.camera_director` shows auto-tracking icon; players can still press `Tab` to view scoreboard/turn order. Runs until quiescence or `8.0s` cap. | `hud.phase == "chaos_resolution"` |

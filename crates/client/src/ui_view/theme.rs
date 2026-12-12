@@ -40,16 +40,43 @@ pub struct Theme {
     pub materials: Vec<(String, Color)>,
     /// Seat colours from `render.ron` `player_colors` (`seat % 6`).
     pub player_colors: Vec<Color>,
-    /// Crisp 5×7 procedural right-pointing triangle (`▸`) for the active wizard roster row.
+    /// Crisp 5×7 procedural right-pointing triangle (`▸`) for active roster rows and collapsed drawers.
     pub active_arrow: Handle<Image>,
+    /// Crisp 7×5 procedural downward triangle (`▾`) for expanded collapsible drawers.
+    pub down_arrow: Handle<Image>,
+    /// Crisp 7×5 procedural left-pointing wind arrow (`←`) for the match HUD pill.
+    pub wind_left: Handle<Image>,
+    /// Crisp 7×5 procedural right-pointing wind arrow (`→`) for the match HUD pill.
+    pub wind_right: Handle<Image>,
 }
 
-/// Builds a crisp 5×7 white right-pointing triangle (`▸`), tinted per player colour at draw time.
-fn active_arrow_image() -> Image {
-    const W: u32 = 5;
-    const H: u32 = 7;
+/// Builds a crisp nearest-sampled white 1-bit pixel icon image, tinted via `ImageNode::with_color`.
+fn pixel_icon<const W: usize, const H: usize>(rows: [[u8; W]; H]) -> Image {
     let on = [255u8, 255, 255, 255];
     let off = [0u8; 4];
+    let mut px = Vec::with_capacity(W * H * 4);
+    for row in rows {
+        for cell in row {
+            px.extend_from_slice(if cell != 0 { &on } else { &off });
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: W as u32,
+            height: H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    img
+}
+
+/// Builds a crisp 5×7 white right-pointing triangle (`▸`), tinted at draw time.
+fn active_arrow_image() -> Image {
     #[rustfmt::skip]
     let rows: [[u8; 5]; 7] = [
         [1, 0, 0, 0, 0],
@@ -60,25 +87,46 @@ fn active_arrow_image() -> Image {
         [1, 1, 0, 0, 0],
         [1, 0, 0, 0, 0],
     ];
-    let mut px = Vec::with_capacity((W * H * 4) as usize);
-    for row in rows {
-        for cell in row {
-            px.extend_from_slice(if cell != 0 { &on } else { &off });
-        }
-    }
-    let mut img = Image::new(
-        Extent3d {
-            width: W,
-            height: H,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        px,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    img.sampler = ImageSampler::nearest();
-    img
+    pixel_icon(rows)
+}
+
+/// Builds a crisp 7×5 white downward triangle (`▾`), tinted at draw time.
+fn down_arrow_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 5] = [
+        [1, 1, 1, 1, 1, 1, 1],
+        [0, 1, 1, 1, 1, 1, 0],
+        [0, 0, 1, 1, 1, 0, 0],
+        [0, 0, 0, 1, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0],
+    ];
+    pixel_icon(rows)
+}
+
+/// Builds a crisp 7×5 white left-pointing arrow (`←`), tinted at draw time.
+fn wind_left_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 5] = [
+        [0, 0, 1, 0, 0, 0, 0],
+        [0, 1, 1, 0, 0, 0, 0],
+        [1, 1, 1, 1, 1, 1, 1],
+        [0, 1, 1, 0, 0, 0, 0],
+        [0, 0, 1, 0, 0, 0, 0],
+    ];
+    pixel_icon(rows)
+}
+
+/// Builds a crisp 7×5 white right-pointing arrow (`→`), tinted at draw time.
+fn wind_right_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 5] = [
+        [0, 0, 0, 0, 1, 0, 0],
+        [0, 0, 0, 0, 1, 1, 0],
+        [1, 1, 1, 1, 1, 1, 1],
+        [0, 0, 0, 0, 1, 1, 0],
+        [0, 0, 0, 0, 1, 0, 0],
+    ];
+    pixel_icon(rows)
 }
 
 /// Parses `#RRGGBB`.
@@ -160,6 +208,9 @@ impl Theme {
             materials,
             player_colors,
             active_arrow: images.add(active_arrow_image()),
+            down_arrow: images.add(down_arrow_image()),
+            wind_left: images.add(wind_left_image()),
+            wind_right: images.add(wind_right_image()),
         }
     }
 
@@ -201,6 +252,17 @@ impl Theme {
         } else {
             self.body_px
         };
+        TextFont {
+            font: FontSource::Handle(self.body.clone()),
+            font_size: px.into(),
+            font_smoothing: FontSmoothing::None,
+            ..default()
+        }
+    }
+
+    /// Pixelify Sans at an explicit logical pixel size (e.g. `20.0` for hero CTA labels,
+    /// `10.0` for subtle HUD corner readouts).
+    pub fn body_font_px(&self, px: f32) -> TextFont {
         TextFont {
             font: FontSource::Handle(self.body.clone()),
             font_size: px.into(),
