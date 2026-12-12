@@ -802,7 +802,7 @@ pub fn import_bundle(local: &Profile, bundle: &[Item], now_ms: u64,
   `hashchange` that arrives during a match is held until the player is back in a menu.
 - One click is exact for the inline and file routes. A short link needs an upload first, and a
   browser may refuse the clipboard or the share sheet once the click's activation has lapsed; the
-  button then reads "Link ready: Copy".
+  button then asks for a second tap (§10.8).
 
 ### 10.3 Short-link API (`Share-3`, built with `Prof-2`)
 
@@ -920,10 +920,31 @@ across sources uses the duplicate rule of §4. Neon's `modal.library_browser` an
 32. Fragments (`#share=`, `#s=`) are removed from the address bar before any network request, and
     nothing is written to the profile before the confirmation.
 
-### 10.8 Open and unverified
+### 10.8 UX decisions (Neon, 2026-12-12)
 
-- Neon: the label for "share whole profile" (it shares creations, not the profile), the copy for
-  the party toggles, and the "Link ready: Copy" state.
+- **Whole-library share:** `btn.profile.share_all` reads **Share All Creations**, with the subcopy
+  "Spellbooks, Artificers & Maps — no settings or sync key". It stays distinct from
+  **Export Profile (.brimstroke)**, the full backup of §5.2.
+- **Skipped items:** `readout.share_import.skipped` in `modal.share_import`, shown only when
+  something was skipped: "N already in your library (skipped).", "M invalid item(s) skipped
+  (names).", or both in one line.
+- **Short-link button, three states on the same button, no extra modal:** "Preparing…" (disabled)
+  while uploading; on success back to "Share" with the toast "Share link copied!" or the native
+  share sheet; if the activation lapsed, **Tap to Share Link** (where `navigator.share` exists) or
+  **Tap to Copy Link** for 15 s, and that fresh tap copies or shares synchronously.
+- **Party card:** name, size badge or kind glyph, a `Party · <friend>` pill and "Tap to preview".
+  No empty thumbnail frame, because the catalog has no thumbnails.
+- **Party detail (`modal.library_detail`):** *fetching* shows a skeleton and "Loading preview from
+  <friend>…" with Equip and Save to Mine disabled; *loaded* shows the preview with Equip (maps:
+  admin only, guests see "Host picks map"), Save to Mine, Share, Remix; *failed* shows "Could not
+  load from <friend> — they may have left the room." with Retry and Close.
+- **Toggles (`panel.profile.auto_share`):** heading **Party Auto-Share (This Device)**; subcopy
+  "Off by default and saved on this device only. While in a Lobby, lets everyone in the room
+  (including spectators) see names and try up to 64 recent items from each enabled library.
+  Clears when a match starts."; toggles Share my Spellbooks, Share my Artificers, Share my Maps.
+
+### 10.9 Unverified
+
 - The 2 000-character inline limit follows Discord's message limit as remembered; not re-checked
   against other chat apps.
 - Clipboard and share-sheet behaviour after an asynchronous upload on iOS Safari.
