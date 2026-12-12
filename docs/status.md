@@ -7,6 +7,13 @@ PM-maintained. Newest state at the top of each section.
 - **Roadmap (operator, 2026-12-12), in order:**
   1. **Now:** QA4 playtest (`83e454d9`) and **Mobile Landscape Play-First** (Mob-1 touch & shell, Mob-2 compact
      layout & touch HUD, Mob-3 lifecycle & perf; spec `docs/handoff/mobile-spec.md` + Fable §7 ruling f5c25d1).
+     **Contract merged 13af5c6. Spawned 07:36 on Gemini Neon high:** Mob-1 `d2b14f55-8e8e-47aa-84d6-c3b9ac6eb73f`
+     (`../spellpaint-mob1`), Mob-2 `b8bb3abc-e6cf-4616-b47e-351f67c23562` (`../spellpaint-mob2`), Mob-3
+     `a09c53e3-2a99-4505-8d92-0995b42924f5` (`../spellpaint-mob3`); targets `~/.cache/spellpaint-target/mob{1,2,3}`.
+     Merge order: Mob-3 and Mob-1 as they land, Mob-2 last (its Playwright steps needing Mob-1's DOM run after
+     Mob-1 merges). Profiles spec committed (2e29cd5, §6 c00be08); Prof-1's pure codec (new files under
+     `crates/ui/src/profile/**`, plus the frozen-ids content rule as its standalone contract commit) starts when
+     machine load allows.
   2. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
      browser persistence (fixes the MemStorage backlog item), portable `.brimstroke` profile file
      (export/import, Merge/Replace/Cancel, untrusted-input validation + fuzz), honor-system Grimoire Feats and
