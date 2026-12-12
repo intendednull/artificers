@@ -11,30 +11,19 @@ use super::spell::Origin;
 use super::status;
 use crate::rng::rng;
 use crate::spellbook::{validate_spellbook, wand_cooldown};
-use crate::tables::{CalamityProps, StatusKind};
+use crate::tables::CalamityProps;
 use crate::{
-    Act, Calamity, DamageCause, DamageKind, MatchMode, Needs, Outcome, RejectReason, SandboxOp,
-    SeatId, SimEvent, TeamId, TickInput, TurnPhase, WindPreset, WizardId,
+    Act, Calamity, MatchMode, Needs, Outcome, RejectReason, SandboxOp, SeatId, SimEvent, TeamId,
+    TickInput, TurnPhase, WindPreset, WizardId,
 };
 
-/// Start-of-turn mana (CD §1.3).
-const MANA_REGEN: u8 = 25;
-/// Consolation mana for a turn that ends without a cast (CD §1.3).
-const MANA_CONSOLATION: u8 = 10;
-const MANA_MAX: u8 = 100;
 /// Emergency hover burst on entering `Retreat` (CD §1.3: +30 units).
 const RETREAT_HOVER: u16 = 3_000;
-/// Overcast: how far short of mana a cast may be (CD §3.2).
-const OVERCAST_MAX_SHORT: u16 = 20;
-const OVERCAST_DAMAGE: u16 = 10;
-/// ±15° (CD §3.2) in binary angle units.
-const OVERCAST_WOBBLE: u32 = 2_731;
 /// Wizards a sandbox may hold, dummies included.
 const SANDBOX_MAX_WIZARDS: usize = 16;
 const PAINT_MAX_RADIUS: u8 = 16;
-/// rng streams.
+/// rng stream.
 const STREAM_WIND: u8 = 0x57;
-const STREAM_WOBBLE: u8 = 0x4F;
 /// No active wizard.
 pub(super) const NONE: u8 = u8::MAX;
 
@@ -57,7 +46,7 @@ pub(super) struct TurnState {
     /// Index of the wand cast this turn (exempt from this turn's cooldown tick).
     pub cast_wand: u8,
     pub swift_used: bool,
-    pub infinite_mana: bool,
+    pub no_cooldowns: bool,
     pub sudden_death: bool,
     /// Rows of lava tide risen so far.
     pub tide: u16,
@@ -85,7 +74,7 @@ impl TurnState {
             cast: false,
             cast_wand: 0,
             swift_used: false,
-            infinite_mana: false,
+            no_cooldowns: false,
             sudden_death: false,
             tide: 0,
             tide_round: 0,
@@ -214,8 +203,8 @@ impl Sim {
         });
     }
 
-    /// Entry of `TurnIntro` for `seat`: wizard rotation, wind (first turn of a round), mana,
-    /// cooldowns, hover refill, stain decay.
+    /// Entry of `TurnIntro` for `seat`: wizard rotation, wind (first turn of a round), hover
+    /// refill, stain decay.
     ///
     /// When the wizard's own turn-start status damage knocks it out (QA2 N2), the KO is resolved
     /// here and the seat's next living wizard takes the turn instead (P3c), with its own
@@ -250,7 +239,6 @@ impl Sim {
         if first_turn {
             self.draw_wind(out);
         }
-        let infinite = self.state.turn.infinite_mana;
         let tables = self.tables.clone();
         // The rotation's wizard, or (P3c) the seat's next one when turn-start status damage
         // knocks it out; the seat is skipped only when none of its wizards survive.
@@ -261,11 +249,6 @@ impl Sim {
             t.rotation[slot] = u8::try_from((pick + 1) % n).unwrap_or(0);
             if let Some(i) = self.active_index() {
                 let w = &mut self.state.wizards[i];
-                w.mana = if infinite {
-                    MANA_MAX
-                } else {
-                    w.mana.saturating_add(MANA_REGEN).min(MANA_MAX)
-                };
                 w.hover = HOVER_FULL;
                 status::turn_start(&tables, w, out);
                 if !w.standing() {
@@ -306,12 +289,8 @@ impl Sim {
         });
     }
 
-    /// Ends the turn without a cast: consolation mana, then `TurnResolve`.
+    /// Ends the turn without a cast, entering `TurnResolve`.
     fn pass(&mut self, out: &mut Vec<SimEvent>) {
-        if let Some(i) = self.active_index() {
-            let w = &mut self.state.wizards[i];
-            w.mana = w.mana.saturating_add(MANA_CONSOLATION).min(MANA_MAX);
-        }
         self.enter(TurnPhase::TurnResolve, out);
     }
 
@@ -554,7 +533,7 @@ impl Sim {
             },
             Act::Cast { wand, power } => match phase {
                 TurnPhase::Action | TurnPhase::Sandbox => {
-                    match self.cast(wand, power, false, input.aim, out) {
+                    match self.cast(wand, power, input.aim, out) {
                         Ok(()) if phase == TurnPhase::Action => {
                             self.state.turn.cast = true;
                             self.state.turn.cast_wand = wand;
@@ -574,7 +553,6 @@ impl Sim {
         &mut self,
         wand: u8,
         power: u8,
-        overcast: bool,
         aim: crate::Angle,
         out: &mut Vec<SimEvent>,
     ) -> Result<(), RejectReason> {
@@ -600,45 +578,19 @@ impl Sim {
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadWand)?;
         let cost = costs[usize::from(wand)];
         let node = self.root_node(&w, wand).ok_or(RejectReason::BadWand)?;
-        let infinite = self.state.turn.infinite_mana;
+        let no_cd = self.state.turn.no_cooldowns;
         let cd = w.cooldowns[usize::from(wand)];
-        if cd > 0 && !infinite {
+        if cd > 0 && !no_cd {
             return Err(RejectReason::OnCooldown { turns: cd });
-        }
-        let short = cost.mana.saturating_sub(u16::from(w.mana));
-        let backfire = !infinite && short > 0;
-        if backfire && (!overcast || short > OVERCAST_MAX_SHORT) {
-            return Err(RejectReason::NotEnoughMana {
-                short_by: u8::try_from(short).unwrap_or(u8::MAX),
-            });
         }
         if self.state.bodies.len() >= MAX_BODIES {
             return Err(RejectReason::CannotCast);
         }
-        let mut aim = aim;
         {
             let w = &mut self.state.wizards[wi];
             w.facing_left = crate::trig::cos(aim) < 0;
-            if !infinite {
-                w.mana = u8::try_from(u16::from(w.mana).saturating_sub(cost.mana)).unwrap_or(0);
+            if !no_cd {
                 w.cooldowns[usize::from(wand)] = wand_cooldown(cost.pts);
-            }
-            if backfire {
-                w.mana = 0;
-                let by = super::actors::seat(w.seat);
-                status::hurt(
-                    &self.tables,
-                    w,
-                    OVERCAST_DAMAGE,
-                    DamageKind::Backfire,
-                    DamageCause::Backfire,
-                    by,
-                    out,
-                );
-                w.stains[StatusKind::Burning as usize] = 100;
-                let r = rng(self.state.seed, self.state.tick, 0, 0, STREAM_WOBBLE);
-                let off = (r % (2 * OVERCAST_WOBBLE + 1)) as i32 - OVERCAST_WOBBLE as i32;
-                aim = aim.wrapping_add(off as u16); // wrapping angle arithmetic
             }
         }
         out.push(SimEvent::Cast {
@@ -646,7 +598,6 @@ impl Sim {
             wand,
             aim,
             power,
-            overcast: backfire,
         });
         let c = w.centre();
         let origin = Origin {
@@ -713,7 +664,13 @@ impl Sim {
                 Ok(())
             }
             SandboxOp::NoCooldowns(on) => {
-                self.state.turn.infinite_mana = on;
+                self.state.turn.no_cooldowns = on;
+                if on {
+                    for w in &mut self.state.wizards {
+                        w.cooldowns = [0; 4];
+                        w.swift_cd = 0;
+                    }
+                }
                 Ok(())
             }
             SandboxOp::Control { wizard } => match self.wizard_index(wizard.0) {

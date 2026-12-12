@@ -21,21 +21,21 @@ pub const BOOK_MAX_PTS: u16 = 28;
 pub const MAX_TRIGGERS: u8 = 2;
 const _: () = assert!((WAND_MAX_MODULES - 1) / 2 <= MAX_TRIGGERS as usize);
 
-/// Derived per-wand cost. Mana cost and cooldown are derived, never stored (tech §3.4).
+/// Derived per-wand cost. Cooldown is derived from `pts` via [`wand_cooldown`], never stored
+/// (tech §3.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WandCost {
     pub pts: u16,
-    pub mana: u16,
     pub triggers: u8,
 }
 
-/// A wand's cooldown in turns, derived from its complexity points (CD §3.2): 1–4 → 0,
-/// 5–7 → 1, 8–9 → 2, 10 → 3.
+/// A wand's cooldown in turns, derived from its complexity points (tech §3.4):
+/// 1–4 → 0, 5–6 → 1, 7–8 → 2, 9–10 → 3.
 pub const fn wand_cooldown(pts: u16) -> u8 {
     match pts {
         0..=4 => 0,
-        5..=7 => 1,
-        8..=9 => 2,
+        5..=6 => 1,
+        7..=8 => 2,
         _ => 3,
     }
 }
@@ -93,7 +93,6 @@ pub fn validate_spellbook(
     let mut errors = Vec::new();
     let mut costs = [WandCost {
         pts: 0,
-        mana: 0,
         triggers: 0,
     }; 4];
 
@@ -117,7 +116,6 @@ pub fn validate_spellbook(
                 continue;
             };
             cost.pts = cost.pts.saturating_add(u16::from(m.pts));
-            cost.mana = cost.mana.saturating_add(u16::from(m.mana));
             let material_ok = match mref.material {
                 None => m.materials.is_empty(),
                 Some(mat) => m.materials.contains(&mat),
@@ -153,6 +151,13 @@ pub fn validate_spellbook(
     if book_pts > BOOK_MAX_PTS {
         errors.push(SpellbookError::BookOverBudget { pts: book_pts });
     }
+    if !costs
+        .iter()
+        .enumerate()
+        .any(|(i, c)| !book.wands[i].0.is_empty() && wand_cooldown(c.pts) == 0)
+    {
+        errors.push(SpellbookError::NoZeroCdWand);
+    }
     if tables.utilities.get(usize::from(book.swift.0)).is_none() {
         errors.push(SpellbookError::UnknownUtility);
     }
@@ -180,7 +185,7 @@ mod tests {
     #[test]
     fn cooldown_follows_points() {
         let cds: Vec<u8> = (1..=10).map(wand_cooldown).collect();
-        assert_eq!(cds, [0, 0, 0, 0, 1, 1, 1, 2, 2, 3]);
+        assert_eq!(cds, [0, 0, 0, 0, 1, 1, 2, 2, 3, 3]);
     }
     const FLASK: u8 = 4; // delivery taking Water (15)
 
@@ -189,7 +194,6 @@ mod tests {
             id: String::new(),
             kind,
             pts,
-            mana: 5,
             stats: ModuleStats::default(),
             mods: vec![],
             behaviours: vec![],
@@ -213,7 +217,6 @@ mod tests {
         t.utilities = vec![UtilityProps {
             id: "gust_wave".into(),
             kind: UtilityKind::Gust,
-            mana: 10,
             cooldown_turns: 1,
             range: 70,
             material: None,
@@ -331,5 +334,14 @@ mod tests {
             validate_spellbook(&t, &b).unwrap_err(),
             vec![SpellbookError::UnknownUtility]
         );
+    }
+
+    #[test]
+    fn rejects_book_with_no_zero_cd_wand() {
+        let t = tables();
+        // Four 7-point wands: 28 pts total (within budget), each wand has cooldown 2 (> 0).
+        let heavy = wand(&[BIG, DELIVERY]);
+        let errs = validate_spellbook(&t, &book([heavy.clone(), heavy.clone(), heavy.clone(), heavy]));
+        assert_eq!(errs.unwrap_err(), vec![SpellbookError::NoZeroCdWand]);
     }
 }

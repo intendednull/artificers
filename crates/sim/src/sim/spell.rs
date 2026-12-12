@@ -1591,7 +1591,6 @@ impl Sim {
         out.path.clear();
         out.instant = false;
         out.impact = None;
-        out.overcast = false;
         let wi = self.wizard_index(wizard.0).ok_or(RejectReason::BadTarget)?;
         if wand > 3 {
             return Err(RejectReason::BadWand);
@@ -1604,13 +1603,11 @@ impl Sim {
             return Err(RejectReason::CannotCast);
         }
         let book = if w.seat == NO_SEAT { NO_SEAT } else { w.seat };
-        let costs = self
+        let _costs = self
             .book(book)
             .and_then(|b| crate::validate_spellbook(&self.tables, b).ok())
             .ok_or(RejectReason::BadWand)?;
         let node = self.root_node(&w, wand).ok_or(RejectReason::BadWand)?;
-        let infinite = self.state.turn.infinite_mana;
-        out.overcast = !infinite && costs[usize::from(wand)].mana > u16::from(w.mana);
         let c = w.centre();
         let o = Origin {
             owner: w.id,
@@ -1750,7 +1747,6 @@ mod tests {
             id: String::new(),
             kind,
             pts: 1,
-            mana: 5,
             stats: ModuleStats {
                 damage: 30,
                 speed: 1024,
@@ -1866,7 +1862,6 @@ mod tests {
             id: "lobbed_bomb".into(),
             kind: ModuleKind::Delivery(DeliveryKind::Lob),
             pts: 3,
-            mana: 25,
             stats: ModuleStats {
                 blast: Some(0),
                 ..ModuleStats::default()
@@ -1880,7 +1875,6 @@ mod tests {
             id: "heavy_mortar".into(),
             kind: ModuleKind::Modifier,
             pts: 2,
-            mana: 15,
             stats: ModuleStats::default(),
             mods: vec![StatMod::CraterPct(135)],
             behaviours: vec![],

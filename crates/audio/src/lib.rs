@@ -481,12 +481,7 @@ impl AudioDirector {
                 (EventKey::TurnBegan, None)
             }
             SimEvent::InputRejected { .. } => (EventKey::InputRejected, None),
-            SimEvent::Cast { overcast, .. } => {
-                if *overcast {
-                    self.fire(EventKey::Overcast, None);
-                }
-                (EventKey::Cast, None)
-            }
+            SimEvent::Cast { .. } => (EventKey::Cast, None),
             SimEvent::SwiftCast { .. } => (EventKey::SwiftCast, None),
             SimEvent::BodySpawned { at, .. } => (EventKey::BodySpawned, Some(at.x)),
             SimEvent::Impact { at, .. } => (EventKey::Impact, Some(at.x)),

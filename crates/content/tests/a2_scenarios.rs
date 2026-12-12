@@ -70,7 +70,7 @@ fn ignis_mortar_kills_and_wins() {
         tick(&mut sim, TickInput::default(), &mut ev);
     }
     // Ignis wand 3, "Brimstone Mortar" (heavy mortar + lobbed bomb; its trigger payload is
-    // A3's): 9 pts, 65 mana.
+    // A3's): 9 pts -> 3-turn cooldown.
     let cast = TickInput {
         buttons: 0,
         aim: 0,
@@ -81,8 +81,7 @@ fn ignis_mortar_kills_and_wins() {
     };
     tick(&mut sim, cast, &mut ev);
     let w = sim.wizards()[0];
-    assert_eq!(w.mana, 35);
-    assert_eq!(w.cooldowns[2], 2, "8–9 pts: 2 turns");
+    assert_eq!(w.cooldowns[2], 3, "9–10 pts: 3 turns");
     for _ in 0..3000 {
         if matches!(sim.needs(), Needs::Finished(_)) {
             break;

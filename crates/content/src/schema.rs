@@ -341,7 +341,6 @@ pub struct Module {
     pub id: String,
     pub kind: ModuleKind,
     pub pts: u8,
-    pub mana: u8,
     #[serde(default)]
     pub param: Option<Param>,
     #[serde(default)]
@@ -406,7 +405,6 @@ pub struct Utility {
     /// Stable id, e.g. `"blink_step"`. Also the `btn.forge.util.<id>` UI id suffix.
     pub id: String,
     pub kind: sim::tables::UtilityKind,
-    pub mana: u8,
     pub cooldown_turns: u8,
     #[serde(default)]
     pub range: u16,
@@ -543,15 +541,15 @@ mod tests {
     fn module_examples_parse() {
         let ms: Vec<Module> = parse(
             r#"[
-            Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3, mana: 25,
+            Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3,
                    stats: (damage: 24, speed: 5.5, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)),
-            Module(id: "flask", kind: Delivery(Flask), pts: 2, mana: 15, param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
+            Module(id: "flask", kind: Delivery(Flask), pts: 2, param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
                    stats: (damage: 6, cells: 90)),
-            Module(id: "on_impact", kind: Trigger(OnImpact), pts: 2, mana: 10),
-            Module(id: "timed_fuse", kind: Trigger(Timer(ticks: 90)), pts: 1, mana: 5),
-            Module(id: "triple_cast", kind: Modifier, pts: 3, mana: 20,
+            Module(id: "on_impact", kind: Trigger(OnImpact), pts: 2),
+            Module(id: "timed_fuse", kind: Trigger(Timer(ticks: 90)), pts: 1),
+            Module(id: "triple_cast", kind: Modifier, pts: 3,
                    mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(60)]),
-            Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct(70), ImpulsePct(185)]),
+            Module(id: "knockback_surge", kind: Modifier, pts: 2, mods: [DamagePct(70), ImpulsePct(185)]),
             ]"#,
         );
         assert_eq!(

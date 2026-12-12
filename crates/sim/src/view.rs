@@ -38,8 +38,6 @@ pub struct WizardView {
     pub facing: Facing,
     pub hp: u16,
     pub max_hp: u16,
-    /// `0..=100`.
-    pub mana: u8,
     /// Hover gauge, `0..=100`.
     pub hover: u8,
     /// Stain gauges `0..=100`, indexed by `StatusKind as usize`.
@@ -115,8 +113,6 @@ pub struct ShotPreview {
     /// one entry per pixel step, not one per tick.
     pub instant: bool,
     pub impact: Option<PreviewImpact>,
-    /// This cast would Overcast. The wobble is NOT applied to `path`.
-    pub overcast: bool,
 }
 
 /// Where and when the previewed projectile first stops.

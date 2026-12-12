@@ -64,7 +64,6 @@ Render(
     number_colors: [
       ("Impact", "#E6DEC8"), ("Blast", "#E6DEC8"), ("Burn", "#FF8C24"), ("Corrode", "#80FF33"),
       ("Shock", "#7DF2FF"), ("Choke", "#5EDB4F"), ("Fall", "#F0A53A"), ("Self", "#C93636"),
-      ("Backfire", "#C93636"),
     ],
     callout_px: 36,
     callout_ms: 1800,
@@ -73,7 +72,5 @@ Render(
     arc_ms: 600,
     arc_every: 4,
     arc_color: "#E4C07A",
-    arc_overcast_color: "#C93636",
-    arc_scatter_deg: 15,
   )),
 )

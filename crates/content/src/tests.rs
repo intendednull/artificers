@@ -200,18 +200,30 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let set = shipped();
     let t = compile(&set).unwrap();
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
-    // CD §3.4: (book, total pts, [(pts, mana); 4]).
+    // Playtest Iteration 1 (M1): (book, total pts, [(pts, cooldown); 4]).
     let expected = [
-        ("Ignis", 19, [(3, 22), (3, 20), (9, 65), (4, 33)]),
-        ("Vial", 15, [(2, 15), (5, 33), (6, 40), (2, 15)]),
-        ("Volta", 23, [(5, 35), (5, 40), (3, 22), (10, 75)]),
+        ("Ignis", 19, [(3, 0), (3, 0), (9, 3), (4, 0)]),
+        ("Vial", 15, [(2, 0), (5, 1), (6, 1), (2, 0)]),
+        ("Volta", 23, [(3, 0), (5, 1), (5, 1), (10, 3)]),
     ];
     assert_eq!(books.len(), expected.len());
     for (book, (name, total, wands)) in books.iter().zip(expected) {
         assert_eq!(book.name, name);
         let costs = validate_spellbook(&t, book).unwrap();
-        let got: Vec<(u16, u16)> = costs.iter().map(|c| (c.pts, c.mana)).collect();
+        let got: Vec<(u16, u8)> = costs
+            .iter()
+            .map(|c| (c.pts, sim::wand_cooldown(c.pts)))
+            .collect();
         assert_eq!(got, wands.to_vec(), "{name} wand costs");
+        assert!(
+            costs.iter().any(|c| sim::wand_cooldown(c.pts) == 0),
+            "{name} must include a 0-CD wand"
+        );
+        assert_eq!(
+            sim::wand_cooldown(costs[0].pts),
+            0,
+            "{name} slot 1 should be 0-CD"
+        );
         assert_eq!(
             costs.iter().map(|c| c.pts).sum::<u16>(),
             total,
@@ -220,6 +232,18 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     }
     assert_eq!(t.default_spellbook.name, "Ignis");
     assert_eq!(t.default_spellbook, books[0]);
+}
+
+#[test]
+fn utility_with_zero_cooldown_is_rejected() {
+    let mut set = shipped();
+    set.utilities[0].cooldown_turns = 0;
+    let errs = compile(&set).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.to_string().contains("cooldown_turns")),
+        "expected cooldown_turns rejection, got {errs:?}"
+    );
 }
 
 #[test]

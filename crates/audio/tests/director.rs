@@ -221,7 +221,6 @@ fn global_budget_steals_lowest_priority_and_spares_ui() {
             wand: 0,
             aim: 0,
             power: 50,
-            overcast: false,
         }],
     );
     let start = b.log.len();
@@ -549,7 +548,7 @@ fn ui_cues_play_by_name_with_rate_limit() {
 }
 
 #[test]
-fn overcast_and_multikill_layer_extra_sounds() {
+fn multikill_layers_extra_sound() {
     let mut r = Rig::new();
     let cast = r.tick(
         &TickStats::default(),
@@ -558,7 +557,6 @@ fn overcast_and_multikill_layer_extra_sounds() {
             wand: 1,
             aim: 0,
             power: 90,
-            overcast: true,
         }],
     );
     assert_eq!(
@@ -569,7 +567,7 @@ fn overcast_and_multikill_layer_extra_sounds() {
             })
             .filter(|p| *p != "rain")
             .collect::<Vec<_>>(),
-        vec!["overcast", "cast"]
+        vec!["cast"]
     );
     let ko = |w| SimEvent::Knockout {
         wizard: WizardId(w),

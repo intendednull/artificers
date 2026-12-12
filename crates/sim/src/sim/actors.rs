@@ -91,7 +91,6 @@ pub(super) struct Wizard {
     pub facing_left: bool,
     pub hp: u16,
     pub max_hp: u16,
-    pub mana: u8,
     /// Hundredths of a hover unit, `0..=HOVER_FULL`.
     pub hover: u16,
     pub stains: [u8; STATUS_KINDS],
@@ -132,7 +131,6 @@ impl Wizard {
             facing_left: false,
             hp,
             max_hp: hp,
-            mana: 100,
             hover: HOVER_FULL,
             stains: [0; STATUS_KINDS],
             cooldowns: [0; 4],

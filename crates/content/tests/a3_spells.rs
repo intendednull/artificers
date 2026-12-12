@@ -352,7 +352,7 @@ fn volta_rainmaker_scatters_three_flasks_of_water() {
     let t = tables();
     let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
     lab.run(10);
-    lab.cast(0, 8_000, 80);
+    lab.cast(1, 8_000, 80);
     assert_eq!(lab.sim.bodies().len(), 3, "triple cast");
     lab.run(400);
     let water = lab.count("Water");
@@ -377,7 +377,7 @@ fn volta_chain_bolt_shocks_and_chains_through_wet_wizards() {
         "dummy a is Wet"
     );
     let x0 = lab.wiz(a).pos.x;
-    lab.cast(1, RIGHT, 100);
+    lab.cast(2, RIGHT, 100);
     // Knockback Surge: 20 × 70 % = 14, ×2 on Wet.
     assert!(
         lab.damage_to(a, DamageKind::Shock) >= 28,
@@ -398,12 +398,12 @@ fn volta_frost_prism_freezes_water_and_chills() {
     fill(&t, &mut lv, 151, 278, 229, H - 2, "Water");
     let mut lab = Lab::new(&t, book(&t, "Volta"), lv);
     lab.run(10);
-    lab.cast(2, 64_000, 100); // shallow, down into the pool
+    lab.cast(0, 64_000, 100); // shallow, down into the pool
     lab.run(60);
     assert!(lab.count("Ice") > 20, "ice: {}", lab.count("Ice"));
     let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
     let target = lab.dummy(180);
-    lab.cast(2, RIGHT, 100);
+    lab.cast(0, RIGHT, 100);
     lab.run(40);
     assert_eq!(
         lab.wiz(target).stains[StatusKind::Chilled as usize],

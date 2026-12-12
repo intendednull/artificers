@@ -1,6 +1,6 @@
 //! Swift utilities, the `Q` slot (CD §3.3 D, §1.3): once per turn in `Action`, never ending
-//! the turn; each costs mana and starts its own cooldown. A utility that fizzles (Blink into
-//! rock, a grapple that finds nothing) still spends its mana and cooldown.
+//! the turn; each starts its own cooldown. A utility that fizzles (Blink into rock, a grapple
+//! that finds nothing) still spends its cooldown.
 
 use super::Sim;
 use super::actors::{NO_SEAT, clamp_speed};
@@ -51,7 +51,7 @@ impl Sim {
             return Err(RejectReason::CannotCast);
         }
         let sandbox = self.state.turn.phase == TurnPhase::Sandbox;
-        let infinite = self.state.turn.infinite_mana;
+        let no_cd = self.state.turn.no_cooldowns;
         if self.state.turn.swift_used && !sandbox {
             return Err(RejectReason::SwiftAlreadyUsed);
         }
@@ -70,18 +70,12 @@ impl Sim {
             .get(usize::from(id.0))
             .cloned()
             .ok_or(RejectReason::CannotCast)?;
-        if w.swift_cd > 0 && !infinite {
+        if w.swift_cd > 0 && !no_cd {
             return Err(RejectReason::OnCooldown { turns: w.swift_cd });
-        }
-        if w.mana < u.mana && !infinite {
-            return Err(RejectReason::NotEnoughMana {
-                short_by: u.mana - w.mana,
-            });
         }
         {
             let w = &mut self.state.wizards[wi];
-            if !infinite {
-                w.mana -= u.mana;
+            if !no_cd {
                 w.swift_cd = u.cooldown_turns;
             }
             w.facing_left = cos(aim) < 0;

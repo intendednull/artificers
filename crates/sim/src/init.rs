@@ -86,7 +86,7 @@ impl TombstoneMask {
 
 /// The spellbook wire form (tech §3.4): `{name, wands: [[ModuleRef; 1..=5]; 4], swift}`.
 ///
-/// About 40 bytes in `postcard`. Mana cost and cooldown are derived from `Tables`, never stored.
+/// About 40 bytes in `postcard`. Cooldown is derived from `Tables`, never stored.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Spellbook {
     /// Display name, 1–20 chars (UA `input.forge.book_name`). Not used by the sim.

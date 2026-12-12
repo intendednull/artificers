@@ -158,7 +158,6 @@ pub fn load_presentation(
                     &j.callout_colors.0,
                     &j.callout_colors.1,
                     &j.arc_color,
-                    &j.arc_overcast_color,
                 ])
         }));
     for c in render

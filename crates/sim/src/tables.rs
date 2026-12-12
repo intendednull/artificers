@@ -115,7 +115,6 @@ impl Tables {
                 id: "spark_bolt".into(),
                 kind: ModuleKind::Delivery(DeliveryKind::Bolt),
                 pts: 1,
-                mana: 10,
                 stats: ModuleStats {
                     damage: 12,
                     ..ModuleStats::default()
@@ -127,7 +126,6 @@ impl Tables {
             utilities: vec![UtilityProps {
                 id: "gust_wave".into(),
                 kind: UtilityKind::Gust,
-                mana: 10,
                 cooldown_turns: 1,
                 range: 70,
                 material: None,
@@ -474,7 +472,6 @@ pub struct ModuleProps {
     pub kind: ModuleKind,
     /// Complexity points.
     pub pts: u8,
-    pub mana: u8,
     pub stats: ModuleStats,
     pub mods: Vec<StatMod>,
     pub behaviours: Vec<Behaviour>,
@@ -555,7 +552,6 @@ pub enum Behaviour {
 pub struct UtilityProps {
     pub id: String,
     pub kind: UtilityKind,
-    pub mana: u8,
     pub cooldown_turns: u8,
     /// Reach or size in pixels, per kind.
     pub range: u16,
