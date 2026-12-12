@@ -25,6 +25,14 @@ PM-maintained. Newest state at the top of each section.
   drain can't reach the stopping Machine, so the player loses the match (room resurrection, tech §4.5, is the fix);
   (c) `relay-e2e.mjs` needs an overall timeout; (d) `sp host` over https so a fully native match works on Fly;
   (e) the relay could log which Machine served a join (for spike evidence).
+- **After deploy (lead 2026-12-12):** no further Fly deploys until a clean, locally verified batch is ready.
+  **Music integration is on hold** until the operator picks a model from the demos; worker `9caf3fec` is
+  generating them under `~/.cache/brimstroke-music/`. Running on Gemini Neon high:
+  - **F1** `57b2a5ee-f532-466f-a19b-b7714ba73b66` (`../spellpaint-f1`, `f1-online-reliability`, target on /home):
+    relay logs which Machine served each join, `sp host https://`, e2e script timeouts, the first-join timeout,
+    and a room-resurrection design note.
+  - **V1** `fc0824e6-6f11-460d-8f63-9ac48e3686b7` (`../spellpaint-p1`, `v1-visual-polish`): wizard sprite upgrade
+    (spec from Neon), element colours on wand tips and projectiles, SwiftCast audio, and the P2P GUEST label.
 
 - **Fly GO from the operator (2026-12-11, via Concierge → lead).** Org `personal`; the Concierge is provisioning
   **app `brimstroke` exists** (https://brimstroke.fly.dev, own network, standalone: no gs-control / games
