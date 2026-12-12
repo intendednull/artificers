@@ -32,6 +32,12 @@ PM-maintained. Newest state at the top of each section.
      trails, then the types and version bumps); then SB-1 sim + content + codec, SB-2 agent + harness + bot
      budget, SB-3 ui + client 7-slot dock and editor in parallel; SB-4 Ultimates (Neon specs) can trail into
      Prof-1. Then `frozen_ids.ron`, then **Prof-1 (on hold until then)**. Mob-2: docks data-driven by spell count.
+     **World direction (operator, 2026-12-12; Neon `docs/handoff/world-direction.md`, 3df95d2):** post-civilization
+     planet, Artificers decode ancient runes and test spells in a Runic Simulator. Doc alignment of
+     `creative-design.md` + `ui-and-audio-spec.md` (Neon) and the in-game pass (`content/theme.ron` /
+     `render.ron` hexes, Simulator frame, copy map, rune glyphs, music prompts) land **with or right after SB-3**
+     and **after Mob-2 merges** (Mob-2 is editing the UA spec). Title: Neon recommends considering `Runebreak`
+     (alts `Runework`, `Artifex`, keep `Brimstroke`): **operator decision via Concierge; no rename until then.**
   3. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
      browser persistence (fixes the MemStorage backlog item), portable `.brimstroke` profile file
      (export/import, Merge/Replace/Cancel, untrusted-input validation + fuzz), honor-system Grimoire Feats and
