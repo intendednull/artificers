@@ -151,13 +151,15 @@ fn yes() -> bool {
     true
 }
 
-/// `flags.ron`: `(burning_as: Fire, charged_as: Electricity, charge_ticks: 20)`.
-/// `Air` = no stand-in.
+/// `flags.ron`: `(burning_as: Fire, charged_as: Electricity, charge_ticks: 20, chain_blast: "gunpowder_cell")`.
+/// `Air` = no stand-in; `chain_blast` defaults to `None`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlagsDef {
     pub burning_as: Name,
     pub charged_as: Name,
     pub charge_ticks: u8,
+    #[serde(default)]
+    pub chain_blast: Option<String>,
 }
 
 impl Default for FlagsDef {
@@ -166,6 +168,7 @@ impl Default for FlagsDef {
             burning_as: Name("Air".into()),
             charged_as: Name("Air".into()),
             charge_ticks: 0,
+            chain_blast: None,
         }
     }
 }
@@ -313,6 +316,12 @@ pub struct Blast {
     pub impulse: f64,
     #[serde(default)]
     pub debris: Option<Name>,
+    /// Percentage (0..=100) chance to set `BURNING` on burnable cells in the halo.
+    #[serde(default)]
+    pub ignite_pct: u8,
+    /// Optional `(material, one_in)` spawned in `1 / one_in` air cells in the halo.
+    #[serde(default)]
+    pub halo_spawn: Option<(Name, u8)>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -582,5 +591,28 @@ mod tests {
             r#"{"format":1,"title":"Gallows Bridges","author":"Neon","theme":"gallows_bridges","gravity_pct":100,"wind_profile":"Gusty","sudden_death":"LavaTide","spawns":[[96,200],[416,200]]}"#
         );
         assert_eq!(serde_json::from_str::<LevelMeta>(&json).unwrap(), meta);
+    }
+
+    #[test]
+    fn blast_and_flags_halo_fields_parse() {
+        let b: Blast = parse(
+            r#"Blast(name: "bomb", radius: 11, power: 120, damage: 12, impulse: 4.8, debris: Sand, ignite_pct: 60, halo_spawn: (Ember, 6))"#,
+        );
+        assert_eq!(b.ignite_pct, 60);
+        assert_eq!(b.halo_spawn, Some((Name("Ember".into()), 6)));
+
+        let b_default: Blast =
+            parse(r#"Blast(name: "mine", radius: 8, power: 100, damage: 10, impulse: 4.0)"#);
+        assert_eq!(b_default.ignite_pct, 0);
+        assert_eq!(b_default.halo_spawn, None);
+
+        let f: FlagsDef = parse(
+            r#"(burning_as: Fire, charged_as: Electricity, charge_ticks: 20, chain_blast: "gunpowder_cell")"#,
+        );
+        assert_eq!(f.chain_blast.as_deref(), Some("gunpowder_cell"));
+
+        let f_default: FlagsDef =
+            parse(r#"(burning_as: Fire, charged_as: Electricity, charge_ticks: 20)"#);
+        assert_eq!(f_default.chain_blast, None);
     }
 }
