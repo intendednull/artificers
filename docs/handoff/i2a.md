@@ -156,3 +156,30 @@ Nothing to change:
    - an unclaimed LLM slot keeps "Map syncing to peers…" up and blocks Start until claimed or
      kicked (by design: the slot cannot acknowledge the level);
    - on localhost the HUD's "Reconnecting" lasts about 0.4 s.
+
+## P5 (UI polish, branch `p5-polish`)
+
+Author: P5 implementer (Gemini 4 Neon), 2026-12-11. No `pub` UI types or `UiQaId`s changed.
+
+- **`badge.lobby.map_syncing` / `err.lobby.cannot_start`** (`crates/ui/src/model/lobby.rs`):
+  `badge.lobby.map_syncing` now only renders when an owned seat (`s.owner.is_some()`) has
+  `LevelAck::Pending`, so an unclaimed LLM Harness Slot no longer triggers it. When Start is
+  blocked by an unclaimed LLM slot, `err.lobby.cannot_start` reads
+  `"LLM Harness Slot is not ready (unclaimed)"`.
+- **Latency badge** (`crates/client/src/play.rs`, `crates/ui/src/model/{lobby,hud}.rs`): uses
+  `u16::MAX` as the unmeasured-RTT sentinel until the first pong arrives, rendering `"—"` instead
+  of `"0ms"` for both relay and P2P in lobby and HUD.
+- **Seat row wrapping** (`crates/client/src/ui_view/view.rs`): `[Token a1b2…9f0e]` and
+  `[Copy Token]` are grouped in a non-wrapping sub-container so `Copy Token` never wraps alone.
+- **LLM slot spellbook fallback** (`crates/ui/src/model/lobby.rs`): resolves `None` via
+  `tables.default_spellbook` against `book_options()`, showing `"Preset: Ignis"` instead of
+  `"Ignis"`.
+- **Forfeit modal danger border** (`crates/client/src/ui_view/view.rs`): `frame_colors` matches
+  `"forfeit.confirm"` rather than `"forfeit"`, removing the crimson border from **Cancel**.
+- **QA-only HUD nodes** (`crates/client/src/ui_view/layout.rs`): added `hud.world.aim_arc`,
+  `hud.aim.angle`, `hud.aim.power`, and `hud.selected_wand` to `layout::QA_ONLY` (aim is shown by
+  the diegetic world-space arc in `juice::aim_arc`; wand selection is highlighted in brass on
+  `btn.hud.wand.*`).
+- **Callout style** (`crates/client/src/ui_view/view.rs`): `widget()` routes `hud.toast.callout`
+  to `readout()`, rendering it with the Jacquard 12 / 36 px style and `noir.void` shadow.
+- **Before/after screenshots:** `tests/out/p5/{before,after}/{lobby-llm-slot,match-hud,forfeit-modal}.png`.

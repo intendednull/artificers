@@ -1251,7 +1251,8 @@ const RELAY_ANSWER_MS: u64 = 3_000;
 const RELAY_QUIET_MS: u64 = 250;
 
 fn transport_state(kind: OnlineKind, rtt: Option<u64>) -> TransportState {
-    let rtt_ms = rtt.map_or(0, |r| r.min(u64::from(u16::MAX)) as u16);
+    // `u16::MAX` means no pong has measured RTT yet; the UI renders it as `—`.
+    let rtt_ms = rtt.map_or(u16::MAX, |r| r.min(u64::from(u16::MAX - 1)) as u16);
     if kind.is_p2p() {
         TransportState::P2p { rtt_ms }
     } else {
@@ -1618,7 +1619,7 @@ impl RoomService for ClientRooms {
                 self.lobby = with_net(|n| n.lobby_for_model()).flatten();
                 return match self.lobby.clone() {
                     Some(l) => {
-                        let ts = TransportState::P2p { rtt_ms: 0 };
+                        let ts = TransportState::P2p { rtt_ms: u16::MAX };
                         self.online = Some(OnlineRoom {
                             kind: OnlineKind::P2pHost,
                             phase: OnlinePhase::InRoom,

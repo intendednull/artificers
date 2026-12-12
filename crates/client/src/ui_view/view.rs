@@ -503,8 +503,31 @@ fn spawn_rows(
                     },
                 ));
             }
-            for (id, n) in items {
+            let mut i = 0;
+            while i < items.len() {
+                let (id, n) = items[i];
+                // Keep `[Token a1b2…9f0e] [Copy Token]` together when a seat row wraps.
+                if id.as_str().starts_with("readout.lobby.llm_token.")
+                    && let Some((next_id, next_n)) = items.get(i + 1)
+                    && next_id.as_str().starts_with("btn.lobby.copy_llm_token.")
+                {
+                    row.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::NoWrap,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(8.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    })
+                    .with_children(|pair| {
+                        widget(pair, ctx, id, n, live);
+                        widget(pair, ctx, next_id, next_n, live);
+                    });
+                    i += 2;
+                    continue;
+                }
                 widget(row, ctx, id, n, live);
+                i += 1;
             }
         });
     }
@@ -696,12 +719,22 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     });
 }
 
+fn is_danger(s: &str) -> bool {
+    [
+        "forfeit.confirm",
+        "leave",
+        "kick",
+        "discard.confirm",
+        "exit",
+    ]
+    .iter()
+    .any(|d| s.contains(d))
+}
+
 /// Frame colours of an actionable widget.
 fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     let s = id.as_str();
-    let danger = ["forfeit", "leave", "kick", "discard.confirm", "exit"]
-        .iter()
-        .any(|d| s.contains(d));
+    let danger = is_danger(s);
     let primary = matches!(
         s,
         "btn.title.quick_duel"
@@ -780,6 +813,7 @@ pub fn widget(
         Role::Canvas => canvas(p, ctx, id, n, live),
         Role::Meter => meter(p, ctx, id, n),
         Role::Error => error(p, ctx, id, n),
+        Role::Toast if id.as_str() == "hud.toast.callout" => readout(p, ctx, id, n),
         Role::Toast => toast(p, ctx, id, n),
         Role::List | Role::Panel => heading(p, ctx, id, n),
         Role::Readout | Role::Badge | Role::Hud | Role::Screen | Role::Modal => {
@@ -1689,5 +1723,11 @@ mod tests {
         let s = input_text(&long, false);
         assert_eq!(s.chars().count(), 44);
         assert!(s.starts_with('…'));
+    }
+
+    #[test]
+    fn forfeit_cancel_is_not_danger() {
+        assert!(is_danger("btn.forfeit.confirm"));
+        assert!(!is_danger("btn.forfeit.cancel"));
     }
 }
