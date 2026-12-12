@@ -36,7 +36,7 @@ use content::schema::ContentSet;
 use sim::Phase;
 
 use crate::camera::{WorldBlit, WorldCamera};
-use crate::config::Config;
+use crate::config::{Config, ShowStage};
 use crate::game::{Actors, GameSet};
 use crate::palette::hex_linear;
 use crate::scene::{GameData, WorldSource};
@@ -214,6 +214,8 @@ struct Post {
     skyline: Vec<u16>,
     /// Light buffer size in texels.
     lsize: UVec2,
+    /// Final blurred light buffer (`BLUR_V` target), for `?show=light`.
+    light_out: Handle<Image>,
     world_rt: Option<Handle<Image>>,
     /// The composited cell-res picture C2's blit shows, and its size.
     out: Handle<Image>,
@@ -414,6 +416,7 @@ fn setup(
     });
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    let light_out = c.clone();
     if fx.light {
         quad_camera(&mut commands, -6, EMIT_LAYER, a);
         quad_camera(&mut commands, -5, BLUR_H_LAYER, b);
@@ -452,6 +455,7 @@ fn setup(
         blocks: rain_blockers(&data.set),
         skyline: Vec::new(),
         lsize,
+        light_out,
         world_rt: None,
         out,
         out_size: UVec2::splat(2),
@@ -488,7 +492,7 @@ fn update(
         return;
     };
     let (gw, gh) = actors.size;
-    // The composite output tracks the world target's size; the blit shows it.
+    // The composite output tracks the world target's size; the blit selects `?show=`.
     if size != post.out_size {
         post.out_size = size;
         post.out = cell_target(&mut images, size);
@@ -497,9 +501,6 @@ fn update(
                 *target = RenderTarget::Image(post.out.clone().into());
             }
         }
-    }
-    if sprite.image != post.out {
-        sprite.image = post.out.clone();
     }
     // Toggle the three offscreen light cameras at runtime (auto quality tier may switch `light=0`).
     for (pc, _, mut cam) in &mut pass_cams {
@@ -568,6 +569,9 @@ fn update(
             {
                 m.src = h.clone();
             }
+            if let Some(h) = &fresh[2] {
+                post.light_out = h.clone();
+            }
         }
 
         if let Some(mut m) = emits.get_mut(&post.emit) {
@@ -581,6 +585,15 @@ fn update(
         }
     }
     lights.0.clear();
+
+    let blit_img = match cfg.show {
+        ShowStage::Out => &post.out,
+        ShowStage::World => &world_rt.handle,
+        ShowStage::Light => &post.light_out,
+    };
+    if sprite.image != *blit_img {
+        sprite.image = blit_img.clone();
+    }
 
     if let Some(mut m) = posts.get_mut(&post.post) {
         if post.world_rt.as_ref() != Some(&world_rt.handle) {

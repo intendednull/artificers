@@ -21,14 +21,22 @@ let wantWakeLock = false;
 let wakeLockSentinel = null;
 let wakeLockPending = false;
 let contextLost = false;
+let contextLostCount = 0;
 let installed = false;
 let overlayEl = null;
 let perfEl = null;
+let gpuDebugEl = null;
+let gpuDebugPre = null;
+let gpuDebugCollapsed = false;
+let lastGpuDebugText = '';
+let cachedGlInfo = null;
 let onVisibleFn = null;
 let onContextLostFn = null;
+let onCopyFn = null;
 
 const dbg = {
   context_lost: false,
+  context_lost_count: 0,
   wake_lock_wanted: false,
   wake_lock_active: false,
   overlay_mode: 0,
@@ -236,6 +244,253 @@ function ensurePerfEl() {
   return el;
 }
 
+function ensureConsoleCapture() {
+  if (Array.isArray(window.__brimstroke_gpu_logs)) return window.__brimstroke_gpu_logs;
+  const MAX = 20;
+  const logs = (window.__brimstroke_gpu_logs = []);
+  const fmt = (args) => {
+    const out = [];
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (typeof a === 'string') out.push(a);
+      else if (a instanceof Error) out.push(a.stack || a.message || String(a));
+      else {
+        try {
+          out.push(JSON.stringify(a));
+        } catch {
+          out.push(String(a));
+        }
+      }
+    }
+    const s = out.join(' ').replace(/\s+/g, ' ').trim();
+    return s.length > 400 ? `${s.slice(0, 397)}...` : s;
+  };
+  const push = (tag, args) => {
+    logs.push(`${tag} ${fmt(args)}`);
+    if (logs.length > MAX) logs.splice(0, logs.length - MAX);
+  };
+  const origErr = console.error;
+  const origWarn = console.warn;
+  console.error = function (...args) {
+    try {
+      push('[ERR]', args);
+    } catch {}
+    return origErr.apply(console, args);
+  };
+  console.warn = function (...args) {
+    try {
+      push('[WRN]', args);
+    } catch {}
+    return origWarn.apply(console, args);
+  };
+  return logs;
+}
+
+function safeGlParam(gl, pname) {
+  try {
+    const v = gl.getParameter(pname);
+    return v == null ? 'null' : String(v);
+  } catch (e) {
+    return `err:${e && e.message ? e.message : String(e)}`;
+  }
+}
+
+function probeWebGL2() {
+  if (cachedGlInfo && cachedGlInfo.source === 'canvas') return cachedGlInfo;
+  const canvas = document.getElementById('brimstroke');
+  let gl = null;
+  let source = 'unavailable';
+  try {
+    if (canvas) {
+      gl = canvas.getContext('webgl2');
+      if (gl) source = 'canvas';
+    }
+  } catch {}
+  let offscreen = false;
+  if (!gl) {
+    try {
+      const tmp = document.createElement('canvas');
+      gl = tmp.getContext('webgl2');
+      if (gl) {
+        source = 'offscreen_probe';
+        offscreen = true;
+      }
+    } catch {}
+  }
+  if (!gl) {
+    const info = { source, available: false };
+    cachedGlInfo = info;
+    return info;
+  }
+  let unmaskedVendor = 'n/a (no WEBGL_debug_renderer_info)';
+  let unmaskedRenderer = 'n/a (no WEBGL_debug_renderer_info)';
+  try {
+    const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbgExt) {
+      unmaskedVendor = safeGlParam(gl, dbgExt.UNMASKED_VENDOR_WEBGL);
+      unmaskedRenderer = safeGlParam(gl, dbgExt.UNMASKED_RENDERER_WEBGL);
+    }
+  } catch {}
+  let extensions = [];
+  try {
+    extensions = gl.getSupportedExtensions() || [];
+  } catch {}
+  const info = {
+    source,
+    available: true,
+    vendor: safeGlParam(gl, gl.VENDOR),
+    renderer: safeGlParam(gl, gl.RENDERER),
+    unmasked_vendor: unmaskedVendor,
+    unmasked_renderer: unmaskedRenderer,
+    version: safeGlParam(gl, gl.VERSION),
+    shading_language_version: safeGlParam(gl, gl.SHADING_LANGUAGE_VERSION),
+    max_texture_size: safeGlParam(gl, gl.MAX_TEXTURE_SIZE),
+    max_uniform_block_size: safeGlParam(gl, gl.MAX_UNIFORM_BLOCK_SIZE),
+    uniform_buffer_offset_alignment: safeGlParam(gl, gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT),
+    max_fragment_uniform_blocks: safeGlParam(gl, gl.MAX_FRAGMENT_UNIFORM_BLOCKS),
+    extensions,
+  };
+  if (offscreen) {
+    try {
+      const lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+    } catch {}
+  }
+  cachedGlInfo = info;
+  return info;
+}
+
+function stopButtonEvents(btn) {
+  for (const evName of [
+    'pointerdown',
+    'pointerup',
+    'touchstart',
+    'touchend',
+    'mousedown',
+    'mouseup',
+    'click',
+  ]) {
+    btn.addEventListener(evName, (ev) => ev.stopPropagation());
+  }
+}
+
+function ensureGpuDebugEl() {
+  if (gpuDebugEl) return gpuDebugEl;
+  const el = document.createElement('div');
+  el.setAttribute('data-qa', 'overlay.shell.gpu_debug');
+  el.style.cssText = [
+    'position:fixed',
+    'top:8px',
+    'left:8px',
+    'z-index:9600',
+    'pointer-events:none',
+    'max-width:min(560px,calc(100vw - 16px))',
+    'max-height:calc(100dvh - 16px)',
+    'display:flex',
+    'flex-direction:column',
+    'background:rgba(9,10,15,0.88)',
+    'border:1px solid #B89352',
+    'box-shadow:0 0 0 1px #2B3042 inset,0 4px 14px rgba(0,0,0,0.7)',
+    'color:#E6DEC8',
+    'font:500 10px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+    'font-variant-numeric:tabular-nums',
+    'user-select:none',
+    'overflow:hidden',
+    'box-sizing:border-box',
+  ].join(';');
+
+  const hdr = document.createElement('div');
+  hdr.style.cssText = [
+    'display:flex',
+    'align-items:center',
+    'justify-content:space-between',
+    'gap:8px',
+    'padding:4px 8px',
+    'border-bottom:1px solid #2B3042',
+    'pointer-events:none',
+  ].join(';');
+
+  const title = document.createElement('span');
+  title.textContent = 'GPU DEBUG';
+  title.style.cssText = 'color:#E4C07A;font-weight:700;letter-spacing:0.06em;';
+
+  const btns = document.createElement('div');
+  btns.style.cssText = 'display:flex;gap:6px;pointer-events:none;';
+
+  const btnStyle = [
+    'pointer-events:auto',
+    'min-height:30px',
+    'padding:4px 10px',
+    'background:#1D1810',
+    'color:#E6DEC8',
+    'border:1px solid #B89352',
+    'font:700 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+    'cursor:pointer',
+    'touch-action:manipulation',
+  ].join(';');
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.setAttribute('data-qa', 'btn.shell.gpu_debug.copy');
+  copyBtn.textContent = 'Copy';
+  copyBtn.style.cssText = btnStyle;
+  stopButtonEvents(copyBtn);
+  let copyTimer = null;
+  copyBtn.addEventListener('click', () => {
+    const text = lastGpuDebugText || (gpuDebugPre ? gpuDebugPre.textContent : '');
+    try {
+      if (onCopyFn) {
+        onCopyFn(text);
+      } else if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+    } catch {}
+    copyBtn.textContent = 'Copied';
+    if (copyTimer) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copyBtn.textContent = 'Copy';
+      copyTimer = null;
+    }, 1200);
+  });
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.setAttribute('data-qa', 'btn.shell.gpu_debug.toggle');
+  toggleBtn.textContent = 'Hide';
+  toggleBtn.style.cssText = btnStyle;
+  stopButtonEvents(toggleBtn);
+  toggleBtn.addEventListener('click', () => {
+    gpuDebugCollapsed = !gpuDebugCollapsed;
+    if (gpuDebugPre) gpuDebugPre.style.display = gpuDebugCollapsed ? 'none' : 'block';
+    toggleBtn.textContent = gpuDebugCollapsed ? 'Show' : 'Hide';
+  });
+
+  const pre = document.createElement('pre');
+  pre.setAttribute('data-qa', 'text.shell.gpu_debug');
+  pre.style.cssText = [
+    'margin:0',
+    'padding:6px 8px',
+    'white-space:pre-wrap',
+    'word-break:break-word',
+    'overflow:hidden',
+    'pointer-events:none',
+    'font:inherit',
+    'color:#E6DEC8',
+  ].join(';');
+  pre.textContent = 'Collecting GPU diagnostics…';
+
+  btns.appendChild(copyBtn);
+  btns.appendChild(toggleBtn);
+  hdr.appendChild(title);
+  hdr.appendChild(btns);
+  el.appendChild(hdr);
+  el.appendChild(pre);
+  document.body.appendChild(el);
+  gpuDebugEl = el;
+  gpuDebugPre = pre;
+  return el;
+}
+
 async function requestWakeLock() {
   if (!wantWakeLock || wakeLockSentinel || wakeLockPending) return;
   if (document.visibilityState !== 'visible') return;
@@ -272,11 +527,16 @@ function releaseWakeLock() {
   }
 }
 
-export function lifecycle_init(perfEnabled, onVisible, onContextLost) {
+export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContextLost, onCopy) {
   window.__brimstroke_lifecycle = dbg;
   onVisibleFn = onVisible;
   onContextLostFn = onContextLost;
+  onCopyFn = onCopy;
   if (perfEnabled) ensurePerfEl();
+  if (gpuDebugEnabled) {
+    ensureConsoleCapture();
+    ensureGpuDebugEl();
+  }
   if (installed) return;
   installed = true;
 
@@ -284,7 +544,9 @@ export function lifecycle_init(perfEnabled, onVisible, onContextLost) {
   const handleLost = (ev) => {
     if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
     contextLost = true;
+    contextLostCount += 1;
     dbg.context_lost = true;
+    dbg.context_lost_count = contextLostCount;
     showContextLostOverlay();
     try {
       if (onContextLostFn) onContextLostFn();
@@ -371,6 +633,95 @@ export function lifecycle_update_perf(
     `CPU  ${frameCpuMs.toFixed(2).padStart(5)} ms  TICK ${maxTickMs.toFixed(2)} ms\n` +
     `MEM  ${memMb.padStart(5)} MB (${memBytesStr} B)\n` +
     `QUAL light=${lightOn ? 1 : 0} ${qualitySrc}  DPR ${dpr.toFixed(2)} (${canvasW}x${canvasH})`;
+}
+
+export function lifecycle_update_gpu_debug(
+  nativeDpr,
+  appliedDpr,
+  canvasW,
+  canvasH,
+  worldRtW,
+  worldRtH,
+  ppc,
+  fxPost,
+  fxLight,
+  fxRain,
+  fxVignette,
+  fxGrain,
+  showStage,
+  qualityTier,
+) {
+  ensureConsoleCapture();
+  ensureGpuDebugEl();
+  const gl = probeWebGL2();
+  const canvas = document.getElementById('brimstroke');
+  const cssW = canvas ? canvas.clientWidth | 0 : 0;
+  const cssH = canvas ? canvas.clientHeight | 0 : 0;
+  const logs = Array.isArray(window.__brimstroke_gpu_logs) ? window.__brimstroke_gpu_logs : [];
+  const ua = navigator.userAgent || '';
+
+  const lines = [
+    `UA: ${ua}`,
+    `GL_SRC: ${gl.source}`,
+  ];
+  if (gl.available) {
+    lines.push(
+      `VENDOR: ${gl.vendor}`,
+      `RENDERER: ${gl.renderer}`,
+      `UNMASKED_VENDOR: ${gl.unmasked_vendor}`,
+      `UNMASKED_RENDERER: ${gl.unmasked_renderer}`,
+      `VERSION: ${gl.version}`,
+      `SL_VERSION: ${gl.shading_language_version}`,
+      `LIMITS: MAX_TEX=${gl.max_texture_size} MAX_UBO=${gl.max_uniform_block_size} UBO_ALIGN=${gl.uniform_buffer_offset_alignment} MAX_FRAG_UBO=${gl.max_fragment_uniform_blocks}`,
+    );
+  } else {
+    lines.push('WEBGL2: unavailable');
+  }
+  lines.push(
+    `DPR: native=${Number(nativeDpr).toFixed(3)} applied=${Number(appliedDpr).toFixed(3)}`,
+    `CANVAS: ${canvasW | 0}x${canvasH | 0} (css ${cssW}x${cssH})`,
+    `WORLD_RT: ${worldRtW | 0}x${worldRtH | 0}  PPC=${Number(ppc).toFixed(2)}`,
+    `FX: post=${fxPost ? 1 : 0} light=${fxLight ? 1 : 0} rain=${fxRain ? 1 : 0} vig=${fxVignette ? 1 : 0} grain=${fxGrain ? 1 : 0}  SHOW=${showStage}  TIER=${qualityTier}`,
+    `CONTEXT_LOST: ${contextLostCount}`,
+    `CONSOLE (${logs.length}/20):${logs.length === 0 ? ' none' : ''}`,
+  );
+  for (const line of logs) {
+    lines.push(`  ${line}`);
+  }
+  if (gl.available) {
+    lines.push(`EXTENSIONS (${gl.extensions.length}): ${gl.extensions.join(', ')}`);
+  }
+
+  const text = lines.join('\n');
+  lastGpuDebugText = text;
+  if (gpuDebugPre && gpuDebugPre.textContent !== text) {
+    gpuDebugPre.textContent = text;
+  }
+  window.__brimstroke_gpu_debug = {
+    ua,
+    gl,
+    native_dpr: Number(Number(nativeDpr).toFixed(3)),
+    applied_dpr: Number(Number(appliedDpr).toFixed(3)),
+    canvas_w: canvasW | 0,
+    canvas_h: canvasH | 0,
+    css_w: cssW,
+    css_h: cssH,
+    world_rt_w: worldRtW | 0,
+    world_rt_h: worldRtH | 0,
+    ppc: Number(Number(ppc).toFixed(2)),
+    fx: {
+      post: !!fxPost,
+      light: !!fxLight,
+      rain: !!fxRain,
+      vignette: !!fxVignette,
+      grain: !!fxGrain,
+    },
+    show: showStage,
+    quality_tier: qualityTier,
+    context_lost_count: contextLostCount,
+    logs: logs.slice(),
+    text,
+  };
 }
 
 export function lifecycle_quality_load() {
