@@ -23,7 +23,9 @@ pub mod room;
 pub mod testkit;
 
 pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};
-pub use room::{Out, RateLimit, RoomConfig, RoomCore, RoomKind, RoomPhase};
+pub use room::{
+    HANDOFF_VERSION, ImportError, Out, RateLimit, RoomConfig, RoomCore, RoomKind, RoomPhase,
+};
 use sim::{MatchConfig, Spellbook, TeamId, TickInput, TombstoneMask};
 
 /// Seat ids name seats on the wire (`Input`, `Concede`, `LobbyOp`), so transports and tools can
