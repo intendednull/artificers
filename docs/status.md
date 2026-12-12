@@ -32,9 +32,11 @@ PM-maintained. Newest state at the top of each section.
      **Names (Fable, PM-confirmed):** `rb` prefix family (`rbb2.` spellbook, `rbs2.` skin, `rbl1.` map, `rbp1-` P2P,
      `rbk1-` sync key, magic `RBPF`, `.runebreak`); keys `runebreak.{device,sync,seat}.v1`, IndexedDB `runebreak`,
      hash domain `"runebreak-profile-v1"`; bridge/DOM ids renamed in Pass B; all `bs*` codes refused.
-     **Open (lead/Concierge):** browser storage is per origin, so before Prof-1 deploys the old origin should
-     redirect (path + query kept; fragments survive) to runebreak.fly.dev. That needs one more deploy to the
-     `brimstroke` app (a redirect-only relay mode) or another redirect mechanism: **needs the operator's go**.
+     **Operator decision (2026-12-12): retire `brimstroke` outright, no redirector.** No further deploys to
+     `brimstroke`; after Mob-1/2/3 + Q4F merge and runebreak.fly.dev is verified (smoke, cross-Machine join,
+     scale-to-zero), the PM sends the evidence to the lead and the Concierge destroys `brimstroke` and revokes its
+     token. Old links stop working (accepted). `brimstroke.fly.dev` references leave docs/code in the runebreak
+     deploy config and the SB-0..SB-3 rename pass.
   2. **Artificer 5+2 spellbook refactor (operator, 2026-12-12), lands right before Prof-1:** drop "wand" everywhere;
      the class is the **Artificer**, players **craft** spells in a **spellbook** of **5 standard + 2 Ultimate** spell
      slots (was 4 wands). **Fable's contract spec accepted** (→ `docs/handoff/artificer-spec.md`; Neon reconciling the
