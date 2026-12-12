@@ -79,6 +79,13 @@ PM-maintained. Newest state at the top of each section.
      Budgets: standard spells ≤ 35 total, each Ultimate ≤ 20, no whole-book cap. PM
      decisions: `BUNDLE` flag reserved in format 1; format code lives in `content::profile` (relay will depend on
      `content` from Share-3).
+     **4 Lives + pick-anywhere respawn (operator rule change; Neon UX spec + Fable contract, PM accepted as its own
+     track):** per-Artificer `lives` (default 4), `TurnPhase::Respawn` at the start of the down Artificer's own turn,
+     `Act::Respawn { x, y }` with one validator + deterministic fallback, INV-13; SIM 14 / PROTO 5 / OBS 4 (Share-2
+     then PROTO 6). Units **Lives-1** sim + proto, **Lives-2** agent + harness + bots, **Lives-3** ui + client, after
+     SB-0..3 and in parallel with Prof-1's pure half and Codec-1; Live Trial later reuses it. Spec →
+     `docs/handoff/lives-spec.md` once Neon answers Fable's decisions 1–6. Also under study (no action yet): no hard
+     player cap (map-size player-count suggestions) and Live Mode.
   4. **Map Sizes** (S 512×288, M 768×432, L 1024×576; Neon + Fable study): **Map-0** plumbing and S/M/L benchmarks
      (`content`/`agent`/`harness`/tests only, closed presets, observation scaling with an `OBS_VERSION` bump, M/L
      INV and hash-trail suites, native + wasm flood and gunpowder benchmarks at S/M/L to measure L before promising
