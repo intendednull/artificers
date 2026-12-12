@@ -43,7 +43,12 @@ PM-maintained. Newest state at the top of each section.
   an online match on the live deploy, 0 errors/violations/softlocks, replay ok, online host = joiner byte-identical).
   Pure cooldowns "dramatically cleaner and more fun than mana"; chains "electric, dramatic and fair". Findings:
   Q4-1 seat-1 turn-1 heavy-mortar alpha strike (70 HP before seat 2 acts) and Q4-5 Ignis Napalm Brush self-Inferno
-  dud → **Neon's call under rule 12** (spectacle is fine; is it fun and readable?). Q4-2 `blink_step` reports
+  dud → **Neon ruled (2026-12-12), folded into Q4F's single SIM 12 bump:** Q4-1 heavy (base cooldown ≥ 3) wands
+  start each non-Sandbox match on `cd: 1` (no nerf; round 1 becomes a skirmish, nukes unlock on each wizard's 2nd
+  turn). Q4-5 brush nozzle fix for all brush wands (`BRUSH_START` 7 → 18 px; `step_brush` locks origin and
+  direction at launch instead of following the caster) and Ignis wand 4 becomes a 3-way Napalm fan
+  (`triple_cast` + Oil `material_brush` + `timed_fuse` + `spark_bolt`, 7 pts / 2 CD; Ignis 22/28 pts, ladder
+  0/0/3/2). Q4-2 `blink_step` reports
   pre-teleport coordinates; Q4-3 preview misreports rising airburst; Q4-4 brief `cd` wording collides; Q4-6 a
   non-active wizard KO'd in Intro/early Action doesn't end the turn/match (sim); Q4-7 crater gunpowder
   secondaries not grouped/attributed; Q4-8 unexplained 15 px shift + burn after `settled` → **fix unit Q4F**.
