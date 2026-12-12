@@ -4,6 +4,17 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **Locked priority (operator, 2026-12-12; supersedes the order below where they differ):**
+  1. **Now:** Q4F + Mob-1/2/3 → first deploy to runebreak.fly.dev (retire `brimstroke`) → QA-Driver.
+  2. **Next:** SB-0..4 (Artificer, 5+2, Runebreak rename, theme, Codec-1) + Prof-1 + Share-1 (local browser saves,
+     `.runebreak`, inline sharing, device-local keybinds).
+  3. **Sim / match-machine wave:** Lives-1..3 + **Live Mode (Live Trial)** (approved; no formal Live-0 gate: fold
+     benchmarks into the build; LLM seats stay turn-based in v1) + **Replays** + **Build Inspect / Cast Log** +
+     **Map Sizes & uncapped players**.
+  4. **Simultaneous Turns (WeGo)** as a third mode, reusing Live Mode's multi-seat `Sim::tick`.
+  5. Prof-2 + Share-3 (critical security review) → Share-2 (Party Auto-Share) → Community Gallery (critical
+     security review).
+  Rollout is light from now on (AGENTS rule 7): deploy freely, no zero-live-rooms gate.
 - **Roadmap (operator, 2026-12-12), in order:**
   1. **Now:** QA4 playtest (`83e454d9`) and **Mobile Landscape Play-First** (Mob-1 touch & shell, Mob-2 compact
      layout & touch HUD, Mob-3 lifecycle & perf; spec `docs/handoff/mobile-spec.md` + Fable §7 ruling f5c25d1).

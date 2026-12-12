@@ -64,8 +64,14 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
 6. **Dependencies and contract types change on `main` only**, through the PM, so `Cargo.lock`
    and `flake.lock` never conflict between worktrees. Ask the PM; don't add crates in a track.
-7. **No Fly.io commands** (`fly apps create`, `launch`, `deploy`) until the deploy gate in
-   `docs/deploy-conventions.md` is open. Secrets move as file paths, never values, never in git.
+7. **Fly.io: only the PM deploys, only our app** (`runebreak`), through `deploy/deploy.sh` with an
+   app-scoped token passed as a file path (never a value, never in git); no `fly apps create`/`launch` or
+   storage provisioning without the Concierge. **Rollout is light (operator, 2026-12-12):** "we don't need to
+   worry about breaking the live game." Ship to runebreak.fly.dev freely and iterate; rough edges in
+   production are fine; deploys are **not** gated on zero live rooms or long post-deploy verification. The real
+   safety rules stay: no secrets, app-scoped tokens by path, never touch anything outside our app, gitleaks
+   before pushes, and a **critical security review** before shipping auth or player-data code (Prof-2, Share-3,
+   Community Gallery).
 8. **Hold scope.** Do the unit you were given. Log other findings in `docs/status.md` →
    Backlog (or in your report) with enough context to pick up later.
 9. **Everything ends with something that runs:** tests, a fixture, a headless match, a walk
