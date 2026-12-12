@@ -23,13 +23,15 @@ Operator decisions (via the Concierge and the lead, 2026-12-12):
 Fixed properties, both phases:
 
 - **No `SIM_VERSION` or `PROTO_VERSION` change.** Profiles never enter a match: the lobby already
-  carries each seat's skin and spellbook.
+  carries each seat's skin and spellbook. (Party sharing, §10.4, is a later unit with its own
+  `PROTO_VERSION` bump.)
 - **Accounts stay optional.** Every feature except cross-device sync works for a guest, offline.
 - **One format, one merge.** The exported file, the browser store and the cloud object are the same
   bytes. File import, another open tab and cloud sync all use the same merge function.
 
 Out of scope: showing a title or seat colour to other players (a lobby protocol change, to schedule
-separately), sign-in providers, sharing profiles between players, recovery of a lost sync key.
+separately), sign-in providers, sharing a profile itself between players (sharing creations is
+§10), recovery of a lost sync key.
 
 ## 1. Data model and caps
 
@@ -38,18 +40,35 @@ A profile is a set of **items** (creations), a few **fields** (single values), *
 
 | Part | Content | Cap |
 | :--- | :--- | :--- |
-| Items: spellbooks | `postcard(sim::Spellbook)`, as the model stores under `book.*` today | 128 live, 4 KiB each |
-| Items: skins | `ui::docs::SkinDoc::to_bytes()` | 64 live, 16 KiB each |
-| Items: maps | `ui::docs::LevelDoc::to_bytes()` | 64 live, 1 MiB each |
+| Items: spellbooks | `content::spellbook_bytes(book)`: `[SPELLBOOK_FORMAT = 2] ++ postcard(sim::Spellbook)`, the 5+2 form of `docs/handoff/artificer-spec.md` §4 | 128 live, 4 KiB each |
+| Items: skins | the skin document bytes (see "Item byte forms" below) | 64 live, 16 KiB each |
+| Items: maps | the level document bytes (see "Item byte forms" below) | 64 live, 1 MiB each |
 | Fields | display name, synced settings, selections (§2.3) | 32 fields, 4 KiB each |
 | Stats | `(StatId, u64)` pairs | 256 |
 | Feats | `(FeatId, earned_ms)` pairs | 256 |
 | Tombstones (deleted items) | envelope without bytes | 512 |
 | **Whole profile, encoded** | | **4 MiB (4 194 304 bytes)** |
 
-A typical profile is 20–100 KB. Item bytes are the document forms the model already saves, so
-`Prof-1` adds no new item codec. Share codes and PNG export remain the way to give one creation to
-another player.
+A typical profile is 20–100 KB. Share codes, PNG export and share bundles (§10) are the ways to
+give a creation to another player.
+
+**Item byte forms.** Two rules, so that no stored item ever needs a migration that loses data:
+every item's bytes start with a format version, and every item codec and validator lives in
+`content`, because the relay must run the same validation for share uploads (§10.3) and the
+gallery and may not depend on `ui`.
+
+- **Spellbooks** meet both rules through `content::spellbook_bytes` / `spellbook_from_bytes`.
+- **Skins and maps do not yet.** `ui::docs::SkinDoc::to_bytes()` and `LevelDoc::to_bytes()` are
+  what the model saves today, and that module's own documentation calls them interim: bare
+  `proto::encode` with no version, defined in `ui`. `content` already has versioned forms
+  (`LevelData::to_blob()` with `LEVEL_FORMAT`, the skin blob with `SKIN_FORMAT`), and
+  `crates/client/src/play.rs` already converts a level between the two. The skin models differ
+  (`SkinDoc`: four layers and one custom colour; `content::Skin`: a 16-colour palette), so that
+  switch is a design decision, not a mechanical one.
+- **Before `Prof-1`'s storage half writes any skin or map**, their item bytes must be a versioned
+  form owned by `content`: the existing blob where the models agree, otherwise the document's wire
+  form moved into `content` behind a format byte. The editors convert at the storage boundary.
+  PM to sequence; Neon decides which skin model survives.
 
 **Never in a profile, the file or the cloud object:** the sync key, the relay seat token
 (`brimstroke.seat.v1`), device-local settings (§2.4), replays.
@@ -64,7 +83,7 @@ All integers little-endian.
 | :--- | :--- | :--- |
 | 0 | 4 | magic `BSPF` |
 | 4 | 2 | `format: u16` = 1 |
-| 6 | 2 | `flags: u16` = 0 (reserved; a reader rejects any other value) |
+| 6 | 2 | `flags: u16`: bit 0 = `BUNDLE` (a share bundle, §10.1); all other bits 0. A reader accepts 0 or 1 and rejects any other value |
 | 8 | 4 | `body_len: u32` |
 | 12 | `body_len` | `postcard(ProfileBody)` |
 | 12 + `body_len` | 8 | `xxh3_64` of every byte before it |
@@ -170,22 +189,29 @@ Every profile that is not the one this tab just wrote is untrusted: an imported 
 object, the browser store. One function reads all three:
 
 ```rust
-pub fn decode(bytes: &[u8], tables: &Tables, now_ms: u64) -> Result<(Profile, ImportReport), ProfileError>;
+// in `content::profile`
+pub enum Decoded { Profile(Profile), Bundle(Vec<Item>) }
+pub fn decode(bytes: &[u8], tables: &Tables, now_ms: u64) -> Result<(Decoded, ImportReport), ProfileError>;
 pub enum ProfileError { TooLarge, NotAProfile, Truncated, Checksum, NewerFormat(u16), Malformed }
 ```
 
+The browser store, a profile file and the cloud object must decode to `Decoded::Profile`; a share
+link, a shared file and a party fetch must decode to `Decoded::Bundle` (§10). The wrong one is
+refused, never converted.
+
 Order of checks, each before the next allocates anything:
 
-1. Length ≤ 4 MiB, ≥ 20; magic; `format`; `flags == 0`; `20 + body_len == len`; checksum.
+1. Length ≤ 4 MiB, ≥ 20; magic; `format`; `flags` is 0 or 1; `20 + body_len == len`; checksum.
 2. `postcard` decode of the body with **no trailing bytes**.
-3. Counts against §1; canonical order; no duplicate ids or keys.
+3. Counts against §1; canonical order; no duplicate ids or keys. For a bundle, also the
+   restrictions of §10.1.
 4. Per entry: lengths against §1; `name` and display name length and no control characters;
    `deleted ⇒ bytes.is_empty() && provenance.is_none()`; `provenance.author` length and no control
    characters (on failure only the `provenance` is cleared, §2.2); `updated` later than `now + 24 h` is clamped to `now` (a device
    with a wrong clock must not win every merge forever).
-5. Per live item, the validator it already has: `proto::decode::<sim::Spellbook>` then
-   `validate_spellbook`; `SkinDoc::from_bytes`; `LevelDoc::from_bytes`. Known fields are parsed
-   with their own validators.
+5. Per live item, its `content` validator: `spellbook_from_bytes` (which runs
+   `validate_spellbook`), and the skin and level decoders of §1 "Item byte forms". Known fields are
+   parsed with their own validators.
 
 Failure handling: steps 1–3 reject the whole input with a `ProfileError`. A failure in step 4 or 5
 drops **that entry only** and records it in `ImportReport { kept, skipped: Vec<(kind, name, reason)> }`,
@@ -194,7 +220,7 @@ except the stamp-mismatch case of §2.5, which keeps the item. The UI shows the 
 Requirements: `decode` never panics, never allocates more than a small multiple of the input
 length, and always terminates. `encode` refuses to produce bytes over any cap.
 
-**Tests (in `ui`, run by `scripts/ci.sh`):**
+**Tests (format tests in `content`, merge tests in `ui`; run by `scripts/ci.sh`):**
 
 - Round trip: `decode(encode(p)) == p` for generated profiles, including one at every cap.
 - **Mutation fuzz:** from a corpus of valid files, at least 50 000 seeded mutations per CI run (bit
@@ -324,7 +350,8 @@ Today the client builds its shell on `MemStorage`; creations are lost on reload.
 
 | Area | Files |
 | :--- | :--- |
-| Format, validation, merge, fuzz | new `crates/ui/src/profile/{mod,format,merge}.rs` |
+| Format, caps, `encode`, `decode`, fuzz | new `crates/content/src/profile.rs` (PM decision, 2026-12-12: the relay runs the same decoder and must not depend on `ui`) |
+| Merge, `import_bundle` | new `crates/ui/src/profile/{mod,merge}.rs` |
 | Grimoire | new `crates/ui/src/profile/grimoire.rs` |
 | Storage adapter | `crates/ui/src/shell.rs` (`ProfileStorage`), `crates/ui/src/docs.rs` (settings split) |
 | Settings → Profile UI | `crates/ui/src/model/*`, `crates/ui/src/ids/registry.rs`, `crates/client/src/ui_view/*`, UA spec, suites (after §6) |
@@ -332,7 +359,8 @@ Today the client builds its shell on `MemStorage`; creations are lost on reload.
 | Frozen ids | `content/frozen_ids.ron`, a test in `crates/content` |
 
 `Mob-2` owns `crates/ui/**` and `ui_view/{core,layout,view,theme,mod}.rs` while it runs. The new
-`crates/ui/src/profile/**` files and the `content` test overlap nothing and can start now; the
+`crates/content/src/profile.rs`, `crates/ui/src/profile/**` files and the `content` test overlap
+nothing, and start once the 5+2 spellbook form exists (`artificer-spec.md` §9); the
 adapter, the settings split and the Settings → Profile UI should follow the `Mob-2` merge. PM to
 sequence. Dependencies (PM-owned): `web-sys` features for IndexedDB, files and share, or the JS
 module instead; nothing else new (`xxhash-rust` and `postcard` are already in the workspace).
@@ -716,3 +744,188 @@ summary. Every item needs evidence (a test name, a command and its output, or a 
   been exercised by us.
 - Exact crate choices and feature names for the HTTPS client and signing (PM).
 - Real profile sizes: the 20–100 KB figure is an estimate from codec sizes, not a measurement.
+
+## 10. Sharing: 1-click share, party sharing, unified library
+
+Added 2026-12-12 (operator, via the lead). Players share one creation or a whole library with one
+click from wherever it is shown, as a link that imports into the recipient's library after a
+confirmation. Publishing to the Community Gallery stays a separate, deliberate step. Decisions
+recorded: the bundle flag and the format code in `content` (PM); short links are unlisted, not
+private, with a 90-day expiry (lead).
+
+One thing carries every kind of share: the **share bundle**. An inline link, a short link, a
+shared file and a party fetch all hold the same bytes and use the same decoder, caps, validators
+and fuzz corpus as the profile.
+
+### 10.1 Share bundle
+
+- The container of §2.1 with `flags = 1` (`BUNDLE`).
+- A bundle is a `ProfileBody` restricted to items: `profile_id` all zero; `fields`, `stats` and
+  `feats` empty; no tombstones; every `slot: None`; item ids are 0, 1, 2… in order (as big-endian
+  numbers in the 16 bytes). Anything else is `Malformed`.
+- So a bundle **cannot carry** a display name, settings, stats, feats, a profile id or a sync key.
+  "Share whole profile" is a bundle of every live item, not the profile file. A share holds no
+  personal data by construction and can never hand someone feats.
+- `provenance` (§2.2) travels with each item.
+
+```rust
+// in `ui::profile`
+pub fn import_bundle(local: &Profile, bundle: &[Item], now_ms: u64,
+                     new_id: &mut dyn FnMut() -> [u8; 16]) -> (Profile, ImportReport);
+```
+
+- Every imported item gets a fresh `new_id()`, so a share can never overwrite or conflict by id.
+- An item identical to a live local one (kind, bytes, name and `provenance`: the duplicate rule of
+  §4) is skipped and reported as already in the library.
+- `updated` is set to `now_ms`; `slot` stays `None`.
+- An item that fails its validator is skipped and listed. Unlike the player's own stored items
+  (§2.5), a stranger's broken item is not kept.
+- Items that would exceed a cap of §1 are skipped and listed. Nothing local is ever evicted.
+
+### 10.2 Links
+
+| Form | When | Shape |
+| :--- | :--- | :--- |
+| Inline | the whole link is at most 2 000 characters (about 1.4 KB of compressed bundle) | `https://<origin>/#share=<base64url(deflate(bundle))>`, unpadded |
+| Short | larger, and the share API is available | `https://<origin>/#s=<id>`, `id` = 26 Crockford base32 characters |
+| File | larger, and there is no share API (before `Prof-2`, offline, P2P-only, or 429/503/507) | the bundle as a `.brimstroke` file through `navigator.share({files})` or a download, behind the same button |
+
+- An inline link holds one spellbook (about 300 characters), one skin (about 700) or roughly ten
+  spellbooks. Maps are 3–25 KB and always take the short or file route.
+- Both link forms use the fragment, so neither the payload nor the id is in the page request. The
+  client removes it with `history.replaceState` before anything else, as for `#sync=` (§7.2).
+- Reader limits: an inline fragment longer than 8 192 characters, or one that inflates past
+  64 KiB, is refused.
+- Recipient: decode as untrusted (§3), require `Decoded::Bundle` (a full profile is refused with
+  `err.share.not_a_bundle`), show Neon's `modal.share_import` with the `ImportReport`, and write
+  nothing before the player confirms. "Add & Equip" is offered for a single item only. A
+  `hashchange` that arrives during a match is held until the player is back in a menu.
+- One click is exact for the inline and file routes. A short link needs an upload first, and a
+  browser may refuse the clipboard or the share sheet once the click's activation has lapsed; the
+  button then reads "Link ready: Copy".
+
+### 10.3 Short-link API (`Share-3`, built with `Prof-2`)
+
+Same origin, same store client and same review as §7.
+
+| Request | Result |
+| :--- | :--- |
+| `POST /api/share`, body = a bundle, at most 4 MiB | 201 (or 200 if it already existed) with `{ "id": "…" }`; 400 not a valid bundle; 413; 429; 503; 507 |
+| `GET /api/share/<id>` | 200 with the bundle bytes; 404 expired or removed; 429 |
+
+- **Upload:** the relay streams the body under the cap, decodes it fully with `content::profile`,
+  requires `BUNDLE`, **rejects the whole upload if any item is invalid**, re-encodes it
+  canonically, and stores `shares/v1/<hex id>` with `If-None-Match: *`. The id is the first 128
+  bits of SHA-256 of the canonical bytes, so equal content gives an equal link and an upload is
+  idempotent. Because only valid game content is accepted, the bucket cannot serve as a general
+  file host.
+- **Download:** `Cache-Control: public, max-age=31536000, immutable`,
+  `X-Content-Type-Options: nosniff`, `Content-Type: application/octet-stream`,
+  `Content-Disposition: attachment`. The bucket is private; the relay serves the bytes.
+- **No auth, cookies or CORS.** A short link is **unlisted, not private**: there is no listing
+  endpoint, and an id cannot be guessed without already holding the content, but anyone who has
+  the link can fetch it.
+- **Expiry:** 90 days by last-modified (lifecycle rule). Sharing content whose object is older
+  than 30 days rewrites it, which renews the 90 days.
+- **Abuse controls:** per IP 10 uploads an hour, 30 a day and 32 MiB a day; 120 downloads a
+  minute; 4 uploads in flight per Machine; a breaker at 2 GiB or 20 000 objects under `shares/`
+  (507, and the client falls back to the file route); `RELAY_SHARE_ENABLED=0` turns the API off.
+- **Takedown:** the operator tool planned for the gallery gains `share rm <id>` and a deny list.
+  Content addressing makes the deny list hold: the same bytes always map to the same id.
+- **Dependency:** `relay → content` (PM-approved for this unit; record it in tech §1 then).
+
+### 10.4 Party sharing (`Share-2`, lobby only)
+
+A player may advertise chosen libraries to the room; others browse them and fetch single items on
+demand. **It cannot use the existing blob path:** `ClientMsg::Blob` stores each blob in the room
+and pushes it to every connection as soon as it completes, which is the eager behaviour this must
+avoid. It needs new messages and a `PROTO_VERSION` bump of its own (5, after the 5+2 bump to 4).
+
+```rust
+pub struct ShelfEntry { pub kind: ItemKind, pub hash: BlobHash, pub size: u32, pub name: String }
+
+// client → sequencer
+Shelf     { kind: ItemKind, reset: bool, entries: Vec<ShelfEntry> }   // ≤ 16 a frame (fits MAX_MSG)
+ShelfGet  { owner: SeatId, hash: BlobHash }
+ShelfPart { req: u16, offset: u32, bytes: Vec<u8>, last: bool }       // answers a ShelfWant; a blob-sized frame
+
+// sequencer → client
+Shelf     { owner: SeatId, kind: ItemKind, reset: bool, entries: Vec<ShelfEntry> }
+ShelfWant { req: u16, hash: BlobHash }                                // to the owner only
+ShelfPart { hash: BlobHash, offset: u32, bytes: Vec<u8>, last: bool } // to the requester only
+ShelfFail { hash: BlobHash }
+```
+
+- **Catalog:** at most 64 entries of each kind per connection, the most recently updated first.
+  `reset` clears that kind before the entries are added. An entry's `hash` and `size` describe the
+  blob of the next point.
+- **The fetched blob is a one-item share bundle**, so the name and `provenance` travel with it and
+  the receiver uses `decode` and `import_bundle` exactly as for a link.
+- **The sequencer stores catalogs, never blobs.** It forwards parts from the owner to the
+  requester and enforces: lobby phase only; the hash is in that owner's catalog; total bytes at
+  most the entry's `size`, which is at most the kind's cap plus the bundle overhead; one fetch in
+  flight per requester; 20 fetches a minute and 8 MiB per 5 minutes per requester; two uploads in
+  flight per owner; a fetch unfinished after 30 s fails with `ShelfFail`.
+- **Inert in a match.** `Start` drops every catalog and cancels every fetch; shelf frames outside
+  the lobby are refused. Clients advertise again on return to the lobby. Catalogs are not part of
+  the drain handoff (tech §4.5).
+- **The same over the relay and P2P,** because both run `RoomCore`. Under P2P the host's browser
+  forwards, protected by the same caps.
+- **Receipt:** check the size and the `BlobHash`, then decode and validate. `BlobHash` is `xxh3`:
+  it catches damage, not forgery. Safety comes from the validators.
+- **A fetched item is a Party item in memory.** It is saved only by "Save to Mine"
+  (`import_bundle`). Equipping without saving uses paths that exist today: a spellbook through
+  `SetSpellbook`, a skin through the skin blob, a map (admin only) through `Blob` and `SetLevel`.
+  Nothing new is on the wire at match start.
+- **A preview is a fetch.** The catalog carries no thumbnails; the client fetches an item when it
+  is selected and renders it.
+- **Settings:** three toggles (spellbooks, Artificers, maps), **device-local**
+  (`brimstroke.device.v1`, §2.4) and off by default. An opt-in to show one's library must not
+  switch itself on for another device through sync. The catalog shows item names to everyone in
+  the room, spectators included, and the toggle copy must say so.
+
+### 10.5 Unified library browser
+
+One Bevy-free `ui::library` model per kind (spellbooks, Artificers, maps) over four sources:
+Default (content tables), Mine (the profile), Party (catalog entries: not fetched, fetching,
+ready, failed) and Community (the gallery API, absent until the gallery ships). "Already in Mine"
+across sources uses the duplicate rule of §4. Neon's `modal.library_browser` and
+`modal.library_detail` are its view. It needs no storage or protocol beyond §10.1–10.4.
+
+### 10.6 Units
+
+| Unit | Needs | Content |
+| :--- | :--- | :--- |
+| **Share-1** | `Prof-1` | bundle, `import_bundle`, inline links, file route, `modal.share_import`, library browser with Default and Mine |
+| **Share-2** | `Prof-1`; `PROTO_VERSION` 5 | shelf messages in `RoomCore`, the Party source, the three toggles |
+| **Share-3** | `Prof-2` (Tigris, security review) | `/api/share`, short links, takedown |
+
+`Prof-1`'s pure part must already accept `flags` 0 or 1 and return `Decoded` (§3), so that
+`Share-1` adds no format change.
+
+### 10.7 Additions to the §8 review (for `Share-3`, and `Share-2` where marked)
+
+24. `POST /api/share` enforces the size cap while streaming and never buffers an oversized body.
+25. An upload is stored only after a full decode, with every item valid, and what is stored is the
+    relay's own canonical re-encoding, never the client's bytes.
+26. A full profile (`flags = 0`) is refused by `/api/share`, by a share link and by a party fetch.
+27. Per-IP upload and download limits, the breaker and `RELAY_SHARE_ENABLED=0` are tested.
+28. Download responses carry `nosniff`, `attachment` and an octet-stream type; nothing is served
+    inline from a share.
+29. The deny list blocks both download and re-upload of removed content.
+30. Request and response bodies are never logged; ids may be.
+31. (`Share-2`) The sequencer refuses shelf frames outside the lobby, forwards at most the
+    advertised size, holds no blob after a fetch ends, and applies the per-requester and
+    per-owner caps over both the relay and P2P.
+32. Fragments (`#share=`, `#s=`) are removed from the address bar before any network request, and
+    nothing is written to the profile before the confirmation.
+
+### 10.8 Open and unverified
+
+- Neon: the label for "share whole profile" (it shares creations, not the profile), the copy for
+  the party toggles, and the "Link ready: Copy" state.
+- The 2 000-character inline limit follows Discord's message limit as remembered; not re-checked
+  against other chat apps.
+- Clipboard and share-sheet behaviour after an asynchronous upload on iOS Safari.
+- Bundle overhead per item (envelope plus container) is a few tens of bytes by construction; not
+  measured.
