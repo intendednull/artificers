@@ -22,10 +22,25 @@ PM-maintained. Newest state at the top of each section.
      Prof-2 ships:** a critical security review of sync-key auth and `/api/profile`; the Tigris bucket and
      credentials are provisioned by the Concierge/lead (never `fly storage create` here; paths and Fly secrets
      only). The pure profile-codec work may start before Mobile lands if it doesn't touch Mobile's files.
-  3. **Map Sizes**, and **Ongoing Workshop UX (Pixel Wardrobe + World Canvas)** as a standing track: Neon owns
+  3. **Map Sizes** (S 512×288, M 768×432, L 1024×576; Neon + Fable study): **Map-0** plumbing and S/M/L benchmarks
+     (`content`/`agent`/`harness`/tests only, closed presets, observation scaling with an `OBS_VERSION` bump, M/L
+     INV and hash-trail suites, native + wasm flood and gunpowder benchmarks at S/M/L to measure L before promising
+     it on mobile): runs in any clean headless Gemini Neon slot, after Q4F (both touch `harness`/`agent`).
+     **Map-1** camera, blast-front action director, edge arrows, per-level fuel/tide pacing, bot time-slicing:
+     after Mobile lands (`camera.rs`, `input.rs`, sim pacing). **Map-2** World Canvas S/M/L, zoom/pan/brushes/prefab
+     stamps, flagship map "The Belltower Foundry": paired with Prof-1 and the Workshop UX track.
+  4. **Ongoing Workshop UX (Pixel Wardrobe + World Canvas)** as a standing track: Neon owns
      the UX direction; AGENTS rules 11–12 (features first, then simple presentation; deep, intuitive and
      optional; mobile in mind over time); pairs with Profiles & Sharing and Map Sizes. Waves sequenced alongside
      Prof-1 once Mobile lands.
+- **QA4 merged e1e16fe** (Gemini Neon `83e454d9`, `docs/playtest/qa-report-4.md`): **gate PASS** (3/3 complete incl.
+  an online match on the live deploy, 0 errors/violations/softlocks, replay ok, online host = joiner byte-identical).
+  Pure cooldowns "dramatically cleaner and more fun than mana"; chains "electric, dramatic and fair". Findings:
+  Q4-1 seat-1 turn-1 heavy-mortar alpha strike (70 HP before seat 2 acts) and Q4-5 Ignis Napalm Brush self-Inferno
+  dud → **Neon's call under rule 12** (spectacle is fine; is it fun and readable?). Q4-2 `blink_step` reports
+  pre-teleport coordinates; Q4-3 preview misreports rising airburst; Q4-4 brief `cd` wording collides; Q4-6 a
+  non-active wizard KO'd in Intro/early Action doesn't end the turn/match (sim); Q4-7 crater gunpowder
+  secondaries not grouped/attributed; Q4-8 unexplained 15 px shift + burn after `settled` → **fix unit Q4F**.
 - **First human playtest (operator + a friend on brimstroke.fly.dev, 2026-12-12):** "the bones are there", "pretty
   kewl". Feedback:
   1. The friend couldn't tell which wizard was theirs for 3 rounds (player identity).
