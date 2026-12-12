@@ -25,6 +25,16 @@ PM-maintained. Newest state at the top of each section.
   drain can't reach the stopping Machine, so the player loses the match (room resurrection, tech §4.5, is the fix);
   (c) `relay-e2e.mjs` needs an overall timeout; (d) `sp host` over https so a fully native match works on Fly;
   (e) the relay could log which Machine served a join (for spike evidence).
+- **DEPLOY #2 2026-12-12 03:15 UTC: F1 + V1 batch live** (main a980de9). Gate:
+  - full CI, walker A–F 332/332, real-relay Suite B and `stage-deploy --smoke` all green;
+  - 0 live rooms (both Machines stopped; last drain logged 0 rooms).
+  Live checks:
+  - wasm `client-4bc02a43bbacd88c` is served, and `/healthz` is 200 in 0.1 s;
+  - a **native `sp host https://` + `sp join wss://` match** finished with byte-identical logs (final
+    90e7ba96628145b6);
+  - the relay logs `join machine=… outcome=welcomed via=direct`, and the logs hold no tokens (only image
+    digests are 32+ hex);
+  - :8090 was refreshed to the same build.
 - **After deploy (lead 2026-12-12):** no further Fly deploys until a clean, locally verified batch is ready.
   **Music integration is on hold** until the operator picks a model from the demos; worker `9caf3fec` is
   generating them under `~/.cache/brimstroke-music/`. Running on Gemini Neon high:
