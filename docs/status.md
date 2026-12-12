@@ -23,6 +23,11 @@ PM-maintained. Newest state at the top of each section.
      device-local `runebreak.keys.v1`; after SB-3 + Mob-2, independent of Prof-1), in parallel with **Lives-1..3**
      (per-match `cast: u32` numbers ride Lives-1, SIM 14). Prof-1 starts after `enum Provenance { Gallery { id,
      author }, Player { name } }` is in profiles-spec §2.2.
+     **Rune expansions (Neon + Fable, from the Noita mechanics map; → artificer-spec):** **SB-4** content-only, six
+     zero-new-primitive runes appended at indices 26..=31 (`short_fuse`, `rail_lens`, `twin_fork`, `float_rune`,
+     `abyssal_drill`, `starburst_ring`). **SB-5** standalone sim unit (~2.5–3 weeks, one SIM_VERSION bump, before
+     Replay-1): `Transmute`, `OnBounce` (≤ 3 per body), `Vortex` (Artificers and bodies), `PhaseStep`, `Boomerang`,
+     `ShedEcho` (≤ 3 echoes), low-gravity sky-exit cull, 2-prong `twin_fork` preview.
   3. **Wave 3 (sim and modes, before shipping replays):** **Seats-1** (uncapped players: 32-seat configurable relay
      ceiling; non-blocking warnings: maps S 2–4 / M 4–8 / L 7–14, P2P > 6, Turn-Based ≥ 7, mobile ≥ 10) + Map-0..2 +
      **Live-1..4** (benchmarks as we go) + **WeGo-1..4** (reuses Live-1's multi-seat tick and Lives respawn; sealed at
