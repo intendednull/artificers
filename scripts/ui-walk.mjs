@@ -50,7 +50,10 @@ const WAIT_TIMEOUT_MS = 5000;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
 const relay = !!opt.relay || e2e;
-const RELAY = 'http://127.0.0.1:18080';
+// RELAY_ORIGIN points --relay/--e2e at an already-running relay (e.g. https://<app>.fly.dev for the post-deploy
+// check); CHROME_HOST_RULES (e.g. "MAP <app>.fly.dev 1.2.3.4") pins DNS for Chromium when the local resolver lags.
+const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
+const external = !!process.env.RELAY_ORIGIN;
 
 if (files.length === 0 && relay) {
   for (const f of (await readdir(join(repo, 'tests/ui/relay'))).sort())
@@ -83,7 +86,7 @@ const port = server.address().port;
 // --- The real relay (tech §4.5 local verification).
 const healthy = () => fetch(`${RELAY}/healthz`).then((r) => r.ok, () => false);
 let relayProc = null;
-if (relay && !(await healthy())) {
+if (relay && !external && !(await healthy())) {
   relayProc = spawn(join(repo, 'scripts/relay-local.sh'), [], { cwd: repo, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
   const t0 = Date.now();
   while (!(await healthy())) {
@@ -110,6 +113,7 @@ const chromeArgs = [
   '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
 ];
 if (p2p && !opt.mdns) chromeArgs.push('--disable-features=WebRtcHideLocalIpsWithMdns');
+if (process.env.CHROME_HOST_RULES) chromeArgs.push(`--host-resolver-rules=${process.env.CHROME_HOST_RULES}`);
 const proc = spawn(chrome, [...chromeArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const wsUrl = await new Promise((resolve, reject) => {
   let buf = '';

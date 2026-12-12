@@ -4,6 +4,22 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **DEPLOYED 2026-12-12 ~01:44 UTC: https://brimstroke.fly.dev** (app `brimstroke`, org `personal`, sjc, 2 Machines,
+  image 14 MB, main 5509e66). Gate: Integration 2 merged; full CI + walker A–F + real-relay Suite B on identical
+  code; Neon GO on relay and P2P screens; `stage-deploy --smoke` green. Deploy fixes:
+  - `--local-only` image build (9522154): the app-pinned token gets 401 from Depot;
+  - flyctl failed to allocate IPs on first deploy, so a free shared IPv4 (66.241.124.17) and an IPv6 were
+    allocated with `flyctl ips`. No dedicated IPv4 (that one is paid).
+  Post-deploy checks:
+  - /healthz 200; wasm br 4.7 MB with immutable caching;
+  - WS upgrades forced to either Machine → 101;
+  - the two-browser relay e2e against Fly (`RELAY_ORIGIN=https://brimstroke.fly.dev node scripts/ui-walk.mjs
+    --e2e`) passed **3/4**; the first run after deploy timed out at the guest join (20 s), the next 3 passed
+    with a mid-match reconnect (~200 ms RTT);
+  - native `sp join wss://brimstroke.fly.dev` was welcomed (21 ms RTT);
+  - auto_stop stopped an idle Machine within ~8 min.
+  This host's resolver (nscd + Tailscale) cached NXDOMAIN for ~1 h after deploy; public DNS resolved at once.
+
 - **Fly GO from the operator (2026-12-11, via Concierge → lead).** Org `personal`; the Concierge is provisioning
   **app `brimstroke` exists** (https://brimstroke.fly.dev, own network, standalone: no gs-control / games
   network). Token path will be `~/.config/fly-secrets/spellpaint/brimstroke.token` (app-pinned rwcdC, else read),
