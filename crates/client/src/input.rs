@@ -180,11 +180,9 @@ fn read_input(
         b |= buttons::CHARGE;
         if mouse.just_released(MouseButton::Left) || !mouse.pressed(MouseButton::Left) {
             let power = ((*s / FULL_CHARGE_SECS).min(1.0) * 100.0).round().max(1.0) as u8;
-            let overcast = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
             input.pending = Some(Act::Cast {
                 wand: input.wand,
                 power,
-                overcast,
             });
             input.charging = None;
             b &= !buttons::CHARGE;
@@ -213,7 +211,6 @@ fn scripted_cast(
     input.pending = Some(Act::Cast {
         wand: input.wand,
         power: 85,
-        overcast: false,
     });
 }
 

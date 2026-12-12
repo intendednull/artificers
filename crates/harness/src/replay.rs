@@ -207,7 +207,6 @@ fn bot(sim: &Sim, seed: u64) -> TickInput {
                 45 => Some(Act::Cast {
                     wand: ((r >> 4) & 3) as u8,
                     power: (40 + (r >> 20) % 61) as u8,
-                    overcast: true,
                 }),
                 60 => Some(Act::EndTurn),
                 _ => None,

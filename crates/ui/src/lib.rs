@@ -366,7 +366,7 @@ pub enum P2pError {
 /// Alchemy Lab controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SandboxOp {
-    InfiniteMana(bool),
+    NoCooldowns(bool),
     /// Material painted by clicks on the world canvas.
     PaintMaterial(sim::MatId),
     SpawnDummy,

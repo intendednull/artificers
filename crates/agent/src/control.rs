@@ -467,11 +467,7 @@ impl Controller {
                             return TickInput {
                                 buttons: 0,
                                 aim: angle_from_decideg(dd),
-                                act: Some(Act::Cast {
-                                    wand,
-                                    power,
-                                    overcast,
-                                }),
+                                act: Some(Act::Cast { wand, power }),
                             };
                         }
                         Err(m) => {

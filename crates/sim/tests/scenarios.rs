@@ -173,14 +173,7 @@ fn run(
 }
 
 fn cast(wand: u8, power: u8, aim: u16) -> TickInput {
-    act(
-        Act::Cast {
-            wand,
-            power,
-            overcast: false,
-        },
-        aim,
-    )
+    act(Act::Cast { wand, power }, aim)
 }
 
 fn to_action(sim: &mut Sim) {
@@ -334,14 +327,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
         &mut sim,
         1,
         |_| {
-            act(
-                Act::Cast {
-                    wand: 1,
-                    power: 100,
-                    overcast: false,
-                },
-                0x4000,
-            )
+            act(Act::Cast { wand: 1, power: 100 }, 0x4000)
         },
         |_, _| true,
     );
@@ -363,14 +349,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
         &mut sim,
         1,
         |_| {
-            act(
-                Act::Cast {
-                    wand: 1,
-                    power: 50,
-                    overcast: false,
-                },
-                0,
-            )
+            act(Act::Cast { wand: 1, power: 50 }, 0)
         },
         |_, _| true,
     );
@@ -432,14 +411,7 @@ fn timer_expiry_resolves_with_consolation_mana() {
         &mut sim,
         1,
         |_| {
-            act(
-                Act::Cast {
-                    wand: 2,
-                    power: 100,
-                    overcast: true,
-                },
-                0x2000,
-            )
+            act(Act::Cast { wand: 2, power: 100 }, 0x2000)
         },
         |_, _| true,
     );
@@ -675,7 +647,7 @@ fn sandbox_tools_work_only_in_sandbox() {
     let ev = run(
         &mut sim,
         1,
-        |_| act(Act::Sandbox(SandboxOp::InfiniteMana(true)), 0),
+        |_| act(Act::Sandbox(SandboxOp::NoCooldowns(true)), 0),
         |_, _| true,
     );
     assert!(ev.contains(&SimEvent::InputRejected {
@@ -686,7 +658,7 @@ fn sandbox_tools_work_only_in_sandbox() {
     let mut sim = sandbox(level(vec![(100, 286)]));
     assert_eq!(sim.turn().phase, TurnPhase::Sandbox);
     let ops = [
-        SandboxOp::InfiniteMana(true),
+        SandboxOp::NoCooldowns(true),
         SandboxOp::SpawnDummy { x: 200, y: 286 },
         SandboxOp::Paint {
             x: 100,
@@ -822,7 +794,6 @@ fn arbitrary_inputs_never_panic() {
                     0 => Some(Act::Cast {
                         wand: (r & 7) as u8,
                         power: (r >> 8) as u8,
-                        overcast: r & 8 != 0,
                     }),
                     1 => Some(Act::Swift { power: 50 }),
                     2 => Some(Act::EndTurn),
@@ -1041,14 +1012,7 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
         &mut sim,
         1,
         |_| {
-            act(
-                Act::Cast {
-                    wand: 2,
-                    power: 100,
-                    overcast: true,
-                },
-                0x2000,
-            )
+            act(Act::Cast { wand: 2, power: 100 }, 0x2000)
         },
         |_, _| true,
     );
