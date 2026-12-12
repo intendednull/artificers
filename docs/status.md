@@ -393,6 +393,13 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - *(was)* **Publishability:** build a license inventory before any public release: Cargo deps (e.g. a
   `cargo deny check licenses` style report from the flake), bundled fonts (Pixelify Sans, Jacquard 12 — verify
   OFL), any images/sounds, and the soundtrack model's output terms. Audit git history for secrets once.
+- **HIGH (verified 2026-12-12, Fable's mobile audit): no real browser clipboard.** `UiEffect::CopyToClipboard` only
+  sets `shell.clipboard` (`ui_view/core.rs`); there is no `navigator.clipboard.writeText` and no Ctrl+V / paste
+  into text inputs. The e2e tests typed codes through the bridge, which hid it. Effect: "Copy" buttons (invite,
+  answer, room link, claim token) copy nothing, and **a human host cannot paste the guest's P2P answer code, so P2P
+  hosting can't be completed by real players** (`#p2p=` only pre-fills the guest's join). Fix (web-sys `Clipboard`
+  + a paste event on focused inputs, and a mobile-friendly paste button) together with **localStorage seat-token
+  persistence** (a reload currently loses the seat). High-ROI desktop+mobile polish right after PI1-A.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
