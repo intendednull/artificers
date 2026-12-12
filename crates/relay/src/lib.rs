@@ -199,12 +199,35 @@ async fn healthz(State(app): State<Arc<App>>) -> String {
     )
 }
 
+fn format_join_log(
+    machine: &str,
+    room: Option<&str>,
+    outcome: &str,
+    via_replay: bool,
+    target: Option<&str>,
+) -> String {
+    let room = room.unwrap_or("-");
+    match target {
+        Some(t) => format!(
+            "relay: join machine={machine} room={room} outcome={outcome} target={t} (fly-replay)"
+        ),
+        None => {
+            let via = if via_replay { "fly-replay" } else { "direct" };
+            format!("relay: join machine={machine} room={room} outcome={outcome} via={via}")
+        }
+    }
+}
+
 /// `POST /api/rooms`: creates a room on this Machine. `201 {"room":"XXXXXX"}`.
 async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if app.rooms.draining() || app.rooms.count() >= app.max_rooms {
         if was_replayed(&headers) {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
         }
+        println!(
+            "relay: room machine={} outcome=replayed target=elsewhere (fly-replay)",
+            app.machine_id
+        );
         return replay("elsewhere=true");
     }
     for _ in 0..CODE_DRAWS {
@@ -213,6 +236,7 @@ async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
             continue;
         }
         if app.rooms.create(&code) {
+            println!("relay: room machine={} room={code} created", app.machine_id);
             let mut res = (StatusCode::CREATED, format!("{{\"room\":\"{code}\"}}")).into_response();
             res.headers_mut().insert(
                 header::CONTENT_TYPE,
@@ -226,27 +250,74 @@ async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
 
 /// `GET /ws?room=<code>`.
 async fn ws(State(app): State<Arc<App>>, upgrade: WebSocketUpgrade, req: Request) -> Response {
-    let headers = req.headers();
+    let replayed = was_replayed(req.headers());
     let code = query_param(req.uri().query(), "room").and_then(normalize_code);
     if let Some(code) = &code
         && !app.rooms.owns(code)
-        && !was_replayed(headers)
-        && let Some(owner) = app.owners.find(code).await
+        && !replayed
     {
-        if owner != app.machine_id {
+        let mut owner = app.owners.find_for_join(code, &app.machine_id).await;
+        if owner.as_deref() == Some(app.machine_id.as_str()) {
+            app.owners.forget(code);
+            owner = app.owners.find_for_join(code, &app.machine_id).await;
+        }
+        if let Some(owner) = owner
+            && owner != app.machine_id
+        {
+            println!(
+                "{}",
+                format_join_log(
+                    &app.machine_id,
+                    Some(code.as_str()),
+                    "replayed",
+                    false,
+                    Some(owner.as_str()),
+                )
+            );
             return replay(&format!("instance={owner}"));
         }
-        app.owners.forget(code);
     }
     let max = net::ws_config();
     let upgrade = upgrade
         .max_message_size(max.max_message_size.unwrap_or(1 << 17))
         .max_frame_size(max.max_frame_size.unwrap_or(1 << 17));
     let rooms = Arc::clone(&app.rooms);
+    let machine_id = app.machine_id.clone();
     upgrade.on_upgrade(move |mut socket| async move {
         match code.as_deref().and_then(|c| rooms.join(c)) {
-            Some(ends) => ends.run(socket).await,
+            Some(ends) => {
+                let room = code.as_deref();
+                ends.run_with_hook(socket, |msg| match msg {
+                    ServerMsg::Welcome { .. } => {
+                        println!(
+                            "{}",
+                            format_join_log(&machine_id, room, "welcomed", replayed, None)
+                        );
+                    }
+                    ServerMsg::Error {
+                        code: ErrorCode::RoomNotFound,
+                    } => {
+                        println!(
+                            "{}",
+                            format_join_log(&machine_id, room, "not_found", replayed, None)
+                        );
+                    }
+                    ServerMsg::Error { code: err } => {
+                        let outcome = format!("refused({err:?})");
+                        println!(
+                            "{}",
+                            format_join_log(&machine_id, room, &outcome, replayed, None)
+                        );
+                    }
+                    _ => {}
+                })
+                .await;
+            }
             None => {
+                println!(
+                    "{}",
+                    format_join_log(&machine_id, code.as_deref(), "not_found", replayed, None)
+                );
                 let msg = encode(&ServerMsg::Error {
                     code: ErrorCode::RoomNotFound,
                 });
@@ -269,4 +340,29 @@ async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
 
 async fn statics_handler(State(app): State<Arc<App>>, req: Request) -> Response {
     statics::serve(&app.static_dir, req.method(), req.uri(), req.headers()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_log_lines_contain_only_machine_room_and_outcome() {
+        assert_eq!(
+            format_join_log("m-a", Some("ABC234"), "welcomed", false, None),
+            "relay: join machine=m-a room=ABC234 outcome=welcomed via=direct"
+        );
+        assert_eq!(
+            format_join_log("m-a", Some("ABC234"), "welcomed", true, None),
+            "relay: join machine=m-a room=ABC234 outcome=welcomed via=fly-replay"
+        );
+        assert_eq!(
+            format_join_log("m-b", Some("ABC234"), "replayed", false, Some("m-a")),
+            "relay: join machine=m-b room=ABC234 outcome=replayed target=m-a (fly-replay)"
+        );
+        assert_eq!(
+            format_join_log("m-b", None, "not_found", false, None),
+            "relay: join machine=m-b room=- outcome=not_found via=direct"
+        );
+    }
 }

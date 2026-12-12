@@ -475,3 +475,99 @@ fn an_error_queued_before_a_close_survives_a_failed_send() {
         &SessionState::Failed(Failure::Refused(ErrorCode::RoomNotFound))
     );
 }
+
+/// First-join reliability (Item 4): transient transport errors before the first `Welcome` (e.g.
+/// cold Machine start / 502) are retried with backoff while staying in `Connecting` (never
+/// emitting `Reconnecting`), and the eventual `Welcome` emits `SessionEvent::Welcome` rather
+/// than `SessionEvent::Reconnected`.
+#[test]
+fn initial_join_retries_transient_close_and_welcomes() {
+    let mut w = World::new();
+    let tries = Rc::new(Cell::new(0usize));
+    let tries2 = Rc::clone(&tries);
+    let pending = Rc::clone(&w.pending);
+    let connect = Box::new(move || {
+        let n = tries2.get();
+        tries2.set(n + 1);
+        let (a, b) = Loopback::pair();
+        let cut = Rc::new(Cell::new(n < 2));
+        if n >= 2 {
+            pending.borrow_mut().push(b);
+        }
+        Cut { inner: a, cut }
+    });
+    let mut s: Sess = Session::new(
+        SessionConfig::new(
+            RoomCode(ROOM.into()),
+            "Hecate",
+            Role::Player,
+            7,
+            TransportKind::Relay,
+        ),
+        connect,
+        FakeFactory::default(),
+    );
+    let mut events = Vec::new();
+    while s.state() == &SessionState::Connecting && w.now < 5_000 {
+        w.now += 16;
+        for t in w.pending.borrow_mut().drain(..) {
+            w.host.accept(t).unwrap();
+        }
+        w.host.pump(w.now);
+        s.pump(w.now);
+        events.extend(s.drain_events());
+    }
+    assert_eq!(tries.get(), 3, "expected 2 failed attempts + 1 success");
+    assert_eq!(s.state(), &SessionState::Lobby);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::Welcome { .. })),
+        "expected SessionEvent::Welcome, got {events:?}"
+    );
+    assert!(
+        !events.contains(&SessionEvent::Reconnecting),
+        "initial join must not emit Reconnecting: {events:?}"
+    );
+    assert!(
+        !events.contains(&SessionEvent::Reconnected),
+        "first welcome must not emit Reconnected: {events:?}"
+    );
+}
+
+/// When the relay is genuinely unreachable on initial join, the session retries with bounded
+/// backoff and gives up promptly (well inside the UI's 10 s join timeout).
+#[test]
+fn initial_join_gives_up_promptly_when_unreachable() {
+    let tries = Rc::new(Cell::new(0usize));
+    let tries2 = Rc::clone(&tries);
+    let connect = Box::new(move || {
+        tries2.set(tries2.get() + 1);
+        Scripted([TransportEvent::Closed(CloseReason::Error("502".into()))].into())
+    });
+    let mut s: Session<Scripted, FakeSim, FakeFactory> = Session::new(
+        SessionConfig::new(
+            RoomCode(ROOM.into()),
+            "Hecate",
+            Role::Player,
+            7,
+            TransportKind::Relay,
+        ),
+        connect,
+        FakeFactory::default(),
+    );
+    let mut now = 0u64;
+    let mut events = Vec::new();
+    while !matches!(s.state(), SessionState::Failed(_)) && now < 10_000 {
+        s.pump(now);
+        events.extend(s.drain_events());
+        now += 16;
+    }
+    assert_eq!(s.state(), &SessionState::Failed(Failure::GaveUp));
+    assert!(tries.get() >= 3, "expected retries, got {}", tries.get());
+    assert!(
+        now <= 4_500,
+        "initial join took too long to give up: {now} ms"
+    );
+    assert!(!events.contains(&SessionEvent::Reconnecting), "{events:?}");
+}
