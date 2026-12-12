@@ -1,11 +1,569 @@
-//! Page lifecycle on phones (Fable mobile ruling §3): WebGL context loss → reload-and-rejoin
-//! overlay (CLIP's `brimstroke.seat.v1`), screen wake lock, visibility changes (reconnect at once
-//! on `visible`), the `?perf=1` readout and quality tiers. Contract stub: Mob-3 implements it.
+//! Page lifecycle & mobile perf guardrails (Fable mobile ruling §7.2, §7.3, §7.6).
+//!
+//! - **WebGL context loss (`webglcontextlost` on `#brimstroke`):** shows the occult-noir DOM
+//!   overlay `data-qa="overlay.shell.context_lost"` with one reload button (CLIP's
+//!   `brimstroke.seat.v1` rejoins relay rooms; local/P2P matches note that they do not survive a
+//!   reload). Auto-reloads on `visibilitychange -> visible` with context lost at most once per
+//!   30 s (`sessionStorage`).
+//! - **Visibility reconnect:** on `visibilitychange -> visible`, notifies [`crate::play`] so relay
+//!   `net::Session` resets backoff and retries immediately.
+//! - **Screen wake lock:** requested while in a lobby room or match, re-requested on `visible`,
+//!   released on leave (feature-detected, silent failure).
+//! - **Perf guardrails:**
+//!   1. `?perf=1` on-screen readout (fps, frame CPU ms, max tick ms, wasm memory bytes) +
+//!      `window.__brimstroke_perf`.
+//!   2. Auto quality tier: starts at full quality; if the average frame time over the first
+//!      seconds of a real match exceeds 20 ms, switches to `light=0` and remembers it in
+//!      `localStorage` (`brimstroke.quality.v1`). `?fx=` and `?light=` override.
+//!   3. Backing-store DPR cap: caps device-pixel scale at 2× in `CompactTouch` (`?dpr=` overrides).
 
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use crate::config::Config;
+use crate::game::{Actors, SimClock};
+use crate::world_render::Probe;
+
+/// Compact-layout P2P caveat copy (mobile-spec §4.2, exposed for UI coordination with Mob-2).
+#[allow(dead_code)]
+pub const P2P_MOBILE_WARNING: &str = "P2P (Advanced): switching apps on mobile can pause the host connection. Use Relay rooms for phone play.";
+
+/// Returns the compact-layout P2P caveat when in `CompactTouch` (Mob-2 displays the UI text).
+#[allow(dead_code)]
+pub fn p2p_compact_warning(layout: ui::LayoutMode) -> Option<&'static str> {
+    (layout == ui::LayoutMode::CompactTouch).then_some(P2P_MOBILE_WARNING)
+}
+
+/// Phone backing-store DPR cap (Fable mobile ruling §7.6 item 3).
+pub const PHONE_MAX_DPR: f32 = 2.0;
+/// Average frame-time threshold above which auto quality switches to `light=0` (ms).
+const AUTO_QUALITY_THRESHOLD_MS: f32 = 20.0;
+/// Warm-up skipped at match start before measuring frame times (seconds).
+const AUTO_QUALITY_WARMUP_S: f32 = 0.5;
+/// Measurement window during the opening seconds of a match (seconds).
+const AUTO_QUALITY_WINDOW_S: f32 = 3.0;
+/// Minimum frames before deciding to downgrade quality (low enough that even a 3–5 fps
+/// throttled phone decides within the opening 3.5 s window).
+const AUTO_QUALITY_MIN_FRAMES: u32 = 8;
+/// Per-frame dt clamp (ms) so a tab switch never falsely trips auto quality.
+const AUTO_QUALITY_DT_CAP_MS: f32 = 250.0;
+/// Perf HUD / telemetry update cadence (seconds).
+const PERF_UPDATE_PERIOD_S: f32 = 0.25;
+
+/// Reads the persisted `light` quality preference (`brimstroke.quality.v1`), if any.
+pub fn stored_quality_light() -> Option<bool> {
+    web::quality_load()
+}
+
+/// Applies the backing-store DPR cap (2× in compact viewports, or explicit `?dpr=`) before
+/// `WinitPlugin` initializes the WebGL canvas, so backing-store pixels, logical layout size,
+/// and pointer/touch coordinates all stay 1:1 consistent.
+pub fn apply_startup_dpr_cap(explicit_dpr: Option<f32>) {
+    let compact = web::is_compact_viewport();
+    let native_dpr = web::native_dpr(1.0);
+    if let Some(target) = target_dpr_override(explicit_dpr, compact, native_dpr) {
+        web::apply_dpr_cap(target);
+    }
+}
+
+/// Computes the desired `WindowResolution::scale_factor_override` from `?dpr=`, compact mode,
+/// and the native device pixel ratio. `None` leaves the platform's native scale factor untouched.
+pub fn target_dpr_override(
+    explicit_dpr: Option<f32>,
+    compact: bool,
+    native_dpr: f32,
+) -> Option<f32> {
+    if let Some(dpr) = explicit_dpr {
+        return Some(dpr.clamp(0.5, 4.0));
+    }
+    if compact && native_dpr > PHONE_MAX_DPR {
+        Some(PHONE_MAX_DPR)
+    } else {
+        None
+    }
+}
+
+/// Pure state machine for the auto quality tier (Fable mobile ruling §7.6 item 2).
+#[derive(Resource, Clone, Debug, Default)]
+pub struct AutoQuality {
+    /// Match generation currently being evaluated (`0` = none).
+    gen_seen: u64,
+    elapsed_s: f32,
+    sample_dt_ms: f32,
+    sample_frames: u32,
+    decided: bool,
+    /// True if auto quality downgraded `light` to `false` during this session or via `localStorage`.
+    pub downgraded_auto: bool,
+}
+
+impl AutoQuality {
+    /// Feeds one frame of a real match. Returns `Some(avg_ms)` once when the match's opening
+    /// window exceeds [`AUTO_QUALITY_THRESHOLD_MS`] and should switch to `light=0`.
+    pub fn observe(
+        &mut self,
+        match_gen: u64,
+        dt_s: f32,
+        light_on: bool,
+        overridden: bool,
+    ) -> Option<f32> {
+        if overridden || !light_on || match_gen == 0 {
+            return None;
+        }
+        if match_gen != self.gen_seen {
+            self.gen_seen = match_gen;
+            self.elapsed_s = 0.0;
+            self.sample_dt_ms = 0.0;
+            self.sample_frames = 0;
+            self.decided = false;
+            return None;
+        }
+        if self.decided {
+            return None;
+        }
+        let dt_ms = (dt_s * 1000.0).clamp(0.0, AUTO_QUALITY_DT_CAP_MS);
+        let dt_clamped_s = dt_ms / 1000.0;
+        self.elapsed_s += dt_clamped_s;
+        if self.elapsed_s <= AUTO_QUALITY_WARMUP_S {
+            return None;
+        }
+        self.sample_dt_ms += dt_ms;
+        self.sample_frames += 1;
+        if self.elapsed_s >= AUTO_QUALITY_WARMUP_S + AUTO_QUALITY_WINDOW_S
+            && self.sample_frames >= AUTO_QUALITY_MIN_FRAMES
+        {
+            self.decided = true;
+            let avg = self.sample_dt_ms / self.sample_frames as f32;
+            if avg > AUTO_QUALITY_THRESHOLD_MS {
+                self.downgraded_auto = true;
+                return Some(avg);
+            }
+        }
+        None
+    }
+}
+
+/// Rolling frame & sim-tick telemetry for `?perf=1` and `window.__brimstroke_perf`.
+#[derive(Resource, Default)]
+struct PerfTracker {
+    since_emit_s: f32,
+    frames: u32,
+    dt_ms_sum: f32,
+    cpu_ms_sum: f32,
+    /// Peak sim tick duration (ms) in the current 1 s window and the previous one.
+    tick_window_s: f32,
+    tick_cur_max_ms: f32,
+    tick_prev_max_ms: f32,
+}
+
+/// Cached last state pushed to `lifecycle.js` to avoid redundant JS calls each frame.
+#[derive(Resource, Default)]
+struct LifecycleState {
+    last_wake_lock: Option<bool>,
+    last_overlay_mode: Option<u8>,
+}
 
 pub struct LifecyclePlugin;
 
 impl Plugin for LifecyclePlugin {
-    fn build(&self, _app: &mut App) {}
+    fn build(&self, app: &mut App) {
+        let cfg = app.world().resource::<Config>();
+        let started_from_storage =
+            !cfg.fx_override && !cfg.light_override && !cfg.fx.light && !cfg.bench && !cfg.headless;
+        let auto_quality = AutoQuality {
+            downgraded_auto: started_from_storage,
+            ..default()
+        };
+        app.insert_resource(auto_quality)
+            .init_resource::<PerfTracker>()
+            .init_resource::<LifecycleState>()
+            .add_systems(Startup, setup)
+            .add_systems(
+                Update,
+                (handle_visibility, sync_lifecycle, update_perf_and_quality),
+            );
+    }
+}
+
+fn setup(cfg: Res<Config>) {
+    web::init(cfg.perf);
+}
+
+fn handle_visibility(_main: bevy::ecs::system::NonSendMarker) {
+    if web::take_became_visible() {
+        crate::play::on_page_visible();
+    }
+}
+
+fn sync_lifecycle(
+    cfg: Res<Config>,
+    mut state: ResMut<LifecycleState>,
+    _main: bevy::ecs::system::NonSendMarker,
+) {
+    if cfg.headless || cfg.bench {
+        return;
+    }
+    let screen_in_room = crate::ui_view::core::with(|c| {
+        let s = c.shell.model.screen().id().id();
+        matches!(s.as_str(), "screen.lobby_room" | "screen.match_hud")
+    });
+    let info = crate::play::lifecycle_info();
+    let want_wake_lock = info.in_room || screen_in_room;
+    let overlay_mode: u8 = if info.is_relay && crate::seat_storage::has_stored_seat() {
+        1
+    } else if info.in_match && !info.is_relay {
+        2
+    } else if screen_in_room && !info.is_relay {
+        // Local/P2P lobby or stub match.
+        if crate::ui_view::core::with(|c| {
+            c.shell.model.screen().id().id().as_str() == "screen.match_hud"
+        }) {
+            2
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    if state.last_wake_lock != Some(want_wake_lock) || state.last_overlay_mode != Some(overlay_mode)
+    {
+        state.last_wake_lock = Some(want_wake_lock);
+        state.last_overlay_mode = Some(overlay_mode);
+        web::set_state(want_wake_lock, overlay_mode);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_perf_and_quality(
+    time: Res<Time<Real>>,
+    mut cfg: ResMut<Config>,
+    actors: Res<Actors>,
+    clock: Res<SimClock>,
+    probe: Res<Probe>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut tracker: ResMut<PerfTracker>,
+    mut auto_q: ResMut<AutoQuality>,
+    _main: bevy::ecs::system::NonSendMarker,
+) {
+    let dt_s = time.delta_secs();
+    let dt_ms = dt_s * 1000.0;
+
+    // 1. Auto quality tier (during real non-manual matches).
+    let manual_clock = if !cfg.headless && !cfg.bench {
+        crate::ui_view::core::with(|c| c.manual_clock)
+    } else {
+        false
+    };
+    let match_gen = if !manual_clock && crate::play::match_running() {
+        actors.match_generation
+    } else {
+        0
+    };
+    let overridden = cfg.fx_override || cfg.light_override || cfg.bench || cfg.headless;
+    if let Some(avg_ms) = auto_q.observe(match_gen, dt_s, cfg.fx.light, overridden) {
+        cfg.fx.light = false;
+        web::quality_save(false);
+        info!(
+            "lifecycle: auto quality tier switched to light=0 (avg frame {avg_ms:.1} ms > {AUTO_QUALITY_THRESHOLD_MS:.0} ms)"
+        );
+    }
+
+    // 2. Perf telemetry & `?perf=1` readout.
+    let cpu_ms = probe.0.lock().map_or(0.0, |p| p.frame_cpu_ns as f32 / 1e6);
+    let match_tick_ns = crate::play::take_max_tick_ns();
+    let tick_ms = if match_tick_ns > 0 {
+        match_tick_ns as f32 / 1e6
+    } else if clock.ticks_last_frame > 0 {
+        (clock.sim_ns_last_frame as f32 / clock.ticks_last_frame as f32) / 1e6
+    } else {
+        0.0
+    };
+
+    tracker.since_emit_s += dt_s;
+    tracker.frames += 1;
+    tracker.dt_ms_sum += dt_ms;
+    tracker.cpu_ms_sum += cpu_ms;
+    tracker.tick_window_s += dt_s;
+    tracker.tick_cur_max_ms = tracker.tick_cur_max_ms.max(tick_ms);
+    if tracker.tick_window_s >= 1.0 {
+        tracker.tick_prev_max_ms = tracker.tick_cur_max_ms;
+        tracker.tick_cur_max_ms = 0.0;
+        tracker.tick_window_s = 0.0;
+    }
+
+    if tracker.since_emit_s < PERF_UPDATE_PERIOD_S || tracker.frames == 0 {
+        return;
+    }
+    let avg_dt_ms = tracker.dt_ms_sum / tracker.frames as f32;
+    let avg_cpu_ms = tracker.cpu_ms_sum / tracker.frames as f32;
+    let fps = if avg_dt_ms > 0.001 {
+        1000.0 / avg_dt_ms
+    } else {
+        0.0
+    };
+    let max_tick_ms = tracker.tick_cur_max_ms.max(tracker.tick_prev_max_ms);
+    tracker.since_emit_s = 0.0;
+    tracker.frames = 0;
+    tracker.dt_ms_sum = 0.0;
+    tracker.cpu_ms_sum = 0.0;
+
+    let quality_src = if cfg.fx_override || cfg.light_override {
+        "url"
+    } else if auto_q.downgraded_auto {
+        "auto"
+    } else {
+        "full"
+    };
+    let (dpr, cw, ch) = windows.single().ok().map_or((1.0, 0, 0), |w| {
+        (w.scale_factor(), w.physical_width(), w.physical_height())
+    });
+    web::update_perf(
+        cfg.perf,
+        fps,
+        avg_cpu_ms,
+        avg_dt_ms,
+        max_tick_ms,
+        cfg.fx.light,
+        quality_src,
+        dpr,
+        cw,
+        ch,
+    );
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use std::cell::Cell;
+
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(module = "/src/lifecycle.js")]
+    extern "C" {
+        fn lifecycle_init(
+            perf_enabled: bool,
+            on_visible: &Closure<dyn FnMut()>,
+            on_context_lost: &Closure<dyn FnMut()>,
+        );
+        fn lifecycle_set_state(wake_lock: bool, overlay_mode: u8);
+        #[allow(clippy::too_many_arguments)]
+        fn lifecycle_update_perf(
+            show_overlay: bool,
+            fps: f32,
+            frame_cpu_ms: f32,
+            frame_dt_ms: f32,
+            max_tick_ms: f32,
+            wasm_mem_bytes: f64,
+            light_on: bool,
+            quality_src: &str,
+            dpr: f32,
+            canvas_w: u32,
+            canvas_h: u32,
+        );
+        fn lifecycle_quality_load() -> i32;
+        fn lifecycle_quality_save(light_on: bool);
+        fn lifecycle_native_dpr() -> f32;
+        fn lifecycle_apply_dpr_cap(target_dpr: f32);
+        fn lifecycle_is_compact_viewport() -> bool;
+        fn lifecycle_canvas_w() -> u32;
+        fn lifecycle_canvas_h() -> u32;
+    }
+
+    thread_local! {
+        static BECAME_VISIBLE: Cell<bool> = const { Cell::new(false) };
+        static CONTEXT_LOST: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn init(perf_enabled: bool) {
+        let on_visible = Closure::<dyn FnMut()>::new(|| {
+            BECAME_VISIBLE.with(|f| f.set(true));
+        });
+        let on_lost = Closure::<dyn FnMut()>::new(|| {
+            CONTEXT_LOST.with(|f| f.set(true));
+        });
+        lifecycle_init(perf_enabled, &on_visible, &on_lost);
+        on_visible.forget();
+        on_lost.forget();
+    }
+
+    pub fn take_became_visible() -> bool {
+        BECAME_VISIBLE.with(|f| f.replace(false))
+    }
+
+    pub fn set_state(wake_lock: bool, overlay_mode: u8) {
+        lifecycle_set_state(wake_lock, overlay_mode);
+    }
+
+    pub fn quality_load() -> Option<bool> {
+        match lifecycle_quality_load() {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    pub fn quality_save(light_on: bool) {
+        lifecycle_quality_save(light_on);
+    }
+
+    pub fn native_dpr(_fallback: f32) -> f32 {
+        lifecycle_native_dpr()
+    }
+
+    pub fn apply_dpr_cap(target_dpr: f32) {
+        lifecycle_apply_dpr_cap(target_dpr);
+    }
+
+    pub fn is_compact_viewport() -> bool {
+        lifecycle_is_compact_viewport()
+    }
+
+    fn wasm_memory_bytes() -> f64 {
+        wasm_bindgen::memory()
+            .dyn_into::<js_sys::WebAssembly::Memory>()
+            .ok()
+            .and_then(|m| m.buffer().dyn_into::<js_sys::ArrayBuffer>().ok())
+            .map_or(0.0, |b| f64::from(b.byte_length()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_perf(
+        show_overlay: bool,
+        fps: f32,
+        frame_cpu_ms: f32,
+        frame_dt_ms: f32,
+        max_tick_ms: f32,
+        light_on: bool,
+        quality_src: &str,
+        dpr: f32,
+        fallback_w: u32,
+        fallback_h: u32,
+    ) {
+        let cw = lifecycle_canvas_w();
+        let ch = lifecycle_canvas_h();
+        let (w, h) = if cw > 0 && ch > 0 {
+            (cw, ch)
+        } else {
+            (fallback_w, fallback_h)
+        };
+        lifecycle_update_perf(
+            show_overlay,
+            fps,
+            frame_cpu_ms,
+            frame_dt_ms,
+            max_tick_ms,
+            wasm_memory_bytes(),
+            light_on,
+            quality_src,
+            dpr,
+            w,
+            h,
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod web {
+    pub fn init(_perf_enabled: bool) {}
+    pub fn take_became_visible() -> bool {
+        false
+    }
+    pub fn set_state(_wake_lock: bool, _overlay_mode: u8) {}
+    pub fn quality_load() -> Option<bool> {
+        None
+    }
+    pub fn quality_save(_light_on: bool) {}
+    pub fn native_dpr(fallback: f32) -> f32 {
+        fallback
+    }
+    pub fn apply_dpr_cap(_target_dpr: f32) {}
+    pub fn is_compact_viewport() -> bool {
+        false
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_perf(
+        _show_overlay: bool,
+        _fps: f32,
+        _frame_cpu_ms: f32,
+        _frame_dt_ms: f32,
+        _max_tick_ms: f32,
+        _light_on: bool,
+        _quality_src: &str,
+        _dpr: f32,
+        _fallback_w: u32,
+        _fallback_h: u32,
+    ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dpr_cap_applies_in_compact_and_respects_explicit_override() {
+        // Desktop: never capped.
+        assert_eq!(target_dpr_override(None, false, 3.0), None);
+        assert_eq!(target_dpr_override(None, false, 2.0), None);
+        // Compact: capped at 2× when native DPR > 2.
+        assert_eq!(target_dpr_override(None, true, 3.0), Some(2.0));
+        assert_eq!(target_dpr_override(None, true, 2.625), Some(2.0));
+        assert_eq!(target_dpr_override(None, true, 2.0), None);
+        assert_eq!(target_dpr_override(None, true, 1.5), None);
+        // Explicit `?dpr=` always overrides (clamped to 0.5..=4.0).
+        assert_eq!(target_dpr_override(Some(3.0), true, 3.0), Some(3.0));
+        assert_eq!(target_dpr_override(Some(1.0), false, 2.0), Some(1.0));
+        assert_eq!(target_dpr_override(Some(0.1), true, 3.0), Some(0.5));
+        assert_eq!(target_dpr_override(Some(9.0), true, 3.0), Some(4.0));
+    }
+
+    #[test]
+    fn auto_quality_downgrades_slow_matches_and_keeps_fast_or_overridden() {
+        // Fast match (60 fps = 16.6 ms): stays on full quality.
+        let mut fast = AutoQuality::default();
+        for _ in 0..300 {
+            assert_eq!(fast.observe(1, 1.0 / 60.0, true, false), None);
+        }
+        assert!(!fast.downgraded_auto);
+
+        // Slow match (30 fps = 33.3 ms > 20 ms): downgrades once after warm-up + 3 s window.
+        let mut slow = AutoQuality::default();
+        let mut triggered = None;
+        for _ in 0..200 {
+            if let Some(avg) = slow.observe(1, 1.0 / 30.0, true, false) {
+                assert!(triggered.is_none(), "must trigger only once per match");
+                triggered = Some(avg);
+            }
+        }
+        let avg = triggered.expect("slow match must switch to light=0");
+        assert!(avg > 30.0 && avg < 36.0, "unexpected avg {avg}");
+        assert!(slow.downgraded_auto);
+
+        // Explicit `?fx=` or `?light=` override: never downgrades even at 15 fps.
+        let mut overridden = AutoQuality::default();
+        for _ in 0..200 {
+            assert_eq!(overridden.observe(1, 1.0 / 15.0, true, true), None);
+        }
+        assert!(!overridden.downgraded_auto);
+
+        // Single huge tab-switch dt spike during an otherwise 60 fps match does not falsely trip.
+        let mut spike = AutoQuality::default();
+        assert_eq!(spike.observe(2, 1.0 / 60.0, true, false), None);
+        // Warm-up frames.
+        for _ in 0..35 {
+            assert_eq!(spike.observe(2, 1.0 / 60.0, true, false), None);
+        }
+        // One 10-second background pause (clamped to 250 ms) among 180 normal 16.6 ms frames.
+        assert_eq!(spike.observe(2, 10.0, true, false), None);
+        for _ in 0..200 {
+            assert_eq!(spike.observe(2, 1.0 / 60.0, true, false), None);
+        }
+        assert!(!spike.downgraded_auto);
+    }
+
+    #[test]
+    fn p2p_compact_warning_exposed_only_in_compact_touch() {
+        assert_eq!(p2p_compact_warning(ui::LayoutMode::Desktop), None);
+        let msg = p2p_compact_warning(ui::LayoutMode::CompactTouch).unwrap();
+        assert!(msg.contains("Relay"), "{msg}");
+    }
 }

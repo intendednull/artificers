@@ -17,13 +17,39 @@ import { join } from 'node:path';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Keeps every WebSocket the page opens so the test can drop one (installed before page scripts).
+// Keeps every WebSocket the page opens so the test can drop one or block reconnects during a
+// simulated mobile background-tab window (installed before page scripts).
 const TRACK_WS = `(() => {
   const Orig = window.WebSocket;
   window.__sockets = [];
-  window.WebSocket = class extends Orig {
-    constructor(...a) { super(...a); window.__sockets.push(this); }
+  window.__blockWs = false;
+  window.WebSocket = class {
+    constructor(...a) {
+      if (!window.__blockWs) {
+        const ws = new Orig(...a);
+        window.__sockets.push(ws);
+        return ws;
+      }
+      const et = new EventTarget();
+      const fake = {
+        readyState: 0,
+        binaryType: 'arraybuffer',
+        send() { throw new Error('blocked'); },
+        close() { this.readyState = 3; },
+        addEventListener: (...x) => et.addEventListener(...x),
+        removeEventListener: (...x) => et.removeEventListener(...x),
+        dispatchEvent: (e) => et.dispatchEvent(e),
+      };
+      setTimeout(() => {
+        fake.readyState = 3;
+        const ev = new CloseEvent('close', { code: 1006, wasClean: false });
+        if (typeof fake.onclose === 'function') fake.onclose(ev);
+        et.dispatchEvent(ev);
+      }, 20);
+      return fake;
+    }
   };
+  Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
 })();`;
 
 function diag(s) {
@@ -41,7 +67,8 @@ function diag(s) {
 
 export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H }) {
   const full = process.argv.includes('--full');
-  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 180));
+  const overallSecs = Number(process.env.E2E_TIMEOUT_S ?? (full ? 600 : 240));
+  const awayMs = Number(process.env.E2E_AWAY_MS ?? 60_000);
   const peerGraceMs = Number(process.env.E2E_PEER_GRACE_MS ?? 20_000);
   const t0 = Date.now();
   const deadline = t0 + overallSecs * 1000;
@@ -108,12 +135,18 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     }
     const val = (s, id) => s.nodes[id]?.value;
 
-    // One turn of play for whichever local human seat is active: cast toward the nearest enemy.
+    // One turn of play for whichever local human seat is active: cast toward the nearest enemy
+    // (or pass while the opponent is intentionally hidden so the match stays alive for 60 s).
     const planned = new Map();
-    async function play(p) {
+    async function play(p, passOnly = false) {
       const st = await p.game('state');
       if (st.running && st.driver === 'human' && st.phase === 'Action' && planned.get(p.name) !== st.turn) {
         planned.set(p.name, st.turn);
+        if (passOnly) {
+          const r = await p.game('act', { steps: ['end_turn'] });
+          if (r.error) log(`${p.name}: pass refused on turn ${st.turn}: ${r.error}`);
+          return st;
+        }
         const obs = await p.game('observe', 'brief');
         const rel = (obs.wizards ?? []).find((w) => w.rel && typeof w.rel === 'object');
         const bearing = rel?.rel?.bearing_deg ?? 0;
@@ -121,6 +154,21 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         if (r.error) log(`${p.name}: plan refused on turn ${st.turn}: ${r.error}`);
       }
       return st;
+    }
+
+    async function clickDom(p, selector) {
+      const pt = await p.eval(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+      })()`);
+      if (!pt || pt.w <= 0 || pt.h <= 0) {
+        throw new Error(`${p.name}: DOM element ${selector} not visible for click`);
+      }
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y }, p.sid);
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }, p.sid);
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }, p.sid);
     }
 
     const host = await openPage('host');
@@ -198,10 +246,21 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     await until(guest, 'the match', 20, (s) => s.active_screen === 'screen.match_hud');
     log('match started on both pages');
 
-    // Play; drop the guest's socket at turn 2, then reload the guest page mid-match at turn 4.
+    // Play:
+    //  1. Turn 2: brief guest socket drop → reconnects (reconnects >= 1).
+    //  2. Turn 3: guest hidden for 60 s (socket closed + reconnects blocked) → forfeits turns
+    //     at leave_grace_ms (10 s) and on subsequent turns, keeps seat (< 120 s away_grace_ms),
+    //     and resumes immediately on visibilitychange -> visible.
+    //  3. After guest resumes and plays a turn: WebGL context loss mid-match on guest →
+    //     DOM overlay `overlay.shell.context_lost` → real click on reload button → auto-rejoin
+    //     from CLIP's `brimstroke.seat.v1` and catch up.
+    //  4. Match finishes with identical outcome and final confirmed turn hash on both pages.
     let dropped = false;
     let reconnected = false;
-    let reloaded = false;
+    let awayDone = false;
+    let guestPlayedAfterAway = false;
+    let ctxReloaded = false;
+    let ctxReloadTurn = 0;
     let forfeited = false;
     let shotMid = false;
     const over = new Set();
@@ -247,11 +306,112 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             log(`guest: reconnected (transport ${st.transport}, HUD "${t}")`);
           }
         }
-        if (p === guest && reconnected && !reloaded && st.turn >= 4) {
-          const reloadTurn = st.turn;
-          log(`guest: reloading page mid-match at turn ${reloadTurn}, tick ${st.tick}`);
+        // 60 s hidden-tab away test: close guest socket, block reconnects for 60 s, verify
+        // host advances through guest's forfeited turns while guest keeps its seat & resumes.
+        if (p === guest && reconnected && !awayDone && st.turn >= 3) {
+          const reconnectsBefore = st.reconnects;
+          const hStart = await host.game('state');
+          const turnBefore = hStart.turn;
+          await guest.eval(
+            '(() => { window.__blockWs = true; window.__sockets.filter((w) => w.readyState <= 1).forEach((w) => w.close()); })()',
+          );
+          log(`guest: simulated hidden tab for ${(awayMs / 1000).toFixed(0)}s at turn ${turnBefore}`);
+          const awayStart = Date.now();
+          let lastHostTurn = turnBefore;
+          while (Date.now() - awayStart < awayMs) {
+            checkDeadline('guest 60s away window');
+            const hst = await play(host, true);
+            const hs2 = await host.snap();
+            if (hs2.open_modals.includes('modal.post_match')) {
+              throw new Error(`host finished prematurely during guest 60s away window (turn ${hst.turn})`);
+            }
+            if (hs2.active_screen !== 'screen.match_hud') {
+              throw new Error(`host left match during guest away window (${diag(hs2)})`);
+            }
+            if (hst.turn > lastHostTurn) {
+              lastHostTurn = hst.turn;
+              log(`host: advanced to turn ${lastHostTurn} while guest away (${((Date.now() - awayStart) / 1000).toFixed(1)}s)`);
+            }
+            const gs2 = await guest.snap();
+            if (gs2.active_screen !== 'screen.match_hud') {
+              throw new Error(`guest gave up or lost seat during ${(awayMs / 1000).toFixed(0)}s away window (${diag(gs2)})`);
+            }
+            await sleep(100);
+          }
+          if (lastHostTurn < turnBefore + 2) {
+            throw new Error(`expected host to advance >= 2 turns during guest 60s away (start=${turnBefore}, end=${lastHostTurn})`);
+          }
+          // Tab returns to foreground (`visibilitychange -> visible`): unblock WS & retry at once.
+          const resumeT0 = Date.now();
+          await guest.eval("(() => { window.__blockWs = false; document.dispatchEvent(new Event('visibilitychange')); })()");
+          let resumedSt = null;
+          while (Date.now() - resumeT0 < 20_000) {
+            checkDeadline('guest resuming after 60s away');
+            await play(host, true);
+            const gst = await guest.game('state');
+            const gs2 = await guest.snap();
+            if (gs2.active_screen !== 'screen.match_hud') {
+              throw new Error(`guest lost seat on resume (${diag(gs2)})`);
+            }
+            if (gst.reconnects > reconnectsBefore && gst.turn >= lastHostTurn) {
+              resumedSt = gst;
+              break;
+            }
+            await sleep(100);
+          }
+          if (!resumedSt) {
+            const gst = await guest.game('state');
+            throw new Error(`guest did not reconnect and catch up after 60s away (${JSON.stringify(gst)})`);
+          }
+          log(`guest: resumed after ${(awayMs / 1000).toFixed(0)}s away in ${Date.now() - resumeT0}ms (turn ${resumedSt.turn}, reconnects ${resumedSt.reconnects})`);
+          planned.delete('guest');
+          awayDone = true;
+          continue;
+        }
+        if (p === guest && awayDone && !guestPlayedAfterAway && st.driver === 'human' && st.phase === 'Action') {
+          guestPlayedAfterAway = true;
+          log(`guest: actively playing turn ${st.turn} after 60s away`);
+        }
+        // WebGL context loss mid-match on guest: verify DOM overlay, click Reload & Rejoin,
+        // auto-rejoin from CLIP's localStorage seat token, and catch up.
+        if (p === guest && awayDone && guestPlayedAfterAway && !ctxReloaded && st.phase === 'Action') {
+          ctxReloadTurn = st.turn;
+          log(`guest: triggering WebGL context loss mid-match at turn ${ctxReloadTurn}, tick ${st.tick}`);
+          const lostOk = await guest.eval(`(() => {
+            const c = document.getElementById('brimstroke');
+            const gl = c && c.getContext('webgl2');
+            const ext = gl && gl.getExtension('WEBGL_lose_context');
+            if (!ext) return false;
+            ext.loseContext();
+            return true;
+          })()`);
+          if (!lostOk) throw new Error('guest: WEBGL_lose_context extension unavailable');
+          // Wait for DOM overlay `data-qa="overlay.shell.context_lost"` to appear.
+          const wOv = Date.now();
+          let ovInfo = null;
+          while (Date.now() - wOv < 5_000) {
+            ovInfo = await guest.eval(`(() => {
+              const el = document.querySelector('[data-qa="overlay.shell.context_lost"]');
+              if (!el || getComputedStyle(el).display === 'none') return null;
+              const btn = el.querySelector('[data-qa="btn.shell.context_lost.reload"]');
+              const warn = el.querySelector('.bs-ctx-warn');
+              return {
+                btnText: btn ? btn.textContent : '',
+                warnVisible: warn ? getComputedStyle(warn).display !== 'none' : false,
+                bodyText: el.textContent || '',
+              };
+            })()`);
+            if (ovInfo) break;
+            await sleep(50);
+          }
+          if (!ovInfo) throw new Error('guest: overlay.shell.context_lost never appeared after loseContext()');
+          if (ovInfo.warnVisible) {
+            throw new Error(`guest: relay context-lost overlay unexpectedly showed local/P2P warning (${JSON.stringify(ovInfo)})`);
+          }
+          log(`guest: context-lost overlay visible (button="${ovInfo.btnText}")`);
+          await guest.shot('04a-context-lost-relay');
           await guest.eval('window.__before_reload = true');
-          await send('Page.reload', {}, guest.sid);
+          await clickDom(guest, '[data-qa="btn.shell.context_lost.reload"]');
           const wReload = Date.now();
           // Wait for the reloaded document's bridges to appear (do NOT call cmd({reset})).
           while (
@@ -259,33 +419,33 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
               .eval('window.__before_reload !== true && !!window.__brimstroke_ui && !!window.__brimstroke_game')
               .catch(() => false))
           ) {
-            checkDeadline('reloading guest');
-            if (Date.now() - wReload > 60_000) throw new Error('guest: bridges never reappeared after reload');
+            checkDeadline('reloading guest after context loss');
+            if (Date.now() - wReload > 60_000) throw new Error('guest: bridges never reappeared after overlay reload');
             await sleep(150);
           }
-          await until(guest, 'auto-rejoin screen.match_hud after reload', 20, (rs) => rs.active_screen === 'screen.match_hud');
+          await until(guest, 'auto-rejoin screen.match_hud after context-lost reload', 20, (rs) => rs.active_screen === 'screen.match_hud');
           const wCatch = Date.now();
           for (;;) {
-            checkDeadline('guest catching up after reload');
+            checkDeadline('guest catching up after context-lost reload');
             const gst = await guest.game('state');
-            if (gst.running && gst.turn >= reloadTurn) {
-              log(`guest: auto-rejoined from localStorage and caught up to turn ${gst.turn} in ${Date.now() - wReload} ms`);
+            if (gst.running && gst.turn >= ctxReloadTurn) {
+              log(`guest: clicked overlay, auto-rejoined from localStorage and caught up to turn ${gst.turn} in ${Date.now() - wReload} ms`);
               break;
             }
             if (Date.now() - wCatch > 20_000) {
-              throw new Error(`guest: did not catch up to turn ${reloadTurn} after reload (${JSON.stringify(gst)})`);
+              throw new Error(`guest: did not catch up to turn ${ctxReloadTurn} after overlay reload (${JSON.stringify(gst)})`);
             }
             await sleep(100);
           }
           planned.delete('guest');
-          reloaded = true;
+          ctxReloaded = true;
           await guest.shot('04b-relay-reloaded-guest');
         }
         if (p === host && !shotMid && st.turn >= 3) {
           shotMid = true;
           await host.shot('04-relay-match-host');
         }
-        if (!full && reconnected && reloaded && !forfeited && st.turn >= 6 && p === guest) {
+        if (!full && reconnected && awayDone && ctxReloaded && !forfeited && st.turn >= ctxReloadTurn + 1 && p === guest) {
           forfeited = true;
           log(`guest: forfeits at turn ${st.turn}`);
           await guest.act({ Key: 'Escape' });
@@ -296,7 +456,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       await sleep(50);
     }
     if (!reconnected) throw new Error('the guest never reconnected');
-    if (!reloaded) throw new Error('the guest never reloaded mid-match');
+    if (!awayDone) throw new Error('the 60s away-grace test never ran');
+    if (!ctxReloaded) throw new Error('the guest never reloaded via context-lost overlay');
     const hostCleared = await host.eval("localStorage.getItem('brimstroke.seat.v1') === null");
     const guestCleared = await guest.eval("localStorage.getItem('brimstroke.seat.v1') === null");
     if (!hostCleared || !guestCleared) {
@@ -308,8 +469,9 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     log(`host  ${sum(hEnd)}`);
     log(`guest ${sum(gEnd)}`);
     const same = JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && hEnd.hash === gEnd.hash && hEnd.hashes === gEnd.hashes;
-    const errors = consoleErrors.filter((e) => !/WebSocket|websocket/.test(e));
-    console.log(`e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash after WS drop + page reload; console errors ${errors.length}`);
+    // Intentional socket drops & WEBGL_lose_context emit browser-native WS / WebGL loss warnings.
+    const errors = consoleErrors.filter((e) => !/WebSocket|websocket|CONTEXT_LOST_WEBGL|webglcontextlost|Context lost|wgpu/i.test(e));
+    console.log(`e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash after WS drop + 60s away + context-lost reload; console errors ${errors.length}`);
     for (const e of errors.slice(0, 10)) console.log(`  ${e}`);
     return same && hEnd.outcome && errors.length === 0 ? 0 : 1;
   }

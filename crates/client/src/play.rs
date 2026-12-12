@@ -235,6 +235,43 @@ pub fn match_running() -> bool {
     with_net(|n| n.m.as_ref().is_some_and(|m| !m.over_sent)).unwrap_or(false)
 }
 
+/// Snapshot of the current room/match lifecycle state for `lifecycle.rs` (wake lock, context-lost
+/// overlay copy).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionLifecycle {
+    pub in_room: bool,
+    pub in_match: bool,
+    pub is_relay: bool,
+}
+
+pub fn lifecycle_info() -> SessionLifecycle {
+    with_net(|n| {
+        let in_match = n.m.as_ref().is_some_and(|m| !m.over_sent);
+        SessionLifecycle {
+            in_room: true,
+            in_match,
+            is_relay: n.transport_kind == TransportKind::Relay,
+        }
+    })
+    .unwrap_or_default()
+}
+
+/// Called when the browser tab becomes visible again (`visibilitychange -> visible`, Fable mobile
+/// ruling §2): resets reconnect backoff and retries relay sessions immediately.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn on_page_visible() {
+    with_net(|n| {
+        let now = n.clock();
+        n.session.on_visible(now);
+        n.pump();
+    });
+}
+
+/// Drains the peak single-tick sim duration (ns) recorded by `Net::step` since the last call.
+pub fn take_max_tick_ns() -> u64 {
+    with_net(|n| std::mem::take(&mut n.max_tick_ns)).unwrap_or(0)
+}
+
 /// Builds the sim for the room's logged `Start` (tech §4.4).
 struct Factory {
     tables: Arc<Tables>,
@@ -286,6 +323,7 @@ const MAX_EVENTS: usize = 64;
 /// One room (local or remote): our session and, once started, the match drivers.
 pub struct Net {
     link: Link,
+    transport_kind: TransportKind,
     session: Sess,
     /// Session events the rooms service has not consumed yet (lobby, blob and ephemeral events
     /// are not kept: the lobby is compared as a whole).
@@ -308,6 +346,8 @@ pub struct Net {
     /// The juice callout currently shown (C3 → `HudFacts.callout`), and its time left.
     pub callout: Option<String>,
     callout_ms: u32,
+    /// Peak single-tick sim duration (ns) observed since `take_max_tick_ns` was last drained.
+    max_tick_ns: u64,
 }
 
 /// Drivers of a running (or just finished) match.
@@ -409,6 +449,7 @@ impl Net {
         );
         Net {
             link,
+            transport_kind: kind,
             session,
             events: Vec::new(),
             asked_books: Vec::new(),
@@ -423,6 +464,7 @@ impl Net {
             paused: false,
             callout: None,
             callout_ms: 0,
+            max_tick_ns: 0,
         }
     }
 
@@ -866,8 +908,11 @@ impl Net {
                 break;
             };
             let turn_before = ls.sim().turn().turn;
+            let tick_t0 = Instant::now();
             if ls.advance(1, &mut ev) > 0 {
+                let tick_ns = tick_t0.elapsed().as_nanos() as u64;
                 let still_behind = catchup && !ls.caught_up() && !ls.is_speculating();
+                self.max_tick_ns = self.max_tick_ns.max(tick_ns);
                 done += 1;
                 self.record(turn_before, ev, still_behind);
                 if let Some(t0) = slice_start
@@ -892,7 +937,10 @@ impl Net {
             let Some(ls) = self.session.lockstep_mut() else {
                 break;
             };
+            let tick_t0 = Instant::now();
             if ls.push_local(input, &mut ev) {
+                let tick_ns = tick_t0.elapsed().as_nanos() as u64;
+                self.max_tick_ns = self.max_tick_ns.max(tick_ns);
                 if let Some(m) = &mut self.m {
                     m.ctls[usize::from(seat.0)].observe(&ev);
                 }

@@ -79,6 +79,12 @@ pub struct SessionConfig {
 
 impl SessionConfig {
     pub fn new(room: RoomCode, name: &str, role: Role, sim_id: u64, kind: TransportKind) -> Self {
+        let give_up_ms = match kind {
+            // Relay rooms hold seats for 120 s away_grace_ms (Fable mobile ruling §2); a frozen
+            // mobile tab may wake with >30 s already elapsed, so give up at 130 s.
+            TransportKind::Relay => 130_000,
+            TransportKind::P2p | TransportKind::Local => 30_000,
+        };
         SessionConfig {
             room,
             name: name.into(),
@@ -89,7 +95,7 @@ impl SessionConfig {
             ping_ms: 2_000,
             dead_ms: 8_000,
             backoff_ms: vec![0, 250, 500, 1_000, 2_000],
-            give_up_ms: 30_000,
+            give_up_ms,
         }
     }
 }
@@ -430,6 +436,39 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
         self.t = None;
         self.state = SessionState::Ended;
+    }
+
+    /// Called when the browser tab becomes visible again (`visibilitychange -> visible`, Fable
+    /// mobile ruling §2): for relay sessions, resets reconnect backoff and retries at once if
+    /// reconnecting (or triggers an immediate liveness ping if still connected). P2P and local
+    /// sessions are unchanged.
+    pub fn on_visible(&mut self, now: u64) {
+        if self.cfg.kind != TransportKind::Relay || self.is_final() {
+            return;
+        }
+        if self.state == SessionState::Reconnecting {
+            if self
+                .lost_at
+                .is_some_and(|t| now.saturating_sub(t) >= self.cfg.give_up_ms)
+            {
+                self.fail(Failure::GaveUp);
+                return;
+            }
+            self.attempts = 0;
+            self.retry_at = now;
+            if self.t.is_some()
+                && !self.welcomed
+                && let Some(mut t) = self.t.take()
+            {
+                t.close();
+            }
+            if self.t.is_none() {
+                self.open(now);
+            }
+        } else if self.welcomed && self.t.is_some() {
+            self.attempts = 0;
+            self.last_ping = None;
+        }
     }
 
     // -----------------------------------------------------------------------------------------

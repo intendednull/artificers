@@ -19,8 +19,9 @@ use crate::chan::{ChanTransport, SocketEnds, channel};
 use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 
 /// A room with no connections for this long is dropped (covers a created room nobody joined,
-/// and a finished one everybody left). Well above the 10 s reconnect grace.
-pub const ROOM_IDLE_TTL_MS: u64 = 120_000;
+/// and a finished one everybody left). Above the 120 s `away_grace_ms` and 130 s client
+/// `give_up_ms` so an all-away room survives mobile backgrounding.
+pub const ROOM_IDLE_TTL_MS: u64 = 150_000;
 /// Maximum wait after SIGTERM before a room in play is handed off without waiting for the next
 /// turn-hash quorum (tech §4.5).
 pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
