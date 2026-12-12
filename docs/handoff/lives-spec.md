@@ -36,8 +36,17 @@ pub enum RejectReason  { /* … */ BadRespawn }
 
 // state, per Artificer: lives: u8 (starts at config.lives), down: bool, invuln: u16
 
-SimEvent::Knockout  { artificer: ArtificerId, at: Px, lives_left: u8 }   // 0 = eliminated
+SimEvent::Knockout  { artificer: ArtificerId, at: Px, lives_left: u8,    // 0 = eliminated
+                      by: Option<SeatId>, cast: Option<u32> }
+SimEvent::RingOut   { artificer: ArtificerId, at: Px, lives_left: u8,
+                      by: Option<SeatId>, cast: Option<u32> }
 SimEvent::Respawned { artificer: ArtificerId, at: Px, fallback: bool }
+
+// cast numbers (§2), same SIM_VERSION bump
+SimEvent::Cast      { artificer, slot, aim, power, cast: u32 }
+SimEvent::SwiftCast { artificer, utility, cast: u32 }
+SimEvent::Explosion { at, radius, by: Option<SeatId>, cast: Option<u32>, chain: bool }
+SimEvent::Damage    { /* … */ cast: Option<u32> }
 
 impl Sim {
     /// The placement rule (§3).
@@ -94,6 +103,21 @@ lockout is not re-applied.
 then its seat's `Act::Respawn` is accepted for 480 ticks, after which the fallback places it.
 Other players are not paused. On placement `invuln = 120`: damage is ignored while it counts
 down, and casting any spell or Swift sets it to 0.
+
+**Cast numbers** (PM decision: they ride this track's `SIM_VERSION` bump, so the cast log and
+replays need no bump of their own). Every accepted `Act::Cast` and `Act::Swift` takes the next
+number of a per-match counter that starts at 1. The number is stored and inherited wherever the
+owning seat is today: projectiles, queued effects, chain blasts. That is sim state, so it is part
+of the state hash.
+
+- `Explosion.chain` is true for a blast queued by another blast (the `chain_blast` flag), so a
+  client can count the chain reactions of one cast.
+- `Damage.cast` is `None` exactly where `Damage.by` is `None` today (burning terrain with no
+  owner, fall damage, the tide).
+- Each Artificer remembers the seat and cast of the last attributed damage it took in its current
+  life; `Knockout` and `RingOut` report them. `None` means the environment did it.
+- With these fields one cast-log line (caster, slot, tick, damage total, chain count, knockouts)
+  is a pure function of the event stream, in Turn-Based and in Live Trial, where casts overlap.
 
 **Invariant INV-13.** An Artificer's lives never increase and never exceed `config.lives`. After
 `Respawned` the Artificer is standing, inside the grid and not overlapping solid terrain.
@@ -192,7 +216,7 @@ existing maps need no re-authoring.
 
 | Unit | Content | Rough size |
 | :--- | :--- | :--- |
-| **Lives-1** sim + proto | §1–4: config, phase, input, lives, placement, turn order, win check and round-limit tiebreak, invariants, deadline, goldens | 1 week |
+| **Lives-1** sim + proto | §1–4: config, phase, input, lives, placement, turn order, win check and round-limit tiebreak, cast numbers, invariants, deadline, goldens | 1–1.5 weeks |
 | **Lives-2** agent + harness | §5 | 3–4 days |
 | **Lives-3** ui + client | §6 and its suites | 1 week |
 

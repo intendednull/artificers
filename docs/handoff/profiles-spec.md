@@ -11,7 +11,8 @@ Operator decisions (via the Concierge and the lead, 2026-12-12):
    `.runebreak` profile file first; then optional cloud save on Tigris with an anonymous sync key.
    No database. No OAuth or passkeys now.
 2. **No browser-side encryption.** Profiles are stored as plaintext. Profiles hold no personal data
-   beyond a display name.
+   beyond display names: the player's own, and the display names of players or gallery authors
+   credited on creations the player saved from them (§2.2).
 3. **Title and domain: Runebreak, `runebreak.fly.dev`** (operator, 2026-12-12; this supersedes
    "the domain stays `brimstroke.fly.dev`"). Browser storage belongs to the origin, so a profile
    saved on the old origin would be invisible on the new one. Therefore **`Prof-1` deploys only on
@@ -131,23 +132,38 @@ pub struct Item {
     pub updated: u64,           // ms since the Unix epoch, strictly increasing per item
     pub deleted: bool,          // tombstone; `bytes` must then be empty
     pub stamp: ContentStamp,    // content the bytes were last validated against
-    pub provenance: Option<Provenance>, // reserved for Community Gallery; Prof-1 always writes None
+    pub provenance: Option<Provenance>, // where a creation that is not the player's own came from
     pub bytes: Vec<u8>,
 }
-pub struct Provenance { pub gallery_id: [u8; 32], pub author: String } // content address; author ≤ 16 chars
+pub enum Provenance {
+    /// Downloaded or remixed from the Community Gallery.
+    Gallery { id: [u8; 32], author: String },   // content address; author 1–16 chars
+    /// Saved from another player in a match or from the Party shelf.
+    Player { name: String },                    // that player's display name, 1–16 chars
+}
 ```
 
-**`provenance` (reserved in format 1, operator 2026-12-12):** set only when an item was downloaded or remixed
-from the Community Gallery, so gallery downloads and remix credits never need a format bump. Prof-1 writes
-`None`, validates it on read like any untrusted field (author: 1–16 chars, no control characters), keeps it
-unchanged through merge, export and import, and treats it as part of the item's content for change detection.
+**`provenance` (in format 1; operator 2026-12-12, PM 2026-12-12):** `None` for the player's own
+creations. Both variants exist from format 1 so neither the gallery nor match saves need a format
+change. It is validated on read like any untrusted field (the text is 1–16 characters with no
+control characters), kept unchanged through merge, export and import, and counted as part of the
+item's content for change detection.
 
-- `gallery_id` is the gallery's content address (SHA-256) of the published item this one was downloaded
-  from. Editing the item keeps it, and it then reads as "remixed from". It names one parent, not a chain.
-- `author` is a copy of the publisher's display name at download time, kept only so the credit shows
-  offline. It is display text and nothing else: a file edit can forge it, so the relay never reads it.
-  When a remix is published the relay takes the credit from its own index entry for `gallery_id`.
-- A conflict copy (§4) carries the same `provenance` as the item it was copied from. A tombstone carries `None`.
+- **`Gallery`**: `id` is the gallery's content address (SHA-256) of the published item this one
+  was downloaded from. `author` is a copy of the publisher's display name at download time, kept
+  so the credit shows offline. `Prof-1` never creates this variant; the gallery units do.
+- **`Player`**: `name` is the display name of the player the item was saved from, shown as
+  "Saved from <name>" (Neon). It is set by the saving client in exactly two places, both of which
+  already show that name on screen: the in-match inspect card and cast log, and the Party shelf.
+  A share link or file from a friend cannot set it, because a bundle never names its sender (§10.1).
+- **One parent, and the first credit stands.** An item that already carries a `provenance` keeps
+  it when it is saved again from someone else; `Player` is set only when there was none. Editing
+  an item keeps its `provenance`, which then reads as "remixed from".
+- **The text is display text and nothing else.** A file edit can forge it, so the relay never
+  reads `author` or `name`. When a remix is published the relay takes the credit from its own
+  index entry for a `Gallery` id and gives none for `Player`.
+- A conflict copy (§4) carries the same `provenance` as the item it was copied from. A tombstone
+  carries `None`.
 - A `provenance` that fails validation is cleared to `None` and the item is kept (listed in the
   `ImportReport`): a bad credit string must not cost the player the creation.
 
@@ -225,8 +241,8 @@ Order of checks, each before the next allocates anything:
 3. Counts against §1; canonical order; no duplicate ids or keys. For a bundle, also the
    restrictions of §10.1.
 4. Per entry: lengths against §1; `name` and display name length and no control characters;
-   `deleted ⇒ bytes.is_empty() && provenance.is_none()`; `provenance.author` length and no control
-   characters (on failure only the `provenance` is cleared, §2.2); `updated` later than `now + 24 h` is clamped to `now` (a device
+   `deleted ⇒ bytes.is_empty() && provenance.is_none()`; the text in a `provenance` (`author` or
+   `name`): length and no control characters (on failure only the `provenance` is cleared, §2.2); `updated` later than `now + 24 h` is clamped to `now` (a device
    with a wrong clock must not win every merge forever).
 5. Per live item, its `content` validator: `spellbook_from_bytes` (which runs
    `validate_spellbook`), and the skin and level decoders of §1 "Item byte forms". Known fields are
@@ -698,7 +714,8 @@ Turn on → Link a device → edit on both → converge.
 ### 7.8 Privacy notice (text for Neon to place and polish)
 
 > **Cloud save is optional.** If you turn it on, we store one file for you: your display name, your
-> spellbooks, skins and maps, your sound and accessibility settings, and your stats and feats. It
+> spellbooks, skins and maps (with the display name of whoever you saved one from, as a credit),
+> your sound and accessibility settings, and your stats and feats. It
 > is stored as-is, not encrypted, on Tigris object storage through Fly.io. We do not ask for or
 > store an email address, a real name or a password. Your sync key is the only way in; anyone who
 > has it can read, change or delete your cloud save, and we cannot recover it for you. Our servers
@@ -783,9 +800,11 @@ and fuzz corpus as the profile.
   `feats` empty; no tombstones; every `slot: None`; item ids are 0, 1, 2… in order (as big-endian
   numbers in the 16 bytes). Anything else is `Malformed`.
 - So a bundle **cannot carry** a display name, settings, stats, feats, a profile id or a sync key.
-  "Share whole profile" is a bundle of every live item, not the profile file. A share holds no
-  personal data by construction and can never hand someone feats.
-- `provenance` (§2.2) travels with each item.
+  "Share whole profile" is a bundle of every live item, not the profile file. A share says
+  nothing about its sender by construction and can never hand someone feats.
+- `provenance` (§2.2) travels with each item. So a bundle can carry the display name of **another**
+  player or gallery author as a credit, never the sender's own: the sender's own creations have
+  none.
 
 ```rust
 // in `ui::profile`
@@ -879,7 +898,8 @@ ShelfFail { hash: BlobHash }
   `reset` clears that kind before the entries are added. An entry's `hash` and `size` describe the
   blob of the next point.
 - **The fetched blob is a one-item share bundle**, so the name and `provenance` travel with it and
-  the receiver uses `decode` and `import_bundle` exactly as for a link.
+  the receiver uses `decode` and `import_bundle` exactly as for a link. On "Save to Mine" an item
+  that arrived with no `provenance` gets `Player { name }` with the owner's display name (§2.2).
 - **The sequencer stores catalogs, never blobs.** It forwards parts from the owner to the
   requester and enforces: lobby phase only; the hash is in that owner's catalog; total bytes at
   most the entry's `size`, which is at most the kind's cap plus the bundle overhead; one fetch in
