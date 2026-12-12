@@ -94,9 +94,16 @@ pub struct Item {
     pub updated: u64,           // ms since the Unix epoch, strictly increasing per item
     pub deleted: bool,          // tombstone; `bytes` must then be empty
     pub stamp: ContentStamp,    // content the bytes were last validated against
+    pub provenance: Option<Provenance>, // reserved for Community Gallery; Prof-1 always writes None
     pub bytes: Vec<u8>,
 }
+pub struct Provenance { pub gallery_id: [u8; 32], pub author: String } // content address; author ≤ 16 chars
 ```
+
+**`provenance` (reserved in format 1, operator 2026-12-12):** set only when an item was downloaded or remixed
+from the Community Gallery, so gallery downloads and remix credits never need a format bump. Prof-1 writes
+`None`, validates it on read like any untrusted field (author: 1–16 chars, no control characters), keeps it
+unchanged through merge, export and import, and treats it as part of the item's content for change detection.
 
 **Canonical encoding:** `fields` sorted by `key`, `items` by `id`, `stats` and `feats` by id, no
 duplicate keys or ids. Equal profiles therefore encode to equal bytes, which sync relies on.
