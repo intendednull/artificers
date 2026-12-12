@@ -122,3 +122,36 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `/storage/projects/spellpaint-play` (re-create it after a reboot).
 - Claude usage: three parallel Opus-medium implementers burned through the weekly limit in one evening;
   keep parallelism ≤ 3 and expect to pause again.
+
+## Update (2026-12-12, after deploys #1–#2)
+- **Live:** https://brimstroke.fly.dev (app `brimstroke`, org `personal`, sjc, 2 Machines, scale to zero). Deploy
+  #1: Integration 2 + P5, at 5509e66. Deploy #2: F1 + V1, at a980de9. Evidence is in
+  `docs/deploy/fly-spike-results.md` and `docs/status.md`.
+- **Deploy procedure:**
+  1. Merge; run full CI, the walker A–F and `--relay` (Suite B) in the warm `../spellpaint-p1`.
+  2. `CARGO_TARGET_DIR=~/.cache/spellpaint-target/deploy scripts/stage-deploy.sh --smoke`.
+  3. Confirm **0 live rooms**: `flyctl machines list` shows all stopped. Other people play here, so wait for
+     autostop; don't deploy over a live room.
+  4. `CARGO_TARGET_DIR=… STAGE_REUSE_WEB=1 deploy/deploy.sh --org personal --app brimstroke --token-path
+     /home/intendednull/.config/fly-secrets/spellpaint/brimstroke.token --i-have-the-gate`. It builds the image
+     locally (the app-pinned token can't use Depot) and now starts every Machine first, so a drain can hand rooms
+     off (Concierge-approved).
+  5. Smoke the live site; refresh :8090 with `rsync -a --delete --exclude '*.br' deploy/stage/dist/
+     /storage/projects/spellpaint-play/`.
+  6. Report to the lead for the Concierge.
+- **Every flyctl call:** `FLY_API_TOKEN="$(cat "$TP")" flyctl … --app brimstroke`. Never the user-wide login. Never
+  another app.
+- **Live testing tools:**
+  - `RELAY_ORIGIN=https://brimstroke.fly.dev node scripts/ui-walk.mjs --e2e` (two browsers on Fly);
+  - native `sp host https://brimstroke.fly.dev --dir D --bot tactical` + `sp join wss://brimstroke.fly.dev
+    --room R --token T --dir D2 --bot easy`, with sp built `--features online`;
+  - relay logs: `relay: join machine=… outcome=…`.
+- **Merged since deploy #2:** H1, the room handoff on drain plus the find_for_join warming fix. **Deploy #3
+  + a live handoff check have lead GO (2026-12-12).** The check is a two-browser match on Fly plus a second
+  rolling deploy during it; expect a handoff log, both clients finishing with the same hash, and autostop
+  back to 0 afterwards.
+- **Queued:** music integration, waiting on the operator's model pick (demos under
+  `~/concierge/artifacts/brimstroke-music-demos/`).
+- **Backlog worth doing next:** a QA4 LLM playtest on SIM 10 plus the online path; Neon's content tuning pass;
+  a Bevy feature audit (26 MB wasm); rematch for relay/P2P; reload keeping the seat (localStorage); a `?room=`
+  deep link; Firefox P2P interop.
