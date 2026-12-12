@@ -42,6 +42,7 @@ if [[ ${#missing[@]} -gt 0 ]]; then
   echo "deploy: missing ${missing[*]}" >&2; exit 2
 fi
 if [[ -z $dry ]]; then
+  token_path=$(realpath "$token_path")
   if [[ ! -r $token_path ]]; then
     echo "deploy: token file $token_path is not readable" >&2; exit 2
   fi
@@ -57,12 +58,15 @@ fi
 scripts/stage-deploy.sh --stage-only
 echo "deploy: staged for org $org, app $app"
 
-cmd=(flyctl deploy deploy --app "$app" --config deploy/fly.toml --dockerfile deploy/Dockerfile
+# Run from deploy/ with "." as the build context, so --config, --dockerfile, fly.toml's [build]
+# dockerfile and the Dockerfile's COPY stage/... all resolve against the same directory whichever
+# way flyctl resolves relative paths (cwd vs WORKING_DIRECTORY). target/ is never uploaded.
+cmd=(flyctl deploy . --app "$app" --config fly.toml --dockerfile Dockerfile
      --remote-only --strategy rolling)
 if [[ -n $dry ]]; then
   [[ -n $gate ]] && g=asserted || g="not asserted"
   echo "deploy: dry run (gate $g); would check that $app belongs to $org, then run:"
-  echo "  FLY_API_TOKEN=\"\$(cat $token_path)\" ${cmd[*]}"
+  echo "  (cd deploy && FLY_API_TOKEN=\"\$(cat $token_path)\" ${cmd[*]})"
   exit 0
 fi
 # The app must already exist in the named org (created by the operator; never here).
@@ -70,4 +74,5 @@ if ! FLY_API_TOKEN="$(cat "$token_path")" flyctl apps list --org "$org" --json \
     | jq -e --arg a "$app" 'any(.[]; .Name == $a)' >/dev/null; then
   echo "deploy: app $app not found in org $org" >&2; exit 2
 fi
+cd deploy
 FLY_API_TOKEN="$(cat "$token_path")" "${cmd[@]}"
