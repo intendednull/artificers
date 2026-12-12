@@ -1,0 +1,16 @@
+{
+  "books": [
+    null,
+    null
+  ],
+  "hp": 120,
+  "map": "drowned_apothecary",
+  "max_ticks": 400000,
+  "seats": [
+    "llm",
+    "bot:tactical"
+  ],
+  "seed": 11,
+  "sim_version": 10,
+  "v": 1
+}
