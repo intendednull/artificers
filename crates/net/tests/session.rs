@@ -345,7 +345,7 @@ fn silence_is_detected_and_the_session_gives_up() {
     // The host stops answering (never pumped again) and refuses new connections (their server
     // ends are dropped): the session notices the silence, retries, and gives up.
     let mut n = 0;
-    while !matches!(w.s(a).state(), SessionState::Failed(_)) && n < 5_000 {
+    while !matches!(w.s(a).state(), SessionState::Failed(_)) && n < 12_000 {
         w.now += 16;
         w.pending.borrow_mut().clear();
         let now = w.now;
@@ -355,8 +355,138 @@ fn silence_is_detected_and_the_session_gives_up() {
     let evs = w.s(a).drain_events();
     assert!(evs.contains(&SessionEvent::Reconnecting));
     assert_eq!(w.s(a).state(), &SessionState::Failed(Failure::GaveUp));
-    // dead_ms (8 s) to notice, then give_up_ms (30 s) of retries.
-    assert!(w.now >= 38_000, "{}", w.now);
+    // dead_ms (8 s) to notice, then relay give_up_ms (130 s) of retries.
+    assert!(w.now >= 138_000, "{}", w.now);
+}
+
+#[test]
+fn visibility_visible_retries_at_once_with_backoff_reset() {
+    let mut w = World::new();
+    let a = w.join("Ada", Role::Player);
+    w.steps(3);
+    assert_eq!(w.s(a).state(), &SessionState::Lobby);
+
+    // Cut the socket and fail enough attempts to hit max backoff (2 000 ms).
+    w.cut(a);
+    let mut failed_opens = 0usize;
+    let t_cut = w.now;
+    while w.now - t_cut < 6_000 {
+        w.now += 16;
+        let now = w.now;
+        if !w.pending.borrow().is_empty() {
+            failed_opens += w.pending.borrow().len();
+            // Refuse each retry by dropping the server end.
+            w.pending.borrow_mut().clear();
+        }
+        w.s(a).pump(now);
+    }
+    assert_eq!(w.s(a).state(), &SessionState::Reconnecting);
+    assert!(
+        failed_opens >= 4,
+        "expected backed-off attempts, got {failed_opens}"
+    );
+
+    // Wait until a fresh failed attempt puts us in the 2 000 ms backoff window with no pending socket.
+    while !w.pending.borrow().is_empty() {
+        w.pending.borrow_mut().clear();
+        w.now += 16;
+        let now = w.now;
+        w.s(a).pump(now);
+    }
+    // Advance only 100 ms (far short of the 2 000 ms backoff) and fire `on_visible`:
+    // it must open a fresh transport IMMEDIATELY without waiting for the 2 s timer.
+    w.now += 100;
+    let now = w.now;
+    w.s(a).on_visible(now);
+    assert_eq!(
+        w.pending.borrow().len(),
+        1,
+        "on_visible must retry immediately"
+    );
+
+    // Verify backoff was reset: if that attempt also fails immediately, the next retry happens
+    // at 0 ms delay (on the very next pump), not 2 000 ms later.
+    w.pending.borrow_mut().clear();
+    w.cut(a);
+    w.now += 16;
+    let now = w.now;
+    w.s(a).pump(now);
+    w.now += 16;
+    let now = w.now;
+    w.s(a).pump(now);
+    assert_eq!(
+        w.pending.borrow().len(),
+        1,
+        "backoff must have reset to 0 ms after on_visible"
+    );
+
+    // Now let the host accept and verify clean reconnect.
+    w.steps(5);
+    assert_eq!(w.s(a).state(), &SessionState::Lobby);
+    assert!(w.events(a).contains(&SessionEvent::Reconnected));
+}
+
+#[test]
+fn away_guest_forfeits_turns_for_60s_then_resumes_and_converges() {
+    let mut w = World::new();
+    let a = w.join("Ada", Role::Player);
+    let b = w.join("Bo", Role::Player);
+    w.steps(3);
+    w.lobby_ready();
+    w.s(a).lobby_op(LobbyOp::Start).unwrap();
+    w.steps(100);
+    assert!(matches!(w.host.room().phase(), RoomPhase::Playing { .. }));
+
+    // Simulate Bo's tab being backgrounded for 60 s: cut Bo's socket and drop Bo's reconnects
+    // while Ada keeps playing on the room's clock.
+    w.cut(b);
+    let away_start = w.now;
+    while w.now - away_start < 60_000 {
+        w.now += 16;
+        // Drop any reconnect attempts from Bo while hidden, but accept nothing else.
+        w.pending.borrow_mut().clear();
+        w.host.pump(w.now);
+        // Only Ada runs normally; Bo's tab is frozen/offline.
+        let now = w.now;
+        {
+            let (s, _, rng, evs) = &mut w.clients[a];
+            s.pump(now);
+            play_frame(s, rng);
+            evs.extend(s.drain_events());
+        }
+        // Pump Bo only enough to notice the drop once, then stay frozen like a mobile tab.
+        if w.s(b).state() != &SessionState::Reconnecting {
+            w.s(b).pump(now);
+        }
+        if w.host.room().phase() == RoomPhase::Over {
+            break;
+        }
+    }
+    assert!(
+        !w.host
+            .room()
+            .log()
+            .contains(&proto::LogEntry::Ctl(proto::Ctl::SeatLeft(proto::SeatId(
+                1
+            )))),
+        "Bo must keep its seat during 60 s away (< 120 s away_grace_ms)"
+    );
+    assert!(
+        w.host
+            .room()
+            .log()
+            .contains(&proto::LogEntry::Ctl(proto::Ctl::Forfeit(proto::SeatId(1)))),
+        "Bo must forfeit its turns while away"
+    );
+
+    // Bo returns at 60 s (`visibilitychange -> visible`): retries at once, keeps seat, finishes.
+    let now = w.now;
+    w.s(b).on_visible(now);
+    w.steps(10);
+    assert_eq!(w.s(b).state(), &SessionState::Playing);
+    assert_eq!(w.s(b).owned_seats(), vec![proto::SeatId(1)]);
+    w.play_until_over(50_000);
+    w.assert_converged();
 }
 
 #[test]

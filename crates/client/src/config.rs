@@ -30,6 +30,8 @@
 //! | `shake` | `0`, `50`, `100` (percent; `1` = 100): trauma screen shake (motion setting) | `100` |
 //! | `hitstop` | `0`, `1`: 25–45 ms render-side hitstop on heavy hits | `1` |
 //! | `flash` | `0`: reduced flash (caps explosion/lightning light, a11y) | `1` |
+//! | `perf` | `1`: on-screen perf readout (fps, frame CPU ms, max tick ms, wasm memory) | `0` |
+//! | `dpr` | explicit backing-store scale factor (`0.5`–`4.0`; overrides phone 2× cap) | auto |
 
 use bevy::prelude::*;
 
@@ -55,6 +57,14 @@ pub struct Config {
     pub aim_deg: f32,
     pub cast_wand: u8,
     pub fx: Fx,
+    /// Show the `?perf=1` on-screen readout (Fable mobile ruling §7.6).
+    pub perf: bool,
+    /// Explicit `?dpr=` backing-store scale override (overrides the 2× phone cap).
+    pub dpr: Option<f32>,
+    /// True when `?fx=` was explicitly supplied (disables auto quality tier & stored quality).
+    pub fx_override: bool,
+    /// True when `?light=` was explicitly supplied (disables auto quality tier & stored quality).
+    pub light_override: bool,
 }
 
 /// C3 effect switches. Each defaults on; `fx=0` turns them all off.
@@ -119,6 +129,10 @@ impl Config {
             aim_deg: 45.0,
             cast_wand: 0,
             fx: Fx::ON,
+            perf: false,
+            dpr: None,
+            fx_override: false,
+            light_override: false,
         };
         let on = |v: &str| v != "0";
         for (k, v) in options() {
@@ -140,10 +154,14 @@ impl Config {
                 "aim_deg" => c.aim_deg = v.parse().unwrap_or(c.aim_deg),
                 "cast_wand" => c.cast_wand = v.parse::<u8>().unwrap_or(0).min(3),
                 "fx" => {
+                    c.fx_override = true;
                     let keep = c.fx;
                     c.fx = if on(&v) { keep } else { Fx::OFF };
                 }
-                "light" => c.fx.light = on(&v),
+                "light" => {
+                    c.light_override = true;
+                    c.fx.light = on(&v);
+                }
                 "rain" => c.fx.rain = on(&v),
                 "vignette" => c.fx.vignette = on(&v),
                 "grain" => c.fx.grain = on(&v),
@@ -158,10 +176,29 @@ impl Config {
                 }
                 "flash" => c.fx.reduced_flash = !on(&v),
                 "hitstop" => c.fx.hitstop = on(&v),
-                // Deep-link parameters handled by the UI/lobby layer.
-                "p2p" | "room" => {}
+                "perf" => c.perf = on(&v),
+                "dpr" => {
+                    c.dpr = v
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|x| x.is_finite() && *x > 0.0)
+                        .map(|x| x.clamp(0.5, 4.0));
+                }
+                // Deep-link / layout parameters handled by the UI and shell layers.
+                "p2p" | "room" | "layout" => {}
                 _ => warn!("unknown option {k}={v}"),
             }
+        }
+        if !c.fx_override
+            && !c.light_override
+            && !c.bench
+            && !c.headless
+            && crate::lifecycle::stored_quality_light() == Some(false)
+        {
+            c.fx.light = false;
+        }
+        if !c.headless {
+            crate::lifecycle::apply_startup_dpr_cap(c.dpr);
         }
         c
     }
