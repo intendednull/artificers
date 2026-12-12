@@ -26,8 +26,13 @@ pub struct RoomHost<T> {
 
 impl<T: Transport> RoomHost<T> {
     pub fn new(cfg: RoomConfig, entropy: Box<dyn FnMut() -> [u8; 16]>) -> RoomHost<T> {
+        RoomHost::from_room(RoomCore::new(cfg), entropy)
+    }
+
+    /// Serves an existing room (for example, one rebuilt via [`RoomCore::import`]).
+    pub fn from_room(room: RoomCore, entropy: Box<dyn FnMut() -> [u8; 16]>) -> RoomHost<T> {
         RoomHost {
-            room: RoomCore::new(cfg),
+            room,
             entropy,
             conns: Vec::new(),
             next_id: 1,
