@@ -4,17 +4,21 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
-- **Locked priority (operator, 2026-12-12; supersedes the order below where they differ):**
-  1. **Now:** Q4F + Mob-1/2/3 → first deploy to runebreak.fly.dev (retire `brimstroke`) → QA-Driver.
-  2. **Next:** SB-0..4 (Artificer, 5+2, Runebreak rename, theme, Codec-1) + Prof-1 + Share-1 (local browser saves,
-     `.runebreak`, inline sharing, device-local keybinds).
-  3. **Sim / match-machine wave:** Lives-1..3 + **Live Mode (Live Trial)** (approved; no formal Live-0 gate: fold
-     benchmarks into the build; LLM seats stay turn-based in v1) + **Replays** + **Build Inspect / Cast Log** +
-     **Map Sizes & uncapped players**.
-  4. **Simultaneous Turns (WeGo)** as a third mode, reusing Live Mode's multi-seat `Sim::tick`.
-  5. Prof-2 + Share-3 (critical security review) → Share-2 (Party Auto-Share) → Community Gallery (critical
-     security review).
-  Rollout is light from now on (AGENTS rule 7): deploy freely, no zero-live-rooms gate.
+- **Locked execution sequence (operator + lead, 2026-12-12; supersedes the order below where they differ):**
+  1. **Now:** Q4F + Mob-1/2/3 → deploy and verify runebreak.fly.dev (retire `brimstroke`, no redirector) → QA-Driver.
+  2. **Wave 2:** SB-0..4 (Artificer, 5+2, Runebreak rename and theme, Codec-1, and **Keys-0**: binding registry +
+     defaults, no hardcoded keys, inside SB-3) → **Prof-1 + Share-1** + **Keys-1** (Settings → Controls,
+     device-local `runebreak.keys.v1`; after SB-3 + Mob-2, independent of Prof-1), in parallel with **Lives-1..3**
+     (per-match `cast: u32` numbers ride Lives-1, SIM 14). Prof-1 starts after `enum Provenance { Gallery { id,
+     author }, Player { name } }` is in profiles-spec §2.2.
+  3. **Wave 3 (sim and modes, before shipping replays):** **Seats-1** (uncapped players: 32-seat configurable relay
+     ceiling; non-blocking warnings: maps S 2–4 / M 4–8 / L 7–14, P2P > 6, Turn-Based ≥ 7, mobile ≥ 10) + Map-0..2 +
+     **Live-1..4** (benchmarks as we go) + **WeGo-1..4** (reuses Live-1's multi-seat tick and Lives respawn; sealed at
+     the sequencer in v1, P2P host-trust caveat) → **Replay-1..2** (IndexedDB `replays` store: 5 recent + 100 starred,
+     64 MiB; `.rbreplay` / `RBRP`; `#r=<id>&t=<tick>`) + in-match Inspect / Cast Log UI.
+  4. **Wave 4 (Tigris + critical security review):** Prof-2 + Share-3 + Replay-3 (Concierge provisions the bucket on
+     `runebreak`) → Share-2 (Party Auto-Share) → Community Gallery (critical security review).
+  Rollout is light (AGENTS rule 7): deploy freely, no zero-live-rooms gate.
 - **Roadmap (operator, 2026-12-12), in order:**
   1. **Now:** QA4 playtest (`83e454d9`) and **Mobile Landscape Play-First** (Mob-1 touch & shell, Mob-2 compact
      layout & touch HUD, Mob-3 lifecycle & perf; spec `docs/handoff/mobile-spec.md` + Fable §7 ruling f5c25d1).
