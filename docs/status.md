@@ -239,9 +239,16 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     - QA-only HUD nodes render visibly (`hud.world.aim_arc`, `hud.aim.angle`, `hud.aim.power`,
       `hud.selected_wand` → `layout::QA_ONLY`);
     - `hud.toast.callout` should use the readout's Jacquard 36 px style.
-  - **I2b-2 (P2P client wiring)** on **Gemini Neon high** `ed4eae20-dd58-41ca-b502-09326db8605e`
-    (`../spellpaint-p1`, `i2b-p2p-client`): P2P modals → `P2pHost`/`RtcWeb`, pagehide/setInterval, HostLeft
-    toast, Neon's privacy subtitle, P2P two-browser e2e, screenshots for Neon.
+  - **I2b-2 merged 4b6f01a** (Gemini Neon, handoff `docs/handoff/i2b2.md`). P2P works in the browser client: the
+    modals drive `P2pHost`/`RtcWeb` with `RtcConfig::public()`; pagehide calls shutdown; a 50 ms setInterval pumps the
+    host; the host lobby shows "Keep this tab visible while hosting"; `#p2p=` auto-fills the code; HostLeft shows a
+    toast; Neon's privacy subtitle is in place. Two-browser serverless real-Sim match: identical hash (26 turns),
+    HostLeft in 163 ms. Full CI is green on the merged tree (p1 worktree), with stub walker 332/332. Screens for
+    Neon are in `~/concierge/artifacts/spellpaint/i2b2/`. Follow-ups: rematch, real `navigator.clipboard`,
+    display name on p2p_join, external STUN and Firefox test, relay-assisted signaling.
+  - **INTEGRATION 2 IS FULLY MERGED.**
+  - **P5 polish running** (Gemini Neon medium, `eeeb6137-8be7-4f61-8df8-094faff91b55`, `../spellpaint-p1`,
+    `p5-polish`): Neon's I2a nits (list above).
   - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
     (`net::signal` packed invite/answer codes, `net::RtcWeb`, `net::P2pHost`; `scripts/p2p-proof.sh` two-tab
     Chromium match, same hash trail, in full CI). Fable approved packed codes and client STUN = `RtcConfig::public()`
