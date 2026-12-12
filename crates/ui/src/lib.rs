@@ -248,6 +248,18 @@ pub struct HudWizard {
     pub hover: u8,
     pub stain: Option<(sim::tables::StatusKind, u8)>,
     pub danger: bool,
+    /// Display name of the wizard's seat (real player / bot name, empty if unknown).
+    #[serde(default)]
+    pub name: String,
+    /// Owning seat in the match (`None` for unseated / neutral wizards).
+    #[serde(default)]
+    pub seat: Option<sim::SeatId>,
+    /// True when this wizard belongs to the local human seat (respecting hot-seat).
+    #[serde(default)]
+    pub is_local: bool,
+    /// True when this wizard is the active turn wizard.
+    #[serde(default)]
+    pub is_active: bool,
 }
 
 /// Side effects, executed by the shell (browser: real services; headless: in-memory storage,
