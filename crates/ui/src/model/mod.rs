@@ -737,10 +737,16 @@ impl UiModel {
                 self.wardrobe = WardrobeState::new(s);
             }
         } else if let Some(i) = key.strip_prefix(keys::BOOK_PREFIX) {
-            if let (Ok(i), Ok(b)) = (i.parse::<usize>(), proto::decode(bytes))
+            if let (Ok(i), Ok(b)) = (i.parse::<usize>(), proto::decode::<sim::Spellbook>(bytes))
                 && let Some(slot) = self.books.get_mut(i)
             {
-                *slot = b;
+                if sim::validate_spellbook(&self.cat.tables, &b).is_ok() {
+                    *slot = b;
+                } else {
+                    let mut fallback = self.cat.tables.default_spellbook.clone();
+                    fallback.name = format!("Grimoire {}", i + 1);
+                    *slot = fallback;
+                }
             }
         } else if let Some(i) = key.strip_prefix(keys::MAP_PREFIX)
             && let (Ok(i), Some(d)) = (i.parse::<usize>(), docs::LevelDoc::from_bytes(bytes))
@@ -1246,4 +1252,52 @@ fn slug(s: &str) -> String {
             _ => '_',
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::{ModuleRef, Spellbook, UtilityId, WandRef};
+
+    #[test]
+    fn invalid_stored_spellbook_falls_back_to_default() {
+        let cat = Arc::new(Catalog::stub());
+        // Module index 5 is `heavy_payload` (3 pts), index 1 is `lobbed_bomb` (3 pts) -> 6 pts
+        // (1-turn CD). Four 6-pt wands total 24 <= 28, but fail `NoZeroCdWand`.
+        let heavy_wand = WandRef(vec![
+            ModuleRef {
+                module: 5,
+                material: None,
+            },
+            ModuleRef {
+                module: 1,
+                material: None,
+            },
+        ]);
+        let invalid_book = Spellbook {
+            name: "Legacy No-Zero-CD".into(),
+            wands: [
+                heavy_wand.clone(),
+                heavy_wand.clone(),
+                heavy_wand.clone(),
+                heavy_wand,
+            ],
+            swift: UtilityId(0),
+        };
+        assert_eq!(
+            sim::validate_spellbook(&cat.tables, &invalid_book).unwrap_err(),
+            vec![sim::SpellbookError::NoZeroCdWand]
+        );
+        let bytes = proto::encode(&invalid_book);
+        let mut model = UiModel::new(cat.clone(), 42);
+        model.update(UiAction::Loaded {
+            key: format!("{}0", keys::BOOK_PREFIX),
+            bytes: Some(bytes),
+        });
+        assert_eq!(
+            model.custom_books()[0].wands,
+            cat.tables.default_spellbook.wands
+        );
+        assert!(sim::validate_spellbook(&cat.tables, &model.custom_books()[0]).is_ok());
+    }
 }

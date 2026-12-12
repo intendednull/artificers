@@ -162,7 +162,6 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
                 act: Some(Act::Cast {
                     wand: 0,
                     power: best_power,
-                    overcast: false,
                 }),
             },
             &mut ev,
@@ -363,7 +362,6 @@ fn secondary_chain_blast_inherits_by_seat() {
             act: Some(Act::Cast {
                 wand: 0,
                 power: best_power,
-                overcast: false,
             }),
         },
         &mut ev,

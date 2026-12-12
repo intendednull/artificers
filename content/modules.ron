@@ -1,4 +1,4 @@
-// Spell modules (tech §3.4, CD §3.3). pts / mana / damage / cells / range / bounces are CD's.
+// Spell modules (tech §3.4, CD §3.3). pts / damage / cells / range / bounces are CD's.
 // speed: px/tick at full power. gravity_pct / wind_pct: 100 = full gravity / wind response.
 // Speeds and gravity are TUNE(neon) throughout (CD gives behaviour words, not numbers).
 // Phase 1 books (Ignis, Volta, Vial) use: spark_bolt canister lobbed_bomb flask material_brush
@@ -6,42 +6,42 @@
 // material_trail cryo. The rest complete the CD catalogue for the Spellforge.
 [
   // --- A. Deliveries ---
-  Module(id: "spark_bolt", kind: Delivery(Bolt), pts: 1, mana: 10,
+  Module(id: "spark_bolt", kind: Delivery(Bolt), pts: 1,
          stats: (damage: 12, speed: 9.0, gravity_pct: 20, wind_pct: 0)),          // "fast, low-gravity"
-  Module(id: "canister", kind: Delivery(Lob), pts: 1, mana: 5,
+  Module(id: "canister", kind: Delivery(Lob), pts: 1,
          stats: (damage: 0, speed: 5.5, gravity_pct: 100, wind_pct: 100)),        // inert carrier, no blast (tech N2)
-  Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3, mana: 25,
+  Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3,
          stats: (damage: 24, speed: 7.6, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)), // speed TUNE(neon): full-power lob spans ~300 px (P2b, was 5.5)
-  Module(id: "flask", kind: Delivery(Flask), pts: 2, mana: 15,
+  Module(id: "flask", kind: Delivery(Flask), pts: 2,
          param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
          stats: (damage: 6, speed: 7.25, gravity_pct: 100, wind_pct: 100, cells: 115)), // C4: 90 → 115
-  Module(id: "material_brush", kind: Delivery(Brush), pts: 2, mana: 18,
+  Module(id: "material_brush", kind: Delivery(Brush), pts: 2,
          param: Material([Wood, Ice, Crystal, Oil, Water, Gunpowder, Snow, ToxicGas]),
          stats: (damage: 4, speed: 4.0, gravity_pct: 40, wind_pct: 50, cells: 130)),  // C4: 110 → 130; 0.7 s stream: duration is code. TUNE(neon)
-  Module(id: "lightning_arc", kind: Delivery(Arc), pts: 3, mana: 30,
+  Module(id: "lightning_arc", kind: Delivery(Arc), pts: 3,
          stats: (damage: 20, range: 140)),
-  Module(id: "ricochet_saw", kind: Delivery(Saw), pts: 2, mana: 20,
+  Module(id: "ricochet_saw", kind: Delivery(Saw), pts: 2,
          stats: (damage: 22, speed: 7.0, gravity_pct: 30, wind_pct: 0, bounces: 3)),
-  Module(id: "tunnel_drill", kind: Delivery(Drill), pts: 1, mana: 12,
+  Module(id: "tunnel_drill", kind: Delivery(Drill), pts: 1,
          stats: (damage: 8, range: 55)),                                          // 14 px tunnel width is code
-  Module(id: "rune_mine", kind: Delivery(Mine), pts: 2, mana: 20,
+  Module(id: "rune_mine", kind: Delivery(Mine), pts: 2,
          stats: (damage: 22, speed: 4.5, gravity_pct: 100, wind_pct: 100, blast: "mine", range: 22)),
 
   // --- B. Triggers ---
-  Module(id: "on_impact", kind: Trigger(OnImpact), pts: 2, mana: 10),
-  Module(id: "timed_fuse", kind: Trigger(Timer(ticks: 90)), pts: 1, mana: 5),   // 1.5 s
-  Module(id: "airburst", kind: Trigger(Apex), pts: 2, mana: 10),                // apex or 1.2 s: cap is code
+  Module(id: "on_impact", kind: Trigger(OnImpact), pts: 2),
+  Module(id: "timed_fuse", kind: Trigger(Timer(ticks: 90)), pts: 1),   // 1.5 s
+  Module(id: "airburst", kind: Trigger(Apex), pts: 2),                // apex or 1.2 s: cap is code
 
   // --- C. Modifiers ---
-  Module(id: "triple_cast", kind: Modifier, pts: 3, mana: 20,
+  Module(id: "triple_cast", kind: Modifier, pts: 3,
          mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(60)]),
-  Module(id: "bouncy", kind: Modifier, pts: 1, mana: 5, mods: [Bounces(3)]),
-  Module(id: "heavy_mortar", kind: Modifier, pts: 2, mana: 15,
+  Module(id: "bouncy", kind: Modifier, pts: 1, mods: [Bounces(3)]),
+  Module(id: "heavy_mortar", kind: Modifier, pts: 2,
          mods: [GravityPct(125), CraterPct(135), ImpulsePct(135)]),             // GravityPct TUNE(neon) "steeper arc" (P2b: 150 -> 125, range)
-  Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct(70), ImpulsePct(185)]),
-  Module(id: "material_trail", kind: Modifier, pts: 2, mana: 12,
+  Module(id: "knockback_surge", kind: Modifier, pts: 2, mods: [DamagePct(70), ImpulsePct(185)]),
+  Module(id: "material_trail", kind: Modifier, pts: 2,
          param: Material([Oil, Fire, Gunpowder, Water, Acid]), behaviours: [Trail]),
-  Module(id: "cryo", kind: Modifier, pts: 2, mana: 12, behaviours: [Cryo]),
-  Module(id: "digging_aura", kind: Modifier, pts: 2, mana: 12, behaviours: [Dig]),
-  Module(id: "homing_drift", kind: Modifier, pts: 2, mana: 15, behaviours: [Homing(radius: 85)]),
+  Module(id: "cryo", kind: Modifier, pts: 2, behaviours: [Cryo]),
+  Module(id: "digging_aura", kind: Modifier, pts: 2, behaviours: [Dig]),
+  Module(id: "homing_drift", kind: Modifier, pts: 2, behaviours: [Homing(radius: 85)]),
 ]

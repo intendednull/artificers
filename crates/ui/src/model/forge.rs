@@ -52,23 +52,20 @@ impl Default for ForgeState {
     }
 }
 
-/// Derived per-wand numbers for the readout (cooldown is `sim::wand_cooldown`; overcast risk is
-/// a provisional banding of mana cost until the sim exposes it).
-fn wand_numbers(m: &UiModel, book: &Spellbook, w: usize) -> (u16, u16, u8) {
+/// Derived per-wand numbers for the readout (`sim::wand_cooldown` turns `pts` into cooldown).
+fn wand_numbers(m: &UiModel, book: &Spellbook, w: usize) -> (u16, u8) {
     let mods = book.wands.get(w).map_or(&[][..], |x| &x.0[..]);
     let mut pts = 0u16;
-    let mut mana = 0u16;
     let mut triggers = 0u8;
     for r in mods {
         if let Some(p) = m.cat.tables.modules.get(usize::from(r.module)) {
             pts = pts.saturating_add(u16::from(p.pts));
-            mana = mana.saturating_add(u16::from(p.mana));
             if matches!(p.kind, ModuleKind::Trigger(_)) {
                 triggers += 1;
             }
         }
     }
-    (pts, mana, triggers)
+    (pts, triggers)
 }
 
 /// The `err.forge.*` id and message for one validation error, and the wand it belongs to
@@ -124,6 +121,11 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             None,
             ids::ERR_FORGE_BAD_ORDER,
             "Unknown swift utility".to_owned(),
+        ),
+        E::NoZeroCdWand => (
+            None,
+            ids::ERR_FORGE_NO_ZERO_CD,
+            "At least one wand must be 4 points or fewer (0-turn cooldown)".to_owned(),
         ),
     }
 }
@@ -537,10 +539,7 @@ impl UiModel {
                     &slug(&u.id),
                     UiNode::new(Role::Button, u.id.clone())
                         .sel(usize::from(book.swift.0) == i)
-                        .val(format!(
-                            "{} mana, {} turn cooldown",
-                            u.mana, u.cooldown_turns
-                        )),
+                        .val(format!("{} turn cooldown", u.cooldown_turns)),
                 );
             }
         }
@@ -576,7 +575,7 @@ impl UiModel {
                 UiNode::new(Role::Tab, *name).sel(usize::from(f.filter) == i),
             );
         }
-        let (wpts, _, _) = wand_numbers(self, &book, usize::from(f.wand));
+        let (wpts, _) = wand_numbers(self, &book, usize::from(f.wand));
         let full = wand.len() >= WAND_MAX_MODULES;
         for m in &self.cat.tables.modules {
             let cat_ok = matches!(
@@ -594,9 +593,8 @@ impl UiModel {
                 ids::CARD_FORGE_MODULE,
                 &slug(&m.id),
                 UiNode::new(Role::Card, m.id.clone()).on(!full).val(format!(
-                    "{} pts, {} mana{}",
+                    "{} pts{}",
                     m.pts,
-                    m.mana,
                     if over { " (over budget)" } else { "" }
                 )),
             );
@@ -614,7 +612,7 @@ impl UiModel {
             );
         }
         let book_pts: u16 = (0..4).map(|w| wand_numbers(self, &book, w).0).sum();
-        let (pts, mana, triggers) = wand_numbers(self, &book, usize::from(f.wand));
+        let (pts, triggers) = wand_numbers(self, &book, usize::from(f.wand));
         v.put(
             ids::METER_FORGE_WAND_BUDGET,
             UiNode::new(Role::Meter, "Wand Complexity")
@@ -627,15 +625,10 @@ impl UiModel {
                 .val(format!("{book_pts} / {}", sim::BOOK_MAX_PTS))
                 .err((book_pts > sim::BOOK_MAX_PTS).then(|| "over budget".to_owned())),
         );
-        let risk = match mana {
-            0..=50 => "Low",
-            51..=80 => "Medium",
-            _ => "High",
-        };
         v.put(
             ids::READOUT_FORGE_WAND_STATS,
             UiNode::new(Role::Readout, "Wand Stats").val(format!(
-                "mana {mana} · cooldown {} · trigger depth {triggers} · overcast risk {risk}",
+                "cooldown {} · trigger depth {triggers}",
                 sim::wand_cooldown(pts)
             )),
         );

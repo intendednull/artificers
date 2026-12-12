@@ -154,12 +154,7 @@ pub fn load_presentation(
             j.ember_ramp
                 .iter()
                 .chain(j.number_colors.iter().map(|(_, c)| c))
-                .chain([
-                    &j.callout_colors.0,
-                    &j.callout_colors.1,
-                    &j.arc_color,
-                    &j.arc_overcast_color,
-                ])
+                .chain([&j.callout_colors.0, &j.callout_colors.1, &j.arc_color])
         }));
     for c in render
         .player_colors

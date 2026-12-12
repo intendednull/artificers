@@ -2,7 +2,7 @@
 //! what CD §3.4's signature play needs; the Phase 1 swift utilities; the other deliveries and
 //! behaviour modifiers; statuses; and the aim preview against real flight.
 //!
-//! Most scenarios run in Sandbox (one always-interactive phase, infinite mana, training dummies
+//! Most scenarios run in Sandbox (one always-interactive phase, no cooldowns, training dummies
 //! as targets) on a 512×288 grid with a bedrock floor. Angles: 0 right, 16 384 up, 32 768 left,
 //! 49 152 down. Start-of-turn status damage is unit-tested in `sim` (`status.rs`).
 
@@ -98,7 +98,7 @@ fn fill(t: &Tables, lv: &mut Level, x0: u16, y0: u16, x1: u16, y1: u16, name: &s
     }
 }
 
-/// A sandbox lab: seat 0's wizard (id 0) holds `book`; infinite mana.
+/// A sandbox lab: seat 0's wizard (id 0) holds `book`; no cooldowns.
 struct Lab {
     t: Arc<Tables>,
     sim: Sim,
@@ -129,7 +129,7 @@ impl Lab {
             ev: Vec::new(),
             aim: 0,
         };
-        lab.act(Act::Sandbox(SandboxOp::InfiniteMana(true)));
+        lab.act(Act::Sandbox(SandboxOp::NoCooldowns(true)));
         lab
     }
 
@@ -174,11 +174,7 @@ impl Lab {
 
     fn cast(&mut self, wand: u8, aim: u16, power: u8) {
         self.aim = aim;
-        self.act(Act::Cast {
-            wand,
-            power,
-            overcast: false,
-        });
+        self.act(Act::Cast { wand, power });
     }
 
     fn swift(&mut self, aim: u16, power: u8) {
@@ -359,7 +355,7 @@ fn volta_rainmaker_scatters_three_flasks_of_water() {
     let t = tables();
     let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
     lab.run(10);
-    lab.cast(0, 8_000, 80);
+    lab.cast(1, 8_000, 80);
     assert_eq!(lab.sim.bodies().len(), 3, "triple cast");
     lab.run(400);
     let water = lab.count("Water");
@@ -384,7 +380,7 @@ fn volta_chain_bolt_shocks_and_chains_through_wet_wizards() {
         "dummy a is Wet"
     );
     let x0 = lab.wiz(a).pos.x;
-    lab.cast(1, RIGHT, 100);
+    lab.cast(2, RIGHT, 100);
     // Knockback Surge: 20 × 70 % = 14, ×2 on Wet.
     assert!(
         lab.damage_to(a, DamageKind::Shock) >= 28,
@@ -405,12 +401,12 @@ fn volta_frost_prism_freezes_water_and_chills() {
     fill(&t, &mut lv, 151, 278, 229, H - 2, "Water");
     let mut lab = Lab::new(&t, book(&t, "Volta"), lv);
     lab.run(10);
-    lab.cast(2, 64_000, 100); // shallow, down into the pool
+    lab.cast(0, 64_000, 100); // shallow, down into the pool
     lab.run(60);
     assert!(lab.count("Ice") > 20, "ice: {}", lab.count("Ice"));
     let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
     let target = lab.dummy(180);
-    lab.cast(2, RIGHT, 100);
+    lab.cast(0, RIGHT, 100);
     lab.run(40);
     assert_eq!(
         lab.wiz(target).stains[StatusKind::Chilled as usize],
@@ -924,7 +920,7 @@ fn ember_dart_never_burns_its_caster_on_the_starter_maps() {
                 ev: Vec::new(),
                 aim: 0,
             };
-            base.act(Act::Sandbox(SandboxOp::InfiniteMana(true)));
+            base.act(Act::Sandbox(SandboxOp::NoCooldowns(true)));
             base.run(60);
             for dir in 0..16u16 {
                 let mut lab = Lab {

@@ -40,7 +40,6 @@ fn tables() -> Arc<Tables> {
         id: "lobbed_bomb".into(),
         kind: ModuleKind::Delivery(DeliveryKind::Lob),
         pts: 3,
-        mana: 25,
         stats: ModuleStats {
             damage: 24,
             speed: 1408, // 5.5 px/tick
@@ -55,7 +54,7 @@ fn tables() -> Arc<Tables> {
     });
     let mut heavy = t.modules[1].clone();
     heavy.id = "heavy_bomb".into();
-    heavy.mana = 85;
+    heavy.pts = 7;
     t.modules.push(heavy);
     t.materials[usize::from(WATER.0)].stain = Some(StainProps {
         kind: StatusKind::Wet,
@@ -65,8 +64,8 @@ fn tables() -> Arc<Tables> {
     Arc::new(t)
 }
 
-/// Wand 0: lobbed bomb (25 mana); wand 2: a heavy bomb (85 mana); wands 1, 3: spark bolt
-/// (10 mana).
+/// Wand 0: lobbed bomb (3 pts, 0 CD); wand 2: a heavy bomb (7 pts, 2 CD); wands 1, 3: spark bolt
+/// (1 pt, 0 CD).
 fn book() -> Spellbook {
     let m = |module| {
         WandRef(vec![ModuleRef {
@@ -173,14 +172,7 @@ fn run(
 }
 
 fn cast(wand: u8, power: u8, aim: u16) -> TickInput {
-    act(
-        Act::Cast {
-            wand,
-            power,
-            overcast: false,
-        },
-        aim,
-    )
+    act(Act::Cast { wand, power }, aim)
 }
 
 fn to_action(sim: &mut Sim) {
@@ -338,7 +330,6 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
                 Act::Cast {
                     wand: 1,
                     power: 100,
-                    overcast: false,
                 },
                 0x4000,
             )
@@ -362,16 +353,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
     let ev = run(
         &mut sim,
         1,
-        |_| {
-            act(
-                Act::Cast {
-                    wand: 1,
-                    power: 50,
-                    overcast: false,
-                },
-                0,
-            )
-        },
+        |_| act(Act::Cast { wand: 1, power: 50 }, 0),
         |_, _| true,
     );
     assert!(ev.contains(&SimEvent::InputRejected {
@@ -381,23 +363,31 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
 }
 
 #[test]
-fn timer_expiry_resolves_with_consolation_mana() {
+fn timer_expiry_resolves_and_cooldowns_tick() {
     let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 60));
     settle(&mut sim);
-    // Turn 1: an 85-mana bomb thrown far away: 100 → 15.
+    // Turn 1: a 7-point heavy bomb thrown far away sets cooldown 2.
     run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
-    assert_eq!(wiz(&sim, 0).mana, 15);
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0], "3 pts: no cooldown");
-    // Seat 1 times out; seat 0's intro: 15 + 25 = 40.
+    assert_eq!(
+        wiz(&sim, 0).cooldowns,
+        [0, 0, 2, 0],
+        "7 pts: 2-turn cooldown"
+    );
+    // Seat 1 times out; seat 0's Action on round 2 still has wand 2 on cooldown 2.
     run(
         &mut sim,
         3000,
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 0).mana, 40);
     assert_eq!(sim.turn().round, 2);
-    // Seat 0's Action times out: straight to TurnResolve with +10.
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0]);
+    let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
+    assert!(ev.contains(&SimEvent::InputRejected {
+        seat: SeatId(0),
+        reason: RejectReason::OnCooldown { turns: 2 }
+    }));
+    // Seat 0's Action times out: straight to TurnResolve (no Retreat/Chaos), cooldown ticks 2 -> 1.
     let ev = run(
         &mut sim,
         100,
@@ -413,44 +403,38 @@ fn timer_expiry_resolves_with_consolation_mana() {
         .collect();
     assert_eq!(phases, [TurnPhase::TurnResolve], "no Retreat or Chaos");
     assert_eq!(sim.turn().ticks_in_phase, 0);
-    assert_eq!(wiz(&sim, 0).mana, 50);
-    // Not enough mana for the 85 wand now, and overcast is limited to 20 short.
+    // Round 3: wand 2 is at cooldown 1 (rejected), while 0-CD wand 1 casts freely.
     run(
         &mut sim,
         3000,
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 0).mana, 75);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 1, 0]);
     let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert!(ev.contains(&SimEvent::InputRejected {
         seat: SeatId(0),
-        reason: RejectReason::NotEnoughMana { short_by: 10 }
+        reason: RejectReason::OnCooldown { turns: 1 }
     }));
-    // Overcast within 20: mana 0, 10 backfire damage, Burning stain.
-    let ev = run(
-        &mut sim,
-        1,
-        |_| {
-            act(
-                Act::Cast {
-                    wand: 2,
-                    power: 100,
-                    overcast: true,
-                },
-                0x2000,
-            )
-        },
-        |_, _| true,
-    );
-    let w = wiz(&sim, 0);
-    assert_eq!(w.mana, 0);
-    assert_eq!(w.hp, 110);
-    assert_eq!(w.stains[StatusKind::Burning as usize], 100);
+    let ev = run(&mut sim, 1, |_| cast(1, 100, 0x4000), |_, _| true);
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { overcast: true, .. }))
+            .any(|e| matches!(e, SimEvent::Cast { wand: 1, .. }))
     );
+    // Round 4: wand 2 is ready again (cooldown 0).
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
+    );
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0]);
+    let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Cast { wand: 2, .. }))
+    );
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0]);
 }
 
 fn phases(ev: &[SimEvent]) -> Vec<TurnPhase> {
@@ -675,7 +659,7 @@ fn sandbox_tools_work_only_in_sandbox() {
     let ev = run(
         &mut sim,
         1,
-        |_| act(Act::Sandbox(SandboxOp::InfiniteMana(true)), 0),
+        |_| act(Act::Sandbox(SandboxOp::NoCooldowns(true)), 0),
         |_, _| true,
     );
     assert!(ev.contains(&SimEvent::InputRejected {
@@ -686,7 +670,7 @@ fn sandbox_tools_work_only_in_sandbox() {
     let mut sim = sandbox(level(vec![(100, 286)]));
     assert_eq!(sim.turn().phase, TurnPhase::Sandbox);
     let ops = [
-        SandboxOp::InfiniteMana(true),
+        SandboxOp::NoCooldowns(true),
         SandboxOp::SpawnDummy { x: 200, y: 286 },
         SandboxOp::Paint {
             x: 100,
@@ -720,11 +704,11 @@ fn sandbox_tools_work_only_in_sandbox() {
     // Standing in painted water stains the wizard Wet.
     run(&mut sim, 20, |_| TickInput::default(), |_, _| false);
     assert!(wiz(&sim, 0).stains[StatusKind::Wet as usize] > 0);
-    // Infinite mana: casts are free and set no cooldown; the sandbox never leaves its phase.
+    // No cooldowns: casts set no cooldown; the sandbox never leaves its phase.
     for _ in 0..5 {
         run(&mut sim, 1, |_| cast(2, 100, 0x4000), |_, _| true);
     }
-    assert_eq!(wiz(&sim, 0).mana, 100);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0]);
     assert_eq!(sim.turn().phase, TurnPhase::Sandbox);
     // Hand control to the dummy and walk it.
     run(
@@ -822,7 +806,6 @@ fn arbitrary_inputs_never_panic() {
                     0 => Some(Act::Cast {
                         wand: (r & 7) as u8,
                         power: (r >> 8) as u8,
-                        overcast: r & 8 != 0,
                     }),
                     1 => Some(Act::Swift { power: 50 }),
                     2 => Some(Act::EndTurn),
@@ -1009,6 +992,17 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
         duration_turns: 2,
         modifiers: vec![sim::tables::StatusMod::StartOfTurnDamage(10)],
     }];
+    // Let Water apply a Burning stain (no contact damage) so seat 0 arrives at 10 HP with
+    // Burning active, ready to be KO'd by the start-of-turn Burn tick on its next turn.
+    t.materials[usize::from(WATER.0)].stain = Some(StainProps {
+        kind: StatusKind::Burning,
+        rate: 100,
+    });
+    let mut lvl = level(vec![(100, 286), (400, 286)]);
+    // A small puddle just to the right of seat 0.
+    for x in 108..116usize {
+        lvl.cells[285 * usize::from(lvl.w) + x] = WATER;
+    }
     let seat = |team| SeatInit {
         team: TeamId(team),
         wizards: 1,
@@ -1017,52 +1011,31 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
     };
     let init = MatchInit {
         seed: SEED,
-        config: config(20, 60),
-        level: level(vec![(100, 286), (400, 286)]),
+        config: config(10, 60),
+        level: lvl,
         seats: vec![seat(0), seat(1)],
     };
     let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
     settle(&mut sim);
-    let to_seat0_action = |s: &Sim, _: &[SimEvent]| {
-        s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action
-    };
-    // Mana as in `timer_expiry_resolves_with_consolation_mana`: 85-mana bomb far away (15),
-    // a timed-out turn (40 + 10), then 75: overcast the 85 wand, 10 backfire and Burning.
-    run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
-    run(&mut sim, 3000, |_| TickInput::default(), to_seat0_action);
+    // Walk right into the puddle to gain Burning stain, then pass.
     run(
         &mut sim,
-        3000,
-        |_| TickInput::default(),
-        |s, _| s.turn().phase == TurnPhase::TurnResolve,
-    );
-    run(&mut sim, 3000, |_| TickInput::default(), to_seat0_action);
-    run(
-        &mut sim,
-        1,
-        |_| {
-            act(
-                Act::Cast {
-                    wand: 2,
-                    power: 100,
-                    overcast: true,
-                },
-                0x2000,
-            )
-        },
-        |_, _| true,
+        20,
+        |_| press(buttons::RIGHT),
+        |s, _| wiz(s, 0).stains[StatusKind::Burning as usize] == 100,
     );
     assert_eq!(wiz(&sim, 0).hp, 10);
     assert_eq!(wiz(&sim, 0).stains[StatusKind::Burning as usize], 100);
+    run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
     // Seat 1 times out; seat 0's turn starts with a 10 Burn tick: KO, and team 1 has won.
-    let overcast_turn = sim.turn().turn;
+    let stained_turn = sim.turn().turn;
     let mut asked_dead_seat = false;
     let ev = run(
         &mut sim,
         5000,
         |s| {
             asked_dead_seat |=
-                s.turn().active_seat == Some(SeatId(0)) && s.turn().turn > overcast_turn;
+                s.turn().active_seat == Some(SeatId(0)) && s.turn().turn > stained_turn;
             TickInput::default()
         },
         |_, _| false,

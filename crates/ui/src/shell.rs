@@ -471,7 +471,6 @@ impl ScriptedSim {
         if p == TurnPhase::TurnIntro {
             let wz = self.facts.active_wizard.map_or(0, |w| w.0);
             if let Some(w) = self.facts.wizards.iter_mut().find(|w| w.id.0 == wz) {
-                w.mana = w.mana.saturating_add(25).min(100);
                 w.hover = 100;
             }
             let seat = usize::from(self.facts.active_seat.map_or(0, |s| s.0));
@@ -522,9 +521,6 @@ impl ScriptedSim {
 
     fn cast(&mut self, wand: u8) {
         let seat = self.facts.active_seat.map_or(0, |s| s.0);
-        if let Some(w) = self.facts.wizards.iter_mut().find(|w| w.id.0 == seat) {
-            w.mana = w.mana.saturating_sub(20);
-        }
         if let Some(target) = self.facts.wizards.iter_mut().find(|w| w.id.0 != seat) {
             target.hp = target.hp.saturating_sub(12);
             if let Some(d) = self.damage.get_mut(usize::from(seat)) {
@@ -567,8 +563,6 @@ impl SimService for ScriptedSim {
                     id: WizardId(i as u8),
                     team: s.team,
                     hp: lobby.config.hp,
-                    // Low enough that one Swift leaves a 55-mana wand short (overcast).
-                    mana: 30,
                     hover: 100,
                     stain: None,
                     danger: false,
@@ -597,7 +591,6 @@ impl SimService for ScriptedSim {
                 id: WizardId(0),
                 team: TeamId(0),
                 hp: 120,
-                mana: 100,
                 hover: 100,
                 stain: None,
                 danger: false,
@@ -621,10 +614,6 @@ impl SimService for ScriptedSim {
         match act {
             Act::Swift { .. } if action && !self.facts.swift_used => {
                 self.facts.swift_used = !self.sandbox;
-                let seat = self.facts.active_seat.map_or(0, |s| s.0);
-                if let Some(w) = self.facts.wizards.iter_mut().find(|w| w.id.0 == seat) {
-                    w.mana = w.mana.saturating_sub(10);
-                }
             }
             Act::Cast { wand, .. } if action => {
                 if self.sandbox {

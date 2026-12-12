@@ -771,7 +771,6 @@ impl Ctx {
                 id: m.id.clone(),
                 kind: m.kind,
                 pts: m.pts,
-                mana: m.mana,
                 stats: ModuleStats {
                     damage: s.damage,
                     speed,
@@ -801,6 +800,9 @@ impl Ctx {
             if !ids.insert(u.id.as_str()) {
                 self.invalid(F, &u.id, "duplicate id");
             }
+            if u.cooldown_turns == 0 {
+                self.invalid(F, &u.id, "cooldown_turns must be at least 1");
+            }
             let material = u.material.as_ref().and_then(|n| self.mat(F, &u.id, n));
             if (u.kind == UtilityKind::Bridge) != u.material.is_some() {
                 self.invalid(
@@ -812,7 +814,6 @@ impl Ctx {
             out.push(UtilityProps {
                 id: u.id.clone(),
                 kind: u.kind,
-                mana: u.mana,
                 cooldown_turns: u.cooldown_turns,
                 range: u.range,
                 material,

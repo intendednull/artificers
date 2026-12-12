@@ -38,7 +38,6 @@ Audio(
       // §2.3 combat
       (name: "cast", max_voices: 2, priority: 70, len: 6),
       (name: "swift_cast", max_voices: 2, priority: 70, len: 6),
-      (name: "overcast", max_voices: 1, priority: 75, len: 40),
       (name: "ko_bell", max_voices: 2, priority: 80, len: 132),
       (name: "sudden_death", bus: Ambience, max_voices: 1, priority: 80, len: 170),
       (name: "retreat_tick", max_voices: 2, priority: 90, len: 3),
@@ -72,7 +71,6 @@ Audio(
       (on: Impact, patch: "impact"),
       (on: Footstep, patch: "footstep"),
       (on: Landed, patch: "footstep"),
-      (on: Overcast, patch: "overcast"),
       (on: Explosion, patch: "gunpowder"),          // spell blasts share the cellar BOOM
       (on: Knockout, patch: "ko_bell"),
       (on: RingOut, patch: "ko_bell"),
@@ -192,11 +190,6 @@ Audio(
     Patch(name: "swift_cast", reverb_pct: 20, layers: [   // Neon V1: airy upward flick + faint chime
       Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [1400.0, 4200.0], ms: 60), q: 2.2)), env: (attack_ms: 1, decay_ms: 60), gain_db: -11.0),
       Layer(source: Osc(wave: Triangle, hz: (points: [520.0, 1040.0], ms: 55)), env: (attack_ms: 1, decay_ms: 55), gain_db: -15.0),
-    ]),
-    Patch(name: "overcast", layers: [
-      Layer(source: Fm(hz: (points: [1900.0, 1700.0], ms: 300), ratio: 1.41, index: 5.0), env: (attack_ms: 2, decay_ms: 300), gain_db: -10.0),
-      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [600.0]))), env: (attack_ms: 10, decay_ms: 400), gain_db: -8.0),
-      Layer(source: Osc(wave: Sine, hz: (points: [55.0])), env: (attack_ms: 2, decay_ms: 120), delay_ms: 250, gain_db: -6.0),   // heartbeat thump
     ]),
     Patch(name: "retreat_pulse", looped: true, layers: [   // TUNE(neon) stub: hurried noir pulse under the watch (UA §2.3)
       Layer(source: Osc(wave: Sine, hz: (points: [82.4])), filter: Some((kind: Lowpass, hz: (points: [300.0]))), env: (attack_ms: 150, decay_ms: 0, sustain: 1.0, release_ms: 250), am_hz: Some(4.0), gain_db: -20.0),

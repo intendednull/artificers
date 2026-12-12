@@ -491,52 +491,48 @@ fn options(
         return "you have no wizard left\n".into();
     };
     let mut s = format!(
-        "\nYOUR OPTIONS ({}: mana {}, hover fuel {}):\n",
+        "\nYOUR OPTIONS ({}: hover fuel {}):\n",
         agent::wizard_label(me.id),
-        me.mana,
         me.hover
     );
     for w in &obs.wands {
         let state = if w.ready {
             "READY".to_string()
-        } else if w.overcast_only {
-            "only with overcast: true (costs 10 HP + Burning, aim wobbles)".into()
         } else if w.cd > 0 {
             format!("on cooldown {} more turn(s)", w.cd)
         } else {
-            "not enough mana".into()
+            "not ready".into()
         };
         if matches!(detail, Detail::Brief) {
             // Brief: the ballistics are already in the JSON `wands` above; keep this line short so
             // the brief printout stays within its token target (tech §5.2).
             let _ = writeln!(
                 s,
-                "  wand {}: {} ({}), {} mana, {state}",
+                "  wand {}: {}, cd {}, {state}",
                 w.slot,
                 w.modules.join(" + "),
-                w.delivery,
-                w.mana
+                w.cooldown
             );
             continue;
         }
         if let Some(how) = &w.instant {
             let _ = writeln!(
                 s,
-                "  wand {}: {} ({}), {} mana, {state}; instant: {how}",
+                "  wand {}: {} ({}), cooldown {}, {state}; instant: {how}",
                 w.slot,
                 w.modules.join(" + "),
                 w.delivery,
-                w.mana
+                w.cooldown
             );
             continue;
         }
         let _ = writeln!(
             s,
-            "  wand {}: {} ({}), {} mana, {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
+            "  wand {}: {} ({}), cooldown {}, {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
             w.slot,
             w.modules.join(" + "),
             w.delivery,
-            w.mana,
+            w.cooldown,
             w.damage,
             w.blast_radius
                 .map_or(String::new(), |r| format!(", blast r{r}")),
@@ -546,17 +542,20 @@ fn options(
         );
     }
     if let Some(sw) = &obs.swift {
-        let _ = writeln!(
-            s,
-            "  swift (once a turn, does not end it): {}, {} mana, {}",
-            sw.name,
-            sw.mana,
-            if sw.ready {
-                "READY".to_string()
-            } else {
-                format!("cooldown {}", sw.cd)
-            }
-        );
+        let sw_state = if sw.ready {
+            "READY".to_string()
+        } else {
+            format!("cd {} left", sw.cd)
+        };
+        if matches!(detail, Detail::Brief) {
+            let _ = writeln!(s, "  swift: {}, cd {}, {sw_state}", sw.name, sw.cooldown);
+        } else {
+            let _ = writeln!(
+                s,
+                "  swift (once a turn, does not end it): {}, cooldown {}, {sw_state}",
+                sw.name, sw.cooldown
+            );
+        }
     }
     let seat_arg = if live.file.seats.iter().filter(|x| *x == "llm").count() > 1 {
         format!(" --seat {}", seat.0 + 1)
@@ -567,7 +566,7 @@ fn options(
         s.push_str(
             "  steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | \
          move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | \
-         cast {wand: 1-4, aim_deg, power: 0-1, overcast?, retreat?} | end_turn\n  \
+         cast {wand: 1-4, aim_deg, power: 0-1, retreat?} | end_turn\n  \
          angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. \
          60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{\"to\":[x,y]}\n",
         );
@@ -873,9 +872,6 @@ fn preview_text(
                 }
             );
         }
-    }
-    if p.overcast {
-        s.push_str("  this cast would OVERCAST (aim wobble not shown)\n");
     }
     if let Some(why) = agent::action::self_blast(sim, &live.info, me.id, wand, aim_dd, power) {
         let _ = writeln!(

@@ -39,7 +39,7 @@ pub struct TickInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Act {
     /// Primary cast with wand `0..=3`. Ends `Action` and starts `Retreat`.
-    Cast { wand: u8, power: u8, overcast: bool },
+    Cast { wand: u8, power: u8 },
     /// The swift utility slot. Does not end the turn.
     Swift { power: u8 },
     /// Pass: ends `Action` without casting (and `Retreat` early).
@@ -62,8 +62,8 @@ pub enum SandboxOp {
     },
     /// Spawns a training dummy (no seat, its own team) with its feet at `(x, y)`.
     SpawnDummy { x: u16, y: u16 },
-    /// Infinite mana: casts cost no mana and set no cooldown, for every wizard.
-    InfiniteMana(bool),
+    /// No cooldowns: casts set no cooldown, for every wizard.
+    NoCooldowns(bool),
     /// Hands the controls to another living wizard (a dummy included).
     Control { wizard: WizardId },
 }

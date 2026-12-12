@@ -84,7 +84,7 @@ pub fn pointer_and_keys(
         let modal = !snap.open_modals.is_empty();
         let role_of = |id: &QaId| snap.nodes.get(id).map(|n| n.role);
 
-        // Hover (model-visible: the HUD's overcast warning reads it).
+        // Hover (model-visible).
         let now = match &under {
             Some((_, Hit::Node(id))) => Some(id.clone()),
             _ => None,

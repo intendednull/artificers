@@ -163,8 +163,6 @@ pub enum EventKey {
     WindChanged,
     InputRejected,
     Cast,
-    /// A cast with `overcast: true` (fires in addition to `Cast`).
-    Overcast,
     SwiftCast,
     BodySpawned,
     Impact,

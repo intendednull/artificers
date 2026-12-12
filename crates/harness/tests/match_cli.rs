@@ -330,7 +330,7 @@ fn event_lines_are_causal_and_complete() {
         "act",
         d,
         "--plan",
-        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":170,"power":1.0,"retreat":"right"}}]"#,
+        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":150,"power":1.0,"retreat":"right"}}]"#,
     ]);
     assert_eq!(code, 0, "{out}");
     let at = |needle: &str| {
@@ -362,24 +362,21 @@ fn event_lines_are_causal_and_complete() {
 /// momentum; `moved` reports the pre-landing cast origin.
 #[test]
 fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
-    // 1. Fresh Apothecary match (seat 0 starts on the left lower shelf at [126, 121]).
-    let dir = tmp("r1-apothecary-gap");
+    // 1. Apothecary gap crossing from the left ledge to the central platform.
+    let dir = tmp("r1-m1-t6");
     let d = dir.to_str().unwrap();
-    assert_eq!(
-        sp(&[
-            "match",
-            "new",
-            d,
-            "--map",
-            "drowned_apothecary",
-            "--seed",
-            "2",
-            "--seats",
-            "llm,pass",
-        ])
-        .0,
-        0
-    );
+    let (code, out) = sp(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "drowned_apothecary",
+        "--seed",
+        "11",
+        "--seats",
+        "llm,pass",
+    ]);
+    assert_eq!(code, 0, "{out}");
     let plan = r#"{"steps":[{"move_to":{"max_ticks":240,"x":240,"y":160}},{"cast":{"aim_deg":55.0,"power":0.78,"retreat":"right","wand":2}}]}"#;
     let (code, pv) = sp(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
     assert_eq!(code, 0, "{pv}");
@@ -394,9 +391,9 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
     assert!(out.contains("1. move_to ok"), "{out}");
     assert!(
         !out.contains("(fall)"),
-        "Apothecary gap move_to must take 0 fall damage:\n{out}"
+        "Apothecary gap crossing must take 0 fall damage:\n{out}"
     );
-    // Cast origin matches where move_to landed (grounded on the central platform).
+    // Cast origin matches where move_to landed.
     let cast_line = out.lines().find(|l| l.contains("2. cast ok")).unwrap();
     let cast_pos = cast_line
         .split("ended at ")
@@ -406,9 +403,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
         .next()
         .unwrap();
     assert!(
-        out.contains(&format!(
-            "T1 W1 moved [126, 121] -> {cast_pos} in its action"
-        )),
+        out.contains(&format!("-> {cast_pos} in its action")),
         "expected grounded move_to landing matching cast origin {cast_pos}:\n{out}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -457,87 +452,84 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
     let _ = std::fs::remove_dir_all(&dir2);
 }
 
-/// QA3 R2: turn-start status damage appears *after* `settled` (with pre-status HP) under the new
-/// turn's tag (and after `round N begins`).
+/// QA3 R2 & R1: turn-start status damage appears *after* `settled` (with pre-status HP) under
+/// the new turn's tag (and after `round N begins`), and `moved` before an airborne cast reports
+/// the pre-landing cast origin.
 #[test]
 fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
-    let dir = tmp("r2-causal-status");
+    let dir = tmp("r2-causal");
     let d = dir.to_str().unwrap();
-    assert_eq!(
-        sp(&[
-            "match",
-            "new",
-            d,
-            "--map",
-            "drowned_apothecary",
-            "--seed",
-            "2",
-            "--seats",
-            "llm,pass",
-            "--books",
-            "Ignis,Ignis",
-        ])
-        .0,
-        0
-    );
-    // Cast Napalm Brush (wand 4) downward at own feet so W1 catches Burning status.
-    let plan = r#"{"steps":[{"cast":{"wand":4,"aim_deg":-60.0,"power":0.3,"retreat":"stay","allow_self_blast":true}}]}"#;
-    let (code, out) = sp(&["match", "act", d, "--plan", plan]);
+    let (code, out) = sp(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "drowned_apothecary",
+        "--seed",
+        "12",
+        "--seats",
+        "llm,pass",
+        "--books",
+        "ignis,ignis",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    // Cast wand 4 (Napalm Brush: Oil brush + timed spark_bolt) down at our feet so W1 catches
+    // Burning before the turn settles, then observe start-of-turn Burn damage ordering on round 2.
+    let ignite = r#"{"steps":[{"cast":{"wand":4,"aim_deg":270,"power":0.25,"retreat":"stay","allow_self_blast":true}}]}"#;
+    let (code, out) = sp(&["match", "act", d, "--plan", ignite]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
     let lines = live.events.since(0);
     let joined = lines.join("\n");
-    let t2_settled = lines
+    let pos_sub = |needle: &str| {
+        lines
+            .iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("missing {needle:?} in:\n{joined}"))
+    };
+    let round2 = pos_sub("round 2 begins");
+    let settled_before = lines[..round2]
         .iter()
-        .position(|l| l.starts_with("T2 settled:"))
-        .unwrap_or_else(|| panic!("missing T2 settled in:\n{joined}"));
-    let t3_round = lines
+        .rposition(|l| l.contains("settled:"))
+        .unwrap_or_else(|| panic!("missing settled before round 2 in:\n{joined}"));
+    let burn_idx = lines[round2..]
         .iter()
-        .position(|l| l == "T3 round 2 begins")
-        .unwrap_or_else(|| panic!("missing T3 round 2 begins in:\n{joined}"));
-    let t3_burn = lines
+        .position(|l| l.contains("W1 took 10 Burn (Burning status)"))
+        .map(|i| round2 + i)
+        .unwrap_or_else(|| panic!("missing start-of-turn Burn after round 2 in:\n{joined}"));
+    let act_idx = lines[burn_idx..]
         .iter()
-        .position(|l| l.starts_with("T3 W1 took ") && l.contains("(Burning status)"))
-        .unwrap_or_else(|| panic!("missing T3 W1 Burning status damage in:\n{joined}"));
-    let t3_act = lines
-        .iter()
-        .position(|l| l == "T3 W1 to act")
-        .unwrap_or_else(|| panic!("missing T3 W1 to act in:\n{joined}"));
-    assert!(
-        t2_settled < t3_round && t3_round < t3_burn && t3_burn < t3_act,
-        "wrong causal order ({t2_settled}, {t3_round}, {t3_burn}, {t3_act}):\n{joined}"
-    );
+        .position(|l| l.contains("W1 to act"))
+        .map(|i| burn_idx + i)
+        .unwrap_or_else(|| panic!("missing W1 to act after Burn in:\n{joined}"));
+    assert!(settled_before < round2 && round2 < burn_idx && burn_idx < act_idx);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// QA3 R3: `retreat {"to": [x, y]}` buried inside solid terrain snaps upward to the surface
-/// above it with accurate "inside solid terrain" wording, not "mid-air".
+/// QA3 R3: a retreat target buried inside solid terrain snaps up to the surface above it with
+/// accurate "inside solid terrain" wording, not "mid-air".
 #[test]
 fn r3_m1_t4_buried_retreat_target_snaps_up() {
-    let dir = tmp("r3-buried-retreat");
+    let dir = tmp("r3-m1-t4");
     let d = dir.to_str().unwrap();
-    assert_eq!(
-        sp(&[
-            "match",
-            "new",
-            d,
-            "--map",
-            "drowned_apothecary",
-            "--seed",
-            "2",
-            "--seats",
-            "llm,pass",
-        ])
-        .0,
-        0
-    );
-    // [126, 129] is buried inside the solid Wood lower shelf (y = 128..132); surface above is y = 127.
-    let plan =
-        r#"{"steps":[{"cast":{"aim_deg":12.0,"power":0.5,"retreat":{"to":[126,129]},"wand":1}}]}"#;
+    let (code, out) = sp(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "drowned_apothecary",
+        "--seed",
+        "11",
+        "--seats",
+        "llm,pass",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    // W1 stands at [123, 121] on solid terrain starting at y=128; [133, 132] is buried inside it.
+    let plan = r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"aim_deg":12.0,"power":0.5,"retreat":{"to":[133,132]},"wand":1}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("retreat target [126, 129] is inside solid terrain; retreating to the surface above it at"),
+        out.contains("retreat target [133, 132] is inside solid terrain; retreating to the surface above it at ["),
         "expected buried-above snap:\n{out}"
     );
     assert!(!out.contains("is mid-air"), "{out}");
@@ -598,7 +590,7 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
         .0,
         0
     );
-    let plan = r#"{"steps":[{"cast":{"wand":2,"aim_deg":90,"power":1.0,"retreat":"stay"}}]}"#;
+    let plan = r#"{"steps":[{"cast":{"wand":3,"aim_deg":90,"power":1.0,"retreat":"stay"}}]}"#;
     let (code, out) = sp(&["match", "act", d2, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(

@@ -94,8 +94,6 @@ pub fn default_juice() -> JuiceTuning {
         arc_ms: 600,
         arc_every: 4,
         arc_color: s(AMBER),
-        arc_overcast_color: s(WARN),
-        arc_scatter_deg: 15,
     }
 }
 
@@ -529,7 +527,6 @@ fn kind_key(k: DamageKind) -> &'static str {
         DamageKind::Corrode => "Corrode",
         DamageKind::Shock => "Shock",
         DamageKind::Choke => "Choke",
-        DamageKind::Backfire => "Backfire",
     }
 }
 
@@ -733,12 +730,7 @@ fn events(
                     pulsed.push(w.id);
                 }
             }
-            SimEvent::Cast {
-                wizard,
-                wand,
-                overcast,
-                ..
-            } => {
+            SimEvent::Cast { wizard, wand, .. } => {
                 j.turn.caster = Some(wizard);
                 j.wand_of[usize::from(wizard.0 % 64)] = wand;
                 if fx.juice
@@ -756,9 +748,6 @@ fn events(
                         true,
                         0.0,
                     );
-                }
-                if overcast {
-                    hold_ms = hold_ms.max(heavy_ms);
                 }
             }
             SimEvent::Explosion { at, radius } => {
@@ -930,8 +919,7 @@ fn events(
                         }
                     }
                     // A chain: three kinds, or two environmental kinds past the threshold.
-                    let env = j.turn.kinds
-                        & !(kind_bit(DamageKind::Impact) | kind_bit(DamageKind::Backfire));
+                    let env = j.turn.kinds & !kind_bit(DamageKind::Impact);
                     let chain = j.turn.kinds.count_ones() >= 3
                         || (env.count_ones() >= 2
                             && j.turn.damage >= u32::from(j.tune.masterpiece_dmg));
@@ -1559,7 +1547,7 @@ fn push_lights(
 
 /// The diegetic aim arc (Neon C3 P1): `Sim::preview_shot` for the local active wizard's
 /// current wand, aim and charge, `arc_ms` of flight as 2×2 dots every `arc_every` ticks with
-/// a 1 px ink outline. Overcast: pulsing warning colour plus ± scatter brackets.
+/// a 1 px ink outline.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn aim_arc(
     mut commands: Commands,
@@ -1567,7 +1555,6 @@ fn aim_arc(
     actors: Res<Actors>,
     input: Res<LocalInput>,
     source: Res<WorldSource>,
-    time: Res<Time<Real>>,
     mut juice: ResMut<Juice>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
     // Reads the lockstep sim in `crate::play`'s thread-local.
@@ -1575,7 +1562,6 @@ fn aim_arc(
 ) {
     let j = &mut *juice;
     let mut dots: Vec<(Vec2, bool)> = Vec::new();
-    let mut overcast = false;
     let in_match = matches!(&*source, WorldSource::Match(_));
     let aiming = cfg.fx.juice
         && cfg.local_input
@@ -1593,23 +1579,10 @@ fn aim_arc(
             .preview_shot(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
             .is_ok()
         {
-            overcast = j.preview.overcast;
             let every = usize::from(j.tune.arc_every.max(1));
             let step = if j.preview.instant { every * 4 } else { every };
             for p in j.preview.path.iter().skip(step).step_by(step) {
                 dots.push((px(*p), false));
-            }
-            if overcast {
-                // Scatter brackets: short ticks at ± scatter°, 14–20 px out from the tip.
-                let base = input.aim_dir.to_angle();
-                let tip = wand_tip(w, input.aim_dir);
-                for s in [-1.0f32, 1.0] {
-                    let a = base + s * f32::from(j.tune.arc_scatter_deg).to_radians();
-                    let d = Vec2::new(a.cos(), -a.sin());
-                    for r in [14.0, 17.0, 20.0] {
-                        dots.push((tip + d * r, true));
-                    }
-                }
             }
         }
     };
@@ -1636,12 +1609,7 @@ fn aim_arc(
             .id();
         j.arc_pool.push(e);
     }
-    let pulse = 0.65 + 0.35 * (time.elapsed_secs() * 8.0).sin();
-    let face = if overcast {
-        color_of(&j.tune.arc_overcast_color).with_alpha(pulse)
-    } else {
-        color_of(&j.tune.arc_color)
-    };
+    let face = color_of(&j.tune.arc_color);
     let ink = color_of(INK);
     for (i, &e) in j.arc_pool.iter().enumerate() {
         let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {

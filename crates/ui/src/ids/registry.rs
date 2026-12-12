@@ -97,6 +97,7 @@ pub const METER_FORGE_BOOK_BUDGET: FixedId = FixedId("meter.forge.book_budget");
 pub const ERR_FORGE_BOOK_OVER_BUDGET: FixedId = FixedId("err.forge.book_over_budget");
 pub const READOUT_FORGE_WAND_STATS: FixedId = FixedId("readout.forge.wand_stats");
 pub const ERR_FORGE_MISSING_DELIVERY: FixedId = FixedId("err.forge.missing_delivery");
+pub const ERR_FORGE_NO_ZERO_CD: FixedId = FixedId("err.forge.no_zero_cd");
 pub const CANVAS_FORGE_TESTBOX: FixedId = FixedId("canvas.forge.testbox");
 pub const BTN_FORGE_TESTBOX_RESET: FixedId = FixedId("btn.forge.testbox_reset");
 pub const BTN_FORGE_EXPORT: FixedId = FixedId("btn.forge.export");
@@ -143,13 +144,12 @@ pub const HUD_NET_TRANSPORT: FixedId = FixedId("hud.net.transport");
 pub const BTN_HUD_PAUSE: FixedId = FixedId("btn.hud.pause");
 pub const HUD_DOCK_WANDS: FixedId = FixedId("hud.dock.wands");
 pub const BTN_HUD_UTILITY: FixedId = FixedId("btn.hud.utility");
-pub const HUD_BAR_MANA: FixedId = FixedId("hud.bar.mana");
 pub const HUD_BAR_HOVER: FixedId = FixedId("hud.bar.hover");
 pub const HUD_TOAST_CALLOUT: FixedId = FixedId("hud.toast.callout");
 pub const CANVAS_HUD_WORLD: FixedId = FixedId("canvas.hud.world");
 pub const HUD_PHASE: FixedId = FixedId("hud.phase");
 pub const HUD_WORLD_AIM_ARC: FixedId = FixedId("hud.world.aim_arc");
-pub const BADGE_HUD_OVERCAST_WARN: FixedId = FixedId("badge.hud.overcast_warn");
+pub const BADGE_HUD_CAST_WARN: FixedId = FixedId("badge.hud.cast_warn");
 pub const HUD_AIM_ANGLE: FixedId = FixedId("hud.aim.angle");
 pub const HUD_AIM_POWER: FixedId = FixedId("hud.aim.power");
 pub const HUD_SELECTED_WAND: FixedId = FixedId("hud.selected_wand");
@@ -157,7 +157,7 @@ pub const HUD_BAR_RETREAT: FixedId = FixedId("hud.bar.retreat");
 pub const HUD_RETREAT_REMAINING_MS: FixedId = FixedId("hud.retreat.remaining_ms");
 pub const BADGE_HUD_CAMERA_DIRECTOR: FixedId = FixedId("badge.hud.camera_director");
 pub const HUD_SANDBOX_TOOLBAR: FixedId = FixedId("hud.sandbox.toolbar");
-pub const TOGGLE_SANDBOX_INF_MANA: FixedId = FixedId("toggle.sandbox.inf_mana");
+pub const TOGGLE_SANDBOX_NO_COOLDOWNS: FixedId = FixedId("toggle.sandbox.no_cooldowns");
 pub const SELECT_SANDBOX_PAINT_MAT: FixedId = FixedId("select.sandbox.paint_mat");
 pub const BTN_SANDBOX_SPAWN_DUMMY: FixedId = FixedId("btn.sandbox.spawn_dummy");
 pub const BTN_SANDBOX_RESET: FixedId = FixedId("btn.sandbox.reset");
@@ -457,6 +457,7 @@ pub const FIXED: &[FixedId] = &[
     ERR_FORGE_BOOK_OVER_BUDGET,
     READOUT_FORGE_WAND_STATS,
     ERR_FORGE_MISSING_DELIVERY,
+    ERR_FORGE_NO_ZERO_CD,
     CANVAS_FORGE_TESTBOX,
     BTN_FORGE_TESTBOX_RESET,
     BTN_FORGE_EXPORT,
@@ -503,13 +504,12 @@ pub const FIXED: &[FixedId] = &[
     BTN_HUD_PAUSE,
     HUD_DOCK_WANDS,
     BTN_HUD_UTILITY,
-    HUD_BAR_MANA,
     HUD_BAR_HOVER,
     HUD_TOAST_CALLOUT,
     CANVAS_HUD_WORLD,
     HUD_PHASE,
     HUD_WORLD_AIM_ARC,
-    BADGE_HUD_OVERCAST_WARN,
+    BADGE_HUD_CAST_WARN,
     HUD_AIM_ANGLE,
     HUD_AIM_POWER,
     HUD_SELECTED_WAND,
@@ -517,7 +517,7 @@ pub const FIXED: &[FixedId] = &[
     HUD_RETREAT_REMAINING_MS,
     BADGE_HUD_CAMERA_DIRECTOR,
     HUD_SANDBOX_TOOLBAR,
-    TOGGLE_SANDBOX_INF_MANA,
+    TOGGLE_SANDBOX_NO_COOLDOWNS,
     SELECT_SANDBOX_PAINT_MAT,
     BTN_SANDBOX_SPAWN_DUMMY,
     BTN_SANDBOX_RESET,

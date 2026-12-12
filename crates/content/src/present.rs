@@ -114,7 +114,7 @@ pub struct Juice {
     pub kick_sudden_death: f32,
     /// Blasts at least this radius count as a bomb (otherwise a chain blast).
     pub bomb_radius: u8,
-    /// Render-side hitstop, ms: `(heavy blast / conduct / overcast, knockout / multi-kill)`.
+    /// Render-side hitstop, ms: `(heavy blast / conduct, knockout / multi-kill)`.
     pub hitstop_ms: (u8, u8),
     pub particle_cap: u16,
     /// Blast embers `(min, max)` and their colour ramp over life.
@@ -126,7 +126,7 @@ pub struct Juice {
     pub number_ms: u16,
     pub number_batch_ms: u16,
     /// Number colour by damage kind (`Impact`, `Blast`, `Burn`, `Corrode`, `Shock`, `Choke`,
-    /// `Backfire`, `Fall`, `Self`), `#RRGGBB`.
+    /// `Fall`, `Self`), `#RRGGBB`.
     pub number_colors: Vec<(String, String)>,
     /// Callout banners: glyph height (screen px), lifetime (ms), colours (normal, self-inflicted).
     pub callout_px: u8,
@@ -134,12 +134,10 @@ pub struct Juice {
     pub callout_colors: (String, String),
     /// Turn damage that earns `ALCHEMICAL MASTERPIECE!` through a chain.
     pub masterpiece_dmg: u16,
-    /// Aim arc: length (ms of flight), a dot every N ticks, colour, Overcast colour, scatter °.
+    /// Aim arc: length (ms of flight), a dot every N ticks, colour.
     pub arc_ms: u16,
     pub arc_every: u8,
     pub arc_color: String,
-    pub arc_overcast_color: String,
-    pub arc_scatter_deg: u8,
 }
 
 /// A warm gaslamp top rim (UA §1.3) for wood-and-earth materials.

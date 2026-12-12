@@ -126,11 +126,10 @@ impl Catalog {
         .iter()
         .map(|n| id(n))
         .collect();
-        let module = |id: &str, kind, pts, mana, materials: Vec<MatId>| ModuleProps {
+        let module = |id: &str, kind, pts, materials: Vec<MatId>| ModuleProps {
             id: id.into(),
             kind,
             pts,
-            mana,
             stats: ModuleStats::default(),
             mods: Vec::new(),
             behaviours: Vec::new(),
@@ -142,48 +141,43 @@ impl Catalog {
                 "lobbed_bomb",
                 ModuleKind::Delivery(DeliveryKind::Lob),
                 3,
-                20,
                 vec![],
             ),
             module(
                 "alchemical_flask",
                 ModuleKind::Delivery(DeliveryKind::Flask),
                 2,
-                15,
                 flask_mats.clone(),
             ),
-            module("bouncy", ModuleKind::Modifier, 1, 5, vec![]),
+            module("bouncy", ModuleKind::Modifier, 1, vec![]),
             module(
                 "on_impact",
                 ModuleKind::Trigger(TriggerKind::OnImpact),
                 1,
-                5,
                 vec![],
             ),
-            module("heavy_payload", ModuleKind::Modifier, 3, 10, vec![]),
-            module("triple_cast", ModuleKind::Modifier, 4, 20, vec![]),
-            module("material_trail", ModuleKind::Modifier, 2, 10, flask_mats),
+            module("heavy_payload", ModuleKind::Modifier, 3, vec![]),
+            module("triple_cast", ModuleKind::Modifier, 4, vec![]),
+            module("material_trail", ModuleKind::Modifier, 2, flask_mats),
             module(
                 "arc_lightning",
                 ModuleKind::Delivery(DeliveryKind::Arc),
                 3,
-                25,
                 vec![],
             ),
         ]);
-        let util = |id: &str, kind, mana, cooldown_turns| UtilityProps {
+        let util = |id: &str, kind, cooldown_turns| UtilityProps {
             id: id.into(),
             kind,
-            mana,
             cooldown_turns,
             range: 60,
             material: None,
         };
         t.utilities.extend([
-            util("blink_step", UtilityKind::Blink, 15, 2),
-            util("painters_bridge", UtilityKind::Bridge, 10, 2),
-            util("grapple_hook", UtilityKind::Grapple, 10, 2),
-            util("cleanse_splash", UtilityKind::Cleanse, 10, 3),
+            util("blink_step", UtilityKind::Blink, 2),
+            util("painters_bridge", UtilityKind::Bridge, 2),
+            util("grapple_hook", UtilityKind::Grapple, 2),
+            util("cleanse_splash", UtilityKind::Cleanse, 3),
         ]);
         let tables = Arc::new(t);
         let m = |name: &str| -> u8 {

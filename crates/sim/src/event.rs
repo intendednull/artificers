@@ -46,8 +46,6 @@ pub enum DamageKind {
     Corrode,
     Shock,
     Choke,
-    /// Overcast self-damage (CD §3.2).
-    Backfire,
 }
 
 /// What dealt a [`SimEvent::Damage`]: the mechanism, for damage explanations, banners and the
@@ -73,8 +71,6 @@ pub enum DamageCause {
     Fall,
     /// Hitting a wall at speed.
     Slam,
-    /// Overcast self-damage (CD §3.2).
-    Backfire,
 }
 
 /// Why an input was ignored (tech §2.2 rule 7, §5.3). Every peer rejects identically.
@@ -85,9 +81,6 @@ pub enum RejectReason {
     BadPower,
     OnCooldown {
         turns: u8,
-    },
-    NotEnoughMana {
-        short_by: u8,
     },
     SwiftAlreadyUsed,
     /// The acting wizard cannot cast this turn (e.g. polymorphed, or it already cast).
@@ -124,7 +117,6 @@ pub enum SimEvent {
         wand: u8,
         aim: Angle,
         power: u8,
-        overcast: bool,
     },
     SwiftCast {
         wizard: WizardId,

@@ -431,7 +431,6 @@ impl Sim {
                     },
                     hp: w.hp,
                     max_hp: w.max_hp,
-                    mana: w.mana,
                     hover: u8::try_from(w.hover / 100).unwrap_or(100),
                     stains: w.stains,
                     grounded: w.grounded,
@@ -473,10 +472,10 @@ impl Sim {
     /// The aim preview (Fable's ruling, tech §2.3, §5.3): where `wizard`'s `wand` would fly at
     /// `aim` and `power` if cast now. Pure: no state change, no events. `out` is cleared and
     /// reused. Frozen world (no automaton, no effects); lead copy only; trigger payloads are not
-    /// followed; no Overcast wobble (`out.overcast` reports it). `max_ticks` is clamped to 600.
+    /// followed. `max_ticks` is clamped to 600.
     ///
     /// Errors: `BadTarget` for an unknown wizard, `BadWand`, `BadPower`, `CannotCast` (a wizard
-    /// that cannot act). Cooldown and mana never block a preview.
+    /// that cannot act). Cooldown never blocks a preview.
     pub fn preview_shot(
         &self,
         wizard: WizardId,
@@ -510,21 +509,23 @@ impl Sim {
         }
     }
 
-    /// INV-5, INV-6 and INV-8 (tech §5.5): HP, mana, hover and stain gauges within bounds; no
-    /// living wizard inside terrain for over 30 ticks; at most 256 bodies. Returns the first violation.
+    /// INV-5, INV-6, INV-8 and INV-12 (tech §5.5): HP, hover, stain gauges and wand cooldowns
+    /// within bounds; no living wizard inside terrain for over 30 ticks; at most 256 bodies;
+    /// in `Action`, the active wizard has at least one wand with cooldown 0 unless a status
+    /// forbids casting. Returns the first violation.
     pub fn check_actors(&self) -> Result<(), &'static str> {
         for w in &self.state.wizards {
             if w.hp > w.max_hp {
                 return Err("hp above max");
-            }
-            if w.mana > 100 {
-                return Err("mana above 100");
             }
             if w.hover > actors::HOVER_FULL {
                 return Err("hover above full");
             }
             if w.stains.iter().any(|&g| g > 100) {
                 return Err("stain gauge above 100");
+            }
+            if w.cooldowns.iter().any(|&c| c > 3) {
+                return Err("INV-5: wand cooldown above 3");
             }
             if !w.alive && w.hp > 0 {
                 return Err("dead wizard with hp");
@@ -535,6 +536,17 @@ impl Sim {
         }
         if self.state.bodies.len() > actors::MAX_BODIES {
             return Err("too many bodies");
+        }
+        if self.state.turn.phase == TurnPhase::Action
+            && let Some(w) = self
+                .state
+                .wizards
+                .iter()
+                .find(|w| w.id == self.state.turn.active_wizard && w.standing())
+            && !status::active(&self.tables, w, crate::tables::StatusKind::Polymorphed)
+            && !w.cooldowns.contains(&0)
+        {
+            return Err("INV-12: active wizard in Action has no 0-cooldown wand");
         }
         Ok(())
     }
@@ -640,11 +652,7 @@ mod tests {
             buttons: (tick % 7) as u8,
             aim: (tick.wrapping_mul(977) & 0xFFFF) as u16,
             act: if tick % 50 == 49 {
-                Some(Act::Cast {
-                    wand: 1,
-                    power: 60,
-                    overcast: false,
-                })
+                Some(Act::Cast { wand: 1, power: 60 })
             } else {
                 None
             },

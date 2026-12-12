@@ -110,7 +110,6 @@ pub struct WizardObs {
     pub ally: bool,
     pub pos: [i32; 2],
     pub hp: u16,
-    pub mana: u8,
     pub hover: u8,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knocked_out: bool,
@@ -168,12 +167,11 @@ pub struct WandObs {
     pub slot: u8,
     pub modules: Vec<String>,
     pub delivery: String,
-    pub mana: u16,
+    /// Turns this wand rests after a cast (derived from complexity points).
+    pub cooldown: u8,
+    /// Turns of cooldown left now (`0` = ready).
     pub cd: u8,
     pub ready: bool,
-    /// Castable only with `overcast: true` (≤ 20 mana short; 10 damage, Burning, wobble).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub overcast_only: bool,
     /// What an instant delivery (brush, ray, drill) does instead of flying; it then has no
     /// ballistics (QA2 N12: a brush listed projectile stats it never uses).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -194,7 +192,9 @@ pub struct WandObs {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SwiftObs {
     pub name: String,
-    pub mana: u8,
+    /// Turns this utility rests after use.
+    pub cooldown: u8,
+    /// Turns of cooldown left now (`0` = ready).
     pub cd: u8,
     pub ready: bool,
 }
@@ -379,7 +379,6 @@ fn wizard_obs(
         ally: !you && my_team == Some(w.team),
         pos: [w.pos.x, w.pos.y],
         hp: w.hp,
-        mana: w.mana,
         hover: w.hover,
         knocked_out: !alive,
         grounded: w.grounded,
@@ -599,9 +598,8 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Optio
         let shot = crate::aim::ShotParams::of_wand(t, &w.0);
         let instant = shot.and_then(|s| instant_note(sim, &w.0, s.kind));
         let flies = shot.filter(|_| instant.is_none());
-        let mana = costs.map_or(0, |c| c[i].mana);
+        let cooldown = costs.map_or(0, |c| sim::wand_cooldown(c[i].pts));
         let cd = me.cooldowns[i];
-        let short = mana.saturating_sub(u16::from(me.mana));
         let castable = costs.is_some() && shot.is_some() && cd == 0;
         wands.push(WandObs {
             slot: (i + 1) as u8, // ≤ 4
@@ -610,10 +608,9 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Optio
                 .map_or("none".into(), |m| m.id.clone()),
             modules,
             instant,
-            mana,
+            cooldown,
             cd,
-            ready: castable && short == 0,
-            overcast_only: castable && short > 0 && short <= crate::action::OVERCAST_MAX_SHORT,
+            ready: castable,
             speed: flies.map(|s| f64::from(s.speed) / 256.0),
             gravity_pct: flies.map(|s| s.gravity_pct),
             wind_pct: flies.map(|s| s.wind_pct),
@@ -626,9 +623,9 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Optio
         .get(usize::from(book.swift.0))
         .map(|u| SwiftObs {
             name: u.id.clone(),
-            mana: u.mana,
+            cooldown: u.cooldown_turns,
             cd: me.swift_cooldown,
-            ready: me.swift_cooldown == 0 && u.mana <= me.mana && !sim.turn().swift_used,
+            ready: me.swift_cooldown == 0 && !sim.turn().swift_used,
         });
     (wands, swift)
 }

@@ -191,7 +191,7 @@ pub fn expected(file: &Value) -> Result<Vec<(u32, u64)>, String> {
 }
 
 /// The scripted recording bot: walks a little, sometimes casts its swift utility, then casts a
-/// random wand (Overcast allowed) up and over; hovers briefly in `Retreat`. A pure
+/// random wand up and over; hovers briefly in `Retreat`. A pure
 /// function of the seed and the visible turn state.
 fn bot(sim: &Sim, seed: u64) -> TickInput {
     use sim::buttons::{HOVER, LEFT, RIGHT};
@@ -207,7 +207,6 @@ fn bot(sim: &Sim, seed: u64) -> TickInput {
                 45 => Some(Act::Cast {
                     wand: ((r >> 4) & 3) as u8,
                     power: (40 + (r >> 20) % 61) as u8,
-                    overcast: true,
                 }),
                 60 => Some(Act::EndTurn),
                 _ => None,

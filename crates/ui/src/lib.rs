@@ -216,7 +216,7 @@ pub struct HudFacts {
     pub ticks_left: Option<u32>,
     pub wind_pct: i8,
     pub active_seat: Option<sim::SeatId>,
-    /// The wizard whose turn it is; its mana and hover fill the dock bars.
+    /// The wizard whose turn it is; its hover fills the dock bar.
     pub active_wizard: Option<sim::WizardId>,
     pub wizards: Vec<HudWizard>,
     /// Turns of cooldown left per wand of the active seat (0 = ready), for the `CD: n` overlay.
@@ -244,7 +244,6 @@ pub struct HudWizard {
     pub id: sim::WizardId,
     pub team: sim::TeamId,
     pub hp: u16,
-    pub mana: u8,
     pub hover: u8,
     pub stain: Option<(sim::tables::StatusKind, u8)>,
     pub danger: bool,
@@ -366,7 +365,7 @@ pub enum P2pError {
 /// Alchemy Lab controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SandboxOp {
-    InfiniteMana(bool),
+    NoCooldowns(bool),
     /// Material painted by clicks on the world canvas.
     PaintMaterial(sim::MatId),
     SpawnDummy,

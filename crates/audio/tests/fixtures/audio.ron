@@ -22,7 +22,6 @@ Audio(
             (name: "warp", max_voices: 3, len: 20),
             // Combat (UA §2.3).
             (name: "cast", max_voices: 2, priority: 70, len: 12),
-            (name: "overcast", max_voices: 1, priority: 75, len: 40),
             (name: "impact", max_voices: 4, len: 10, min_gap: 2),
             (name: "ko_bell", max_voices: 2, priority: 80, len: 132),
             (name: "sudden_death", max_voices: 1, priority: 80, len: 180, bus: Ambience),
@@ -41,7 +40,6 @@ Audio(
         events: [
             (on: Phase(TurnIntro), patch: "sting_turn_intro"),
             (on: Cast, patch: "cast"),
-            (on: Overcast, patch: "overcast"),
             (on: Impact, patch: "impact"),
             (on: Explosion, patch: "gunpowder"),
             (on: Knockout, patch: "ko_bell"),
