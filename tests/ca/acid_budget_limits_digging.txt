@@ -1,4 +1,4 @@
-// One acid cell eats at most its budget (4) of stone, then is spent.
+// One acid cell eats at most its budget (4 in phase1 stub, 6 in shipped content) of stone, then is spent.
 seed 5
 B.....B
 B..a..B
@@ -10,5 +10,5 @@ B#####B
 BBBBBBB
 ticks 3000
 expect count(Acid) == 0
-expect count(Stone) >= 21
+expect count(Stone) >= 19
 expect count(Stone) <= 24

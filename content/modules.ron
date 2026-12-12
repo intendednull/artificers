@@ -14,10 +14,10 @@
          stats: (damage: 24, speed: 7.6, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)), // speed TUNE(neon): full-power lob spans ~300 px (P2b, was 5.5)
   Module(id: "flask", kind: Delivery(Flask), pts: 2, mana: 15,
          param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
-         stats: (damage: 6, speed: 7.25, gravity_pct: 100, wind_pct: 100, cells: 90)),  // speed TUNE(neon): full-power lob spans ~280 px (P2b, was 5.0)
+         stats: (damage: 6, speed: 7.25, gravity_pct: 100, wind_pct: 100, cells: 115)), // C4: 90 → 115
   Module(id: "material_brush", kind: Delivery(Brush), pts: 2, mana: 18,
          param: Material([Wood, Ice, Crystal, Oil, Water, Gunpowder, Snow, ToxicGas]),
-         stats: (damage: 4, speed: 4.0, gravity_pct: 40, wind_pct: 50, cells: 110)),  // 0.7 s stream: duration is code. TUNE(neon)
+         stats: (damage: 4, speed: 4.0, gravity_pct: 40, wind_pct: 50, cells: 130)),  // C4: 110 → 130; 0.7 s stream: duration is code. TUNE(neon)
   Module(id: "lightning_arc", kind: Delivery(Arc), pts: 3, mana: 30,
          stats: (damage: 20, range: 140)),
   Module(id: "ricochet_saw", kind: Delivery(Saw), pts: 2, mana: 20,

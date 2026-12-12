@@ -10,17 +10,27 @@ fn ca_fixtures_pass_on_shipped_content() {
     let set = content::load(&content::builtin::files()).expect("content loads");
     let tables = Arc::new(content::compile(&set).expect("content compiles"));
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ca");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("tests/ca exists")
-        .map(|e| e.expect("readable entry").path())
-        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
-        .collect();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for sub in [dir.clone(), dir.join("c4")] {
+        if let Ok(rd) = std::fs::read_dir(&sub) {
+            for e in rd {
+                let p = e.expect("readable entry").path();
+                if p.extension().is_some_and(|x| x == "txt") {
+                    files.push(p);
+                }
+            }
+        }
+    }
     files.sort();
-    assert!(files.len() >= 12, "expected at least 12 fixtures");
+    assert!(files.len() >= 16, "expected at least 16 fixtures");
     let mut failures = Vec::new();
     for f in &files {
         let src = std::fs::read_to_string(f).expect("readable fixture");
-        let name = f.file_name().unwrap_or_default().to_string_lossy();
+        let name = f
+            .strip_prefix(&dir)
+            .unwrap_or(f)
+            .to_string_lossy()
+            .into_owned();
         match sim::fixture::run(tables.clone(), &src) {
             Ok(r) => println!("ok   {name}: {} ticks, {} checks", r.ticks, r.checks),
             Err(e) => failures.push(format!("FAIL {name}: {e}")),

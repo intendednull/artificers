@@ -289,7 +289,10 @@ fn ignis_oil_pitcher_bounces_and_spills_oil() {
         lab.run(1);
         oil = oil.max(lab.count("Oil"));
     }
-    assert!((80..=90).contains(&oil), "a flask's 90 cells of oil: {oil}");
+    assert!(
+        (105..=115).contains(&oil),
+        "a flask's 115 cells of oil: {oil}"
+    );
     assert!(lab.sim.bodies().is_empty());
 }
 
@@ -304,8 +307,8 @@ fn ignis_brimstone_mortar_blasts_then_scatters_brimstone() {
         lab.run(1);
         brim = brim.max(lab.count("Brimstone"));
     }
-    // Heavy Mortar: crater 9 × 135 % = 12.
-    assert!(lab.explosions().contains(&12), "{:?}", lab.explosions());
+    // Heavy Mortar: crater 11 × 135 % = 14.
+    assert!(lab.explosions().contains(&14), "{:?}", lab.explosions());
     assert!(lab.spawned() >= 2, "bomb, then the on-impact flask");
     assert!(brim >= 80, "brimstone: {brim}");
 }
@@ -360,8 +363,8 @@ fn volta_rainmaker_scatters_three_flasks_of_water() {
     assert_eq!(lab.sim.bodies().len(), 3, "triple cast");
     lab.run(400);
     let water = lab.count("Water");
-    // 3 × 90 × 60 % = 162.
-    assert!((150..=162).contains(&water), "water: {water}");
+    // 3 × 115 × 60 % = 207.
+    assert!((190..=207).contains(&water), "water: {water}");
 }
 
 /// Two Wet dummies in a pool: the arc hits the first, doubles on Wet, and jumps to the second.

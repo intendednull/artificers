@@ -47,8 +47,8 @@ pub(super) const EFFECTS_PER_TICK: u32 = 16;
 /// Effects queued beyond this are dropped (deterministically), so the queue drains in bounded
 /// time (INV-8: well under 600 ticks at 16 per tick).
 pub(super) const EFFECT_QUEUE_CAP: usize = 4096;
-/// `Conduct` flood radius, in cells (CD §2.2: 90 px).
-pub(super) const CONDUCT_RADIUS: i32 = 90;
+/// `Conduct` flood radius, in cells (C4: 120 px, raised from CD §2.2's 90 px).
+pub(super) const CONDUCT_RADIUS: i32 = 120;
 /// Cells visited per flood-fill effect (tech §2.9).
 pub(super) const FLOOD_CAP: usize = 4096;
 /// Crater radius cap, so one explosion touches at most ~12 900 cells.
@@ -901,7 +901,7 @@ impl Sim {
                     crater_pct,
                     by,
                 } => {
-                    self.explode(&tables, x, y, blast, crater_pct, out);
+                    self.explode(&tables, x, y, blast, crater_pct, by, out);
                     self.blast_actors(x, y, blast, impulse_pct, crater_pct, by, out);
                 }
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
@@ -909,9 +909,13 @@ impl Sim {
         }
     }
 
-    /// Carves a crater: every cell within the radius whose hardness is at most the blast's power
-    /// (and below 255) is destroyed. Explosive cells and one in eight others flash into
-    /// [`crate::FlagRules::burning_as`], which carries chain detonation; the rim may leave debris.
+    /// Carves a crater: solids and powders within the radius whose hardness is at most the blast's
+    /// power (and below 255) are destroyed; liquids stay in place and flammable ones are set
+    /// `BURNING`. Explosive cells flash into [`crate::FlagRules::burning_as`] and one in four
+    /// enqueues [`crate::FlagRules::chain_blast`] at full size inheriting `by`. In the outer halo
+    /// (`radius < d <= radius + 2`), burnable cells ignite with `ignite_pct`% chance and `Air`
+    /// cells spawn `halo_spawn` (`1 / one_in`). Each decision reads its own bits of `rr`.
+    #[allow(clippy::too_many_arguments)]
     fn explode(
         &mut self,
         t: &Tables,
@@ -919,6 +923,7 @@ impl Sim {
         y: u16,
         blast: u8,
         crater_pct: u16,
+        by: u8,
         out: &mut Vec<SimEvent>,
     ) {
         let Some(b) = t.blasts.get(usize::from(blast)) else {
@@ -928,34 +933,88 @@ impl Sim {
         let radius = scaled_radius(b.radius, crater_pct);
         let rad = i32::from(radius);
         let (r2, inner) = (rad * rad, (rad - 1) * (rad - 1));
-        let key = tick_key(self.state.seed, self.state.tick, SALT_BLAST);
-        for dy in -rad..=rad {
+        let has_halo = b.ignite_pct > 0 || b.halo_spawn.is_some_and(|(_, one_in)| one_in >= 1);
+        let outer = if has_halo { rad + 2 } else { rad };
+        let halo_r2 = outer * outer;
+        let key = mix64(
+            tick_key(self.state.seed, self.state.tick, SALT_BLAST)
+                ^ (u64::from(x) << 16 | u64::from(y)),
+        );
+        for dy in -outer..=outer {
             let yy = i32::from(y) + dy;
             if yy < 0 || yy >= h {
                 continue;
             }
-            for dx in -rad..=rad {
+            for dx in -outer..=outer {
                 let xx = i32::from(x) + dx;
                 let d2 = dx * dx + dy * dy;
-                if xx < 0 || xx >= w || d2 > r2 {
+                if xx < 0 || xx >= w || d2 > halo_r2 {
                     continue;
                 }
                 let (xx, yy) = (xx as u16, yy as u16);
                 let c = self.state.cells[self.idx(xx, yy)];
                 let info = self.info(c.mat);
-                if c.mat == MatId::AIR || info.hardness == u8::MAX || info.hardness > b.power {
-                    continue;
-                }
-                let rr = cell_rng(key, xx, yy);
-                let mat = if info.explosive || rr.is_multiple_of(8) {
-                    t.flags.burning_as
-                } else if d2 > inner && (rr >> 8) & 1 == 0 {
-                    b.debris.unwrap_or(MatId::AIR)
+                if d2 <= r2 {
+                    if c.mat == MatId::AIR {
+                        continue;
+                    }
+                    if info.phase == Phase::Liquid && !info.explosive {
+                        if info.burn.is_some() {
+                            let rr = cell_rng(key, xx, yy);
+                            let mut c = c;
+                            self.apply_flag(t, &mut c, FlagOp::Set(CellFlags::BURNING), rr);
+                            self.put(xx, yy, c);
+                        } else {
+                            self.keep_awake(xx, yy);
+                        }
+                        continue;
+                    }
+                    if info.hardness == u8::MAX || info.hardness > b.power {
+                        continue;
+                    }
+                    let rr = cell_rng(key, xx, yy);
+                    let mat = if info.explosive {
+                        if ((rr >> 10) & 3) == 0
+                            && let Some(chain) = t.flags.chain_blast
+                        {
+                            self.enqueue(Effect::Explode {
+                                x: xx,
+                                y: yy,
+                                blast: chain,
+                                impulse_pct: 100,
+                                crater_pct: 100,
+                                by,
+                            });
+                        }
+                        t.flags.burning_as
+                    } else if rr.is_multiple_of(8) {
+                        t.flags.burning_as
+                    } else if d2 > inner && (rr >> 8) & 1 == 0 {
+                        b.debris.unwrap_or(MatId::AIR)
+                    } else {
+                        MatId::AIR
+                    };
+                    let fresh = self.new_cell(mat, rr);
+                    self.put(xx, yy, fresh);
                 } else {
-                    MatId::AIR
-                };
-                let fresh = self.new_cell(mat, rr);
-                self.put(xx, yy, fresh);
+                    let rr = cell_rng(key, xx, yy);
+                    if c.mat == MatId::AIR {
+                        if let Some((mat, one_in)) = b.halo_spawn
+                            && one_in >= 1
+                            && ((rr >> 48) & 0xFFFF).is_multiple_of(u64::from(one_in))
+                        {
+                            let fresh = self.new_cell(mat, rr);
+                            self.put(xx, yy, fresh);
+                        }
+                    } else if b.ignite_pct > 0
+                        && info.burn.is_some()
+                        && ((rr >> 32) & 0xFFFF) * 100 < u64::from(b.ignite_pct) * 65_536
+                    {
+                        let mut c = c;
+                        self.apply_flag(t, &mut c, FlagOp::Set(CellFlags::BURNING), rr);
+                        self.put(xx, yy, c);
+                    }
+                }
             }
         }
         out.push(SimEvent::Explosion {

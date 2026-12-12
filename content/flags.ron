@@ -4,4 +4,5 @@
   burning_as: Fire,
   charged_as: Electricity,
   charge_ticks: 20,      // TUNE(neon) ticks a cell stays CHARGED after a Conduct
+  chain_blast: "gunpowder_cell",
 )

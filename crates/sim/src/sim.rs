@@ -559,6 +559,11 @@ impl Sim {
         &self.tables
     }
 
+    /// Number of grid effects currently queued (tech §2.6 step 4).
+    pub fn effects_queued(&self) -> u32 {
+        u32::try_from(self.state.effects.len()).unwrap_or(u32::MAX)
+    }
+
     /// Takes `seat` out of the match (tech §4.3 `Ctl::SeatLeft` / `Ctl::Concede`). This is the
     /// whole instruction: `proto::Lockstep` must not also feed `EndTurn`.
     ///
