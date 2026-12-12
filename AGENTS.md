@@ -3,10 +3,13 @@
 Shared conventions for every model working here (Claude Opus / Fable, Gemini Neon, others).
 `CLAUDE.md` and `GEMINI.md` are symlinks to this file; edit only this one.
 
-**What it is:** a free, turn-based 2D browser PvP party sandbox. *Noita*-style reactive
-falling-sand world, *Worms*-style move/aim/cast turns with a short live retreat window,
-*Arcanists*-style wizards with modular Noita-style wands. Look and sound: **"occult noir Noita"**.
-Provisional title **Brimstroke**; crate and folder names stay title-neutral.
+**What it is:** a free, turn-based 2D browser PvP party sandbox. *Noita*-style reactive falling-sand
+world, *Worms*-style move/aim/cast turns with a short live retreat window, and **Artificers** who craft
+modular **5+2 spellbooks** (5 standard + 2 Ultimate spells) from ancient **runes** and test the limits of
+their power inside a **Runic Simulator**. Look and sound: **"post-civilization runic artifice"**: weathered
+ruins, salvaged bronze and glowing ancient runes, with warm synth-acoustic music (`docs/handoff/world-direction.md`;
+the specs still say "occult noir", "wizard" and "wand" until the alignment pass). Provisional title
+**Brimstroke** (title review open with the operator); crate and folder names stay title-neutral.
 
 ## Read first
 
