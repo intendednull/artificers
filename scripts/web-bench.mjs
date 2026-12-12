@@ -52,7 +52,7 @@ const dir = (await readdir(browsers)).find((d) => d.startsWith('chromium-'));
 const chrome = join(browsers, dir, 'chrome-linux64', 'chrome');
 const profile = await mkdtemp(join(tmpdir(), 'c1-chrome-'));
 const flags = [
-  '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  '--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   `--window-size=${w},${h}`, '--no-first-run', '--no-default-browser-check',
   ...(args.uncapped ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding',

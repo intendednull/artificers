@@ -106,7 +106,7 @@ const dir = (await readdir(browsers)).find((d) => d.startsWith('chromium-'));
 const chrome = join(browsers, dir, 'chrome-linux64', 'chrome');
 const profile = await mkdtemp(join(tmpdir(), 'ui-walk-'));
 const chromeArgs = [
-  '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  '--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   `--window-size=${W},${H}`, '--no-first-run', '--no-default-browser-check',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
   '--disable-backgrounding-occluded-windows',

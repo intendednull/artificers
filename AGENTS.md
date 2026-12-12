@@ -50,7 +50,10 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    benchmark or determinism result.
 4. **Shared machine.** Check `uptime` before heavy builds, browser suites or soak runs; keep the
    1-minute load under ~12. Prefer `nix develop .#headless` + `cargo nextest -p <crate>` for the
-   inner loop.
+   inner loop. **The operator can hear this machine's speakers:** always launch test browsers with
+   `--mute-audio` (WebAudio still runs, output is silent; every helper in `scripts/` does), never play audio in
+   Paseo browser tabs, and if a test truly needs audio output, route it with `PULSE_SINK` to a null sink (ask the
+   Concierge if one has to be created) (operator, 2026-12-12).
 5. **Git.** Work in your assigned worktree and branch (`../spellpaint-<task>`), never in the
    main checkout unless told to. Commit locally; the PM merges to `main`. **Only the PM pushes, and
    only `main`, to `origin` (github.com/intendednull/runebreak) after each merged batch.** Before
