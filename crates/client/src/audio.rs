@@ -18,6 +18,8 @@ use bevy::prelude::*;
 use sim::Phase;
 
 use crate::camera::CameraRig;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::config::Config;
 use crate::game::{GameSet, SimClock, world_to_cell};
 use crate::scene::{GameData, WorldSource};
 
@@ -46,10 +48,52 @@ struct Director {
 /// Camera centre this many cells below the surface counts as "deep underground" (UA §2.4).
 const UNDERGROUND_CELLS: f32 = 48.0; // TUNE(neon)
 
+/// Environment switch that forces native silent mode when set to anything non-empty and not `"0"`.
+#[cfg(not(target_arch = "wasm32"))]
+pub const NO_AUDIO_ENV: &str = "RUNEBREAK_NO_AUDIO";
+
+/// Pure predicate for native silent mode (native-spec §3.1): `--no-audio`, `RUNEBREAK_NO_AUDIO`
+/// (non-empty and not `"0"`), `--headless`, `--bench`, or a test build.
+#[cfg(not(target_arch = "wasm32"))]
+fn silent_mode_with(cfg: &Config, env_no_audio: Option<&std::ffi::OsStr>, is_test: bool) -> bool {
+    is_test
+        || cfg.no_audio
+        || cfg.headless
+        || cfg.bench
+        || env_no_audio.is_some_and(|v| !v.is_empty() && v != std::ffi::OsStr::new("0"))
+}
+
+/// Returns `true` when the native client must stay silent and not add the audio output plugin
+/// (native-spec §3.1, AGENTS rule 4).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn silent_mode(cfg: &Config) -> bool {
+    let env = std::env::var_os(NO_AUDIO_ENV);
+    silent_mode_with(cfg, env.as_deref(), cfg!(test))
+}
+
+/// Native audio output plugin (native-spec §3.1, §3.2). Never added in silent mode so no OS audio
+/// device is opened.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct AudioOutputPlugin;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Plugin for AudioOutputPlugin {
+    fn build(&self, _app: &mut App) {
+        // Wired to `bevy_audio` + `audio::synth` in the backend commits.
+    }
+}
+
 pub struct AudioPlugin;
 
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let silent = app.world().get_resource::<Config>().is_none_or(silent_mode);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !silent {
+            app.add_plugins(AudioOutputPlugin);
+        }
+
         let data = app.world().resource::<GameData>();
         let text = content::builtin::files()
             .remove("audio.ron")
@@ -276,5 +320,84 @@ mod tests {
             "hollow wood is lower than stone"
         );
         assert!(tones.iter().all(|&(hz, g)| hz >= 0.0 && g >= 0.0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn silent_mode_triggers_on_all_safety_switches() {
+        use std::ffi::OsStr;
+
+        let base = Config::defaults();
+        assert!(!silent_mode_with(&base, None, false));
+        assert!(!silent_mode_with(&base, Some(OsStr::new("")), false));
+        assert!(!silent_mode_with(&base, Some(OsStr::new("0")), false));
+
+        // Env switch: any non-empty value other than "0".
+        assert!(silent_mode_with(&base, Some(OsStr::new("1")), false));
+        assert!(silent_mode_with(&base, Some(OsStr::new("true")), false));
+        assert!(silent_mode_with(&base, Some(OsStr::new("yes")), false));
+
+        // --no-audio, --headless, --bench, and test build.
+        assert!(silent_mode_with(
+            &Config {
+                no_audio: true,
+                ..base.clone()
+            },
+            None,
+            false
+        ));
+        assert!(silent_mode_with(
+            &Config {
+                headless: true,
+                ..base.clone()
+            },
+            None,
+            false
+        ));
+        assert!(silent_mode_with(
+            &Config {
+                bench: true,
+                ..base.clone()
+            },
+            None,
+            false
+        ));
+        assert!(silent_mode_with(&base, None, true));
+
+        // In a test build, `silent_mode` is always true regardless of flags or env.
+        assert!(silent_mode(&base));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn silent_mode_adds_no_audio_output_plugin() {
+        for cfg in [
+            Config::defaults(),
+            Config {
+                no_audio: true,
+                ..Config::defaults()
+            },
+            Config {
+                headless: true,
+                ..Config::defaults()
+            },
+            Config {
+                bench: true,
+                ..Config::defaults()
+            },
+        ] {
+            let mut app = App::new();
+            app.insert_resource(cfg)
+                .insert_resource(GameData::load().unwrap())
+                .add_plugins(AudioPlugin);
+            assert!(
+                !app.is_plugin_added::<AudioOutputPlugin>(),
+                "silent mode must not add AudioOutputPlugin"
+            );
+            assert!(
+                app.world().contains_resource::<Director>(),
+                "director still runs in silent mode"
+            );
+        }
     }
 }

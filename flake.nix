@@ -35,9 +35,14 @@
             # The npm `playwright` version must match nixpkgs' playwright-driver.
             PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
             PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+            # Speaker safety (AGENTS rule 4, native-spec §3.1): dev shells are silent by default.
+            RUNEBREAK_NO_AUDIO = "1";
           };
           # Lean shell: sim, content, proto, agent, ui, harness, relay, CI. No graphics or audio.
-          headless = pkgs.mkShell { packages = common; };
+          headless = pkgs.mkShell {
+            packages = common;
+            RUNEBREAK_NO_AUDIO = "1";
+          };
         });
     };
 }
