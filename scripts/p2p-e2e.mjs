@@ -282,7 +282,10 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   if (gs.nodes['btn.lobby.start_match']) throw new Error('guest sees start button');
   log(`badges verified: host="${val(hs, 'badge.lobby.transport')}", guest="${val(gs, 'badge.lobby.transport')}"`);
 
-  // Ready up (exercise lobby config sync over P2P too) and start.
+  // Ready up (exercise lobby config sync over P2P too) and start. Match Rules is collapsed by
+  // default (U2), so both sides open it to reach and read the timer selects.
+  await host.click('btn.lobby.toggle_rules');
+  await guest.click('btn.lobby.toggle_rules');
   await host.act({ Select: { id: 'select.lobby.retreat_timer', option: '2s' } });
   await host.act({ Select: { id: 'select.lobby.sd_round', option: 'Round 6' } });
   await until(guest, 'synced lobby config', 10, (s) => val(s, 'select.lobby.sd_round') === 'Round 6');
