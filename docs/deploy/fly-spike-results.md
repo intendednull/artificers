@@ -44,3 +44,23 @@ app was touched.
   `sp join`. System DNS was not changed.
 - `scripts/relay-e2e.mjs` waits forever for the guest's post-match screen when the guest has lost its seat. It
   needs an overall timeout (follow-up).
+
+## Deploy #3 (2026-12-12 04:15 UTC): H1 room handoff, proven live
+Built from `c31f9b5`. Its code is identical to the locally verified `28f802e`; main already carried PI1
+contracts by then. Deployed with zero live rooms: the operator's room ended at 04:12. The new pre-deploy step
+started both Machines.
+- **fly-replay, direct proof:**
+  - `relay: join machine=8e720da7030158 room=YMT3FP outcome=replayed target=857591c431e498 (fly-replay)`;
+  - then `machine=857591c431e498 … outcome=welcomed via=fly-replay`.
+- **Native match on Fly:** `sp host https://…` + `sp join wss://…` finished with identical logs (final
+  `be6807a4ddd139e8`).
+- **Live handoff during a rolling deploy:** a two-browser match ran (`RELAY_ORIGIN=https://<app>.fly.dev node
+  scripts/ui-walk.mjs --e2e --full`) while a second rolling deploy of the same build went out.
+  - 04:17:55 `857591…: draining (1 rooms, 1 mid-match)`;
+  - 04:18:03 `8e720…: handoff … outcome=adopted`, `857591…: outcome=handed_off`, `drained, exiting`; both clients
+    `welcomed` again;
+  - 04:18:38 the reverse handoff, `8e720…` → the fresh `857591…`; both clients `welcomed` again.
+  - The match finished **30 turns, a draw, the same final hash `f150ebe6f99630ba` on both pages**, tick 12732.
+    Host reconnects 2, guest 3 (two handoffs plus the scripted mid-match drop). 0 console errors.
+- **Token scan of `flyctl logs`:** the only 32+ hex strings are `sha256:` image digests (6/6).
+- So deploys no longer end live matches. The `kill_timeout` limit no longer applies while a sibling is running.
