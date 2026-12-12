@@ -588,3 +588,151 @@ fn danger_flags_hot_terrain_within_eight_px() {
     assert_eq!(obs.wizards[0].danger.as_deref(), Some("Lava 7 px"));
     assert_eq!(obs.wizards[1].danger, None);
 }
+
+/// QA3 R4: observation's `blast_radius` matches the real detonation radius from the sim
+/// (`heavy_mortar` + `lobbed_bomb` = 12, not the unscaled 9).
+#[test]
+fn wand_blast_radius_matches_sim_explosion_radius() {
+    let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
+    let seat = sim.turn().active_seat.expect("seat");
+    let obs = observe(&sim, &info, seat, Detail::Brief, &[]);
+    let wand3 = obs.wands.iter().find(|w| w.slot == 3).expect("wand 3");
+    assert_eq!(
+        wand3.blast_radius,
+        Some(12),
+        "heavy_mortar + lobbed_bomb scales r9 * 135% -> r12"
+    );
+    // Fire wand 3 and confirm the sim emits Explosion { radius: 12 }.
+    let mut ctl = Controller::new(seat);
+    let plan = TurnPlan::from_json(
+        r#"[{"cast": {"wand": 3, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
+    )
+    .expect("parses");
+    ctl.set_plan(&sim, &plan);
+    let mut explosion_r = None;
+    let mut ev = Vec::new();
+    for _ in 0..400 {
+        ev.clear();
+        let input = match sim.needs() {
+            Needs::Input(s) if s == seat => ctl.input(&sim, &info),
+            _ => TickInput::default(),
+        };
+        sim.tick(input, &mut ev);
+        ctl.observe(&ev);
+        for e in &ev {
+            if let sim::SimEvent::Explosion { radius, .. } = *e
+                && explosion_r.is_none()
+            {
+                explosion_r = Some(radius);
+            }
+        }
+        if explosion_r.is_some() {
+            break;
+        }
+    }
+    assert_eq!(explosion_r, wand3.blast_radius);
+}
+
+/// QA3 R3: `retreat {"to": [x, y]}` targeting a coordinate inside solid ground searches up to
+/// the surface first and explains accurately (never calls it "mid-air" or projects down through
+/// the floor).
+#[test]
+fn retreat_to_inside_solid_terrain_snaps_up_to_surface() {
+    let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
+    let me = sim.turn().active_wizard.expect("w");
+    let w = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+    // 6 px down from standing centre puts the hitbox inside the solid floor under the deck.
+    let (tx, ty) = (w.pos.x, w.pos.y + 6);
+    let plan = TurnPlan::from_json(&format!(
+        r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "allow_self_blast": true, "retreat": {{"to": [{tx}, {ty}]}}}}}}]"#
+    ))
+    .expect("parses");
+    let ctl = run_plan(&mut sim, &info, &plan);
+    let note = ctl.reports()[0].note.clone().unwrap_or_default();
+    assert!(
+        note.contains("inside solid terrain") && note.contains("surface above it"),
+        "expected buried-above note, got: {note:?}"
+    );
+    assert!(
+        !note.contains("mid-air"),
+        "buried target must not say mid-air: {note:?}"
+    );
+    let end = sim.wizards().into_iter().find(|w| w.id == me).expect("me");
+    assert!(
+        (end.pos.y - w.pos.y).abs() <= 4 && end.grounded,
+        "should stay on upper surface near y={}, got {:?}",
+        w.pos.y,
+        end.pos
+    );
+}
+
+/// QA3 R1: `move_to` crossing the Apothecary gap to the central platform (`[240, 160]`) lands
+/// grounded and safe with zero fall damage (never returns `ok` while airborne with fall momentum).
+#[test]
+fn move_to_across_gap_lands_grounded_and_safe() {
+    let (mut sim, info) = duel("drowned_apothecary", 11, sim::WindPreset::Calm);
+    // Advance to W1's turn if W2 goes first.
+    if sim.turn().active_wizard != Some(sim::WizardId(0)) {
+        run_plan(
+            &mut sim,
+            &info,
+            &TurnPlan {
+                steps: vec![Step::EndTurn],
+            },
+        );
+        to_action(&mut sim);
+    }
+    let me = sim.turn().active_wizard.expect("w");
+    let hp0 = sim.wizards().into_iter().find(|w| w.id == me).unwrap().hp;
+    let plan = TurnPlan::from_json(
+        r#"[{"move_to": {"x": 240, "y": 160, "max_ticks": 240}},
+            {"cast": {"wand": 1, "aim_deg": 45, "power": 0.5, "retreat": "stay", "allow_self_blast": true}}]"#,
+    )
+    .expect("parses");
+    let r = agent::rehearse(&sim, &info, sim.turn().active_seat.unwrap(), &plan.steps)
+        .expect("rehearse");
+    assert!(r.reports[0].ok, "move_to should succeed: {:?}", r.reports);
+    let at_cast = r.sim.wizards().into_iter().find(|w| w.id == me).unwrap();
+    assert!(
+        at_cast.grounded,
+        "move_to ok must end grounded, ended at {:?} vy {}",
+        at_cast.pos, at_cast.vy
+    );
+    assert!(
+        (at_cast.pos.x - 240).abs() <= 2 && (at_cast.pos.y - 160).abs() <= 10,
+        "ended at {:?}",
+        at_cast.pos
+    );
+    let ctl = run_plan(&mut sim, &info, &plan);
+    assert!(ctl.reports()[0].ok, "{:?}", ctl.reports());
+    let after = sim.wizards().into_iter().find(|w| w.id == me).unwrap();
+    assert_eq!(
+        after.hp, hp0,
+        "no fall damage after move_to ok + cast (hp {hp0} -> {})",
+        after.hp
+    );
+}
+
+/// QA3 R5: `move_to` targeting under the gallows roof (`[248, 118]`) must NOT return `ok` when
+/// it ends on top of the roof (> 10 px vertically from target); it must return PARTIAL.
+#[test]
+fn move_to_honours_vertical_tolerance_and_returns_partial_on_roof() {
+    let (mut sim, info) = duel("gallows_bridges", 12, sim::WindPreset::Calm);
+    let me = sim.turn().active_wizard.expect("w");
+    let plan =
+        TurnPlan::from_json(r#"[{"move_to": {"x": 248, "y": 118, "max_ticks": 240}}, "end_turn"]"#)
+            .expect("parses");
+    let ctl = run_plan(&mut sim, &info, &plan);
+    let r = &ctl.reports()[0];
+    let dy = (r.ended_at[1] - 118).abs();
+    if dy > 10 {
+        assert!(
+            !r.ok && r.partial,
+            "ended {dy} px off vertically (at {:?}), must be PARTIAL not ok: {r:?}",
+            r.ended_at
+        );
+    } else {
+        let w = sim.wizards().into_iter().find(|w| w.id == me).unwrap();
+        assert!(r.ok && w.grounded, "{r:?}");
+    }
+}

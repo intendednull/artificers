@@ -281,6 +281,10 @@ fn num<T: std::str::FromStr>(
 
 /// `sp join …`; returns the exit code.
 pub fn main_join(args: &[String]) -> u8 {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return 0;
+    }
     let run = || -> Result<Client, String> {
         let (url, flags) = parse(args, &["--room", "--dir", "--token", "--bot", "--name"])?;
         let room = flag(&flags, "--room")
@@ -324,6 +328,10 @@ pub fn main_join(args: &[String]) -> u8 {
 
 /// `sp host …`; returns the exit code.
 pub fn main_host(args: &[String]) -> u8 {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return 0;
+    }
     let run = || -> Result<Client, String> {
         let (url, flags) = parse(
             args,
