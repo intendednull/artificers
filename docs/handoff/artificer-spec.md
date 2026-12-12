@@ -263,7 +263,8 @@ the glossary); crate, folder, branch and file names.
 | **SB-1** sim + content | one implementer | §2 validation and cooldowns, `Copies` clamp, direct caps, the six modules, the three books, §4 codec, the random-book test, goldens | after SB-0 |
 | **SB-2** agent + harness | one implementer | §6 | after SB-0, parallel |
 | **SB-3** ui + client | one implementer | §7: seven-slot dock and keys, 5+2 Spellcraft, both layouts, ids, suites, copy | after SB-0, parallel |
-| **SB-4** creative docs and tuning | Neon | `creative-design.md` and `ui-and-audio-spec.md` updates, tuning review of the built Ultimates | parallel; may continue after `Prof-1` starts |
+| **SB-4** creative docs and tuning | Neon | `creative-design.md` and `ui-and-audio-spec.md` updates, tuning review of the built Ultimates, and the six Tier 1 runes of §14 (data only) | parallel; may continue after `Prof-1` starts |
+| **SB-5** rune expansion, sim | one implementer | the Tier 2 primitives of §14, one `SIM_VERSION` bump | after SB-1; before `Replay-1`, with the other sim-shape units |
 
 Then `content/frozen_ids.ron` (the contract commit of `Prof-1`'s pure part), then `Prof-1`.
 `Prof-1` depends on SB-0 and on SB-1's codec, not on SB-4.
@@ -363,3 +364,77 @@ Spellcraft the Artificer hammers the current item on an anvil.
 
 Unit (later): the wrapper format, template sprites, the painter and anvil scene, dock icons, the
 looks blob in a room, gallery thumbnails.
+
+## 14. Rune expansion (`SB-4` Tier 1, `SB-5` Tier 2)
+
+Proposed by Neon, vetted by Fable against `crates/sim/src/sim/spell.rs`, locked by the lead
+(2026-12-12). Indices 0..=25 and units `SB-0` to `SB-3` are untouched. Module indices are
+append-only and frozen once shipped.
+
+### 14.1 Tier 1: six runes, data only (`SB-4`)
+
+Appended to `content/modules.ron` at 26..=31. No sim code; needs only the `Copies` clamp of 5
+from `SB-1`.
+
+| Index | Id | Kind | Pts | Definition |
+| :--- | :--- | :--- | :--- | :--- |
+| 26 | `short_fuse` | Trigger | 1 | `Timer(ticks: 30)` |
+| 27 | `rail_lens` | Modifier | 2 | `mods: [GravityPct(10), DamagePct(120)]` |
+| 28 | `twin_fork` | Modifier | 2 | `mods: [Copies(2), SpreadDeg(44), DamagePct(75), CellsPct(75)]` |
+| 29 | `float_rune` | Modifier | 1 | `mods: [GravityPct(0), Bounces(2)]` |
+| 30 | `abyssal_drill` | Delivery(Drill), `ultimate_only` | 4 | `stats: (damage: 14, range: 150)` |
+| 31 | `starburst_ring` | Modifier, `ultimate_only` | 4 | `mods: [Copies(5), SpreadDeg(288), DamagePct(60), CellsPct(70)]` |
+
+Facts from the sim that the copy and tooltips rely on:
+
+- **`SpreadDeg` is the total fan span, endpoints included.** Five copies over 288° sit at −144°,
+  −72°, 0°, +72° and +144°: an even ring in the air. On a ground impact the fan centres on the
+  surface normal, so the two outer copies go off at the impact point and three fly.
+- The direct-hit cap is split across copies (§2), so a ring's damage comes from blasts and cells.
+- `abyssal_drill` is longer than `tunnel_drill`, not wider or stronger: bore width and power are
+  code constants.
+- **Known until `SB-5`:** a `rail_lens` or `float_rune` shot fired at the sky does not return, so
+  the turn waits for the settle cap; and the aim arc draws one prong of `twin_fork`.
+
+### 14.2 Tier 2: sim primitives (`SB-5`)
+
+One unit, one `SIM_VERSION` bump, about 2.5–3 weeks (rough) with tests, previews, bots and
+goldens. Ids, points and tuning numbers are Neon's; the names below are working names. The new
+modules take the next free indices when the unit lands.
+
+| Primitive | Kind | Rule |
+| :--- | :--- | :--- |
+| `Behaviour::PhaseStep { distance }` | Modifier, 2 pts | Scan the aim line up to `distance` (48 px); stop at the first indestructible cell or the map edge; spawn at the farthest free cell before that. Never spawns inside terrain. All copies fan from the shifted point. Pure, so the preview and the Tactical bot use the same code |
+| `Behaviour::Boomerang` | Modifier, 2 pts | A constant pull back along the launch direction. Not a pull toward the launch point, which can orbit until the body's lifetime and stall the turn |
+| `DeliveryKind::Transmute` | Delivery, `ultimate_only`, 4 pts | On impact, one pass over a disc of about 20 px radius turns convertible cells into the bound material. Convertible is decided by data (not indestructible; solid, powder or liquid); never fills Air; no material names in `sim`. `param: Material([Gunpowder, Oil, Acid, Ice, Slime, HexOoze, Brimstone])` |
+| `Behaviour::ShedEcho` | Modifier, `ultimate_only`, 4 pts | Every 15 ticks the body drops a reduced copy of its delivery straight down, at most 3 per body. **Only the middle copy sheds.** An echo has no trigger and does not shed |
+| `Behaviour::Vortex { radius, strength }` | Modifier, `ultimate_only`, 4 pts | Every tick the carrier is alive it pulls Artificers and other bodies in reach. Pulls are computed from one snapshot in id order. A `timed_fuse` gives the lingering pull with no extra state. **Cells are not pulled** in this version |
+| `TriggerKind::OnBounce` | Trigger, 2 pts | Below |
+
+**`OnBounce`:**
+
+1. Fires the payload on each of the body's first 3 bounces. A per-body counter enforces the cap,
+   because bounces off bouncy surfaces are free and unlimited.
+2. A body that never bounced fires once on its final impact, like `on_impact`. A body that
+   already fired only detonates.
+3. The payload leaves along the surface normal at trigger power, the `on_impact` direction rule.
+4. On Drill, Arc and Brush it behaves as `on_impact`.
+5. Every copy fires. Worst case in five modules: 5 × 3 × 5 = 75 payload bodies and 5 carriers,
+   under the 256 limit and only reachable in an Ultimate; a standard slot reaches 27. No extra
+   `Copies` rule (Neon, locked).
+
+**Also in `SB-5`:**
+
+- **Sky exit:** a low-gravity body well above the top edge and still rising is removed.
+- **Preview of even fans:** the aim arc draws both prongs of a two-copy fan.
+
+**Dropped:** an `OnExpire` trigger. `on_impact` already fires at the end of a Drill, Arc or
+Brush, when a bouncing body's bounces are spent, and at the body's lifetime.
+
+**Deferred:** cell pull for Vortex; always-cast slots; passive talismans.
+
+**Rejected for this game (Neon):** mana, cast delay and recharge, deck wrapping, shuffle,
+unbounded recursion, hidden stats.
+
+Each new primitive needs: the random-book fuzz and INV-12 extended to it, an observation name,
+a preview that matches the cast, and a fixture.

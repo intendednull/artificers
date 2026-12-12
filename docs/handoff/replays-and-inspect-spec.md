@@ -196,8 +196,8 @@ A replay is tied to `sim_id` (sim version and content hash).
 | **Replay-4** | desktop video clips | 1 week, optional |
 
 Placement: `Inspect-1` after `Lives-1` (cast numbers) and `SB-3`. `Replay-1` after `Prof-1` (the
-IndexedDB adapter), `Lives` and `Seats-1`, so the first saved replays are not wiped by sim
-changes already planned.
+IndexedDB adapter), `Lives`, `Seats-1` and `SB-5` (artificer-spec §14), so the first saved
+replays are not wiped by sim changes already planned.
 
 ## 13. Unverified
 
