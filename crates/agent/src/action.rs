@@ -5,7 +5,7 @@
 //! ```json
 //! {"steps": [
 //!   {"move_to": {"x": 140, "y": 198, "max_ticks": 240}},
-//!   {"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "overcast": false, "retreat": "flee"}}
+//!   {"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "retreat": "flee"}}
 //! ]}
 //! ```
 //!
@@ -23,8 +23,6 @@ use crate::MatchInfo;
 pub const MAX_STEPS: usize = 16;
 /// Longest single movement or wait, in ticks (the default `Action` phase is 1 200).
 pub const MAX_STEP_TICKS: u16 = 1_800;
-/// Overcast may be at most this far short of mana (sim, CD §3.2).
-pub const OVERCAST_MAX_SHORT: u16 = 20;
 
 /// A horizontal direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,7 +90,6 @@ pub enum Step {
         wand: u8,
         aim: i32,
         power: u8,
-        overcast: bool,
         retreat: Retreat,
         /// Skip the cast (and pass) when an earlier movement step this turn did not arrive
         /// (blocked, partial, refused a drop, ran out of time). JSON default `true`.
@@ -189,8 +186,6 @@ enum StepJson {
         wand: i64,
         aim_deg: f64,
         power: f64,
-        #[serde(default)]
-        overcast: bool,
         #[serde(default)]
         retreat: Retreat,
         #[serde(default = "yes")]
@@ -306,7 +301,6 @@ impl TurnPlan {
                     wand,
                     aim_deg,
                     power,
-                    overcast,
                     retreat,
                     only_if_arrived,
                     allow_self_blast,
@@ -318,7 +312,6 @@ impl TurnPlan {
                         wand: (wand - 1) as u8, // checked above
                         aim: decideg(i, aim_deg)?,
                         power: percent(i, power)?,
-                        overcast,
                         retreat,
                         only_if_arrived,
                         allow_self_blast,
@@ -365,7 +358,6 @@ impl TurnPlan {
                     wand,
                     aim,
                     power,
-                    overcast,
                     retreat,
                     only_if_arrived,
                     allow_self_blast,
@@ -373,7 +365,6 @@ impl TurnPlan {
                     wand: i64::from(wand) + 1,
                     aim_deg: f64::from(aim) / 10.0,
                     power: f64::from(power) / 100.0,
-                    overcast,
                     retreat,
                     only_if_arrived,
                     allow_self_blast,
@@ -423,7 +414,7 @@ impl TurnPlan {
     }
 
     /// Game-state rules for `wizard` now: it is its `Action` phase, and every cast and swift
-    /// would be accepted (cooldown, mana, overcast) given its current mana.
+    /// would be accepted (cooldown).
     pub fn check(&self, sim: &Sim, info: &MatchInfo, wizard: WizardId) -> Result<(), ActionError> {
         self.check_shape()?;
         let t = sim.turn();
@@ -450,8 +441,8 @@ impl TurnPlan {
                         format!("move_to ({x}, {y}) is off the {w}×{h} map"),
                     ));
                 }
-                Step::Cast { wand, overcast, .. } => {
-                    check_cast(sim, info, wizard, wand, overcast).map_err(|m| err(Some(i), m))?;
+                Step::Cast { wand, .. } => {
+                    check_cast(sim, info, wizard, wand).map_err(|m| err(Some(i), m))?;
                 }
                 Step::Swift { .. } => {
                     check_swift(sim, info, wizard).map_err(|m| err(Some(i), m))?;
@@ -465,13 +456,7 @@ impl TurnPlan {
 
 /// Would the sim accept a cast of `wand` (0-based) by `wizard` now? Mirrors the sim's checks in
 /// order; the message is phrased for an agent.
-pub fn check_cast(
-    sim: &Sim,
-    info: &MatchInfo,
-    wizard: WizardId,
-    wand: u8,
-    overcast: bool,
-) -> Result<(), String> {
+pub fn check_cast(sim: &Sim, info: &MatchInfo, wizard: WizardId, wand: u8) -> Result<(), String> {
     let w = sim
         .wizards()
         .into_iter()
@@ -486,9 +471,9 @@ pub fn check_cast(
         .unwrap_or(&sim.tables().default_spellbook);
     let costs = validate_spellbook(sim.tables(), book)
         .map_err(|_| "your spellbook is invalid; no wand can be cast".to_string())?;
-    let Some(cost) = costs.get(usize::from(wand)) else {
+    if costs.get(usize::from(wand)).is_none() {
         return Err(format!("wand {} does not exist (1..=4)", wand + 1));
-    };
+    }
     if crate::aim::ShotParams::of_wand(sim.tables(), &book.wands[usize::from(wand)].0).is_none() {
         return Err(format!("wand {} has no delivery module", wand + 1));
     }
@@ -498,25 +483,6 @@ pub fn check_cast(
             "wand {} is on cooldown for {cd} more turn{}",
             wand + 1,
             if cd == 1 { "" } else { "s" }
-        ));
-    }
-    let short = cost.mana.saturating_sub(u16::from(w.mana));
-    if short > 0 && !overcast {
-        return Err(format!(
-            "wand {} costs {} mana and you have {}; set overcast: true to cast {short} short \
-             (10 damage, Burning, ±15° wobble; at most {OVERCAST_MAX_SHORT} short)",
-            wand + 1,
-            cost.mana,
-            w.mana
-        ));
-    }
-    if short > OVERCAST_MAX_SHORT {
-        return Err(format!(
-            "wand {} costs {} mana and you have {}: {short} short, overcast allows at most \
-             {OVERCAST_MAX_SHORT}",
-            wand + 1,
-            cost.mana,
-            w.mana
         ));
     }
     if sim.bodies().len() >= 256 {
@@ -585,8 +551,8 @@ pub fn swift_name(sim: &Sim, info: &MatchInfo, wizard: WizardId) -> String {
 }
 
 /// Would the swift utility be worth sending? Checks what the observation knows (used this turn,
-/// cooldown, mana). The sim may still refuse it (A2 refuses every swift until A3).
-pub fn check_swift(sim: &Sim, info: &MatchInfo, wizard: WizardId) -> Result<(), String> {
+/// cooldown).
+pub fn check_swift(sim: &Sim, _info: &MatchInfo, wizard: WizardId) -> Result<(), String> {
     let w = sim
         .wizards()
         .into_iter()
@@ -601,18 +567,6 @@ pub fn check_swift(sim: &Sim, info: &MatchInfo, wizard: WizardId) -> Result<(), 
             w.swift_cooldown
         ));
     }
-    let book = w
-        .seat
-        .and_then(|s| info.book(s))
-        .unwrap_or(&sim.tables().default_spellbook);
-    if let Some(u) = sim.tables().utilities.get(usize::from(book.swift.0))
-        && u.mana > w.mana
-    {
-        return Err(format!(
-            "the swift utility costs {} mana and you have {}",
-            u.mana, w.mana
-        ));
-    }
     Ok(())
 }
 
@@ -623,7 +577,6 @@ pub fn reject_text(r: RejectReason) -> String {
         RejectReason::BadWand => "that wand cannot be cast".into(),
         RejectReason::BadPower => "power out of range".into(),
         RejectReason::OnCooldown { turns } => format!("on cooldown for {turns} more turn(s)"),
-        RejectReason::NotEnoughMana { short_by } => format!("not enough mana ({short_by} short)"),
         RejectReason::SwiftAlreadyUsed => "swift already used this turn".into(),
         RejectReason::CannotCast => "cannot cast now".into(),
         RejectReason::NotSandbox => "sandbox tools only work in the Alchemy Lab".into(),
@@ -641,7 +594,7 @@ mod tests {
             r#"{"steps": [
               {"move_to": {"x": 140, "y": 198, "max_ticks": 240}},
               {"swift": {"aim_deg": 15.0, "power": 0.8}},
-              {"cast": {"wand": 2, "aim_deg": 38.04, "power": 0.755, "overcast": false, "retreat": "flee"}}
+              {"cast": {"wand": 2, "aim_deg": 38.04, "power": 0.755, "retreat": "flee"}}
             ]}"#,
         )
         .unwrap();
@@ -651,7 +604,6 @@ mod tests {
                 wand: 1,
                 aim: 380,
                 power: 76,
-                overcast: false,
                 retreat: Retreat::Flee,
                 only_if_arrived: true,
                 allow_self_blast: false,

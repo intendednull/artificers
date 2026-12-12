@@ -21,11 +21,13 @@ chaos, `settled`, the next `to act`. A swift line names the utility and what it 
 and power are in your step report. A drop of more than 70 px with no damage line says why (hover
 thrust or liquid on the way breaks a fall).
 
-**Economy:** mana 100 max, +25 at your turn start (+10 more if you passed). Mana above 100 is
-lost: passing at the cap wastes the income. Each wand costs mana and may have a cooldown in
-turns. **Overcast:** up to 20 mana short you may cast with `"overcast": true`: mana → 0, 10
-self-damage, Burning, ±15° aim wobble. Hover fuel refills to 100 every turn (+30 burst in
-Retreat); a full gauge is about 2 s of thrust.
+**Economy:** pure per-wand cooldowns (no mana, no Overcast). A wand's cooldown in turns comes
+from its complexity points (`1–4 → 0`, `5–6 → 1`, `7–8 → 2`, `9–10 → 3`); every valid spellbook
+has at least one 0-cooldown wand, so you always have a ready shot. In the observation each wand
+lists `cooldown` (turns it rests after casting), `cd` (turns left now) and `ready`. The swift
+utility is once per turn and has its own cooldown. Cooldowns tick down by 1 at the end of your own
+turn (except the wand you just cast). Hover fuel refills to 100 every turn (+30 burst in Retreat);
+a full gauge is about 2 s of thrust.
 
 **Aiming:** a shot leaves at the wand's `speed` × `power` px/tick (`power` 0–1). Lobbed shots
 fall at `g_px_per_tick2` (in the observation; about 0.19 px/tick² at normal gravity) × the wand's
@@ -70,7 +72,7 @@ pass. Steps:
   below the target; wedged under a ceiling, it backs off and climbs over)
 - `{"wait": {"ticks": 30}}`
 - `{"swift": {"aim_deg": 45, "power": 0.6}}` (the utility spell; does not end the turn)
-- `{"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "overcast": false, "retreat": "flee"}}`
+- `{"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "retreat": "flee"}}`
   — `retreat`: `flee` (away from the shot), `left`, `right`, `hover_left`, `hover_right`,
   `stay`, or `{"to": [x, y]}`. Walking and hovering retreats go at most **72 px** across and hover
   at most 24 px up (a short hop, not a trip across the map). `{"to": [x, y]}` goes to that point
@@ -90,7 +92,7 @@ out, stopped short) or `FAILED`, with the reason, where it ended and how far it 
 
 Examples: `{"steps":[{"cast":{"wand":1,"aim_deg":30,"power":0.8}}]}` — fire now.
 `{"steps":[{"walk":{"dir":"right","px":30}},{"cast":{"wand":3,"aim_deg":150,"power":0.6,"retreat":"left"}}]}`
-— step forward, lob left, then run left. An illegal plan (cooldown, mana, wrong turn) is
+— step forward, lob left, then run left. An illegal plan (cooldown, wrong turn) is
 rejected with a reason and nothing happens; fix it and send again.
 
 If you only write plan files (no shell), the coordinator runs `observe --driver file` and you

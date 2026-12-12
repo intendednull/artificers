@@ -3,10 +3,10 @@
 //! the one input path (tech §5.1). Deterministic given the match seed: all noise comes from
 //! `sim::rng::rng(seed, turn, wizard, ..)`.
 //!
-//! - **Easy:** a random affordable wand, the angle/power whose previewed impact (`Sim::preview_shot`)
+//! - **Easy:** a random ready wand, the angle/power whose previewed impact (`Sim::preview_shot`)
 //!   lands closest to the nearest enemy but not within 40 px of itself, then ±6° and ±12 % of
 //!   noise. Flees after casting.
-//! - **Tactical:** every affordable wand × 46 angles × 6 powers through `Sim::preview_shot`,
+//! - **Tactical:** every ready wand × 46 angles × 6 powers through `Sim::preview_shot`,
 //!   scored by estimated hit and blast damage (the wand's largest blast, payloads included) to
 //!   enemies minus twice the damage to itself (and allies); each wand's best shot and the next
 //!   best overall (six in all) are replayed on a cloned
@@ -123,7 +123,6 @@ impl Bot {
                     wand: c.wand,
                     aim: c.aim,
                     power: c.power,
-                    overcast: false,
                     retreat: Retreat::Flee,
                     only_if_arrived: false,
                     allow_self_blast: true,
@@ -182,7 +181,7 @@ fn landing(end: Option<PreviewImpact>) -> Option<sim::Px> {
         .map(|i| i.at)
 }
 
-/// Every affordable wand × a grid of angles and powers, scored by the heuristic.
+/// Every ready wand × a grid of angles and powers, scored by the heuristic.
 fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Vec<Candidate> {
     let foes = enemies(sim, me);
     let Some(target) = foes
@@ -215,7 +214,7 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Ve
     };
     let mut out = Vec::new();
     for wand in 0..4u8 {
-        if check_cast(sim, info, me.id, wand, false).is_err() {
+        if check_cast(sim, info, me.id, wand).is_err() {
             continue;
         }
         let Some(shot) = ShotParams::of_wand(sim.tables(), &book.wands[usize::from(wand)].0) else {
@@ -332,7 +331,6 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> (
             wand: c.wand,
             aim: c.aim,
             power: c.power,
-            overcast: false,
             retreat: Retreat::Flee,
             only_if_arrived: false,
             allow_self_blast: true,
@@ -423,7 +421,6 @@ fn reposition(
         wand: c.wand,
         aim: c.aim,
         power: c.power,
-        overcast: false,
         retreat: Retreat::Flee,
         only_if_arrived: true,
         allow_self_blast: true,

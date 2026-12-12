@@ -69,7 +69,6 @@ fn damage_label(
         DamageCause::Tide => "lava tide".into(),
         DamageCause::Fall => "fall".into(),
         DamageCause::Slam => "slammed into a wall".into(),
-        DamageCause::Backfire => "overcast backfire".into(),
     };
     format!("{kind:?} ({why})")
 }
@@ -248,15 +247,13 @@ impl EventLog {
                 wand,
                 aim,
                 power,
-                overcast,
             } => {
                 self.line(format!(
-                    "T{t} {} cast wand {} at {:.1}° power {}%{}",
+                    "T{t} {} cast wand {} at {:.1}° power {}%",
                     wizard_label(wizard),
                     wand + 1,
                     f64::from(decideg_from_angle(aim)) / 10.0,
-                    power,
-                    if overcast { " (overcast)" } else { "" }
+                    power
                 ));
             }
             SimEvent::SwiftCast { wizard, utility } => {
@@ -580,7 +577,6 @@ mod tests {
                     wand: 0,
                     aim: 0,
                     power: 100,
-                    overcast: false,
                 },
                 SimEvent::Damage {
                     wizard: WizardId(1),
@@ -607,7 +603,6 @@ mod tests {
                     wand: 0,
                     aim: 16_384,
                     power: 100,
-                    overcast: false,
                 },
                 SimEvent::Impact {
                     body: BodyId(2),
@@ -625,7 +620,6 @@ mod tests {
                     wand: 0,
                     aim: 8_192,
                     power: 100,
-                    overcast: false,
                 },
                 SimEvent::Impact {
                     body: BodyId(3),

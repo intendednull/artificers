@@ -377,7 +377,6 @@ impl Controller {
                     wand,
                     aim: dd,
                     power,
-                    overcast,
                     retreat,
                     only_if_arrived,
                     allow_self_blast,
@@ -400,7 +399,7 @@ impl Controller {
                         }
                         _ => Ok(()),
                     };
-                    match guard.and_then(|()| check_cast(sim, info, wizard, wand, overcast)) {
+                    match guard.and_then(|()| check_cast(sim, info, wizard, wand)) {
                         Ok(()) => {
                             // QA2 N8 & QA3 R3: snap a mid-air target to the footing below it, and
                             // a target buried inside solid terrain to the surface above it first.
