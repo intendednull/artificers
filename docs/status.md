@@ -51,8 +51,10 @@ PM-maintained. Newest state at the top of each section.
      Community Gallery (critical security review).
      **Codec-1** (small unit, after SB-0..SB-3, alongside Prof-1's pure half, before its storage half): skin and map
      item bytes become versioned `content` codecs (today `ui::docs::{SkinDoc, LevelDoc}::to_bytes()` are interim,
-     unversioned); the UI switches to them. Skin model (SkinDoc 4 layers + 1 colour vs `content::Skin` 16-colour
-     palette) is Neon's call via Fable. Specs: `docs/handoff/artificer-spec.md` and profiles-spec §10 (ed34fbf).
+     unversioned); the UI switches to them. **Skin model (Neon final): the Wardrobe's curated 24-colour palette + 7
+     custom RGB slots**, `[SKIN_FORMAT = 2] ++ postcard{layers, custom, epitaph}` in `content::skin`; palette indices
+     join `frozen_ids.ron`. Maps stored/shared as `LevelData::to_blob()`. Share codes `bss2`/`bsl2` (old refused).
+     **Codec-1 bumps PROTO_VERSION** because the skin blob travels in rooms. Specs: `docs/handoff/artificer-spec.md` and profiles-spec §10 (ed34fbf).
      Budgets: standard spells ≤ 35 total, each Ultimate ≤ 20, no whole-book cap. PM
      decisions: `BUNDLE` flag reserved in format 1; format code lives in `content::profile` (relay will depend on
      `content` from Share-3).
