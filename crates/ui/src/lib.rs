@@ -74,7 +74,7 @@ pub enum Scope {
 }
 
 /// Minimum size of an actionable node in compact touch layout, CSS px (mobile spec §2.1; UI-8).
-pub const MIN_TOUCH_TARGET_PX: u32 = 44;
+pub const MIN_TOUCH_TARGET: u32 = 44;
 
 /// One visible node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
