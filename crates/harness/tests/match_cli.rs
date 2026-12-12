@@ -330,7 +330,7 @@ fn event_lines_are_causal_and_complete() {
         "act",
         d,
         "--plan",
-        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":150,"power":1.0,"retreat":"right"}}]"#,
+        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":170,"power":1.0,"retreat":"right"}}]"#,
     ]);
     assert_eq!(code, 0, "{out}");
     let at = |needle: &str| {
