@@ -175,20 +175,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (e2e) {
   const { runE2e } = await import('./relay-e2e.mjs');
-  const code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
-  ws.close();
-  proc.kill();
-  server.close();
-  stopRelay();
+  let code = 1;
+  try {
+    code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+  } finally {
+    ws.close();
+    proc.kill();
+    server.close();
+    stopRelay();
+  }
   process.exit(code);
 }
 if (p2p) {
   const { runP2pE2e } = await import('./p2p-e2e.mjs');
-  const code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
-  ws.close();
-  proc.kill();
-  server.close();
-  stopRelay();
+  let code = 1;
+  try {
+    code = await runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+  } finally {
+    ws.close();
+    proc.kill();
+    server.close();
+    stopRelay();
+  }
   process.exit(code);
 }
 
