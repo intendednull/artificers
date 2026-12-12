@@ -29,6 +29,12 @@ PM-maintained. Newest state at the top of each section.
      evidence to the lead so the Concierge can retire `brimstroke` (**never destroy it here**; stop using its
      token after the switch). The code/UI/docs rename (`Brimstroke` → `Runebreak`, `.runebreak` profile files,
      `runebreak.*` storage keys incl. CLIP's seat key, `brimstroke-relay` image names) folds into **SB-0/SB-3**.
+     **Names (Fable, PM-confirmed):** `rb` prefix family (`rbb2.` spellbook, `rbs2.` skin, `rbl1.` map, `rbp1-` P2P,
+     `rbk1-` sync key, magic `RBPF`, `.runebreak`); keys `runebreak.{device,sync,seat}.v1`, IndexedDB `runebreak`,
+     hash domain `"runebreak-profile-v1"`; bridge/DOM ids renamed in Pass B; all `bs*` codes refused.
+     **Open (lead/Concierge):** browser storage is per origin, so before Prof-1 deploys the old origin should
+     redirect (path + query kept; fragments survive) to runebreak.fly.dev. That needs one more deploy to the
+     `brimstroke` app (a redirect-only relay mode) or another redirect mechanism: **needs the operator's go**.
   2. **Artificer 5+2 spellbook refactor (operator, 2026-12-12), lands right before Prof-1:** drop "wand" everywhere;
      the class is the **Artificer**, players **craft** spells in a **spellbook** of **5 standard + 2 Ultimate** spell
      slots (was 4 wands). **Fable's contract spec accepted** (→ `docs/handoff/artificer-spec.md`; Neon reconciling the
