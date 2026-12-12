@@ -287,9 +287,14 @@
   {
    "expect": {
     "absent": [
-     "badge.lobby.map_syncing"
+     "badge.lobby.map_syncing",
+     "select.lobby.turn_timer"
     ]
    }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_rules"
   },
   {
    "do": "select",

@@ -276,7 +276,8 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 | `btn.lobby.copy_llm_token.<idx>` | Button | "Copy Token": copies the full claim token, toast `toast.lobby.copied` "Claim token copied"; an external `sp join --token` client takes the seat with it | Clipboard denied → selects the token text |
 | `btn.lobby.add_bot` | Button (Host) | Adds an AI / LLM Bot opponent to next empty slot (cycles `Easy Bot` / `Tactical Bot` / `LLM Harness Slot`) | Disabled when lobby at max capacity (`6` wizards) |
 | `select.lobby.map` | Select (Host) | Chooses from 6 Starter Arenas or user's saved `World Canvas` maps (renders live thumbnail preview!) | Custom map automatically broadcasts compressed map payload to peers; shows `badge.lobby.map_syncing` until all peers confirm |
-| `select.lobby.turn_timer` | Select (Host) | `15s` / `20s (Default)` / `30s` / `Unlimited` | — |
+| `btn.lobby.toggle_rules` | Toggle | Expands/collapses the `Match Rules` drawer (collapsed by default with live 1-line summary, e.g. `20s turn · 3s retreat · Lava Tide Rd 8`); reveals `turn_timer`, `retreat_timer`, `sudden_death`, and `sd_round` when selected | — |
+| `select.lobby.turn_timer` | Select (Host) | `15s` / `20s (Default)` / `30s` / `Unlimited` (inside `Match Rules` drawer) | — |
 | `select.lobby.retreat_timer` | Select (Host) | `2s` / `3s (Default)` / `4s` / `5s` | — |
 | `select.lobby.llm_think` | Select | "LLM Think Time", shown when the lobby has an LLM Harness Slot: `45s`, `120s (Default)`, `300s`, `600s` (another value reads `<n>s`); host edits, guests read-only. Think allowance of LLM Harness seats (`LobbyOp::SetLlmThink`) | — |
 | `select.lobby.sudden_death` | Select (Host) | `Rising Lava Tide` / `Alchemical Storm` / `Ceiling Collapse` / `Arcane Meltdown` / `Off` | — |

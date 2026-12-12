@@ -87,6 +87,23 @@ pub enum RoomKind {
     Local,
 }
 
+/// Compact 1-line summary of the collapsible `Match Rules` drawer (U2).
+fn rules_summary(c: &sim::MatchConfig) -> String {
+    let turn = match c.phase_ticks.action {
+        Some(t) => format!("{}s turn", t / sim::TICKS_PER_SECOND),
+        None => "Unlimited turn".to_owned(),
+    };
+    let retreat = format!("{}s retreat", c.phase_ticks.retreat / sim::TICKS_PER_SECOND);
+    let sd = match c.sudden_death.calamity {
+        Some(Calamity::LavaTide) => format!("Lava Tide Rd {}", c.sudden_death.start_round),
+        Some(Calamity::AlchemicalStorm) => format!("Storm Rd {}", c.sudden_death.start_round),
+        Some(Calamity::CeilingCollapse) => format!("Collapse Rd {}", c.sudden_death.start_round),
+        Some(Calamity::ArcaneMeltdown) => format!("Meltdown Rd {}", c.sudden_death.start_round),
+        None => "Sudden Death Off".to_owned(),
+    };
+    format!("{turn} · {retreat} · {sd}")
+}
+
 /// The room the local client sits in.
 #[derive(Clone, Debug)]
 pub struct RoomState {
@@ -98,6 +115,8 @@ pub struct RoomState {
     pub map_name: String,
     /// Quick Duel: rematch restarts locally.
     pub quick: bool,
+    /// Whether the `Match Rules` collapsible drawer is expanded (default collapsed).
+    pub rules_open: bool,
     bot_cycle: u8,
     /// (Admin) claim tokens of LLM Harness Slot seats, as last announced by the room.
     pub(super) claim_tokens: Vec<(SeatId, String)>,
@@ -536,6 +555,7 @@ impl UiModel {
             net: None,
             map_name,
             quick,
+            rules_open: false,
             bot_cycle: 0,
             claim_tokens: Vec::new(),
         });
@@ -717,6 +737,12 @@ impl UiModel {
                     self.open_wardrobe(Screen::LobbyRoom)
                 });
                 out
+            }
+            "btn.lobby.toggle_rules" => {
+                if let Some(r) = &mut self.room {
+                    r.rules_open = !r.rules_open;
+                }
+                Vec::new()
             }
             "btn.lobby.toggle_ready" => vec![UiEffect::Lobby(LobbyOp::SetReady(!my_ready))],
             "btn.lobby.start_match" => {
@@ -905,18 +931,6 @@ impl UiModel {
                 UiNode::new(Role::Badge, "Map syncing to peers…"),
             );
         }
-        v.put(
-            ids::SELECT_LOBBY_TURN_TIMER,
-            UiNode::new(Role::Select, "Turn Timer")
-                .on(admin)
-                .val(opt(TURN_TIMERS, pos_t as u8)),
-        );
-        v.put(
-            ids::SELECT_LOBBY_RETREAT_TIMER,
-            UiNode::new(Role::Select, "Retreat Timer")
-                .on(admin)
-                .val(opt(RETREAT_TIMERS, pos_r as u8)),
-        );
         if seats
             .iter()
             .any(|s| s.kind == SeatKind::Bot(BotKind::LlmHarness))
@@ -929,17 +943,37 @@ impl UiModel {
             );
         }
         v.put(
-            ids::SELECT_LOBBY_SUDDEN_DEATH,
-            UiNode::new(Role::Select, "Sudden Death")
-                .on(admin)
-                .val(opt(SUDDEN_DEATH, pos_sd as u8)),
+            ids::BTN_LOBBY_TOGGLE_RULES,
+            UiNode::new(Role::Toggle, "Match Rules")
+                .sel(r.rules_open)
+                .val(rules_summary(c)),
         );
-        v.put(
-            ids::SELECT_LOBBY_SD_ROUND,
-            UiNode::new(Role::Select, "Sudden Death Round")
-                .on(admin && c.sudden_death.calamity.is_some())
-                .val(opt(SD_ROUNDS, pos_sr as u8)),
-        );
+        if r.rules_open {
+            v.put(
+                ids::SELECT_LOBBY_TURN_TIMER,
+                UiNode::new(Role::Select, "Turn Timer")
+                    .on(admin)
+                    .val(opt(TURN_TIMERS, pos_t as u8)),
+            );
+            v.put(
+                ids::SELECT_LOBBY_RETREAT_TIMER,
+                UiNode::new(Role::Select, "Retreat Timer")
+                    .on(admin)
+                    .val(opt(RETREAT_TIMERS, pos_r as u8)),
+            );
+            v.put(
+                ids::SELECT_LOBBY_SUDDEN_DEATH,
+                UiNode::new(Role::Select, "Sudden Death")
+                    .on(admin)
+                    .val(opt(SUDDEN_DEATH, pos_sd as u8)),
+            );
+            v.put(
+                ids::SELECT_LOBBY_SD_ROUND,
+                UiNode::new(Role::Select, "Sudden Death Round")
+                    .on(admin && c.sudden_death.calamity.is_some())
+                    .val(opt(SD_ROUNDS, pos_sr as u8)),
+            );
+        }
         v.put(
             ids::BTN_LOBBY_OPEN_FORGE,
             UiNode::new(Role::Button, "Edit Spellbook"),
@@ -1258,6 +1292,66 @@ mod tests {
         assert_eq!(
             s.nodes[&crate::ids::BTN_LOBBY_TEAM.at(1).unwrap()].label,
             "Hecate"
+        );
+    }
+
+    #[test]
+    fn match_rules_drawer_starts_collapsed_and_toggles() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let lobby = LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats: vec![LobbySeat {
+                name: "Morgana".into(),
+                kind: SeatKind::Human,
+                team: sim::TeamId(0),
+                ready: false,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(ConnId(1)),
+                level_ack: LevelAck::Ok,
+            }],
+            started: false,
+        };
+        let mut m = UiModel::new(cat, 1);
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+        let s = m.view();
+        let toggle = &s.nodes[&crate::ids::BTN_LOBBY_TOGGLE_RULES.id()];
+        assert!(!toggle.selected);
+        assert_eq!(
+            toggle.value.as_deref(),
+            Some("20s turn · 3s retreat · Lava Tide Rd 8")
+        );
+        assert!(
+            !s.nodes
+                .contains_key(&crate::ids::SELECT_LOBBY_TURN_TIMER.id())
+        );
+
+        let _ = m.update(UiAction::Click(crate::ids::BTN_LOBBY_TOGGLE_RULES.id()));
+        let s = m.view();
+        assert!(s.nodes[&crate::ids::BTN_LOBBY_TOGGLE_RULES.id()].selected);
+        assert!(
+            s.nodes
+                .contains_key(&crate::ids::SELECT_LOBBY_TURN_TIMER.id())
+        );
+        assert!(
+            s.nodes
+                .contains_key(&crate::ids::SELECT_LOBBY_RETREAT_TIMER.id())
+        );
+        assert!(
+            s.nodes
+                .contains_key(&crate::ids::SELECT_LOBBY_SUDDEN_DEATH.id())
+        );
+        assert!(
+            s.nodes
+                .contains_key(&crate::ids::SELECT_LOBBY_SD_ROUND.id())
         );
     }
 }

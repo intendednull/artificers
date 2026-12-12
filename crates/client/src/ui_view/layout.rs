@@ -141,9 +141,10 @@ const LOBBY: ScreenLayout = ScreenLayout {
         g("btn.lobby.copy_llm_token.", "players"),
         p("btn.lobby.add_bot", "players"),
         p("select.lobby.map", "settings"),
+        p("select.lobby.llm_think", "settings"),
+        p("btn.lobby.toggle_rules", "settings"),
         p("select.lobby.turn_timer", "settings"),
         p("select.lobby.retreat_timer", "settings"),
-        p("select.lobby.llm_think", "settings"),
         p("select.lobby.sudden_death", "settings"),
         p("select.lobby.sd_round", "settings"),
         p("btn.lobby.open_forge", "bottom"),
@@ -254,8 +255,9 @@ const WARDROBE: ScreenLayout = ScreenLayout {
 /// Nodes kept in the QA snapshot for agents and walk suites but not drawn: players read the
 /// same fact from a friendlier widget (`hud.retreat.remaining_ms` → the "Retreat 2.8s" bar,
 /// `hud.world.aim_arc` / `hud.aim.*` → the world-space aim arc, `hud.selected_wand` → the
-/// brass-highlighted wand button in the dock).
+/// brass-highlighted wand button in the dock, `hud.dock.wands` → the wand cards themselves).
 pub const QA_ONLY: &[&str] = &[
+    "hud.dock.wands",
     "hud.retreat.remaining_ms",
     "hud.world.aim_arc",
     "hud.aim.angle",
