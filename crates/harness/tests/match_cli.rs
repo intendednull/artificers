@@ -473,9 +473,10 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Cast wand 4 (Napalm Brush: Oil brush + timed spark_bolt) down at our feet so W1 catches
-    // Burning before the turn settles, then observe start-of-turn Burn damage ordering on round 2.
-    let ignite = r#"{"steps":[{"cast":{"wand":4,"aim_deg":270,"power":0.25,"retreat":"stay","allow_self_blast":true}}]}"#;
+    // Cast wand 4 (Napalm Brush: 3-way Oil brush + timed spark_bolt) across our deck and stay put
+    // so W1 catches Burning before the turn settles, then observe start-of-turn Burn ordering on
+    // round 2. (With Q4-5 BRUSH_START = 18 px, aiming 270° shoots below the thin wood deck.)
+    let ignite = r#"{"steps":[{"cast":{"wand":4,"aim_deg":15,"power":1.0,"retreat":"stay","allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", ignite]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
@@ -689,4 +690,235 @@ fn r8_host_and_join_help_exit_zero() {
             );
         }
     }
+}
+
+/// Q4-2: `blink_step` reports its real post-teleport destination and non-zero `moved` in both
+/// `preview --plan` and `act`, flags a blocked blink clearly, and applies the airborne fall
+/// warning to the post-blink destination.
+#[test]
+fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
+    let dir = tmp("q4-2-blink");
+    let d = dir.to_str().unwrap();
+    let (code, out) = sp(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "gallows_bridges",
+        "--seed",
+        "12",
+        "--seats",
+        "llm,pass",
+        "--books",
+        "volta,ignis",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    // 1. Blink straight up 75 px: destination is airborne > 60 px up (9 HP fall damage).
+    let up_plan = r#"{"steps":[{"swift":{"aim_deg":90.0,"power":1.0}},{"cast":{"wand":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
+    let (code, pv) = sp(&["match", "preview", d, "--plan", up_plan]);
+    assert_eq!(code, 0, "{pv}");
+    let swift_line = pv
+        .lines()
+        .find(|l| l.contains("1. swift ok: blink_step"))
+        .unwrap_or_else(|| panic!("missing swift line:\n{pv}"));
+    // W1 spawns at [142, 119]; blinking 90° power 100% moves up ~75 px to [142, 44], NOT [142, 119].
+    assert!(
+        !swift_line.contains("[142, 119]"),
+        "preview must report post-blink destination, not pre-blink: {swift_line}"
+    );
+    assert!(
+        pv.contains("WARNING:") && pv.contains("airborne") && pv.contains("fall damage"),
+        "preview must apply airborne fall warning to post-blink destination:\n{pv}"
+    );
+
+    // 2. Blink into solid ground straight down (270°): bonks and notes blocked.
+    let blocked_plan = r#"{"steps":[{"swift":{"aim_deg":270.0,"power":1.0}},{"cast":{"wand":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
+    let (code, pv_blocked) = sp(&["match", "preview", d, "--plan", blocked_plan]);
+    assert_eq!(code, 0, "{pv_blocked}");
+    assert!(
+        pv_blocked.contains("blocked: did not move"),
+        "blocked blink should explain it did not move:\n{pv_blocked}"
+    );
+
+    // 3. Execute a diagonal blink (45° power 80%) in `act`: `ended at` matches cast origin and
+    //    `moved` is non-zero.
+    let act_plan = r#"{"steps":[{"swift":{"aim_deg":45.0,"power":0.8}},{"cast":{"wand":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
+    let (code, act_out) = sp(&["match", "act", d, "--plan", act_plan]);
+    assert_eq!(code, 0, "{act_out}");
+    let swift_act = act_out
+        .lines()
+        .find(|l| l.contains("1. swift ok: blink_step"))
+        .unwrap_or_else(|| panic!("missing swift act line:\n{act_out}"));
+    let cast_act = act_out
+        .lines()
+        .find(|l| l.contains("2. cast ok"))
+        .unwrap_or_else(|| panic!("missing cast act line:\n{act_out}"));
+    assert!(
+        !swift_act.contains("moved [+0, +0]"),
+        "blink_step act report must show non-zero moved: {swift_act}"
+    );
+    let swift_end = swift_act
+        .split("ended at ")
+        .nth(1)
+        .unwrap()
+        .split(", moved")
+        .next()
+        .unwrap();
+    let cast_end = cast_act
+        .split("ended at ")
+        .nth(1)
+        .unwrap()
+        .split(", moved")
+        .next()
+        .unwrap();
+    assert_eq!(
+        swift_end, cast_end,
+        "swift ended_at must match cast origin:\n{swift_act}\n{cast_act}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Q4-3: `sp match preview` reports a rising `airburst` (Volta Wand 4 `Thunderhead`) as
+/// `airburst after N ticks at [x, y]` instead of `no impact within 120 ticks ... flies on`.
+#[test]
+fn q4_3_preview_reports_airburst_at_apex() {
+    let dir = tmp("q4-3-airburst");
+    let d = dir.to_str().unwrap();
+    let (code, out) = sp(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "gallows_bridges",
+        "--seed",
+        "12",
+        "--seats",
+        "llm,pass",
+        "--books",
+        "volta,ignis",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    // Volta wand 4 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
+    // aimed gently upward (8° power 50%) reaches apex in ~16 ticks well inside --ticks 120.
+    let (code, pv) = sp(&[
+        "match", "preview", d, "--wand", "4", "--aim", "8", "--power", "0.5", "--ticks", "120",
+    ]);
+    assert_eq!(code, 0, "{pv}");
+    assert!(
+        pv.contains("airburst after ") && pv.contains("ticks at ["),
+        "expected airburst line in preview:\n{pv}"
+    );
+    assert!(
+        !pv.contains("no impact within"),
+        "airburst must not claim 'no impact within':\n{pv}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Q4-4: `--detail brief` `YOUR OPTIONS` uses `cooldown <base> · READY` / `cooldown <base> · N turn(s) left`
+/// (never abbreviating base cooldown to `cd`) and stays within the 800-token budget.
+#[test]
+fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
+    let dir = tmp("q4-4-brief-cd");
+    let d = dir.to_str().unwrap();
+    let (code, out) = sp(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "gallows_bridges",
+        "--seed",
+        "12",
+        "--seats",
+        "llm,pass",
+        "--books",
+        "volta,ignis",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    // On turn 1, Volta's 3-CD wand 4 starts on cd 1 (Q4-1); use swift blink_step + cast wand 2
+    // (1 CD) so on turn 3 both swift (cd 2) and wand 2 (cd 1) are on cooldown!
+    let (code, obs1) = sp(&["match", "observe", d, "--detail", "brief"]);
+    assert_eq!(code, 0, "{obs1}");
+    let opts1 = obs1.split("YOUR OPTIONS").nth(1).expect("options block");
+    assert!(
+        opts1.contains("cooldown 3 · 1 turn left"),
+        "turn-1 heavy wand should print unambiguous cooldown:\n{opts1}"
+    );
+    assert!(
+        !opts1.contains(", cd "),
+        "brief options must never abbreviate base cooldown to 'cd':\n{opts1}"
+    );
+    assert!(
+        obs1.chars().count() / 4 <= 800,
+        "brief obs exceeded 800 tokens: {}",
+        obs1.chars().count() / 4
+    );
+    let plan = r#"{"steps":[{"swift":{"aim_deg":45,"power":0.5}},{"cast":{"wand":2,"aim_deg":30,"power":0.5,"retreat":"stay"}}]}"#;
+    assert_eq!(sp(&["match", "act", d, "--plan", plan]).0, 0);
+    let (code, obs2) = sp(&["match", "observe", d, "--detail", "brief"]);
+    assert_eq!(code, 0, "{obs2}");
+    let opts2 = obs2.split("YOUR OPTIONS").nth(1).expect("options block");
+    assert!(
+        opts2.contains("swift: blink_step, cooldown 2 · 2 turns left"),
+        "swift cooldown should be unambiguous:\n{opts2}"
+    );
+    assert!(
+        opts2.contains("cooldown 1 · 1 turn left"),
+        "wand 2 cooldown should be unambiguous:\n{opts2}"
+    );
+    assert!(
+        !opts2.contains(", cd ") && !opts2.contains("cd 2 left"),
+        "must not collide base cooldown and turns left:\n{opts2}"
+    );
+    assert!(
+        obs2.chars().count() / 4 <= 800,
+        "brief obs exceeded 800 tokens: {}",
+        obs2.chars().count() / 4
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Q4-7: crater gunpowder secondaries (same-tick `by = Some(seat)` chain blasts) group into the
+/// turn's `N chain explosions` summary line alongside CA-ignited blasts rather than printing as
+/// separate ungrouped `explosion r6 at [...]` lines.
+#[test]
+fn q4_7_crater_gunpowder_secondaries_group_consistently() {
+    let dir = tmp("q4-7-chain");
+    let d = dir.to_str().unwrap();
+    let (code, out) = sp(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "gallows_bridges",
+        "--seed",
+        "12",
+        "--seats",
+        "llm,pass",
+        "--books",
+        "ignis,ignis",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    // Pass turn 1 so Ignis wand 3 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
+    assert_eq!(
+        sp(&["match", "act", d, "--plan", r#"{"steps":["end_turn"]}"#]).0,
+        0
+    );
+    // Lob Brimstone Mortar right next to the wooden gunpowder crate at [168, 124].
+    let lob = r#"{"steps":[{"cast":{"wand":3,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
+    let (code, out) = sp(&["match", "act", d, "--plan", lob]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("T3 explosion r14 at"),
+        "expected primary mortar blast:\n{out}"
+    );
+    assert!(
+        out.contains("chain explosions r"),
+        "expected grouped chain explosions line:\n{out}"
+    );
+    assert!(
+        !out.contains("explosion r6 at ") && !out.contains("explosion r7 at "),
+        "crater secondaries must not print as ungrouped explosion lines:\n{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

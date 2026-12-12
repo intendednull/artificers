@@ -30,12 +30,16 @@ struct Chain {
 
 /// What a tick's events say about its impacts and landings, for labelling.
 struct TickCtx {
-    /// Projectile impacts this tick (`Impact` events).
+    /// Unmatched projectile impacts this tick (`Impact` events). Each impact matches at most one
+    /// primary `Explosion` (within 2 px); additional explosions on the same tick (crater
+    /// gunpowder secondaries) group as chain explosions (Q4-7).
     impacts: Vec<sim::Px>,
     /// Direct-hit or lightning-arc damage this tick: the wizard and where it stood.
     hits: Vec<(WizardId, sim::Px)>,
     /// Whether a primary cast occurred this tick (distinguishes instant rays/drills from mines).
     cast_this_tick: bool,
+    /// Whether the most recent `Explosion` in this tick was a chain explosion (Q4-7).
+    in_chain_blast: bool,
 }
 
 /// `Burn (contact: Lava)`, `Blast (chain reaction)`, `Hit (by seat 2)`: the damage kind and
@@ -45,6 +49,7 @@ fn damage_label(
     kind: DamageKind,
     cause: DamageCause,
     by: Option<SeatId>,
+    chain_blast: bool,
 ) -> String {
     let who = || {
         by.map_or("environment".to_string(), |s| {
@@ -54,6 +59,7 @@ fn damage_label(
     let why = match cause {
         DamageCause::Hit => format!("direct hit, {}", who()),
         DamageCause::Blast if by.is_none() => "chain reaction blast".into(),
+        DamageCause::Blast if chain_blast => format!("chain reaction blast, {}", who()),
         DamageCause::Blast => format!("blast, {}", who()),
         DamageCause::Arc => format!("lightning arc, {}", who()),
         DamageCause::Status { stain } => {
@@ -139,6 +145,7 @@ impl EventLog {
             impacts: Vec::new(),
             hits: Vec::new(),
             cast_this_tick: false,
+            in_chain_blast: false,
         };
         for ev in events {
             match *ev {
@@ -181,19 +188,19 @@ impl EventLog {
                 })
                 .unwrap_or(intro_idx);
             for ev in &events[..begin_idx] {
-                self.push_one(tables, ev, &ctx);
+                self.push_one(tables, ev, &mut ctx);
             }
-            self.push_one(tables, &events[intro_idx], &ctx);
+            self.push_one(tables, &events[intro_idx], &mut ctx);
             for ev in &events[begin_idx..intro_idx] {
-                self.push_one(tables, ev, &ctx);
+                self.push_one(tables, ev, &mut ctx);
             }
             for ev in &events[intro_idx + 1..] {
-                self.push_one(tables, ev, &ctx);
+                self.push_one(tables, ev, &mut ctx);
             }
             return;
         }
         for ev in events {
-            self.push_one(tables, ev, &ctx);
+            self.push_one(tables, ev, &mut ctx);
         }
     }
 
@@ -212,7 +219,7 @@ impl EventLog {
         });
     }
 
-    fn push_one(&mut self, tables: &Tables, ev: &SimEvent, ctx: &TickCtx) {
+    fn push_one(&mut self, tables: &Tables, ev: &SimEvent, ctx: &mut TickCtx) {
         let t = self.turn + 1; // shown 1-based, as the observation's `turn`
         let mat = |m: sim::MatId| {
             tables
@@ -289,8 +296,21 @@ impl EventLog {
                     None => self.line(format!("T{t} impact [{}, {}] on {}", at.x, at.y, mat(m))),
                 }
             }
-            SimEvent::Explosion { at, radius } if ctx.impacts.is_empty() => {
-                // No projectile ended this tick: a reaction (gunpowder, gas, oil fire) or a fuse.
+            SimEvent::Explosion { at, radius } => {
+                // Q4-7: each projectile impact matches at most one primary explosion (within 2 px).
+                // Any additional explosion on the same tick (crater gunpowder secondaries) or on a
+                // tick with no impact groups into the turn's chain-explosion summary.
+                if let Some(idx) = ctx
+                    .impacts
+                    .iter()
+                    .position(|p| (p.x - at.x).abs() <= 2 && (p.y - at.y).abs() <= 2)
+                {
+                    ctx.impacts.remove(idx);
+                    ctx.in_chain_blast = false;
+                    self.line(format!("T{t} explosion r{radius} at [{}, {}]", at.x, at.y));
+                    return;
+                }
+                ctx.in_chain_blast = true;
                 let turn = self.turn;
                 let open = self
                     .entries
@@ -343,9 +363,6 @@ impl EventLog {
                     }),
                 }
             }
-            SimEvent::Explosion { at, radius } => {
-                self.line(format!("T{t} explosion r{radius} at [{}, {}]", at.x, at.y));
-            }
             SimEvent::Damage {
                 wizard,
                 amount,
@@ -354,7 +371,7 @@ impl EventLog {
                 by,
                 ..
             } => {
-                let kind = damage_label(tables, kind, cause, by);
+                let kind = damage_label(tables, kind, cause, by, ctx.in_chain_blast);
                 let turn = self.turn;
                 let open = self
                     .entries
@@ -648,6 +665,131 @@ mod tests {
         assert!(
             !lines.iter().any(|l| l.contains("on Air")),
             "never print 'on Air': {lines:?}"
+        );
+    }
+
+    /// Q4-7: direct crater gunpowder secondaries on the same tick as a primary impact group into
+    /// `N chain explosions` alongside later CA-ignited chain blasts, and attribute secondary blast
+    /// damage consistently as `chain reaction blast, by seat N`.
+    #[test]
+    fn q4_7_crater_secondaries_group_with_ca_chain_blasts_and_attribute_consistently() {
+        let t = tables();
+        let mut log = EventLog::new();
+        let w2 = WizardId(1);
+        // Tick 1: mortar impacts at [330, 124], detonates r14, and triggers 4 same-tick r6 crater
+        // gunpowder secondaries (by seat 1).
+        log.push(
+            &t,
+            1,
+            &[
+                SimEvent::Impact {
+                    body: BodyId(1),
+                    at: Px { x: 330, y: 124 },
+                    mat: MatId(10),
+                },
+                SimEvent::Explosion {
+                    at: Px { x: 330, y: 123 },
+                    radius: 14,
+                },
+                SimEvent::Damage {
+                    wizard: w2,
+                    amount: 10,
+                    kind: DamageKind::Blast,
+                    at: Px { x: 340, y: 124 },
+                    cause: DamageCause::Blast,
+                    by: Some(SeatId(0)),
+                },
+                SimEvent::Explosion {
+                    at: Px { x: 330, y: 124 },
+                    radius: 6,
+                },
+                SimEvent::Damage {
+                    wizard: w2,
+                    amount: 5,
+                    kind: DamageKind::Blast,
+                    at: Px { x: 340, y: 124 },
+                    cause: DamageCause::Blast,
+                    by: Some(SeatId(0)),
+                },
+                SimEvent::Explosion {
+                    at: Px { x: 330, y: 125 },
+                    radius: 6,
+                },
+                SimEvent::Explosion {
+                    at: Px { x: 330, y: 126 },
+                    radius: 6,
+                },
+                SimEvent::Explosion {
+                    at: Px { x: 331, y: 124 },
+                    radius: 6,
+                },
+            ],
+        );
+        // Tick 2: 3 CA-ignited r7 chain blasts (by None).
+        log.push(
+            &t,
+            1,
+            &[
+                SimEvent::Explosion {
+                    at: Px { x: 332, y: 126 },
+                    radius: 7,
+                },
+                SimEvent::Damage {
+                    wizard: w2,
+                    amount: 4,
+                    kind: DamageKind::Blast,
+                    at: Px { x: 340, y: 124 },
+                    cause: DamageCause::Blast,
+                    by: None,
+                },
+                SimEvent::Explosion {
+                    at: Px { x: 333, y: 127 },
+                    radius: 7,
+                },
+                SimEvent::Explosion {
+                    at: Px { x: 334, y: 128 },
+                    radius: 7,
+                },
+            ],
+        );
+        let lines = log.since(0);
+        // Exactly 1 primary explosion line (r14), NO ungrouped r6 lines.
+        let ungrouped_r6: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("explosion r6 at"))
+            .collect();
+        assert!(
+            ungrouped_r6.is_empty(),
+            "crater secondaries must not emit ungrouped explosion r6 lines: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l == "T2 explosion r14 at [330, 123]"),
+            "primary blast stays its own line: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l
+                    .starts_with("T2 7 chain explosions r6-7 between [330, 124] and [334, 128]")),
+            "4 crater secondaries + 3 CA blasts must merge into 7 chain explosions: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "T2 W2 took 10 Blast (blast, by seat 1)"),
+            "primary blast damage: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "T2 W2 took 5 Blast (chain reaction blast, by seat 1)"),
+            "crater secondary damage labelled as chain reaction blast by seat 1: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "T2 W2 took 4 Blast (chain reaction blast)"),
+            "CA chain blast damage: {lines:?}"
         );
     }
 }
