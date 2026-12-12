@@ -46,6 +46,9 @@ pub struct ShotParams {
     /// The largest blast the wand can set off: the delivery's own or a later module's (a
     /// trigger payload). Index into `Tables::blasts`.
     pub blast: Option<u8>,
+    /// Real crater radius of the wand's largest blast, after `CraterPct` modifiers and the sim's
+    /// crater cap (computed by `sim::wand_blast_radius`, the same source the sim uses).
+    pub blast_radius: Option<u16>,
     pub copies: u8,
 }
 
@@ -58,6 +61,7 @@ impl ShotParams {
             .filter_map(|r| t.modules.get(usize::from(r.module)))
             .filter_map(|m| m.stats.blast)
             .max_by_key(|&b| (t.blasts.get(usize::from(b)).map_or(0, |b| b.damage), b));
+        let blast_radius = sim::wand_blast_radius(t, wand);
         for mref in wand {
             let m = t.modules.get(usize::from(mref.module))?;
             for md in &m.mods {
@@ -79,6 +83,7 @@ impl ShotParams {
                     wind_pct: s.wind_pct,
                     damage: pct(u32::from(s.damage), dmg_pct),
                     blast,
+                    blast_radius,
                     copies,
                 });
             }
