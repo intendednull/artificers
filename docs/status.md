@@ -6,8 +6,10 @@ PM-maintained. Newest state at the top of each section.
 
 - **Locked execution sequence (operator + lead, 2026-12-12; supersedes the order below where they differ):**
   1. **Now:** ~~Q4F~~ + ~~Mob-1~~ **merged 9f16044 (SIM_VERSION 12)**, gated on a remote fdx host (CI, walk A–F
-     337/337, relay, e2e with reload, real-clipboard P2P all green); Mob-2/Mob-3 running (heavy work on fdx hosts
-     while the operator games) → deploy and verify runebreak.fly.dev (retire `brimstroke`, no redirector) → QA-Driver.
+     337/337, relay, e2e with reload, real-clipboard P2P all green); **Mob-3 merged 173f878** (gated on the merged
+     tree: incl. 60 s away + context-loss rejoin e2e); **Mob-2** done (Neon GO, Suite G at 844×390 / 800×360 / notch)
+     and now merging main locally to un-pend its Mob-1 touch/DOM walker steps and wire Mob-3's Host-P2P warning →
+     deploy and verify runebreak.fly.dev (retire `brimstroke`, no redirector) → QA-Driver.
   2. **SB-0 hold released (lead, 2026-12-12).** Crafted items (5 paintable jewelry/armor items with socketed runes,
      anvil + hammer animation, rune-driven item VFX) land as an additive **Items-1** unit (`ItemLooks`, Ultimates
      swap into a Legendary slot): no change to SB-0 or Prof-1. Spec → `docs/handoff/items-spec.md` (Fable).
