@@ -473,7 +473,7 @@ fn update(
     mut posts: ResMut<Assets<PostMaterial>>,
     world_cam: Query<(&Transform, &RenderTarget), With<WorldCamera>>,
     mut blit: Query<&mut Sprite, With<WorldBlit>>,
-    mut pass_cams: Query<(&PassCamera, &mut RenderTarget), Without<WorldCamera>>,
+    mut pass_cams: Query<(&PassCamera, &mut RenderTarget, &mut Camera), Without<WorldCamera>>,
 ) {
     let post = &mut *post;
     post.frame = post.frame.wrapping_add(1);
@@ -492,7 +492,7 @@ fn update(
     if size != post.out_size {
         post.out_size = size;
         post.out = cell_target(&mut images, size);
-        for (pc, mut target) in &mut pass_cams {
+        for (pc, mut target, _) in &mut pass_cams {
             if pc.0 == COMPOSITE_LAYER {
                 *target = RenderTarget::Image(post.out.clone().into());
             }
@@ -500,6 +500,13 @@ fn update(
     }
     if sprite.image != post.out {
         sprite.image = post.out.clone();
+    }
+    // Toggle the three offscreen light cameras at runtime (auto quality tier may switch `light=0`).
+    for (pc, _, mut cam) in &mut pass_cams {
+        if matches!(pc.0, EMIT_LAYER | BLUR_H_LAYER | BLUR_V_LAYER) && cam.is_active != cfg.fx.light
+        {
+            cam.is_active = cfg.fx.light;
+        }
     }
     // Grid cell of target texel (0, 0): the camera sits on whole world units.
     let whole = cam_tf.translation.truncate();
@@ -532,45 +539,45 @@ fn update(
         .ceil()
         .as_uvec2()
         .max(UVec2::splat(2));
-    let resized = lsize != post.lsize;
-    if resized {
-        post.lsize = lsize;
-    }
     let mut fresh: [Option<Handle<Image>>; 3] = [None, None, None];
-    if resized {
-        for f in &mut fresh {
-            *f = Some(light_target(&mut images, lsize));
-        }
-        for (pc, mut target) in &mut pass_cams {
-            let i = match pc.0 {
-                EMIT_LAYER => 0,
-                BLUR_H_LAYER => 1,
-                BLUR_V_LAYER => 2,
-                _ => continue,
-            };
-            if let Some(h) = &fresh[i] {
-                *target = RenderTarget::Image(h.clone().into());
+    if cfg.fx.light {
+        let resized = lsize != post.lsize;
+        if resized {
+            post.lsize = lsize;
+            for f in &mut fresh {
+                *f = Some(light_target(&mut images, lsize));
+            }
+            for (pc, mut target, _) in &mut pass_cams {
+                let i = match pc.0 {
+                    EMIT_LAYER => 0,
+                    BLUR_H_LAYER => 1,
+                    BLUR_V_LAYER => 2,
+                    _ => continue,
+                };
+                if let Some(h) = &fresh[i] {
+                    *target = RenderTarget::Image(h.clone().into());
+                }
+            }
+            if let Some(mut m) = blurs.get_mut(&post.blur_h)
+                && let Some(h) = &fresh[0]
+            {
+                m.src = h.clone();
+            }
+            if let Some(mut m) = blurs.get_mut(&post.blur_v)
+                && let Some(h) = &fresh[1]
+            {
+                m.src = h.clone();
             }
         }
-        if let Some(mut m) = blurs.get_mut(&post.blur_h)
-            && let Some(h) = &fresh[0]
-        {
-            m.src = h.clone();
-        }
-        if let Some(mut m) = blurs.get_mut(&post.blur_v)
-            && let Some(h) = &fresh[1]
-        {
-            m.src = h.clone();
-        }
-    }
 
-    if let Some(mut m) = emits.get_mut(&post.emit) {
-        let o = origin - Vec2::splat(MARGIN as f32);
-        let n = lights.0.len().min(MAX_LIGHTS);
-        m.params.origin = Vec4::new(o.x, o.y, ds, n as f32);
-        for (i, l) in lights.0.iter().take(MAX_LIGHTS).enumerate() {
-            m.params.lights[2 * i] = l.cell.extend(0.0).extend(l.radius);
-            m.params.lights[2 * i + 1] = l.color.extend(1.0);
+        if let Some(mut m) = emits.get_mut(&post.emit) {
+            let o = origin - Vec2::splat(MARGIN as f32);
+            let n = lights.0.len().min(MAX_LIGHTS);
+            m.params.origin = Vec4::new(o.x, o.y, ds, n as f32);
+            for (i, l) in lights.0.iter().take(MAX_LIGHTS).enumerate() {
+                m.params.lights[2 * i] = l.cell.extend(0.0).extend(l.radius);
+                m.params.lights[2 * i + 1] = l.color.extend(1.0);
+            }
         }
     }
     lights.0.clear();
@@ -583,6 +590,18 @@ fn update(
         if let Some(h) = &fresh[2] {
             m.light = h.clone();
         }
+        let mut feats = 0u32;
+        for (on, bit) in [
+            (cfg.fx.light, PostParams::LIGHT),
+            (cfg.fx.rain, PostParams::RAIN),
+            (cfg.fx.vignette, PostParams::VIGNETTE),
+            (cfg.fx.grain, PostParams::GRAIN),
+        ] {
+            if on {
+                feats |= bit;
+            }
+        }
+        m.params.grid.z = feats as f32;
         m.params.target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
         m.params.light.z = lsize.x as f32;
         m.params.light.w = lsize.y as f32;
