@@ -22,6 +22,13 @@ PM-maintained. Newest state at the top of each section.
      desktop 1280×720 and mobile 844×390 / 800×360 touch, with widened turn timers for LLM seats, adjudicating
      findings against the specs and rule 12 before fixing. Living docs: `docs/playtest/coverage-map.md`,
      `docs/playtest/known-issues.md` (AGENTS rule 13).
+     **Runebreak rename (operator, 2026-12-12):** title is **Runebreak**; GitHub `origin` moved to
+     github.com/intendednull/runebreak (old URL redirects); AGENTS updated (17c0614). New Fly app `runebreak`
+     (runebreak.fly.dev, own app-pinned token held by path outside the repo): **first deploy right after Mobile + Q4F
+     land** (free shared IPv4 + IPv6, scale to zero), then report smoke + cross-Machine join + scale-to-zero
+     evidence to the lead so the Concierge can retire `brimstroke` (**never destroy it here**; stop using its
+     token after the switch). The code/UI/docs rename (`Brimstroke` → `Runebreak`, `.runebreak` profile files,
+     `runebreak.*` storage keys incl. CLIP's seat key, `brimstroke-relay` image names) folds into **SB-0/SB-3**.
   2. **Artificer 5+2 spellbook refactor (operator, 2026-12-12), lands right before Prof-1:** drop "wand" everywhere;
      the class is the **Artificer**, players **craft** spells in a **spellbook** of **5 standard + 2 Ultimate** spell
      slots (was 4 wands). **Fable's contract spec accepted** (→ `docs/handoff/artificer-spec.md`; Neon reconciling the
