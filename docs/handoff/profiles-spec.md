@@ -350,7 +350,12 @@ Today the client builds its shell on `MemStorage`; creations are lost on reload.
 - `navigator.storage.persist()` is requested once, after the first creation is saved. It is a
   request; browsers may refuse. Safari may evict site storage after a period without visits
   (stated from memory; verify on a device), which is why Settings → Profile offers a backup.
-- Native and tests: `MemStorage` stays; add a file-backed store for `sp` if useful.
+- Tests: `MemStorage` stays.
+- **Native desktop** (operator, 2026-12-12): every persistent item, including the seat token, the
+  device record, keybinds and the quality tier, goes through one request-and-poll interface in
+  `crates/client/src/profile_store.rs`. `Prof-1` builds the browser side; the file side is `Nat-3`
+  (`docs/handoff/native-spec.md` §4). No other module touches `localStorage`, IndexedDB or the
+  filesystem for player data.
 - Storage keys in use after this phase: IndexedDB `profile.v1`, `profile.rev`; `localStorage`
   `runebreak.seat.v1` (existing), `runebreak.device.v1`, and in Phase C `runebreak.sync.v1`.
 
