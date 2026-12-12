@@ -76,6 +76,11 @@ you: outcome first, then evidence (commits, commands and their output), then dec
     up front (operator guideline, 2026-12-12).
     **Depth is intuitive and optional:** the game should run deep, but intuitively and optionally. A new
     player can pick it up and have fun straight away; a player who wants to can go creative and deep.
+12. **Wildly OP, chaotic party-game balance.** Tune for spectacle, big swings, absurd chain reactions and funny
+    outcomes over tight competitive fairness. A dramatic one-turn KO or a runaway chain reaction is a feature,
+    not a bug to nerf, as long as matches stay fun and readable. Apply this to spell, cooldown and damage
+    tuning and to QA/playtest and soak rubrics: judge crashes, softlocks, readability and fun, not burst KOs or
+    seat skew as competitive-balance bugs (operator guideline, 2026-12-12).
 
 ## Layout (target, tech §1)
 
