@@ -271,8 +271,8 @@ pub struct HudFacts {
     /// The artificer whose turn it is; its hover fills the dock bar.
     pub active_artificer: Option<sim::ArtificerId>,
     pub artificers: Vec<HudArtificer>,
-    /// Turns of cooldown left per spell of the active seat (0 = ready), for the `CD: n` overlay.
-    pub spell_cooldowns: [u8; 4],
+    /// Turns of cooldown left per spell slot `0..=6` of the active seat (0 = ready).
+    pub spell_cooldowns: [u8; sim::SLOTS],
     /// Turns of cooldown left on the swift utility.
     pub swift_cooldown: u8,
     /// The swift utility was already cast this turn (`USED` dim state).
@@ -430,10 +430,10 @@ pub enum SandboxOp {
 /// Spellforge testbox requests.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TestboxOp {
-    /// Fire spell `wand` of `spellbook` at `(x, y)` in the 160×120 testbox.
+    /// Fire spell slot `slot` (`0..=6`) of `spellbook` at `(x, y)` in the 160×120 testbox.
     Fire {
         spellbook: Box<sim::Spellbook>,
-        wand: u8,
+        slot: u8,
         x: i32,
         y: i32,
     },

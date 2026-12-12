@@ -402,7 +402,7 @@ impl Controller {
             }
             match step {
                 Step::Cast {
-                    wand,
+                    slot,
                     aim: dd,
                     power,
                     retreat,
@@ -420,14 +420,14 @@ impl Controller {
                             me.pos.x, me.pos.y
                         )),
                         _ if !allow_self_blast => {
-                            match self_blast(sim, info, artificer, wand, dd, power) {
+                            match self_blast(sim, info, artificer, slot, dd, power) {
                                 Some(why) => Err(why),
                                 None => Ok(()),
                             }
                         }
                         _ => Ok(()),
                     };
-                    match guard.and_then(|()| check_cast(sim, info, artificer, wand)) {
+                    match guard.and_then(|()| check_cast(sim, info, artificer, slot)) {
                         Ok(()) => {
                             // QA2 N8 & QA3 R3: snap a mid-air target to the footing below it, and
                             // a target buried inside solid terrain to the surface above it first.
@@ -494,7 +494,7 @@ impl Controller {
                             return TickInput {
                                 buttons: 0,
                                 aim: angle_from_decideg(dd),
-                                act: Some(Act::Cast { wand, power }),
+                                act: Some(Act::Cast { slot, power }),
                             };
                         }
                         Err(m) => {

@@ -69,9 +69,16 @@ fn custom(t: &Tables, wands: [&[(&str, Option<&str>)]; 4], swift: &str) -> Spell
                 .collect(),
         )
     };
+    let bolt = || {
+        SpellRef(vec![ModuleRef {
+            module: module(t, "spark_bolt"),
+            material: None,
+        }])
+    };
     let b = Spellbook {
         name: "Test".into(),
-        wands: [w(wands[0]), w(wands[1]), w(wands[2]), w(wands[3])],
+        spells: [w(wands[0]), w(wands[1]), w(wands[2]), w(wands[3]), bolt()],
+        ultimates: [bolt(), bolt()],
         swift: utility(t, swift),
     };
     sim::validate_spellbook(t, &b).expect("test book is valid");
@@ -172,9 +179,9 @@ impl Lab {
         id
     }
 
-    fn cast(&mut self, wand: u8, aim: u16, power: u8) {
+    fn cast(&mut self, slot: u8, aim: u16, power: u8) {
         self.aim = aim;
-        self.act(Act::Cast { wand, power });
+        self.act(Act::Cast { slot, power });
     }
 
     fn swift(&mut self, aim: u16, power: u8) {
@@ -855,7 +862,7 @@ fn preview_matches_real_flight_for_every_shipped_spell() {
                     .collect();
                 if p.instant {
                     // Arc: its impact event sits where the preview ends.
-                    if root_kind(&t, &b.wands[usize::from(wand)]) == DeliveryKind::Arc
+                    if root_kind(&t, b.slot(wand).expect("slot").0) == DeliveryKind::Arc
                         && let Some(imp) = p.impact
                     {
                         let end = lab.ev.iter().find_map(|e| match e {
@@ -1022,7 +1029,7 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
             buttons: 0,
             aim,
             act: Some(Act::Cast {
-                wand: 3,
+                slot: 3,
                 power: 100,
             }),
         },
@@ -1030,7 +1037,7 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
     );
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { wand: 3, .. })),
+            .any(|e| matches!(e, SimEvent::Cast { slot: 3, .. })),
         "Napalm Brush cast succeeded: {ev:?}"
     );
     // Triple-cast spawns 3 brush bodies.
@@ -1158,7 +1165,7 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
             buttons: 0,
             aim: RIGHT,
             act: Some(Act::Cast {
-                wand: 0,
+                slot: 0,
                 power: 100,
             }),
         },

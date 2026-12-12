@@ -85,9 +85,9 @@ pub enum Step {
         aim: i32,
         power: u8,
     },
-    /// The primary cast; ends `Action`. `wand` is 0-based here.
+    /// The primary cast; ends `Action`. `slot` is 0-based here (`0..=6`).
     Cast {
-        wand: u8,
+        slot: u8,
         aim: i32,
         power: u8,
         retreat: Retreat,
@@ -305,11 +305,14 @@ impl TurnPlan {
                     only_if_arrived,
                     allow_self_blast,
                 } => {
-                    if !(1..=4).contains(&wand) {
-                        return Err(err(Some(i), format!("wand must be 1..=4, got {wand}")));
+                    if !(1..=sim::SLOTS as i64).contains(&wand) {
+                        return Err(err(
+                            Some(i),
+                            format!("wand must be 1..={}, got {wand}", sim::SLOTS),
+                        ));
                     }
                     Step::Cast {
-                        wand: (wand - 1) as u8, // checked above
+                        slot: (wand - 1) as u8, // checked above
                         aim: decideg(i, aim_deg)?,
                         power: percent(i, power)?,
                         retreat,
@@ -355,14 +358,14 @@ impl TurnPlan {
                     power: f64::from(power) / 100.0,
                 },
                 Step::Cast {
-                    wand,
+                    slot,
                     aim,
                     power,
                     retreat,
                     only_if_arrived,
                     allow_self_blast,
                 } => StepJson::Cast {
-                    wand: i64::from(wand) + 1,
+                    wand: i64::from(slot) + 1,
                     aim_deg: f64::from(aim) / 10.0,
                     power: f64::from(power) / 100.0,
                     retreat,
@@ -446,8 +449,8 @@ impl TurnPlan {
                         format!("move_to ({x}, {y}) is off the {w}×{h} map"),
                     ));
                 }
-                Step::Cast { wand, .. } => {
-                    check_cast(sim, info, artificer, wand).map_err(|m| err(Some(i), m))?;
+                Step::Cast { slot, .. } => {
+                    check_cast(sim, info, artificer, slot).map_err(|m| err(Some(i), m))?;
                 }
                 Step::Swift { .. } => {
                     check_swift(sim, info, artificer).map_err(|m| err(Some(i), m))?;
@@ -459,13 +462,13 @@ impl TurnPlan {
     }
 }
 
-/// Would the sim accept a cast of `wand` (0-based) by `artificer` now? Mirrors the sim's checks in
-/// order; the message is phrased for an agent.
+/// Would the sim accept a cast of `slot` (0-based, `0..=6`) by `artificer` now? Mirrors the
+/// sim's checks in order; the message is phrased for an agent.
 pub fn check_cast(
     sim: &Sim,
     info: &MatchInfo,
     artificer: ArtificerId,
-    wand: u8,
+    slot: u8,
 ) -> Result<(), String> {
     let w = sim
         .artificers()
@@ -481,17 +484,28 @@ pub fn check_cast(
         .unwrap_or(&sim.tables().default_spellbook);
     let costs = validate_spellbook(sim.tables(), book)
         .map_err(|_| "your spellbook is invalid; no wand can be cast".to_string())?;
-    if costs.get(usize::from(wand)).is_none() {
-        return Err(format!("wand {} does not exist (1..=4)", wand + 1));
+    let Some((spell, _)) = book.slot(slot) else {
+        return Err(format!(
+            "wand {} does not exist (1..={})",
+            slot + 1,
+            sim::SLOTS
+        ));
+    };
+    if costs.get(usize::from(slot)).is_none() {
+        return Err(format!(
+            "wand {} does not exist (1..={})",
+            slot + 1,
+            sim::SLOTS
+        ));
     }
-    if crate::aim::ShotParams::of_spell(sim.tables(), &book.wands[usize::from(wand)].0).is_none() {
-        return Err(format!("wand {} has no delivery module", wand + 1));
+    if crate::aim::ShotParams::of_spell(sim.tables(), &spell.0).is_none() {
+        return Err(format!("wand {} has no delivery module", slot + 1));
     }
-    let cd = w.cooldowns[usize::from(wand)];
+    let cd = w.cooldowns[usize::from(slot)];
     if cd > 0 {
         return Err(format!(
             "wand {} is on cooldown for {cd} more turn{}",
-            wand + 1,
+            slot + 1,
             if cd == 1 { "" } else { "s" }
         ));
     }
@@ -512,24 +526,24 @@ fn book_of<'a>(sim: &'a Sim, info: &'a MatchInfo, w: &sim::ArtificerView) -> &'a
 }
 
 /// The self-blast guard: `Some(why)` when the shot, previewed for [`LONG_PREVIEW_TICKS`] from
-/// where the caster stands now, impacts within the spell's largest blast radius (plus a artificer's
-/// height) of the caster. `None` when safe, or the spell has no blast.
+/// where the caster stands now, impacts within the spell's largest blast radius (plus an
+/// artificer's height) of the caster. `None` when safe, or the spell has no blast.
 pub fn self_blast(
     sim: &Sim,
     info: &MatchInfo,
     artificer: ArtificerId,
-    wand: u8,
+    slot: u8,
     aim: i32,
     power: u8,
 ) -> Option<String> {
     let me = sim.artificers().into_iter().find(|w| w.id == artificer)?;
     let t = sim.tables();
-    let refs = &book_of(sim, info, &me).wands.get(usize::from(wand))?.0;
+    let refs = &book_of(sim, info, &me).slot(slot)?.0.0;
     let radius = i32::from(sim::spell_blast_radius(t, refs)?);
     let mut p = sim::ShotPreview::default();
     sim.preview_shot(
         artificer,
-        wand,
+        slot,
         crate::angle_from_decideg(aim),
         power,
         LONG_PREVIEW_TICKS,
@@ -611,7 +625,7 @@ mod tests {
         assert_eq!(
             p.steps[2],
             Step::Cast {
-                wand: 1,
+                slot: 1,
                 aim: 380,
                 power: 76,
                 retreat: Retreat::Flee,
@@ -659,8 +673,8 @@ mod tests {
     fn rejections_are_specific() {
         let e = |s: &str| TurnPlan::from_json(s).unwrap_err().to_string();
         assert!(
-            e(r#"[{"cast": {"wand": 5, "aim_deg": 0, "power": 1}}]"#)
-                .contains("wand must be 1..=4")
+            e(r#"[{"cast": {"wand": 8, "aim_deg": 0, "power": 1}}]"#)
+                .contains("wand must be 1..=7")
         );
         assert!(
             e(r#"[{"cast": {"wand": 1, "aim_deg": 0, "power": 0}}]"#).contains("power must be")

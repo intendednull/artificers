@@ -231,9 +231,9 @@ pub(super) enum Mode {
 pub(super) struct Body {
     pub id: u32,
     pub owner: u8,
-    /// Whose spellbook (seat index, or `NO_SEAT` for the default book), which spell, which cast.
+    /// Whose spellbook (seat index, or `NO_SEAT` for the default book), which slot `0..=6`, which cast.
     pub book: u8,
-    pub wand: u8,
+    pub slot: u8,
     pub stage: u8,
     pub node: Node,
     pub x: Fx,
@@ -367,7 +367,7 @@ fn launch_velocity(node: &Node, dir: (i32, i32), power: u8) -> (Fx, Fx) {
 pub(super) struct Origin {
     pub owner: u8,
     pub book: u8,
-    pub wand: u8,
+    pub slot: u8,
     /// Pixel position.
     pub x: i32,
     pub y: i32,
@@ -382,18 +382,18 @@ impl Sim {
         }
     }
 
-    /// The compiled cast `stage` of a spell, or `None` past its last trigger.
-    fn node_of(&self, book: u8, wand: u8, stage: u8) -> Option<Node> {
+    /// The compiled cast `stage` of a spell slot `0..=6`, or `None` past its last trigger.
+    fn node_of(&self, book: u8, slot: u8, stage: u8) -> Option<Node> {
         let b = self.book(book)?;
-        let w = b.wands.get(usize::from(wand))?;
-        compile(&self.tables, &w.0)?
+        let (spell, _) = b.slot(slot)?;
+        compile(&self.tables, &spell.0)?
             .get(usize::from(stage))
             .copied()
     }
 
-    /// The root cast of artificer `w`'s spell (its seat's book, or the default for a dummy).
-    pub(super) fn root_node(&self, w: &Artificer, wand: u8) -> Option<Node> {
-        self.node_of(if w.seat == NO_SEAT { NO_SEAT } else { w.seat }, wand, 0)
+    /// The root cast of artificer `w`'s spell slot `0..=6` (its seat's book, or the default for a dummy).
+    pub(super) fn root_node(&self, w: &Artificer, slot: u8) -> Option<Node> {
+        self.node_of(if w.seat == NO_SEAT { NO_SEAT } else { w.seat }, slot, 0)
     }
 
     fn info_tags(&self, m: MatId) -> MatTags {
@@ -415,7 +415,7 @@ impl Sim {
             id: self.state.next_body,
             owner: o.owner,
             book: o.book,
-            wand: o.wand,
+            slot: o.slot,
             stage,
             node: *node,
             x: (o.x << 8) | 0x80,
@@ -505,13 +505,13 @@ impl Sim {
             return;
         }
         let stage = b.stage + 1;
-        let Some(child) = self.node_of(b.book, b.wand, stage) else {
+        let Some(child) = self.node_of(b.book, b.slot, stage) else {
             return;
         };
         let o = Origin {
             owner: b.owner,
             book: b.book,
-            wand: b.wand,
+            slot: b.slot,
             x,
             y,
         };
@@ -1575,7 +1575,7 @@ impl Sim {
     pub(super) fn preview(
         &self,
         artificer: ArtificerId,
-        wand: u8,
+        slot: u8,
         aim: Angle,
         power: u8,
         max_ticks: u16,
@@ -1587,7 +1587,7 @@ impl Sim {
         let wi = self
             .artificer_index(artificer.0)
             .ok_or(RejectReason::BadTarget)?;
-        if wand > 3 {
+        if usize::from(slot) >= crate::SLOTS {
             return Err(RejectReason::BadSpell);
         }
         if !(1..=100).contains(&power) {
@@ -1602,12 +1602,12 @@ impl Sim {
             .book(book)
             .and_then(|b| crate::validate_spellbook(&self.tables, b).ok())
             .ok_or(RejectReason::BadSpell)?;
-        let node = self.root_node(&w, wand).ok_or(RejectReason::BadSpell)?;
+        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
         let c = w.centre();
         let o = Origin {
             owner: w.id,
             book,
-            wand,
+            slot,
             x: c.x,
             y: c.y,
         };
@@ -1752,6 +1752,7 @@ mod tests {
             mods,
             behaviours,
             materials: vec![],
+            ultimate_only: false,
         }
     }
 
@@ -1866,6 +1867,7 @@ mod tests {
             mods: vec![],
             behaviours: vec![],
             materials: vec![],
+            ultimate_only: false,
         });
         let mortar_mod = t.modules.len() as u8;
         t.modules.push(ModuleProps {
@@ -1876,6 +1878,7 @@ mod tests {
             mods: vec![StatMod::CraterPct(135)],
             behaviours: vec![],
             materials: vec![],
+            ultimate_only: false,
         });
         assert_eq!(spell_blast_radius(&t, &wand(&[BOLT])), None);
         assert_eq!(spell_blast_radius(&t, &wand(&[bomb_mod])), Some(9));

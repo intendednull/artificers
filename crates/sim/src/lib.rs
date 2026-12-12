@@ -43,13 +43,14 @@ pub use event::{
 };
 pub use fixed::{Angle, FX_ONE, Fx, Px};
 pub use init::{
-    Level, MatchInit, ModuleRef, SeatInit, SpellRef, Spellbook, TombstoneMask, UtilityId,
+    Level, MatchInit, ModuleRef, SLOTS, STANDARD_SLOTS, SeatInit, SpellRef, Spellbook,
+    TombstoneMask, ULTIMATE_SLOTS, UtilityId,
 };
 pub use input::{Act, SandboxOp, TickInput, buttons};
 pub use sim::{CellViolation, DirtyRect, Sim, fixture, spell_blast_radius};
 pub use spellbook::{
-    BOOK_MAX_PTS, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost, SpellbookError,
-    spell_cooldown, validate_spellbook,
+    BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost,
+    SpellbookError, ULTIMATE_MAX_PTS, spell_cooldown, validate_spellbook,
 };
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, Tables};

@@ -39,7 +39,14 @@ fn bomb_book(t: &Tables) -> Spellbook {
     }]);
     let b = Spellbook {
         name: "BombTest".into(),
-        wands: [bomb, spark.clone(), spark.clone(), spark],
+        spells: [
+            bomb,
+            spark.clone(),
+            spark.clone(),
+            spark.clone(),
+            spark.clone(),
+        ],
+        ultimates: [spark.clone(), spark],
         swift: UtilityId(0),
     };
     sim::validate_spellbook(t, &b).expect("valid book");
@@ -160,7 +167,7 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
                 buttons: 0,
                 aim: best_aim,
                 act: Some(Act::Cast {
-                    wand: 0,
+                    slot: 0,
                     power: best_power,
                 }),
             },
@@ -360,7 +367,7 @@ fn secondary_chain_blast_inherits_by_seat() {
             buttons: 0,
             aim: best_aim,
             act: Some(Act::Cast {
-                wand: 0,
+                slot: 0,
                 power: best_power,
             }),
         },

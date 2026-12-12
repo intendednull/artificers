@@ -205,7 +205,7 @@ fn bot(sim: &Sim, seed: u64) -> TickInput {
             let act = match n {
                 10 if r.is_multiple_of(3) => Some(Act::Swift { power: 80 }),
                 45 => Some(Act::Cast {
-                    wand: ((r >> 4) & 3) as u8,
+                    slot: ((r >> 4) % sim::SLOTS as u32) as u8,
                     power: (40 + (r >> 20) % 61) as u8,
                 }),
                 60 => Some(Act::EndTurn),

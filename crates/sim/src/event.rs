@@ -114,7 +114,7 @@ pub enum SimEvent {
     },
     Cast {
         artificer: ArtificerId,
-        wand: u8,
+        slot: u8,
         aim: Angle,
         power: u8,
     },

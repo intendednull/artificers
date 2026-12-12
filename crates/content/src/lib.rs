@@ -43,7 +43,8 @@ pub use resolve::{Blobs, LocalSeat, LocalStartError, ResolveError, local_start, 
 pub use share::{SpellbookCodeError, decode_spellbook_code, spellbook_code};
 pub use sim::tables::{self, Tables};
 pub use sim::{
-    BOOK_MAX_PTS, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost, SpellbookError,
+    BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SLOTS, SPELL_MAX_MODULES, SPELL_MAX_PTS,
+    STANDARD_SLOTS, SpellCost, SpellbookError, ULTIMATE_MAX_PTS, ULTIMATE_SLOTS, spell_cooldown,
     validate_spellbook,
 };
 pub use skin::Skin;

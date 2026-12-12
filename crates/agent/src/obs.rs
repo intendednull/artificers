@@ -582,8 +582,11 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, O
         .and_then(|s| info.book(s))
         .unwrap_or(&t.default_spellbook);
     let costs = validate_spellbook(t, book).ok();
-    let mut wands = Vec::new();
-    for (i, w) in book.wands.iter().enumerate() {
+    let mut spells = Vec::new();
+    for i in 0..sim::SLOTS {
+        let Some((w, ultimate)) = book.slot(i as u8) else {
+            continue;
+        };
         let modules: Vec<String> =
             w.0.iter()
                 .map(|r| {
@@ -600,11 +603,11 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, O
         let shot = crate::aim::ShotParams::of_spell(t, &w.0);
         let instant = shot.and_then(|s| instant_note(sim, &w.0, s.kind));
         let flies = shot.filter(|_| instant.is_none());
-        let cooldown = costs.map_or(0, |c| sim::spell_cooldown(c[i].pts));
+        let cooldown = costs.map_or(0, |c| sim::spell_cooldown(c[i].pts, ultimate));
         let cd = me.cooldowns[i];
         let castable = costs.is_some() && shot.is_some() && cd == 0;
-        wands.push(SpellObs {
-            slot: (i + 1) as u8, // ≤ 4
+        spells.push(SpellObs {
+            slot: (i + 1) as u8, // 1..=7
             delivery: shot
                 .and_then(|s| t.modules.get(usize::from(s.module)))
                 .map_or("none".into(), |m| m.id.clone()),
@@ -629,7 +632,7 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, O
             cd: me.swift_cooldown,
             ready: me.swift_cooldown == 0 && !sim.turn().swift_used,
         });
-    (wands, swift)
+    (spells, swift)
 }
 
 /// Dangerous regions: per material, 4-px blocks joined 8-way, largest first.

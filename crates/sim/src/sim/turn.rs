@@ -100,15 +100,16 @@ impl Sim {
             self.state.turn = t;
             return;
         }
-        // Q4-1: heavy spells (base cooldown >= 3) start on cd 1 in non-Sandbox matches so
-        // Turn 1 cannot open with an uncontested haymaker; they are ready on each artificer's
-        // second turn (end_turn ticks down by 1).
+        // Q4-1: heavy spells (base cooldown >= 3, which includes every Ultimate) start on cd 1
+        // in non-Sandbox matches so Turn 1 cannot open with an uncontested haymaker; they are
+        // ready on each artificer's second turn (end_turn ticks down by 1).
         for w in &mut self.state.artificers {
             if let Some(book) = self.state.books.get(usize::from(w.seat))
                 && let Ok(costs) = validate_spellbook(&self.tables, book)
             {
-                for (cd, cost) in w.cooldowns.iter_mut().zip(costs.iter()) {
-                    if spell_cooldown(cost.pts) >= 3 {
+                for (i, (cd, cost)) in w.cooldowns.iter_mut().zip(costs.iter()).enumerate() {
+                    let ultimate = i >= crate::STANDARD_SLOTS;
+                    if spell_cooldown(cost.pts, ultimate) >= 3 {
                         *cd = 1;
                     }
                 }
@@ -560,12 +561,12 @@ impl Sim {
                 }
                 _ => reject(out, RejectReason::CannotCast),
             },
-            Act::Cast { wand, power } => match phase {
+            Act::Cast { slot, power } => match phase {
                 TurnPhase::Action | TurnPhase::Sandbox => {
-                    match self.cast(wand, power, input.aim, out) {
+                    match self.cast(slot, power, input.aim, out) {
                         Ok(()) if phase == TurnPhase::Action => {
                             self.state.turn.cast = true;
-                            self.state.turn.cast_spell = wand;
+                            self.state.turn.cast_spell = slot;
                             self.enter_retreat(out);
                         }
                         Ok(()) => {}
@@ -580,12 +581,12 @@ impl Sim {
 
     fn cast(
         &mut self,
-        wand: u8,
+        slot: u8,
         power: u8,
         aim: crate::Angle,
         out: &mut Vec<SimEvent>,
     ) -> Result<(), RejectReason> {
-        if wand > 3 {
+        if usize::from(slot) >= crate::SLOTS {
             return Err(RejectReason::BadSpell);
         }
         if !(1..=100).contains(&power) {
@@ -605,10 +606,11 @@ impl Sim {
                 .ok_or(RejectReason::CannotCast)?
         };
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
-        let cost = costs[usize::from(wand)];
-        let node = self.root_node(&w, wand).ok_or(RejectReason::BadSpell)?;
+        let cost = costs[usize::from(slot)];
+        let ultimate = usize::from(slot) >= crate::STANDARD_SLOTS;
+        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
         let no_cd = self.state.turn.no_cooldowns;
-        let cd = w.cooldowns[usize::from(wand)];
+        let cd = w.cooldowns[usize::from(slot)];
         if cd > 0 && !no_cd {
             return Err(RejectReason::OnCooldown { turns: cd });
         }
@@ -619,12 +621,12 @@ impl Sim {
             let w = &mut self.state.artificers[wi];
             w.facing_left = crate::trig::cos(aim) < 0;
             if !no_cd {
-                w.cooldowns[usize::from(wand)] = spell_cooldown(cost.pts);
+                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts, ultimate);
             }
         }
         out.push(SimEvent::Cast {
             artificer: ArtificerId(w.id),
-            wand,
+            slot,
             aim,
             power,
         });
@@ -632,7 +634,7 @@ impl Sim {
         let origin = Origin {
             owner: w.id,
             book: w.seat,
-            wand,
+            slot,
             x: c.x,
             y: c.y,
         };
@@ -696,7 +698,7 @@ impl Sim {
                 self.state.turn.no_cooldowns = on;
                 if on {
                     for w in &mut self.state.artificers {
-                        w.cooldowns = [0; 4];
+                        w.cooldowns = [0; crate::SLOTS];
                         w.swift_cd = 0;
                     }
                 }

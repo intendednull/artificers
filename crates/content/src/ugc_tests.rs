@@ -568,7 +568,7 @@ fn bad_spellbook_codes_are_refused() {
         Err(SpellbookCodeError::Malformed)
     );
     let mut over = t.default_spellbook.clone();
-    over.wands[0] = SpellRef(vec![ModuleRef {
+    over.spells[0] = SpellRef(vec![ModuleRef {
         module: 200,
         material: None,
     }]);
@@ -603,7 +603,7 @@ fn seats(books: [Spellbook; 2]) -> Vec<LocalSeat> {
 fn invalid_book(t: &Tables) -> Spellbook {
     let mut b = t.default_spellbook.clone();
     b.name = "Cheater".into();
-    b.wands[1] = SpellRef(Vec::new());
+    b.spells[1] = SpellRef(Vec::new());
     b
 }
 
@@ -751,7 +751,7 @@ fn resolve_rejects_bad_levels_and_seats() {
     assert_eq!(resolve(&start, &blobs, &t), Err(ResolveError::BadSeats));
 
     let mut broken = t.clone();
-    broken.default_spellbook.wands[0] = SpellRef(Vec::new());
+    broken.default_spellbook.spells[0] = SpellRef(Vec::new());
     let (start, blobs) = local_start(1, MatchConfig::duel(), &arena(), &two()).unwrap();
     assert_eq!(
         resolve(&start, &blobs, &broken),

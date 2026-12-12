@@ -695,22 +695,28 @@ fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
         };
         for st in &plan.steps {
             if let agent::Step::Cast {
-                wand,
+                slot,
                 aim,
                 power,
                 retreat,
                 ..
             } = *st
             {
-                shot = Some((wand, aim, power, Some(retreat)));
+                shot = Some((slot, aim, power, Some(retreat)));
             }
         }
         steps = plan.steps;
     }
     let (wand, aim, power) = (num("--wand")?, num("--aim")?, num("--power")?);
     if let (Some(wand), Some(aim), Some(power)) = (wand, aim, power) {
-        if !(1.0..=4.0).contains(&wand) || !(0.0..=1.0).contains(&power) || power == 0.0 {
-            return Err(Usage("--wand is 1-4, --power is in (0, 1]".into()));
+        if !(1.0..=sim::SLOTS as f64).contains(&wand)
+            || !(0.0..=1.0).contains(&power)
+            || power == 0.0
+        {
+            return Err(Usage(format!(
+                "--wand is 1-{}, --power is in (0, 1]",
+                sim::SLOTS
+            )));
         }
         if aim.abs() > 720.0 {
             return Err(Usage("--aim is degrees, 0 = right, 90 = up".into()));
@@ -969,7 +975,7 @@ fn spell_root_trigger(
         .seat
         .and_then(|s| info.book(s))
         .unwrap_or(&t.default_spellbook);
-    let slots = &book.wands.get(usize::from(wand))?.0;
+    let slots = &book.slot(wand)?.0.0;
     let mut seen_delivery = false;
     let mut trigger = None;
     for r in slots {

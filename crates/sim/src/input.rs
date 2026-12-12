@@ -38,8 +38,8 @@ pub struct TickInput {
 /// A discrete action. `power` is `1..=100` (percent of full charge).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Act {
-    /// Primary cast with spell `0..=3`. Ends `Action` and starts `Retreat`.
-    Cast { wand: u8, power: u8 },
+    /// Primary cast with spell slot `0..=6` (0..=4 standard, 5..=6 Ultimate). Ends `Action` and starts `Retreat`.
+    Cast { slot: u8, power: u8 },
     /// The swift utility slot. Does not end the turn.
     Swift { power: u8 },
     /// Pass: ends `Action` without casting (and `Retreat` early).

@@ -94,7 +94,7 @@ fn ignis_mortar_kills_and_wins() {
         buttons: 0,
         aim: 0,
         act: Some(Act::Cast {
-            wand: 2,
+            slot: 2,
             power: 100,
         }),
     };
@@ -202,7 +202,7 @@ fn starter_maps_spawn_artificers_on_their_feet() {
             let r = sim::rng::rng(9, k, 0, 0, 3);
             let act = match r >> 28 {
                 0 => Some(Act::Cast {
-                    wand: (r & 3) as u8,
+                    slot: (r % 7) as u8,
                     power: ((r >> 8) % 100 + 1) as u8,
                 }),
                 1 => Some(Act::EndTurn),

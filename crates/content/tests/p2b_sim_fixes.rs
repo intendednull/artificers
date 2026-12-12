@@ -239,8 +239,8 @@ fn book(t: &Tables, name: &str) -> Spellbook {
 /// The farthest a spell lands on flat ground at full power, Calm wind, best 1° aim between 5° and
 /// 85°, from a artificer standing at x = 20 (through the aim preview: up to 600 ticks).
 fn max_flat_range(t: &Arc<Tables>, spell_slots: SpellRef) -> i32 {
-    let mut b = book(t, "Ignis");
-    b.wands[1] = spell_slots;
+    let mut b = book(t, "Vial");
+    b.spells[1] = spell_slots;
     let mut seat0 = init(
         t,
         level(t, vec![(20, 286), (500, 286)]),

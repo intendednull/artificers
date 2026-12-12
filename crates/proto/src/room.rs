@@ -1551,12 +1551,8 @@ fn new_seat(name: String, team: TeamId, kind: SeatKind, owner: Option<ConnId>) -
 fn empty_spellbook() -> Spellbook {
     Spellbook {
         name: String::new(),
-        wands: [
-            SpellRef(Vec::new()),
-            SpellRef(Vec::new()),
-            SpellRef(Vec::new()),
-            SpellRef(Vec::new()),
-        ],
+        spells: core::array::from_fn(|_| SpellRef(Vec::new())),
+        ultimates: core::array::from_fn(|_| SpellRef(Vec::new())),
         swift: UtilityId(0),
     }
 }

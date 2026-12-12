@@ -449,7 +449,7 @@ pub struct ScriptedSim {
     testbox_shots: u32,
     damage: Vec<u32>,
     /// Per-seat spell cooldowns; `facts.spell_cooldowns` shows the active seat's.
-    cooldowns: Vec<[u8; 4]>,
+    cooldowns: Vec<[u8; sim::SLOTS]>,
 }
 
 fn phase_len(p: TurnPhase) -> Option<u32> {
@@ -549,7 +549,7 @@ impl SimService for ScriptedSim {
         self.teams = lobby.seats.iter().map(|s| s.team).collect();
         self.names = lobby.seats.iter().map(|s| s.name.clone()).collect();
         self.damage = vec![0; lobby.seats.len()];
-        self.cooldowns = vec![[0; 4]; lobby.seats.len()];
+        self.cooldowns = vec![[0; sim::SLOTS]; lobby.seats.len()];
         self.facts = HudFacts {
             round: 1,
             wind_pct: 35,
@@ -615,11 +615,11 @@ impl SimService for ScriptedSim {
             Act::Swift { .. } if action && !self.facts.swift_used => {
                 self.facts.swift_used = !self.sandbox;
             }
-            Act::Cast { wand, .. } if action => {
+            Act::Cast { slot, .. } if action => {
                 if self.sandbox {
                     self.facts.callout = Some("ALCHEMICAL MASTERPIECE!".into());
                 } else {
-                    self.cast(wand);
+                    self.cast(slot);
                 }
             }
             Act::EndTurn if self.facts.phase == Some(TurnPhase::Action) => {
@@ -662,10 +662,10 @@ impl SimService for ScriptedSim {
 
     fn testbox(&mut self, op: &TestboxOp) -> Vec<UiAction> {
         let value = match op {
-            TestboxOp::Fire { wand, x, y, .. } => {
+            TestboxOp::Fire { slot, x, y, .. } => {
                 self.testbox_shots += 1;
                 let h = sim::rng::rng(
-                    u64::from(*wand),
+                    u64::from(*slot),
                     self.testbox_shots,
                     (*x).clamp(0, 0xFFFF) as u16,
                     (*y).clamp(0, 0xFFFF) as u16,

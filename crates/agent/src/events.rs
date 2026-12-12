@@ -251,14 +251,14 @@ impl EventLog {
             }
             SimEvent::Cast {
                 artificer,
-                wand,
+                slot,
                 aim,
                 power,
             } => {
                 self.line(format!(
                     "T{t} {} cast wand {} at {:.1}° power {}%",
                     artificer_label(artificer),
-                    wand + 1,
+                    slot + 1,
                     f64::from(decideg_from_angle(aim)) / 10.0,
                     power
                 ));
@@ -594,7 +594,7 @@ mod tests {
             &[
                 SimEvent::Cast {
                     artificer: ArtificerId(0),
-                    wand: 0,
+                    slot: 0,
                     aim: 0,
                     power: 100,
                 },
@@ -620,7 +620,7 @@ mod tests {
             &[
                 SimEvent::Cast {
                     artificer: ArtificerId(0),
-                    wand: 0,
+                    slot: 0,
                     aim: 16_384,
                     power: 100,
                 },
@@ -637,7 +637,7 @@ mod tests {
             &[
                 SimEvent::Cast {
                     artificer: ArtificerId(0),
-                    wand: 0,
+                    slot: 0,
                     aim: 8_192,
                     power: 100,
                 },

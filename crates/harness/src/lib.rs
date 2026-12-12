@@ -119,7 +119,7 @@ fn synthetic_input(seed: u64, tick: u32) -> TickInput {
     let r = sim::rng::rng(seed ^ 0x5350_4841_5348, tick, 0, 0, 0);
     let act = match r >> 28 {
         0 => Some(Act::Cast {
-            wand: (r & 3) as u8,
+            slot: (r % sim::SLOTS as u32) as u8,
             power: ((r >> 8) % 100 + 1) as u8,
         }),
         1 => Some(Act::Swift {

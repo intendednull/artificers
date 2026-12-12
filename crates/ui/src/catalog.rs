@@ -134,6 +134,7 @@ impl Catalog {
             mods: Vec::new(),
             behaviours: Vec::new(),
             materials,
+            ultimate_only: false,
         };
         // Index 0 is `spark_bolt` from `Tables::minimal`.
         t.modules.extend([
@@ -179,6 +180,18 @@ impl Catalog {
             util("grapple_hook", UtilityKind::Grapple, 2),
             util("cleanse_splash", UtilityKind::Cleanse, 3),
         ]);
+        // Slot 4 defaults to a 5-pt (1-CD) spell in the stub catalog so 4-tab Spellforge suites
+        // (Suites C & G) can still trigger `err.forge.no_zero_cd` before SB-3 adds tabs 4..6.
+        t.default_spellbook.spells[4] = SpellRef(vec![
+            ModuleRef {
+                module: 6, // triple_cast (4 pts)
+                material: None,
+            },
+            ModuleRef {
+                module: 0, // spark_bolt (1 pt)
+                material: None,
+            },
+        ]);
         let tables = Arc::new(t);
         let m = |name: &str| -> u8 {
             tables
@@ -188,7 +201,7 @@ impl Catalog {
                 .and_then(|i| u8::try_from(i).ok())
                 .unwrap_or(0)
         };
-        let wand = |mods: &[(&str, Option<MatId>)]| {
+        let spell = |mods: &[(&str, Option<MatId>)]| {
             SpellRef(
                 mods.iter()
                     .map(|&(n, material)| ModuleRef {
@@ -201,39 +214,47 @@ impl Catalog {
         let oil = Some(id("Oil"));
         let water = Some(id("Water"));
         let acid = Some(id("Acid"));
+        let bolt = || spell(&[("spark_bolt", None)]);
         let book = |name: &str, wands: [SpellRef; 4], swift: u8| Spellbook {
             name: name.into(),
-            wands,
+            spells: [
+                wands[0].clone(),
+                wands[1].clone(),
+                wands[2].clone(),
+                wands[3].clone(),
+                bolt(),
+            ],
+            ultimates: [bolt(), bolt()],
             swift: UtilityId(swift),
         };
         let presets = vec![
             book(
                 "Ignis",
                 [
-                    wand(&[("spark_bolt", None)]),
-                    wand(&[("alchemical_flask", oil)]),
-                    wand(&[("bouncy", None), ("lobbed_bomb", None)]),
-                    wand(&[("material_trail", oil), ("spark_bolt", None)]),
+                    spell(&[("spark_bolt", None)]),
+                    spell(&[("alchemical_flask", oil)]),
+                    spell(&[("bouncy", None), ("lobbed_bomb", None)]),
+                    spell(&[("material_trail", oil), ("spark_bolt", None)]),
                 ],
                 1,
             ),
             book(
                 "Volta",
                 [
-                    wand(&[("arc_lightning", None)]),
-                    wand(&[("alchemical_flask", water)]),
-                    wand(&[("spark_bolt", None)]),
-                    wand(&[("triple_cast", None), ("spark_bolt", None)]),
+                    spell(&[("arc_lightning", None)]),
+                    spell(&[("alchemical_flask", water)]),
+                    spell(&[("spark_bolt", None)]),
+                    spell(&[("triple_cast", None), ("spark_bolt", None)]),
                 ],
                 0,
             ),
             book(
                 "Vial",
                 [
-                    wand(&[("alchemical_flask", acid)]),
-                    wand(&[("alchemical_flask", oil)]),
-                    wand(&[("spark_bolt", None)]),
-                    wand(&[
+                    spell(&[("alchemical_flask", acid)]),
+                    spell(&[("alchemical_flask", oil)]),
+                    spell(&[("spark_bolt", None)]),
+                    spell(&[
                         ("bouncy", None),
                         ("alchemical_flask", oil),
                         ("on_impact", None),
@@ -245,30 +266,30 @@ impl Catalog {
             book(
                 "Terra",
                 [
-                    wand(&[("heavy_payload", None), ("lobbed_bomb", None)]),
-                    wand(&[("spark_bolt", None)]),
-                    wand(&[("lobbed_bomb", None)]),
-                    wand(&[("bouncy", None), ("spark_bolt", None)]),
+                    spell(&[("heavy_payload", None), ("lobbed_bomb", None)]),
+                    spell(&[("spark_bolt", None)]),
+                    spell(&[("lobbed_bomb", None)]),
+                    spell(&[("bouncy", None), ("spark_bolt", None)]),
                 ],
                 2,
             ),
             book(
                 "Jinx",
                 [
-                    wand(&[("alchemical_flask", Some(id("HexOoze")))]),
-                    wand(&[("spark_bolt", None)]),
-                    wand(&[("bouncy", None), ("lobbed_bomb", None)]),
-                    wand(&[("arc_lightning", None)]),
+                    spell(&[("alchemical_flask", Some(id("HexOoze")))]),
+                    spell(&[("spark_bolt", None)]),
+                    spell(&[("bouncy", None), ("lobbed_bomb", None)]),
+                    spell(&[("arc_lightning", None)]),
                 ],
                 3,
             ),
             book(
                 "Glacier",
                 [
-                    wand(&[("alchemical_flask", water)]),
-                    wand(&[("spark_bolt", None)]),
-                    wand(&[("lobbed_bomb", None)]),
-                    wand(&[("bouncy", None), ("bouncy", None), ("spark_bolt", None)]),
+                    spell(&[("alchemical_flask", water)]),
+                    spell(&[("spark_bolt", None)]),
+                    spell(&[("lobbed_bomb", None)]),
+                    spell(&[("bouncy", None), ("bouncy", None), ("spark_bolt", None)]),
                 ],
                 0,
             ),

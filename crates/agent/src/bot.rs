@@ -67,7 +67,7 @@ pub struct Bot {
 /// One aim option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Candidate {
-    wand: u8,
+    slot: u8,
     /// Tenths of a degree.
     aim: i32,
     power: u8,
@@ -120,7 +120,7 @@ impl Bot {
         match chosen {
             Some(c) => TurnPlan {
                 steps: vec![Step::Cast {
-                    wand: c.wand,
+                    slot: c.slot,
                     aim: c.aim,
                     power: c.power,
                     retreat: Retreat::Flee,
@@ -213,19 +213,21 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &ArtificerView, kind: BotKind) ->
         ),
     };
     let mut out = Vec::new();
-    for wand in 0..4u8 {
-        if check_cast(sim, info, me.id, wand).is_err() {
+    for slot in 0..sim::SLOTS as u8 {
+        if check_cast(sim, info, me.id, slot).is_err() {
             continue;
         }
-        let Some(shot) = ShotParams::of_spell(sim.tables(), &book.wands[usize::from(wand)].0)
-        else {
+        let Some((spell, _)) = book.slot(slot) else {
+            continue;
+        };
+        let Some(shot) = ShotParams::of_spell(sim.tables(), &spell.0) else {
             continue;
         };
         for &aim in &angles {
             for &power in powers {
                 let aim_a = angle_from_decideg(aim);
                 if sim
-                    .preview_shot(me.id, wand, aim_a, power, HORIZON, &mut pv)
+                    .preview_shot(me.id, slot, aim_a, power, HORIZON, &mut pv)
                     .is_err()
                 {
                     continue;
@@ -276,7 +278,7 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &ArtificerView, kind: BotKind) ->
                     }
                 };
                 out.push(Candidate {
-                    wand,
+                    slot,
                     aim,
                     power,
                     score,
@@ -288,7 +290,7 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &ArtificerView, kind: BotKind) ->
     out.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
-            .then(a.wand.cmp(&b.wand))
+            .then(a.slot.cmp(&b.slot))
             .then(a.aim.cmp(&b.aim))
             .then(a.power.cmp(&b.power))
     });
@@ -296,18 +298,18 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &ArtificerView, kind: BotKind) ->
 }
 
 fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) -> Option<Candidate> {
-    let mut wands: Vec<u8> = cands
+    let mut slots: Vec<u8> = cands
         .iter()
         .filter(|c| c.score > i32::MIN / 4)
-        .map(|c| c.wand)
+        .map(|c| c.slot)
         .collect();
-    wands.sort_unstable();
-    wands.dedup();
-    if wands.is_empty() {
+    slots.sort_unstable();
+    slots.dedup();
+    if slots.is_empty() {
         return None;
     }
-    let wand = wands[(rand(info, sim, me, 1) as usize) % wands.len()];
-    let best = cands.iter().find(|c| c.wand == wand)?;
+    let slot = slots[(rand(info, sim, me, 1) as usize) % slots.len()];
+    let best = cands.iter().find(|c| c.slot == slot)?;
     let n_aim = (rand(info, sim, me, 2) % 121) as i32 - 60; // ±6.0°
     let n_pow = (rand(info, sim, me, 3) % 25) as i32 - 12; // ±12 %
     Some(Candidate {
@@ -329,7 +331,7 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> (
     let mut ctl = Controller::new(seat);
     let step = match c {
         Some(c) => Step::Cast {
-            wand: c.wand,
+            slot: c.slot,
             aim: c.aim,
             power: c.power,
             retreat: Retreat::Flee,
@@ -419,7 +421,7 @@ fn reposition(
         }
     }
     let cast = |c: &Candidate| Step::Cast {
-        wand: c.wand,
+        slot: c.slot,
         aim: c.aim,
         power: c.power,
         retreat: Retreat::Flee,
@@ -504,10 +506,13 @@ fn tactical(
     // material under the caster: an oiled artificer's fire spell must not crowd out its other
     // spells), then the next best overall, up to six replays.
     let mut shortlist: Vec<Candidate> = Vec::new();
-    for wand in 0..4u8 {
+    for slot in 0..sim::SLOTS as u8 {
+        if shortlist.len() >= 6 {
+            break;
+        }
         if let Some(c) = cands
             .iter()
-            .find(|c| c.wand == wand && c.score > i32::MIN / 4)
+            .find(|c| c.slot == slot && c.score > i32::MIN / 4)
         {
             shortlist.push(*c);
         }
@@ -518,7 +523,7 @@ fn tactical(
         }
         // Distinct enough from what is already on the list.
         if shortlist.iter().all(|s| {
-            s.wand != c.wand || (s.aim - c.aim).abs() > 60 || s.power.abs_diff(c.power) > 10
+            s.slot != c.slot || (s.aim - c.aim).abs() > 60 || s.power.abs_diff(c.power) > 10
         }) {
             shortlist.push(*c);
         }

@@ -293,7 +293,7 @@ fn hud_arc_is_the_sims_preview_capped_at_0_6_s() {
     use sim::RejectReason::{BadPower, BadSpell, BadTarget};
     let mut call = |w, wand, power| agent::aim::hud_arc(&sim, w, wand, 0, power, &mut out);
     assert_eq!(call(sim::ArtificerId(9), 0, 50), Err(BadTarget));
-    assert_eq!(call(me, 4, 50), Err(BadSpell));
+    assert_eq!(call(me, 7, 50), Err(BadSpell));
     assert_eq!(call(me, 0, 0), Err(BadPower));
 }
 

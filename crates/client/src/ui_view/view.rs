@@ -103,7 +103,7 @@ pub struct BuildCtx<'a> {
     pub my_turn: bool,
     pub local_seat: Option<sim::SeatId>,
     /// V1 element accent colours for Spells 1–4 (`btn.hud.wand.0..3`).
-    pub spell_colors: [Color; 4],
+    pub spell_colors: [Color; sim::SLOTS],
     /// Window viewport in CSS px.
     pub viewport: Vec2,
     /// Active safe-area insets in CSS px (applied on `UiRoot` in `CompactTouch`).
@@ -142,7 +142,7 @@ pub fn structure_key(
     max_hp: u16,
     my_turn: bool,
     local_seat: Option<sim::SeatId>,
-    spell_tips: [[u8; 3]; 4],
+    spell_tips: [[u8; 3]; sim::SLOTS],
     viewport: Vec2,
     safe_area: SafeAreaInsets,
     inspected_module: Option<&QaId>,

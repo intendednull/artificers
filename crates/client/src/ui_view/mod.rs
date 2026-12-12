@@ -274,10 +274,10 @@ fn sync(
             .and_then(|r| local_seat.and_then(|s| r.lobby.seats.get(usize::from(s.0))))
             .and_then(|s| s.spellbook.as_ref())
             .unwrap_or(&model.custom_books()[0]);
-        let spell_tips: [[u8; 3]; 4] = std::array::from_fn(|i| {
+        let spell_tips: [[u8; 3]; sim::SLOTS] = std::array::from_fn(|i| {
             crate::elements::spell_element(&model.catalog().tables, hud_book, i as u8).tip
         });
-        let spell_colors: [Color; 4] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
+        let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let key = view::structure_key(
             &snap,
             behind,

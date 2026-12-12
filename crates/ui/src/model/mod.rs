@@ -1392,26 +1392,28 @@ mod tests {
     #[test]
     fn invalid_stored_spellbook_falls_back_to_default() {
         let cat = Arc::new(Catalog::stub());
-        // Module index 5 is `heavy_payload` (3 pts), index 1 is `lobbed_bomb` (3 pts) -> 6 pts
-        // (1-turn CD). Four 6-pt spells total 24 <= 28, but fail `NoZeroCdSpell`.
+        // Module index 6 is `triple_cast` (4 pts), index 0 is `spark_bolt` (1 pt) -> 5 pts
+        // (1-turn CD). Five 5-pt standard spells total 25 <= 28, but fail `NoZeroCdSpell`.
         let heavy_spell = SpellRef(vec![
             ModuleRef {
-                module: 5,
+                module: 6,
                 material: None,
             },
             ModuleRef {
-                module: 1,
+                module: 0,
                 material: None,
             },
         ]);
         let invalid_book = Spellbook {
             name: "Legacy No-Zero-CD".into(),
-            wands: [
+            spells: [
                 heavy_spell.clone(),
                 heavy_spell.clone(),
                 heavy_spell.clone(),
-                heavy_spell,
+                heavy_spell.clone(),
+                heavy_spell.clone(),
             ],
+            ultimates: [heavy_spell.clone(), heavy_spell],
             swift: UtilityId(0),
         };
         assert_eq!(
@@ -1425,8 +1427,12 @@ mod tests {
             bytes: Some(bytes),
         });
         assert_eq!(
-            model.custom_books()[0].wands,
-            cat.tables.default_spellbook.wands
+            model.custom_books()[0].spells,
+            cat.tables.default_spellbook.spells
+        );
+        assert_eq!(
+            model.custom_books()[0].ultimates,
+            cat.tables.default_spellbook.ultimates
         );
         assert!(sim::validate_spellbook(&cat.tables, &model.custom_books()[0]).is_ok());
     }

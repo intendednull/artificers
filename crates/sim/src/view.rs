@@ -50,8 +50,8 @@ pub struct ArtificerView {
     pub alive: bool,
     /// The material under the artificer's feet, when grounded.
     pub standing_on: Option<MatId>,
-    /// Turns of cooldown left per spell (0 = ready).
-    pub cooldowns: [u8; 4],
+    /// Turns of cooldown left per spell slot `0..=6` (0 = ready).
+    pub cooldowns: [u8; crate::SLOTS],
     /// Turns of cooldown left on the swift utility.
     pub swift_cooldown: u8,
 }

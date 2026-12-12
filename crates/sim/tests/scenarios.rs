@@ -51,6 +51,7 @@ fn tables() -> Arc<Tables> {
         mods: Vec::new(),
         behaviours: Vec::new(),
         materials: Vec::new(),
+        ultimate_only: false,
     });
     let mut heavy = t.modules[1].clone();
     heavy.id = "heavy_bomb".into();
@@ -75,7 +76,8 @@ fn book() -> Spellbook {
     };
     Spellbook {
         name: "Test".into(),
-        wands: [m(1), m(0), m(2), m(0)],
+        spells: [m(1), m(0), m(2), m(0), m(0)],
+        ultimates: [m(0), m(0)],
         swift: UtilityId(0),
     }
 }
@@ -171,8 +173,8 @@ fn run(
     all
 }
 
-fn cast(wand: u8, power: u8, aim: u16) -> TickInput {
-    act(Act::Cast { wand, power }, aim)
+fn cast(slot: u8, power: u8, aim: u16) -> TickInput {
+    act(Act::Cast { slot, power }, aim)
 }
 
 fn to_action(sim: &mut Sim) {
@@ -328,7 +330,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
         |_| {
             act(
                 Act::Cast {
-                    wand: 1,
+                    slot: 1,
                     power: 100,
                 },
                 0x4000,
@@ -353,7 +355,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
     let ev = run(
         &mut sim,
         1,
-        |_| act(Act::Cast { wand: 1, power: 50 }, 0),
+        |_| act(Act::Cast { slot: 1, power: 50 }, 0),
         |_, _| true,
     );
     assert!(ev.contains(&SimEvent::InputRejected {
@@ -370,10 +372,10 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
     run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert_eq!(
         wiz(&sim, 0).cooldowns,
-        [0, 0, 2, 0],
-        "7 pts: 2-turn cooldown"
+        [0, 0, 2, 0, 0, 1, 1],
+        "7 pts: 2-turn cooldown; Ultimates open on 1"
     );
-    // Seat 1 times out; seat 0's Action on round 2 still has spell 2 on cooldown 2.
+    // Seat 1 times out; seat 0's Action on round 2 still has spell 2 on cooldown 2 (Ultimates ticked 1 -> 0).
     run(
         &mut sim,
         3000,
@@ -381,7 +383,7 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
     assert_eq!(sim.turn().round, 2);
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0, 0, 0, 0]);
     let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert!(ev.contains(&SimEvent::InputRejected {
         seat: SeatId(0),
@@ -410,7 +412,7 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 1, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 1, 0, 0, 0, 0]);
     let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert!(ev.contains(&SimEvent::InputRejected {
         seat: SeatId(0),
@@ -419,7 +421,7 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
     let ev = run(&mut sim, 1, |_| cast(1, 100, 0x4000), |_, _| true);
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { wand: 1, .. }))
+            .any(|e| matches!(e, SimEvent::Cast { slot: 1, .. }))
     );
     // Round 4: spell 2 is ready again (cooldown 0).
     run(
@@ -428,13 +430,13 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0, 0, 0, 0]);
     let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { wand: 2, .. }))
+            .any(|e| matches!(e, SimEvent::Cast { slot: 2, .. }))
     );
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0, 0, 0, 0]);
 }
 
 fn phases(ev: &[SimEvent]) -> Vec<TurnPhase> {
@@ -708,7 +710,7 @@ fn sandbox_tools_work_only_in_sandbox() {
     for _ in 0..5 {
         run(&mut sim, 1, |_| cast(2, 100, 0x4000), |_, _| true);
     }
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0; 7]);
     assert_eq!(sim.turn().phase, TurnPhase::Sandbox);
     // Hand control to the dummy and walk it.
     run(
@@ -804,7 +806,7 @@ fn arbitrary_inputs_never_panic() {
                 let r = sim::rng::rng(seed, t, 0, 0, 9);
                 let act = match r >> 28 {
                     0 => Some(Act::Cast {
-                        wand: (r & 7) as u8,
+                        slot: (r & 7) as u8,
                         power: (r >> 8) as u8,
                     }),
                     1 => Some(Act::Swift { power: 50 }),
@@ -1385,7 +1387,7 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
 
     let mut b = book();
     // Slot 0: 3-pt (0 CD), Slot 1: 1-pt (0 CD), Slot 2: 7-pt (2 CD), Slot 3: 9-pt (3 CD).
-    b.wands[3] = SpellRef(vec![ModuleRef {
+    b.spells[3] = SpellRef(vec![ModuleRef {
         module: heavy_mod,
         material: None,
     }]);
@@ -1409,11 +1411,12 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     let sb = Sim::new(t.clone(), &sb_init).expect("sandbox init");
     assert_eq!(
         sb.artificers()[0].cooldowns,
-        [0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0],
         "sandbox keeps 0"
     );
 
-    // 2. Duel: both seats start with cd 1 on slot 3 (3-CD spell) and 0 on slots 0..=2.
+    // 2. Duel: both seats start with cd 1 on slot 3 (3-CD spell) and slots 5..=6 (Ultimates),
+    // and 0 on slots 0..=2 and 4.
     let duel_init = MatchInit {
         seed: SEED,
         config: config(120, 600),
@@ -1421,8 +1424,16 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
         seats: vec![seat(0), seat(1)],
     };
     let mut sim = Sim::new(t, &duel_init).expect("duel init");
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 1], "seat 0 turn 1");
-    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 1], "seat 1 turn 1");
+    assert_eq!(
+        wiz(&sim, 0).cooldowns,
+        [0, 0, 0, 1, 0, 1, 1],
+        "seat 0 turn 1"
+    );
+    assert_eq!(
+        wiz(&sim, 1).cooldowns,
+        [0, 0, 0, 1, 0, 1, 1],
+        "seat 1 turn 1"
+    );
 
     // Round 1: seat 0 cannot cast slot 3 on turn 1; passing ticks it 1 -> 0.
     settle(&mut sim);
@@ -1434,14 +1445,18 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     }));
     run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
 
-    // Seat 1's first turn: still cd 1 on slot 3; passing ticks it 1 -> 0.
+    // Seat 1's first turn: still cd 1 on slot 3 and Ultimates; passing ticks them 1 -> 0.
     run(
         &mut sim,
         2000,
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(1)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 1], "seat 1 still cd 1");
+    assert_eq!(
+        wiz(&sim, 1).cooldowns,
+        [0, 0, 0, 1, 0, 1, 1],
+        "seat 1 still cd 1"
+    );
     let ev = run(&mut sim, 1, |_| cast(3, 100, 0x6000), |_, _| true);
     assert!(ev.contains(&SimEvent::InputRejected {
         seat: SeatId(1),
@@ -1449,20 +1464,28 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     }));
     run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
 
-    // Round 2: both seats now have slot 3 ready (cd 0).
+    // Round 2: both seats now have slot 3 and Ultimates ready (cd 0).
     run(
         &mut sim,
         2000,
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0], "seat 0 ready T2");
-    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 0], "seat 1 ready T2");
+    assert_eq!(
+        wiz(&sim, 0).cooldowns,
+        [0, 0, 0, 0, 0, 0, 0],
+        "seat 0 ready T2"
+    );
+    assert_eq!(
+        wiz(&sim, 1).cooldowns,
+        [0, 0, 0, 0, 0, 0, 0],
+        "seat 1 ready T2"
+    );
     let ev = run(&mut sim, 1, |_| cast(3, 100, 0x2000), |_, _| true);
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { wand: 3, .. })),
-        "seat 0 casts heavy wand on its second turn: {ev:?}"
+            .any(|e| matches!(e, SimEvent::Cast { slot: 3, .. })),
+        "seat 0 casts heavy spell on its second turn: {ev:?}"
     );
 }
 

@@ -127,7 +127,7 @@ impl UiModel {
     /// first module), prettified (`ember_dart` becomes "Ember Dart").
     fn spell_name(&self, w: u8) -> Option<String> {
         let book = self.hud_book();
-        let wand = book.wands.get(usize::from(w))?;
+        let (wand, _) = book.slot(w)?;
         if let Some(name) = self.cat.spell_name(wand) {
             return Some(name.to_owned());
         }
@@ -358,7 +358,7 @@ impl UiModel {
                 if !self.can_act() {
                     return Vec::new();
                 }
-                let w = self.hud.selected_spell.min(3);
+                let w = self.hud.selected_spell.min((sim::SLOTS - 1) as u8);
                 let cd = if self.hud.no_cooldowns {
                     0
                 } else {
@@ -377,7 +377,7 @@ impl UiModel {
                 self.hud.pass_confirm_ms = 0;
                 vec![UiEffect::MatchAct {
                     act: Act::Cast {
-                        wand: w,
+                        slot: w,
                         power: 100,
                     },
                     target: Some((x, y)),

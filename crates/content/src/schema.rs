@@ -358,6 +358,9 @@ pub struct Module {
     pub mods: Vec<StatMod>,
     #[serde(default)]
     pub behaviours: Vec<Behaviour>,
+    /// True if this module may only be placed in Ultimate slots (`5..=6`).
+    #[serde(default)]
+    pub ultimate_only: bool,
 }
 
 /// A module's parameter: the materials a player may bind (`Material([Water, Oil, …])`).
@@ -449,8 +452,12 @@ pub struct SpellbookDef {
     /// The book `content::resolve` substitutes for an invalid one. Exactly one book sets it.
     #[serde(default)]
     pub default: bool,
-    /// Exactly four spells, hotkeys 1–4.
-    pub wands: Vec<SpellDef>,
+    /// Five standard spells (flat slots `0..=4`).
+    #[serde(alias = "wands")]
+    pub spells: Vec<SpellDef>,
+    /// Two Ultimate spells (flat slots `5..=6`).
+    #[serde(default)]
+    pub ultimates: Vec<SpellDef>,
     /// Utility id for the `Q` slot.
     pub swift: String,
 }

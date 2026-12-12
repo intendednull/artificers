@@ -84,15 +84,52 @@ impl TombstoneMask {
     pub const SOLID: TombstoneMask = TombstoneMask([0xFF; 21]);
 }
 
-/// The spellbook wire form (tech §3.4): `{name, wands: [[ModuleRef; 1..=5]; 4], swift}`.
+/// Number of standard spell slots in a spellbook (slots `0..=4`).
+pub const STANDARD_SLOTS: usize = 5;
+/// Number of Ultimate spell slots in a spellbook (slots `5..=6`).
+pub const ULTIMATE_SLOTS: usize = 2;
+/// Total spell slots in a spellbook (`STANDARD_SLOTS + ULTIMATE_SLOTS`, flat `0..=6`).
+pub const SLOTS: usize = STANDARD_SLOTS + ULTIMATE_SLOTS;
+
+/// The 5+2 spellbook wire form (`artificer-spec.md` §1):
+/// `{name, spells: [SpellRef; 5], ultimates: [SpellRef; 2], swift}`.
 ///
-/// About 40 bytes in `postcard`. Cooldown is derived from `Tables`, never stored.
+/// Postcard bytes match a flat `[SpellRef; 7]`. Cooldown is derived from `Tables`, never stored.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Spellbook {
     /// Display name, 1–20 chars (UA `input.forge.book_name`). Not used by the sim.
     pub name: String,
-    pub wands: [SpellRef; 4],
+    /// Five standard spell slots (flat slots `0..=4`).
+    pub spells: [SpellRef; STANDARD_SLOTS],
+    /// Two Ultimate spell slots (flat slots `5..=6`).
+    pub ultimates: [SpellRef; ULTIMATE_SLOTS],
     pub swift: UtilityId,
+}
+
+impl Spellbook {
+    /// The spell in flat slot `0..=6` and whether that slot is an Ultimate.
+    pub fn slot(&self, slot: u8) -> Option<(&SpellRef, bool)> {
+        let i = usize::from(slot);
+        if i < STANDARD_SLOTS {
+            Some((&self.spells[i], false))
+        } else if i < SLOTS {
+            Some((&self.ultimates[i - STANDARD_SLOTS], true))
+        } else {
+            None
+        }
+    }
+
+    /// Mutable access to the spell in flat slot `0..=6` and whether that slot is an Ultimate.
+    pub fn slot_mut(&mut self, slot: u8) -> Option<(&mut SpellRef, bool)> {
+        let i = usize::from(slot);
+        if i < STANDARD_SLOTS {
+            Some((&mut self.spells[i], false))
+        } else if i < SLOTS {
+            Some((&mut self.ultimates[i - STANDARD_SLOTS], true))
+        } else {
+            None
+        }
+    }
 }
 
 /// One spell: 1..=5 modules in cast-chain order (`Cast := Modifier* Delivery (Trigger Cast)?`).

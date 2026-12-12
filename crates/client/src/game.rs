@@ -384,10 +384,10 @@ fn refresh_actors(
         for e in events {
             match *e {
                 SimEvent::Cast {
-                    artificer, wand, ..
+                    artificer, slot, ..
                 } => {
                     let wi = usize::from(artificer.0 % 64);
-                    actors.cast_spell[wi] = wand;
+                    actors.cast_spell[wi] = slot;
                     actors.spawn_stages[wi].clear();
                 }
                 SimEvent::BodySpawned { body, .. } => {
@@ -491,7 +491,7 @@ fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
             hovering: false,
             alive: true,
             standing_on: None,
-            cooldowns: [0; 4],
+            cooldowns: [0; sim::SLOTS],
             swift_cooldown: 0,
         })
         .collect()

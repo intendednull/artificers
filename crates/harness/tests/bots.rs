@@ -54,7 +54,7 @@ impl Shots {
         for e in ev {
             if let sim::SimEvent::Cast {
                 artificer,
-                wand,
+                slot: wand,
                 aim,
                 power,
                 ..

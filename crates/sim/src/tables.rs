@@ -122,6 +122,7 @@ impl Tables {
                 mods: Vec::new(),
                 behaviours: Vec::new(),
                 materials: Vec::new(),
+                ultimate_only: false,
             }],
             utilities: vec![UtilityProps {
                 id: "gust_wave".into(),
@@ -136,7 +137,13 @@ impl Tables {
             sfx_classes: Vec::new(),
             default_spellbook: Spellbook {
                 name: "Default".into(),
-                wands: core::array::from_fn(|_| {
+                spells: core::array::from_fn(|_| {
+                    SpellRef(vec![ModuleRef {
+                        module: 0,
+                        material: None,
+                    }])
+                }),
+                ultimates: core::array::from_fn(|_| {
                     SpellRef(vec![ModuleRef {
                         module: 0,
                         material: None,
@@ -490,6 +497,9 @@ pub struct ModuleProps {
     pub behaviours: Vec<Behaviour>,
     /// Allowed bound materials; empty = the module takes no material parameter.
     pub materials: Vec<MatId>,
+    /// True if this module may only be placed in Ultimate slots (`5..=6`).
+    #[serde(default)]
+    pub ultimate_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

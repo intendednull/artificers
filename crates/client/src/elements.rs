@@ -249,8 +249,11 @@ fn resolve_stage(tables: &Tables, stage: &[ModuleRef]) -> ElementColors {
 /// 2. Explicit elemental Delivery/Modifier (`lightning_arc`, `cryo`, `lobbed_bomb`).
 /// 3. Inert/generic root (`canister`, plain `spark_bolt`) followed by a Trigger → first child stage.
 /// 4. Root delivery's generic fallback colour.
-pub fn spell_element(tables: &Tables, book: &Spellbook, wand: u8) -> ElementColors {
-    let slots = &book.wands[usize::from(wand % 4)].0;
+pub fn spell_element(tables: &Tables, book: &Spellbook, slot: u8) -> ElementColors {
+    let Some((spell, _)) = book.slot(slot) else {
+        return c_generic_bolt();
+    };
+    let slots = &spell.0;
     let st = stages(tables, slots);
     let Some(root) = st.first() else {
         return c_generic_bolt();
@@ -270,17 +273,17 @@ pub fn spell_element(tables: &Tables, book: &Spellbook, wand: u8) -> ElementColo
     resolve_stage(tables, root)
 }
 
-/// Resolves the element colours for a spawned projectile body of `module` from `book.wands[wand]`.
+/// Resolves the element colours for a spawned projectile body of `module` from `book.slot(slot)`.
 /// `occurrence` distinguishes repeated deliveries of the same module across trigger stages (e.g.
 /// *Volatile Gel* `[flask(Slime), on_impact, flask(ArcaneFlux)]`).
 pub fn body_element(
     tables: &Tables,
     book: &Spellbook,
-    wand: u8,
+    slot: u8,
     module: u8,
     occurrence: usize,
 ) -> ElementColors {
-    let slots = &book.wands[usize::from(wand % 4)].0;
+    let slots = book.slot(slot).map_or(&[][..], |(s, _)| &s.0[..]);
     let st = stages(tables, slots);
     let matching: Vec<(usize, &[ModuleRef])> = st
         .iter()
@@ -307,7 +310,7 @@ pub fn body_element(
     if let Some(m) = tables.modules.get(usize::from(module)) {
         return module_fallback_colors(m);
     }
-    spell_element(tables, book, wand)
+    spell_element(tables, book, slot)
 }
 
 #[cfg(test)]

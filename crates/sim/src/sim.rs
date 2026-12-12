@@ -475,13 +475,13 @@ impl Sim {
     pub fn preview_shot(
         &self,
         artificer: ArtificerId,
-        wand: u8,
+        slot: u8,
         aim: crate::Angle,
         power: u8,
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview(artificer, wand, aim, power, max_ticks, out)
+        self.preview(artificer, slot, aim, power, max_ticks, out)
     }
 
     /// The turn machine's state.
@@ -521,14 +521,14 @@ impl Sim {
             if w.stains.iter().any(|&g| g > 100) {
                 return Err("stain gauge above 100");
             }
-            if w.cooldowns.iter().any(|&c| c > 3) {
-                return Err("INV-5: wand cooldown above 3");
+            if w.cooldowns.iter().any(|&c| c > crate::MAX_COOLDOWN) {
+                return Err("INV-5: spell cooldown above MAX_COOLDOWN");
             }
             if !w.alive && w.hp > 0 {
-                return Err("dead wizard with hp");
+                return Err("dead artificer with hp");
             }
             if w.alive && w.stuck > 30 {
-                return Err("INV-6: wizard inside terrain for over 30 ticks");
+                return Err("INV-6: artificer inside terrain for over 30 ticks");
             }
         }
         if self.state.bodies.len() > actors::MAX_BODIES {
@@ -541,9 +541,9 @@ impl Sim {
                 .iter()
                 .find(|w| w.id == self.state.turn.active_artificer && w.standing())
             && !status::active(&self.tables, w, crate::tables::StatusKind::Polymorphed)
-            && !w.cooldowns.contains(&0)
+            && !w.cooldowns[..crate::STANDARD_SLOTS].contains(&0)
         {
-            return Err("INV-12: active wizard in Action has no 0-cooldown wand");
+            return Err("INV-12: active artificer in Action has no 0-cooldown standard spell");
         }
         Ok(())
     }
@@ -649,7 +649,7 @@ mod tests {
             buttons: (tick % 7) as u8,
             aim: (tick.wrapping_mul(977) & 0xFFFF) as u16,
             act: if tick % 50 == 49 {
-                Some(Act::Cast { wand: 1, power: 60 })
+                Some(Act::Cast { slot: 1, power: 60 })
             } else {
                 None
             },
@@ -779,7 +779,7 @@ mod tests {
             Err(InitError::BadSpawns)
         ));
         let mut bad = init(1);
-        bad.seats[1].spellbook.wands[2].0.clear();
+        bad.seats[1].spellbook.spells[2].0.clear();
         assert_eq!(
             Sim::new(tables, &bad).unwrap_err(),
             InitError::BadSpellbook { seat: SeatId(1) }

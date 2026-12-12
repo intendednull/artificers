@@ -189,7 +189,7 @@ fn read_input(
         input.slingshot_power = None;
         input.charging = None;
         input.pending = Some(Act::Cast {
-            wand: input.wand,
+            slot: input.wand,
             power: rel.power,
         });
         b &= !buttons::CHARGE;
@@ -233,7 +233,7 @@ fn read_input(
                 if pointer.mouse.left_just_released || !pointer.mouse.left_pressed {
                     let power = ((*s / FULL_CHARGE_SECS).min(1.0) * 100.0).round().max(1.0) as u8;
                     input.pending = Some(Act::Cast {
-                        wand: input.wand,
+                        slot: input.wand,
                         power,
                     });
                     input.charging = None;
@@ -267,7 +267,7 @@ fn scripted_cast(
     input.aim = angle_of(input.aim_dir);
     input.wand = cfg.cast_spell;
     input.pending = Some(Act::Cast {
-        wand: input.wand,
+        slot: input.wand,
         power: 85,
     });
 }

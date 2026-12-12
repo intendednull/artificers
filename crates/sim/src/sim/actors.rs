@@ -94,7 +94,7 @@ pub(super) struct Artificer {
     /// Hundredths of a hover unit, `0..=HOVER_FULL`.
     pub hover: u16,
     pub stains: [u8; STATUS_KINDS],
-    pub cooldowns: [u8; 4],
+    pub cooldowns: [u8; crate::SLOTS],
     pub swift_cd: u8,
     pub grounded: bool,
     pub hovering: bool,
@@ -133,7 +133,7 @@ impl Artificer {
             max_hp: hp,
             hover: HOVER_FULL,
             stains: [0; STATUS_KINDS],
-            cooldowns: [0; 4],
+            cooldowns: [0; crate::SLOTS],
             swift_cd: 0,
             grounded: false,
             hovering: false,

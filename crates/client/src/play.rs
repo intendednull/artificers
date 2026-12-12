@@ -98,10 +98,16 @@ fn build_catalog() -> Result<Catalog, String> {
         .iter()
         .zip(&data.set.spellbooks)
         .flat_map(|(b, def)| {
-            b.wands
+            b.spells
                 .iter()
                 .cloned()
-                .zip(def.wands.iter().map(|w| w.name.clone()))
+                .zip(def.spells.iter().map(|w| w.name.clone()))
+                .chain(
+                    b.ultimates
+                        .iter()
+                        .cloned()
+                        .zip(def.ultimates.iter().map(|w| w.name.clone())),
+                )
         })
         .collect();
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
@@ -1116,7 +1122,7 @@ impl Net {
                     is_active: t.active_artificer == Some(w.id),
                 })
                 .collect(),
-            spell_cooldowns: active.map_or([0; 4], |w| w.cooldowns),
+            spell_cooldowns: active.map_or([0; sim::SLOTS], |w| w.cooldowns),
             swift_cooldown: active.map_or(0, |w| w.swift_cooldown),
             swift_used: t.swift_used,
             aim: (human_turn && matches!(t.phase, TurnPhase::Action)).then_some(HudAim {
@@ -2458,7 +2464,7 @@ mod tests {
             .iter()
             .find(|b| b.name == "Ignis")
             .expect("Ignis");
-        assert_eq!(cat.spell_name(&ignis.wands[0]), Some("Ember Dart"));
+        assert_eq!(cat.spell_name(&ignis.spells[0]), Some("Ember Dart"));
         assert_eq!(cat.spell_name(&sim::SpellRef(Vec::new())), None);
     }
 

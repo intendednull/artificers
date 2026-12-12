@@ -218,7 +218,7 @@ fn global_budget_steals_lowest_priority_and_spares_ui() {
         &TickStats::default(),
         &[SimEvent::Cast {
             artificer: ArtificerId(0),
-            wand: 0,
+            slot: 0,
             aim: 0,
             power: 50,
         }],
@@ -554,7 +554,7 @@ fn multikill_layers_extra_sound() {
         &TickStats::default(),
         &[SimEvent::Cast {
             artificer: ArtificerId(0),
-            wand: 1,
+            slot: 1,
             aim: 0,
             power: 90,
         }],

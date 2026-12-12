@@ -202,32 +202,50 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
     // Playtest Iteration 1 (M1): (book, total pts, [(pts, cooldown); 4]).
     let expected = [
-        ("Ignis", 22, [(3, 0), (3, 0), (9, 3), (7, 2)]),
-        ("Vial", 15, [(2, 0), (5, 1), (6, 1), (2, 0)]),
-        ("Volta", 23, [(3, 0), (5, 1), (5, 1), (10, 3)]),
+        (
+            "Ignis",
+            23,
+            [(3, 0), (3, 0), (9, 3), (7, 2), (1, 0), (1, 3), (1, 3)],
+        ),
+        (
+            "Vial",
+            16,
+            [(2, 0), (5, 1), (6, 1), (2, 0), (1, 0), (1, 3), (1, 3)],
+        ),
+        (
+            "Volta",
+            24,
+            [(3, 0), (5, 1), (5, 1), (10, 3), (1, 0), (1, 3), (1, 3)],
+        ),
     ];
     assert_eq!(books.len(), expected.len());
-    for (book, (name, total, wands)) in books.iter().zip(expected) {
+    for (book, (name, total, slots)) in books.iter().zip(expected) {
         assert_eq!(book.name, name);
         let costs = validate_spellbook(&t, book).unwrap();
         let got: Vec<(u16, u8)> = costs
             .iter()
-            .map(|c| (c.pts, sim::spell_cooldown(c.pts)))
+            .enumerate()
+            .map(|(i, c)| (c.pts, sim::spell_cooldown(c.pts, i >= sim::STANDARD_SLOTS)))
             .collect();
-        assert_eq!(got, wands.to_vec(), "{name} wand costs");
+        assert_eq!(got, slots.to_vec(), "{name} spell costs");
         assert!(
-            costs.iter().any(|c| sim::spell_cooldown(c.pts) == 0),
-            "{name} must include a 0-CD wand"
+            costs[..sim::STANDARD_SLOTS]
+                .iter()
+                .any(|c| sim::spell_cooldown(c.pts, false) == 0),
+            "{name} must include a 0-CD standard spell"
         );
         assert_eq!(
-            sim::spell_cooldown(costs[0].pts),
+            sim::spell_cooldown(costs[0].pts, false),
             0,
             "{name} slot 1 should be 0-CD"
         );
         assert_eq!(
-            costs.iter().map(|c| c.pts).sum::<u16>(),
+            costs[..sim::STANDARD_SLOTS]
+                .iter()
+                .map(|c| c.pts)
+                .sum::<u16>(),
             total,
-            "{name} total"
+            "{name} standard total"
         );
     }
     assert_eq!(t.default_spellbook.name, "Ignis");
@@ -466,7 +484,7 @@ fn material_ids_must_be_dense_and_unique() {
 fn invalid_spellbooks_are_rejected_with_their_name() {
     // Over budget: five lightning arcs (15 pts).
     let mut set = shipped();
-    set.spellbooks[1].wands[0].slots = vec![crate::schema::Slot::Plain("lightning_arc".into()); 5];
+    set.spellbooks[1].spells[0].slots = vec![crate::schema::Slot::Plain("lightning_arc".into()); 5];
     let e = errors_of(&set);
     assert!(has(&e, |e| matches!(e,
         ContentError::Invalid { file, message, .. }
@@ -474,7 +492,7 @@ fn invalid_spellbooks_are_rejected_with_their_name() {
 
     // A material the module does not allow.
     let mut set = shipped();
-    set.spellbooks[0].wands[0].slots[0] =
+    set.spellbooks[0].spells[0].slots[0] =
         crate::schema::Slot::Bound("material_trail".into(), Name("Lava".into()));
     assert!(has(&errors_of(&set), |e| matches!(e,
         ContentError::Invalid { file, message, .. }

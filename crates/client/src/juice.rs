@@ -779,14 +779,14 @@ fn events(
                 }
             }
             SimEvent::Cast {
-                artificer, wand, ..
+                artificer, slot, ..
             } => {
                 j.turn.caster = Some(artificer);
-                j.spell_of[usize::from(artificer.0 % 64)] = wand;
+                j.spell_of[usize::from(artificer.0 % 64)] = slot;
                 if fx.juice
                     && let Some(w) = wiz(artificer)
                 {
-                    let c = actors.spell_element(w, wand, &data.tables).tip_color();
+                    let c = actors.spell_element(w, slot, &data.tables).tip_color();
                     let tip = focus_tip(w, facing_dir(w));
                     j.burst(
                         tip,
