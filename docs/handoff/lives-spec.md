@@ -12,13 +12,15 @@ a knocked-out player **picks anywhere on the map to respawn**.
 
 | Question | Answer | Whose |
 | :--- | :--- | :--- |
-| Who owns lives | the **seat**: a shared pool, so a two-Artificer squad shares its respawns | Neon |
+| Who owns lives | each **Artificer**. Lobby default 4; 2 when a seat controls two Artificers (two-seat Squad), so a seat still has 4 in total | Fable, Neon |
 | When a Turn-Based respawn happens | at the start of that Artificer's own next turn, then a full normal turn | Fable, Neon |
 | Cooldowns on respawn | standard spells and Swift reset to 0; **Ultimate cooldowns are kept** | Neon |
 | Minimum distance from enemies | 40 px, relaxing to 20 then 8 only when nothing passes | Neon |
 | Pick timer | 10 s Turn-Based; 8 s in Live Trial after a 2 s knockout spectacle | Neon |
 | Invulnerability | none in Turn-Based; 2 s in Live Trial, ended early by casting | Fable, Neon |
-| Sudden death default | scales with lives: 1 → round 8, 4 → round 10, 6 → round 12 (2 is not stated; round 8 until Neon says) | Neon |
+| Sudden death default | scales with lives: 1 → round 8, 2 → round 9, 4 → round 10, 6 → round 12 | Neon |
+| Round limit | 30; 40 with 6 lives. At the limit: more team lives wins, then more total HP, else a draw | Neon |
+| Feats that count knockouts | every life lost (each `Knockout` or `RingOut`), not only eliminations | Neon |
 
 One input (`Act::Respawn`), one validator and one fallback serve Turn-Based and Live Trial. No
 stored format is touched, so `Prof-1` does not depend on this track.
@@ -26,17 +28,15 @@ stored format is touched, so `Prof-1` does not depend on this track.
 ## 1. Contract (`sim`)
 
 ```rust
-pub struct MatchConfig { /* … */ pub lives: u8 }            // 1..=9, default 4; lobby offers 1 / 2 / 4 / 6
+pub struct MatchConfig { /* … */ pub lives: u8 }            // per Artificer, 1..=9; lobby offers 1 / 2 / 4 / 6
 pub struct PhaseTicks  { /* … */ pub respawn: u32 }         // default 600 (10 s)
 pub enum TurnPhase     { /* … */ Respawn }                  // appended after Sandbox
 pub enum Act           { /* … */ Respawn { x: u16, y: u16 } }   // appended; feet position, in cells
 pub enum RejectReason  { /* … */ BadRespawn }
 
-// state
-//   per seat:      reserves: u8          // starts at lives - 1
-//   per Artificer: down: bool, invuln: u16
+// state, per Artificer: lives: u8 (starts at config.lives), down: bool, invuln: u16
 
-SimEvent::Knockout  { artificer: ArtificerId, at: Px, reserves_left: u8, eliminated: bool }
+SimEvent::Knockout  { artificer: ArtificerId, at: Px, lives_left: u8 }   // 0 = eliminated
 SimEvent::Respawned { artificer: ArtificerId, at: Px, fallback: bool }
 
 impl Sim {
@@ -46,26 +46,33 @@ impl Sim {
     pub fn respawn_snap(&self, artificer: ArtificerId, x: u16, y: u16) -> Option<(u16, u16)>;
     /// Up to 16 candidate spots, in a fixed order (§3).
     pub fn respawn_spots(&self, artificer: ArtificerId, out: &mut Vec<RespawnSpot>);
-    pub fn reserves(&self, seat: SeatId) -> u8;
 }
+// the Artificer view gains `lives: u8` and `down: bool`
 pub struct RespawnSpot { pub x: u16, pub y: u16, pub enemy_dist: u16, pub sightline: bool }
 ```
 
 - Coordinates are `u16` cells, like `SandboxOp::SpawnDummy`. A position off the grid has no meaning.
-- `lives = 1` is today's game exactly: no reserves, no `Respawn` phase, no pips.
+- `lives = 1` is today's game exactly: no respawns, no `Respawn` phase, no pips.
+- The lobby's default is 4, or 2 when the mode gives a seat two Artificers. It is a default of
+  the lobby UI; the sim only reads `config.lives`.
 - `Sandbox` ignores `lives`.
 
 ## 2. Rules
 
 **Knockout.** An Artificer at 0 HP, or ringed out, is knocked out where and when it is today (at
-`TurnResolve` in Turn-Based). Then, at that moment:
+`TurnResolve` in Turn-Based). It loses one life at that moment:
 
-- if its seat has a reserve, the reserve is spent and the Artificer is **down**: off the map, not
-  targetable, and still counted as in play for turn order and the win check;
-- otherwise it is **eliminated**, as today.
+- with a life left it is **down**: off the map, not targetable, and still counted as in play for
+  turn order and the win check;
+- with none left it is **eliminated**, as today.
 
-A seat that leaves or concedes loses all its Artificers and its reserves. A seat is out when it
-has no standing and no down Artificer. The win check is otherwise unchanged.
+A seat that leaves or concedes loses all its Artificers whatever their lives. A seat is out when
+it has no standing and no down Artificer. The win check is otherwise unchanged.
+
+**Round limit.** When the match reaches `round_limit` undecided, the team with the most lives
+remaining (summed over its standing and down Artificers) wins; on equal lives, the team with the
+most total HP among standing Artificers; a draw only if both are equal. The lobby sets
+`round_limit` to 30, or 40 with 6 lives.
 
 **Turn-Based respawn.** When the turn rotation picks a down Artificer, the turn opens with
 `TurnPhase::Respawn`: interactive, that seat's input, at most `PhaseTicks.respawn` ticks. It ends
@@ -83,17 +90,20 @@ contact accumulators zero. Standard-slot and Swift cooldowns become 0. **Ultimat
 left as they are and keep counting**, so dying is not a way to recharge an Ultimate. The opening
 lockout is not re-applied.
 
-**Live Trial.** No phase. After a knockout with a reserve, the Artificer is down for 120 ticks;
+**Live Trial.** No phase. After a knockout with a life left, the Artificer is down for 120 ticks;
 then its seat's `Act::Respawn` is accepted for 480 ticks, after which the fallback places it.
 Other players are not paused. On placement `invuln = 120`: damage is ignored while it counts
 down, and casting any spell or Swift sets it to 0.
 
-**Invariant INV-13.** A seat's reserves never increase and never exceed `lives − 1`. After
+**Invariant INV-13.** An Artificer's lives never increase and never exceed `config.lives`. After
 `Respawned` the Artificer is standing, inside the grid and not overlapping solid terrain.
 
 **Pacing (Neon).** QA4 duels took 5–7 turns per life, so four lives is roughly 20–28 turns. The
 lobby's default sudden-death round follows the table in §0 (still overridable), and the Lava Tide
-rises 16 / 24 / 32 px a round on S / M / L. Live Trial's sudden death starts at 90 / 120 / 150 s.
+rises 16 / 24 / 32 px a round on S / M / L. Live Trial's sudden death starts at 90 / 120 / 150 s
+and its tide rises in steps of 8 / 12 / 16 px every 180 ticks after a 0.5 s warning: a stepped
+tide wakes far less of the automaton than one that moves every tick. In Live Trial the contact
+damage cap of 20 applies per 120-tick window, matching the 2 s status tick.
 
 ## 3. Placement
 
@@ -126,7 +136,7 @@ the grid (64 columns on a 1024-wide map).
 
 The fallback (timer, forfeit, disconnect, bot error) is the first candidate. If the scan finds
 nothing at any gap tier, the Artificer is placed at the top centre of the map regardless.
-**A respawn never fails**; on a map that is all lava the reserves run out and the match ends.
+**A respawn never fails**; on a map that is all lava the lives run out and the match ends.
 
 **More Artificers than authored spawns.** The same scan places initial spawns for seats beyond a
 level's authored pedestals (each new one maximising its distance from those already placed), so
@@ -151,7 +161,7 @@ existing maps need no re-authoring.
   - Tactical: score by height, a sightline to at least one enemy, enemy distance inside its best
     ready spell's range, and height above the tide; the best score wins, smaller `x` on a tie.
     Its ordinary turn planning then runs from the new position.
-- **Observation v4:** each seat reports `reserves`. In the `Respawn` phase only, the observation
+- **Observation v4:** each Artificer row gains `lives`. In the `Respawn` phase only, the observation
   carries `"phase": "respawn"` and `"respawn_spots": [{"at": [x, y], "enemy_dist": 140,
   "sightline": true}]`: at most 6 at `brief` (about 90 tokens), 12 at `standard`. Spell rows use
   the short form in that observation, so `brief` stays within 800 tokens; the budget test gains
@@ -169,7 +179,7 @@ existing maps need no re-authoring.
   Match Rules and in its one-line summary.
 - `hud.artificer.<idx>.lives`: hidden when `lives` is 1; otherwise diamond pips in the seat
   colour (filled = remaining including the current life), compacted to `◆×3` on `CompactTouch`
-  or with 6 lives. In a squad the pips show the seat's shared pool.
+  or with 6 lives.
 - **Picker:** the camera goes to the whole-arena overview; the turn banner reads
   `CHOOSE RESPAWN · 9s`. Desktop shows a ghost Artificer at the snapped cursor (cyan "DROP" when
   valid; red with "Blocked", "Hazard" or "Too Close" otherwise) and one click places it. On
@@ -182,7 +192,7 @@ existing maps need no re-authoring.
 
 | Unit | Content | Rough size |
 | :--- | :--- | :--- |
-| **Lives-1** sim + proto | §1–4: config, phase, input, reserves, placement, turn order and win check, invariants, deadline, goldens | 1 week |
+| **Lives-1** sim + proto | §1–4: config, phase, input, lives, placement, turn order, win check and round-limit tiebreak, invariants, deadline, goldens | 1 week |
 | **Lives-2** agent + harness | §5 | 3–4 days |
 | **Lives-3** ui + client | §6 and its suites | 1 week |
 
@@ -197,7 +207,4 @@ identically on every peer; a crowded map exercises each gap tier; an all-lava ma
 
 ## 8. Open
 
-- Neon: is a draw at the round limit broken by reserves remaining? Default: it stays a draw.
-- Neon: do profile feats that count knockouts count each life lost or only eliminations?
-  Default: each knockout.
-- The sizes above are rough estimates.
+Nothing is open with Neon. The sizes in §7 are rough estimates.
