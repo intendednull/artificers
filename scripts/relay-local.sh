@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 if [[ -z ${IN_NIX_SHELL:-} ]]; then exec nix develop .#headless --command "$0" "$@"; fi
 
 cargo build -q -j "${CI_JOBS:-4}" -p relay
-bin=target/debug/relay
+bin=${CARGO_TARGET_DIR:-target}/debug/relay
 pids=()
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
 trap cleanup EXIT
