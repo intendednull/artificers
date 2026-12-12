@@ -733,10 +733,24 @@ fn silent_seat_leaves_and_the_rest_finish() {
     for _ in 0..1000 {
         net.step();
     }
-    // Cy's tab dies without a close.
+    // Cy's tab dies without a close: at leave_grace_ms (10 s) the silent socket closes and Cy
+    // becomes ownerless, but `SeatLeft` is only logged after away_grace_ms (120 s).
     net.clients[2].connected = false;
     net.clients[2].ls = None;
     net.now += 11_000;
+    for i in 0..2 {
+        net.send(i, ClientMsg::Ping);
+    }
+    let outs = net.room.tick(net.now);
+    net.route(outs);
+    assert_eq!(net.room.lobby().seats[2].owner, None);
+    assert!(
+        !net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(SeatId(2))))
+    );
+    // Past away_grace_ms (120 s): Cy is logged as SeatLeft and the remaining players finish.
+    net.now += 120_000;
     for i in 0..2 {
         net.send(i, ClientMsg::Ping);
     }
@@ -749,6 +763,186 @@ fn silent_seat_leaves_and_the_rest_finish() {
     );
     net.play(400_000);
     assert_converged(&net);
+}
+
+#[test]
+fn away_active_seat_forfeits_at_leave_grace_and_resumes_within_away_grace() {
+    let mut net = Net::new(41);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.start();
+    let (active_seat, away_idx) = net.leader();
+    let other_idx = 1 - away_idx;
+
+    // Close the active seat's transport immediately (mobile app switch).
+    let drop_at = net.now;
+    let outs = net.room.closed(drop_at, net.clients[away_idx].conn);
+    net.route(outs);
+    net.clients[away_idx].connected = false;
+    net.clients[away_idx].outbox.clear();
+    assert_eq!(
+        net.room.lobby().seats[usize::from(active_seat.0)].owner,
+        None
+    );
+
+    // 1 ms before leave_grace_ms (10 s): neither Forfeit nor SeatLeft yet.
+    net.jump_to(drop_at + 9_999);
+    assert!(
+        !net.room
+            .log()
+            .iter()
+            .any(|e| matches!(e, LogEntry::Ctl(Ctl::Forfeit(_) | Ctl::SeatLeft(_))))
+    );
+
+    // At leave_grace_ms (10 s): active seat forfeits its turn, still NOT SeatLeft.
+    net.jump_to(drop_at + 10_000);
+    assert!(
+        net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::Forfeit(active_seat)))
+    );
+    assert!(
+        !net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(active_seat)))
+    );
+
+    // Connected opponent plays its turn and reaches quorum; turn passes back to the away seat.
+    let mut turns_seen = 0u32;
+    let mut steps = 0;
+    while steps < 50_000 {
+        net.settle();
+        if let RoomPhase::Playing { turn, active } = net.room.phase() {
+            turns_seen = turns_seen.max(turn);
+            // Stop right when the away seat's NEXT turn starts, before the next room tick.
+            if turn >= 2 && active == active_seat {
+                break;
+            }
+        }
+        net.clients[other_idx].frame();
+        net.now += 16;
+        if steps % 60 == 0 {
+            net.send(other_idx, ClientMsg::Ping);
+        }
+        let outs = net.room.tick(net.now);
+        net.route(outs);
+        steps += 1;
+    }
+    assert!(turns_seen >= 2, "match should advance while seat is away");
+    assert_eq!(
+        net.room.phase(),
+        RoomPhase::Playing {
+            turn: turns_seen,
+            active: active_seat,
+        }
+    );
+
+    // A seat already away when its turn starts forfeits on the VERY NEXT room tick (no 10 s wait).
+    let forfeits_before = net
+        .room
+        .log()
+        .iter()
+        .filter(|e| *e == &LogEntry::Ctl(Ctl::Forfeit(active_seat)))
+        .count();
+    net.now += 100;
+    net.send(other_idx, ClientMsg::Ping);
+    let outs = net.room.tick(net.now);
+    net.route(outs);
+    let forfeits_after = net
+        .room
+        .log()
+        .iter()
+        .filter(|e| *e == &LogEntry::Ctl(Ctl::Forfeit(active_seat)))
+        .count();
+    assert_eq!(
+        forfeits_after,
+        forfeits_before + 1,
+        "already-away seat must forfeit on the next room tick"
+    );
+    assert!(
+        !net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(active_seat)))
+    );
+
+    // Jump to 60 s after drop (< 120 s away_grace_ms): seat still exists, reconnects and resumes!
+    net.jump_to(drop_at + 60_000);
+    assert!(
+        !net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(active_seat)))
+    );
+    net.reconnect(away_idx, false);
+    net.settle();
+    assert_eq!(
+        net.room.lobby().seats[usize::from(active_seat.0)].owner,
+        Some(net.clients[away_idx].conn)
+    );
+
+    // Finish the match: both players converge with identical hash trails.
+    net.play(200_000);
+    assert_converged(&net);
+}
+
+#[test]
+fn away_seat_leaves_after_away_grace_and_p2p_keeps_leave_grace() {
+    // 1. Relay room: ownerless seat is logged SeatLeft at away_grace_ms (120 s), not before.
+    let mut net = Net::new(53);
+    net.join("Ada", Role::Player);
+    net.join("Bo", Role::Player);
+    net.start();
+    let (active_seat, active_idx) = net.leader();
+    let away_idx = 1 - active_idx;
+    let away_seat = SeatId(away_idx as u8);
+    assert_ne!(active_seat, away_seat);
+
+    let drop_at = net.now;
+    let outs = net.room.closed(drop_at, net.clients[away_idx].conn);
+    net.route(outs);
+    net.clients[away_idx].connected = false;
+    net.clients[away_idx].ls = None;
+
+    // 1 ms before away_grace_ms (120 s): still no SeatLeft.
+    net.jump_to(drop_at + 119_999);
+    assert!(
+        !net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(away_seat)))
+    );
+    // At away_grace_ms (120 s): SeatLeft is logged.
+    net.jump_to(drop_at + 120_000);
+    assert!(
+        net.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(away_seat)))
+    );
+
+    // 2. P2P host room: links cannot reconnect, so away_grace_ms == leave_grace_ms (10 s).
+    let p2p_cfg = RoomConfig::new(room_code(), RoomKind::P2pHost);
+    assert_eq!(p2p_cfg.leave_grace_ms, 10_000);
+    assert_eq!(p2p_cfg.away_grace_ms, 10_000);
+    let mut p2p = Net::new(54);
+    p2p.room = RoomCore::new(p2p_cfg);
+    p2p.join("Host", Role::Player);
+    p2p.join("Guest", Role::Player);
+    p2p.start();
+    let t0 = p2p.now;
+    let outs = p2p.room.closed(t0, p2p.clients[1].conn);
+    p2p.route(outs);
+    p2p.clients[1].connected = false;
+    p2p.clients[1].ls = None;
+    p2p.jump_to(t0 + 9_999);
+    assert!(
+        !p2p.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(SeatId(1))))
+    );
+    p2p.jump_to(t0 + 10_000);
+    assert!(
+        p2p.room
+            .log()
+            .contains(&LogEntry::Ctl(Ctl::SeatLeft(SeatId(1))))
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1539,7 +1733,8 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
     // Import on a fresh Machine whose clock is only at 500 ms.
     let import_now = 500;
     let cfg = RoomConfig::new(room_code(), RoomKind::Relay);
-    let grace = cfg.leave_grace_ms;
+    let leave_grace = cfg.leave_grace_ms;
+    let away_grace = cfg.away_grace_ms;
     let imported = RoomCore::import(cfg, &bytes, import_now).expect("import playing");
     assert!(imported.is_empty());
     assert_eq!(imported.phase(), old_phase);
@@ -1547,12 +1742,26 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
     assert_eq!(imported.deadline(), Some(import_now + expected_remaining));
     assert!(imported.lobby().seats.iter().all(|s| s.owner.is_none()));
 
-    // Verify leave grace restarted at `import_now`: 1 ms before grace expires, no SeatLeft;
-    // at `import_now + grace`, seats that never reconnected leave.
+    // Verify both graces restarted at `import_now`: 1 ms before leave_grace, no Forfeit or
+    // SeatLeft; at `import_now + leave_grace`, the active seat forfeits (no SeatLeft yet);
+    // at `import_now + away_grace`, both ownerless seats log SeatLeft.
+    let active_seat = match old_phase {
+        RoomPhase::Playing { active, .. } => active,
+        _ => panic!("expected playing"),
+    };
     let mut grace_check = imported.clone();
-    assert!(grace_check.tick(import_now + grace - 1).is_empty());
-    let outs = grace_check.tick(import_now + grace);
-    assert!(outs.is_empty()); // no conns to broadcast to, but log records SeatLeft for both seats
+    assert!(grace_check.tick(import_now + leave_grace - 1).is_empty());
+    assert_eq!(grace_check.log().len(), old_log.len());
+    let outs = grace_check.tick(import_now + leave_grace);
+    assert!(outs.is_empty()); // no conns to broadcast to
+    assert_eq!(
+        grace_check.log()[old_log.len()..],
+        [LogEntry::Ctl(Ctl::Forfeit(active_seat))]
+    );
+    assert!(grace_check.tick(import_now + away_grace - 1).is_empty());
+    assert_eq!(grace_check.log().len(), old_log.len() + 1);
+    let outs = grace_check.tick(import_now + away_grace);
+    assert!(outs.is_empty());
     let left_count = grace_check
         .log()
         .iter()

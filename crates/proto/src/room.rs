@@ -87,26 +87,32 @@ pub struct RoomConfig {
     pub bot_think_ms: u64,
     /// Largest `LobbyOp::SetLlmThink` the room accepts, seconds (default 600).
     pub llm_think_max_s: u16,
-    /// Silence, or time since a close, before a seat is logged as `SeatLeft` (default 10 s).
-    /// A close is given the same grace as silence so a dropped socket can reconnect.
+    /// Silence before a connection is closed and its seats become ownerless, and time an ownerless
+    /// active seat may be gone before its turn forfeits (default 10 s; tech §4.3).
     pub leave_grace_ms: u64,
-    /// How long an ownerless seat (its sockets closed after `leave_grace_ms`) may stay away before
-    /// it is logged as `SeatLeft` (default 120 s, mobile backgrounding; Fable mobile ruling §2).
-    /// Contract field: Mob-3 implements the policy (an away *active* seat forfeits the turn).
+    /// How long an ownerless seat (its socket closed or timed out after `leave_grace_ms`) may stay
+    /// away before it is logged as `SeatLeft` (default 120 s on relay for mobile backgrounding,
+    /// 10 s on P2P where links cannot reconnect; Fable mobile ruling §2).
     pub away_grace_ms: u64,
     pub rate: RateLimit,
 }
 
 impl RoomConfig {
     pub fn new(room: RoomCode, kind: RoomKind) -> RoomConfig {
+        let leave_grace_ms = 10_000;
+        let away_grace_ms = if kind == RoomKind::P2pHost {
+            leave_grace_ms
+        } else {
+            120_000
+        };
         RoomConfig {
             room,
             kind,
             sim_id: None,
             bot_think_ms: 45_000,
             llm_think_max_s: 600,
-            leave_grace_ms: 10_000,
-            away_grace_ms: 120_000,
+            leave_grace_ms,
+            away_grace_ms,
             rate: RateLimit {
                 per_sec: 60,
                 burst: 120,
@@ -575,13 +581,14 @@ impl RoomCore {
             self.drop_conn(last_heard, id, &mut out);
         }
         if let Phase::Playing(_) = self.phase {
-            // Seats whose owner has been gone for the grace period leave the match.
+            // Two graces (tech §4.3, Fable mobile ruling §2):
+            // 1. Ownerless seats gone >= `away_grace_ms` leave the match (`SeatLeft`).
             for i in 0..self.seats.len() {
                 let s = &self.seats[i];
                 if !s.out
                     && s.s.owner.is_none()
                     && s.gone_since
-                        .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leave_grace_ms)
+                        .is_some_and(|t| now.saturating_sub(t) >= self.cfg.away_grace_ms)
                 {
                     self.seats[i].out = true;
                     let seat = SeatId(i as u8); // i < MAX_SEATS
@@ -589,9 +596,32 @@ impl RoomCore {
                         && p.active == seat
                     {
                         p.forfeited = true;
+                        p.deadline = None;
                     }
                     self.append(LogEntry::Ctl(Ctl::SeatLeft(seat)), &mut out);
                 }
+            }
+            // 2. An ownerless active seat gone >= `leave_grace_ms` forfeits its turn (a seat
+            //    already away when its turn starts forfeits on the next room tick).
+            let active_away = match &self.phase {
+                Phase::Playing(p) if !p.forfeited => self
+                    .seats
+                    .get(usize::from(p.active.0))
+                    .is_some_and(|s| {
+                        !s.out
+                            && s.s.owner.is_none()
+                            && s.gone_since
+                                .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leave_grace_ms)
+                    })
+                    .then_some(p.active),
+                _ => None,
+            };
+            if let Some(seat) = active_away {
+                if let Phase::Playing(p) = &mut self.phase {
+                    p.forfeited = true;
+                    p.deadline = None;
+                }
+                self.append(LogEntry::Ctl(Ctl::Forfeit(seat)), &mut out);
             }
             if let Phase::Playing(p) = &mut self.phase
                 && !p.forfeited
