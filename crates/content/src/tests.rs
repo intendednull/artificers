@@ -202,7 +202,7 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
     // Playtest Iteration 1 (M1): (book, total pts, [(pts, cooldown); 4]).
     let expected = [
-        ("Ignis", 19, [(3, 0), (3, 0), (9, 3), (4, 0)]),
+        ("Ignis", 22, [(3, 0), (3, 0), (9, 3), (7, 2)]),
         ("Vial", 15, [(2, 0), (5, 1), (6, 1), (2, 0)]),
         ("Volta", 23, [(3, 0), (5, 1), (5, 1), (10, 3)]),
     ];

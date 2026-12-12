@@ -532,8 +532,9 @@ fn tactical(
         }
     }
     match best {
-        // Cast unless every option leaves it worse off than passing.
-        Some((v, dealt, c)) if v >= baseline => Some((c, dealt - base_dealt)),
+        // Cast only when a shot strictly beats passing (a tied 0-damage wall shot in a pocket
+        // would repeat identically every turn: QA2 N6).
+        Some((v, dealt, c)) if v > baseline => Some((c, dealt - base_dealt)),
         _ => None,
     }
 }

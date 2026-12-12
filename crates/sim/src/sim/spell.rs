@@ -68,7 +68,7 @@ const TRAIL_GRACE_PX: i32 = 14;
 /// Material Brush: stream length in ticks (CD §3.3: 0.7 s), start distance from the caster's
 /// centre in px. The stream is two cells thick, so its line is `cells / 2` px long.
 const BRUSH_TICKS: u8 = 42;
-const BRUSH_START: i32 = 7;
+const BRUSH_START: i32 = 22;
 /// Tunnel Drill: tunnel width in px (CD §3.3) and the hardest material it bores.
 const DRILL_WIDTH: i32 = 14;
 const DRILL_POWER: u8 = 120;
@@ -730,9 +730,8 @@ impl Sim {
 
     // -------------------------------------------------------------------- bodies (step 3)
 
-    /// Tech §2.6 step 3. `aim`: the active wizard's aim this tick, when interactive (a root
-    /// brush stream follows it).
-    pub(super) fn step_bodies(&mut self, aim: Option<(u8, Angle)>, out: &mut Vec<SimEvent>) {
+    /// Tech §2.6 step 3.
+    pub(super) fn step_bodies(&mut self, out: &mut Vec<SimEvent>) {
         let first_new = self.state.next_body;
         let mut wr = Writes::default();
         let mut i = 0;
@@ -751,7 +750,7 @@ impl Sim {
                     self.after_step(&mut b, step, out)
                 }
                 Mode::Stuck => self.step_mine(&mut b, out),
-                Mode::Brush { left } => self.step_brush(&mut b, left, aim, out),
+                Mode::Brush { left } => self.step_brush(&mut b, left, out),
                 Mode::Marker => {
                     b.age = b.age.saturating_add(1);
                     match b.node.trigger {
@@ -1001,31 +1000,12 @@ impl Sim {
     }
 
     /// One tick of a Material Brush stream: about `cells / 42` cells two thick along the line
-    /// from the origin, the head advancing a pixel per two cells; the stream piles up where the
-    /// head meets terrain. A root stream starts at its caster and follows the live aim.
-    fn step_brush(
-        &mut self,
-        b: &mut Body,
-        left: u8,
-        aim: Option<(u8, Angle)>,
-        out: &mut Vec<SimEvent>,
-    ) -> bool {
+    /// from the launch origin `(b.ox, b.oy)` in the launch direction `(b.dx, b.dy)` (locked at
+    /// launch so retreating does not drag the nozzle onto the caster and multi-copy fans hold
+    /// their spread, Q4-5); the head advances a pixel per two cells and piles up on terrain.
+    fn step_brush(&mut self, b: &mut Body, left: u8, out: &mut Vec<SimEvent>) -> bool {
         b.age = b.age.saturating_add(1);
         let root = b.stage == 0;
-        if root {
-            if let Some(w) = self.state.wizards.iter().find(|w| w.id == b.owner) {
-                let c = w.centre();
-                b.ox = i16::try_from(c.x).unwrap_or(b.ox);
-                b.oy = i16::try_from(c.y).unwrap_or(b.oy);
-            }
-            if let Some((who, a)) = aim
-                && who == b.owner
-            {
-                let (dx, dy) = aim_dir(a);
-                b.dx = i16::try_from(dx).unwrap_or(b.dx);
-                b.dy = i16::try_from(dy).unwrap_or(b.dy);
-            }
-        }
         let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
             return false;
         };
@@ -1190,31 +1170,38 @@ impl Sim {
         }
     }
 
-    /// A spark bolt's impact: up to [`SPARKS`] cells alight round `(x, y)`, burnable first.
+    /// A spark bolt's impact: up to [`SPARKS`] cells alight round `(x, y)`, nearest first
+    /// (burnable cells before open air/flammable fluids so sparks touch the impacted surface —
+    /// including explosives like Gunpowder — rather than floating off from `dy = -2`).
     fn spark_burst(&mut self, x: i32, y: i32, key: u64) {
         let mut left = SPARKS;
         for pass in 0..2 {
-            for dy in -2..=2i32 {
-                for dx in -2..=2i32 {
-                    if left == 0 {
-                        return;
-                    }
-                    let (xx, yy) = (x + dx, y + dy);
-                    let Some(m) = self.cell_mat(xx, yy) else {
-                        continue;
-                    };
-                    let burns = self.info(m).burn.is_some()
-                        && !self.state.cells[self.idx(xx as u16, yy as u16)]
-                            .flags
-                            .contains(CellFlags::BURNING);
-                    let fits = if pass == 0 {
-                        burns
-                    } else {
-                        m == MatId::AIR || self.flammable_fluid(m)
-                    };
-                    if fits {
-                        self.ignite_cell(xx, yy, cell_rng(key, xx as u16, yy as u16));
-                        left -= 1;
+            for ring in 0..=2i32 {
+                for dy in -ring..=ring {
+                    for dx in -ring..=ring {
+                        if dx.abs().max(dy.abs()) != ring {
+                            continue;
+                        }
+                        if left == 0 {
+                            return;
+                        }
+                        let (xx, yy) = (x + dx, y + dy);
+                        let Some(m) = self.cell_mat(xx, yy) else {
+                            continue;
+                        };
+                        let burns = self.info(m).burn.is_some()
+                            && !self.state.cells[self.idx(xx as u16, yy as u16)]
+                                .flags
+                                .contains(CellFlags::BURNING);
+                        let fits = if pass == 0 {
+                            burns
+                        } else {
+                            m == MatId::AIR || self.flammable_fluid(m)
+                        };
+                        if fits {
+                            self.ignite_cell(xx, yy, cell_rng(key, xx as u16, yy as u16));
+                            left -= 1;
+                        }
                     }
                 }
             }

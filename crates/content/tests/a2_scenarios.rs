@@ -69,8 +69,27 @@ fn ignis_mortar_kills_and_wins() {
     while sim.turn().phase != TurnPhase::Action {
         tick(&mut sim, TickInput::default(), &mut ev);
     }
-    // Ignis wand 3, "Brimstone Mortar" (heavy mortar + lobbed bomb; its trigger payload is
-    // A3's): 9 pts -> 3-turn cooldown.
+    // Ignis wand 3, "Brimstone Mortar" (9 pts -> 3-turn cooldown) starts on cd 1 on Turn 1
+    // (Q4-1); pass round 1 for both seats so it is ready on round 2.
+    assert_eq!(
+        sim.wizards()[0].cooldowns[2],
+        1,
+        "Q4-1: 3-CD wand starts on cd 1"
+    );
+    for _ in 0..2 {
+        tick(
+            &mut sim,
+            TickInput {
+                act: Some(Act::EndTurn),
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+        while sim.turn().phase != TurnPhase::Action {
+            tick(&mut sim, TickInput::default(), &mut ev);
+        }
+    }
+    assert_eq!(sim.wizards()[0].cooldowns[2], 0, "ready on second turn");
     let cast = TickInput {
         buttons: 0,
         aim: 0,

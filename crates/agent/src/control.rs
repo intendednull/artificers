@@ -146,6 +146,8 @@ pub struct Controller {
     aim: i32,
     /// Report index of the step whose act the last tick carried.
     pending_act: Option<usize>,
+    /// Swift step awaiting post-tick position update: `(report_index, start_pos, is_blink)`.
+    pending_swift: Option<(usize, [i32; 2], bool)>,
     finished: bool,
     reports: Vec<StepReport>,
     /// Where the current step started (for `moved`).
@@ -172,6 +174,7 @@ impl Controller {
             retreat: None,
             aim: 900,
             pending_act: None,
+            pending_swift: None,
             finished: false,
             reports: Vec::new(),
             step_start: None,
@@ -196,6 +199,7 @@ impl Controller {
             self.cur = None;
             self.retreat = None;
             self.pending_act = None;
+            self.pending_swift = None;
             self.finished = false;
             self.aim = 900;
             self.reports.clear();
@@ -266,6 +270,9 @@ impl Controller {
             {
                 r.ok = false;
                 r.reason = Some(format!("the sim rejected it: {}", reject_text(*reason)));
+                if self.pending_swift.is_some_and(|(si, _, _)| si == i) {
+                    self.pending_swift = None;
+                }
             }
         }
     }
@@ -316,6 +323,19 @@ impl Controller {
         let Some(me) = Controller::me(sim) else {
             return TickInput::default();
         };
+        if let Some((i, start, is_blink)) = self.pending_swift.take()
+            && let Some(r) = self.reports.get_mut(i)
+        {
+            r.ended_at = [me.pos.x, me.pos.y];
+            r.moved = [me.pos.x - start[0], me.pos.y - start[1]];
+            if is_blink
+                && r.ok
+                && r.moved == [0, 0]
+                && let Some(note) = &mut r.note
+            {
+                note.push_str(" (blocked: did not move)");
+            }
+        }
         self.active_wizard = Some(me.id);
         let idle = TickInput {
             aim: angle_from_decideg(self.aim),
@@ -492,13 +512,21 @@ impl Controller {
                     };
                     match check_swift(sim, info, wizard) {
                         Ok(()) => {
+                            let is_blink = me
+                                .seat
+                                .and_then(|s| info.book(s))
+                                .or(Some(&sim.tables().default_spellbook))
+                                .and_then(|b| sim.tables().utilities.get(usize::from(b.swift.0)))
+                                .is_some_and(|u| u.kind == sim::tables::UtilityKind::Blink);
                             let note = format!(
                                 "{} at {:.1}° power {power}%",
                                 swift_name(sim, info, wizard),
                                 f64::from(dd) / 10.0
                             );
+                            let start = [me.pos.x, me.pos.y];
                             let i = self.push_report(&step, true, false, None, Some(note), me);
                             self.pending_act = Some(i);
+                            self.pending_swift = Some((i, start, is_blink));
                             return TickInput {
                                 buttons: 0,
                                 aim: angle_from_decideg(dd),
