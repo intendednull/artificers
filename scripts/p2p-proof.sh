@@ -14,10 +14,11 @@ cd "$(dirname "$0")/.."
 if [[ -z ${IN_NIX_SHELL:-} ]] || ! command -v wasm-bindgen >/dev/null || [[ -z ${PLAYWRIGHT_BROWSERS_PATH:-} ]]; then
   exec nix develop --command "$0" "$@"
 fi
-out=target/p2p-proof
+tgt=${CARGO_TARGET_DIR:-target}
+out=$tgt/p2p-proof
 cargo build -q -p net --example p2p_proof --target wasm32-unknown-unknown
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
-  target/wasm32-unknown-unknown/debug/examples/p2p_proof.wasm
+  "$tgt/wasm32-unknown-unknown/debug/examples/p2p_proof.wasm"
 cat >"$out/index.html" <<'HTML'
 <!doctype html><meta charset="utf-8"><title>p2p proof</title>
 <script type="module">
