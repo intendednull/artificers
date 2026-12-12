@@ -4,6 +4,8 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **Operator on phone (2026-12-12): "I like how snappy the game UI feels, good work."** Keep UI snappiness a quality
+  bar as Wave 2 adds UI (input-to-response latency, no heavy work on the UI frame).
 - **Locked execution sequence (operator + lead, 2026-12-12; supersedes the order below where they differ):**
   1. **Now:** ~~Q4F~~ + ~~Mob-1~~ **merged 9f16044 (SIM_VERSION 12)**, gated on a remote fdx host (CI, walk A–F
      337/337, relay, e2e with reload, real-clipboard P2P all green); **Mob-3 merged 173f878** (gated on the merged
