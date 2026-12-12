@@ -96,3 +96,5 @@ Mobile Landscape (Mob-1/2/3). `stage-deploy --smoke` green first: wasm 4.62 MB b
   its seat; WebGL context loss → "Reload & Rejoin" → rejoined and caught up in 18.9 s; both pages finished with
   the same outcome and final hash `0613960772d10053` (29 hashes); 0 console errors.
 - Log token scan: no 32+ hex strings other than `sha256:` digests.
+- **Scale to zero:** at 13:14:39Z and 13:14:51Z the proxy logged "excess capacity, autostopping" ("1 out of 2", then
+  "0 out of 1 machines left running"); both relays logged `drained, exiting`; both Machines `stopped`.
