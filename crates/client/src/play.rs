@@ -5,8 +5,10 @@
 //! - [`ClientRooms`]: local rooms (`RoomTransport::Local`: Quick Duel, hot-seat, versus bots) are
 //!   a real [`proto::RoomCore`] served by [`net::RoomHost`] over [`net::Loopback`], joined by a
 //!   [`net::Session`] whose [`proto::Lockstep`] runs the real [`Sim`] (`content::resolve` →
-//!   `Sim::new` in [`Factory`]). Relay / P2P / join stay on the scripted stub until
-//!   Integration 2.
+//!   `Sim::new` in [`Factory`]). Relay rooms (create, join by code) run the same session over
+//!   a WebSocket to the relay ([`crate::relay_link`], Integration 2): nothing in the lobby or
+//!   the match blocks on the network, so every relay result arrives through
+//!   [`RoomService::tick`]. P2P stays on the scripted stub (I2b).
 //! - [`ClientSim`]: HUD facts from `sim::view`, local seats driven tick by tick: the active human
 //!   seat from C2's input ([`HumanFrame`]), bot seats by [`agent::Bot`] through
 //!   [`agent::Controller`], and any seat an LLM has given a plan through the game bridge
@@ -24,17 +26,19 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+use crate::relay_link::{AnyTransport, with_endpoint};
 use agent::{Bot, Controller, Detail, EventLog, MatchInfo, TurnPlan};
 use bevy::platform::time::Instant;
 use bevy::prelude::{
     App, IntoScheduleConfigs, Plugin, Query, Res, ResMut, SystemSet, Update, Window,
 };
 use net::{
-    BlobStore, Loopback, MatchFactory, RoomHost, Session, SessionConfig, SessionEvent,
-    TransportKind,
+    BlobStore, Failure, Loopback, MatchFactory, RoomHost, Session, SessionConfig, SessionEvent,
+    SessionState, TransportKind,
 };
 use proto::{
-    BotKind, LobbyOp, LobbyState, MatchStart, Role, RoomCode, RoomConfig, RoomKind, SeatKind,
+    BotKind, ErrorCode, LobbyOp, LobbyState, MatchStart, Role, RoomCode, RoomConfig, RoomKind,
+    SeatKind,
 };
 use serde_json::{Value, json};
 use sim::tables::StatusKind;
@@ -220,13 +224,33 @@ impl MatchFactory<Sim> for Factory {
     }
 }
 
-type Sess = Session<Loopback, Sim, Factory>;
+type Sess = Session<AnyTransport, Sim, Factory>;
 
-/// One local room: the room host, our session and, once started, the match drivers.
+/// Where the room runs.
+enum Link {
+    /// In this tab: the room host and the server ends of our loopback connections.
+    Local {
+        host: Box<RoomHost<Loopback>>,
+        pending: Rc<RefCell<Vec<Loopback>>>,
+    },
+    /// Elsewhere (the relay; later a P2P host): only our session's transport.
+    Remote,
+}
+
+/// Session events kept for [`ClientRooms`] between ticks (bounded).
+const MAX_EVENTS: usize = 64;
+
+/// One room (local or remote): our session and, once started, the match drivers.
 pub struct Net {
-    host: RoomHost<Loopback>,
-    pending: Rc<RefCell<Vec<Loopback>>>,
+    link: Link,
     session: Sess,
+    /// Session events the rooms service has not consumed yet (lobby, blob and ephemeral events
+    /// are not kept: the lobby is compared as a whole).
+    events: Vec<SessionEvent>,
+    /// Relay rooms: seats we asked a spellbook for and have not seen one on yet.
+    asked_books: Vec<SeatId>,
+    /// Reconnects completed (the game bridge's `state`, for e2e checks).
+    reconnects: u32,
     init: Rc<RefCell<Option<MatchInit>>>,
     tables: Arc<Tables>,
     now: u64,
@@ -296,28 +320,30 @@ fn splitmix(x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// Milliseconds on the wall clock (remote sessions: pings, liveness and reconnect backoff run
+/// in real time even when a walker drives the UI clock by hand).
+fn wall_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 impl Net {
-    fn open(name: &str, mode: MatchMode) -> Net {
+    fn new(
+        link: Link,
+        room: &str,
+        name: &str,
+        kind: TransportKind,
+        connect: Box<dyn FnMut() -> AnyTransport>,
+    ) -> Net {
         let tables = real_catalog().tables.clone();
-        let host = RoomHost::new(
-            RoomConfig::new(RoomCode(ROOM.into()), RoomKind::Local),
-            entropy(),
-        );
-        let pending: Rc<RefCell<Vec<Loopback>>> = Rc::default();
-        let p2 = Rc::clone(&pending);
-        let connect = Box::new(move || {
-            let (a, b) = Loopback::pair();
-            p2.borrow_mut().push(b);
-            a
-        });
         let init = Rc::new(RefCell::new(None));
         let session = Session::new(
             SessionConfig::new(
-                RoomCode(ROOM.into()),
+                RoomCode(room.into()),
                 name,
                 Role::Player,
                 sim::sim_id(tables.content_hash),
-                TransportKind::Local,
+                kind,
             ),
             connect,
             Factory {
@@ -325,10 +351,12 @@ impl Net {
                 init: Rc::clone(&init),
             },
         );
-        let mut n = Net {
-            host,
-            pending,
+        Net {
+            link,
             session,
+            events: Vec::new(),
+            asked_books: Vec::new(),
+            reconnects: 0,
             init,
             tables,
             now: 0,
@@ -339,7 +367,32 @@ impl Net {
             paused: false,
             callout: None,
             callout_ms: 0,
-        };
+        }
+    }
+
+    /// A room in this tab (hot-seat, versus bots), ready with the first starter level.
+    fn open(name: &str, mode: MatchMode) -> Net {
+        let host = RoomHost::new(
+            RoomConfig::new(RoomCode(ROOM.into()), RoomKind::Local),
+            entropy(),
+        );
+        let pending: Rc<RefCell<Vec<Loopback>>> = Rc::default();
+        let p2 = Rc::clone(&pending);
+        let connect = Box::new(move || {
+            let (a, b) = Loopback::pair();
+            p2.borrow_mut().push(b);
+            AnyTransport(Box::new(a))
+        });
+        let mut n = Net::new(
+            Link::Local {
+                host: Box::new(host),
+                pending,
+            },
+            ROOM,
+            name,
+            TransportKind::Local,
+            connect,
+        );
         n.pump_until(|s| s.lobby().is_some());
         if let Some((_, blob)) = level_table().first() {
             let _ = n.session.set_level(blob.clone());
@@ -355,18 +408,54 @@ impl Net {
         n
     }
 
-    /// One round trip between our session and the room.
-    fn pump(&mut self) {
-        self.session.flush();
-        for t in self.pending.borrow_mut().drain(..) {
-            let _ = self.host.accept(t);
+    /// Connects to room `code` on the relay. Nothing is waited for: the welcome, the lobby and
+    /// every refusal arrive as session events on later pumps.
+    fn connect(code: &str, name: &str) -> Net {
+        let code_c = code.to_owned();
+        let connect = Box::new(move || with_endpoint(|e| e.connect(&code_c)));
+        Net::new(Link::Remote, code, name, TransportKind::Relay, connect)
+    }
+
+    pub fn is_remote(&self) -> bool {
+        matches!(self.link, Link::Remote)
+    }
+
+    /// The session's clock: the UI clock for a room in this tab (deterministic tests), the
+    /// wall clock for a remote one.
+    fn clock(&self) -> u64 {
+        match self.link {
+            Link::Local { .. } => self.now,
+            Link::Remote => wall_ms(),
         }
-        self.host.pump(self.now);
-        self.session.pump(self.now);
-        for e in self.session.drain_events() {
-            if let SessionEvent::Failed(f) = e {
-                bevy::log::warn!("local session failed: {f:?}");
+    }
+
+    /// One round trip between our session and the room (for a remote room: read what has
+    /// arrived and send what is queued).
+    fn pump(&mut self) {
+        let now = self.clock();
+        self.session.flush();
+        if let Link::Local { host, pending } = &mut self.link {
+            for t in pending.borrow_mut().drain(..) {
+                let _ = host.accept(t);
             }
+            host.pump(now);
+        }
+        self.session.pump(now);
+        for e in self.session.drain_events() {
+            match &e {
+                SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
+                SessionEvent::Reconnected => self.reconnects += 1,
+                SessionEvent::Lobby(_)
+                | SessionEvent::BlobReady(_)
+                | SessionEvent::Ephemeral { .. } => continue,
+                _ => {}
+            }
+            if self.events.len() < MAX_EVENTS {
+                self.events.push(e);
+            }
+        }
+        if self.is_remote() {
+            self.fill_spellbooks();
         }
     }
 
@@ -393,28 +482,59 @@ impl Net {
         });
     }
 
+    /// Some seat of ours has not acknowledged the room's level yet.
+    fn own_level_pending(&self) -> bool {
+        let me = self.me();
+        self.session.lobby().is_some_and(|l| {
+            l.level.is_some()
+                && l.seats
+                    .iter()
+                    .any(|x| x.owner == me && x.level_ack == proto::LevelAck::Pending)
+        })
+    }
+
     fn me(&self) -> Option<proto::ConnId> {
         self.session.conn()
     }
 
     /// Gives every seat this client owns a spellbook (a room starts with none: the empty book).
+    ///
+    /// A remote room answers later, so each seat is asked once until the lobby shows its book
+    /// (or the seats change).
     fn fill_spellbooks(&mut self) {
         let presets = real_catalog().presets.clone();
         let Some(l) = self.session.lobby().cloned() else {
             return;
         };
+        if l.started || presets.is_empty() || self.me().is_none() {
+            return;
+        }
+        let remote = self.is_remote();
+        self.asked_books.retain(|s| {
+            l.seats
+                .get(usize::from(s.0))
+                .is_some_and(|x| x.spellbook.is_none())
+        });
         let mut sent = false;
         for (i, s) in l.seats.iter().enumerate() {
-            if s.spellbook.is_none() && s.owner == self.me() && !presets.is_empty() {
+            let seat = SeatId(i as u8); // ≤ MAX_SEATS
+            if s.spellbook.is_none() && s.owner == self.me() && !self.asked_books.contains(&seat) {
                 let book = presets[i % presets.len()].clone();
-                let _ = self.session.lobby_op(LobbyOp::SetSpellbook {
-                    seat: SeatId(i as u8), // ≤ MAX_SEATS
-                    spellbook: book,
-                });
+                if self
+                    .session
+                    .lobby_op(LobbyOp::SetSpellbook {
+                        seat,
+                        spellbook: book,
+                    })
+                    .is_ok()
+                    && remote
+                {
+                    self.asked_books.push(seat);
+                }
                 sent = true;
             }
         }
-        if sent {
+        if sent && !remote {
             self.pump();
         }
     }
@@ -442,7 +562,9 @@ impl Net {
                             == Some(BlobHash::of(blob)) => {}
                     Some((_, blob)) => {
                         let _ = self.session.set_level(blob.clone());
-                        self.pump_level();
+                        if !self.is_remote() {
+                            self.pump_level();
+                        }
                     }
                     None => bevy::log::warn!("custom levels are not uploaded yet (backlog)"),
                 }
@@ -456,6 +578,11 @@ impl Net {
             o => o.clone(),
         };
         let _ = self.session.lobby_op(op);
+        if self.is_remote() {
+            // The relay answers on a later pump.
+            self.session.flush();
+            return;
+        }
         self.pump();
         self.pump();
         self.fill_spellbooks();
@@ -556,7 +683,8 @@ impl Net {
             self.pump();
             return;
         }
-        if self.paused {
+        // Only a room in this tab can hold still; a remote match runs on the room's clock.
+        if self.paused && !self.is_remote() {
             self.pump();
             return;
         }
@@ -892,6 +1020,11 @@ impl Net {
                 Outcome::Draw => json!("draw"),
             }),
             "reports": reports,
+            // Lockstep agreement (two-tab e2e): the last confirmed turn hash and its count.
+            "hash": self.session.lockstep().and_then(|l| l.hash_trail().last()).map(|h| format!("{:016x}", h.hash)),
+            "hashes": self.session.lockstep().map_or(0, |l| l.hash_trail().len()),
+            "transport": format!("{:?}", self.session.badge()),
+            "reconnects": self.reconnects,
         })
     }
 }
@@ -947,18 +1080,64 @@ pub fn bridge_call(method: &str, arg: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // The UI services
 
-/// Rooms: real local rooms in [`Mode::Real`], the scripted stub otherwise.
+/// Rooms: real local and relay rooms in [`Mode::Real`], the scripted stub otherwise (and for
+/// P2P until I2b wires `RtcWeb` in).
 #[derive(Clone, Debug)]
 pub struct ClientRooms {
     pub mode: Mode,
     pub stub: LoopbackRooms,
-    /// The current room is the real local one.
+    /// The current room is a real one (local or relay) in [`NET`].
     local: bool,
-    /// The local lobby as last handed to the model.
+    /// The current room is on the relay: where its handshake is.
+    relay: Option<RelayRoom>,
+    /// The lobby as last handed to the model.
     lobby: Option<LobbyState>,
     /// Replays a finished room's seats into a fresh one before the next lobby action.
     rematch: Option<(String, LobbyState)>,
     name: String,
+}
+
+/// A relay room's progress (tech §4.5): create (`POST /api/rooms`), connect and `Welcome`.
+#[derive(Clone, Debug)]
+struct RelayRoom {
+    phase: RelayPhase,
+    /// The transport badge last sent to the model.
+    shown: Option<TransportState>,
+    /// A lobby request is in flight since this wall-clock ms (walkers wait for the answer).
+    waiting_since: Option<u64>,
+    /// When the lobby last changed (wall-clock ms).
+    last_change: u64,
+    /// LLM Harness Slot claim tokens last sent to the model (admin only).
+    tokens: Vec<(SeatId, String)>,
+    /// The match ended: the room's later lobby states no longer reach the model (no rematch on
+    /// the relay yet, F1 backlog 3).
+    over: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelayPhase {
+    /// Waiting for the relay to make a room.
+    Creating {
+        mode: MatchMode,
+    },
+    /// Connecting to it; `create` is set when we made the room (we then pick its level and
+    /// mode once welcomed).
+    Joining {
+        create: Option<MatchMode>,
+    },
+    InRoom,
+}
+
+/// How long a sent lobby request keeps [`RoomService::busy`] true without an answer.
+const RELAY_ANSWER_MS: u64 = 3_000;
+/// The room has answered once the lobby changed after the request and then stayed quiet this
+/// long (requests are not acknowledged one by one, and a change may answer an earlier one).
+const RELAY_QUIET_MS: u64 = 250;
+
+fn rtt_state(rtt: Option<u64>) -> TransportState {
+    TransportState::Relay {
+        rtt_ms: rtt.map_or(0, |r| r.min(u64::from(u16::MAX)) as u16),
+    }
 }
 
 impl ClientRooms {
@@ -967,6 +1146,7 @@ impl ClientRooms {
             mode,
             stub: LoopbackRooms::new(level),
             local: false,
+            relay: None,
             lobby: None,
             rematch: None,
             name: String::new(),
@@ -1043,20 +1223,196 @@ impl ClientRooms {
             n.fill_spellbooks();
         });
     }
+
+    /// Drops the current real room, if any.
+    fn close_room(&mut self) {
+        if self.local {
+            with_net(|n| n.session.leave());
+            NET.with(|n| *n.borrow_mut() = None);
+        }
+        self.local = false;
+        self.relay = None;
+        self.lobby = None;
+        self.rematch = None;
+    }
+
+    /// A relay handshake that ended before `Welcome`: the model's create or join error.
+    fn relay_refused(&mut self, create: bool, code: ErrorCode) -> Vec<UiAction> {
+        self.close_room();
+        if create {
+            vec![UiAction::CreateFailed]
+        } else {
+            vec![UiAction::JoinFailed(code)]
+        }
+    }
+
+    /// Relay rooms: the create request, the session's events, the lobby and the badge.
+    fn relay_tick(&mut self) -> Vec<UiAction> {
+        let Some(mut r) = self.relay.clone() else {
+            return Vec::new();
+        };
+        if let RelayPhase::Creating { mode } = r.phase {
+            match with_endpoint(|e| e.poll_create()) {
+                None => return Vec::new(),
+                Some(Err(why)) => {
+                    bevy::log::warn!("relay: create failed: {why}");
+                    return self.relay_refused(true, ErrorCode::RoomNotFound);
+                }
+                Some(Ok(code)) => {
+                    let net = Net::connect(&code, &self.name);
+                    NET.with(|n| *n.borrow_mut() = Some(net));
+                    self.local = true;
+                    r.phase = RelayPhase::Joining { create: Some(mode) };
+                }
+            }
+        }
+        let Some((events, rtt, reconnecting)) = with_net(|n| {
+            n.pump();
+            let reconnecting = *n.session.state() == SessionState::Reconnecting;
+            (std::mem::take(&mut n.events), n.session.rtt(), reconnecting)
+        }) else {
+            self.relay = None;
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for e in events {
+            match (r.phase, e) {
+                (RelayPhase::Joining { create }, SessionEvent::Welcome { seat, .. }) => {
+                    if let Some(mode) = create {
+                        with_net(|n| {
+                            if let Some((_, blob)) = level_table().first() {
+                                let _ = n.session.set_level(blob.clone());
+                            }
+                            if let Some(mut c) = n.session.lobby().map(|l| l.config.clone())
+                                && c.mode != mode
+                            {
+                                c.mode = mode;
+                                let _ = n.session.lobby_op(LobbyOp::SetConfig(c));
+                            }
+                            n.session.flush();
+                        });
+                        r.waiting_since = Some(wall_ms());
+                    }
+                    r.phase = RelayPhase::InRoom;
+                    self.lobby = with_net(|n| n.lobby_for_model()).flatten();
+                    let Some(l) = self.lobby.clone() else {
+                        return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
+                    };
+                    out.push(UiAction::RoomJoined {
+                        lobby: Box::new(l),
+                        seat,
+                    });
+                    r.shown = Some(rtt_state(rtt));
+                    out.push(UiAction::Transport(rtt_state(rtt)));
+                }
+                (RelayPhase::Joining { create }, SessionEvent::Failed(f)) => {
+                    let code = match f {
+                        Failure::Refused(c) => c,
+                        _ => ErrorCode::RoomNotFound,
+                    };
+                    return self.relay_refused(create.is_some(), code);
+                }
+                // Never welcomed and the connection is gone: the relay is unreachable or
+                // refused the upgrade.
+                (RelayPhase::Joining { create }, SessionEvent::Reconnecting) => {
+                    return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
+                }
+                (RelayPhase::InRoom, SessionEvent::Error(code)) => {
+                    r.waiting_since = None;
+                    if matches!(code, ErrorCode::NotAdmin | ErrorCode::CannotStart) {
+                        out.push(UiAction::JoinFailed(code));
+                    } else {
+                        bevy::log::warn!("relay: room refused a request: {code:?}");
+                    }
+                }
+                (RelayPhase::InRoom, SessionEvent::Reconnecting) => {
+                    r.shown = Some(TransportState::Reconnecting);
+                    out.push(UiAction::Transport(TransportState::Reconnecting));
+                }
+                (RelayPhase::InRoom, SessionEvent::Reconnected) => {
+                    r.shown = Some(rtt_state(rtt));
+                    out.push(UiAction::Transport(rtt_state(rtt)));
+                }
+                // Kicked (the token no longer holds a seat), the room is gone, or the relay
+                // stayed unreachable: back to the title (the model says why).
+                (RelayPhase::InRoom, SessionEvent::Failed(f)) => {
+                    let code = match f {
+                        Failure::Refused(c) => c,
+                        _ => ErrorCode::RoomNotFound,
+                    };
+                    self.close_room();
+                    out.push(UiAction::JoinFailed(code));
+                    return out;
+                }
+                // Read whole from the session below.
+                (_, SessionEvent::ClaimToken { .. }) => {}
+                (_, e) => bevy::log::info!("relay: {e:?}"),
+            }
+        }
+        if r.phase == RelayPhase::InRoom {
+            if !r.over {
+                let changed = self.changed();
+                if !changed.is_empty() {
+                    r.last_change = wall_ms();
+                }
+                out.extend(changed);
+            }
+            let tokens: Vec<(SeatId, String)> = with_net(|n| {
+                n.session
+                    .claim_tokens()
+                    .into_iter()
+                    .map(|(s, t)| (s, t.to_hex()))
+                    .collect()
+            })
+            .unwrap_or_default();
+            if tokens != r.tokens {
+                r.tokens = tokens.clone();
+                out.push(UiAction::ClaimTokens(tokens));
+            }
+            if !r.over && with_net(|n| n.m.as_ref().is_some_and(|m| m.over_sent)).unwrap_or(false) {
+                r.over = true;
+            }
+            // The RTT read-out follows the pings once the badge is not "Reconnecting".
+            if !reconnecting
+                && r.shown != Some(TransportState::Reconnecting)
+                && r.shown != Some(rtt_state(rtt))
+            {
+                r.shown = Some(rtt_state(rtt));
+                out.push(UiAction::Transport(rtt_state(rtt)));
+            }
+        }
+        if self.relay.is_some() {
+            self.relay = Some(r);
+        }
+        out
+    }
 }
 
 impl RoomService for ClientRooms {
     fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction> {
-        if self.mode == Mode::Stub || transport != RoomTransport::Local {
-            self.local = false;
+        if self.mode == Mode::Stub || transport == RoomTransport::P2pHost {
+            self.close_room();
             return self.stub.create(name, mode, transport);
+        }
+        self.close_room();
+        self.name = name.to_owned();
+        if transport == RoomTransport::Relay {
+            with_endpoint(|e| e.create());
+            self.relay = Some(RelayRoom {
+                phase: RelayPhase::Creating { mode },
+                shown: None,
+                waiting_since: None,
+                last_change: 0,
+                tokens: Vec::new(),
+                over: false,
+            });
+            // A native endpoint answers at once; the browser's `fetch` on a later tick.
+            return self.relay_tick();
         }
         let net = Net::open(name, mode);
         let seat = net.session.owned_seats().first().copied();
         NET.with(|n| *n.borrow_mut() = Some(net));
         self.local = true;
-        self.name = name.to_owned();
-        self.rematch = None;
         self.lobby = with_net(|n| n.lobby_for_model()).flatten();
         match &self.lobby {
             Some(l) => vec![
@@ -1071,13 +1427,35 @@ impl RoomService for ClientRooms {
     }
 
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction> {
-        self.local = false;
-        self.stub.join(code, name)
+        self.close_room();
+        if self.mode == Mode::Stub {
+            return self.stub.join(code, name);
+        }
+        self.name = name.to_owned();
+        let net = Net::connect(&code.0, name);
+        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.local = true;
+        self.relay = Some(RelayRoom {
+            phase: RelayPhase::Joining { create: None },
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        self.relay_tick()
     }
 
     fn lobby(&mut self, op: &LobbyOp) -> Vec<UiAction> {
         if !self.local {
             return self.stub.lobby(op);
+        }
+        if let Some(r) = &mut self.relay {
+            if r.phase == RelayPhase::InRoom {
+                with_net(|n| n.op(op));
+                r.waiting_since = Some(wall_ms());
+            }
+            return Vec::new();
         }
         self.prepare_rematch();
         self.rebuild();
@@ -1088,8 +1466,8 @@ impl RoomService for ClientRooms {
         // The room refused it (not admin, full, cannot start): say so like the stub does.
         if before == after && !matches!(op, LobbyOp::SetName(_) | LobbyOp::SetReady(_)) {
             let code = match op {
-                LobbyOp::AddBot(_) | LobbyOp::AddLocalSeat => Some(proto::ErrorCode::RoomFull),
-                LobbyOp::Start => Some(proto::ErrorCode::CannotStart),
+                LobbyOp::AddBot(_) | LobbyOp::AddLocalSeat => Some(ErrorCode::RoomFull),
+                LobbyOp::Start => Some(ErrorCode::CannotStart),
                 _ => None,
             };
             if let Some(c) = code {
@@ -1100,22 +1478,19 @@ impl RoomService for ClientRooms {
     }
 
     fn leave(&mut self) {
-        if self.local {
-            with_net(|n| n.session.leave());
-            NET.with(|n| *n.borrow_mut() = None);
-        }
-        self.local = false;
-        self.lobby = None;
-        self.rematch = None;
+        self.close_room();
         self.stub.leave();
     }
 
     fn p2p(&mut self, op: &P2pOp) -> Vec<UiAction> {
-        self.local = false;
+        self.close_room();
         self.stub.p2p(op)
     }
 
     fn tick(&mut self) -> Vec<UiAction> {
+        if self.relay.is_some() {
+            return self.relay_tick();
+        }
         if !self.local {
             return self.stub.tick();
         }
@@ -1137,7 +1512,26 @@ impl RoomService for ClientRooms {
     }
 
     fn busy(&self) -> bool {
-        !self.local && self.stub.busy()
+        match &self.relay {
+            Some(r) => match r.phase {
+                RelayPhase::Creating { .. } | RelayPhase::Joining { .. } => true,
+                RelayPhase::InRoom => {
+                    let now = wall_ms();
+                    let awaiting = r.waiting_since.is_some_and(|t| {
+                        now.saturating_sub(t) < RELAY_ANSWER_MS
+                            && (r.last_change < t
+                                || now.saturating_sub(r.last_change) < RELAY_QUIET_MS)
+                    });
+                    // An answer is due, or a level is still reaching our own seats.
+                    awaiting
+                        || (r
+                            .waiting_since
+                            .is_none_or(|t| now.saturating_sub(t) < 2 * RELAY_ANSWER_MS)
+                            && with_net(|n| n.own_level_pending()).unwrap_or(false))
+                }
+            },
+            None => !self.local && self.stub.busy(),
+        }
     }
 
     fn match_ended(&mut self) {
@@ -1160,7 +1554,8 @@ impl SimService for ClientSim {
             if n.m.is_none() && n.session.lockstep().is_some() {
                 n.begin_match();
             }
-            n.m.is_some()
+            // A remote room's `Start` may still be on its way: the match begins on a later tick.
+            n.m.is_some() || n.is_remote()
         })
         .unwrap_or(false);
         if !self.real {
@@ -1226,6 +1621,9 @@ impl SimService for ClientSim {
         let mut out = self.stub.tick(dt_ms); // level physics read-outs
         let human = HUMAN.with(|h| *h.borrow());
         let r = with_net(|n| {
+            if n.m.is_none() && n.session.lockstep().is_some() {
+                n.begin_match();
+            }
             let mut h = human;
             n.step(dt_ms, &mut h);
             HUMAN.with(|x| {

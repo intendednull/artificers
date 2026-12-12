@@ -438,6 +438,22 @@ impl UiModel {
             };
             self.open(Modal::LobbyJoin);
             self.reject(err, msg);
+        } else if self.room.is_some()
+            && matches!(
+                code,
+                E::BadToken | E::RoomNotFound | E::RoomFull | E::InProgress | E::TooLarge
+            )
+        {
+            // The room is lost to us (kicked: our token holds no seat; the room closed; the
+            // relay stayed unreachable): back to the title, saying so.
+            let msg = if code == E::BadToken {
+                "You were removed from the room"
+            } else {
+                "Lost the room: it closed or the relay is unreachable"
+            };
+            let out = self.go_title();
+            self.toast(ids::TOAST_LOBBY_HOST_LEFT, msg);
+            return out;
         } else if self.room.is_some() || was_starting {
             let msg = match code {
                 E::NotAdmin => "Only the host can do that",
@@ -506,13 +522,7 @@ impl UiModel {
         if quick && lobby.seats.len() < 2 {
             out.push(UiEffect::Lobby(LobbyOp::AddBot(BotKind::Easy)));
         }
-        let map_name = self
-            .cat
-            .arenas
-            .iter()
-            .find(|(_, d)| Some(sim::BlobHash::of(&d.to_bytes())) == lobby.level)
-            .map(|(n, _)| n.clone())
-            .unwrap_or_else(|| "—".into());
+        let map_name = self.arena_name(lobby.level).unwrap_or_else(|| "—".into());
         self.room = Some(RoomState {
             lobby,
             seat,
@@ -539,7 +549,52 @@ impl UiModel {
         let Some(room) = &mut self.room else {
             return Vec::new();
         };
+        // Follow our seat by its owner: a kick or a leave earlier in the list shifts indices
+        // (relay rooms). A seat with no owner (we are reconnecting) keeps its index.
+        let me = room.my_seat().and_then(|s| s.owner);
+        if let Some(i) = me.and_then(|me| {
+            lobby
+                .seats
+                .iter()
+                .position(|s| s.owner == Some(me) && s.kind == SeatKind::Human)
+        }) {
+            room.seat = Some(SeatId(i as u8)); // < MAX_SEATS
+        }
+        // The level can change under us (a relay room picks it after we joined; the host
+        // changes it): name it again. An unknown hash is a custom map the host uploaded; the
+        // host's own pick keeps the name it chose.
+        if lobby.level != room.lobby.level {
+            let admin = room.is_admin();
+            let level = lobby.level;
+            room.lobby = lobby;
+            match self.arena_name(level) {
+                Some(n) => self.set_map_name(n),
+                None if level.is_none() => self.set_map_name("—".into()),
+                None if !admin => self.set_map_name("Custom Map".into()),
+                None => {}
+            }
+            return self.lobby_changed_tail();
+        }
         room.lobby = lobby;
+        self.lobby_changed_tail()
+    }
+
+    fn set_map_name(&mut self, name: String) {
+        if let Some(r) = &mut self.room {
+            r.map_name = name;
+        }
+    }
+
+    /// The starter arena with this level hash, by name.
+    fn arena_name(&self, level: Option<sim::BlobHash>) -> Option<String> {
+        self.cat
+            .arenas
+            .iter()
+            .find(|(_, d)| Some(sim::BlobHash::of(&d.to_bytes())) == level)
+            .map(|(n, _)| n.clone())
+    }
+
+    fn lobby_changed_tail(&mut self) -> Vec<UiEffect> {
         if matches!(self.pending(), Some(Pending::P2pAccept)) {
             self.pending = None;
             self.lobby.answer_in.clear();

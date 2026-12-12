@@ -174,8 +174,21 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         s if s.starts_with("btn.hud.wand.") => format!("· {v}"),
         "hud.phase" => phase_text(&v),
         "hud.banner.turn" | "hud.toast.callout" => display_case(&v),
+        // The snapshot keeps the whole claim token for walkers; the screen shows `a1b2…9f0e`.
+        s if s.starts_with("readout.lobby.llm_token.") => mask_token(&v),
         _ => v,
     }
+}
+
+/// `first4…last4` of a long token (the copy button copies all of it).
+fn mask_token(v: &str) -> String {
+    let c: Vec<char> = v.chars().collect();
+    if c.len() <= 8 {
+        return v.to_owned();
+    }
+    let head: String = c[..4].iter().collect();
+    let tail: String = c[c.len() - 4..].iter().collect();
+    format!("{head}…{tail}")
 }
 
 /// Readable text for labels that are content ids (`spark_bolt` → `Spark Bolt`). The snapshot
@@ -455,8 +468,10 @@ fn spawn_rows(
         rg.spawn((
             Node {
                 flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(8.0),
+                row_gap: Val::Px(4.0),
                 padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
                 border: UiRect::bottom(Val::Px(1.0)),
                 ..default()
@@ -1615,6 +1630,15 @@ mod tests {
         assert_eq!(pretty("Wand 1"), "Wand 1");
         assert_eq!(pretty("(empty)"), "(empty)");
         assert_eq!(pretty("hat"), "Hat");
+    }
+
+    #[test]
+    fn claim_tokens_are_masked_on_screen_only() {
+        let id = QaId::parse("readout.lobby.llm_token.2").unwrap();
+        let mut n = UiNode::new(Role::Readout, "Token");
+        n.value = Some("a1b2c3d4e5f60718293a4b5c6d7e9f0e".into());
+        assert_eq!(value_text(&id, &n), "a1b2…9f0e");
+        assert_eq!(mask_token("abc"), "abc");
     }
 
     #[test]

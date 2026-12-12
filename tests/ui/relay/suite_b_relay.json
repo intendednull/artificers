@@ -1,0 +1,416 @@
+{
+ "name": "Suite B (real relay): Relay Lobby, Seats & Match over scripts/relay-local.sh",
+ "description": "UA §3.10 B against the real relay (two relay processes behind the fly-replay dev proxy): create and join by code, lobby through the real RoomCore, a lockstep match over WebSocket. Runs with scripts/ui-walk.mjs --relay; the stub Suite B covers the scripted failure paths (relay down, P2P).",
+ "steps": [
+  {
+   "note": "Join by code against the real relay: an unknown code is refused by the room."
+  },
+  {
+   "do": "click",
+   "id": "btn.title.join_room"
+  },
+  {
+   "do": "type",
+   "id": "input.join.player_name",
+   "text": "Morgana"
+  },
+  {
+   "do": "type",
+   "id": "input.join.room_code",
+   "text": "zzzzzz"
+  },
+  {
+   "do": "click",
+   "id": "btn.join.confirm"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "modals": [
+     "modal.lobby_join"
+    ],
+    "node": "err.join.not_found"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.join.cancel"
+  },
+  {
+   "expect": {
+    "screen": "screen.title",
+    "modals": []
+   }
+  },
+  {
+   "note": "Create a relay room: POST /api/rooms on the page origin, then a WebSocket through the fly-replay dev proxy."
+  },
+  {
+   "do": "click",
+   "id": "btn.title.create_room"
+  },
+  {
+   "do": "type",
+   "id": "input.create.player_name",
+   "text": "Morgana"
+  },
+  {
+   "do": "click",
+   "id": "btn.create.confirm"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "screen": "screen.lobby_room",
+    "modals": [],
+    "node": "badge.lobby.room_code"
+   }
+  },
+  {
+   "expect": {
+    "node": "badge.lobby.transport",
+    "value_contains": "Fly Relay (WebSocket)"
+   }
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "select.lobby.map",
+     "value": "The Drowned Apothecary"
+    },
+    "timeout_ms": 3000
+   }
+  },
+  {
+   "expect": {
+    "node": "list.lobby.players",
+    "value": "1/6"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.copy_link"
+  },
+  {
+   "expect": {
+    "node": "toast.lobby.copied",
+    "clipboard_contains": "?room="
+   }
+  },
+  {
+   "note": "Seats through the real RoomCore: bots, the LLM Harness Slot and its claim token, think time, kick."
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.team.1",
+    "label_contains": "Easy Bot"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.team.2",
+    "label_contains": "Tactical Bot"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.add_bot"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.team.3",
+    "label_contains": "LLM Harness Slot"
+   }
+  },
+  {
+   "expect": {
+    "node": "list.lobby.players",
+    "value": "4/6"
+   }
+  },
+  {
+   "expect": {
+    "nodes": [
+     "readout.lobby.llm_token.3",
+     "btn.lobby.copy_llm_token.3"
+    ]
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.copy_llm_token.3"
+  },
+  {
+   "expect": {
+    "node": "toast.lobby.copied"
+   }
+  },
+  {
+   "expect": {
+    "node": "select.lobby.llm_think",
+    "value": "120s (Default)",
+    "enabled": true
+   }
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.llm_think",
+   "option": "300s"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "select.lobby.llm_think",
+    "value": "300s"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.kick.3",
+   "note": "the LLM slot is never ready without its client"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "list.lobby.players",
+    "value": "3/6",
+    "absent": [
+     "readout.lobby.llm_token.3",
+     "select.lobby.llm_think"
+    ]
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.kick.2"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "list.lobby.players",
+    "value": "2/6"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.team.1"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.team.1",
+    "value": "Team 3"
+   }
+  },
+  {
+   "note": "Spellbook, map and timers; Start waits for ready and the map acknowledgement."
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.spellbook.0",
+   "option": "Preset: Volta"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "select.lobby.spellbook.0",
+    "value": "Preset: Volta"
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.start_match",
+    "enabled": false
+   }
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.map",
+   "option": "Gallows Bridges"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "absent": [
+     "badge.lobby.map_syncing"
+    ]
+   }
+  },
+  {
+   "do": "select",
+   "id": "select.lobby.turn_timer",
+   "option": "30s"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "select.lobby.turn_timer",
+    "value": "30s"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.toggle_ready"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "node": "badge.lobby.ready.0",
+    "selected": true
+   }
+  },
+  {
+   "expect": {
+    "node": "btn.lobby.start_match",
+    "enabled": true
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.lobby.start_match"
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "wait": {
+    "until": {
+     "screen": "screen.match_hud"
+    },
+    "timeout_ms": 10000
+   }
+  },
+  {
+   "expect": {
+    "modals": [],
+    "node": "hud.net.transport",
+    "value_contains": "Relay"
+   }
+  },
+  {
+   "expect": {
+    "nodes": [
+     "hud.wizard.0.hp",
+     "hud.wizard.1.hp"
+    ]
+   }
+  },
+  {
+   "note": "A relay match never pauses: the pause menu says the clock runs; forfeit ends it for the bot."
+  },
+  {
+   "do": "key",
+   "key": "Escape"
+  },
+  {
+   "expect": {
+    "modals": [
+     "modal.pause"
+    ],
+    "node": "badge.pause.live_clock"
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.pause.forfeit"
+  },
+  {
+   "do": "click",
+   "id": "btn.forfeit.confirm"
+  },
+  {
+   "wait": {
+    "until": {
+     "modals": [
+      "modal.post_match"
+     ]
+    },
+    "timeout_ms": 15000
+   }
+  },
+  {
+   "do": "click",
+   "id": "btn.post.main_menu"
+  },
+  {
+   "expect": {
+    "screen": "screen.title"
+   }
+  },
+  {
+   "wait": {
+    "settled": true
+   }
+  },
+  {
+   "expect": {
+    "no_leaks": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,534 @@
+//! Native end-to-end tests of relay rooms (Integration 2): two clients, each a full UI core on
+//! its own thread (the room and match live in thread-locals), talk to a relay room served by
+//! `net::RoomHost` on a third thread. The transport is a channel pair instead of a WebSocket;
+//! everything above it (`Session`, `ClientRooms`, the model, the lockstep sim) is the code the
+//! browser runs. The browser run over the real relay is `scripts/ui-walk.mjs --relay`.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use net::{CloseReason, RoomHost, SendError, Transport, TransportEvent};
+use proto::{RoomCode, RoomConfig, RoomKind};
+use serde_json::{Value, json};
+use ui::{QaId, UiAction};
+
+use crate::play::{Mode, bridge_call};
+use crate::relay_link::{AnyTransport, Endpoint, set_endpoint};
+use crate::ui_view::core::Core;
+
+const CODE: &str = "TEST23";
+
+enum Msg {
+    Data(Vec<u8>),
+    Close,
+}
+
+/// One end of a cross-thread connection. `kill` drops it as a dead socket would.
+struct Chan {
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    opened: bool,
+    done: bool,
+    kill: Arc<AtomicBool>,
+}
+
+fn chan_pair() -> (Chan, Chan, Arc<AtomicBool>) {
+    let (a_tx, b_rx) = channel();
+    let (b_tx, a_rx) = channel();
+    let kill = Arc::new(AtomicBool::new(false));
+    let mk = |tx, rx, kill| Chan {
+        tx,
+        rx,
+        opened: false,
+        done: false,
+        kill,
+    };
+    (
+        mk(a_tx, a_rx, Arc::clone(&kill)),
+        mk(b_tx, b_rx, Arc::new(AtomicBool::new(false))),
+        kill,
+    )
+}
+
+impl Transport for Chan {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), SendError> {
+        if self.done {
+            return Err(SendError);
+        }
+        self.tx
+            .send(Msg::Data(bytes.to_vec()))
+            .map_err(|_| SendError)
+    }
+    fn poll(&mut self) -> Option<TransportEvent> {
+        if self.done {
+            return None;
+        }
+        if !self.opened {
+            self.opened = true;
+            return Some(TransportEvent::Open);
+        }
+        if self.kill.load(Ordering::Relaxed) {
+            self.done = true;
+            let _ = self.tx.send(Msg::Close);
+            return Some(TransportEvent::Closed(CloseReason::Error("killed".into())));
+        }
+        match self.rx.try_recv() {
+            Ok(Msg::Data(b)) => Some(TransportEvent::Message(b)),
+            Ok(Msg::Close) | Err(TryRecvError::Disconnected) => {
+                self.done = true;
+                Some(TransportEvent::Closed(CloseReason::Remote))
+            }
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+    fn close(&mut self) {
+        if !self.done {
+            self.done = true;
+            let _ = self.tx.send(Msg::Close);
+        }
+    }
+}
+
+/// The relay as one client sees it: one room, `CODE`.
+struct TestEndpoint {
+    conns: Sender<Chan>,
+    created: Option<Result<String, String>>,
+    /// The kill switch of this client's latest connection.
+    kill: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+}
+
+impl Endpoint for TestEndpoint {
+    fn create(&mut self) {
+        self.created = Some(Ok(CODE.into()));
+    }
+    fn poll_create(&mut self) -> Option<Result<String, String>> {
+        self.created.take()
+    }
+    fn connect(&mut self, code: &str) -> AnyTransport {
+        let (client, server, kill) = chan_pair();
+        if code == CODE {
+            let _ = self.conns.send(server);
+        }
+        *self.kill.lock().unwrap() = Some(kill);
+        AnyTransport(Box::new(client))
+    }
+}
+
+/// The relay room on its own thread until `stop`.
+fn serve(stop: Arc<AtomicBool>) -> (Sender<Chan>, thread::JoinHandle<()>) {
+    let (tx, rx) = channel::<Chan>();
+    let h = thread::spawn(move || {
+        let mut cfg = RoomConfig::new(RoomCode(CODE.into()), RoomKind::Relay);
+        // The test plays faster than real time; the relay's limit is for real clients.
+        cfg.rate.per_sec = 100_000;
+        cfg.rate.burst = 100_000;
+        let mut n = 0u64;
+        let mut host: RoomHost<Chan> = RoomHost::new(
+            cfg,
+            Box::new(move || {
+                n += 1;
+                let mut b = [7u8; 16];
+                b[..8].copy_from_slice(&n.to_le_bytes());
+                b
+            }),
+        );
+        let t0 = Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            while let Ok(c) = rx.try_recv() {
+                let _ = host.accept(c);
+            }
+            host.pump(t0.elapsed().as_millis() as u64);
+            thread::sleep(Duration::from_micros(300));
+        }
+    });
+    (tx, h)
+}
+
+fn click(c: &mut Core, id: &str) {
+    c.act(UiAction::Click(
+        QaId::parse(id).unwrap_or_else(|| panic!("{id}")),
+    ));
+}
+
+fn typ(c: &mut Core, id: &str, text: &str) {
+    c.act(UiAction::Type {
+        id: QaId::parse(id).unwrap(),
+        text: text.into(),
+    });
+}
+
+fn screen(c: &Core) -> String {
+    c.shell.snapshot().active_screen.as_str().to_owned()
+}
+
+fn has_modal(c: &Core, m: &str) -> bool {
+    c.shell
+        .snapshot()
+        .open_modals
+        .iter()
+        .any(|x| x.as_str() == m)
+}
+
+fn val(c: &Core, id: &str) -> Option<String> {
+    c.shell
+        .snapshot()
+        .nodes
+        .get(&QaId::parse(id)?)
+        .and_then(|n| n.value.clone())
+}
+
+fn state() -> Value {
+    serde_json::from_str(&bridge_call("state", "")).unwrap()
+}
+
+/// Ticks (with a short real sleep, so the other threads run) until `done` or `secs` pass.
+fn until(c: &mut Core, secs: u64, what: &str, mut done: impl FnMut(&mut Core) -> bool) {
+    let t0 = Instant::now();
+    while !done(c) {
+        assert!(
+            t0.elapsed().as_secs() < secs,
+            "timed out waiting for {what}: screen {} modals {:?} rej {:?} lobby {:?}",
+            screen(c),
+            c.shell.snapshot().open_modals,
+            c.shell.model.last_rejection(),
+            c.shell.model.room().map(|r| &r.lobby)
+        );
+        c.tick(16);
+        thread::sleep(Duration::from_micros(500));
+    }
+}
+
+fn client(conns: &Sender<Chan>) -> (Core, Arc<Mutex<Option<Arc<AtomicBool>>>>) {
+    let kill = Arc::new(Mutex::new(None));
+    set_endpoint(Box::new(TestEndpoint {
+        conns: conns.clone(),
+        created: None,
+        kill: Arc::clone(&kill),
+    }));
+    (Core::with_mode(Mode::Real), kill)
+}
+
+fn create_room(c: &mut Core, name: &str) {
+    click(c, "btn.title.create_room");
+    typ(c, "input.create.player_name", name);
+    click(c, "btn.create.confirm");
+    until(c, 10, "the created lobby", |c| {
+        screen(c) == "screen.lobby_room"
+    });
+    assert_eq!(val(c, "badge.lobby.room_code").as_deref(), Some(CODE));
+    // The relay room's level is picked after the welcome; the map select must name it.
+    until(c, 5, "the map name", |c| {
+        val(c, "select.lobby.map").is_some_and(|m| m == crate::play::real_catalog().arenas[0].0)
+    });
+    assert!(
+        val(c, "badge.lobby.transport").is_some_and(|v| v.contains("Relay")),
+        "{:?}",
+        val(c, "badge.lobby.transport")
+    );
+}
+
+fn join_room(c: &mut Core, name: &str) {
+    click(c, "btn.title.join_room");
+    typ(c, "input.join.player_name", name);
+    typ(c, "input.join.room_code", CODE);
+    click(c, "btn.join.confirm");
+    until(c, 10, "the joined lobby", |c| {
+        screen(c) == "screen.lobby_room"
+    });
+}
+
+/// The active local seat casts wand 1 toward the nearest other wizard each turn, through the
+/// game bridge (as an LLM would). Returns once the post-match modal is open.
+fn play_turns(c: &mut Core, planned: &mut Option<Value>) {
+    let s = state();
+    if s["running"] == true
+        && s["driver"] == "human"
+        && s["phase"] == "Action"
+        && *planned != Some(s["turn"].clone())
+    {
+        *planned = Some(s["turn"].clone());
+        let obs: Value = serde_json::from_str(&bridge_call("observe", "brief")).unwrap();
+        let bearing = obs["wizards"]
+            .as_array()
+            .and_then(|w| w.iter().find(|w| w["rel"].is_object()))
+            .and_then(|w| w["rel"]["bearing_deg"].as_f64())
+            .unwrap_or(0.0);
+        let plan = json!({"steps": [{"cast": {"wand": 1, "aim_deg": bearing + 8.0, "power": 0.8, "retreat": "stay"}}]});
+        bridge_call("act", &plan.to_string());
+    }
+    c.tick(133); // 8 ticks: faster than real time
+}
+
+/// Two clients create and join a relay room, play a match to the end, and agree on the
+/// result and the final confirmed turn hash. Mid-match the guest's connection dies; it
+/// reconnects with its token (badge "Reconnecting", then back to the relay) and the match goes
+/// on.
+#[test]
+fn two_clients_play_a_relay_match_with_a_reconnect() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (conns, server) = serve(Arc::clone(&stop));
+    let (joined_tx, joined_rx) = channel::<()>();
+    let (ready_tx, ready_rx) = channel::<()>();
+
+    let host_conns = conns.clone();
+    let host = thread::spawn(move || {
+        let (mut c, _) = client(&host_conns);
+        create_room(&mut c, "Morgana");
+        joined_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        until(&mut c, 10, "the guest's seat", |c| {
+            c.shell
+                .model
+                .room()
+                .is_some_and(|r| r.lobby.seats.len() == 2)
+        });
+        click(&mut c, "btn.lobby.toggle_ready");
+        ready_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        until(&mut c, 10, "everyone ready with the map", |c| {
+            c.shell.model.room().is_some_and(|r| {
+                r.lobby
+                    .seats
+                    .iter()
+                    .all(|s| s.ready && s.level_ack == proto::LevelAck::Ok && s.spellbook.is_some())
+            })
+        });
+        click(&mut c, "btn.lobby.start_match");
+        until(&mut c, 10, "the match", |c| screen(c) == "screen.match_hud");
+        let mut planned = None;
+        until(&mut c, 240, "the host's result", |c| {
+            play_turns(c, &mut planned);
+            has_modal(c, "modal.post_match")
+        });
+        state()
+    });
+
+    let guest_conns = conns.clone();
+    let guest = thread::spawn(move || {
+        let (mut c, kill) = client(&guest_conns);
+        thread::sleep(Duration::from_millis(200));
+        join_room(&mut c, "Hecate");
+        joined_tx.send(()).unwrap();
+        assert!(
+            val(&c, "badge.lobby.transport").is_some_and(|v| v.contains("Relay")),
+            "{:?}",
+            val(&c, "badge.lobby.transport")
+        );
+        // Guests cannot start or add seats.
+        let snap = c.shell.snapshot();
+        assert!(
+            !snap
+                .nodes
+                .contains_key(&QaId::parse("btn.lobby.start_match").unwrap())
+        );
+        click(&mut c, "btn.lobby.toggle_ready");
+        until(&mut c, 10, "our ready flag", |c| {
+            c.shell
+                .model
+                .room()
+                .and_then(|r| r.lobby.seats.get(1).map(|s| s.ready))
+                == Some(true)
+        });
+        ready_tx.send(()).unwrap();
+        assert_eq!(
+            val(&c, "select.lobby.map"),
+            Some(crate::play::real_catalog().arenas[0].0.clone())
+        );
+        until(&mut c, 20, "the match", |c| screen(c) == "screen.match_hud");
+        let mut planned = None;
+        // Play two turns, then lose the connection.
+        until(&mut c, 120, "turn 2", |c| {
+            play_turns(c, &mut planned);
+            state()["turn"].as_u64().unwrap_or(0) >= 2
+        });
+        kill.lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .store(true, Ordering::Relaxed);
+        // The badge may flip to "Reconnecting" and back within one frame; the session counts.
+        until(&mut c, 20, "a reconnect", |c| {
+            play_turns(c, &mut planned);
+            state()["reconnects"] == 1
+        });
+        assert!(
+            val(&c, "hud.net.transport").is_some_and(|t| t.contains("Relay")),
+            "{:?}",
+            val(&c, "hud.net.transport")
+        );
+        until(&mut c, 240, "the guest's result", |c| {
+            play_turns(c, &mut planned);
+            has_modal(c, "modal.post_match")
+        });
+        state()
+    });
+
+    let h = host.join();
+    let g = guest.join();
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    let (h, g) = (h.expect("host thread"), g.expect("guest thread"));
+    eprintln!("host  {h}\nguest {g}");
+    assert!(h["outcome"].is_object() || h["outcome"] == "draw", "{h}");
+    assert_eq!(h["outcome"], g["outcome"]);
+    assert_eq!(h["hash"], g["hash"]);
+    assert_eq!(h["hashes"], g["hashes"]);
+    assert!(h["hashes"].as_u64().unwrap() > 2, "{h}");
+}
+
+/// Joining a code the relay does not know shows `err.join.not_found`; a guest joining past an
+/// LLM-harness slot keeps following its own seat when the slot is kicked; a kicked guest goes
+/// back to the title with a toast.
+#[test]
+fn relay_join_errors_kick_and_llm_slot() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (conns, server) = serve(Arc::clone(&stop));
+    let (step_tx, step_rx) = channel::<&'static str>();
+    let (back_tx, back_rx) = channel::<&'static str>();
+
+    let host_conns = conns.clone();
+    let host = thread::spawn(move || {
+        let (mut c, _) = client(&host_conns);
+        create_room(&mut c, "Morgana");
+        // Easy, Tactical, LLM harness; keep only the harness slot.
+        for _ in 0..3 {
+            click(&mut c, "btn.lobby.add_bot");
+            until(&mut c, 5, "a bot", |c| c.shell.settled());
+        }
+        let snap = c.shell.snapshot();
+        assert!(
+            snap.nodes
+                .get(&QaId::parse("btn.lobby.team.3").unwrap())
+                .is_some_and(|n| n.label.contains("LLM Harness")),
+            "{:?}",
+            c.shell.model.room().map(|r| &r.lobby.seats)
+        );
+        click(&mut c, "btn.lobby.kick.1");
+        until(&mut c, 5, "kick", |c| c.shell.settled());
+        click(&mut c, "btn.lobby.kick.1");
+        until(&mut c, 5, "the harness slot alone", |c| {
+            c.shell.settled()
+                && c.shell
+                    .model
+                    .room()
+                    .is_some_and(|r| r.lobby.seats.len() == 2)
+        });
+        // The admin sees the slot's claim token (PROTO 2), 32 hex digits.
+        let token = val(&c, "readout.lobby.llm_token.1").unwrap_or_default();
+        assert!(
+            token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{token:?}"
+        );
+        click(&mut c, "btn.lobby.copy_llm_token.1");
+        assert_eq!(c.shell.clipboard.as_deref(), Some(token.as_str()));
+        step_tx.send("open").unwrap();
+        assert_eq!(
+            back_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
+            "joined"
+        );
+        until(&mut c, 5, "the guest's seat", |c| {
+            c.shell
+                .model
+                .room()
+                .is_some_and(|r| r.lobby.seats.len() == 3)
+        });
+        // Kick the harness slot: the guest moves from seat 2 to seat 1.
+        click(&mut c, "btn.lobby.kick.1");
+        until(&mut c, 5, "two seats", |c| {
+            c.shell
+                .model
+                .room()
+                .is_some_and(|r| r.lobby.seats.len() == 2)
+        });
+        step_tx.send("shifted").unwrap();
+        assert_eq!(
+            back_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
+            "followed"
+        );
+        click(&mut c, "btn.lobby.kick.1");
+        until(&mut c, 5, "the guest gone", |c| {
+            c.shell
+                .model
+                .room()
+                .is_some_and(|r| r.lobby.seats.len() == 1)
+        });
+        step_tx.send("kicked").unwrap();
+        assert_eq!(
+            back_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
+            "done"
+        );
+    });
+
+    let guest_conns = conns.clone();
+    let guest = thread::spawn(move || {
+        let (mut c, _) = client(&guest_conns);
+        // A code the relay does not have.
+        click(&mut c, "btn.title.join_room");
+        typ(&mut c, "input.join.player_name", "Hecate");
+        typ(&mut c, "input.join.room_code", "ZZZZZZ");
+        click(&mut c, "btn.join.confirm");
+        until(&mut c, 10, "not found", |c| c.shell.settled());
+        assert!(
+            c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&QaId::parse("err.join.not_found").unwrap()),
+            "{:?}",
+            c.shell.model.last_rejection()
+        );
+        click(&mut c, "btn.join.cancel");
+        assert_eq!(
+            step_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
+            "open"
+        );
+        join_room(&mut c, "Hecate");
+        // A tokenless join does not take the harness slot (PROTO 2): a new seat after it.
+        let r = c.shell.model.room().unwrap();
+        assert_eq!(r.seat, Some(sim::SeatId(2)));
+        assert_eq!(
+            r.lobby.seats[1].kind,
+            proto::SeatKind::Bot(proto::BotKind::LlmHarness)
+        );
+        back_tx.send("joined").unwrap();
+        assert_eq!(
+            step_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
+            "shifted"
+        );
+        until(&mut c, 5, "our seat to follow the kick", |c| {
+            c.shell
+                .model
+                .room()
+                .is_some_and(|r| r.lobby.seats.len() == 2)
+        });
+        let r = c.shell.model.room().unwrap();
+        assert_eq!(r.seat, Some(sim::SeatId(1)), "{:?}", r.lobby);
+        assert_eq!(r.lobby.seats[1].name, "Hecate");
+        // Our own controls follow: the ready badge we can toggle is seat 1's.
+        click(&mut c, "btn.lobby.toggle_ready");
+        until(&mut c, 5, "ready", |c| {
+            c.shell.model.room().is_some_and(|r| r.lobby.seats[1].ready)
+        });
+        back_tx.send("followed").unwrap();
+        assert_eq!(
+            step_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
+            "kicked"
+        );
+        until(&mut c, 15, "back at the title", |c| {
+            screen(c) == "screen.title"
+        });
+        assert!(
+            c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&QaId::parse("toast.lobby.host_left").unwrap())
+        );
+        back_tx.send("done").unwrap();
+    });
+
+    let (h, g) = (host.join(), guest.join());
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    h.expect("host");
+    g.expect("guest");
+}

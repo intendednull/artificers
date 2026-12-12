@@ -1,0 +1,206 @@
+// Two-page relay e2e (Integration 2), run by `scripts/ui-walk.mjs --e2e` (which starts the relay
+// and Chromium and passes its CDP helpers in). Two isolated browser contexts load the client from
+// the relay's own origin:
+//
+//   host:  Create Room → lobby (Fly Relay badge) → ready → start
+//   guest: Join Room by the host's code → ready
+//   both:  play the match; the active local seat casts wand 1 at the nearest enemy through the
+//          game bridge (window.__brimstroke_game, as an LLM would)
+//   guest: its WebSocket is closed mid-match; the session must reconnect with its token and the
+//          match must go on (state().reconnects === 1)
+//   end:   the guest forfeits after a few turns (--full: play to the natural end); both pages
+//          must report the same outcome and the same last confirmed turn hash.
+//
+// UI actions go through window.__brimstroke_ui.act (the browser walker covers real input).
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Keeps every WebSocket the page opens so the test can drop one (installed before page scripts).
+const TRACK_WS = `(() => {
+  const Orig = window.WebSocket;
+  window.__sockets = [];
+  window.WebSocket = class extends Orig {
+    constructor(...a) { super(...a); window.__sockets.push(this); }
+  };
+})();`;
+
+export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H }) {
+  const full = process.argv.includes('--full');
+  const t0 = Date.now();
+  const log = (m) => console.log(`[e2e ${((Date.now() - t0) / 1000).toFixed(1)}s] ${m}`);
+
+  async function openPage(name) {
+    const { browserContextId } = await send('Target.createBrowserContext', {}, '');
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }, '');
+    await send('Runtime.enable', {}, sessionId);
+    await send('Page.enable', {}, sessionId);
+    await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: TRACK_WS }, sessionId);
+    await send('Page.navigate', { url: pageUrl }, sessionId);
+    const p = {
+      name,
+      sid: sessionId,
+      eval: (e) => evaluate(e, sessionId),
+      ui: (m, a) => evaluate(`window.__brimstroke_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+      game: (m, a) => evaluate(`window.__brimstroke_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+      act: (a) => p.ui('act', a),
+      click: (id) => p.act({ Click: id }),
+      type: (id, text) => p.act({ Type: { id, text } }),
+      snap: () => p.ui('snapshot'),
+      shot: async (tag) => {
+        if (!shotDir) return;
+        const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+        await mkdir(shotDir, { recursive: true });
+        await writeFile(join(shotDir, `${tag}.png`), Buffer.from(data, 'base64'));
+      },
+    };
+    const w0 = Date.now();
+    while (!(await p.eval('!!window.__brimstroke_ui && !!window.__brimstroke_game').catch(() => false))) {
+      if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
+      await sleep(250);
+    }
+    await p.ui('cmd', { reset: { real: true } });
+    return p;
+  }
+
+  async function until(p, what, secs, pred) {
+    const w0 = Date.now();
+    for (;;) {
+      const s = await p.snap();
+      if (await pred(s)) return s;
+      if (Date.now() - w0 > secs * 1000)
+        throw new Error(`${p.name}: timed out waiting for ${what} (screen ${s.active_screen}, modals ${s.open_modals})`);
+      await sleep(100);
+    }
+  }
+  const val = (s, id) => s.nodes[id]?.value;
+
+  // One turn of play for whichever local human seat is active: cast toward the nearest enemy.
+  const planned = new Map();
+  async function play(p) {
+    const st = await p.game('state');
+    if (st.running && st.driver === 'human' && st.phase === 'Action' && planned.get(p.name) !== st.turn) {
+      planned.set(p.name, st.turn);
+      const obs = await p.game('observe', 'brief');
+      const rel = (obs.wizards ?? []).find((w) => w.rel && typeof w.rel === 'object');
+      const bearing = rel?.rel?.bearing_deg ?? 0;
+      const r = await p.game('act', { steps: [{ cast: { wand: 1, aim_deg: bearing + 8, power: 0.8, retreat: 'stay' } }] });
+      if (r.error) log(`${p.name}: plan refused on turn ${st.turn}: ${r.error}`);
+    }
+    return st;
+  }
+
+  const host = await openPage('host');
+  const guest = await openPage('guest');
+  log('both pages up');
+
+  // Host creates a relay room.
+  await host.click('btn.title.create_room');
+  await host.type('input.create.player_name', 'Morgana');
+  await host.click('btn.create.confirm');
+  let hs = await until(host, 'the created lobby', 20, (s) => s.active_screen === 'screen.lobby_room');
+  const code = val(hs, 'badge.lobby.room_code');
+  const badge = val(hs, 'badge.lobby.transport');
+  if (!/^[0-9A-Z]{6}$/.test(code ?? '')) throw new Error(`host: room code ${code}`);
+  if (!/Fly Relay/.test(badge ?? '')) throw new Error(`host: transport badge ${badge}`);
+  log(`host created room ${code} (${badge})`);
+
+  // For Neon: the lobby with bots and an LLM Harness Slot showing its (masked) claim token.
+  for (let i = 0; i < 3; i++) {
+    await host.click('btn.lobby.add_bot');
+    await until(host, `seat ${i + 1}`, 10, (s) => !!s.nodes[`btn.lobby.team.${i + 1}`]);
+  }
+  hs = await until(host, 'the claim token', 10, (s) => !!s.nodes['readout.lobby.llm_token.3']);
+  if (!/^[0-9a-f]{32}$/.test(val(hs, 'readout.lobby.llm_token.3') ?? '')) throw new Error(`token ${val(hs, 'readout.lobby.llm_token.3')}`);
+  await sleep(500);
+  await host.shot('00-relay-lobby-llm-token');
+  for (const i of [3, 2, 1]) {
+    await host.click(`btn.lobby.kick.${i}`);
+    await until(host, `kick ${i}`, 10, (s) => !s.nodes[`btn.lobby.team.${i}`]);
+  }
+
+  // Guest joins by code.
+  await guest.click('btn.title.join_room');
+  await guest.type('input.join.player_name', 'Hecate');
+  await guest.type('input.join.room_code', code);
+  await guest.click('btn.join.confirm');
+  let gs = await until(guest, 'the joined lobby', 20, (s) => s.active_screen === 'screen.lobby_room');
+  if (val(gs, 'badge.lobby.room_code') !== code) throw new Error(`guest: room code ${val(gs, 'badge.lobby.room_code')}`);
+  if (gs.nodes['btn.lobby.start_match']) throw new Error('guest sees the start button');
+  log(`guest joined (${val(gs, 'badge.lobby.transport')})`);
+
+  // Ready up and start.
+  await guest.click('btn.lobby.toggle_ready');
+  await until(host, "the guest's ready", 20, (s) => s.nodes['badge.lobby.ready.1']?.selected);
+  await host.click('btn.lobby.toggle_ready');
+  await until(host, 'start enabled', 20, (s) => s.nodes['btn.lobby.start_match']?.enabled);
+  await host.shot('01-relay-lobby-host');
+  await guest.shot('02-relay-lobby-guest');
+  await host.click('btn.lobby.start_match');
+  await until(host, 'the match', 20, (s) => s.active_screen === 'screen.match_hud');
+  await until(guest, 'the match', 20, (s) => s.active_screen === 'screen.match_hud');
+  log('match started on both pages');
+
+  // Play; drop the guest's socket at turn 2.
+  let dropped = false;
+  let reconnected = false;
+  let forfeited = false;
+  let shotMid = false;
+  const over = new Set();
+  const w0 = Date.now();
+  while (over.size < 2) {
+    if (Date.now() - w0 > (full ? 1800 : 600) * 1000) throw new Error('match did not finish');
+    for (const p of [host, guest]) {
+      if (over.has(p.name)) continue;
+      const st = await play(p);
+      const s = await p.snap();
+      if (s.open_modals.includes('modal.post_match')) {
+        over.add(p.name);
+        log(`${p.name}: post-match (${val(s, 'readout.post.winner') ?? '?'})`);
+        await p.shot(`05-post-match-${p.name}`);
+        continue;
+      }
+      if (p === guest && !dropped && st.turn >= 2) {
+        const n = await p.eval('(() => { const s = window.__sockets.filter((w) => w.readyState === 1); s.forEach((w) => w.close()); return s.length; })()');
+        dropped = true;
+        log(`guest: closed ${n} open socket(s) at turn ${st.turn}, tick ${st.tick}`);
+      }
+      if (p === guest && dropped && !reconnected) {
+        const t = val(s, 'hud.net.transport') ?? '';
+        if (/Reconnecting/.test(t)) {
+          log('guest: HUD shows Reconnecting');
+          await p.shot('03-relay-reconnecting');
+        }
+        if (st.reconnects >= 1) {
+          reconnected = true;
+          log(`guest: reconnected (transport ${st.transport}, HUD "${t}")`);
+        }
+      }
+      if (p === host && !shotMid && st.turn >= 3) {
+        shotMid = true;
+        await host.shot('04-relay-match-host');
+      }
+      if (!full && reconnected && !forfeited && st.turn >= 6 && p === guest) {
+        forfeited = true;
+        log(`guest: forfeits at turn ${st.turn}`);
+        await guest.act({ Key: 'Escape' });
+        await guest.click('btn.pause.forfeit');
+        await guest.click('btn.forfeit.confirm');
+      }
+    }
+    await sleep(50);
+  }
+  if (!reconnected) throw new Error('the guest never reconnected');
+  const [hEnd, gEnd] = [await host.game('state'), await guest.game('state')];
+  const sum = (s) => JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, tick: s.tick, reconnects: s.reconnects });
+  log(`host  ${sum(hEnd)}`);
+  log(`guest ${sum(gEnd)}`);
+  const same = JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && hEnd.hash === gEnd.hash && hEnd.hashes === gEnd.hashes;
+  const errors = consoleErrors.filter((e) => !/WebSocket|websocket/.test(e));
+  console.log(`e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash; guest reconnects ${gEnd.reconnects}; console errors ${errors.length}`);
+  for (const e of errors.slice(0, 10)) console.log(`  ${e}`);
+  return same && hEnd.outcome && errors.length === 0 ? 0 : 1;
+}
