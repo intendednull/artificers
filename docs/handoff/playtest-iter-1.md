@@ -258,3 +258,13 @@ See tech-architecture §3.2, §3.4, §3.5, §5 and the INV table (commit after b
   (+ `rustc --version`).
 - **One SIM_VERSION bump 10 → 11** shared by M1 and C4 if they merge back to back with no deploy between; the
   corpus is re-recorded once, after the second merge.
+
+## Neon decisions (2026-12-12) — binding for M1 and C4
+1. **UI strings & ids (M1):**
+   - **`SpellbookError::NoZeroCdWand`:** `err.forge.no_zero_cd` (`FixedId`, `Role::Error`), message: "At least one wand must be 4 points or fewer (0-turn cooldown)".
+   - **Sandbox toggle:** rename `toggle.sandbox.inf_mana` → **`toggle.sandbox.no_cooldowns`** (`FixedId`, `Role::Toggle`), label **"No Cooldowns"**.
+   - **`hud.bar.mana`:** removed outright.
+   - **`badge.hud.overcast_warn`:** rename to **`badge.hud.cast_warn`** (keeps UI-3 "zero silent failures" for cooldown-locked cast rejections like "Wand N is on cooldown for X turns").
+2. **Chain-blast damage cap (C4):** no cap up front. Evaluate with C4's 64×64 gunpowder fixture + 100-match bot soak; add a cap or tune `gunpowder_cell.damage` only if real map kegs (6×6) prove unfairly one-shot.
+3. **Per-wizard cooldown ticking:** confirmed as-is (each wizard has its own wands and cadence).
+4. **Passing a turn:** does nothing extra (cooldowns tick down by 1 as usual).
