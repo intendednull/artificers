@@ -279,7 +279,14 @@ Reaction(a: Tag(Flammable), b: Tag(Igniter),    p: 0.04, a_flag: Set(BURNING)),
 Reaction(a: Mat(Gunpowder), b: Tag(Igniter),    p: 1.00, a_becomes: Air, effect: Explode("gunpowder_cell")),
 ```
 
-Non-local outcomes are `Effect`s with named parameter blocks (`blasts.ron`: radius, power, damage, impulse, debris). The effect set is closed (§2.6 step 4); adding one is a code change. Every reaction in CD §2.2 maps to a pair rule or one of these effects.
+Non-local outcomes are `Effect`s with named parameter blocks (`blasts.ron`: radius, power, damage, impulse, debris, and the halo fields `ignite_pct` and `halo_spawn: Some((mat, one_in))`, both defaulting to off). The effect set is closed (§2.6 step 4); adding one is a code change. Every reaction in CD §2.2 maps to a pair rule or one of these effects.
+
+What an explosion does to cells (playtest iteration 1, chain reactions):
+
+- Solids and powders inside the crater are destroyed as before. **Liquids inside the crater stay**; one with burn properties is set `BURNING` through the same helper reactions use, so its burn timer is initialised. Liquids are not scattered.
+- An explosive cell inside the crater becomes `flags.burning_as`, and one in four of them also queues a secondary `Explode` with `flags.chain_blast` at full size, credited to the same seat as the parent. Every queued secondary consumes one explosive cell and no explosion creates one (`content` rejects a `debris` or `halo_spawn` material that is explosive), so a chain ends when the fuel does. The queue cap and the per-tick effect budget are unchanged; an effect dropped at the cap is dropped identically on every machine.
+- The halo (`radius < d ≤ radius + 2`) is per blast, from data: `ignite_pct` sets `BURNING` on cells that have burn properties, and `halo_spawn` puts its material in one in `one_in` air cells. The sim names no material here.
+- Each of these choices reads its own bits of the cell's random value, so retuning one never shifts another.
 
 ### 3.3 Statuses
 
@@ -288,20 +295,20 @@ Table of `{kind, gauge thresholds, duration in turns, modifiers}` where modifier
 ### 3.4 Spells and wands
 
 ```ron
-Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3, mana: 25,
+Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3,
        stats: (damage: 24, speed: 5.5, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)),
-Module(id: "flask", kind: Delivery(Flask), pts: 2, mana: 15, param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
+Module(id: "flask", kind: Delivery(Flask), pts: 2, param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
        stats: (damage: 6, cells: 90)),
-Module(id: "on_impact", kind: Trigger(OnImpact), pts: 2, mana: 10),
-Module(id: "timed_fuse", kind: Trigger(Timer(ticks: 90)), pts: 1, mana: 5),
-Module(id: "triple_cast", kind: Modifier, pts: 3, mana: 20,
+Module(id: "on_impact", kind: Trigger(OnImpact), pts: 2),
+Module(id: "timed_fuse", kind: Trigger(Timer(ticks: 90)), pts: 1),
+Module(id: "triple_cast", kind: Modifier, pts: 3,
        mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(60)]),
-Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct(70), ImpulsePct(185)]),
+Module(id: "knockback_surge", kind: Modifier, pts: 2, mods: [DamagePct(70), ImpulsePct(185)]),
 ```
 
 - **Closed sets in code:** delivery kinds (`Bolt`, `Lob`, `Flask`, `Brush`, `Arc`, `Saw`, `Drill`, `Mine`), trigger kinds (`OnImpact`, `Timer`, `Apex`), behaviour modifiers (`Trail(Mat)`, `Cryo`, `Dig`, `Homing`), utilities. **Open in data:** every number, the stat modifiers (`Copies`, `SpreadDeg`, `DamagePct`, `ImpulsePct`, `GravityPct`, `CraterPct`, `Bounces`, `CellsPct`), allowed material parameters, costs.
 - **Grammar:** `Wand := Cast` and `Cast := Modifier* Delivery (Trigger Cast)?`. Compilation yields a cast tree of depth ≤ 3.
-- **Validation** (`validate_spellbook`, defined in `sim` so `Sim::new` can refuse a bad book, re-exported by `content`; one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, at least one delivery per cast, material parameters from the module's allowed list. Mana cost and cooldown are derived, never stored. A trigger limit needs no rule of its own: with 5 slots the grammar allows at most 2 triggers (`D t D t D`), so the cast tree is at most 3 deep. A compile-time assertion ties that bound to the slot cap, so raising the cap forces the question; there is no "too many triggers" error and no UI id for one.
+- **Validation** (`validate_spellbook`, defined in `sim` so `Sim::new` can refuse a bad book, re-exported by `content`; one pure function used by the Spellforge UI, the harness and every peer at match start): 1–5 modules per wand, ≤ 10 points per wand, ≤ 28 per book, at least one delivery per cast, material parameters from the module's allowed list, and at least one wand whose cooldown is 0 (`SpellbookError::NoZeroCdWand`, tested as `wand_cooldown(pts) == 0` so the rule cannot drift from the table). There is no mana and no Overcast (playtest iteration 1): a wand's only cost is its cooldown in turns, derived from its points by `wand_cooldown` (1–4 → 0, 5–6 → 1, 7–8 → 2, 9–10 → 3) and never stored. Together these guarantee that the active wizard always has a wand it can cast, which INV-12 checks. The swift utility is limited by its own `cooldown_turns` and once per turn. A trigger limit needs no rule of its own: with 5 slots the grammar allows at most 2 triggers (`D t D t D`), so the cast tree is at most 3 deep. A compile-time assertion ties that bound to the slot cap, so raising the cap forces the question; there is no "too many triggers" error and no UI id for one.
 - **Runtime:** firing instantiates the root cast into 1–3 bodies, each carrying an index to its child cast. When the trigger fires, the child is instantiated at the body's position with a direction rule per trigger kind. Worst case 27 bodies per cast, inside the 256 cap.
 - **Spellbook wire form:** `{name, wands: [[ModuleRef; 1..=5]; 4], swift: UtilityId}` with `ModuleRef = (module index, optional material)`. About 40 bytes in `postcard`, so a share code is about 55 base64url characters.
 
@@ -309,7 +316,7 @@ Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct
 
 | Phase | Ticks (default) | Interactive | Ends when |
 | :--- | :-: | :-: | :--- |
-| `TurnIntro` | 60 | no | timer. Entry applies wind shift, mana, cooldowns, hover refill, status ticks. If the status tick knocks the wizard out, the turn is skipped in the same tick: no `TurnIntro`, no `TurnBegan`, `turn` does not advance, and the win check runs before the next seat is tried. |
+| `TurnIntro` | 60 | no | timer. Entry applies wind shift, hover refill, status ticks. If the status tick knocks the wizard out, the turn is skipped in the same tick: no `TurnIntro`, no `TurnBegan`, `turn` does not advance, and the win check runs before the next seat is tried. |
 | `Action` | 1200 (900 / 1200 / 1800 / unlimited) | **yes** | primary cast → `Retreat`; `EndTurn` or timer → `TurnResolve` |
 | `Retreat` | 180 (120–300) | **yes** | timer |
 | `Chaos` | 90 min, 480 cap | no | quiescent after the minimum, or cap |
@@ -320,7 +327,7 @@ Module(id: "knockback_surge", kind: Modifier, pts: 2, mana: 10, mods: [DamagePct
 
 ```rust
 pub struct TickInput { pub buttons: u8, pub aim: u16, pub act: Option<Act> }   // buttons: LEFT RIGHT HOVER DOWN CHARGE
-pub enum Act { Cast { wand: u8, power: u8, overcast: bool }, Swift { power: u8 }, EndTurn }   // power 1..=100
+pub enum Act { Cast { wand: u8, power: u8 }, Swift { power: u8 }, EndTurn }   // power 1..=100
 ```
 
   Charging is client UI; the sim sees only the release with its power. `aim` is read every tick, which is what makes the Material Brush steerable during `Retreat`.
@@ -503,17 +510,17 @@ JSON, three detail levels. Token targets: `brief` ≤ 800, `standard` ≤ 3 500,
   "wind": -0.35, "gravity": 1.0,
   "sudden_death": {"mode": "lava_tide", "starts_round": 8, "active": false},
   "wizards": [
-    {"id": "W1", "team": "A", "you": true, "pos": [122, 201], "hp": 84, "mana": 65, "hover": 100,
+    {"id": "W1", "team": "A", "you": true, "pos": [122, 201], "hp": 84, "hover": 100,
      "grounded": true, "stains": {"Wet": 40}, "status": ["Burning:2"],
      "standing_on": "Wood", "walk_room": {"left": 31, "right": 12}, "below": "Lava, 46 px down"},
-    {"id": "W2", "team": "B", "pos": [336, 163], "hp": 100, "mana": 40, "stains": {"Oiled": 70}, "status": [],
+    {"id": "W2", "team": "B", "pos": [336, 163], "hp": 100, "stains": {"Oiled": 70}, "status": [],
      "standing_on": "Metal",
      "rel": {"dx": 214, "up": 38, "dist": 217},
      "los": {"clear": false, "blocked_by": "Stone", "at": [190, 188]},
      "near": ["Water 9 px left", "Gunpowder 22 px below"]}
   ],
-  "wands": [{"slot": 1, "name": "Ember Dart", "modules": ["SparkBolt", "Trail[Fire]"], "mana": 22, "cd": 0, "ready": true}],
-  "swift": {"name": "Gust Wave", "mana": 10, "cd": 1, "ready": false},
+  "wands": [{"slot": 1, "name": "Ember Dart", "modules": ["SparkBolt", "Trail[Fire]"], "cooldown": 0, "cd": 0, "ready": true}],   // cooldown: turns it rests after a cast; cd: turns left now
+  "swift": {"name": "Gust Wave", "cooldown": 1, "cd": 1, "ready": false},
   "hazards": [{"mat": "Fire", "bbox": [130, 196, 150, 204], "cells": 41, "near": "W1, 12 px right"}],
   "skyline": [288, 288, 214, 214, 209, 201, "…64 values: y of the first solid cell per 8 px column…"],
   "map": {"scale": 8, "legend": {".": "Air", "#": "Stone", "w": "Wood", "~": "Water", "L": "Lava", "f": "Fire", "1": "W1", "2": "W2"},
@@ -539,7 +546,7 @@ A turn is a list of steps; the agent may send them all at once (CD §6's single-
 {"steps": [
   {"move_to": {"x": 140, "y": 198, "max_ticks": 240}},
   {"swift": {"aim_deg": 15.0, "power": 0.8}},
-  {"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "overcast": false, "retreat": "flee"}}
+  {"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "retreat": "flee"}}
 ]}
 ```
 
@@ -547,13 +554,13 @@ A turn is a list of steps; the agent may send them all at once (CD §6's single-
 | :--- | :--- |
 | `walk {dir, px}` / `hover {dir, ticks}` / `move_to {x, y, max_ticks}` / `wait {ticks}` | Movement controllers. `move_to` is greedy walk-and-hover and reports where it stopped. |
 | `swift {aim_deg, power}` | The utility slot. |
-| `cast {wand, aim_deg, power, overcast, retreat}` | Ends `Action`. `retreat` is `flee`, `left`, `right`, `hover_left`, `hover_right`, `stay` or `{to: [x, y]}` and runs as a controller through `Retreat`. |
+| `cast {wand, aim_deg, power, retreat}` | Ends `Action`. `retreat` is `flee`, `left`, `right`, `hover_left`, `hover_right`, `stay` or `{to: [x, y]}` and runs as a controller through `Retreat`. |
 | `end_turn` | Pass. |
 
 - Degrees are quantised to 0.1°, power to 1 %.
 - Every step returns `{ok, reason?, ended_at?, events}`. Rejections are specific ("wand 3 is on cooldown for 2 more turns") and never crash or desync. After three rejected submissions or a think timeout the seat passes, and the lapse is counted in the results.
 - **Aim assistance is a per-seat setting,** not a game rule: `none`; `preview` (the same first 0.6 s trajectory a human sees, CD §5.2); `solve` (candidate angle/power pairs for a target, found by searching over longer previews). Default `preview`; `solve` exists so weaker models still exercise mechanics.
-- **The sim owns the preview** (`Sim::preview_shot`), so the HUD arc, the bots and the LLM tools cannot drift from the spell compiler. It is pure (`&self`, no events, not hashed) and uses the same launch and per-tick projectile step as the tick pipeline, never a second implementation. It follows the lead projectile only, against the world frozen as it is now: terrain, wizards and wind do not change, child casts are not followed, and Overcast wobble is reported as a flag, not applied. Under those conditions it equals the real flight tick for tick, which a property test in `sim` checks. How many ticks a caller may ask for is policy and lives in `agent`: 36 for the HUD and `preview`, more for `solve`.
+- **The sim owns the preview** (`Sim::preview_shot`), so the HUD arc, the bots and the LLM tools cannot drift from the spell compiler. It is pure (`&self`, no events, not hashed) and uses the same launch and per-tick projectile step as the tick pipeline, never a second implementation. It follows the lead projectile only, against the world frozen as it is now: terrain, wizards and wind do not change, and child casts are not followed. Under those conditions it equals the real flight tick for tick, which a property test in `sim` checks. How many ticks a caller may ask for is policy and lives in `agent`: 36 for the HUD and `preview`, more for `solve`.
 
 ### 5.4 Harness and batch runner (`sp`)
 
@@ -581,13 +588,14 @@ A turn is a list of steps; the agent may send them all at once (CD §6's single-
 | INV-2 | **Cross-target:** native versus the sim compiled to `wasm32-wasip1` under `wasmtime` → identical hashes on the golden replay corpus | CI gate |
 | INV-3 | `restore(snapshot(s))` hashes equal to `s`; snapshot + log tail equals full replay | CI, fuzz |
 | INV-4 | Every cell has a valid material and an `aux` in range; flags legal for the material; no `MOVED` flag set at the end of a tick | every tick in fuzz, every turn otherwise |
-| INV-5 | HP, mana, hover and stain gauges within bounds; cooldowns non-negative | every tick |
+| INV-5 | HP, hover and stain gauges within bounds; cooldowns within 0..=3 | every tick |
 | INV-6 | No living wizard overlaps solid cells for more than 30 consecutive ticks | every tick |
 | INV-7 | Phase durations within caps; a match ends within the configured round limit | per phase / per match |
 | INV-8 | Bodies ≤ 256; effect queue drains within 600 ticks; flood-fill budgets respected | every tick |
 | INV-9 | `sim` never panics on arbitrary `TickInput` streams and arbitrary valid `MatchInit` | fuzz |
 | INV-10 | Tick time p99 within the §2.9 hard limits on the reference corpus | CI perf job |
 | INV-11 | Live play: `TurnHash` quorum every turn (§4.3) | relay and P2P host |
+| INV-12 | In `Action`, the active wizard has at least one wand with cooldown 0, unless a status forbids casting | every tick |
 
 **Scenario fixtures** are the unit-test format for materials and reactions: a small ASCII grid in material glyphs, a tick count, and an expected grid or assertions. They are readable by designers, writable by LLM implementers and double as executable documentation of CD §2.2.
 
@@ -724,7 +732,7 @@ All mechanics in CD §1–§4 and the UI map in UA Part III fit the architecture
 | N11 | Transport priority: relay primary, P2P fallback, with dedicated P2P host and join modals for the invite-link flow. | **Resolved** by Neon (UA §3.4) |
 | N12 | `select.create.visibility = Public Room` and "Instant Matchmaking" need a room directory. The prototype supports private rooms by code or link, and Quick Duel starts a local bot match. A public list can be added later by aggregating over sibling Machines. The select stays in the UI with `Public` disabled and a visible reason. | **Agreed** by Neon |
 | N13 | "Host leaves" (UA §3.4): in relay rooms the admin role migrates and the room continues; in P2P rooms the room ends with `toast.lobby.host_left`. | **Agreed** by Neon |
-| N14 | The Spellforge test box and the World Canvas physics test are separate small `Sim` instances, so they cost nothing architecturally. Sandbox-only operations (live paint, spawn dummy, infinite mana) are inputs that only `Sandbox` mode accepts. | Supported |
+| N14 | The Spellforge test box and the World Canvas physics test are separate small `Sim` instances, so they cost nothing architecturally. Sandbox-only operations (live paint, spawn dummy, no cooldowns) are inputs that only `Sandbox` mode accepts. | Supported |
 
 ---
 
@@ -782,7 +790,7 @@ pub struct UiNode {
 
 - **Id registry:** every `UiQaId` in UA Part III is declared once in `ui::ids` (indexed families like `btn.hud.wand.<0..3>` are declared with their range). Constructing a node with an undeclared id is a compile error or a test failure. The registry is the denominator for coverage.
 - **Canvas nodes** (`canvas.forge.testbox`, `canvas.wardrobe.grid`, the level canvas, the match world) are single nodes with coordinate-addressed actions (`paint`, `click_at`, `drag_path`) in the canvas's own pixel space, plus read-outs a test can assert on (cell material at a point, a state hash).
-- **HUD nodes** are filled from a `HudFacts` struct derived from the sim each frame (`hud.phase`, timers, mana, hover, wind, per-wizard HP and stain), so the HUD is walked exactly like a menu.
+- **HUD nodes** are filled from a `HudFacts` struct derived from the sim each frame (`hud.phase`, timers, wand cooldowns, hover, wind, per-wizard HP and stain), so the HUD is walked exactly like a menu.
 - **Persistence** goes through a `Storage` effect (settings, custom spellbooks, maps, skins): `localStorage`/IndexedDB on the web, a directory natively, a map in tests.
 
 ### 10.2 Walkers
