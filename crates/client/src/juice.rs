@@ -37,6 +37,7 @@ use crate::config::Config;
 use crate::game::{Actors, GameSet, SimClock, cell_to_world};
 use crate::input::LocalInput;
 use crate::palette::hex;
+use crate::pointer::Pointer;
 use crate::post::{Light, Lights, lighting, rain_blockers};
 use crate::scene::{GameData, WorldSource};
 
@@ -231,6 +232,11 @@ struct Juice {
     you_markers: Vec<YouMarker>,
     /// Last seen `Actors::match_generation` (for tick-0 concentric ring pulse).
     last_match_gen: u64,
+    /// Procedural `36×36` pixel ring (radius 16 CSS px) for the slingshot cancel deadzone (§3.3).
+    slingshot_ring_img: Handle<Image>,
+    slingshot_ring: Option<Entity>,
+    slingshot_cancel: Option<Floater>,
+    slingshot_power: Option<Floater>,
 }
 
 impl Juice {
@@ -409,7 +415,49 @@ fn setup(
         you_chevron: images.add(you_chevron_image()),
         you_markers: Vec::new(),
         last_match_gen: 0,
+        slingshot_ring_img: images.add(slingshot_ring_image()),
+        slingshot_ring: None,
+        slingshot_cancel: None,
+        slingshot_power: None,
     });
+}
+
+/// Builds a crisp `36×36` pixel circle of radius 16 CSS px with a 1 px `#090A0F` ink outline
+/// (mobile spec §3.3 cancel deadzone ring). White ring pixels are tinted at draw time.
+fn slingshot_ring_image() -> Image {
+    const DIM: usize = 36;
+    const CENTER: f32 = (DIM as f32 - 1.0) * 0.5;
+    let [ir, ig, ib] = hex(INK);
+    let ink = [ir, ig, ib, 220];
+    let fill = [255, 255, 255, 255];
+    let clear = [0, 0, 0, 0];
+    let mut px = Vec::with_capacity(DIM * DIM * 4);
+    for y in 0..DIM {
+        for x in 0..DIM {
+            let d = Vec2::new(x as f32 - CENTER, y as f32 - CENTER).length();
+            let c = if (d - 16.0).abs() <= 0.85 {
+                fill
+            } else if (d - 16.0).abs() <= 1.85 {
+                ink
+            } else {
+                clear
+            };
+            px.extend_from_slice(&c);
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: DIM as u32,
+            height: DIM as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    img
 }
 
 /// Builds a crisp `7×5` pixel-art downward triangle chevron (`▼`) inside a `1 px #090A0F` ink
@@ -1122,6 +1170,7 @@ fn simulate(
     clock: Res<SimClock>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
+    pointer: Res<Pointer>,
     source: Res<WorldSource>,
     rig: Res<CameraRig>,
     mut juice: ResMut<Juice>,
@@ -1462,6 +1511,114 @@ fn simulate(
             };
         }
     }
+
+    // Touch pull-back slingshot HUD: 16 px ash deadzone ring + `Cancel` caption at anchor, and
+    // brass power readout (`68%`) 24 CSS px above the active wizard (mobile spec §3.3).
+    if fx.juice
+        && let Some(sling) = pointer.slingshot
+    {
+        let ring_e = *j.slingshot_ring.get_or_insert_with(|| {
+            commands
+                .spawn((
+                    Sprite {
+                        image: j.slingshot_ring_img.clone(),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 0.0, Z_TEXT - 0.5),
+                    Visibility::Hidden,
+                    RenderLayers::layer(SCREEN_LAYER),
+                ))
+                .id()
+        });
+        let anchor_scr = Vec2::new(
+            sling.anchor.x - rig.view.x * 0.5,
+            rig.view.y * 0.5 - sling.anchor.y,
+        );
+        if let Ok((mut spr, mut tf, mut vis)) = sprites.get_mut(ring_e) {
+            spr.color = color_of(if sling.in_deadzone { MOTE } else { ASH })
+                .with_alpha(if sling.in_deadzone { 0.85 } else { 0.35 });
+            tf.translation = anchor_scr.round().extend(Z_TEXT - 0.5);
+            *vis = Visibility::Inherited;
+        }
+        if sling.in_deadzone {
+            let font = j.body_font.clone();
+            let cancel = j.slingshot_cancel.get_or_insert_with(|| {
+                let (root, ts) =
+                    spawn_text(&mut commands, "Cancel", &font, 12.0, color_of(MOTE), 1.0);
+                Floater {
+                    root,
+                    texts: ts,
+                    anchor: None,
+                    age: 0.0,
+                    max: 0.0,
+                    number: None,
+                    pop: 0.0,
+                }
+            });
+            if let Ok((mut tf, mut vis)) = roots.get_mut(cancel.root) {
+                let cap_y = (anchor_scr.y + 24.0).min(rig.view.y * 0.5 - 14.0);
+                tf.translation = Vec2::new(anchor_scr.x, cap_y).round().extend(Z_TEXT);
+                *vis = Visibility::Inherited;
+            }
+            if let Some(p) = &j.slingshot_power
+                && let Ok((_, mut vis)) = roots.get_mut(p.root)
+            {
+                *vis = Visibility::Hidden;
+            }
+        } else {
+            if let Some(cancel) = &j.slingshot_cancel
+                && let Ok((_, mut vis)) = roots.get_mut(cancel.root)
+            {
+                *vis = Visibility::Hidden;
+            }
+            if let (Some(pf), Some(w)) = (sling.power_frac, actors.active()) {
+                let pct = crate::pointer::slingshot_power_u8(pf);
+                let font = j.body_font.clone();
+                let power = j.slingshot_power.get_or_insert_with(|| {
+                    let (root, ts) =
+                        spawn_text(&mut commands, "", &font, 14.0, color_of(AMBER), 1.0);
+                    Floater {
+                        root,
+                        texts: ts,
+                        anchor: None,
+                        age: 0.0,
+                        max: 0.0,
+                        number: None,
+                        pop: 0.0,
+                    }
+                });
+                set_text(&mut texts, power, &format!("{pct}%"));
+                if let Ok((mut tf, mut vis)) = roots.get_mut(power.root) {
+                    let wiz_scr = to_screen(px(w.pos));
+                    // Sit clearly above the wizard and `▼ YOU` marker (never under the finger).
+                    let offset_y = (35.0 * ppc + 20.0).max(56.0);
+                    let above = (wiz_scr.y + offset_y)
+                        .clamp(-rig.view.y * 0.5 + 16.0, rig.view.y * 0.5 - 20.0);
+                    let x = wiz_scr
+                        .x
+                        .clamp(-rig.view.x * 0.5 + 28.0, rig.view.x * 0.5 - 28.0);
+                    tf.translation = Vec2::new(x, above).round().extend(Z_TEXT);
+                    *vis = Visibility::Inherited;
+                }
+            }
+        }
+    } else {
+        if let Some(ring_e) = j.slingshot_ring
+            && let Ok((_, _, mut vis)) = sprites.get_mut(ring_e)
+        {
+            *vis = Visibility::Hidden;
+        }
+        if let Some(cancel) = &j.slingshot_cancel
+            && let Ok((_, mut vis)) = roots.get_mut(cancel.root)
+        {
+            *vis = Visibility::Hidden;
+        }
+        if let Some(power) = &j.slingshot_power
+            && let Ok((_, mut vis)) = roots.get_mut(power.root)
+        {
+            *vis = Visibility::Hidden;
+        }
+    }
 }
 
 /// Lights for the post pass: flashes, projectiles, the active wand tip, eyes, a few sparks.
@@ -1552,8 +1709,10 @@ fn push_lights(
 fn aim_arc(
     mut commands: Commands,
     cfg: Res<Config>,
+    data: Res<GameData>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
+    pointer: Res<Pointer>,
     source: Res<WorldSource>,
     mut juice: ResMut<Juice>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
@@ -1563,9 +1722,11 @@ fn aim_arc(
     let j = &mut *juice;
     let mut dots: Vec<(Vec2, bool)> = Vec::new();
     let in_match = matches!(&*source, WorldSource::Match(_));
+    let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
     let aiming = cfg.fx.juice
         && cfg.local_input
         && !actors.stand_in
+        && !deadzone_cancel
         && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false))
         && actors
             .turn
@@ -1609,7 +1770,16 @@ fn aim_arc(
             .id();
         j.arc_pool.push(e);
     }
-    let face = color_of(&j.tune.arc_color);
+    // During touch slingshot, tint the forward arc with `#FFF07A` / selected wand accent (§3.3).
+    let face = if pointer.slingshot.is_some_and(|s| !s.in_deadzone)
+        && let Some(w) = actors.active()
+    {
+        let tip = actors.wand_element(w, input.wand, &data.tables).tip_color();
+        let hi = color_of("#FFF07A");
+        tip.mix(&hi, 0.45)
+    } else {
+        color_of(&j.tune.arc_color)
+    };
     let ink = color_of(INK);
     for (i, &e) in j.arc_pool.iter().enumerate() {
         let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
@@ -1732,6 +1902,10 @@ mod tests {
             you_chevron: Handle::default(),
             you_markers: Vec::new(),
             last_match_gen: 0,
+            slingshot_ring_img: Handle::default(),
+            slingshot_ring: None,
+            slingshot_cancel: None,
+            slingshot_power: None,
         };
         j.burst(
             Vec2::ZERO,
@@ -1774,5 +1948,20 @@ mod tests {
             .filter(|c| *c == [255, 255, 255, 255])
             .count();
         assert_eq!(fill_px, 9); // 5 + 3 + 1 downward triangle
+    }
+
+    #[test]
+    fn slingshot_ring_has_16px_radius_pixels() {
+        let img = slingshot_ring_image();
+        let data = img.data.as_ref().expect("image bytes");
+        assert_eq!(data.len(), 36 * 36 * 4);
+        let ring_px = data
+            .chunks_exact(4)
+            .filter(|c| *c == [255, 255, 255, 255])
+            .count();
+        assert!(
+            ring_px > 60 && ring_px < 260,
+            "expected crisp ring, got {ring_px} px"
+        );
     }
 }
