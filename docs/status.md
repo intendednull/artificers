@@ -32,9 +32,12 @@ PM-maintained. Newest state at the top of each section.
     - **U2** UI simplification `039e31d9-ffc7-4522-ada1-e86426ecbaf2`: **MERGED 72624d0** (CI green; walk A–F
       333/333 at 1280×720 and 1920×1080, 0 layout findings, 0 console errors; real-relay Suite B; Neon STRONG
       VISUAL GO, "zero tweaks").
-    - **CLIP** real clipboard + Paste buttons + localStorage seat rejoin `fb75cb38-81b3-4b9e-88bb-64406259168c`
-      (`../spellpaint-clip`, `clip-clipboard`; web-sys contract 95dcc08 on main). Must merge main (U2) before its
-      final gate.
+    - **CLIP** real clipboard + Paste buttons + localStorage seat rejoin `fb75cb38-81b3-4b9e-88bb-64406259168c`:
+      **MERGED a54e7a8** (+ c68d9bb crawler UI-5 ignores re-selecting the active choice; 24271cb p2p-e2e opens
+      the collapsed Match Rules). Combined U2 + CLIP tree: CI green (328 tests, P2P proof, INV-2), walk A–F 337/337
+      ids, 0 layout findings, 0 console errors; relay Suite B; relay e2e with WS drop + **page reload** rejoin;
+      P2P e2e with **real Copy / Ctrl+V / Paste** (no bridge typing) and honest denied-clipboard feedback.
+      Neon VISUAL GO. Backlog HIGH "no real clipboard" and "reload loses the seat" are **fixed**.
     - Then: gitleaks + push, deploy #4 at zero live rooms, refresh :8090, QA4 playtest.
 
 - **DEPLOYED 2026-12-12 ~01:44 UTC: https://brimstroke.fly.dev** (app `brimstroke`, org `<org>`, sjc, 2 Machines,
@@ -395,7 +398,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - *(was)* **Publishability:** build a license inventory before any public release: Cargo deps (e.g. a
   `cargo deny check licenses` style report from the flake), bundled fonts (Pixelify Sans, Jacquard 12 — verify
   OFL), any images/sounds, and the soundtrack model's output terms. Audit git history for secrets once.
-- **HIGH (verified 2026-12-12, Fable's mobile audit): no real browser clipboard.** `UiEffect::CopyToClipboard` only
+- **FIXED by CLIP (a54e7a8):** ~~HIGH (verified 2026-12-12, Fable's mobile audit): no real browser clipboard.~~ `UiEffect::CopyToClipboard` only
   sets `shell.clipboard` (`ui_view/core.rs`); there is no `navigator.clipboard.writeText` and no Ctrl+V / paste
   into text inputs. The e2e tests typed codes through the bridge, which hid it. Effect: "Copy" buttons (invite,
   answer, room link, claim token) copy nothing, and **a human host cannot paste the guest's P2P answer code, so P2P
