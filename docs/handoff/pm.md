@@ -199,7 +199,9 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   (never deploy to or destroy it ourselves). Deploy command and token path: private memory, not in git.
 - **Running:** **SB-0** (`c4feea84-da70-49a1-94d3-1b69b23b030f`, `../spellpaint-sb0`, branch `sb0-contract`): Pass A
   rename gated on identical hash trails, then the §1 types, SIM 13 / PROTO 4 / OBS bump, starter books padded to
-  7 slots. No other worktree open on purpose.
+  7 slots. Also **QA-Driver** `958366e2` (`../spellpaint-qadriver`), **Nat-0** `6ca5ed16` (`../spellpaint-nat0`: the
+  PM merges and triggers `native.yml` on GitHub), **Nat-2** `6e4c6d55` (`../spellpaint-nat2`: pick its standalone
+  `Contract (Nat-2)` dependency commit onto main). Merge SB-0 first; the others then merge main.
 - **Next after SB-0 merges:** SB-1 (sim + content + codec, incl. the decoder up-convert rule and `Copies` clamp 5),
   SB-2 (agent + harness), SB-3 (ui + client + Pass B + Keys-0 + "Rune" copy + Runebreak names), Codec-1 (reusable
   indexed-pixel codec), QA-Driver (`scripts/qa-seat.mjs`), Nat-0 and Nat-2; then Prof-1 (one `Storage` adapter in

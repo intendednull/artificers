@@ -11,7 +11,10 @@ PM-maintained. Newest state at the top of each section.
      Mob-2b `8a9a021a` after the 04:05 reboot; local gate: CI, A–F 337/337, `--mobile` 844×390 + 800×360 with real
      portrait gate / keyboard bar / hold / slingshot / pinch, relay, e2e, P2P all green). **Mobile Landscape is on
      main.** → **runebreak.fly.dev live and verified** (a753451/1f9a83e; brimstroke retirement handed to the Concierge)
-     → **SB-0 running** (`c4feea84`, `../spellpaint-sb0`); QA-Driver, Nat-0, Nat-2 and SB-1..3 after it merges. (retire `brimstroke`, no redirector) → QA-Driver.
+     → **Running (lead GO, 2026-12-12 05:17, all Gemini Neon, local):** SB-0 `c4feea84` (`../spellpaint-sb0`),
+     QA-Driver `958366e2-3864-4e40-9779-5a5ca93cf5ef` (`../spellpaint-qadriver`), Nat-0 `6ca5ed16-2595-4ff6-9f66-3728391f1db4`
+     (`../spellpaint-nat0`; the PM pushes and triggers its workflow), Nat-2 `6e4c6d55-c56a-4c82-b314-f2710714a287`
+     (`../spellpaint-nat2`; speaker safety first, deps as a contract commit). SB-1..3 + Codec-1 after SB-0 merges. (retire `brimstroke`, no redirector) → QA-Driver.
   2. **SB-0 hold released (lead, 2026-12-12).** Crafted items (5 paintable jewelry/armor items with socketed runes,
      anvil + hammer animation, rune-driven item VFX) land as an additive **Items-1** unit (`ItemLooks`, Ultimates
      swap into a Legendary slot): no change to SB-0 or Prof-1. Spec → `docs/handoff/items-spec.md` (Fable).
