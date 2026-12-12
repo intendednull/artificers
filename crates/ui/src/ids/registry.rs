@@ -212,6 +212,14 @@ pub const BTN_DISCARD_CONFIRM: FixedId = FixedId("btn.discard.confirm");
 pub const BTN_DISCARD_CANCEL: FixedId = FixedId("btn.discard.cancel");
 pub const ERR_FORGE_BAD_ORDER: FixedId = FixedId("err.forge.bad_order");
 
+// --- Mobile landscape (`CompactTouch`, mobile spec §3.7, §7.1).
+pub const HOLD_HUD_TOUCH_LEFT: FixedId = FixedId("hold.hud.touch.left");
+pub const HOLD_HUD_TOUCH_RIGHT: FixedId = FixedId("hold.hud.touch.right");
+pub const HOLD_HUD_TOUCH_HOVER: FixedId = FixedId("hold.hud.touch.hover");
+pub const BTN_HUD_TOUCH_PASS: FixedId = FixedId("btn.hud.touch.pass");
+pub const BTN_HUD_TOUCH_CANCEL_CAST: FixedId = FixedId("btn.hud.touch.cancel_cast");
+pub const PANEL_MOBILE_EDITOR_GATE: FixedId = FixedId("panel.mobile.editor_gate");
+
 /// Team colour of seat `<idx>`.
 pub const BTN_LOBBY_TEAM: FamilyId = FamilyId {
     prefix: "btn.lobby.team",
@@ -573,6 +581,12 @@ pub const FIXED: &[FixedId] = &[
     BTN_DISCARD_CONFIRM,
     BTN_DISCARD_CANCEL,
     ERR_FORGE_BAD_ORDER,
+    HOLD_HUD_TOUCH_LEFT,
+    HOLD_HUD_TOUCH_RIGHT,
+    HOLD_HUD_TOUCH_HOVER,
+    BTN_HUD_TOUCH_PASS,
+    BTN_HUD_TOUCH_CANCEL_CAST,
+    PANEL_MOBILE_EDITOR_GATE,
 ];
 
 /// Every id family, for coverage (UI-2) and lookup.
@@ -601,3 +615,28 @@ pub const FAMILIES: &[FamilyId] = &[
     HUD_WIZARD_STAIN,
     HUD_WIZARD_DANGER,
 ];
+
+/// Layout scope of a registered QA id (mobile spec §7.1):
+/// - `CompactTouch`: touch HUD holds/buttons and the Play-First editor gate panel.
+/// - `Desktop`: interior controls of World Canvas and Pixel Wardrobe (both screens and their
+///   exit/back buttons remain `Both` because the editor gate uses them).
+/// - `Both`: everything else, including Spellforge.
+pub fn scope(id: &str) -> crate::Scope {
+    if matches!(
+        id,
+        "hold.hud.touch.left"
+            | "hold.hud.touch.right"
+            | "hold.hud.touch.hover"
+            | "btn.hud.touch.pass"
+            | "btn.hud.touch.cancel_cast"
+            | "panel.mobile.editor_gate"
+    ) {
+        return crate::Scope::CompactTouch;
+    }
+    if (id.contains(".canvas.") && id != "btn.canvas.exit")
+        || (id.contains(".wardrobe.") && id != "btn.wardrobe.save_back")
+    {
+        return crate::Scope::Desktop;
+    }
+    crate::Scope::Both
+}
