@@ -73,6 +73,7 @@ if [[ -z ${CI_HEADLESS:-} ]]; then
   step "wasm client (trunk)"
   if [[ -n ${CI_WEB_RELEASE:-} ]]; then
     trunk build --release --cargo-profile web
+    scripts/check-wasm-size.sh dist/*.wasm
   else
     trunk build
   fi
