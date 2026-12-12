@@ -27,6 +27,7 @@ const WOOD: u8 = 4;
 const METAL: u8 = 5;
 const CRYSTAL: u8 = 7;
 const GUNPOWDER: u8 = 10;
+const BRIMSTONE: u8 = 13;
 const WATER: u8 = 15;
 const OIL: u8 = 16;
 const ACID: u8 = 17;
@@ -100,6 +101,13 @@ impl Canvas {
         self.rect(x - 1, y - 10, x + 2, y - 7, CRYSTAL);
         self.set(x, y - 8, fluid);
         self.set(x, y - 7, fluid);
+    }
+
+    /// 6×6 Gunpowder keg: 1 px Wood casing around a 4×4 Gunpowder core, bottom row at `y`,
+    /// spanning `[x - 3, x + 3)`.
+    fn keg(&mut self, x: i32, y: i32) {
+        self.rect(x - 3, y - 5, x + 3, y + 1, WOOD);
+        self.rect(x - 2, y - 4, x + 2, y, GUNPOWDER);
     }
 
     /// Copies the left half onto the right, mirrored about x = 256.
@@ -189,41 +197,58 @@ fn drowned_apothecary() -> LevelData {
     c.rect(0, 158, 8, 170, STONE);
     c.rect(0, 272, 256, H, BEDROCK);
 
-    // Central column with a Metal catwalk cap (mirrors to x 236..276), low Wood crates on it.
+    // Central column with a Metal catwalk cap (mirrors to x 220..292), low Wood crates on it,
+    // and a Brimstone powder mound right in the middle between the two Wood blocks (C4).
     c.rect(236, 180, 256, 272, STONE);
     c.rect(220, 175, 256, 180, METAL);
     c.rect(224, 169, 230, 175, WOOD);
+    // Settled 45° Brimstone mound on the central deck (mirrors to x 248..264, height 4).
+    for row in 0..4 {
+        c.rect(248 + row * 2, 174 - row, 256, 175 - row, BRIMSTONE);
+    }
 
     // Basin: ~30 px of Water under an 8 px slick of Oil.
     c.rect(54, 242, 236, 272, WATER);
     c.rect(54, 234, 236, 242, OIL);
-    // Drain pipe flush against the column face, from the catwalk through the Oil into the
-    // Water (painted after the liquids): a shock on the catwalk reaches the pool, and no gap
-    // between pipe and column can trap a wizard (QA1 F1).
-    c.rect(232, 180, 236, 255, METAL);
+    // Conductive Metal rail flush against the column face, from the catwalk through the Oil
+    // deep into the Water (painted after the liquids): a shock on the catwalk reaches both pools
+    // (CONDUCT_RADIUS = 120 px), and no gap between rail and column can trap a wizard (QA1 F1).
+    c.rect(232, 180, 236, 260, METAL);
     // Stone stepping stone in the basin (cover from the column, a perch over the oil).
     c.rect(118, 204, 146, 272, STONE);
     c.rect(118, 202, 146, 204, DIRT);
 
     // Lower shelf on stone brackets, hung from the ceiling by one outer Wood rope (P3b, N7:
-    // moved 16 px toward the centre).
-    c.rect(92, 128, 182, 132, WOOD);
+    // moved 16 px toward the centre; C4: Gunpowder Keg on the inner edge over the Oil basin).
+    c.rect(92, 128, 186, 132, WOOD);
     c.rect(92, 132, 98, 136, STONE);
-    c.rect(176, 132, 182, 136, STONE);
+    c.rect(178, 132, 186, 136, STONE);
     c.fill_air(94, 12, 96, 128, WOOD);
     // Cover on the lower shelf: a slim stone bookcase.
     c.rect(164, 120, 170, 128, STONE);
     c.flask(104, 127, ACID);
-    c.flask(176, 127, OIL);
+    c.flask(152, 127, OIL);
+    c.keg(181, 127);
 
     // Upper shelf out over the cliff, hung by its outer Wood rope (P3b, N7: moved outward so
-    // a ~300 px lob vault x 105..407, y 13..128 opens over the centre).
+    // a ~300 px lob vault opens over the centre).
     c.rect(46, 66, 104, 70, WOOD);
     c.fill_air(50, 12, 52, 66, WOOD);
     c.flask(62, 65, OIL);
     // Neon's spec put this flask at x 92, over the lower shelf's rope (x 94..96); 84 keeps the
     // rope whole.
     c.flask(84, 65, ACID);
+
+    // C4: Central hanging Wood chandelier shelf (mirrors to x 282..322) poised above the central
+    // pillar & inner shelf, suspended from the ceiling by a thin 2 px Wood rope, holding a
+    // Crystal Acid Vat, a 6×6 Gunpowder Keg, and a Crystal Oil Flask. Placed at y 44..47 so a
+    // turn-1 43°–50° Brimstone Mortar clears cleanly underneath while high arcs or snipes drop
+    // the entire rig onto the lower shelf and central deck.
+    c.rect(190, 44, 230, 47, WOOD);
+    c.fill_air(209, 12, 211, 44, WOOD);
+    c.flask(197, 43, ACID);
+    c.keg(210, 43);
+    c.flask(223, 43, OIL);
 
     c.mirror();
     level(
@@ -281,35 +306,47 @@ fn gallows_bridges() -> LevelData {
     // Bridges (top surface flush with the spire tops at each end).
     c.plank(62, 144, 124, 126, 9, 3, WOOD);
     c.plank(160, 126, 236, 118, 10, 3, WOOD);
-    // Under-bridge Gunpowder keg on the inner spire's shoulder.
-    c.rect(156, 142, 168, 154, WOOD);
-    c.rect(158, 144, 166, 152, GUNPOWDER);
+    // C4: Relocated Gunpowder Keg on a visible, hittable Stone ledge right at the inner
+    // bridge-to-spire junction (clear of spawn [142, 125] and Ember Dart self-burn distance).
+    c.rect(164, 128, 172, 132, STONE);
+    c.keg(168, 127);
     // Oil lantern hung under the outer bridge on a short chain.
     c.fill_air(79, 146, 81, 158, METAL);
     c.flask(80, 168, OIL);
-    // Water trough on the inner spire's outer flank, an iron rod dipping into it.
+    // C4: Crystal Acid Vat hung on a thin 2 px Wood rope above the outer rope bridge.
+    c.rect(86, 72, 98, 75, STONE);
+    c.fill_air(91, 75, 93, 83, WOOD);
+    c.flask(92, 93, ACID);
+    // Water trough on the inner spire's outer flank, linked by Metal chains to both the outer
+    // bridge and the inner spire cap for Volta shock traps (C4).
     c.rect(96, 176, 124, 179, STONE);
     c.rect(96, 168, 99, 176, STONE);
     c.rect(98, 170, 118, 176, WATER);
-    // Its iron rod runs up through the outer bridge to the deck, flush with it: a
-    // lightning-rod post that walkers do not trip on (painted after the bridge).
+    // Iron rod up through the outer bridge to the deck, flush with it.
     let deck = (100..H).find(|&y| c.get(106, y) == WOOD).unwrap_or(152);
     c.rect(106, deck, 108, 174, METAL);
+    // Thin Metal chain linking the trough directly up the spire flank to the spire cap.
+    c.rect(118, 171, 124, 173, METAL);
+    c.rect(122, 126, 124, 173, METAL);
+    c.rect(122, 126, 132, 128, METAL);
     // Blastable cover on the outer spire: a Stone cairn.
     c.rect(4, 134, 12, 144, STONE);
-    // The gallows on the central spire: post, beam and brace (left half; see below).
-    c.rect(238, 84, 241, 118, WOOD);
-    c.rect(238, 84, 256, 87, WOOD);
-    c.plank(241, 98, 252, 87, 0, 2, WOOD);
+    // Central gallows (left half; asymmetric post fixed after mirror below).
+    c.rect(238, 76, 240, 118, WOOD);
+    c.rect(238, 76, 256, 79, WOOD);
+    c.plank(240, 88, 250, 79, 0, 2, WOOD);
 
     c.mirror();
-    // Undo the mirrored gallows: one post on the left, the beam reaching right.
-    c.rect(256, 84, 280, 118, AIR);
-    c.rect(256, 84, 272, 87, WOOD);
-    // A Crystal flask of Oil hangs from the beam over the spire's centre line on a short chain,
-    // 20 px over the deck, so it is equally far from both sides.
-    c.rect(255, 87, 257, 89, METAL);
-    c.flask(256, 98, OIL);
+    // Undo the mirrored gallows post: one post on the left, symmetric beam across the top.
+    c.rect(256, 76, 280, 118, AIR);
+    c.rect(256, 76, 274, 79, WOOD);
+    // C4: Central gallows triple-threat rig: Wood-rope Oil Lantern + Acid Vat hanging directly
+    // above a 6×6 Gunpowder Keg perched on the center stone deck.
+    c.rect(249, 79, 251, 84, WOOD);
+    c.flask(250, 94, OIL);
+    c.rect(260, 79, 262, 84, WOOD);
+    c.flask(261, 94, ACID);
+    c.keg(256, 117);
     level(
         "Gallows Bridges",
         LevelTheme::GallowsBridges,
@@ -611,7 +648,10 @@ fn gallows_outer_spires_leave_no_edge_pocket() {
 }
 
 fn write_preview(id: &str, level: &LevelData, palette: &[[u8; 3]]) {
-    let dir = repo_path("target/level-previews");
+    let dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| repo_path("target"))
+        .join("level-previews");
     std::fs::create_dir_all(&dir).unwrap();
     let (w, h) = (u32::from(level.w) * 2, u32::from(level.h) * 2);
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
