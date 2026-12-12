@@ -112,7 +112,9 @@ PM-maintained. Newest state at the top of each section.
   turn). Q4-5 brush nozzle fix for all brush wands (`BRUSH_START` 7 → 18 px; `step_brush` locks origin and
   direction at launch instead of following the caster) and Ignis wand 4 becomes a 3-way Napalm fan
   (`triple_cast` + Oil `material_brush` + `timed_fuse` + `spark_bolt`, 7 pts / 2 CD; Ignis 22/28 pts, ladder
-  0/0/3/2). Q4-2 `blink_step` reports
+  0/0/3/2). **Amended after Q4F testing** (oil flowed back onto a caster retreating on flat ground, ~55 HP): the
+  brush material is **Gunpowder** (powder arcs forward, no backflow) and `BRUSH_START` is **22** px; the name stays
+  "Napalm Brush" until SB-1 renames it "Powder Brush". Q4-2 `blink_step` reports
   pre-teleport coordinates; Q4-3 preview misreports rising airburst; Q4-4 brief `cd` wording collides; Q4-6 a
   non-active wizard KO'd in Intro/early Action doesn't end the turn/match (sim); Q4-7 crater gunpowder
   secondaries not grouped/attributed; Q4-8 unexplained 15 px shift + burn after `settled` → **fix unit Q4F**.
