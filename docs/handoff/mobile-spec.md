@@ -1,0 +1,276 @@
+# Mobile Landscape Play-First — Creative & UX Specification
+
+**Owner:** Creative Lead (Neon)
+**Base:** `main` (`a774d75` — post-`U2` UI Simplification + `CLIP` real clipboard/paste/`localStorage` seat rejoin)
+**Status:** Creative lock — ready for PM commit & Fable technical rulings *(Fable's `LayoutMode`, background-tab grace, context-loss reload-rejoin, and quality/perf rulings to be appended in §7)*
+
+---
+
+## Scope & Design Principles (`AGENTS.md` Rule 11)
+
+1. **Landscape-Only, Play-First Scope (Mobile Phase 1):**
+   - Full mobile support for **Title**, **Quick Duel**, **Relay/P2P Lobby**, **Match HUD**, **Spellforge**, **Settings**, and **Post-Match** on phone landscape viewports (`~844×390` iOS, `~800×360` Android).
+   - **Editors (`World Canvas` 512×288 & `Pixel Wardrobe` 24×32)** are gated on coarse-pointer phones behind a clean Play-First notice (*"Editors work best on desktop or tablet"*), while saved custom maps and wizard looks remain selectable in Title/Lobby. Full touch-painting editors are deferred to Mobile Phase 2.
+2. **Depth stays intuitive and optional (zero features cut):**
+   - Built directly on merged `U2` (Play-first Title, collapsed `Match Rules ▸`, minimal HUD pill, pure-cooldown wand dock with zero mana/overcast).
+   - Every deep feature (Spellforge, Alchemy Lab, `Match Rules ▸`, LLM slots, P2P) stays reachable; **tap-to-inspect replaces hover** everywhere.
+3. **Desktop untouched:** `LayoutMode::Desktop` keeps the existing `1280×720` quarter-step `UiScale` and desktop mouse/keyboard controls 100% unchanged.
+
+---
+
+## 1. Viewport, Orientation Gate, Safe Areas & `compact_touch` Trigger
+
+### 1.1 `web/index.html` Mobile Shell & Portrait Gate
+Update `web/index.html`:
+- **Meta tags:**
+  - `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />`
+  - `<meta name="mobile-web-app-capable" content="yes" />`
+  - `<meta name="apple-mobile-web-app-capable" content="yes" />`
+  - `<meta name="theme-color" content="#0A0C12" />`
+- **Root & canvas styles (kill iOS pull-to-refresh, double-tap zoom, rubber-band bounce, callout selection):**
+  - `html, body`: `margin: 0; width: 100vw; height: 100dvh; background: #0A0C12; overflow: hidden; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;`
+  - `canvas#brimstroke`: `display: block; width: 100%; height: 100%; touch-action: none; outline: none;`
+- **Safe-area insets (`env(safe-area-inset-*)`):**
+  - Expose `--sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);` on `:root`.
+  - Read computed pixel values on wasm startup and `resize` / `orientationchange` into a Bevy `SafeAreaInsets { top, right, bottom, left }` resource (each clamped to `0.0..=64.0` CSS px), applied as inner padding on `UiRoot` when in `CompactTouch` so notches, Dynamic Islands, and home indicators never occlude interactive controls.
+- **Portrait Orientation Gate (pure HTML/CSS overlay — `#brimstroke-portrait-gate`):**
+  - Shown via `@media (orientation: portrait) and (pointer: coarse)` (and also when `document.documentElement.dataset.forcePortrait === "1"` for automated QA).
+  - Full-viewport `#0A0C12F2` backdrop (`z-index: 9999; pointer-events: auto`), centered occult-noir card (`#0D0E14` fill, `2 px solid #C9A45C`, `max-width: 320px`, `padding: 24px`):
+    - Minimal inline CSS/SVG phone-rotate glyph in `#C9A45C`
+    - Heading: **`Rotate to Landscape`** (`#E6E2D8`)
+    - Subcopy: **`Brimstroke plays in landscape so you have room to aim and cast.`** (`#9CA3B8`)
+  - Does **not** tear down WASM, WebGL, or live Relay/P2P sockets — rotating back to landscape hides the overlay instantaneously.
+
+### 1.2 iOS Safari Audio Unlock (`crates/client/src/audio.js`)
+- Extend the autoplay gesture listener list from `['pointerdown', 'keydown', 'touchstart', 'mousedown']` to include **`'touchend'`** (iOS Safari occasionally requires `touchend` to unlock `AudioContext`).
+- Also attempt an idempotent `ctx.resume()` on `visibilitychange` when returning to `document.visibilityState === 'visible'` after an app switch.
+
+### 1.3 Exact `compact_touch` Trigger Rule & `UiScale` Fix
+Define `LayoutMode::{Desktop, CompactTouch}` (evaluated on startup and `WindowResized`, exposed on `window.__brimstroke_ui` snapshot/debug):
+1. **Explicit override wins:**
+   - `?mobile=1` (URL query or CLI `--mobile=1`) or bridge `cmd({ layout_mode: "compact_touch" })` → **`CompactTouch`** (enables deterministic desktop Chromium Playwright testing).
+   - `?mobile=0` or bridge `cmd({ layout_mode: "desktop" })` → **`Desktop`**.
+2. **Auto-detect (when no override is set):**
+   - **`CompactTouch`** if:
+     - `window.matchMedia('(pointer: coarse)').matches` **and** `min(vw, vh) <= 520` CSS px (phones and compact handhelds, leaving large iPads/tablets on Desktop if desired); **OR**
+     - `vw <= 960.0 && vh <= 480.0` CSS px (compact landscape viewports including mobile browser emulators).
+   - Otherwise **`Desktop`**.
+3. **Critical `UiScale` fix (`crates/client/src/ui_view/mod.rs:143–151`):**
+   - Currently `scale_to_window` scales `DESIGN = 1280×720` down to `0.5`, shrinking `32 px` desktop buttons to **`16 CSS px`** on `800×360` (un-tappable).
+   - **Rule:** When `LayoutMode::CompactTouch` is active, set **`UiScale(1.0)`** (1 UI logical px = 1 CSS px) and lay out directly against the actual viewport CSS dimensions (`844×390`, `800×360`) minus `SafeAreaInsets`, using the `compact_touch` layout tables below so every interactive hit target is genuinely **`≥ 44×44 CSS px`**.
+
+---
+
+## 2. `compact_touch` Screen Layouts (`844×390` iOS & `800×360` Android)
+
+### 2.1 Global `compact_touch` Visual & Sizing Tokens (`theme.rs`, `view.rs`)
+- **Minimum touch target:** `min_width >= 44.0`, `min_height >= 44.0` CSS px for every clickable button, tab, select, toggle, checkbox, and modal action (`≥ 48×48` for primary combat touch pads). Minimum **`6 px`** gap between adjacent actionable hits (`UI-8` zero overlap).
+- **Type scale at `UiScale(1.0)`:**
+  - Jacquard 12 display titles: `32 px` (Title brand), `24 px` (Lobby/Modal/HUD Turn).
+  - Pixelify Sans body / buttons: `14 px`.
+  - Secondary captions / pills / cooldowns: `11–12 px` (never below `11 px`).
+- **Tap-to-inspect replaces hover everywhere:** no critical mechanic, cooldown, or module stat may depend on pointer hover.
+- **Modals (`place_modal` / `modal_width`):**
+  - Width: `min(580.0, viewport_w - safe_h - 32.0)` CSS px.
+  - Max height: `viewport_h - safe_v - 20.0` CSS px, with scrollable body (`Overflow::scroll_y()`) and pinned header + `44 px` footer row so `modal.settings`, `modal.p2p_host`, `modal.p2p_join`, `modal.lobby_join`, and `modal.post_match` never clip on `360 px` height.
+
+### 2.2 Title (`screen.title`)
+- Live occult-noir attract arena stays visible on the right with a subtle left gradient scrim.
+- **Left rail (`width: 344 px`, vertically centered, `safe_left + 12 px`):**
+  - Compact `Brimstroke` wordmark (`32 px`) + `occult noir alchemy duels` (`11 px`) directly above rail.
+  - **Tier 1 (Play):**
+    - Hero brass `Quick Duel` (`vs Bot` right-aligned sublabel, `height: 48 px`, full width).
+    - Side-by-side `Create Room` | `Join Room` (`height: 44 px`, `6 px` gap).
+  - `1 px` `#2B3042` hairline divider.
+  - **Tier 2 (Workshop, 2×2 grid, `height: 44 px` each, `6 px` gap):**
+    - Row 1: `Spellforge` | `Alchemy Lab`
+    - Row 2: `World Canvas` | `Wardrobe` (opening either shows the Play-First Editor Gate, §2.6).
+- **Top-right (`safe_right + 12 px`, `top: 8 px`):** `Settings` (`height: 44 px`) + Mute toggle (`44×44 px`, `6 px` gap).
+- **Bottom-right (`safe_right + 12 px`, `bottom: 8 px`):** slim profile badge (`Occultist-1234 · Grimoire 1`, `11 px`, non-interactive).
+
+### 2.3 Lobby (`screen.lobby_room`) + `?room=CODE` Deep-Link & Web Share API
+- **Top bar (`height: 46 px`, single horizontal row, `6 px` gaps):**
+  - `Lobby` (`24 px`) | `Room ABCDEF` | **`Share Link`** (on `btn.lobby.copy_link` when `navigator.share` exists, else `Copy Link`, `height: 44 px`) | transport badge (`Local` / cyan `Relay 24ms`).
+- **Share & Deep-Link Flow (`p2p_link.rs`, `clipboard.rs`, `ui_view/mod.rs`):**
+  - **`Copy Link` / `Share Link` URL format for Relay rooms:** `{origin}/?room={CODE}`.
+  - **Web Share API:** On `CompactTouch` (wasm32), clicking `btn.lobby.copy_link` calls `navigator.share({ title: 'Brimstroke Duel', text: 'Join room ' + code, url })` when available; if unsupported or dismissed without sharing, falls back cleanly to `navigator.clipboard.writeText(url)` + `toast.lobby.copied` (`"Link copied"`).
+  - **Auto-fill `?room=CODE` on page boot:** Extend `ui_view::setup` alongside `url_p2p_invite()` to read `?room=<CODE>` (and `#room=<CODE>`), auto-open `modal.lobby_join`, and prefill `input.join.code` so a friend clicking a chat link joins in **1 tap** with zero typing.
+- **Middle 2-column split (`top: 56 px`, `bottom: 60 px` — `~244–274 px` vertical space, both columns `Overflow::scroll_y()`):**
+  - **Left column (`58%` width):** Player seat rows (`min_height: 44 px` each: `3 px` seat-colour left bar + `<Name> (You)`, book select `height: 44 px`, Ready pill, Kick `44×44 px`) + `Add Local Player` / `Add Bot` (`height: 44 px`).
+  - **Right column (`40%` width):** `Map` select (`height: 44 px`) + collapsed **`Match Rules ▸`** toggle (`min_height: 44 px` with live 1-line summary `20s · 3s · Lava Rd 8`). Tapping expands the 4 rule selects (`44 px` each) cleanly inside the scrollable right column.
+- **Bottom action bar (`height: 50 px`, single row):**
+  - Left: `Spellbook` (`btn.lobby.open_forge`, `height: 44 px`) + `Wizard` (`btn.lobby.open_wardrobe`, `height: 44 px`).
+  - Right: `Ready` (`height: 44 px`) + hero brass `Start Match` (`height: 44 px`) + muted `Leave` (`height: 44 px`).
+
+### 2.4 Match HUD (`screen.match_hud`)
+Goal: keep **≥ 65% of the `800×360` viewport** open, unobstructed arena while putting all controls under natural left/right thumbs:
+- **Top-center compact pill (`top: 6 px`, `height: 32 px`):**
+  - Reuses U2's pill: `Your Turn · 19s | Rd 1 | → 0.25` (player-colour border/tint); shifts to amber `Retreat! 2.9s | Rd 1 | → 0.25` + `3 px` live countdown bar during Retreat; muted `<Enemy>'s Turn` off-turn.
+- **Top-left ultra-compact roster (`left: safe_left + 6 px`, `top: 6 px`, `width: 146 px`):**
+  - Shows up to 2 compact cards (`3 px` colour bar + name truncated to `≤ 10 chars` + `36×4 px` micro HP bar + HP number + bright crimson `!` danger pip).
+  - For 3–6 player matches, display the active wizard + local wizard with a `+N` counter pill (tapping the roster card toggles full list overlay).
+- **Top-right (`right: safe_right + 6 px`, `top: 6 px`):**
+  - `Pause` (`btn.hud.pause`, `min 44×44 px`, compact `||` or `Pause` label). Online latency badge sits compactly to its left (`11 px`, non-blocking).
+- **Upper-center callout (`top: 44 px`):** `Your Turn!` (`0.9 s` fade) and tap-triggered cooldown alerts (`badge.hud.cast_warn`, `1.8 s` auto-dismiss).
+- **Bottom edge:** Touch movement pad (left), Hover micro-bar + 4-wand tap strip (center), `Swift` + `Pass` cluster (right) — exact geometry in §3.
+
+### 2.5 Spellforge (`screen.spellforge`)
+Fits `800×360` in a clean **2-pane landscape** layout (removing the permanent 24%-width Testbox column in favor of an on-demand toggle):
+- **Top bar (`height: 46 px`, `6 px` gaps):**
+  - Compact book switcher button/dropdown (`Ignis` / `Custom 1`, `height: 44 px`) + `input.forge.book_name` (`height: 44 px`, `width: 130 px`) + `Test` toggle (opens a floating `canvas.forge.testbox` modal/drawer over the right pane on tap) + `Export` / `Import` (`44 px`) + `Save & Back` (`44 px`).
+- **Left pane (`45%` width, `top: 54 px`, `bottom: 8 px`, scrollable):**
+  - Wand/utility tab row: `W1` | `W2` | `W3` | `W4` | `Q` (each `≥ 44×44 px` with `3 px` element colour stripe and pts/CD micro-tag).
+  - Cast-chain rail: 5 slots (`44×44 px` each, `4 px` gap). **Tap-to-edit:** tapping an occupied slot selects it and reveals a compact `Remove` (`44 px`) action (or tapping an already-selected slot removes it); tapping a library module appends it to the next open slot (or replaces the selected slot). Drag-and-drop remains supported but is never required.
+  - Compact readout line (`3/10 pts · 0 CD`, `select.forge.mat_param` when active) + inline `err.forge.*` strip.
+- **Right pane (`53%` width, `top: 54 px`, `bottom: 8 px`):**
+  - Category filter pills (`All`, `Deliv`, `Trig`, `Mod`, `height: 44 px`).
+  - Scrollable 2-column module card grid (`height: 46 px` per card: name + `pts` pill + kind accent bar).
+  - **Tap-to-inspect bar** pinned at the bottom of the right pane (`height: 44 px`): tapping a card displays its 1-line description/stats + `+ Add` button (`44 px`), replacing desktop hover tooltips cleanly.
+
+### 2.6 Play-First Editor Gate (`screen.world_canvas` & `screen.pixel_wardrobe`)
+When `LayoutMode::CompactTouch` is active and the user enters `screen.world_canvas` or `screen.pixel_wardrobe`:
+- Render a centered occult-noir gate card (`panel.mobile.editor_gate`, `#0D0E14` fill, `2 px #C9A45C` border, `width: 380 px`) over the `#12151F` slate backdrop instead of the cramped desktop pixel-editor grid:
+  - Heading: **`World Canvas`** or **`Pixel Wardrobe`** (`24 px` Jacquard 12)
+  - Body: **`Editors work best on desktop or tablet.`** (`14 px` `#E6E2D8`)
+  - Subcopy: **`Your saved custom maps and wizard looks stay selectable in Lobby and Title.`** (`12 px` `#9CA3B8`)
+  - Primary CTA (`height: 48 px`, `min_width: 140 px`, brass border): **`Back`** — bound directly to existing `btn.canvas.exit` / `btn.wardrobe.save_back` so existing UI model navigation and back-stack contracts stay identical.
+
+---
+
+## 3. Touch Controls (Match HUD)
+
+### 3.1 Multi-Touch Ownership (`crates/client/src/input.rs`, `ui_view/input.rs`)
+Track active fingers by Bevy `touch.id()` (`u64`) into explicit per-finger roles:
+- `TouchRole::UiWidget(Hit)` — taps on HUD/modal widgets.
+- `TouchRole::MovePad` — left-thumb movement cluster (supports sliding across `◀` / `▶` / `Hover ▲` without lifting).
+- `TouchRole::Slingshot { anchor: Vec2, current: Vec2 }` — single open-arena finger during local `Action` phase.
+- `TouchRole::PinchPan` — two open-arena fingers driving camera zoom & pan.
+
+**Key rule:** Holding `TouchRole::MovePad` with the left thumb NEVER blocks `TouchRole::Slingshot` or wand taps with the right thumb.
+
+### 3.2 Left-Thumb Movement Pad (Bottom-Left)
+- Anchored at `left: safe_left + 10 px`, `bottom: safe_bottom + 10 px` (total footprint `110×104 CSS px`).
+- Visual style: translucent slate `#0D0E14CC`, `1 px #2B3042` border (`2 px` local `player_color` + `#C9A45C` icon highlight when pressed), nearest-sampled procedural pixel arrows (`theme.rs`):
+  - Top centered: **`Hover ▲`** (`btn.hud.touch.hover`, `56×46 CSS px`) → `buttons::HOVER`.
+  - Bottom row (`6 px` gap): **`◀`** (`btn.hud.touch.left`, `52×52 CSS px`) → `buttons::LEFT`, **`▶`** (`btn.hud.touch.right`, `52×52 CSS px`) → `buttons::RIGHT`.
+- **Slide-to-steer:** While a finger is owned by `TouchRole::MovePad`, moving it into an adjacent pad rect transitions the active button smoothly without releasing (rolling thumb up-right engages `HOVER | RIGHT` cleanly during the 3 s `Retreat` window).
+- **Off-turn state:** During enemy turns / `ChaosResolution`, dim pad to `25%` opacity and disable input capture so open-canvas pan works across the whole screen.
+
+### 3.3 Open-Arena Pull-Back Slingshot Aim & Power
+Works for **100% of combat spells** (including `material_brush` directional streams and `material_trail`, which all resolve from `TickInput { aim, act }` in `content/modules.ron`):
+1. **Start:** Single finger touches open `canvas.hud.world` during local `Action` phase → enters `TouchRole::Slingshot { anchor, current }`.
+2. **Pull vector:** `pull = anchor - current` (pull back-left to aim forward-right, classic artillery slingshot).
+3. **Cancel deadzone (`|pull| < 16 CSS px`):**
+   - Renders a subtle `16 px` ash ring around `anchor` with caption `Cancel`.
+   - Releasing inside the deadzone **aborts without casting** (`charging = None`, zero wasted turn).
+4. **Active aim & power (`16..=120 CSS px`):**
+   - `aim_dir = pull.normalize()`, `input.aim = angle_of(aim_dir)`.
+   - `power_frac = ((|pull| - 16.0) / 104.0).clamp(0.05, 1.0)` → `power = (power_frac * 100.0).round().clamp(1.0, 100.0) as u8` (instant distance-to-power mapping; no 1.2 s wait timer).
+   - Sets `buttons::CHARGE` while pulling so the wizard enters its charge pose and staff tip flares.
+5. **Zero-Finger-Occlusion Preview (`crates/client/src/juice.rs`):**
+   - Draw a crisp **dotted parabolic trajectory arc** starting from the active wizard's wand tip *forward* along `aim_dir` & `power_frac` (element-tinted with `#FFF07A` / wand accent colour) so the player's finger never covers the aim arc or target.
+   - Draw a subtle brass power readout (`68%`) `24 px` **above** the wizard (never under the finger).
+   - Display a `48×44 px` crimson-bordered **`× Cancel`** pill (`btn.hud.touch.cancel_cast`) near top-center while pulling as an explicit second abort path.
+6. **Release:** Outside deadzone → emits `Act::Cast { wand: input.wand, power }` immediately.
+7. **2nd-finger safety:** If a second finger touches the arena while `Slingshot` is active, **abort the slingshot cleanly without firing** and transition both fingers into `TouchRole::PinchPan`.
+
+### 3.4 Two-Finger Pinch-Zoom & Pan (`crates/client/src/camera.rs`)
+- Two simultaneous fingers on `canvas.hud.world` scale `CameraRig::zoom` (`1.0..=3.0`) by finger-distance ratio and pan `CameraRig::center` by midpoint delta (`follow = false`).
+- `CameraRig::follow` automatically re-engages (`true`) on `TurnIntro`, projectile launch (`ChaosResolution`), or tapping the local wizard's roster card.
+
+### 3.5 Bottom-Center 4-Wand Tap Strip & Hover Bar
+- Centered horizontally between the left pad (`~124 px`) and right cluster (`~124 px`) — leaves `~552–596 CSS px` on `800–844 px` screens (`~470+ px` even with 44 px notch insets).
+- **Hover micro-bar (`hud.bar.hover`):** `120×5 px` amber-brass bar centered `4 px` above the wand dock (hidden when full & idle, visible during `Action`/`Retreat` or when `< 100%`).
+- **Wand pills (`btn.hud.wand.0..3`):** 4 equal-width buttons (`height: 46 CSS px`, `min_width: 72 CSS px`, `4 px` gap):
+  - `3 px` left V1 element colour stripe (`#FF8C24`, `#A66BFF`, `#F0A53A`, `#80FF33`, `#7DF2FF`, `#8CC2DC`).
+  - Short wand name without desktop `[1]`–`[4]` key prefixes (e.g. `Ember Dart`, `Oil Pitcher`, `Brimstone`, `Napalm`).
+  - Selected wand: `2 px #C9A45C` brass border; cooldown wand: `45%` opacity + amber `CD 2` sublabel.
+  - Off-turn: entire strip dims to `40%` opacity.
+
+### 3.6 Bottom-Right `Swift` & `Pass` Action Cluster
+- Anchored at `right: safe_right + 10 px`, `bottom: safe_bottom + 10 px` (footprint `88×100 CSS px`):
+  - **Bottom (primary right-thumb reach):** **`Swift`** (`btn.hud.utility`, `84×50 CSS px`) — shows short utility name (`Gust`, `Blink`, `Cleanse`) + `CD N` when cooling; `2 px` cyan/brass accent when ready. Single tap fires `Act::Swift { power: 100 }` along current `aim_dir`.
+  - **Top (above `Swift`, `6 px` gap):** **`Pass`** (`btn.hud.touch.pass`, `84×44 CSS px`, subdued slate `#2B3042` border, enabled only on local `Action` turn). Uses a **2-tap safety confirm** (first tap switches label to **`Pass?`** with amber border for `1.8 s`; second tap emits `Act::EndTurn`) so players never fat-finger End Turn.
+
+### 3.7 `UiQaId` Summary (Mobile)
+- **Reused unchanged:** `btn.hud.wand.0..3`, `btn.hud.utility`, `btn.hud.pause`, `canvas.hud.world`, `btn.lobby.copy_link`, `btn.canvas.exit`, `btn.wardrobe.save_back`.
+- **New mobile-only IDs** *(placement in `crates/ui` registry vs view-only to be confirmed by Fable in §7)*:
+  - `btn.hud.touch.left`, `btn.hud.touch.right`, `btn.hud.touch.hover`
+  - `btn.hud.touch.pass`
+  - `btn.hud.touch.cancel_cast`
+  - `panel.mobile.editor_gate`
+
+---
+
+## 4. DOM `<input>` Virtual Keyboard Proxy & Mobile P2P UX
+
+### 4.1 DOM `<input>` Proxy (`crates/client/src/mobile_input.rs` + `web/index.html`)
+Because `crates/client/src/ui_view/input.rs` reads Bevy `KeyboardInput` on `<canvas>`, mobile browsers never open the software keyboard when tapping a `bevy_ui` `TextInput`.
+- **Overlay element (`#brimstroke-kb-bar` in `web/index.html`, hidden by default):**
+  - Styled to match occult-noir theme (`#0D0E14`, `2 px solid #C9A45C`, `height: 52px`, `padding: 6px 10px`, `z-index: 9000`).
+  - Contains: short field label (`#9CA3B8`) + real `<input id="brimstroke-kb-input" type="text">` (**`font-size: 16px` mandatory** to prevent iOS Safari viewport auto-zoom!) + inline `Paste` button (shown for code fields) + brass `Done` button (`44 px` tall).
+  - For code fields (`input.join.code`, `input.p2p.*`, `input.import.code`): set `autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="done"`.
+- **Lifecycle:**
+  1. When a touch tap focuses any `Role::TextInput` in `CompactTouch`, **synchronously inside the `touchend` / `pointerup` browser gesture** show `#brimstroke-kb-bar`, copy the current field value into `<input>`, and call `.focus()` (required by iOS Safari to raise the virtual keyboard).
+  2. Live `input` / `paste` events queue `UiAction::Type { id, text }` on the next frame (reusing `clipboard::sanitise_single_line`).
+  3. `Enter` key, `Done` button, or blur hides `#brimstroke-kb-bar` and clears `core.focus`.
+  4. Listen to `window.visualViewport` (`resize` / `scroll`) to keep `#brimstroke-kb-bar` pinned at `top: visualViewport.offsetTop + 6px`, guaranteeing the virtual keyboard never buries the active field on `360 px` height screens.
+- **Desktop unaffected:** On `LayoutMode::Desktop` with mouse/keyboard, `#brimstroke-kb-bar` remains `display: none` and existing `CLIP` + Bevy `KeyboardInput` handling runs unchanged.
+
+### 4.2 Mobile Multiplayer & P2P UX
+- **Relay + Share Link is the hero mobile online flow:** `Create Room` defaults to Relay; `Share Link` invokes `navigator.share` with `/?room={CODE}` so friends join in 1 tap.
+- **P2P clearly labeled advanced on mobile:** Keep `Join a P2P Host` and P2P Host/Join modals intact (Rule 11), and display a compact amber/ash hint when `LayoutMode::CompactTouch` is active:
+  - **`P2P (Advanced): switching apps on mobile can pause the host connection. Use Relay rooms for phone play.`**
+
+---
+
+## 5. Acceptance Criteria & Mobile Browser Walk Suite
+
+### 5.1 Playwright / CDP Mobile Suite (`scripts/ui-walk.mjs --mobile`)
+Add `--mobile` flag to `scripts/ui-walk.mjs` (loads `?mobile=1`, supports CDP `Input.dispatchTouchEvent`, runs at **both `844×390` and `800×360`**):
+1. **Portrait Gate (`390×844`):** `#brimstroke-portrait-gate` is visible and covers the viewport; resizing to `844×390` hides it immediately with zero console errors.
+2. **Layout (`UI-8`) & Touch-Target Audit (`≥ 44×44 CSS px`):** Across Title, Lobby (collapsed & expanded `Match Rules`), Join Room / P2P modals, Match HUD (active turn, slingshot pull, retreat, enemy turn), Spellforge, Settings, Post-Match, and Editor Gate (`World Canvas` & `Pixel Wardrobe`) at both `844×390` and `800×360` (plus simulated `44 px` horizontal safe-area insets):
+   - **0** off-screen / clipped nodes, **0** overlapping actionable nodes, **0** console errors (`UI-10`).
+   - **100%** of visible actionable controls satisfy `bounds.w >= 44 && bounds.h >= 44` CSS px (combat touch pads `>= 48`).
+3. **Playable Touch Match E2E (`tests/ui/mobile/`):**
+   - Tap `Quick Duel` → verify `YOUR TURN`, `▼ YOU`, left-thumb `◀`/`▶`/`Hover ▲`, 4-wand strip, `Swift`, `Pass`.
+   - Touch-hold `btn.hud.touch.right` + `btn.hud.touch.hover` → verify wizard position changes in sim.
+   - Touch-drag on `canvas.hud.world` `10 px` (inside deadzone) and release → verify abort (still `Action`, no cast).
+   - Touch-drag `80 px` back-left and release → verify `Act::Cast` fires and phase transitions to `Retreat`.
+   - 2-finger pinch on `canvas.hud.world` → verify `CameraRig::zoom` changes with **zero** accidental cast.
+4. **Deep-Link & DOM Keyboard Proxy E2E:**
+   - Open `/?room=TEST99&mobile=1` → `modal.lobby_join` opens with `input.join.code == "TEST99"`.
+   - Tap `input.join.name` → `#brimstroke-kb-bar` visible (`font-size >= 16px`), typing updates `UiSnapshot`, `Done` dismisses cleanly.
+5. **Desktop Regression Zero:** Standard `1280×720` and `1920×1080` Suites A–F, `--relay`, `--p2p`, and `scripts/ci.sh` remain 100% green and visually unchanged.
+
+### 5.2 Visual Review Artifacts (Required for Neon GO)
+Capture under `tests/out/mobile/`:
+- `01-portrait-gate-390x844.png`
+- `02-title-844x390.png` and `03-title-800x360.png`
+- `04-lobby-844x390.png` and `05-lobby-rules-expanded-844x390.png`
+- `06-hud-your-turn-844x390.png` and `07-hud-slingshot-pull-844x390.png`
+- `08-hud-retreat-800x360.png` and `09-hud-enemy-turn-844x390.png`
+- `10-spellforge-844x390.png`
+- `11-editor-gate-844x390.png`
+- `12-dom-keyboard-proxy-844x390.png`
+
+---
+
+## 6. Recommended Track Split
+
+- **Mob-1 (Foundation — Viewport, Multi-Touch, Slingshot, Pinch-Zoom, DOM Keyboard & Share Proxy):**
+  - `web/index.html` (viewport, safe areas, portrait gate, `#brimstroke-kb-bar`), `crates/client/src/audio.js` (`touchend` + `visibilitychange` resume), `p2p_link.rs` (`?room=` deep-link), `mobile_input.rs` (DOM `<input>` proxy + `navigator.share`), `input.rs` (`Touches` multi-touch + slingshot aim/power), `camera.rs` (2-finger pinch-zoom/pan), `juice.rs` (forward dotted trajectory arc + deadzone ring + power readout).
+- **Mob-2 (`compact_touch` Layout Tier, Touch HUD & Play-First Editor Gate):**
+  - `crates/client/src/ui_view/{mod,layout,view,theme,input}.rs` (`LayoutMode`, `SafeAreaInsets`, `UiScale(1.0)` in `CompactTouch`, Title / Lobby / Match HUD / Spellforge / Modals / Editor Gate layouts, touch-pad rendering, 2-tap `Pass?`, tap-to-inspect), plus any `crates/ui` IDs approved by Fable.
+- **Mob-3 (Mobile Playwright Suite, Touch-Target Audit & Visual/Perf Gate):**
+  - `scripts/ui-walk.mjs --mobile` (CDP touch dispatch, `844×390` + `800×360` + `390×844` portrait gate, `≥44 px` target audit, playable touch E2E, `tests/out/mobile/` screenshots for Neon visual GO).
+
+---
+
+## 7. Technical & Contract Rulings (Fable — Pending)
+
+*Reserved for Fable (`b08eb958`) to append before PM dispatches `Mob-1` / `Mob-2` / `Mob-3`:*
+1. **`LayoutMode` & Mobile `UiQaId` Contract:** Whether `btn.hud.touch.*` and `panel.mobile.editor_gate` register in `crates/ui/src/ids/registry.rs` (and how UI-2 coverage handles `CompactTouch`-only IDs) vs staying view-only with bridge exposure.
+2. **Non-Active / Background Tab Grace:** Relay disconnect/reconnect grace window when a mobile player briefly switches apps (e.g. sharing a room link or taking a call).
+3. **WebGL Context-Loss Recovery:** `webglcontextlost` listener + clean reload-and-auto-rejoin via existing `brimstroke.seat.v1` `localStorage` token (`CLIP`).
+4. **Mobile Quality & Perf Budgets:** DPR cap, default C3 FX settings (`light`/`rain`/`grain`), texture/memory ceiling, and frame-time target on mobile WebGL2.
