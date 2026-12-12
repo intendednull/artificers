@@ -196,6 +196,21 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef]) -> Option<Vec<Node>> {
     Some(nodes)
 }
 
+/// The largest blast radius a wand can detonate with (after `CraterPct` modifiers and the sim's
+/// crater cap, across all compiled cast stages), or `None` when no stage has a blast.
+///
+/// Shares [`compile`] and [`scaled_radius`] with the runtime so observations, guards and bots
+/// report the exact radius that `SimEvent::Explosion` emits.
+pub fn wand_blast_radius(t: &Tables, wand: &[ModuleRef]) -> Option<u16> {
+    compile(t, wand)?
+        .into_iter()
+        .filter_map(|n| {
+            let b = t.blasts.get(usize::from(n.blast?))?;
+            Some(scaled_radius(b.radius, n.crater_pct))
+        })
+        .max()
+}
+
 // ------------------------------------------------------------------------ bodies
 
 /// What a body is doing.
@@ -1833,5 +1848,54 @@ mod tests {
         assert_eq!(a.0, b.0);
         assert_eq!(a.1, -b.1);
         assert!(a.1 > 0, "copy 0 is the lower edge of the fan");
+    }
+
+    #[test]
+    fn wand_blast_radius_applies_crater_pct_and_cap() {
+        let mut t = tables();
+        t.blasts.push(crate::tables::BlastProps {
+            name: "bomb".into(),
+            radius: 9,
+            power: 120,
+            damage: 12,
+            impulse: 1024,
+            debris: None,
+        });
+        let bomb_mod = t.modules.len() as u8;
+        t.modules.push(ModuleProps {
+            id: "lobbed_bomb".into(),
+            kind: ModuleKind::Delivery(DeliveryKind::Lob),
+            pts: 3,
+            mana: 25,
+            stats: ModuleStats {
+                blast: Some(0),
+                ..ModuleStats::default()
+            },
+            mods: vec![],
+            behaviours: vec![],
+            materials: vec![],
+        });
+        let mortar_mod = t.modules.len() as u8;
+        t.modules.push(ModuleProps {
+            id: "heavy_mortar".into(),
+            kind: ModuleKind::Modifier,
+            pts: 2,
+            mana: 15,
+            stats: ModuleStats::default(),
+            mods: vec![StatMod::CraterPct(135)],
+            behaviours: vec![],
+            materials: vec![],
+        });
+        assert_eq!(wand_blast_radius(&t, &wand(&[BOLT])), None);
+        assert_eq!(wand_blast_radius(&t, &wand(&[bomb_mod])), Some(9));
+        assert_eq!(
+            wand_blast_radius(&t, &wand(&[mortar_mod, bomb_mod])),
+            Some(12)
+        );
+        // Triggered payload blast also uses its own stage's CraterPct.
+        assert_eq!(
+            wand_blast_radius(&t, &wand(&[BOLT, IMPACT, mortar_mod, bomb_mod])),
+            Some(12)
+        );
     }
 }
