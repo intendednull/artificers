@@ -58,11 +58,13 @@ fi
 scripts/stage-deploy.sh --stage-only
 echo "deploy: staged for org $org, app $app"
 
+# --local-only: the image only COPYs pre-built static artefacts, so build it with the local Docker and push
+# to registry.fly.io/<app>; an app-pinned token cannot use Fly's org-level Depot/remote builders (401).
 # Run from deploy/ with "." as the build context, so --config, --dockerfile, fly.toml's [build]
 # dockerfile and the Dockerfile's COPY stage/... all resolve against the same directory whichever
 # way flyctl resolves relative paths (cwd vs WORKING_DIRECTORY). target/ is never uploaded.
 cmd=(flyctl deploy . --app "$app" --config fly.toml --dockerfile Dockerfile
-     --remote-only --strategy rolling)
+     --local-only --strategy rolling)
 if [[ -n $dry ]]; then
   [[ -n $gate ]] && g=asserted || g="not asserted"
   echo "deploy: dry run (gate $g); would check that $app belongs to $org, then run:"
