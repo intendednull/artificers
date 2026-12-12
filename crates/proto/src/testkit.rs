@@ -276,7 +276,6 @@ impl Gen {
             1 => Some(Act::Cast {
                 wand: self.below(4) as u8,
                 power: 1 + self.below(100) as u8,
-                overcast: false,
             }),
             _ => None,
         };

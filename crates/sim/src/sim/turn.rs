@@ -552,13 +552,9 @@ impl Sim {
                 }
                 _ => reject(out, RejectReason::CannotCast),
             },
-            Act::Cast {
-                wand,
-                power,
-                overcast,
-            } => match phase {
+            Act::Cast { wand, power } => match phase {
                 TurnPhase::Action | TurnPhase::Sandbox => {
-                    match self.cast(wand, power, overcast, input.aim, out) {
+                    match self.cast(wand, power, false, input.aim, out) {
                         Ok(()) if phase == TurnPhase::Action => {
                             self.state.turn.cast = true;
                             self.state.turn.cast_wand = wand;
@@ -716,7 +712,7 @@ impl Sim {
                 }
                 Ok(())
             }
-            SandboxOp::InfiniteMana(on) => {
+            SandboxOp::NoCooldowns(on) => {
                 self.state.turn.infinite_mana = on;
                 Ok(())
             }

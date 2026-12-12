@@ -252,9 +252,9 @@ impl UiModel {
                     target: None,
                 }];
             }
-            "toggle.sandbox.inf_mana" => {
+            "toggle.sandbox.no_cooldowns" => {
                 self.hud.inf_mana = !self.hud.inf_mana;
-                return vec![UiEffect::Sandbox(SandboxOp::InfiniteMana(
+                return vec![UiEffect::Sandbox(SandboxOp::NoCooldowns(
                     self.hud.inf_mana,
                 ))];
             }
@@ -324,14 +324,14 @@ impl UiModel {
                 let mana = if self.hud.inf_mana { u16::MAX } else { mana };
                 if cd > 0 {
                     self.hud.warn = Some(format!("Wand {} is on cooldown for {cd} turns", w + 1));
-                    self.reject_derived(ids::BADGE_HUD_OVERCAST_WARN.id());
+                    self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
                     return Vec::new();
                 }
                 if cost > mana.saturating_add(OVERCAST_MAX_DEFICIT) {
                     self.hud.warn = Some(format!(
                         "Not enough mana: {cost} needed, {mana} available (overcast covers 20)"
                     ));
-                    self.reject_derived(ids::BADGE_HUD_OVERCAST_WARN.id());
+                    self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
                     return Vec::new();
                 }
                 self.hud.warn = None;
@@ -339,7 +339,6 @@ impl UiModel {
                     act: Act::Cast {
                         wand: w,
                         power: 100,
-                        overcast: cost > mana,
                     },
                     target: Some((x, y)),
                 }]
@@ -476,17 +475,6 @@ impl UiModel {
         let sel_cost = self.wand_mana(h.selected_wand);
         let overcast = phase == Some(TurnPhase::Action) && mine && sel_cost > mana && !h.inf_mana;
         v.put(
-            ids::HUD_BAR_MANA,
-            UiNode::new(Role::Meter, "Mana").val(if h.inf_mana {
-                "∞".to_owned()
-            } else {
-                format!(
-                    "{mana}/100 (after cast {})",
-                    i32::from(mana) - i32::from(sel_cost)
-                )
-            }),
-        );
-        v.put(
             ids::HUD_BAR_HOVER,
             UiNode::new(Role::Meter, "Hover").val(format!("{hover}/100")),
         );
@@ -542,10 +530,10 @@ impl UiModel {
         if let Some(w) = &h.warn {
             let mut n = UiNode::new(Role::Badge, "Cannot cast");
             n.error_text = Some(w.clone());
-            v.put(ids::BADGE_HUD_OVERCAST_WARN, n);
+            v.put(ids::BADGE_HUD_CAST_WARN, n);
         } else if overcast || hover_overcast {
             v.put(
-                ids::BADGE_HUD_OVERCAST_WARN,
+                ids::BADGE_HUD_CAST_WARN,
                 UiNode::new(Role::Badge, "Overcast: -10 HP + ±15° Wobble!"),
             );
         }
@@ -573,8 +561,8 @@ impl UiModel {
                 UiNode::new(Role::Panel, "Alchemy Lab"),
             );
             v.put(
-                ids::TOGGLE_SANDBOX_INF_MANA,
-                UiNode::new(Role::Toggle, "Infinite Mana").sel(h.inf_mana),
+                ids::TOGGLE_SANDBOX_NO_COOLDOWNS,
+                UiNode::new(Role::Toggle, "No Cooldowns").sel(h.inf_mana),
             );
             let mat = self
                 .cat

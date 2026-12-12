@@ -125,6 +125,11 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_FORGE_BAD_ORDER,
             "Unknown swift utility".to_owned(),
         ),
+        E::NoZeroCdWand => (
+            None,
+            ids::ERR_FORGE_NO_ZERO_CD,
+            "At least one wand must be 4 points or fewer (0-turn cooldown)".to_owned(),
+        ),
     }
 }
 
