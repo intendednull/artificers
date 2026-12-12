@@ -65,6 +65,9 @@ you: outcome first, then evidence (commits, commands and their output), then dec
     data. Record the license of every Cargo dependency, bundled asset (fonts, images, sounds) and any
     generated content's source model (e.g. the soundtrack's music model), so the repo can be released
     cleanly under an open-source license later.
+11. **Build features first, then work out how to present them simply.** Simplifying the presentation
+    is a pass that comes after the feature work. Never hold back or cut a feature to keep the UI simple
+    up front (operator guideline, 2026-12-12).
 
 ## Layout (target, tech §1)
 
