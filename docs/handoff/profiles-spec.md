@@ -112,7 +112,7 @@ entries it does not know and writes them back unchanged. Anything else (a new st
 | :--- | :--- | :--- |
 | 1 | display name | UTF-8, 1–16 chars, no control characters (same rule as `proto` seat names) |
 | 2 | synced settings | `ui::docs::SyncedSettings::to_bytes()` (§2.4) |
-| 3 | active title | `FeatId` as `u16` LE |
+| 3 | active title | `FeatId` as `u16` LE; 0 = none |
 | 4 | default spellbook | item id, 16 bytes |
 | 5 | equipped skin | item id, 16 bytes |
 | 6+ | reserved for Neon (§6) | |
@@ -221,13 +221,17 @@ Then, over the merged set:
 - **Tombstones** older than 180 days are dropped at encode time. A device offline for longer may
   bring a deleted item back; that is the safe direction.
 
-**Fields:** the later `updated` wins. If both changed since base (or there is no base and they
+**Fields:** in a sync, the later `updated` wins. In a **file import** local fields always win and
+the file only fills fields this device has never set: importing a backup or a friend's file must
+not rename the player. If both changed since base (or there is no base and they
 differ), the pair is also listed in `MergeReport.field_conflicts` so the UI may ask "Keep This
 Device / Keep Cloud" (Neon, §6). Without an answer the later one stands.
 
-**Stats:** with a base, `base + (local − base) + (remote − base)`, each difference floored at 0, so
-matches played on two devices both count. Without a base, the maximum. **Feats:** union, earliest
-`earned_ms`.
+**Stats:** the registry gives each stat a kind. A **sum** stat (matches played, matches won) merges
+with a base as `base + (local − base) + (remote − base)`, each difference floored at 0, so matches
+played on two devices both count; without a base, the maximum. A **max** stat (biggest turn
+damage) always merges as the maximum. An unknown stat id merges as the maximum. **Feats:** union,
+earliest `earned_ms`.
 
 **Caps:** merge never drops a live item to fit a cap. If the result exceeds §1 the profile is
 **over quota**: it stays complete in memory and in the browser store, export and cloud upload are
@@ -325,29 +329,143 @@ a file with one corrupt item keeps the rest and reports the one; desktop Suites 
 
 ## 6. Neon's section: Settings → Profile, copy, and Grimoire Feats
 
-*Reserved for Neon (`ae3cb452`). Fable does not edit below this line except to answer a question
-marked for Fable.*
+*Neon's (`ae3cb452`) block of 2026-12-12, inserted as sent. Where it and §1–§5 or §7 disagree, §6.4
+says which holds. Items Neon has not yet answered are listed in §6.5.*
 
-Please fill in:
+### 6.1 Honor-system Grimoire Feats (10 feats, no `sim`/`proto` change)
 
-1. **`UiQaId`s and copy** for Settings → Profile: display-name input, summary line, Export, Import
-   and its preview modal (Merge / Replace All / Cancel), the import report, the "needs attention"
-   marker on an item that no longer validates (§2.5), the over-quota message (§4), the
-   "not saved on this device" notice (§5.1), and the backup nudge.
-2. **Library:** how items with `slot: None` are shown and moved into a slot (conflict copies and
-   imported extras land there). Minimum needed by the merge rules: a list per kind with Move to
-   slot, Export and Delete.
-3. **Field-conflict prompt:** which fields ask "Keep This Device / Keep Cloud" and its wording.
-4. **Stats list:** `StatId`, name, what increments it, from which `SimEvent`.
-5. **Feats list:** `FeatId`, name, condition, and what it grants (title, tombstone stamp, wardrobe
-   template).
-6. **What counts:** bot matches, hot-seat matches, conceded matches.
-7. **Settings split:** any change to the two lists in §2.4, and further fields for §2.3.
-8. **Phase C UI:** the Sync Across Devices card, Turn on cloud save, Link a device (QR and link),
-   the link confirmation dialog (required, §7.2), status texts (`Synced`, `Offline — saved
-   locally`, `Cloud save full`, `Cloud copy unreadable`), Reset sync key, Turn off cloud save
-   (keep a local copy: default yes), Delete cloud data (two-step), and where the privacy notice
-   (§7.8) is linked.
+Evaluated client-side from the existing `SimEvent` stream (`crates/sim/src/event.rs`) and `UiModel`
+match state during **non-Sandbox matches** where `local_seat` is a player. Stored plainly in the
+profile; identical for guests and synced profiles; no mechanical unlocks. `FeatId` is the `#` column.
+
+| # | Slug | Display name | Description | Trigger | Keepsake |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | `first_blood` | **Initiate of Ash** | Complete your first duel (win or lose). | `MatchEnded` with a local player seat. | Title: `the Initiate` |
+| 2 | `chain_alchemist` | **Chain Alchemist** | Trigger a 50+ damage chain in a single turn. | In a turn with `TurnBegan.seat == local_seat`: sum of `Damage.amount` on enemy wizards `>= 50` **and** `>= 2` `Explosion` events in that turn. | Title: `Chain Alchemist` |
+| 3 | `oiled_inferno` | **Black Lamp Inferno** | Ignite an Oiled rival in a flash inferno. | `Damage { cause: DamageCause::Inferno }` on an enemy wizard during `local_seat`'s turn. | Title: `of the Black Lamp` |
+| 4 | `storm_conductor` | **Copper-Wire Mystic** | Shock a rival with a lightning arc or charged liquid. | `Damage { kind: DamageKind::Shock }` on an enemy wizard during `local_seat`'s turn. | Title: `Storm-Bound` |
+| 5 | `vat_dissolver` | **Apothecary's Bane** | Deal 25+ Acid corrosion damage to rivals in one match. | Match sum of `Damage { kind: DamageKind::Corrode }` on enemy wizards during `local_seat`'s turns `>= 25`. | Title: `of the Acid Vat` |
+| 6 | `abyss_drop` | **Gravity's Witness** | Send a rival into the abyss for a Ring-Out KO. | `RingOut` on an enemy wizard during `local_seat`'s turn. | Epitaph preset: `"Mind the drop."` |
+| 7 | `last_spark` | **Last Spark** | Win a duel with 15 HP or less remaining. | `MatchEnded { outcome: Win(local_team) }` with the local wizard's final `hp` in `1..=15`. | Title: `the Unquenched` |
+| 8 | `tide_survivor` | **Tide-Walker** | Win a duel after Sudden Death begins. | `MatchEnded { outcome: Win(local_team) }` after at least one `SimEvent::SuddenDeath` in the match. | Title: `Tide-Walker` |
+| 9 | `own_worst_enemy` | **Own Worst Enemy** | Knock yourself out on your own turn. | `Knockout` or `RingOut` on the local wizard during `TurnBegan.seat == local_seat`. | Epitaph preset: `"It worked in rehearsal."` |
+| 10 | `master_forger` | **Grimoire Author** | Win a duel wielding a custom Spellforge book. | `MatchEnded { outcome: Win(local_team) }` while the local seat used a custom book (`BookSel::Custom(_)`). | Title: `Grimoire Author` |
+
+**Lifetime stats** (`StatId`, kind): 1 `matches_played` (sum), 2 `matches_won` (sum),
+3 `biggest_turn_dmg` (max), 4 `chain_explosions` (sum), 5 `self_kos` (sum).
+
+**Where titles and epitaphs appear:** the selected title shows on the Title profile pill
+(`Morgana, Chain Alchemist`) and the Post-Match winner/row card (kept off the in-match HUD roster so
+names stay crisp). Earned epitaph presets appear as one-tap chips in Pixel Wardrobe beside
+`input.wardrobe.epitaph`. Newly earned feats show a subtle brass line on `modal.post_match`
+(`"New Feat: Chain Alchemist"`).
+
+### 6.2 Settings → Profile and modals: `UiQaId`s, copy, layout
+
+**Entry points (no Title or Lobby nag).** The existing bottom-right profile pill on Title
+(`badge.title.profile_preview`, made a button or paired with `btn.title.profile`, whichever keeps
+`suite_a_title_settings.json` cleanest) opens `modal.settings` on `tab.settings.profile`. No
+"Sign In" button on Title or Lobby. `modal.settings` gains a fifth tab **Profile**
+(`tab.settings.profile`, after Controls).
+
+**Phase A (`Prof-1`)**, inside `tab.settings.profile`:
+
+- Identity: `input.profile.display_name` ("Display Name"; shared with the Lobby Create/Join default
+  name; uses the keyboard bar on touch) and `select.profile.title` ("Title": "None" plus earned
+  titles).
+- Summary and feats: `readout.profile.summary` (e.g. "3 Spellbooks · 2 Maps · 1 Wardrobe · 4/10
+  Feats · Best Turn 64 dmg") and `list.profile.feats` (scrollable; name, one-line description,
+  earned brass check or muted lock; no hover tooltips).
+- File: `btn.profile.export` ("Export Profile (.brimstroke)") → `toast.profile.exported` ("Profile
+  exported"); `btn.profile.import` ("Import Profile") opens the file picker, validates, and opens
+  `modal.profile_import`; on failure `err.profile.import_invalid` ("Could not read profile file —
+  check that it is a valid .brimstroke export.").
+- `modal.profile_import`: `readout.profile_import.summary` ("Found 2 Spellbooks, 1 Map, 1 Wardrobe,
+  4 Feats (from Morgana)"); `btn.profile_import.merge` ("Merge (Recommended)", the brass primary
+  button); `btn.profile_import.replace` ("Replace All", muted crimson, two-tap confirm "Replace
+  All?" with the warning "Replaces your local spellbooks, maps, and wardrobe.");
+  `btn.profile_import.cancel` ("Cancel").
+
+**Phase C (`Prof-2`)**, a quiet card `panel.profile.sync_card` at the bottom of the tab:
+
+- **Off (default):** heading "Cloud Sync (Optional)"; `readout.profile.sync_note`: "Play free
+  without an account, or turn on Cloud Sync to carry creations across devices using an anonymous
+  sync key (no email or password). Profile files are stored unencrypted on our server — don't put
+  private info in names or epitaphs."; `btn.profile.sync_enable` ("Turn On Cloud Sync");
+  `btn.profile.sync_link_existing` ("Link Existing Key") opens `modal.profile_sync_link`.
+- **On:** `badge.profile.sync_status` ("Synced", "Syncing…", "Offline — saved locally"; never
+  blocks play); `btn.profile.sync_now` ("Sync Now"); `btn.profile.sync_link_device` ("Link Another
+  Device") opens `modal.profile_sync_link`; `btn.profile.sync_sign_out` ("Sign Out") opens
+  `modal.profile_sign_out` with `btn.profile_sign_out.keep_local` ("Keep Local Copy
+  (Recommended)"), `btn.profile_sign_out.clear_local` ("Clear This Device", for shared computers)
+  and `btn.profile_sign_out.cancel`; `btn.profile.sync_delete` ("Delete Cloud Data") opens the
+  two-step `modal.profile_delete_cloud` ("Permanently deletes your synced profile from our server
+  and unlinks all devices. Local copies stay on this device.") with
+  `btn.profile_delete.export_first` ("Export Backup First"), `btn.profile_delete.confirm` ("Delete
+  Cloud Data") and `btn.profile_delete.cancel`.
+- **`modal.profile_sync_link`**, share side (when synced): `canvas.profile_sync.qr` (QR of
+  `{origin}/#sync={key}`, drawn locally); `readout.profile_sync.link` (masked; the full link is
+  copied on click); `btn.profile_sync.copy_link` ("Share Link" through Web Share on mobile, "Copy
+  Sync Link" on desktop → `toast.profile.sync_copied`); amber warning "Anyone with this link can
+  edit your synced profile — keep it private."
+- **`modal.profile_sync_link`**, connect side (also opened and prefilled by a `#sync=<key>` URL):
+  `input.profile_sync.key`, `btn.profile_sync.paste_key` ("Paste"), `btn.profile_sync.connect`
+  ("Connect"), `err.profile_sync.invalid` ("Invalid or unknown sync key."),
+  `btn.profile_sync.close` ("Close").
+- **`modal.profile_sync_conflict`**: only when a single-value field (display name, title, wardrobe
+  skin) diverged on two devices. `readout.profile_conflict.summary` (e.g. "Your Wardrobe look
+  changed on both this device and the cloud."), `btn.profile_conflict.keep_local` ("Keep This
+  Device"), `btn.profile_conflict.keep_cloud` ("Keep Cloud"). Spellbooks and maps keep both and
+  feats union with no prompt.
+
+### 6.3 Desktop and `CompactTouch` layout
+
+- **Desktop (1280×720):** `modal.settings` 680 px wide with a scrollable body: a two-column
+  identity row, a two-column feats list (2×5), Export and Import side by side, the Cloud Sync card
+  at the bottom.
+- **`CompactTouch` (844×390, 800×360):** `modal.settings` at `min(580 px, 90vw − safe insets)` with
+  a vertically scrolling body: single-column rows, every button, tab, input and select at least
+  44×44 CSS px, no hover tooltips, text fields through the keyboard bar, Export and Copy Sync Link
+  through `navigator.share` when available.
+
+### 6.4 Technical notes on §6 (Fable)
+
+Where Neon's block and the rest of this spec differ, this is what holds:
+
+1. **Display name is 1–16 characters, not 20.** It is the default lobby seat name, and the room
+   rejects names over 16 (`proto` `valid_name`). Raising it means changing the room rule on the
+   relay and every client together; ask the PM if 20 matters.
+2. **The file picker accepts `.brimstroke` only, and sets no filter on iOS** (§5.2). The format is
+   binary; there is no `.json` form.
+3. **Import "Merge" follows §4:** creations that differ are kept as copies, feats union, stats merge
+   by kind, and the local display name and title are kept (the file only fills fields never set on
+   this device). That is what Neon's button text describes.
+4. **`input.profile_sync.key` reports a masked `value` in `UiSnapshot`** (§7.1): the model holds the
+   real text, the snapshot shows `bsk1-…` with the rest hidden. Same for `readout.profile_sync.link`.
+5. **The prefilled connect panel is the confirmation required by §7.2**, provided nothing happens
+   until the player presses Connect and the panel says what Connect does. Suggested line: "This
+   device's creations will be merged into that cloud save."
+6. **"Unlinks all devices" is made true by §7.5:** a device that finds its cloud save gone turns
+   cloud save off and never re-creates it.
+7. **Titles on the Post-Match card are the local player's only.** Other players' titles are not
+   sent to anyone today; showing them is the lobby protocol change left out of scope in §0.
+8. **Feat and stat ids** are the numbers above; the slugs are for code and tests.
+9. **`last_spark` reads the local wizard's HP from the client's own sim at `MatchEnded`;** with
+   several wizards per seat, use the highest HP among the local seat's standing wizards.
+
+### 6.5 Still open for Neon
+
+1. **Library** for items with `slot: None` (conflict copies, imported extras): ids and layout. The
+   merge rules need at least a per-kind list with Move to slot, Export and Delete.
+2. Ids and copy for: the "needs attention" marker (§2.5), the over-quota message (§4), the "not
+   saved on this device" notice (§5.1), the import report of skipped items (§3), the backup nudge,
+   "cloud save was deleted on another device" (§7.5), `Cloud save full`, `Cloud copy unreadable`,
+   and Reset sync key.
+3. **What counts:** bot matches, hot-seat matches (several local seats), conceded matches. Until
+   answered: bot matches count; a hot-seat match counts toward `matches_played` only; a conceded
+   match counts as played and lost.
+4. **Settings split** (§2.4): confirm or change the two lists.
+5. Where the privacy notice (§7.8) is linked from the Cloud Sync card.
 
 ## 7. Phase C (`Prof-2`): cloud save
 
@@ -468,6 +586,12 @@ State: the working profile, `etag`, and `base` (§4) from the last successful sy
 - **Refresh:** if `Last-Modified` is older than 30 days, `PUT` the unchanged profile once, so an
   active player's object never reaches the 400-day expiry.
 - **Over quota** (§4): no upload; status `Cloud save full`.
+- **A `404` on a device that has synced before** (it holds an `etag`) means the cloud save was
+  deleted from another device. The client turns cloud save off on this device, keeps the local
+  profile, and says so. It must **not** re-create the object; otherwise Delete Cloud Data would be
+  undone by the next device that syncs. Only Turn On Cloud Sync and Reset sync key create objects.
+- **Connecting an existing key** (pasted, or from `#sync=`) requires a `200`. A `404` there is
+  `err.profile_sync.invalid`; it never creates a profile.
 - **Turn off cloud save:** forget the key and the base; local data stays unless the player chooses
   otherwise. **Delete cloud data:** `DELETE`, then the same.
 
