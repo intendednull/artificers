@@ -167,8 +167,8 @@ impl UiModel {
         me.is_some() && self.hud.facts.active_seat == me
     }
 
-    /// "Your Turn"; an ally's or (with no seat of our own) anyone's "<Name>'s Turn"; else
-    /// "Enemy Turn". The Sandbox has no turns.
+    /// "Your Turn"; otherwise "<ActiveName>'s Turn" (falling back to "Enemy Turn" when the active
+    /// seat has no name). The Sandbox has no turns.
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if phase == Some(TurnPhase::Sandbox) {
             return "Alchemy Lab".into();
@@ -176,17 +176,28 @@ impl UiModel {
         if mine {
             return "Your Turn".into();
         }
-        let seat = |s: sim::SeatId| {
-            self.room
-                .as_ref()
-                .and_then(|r| r.lobby.seats.get(usize::from(s.0)))
-        };
-        let active = self.hud.facts.active_seat.and_then(seat);
-        let me = self.room.as_ref().and_then(|r| r.seat).and_then(seat);
-        match (active, me) {
-            (Some(a), Some(m)) if a.team != m.team => "Enemy Turn".into(),
-            (Some(a), _) if !a.name.is_empty() => format!("{}'s Turn", a.name),
-            _ => "Enemy Turn".into(),
+        let active_name = self
+            .hud
+            .facts
+            .active_seat
+            .and_then(|s| {
+                self.room
+                    .as_ref()
+                    .and_then(|r| r.lobby.seats.get(usize::from(s.0)))
+                    .map(|seat| seat.name.as_str())
+                    .or_else(|| {
+                        self.hud
+                            .facts
+                            .wizards
+                            .iter()
+                            .find(|w| w.seat == Some(s))
+                            .map(|w| w.name.as_str())
+                    })
+            })
+            .filter(|n| !n.is_empty());
+        match active_name {
+            Some(name) => format!("{name}'s Turn"),
+            None => "Enemy Turn".into(),
         }
     }
 
@@ -551,10 +562,30 @@ impl UiModel {
         }
         for wz in &f.wizards {
             let i = usize::from(wz.id.0);
+            let base_name = if !wz.name.is_empty() {
+                wz.name.as_str()
+            } else {
+                wz.seat
+                    .and_then(|s| {
+                        self.room
+                            .as_ref()
+                            .and_then(|r| r.lobby.seats.get(usize::from(s.0)))
+                            .map(|seat| seat.name.as_str())
+                    })
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("")
+            };
+            let label = if base_name.is_empty() {
+                format!("Wizard {}", i + 1)
+            } else if wz.is_local {
+                format!("{base_name} (You)")
+            } else {
+                base_name.to_owned()
+            };
             v.fam(
                 ids::HUD_WIZARD_HP,
                 i,
-                UiNode::new(Role::Hud, "HP").val(wz.hp.to_string()),
+                UiNode::new(Role::Hud, label).val(wz.hp.to_string()),
             );
             if let Some((kind, _)) = wz.stain {
                 v.fam(
@@ -711,5 +742,106 @@ impl UiModel {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use proto::{ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatKind};
+    use sim::{MatchConfig, SeatId, TeamId, TombstoneMask, TurnPhase, WizardId};
+
+    use crate::{Catalog, HudFacts, HudWizard, UiAction, UiModel, ids};
+
+    fn two_player_lobby() -> LobbyState {
+        LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats: vec![
+                LobbySeat {
+                    name: "Morgana".into(),
+                    kind: SeatKind::Human,
+                    team: TeamId(0),
+                    ready: true,
+                    spellbook: None,
+                    skin: None,
+                    tombstone: TombstoneMask::SOLID,
+                    owner: Some(ConnId(1)),
+                    level_ack: LevelAck::Ok,
+                },
+                LobbySeat {
+                    name: "Hecate".into(),
+                    kind: SeatKind::Human,
+                    team: TeamId(1),
+                    ready: true,
+                    spellbook: None,
+                    skin: None,
+                    tombstone: TombstoneMask::SOLID,
+                    owner: Some(ConnId(2)),
+                    level_ack: LevelAck::Ok,
+                },
+            ],
+            started: true,
+        }
+    }
+
+    #[test]
+    fn enemy_turn_banner_and_roster_use_real_names_and_you_tag() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        let _ = m.update(UiAction::HudFacts(Box::new(HudFacts {
+            phase: Some(TurnPhase::Action),
+            round: 1,
+            active_seat: Some(SeatId(1)),
+            active_wizard: Some(WizardId(1)),
+            wizards: vec![
+                HudWizard {
+                    id: WizardId(0),
+                    team: TeamId(0),
+                    hp: 120,
+                    mana: 100,
+                    hover: 100,
+                    stain: None,
+                    danger: false,
+                    name: "Morgana".into(),
+                    seat: Some(SeatId(0)),
+                    is_local: true,
+                    is_active: false,
+                },
+                HudWizard {
+                    id: WizardId(1),
+                    team: TeamId(1),
+                    hp: 95,
+                    mana: 100,
+                    hover: 100,
+                    stain: None,
+                    danger: false,
+                    name: "Hecate".into(),
+                    seat: Some(SeatId(1)),
+                    is_local: false,
+                    is_active: true,
+                },
+            ],
+            ..HudFacts::default()
+        })));
+        let s = m.view();
+        assert_eq!(
+            s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+            Some("Hecate's Turn")
+        );
+        assert_eq!(
+            s.nodes[&ids::HUD_WIZARD_HP.at(0).unwrap()].label,
+            "Morgana (You)"
+        );
+        assert_eq!(s.nodes[&ids::HUD_WIZARD_HP.at(1).unwrap()].label, "Hecate");
+        assert!(!m.my_turn());
     }
 }

@@ -68,6 +68,10 @@ pub struct Actors {
     pub turn: Option<TurnView>,
     /// Resolved seat spellbooks (indexed by `SeatId`).
     pub books: Vec<Spellbook>,
+    /// Local human seat for the running match (`None` for spectators or the title attract scene).
+    pub local_seat: Option<SeatId>,
+    /// Running match generation (`0` outside a match; increments on each new match).
+    pub match_generation: u64,
     /// The wizards are client stand-ins (no wizards in the sim yet).
     pub stand_in: bool,
     /// Index into `wizards` of the active one.
@@ -92,6 +96,8 @@ impl Default for Actors {
             bodies: Vec::new(),
             turn: None,
             books: Vec::new(),
+            local_seat: None,
+            match_generation: 0,
             stand_in: false,
             active: None,
             stand_in_active: 0,
@@ -320,14 +326,16 @@ fn follow_match(
         let generation = n.generation;
         let records = std::mem::take(&mut n.records);
         let local_team = n.local_team();
+        let local_seat = n.local_human_seat();
         let sim = n.m.as_ref().and(n.sim())?;
         match source {
-            WorldSource::Match(v) if v.generation == generation => v.sync(sim),
+            WorldSource::Match(v) if v.generation == generation => v.sync(sim, local_seat),
             _ => {
                 *source = WorldSource::Match(Box::new(crate::scene::MatchView::new(
                     generation,
                     sim,
                     n.books(),
+                    local_seat,
                 )));
                 cues.write(crate::audio::AudioCue(audio::Cue::MatchStarted {
                     local_team,
@@ -395,6 +403,8 @@ fn refresh_actors(
     actors.bodies = source.bodies();
     actors.turn = source.turn();
     actors.books = source.books().to_vec();
+    actors.local_seat = source.local_seat();
+    actors.match_generation = source.match_generation();
     // Resolve and cache styles for newly seen projectiles; prune despawned ones.
     let mut new_bodies: Vec<(u64, BodyView)> = actors
         .bodies

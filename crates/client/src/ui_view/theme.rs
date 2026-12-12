@@ -1,13 +1,20 @@
 //! The occult-noir theme (UA Part I §1.2 A, tech §11.1): `theme.ron` colour tokens and frames
 //! resolved to Bevy colours, the embedded OFL fonts, and type sizes.
 
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::text::{FontSmoothing, FontSource};
 
 /// Header sizes (px) at which Jacquard 12 is pixel-crisp.
 pub const HEADER_SIZES: [f32; 3] = [24.0, 36.0, 48.0];
 /// Secondary captions: the smallest text the view draws.
 pub const CAPTION_PX: f32 = 12.0;
+
+const FALLBACK_PLAYER_COLORS: [&str; 6] = [
+    "#46E0D8", "#F0A53A", "#E85D75", "#A6E854", "#C084FC", "#F8FAFC",
+];
 
 /// Colour tokens by role, resolved from `theme.ron`.
 #[derive(Resource, Clone, Debug)]
@@ -31,6 +38,47 @@ pub struct Theme {
     pub body_px: f32,
     /// Material id → swatch colour (mid tone of the `materials.ron` ramp), by name.
     pub materials: Vec<(String, Color)>,
+    /// Seat colours from `render.ron` `player_colors` (`seat % 6`).
+    pub player_colors: Vec<Color>,
+    /// Crisp 5×7 procedural right-pointing triangle (`▸`) for the active wizard roster row.
+    pub active_arrow: Handle<Image>,
+}
+
+/// Builds a crisp 5×7 white right-pointing triangle (`▸`), tinted per player colour at draw time.
+fn active_arrow_image() -> Image {
+    const W: u32 = 5;
+    const H: u32 = 7;
+    let on = [255u8, 255, 255, 255];
+    let off = [0u8; 4];
+    #[rustfmt::skip]
+    let rows: [[u8; 5]; 7] = [
+        [1, 0, 0, 0, 0],
+        [1, 1, 0, 0, 0],
+        [1, 1, 1, 0, 0],
+        [1, 1, 1, 1, 0],
+        [1, 1, 1, 0, 0],
+        [1, 1, 0, 0, 0],
+        [1, 0, 0, 0, 0],
+    ];
+    let mut px = Vec::with_capacity((W * H * 4) as usize);
+    for row in rows {
+        for cell in row {
+            px.extend_from_slice(if cell != 0 { &on } else { &off });
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: W,
+            height: H,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    img
 }
 
 /// Parses `#RRGGBB`.
@@ -45,7 +93,7 @@ pub fn hex(s: &str) -> Option<Color> {
 }
 
 impl Theme {
-    pub fn load(fonts: &crate::fonts::Fonts) -> Theme {
+    pub fn load(fonts: &crate::fonts::Fonts, images: &mut Assets<Image>) -> Theme {
         let files = content::builtin::files();
         let set = content::load(&files).ok();
         let pres = set
@@ -76,6 +124,22 @@ impl Theme {
                     .collect()
             })
             .unwrap_or_default();
+        let player_colors: Vec<Color> = pres
+            .as_ref()
+            .map(|p| {
+                p.render
+                    .player_colors
+                    .iter()
+                    .filter_map(|c| hex(c))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| {
+                FALLBACK_PLAYER_COLORS
+                    .iter()
+                    .filter_map(|c| hex(c))
+                    .collect()
+            });
         let size = t.map_or(8, |t| t.fonts.size);
         Theme {
             void: tok("noir.void", "#090A0F"),
@@ -94,7 +158,32 @@ impl Theme {
             body: fonts.body.clone(),
             body_px: f32::from(size) * 2.0,
             materials,
+            player_colors,
+            active_arrow: images.add(active_arrow_image()),
         }
+    }
+
+    pub fn player_color(&self, seat: usize) -> Color {
+        self.player_colors
+            .get(seat % self.player_colors.len().max(1))
+            .copied()
+            .unwrap_or(self.cyan)
+    }
+
+    pub fn stain_color(&self, stain: &str) -> Color {
+        let code = match stain {
+            "Wet" => "#5BA4CF",
+            "Oiled" => "#A66BFF",
+            "Burning" => "#FF8C24",
+            "Corroding" => "#80FF33",
+            "Slimed" => "#4AE3C6",
+            "Choking" => "#5EDB4F",
+            "Chilled" => "#CFEFFA",
+            "Shocked" => "#7DF2FF",
+            "Polymorphed" => "#F542B3",
+            _ => return self.amber,
+        };
+        hex(code).unwrap_or(self.amber)
     }
 
     pub fn material(&self, name: &str) -> Color {
@@ -163,8 +252,11 @@ mod tests {
     #[test]
     fn theme_reads_shipped_tokens() {
         let mut fonts = Assets::<Font>::default();
-        let t = Theme::load(&crate::fonts::Fonts::add(&mut fonts));
+        let mut images = Assets::<Image>::default();
+        let t = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
         assert_eq!(t.brass, Color::srgb_u8(0xB8, 0x93, 0x52));
+        assert_eq!(t.player_color(0), Color::srgb_u8(0x46, 0xE0, 0xD8));
+        assert_eq!(t.player_color(1), Color::srgb_u8(0xF0, 0xA5, 0x3A));
         assert!(t.materials.iter().any(|(n, _)| n == "Stone"));
         assert_eq!(t.body_px, 16.0);
         assert_eq!(t.header_font(96.0).font_size, 48.0.into());

@@ -22,8 +22,11 @@
 //! - **Hitstop, render side only:** sets [`SimClock::hold`]; the views, cell uploads and juice
 //!   hold still for 25/45 ms while the sim keeps ticking on schedule.
 
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
+use bevy::image::ImageSampler;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use bevy::text::FontSize;
 use content::present::{Juice as JuiceTuning, Lighting};
@@ -55,6 +58,13 @@ const STAINS: [&str; 9] = [
 /// Index of `Burning` in [`STAINS`]: its "drips" rise as embers.
 const STAIN_BURNING: usize = 2;
 const SHOCKWAVE_MS: f32 = 120.0;
+/// Concentric identity ring pulse on match start and local TurnIntro (U1 §2).
+const TURN_PULSE_S: f32 = 1.0;
+const TURN_PULSE_FROM_PX: f32 = 10.0;
+const TURN_PULSE_TO_PX: f32 = 28.0;
+/// Persistent `▼ YOU` marker vertical bounce (U1 §2): ±2 cell-px at 2.5 Hz.
+const YOU_BOUNCE_HZ: f32 = 2.5;
+const YOU_BOUNCE_PX: f32 = 2.0;
 
 /// The values Neon set in `render.ron`, for a `render.ron` without a `juice` block.
 pub fn default_juice() -> JuiceTuning {
@@ -131,8 +141,24 @@ struct Flash {
 #[derive(Clone, Copy, Debug)]
 struct Ring {
     cell: Vec2,
+    from: f32,
     to: f32,
     age: f32,
+    max: f32,
+    color: Color,
+    alpha_from: f32,
+    alpha_to: f32,
+    /// Optional wizard to stay centred on while expanding (local turn pulse).
+    follow: Option<WizardId>,
+}
+
+/// Persistent world-space `▼ YOU` marker above a living local wizard (U1 §2).
+struct YouMarker {
+    wizard: WizardId,
+    root: Entity,
+    text_group: Entity,
+    texts: [Entity; 5],
+    chevron: Entity,
 }
 
 /// A text with a 1 px ink outline: a parent plus five `Text2d` children (4 outline + face).
@@ -201,6 +227,12 @@ struct Juice {
     hud_callouts: bool,
     /// Pixels per cell the number fonts were sized for.
     font_ppc: f32,
+    /// Procedural `7×5` pixel-art downward chevron (`▼`) with 1 px ink outline.
+    you_chevron: Handle<Image>,
+    /// Live `▼ YOU` markers above living local wizard(s).
+    you_markers: Vec<YouMarker>,
+    /// Last seen `Actors::match_generation` (for tick-0 concentric ring pulse).
+    last_match_gen: u64,
 }
 
 impl Juice {
@@ -335,6 +367,7 @@ fn setup(
     mut commands: Commands,
     data: Res<GameData>,
     fonts: Res<crate::fonts::Fonts>,
+    mut images: ResMut<Assets<Image>>,
     hud: Option<Res<HudOwnsCallouts>>,
 ) {
     let r = &data.present.render;
@@ -375,7 +408,113 @@ fn setup(
         head_font: fonts.head.clone(),
         hud_callouts: hud.is_some(),
         font_ppc: 0.0,
+        you_chevron: images.add(you_chevron_image()),
+        you_markers: Vec::new(),
+        last_match_gen: 0,
     });
+}
+
+/// Builds a crisp `7×5` pixel-art downward triangle chevron (`▼`) inside a `1 px #090A0F` ink
+/// outline. White fill is tinted to `player_color` at draw time.
+fn you_chevron_image() -> Image {
+    let [ir, ig, ib] = hex(INK);
+    let ink = [ir, ig, ib, 255];
+    let fill = [255, 255, 255, 255];
+    let clear = [0, 0, 0, 0];
+    #[rustfmt::skip]
+    let grid: [[[u8; 4]; 7]; 5] = [
+        [ink,   ink,   ink,   ink,   ink,   ink,   ink  ],
+        [ink,   fill,  fill,  fill,  fill,  fill,  ink  ],
+        [clear, ink,   fill,  fill,  fill,  ink,   clear],
+        [clear, clear, ink,   fill,  ink,   clear, clear],
+        [clear, clear, clear, ink,   clear, clear, clear],
+    ];
+    let mut px = Vec::with_capacity(7 * 5 * 4);
+    for row in grid {
+        for c in row {
+            px.extend_from_slice(&c);
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: 7,
+            height: 5,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    img
+}
+
+fn spawn_you_marker(
+    commands: &mut Commands,
+    wizard: WizardId,
+    font: &Handle<Font>,
+    chevron_img: &Handle<Image>,
+    size: f32,
+    color: Color,
+    outline: f32,
+) -> YouMarker {
+    let root = commands
+        .spawn((
+            Transform::from_xyz(0.0, 0.0, Z_TEXT),
+            Visibility::Hidden,
+            RenderLayers::layer(SCREEN_LAYER),
+        ))
+        .id();
+    let text_group = commands
+        .spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            Visibility::Inherited,
+            RenderLayers::layer(SCREEN_LAYER),
+            ChildOf(root),
+        ))
+        .id();
+    let offs = [
+        Vec2::new(-outline, 0.0),
+        Vec2::new(outline, 0.0),
+        Vec2::new(0.0, -outline),
+        Vec2::new(0.0, outline),
+        Vec2::ZERO,
+    ];
+    let texts = offs.map(|o| {
+        let face = o == Vec2::ZERO;
+        commands
+            .spawn((
+                Text2d::new("YOU"),
+                TextFont::from_font_size(size).with_font(font.clone()),
+                TextColor(if face { color } else { color_of(INK) }),
+                Anchor::CENTER,
+                Transform::from_xyz(o.x, o.y, if face { 0.1 } else { 0.0 }),
+                RenderLayers::layer(SCREEN_LAYER),
+                ChildOf(text_group),
+            ))
+            .id()
+    });
+    let chevron = commands
+        .spawn((
+            Sprite {
+                image: chevron_img.clone(),
+                color,
+                ..default()
+            },
+            Transform::from_xyz(0.0, 0.0, 0.05),
+            Visibility::Inherited,
+            RenderLayers::layer(SCREEN_LAYER),
+            ChildOf(root),
+        ))
+        .id();
+    YouMarker {
+        wizard,
+        root,
+        text_group,
+        texts,
+        chevron,
+    }
 }
 
 fn px(p: Px) -> Vec2 {
@@ -535,10 +674,64 @@ fn events(
     let mut frame_damage: u32 = 0;
     let mut frame_hit: u64 = 0;
     let ember0 = j.ramp.first().copied().unwrap_or(Color::WHITE);
+    let seat_color = |seat: usize, cols: &[Color]| {
+        cols.get(seat % cols.len().max(1))
+            .copied()
+            .unwrap_or(Color::WHITE)
+    };
+    let mut pulsed: Vec<WizardId> = Vec::new();
+    // Tick-0 match start concentric ring pulse on the local wizard (even if opponent moves first).
+    if actors.match_generation == 0 {
+        j.last_match_gen = 0;
+    } else if actors.match_generation != j.last_match_gen {
+        j.last_match_gen = actors.match_generation;
+        if fx.juice
+            && let Some(local_seat) = actors.local_seat
+        {
+            for w in actors
+                .wizards
+                .iter()
+                .filter(|w| w.alive && w.seat == Some(local_seat))
+            {
+                let c = seat_color(usize::from(local_seat.0), &j.seat_colors);
+                j.rings.push(Ring {
+                    cell: px(w.pos),
+                    from: TURN_PULSE_FROM_PX,
+                    to: TURN_PULSE_TO_PX,
+                    age: 0.0,
+                    max: TURN_PULSE_S,
+                    color: c,
+                    alpha_from: 0.9,
+                    alpha_to: 0.0,
+                    follow: Some(w.id),
+                });
+                pulsed.push(w.id);
+            }
+        }
+    }
     for e in &clock.frame_events {
         match *e {
-            SimEvent::TurnBegan { .. } => {
+            SimEvent::TurnBegan { seat, wizard } => {
                 j.turn = TurnStats::default();
+                if fx.juice
+                    && actors.local_seat == Some(seat)
+                    && !pulsed.contains(&wizard)
+                    && let Some(w) = wiz(wizard).filter(|w| w.alive)
+                {
+                    let c = seat_color(usize::from(seat.0), &j.seat_colors);
+                    j.rings.push(Ring {
+                        cell: px(w.pos),
+                        from: TURN_PULSE_FROM_PX,
+                        to: TURN_PULSE_TO_PX,
+                        age: 0.0,
+                        max: TURN_PULSE_S,
+                        color: c,
+                        alpha_from: 0.9,
+                        alpha_to: 0.0,
+                        follow: Some(w.id),
+                    });
+                    pulsed.push(w.id);
+                }
             }
             SimEvent::Cast {
                 wizard,
@@ -592,10 +785,17 @@ fn events(
                             resting: false,
                         });
                     }
+                    let shock_color = j.ramp.first().copied().unwrap_or(Color::WHITE);
                     j.rings.push(Ring {
                         cell: at,
+                        from: 8.0,
                         to: r + 6.0,
                         age: 0.0,
+                        max: SHOCKWAVE_MS / 1000.0,
+                        color: shock_color,
+                        alpha_from: 0.8,
+                        alpha_to: 0.8,
+                        follow: None,
                     });
                     // Debris in the tones of what ringed the blast.
                     let (w, h) = source.size();
@@ -1001,19 +1201,26 @@ fn simulate(
     if j.next > j.parts.len() {
         j.next = 0;
     }
-    // Shockwave rings: 1 px, 8 → crater + 6 px over 120 ms.
-    let mut ring_px: Vec<Vec2> = Vec::new();
+    // Shockwave & identity pulse rings: 1 px expanding circles.
+    let mut ring_px: Vec<(Vec2, Color)> = Vec::new();
     j.rings.retain_mut(|r| {
         r.age += dt;
-        let t = r.age * 1000.0 / SHOCKWAVE_MS;
-        if t >= 1.0 {
+        let t = (r.age / r.max.max(0.001)).clamp(0.0, 1.0);
+        if r.age >= r.max {
             return false;
         }
-        let rad = 8.0 + (r.to - 8.0).max(0.0) * t;
-        let n = ((rad * std::f32::consts::TAU) as usize).clamp(16, 160);
+        if let Some(wid) = r.follow
+            && let Some(w) = actors.wizards.iter().find(|w| w.id == wid && w.alive)
+        {
+            r.cell = px(w.pos);
+        }
+        let rad = r.from + (r.to - r.from).max(0.0) * t;
+        let alpha = (r.alpha_from + (r.alpha_to - r.alpha_from) * t).clamp(0.0, 1.0);
+        let col = r.color.with_alpha(alpha);
+        let n = ((rad * std::f32::consts::TAU) as usize).clamp(16, 200);
         for k in 0..n {
             let a = k as f32 / n as f32 * std::f32::consts::TAU;
-            ring_px.push(r.cell + Vec2::new(a.cos(), a.sin()) * rad);
+            ring_px.push((r.cell + Vec2::new(a.cos(), a.sin()) * rad, col));
         }
         true
     });
@@ -1031,7 +1238,6 @@ fn simulate(
             .id();
         j.pool.push(e);
     }
-    let ring_color = j.ramp.first().copied().unwrap_or(Color::WHITE);
     let n_parts = j.parts.len();
     for (i, &e) in j.pool.iter().enumerate() {
         let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
@@ -1046,9 +1252,7 @@ fn simulate(
             };
             Some((p.pos, p.color.with_alpha(a)))
         } else {
-            ring_px
-                .get(i - n_parts)
-                .map(|q| (*q, ring_color.with_alpha(0.8)))
+            ring_px.get(i - n_parts).copied()
         };
         let Some((pos, color)) = drawn else {
             if *vis != Visibility::Hidden {
@@ -1166,6 +1370,110 @@ fn simulate(
             }
         }
     }
+
+    // Persistent world-space `▼ YOU` tag on every living local wizard (U1 §2).
+    // Spectators (`local_seat == None`) and the title attract scene show no marker.
+    let local_wizards: Vec<&WizardView> = if fx.juice {
+        match actors.local_seat {
+            Some(seat) => actors
+                .wizards
+                .iter()
+                .filter(|w| w.alive && w.seat == Some(seat))
+                .collect(),
+            None => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+    j.you_markers.retain(|m| {
+        let keep = local_wizards.iter().any(|w| w.id == m.wizard);
+        if !keep {
+            commands.entity(m.root).despawn();
+        }
+        keep
+    });
+    let you_font_px = (6.0 * ppc).max(11.0);
+    let you_outline = (0.5 * ppc).max(1.0);
+    for w in &local_wizards {
+        if !j.you_markers.iter().any(|m| m.wizard == w.id) {
+            let seat = w.seat.map_or(0, |s| usize::from(s.0));
+            let c = j
+                .seat_colors
+                .get(seat % j.seat_colors.len().max(1))
+                .copied()
+                .unwrap_or(Color::WHITE);
+            let font = j.body_font.clone();
+            let chev = j.you_chevron.clone();
+            j.you_markers.push(spawn_you_marker(
+                &mut commands,
+                w.id,
+                &font,
+                &chev,
+                you_font_px,
+                c,
+                you_outline,
+            ));
+        }
+    }
+    let round = actors.turn.map_or(1, |t| t.round);
+    let is_local_turn = actors.local_seat.is_some()
+        && actors.turn.is_some_and(|t| {
+            t.active_seat == actors.local_seat
+                && matches!(t.phase, TurnPhase::TurnIntro | TurnPhase::Action)
+        });
+    let emphasized = round <= 1 || is_local_turn;
+    let alpha = if emphasized { 1.0 } else { 0.55 };
+    let bounce = if emphasized {
+        (time.elapsed_secs() * YOU_BOUNCE_HZ * std::f32::consts::TAU).sin() * YOU_BOUNCE_PX
+    } else {
+        0.0
+    };
+    let chev_scale = ppc.round().max(1.0);
+    for m in &j.you_markers {
+        let Some(w) = local_wizards.iter().find(|w| w.id == m.wizard) else {
+            continue;
+        };
+        let seat = w.seat.map_or(0, |s| usize::from(s.0));
+        let face_col = j
+            .seat_colors
+            .get(seat % j.seat_colors.len().max(1))
+            .copied()
+            .unwrap_or(Color::WHITE)
+            .with_alpha(alpha);
+        let ink_col = color_of(INK).with_alpha(alpha);
+        // TeamPip top sits at `w.pos.y - 20.5`; anchor chevron 6 cell-px above pip.
+        let anchor_cell = px(w.pos) + Vec2::new(0.0, -26.5 - bounce);
+        if let Ok((mut tf, mut vis)) = roots.get_mut(m.root) {
+            tf.translation = to_screen(anchor_cell).round().extend(Z_TEXT);
+            *vis = Visibility::Inherited;
+        }
+        if let Ok((mut ttf, _)) = roots.get_mut(m.text_group) {
+            ttf.translation = Vec3::new(
+                0.0,
+                if emphasized {
+                    (6.5 * ppc).round()
+                } else {
+                    (1.5 * ppc).round()
+                },
+                0.0,
+            );
+        }
+        for (idx, &e) in m.texts.iter().enumerate() {
+            if let Ok((_, mut col, mut font)) = texts.get_mut(e) {
+                col.0 = if idx == 4 { face_col } else { ink_col };
+                font.font_size = FontSize::Px(you_font_px);
+            }
+        }
+        if let Ok((mut spr, mut ctf, mut cvis)) = sprites.get_mut(m.chevron) {
+            spr.color = face_col;
+            ctf.scale = Vec3::splat(chev_scale);
+            *cvis = if emphasized {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+    }
 }
 
 /// Lights for the post pass: flashes, projectiles, the active wand tip, eyes, a few sparks.
@@ -1201,6 +1509,12 @@ fn push_lights(
         });
     }
     let active = actors.active().map(|w| w.id);
+    let acting_phase = actors.turn.is_none_or(|t| {
+        matches!(
+            t.phase,
+            TurnPhase::TurnIntro | TurnPhase::Action | TurnPhase::Retreat | TurnPhase::Sandbox
+        )
+    });
     let (tr, ts) = l.wand_tip;
     let (er, es) = l.eyes;
     let mut eyes = Vec::new();
@@ -1213,6 +1527,19 @@ fn push_lights(
                 color: linear(c) * ts * 1.6 * (1.0 + charge),
                 radius: f32::from(tr),
             });
+            if acting_phase {
+                let seat = usize::from(wz.seat.map_or(wz.team.0, |s| s.0));
+                let sc = j
+                    .seat_colors
+                    .get(seat % j.seat_colors.len().max(1))
+                    .copied()
+                    .unwrap_or(Color::WHITE);
+                lights.0.push(Light {
+                    cell: px(wz.pos) + Vec2::new(0.0, 6.0),
+                    color: linear(sc) * 0.40,
+                    radius: 14.0,
+                });
+            }
         }
         eyes.push(Light {
             cell: px(wz.pos) + Vec2::new(0.0, -5.0),
@@ -1434,6 +1761,9 @@ mod tests {
             head_font: Handle::default(),
             hud_callouts: false,
             font_ppc: 0.0,
+            you_chevron: Handle::default(),
+            you_markers: Vec::new(),
+            last_match_gen: 0,
         };
         j.burst(
             Vec2::ZERO,
@@ -1464,5 +1794,17 @@ mod tests {
         j.kick(0.7, Some(Vec2::new(10.0, 0.0)), Vec2::ZERO);
         assert_eq!(j.trauma, 1.0);
         assert_eq!(j.dir, Vec2::new(-1.0, 0.0));
+    }
+
+    #[test]
+    fn you_chevron_has_ink_outline_and_triangle_fill() {
+        let img = you_chevron_image();
+        let data = img.data.as_ref().expect("image bytes");
+        assert_eq!(data.len(), 7 * 5 * 4);
+        let fill_px = data
+            .chunks_exact(4)
+            .filter(|c| *c == [255, 255, 255, 255])
+            .count();
+        assert_eq!(fill_px, 9); // 5 + 3 + 1 downward triangle
     }
 }

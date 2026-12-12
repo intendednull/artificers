@@ -60,13 +60,25 @@ pub enum Part {
     Error,
     /// Meter fill width, from a `"a / b"` value.
     MeterFill,
+    /// Match roster micro HP bar fill width (live-updated from `HudFacts`).
+    WizardHpFill,
     /// Text input contents (with the caret when focused).
     Input,
 }
 
 /// The border colour a widget returns to when not hovered.
 #[derive(Component, Clone, Copy, Debug)]
-pub struct BaseBorder(pub Color);
+pub struct BaseBorder {
+    pub all: Color,
+    /// Optional left accent bar colour preserved across hover transitions (e.g. lobby seats).
+    pub left: Option<Color>,
+}
+
+impl BaseBorder {
+    pub const fn all(c: Color) -> Self {
+        Self { all: c, left: None }
+    }
+}
 
 /// Everything the builder needs besides the snapshot.
 pub struct BuildCtx<'a> {
@@ -77,15 +89,24 @@ pub struct BuildCtx<'a> {
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
     pub canvases: &'a CanvasImages,
     pub options: &'a dyn Fn(&QaId) -> Vec<(String, bool)>,
+    pub hud: &'a ui::HudFacts,
+    pub max_hp: u16,
+    pub my_turn: bool,
+    pub local_seat: Option<sim::SeatId>,
 }
 
 /// A structural fingerprint: when it changes, the tree is rebuilt.
+#[allow(clippy::too_many_arguments)]
 pub fn structure_key(
     snap: &UiSnapshot,
     backdrop: Option<&UiSnapshot>,
     focus: Option<&QaId>,
     open: Option<&QaId>,
     generation: u64,
+    hud: &ui::HudFacts,
+    max_hp: u16,
+    my_turn: bool,
+    local_seat: Option<sim::SeatId>,
 ) -> String {
     use core::fmt::Write;
     let mut k = String::with_capacity(4096);
@@ -98,6 +119,28 @@ pub fn structure_key(
         open,
         backdrop.map_or(0, |b| b.nodes.len())
     );
+    if snap.active_screen.as_str() == "screen.match_hud" {
+        let _ = write!(
+            k,
+            "|mt:{}|ls:{:?}|mhp:{max_hp}",
+            u8::from(my_turn),
+            local_seat
+        );
+        for w in &hud.wizards {
+            let low = w.hp.saturating_mul(4) <= max_hp;
+            let dead = w.hp == 0;
+            let _ = write!(
+                k,
+                "|w{}:{:?}:{}{}{}{}",
+                w.id.0,
+                w.seat.map(|s| s.0),
+                u8::from(w.is_local),
+                u8::from(w.is_active),
+                u8::from(low),
+                u8::from(dead),
+            );
+        }
+    }
     for (id, n) in &snap.nodes {
         let _ = write!(
             k,
@@ -107,11 +150,14 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
-        // Values that change the shape of a widget, not just its text.
+        // Values that change the shape or styling of a widget, not just its text.
         if matches!(
             n.role,
             Role::Slider | Role::Toggle | Role::Slot | Role::Screen | Role::Modal
-        ) || id.as_str() == "hud.phase"
+        ) || matches!(
+            id.as_str(),
+            "hud.phase" | "hud.banner.turn" | "hud.toast.callout"
+        ) || id.as_str().starts_with("hud.wizard.") && id.as_str().ends_with(".stain")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
         }
@@ -377,18 +423,46 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
     }
     screen.with_children(|s| {
         let regions = sl.regions.iter().chain([&layout::MISC]);
+        let is_match = snap.active_screen.as_str() == "screen.match_hud";
+        let is_sandbox = snap
+            .nodes
+            .get(&ui::ids::HUD_PHASE.id())
+            .and_then(|n| n.value.as_deref())
+            == Some("sandbox");
+        let local_turn = is_match && ctx.my_turn && !is_sandbox;
+        let local_color = ctx
+            .local_seat
+            .map_or(t.cyan, |seat| t.player_color(usize::from(seat.0)));
         for r in regions {
             let items = buckets.remove(r.name).unwrap_or_default();
             let is_header = sl.header.is_some_and(|(h, _)| h == r.name);
             if items.is_empty() && !is_header {
                 continue;
             }
-            let mut e = s.spawn(region_node(r));
+            let dock_dim = is_match && r.name == "dock" && !ctx.my_turn;
+            let mut rnode = region_node(r);
+            if r.panel && is_match && r.name == "top" && local_turn {
+                rnode.border = UiRect::all(Val::Px(2.0));
+            }
+            let mut e = s.spawn(rnode);
             if r.panel {
-                e.insert((
-                    BackgroundColor(t.slate_bg.with_alpha(0.92)),
-                    BorderColor::all(t.ink_border),
-                ));
+                if is_match && r.name == "top" && local_turn {
+                    // YOUR TURN: 2 px player_color border + 14% player_color tint over slate.
+                    e.insert((
+                        BackgroundColor(t.slate_bg.mix(&local_color, 0.14).with_alpha(0.94)),
+                        BorderColor::all(local_color),
+                    ));
+                } else if dock_dim {
+                    e.insert((
+                        BackgroundColor(t.slate_bg.with_alpha(0.92 * 0.40)),
+                        BorderColor::all(t.ink_border.with_alpha(0.40)),
+                    ));
+                } else {
+                    e.insert((
+                        BackgroundColor(t.slate_bg.with_alpha(0.92)),
+                        BorderColor::all(t.ink_border),
+                    ));
+                }
             }
             if !live {
                 e.insert(BackgroundColor(Color::NONE));
@@ -443,7 +517,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         spawn_rows(rg, ctx, &rows, lay);
                         rows_done = true;
                     }
-                    widget(rg, ctx, id, n, lay);
+                    widget_styled(rg, ctx, id, n, lay, dock_dim);
                 }
                 if !rows_done {
                     spawn_rows(rg, ctx, &rows, lay);
@@ -473,11 +547,13 @@ fn spawn_rows(
 ) {
     let t = ctx.theme;
     for (k, items) in rows {
-        // Rows that carry no name of their own get one (HUD wizard rows: `hud.wizard.<id>.*`).
-        let caption = items
+        if items
             .first()
-            .filter(|(id, _)| id.as_str().starts_with("hud.wizard."))
-            .map(|_| format!("Wizard {}", k + 1));
+            .is_some_and(|(id, _)| id.as_str().starts_with("hud.wizard."))
+        {
+            spawn_wizard_row(rg, ctx, *k, items, live);
+            continue;
+        }
         rg.spawn((
             Node {
                 flex_direction: FlexDirection::Row,
@@ -492,17 +568,6 @@ fn spawn_rows(
             BorderColor::all(t.ink_border),
         ))
         .with_children(|row| {
-            if let Some(c) = caption {
-                row.spawn((
-                    Text::new(c),
-                    t.body_font(1.0),
-                    TextColor(t.brass),
-                    Node {
-                        min_width: Val::Px(90.0),
-                        ..default()
-                    },
-                ));
-            }
             let mut i = 0;
             while i < items.len() {
                 let (id, n) = items[i];
@@ -531,6 +596,236 @@ fn spawn_rows(
             }
         });
     }
+}
+
+/// Top-left match HUD roster row (U1 §3):
+/// `3 px` left accent border in `player_color` (`2 px` brighter glow + leading `▸` when active),
+/// real name (`Morgana (You)`, `Hecate`) in `player_color`, numeric HP + `48×4 px` micro HP bar
+/// (`player_color`, shifting crimson `≤ 25%` HP) + dominant stain pill (no `"HP"`/`"Stain"` labels).
+fn spawn_wizard_row(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    wid: u16,
+    items: &[(&QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let wz = ctx.hud.wizards.iter().find(|w| u16::from(w.id.0) == wid);
+    let seat_idx = wz
+        .and_then(|w| w.seat.map(|s| usize::from(s.0)))
+        .unwrap_or(usize::from(wid));
+    let pc = t.player_color(seat_idx);
+    let is_active = wz.is_some_and(|w| w.is_active);
+    let hp_item = items.iter().find(|(id, _)| id.as_str().ends_with(".hp"));
+    let stain_item = items.iter().find(|(id, _)| id.as_str().ends_with(".stain"));
+    let danger_item = items
+        .iter()
+        .find(|(id, _)| id.as_str().ends_with(".danger"));
+    let hp = wz.map_or_else(
+        || {
+            hp_item
+                .and_then(|(_, n)| n.value.as_deref()?.parse::<u16>().ok())
+                .unwrap_or(0)
+        },
+        |w| w.hp,
+    );
+    let max_hp = ctx.max_hp.max(1);
+    let dead = hp == 0;
+    let low_hp = hp.saturating_mul(4) <= max_hp;
+    let frac = (f32::from(hp) / f32::from(max_hp)).clamp(0.0, 1.0);
+    let name = hp_item
+        .map(|(_, n)| n.label.clone())
+        .unwrap_or_else(|| format!("Wizard {}", wid + 1));
+
+    let (border_rect, border_color, bg_color) = if is_active {
+        let glow = pc.with_alpha(0.65);
+        (
+            UiRect {
+                left: Val::Px(4.0),
+                top: Val::Px(2.0),
+                right: Val::Px(2.0),
+                bottom: Val::Px(2.0),
+            },
+            BorderColor {
+                left: pc,
+                top: glow,
+                right: glow,
+                bottom: glow,
+            },
+            pc.with_alpha(0.11),
+        )
+    } else {
+        (
+            UiRect {
+                left: Val::Px(3.0),
+                top: Val::Px(0.0),
+                right: Val::Px(0.0),
+                bottom: Val::Px(1.0),
+            },
+            BorderColor {
+                left: if dead { pc.with_alpha(0.35) } else { pc },
+                top: Color::NONE,
+                right: Color::NONE,
+                bottom: t.ink_border,
+            },
+            Color::NONE,
+        )
+    };
+
+    rg.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            padding: UiRect::axes(Val::Px(7.0), Val::Px(4.0)),
+            border: border_rect,
+            ..default()
+        },
+        BackgroundColor(bg_color),
+        border_color,
+    ))
+    .with_children(|row| {
+        // Line 1: [▸] Real Name [(You)]
+        row.spawn(Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(5.0),
+            ..default()
+        })
+        .with_children(|top| {
+            if is_active {
+                top.spawn((
+                    Node {
+                        width: Val::Px(6.0),
+                        height: Val::Px(9.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    ImageNode::new(t.active_arrow.clone()).with_color(pc),
+                ));
+            }
+            top.spawn((
+                Text::new(name),
+                t.body_font(1.0),
+                TextColor(if dead { pc.with_alpha(0.45) } else { pc }),
+            ));
+        });
+
+        // Line 2: [48×4 micro HP bar] [120] [Burning] [!]
+        row.spawn(Node {
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
+            row_gap: Val::Px(2.0),
+            ..default()
+        })
+        .with_children(|stats| {
+            let bar_color = if low_hp { t.crimson } else { pc };
+            stats
+                .spawn((
+                    Node {
+                        width: Val::Px(48.0),
+                        height: Val::Px(4.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(t.void.with_alpha(0.9)),
+                ))
+                .with_children(|bar| {
+                    let mut fill = bar.spawn((
+                        Node {
+                            width: Val::Percent(frac * 100.0),
+                            height: Val::Percent(100.0),
+                            ..default()
+                        },
+                        BackgroundColor(if dead {
+                            bar_color.with_alpha(0.35)
+                        } else {
+                            bar_color
+                        }),
+                    ));
+                    if let Some((hp_id, _)) = hp_item {
+                        fill.insert(Bind {
+                            id: (*hp_id).clone(),
+                            part: Part::WizardHpFill,
+                        });
+                    }
+                });
+
+            if let Some((hp_id, hp_node)) = hp_item {
+                let mut e = stats.spawn(Node {
+                    padding: UiRect::axes(Val::Px(2.0), Val::Px(0.0)),
+                    ..default()
+                });
+                if let Some(layer) = live {
+                    e.insert((QaTag((*hp_id).clone()), layer));
+                }
+                e.with_children(|c| {
+                    c.spawn((
+                        Text::new(hp_node.value.clone().unwrap_or_default()),
+                        t.body_font(0.75),
+                        TextColor(if dead {
+                            t.ash.with_alpha(0.5)
+                        } else if low_hp {
+                            t.crimson
+                        } else {
+                            t.parchment
+                        }),
+                        Bind {
+                            id: (*hp_id).clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                });
+            }
+
+            if let Some((stain_id, stain_node)) = stain_item {
+                let stain = stain_node.value.clone().unwrap_or_default();
+                let sc = t.stain_color(&stain);
+                let mut e = stats.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(t.void.with_alpha(0.72)),
+                    BorderColor::all(sc),
+                ));
+                if let Some(layer) = live {
+                    e.insert((QaTag((*stain_id).clone()), layer));
+                }
+                e.with_children(|c| {
+                    c.spawn((
+                        Text::new(stain),
+                        t.body_font(0.75),
+                        TextColor(sc),
+                        Bind {
+                            id: (*stain_id).clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                });
+            }
+
+            if let Some((danger_id, _)) = danger_item {
+                let mut e = stats.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(t.crimson.with_alpha(0.25)),
+                    BorderColor::all(t.crimson),
+                ));
+                if let Some(layer) = live {
+                    e.insert((QaTag((*danger_id).clone()), layer));
+                }
+                e.with_children(|c| {
+                    c.spawn((Text::new("!"), t.body_font(0.75), TextColor(t.crimson)));
+                });
+            }
+        });
+    });
 }
 
 fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, modal: &QaId) {
@@ -695,7 +990,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 },
                 BackgroundColor(if on { t.ink_border } else { Color::NONE }),
                 BorderColor::all(Color::NONE),
-                BaseBorder(Color::NONE),
+                BaseBorder::all(Color::NONE),
                 Hit::Option {
                     select: sel.clone(),
                     option: label.clone(),
@@ -792,6 +1087,10 @@ fn status_color(t: &Theme, id: &QaId, n: &UiNode) -> Color {
     }
 }
 
+fn dim_alpha(c: Color, factor: f32) -> Color {
+    c.with_alpha(c.alpha() * factor)
+}
+
 /// One node's widget. `live = false` draws it without tags or hit areas.
 pub fn widget(
     p: &mut ChildSpawnerCommands,
@@ -800,11 +1099,22 @@ pub fn widget(
     n: &UiNode,
     live: Option<Layer>,
 ) {
+    widget_styled(p, ctx, id, n, live, false);
+}
+
+fn widget_styled(
+    p: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    live: Option<Layer>,
+    dim: bool,
+) {
     let t = ctx.theme;
     let actionable = ui::walk::is_actionable(id, n.role);
     let mut e = match n.role {
         Role::Button | Role::Tool | Role::Tab | Role::Slot | Role::Card | Role::Toggle => {
-            button_like(p, ctx, id, n)
+            button_like(p, ctx, id, n, dim)
         }
         Role::Swatch => swatch(p, ctx, id, n),
         Role::TextInput => text_input(p, ctx, id, n),
@@ -815,7 +1125,7 @@ pub fn widget(
         Role::Error => error(p, ctx, id, n),
         Role::Toast if id.as_str() == "hud.toast.callout" => readout(p, ctx, id, n),
         Role::Toast => toast(p, ctx, id, n),
-        Role::List | Role::Panel => heading(p, ctx, id, n),
+        Role::List | Role::Panel => heading(p, ctx, id, n, dim),
         Role::Readout | Role::Badge | Role::Hud | Role::Screen | Role::Modal => {
             readout(p, ctx, id, n)
         }
@@ -837,10 +1147,15 @@ fn button_like<'a>(
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
+    dim: bool,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
-    let (fill, border) = frame_colors(t, id, n);
+    let (mut fill, mut border) = frame_colors(t, id, n);
     let s = id.as_str();
+    let seat_color = s
+        .strip_prefix("btn.lobby.team.")
+        .and_then(|i| i.parse::<usize>().ok())
+        .map(|i| t.player_color(i));
     let wide = s.starts_with("btn.title.")
         || s.starts_with("btn.pause.")
         || s.starts_with("tab.forge.preset.")
@@ -886,12 +1201,36 @@ fn button_like<'a>(
             bottom: Val::Px(if n.selected { 0.0 } else { 1.0 }),
         };
     }
+    if seat_color.is_some() {
+        node.border = UiRect {
+            left: Val::Px(3.0),
+            top: Val::Px(1.0),
+            right: Val::Px(1.0),
+            bottom: Val::Px(1.0),
+        };
+    }
     let empty_slot = n.role == Role::Slot && n.label.starts_with('(');
+    if dim {
+        fill = dim_alpha(fill, 0.40);
+        border = dim_alpha(border, 0.40);
+    }
+    let border_color = match seat_color {
+        Some(pc) => BorderColor {
+            left: pc,
+            top: border,
+            right: border,
+            bottom: border,
+        },
+        None => BorderColor::all(border),
+    };
     let mut e = p.spawn((
         node,
         BackgroundColor(if empty_slot { t.slate_bg } else { fill }),
-        BorderColor::all(border),
-        BaseBorder(border),
+        border_color,
+        BaseBorder {
+            all: border,
+            left: seat_color,
+        },
     ));
     e.with_children(|b| {
         if n.role == Role::Toggle {
@@ -909,20 +1248,39 @@ fn button_like<'a>(
         }
         let label_size = if big { 1.25 } else { 1.0 };
         let dup = redundant(&n.label, n.value.as_deref());
+        let mut label_color = if empty_slot {
+            t.ash
+        } else if let Some(pc) = seat_color {
+            // Keep lobby seat names crisp even when guests cannot edit teams (`!n.enabled`).
+            if n.label.ends_with(" (You)") {
+                pc
+            } else {
+                t.parchment
+            }
+        } else {
+            text_color(t, n)
+        };
+        if dim {
+            label_color = dim_alpha(label_color, 0.40);
+        }
         b.spawn((
             Text::new(if dup { String::new() } else { pretty(&n.label) }),
             t.body_font(label_size),
-            TextColor(if empty_slot { t.ash } else { text_color(t, n) }),
+            TextColor(label_color),
             Bind {
                 id: id.clone(),
                 part: Part::Label,
             },
         ));
         if n.value.is_some() {
+            let mut val_color = seat_color.unwrap_or(t.ash);
+            if dim {
+                val_color = dim_alpha(val_color, 0.40);
+            }
             b.spawn((
                 Text::new(value_text(id, n)),
                 t.body_font(0.75),
-                TextColor(t.ash),
+                TextColor(val_color),
                 Bind {
                     id: id.clone(),
                     part: Part::Value,
@@ -963,7 +1321,7 @@ fn swatch<'a>(
         },
         BackgroundColor(color),
         BorderColor::all(border),
-        BaseBorder(border),
+        BaseBorder::all(border),
     ))
 }
 
@@ -1025,7 +1383,7 @@ fn text_input<'a>(
             ));
         });
     });
-    outer.insert(BaseBorder(border));
+    outer.insert(BaseBorder::all(border));
     outer
 }
 
@@ -1093,7 +1451,7 @@ fn select<'a>(
             ));
         });
     });
-    outer.insert(BaseBorder(border));
+    outer.insert(BaseBorder::all(border));
     outer
 }
 
@@ -1241,7 +1599,7 @@ fn canvas<'a>(
         img,
         BorderColor::all(t.brass),
         BackgroundColor(t.void),
-        BaseBorder(t.brass),
+        BaseBorder::all(t.brass),
     );
     frame.0.max_height = Val::Percent(90.0);
     // The tagged entity is the image itself, so `bounds` maps to canvas pixels.
@@ -1431,6 +1789,7 @@ fn heading<'a>(
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
+    dim: bool,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     // A list whose value is `a: x; b: y` (post-match stats) draws a header, then one row per
@@ -1489,10 +1848,15 @@ fn heading<'a>(
         ..default()
     });
     e.with_children(|c| {
+        let col = if dim {
+            dim_alpha(t.brass, 0.40)
+        } else {
+            t.brass
+        };
         c.spawn((
             Text::new(text.to_uppercase()),
             t.body_font(0.75),
-            TextColor(t.brass),
+            TextColor(col),
             Bind {
                 id: id.clone(),
                 part: Part::LabelValue,
@@ -1514,12 +1878,32 @@ fn readout<'a>(
     let callout = s == "hud.toast.callout";
     let actionable = ui::walk::is_actionable(id, n.role);
     let badge = n.role == Role::Badge || actionable;
+    let local_color = ctx
+        .local_seat
+        .map_or(t.cyan, |seat| t.player_color(usize::from(seat.0)));
+    let is_your_turn_callout = callout && n.label.eq_ignore_ascii_case("Your Turn!");
+    let is_sandbox_banner = banner && n.value.as_deref() == Some("Alchemy Lab");
+    let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let color = if n.role == Role::Badge {
         status_color(t, id, n)
     } else {
         t.parchment
     };
     let long = n.value.as_ref().is_some_and(|v| v.len() > 48);
+    let border_px = if is_your_turn_callout {
+        2.0
+    } else if badge {
+        1.0
+    } else {
+        0.0
+    };
+    let frame_border = if is_your_turn_callout {
+        local_color
+    } else if badge {
+        color
+    } else {
+        Color::NONE
+    };
     let mut e = p.spawn((
         Node {
             flex_direction: if long {
@@ -1533,24 +1917,30 @@ fn readout<'a>(
                 AlignItems::Center
             },
             column_gap: Val::Px(6.0),
-            padding: if badge {
+            padding: if is_your_turn_callout {
+                UiRect::axes(Val::Px(18.0), Val::Px(6.0))
+            } else if badge {
                 UiRect::axes(Val::Px(8.0), Val::Px(3.0))
+            } else if banner {
+                UiRect::axes(Val::Px(6.0), Val::Px(1.0))
             } else {
                 UiRect::axes(Val::Px(2.0), Val::Px(1.0))
             },
-            border: UiRect::all(Val::Px(if badge { 1.0 } else { 0.0 })),
+            border: UiRect::all(Val::Px(border_px)),
             max_width: Val::Percent(100.0),
             ..default()
         },
-        BackgroundColor(if callout {
+        BackgroundColor(if is_your_turn_callout {
+            t.slate_bg.mix(&local_color, 0.14).with_alpha(0.90)
+        } else if callout {
             t.void.with_alpha(0.45)
         } else if badge {
             t.void.with_alpha(0.6)
         } else {
             Color::NONE
         }),
-        BorderColor::all(if badge { color } else { Color::NONE }),
-        BaseBorder(if badge { color } else { Color::NONE }),
+        BorderColor::all(frame_border),
+        BaseBorder::all(frame_border),
     ));
     e.with_children(|c| {
         if callout {
@@ -1558,7 +1948,11 @@ fn readout<'a>(
             c.spawn((
                 Text::new(value_text(id, n)),
                 t.header_font(36.0),
-                TextColor(t.brass_bright),
+                TextColor(if is_your_turn_callout {
+                    local_color
+                } else {
+                    t.brass_bright
+                }),
                 TextShadow {
                     offset: Vec2::splat(2.0),
                     color: t.void,
@@ -1571,15 +1965,43 @@ fn readout<'a>(
             return;
         }
         if banner {
-            c.spawn((
-                Text::new(value_text(id, n)),
-                t.header_font(24.0),
-                TextColor(t.brass_bright),
-                Bind {
-                    id: id.clone(),
-                    part: Part::Value,
-                },
-            ));
+            if is_your_turn_banner {
+                c.spawn((
+                    Text::new(value_text(id, n)),
+                    t.header_font(24.0),
+                    TextColor(local_color),
+                    TextShadow {
+                        offset: Vec2::splat(2.0),
+                        color: t.void,
+                    },
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Value,
+                    },
+                ));
+            } else if is_sandbox_banner {
+                c.spawn((
+                    Text::new(value_text(id, n)),
+                    t.header_font(24.0),
+                    TextColor(t.brass_bright),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Value,
+                    },
+                ));
+            } else {
+                // Enemy / spectator turn: subdued ash Pixelify Sans so real names read clearly
+                // without competing with YOUR TURN.
+                c.spawn((
+                    Text::new(value_text(id, n)),
+                    t.body_font(1.0),
+                    TextColor(t.ash),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Value,
+                    },
+                ));
+            }
             return;
         }
         if !redundant(&n.label, n.value.as_deref()) {
@@ -1632,6 +2054,8 @@ fn readout<'a>(
 pub fn refresh(
     snap: &UiSnapshot,
     focus: Option<&QaId>,
+    hud: &ui::HudFacts,
+    max_hp: u16,
     texts: &mut Query<(&Bind, &mut Text)>,
     fills: &mut Query<(&Bind, &mut Node), Without<Text>>,
 ) {
@@ -1659,24 +2083,42 @@ pub fn refresh(
             },
             Part::Error => n.error_text.clone().unwrap_or_else(|| n.label.clone()),
             Part::Input => input_text(n.value.as_deref().unwrap_or(""), focus == Some(&b.id)),
-            Part::MeterFill => continue,
+            Part::MeterFill | Part::WizardHpFill => continue,
         };
         if text.0 != want {
             text.0 = want;
         }
     }
+    let max_hp = max_hp.max(1);
     for (b, mut node) in fills.iter_mut() {
-        if b.part != Part::MeterFill {
-            continue;
-        }
-        let Some(n) = snap.nodes.get(&b.id) else {
-            continue;
+        let frac = match b.part {
+            Part::MeterFill => {
+                let Some(n) = snap.nodes.get(&b.id) else {
+                    continue;
+                };
+                n.value
+                    .as_deref()
+                    .and_then(meter_fraction)
+                    .map_or(0.0, |f| f.0)
+            }
+            Part::WizardHpFill => {
+                let wid =
+                    b.id.as_str()
+                        .strip_prefix("hud.wizard.")
+                        .and_then(|r| r.strip_suffix(".hp"))
+                        .and_then(|s| s.parse::<u8>().ok());
+                let hp = wid
+                    .and_then(|id| hud.wizards.iter().find(|w| w.id.0 == id).map(|w| w.hp))
+                    .or_else(|| {
+                        snap.nodes
+                            .get(&b.id)
+                            .and_then(|n| n.value.as_deref()?.parse::<u16>().ok())
+                    })
+                    .unwrap_or(0);
+                (f32::from(hp) / f32::from(max_hp)).clamp(0.0, 1.0)
+            }
+            _ => continue,
         };
-        let frac = n
-            .value
-            .as_deref()
-            .and_then(meter_fraction)
-            .map_or(0.0, |f| f.0);
         let w = Val::Percent(frac * 100.0);
         if node.width != w {
             node.width = w;

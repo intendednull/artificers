@@ -63,7 +63,7 @@
     {"expect": {"node": "hud.wizard.1.hp", "value": "108"}},
 
     {"note": "The bot's turn, then ours again with wand 1 on cooldown."},
-    {"wait": {"until": {"node": "hud.banner.turn", "value": "Enemy Turn"}}},
+    {"wait": {"until": {"node": "hud.banner.turn", "value_contains": "Easy Bot"}}},
     {"wait": {"until": {"node": "hud.phase", "value": "action"}, "timeout_ms": 2000}},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Your Turn"}, "timeout_ms": 15000}},
     {"wait": {"until": {"node": "hud.phase", "value": "action"}}},
