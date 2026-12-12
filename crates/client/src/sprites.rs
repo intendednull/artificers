@@ -243,6 +243,8 @@ struct SpriteArt {
     tip: Handle<Image>,
     pip: Handle<Image>,
     eye_pair: Handle<Image>,
+    /// 29×29 soft radial lantern glow (`radius 14 px`) beneath the active wizard's boots.
+    footlight: Handle<Image>,
     player_colors: Vec<Color>,
     /// Cached tiny projectile textures keyed by `(shape, element_colors, anim_frame)`.
     projectiles: BTreeMap<(ProjectileShape, ElementColors, u8), Handle<Image>>,
@@ -262,6 +264,8 @@ struct WizardAnim {
 
 #[derive(Component)]
 struct TeamPip;
+#[derive(Component)]
+struct Footlight;
 #[derive(Component)]
 struct EyeOverlay;
 #[derive(Component)]
@@ -708,6 +712,24 @@ fn eye_pair_image() -> Image {
     image(4, 1, px)
 }
 
+/// Builds a `29×29` (`radius 14 px`) soft radial lantern glow for the active caster's boots.
+/// White RGB with smooth radial falloff, tinted to `player_color` at 25% alpha at draw time.
+fn footlight_image() -> Image {
+    const D: i32 = 29;
+    const R: f32 = 14.0;
+    let c = (D - 1) as f32 / 2.0;
+    let mut px = Vec::with_capacity((D * D * 4) as usize);
+    for y in 0..D {
+        for x in 0..D {
+            let dist = ((x as f32 - c).hypot(y as f32 - c) / R).min(1.0);
+            let falloff = (1.0 - dist).powf(1.8);
+            let a = (falloff * 255.0).round().clamp(0.0, 255.0) as u8;
+            px.extend_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    image(D as u32, D as u32, px)
+}
+
 /// Builds one of Neon's 4 tiny ink-rimmed projectile silhouettes for `(shape, el, frame)`.
 fn projectile_image(shape: ProjectileShape, el: ElementColors, frame: u8) -> Image {
     let ink = rgba("#090A0F");
@@ -860,6 +882,7 @@ fn make_art(mut commands: Commands, data: Res<GameData>, mut images: ResMut<Asse
         tip: images.add(image(2, 2, [255u8; 4].repeat(4))),
         pip: images.add(pip_image()),
         eye_pair: images.add(eye_pair_image()),
+        footlight: images.add(footlight_image()),
         player_colors: colors
             .iter()
             .map(|c| crate::palette::hex_color(c))
@@ -894,6 +917,7 @@ fn sync_wizards(
             Without<StaffTip>,
             Without<TeamPip>,
             Without<EyeOverlay>,
+            Without<Footlight>,
         ),
     >,
     mut tips: Query<
@@ -903,6 +927,7 @@ fn sync_wizards(
             Without<WizardSprite>,
             Without<TeamPip>,
             Without<EyeOverlay>,
+            Without<Footlight>,
         ),
     >,
     mut pips: Query<
@@ -912,6 +937,7 @@ fn sync_wizards(
             Without<WizardSprite>,
             Without<StaffPivot>,
             Without<EyeOverlay>,
+            Without<Footlight>,
         ),
     >,
     mut eyes: Query<
@@ -922,6 +948,18 @@ fn sync_wizards(
             Without<StaffPivot>,
             Without<StaffTip>,
             Without<TeamPip>,
+            Without<Footlight>,
+        ),
+    >,
+    mut footlights: Query<
+        (&mut Sprite, &mut Visibility),
+        (
+            With<Footlight>,
+            Without<WizardSprite>,
+            Without<StaffPivot>,
+            Without<StaffTip>,
+            Without<TeamPip>,
+            Without<EyeOverlay>,
         ),
     >,
     staff_children: Query<&Children, With<StaffPivot>>,
@@ -965,6 +1003,17 @@ fn sync_wizards(
                 Visibility::Visible,
             ))
             .with_children(|p| {
+                // Subtle radial lantern glow beneath the active wizard's boots (29×29, r=14 px).
+                p.spawn((
+                    Footlight,
+                    Sprite {
+                        image: art.footlight.clone(),
+                        color: color(seat).with_alpha(0.25),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.5, -10.5, -0.1),
+                    Visibility::Hidden,
+                ));
                 // Diamond team sigil above the hat (5×5 odd×odd → +0.5 aligns to cell grid).
                 p.spawn((
                     TeamPip,
@@ -1138,12 +1187,30 @@ fn sync_wizards(
             None
         };
 
-        // Update children: team pip, eye overlay, staff + glowing tip.
+        // Update children: active footlight, team pip, eye overlay, staff + glowing tip.
+        let acting_phase = actors.turn.is_none_or(|t| {
+            matches!(
+                t.phase,
+                sim::TurnPhase::TurnIntro
+                    | sim::TurnPhase::Action
+                    | sim::TurnPhase::Retreat
+                    | sim::TurnPhase::Sandbox
+            )
+        });
         let (ex0, ey) = eye_coords(arch, pose);
         // 4×1 overlay spans image px `[ex0+1 ..= ex0+4]`, centred at `ex0 + 3.0 - 9.0`.
         let eye_x = (ex0 as f32 + 3.0) - (WIZ_W as f32 / 2.0);
         let eye_y = (WIZ_H as f32 / 2.0) - (ey as f32 + 1.5);
         for kid in kids.iter() {
+            if let Ok((mut fspr, mut fvis)) = footlights.get_mut(kid) {
+                if is_active && acting_phase {
+                    fspr.color = color(anim.seat).with_alpha(0.25);
+                    *fvis = Visibility::Inherited;
+                } else {
+                    *fvis = Visibility::Hidden;
+                }
+                continue;
+            }
             if let Ok(mut pip_tf) = pips.get_mut(kid) {
                 let bob = if is_active {
                     (anim.clock * 5.0).sin().round()
@@ -1353,5 +1420,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn footlight_has_radial_falloff_radius_14() {
+        let img = footlight_image();
+        let data = img.data.as_ref().expect("image bytes");
+        assert_eq!(data.len(), 29 * 29 * 4);
+        // Centre pixel is fully opaque white; corners outside r=14 are transparent.
+        let center = (14 * 29 + 14) * 4;
+        assert_eq!(data[center + 3], 255);
+        assert_eq!(data[3], 0);
     }
 }

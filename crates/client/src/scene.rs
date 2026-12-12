@@ -14,8 +14,8 @@ use bevy::prelude::*;
 use content::present::Presentation;
 use content::schema::ContentSet;
 use sim::{
-    BodyView, Cell, DirtyRect, Level, MatId, MatchConfig, MatchInit, SeatInit, Sim, Spellbook,
-    Tables, TeamId, TombstoneMask, TurnView, WizardView,
+    BodyView, Cell, DirtyRect, Level, MatId, MatchConfig, MatchInit, SeatId, SeatInit, Sim,
+    Spellbook, Tables, TeamId, TombstoneMask, TurnView, WizardView,
 };
 
 use crate::churn::{self, Churn};
@@ -128,17 +128,24 @@ pub struct MatchView {
     pub bodies: Vec<BodyView>,
     pub turn: Option<TurnView>,
     pub books: Vec<Spellbook>,
+    pub local_seat: Option<SeatId>,
 }
 
 impl MatchView {
     /// A fresh copy of `sim`, wholly dirty.
-    pub fn new(generation: u64, sim: &Sim, books: Vec<Spellbook>) -> MatchView {
+    pub fn new(
+        generation: u64,
+        sim: &Sim,
+        books: Vec<Spellbook>,
+        local_seat: Option<SeatId>,
+    ) -> MatchView {
         let size = sim.size();
         let mut v = MatchView {
             generation,
             size,
             shadow: sim.cells().to_vec(),
             books,
+            local_seat,
             ..MatchView::default()
         };
         v.dirty.push(DirtyRect {
@@ -159,11 +166,17 @@ impl MatchView {
 
     /// Copies the 32×32 chunks that differ from `sim` and marks them dirty. Robust to lockstep
     /// rollbacks (the sim may be replaced between frames).
-    pub fn sync(&mut self, sim: &Sim) {
+    pub fn sync(&mut self, sim: &Sim, local_seat: Option<SeatId>) {
+        self.local_seat = local_seat;
         const C: usize = 32;
         let cells = sim.cells();
         if sim.size() != self.size || cells.len() != self.shadow.len() {
-            *self = MatchView::new(self.generation, sim, std::mem::take(&mut self.books));
+            *self = MatchView::new(
+                self.generation,
+                sim,
+                std::mem::take(&mut self.books),
+                local_seat,
+            );
             return;
         }
         let (w, h) = (usize::from(self.size.0), usize::from(self.size.1));
@@ -275,6 +288,20 @@ impl WorldSource {
             WorldSource::Sim { books, .. } => books,
             WorldSource::Match(m) => &m.books,
             WorldSource::Synthetic { .. } => &[],
+        }
+    }
+
+    pub fn local_seat(&self) -> Option<SeatId> {
+        match self {
+            WorldSource::Match(m) => m.local_seat,
+            WorldSource::Sim { .. } | WorldSource::Synthetic { .. } => None,
+        }
+    }
+
+    pub fn match_generation(&self) -> u64 {
+        match self {
+            WorldSource::Match(m) => m.generation,
+            WorldSource::Sim { .. } | WorldSource::Synthetic { .. } => 0,
         }
     }
 }
