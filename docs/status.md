@@ -219,8 +219,17 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   `trunk build --release --cargo-profile web` gives 26.8 MB raw / 7.5 MB gzip at c321717 (Bevy feature audit
   still worth doing). Preview builds now happen in `../spellpaint-play-build` (see `docs/handoff/pm.md`).
 - **Integration 2 running** (Claude Opus medium, spawned 2026-12-10 ~15:15):
-  - **I2a** `a595fcd5-2c24-45cd-a380-f9fe2833061a` (`../spellpaint-p1`, branch `i2a-relay-rooms`, warm Bevy
-    target): client relay rooms via WsWeb (create/join/lobby/match/reconnect), real-relay Suite B, two-page e2e.
+  - **I2a** `a595fcd5-…`: **merged 767c099** (handoff `docs/handoff/i2a.md`). Relay rooms are real in the browser
+    (create/join by code at the page origin, lobby incl. LLM slot/claim token/think time, lockstep match, concede,
+    reconnect by token; badge from session events). Walker `--relay` (Suite B on the real relay) and `--e2e`
+    (two browser contexts, reconnect, same hash) pass; stub A–F 332/332 ids. No gate-request change (same-origin
+    `POST /api/rooms`, `/ws?room=`). Screens for Neon's sign-off are in `~/concierge/artifacts/spellpaint/i2a/`.
+    Follow-ups: relay rematch; badge shows "0ms" before the first pong; a new admin after migration doesn't drive
+    bots; reload loses the seat (no localStorage); `?room=` deep link; draining has no UI; an unclaimed LLM slot
+    blocks Start (Neon).
+  - **I2b-2 (P2P client wiring)** on **Gemini Neon high** `ed4eae20-dd58-41ca-b502-09326db8605e`
+    (`../spellpaint-p1`, `i2b-p2p-client`): P2P modals → `P2pHost`/`RtcWeb`, pagehide/setInterval, HostLeft
+    toast, Neon's privacy subtitle, P2P two-browser e2e, screenshots for Neon.
   - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
     (`net::signal` packed invite/answer codes, `net::RtcWeb`, `net::P2pHost`; `scripts/p2p-proof.sh` two-tab
     Chromium match, same hash trail, in full CI). Fable approved packed codes and client STUN = `RtcConfig::public()`
