@@ -1,21 +1,35 @@
-//! Wizards and projectiles mirrored from the sim views (tech §2.8 Sprites, UA §1.4).
+//! Wizards and projectiles mirrored from the sim views (tech §2.8 Sprites, UA §1.4, Neon V1 spec).
 //!
-//! Placeholder art until the Pixel Wardrobe skins: a procedural 16×20 occultist (wide-brim
-//! hat, charcoal cloak, 2 px bright eyes) with the mandatory 1 px player rim outline baked in
-//! the seat's `render.ron` `player_colors` entry, a team pip above the hat, a staff that
-//! follows the aim on the active wizard with a glowing 2×2 tip tinted by the selected wand,
-//! and 5×5 high-contrast projectile cores with a dark ink rim.
+//! - **4 Occult Noir wizard archetypes** (`seat % 4`): *The Lamplighter*, *The Plague Alchemist*,
+//!   *The Cinder Friar*, and *The Wax-Seal Medium* — each `16×20` inside `18×22` with a mandatory
+//!   1 px 4-neighbour `player_colors` rim, darkened 2 px collar sash, visible boots, 3-tone
+//!   chiaroscuro cloak, dynamic state eye tints, and procedural `idle`/`walk`/`hover`/`charge`/
+//!   `cast`/`hurt` animation frames.
+//! - **Resting & active staffs:** `10×1` shaft with gloved hand, wood grain, tarnished brass
+//!   ferrule and a `2×2` element-tinted tip. Inactive wizards hold their staff at `-35°` with a
+//!   dimmed tip; the active wizard aims live along `aim_dir` with a bright charging tip and cast
+//!   punch.
+//! - **Team pip:** `3×3` diamond sigil with a `1 px #090A0F` outline, bobbing `±1 px` on the
+//!   active turn wizard only.
+//! - **Projectiles:** 4 tiny ink-rimmed pixel silhouettes (`Bolt` 5×5, `Flask` 5×6, `Bomb`/
+//!   `Canister` 6×6 with flickering fuse spark, `Saw` 7×7 rotating star, `Mine` 5×5 pulsing rune)
+//!   tinted by each spell's resolved [`crate::elements::ElementColors`].
 //!
+//! All art is original procedural pixel data generated at runtime (no external binary assets).
 //! Sprites sit on whole cells: one world unit is one cell and positions are integer pixels.
+
+use std::collections::BTreeMap;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use sim::tables::StatusKind;
 use sim::view::Facing;
-use sim::{BodyId, WizardId};
+use sim::{BodyId, SimEvent, WizardId};
 
-use crate::game::{Actors, GameSet, cell_to_world};
+use crate::elements::{ElementColors, ProjectileShape};
+use crate::game::{Actors, GameSet, SimClock, cell_to_world};
 use crate::input::LocalInput;
 use crate::palette::hex;
 use crate::scene::GameData;
@@ -26,29 +40,239 @@ const WIZ_H: u32 = 22;
 const Z_WIZARD: f32 = 10.0;
 const Z_PROJECTILE: f32 = 11.0;
 
-/// Wand tip glow per wand slot until wands carry an element colour for the client
-/// (placeholder: fire, lightning, acid, arcane).
-pub const WAND_TIPS: [&str; 4] = ["#FF8C24", "#7DF2FF", "#80FF33", "#D99BFF"];
+/// Animation timings (seconds), per Neon V1 spec.
+const IDLE_FRAME_S: f32 = 0.55;
+const WALK_FRAME_S: f32 = 0.11;
+const HOVER_FRAME_S: f32 = 0.09;
+const CAST_TOTAL_S: f32 = 0.18;
+const CAST_PUNCH_S: f32 = 0.07;
+const HURT_TOTAL_S: f32 = 0.18;
+const HURT_FLASH_S: f32 = 0.06;
+/// Horizontal speed threshold (`Fx`, 256 = 1 px/tick) above which a grounded wizard plays `walk`.
+const WALK_VX_THRESHOLD: i32 = 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Archetype {
+    Lamplighter = 0,
+    PlagueAlchemist = 1,
+    CinderFriar = 2,
+    WaxSealMedium = 3,
+}
+
+impl Archetype {
+    fn from_seat(seat: usize) -> Self {
+        match seat % 4 {
+            0 => Self::Lamplighter,
+            1 => Self::PlagueAlchemist,
+            2 => Self::CinderFriar,
+            _ => Self::WaxSealMedium,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pose {
+    Idle0 = 0,
+    Idle1 = 1,
+    WalkA = 2,
+    WalkPass = 3,
+    WalkB = 4,
+    Hover0 = 5,
+    Hover1 = 6,
+    Charge = 7,
+    Cast = 8,
+    Hurt = 9,
+    HurtFlash = 10,
+}
+
+const POSE_COUNT: usize = 11;
+const ALL_POSES: [Pose; POSE_COUNT] = [
+    Pose::Idle0,
+    Pose::Idle1,
+    Pose::WalkA,
+    Pose::WalkPass,
+    Pose::WalkB,
+    Pose::Hover0,
+    Pose::Hover1,
+    Pose::Charge,
+    Pose::Cast,
+    Pose::Hurt,
+    Pose::HurtFlash,
+];
+
+#[derive(Clone, Copy)]
+struct PoseSpec {
+    body_dx: i32,
+    body_dy: i32,
+    head_dy: i32,
+    hat_trail: i32,
+    brim_lift: i32,
+    brim_tilt: bool,
+    boots: BootPose,
+    hem: HemPose,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BootPose {
+    Neutral,
+    StrideA,
+    Pass,
+    StrideB,
+    Hover,
+    Brace,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HemPose {
+    Neutral,
+    FlareBack,
+    HoverOut,
+    HoverIn,
+}
+
+fn pose_spec(pose: Pose) -> PoseSpec {
+    match pose {
+        Pose::Idle0 => PoseSpec {
+            body_dx: 0,
+            body_dy: 0,
+            head_dy: 0,
+            hat_trail: 0,
+            brim_lift: 0,
+            brim_tilt: false,
+            boots: BootPose::Neutral,
+            hem: HemPose::Neutral,
+        },
+        Pose::Idle1 => PoseSpec {
+            body_dx: 0,
+            body_dy: 0,
+            head_dy: 1,
+            hat_trail: 0,
+            brim_lift: 0,
+            brim_tilt: false,
+            boots: BootPose::Neutral,
+            hem: HemPose::Neutral,
+        },
+        Pose::WalkA => PoseSpec {
+            body_dx: 0,
+            body_dy: 0,
+            head_dy: 0,
+            hat_trail: 0,
+            brim_lift: 0,
+            brim_tilt: false,
+            boots: BootPose::StrideA,
+            hem: HemPose::FlareBack,
+        },
+        Pose::WalkPass => PoseSpec {
+            body_dx: 0,
+            body_dy: -1,
+            head_dy: -1,
+            hat_trail: -1,
+            brim_lift: 0,
+            brim_tilt: false,
+            boots: BootPose::Pass,
+            hem: HemPose::Neutral,
+        },
+        Pose::WalkB => PoseSpec {
+            body_dx: 0,
+            body_dy: 0,
+            head_dy: 0,
+            hat_trail: 0,
+            brim_lift: 0,
+            brim_tilt: false,
+            boots: BootPose::StrideB,
+            hem: HemPose::Neutral,
+        },
+        Pose::Hover0 => PoseSpec {
+            body_dx: 0,
+            body_dy: 0,
+            head_dy: 0,
+            hat_trail: 0,
+            brim_lift: -1,
+            brim_tilt: false,
+            boots: BootPose::Hover,
+            hem: HemPose::HoverOut,
+        },
+        Pose::Hover1 => PoseSpec {
+            body_dx: 0,
+            body_dy: 0,
+            head_dy: 0,
+            hat_trail: -1,
+            brim_lift: -1,
+            brim_tilt: false,
+            boots: BootPose::Hover,
+            hem: HemPose::HoverIn,
+        },
+        Pose::Charge => PoseSpec {
+            body_dx: -1,
+            body_dy: 0,
+            head_dy: 0,
+            hat_trail: 0,
+            brim_lift: 0,
+            brim_tilt: false,
+            boots: BootPose::Brace,
+            hem: HemPose::Neutral,
+        },
+        Pose::Cast => PoseSpec {
+            body_dx: -1,
+            body_dy: 0,
+            head_dy: 0,
+            hat_trail: -1,
+            brim_lift: 0,
+            brim_tilt: false,
+            boots: BootPose::Brace,
+            hem: HemPose::FlareBack,
+        },
+        Pose::Hurt | Pose::HurtFlash => PoseSpec {
+            body_dx: -1,
+            body_dy: 0,
+            head_dy: 0,
+            hat_trail: -1,
+            brim_lift: 0,
+            brim_tilt: true,
+            boots: BootPose::Neutral,
+            hem: HemPose::FlareBack,
+        },
+    }
+}
 
 #[derive(Resource)]
 struct SpriteArt {
-    /// One wizard image per player colour.
-    wizards: Vec<Handle<Image>>,
+    /// Pre-baked `[seat_slot][pose]` wizard frames (18×22 with 1 px player rim).
+    wizards: Vec<[Handle<Image>; POSE_COUNT]>,
     staff: Handle<Image>,
     tip: Handle<Image>,
     pip: Handle<Image>,
-    projectile: Handle<Image>,
+    eye_pair: Handle<Image>,
     player_colors: Vec<Color>,
+    /// Cached tiny projectile textures keyed by `(shape, element_colors, anim_frame)`.
+    projectiles: BTreeMap<(ProjectileShape, ElementColors, u8), Handle<Image>>,
 }
 
 #[derive(Component)]
 struct WizardSprite(WizardId);
+
+#[derive(Component)]
+struct WizardAnim {
+    seat: usize,
+    clock: f32,
+    cast_t: f32,
+    cast_dir: Vec2,
+    hurt_t: f32,
+}
+
+#[derive(Component)]
+struct TeamPip;
+#[derive(Component)]
+struct EyeOverlay;
 #[derive(Component)]
 struct StaffPivot;
 #[derive(Component)]
 struct StaffTip;
 #[derive(Component)]
-struct ProjectileSprite(BodyId);
+struct ProjectileSprite {
+    id: BodyId,
+    age: f32,
+}
 
 pub struct SpritePlugin;
 
@@ -82,52 +306,346 @@ fn rgba(c: &str) -> [u8; 4] {
     [r, g, b, 255]
 }
 
-/// The occultist silhouette (16×20 inside a 1 px margin), rim-outlined in `rim`.
-fn wizard_pixels(rim: [u8; 4]) -> Vec<u8> {
+fn rgb_rgba(c: [u8; 3]) -> [u8; 4] {
+    [c[0], c[1], c[2], 255]
+}
+
+fn darken(c: [u8; 4], pct: u16) -> [u8; 4] {
+    let k = 100u16.saturating_sub(pct);
+    [
+        ((u16::from(c[0]) * k) / 100) as u8,
+        ((u16::from(c[1]) * k) / 100) as u8,
+        ((u16::from(c[2]) * k) / 100) as u8,
+        c[3],
+    ]
+}
+
+/// Eye centre in silhouette coordinates `(x_mid_2x, y)` for the dynamic eye overlay.
+/// `x_mid_2x` is twice the horizontal midpoint (so integer pixel centres stay exact).
+fn eye_coords(arch: Archetype, pose: Pose) -> (i32, i32) {
+    let sp = pose_spec(pose);
+    let x0 = match arch {
+        Archetype::PlagueAlchemist => 6 + sp.body_dx,
+        _ => 7 + sp.body_dx,
+    };
+    let y = (7 + sp.head_dy).clamp(1, 16);
+    (x0, y)
+}
+
+/// Renders one `18×22` occultist sprite (`16×20` silhouette + 1 px 4-neighbour `rim`).
+/// Base orientation faces right (`+x`).
+fn wizard_pixels(arch: Archetype, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
     let (w, h) = (WIZ_W as i32, WIZ_H as i32);
     let mut px = vec![0u8; (w * h * 4) as usize];
-    let mut set = |x: i32, y: i32, c: [u8; 4]| {
-        let i = ((y * w + x) * 4) as usize;
+    let mut set_sil = |x: i32, y: i32, c: [u8; 4]| {
+        if !(0..16).contains(&x) || !(0..20).contains(&y) {
+            return;
+        }
+        let ix = x + 1;
+        let iy = y + 1;
+        let i = ((iy * w + ix) * 4) as usize;
         px[i..i + 4].copy_from_slice(&c);
     };
-    let hat = rgba("#12151E");
-    let band = rgba("#2B3042");
-    let face = rgba("#0B0C11");
-    let eye = rgba("#FFD059");
-    let cloak = rgba("#1A1E2B");
-    let fold = rgba("#12151E");
-    let edge = rgba("#2B3042");
-    // Body rows in silhouette space (16×20), offset by the 1 px margin.
-    let body = |set: &mut dyn FnMut(i32, i32, [u8; 4]), x0: i32, x1: i32, y: i32, c: [u8; 4]| {
+    let span = |set: &mut dyn FnMut(i32, i32, [u8; 4]), x0: i32, x1: i32, y: i32, c: [u8; 4]| {
         for x in x0..=x1 {
-            set(x + 1, y + 1, c);
+            set(x, y, c);
         }
     };
-    // Pointed crown, then the wide noir brim.
-    for (y, (x0, x1)) in [(7, 8), (6, 8), (6, 9), (5, 9), (5, 10)].iter().enumerate() {
-        body(&mut set, *x0, *x1, y as i32, hat);
-    }
-    body(&mut set, 5, 10, 4, band); // hat band
-    body(&mut set, 1, 14, 5, hat); // brim
-    // Shadowed face with two bright eyes.
-    for y in 6..9 {
-        body(&mut set, 5, 10, y, face);
-    }
-    body(&mut set, 6, 6, 7, eye);
-    body(&mut set, 9, 9, 7, eye);
-    // Trench-cut cloak widening to the hem.
-    for y in 9..20 {
-        let spread = (y - 9) / 3;
-        let (x0, x1) = (4 - spread, 11 + spread);
-        body(&mut set, x0, x1, y, cloak);
-        body(&mut set, x0, x0, y, edge);
-        if y > 11 {
-            body(&mut set, 7, 8, y, fold); // centre fold
+
+    let sp = pose_spec(pose);
+    let dx = sp.body_dx;
+    let hdy = sp.head_dy;
+    let bdy = sp.body_dy;
+
+    let hat_dk = rgba("#0F111A");
+    let hat_mid = rgba("#171B26");
+    let hat_rim = rgba("#2D3347");
+    let brass = rgba("#B89352");
+    let brass_hi = rgba("#E4C07A");
+    let wax = rgba("#C93636");
+    let face = rgba("#090A0F");
+    let boot = rgba("#0C0D12");
+    let boot_toe = rgba("#262A38");
+    let sash = darken(rim, 22);
+
+    let (cloak_dk, cloak_mid, cloak_hi) = match arch {
+        Archetype::Lamplighter => (rgba("#10131C"), rgba("#1C2130"), rgba("#32384D")),
+        Archetype::PlagueAlchemist => (rgba("#141218"), rgba("#211E27"), rgba("#363140")),
+        Archetype::CinderFriar => (rgba("#0D0E14"), rgba("#181A24"), rgba("#333747")),
+        Archetype::WaxSealMedium => (rgba("#1B111A"), rgba("#2D1B29"), rgba("#472B3F")),
+    };
+
+    // --- 1. Boots (y = 18..19, planted unless hovering/striding) ---
+    let draw_boot = |set: &mut dyn FnMut(i32, i32, [u8; 4]), bx: i32, by: i32| {
+        set(bx, by, boot);
+        set(bx + 1, by, boot);
+        set(bx, by + 1, boot);
+        set(bx + 1, by + 1, boot_toe);
+    };
+    match sp.boots {
+        BootPose::Neutral => {
+            draw_boot(&mut set_sil, 4 + dx, 18);
+            draw_boot(&mut set_sil, 9 + dx, 18);
+        }
+        BootPose::StrideA => {
+            draw_boot(&mut set_sil, 3 + dx, 18);
+            draw_boot(&mut set_sil, 10 + dx, 18);
+        }
+        BootPose::Pass => {
+            draw_boot(&mut set_sil, 6 + dx, 17);
+            draw_boot(&mut set_sil, 8 + dx, 18);
+        }
+        BootPose::StrideB => {
+            draw_boot(&mut set_sil, 5 + dx, 17);
+            draw_boot(&mut set_sil, 8 + dx, 18);
+        }
+        BootPose::Hover => {
+            // Boots tucked slightly inward and hanging down beneath the billowing hem.
+            draw_boot(&mut set_sil, 5 + dx, 18);
+            draw_boot(&mut set_sil, 8 + dx, 18);
+        }
+        BootPose::Brace => {
+            draw_boot(&mut set_sil, 3 + dx, 18);
+            draw_boot(&mut set_sil, 10 + dx, 18);
         }
     }
-    // 1 px player rim around every opaque pixel (4-neighbourhood).
-    let opaque = |px: &[u8], x: i32, y: i32| {
-        x >= 0 && y >= 0 && x < w && y < h && px[((y * w + x) * 4 + 3) as usize] == 255
+
+    // --- 2. Trench-cloak / mantle (y = 9..17, shifted by bdy) ---
+    let collar_y = 9 + hdy.max(bdy);
+    let hem_y = match sp.boots {
+        BootPose::Hover => 16,
+        _ => 17 + bdy,
+    };
+    for y in collar_y..=hem_y {
+        let row = (y - collar_y).max(0);
+        let spread = row / 3;
+        let mut x0 = 4 - spread + dx;
+        let mut x1 = 11 + spread + dx;
+        // Hem animation beats.
+        if y >= hem_y - 2 {
+            match sp.hem {
+                HemPose::Neutral => {}
+                HemPose::FlareBack => x0 -= 1,
+                HemPose::HoverOut => {
+                    x0 -= 1;
+                    x1 += 1;
+                }
+                HemPose::HoverIn => {
+                    x0 += 1;
+                    if y == hem_y {
+                        x1 -= 1;
+                    }
+                }
+            }
+        }
+        span(&mut set_sil, x0, x1, y, cloak_mid);
+        // Chiaroscuro shading: dark trailing edge, lit leading edge & shoulder.
+        set_sil(x0, y, cloak_dk);
+        set_sil(x1, y, cloak_hi);
+        if row <= 2 {
+            set_sil(x1 - 1, y, cloak_hi);
+        }
+        // Centre trench-coat fold & hem split so boots read clearly.
+        if row >= 3 {
+            set_sil(7 + dx, y, cloak_dk);
+        }
+        if y == hem_y {
+            set_sil(7 + dx, y, face);
+            set_sil(8 + dx, y, face);
+        }
+    }
+
+    // Darkened 2 px team-colour collar sash inside the silhouette.
+    set_sil(7 + dx, collar_y, sash);
+    set_sil(8 + dx, collar_y, sash);
+
+    // Archetype torso details.
+    match arch {
+        Archetype::Lamplighter => {
+            // High collar rim + 2 px tarnished brass chest clasp.
+            set_sil(4 + dx, collar_y, cloak_hi);
+            set_sil(11 + dx, collar_y, cloak_hi);
+            set_sil(8 + dx, collar_y + 1, brass);
+            set_sil(9 + dx, collar_y + 1, brass_hi);
+        }
+        Archetype::PlagueAlchemist => {
+            // Diagonal leather/brass strap across chest to an acid-green hip vial glint.
+            set_sil(5 + dx, collar_y + 1, brass);
+            set_sil(6 + dx, collar_y + 2, brass);
+            set_sil(7 + dx, collar_y + 3, brass);
+            set_sil(8 + dx, collar_y + 4, brass);
+            set_sil(9 + dx, collar_y + 5, rgba("#80FF33"));
+            set_sil(9 + dx, collar_y + 6, rgba("#3A8C18"));
+        }
+        Archetype::CinderFriar => {
+            // Jagged 1 px tattered shoulder fringe + iron belt clasp.
+            set_sil(3 + dx, collar_y + 1, cloak_dk);
+            set_sil(12 + dx, collar_y + 1, cloak_hi);
+            set_sil(2 + dx, collar_y + 3, cloak_dk);
+            set_sil(13 + dx, collar_y + 3, cloak_mid);
+            let belt_y = collar_y + 4;
+            span(&mut set_sil, 4 + dx, 11 + dx, belt_y, rgba("#2B3042"));
+            set_sil(8 + dx, belt_y, rgba("#9CA3B8"));
+            set_sil(9 + dx, belt_y, rgba("#E6DEC8"));
+        }
+        Archetype::WaxSealMedium => {
+            // Structured mantle lapel + brass clasp.
+            set_sil(8 + dx, collar_y + 1, brass);
+            set_sil(9 + dx, collar_y + 1, brass_hi);
+            set_sil(10 + dx, collar_y + 2, cloak_hi);
+        }
+    }
+
+    // --- 3. Head, Face, Eyes & Headgear (y = 0..8, shifted by hdy) ---
+    let (ex0, ey) = eye_coords(arch, pose);
+    match arch {
+        Archetype::Lamplighter => {
+            // Shadowed face (7 px wide so leading eye has dark backing).
+            for y in 6..=8 {
+                span(&mut set_sil, 5 + dx, 11 + dx, y + hdy, face);
+            }
+            // Crooked pointed witch crown.
+            let crown = [
+                (6 + sp.hat_trail, 7 + sp.hat_trail),
+                (6 + sp.hat_trail, 8),
+                (6, 9),
+                (5, 10),
+            ];
+            for (i, &(c0, c1)) in crown.iter().enumerate() {
+                let y = i as i32 + hdy;
+                span(&mut set_sil, c0 + dx, c1 + dx, y, hat_mid);
+                set_sil(c0 + dx, y, hat_dk);
+                set_sil(c1 + dx, y, hat_rim);
+            }
+            // Brass hatband + 1 px bright brass buckle.
+            span(&mut set_sil, 5 + dx, 10 + dx, 4 + hdy, brass);
+            set_sil(9 + dx, 4 + hdy, brass_hi);
+            // Wide noir brim (lifts in hover, tilts on hurt).
+            let by = 5 + hdy + sp.brim_lift;
+            if sp.brim_tilt {
+                span(&mut set_sil, 1 + dx, 7 + dx, by + 1, hat_dk);
+                span(&mut set_sil, 8 + dx, 14 + dx, by, hat_mid);
+                span(&mut set_sil, 12 + dx, 14 + dx, by, hat_rim);
+            } else {
+                span(&mut set_sil, 1 + dx, 14 + dx, by, hat_mid);
+                span(&mut set_sil, 1 + dx, 4 + dx, by, hat_dk);
+                span(&mut set_sil, 11 + dx, 14 + dx, by, hat_rim);
+            }
+            // Warm amber pinpoint eyes.
+            let eye = rgba("#FFD059");
+            set_sil(ex0, ey, eye);
+            set_sil(ex0 + 3, ey, eye);
+        }
+        Archetype::PlagueAlchemist => {
+            // Deep rounded hood (no wide brim).
+            let hood = [
+                (6 + sp.hat_trail, 9),
+                (5 + sp.hat_trail, 10),
+                (4, 10),
+                (4, 11),
+                (4, 11),
+            ];
+            for (i, &(c0, c1)) in hood.iter().enumerate() {
+                let y = 1 + i as i32 + hdy + sp.brim_lift.min(0);
+                span(&mut set_sil, c0 + dx, c1 + dx, y, hat_mid);
+                set_sil(c0 + dx, y, hat_dk);
+                set_sil(c1 + dx, y, hat_rim);
+            }
+            // Shadowed face under hood + trailing hood fold.
+            for y in 6..=8 {
+                span(&mut set_sil, 4 + dx, 10 + dx, y + hdy, face);
+                set_sil(4 + dx, y + hdy, hat_mid);
+            }
+            // 3 px ivory porcelain plague beak jutting forward in facing direction.
+            let beak_hi = rgba("#E6DEC8");
+            let beak_sh = rgba("#9CA3B8");
+            let tilt_y = i32::from(sp.brim_tilt);
+            span(&mut set_sil, 10 + dx, 11 + dx, 6 + hdy - tilt_y, beak_hi);
+            span(&mut set_sil, 10 + dx, 13 + dx, 7 + hdy - tilt_y, beak_hi);
+            span(&mut set_sil, 10 + dx, 12 + dx, 8 + hdy - tilt_y, beak_sh);
+            // Warm amber eyes peering past the mask.
+            let eye = rgba("#FFD059");
+            set_sil(ex0, ey, eye);
+            set_sil(ex0 + 3, ey, eye);
+        }
+        Archetype::CinderFriar => {
+            // Tall pointed brimless monk cowl.
+            let cowl = [
+                (7 + sp.hat_trail, 8 + sp.hat_trail),
+                (6 + sp.hat_trail, 9),
+                (5, 10),
+                (4, 11),
+                (4, 11),
+                (4, 11),
+            ];
+            for (i, &(c0, c1)) in cowl.iter().enumerate() {
+                let y = i as i32 + hdy + sp.brim_lift.min(0);
+                span(&mut set_sil, c0 + dx, c1 + dx, y, hat_mid);
+                set_sil(c0 + dx, y, hat_dk);
+                set_sil(c1 + dx, y, hat_rim);
+            }
+            // Deep shadowed face framed by cowl drapes.
+            for y in 6..=8 {
+                span(&mut set_sil, 5 + dx, 11 + dx, y + hdy, face);
+                set_sil(4 + dx, y + hdy, hat_dk);
+                set_sil(11 + dx, y + hdy, hat_mid);
+            }
+            // Twin blazing ember eyes.
+            let eye = rgba("#FF8C24");
+            set_sil(ex0, ey, eye);
+            set_sil(ex0 + 3, ey, eye);
+        }
+        Archetype::WaxSealMedium => {
+            // Shadowed face.
+            for y in 6..=8 {
+                span(&mut set_sil, 5 + dx, 11 + dx, y + hdy, face);
+            }
+            // Tall structured occult fedora / tricorne crown with subtle top crease.
+            for i in 0..4 {
+                let y = i + hdy;
+                let shift = if i == 0 { sp.hat_trail } else { 0 };
+                span(&mut set_sil, 5 + dx + shift, 10 + dx + shift, y, hat_mid);
+                set_sil(5 + dx + shift, y, hat_dk);
+                set_sil(10 + dx + shift, y, hat_rim);
+            }
+            set_sil(7 + dx + sp.hat_trail, hdy, hat_dk);
+            set_sil(8 + dx + sp.hat_trail, hdy, hat_dk);
+            // Brass band + 1 px crimson wax seal on the leading side.
+            span(&mut set_sil, 5 + dx, 10 + dx, 4 + hdy, brass);
+            set_sil(9 + dx, 4 + hdy, wax);
+            // Structured brim with upturned back curl.
+            let by = 5 + hdy + sp.brim_lift;
+            if sp.brim_tilt {
+                span(&mut set_sil, 2 + dx, 7 + dx, by + 1, hat_dk);
+                span(&mut set_sil, 8 + dx, 14 + dx, by, hat_mid);
+                span(&mut set_sil, 12 + dx, 14 + dx, by, hat_rim);
+            } else {
+                set_sil(2 + dx, by - 1, hat_mid);
+                span(&mut set_sil, 2 + dx, 14 + dx, by, hat_mid);
+                span(&mut set_sil, 2 + dx, 4 + dx, by, hat_dk);
+                span(&mut set_sil, 11 + dx, 14 + dx, by, hat_rim);
+            }
+            // Warm parchment trailing eye + bright brass monocle leading eye.
+            set_sil(ex0, ey, rgba("#E6DEC8"));
+            set_sil(ex0 + 3, ey, brass_hi);
+            set_sil(ex0 + 3, ey + 1, brass);
+        }
+    }
+
+    // HurtFlash converts every opaque body pixel to crisp white so `Sprite::color` can flash
+    // pure white → crimson over dark robes.
+    if pose == Pose::HurtFlash {
+        let white = rgba("#F8FAFC");
+        for chunk in px.chunks_exact_mut(4) {
+            if chunk[3] == 255 {
+                chunk.copy_from_slice(&white);
+            }
+        }
+    }
+
+    // --- 4. Mandatory 1 px player-colour 4-neighbour rim outline ---
+    let opaque = |buf: &[u8], x: i32, y: i32| {
+        x >= 0 && y >= 0 && x < w && y < h && buf[((y * w + x) * 4 + 3) as usize] == 255
     };
     let snapshot = px.clone();
     for y in 0..h {
@@ -145,53 +663,224 @@ fn wizard_pixels(rim: [u8; 4]) -> Vec<u8> {
     px
 }
 
+/// Builds the `10×1` staff texture: gloved hand at pivot, wood shaft, tarnished brass ferrule.
+fn staff_image() -> Image {
+    let hand = rgba("#262A38");
+    let wood = rgba("#805536");
+    let grain = rgba("#634028");
+    let ferrule = rgba("#B89352");
+    let collar = rgba("#E4C07A");
+    let row = [
+        hand, wood, grain, wood, wood, grain, wood, wood, ferrule, collar,
+    ];
+    let mut px = Vec::with_capacity(10 * 4);
+    for c in row {
+        px.extend_from_slice(&c);
+    }
+    image(10, 1, px)
+}
+
+/// Builds the `5×5` team diamond sigil (`3×3` white diamond inside `1 px #090A0F` ink outline).
+fn pip_image() -> Image {
+    let ink = rgba("#090A0F");
+    let fill = [255, 255, 255, 255];
+    let clear = [0, 0, 0, 0];
+    let mut px = Vec::with_capacity(5 * 5 * 4);
+    for y in 0..5i32 {
+        for x in 0..5i32 {
+            let d = (x - 2).abs() + (y - 2).abs();
+            let c = match d {
+                0..=1 => fill,
+                2 => ink,
+                _ => clear,
+            };
+            px.extend_from_slice(&c);
+        }
+    }
+    image(5, 5, px)
+}
+
+/// Builds the `4×1` dynamic eye-pair overlay (two bright pixels 2 px apart, tinted per state).
+fn eye_pair_image() -> Image {
+    let mut px = vec![0u8; 4 * 4];
+    px[0..4].copy_from_slice(&[255, 255, 255, 255]);
+    px[12..16].copy_from_slice(&[255, 255, 255, 255]);
+    image(4, 1, px)
+}
+
+/// Builds one of Neon's 4 tiny ink-rimmed projectile silhouettes for `(shape, el, frame)`.
+fn projectile_image(shape: ProjectileShape, el: ElementColors, frame: u8) -> Image {
+    let ink = rgba("#090A0F");
+    let clear = [0, 0, 0, 0];
+    let tip = rgb_rgba(el.tip);
+    let ring = rgb_rgba(el.ring);
+    let core = rgb_rgba(el.core);
+
+    match shape {
+        ProjectileShape::Bolt => {
+            // 5×5 high-contrast diamond/orb: hot core, element ring, 1 px ink rim.
+            let mut px = Vec::with_capacity(5 * 5 * 4);
+            for y in 0..5i32 {
+                for x in 0..5i32 {
+                    let (ax, ay) = ((x - 2).abs(), (y - 2).abs());
+                    let c = if ax == 2 && ay == 2 {
+                        clear
+                    } else if ax == 2 || ay == 2 {
+                        ink
+                    } else if ax == 0 && ay == 0 {
+                        core
+                    } else if ax + ay == 1 {
+                        tip
+                    } else {
+                        ring
+                    };
+                    px.extend_from_slice(&c);
+                }
+            }
+            image(5, 5, px)
+        }
+        ProjectileShape::Flask => {
+            // 5×6 tiny apothecary bottle: cork, pale glass neck, glowing 3×3 liquid belly, ink rim.
+            let cork = rgba("#805536");
+            let glass = rgba("#CFEFFA");
+            #[rustfmt::skip]
+            let grid: [[ [u8; 4]; 5 ]; 6] = [
+                [clear, ink,  cork,  ink,  clear],
+                [clear, ink,  glass, ink,  clear],
+                [ink,   ring, core,  ring, ink  ],
+                [ink,   tip,  core,  ring, ink  ],
+                [ink,   ring, ring,  ring, ink  ],
+                [clear, ink,  ink,   ink,  clear],
+            ];
+            let mut px = Vec::with_capacity(5 * 6 * 4);
+            for row in grid {
+                for c in row {
+                    px.extend_from_slice(&c);
+                }
+            }
+            image(5, 6, px)
+        }
+        ProjectileShape::Bomb | ProjectileShape::Canister => {
+            // 6×6 round dark-iron shell with flickering 2 px top fuse spark.
+            let iron_dk = rgba("#2B2E3B");
+            let iron_mid = rgba("#43485C");
+            let iron_hi = rgba("#636A85");
+            let (s0, s1) = if frame.is_multiple_of(2) {
+                (core, tip)
+            } else {
+                (tip, core)
+            };
+            let (win_l, win_r) = if shape == ProjectileShape::Canister {
+                (tip, core)
+            } else {
+                (iron_mid, iron_mid)
+            };
+            #[rustfmt::skip]
+            let grid: [[ [u8; 4]; 6 ]; 6] = [
+                [clear, clear, s0,      s1,      clear,    clear],
+                [clear, ink,   ink,     ink,     ink,      clear],
+                [ink,   iron_dk, iron_hi, iron_mid, iron_dk, ink],
+                [ink,   iron_dk, win_l,   win_r,    iron_dk, ink],
+                [ink,   iron_dk, iron_dk, iron_dk,  iron_dk, ink],
+                [clear, ink,   ink,     ink,     ink,      clear],
+            ];
+            let mut px = Vec::with_capacity(6 * 6 * 4);
+            for row in grid {
+                for c in row {
+                    px.extend_from_slice(&c);
+                }
+            }
+            image(6, 6, px)
+        }
+        ProjectileShape::Saw => {
+            // 7×7 spinning metallic 4-tooth star inside 1 px ink rim.
+            let steel = rgba("#9CA3B8");
+            let edge = rgba("#E6DEC8");
+            let hub = rgba("#FFFFFF");
+            #[rustfmt::skip]
+            let grid: [[ [u8; 4]; 7 ]; 7] = [
+                [clear, clear, ink,   ink,   ink,   clear, clear],
+                [clear, clear, ink,   edge,  ink,   clear, clear],
+                [ink,   ink,   steel, tip,   steel, ink,   ink  ],
+                [ink,   edge,  tip,   hub,   tip,   edge,  ink  ],
+                [ink,   ink,   steel, tip,   steel, ink,   ink  ],
+                [clear, clear, ink,   edge,  ink,   clear, clear],
+                [clear, clear, ink,   ink,   ink,   clear, clear],
+            ];
+            let mut px = Vec::with_capacity(7 * 7 * 4);
+            for row in grid {
+                for c in row {
+                    px.extend_from_slice(&c);
+                }
+            }
+            image(7, 7, px)
+        }
+        ProjectileShape::Mine => {
+            // 5×5 dark brass diamond with pulsing crimson/element centre rune.
+            let brass_dk = rgba("#473923");
+            let brass = rgba("#B89352");
+            let rune = if frame.is_multiple_of(2) {
+                rgba("#C93636")
+            } else {
+                core
+            };
+            #[rustfmt::skip]
+            let grid: [[ [u8; 4]; 5 ]; 5] = [
+                [clear, ink,      ink,   ink,      clear],
+                [ink,   brass_dk, brass, brass_dk, ink  ],
+                [ink,   brass,    rune,  brass,    ink  ],
+                [ink,   brass_dk, brass, brass_dk, ink  ],
+                [clear, ink,      ink,   ink,      clear],
+            ];
+            let mut px = Vec::with_capacity(5 * 5 * 4);
+            for row in grid {
+                for c in row {
+                    px.extend_from_slice(&c);
+                }
+            }
+            image(5, 5, px)
+        }
+    }
+}
+
 fn make_art(mut commands: Commands, data: Res<GameData>, mut images: ResMut<Assets<Image>>) {
     let colors = &data.present.render.player_colors;
     let wizards = colors
         .iter()
-        .map(|c| images.add(image(WIZ_W, WIZ_H, wizard_pixels(rgba(c)))))
+        .enumerate()
+        .map(|(seat, c)| {
+            let rim = rgba(c);
+            let arch = Archetype::from_seat(seat);
+            ALL_POSES.map(|pose| images.add(image(WIZ_W, WIZ_H, wizard_pixels(arch, pose, rim))))
+        })
         .collect();
-    // Staff: 1×9 wood shaft (pivot at the hand), drawn along +x; highlight tone so it reads.
-    let staff = images.add(image(9, 1, rgba("#805536").repeat(9)));
-    let tip = images.add(image(2, 2, [255u8; 4].repeat(4)));
-    let pip = images.add(image(3, 3, [255u8; 4].repeat(9)));
-    // Projectile: white core, hot-yellow ring, dark ink rim.
-    let mut proj = Vec::with_capacity(5 * 5 * 4);
-    for y in 0..5i32 {
-        for x in 0..5i32 {
-            let d = (x - 2).abs().max((y - 2).abs());
-            let corner = (x - 2).abs() == 2 && (y - 2).abs() == 2;
-            proj.extend_from_slice(&match (d, corner) {
-                (_, true) => [0, 0, 0, 0],
-                (0, _) => rgba("#FFFFFF"),
-                (1, _) => rgba("#FFF07A"),
-                _ => rgba("#090A0F"),
-            });
-        }
-    }
-    let projectile = images.add(image(5, 5, proj));
     commands.insert_resource(SpriteArt {
         wizards,
-        staff,
-        tip,
-        pip,
-        projectile,
+        staff: images.add(staff_image()),
+        tip: images.add(image(2, 2, [255u8; 4].repeat(4))),
+        pip: images.add(pip_image()),
+        eye_pair: images.add(eye_pair_image()),
         player_colors: colors
             .iter()
             .map(|c| crate::palette::hex_color(c))
             .collect(),
+        projectiles: BTreeMap::new(),
     });
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_wizards(
     mut commands: Commands,
+    time: Res<Time<Real>>,
+    data: Res<GameData>,
+    clock: Res<SimClock>,
     art: Option<Res<SpriteArt>>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
     mut wizards: Query<(
         Entity,
         &WizardSprite,
+        &mut WizardAnim,
         &mut Transform,
         &mut Sprite,
         &mut Visibility,
@@ -199,65 +888,136 @@ fn sync_wizards(
     )>,
     mut staffs: Query<
         (&mut Transform, &mut Visibility),
-        (With<StaffPivot>, Without<WizardSprite>, Without<StaffTip>),
+        (
+            With<StaffPivot>,
+            Without<WizardSprite>,
+            Without<StaffTip>,
+            Without<TeamPip>,
+            Without<EyeOverlay>,
+        ),
     >,
-    mut tips: Query<&mut Sprite, (With<StaffTip>, Without<WizardSprite>)>,
-    children: Query<&Children, With<StaffPivot>>,
+    mut tips: Query<
+        &mut Sprite,
+        (
+            With<StaffTip>,
+            Without<WizardSprite>,
+            Without<TeamPip>,
+            Without<EyeOverlay>,
+        ),
+    >,
+    mut pips: Query<
+        &mut Transform,
+        (
+            With<TeamPip>,
+            Without<WizardSprite>,
+            Without<StaffPivot>,
+            Without<EyeOverlay>,
+        ),
+    >,
+    mut eyes: Query<
+        (&mut Transform, &mut Sprite, &mut Visibility),
+        (
+            With<EyeOverlay>,
+            Without<WizardSprite>,
+            Without<StaffPivot>,
+            Without<StaffTip>,
+            Without<TeamPip>,
+        ),
+    >,
+    staff_children: Query<&Children, With<StaffPivot>>,
 ) {
     let Some(art) = art else {
         return;
     };
-    let pick = |v: &[Handle<Image>], i: usize| v[i % v.len().max(1)].clone();
+    let frozen = clock.hold > 0.0;
+    let dt = if frozen {
+        0.0
+    } else {
+        time.delta_secs().min(0.05)
+    };
     let color = |i: usize| {
         art.player_colors
             .get(i % art.player_colors.len().max(1))
             .copied()
             .unwrap_or(Color::WHITE)
     };
+    let active = actors.active().map(|w| w.id);
+
     // Spawn missing wizards.
     for w in &actors.wizards {
         if wizards.iter().any(|(_, s, ..)| s.0 == w.id) {
             continue;
         }
         let seat = usize::from(w.seat.map_or(w.team.0, |s| s.0));
+        let frames = &art.wizards[seat % art.wizards.len().max(1)];
         commands
             .spawn((
                 WizardSprite(w.id),
-                Sprite::from_image(pick(&art.wizards, seat)),
+                WizardAnim {
+                    seat,
+                    clock: f32::from(w.id.0) * 0.37,
+                    cast_t: 0.0,
+                    cast_dir: Vec2::X,
+                    hurt_t: 0.0,
+                },
+                Sprite::from_image(frames[Pose::Idle0 as usize].clone()),
                 Transform::from_xyz(0.0, 0.0, Z_WIZARD),
                 Visibility::Visible,
             ))
             .with_children(|p| {
-                // Team pip above the hat.
+                // Diamond team sigil above the hat (5×5 odd×odd → +0.5 aligns to cell grid).
                 p.spawn((
+                    TeamPip,
                     Sprite {
                         image: art.pip.clone(),
                         color: color(usize::from(w.team.0)),
                         ..default()
                     },
-                    Transform::from_xyz(0.0, 14.0, 0.2),
+                    Transform::from_xyz(0.5, 14.5, 0.2),
                 ));
-                // Staff from the hand, rotated by the aim.
+                // Dynamic eye tint overlay (hidden when neutral so base archetype eyes show).
+                p.spawn((
+                    EyeOverlay,
+                    Sprite::from_image(art.eye_pair.clone()),
+                    Transform::from_xyz(1.0, 2.5, 0.15),
+                    Visibility::Hidden,
+                ));
+                // Staff from the gloved hand, rotated by aim (active) or held at rest (inactive).
                 p.spawn((
                     StaffPivot,
-                    Transform::from_xyz(0.0, -2.0, -0.1),
-                    Visibility::Hidden,
+                    Transform::from_xyz(0.0, -2.0, 0.05),
+                    Visibility::Inherited,
                 ))
                 .with_children(|s| {
                     s.spawn((
                         Sprite::from_image(art.staff.clone()),
-                        Transform::from_xyz(4.5, 0.0, 0.0),
+                        Transform::from_xyz(5.0, 0.0, 0.0),
                     ));
                     s.spawn((
                         StaffTip,
                         Sprite::from_image(art.tip.clone()),
-                        Transform::from_xyz(9.0, 0.0, 0.1),
+                        Transform::from_xyz(10.0, 0.0, 0.1),
                     ));
                 });
             });
     }
-    let active = actors.active().map(|w| w.id);
-    for (entity, ws, mut tf, mut sprite, mut vis, kids) in &mut wizards {
+
+    // Collect cast & hurt triggers from this frame's sim events.
+    let mut cast_ids: Vec<WizardId> = Vec::new();
+    let mut hurt_ids: Vec<WizardId> = Vec::new();
+    for e in &clock.frame_events {
+        match *e {
+            SimEvent::Cast { wizard, .. } | SimEvent::SwiftCast { wizard, .. } => {
+                cast_ids.push(wizard);
+            }
+            SimEvent::Damage { wizard, amount, .. } if amount > 0 => {
+                hurt_ids.push(wizard);
+            }
+            _ => {}
+        }
+    }
+
+    for (entity, ws, mut anim, mut tf, mut sprite, mut vis, kids) in &mut wizards {
         let Some(w) = actors.wizards.iter().find(|w| w.id == ws.0) else {
             commands.entity(entity).despawn();
             continue;
@@ -267,35 +1027,196 @@ fn sync_wizards(
         } else {
             Visibility::Hidden
         };
-        // Hitbox centre (8×14) → art centre: the art's feet line up with the hitbox bottom.
-        let feet_y = w.pos.y as f32 + 7.0;
-        let centre = Vec2::new(w.pos.x as f32, feet_y - (WIZ_H as f32 - 1.0) / 2.0);
-        let p = cell_to_world(centre, actors.size);
-        tf.translation = Vec3::new(p.x.round(), p.y.round(), Z_WIZARD);
+        if !w.alive {
+            continue;
+        }
         let is_active = active == Some(w.id);
         let facing_left = if is_active {
             input.aim_dir.x < 0.0
         } else {
             w.facing == Facing::Left
         };
-        sprite.flip_x = facing_left;
-        for kid in kids.iter() {
-            let Ok((mut stf, mut svis)) = staffs.get_mut(kid) else {
-                continue;
-            };
-            *svis = if is_active {
-                Visibility::Inherited
+
+        // Update animation timers.
+        anim.clock += dt;
+        anim.cast_t = (anim.cast_t - dt).max(0.0);
+        anim.hurt_t = (anim.hurt_t - dt).max(0.0);
+        if cast_ids.contains(&w.id) {
+            anim.cast_t = CAST_TOTAL_S;
+            anim.cast_dir = if is_active {
+                input.aim_dir.normalize_or_zero()
+            } else if facing_left {
+                Vec2::new(-0.85, 0.52)
             } else {
-                Visibility::Hidden
+                Vec2::new(0.85, 0.52)
             };
-            stf.rotation = Quat::from_rotation_z(input.aim_dir.to_angle());
-            if let Ok(tip_kids) = children.get(kid) {
-                for t in tip_kids.iter() {
-                    if let Ok(mut tip) = tips.get_mut(t) {
-                        let [r, g, b] = hex(WAND_TIPS[usize::from(input.wand) % 4]);
-                        // Charging brightens the tip.
-                        let k = 1.0 + input.charge().unwrap_or(0.0) * 1.5;
-                        tip.color = Color::srgb_u8(r, g, b).mix(&Color::WHITE, (k - 1.0) / 3.0);
+        }
+        if hurt_ids.contains(&w.id) {
+            anim.hurt_t = HURT_TOTAL_S;
+        }
+
+        // Hitbox centre (8×14) → art centre: the art's feet line up with the hitbox bottom.
+        let feet_y = w.pos.y as f32 + 7.0;
+        let centre = Vec2::new(w.pos.x as f32, feet_y - (WIZ_H as f32 - 1.0) / 2.0);
+        let p = cell_to_world(centre, actors.size);
+        tf.translation = Vec3::new(p.x.round(), p.y.round(), Z_WIZARD);
+        sprite.flip_x = facing_left;
+
+        let charge = if is_active { input.charge() } else { None };
+        let wand_slot = if is_active {
+            input.wand
+        } else {
+            actors.cast_wand[usize::from(w.id.0 % 64)]
+        };
+        let element = actors.wand_element(w, wand_slot, &data.tables);
+
+        // Select pose and hurt flash tint.
+        let (pose, body_tint) = if anim.hurt_t > 0.0 {
+            let elapsed = HURT_TOTAL_S - anim.hurt_t;
+            if elapsed < HURT_FLASH_S * 0.5 {
+                (Pose::HurtFlash, Color::WHITE)
+            } else if elapsed < HURT_FLASH_S {
+                (Pose::HurtFlash, Color::srgb_u8(201, 54, 54))
+            } else {
+                (Pose::Hurt, Color::WHITE)
+            }
+        } else if anim.cast_t > 0.0 {
+            (Pose::Cast, Color::WHITE)
+        } else if w.hovering || (!w.grounded && w.vy < 0) {
+            let f = ((anim.clock / HOVER_FRAME_S) as u32) % 2;
+            (
+                if f == 0 { Pose::Hover0 } else { Pose::Hover1 },
+                Color::WHITE,
+            )
+        } else if w.grounded && w.vx.abs() > WALK_VX_THRESHOLD {
+            let step = ((anim.clock / WALK_FRAME_S) as u32) % 4;
+            let p = match step {
+                0 => Pose::WalkA,
+                1 | 3 => Pose::WalkPass,
+                _ => Pose::WalkB,
+            };
+            (p, Color::WHITE)
+        } else if charge.is_some() {
+            (Pose::Charge, Color::WHITE)
+        } else {
+            let f = ((anim.clock / IDLE_FRAME_S) as u32) % 2;
+            (if f == 0 { Pose::Idle0 } else { Pose::Idle1 }, Color::WHITE)
+        };
+
+        let frames = &art.wizards[anim.seat % art.wizards.len().max(1)];
+        sprite.image = frames[pose as usize].clone();
+        sprite.color = body_tint;
+
+        // Dynamic eye tint priority: Hurt > Charging > Burning > Corroding > neutral (hidden).
+        let arch = Archetype::from_seat(anim.seat);
+        let burning = w.stains[StatusKind::Burning as usize] > 0;
+        let corroding = w.stains[StatusKind::Corroding as usize] > 0;
+        let eye_tint = if anim.hurt_t > 0.0 {
+            let elapsed = HURT_TOTAL_S - anim.hurt_t;
+            Some(if elapsed < HURT_FLASH_S * 0.5 {
+                Color::WHITE
+            } else {
+                Color::srgb_u8(201, 54, 54)
+            })
+        } else if let Some(ch) = charge {
+            let pulse = 0.5 + 0.5 * (anim.clock * 14.0).sin();
+            Some(
+                element
+                    .tip_color()
+                    .mix(&Color::WHITE, (ch * 0.65 + pulse * 0.25).clamp(0.0, 1.0)),
+            )
+        } else if burning {
+            let f = ((anim.clock * 12.0) as u32) % 2;
+            Some(if f == 0 {
+                Color::srgb_u8(255, 106, 26)
+            } else {
+                Color::srgb_u8(255, 208, 89)
+            })
+        } else if corroding {
+            Some(Color::srgb_u8(128, 255, 51))
+        } else {
+            None
+        };
+
+        // Update children: team pip, eye overlay, staff + glowing tip.
+        let (ex0, ey) = eye_coords(arch, pose);
+        // 4×1 overlay spans image px `[ex0+1 ..= ex0+4]`, centred at `ex0 + 3.0 - 9.0`.
+        let eye_x = (ex0 as f32 + 3.0) - (WIZ_W as f32 / 2.0);
+        let eye_y = (WIZ_H as f32 / 2.0) - (ey as f32 + 1.5);
+        for kid in kids.iter() {
+            if let Ok(mut pip_tf) = pips.get_mut(kid) {
+                let bob = if is_active {
+                    (anim.clock * 5.0).sin().round()
+                } else {
+                    0.0
+                };
+                pip_tf.translation = Vec3::new(0.5, 14.5 + bob, 0.2);
+                continue;
+            }
+            if let Ok((mut etf, mut espr, mut evis)) = eyes.get_mut(kid) {
+                match eye_tint {
+                    Some(c) => {
+                        espr.color = c;
+                        etf.translation =
+                            Vec3::new(if facing_left { -eye_x } else { eye_x }, eye_y, 0.15);
+                        *evis = Visibility::Inherited;
+                    }
+                    None => *evis = Visibility::Hidden,
+                }
+                continue;
+            }
+            if let Ok((mut stf, mut svis)) = staffs.get_mut(kid) {
+                *svis = Visibility::Inherited;
+                let base_offset = Vec2::new(if facing_left { -1.0 } else { 1.0 }, -2.0);
+                // Cast punch (+2 px along cast_dir during the 70 ms punch, easing back in settle).
+                let punch = if anim.cast_t > 0.0 {
+                    let elapsed = CAST_TOTAL_S - anim.cast_t;
+                    let k = if elapsed < CAST_PUNCH_S {
+                        1.0
+                    } else {
+                        (1.0 - (elapsed - CAST_PUNCH_S) / (CAST_TOTAL_S - CAST_PUNCH_S))
+                            .clamp(0.0, 1.0)
+                    };
+                    (anim.cast_dir * 2.0 * k).round()
+                } else {
+                    Vec2::ZERO
+                };
+                // Subtle ±1 px jitter above 75% charge.
+                let jitter = if let Some(ch) = charge
+                    && ch > 0.75
+                {
+                    let jx = if ((anim.clock * 40.0) as u32).is_multiple_of(2) {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    Vec2::new(jx, 0.0)
+                } else {
+                    Vec2::ZERO
+                };
+                let angle = if is_active {
+                    input.aim_dir.to_angle()
+                } else if facing_left {
+                    (-145.0f32).to_radians()
+                } else {
+                    (-35.0f32).to_radians()
+                };
+                let pos = base_offset + punch + jitter;
+                stf.translation = Vec3::new(pos.x, pos.y, 0.05);
+                stf.rotation = Quat::from_rotation_z(angle);
+
+                if let Ok(tip_kids) = staff_children.get(kid) {
+                    for t in tip_kids.iter() {
+                        if let Ok(mut tip) = tips.get_mut(t) {
+                            let base = element.tip_color();
+                            tip.color = if is_active {
+                                let ch = charge.unwrap_or(0.0);
+                                base.mix(&Color::WHITE, ch * 0.55)
+                            } else {
+                                // Resting staff tip dimmed to ~45% brightness (no point light).
+                                base.mix(&Color::srgb_u8(15, 17, 26), 0.55)
+                            };
+                        }
                     }
                 }
             }
@@ -303,31 +1224,134 @@ fn sync_wizards(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_projectiles(
     mut commands: Commands,
-    art: Option<Res<SpriteArt>>,
+    time: Res<Time<Real>>,
+    data: Res<GameData>,
+    clock: Res<SimClock>,
+    art: Option<ResMut<SpriteArt>>,
+    mut images: ResMut<Assets<Image>>,
     actors: Res<Actors>,
-    mut sprites: Query<(Entity, &ProjectileSprite, &mut Transform)>,
+    mut sprites: Query<(Entity, &mut ProjectileSprite, &mut Sprite, &mut Transform)>,
 ) {
-    let Some(art) = art else {
+    let Some(mut art) = art else {
         return;
     };
+    let dt = if clock.hold > 0.0 {
+        0.0
+    } else {
+        time.delta_secs().min(0.05)
+    };
+    let mut handle_for = |shape: ProjectileShape, el: ElementColors, frame: u8| -> Handle<Image> {
+        let key = (shape, el, frame);
+        if let Some(h) = art.projectiles.get(&key) {
+            return h.clone();
+        }
+        let h = images.add(projectile_image(shape, el, frame));
+        art.projectiles.insert(key, h.clone());
+        h
+    };
     for b in &actors.bodies {
-        if !sprites.iter().any(|(_, s, _)| s.0 == b.id) {
+        if !sprites.iter().any(|(_, s, ..)| s.id == b.id) {
+            let (el, shape) = actors.body_style(b, &data.tables);
+            let img = handle_for(shape, el, 0);
             commands.spawn((
-                ProjectileSprite(b.id),
-                Sprite::from_image(art.projectile.clone()),
+                ProjectileSprite { id: b.id, age: 0.0 },
+                Sprite::from_image(img),
                 Transform::from_xyz(0.0, 0.0, Z_PROJECTILE),
             ));
         }
     }
-    for (e, ps, mut tf) in &mut sprites {
-        match actors.bodies.iter().find(|b| b.id == ps.0) {
+    for (e, mut ps, mut spr, mut tf) in &mut sprites {
+        match actors.bodies.iter().find(|b| b.id == ps.id) {
             Some(b) => {
+                ps.age += dt;
+                let (el, shape) = actors.body_style(b, &data.tables);
+                let frame = match shape {
+                    ProjectileShape::Bomb | ProjectileShape::Canister => {
+                        ((ps.age * 12.0) as u32 % 2) as u8
+                    }
+                    ProjectileShape::Mine => ((ps.age * 4.0) as u32 % 2) as u8,
+                    _ => 0,
+                };
+                spr.image = handle_for(shape, el, frame);
                 let p = cell_to_world(Vec2::new(b.pos.x as f32, b.pos.y as f32), actors.size);
-                tf.translation = Vec3::new(p.x.round(), p.y.round(), Z_PROJECTILE);
+                // Align odd-dimensioned sprites onto integer cell boundaries (cell-res target).
+                let (ox, oy) = match shape {
+                    ProjectileShape::Bolt | ProjectileShape::Saw | ProjectileShape::Mine => {
+                        (0.5, 0.5)
+                    }
+                    ProjectileShape::Flask => (0.5, 0.0),
+                    ProjectileShape::Bomb | ProjectileShape::Canister => (0.0, 0.0),
+                };
+                tf.translation = Vec3::new(p.x.round() + ox, p.y.round() + oy, Z_PROJECTILE);
+                if shape == ProjectileShape::Saw {
+                    tf.rotation = Quat::from_rotation_z(-ps.age * 16.0);
+                } else {
+                    tf.rotation = Quat::IDENTITY;
+                }
             }
             None => commands.entity(e).despawn(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_archetypes_and_poses_render_valid_rim_outlined_sprites() {
+        let rim = rgba("#46E0D8");
+        for seat in 0..4 {
+            let arch = Archetype::from_seat(seat);
+            for pose in ALL_POSES {
+                let px = wizard_pixels(arch, pose, rim);
+                assert_eq!(px.len(), (WIZ_W * WIZ_H * 4) as usize);
+                let rim_count = px.chunks_exact(4).filter(|c| *c == rim).count();
+                assert!(
+                    rim_count >= 30,
+                    "seat {seat} pose {pose:?} has too few rim pixels ({rim_count})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn archetypes_have_distinct_silhouettes() {
+        let rim = rgba("#46E0D8");
+        let imgs: Vec<Vec<u8>> = (0..4)
+            .map(|s| wizard_pixels(Archetype::from_seat(s), Pose::Idle0, rim))
+            .collect();
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                assert_ne!(imgs[i], imgs[j], "archetypes {i} and {j} must differ");
+            }
+        }
+    }
+
+    #[test]
+    fn projectile_silhouettes_all_carry_ink_rim() {
+        let ink = rgba("#090A0F");
+        let el = ElementColors::from_hex("#80FF33", "#6CE026", "#C7FF66");
+        for shape in [
+            ProjectileShape::Bolt,
+            ProjectileShape::Flask,
+            ProjectileShape::Bomb,
+            ProjectileShape::Canister,
+            ProjectileShape::Saw,
+            ProjectileShape::Mine,
+        ] {
+            for frame in 0..2 {
+                let img = projectile_image(shape, el, frame);
+                let data = img.data.as_ref().expect("image bytes");
+                let ink_px = data.chunks_exact(4).filter(|c| *c == ink).count();
+                assert!(
+                    ink_px >= 10,
+                    "shape {shape:?} frame {frame} missing ink rim ({ink_px})"
+                );
+            }
         }
     }
 }

@@ -1,0 +1,403 @@
+//! Element colour derivation and projectile silhouette classification (Neon V1 spec).
+//!
+//! Pure presentation logic: inspects compiled [`sim::Tables`] and a seat's [`sim::Spellbook`] to
+//! choose high-contrast occult-noir colours for wand tips, point lights, cast bursts, trails and
+//! projectiles. Never feeds back into the sim.
+
+use bevy::prelude::Color;
+use sim::tables::{Behaviour, DeliveryKind, ModuleKind, ModuleProps};
+use sim::{ModuleRef, Spellbook, Tables};
+
+use crate::palette::hex;
+
+/// High-contrast occult-noir colour triad for an element (Neon V1 palette).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ElementColors {
+    /// Wand tip, point light, cast spark burst and trail particle tint.
+    pub tip: [u8; 3],
+    /// Projectile ring / liquid body / fuse tint.
+    pub ring: [u8; 3],
+    /// Projectile hot core / highlight tint.
+    pub core: [u8; 3],
+}
+
+impl ElementColors {
+    pub fn from_hex(tip: &str, ring: &str, core: &str) -> Self {
+        Self {
+            tip: hex(tip),
+            ring: hex(ring),
+            core: hex(core),
+        }
+    }
+
+    pub fn tip_color(self) -> Color {
+        Color::srgb_u8(self.tip[0], self.tip[1], self.tip[2])
+    }
+}
+
+/// Tiny ink-rimmed projectile silhouette (Neon V1 spec).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ProjectileShape {
+    /// 5×5 diamond/orb (`spark_bolt`, `material_brush`, fallback).
+    Bolt,
+    /// 5×6 apothecary bottle with cork, glass neck and glowing liquid belly (`flask`).
+    Flask,
+    /// 6×6 round dark-iron shell with flickering 2 px top fuse spark (`lobbed_bomb`).
+    Bomb,
+    /// 6×6 dark-iron canister with element window and flickering fuse spark (`canister`).
+    Canister,
+    /// 7×7 spinning metallic 4-tooth star (`ricochet_saw`).
+    Saw,
+    /// 5×5 dark brass diamond with pulsing centre rune (`rune_mine`).
+    Mine,
+}
+
+fn c_fire() -> ElementColors {
+    ElementColors::from_hex("#FF8C24", "#FF771A", "#FFF07A")
+}
+fn c_electric() -> ElementColors {
+    ElementColors::from_hex("#7DF2FF", "#2EA8FF", "#FFFFFF")
+}
+fn c_acid() -> ElementColors {
+    ElementColors::from_hex("#80FF33", "#6CE026", "#C7FF66")
+}
+fn c_oil() -> ElementColors {
+    // Iridescent petrol-violet so it pops against the occult-noir backdrop.
+    ElementColors::from_hex("#A66BFF", "#7B3FE4", "#E3C2FF")
+}
+fn c_water() -> ElementColors {
+    ElementColors::from_hex("#5BA4CF", "#285D8A", "#CFEFFA")
+}
+fn c_ice() -> ElementColors {
+    ElementColors::from_hex("#8CC2DC", "#6ED4F5", "#F2F7FC")
+}
+fn c_brimstone() -> ElementColors {
+    ElementColors::from_hex("#F5DF4D", "#E8D438", "#FFFAD1")
+}
+fn c_gunpowder() -> ElementColors {
+    ElementColors::from_hex("#F0A53A", "#C96A1B", "#FFF07A")
+}
+fn c_slime() -> ElementColors {
+    ElementColors::from_hex("#7BE048", "#649E3C", "#D49BFF")
+}
+fn c_arcane() -> ElementColors {
+    ElementColors::from_hex("#46E0D8", "#46E0D8", "#F0B8FF")
+}
+fn c_hexooze() -> ElementColors {
+    ElementColors::from_hex("#F542B3", "#C93898", "#FFC2EA")
+}
+fn c_toxic() -> ElementColors {
+    ElementColors::from_hex("#5EDB4F", "#43943E", "#C2FFA8")
+}
+fn c_crystal() -> ElementColors {
+    ElementColors::from_hex("#D99BFF", "#BA8CE0", "#FFFFFF")
+}
+fn c_earth_brass() -> ElementColors {
+    ElementColors::from_hex("#E4C07A", "#B89352", "#FFF3D1")
+}
+fn c_generic_bolt() -> ElementColors {
+    ElementColors::from_hex("#E4C07A", "#B89352", "#FFF8DC")
+}
+fn c_saw() -> ElementColors {
+    ElementColors::from_hex("#E4C07A", "#9CA3B8", "#FFFFFF")
+}
+fn c_shroom() -> ElementColors {
+    ElementColors::from_hex("#4AE3C6", "#369188", "#D658A4")
+}
+
+/// Element colours for a material by name (Neon V1 palette).
+pub fn material_colors(name: &str) -> ElementColors {
+    match name {
+        "Fire" | "Ember" | "Lava" => c_fire(),
+        "Electricity" => c_electric(),
+        "Acid" => c_acid(),
+        "Oil" | "OilVapor" => c_oil(),
+        "Water" | "Steam" => c_water(),
+        "Ice" | "Snow" => c_ice(),
+        "Brimstone" => c_brimstone(),
+        "Gunpowder" => c_gunpowder(),
+        "Slime" => c_slime(),
+        "ArcaneFlux" => c_arcane(),
+        "HexOoze" => c_hexooze(),
+        "ToxicGas" => c_toxic(),
+        "Crystal" => c_crystal(),
+        "BouncyShroom" => c_shroom(),
+        "Wood" | "Stone" | "Dirt" | "Sand" | "Metal" | "Bedrock" | "Ash" | "Smoke" => {
+            c_earth_brass()
+        }
+        _ => c_arcane(),
+    }
+}
+
+/// Fallback element colours for a delivery module without an explicit material/element.
+pub fn module_fallback_colors(m: &ModuleProps) -> ElementColors {
+    match m.kind {
+        ModuleKind::Delivery(DeliveryKind::Arc) => c_electric(),
+        ModuleKind::Delivery(DeliveryKind::Lob) => c_gunpowder(),
+        ModuleKind::Delivery(DeliveryKind::Saw) => c_saw(),
+        ModuleKind::Delivery(DeliveryKind::Drill) => c_earth_brass(),
+        ModuleKind::Delivery(DeliveryKind::Bolt | DeliveryKind::Mine) => c_generic_bolt(),
+        ModuleKind::Delivery(DeliveryKind::Flask | DeliveryKind::Brush) => c_arcane(),
+        _ => c_generic_bolt(),
+    }
+}
+
+/// Projectile silhouette for a delivery module index.
+pub fn shape_for_module(tables: &Tables, module: u8) -> ProjectileShape {
+    let Some(m) = tables.modules.get(usize::from(module)) else {
+        return ProjectileShape::Bolt;
+    };
+    match m.kind {
+        ModuleKind::Delivery(DeliveryKind::Flask) => ProjectileShape::Flask,
+        ModuleKind::Delivery(DeliveryKind::Lob) => {
+            if m.id == "canister" {
+                ProjectileShape::Canister
+            } else {
+                ProjectileShape::Bomb
+            }
+        }
+        ModuleKind::Delivery(DeliveryKind::Saw) => ProjectileShape::Saw,
+        ModuleKind::Delivery(DeliveryKind::Mine) => ProjectileShape::Mine,
+        _ => ProjectileShape::Bolt,
+    }
+}
+
+/// Splits a wand's slot list into cast stages separated by `Trigger` modules.
+fn stages<'a>(tables: &Tables, slots: &'a [ModuleRef]) -> Vec<&'a [ModuleRef]> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, r) in slots.iter().enumerate() {
+        if tables
+            .modules
+            .get(usize::from(r.module))
+            .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+        {
+            if i > start {
+                out.push(&slots[start..i]);
+            }
+            start = i + 1;
+        }
+    }
+    if start < slots.len() {
+        out.push(&slots[start..]);
+    }
+    out
+}
+
+/// Finds the delivery slot in a stage, if any.
+fn stage_delivery<'a>(tables: &'a Tables, stage: &[ModuleRef]) -> Option<(u8, &'a ModuleProps)> {
+    stage.iter().find_map(|r| {
+        let m = tables.modules.get(usize::from(r.module))?;
+        matches!(m.kind, ModuleKind::Delivery(_)).then_some((r.module, m))
+    })
+}
+
+/// Priority 1 & 2: explicit element on a stage (bound material on delivery/modifier, or explicit
+/// elemental delivery/modifier like `lightning_arc`, `cryo`, `lobbed_bomb`). Returns `None` for
+/// inert/generic roots (`canister`, plain `spark_bolt`, etc.) so callers can inherit child stages.
+fn stage_explicit_colors(tables: &Tables, stage: &[ModuleRef]) -> Option<ElementColors> {
+    // Priority 1: bound material on Delivery first, then Modifier (e.g. material_trail).
+    for want_delivery in [true, false] {
+        for r in stage {
+            let Some(m) = tables.modules.get(usize::from(r.module)) else {
+                continue;
+            };
+            let is_delivery = matches!(m.kind, ModuleKind::Delivery(_));
+            if is_delivery != want_delivery {
+                continue;
+            }
+            if let Some(mat) = r.material
+                && let Some(props) = tables.materials.get(usize::from(mat.0))
+            {
+                return Some(material_colors(&props.name));
+            }
+        }
+    }
+    // Priority 2: explicit elemental Delivery or Modifier.
+    for r in stage {
+        let Some(m) = tables.modules.get(usize::from(r.module)) else {
+            continue;
+        };
+        if matches!(m.kind, ModuleKind::Delivery(DeliveryKind::Arc)) {
+            return Some(c_electric());
+        }
+        if m.behaviours.contains(&Behaviour::Cryo) {
+            return Some(c_ice());
+        }
+        if matches!(m.kind, ModuleKind::Delivery(DeliveryKind::Lob))
+            && (m.id == "lobbed_bomb" || m.stats.blast.is_some())
+        {
+            return Some(c_gunpowder());
+        }
+    }
+    None
+}
+
+/// Resolves the element colours of one stage, falling back to its delivery's generic colour.
+fn resolve_stage(tables: &Tables, stage: &[ModuleRef]) -> ElementColors {
+    if let Some(c) = stage_explicit_colors(tables, stage) {
+        return c;
+    }
+    if let Some((_, m)) = stage_delivery(tables, stage) {
+        return module_fallback_colors(m);
+    }
+    c_generic_bolt()
+}
+
+/// Resolves the wand's element colours following Neon's priority order:
+/// 1. Bound material on root Delivery or Modifier.
+/// 2. Explicit elemental Delivery/Modifier (`lightning_arc`, `cryo`, `lobbed_bomb`).
+/// 3. Inert/generic root (`canister`, plain `spark_bolt`) followed by a Trigger → first child stage.
+/// 4. Root delivery's generic fallback colour.
+pub fn wand_element(tables: &Tables, book: &Spellbook, wand: u8) -> ElementColors {
+    let slots = &book.wands[usize::from(wand % 4)].0;
+    let st = stages(tables, slots);
+    let Some(root) = st.first() else {
+        return c_generic_bolt();
+    };
+    if let Some(c) = stage_explicit_colors(tables, root) {
+        return c;
+    }
+    // Priority 3: inherit first child stage's element (explicit first, then fallback).
+    for child in st.iter().skip(1) {
+        if let Some(c) = stage_explicit_colors(tables, child) {
+            return c;
+        }
+    }
+    if let Some(child) = st.get(1) {
+        return resolve_stage(tables, child);
+    }
+    resolve_stage(tables, root)
+}
+
+/// Resolves the element colours for a spawned projectile body of `module` from `book.wands[wand]`.
+/// `occurrence` distinguishes repeated deliveries of the same module across trigger stages (e.g.
+/// *Volatile Gel* `[flask(Slime), on_impact, flask(ArcaneFlux)]`).
+pub fn body_element(
+    tables: &Tables,
+    book: &Spellbook,
+    wand: u8,
+    module: u8,
+    occurrence: usize,
+) -> ElementColors {
+    let slots = &book.wands[usize::from(wand % 4)].0;
+    let st = stages(tables, slots);
+    let matching: Vec<(usize, &[ModuleRef])> = st
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| stage_delivery(tables, s).is_some_and(|(id, _)| id == module))
+        .map(|(i, s)| (i, *s))
+        .collect();
+    if let Some(&(stage_idx, stage)) = matching.get(occurrence).or_else(|| matching.last()) {
+        if stage_idx == 0 {
+            // Root projectile uses the wand-level inheritance for inert carriers like `canister`
+            // or plain `spark_bolt` carrying a child trigger payload.
+            if let Some(c) = stage_explicit_colors(tables, stage) {
+                return c;
+            }
+            for child in st.iter().skip(1) {
+                if let Some(c) = stage_explicit_colors(tables, child) {
+                    return c;
+                }
+            }
+            return resolve_stage(tables, stage);
+        }
+        return resolve_stage(tables, stage);
+    }
+    if let Some(m) = tables.modules.get(usize::from(module)) {
+        return module_fallback_colors(m);
+    }
+    wand_element(tables, book, wand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shipped() -> (Tables, Vec<Spellbook>) {
+        let files = content::builtin::files();
+        let set = content::load(&files).expect("load");
+        let tables = content::compile(&set).expect("compile");
+        let books = content::spellbooks(&set, &tables).expect("spellbooks");
+        (tables, books)
+    }
+
+    fn mod_id(tables: &Tables, id: &str) -> u8 {
+        tables.modules.iter().position(|m| m.id == id).expect(id) as u8
+    }
+
+    #[test]
+    fn shipped_spellbooks_resolve_to_expected_elements() {
+        let (t, books) = shipped();
+        let by_name = |name: &str| books.iter().find(|b| b.name == name).expect(name);
+
+        // Ignis
+        let ignis = by_name("Ignis");
+        assert_eq!(wand_element(&t, ignis, 0), c_fire(), "Ember Dart");
+        assert_eq!(wand_element(&t, ignis, 1), c_oil(), "Oil Pitcher");
+        assert_eq!(
+            wand_element(&t, ignis, 2),
+            c_gunpowder(),
+            "Brimstone Mortar"
+        );
+        assert_eq!(wand_element(&t, ignis, 3), c_oil(), "Napalm Brush");
+
+        // Brimstone Mortar child flask bursts in Brimstone yellow, root bomb in Bomb amber.
+        assert_eq!(
+            body_element(&t, ignis, 2, mod_id(&t, "lobbed_bomb"), 0),
+            c_gunpowder()
+        );
+        assert_eq!(
+            body_element(&t, ignis, 2, mod_id(&t, "flask"), 0),
+            c_brimstone()
+        );
+
+        // Vial
+        let vial = by_name("Vial");
+        assert_eq!(wand_element(&t, vial, 0), c_acid(), "Floor-Eater");
+        assert_eq!(wand_element(&t, vial, 1), c_toxic(), "Miasma Canister");
+        assert_eq!(wand_element(&t, vial, 2), c_slime(), "Volatile Gel");
+        assert_eq!(wand_element(&t, vial, 3), c_generic_bolt(), "Pilot Light");
+
+        // Volatile Gel: stage 0 is Slime, triggered stage 1 is ArcaneFlux.
+        let flask = mod_id(&t, "flask");
+        assert_eq!(body_element(&t, vial, 2, flask, 0), c_slime());
+        assert_eq!(body_element(&t, vial, 2, flask, 1), c_arcane());
+
+        // Volta
+        let volta = by_name("Volta");
+        assert_eq!(wand_element(&t, volta, 0), c_water(), "Rainmaker");
+        assert_eq!(wand_element(&t, volta, 1), c_electric(), "Chain Bolt");
+        assert_eq!(wand_element(&t, volta, 2), c_ice(), "Frost Prism");
+        assert_eq!(wand_element(&t, volta, 3), c_water(), "Thunderhead");
+    }
+
+    #[test]
+    fn projectile_shapes_match_delivery_modules() {
+        let (t, _) = shipped();
+        assert_eq!(
+            shape_for_module(&t, mod_id(&t, "spark_bolt")),
+            ProjectileShape::Bolt
+        );
+        assert_eq!(
+            shape_for_module(&t, mod_id(&t, "flask")),
+            ProjectileShape::Flask
+        );
+        assert_eq!(
+            shape_for_module(&t, mod_id(&t, "lobbed_bomb")),
+            ProjectileShape::Bomb
+        );
+        assert_eq!(
+            shape_for_module(&t, mod_id(&t, "canister")),
+            ProjectileShape::Canister
+        );
+        assert_eq!(
+            shape_for_module(&t, mod_id(&t, "ricochet_saw")),
+            ProjectileShape::Saw
+        );
+        assert_eq!(
+            shape_for_module(&t, mod_id(&t, "rune_mine")),
+            ProjectileShape::Mine
+        );
+    }
+}
