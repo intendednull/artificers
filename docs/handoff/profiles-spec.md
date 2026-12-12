@@ -105,6 +105,15 @@ from the Community Gallery, so gallery downloads and remix credits never need a 
 `None`, validates it on read like any untrusted field (author: 1–16 chars, no control characters), keeps it
 unchanged through merge, export and import, and treats it as part of the item's content for change detection.
 
+- `gallery_id` is the gallery's content address (SHA-256) of the published item this one was downloaded
+  from. Editing the item keeps it, and it then reads as "remixed from". It names one parent, not a chain.
+- `author` is a copy of the publisher's display name at download time, kept only so the credit shows
+  offline. It is display text and nothing else: a file edit can forge it, so the relay never reads it.
+  When a remix is published the relay takes the credit from its own index entry for `gallery_id`.
+- A conflict copy (§4) carries the same `provenance` as the item it was copied from. A tombstone carries `None`.
+- A `provenance` that fails validation is cleared to `None` and the item is kept (listed in the
+  `ImportReport`): a bad credit string must not cost the player the creation.
+
 **Canonical encoding:** `fields` sorted by `key`, `items` by `id`, `stats` and `feats` by id, no
 duplicate keys or ids. Equal profiles therefore encode to equal bytes, which sync relies on.
 
@@ -171,7 +180,8 @@ Order of checks, each before the next allocates anything:
 2. `postcard` decode of the body with **no trailing bytes**.
 3. Counts against §1; canonical order; no duplicate ids or keys.
 4. Per entry: lengths against §1; `name` and display name length and no control characters;
-   `deleted ⇒ bytes.is_empty()`; `updated` later than `now + 24 h` is clamped to `now` (a device
+   `deleted ⇒ bytes.is_empty() && provenance.is_none()`; `provenance.author` length and no control
+   characters (on failure only the `provenance` is cleared, §2.2); `updated` later than `now + 24 h` is clamped to `now` (a device
    with a wrong clock must not win every merge forever).
 5. Per live item, the validator it already has: `proto::decode::<sim::Spellbook>` then
    `validate_spellbook`; `SkinDoc::from_bytes`; `LevelDoc::from_bytes`. Known fields are parsed
@@ -203,7 +213,7 @@ pub struct Base { pub items: BTreeMap<[u8; 16], u64>, pub fields: BTreeMap<u16, 
 ```
 
 `Base` is what both sides agreed on at the last successful sync with that remote: a hash per item
-(`xxh3_64` over kind, name, deleted and bytes), a hash per field and the stat values. It is `None`
+(`xxh3_64` over kind, name, deleted, provenance and bytes), a hash per field and the stat values. It is `None`
 for a file import and for a first link.
 
 **Items**, by id:
@@ -220,7 +230,7 @@ for a file import and for a first link.
 
 Then, over the merged set:
 
-- **Duplicates:** two live items of the same kind with identical bytes and name but different ids
+- **Duplicates:** two live items of the same kind with identical bytes, name and `provenance` but different ids
   collapse: the smaller id survives and the other becomes a tombstone. (Two devices that made the
   same conflict copy converge this way.)
 - **Slots:** if several live items of one kind claim the same slot, the latest `updated` keeps it
