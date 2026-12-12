@@ -21,6 +21,13 @@ PM-maintained. Newest state at the top of each section.
     - M1 and C4 share **one** SIM_VERSION bump, 10→11, with one corpus re-record.
     - **U1, player identity:** lobby colour and name carried into the match, "(You)", a `▼ YOU` marker with a
       ring pulse, a glow under the caster, an unmistakable YOUR TURN versus a muted enemy turn.
+  - **PI1-A spawned 2026-12-12 03:54 (Gemini Neon high; spec plus rulings plus decisions in
+    `docs/handoff/playtest-iter-1.md`):**
+    - **M1** `5f182e1a-5dbe-43e3-8f55-09b1ebc79eac` (`../spellpaint-m1`, `m1-cooldowns`, target on /home);
+    - **C4** `31eab034-9281-4e2b-a998-895705fffc1c` (`../spellpaint-c4`, `c4-chain-reactions`, target on /home);
+    - **U1** `26e2ed91-1426-4313-9252-122cbaad9ce4` (`../spellpaint-p1`, `u1-player-identity`).
+    Merge M1 and C4 back to back (shared SIM 11, PROTO 3), with no deploy between them, then re-record the
+    corpus once.
   - **Wave PI1-B, after A lands:** **U2, UI simplification pass**: a play-first title screen, lobby
     `Match Rules ▸` collapsed by default, a single HUD pill, a clean wand dock; Suites A–F updated; Neon
     visual GO. No feature is cut.
