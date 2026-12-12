@@ -45,7 +45,10 @@ PM-maintained. Newest state at the top of each section.
      Units: **Share-1** (with/after Prof-1) bundle + import + inline links + file fallback + `modal.share_import` +
      library browser (Default + Mine); **Share-2** (after Prof-1, PROTO 5) lobby "shelf" catalogs + on-demand
      fetch in `RoomCore`, Party source, device-local auto-share toggles; **Share-3** (with Prof-2 + its security
-     review) `/api/share` on Tigris, short links (unlisted, 90-day expiry: lead to confirm), takedown. PM
+     review) `/api/share` on Tigris, short links (unlisted 128-bit `#s=` ids, no listing endpoint, 90-day expiry, `RELAY_SHARE_ENABLED=0` kill
+     switch, `share rm <id>` deny list: **lead accepted**), takedown. **Order (lead):** SB-0..SB-4 → Prof-1 +
+     Share-1 → Prof-2 + Share-3 (critical security review) → Share-2 (PROTO 5) → Map Sizes → Workshop UX →
+     Community Gallery (critical security review). PM
      decisions: `BUNDLE` flag reserved in format 1; format code lives in `content::profile` (relay will depend on
      `content` from Share-3).
   4. **Map Sizes** (S 512×288, M 768×432, L 1024×576; Neon + Fable study): **Map-0** plumbing and S/M/L benchmarks
