@@ -896,8 +896,11 @@ pub fn crawl(seed: u64, steps: u32) -> CrawlReport {
                 ));
             }
         }
-        // UI-5 bookkeeping (clicks only: retyping the same text is a legitimate no-op).
-        if let UiAction::Click(id) = &action {
+        // UI-5 bookkeeping (clicks only: retyping the same text is a legitimate no-op, and so is
+        // clicking the tab, tool or option that is already selected).
+        if let UiAction::Click(id) = &action
+            && !before.nodes.get(id).is_some_and(|n| n.selected)
+        {
             let changed = after != before || shell.effects.len() != n_effects;
             let e = effect.entry(id.clone()).or_default();
             e.0 += 1;
