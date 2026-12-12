@@ -248,6 +248,10 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     display name on p2p_join, external STUN and Firefox test, relay-assisted signaling.
   - **INTEGRATION 2 IS FULLY MERGED.** Neon visual GO on P2P (2026-12-11): both creative deploy conditions
     are cleared. Backlog nit: the P2P guest top bar shows a synthetic room code `P2PH05`; it should show `P2P GUEST`.
+  - **Early `stage-deploy.sh --smoke` on 4b6f01a: ok** (build output on /home). Relay 2.1 MB static-pie; wasm 26 MB,
+    4.6 MB brotli; image 54.6 MB (14 MB compressed); /healthz 200; wasm served br + immutable caching; two
+    WsNative clients play through the container (15 turns, hashes agree); idle 756 KiB, 0.03 % CPU, 3 pids.
+    Re-run after P5.
   - **P5 polish running** (Gemini Neon medium, `eeeb6137-8be7-4f61-8df8-094faff91b55`, `../spellpaint-p1`,
     `p5-polish`): Neon's I2a nits (list above).
   - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
