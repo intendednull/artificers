@@ -409,11 +409,14 @@ impl Tables {
                 damage: 6,
                 impulse: 2 * FX_ONE,
                 debris: None,
+                ignite_pct: 0,
+                halo_spawn: None,
             }],
             flags: FlagRules {
                 burning_as: FIRE,
                 charged_as: ELECTRICITY,
                 charge_ticks: 20,
+                chain_blast: None,
             },
             ..base
         }

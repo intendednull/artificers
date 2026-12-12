@@ -33,6 +33,8 @@ fn tables() -> Arc<Tables> {
         damage: 12,
         impulse: 4 * FX_ONE,
         debris: None,
+        ignite_pct: 0,
+        halo_spawn: None,
     });
     t.modules.push(ModuleProps {
         id: "lobbed_bomb".into(),

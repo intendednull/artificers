@@ -52,7 +52,7 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
         return Err(c.errors);
     }
     let sfx_classes = c.sfx(set);
-    let blasts = c.blasts(set);
+    let blasts = c.blasts(set, &materials);
     let reactions = c.reactions(set, &materials);
     let statuses = c.statuses(set);
     let modules = c.modules(set);
@@ -464,6 +464,10 @@ impl Ctx {
     fn flags(&mut self, set: &ContentSet) -> FlagRules {
         const F: &str = "flags.ron";
         let f = &set.flags;
+        let chain_blast = f
+            .chain_blast
+            .as_deref()
+            .and_then(|b| self.blast(F, "chain_blast", b));
         FlagRules {
             burning_as: self
                 .mat(F, "burning_as", &f.burning_as)
@@ -472,6 +476,7 @@ impl Ctx {
                 .mat(F, "charged_as", &f.charged_as)
                 .unwrap_or(MatId::AIR),
             charge_ticks: f.charge_ticks,
+            chain_blast,
         }
     }
 
@@ -494,7 +499,7 @@ impl Ctx {
         set.sfx_classes.clone()
     }
 
-    fn blasts(&mut self, set: &ContentSet) -> Vec<BlastProps> {
+    fn blasts(&mut self, set: &ContentSet, mats: &[MatProps]) -> Vec<BlastProps> {
         const F: &str = "blasts.ron";
         if set.blasts.len() > 256 {
             self.invalid(F, "blasts", "at most 256 blasts");
@@ -509,6 +514,24 @@ impl Ctx {
                 0
             });
             let debris = b.debris.as_ref().and_then(|d| self.mat(F, &b.name, d));
+            if let Some(m) = debris
+                && mats[usize::from(m.0)].tags.contains(MatTags::EXPLOSIVE)
+            {
+                self.invalid(F, &b.name, "debris material must not be Explosive");
+            }
+            if b.ignite_pct > 100 {
+                self.invalid(F, &b.name, "ignite_pct must be 0..=100");
+            }
+            let halo_spawn = b.halo_spawn.as_ref().and_then(|(n, one_in)| {
+                if *one_in == 0 {
+                    self.invalid(F, &b.name, "halo_spawn one_in must be >= 1");
+                }
+                let m = self.mat(F, &b.name, n)?;
+                if mats[usize::from(m.0)].tags.contains(MatTags::EXPLOSIVE) {
+                    self.invalid(F, &b.name, "halo_spawn material must not be Explosive");
+                }
+                (*one_in >= 1).then_some((m, *one_in))
+            });
             out.push(BlastProps {
                 name: b.name.clone(),
                 radius: b.radius,
@@ -516,6 +539,8 @@ impl Ctx {
                 damage: b.damage,
                 impulse,
                 debris,
+                ignite_pct: b.ignite_pct,
+                halo_spawn,
             });
         }
         out

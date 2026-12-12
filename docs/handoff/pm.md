@@ -155,3 +155,11 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
 - **Backlog worth doing next:** a QA4 LLM playtest on SIM 10 plus the online path; Neon's content tuning pass;
   a Bevy feature audit (26 MB wasm); rematch for relay/P2P; reload keeping the seat (localStorage); a `?room=`
   deep link; Firefox P2P interop.
+
+## Lessons (2026-12-12)
+- **Run the tests before picking a contract onto main, not just `cargo check`.** M1's early contract (dropping
+  `Act::Cast.overcast`, renaming ui ids) compiled but broke 4 tests on main; it was reverted (22873fe) and M1 merges
+  whole. Behaviour-changing contracts are better merged with their unit than picked early.
+- Repro tests that replay recorded playtest logs (`playtests/r3-*`) break on every SIM_VERSION bump; ignore and
+  re-derive them at the bump (patch at `/tmp/sim11-ignore-r3-tests.patch`, also described in status).
+- The repo is public at github.com/intendednull/brimstroke (MIT OR Apache-2.0) with **no git remote**. Never push.

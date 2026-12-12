@@ -21,6 +21,16 @@ PM-maintained. Newest state at the top of each section.
     - M1 and C4 share **one** SIM_VERSION bump, 10→11, with one corpus re-record.
     - **U1, player identity:** lobby colour and name carried into the match, "(You)", a `▼ YOU` marker with a
       ring pulse, a glow under the caster, an unmistakable YOUR TURN versus a muted enemy turn.
+  - **PI1-A spawned 2026-12-12 03:54 (Gemini Neon high; spec plus rulings plus decisions in
+    `docs/handoff/playtest-iter-1.md`):**
+    - **M1** `5f182e1a-5dbe-43e3-8f55-09b1ebc79eac` (`../spellpaint-m1`, `m1-cooldowns`, target on /home);
+    - **C4** `31eab034-9281-4e2b-a998-895705fffc1c` (`../spellpaint-c4`, `c4-chain-reactions`, target on /home);
+    - **U1** `26e2ed91-1426-4313-9252-122cbaad9ce4` (`../spellpaint-p1`, `u1-player-identity`).
+    Merge M1 and C4 back to back (shared SIM 11, PROTO 3), with no deploy between them, then re-record the
+    corpus once. **C4 and U1 contracts are on main; M1's early contract pick was reverted** (b93432a): it broke 4
+    tests. **M1 merges whole.** At the SIM 11 merge, re-apply `/tmp/sim11-ignore-r3-tests.patch` (or re-derive):
+    three match_cli QA3 repro tests replay SIM 10 playtest logs. **Deploy #3 (H1) must be built from c31f9b5**,
+    since main now carries the PI1 contracts.
   - **Wave PI1-B, after A lands:** **U2, UI simplification pass**: a play-first title screen, lobby
     `Match Rules ▸` collapsed by default, a single HUD pill, a clean wand dock; Suites A–F updated; Neon
     visual GO. No feature is cut.
@@ -377,7 +387,11 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   the observation's blast radius comes from `sim::wand_blast_radius` (contract, read-only); strict move_to
   tolerance; sky-exit/expiry/arc lines; true fall apex; `sp host|join --help`. SIM_VERSION stays 10.
   Brief obs ~543 tokens.
-- **Publishability (AGENTS rule 10):** build a license inventory before any public release: Cargo deps (e.g. a
+- **Open-sourced 2026-12-12:** `MIT OR Apache-2.0` at https://github.com/intendednull/brimstroke. The Concierge's agent
+  `794fffb2` made the single authorized push (by URL; **no git remote, further pushes forbidden**). Its history scan
+  (gitleaks + trufflehog) is clean, all deps are permissive, the fonts are OFL. Remaining (AGENTS rule 10): keep
+  licences tracked for new assets and the music model.
+- *(was)* **Publishability:** build a license inventory before any public release: Cargo deps (e.g. a
   `cargo deny check licenses` style report from the flake), bundled fonts (Pixelify Sans, Jacquard 12 — verify
   OFL), any images/sounds, and the soundtrack model's output terms. Audit git history for secrets once.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
