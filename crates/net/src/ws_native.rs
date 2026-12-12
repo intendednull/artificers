@@ -254,7 +254,7 @@ fn handshake(req: Request, tcp: TcpStream, tls: bool) -> Result<Started, String>
 /// One rustls client config per process: the webpki roots and an explicit aws-lc-rs provider
 /// (never the process default, which is ambiguous when another crate enables `ring`).
 #[cfg(feature = "wss")]
-fn tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
+pub(crate) fn tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
     use std::sync::{Arc, OnceLock};
     static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
     CONFIG
@@ -272,14 +272,28 @@ fn tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
         .clone()
 }
 
-fn start(url: &str) -> Result<Started, String> {
-    let (req, t) = target(url)?;
-    let addr = (t.host.as_str(), t.port)
+/// Connects to the first reachable resolved address for `(host, port)`.
+pub(crate) fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
+    let addrs: Vec<_> = (host, port)
         .to_socket_addrs()
         .map_err(|e| e.to_string())?
-        .next()
-        .ok_or("host did not resolve")?;
-    let tcp = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
+        .collect();
+    if addrs.is_empty() {
+        return Err("host did not resolve".into());
+    }
+    let mut last_err = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(tcp) => return Ok(tcp),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.map_or_else(|| "connect failed".into(), |e| e.to_string()))
+}
+
+fn start(url: &str) -> Result<Started, String> {
+    let (req, t) = target(url)?;
+    let tcp = connect_tcp(&t.host, t.port, CONNECT_TIMEOUT)?;
     tcp.set_nodelay(true).map_err(|e| e.to_string())?;
     tcp.set_nonblocking(true).map_err(|e| e.to_string())?;
     handshake(req, tcp, t.tls)

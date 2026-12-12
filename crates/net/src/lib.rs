@@ -15,6 +15,8 @@
 //! `Transport`, `Loopback`, `RoomHost`, `Session`, `WsNative` (native), `WsWeb`, `RtcWeb` and
 //! `P2pHost` (wasm32). The client does not use the P2P pieces yet.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod http_native;
 mod loopback;
 #[cfg(target_arch = "wasm32")]
 mod p2p_host;
@@ -29,6 +31,8 @@ mod ws_native;
 #[cfg(target_arch = "wasm32")]
 mod ws_web;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use http_native::http_post;
 pub use loopback::Loopback;
 #[cfg(target_arch = "wasm32")]
 pub use p2p_host::{HostError, HostEvent, MAX_PENDING, P2pHost};
