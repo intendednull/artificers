@@ -1,4 +1,4 @@
-// Ignis, the Pyromancer (CD §3.4). 19/28 pts. Easy.
+// Ignis, the Pyromancer (CD §3.4). 22/28 pts. Easy.
 Spellbook(
   name: "Ignis",
   default: true,   // the book resolve substitutes for an invalid one (tech §4.4)
@@ -6,7 +6,7 @@ Spellbook(
     Wand(name: "Ember Dart",       slots: [Bound("material_trail", Fire), Plain("spark_bolt")]),                       // 3 pt / 0 CD
     Wand(name: "Oil Pitcher",      slots: [Plain("bouncy"), Bound("flask", Oil)]),                                     // 3 pt / 0 CD
     Wand(name: "Brimstone Mortar", slots: [Plain("heavy_mortar"), Plain("lobbed_bomb"), Plain("on_impact"), Bound("flask", Brimstone)]), // 9 pt / 3 CD
-    Wand(name: "Napalm Brush",     slots: [Bound("material_brush", Oil), Plain("timed_fuse"), Plain("spark_bolt")]),   // 4 pt / 0 CD
+    Wand(name: "Napalm Brush",     slots: [Plain("triple_cast"), Bound("material_brush", Gunpowder), Plain("timed_fuse"), Plain("spark_bolt")]), // 7 pt / 2 CD
   ],
   swift: "gust_wave",
 )

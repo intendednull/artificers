@@ -273,15 +273,11 @@ impl Sim {
             _ => None,
         };
         let panic = self.state.turn.phase == TurnPhase::Retreat;
-        let aim = matches!(needs, Needs::Input(_))
-            .then_some(active)
-            .flatten()
-            .map(|w| (w, input.aim));
 
         // 2. Wizards; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
         // effects for next tick); 6. wizard–world contact; 7. the turn machine.
         self.step_wizards(active, intent, panic, out);
-        self.step_bodies(aim, out);
+        self.step_bodies(out);
         self.run_effects(out);
         self.ca_step();
         self.contact_wizards(out);
