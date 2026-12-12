@@ -67,7 +67,7 @@ cmd=(flyctl deploy . --app "$app" --config fly.toml --dockerfile Dockerfile
      --local-only --strategy rolling)
 if [[ -n $dry ]]; then
   [[ -n $gate ]] && g=asserted || g="not asserted"
-  echo "deploy: dry run (gate $g); would check that $app belongs to $org, then run:"
+  echo "deploy: dry run (gate $g); would check that $app belongs to $org, start its machines, then run:"
   echo "  (cd deploy && FLY_API_TOKEN=\"\$(cat $token_path)\" ${cmd[*]})"
   exit 0
 fi
@@ -76,5 +76,17 @@ if ! FLY_API_TOKEN="$(cat "$token_path")" flyctl apps list --org "$org" --json \
     | jq -e --arg a "$app" 'any(.[]; .Name == $a)' >/dev/null; then
   echo "deploy: app $app not found in org $org" >&2; exit 2
 fi
+# Start every Machine of this app first, so a draining Machine can hand its rooms to a running
+# sibling during the rolling deploy (tech §4.5 handoff; stopped Machines are not on 6PN). Approved
+# by the Concierge 2026-12-12: this app only, deploy window only; min_machines_running stays 0, so
+# they autostop again afterwards. A failed start is a warning: the deploy still works, only without
+# a handoff target (rooms then run to kill_timeout as before).
+ids=$(FLY_API_TOKEN="$(cat "$token_path")" flyctl machines list --app "$app" --json | jq -r '.[].id')
+for id in $ids; do
+  if ! FLY_API_TOKEN="$(cat "$token_path")" flyctl machine start "$id" --app "$app" >/dev/null 2>&1; then
+    echo "deploy: warning: could not start machine $id (already started?)" >&2
+  fi
+done
+echo "deploy: machines started for the handoff window: $(echo $ids | wc -w)"
 cd deploy
 FLY_API_TOKEN="$(cat "$token_path")" "${cmd[@]}"
