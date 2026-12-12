@@ -37,6 +37,12 @@ pub struct Setup {
     /// The fake relay refuses room creation.
     #[serde(default)]
     pub relay_down: bool,
+    /// Layout the suite runs in (A–F: desktop, the default).
+    #[serde(default)]
+    pub layout: crate::LayoutMode,
+    /// Browser viewport in CSS px for this suite, if not the walker's default.
+    #[serde(default)]
+    pub viewport: Option<(u32, u32)>,
 }
 
 /// One step: exactly one of `do`, `wait`, `expect` (or only a `note`).

@@ -42,7 +42,39 @@ pub struct UiSnapshot {
     /// No transition, pending effect or toast timer outstanding. Walkers wait on this, never on
     /// sleeps.
     pub settled: bool,
+    /// The layout the model is laid out for (mobile spec §7, tech §10). Absent in older JSON.
+    #[serde(default)]
+    pub layout: LayoutMode,
 }
+
+/// Desktop (mouse and keyboard) or compact touch (phone landscape). The model owns the mode; the
+/// host only sets it ([`UiModel::set_layout`]): the client from `(pointer: coarse)` and the
+/// viewport, or `?layout=compact_touch|desktop`. Changing it changes visibility only.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutMode {
+    #[default]
+    Desktop,
+    CompactTouch,
+}
+
+/// The layouts a registered id appears in. UI-2 coverage is owed per layout: a desktop run owes
+/// `Both + Desktop`, a compact run `Both + CompactTouch`.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    #[default]
+    Both,
+    Desktop,
+    CompactTouch,
+}
+
+/// Minimum size of an actionable node in compact touch layout, CSS px (mobile spec §2.1; UI-8).
+pub const MIN_TOUCH_TARGET_PX: u32 = 44;
 
 /// One visible node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +134,8 @@ pub enum Role {
     List,
     Panel,
     Toast,
+    /// A control that is held, not clicked (touch movement pad): `UiAction::Hold`.
+    Hold,
     /// `err.*` nodes.
     Error,
     /// HUD widgets that are read, not clicked.
@@ -143,6 +177,12 @@ pub enum UiAction {
     Canvas {
         id: QaId,
         op: CanvasOp,
+    },
+    /// Press (`down: true`) or release a `Role::Hold` node. A held node is `selected` and sets its
+    /// bit in [`UiModel::held`]; holds release on screen change, modal open, blur and layout change.
+    Hold {
+        id: QaId,
+        down: bool,
     },
 
     // --- Time.
@@ -443,6 +483,7 @@ mod tests {
             open_modals: vec![],
             nodes,
             settled: true,
+            layout: LayoutMode::Desktop,
         };
         let json = serde_json::to_string(&snap).unwrap();
         assert!(

@@ -90,6 +90,10 @@ pub struct RoomConfig {
     /// Silence, or time since a close, before a seat is logged as `SeatLeft` (default 10 s).
     /// A close is given the same grace as silence so a dropped socket can reconnect.
     pub leave_grace_ms: u64,
+    /// How long an ownerless seat (its sockets closed after `leave_grace_ms`) may stay away before
+    /// it is logged as `SeatLeft` (default 120 s, mobile backgrounding; Fable mobile ruling §2).
+    /// Contract field: Mob-3 implements the policy (an away *active* seat forfeits the turn).
+    pub away_grace_ms: u64,
     pub rate: RateLimit,
 }
 
@@ -102,6 +106,7 @@ impl RoomConfig {
             bot_think_ms: 45_000,
             llm_think_max_s: 600,
             leave_grace_ms: 10_000,
+            away_grace_ms: 120_000,
             rate: RateLimit {
                 per_sec: 60,
                 burst: 120,

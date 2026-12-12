@@ -271,7 +271,7 @@ mod tests {
         const ROLES: &[&str] = &[
             "screen", "modal", "btn", "badge", "input", "select", "err", "toast", "list", "tab",
             "slot", "filter", "card", "meter", "readout", "canvas", "tool", "slider", "toggle",
-            "palette", "stamp", "hud", "panel",
+            "palette", "stamp", "hud", "panel", "hold",
         ];
         let part3 = &SPEC[SPEC.find("## Part III").expect("UA Part III")..];
         let mut missing = Vec::new();

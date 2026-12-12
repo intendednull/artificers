@@ -15,15 +15,18 @@ mod fonts;
 mod game;
 mod input;
 mod juice;
+mod lifecycle;
 mod p2p_link;
 mod palette;
 mod play;
+mod pointer;
 mod post;
 #[cfg(test)]
 mod relay_e2e;
 mod relay_link;
 mod scene;
 mod seat_storage;
+mod shell;
 mod sprites;
 mod ui_view;
 mod world_render;
@@ -48,6 +51,12 @@ fn main() {
     if !cfg.headless && !cfg.bench {
         app.add_plugins(ui_view::UiViewPlugin);
     }
-    app.add_plugins((game::GamePlugin, audio::AudioPlugin, play::PlayPlugin))
-        .run();
+    app.add_plugins((
+        game::GamePlugin,
+        audio::AudioPlugin,
+        play::PlayPlugin,
+        shell::ShellPlugin,
+        lifecycle::LifecyclePlugin,
+    ))
+    .run();
 }
