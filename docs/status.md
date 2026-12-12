@@ -399,7 +399,7 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   answer, room link, claim token) copy nothing, and **a human host cannot paste the guest's P2P answer code, so P2P
   hosting can't be completed by real players** (`#p2p=` only pre-fills the guest's join). Fix (web-sys `Clipboard`
   + a paste event on focused inputs, and a mobile-friendly paste button) together with **localStorage seat-token
-  persistence** (a reload currently loses the seat). High-ROI desktop+mobile polish right after PI1-A.
+  persistence** (a reload currently loses the seat). **Lead: a small Gemini Neon unit right after PI1-A, alongside U2, shipping in the Playtest Iteration 1 deploy.**
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
