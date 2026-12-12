@@ -170,18 +170,19 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `git ls-remote origin refs/heads/main`. Keep tracked files free of local paths, org slugs, private IPs
   (AGENTS rule 10).
 
-## Resume point (2026-12-12 ~04:30 UTC, before compaction)
-- Deploy #3 (H1) is done and reported; the live handoff is proven. Main and origin are in sync through 76609b2
-  (later commits are docs only; push them with the next batch after a gitleaks scan).
-- **PI1-A units are running their final CI in their worktrees.** These Antigravity agents don't wake when a
-  background command ends, so re-prompt each when its CI has finished:
-  - **U1** `26e2ed91` (`../spellpaint-p1`, `u1-player-identity`): full CI was running; `docs/handoff/u1.md`
-    is untracked. Re-prompt it to read the CI result, commit the handoff, and run the walker plus `--relay`.
-    Neon's visual GO is still needed.
-  - **M1** `5f182e1a` (`../spellpaint-m1`) and **C4** `31eab034` (`../spellpaint-c4`): CI was running.
-- **Merge order:**
-  1. U1 (client track: merge main in p1, run full CI and the walker, then ff/--no-ff).
-  2. M1 and C4 back to back. Both set SIM 11; M1 brings PROTO 3. After the second merge, re-record the corpus
-     once and apply `~/.cache/spellpaint-pm/sim11-ignore-r3-tests.patch`.
-  3. Then spawn U2 and the clipboard/localStorage unit on Gemini Neon.
-  4. Push main, deploy at a quiet moment, and run a QA4 playtest.
+- **Never resolve a conflicted file with `git checkout --theirs/--ours`:** it takes that side's *whole* file and
+  silently drops the other side's non-conflicting hunks (the M1 merge lost C4's aim 150→170 in match_cli and a test
+  failed). Resolve per hunk, then `git diff <other-branch> -- <file>` to confirm nothing was lost.
+- **A branch that forked before another unit merged cannot see that unit's new code.** U1's roster tests built
+  `HudWizard { mana }`; M1 deleted the field. Run the full CI on the combined tree, never only the branches'.
+- `scripts/p2p-proof.sh` now honours `CARGO_TARGET_DIR` (7e12fe5); CI with a /home target dir works end to end.
+- C4 and M1 both rewrote the r1/r2/r3 QA3 repro tests to use fresh `sp match new` matches, so the SIM-11 ignore
+  patch was not needed and future SIM bumps no longer break them.
+
+## Resume point (2026-12-12 ~05:20 UTC)
+- **PI1-A is merged.** U1 47dd7c7; C4 1539ff6; M1 0725baf; corpus re-recorded fe144e7 (SIM 11, PROTO 3); fixes
+  0e8ada6, 524703b, 7e12fe5. Combined tree: full CI green (326 tests, P2P proof, INV-2 seeds 1/7/42 + 3 replays),
+  walk A–F 332/332 ids, 0 layout findings, 0 console errors; real-relay Suite B green.
+- Contract for the clipboard unit on main: 95dcc08 (web-sys features).
+- Next: Wave PI1-B (U2 + clipboard/localStorage) on Gemini Neon, then gitleaks + push main, deploy #4, QA4.
+- The scratch worktree `../spellpaint-sim11` (detached) and `../spellpaint-deploy3` can be removed.

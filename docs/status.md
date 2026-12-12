@@ -21,17 +21,13 @@ PM-maintained. Newest state at the top of each section.
     - M1 and C4 share **one** SIM_VERSION bump, 10→11, with one corpus re-record.
     - **U1, player identity:** lobby colour and name carried into the match, "(You)", a `▼ YOU` marker with a
       ring pulse, a glow under the caster, an unmistakable YOUR TURN versus a muted enemy turn.
-  - **PI1-A spawned 2026-12-12 03:54 (Gemini Neon high; spec plus rulings plus decisions in
-    `docs/handoff/playtest-iter-1.md`):**
-    - **M1** `5f182e1a-5dbe-43e3-8f55-09b1ebc79eac` (`../spellpaint-m1`, `m1-cooldowns`, target on /home);
-    - **C4** `31eab034-9281-4e2b-a998-895705fffc1c` (`../spellpaint-c4`, `c4-chain-reactions`, target on /home);
-    - **U1** `26e2ed91-1426-4313-9252-122cbaad9ce4`: **MERGED 47dd7c7** (CI green, walk A–F 332/332, real-relay
-      Suite B, 0 console errors, Neon STRONG VISUAL GO; optional nit: brighten the `!` danger pip on amber cards).
-    Merge M1 and C4 back to back (shared SIM 11, PROTO 3), with no deploy between them, then re-record the
-    corpus once. **C4 and U1 contracts are on main; M1's early contract pick was reverted** (b93432a): it broke 4
-    tests. **M1 merges whole.** At the SIM 11 merge, re-apply `~/.cache/spellpaint-pm/sim11-ignore-r3-tests.patch` (or re-derive):
-    three match_cli QA3 repro tests replay SIM 10 playtest logs. **Deploy #3 (H1) must be built from c31f9b5**,
-    since main now carries the PI1 contracts.
+  - **PI1-A MERGED 2026-12-12** (spec plus rulings plus decisions in `docs/handoff/playtest-iter-1.md`; handoffs
+    `docs/handoff/{u1,m1,c4}.md`): U1 47dd7c7, C4 1539ff6, M1 0725baf, corpus fe144e7, **SIM_VERSION 11,
+    PROTO_VERSION 3**. Combined tree: full CI green, walk A–F 332/332, real-relay Suite B, 0 console errors.
+    C4: 64×64 gunpowder max tick 0.15 ms; 100-match soak 0 violations, 0 full-HP one-turn KOs, max 73 Blast/turn.
+    **For Neon:** soak wins seat 0 = 70, seat 1 = 29, draws 1 (first-move edge?); M1 Volta order follows the
+    spec's numbered list `[1] Frost Prism, [2] Rainmaker, [3] Chain Bolt, [4] Thunderhead`, not a literal 1↔3 swap;
+    U1 nit: brighten the `!` danger pip on amber cards; some `ui-and-audio-spec.md` prose still says mana (U2).
   - **Wave PI1-B, after A lands:** **U2, UI simplification pass**: a play-first title screen, lobby
     `Match Rules ▸` collapsed by default, a single HUD pill, a clean wand dock; Suites A–F updated; Neon
     visual GO. No feature is cut.
