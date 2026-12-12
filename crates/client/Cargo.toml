@@ -42,3 +42,11 @@ bevy = { workspace = true, features = [
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Pinned with `=` to match the wasm-bindgen-cli attribute in flake.nix (scripts/check-wasm-bindgen.sh).
 wasm-bindgen = "=0.2.126"
+js-sys.workspace = true
+web-sys = { workspace = true, features = [
+    "Window",
+    "Crypto",
+    "EventTarget",
+    "Performance",
+    "Location",
+] }
