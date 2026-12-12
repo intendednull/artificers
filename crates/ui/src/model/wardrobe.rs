@@ -111,6 +111,11 @@ impl UiModel {
     }
 
     fn wardrobe_save_back(&mut self) -> Vec<UiEffect> {
+        if self.layout == crate::LayoutMode::CompactTouch && !self.wardrobe.doc.is_valid() {
+            // Editor gate: never strand the user if layout switched mid-edit on an invalid skin.
+            self.wardrobe.doc = self.skin.clone();
+            return self.leave_editor();
+        }
         if !self.wardrobe.doc.is_valid() {
             self.reject_derived(ids::ERR_WARDROBE_TOO_TRANSPARENT.id());
             return Vec::new();
@@ -202,6 +207,18 @@ impl UiModel {
     }
 
     pub(super) fn view_wardrobe(&self, v: &mut View) {
+        if self.layout == crate::LayoutMode::CompactTouch {
+            v.put(
+                ids::PANEL_MOBILE_EDITOR_GATE,
+                UiNode::new(Role::Panel, "Pixel Wardrobe")
+                    .val("Editors work best on desktop or tablet."),
+            );
+            v.put(
+                ids::BTN_WARDROBE_SAVE_BACK,
+                UiNode::new(Role::Button, "Back"),
+            );
+            return;
+        }
         let w = &self.wardrobe;
         for (i, name) in docs::SKIN_LAYERS.iter().enumerate() {
             let (lw, lh) = docs::SKIN_SIZES[i];

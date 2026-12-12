@@ -445,6 +445,15 @@ impl UiModel {
     }
 
     pub(super) fn view_canvas(&self, v: &mut View) {
+        if self.layout == crate::LayoutMode::CompactTouch {
+            v.put(
+                ids::PANEL_MOBILE_EDITOR_GATE,
+                UiNode::new(Role::Panel, "World Canvas")
+                    .val("Editors work best on desktop or tablet."),
+            );
+            v.put(ids::BTN_CANVAS_EXIT, UiNode::new(Role::Button, "Back"));
+            return;
+        }
         let c = &self.canvas;
         let tools = [
             (ids::TOOL_CANVAS_PENCIL, CanvasTool::Pencil, "Pencil"),

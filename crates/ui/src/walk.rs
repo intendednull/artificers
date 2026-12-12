@@ -878,9 +878,15 @@ pub fn title_reachable(shell: &HeadlessShell) -> bool {
     frontier.iter().any(at_title)
 }
 
-/// Random crawl from a fresh stub shell (tech §10.2 crawler).
+/// Random crawl from a fresh stub shell (tech §10.2 crawler) in the default desktop layout.
 pub fn crawl(seed: u64, steps: u32) -> CrawlReport {
+    crawl_layout(seed, steps, crate::LayoutMode::Desktop)
+}
+
+/// Random crawl from a fresh stub shell in `layout`.
+pub fn crawl_layout(seed: u64, steps: u32, layout: crate::LayoutMode) -> CrawlReport {
     let mut shell = HeadlessShell::stub();
+    shell.set_layout(layout);
     let mut rng = Rng(seed, 0);
     let mut report = CrawlReport::default();
     // Per clicked id: (activations, activations that changed state or emitted effects).
@@ -906,7 +912,8 @@ pub fn crawl(seed: u64, steps: u32) -> CrawlReport {
             | UiAction::Type { id, .. }
             | UiAction::Select { id, .. }
             | UiAction::Canvas { id, .. }
-            | UiAction::Drag { from: id, .. } => {
+            | UiAction::Drag { from: id, .. }
+            | UiAction::Hold { id, down: true } => {
                 report.coverage.activated.insert(id.clone());
             }
             UiAction::Key(k) => {

@@ -10,6 +10,9 @@ use crate::{
     UiNode,
 };
 
+/// How long the 2-tap `Pass?` confirmation stays armed in `CompactTouch` (mobile spec §3.6, §7.1).
+pub const PASS_CONFIRM_MS: u32 = 1800;
+
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
     pub(super) active: bool,
@@ -24,6 +27,8 @@ pub struct HudState {
     paint_mat: u8,
     /// Why the last cast was refused (shown on `badge.hud.cast_warn`).
     warn: Option<String>,
+    /// Remaining ms on the 2-tap `Pass?` confirmation window (`CompactTouch`).
+    pass_confirm_ms: u32,
 }
 
 impl HudState {
@@ -202,6 +207,27 @@ impl UiModel {
             )
     }
 
+    pub(super) fn can_move(&self) -> bool {
+        self.my_turn()
+            && matches!(
+                self.hud.facts.phase,
+                Some(TurnPhase::Action | TurnPhase::Retreat | TurnPhase::Sandbox)
+            )
+    }
+
+    pub(super) fn hud_tick(&mut self, dt_ms: u32) {
+        self.hud.pass_confirm_ms = self.hud.pass_confirm_ms.saturating_sub(dt_ms);
+        if !(self.my_turn() && self.hud.facts.phase == Some(TurnPhase::Action)) {
+            self.hud.pass_confirm_ms = 0;
+        }
+    }
+
+    pub(super) fn hud_facts_updated(&mut self) {
+        if !(self.my_turn() && self.hud.facts.phase == Some(TurnPhase::Action)) {
+            self.hud.pass_confirm_ms = 0;
+        }
+    }
+
     pub(super) fn hud_options(&self, id: &QaId) -> Option<Vec<(String, bool)>> {
         (id.as_str() == "select.sandbox.paint_mat").then(|| {
             (1..self.cat.material_count())
@@ -233,6 +259,18 @@ impl UiModel {
 
     pub(super) fn hud_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
+        if s == "btn.hud.touch.pass" {
+            if self.hud.pass_confirm_ms > 0 {
+                self.hud.pass_confirm_ms = 0;
+                return vec![UiEffect::MatchAct {
+                    act: Act::EndTurn,
+                    target: None,
+                }];
+            }
+            self.hud.pass_confirm_ms = PASS_CONFIRM_MS;
+            return Vec::new();
+        }
+        self.hud.pass_confirm_ms = 0;
         if let Some(i) = s
             .strip_prefix("btn.hud.wand.")
             .and_then(|i| i.parse::<u8>().ok())
@@ -243,6 +281,12 @@ impl UiModel {
         }
         match s {
             "btn.hud.pause" => self.open(Modal::Pause),
+            "btn.hud.touch.cancel_cast" => {
+                self.hud.warn = None;
+                if let Some(aim) = &mut self.hud.facts.aim {
+                    aim.power = 0;
+                }
+            }
             "btn.hud.utility" => {
                 return vec![UiEffect::MatchAct {
                     act: Act::Swift { power: 100 },
@@ -330,6 +374,7 @@ impl UiModel {
                     return Vec::new();
                 }
                 self.hud.warn = None;
+                self.hud.pass_confirm_ms = 0;
                 vec![UiEffect::MatchAct {
                     act: Act::Cast {
                         wand: w,
@@ -475,6 +520,35 @@ impl UiModel {
             ids::HUD_BAR_HOVER,
             UiNode::new(Role::Meter, "Hover").val(format!("{hover}/100")),
         );
+        if self.layout == crate::LayoutMode::CompactTouch {
+            let can_move = self.can_move();
+            for (id, label, bit) in [
+                (ids::HOLD_HUD_TOUCH_LEFT, "Left", sim::buttons::LEFT),
+                (ids::HOLD_HUD_TOUCH_RIGHT, "Right", sim::buttons::RIGHT),
+                (ids::HOLD_HUD_TOUCH_HOVER, "Hover", sim::buttons::HOVER),
+            ] {
+                v.put(
+                    id,
+                    UiNode::new(Role::Hold, label)
+                        .on(can_move)
+                        .sel(self.holds & bit != 0),
+                );
+            }
+            let can_pass = mine && phase == Some(TurnPhase::Action);
+            let armed = can_pass && h.pass_confirm_ms > 0;
+            v.put(
+                ids::BTN_HUD_TOUCH_PASS,
+                UiNode::new(Role::Button, if armed { "Pass?" } else { "Pass" })
+                    .on(can_pass)
+                    .sel(armed),
+            );
+            if act && f.aim.is_some_and(|a| a.power > 0) {
+                v.put(
+                    ids::BTN_HUD_TOUCH_CANCEL_CAST,
+                    UiNode::new(Role::Button, "× Cancel"),
+                );
+            }
+        }
         if let Some(c) = &f.callout {
             v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
         }
@@ -614,13 +688,12 @@ impl UiModel {
                     UiNode::new(Role::Button, "Controls").sel(h.cheatsheet),
                 );
                 if h.cheatsheet {
-                    v.put(
-                        ids::PANEL_PAUSE_CHEATSHEET,
-                        UiNode::new(
-                            Role::Panel,
-                            "A/D walk · W/Space hover · 1–4 wands · Q swift · Esc pause",
-                        ),
-                    );
+                    let help = if self.layout == crate::LayoutMode::CompactTouch {
+                        "Left pad move & hover · Drag arena to aim · Release to cast · Pinch to zoom"
+                    } else {
+                        "A/D walk · W/Space hover · 1–4 wands · Q swift · Esc pause"
+                    };
+                    v.put(ids::PANEL_PAUSE_CHEATSHEET, UiNode::new(Role::Panel, help));
                 }
                 v.put(
                     ids::BTN_PAUSE_SETTINGS,
@@ -804,5 +877,183 @@ mod tests {
         );
         assert_eq!(s.nodes[&ids::HUD_WIZARD_HP.at(1).unwrap()].label, "Hecate");
         assert!(!m.my_turn());
+    }
+
+    fn local_action_model() -> UiModel {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        let _ = m.update(UiAction::HudFacts(Box::new(HudFacts {
+            phase: Some(TurnPhase::Action),
+            round: 1,
+            active_seat: Some(SeatId(0)),
+            active_wizard: Some(WizardId(0)),
+            wizards: vec![HudWizard {
+                id: WizardId(0),
+                team: TeamId(0),
+                hp: 120,
+                hover: 100,
+                stain: None,
+                danger: false,
+                name: "Morgana".into(),
+                seat: Some(SeatId(0)),
+                is_local: true,
+                is_active: true,
+            }],
+            ..HudFacts::default()
+        })));
+        m
+    }
+
+    #[test]
+    fn compact_touch_holds_set_bits_and_release_on_modal_phase_and_layout() {
+        let mut m = local_action_model();
+        let s = m.view();
+        assert!(s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
+        assert!(s.nodes[&ids::HOLD_HUD_TOUCH_LEFT.id()].enabled);
+        assert_eq!(m.held(), 0);
+
+        // Multi-pad hold (slide-to-steer: left + hover).
+        m.update(UiAction::Hold {
+            id: ids::HOLD_HUD_TOUCH_LEFT.id(),
+            down: true,
+        });
+        m.update(UiAction::Hold {
+            id: ids::HOLD_HUD_TOUCH_HOVER.id(),
+            down: true,
+        });
+        assert_eq!(m.held(), sim::buttons::LEFT | sim::buttons::HOVER);
+        assert!(m.view().nodes[&ids::HOLD_HUD_TOUCH_LEFT.id()].selected);
+        assert!(m.view().nodes[&ids::HOLD_HUD_TOUCH_HOVER.id()].selected);
+
+        // Release one pad.
+        m.update(UiAction::Hold {
+            id: ids::HOLD_HUD_TOUCH_LEFT.id(),
+            down: false,
+        });
+        assert_eq!(m.held(), sim::buttons::HOVER);
+
+        // Opening a modal releases all holds.
+        m.update(UiAction::Click(ids::BTN_HUD_PAUSE.id()));
+        assert_eq!(m.held(), 0);
+        m.update(UiAction::Click(ids::BTN_PAUSE_RESUME.id()));
+
+        // Holds work in Retreat, then release and disable in Chaos.
+        let mut facts = m.hud_facts().clone();
+        facts.phase = Some(TurnPhase::Retreat);
+        m.update(UiAction::HudFacts(Box::new(facts.clone())));
+        m.update(UiAction::Hold {
+            id: ids::HOLD_HUD_TOUCH_RIGHT.id(),
+            down: true,
+        });
+        assert_eq!(m.held(), sim::buttons::RIGHT);
+        facts.phase = Some(TurnPhase::Chaos);
+        m.update(UiAction::HudFacts(Box::new(facts.clone())));
+        assert_eq!(m.held(), 0);
+        assert!(!m.view().nodes[&ids::HOLD_HUD_TOUCH_RIGHT.id()].enabled);
+        m.update(UiAction::Hold {
+            id: ids::HOLD_HUD_TOUCH_RIGHT.id(),
+            down: true,
+        });
+        assert_eq!(m.held(), 0, "disabled hold pad ignores press");
+
+        // Switching layout releases holds and hides touch controls.
+        facts.phase = Some(TurnPhase::Action);
+        m.update(UiAction::HudFacts(Box::new(facts)));
+        m.update(UiAction::Hold {
+            id: ids::HOLD_HUD_TOUCH_LEFT.id(),
+            down: true,
+        });
+        assert_eq!(m.held(), sim::buttons::LEFT);
+        m.set_layout(crate::LayoutMode::Desktop);
+        assert_eq!(m.held(), 0);
+        assert!(!m.view().nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
+    }
+
+    #[test]
+    fn compact_touch_pass_requires_two_taps_within_1800ms() {
+        let mut m = local_action_model();
+        let pass = ids::BTN_HUD_TOUCH_PASS.id();
+        assert_eq!(m.view().nodes[&pass].label, "Pass");
+        assert!(!m.view().nodes[&pass].selected);
+
+        // First tap arms, emits no EndTurn.
+        let eff = m.update(UiAction::Click(pass.clone()));
+        assert!(eff.is_empty());
+        assert_eq!(m.view().nodes[&pass].label, "Pass?");
+        assert!(m.view().nodes[&pass].selected);
+
+        // Expires after 1800 ms.
+        m.update(UiAction::Tick { dt_ms: 1800 });
+        assert_eq!(m.view().nodes[&pass].label, "Pass");
+        assert!(!m.view().nodes[&pass].selected);
+
+        // Two taps within window emits Act::EndTurn.
+        assert!(m.update(UiAction::Click(pass.clone())).is_empty());
+        m.update(UiAction::Tick { dt_ms: 500 });
+        assert!(m.view().nodes[&pass].selected);
+        let eff = m.update(UiAction::Click(pass.clone()));
+        assert_eq!(
+            eff,
+            vec![crate::UiEffect::MatchAct {
+                act: sim::Act::EndTurn,
+                target: None,
+            }]
+        );
+        assert_eq!(m.view().nodes[&pass].label, "Pass");
+    }
+
+    #[test]
+    fn compact_touch_cancel_cast_visible_while_charging() {
+        let mut m = local_action_model();
+        let cancel = ids::BTN_HUD_TOUCH_CANCEL_CAST.id();
+        assert!(!m.view().nodes.contains_key(&cancel));
+
+        let mut facts = m.hud_facts().clone();
+        facts.aim = Some(crate::HudAim {
+            angle: 1200,
+            power: 68,
+        });
+        m.update(UiAction::HudFacts(Box::new(facts)));
+        assert!(m.view().nodes.contains_key(&cancel));
+
+        m.update(UiAction::Click(cancel.clone()));
+        assert!(!m.view().nodes.contains_key(&cancel));
+    }
+
+    #[test]
+    fn compact_touch_editor_gate_replaces_canvas_and_wardrobe_interiors() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.set_layout(crate::LayoutMode::CompactTouch);
+
+        // World Canvas gate.
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let s = m.view();
+        assert_eq!(s.active_screen, ids::SCREEN_WORLD_CANVAS.id());
+        assert!(s.nodes.contains_key(&ids::PANEL_MOBILE_EDITOR_GATE.id()));
+        assert!(s.nodes.contains_key(&ids::BTN_CANVAS_EXIT.id()));
+        assert!(!s.nodes.contains_key(&ids::TOOL_CANVAS_PENCIL.id()));
+        assert!(!s.nodes.contains_key(&ids::CANVAS_CANVAS_LEVEL.id()));
+        // Switching to desktop reveals the editor without changing screen.
+        m.set_layout(crate::LayoutMode::Desktop);
+        assert!(m.view().nodes.contains_key(&ids::CANVAS_CANVAS_LEVEL.id()));
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.update(UiAction::Click(ids::BTN_CANVAS_EXIT.id()));
+        assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+
+        // Pixel Wardrobe gate.
+        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        let s = m.view();
+        assert_eq!(s.active_screen, ids::SCREEN_PIXEL_WARDROBE.id());
+        assert!(s.nodes.contains_key(&ids::PANEL_MOBILE_EDITOR_GATE.id()));
+        assert!(s.nodes.contains_key(&ids::BTN_WARDROBE_SAVE_BACK.id()));
+        assert!(!s.nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
+        m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
+        assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
     }
 }

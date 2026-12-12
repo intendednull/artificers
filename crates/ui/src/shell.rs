@@ -763,9 +763,11 @@ impl HeadlessShell {
 
     /// A fresh model over the same storage, as after a page reload (UI-9).
     pub fn reload(&self) -> HeadlessShell {
+        let mut rooms = LoopbackRooms::new(self.rooms.level);
+        rooms.relay_up = self.rooms.relay_up;
         let mut s = HeadlessShell {
             model: UiModel::new(Arc::new(self.model.catalog().clone()), 1234),
-            rooms: LoopbackRooms::new(self.rooms.level),
+            rooms,
             storage: self.storage.clone(),
             sim: ScriptedSim::default(),
             effects: Vec::new(),
