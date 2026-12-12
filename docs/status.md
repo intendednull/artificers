@@ -6,10 +6,13 @@ PM-maintained. Newest state at the top of each section.
 
 - **Locked execution sequence (operator + lead, 2026-12-12; supersedes the order below where they differ):**
   1. **Now:** Q4F + Mob-1/2/3 → deploy and verify runebreak.fly.dev (retire `brimstroke`, no redirector) → QA-Driver.
-  2. **HOLD SB-0 (lead, 2026-12-12):** new crafting direction: Artificers craft **5 paintable jewelry/armor items**
-     with runes socketed into them (anvil + magic hammer animation, subtle rune-driven item VFX); how the 2 Ultimate
-     slots map to items awaits the operator. SB-0 waits for Fable + Neon's SB/Codec-1/Prof format-impact report
-     and the operator's answer.
+  2. **SB-0 hold released (lead, 2026-12-12).** Crafted items (5 paintable jewelry/armor items with socketed runes,
+     anvil + hammer animation, rune-driven item VFX) land as an additive **Items-1** unit (`ItemLooks`, Ultimates
+     swap into a Legendary slot): no change to SB-0 or Prof-1. Spec → `docs/handoff/items-spec.md` (Fable).
+     **Brief rules carried forward:** SB-1's spellbook decoder accepts earlier formats it can up-convert losslessly
+     (`rbb2.` survives a format 3 with painted items); Codec-1 factors the `w×h` indexed-pixel codec + validator
+     (24+7 palette) as a reusable piece for Items-1's 16×16 items; Pass B (SB-3) uses **"Rune"** in player copy
+     and `UiQaId`s (`card.craft.rune.*`) while Rust and `content/modules.ron` keep `Module`.
      **Wave 2:** SB-0..4 (Artificer, 5+2, Runebreak rename and theme, Codec-1, and **Keys-0**: binding registry +
      defaults, no hardcoded keys, inside SB-3) → **Prof-1 + Share-1** + **Keys-1** (Settings → Controls,
      device-local `runebreak.keys.v1`; after SB-3 + Mob-2, independent of Prof-1), in parallel with **Lives-1..3**
