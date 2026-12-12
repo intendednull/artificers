@@ -183,6 +183,12 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   Brief them with an explicit foreground loop: `while [ "$(cut -d' ' -f1 /proc/loadavg | cut -d. -f1)" -ge 12 ]; do
   sleep 30; done`, and re-prompt any that stop.
 
+- **Remote gates when the operator needs the machine:** `fly-dispatch compute run` hosts keep the Nix store on a
+  small root filesystem, so the full dev shell fails with "No space left" even with `disk=`. Use an agent host via
+  `fdx` instead (store on the volume): `FDX_FLY_DISPATCH=<newer fly-dispatch bin> fdx up NAME --needs disk=120G`,
+  `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
+  walks) took about 45 min on 8 vCPU from a cold store.
+
 ## Resume point (2026-12-12 ~05:20 UTC)
 - **PI1-A is merged.** U1 47dd7c7; C4 1539ff6; M1 0725baf; corpus re-recorded fe144e7 (SIM 11, PROTO 3); fixes
   0e8ada6, 524703b, 7e12fe5. Combined tree: full CI green (326 tests, P2P proof, INV-2 seeds 1/7/42 + 3 replays),

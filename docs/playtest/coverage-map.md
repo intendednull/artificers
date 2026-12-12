@@ -65,4 +65,4 @@ flow end to end.
 | QA2 N1/N9/N12 (causal event lines, bounded retreat, off-map shots) | `match_cli.rs` `event_lines_are_causal_and_complete` |
 | No real clipboard / reload lost the seat (Fable mobile audit) | `p2p-e2e.mjs` real Copy/Ctrl+V/Paste + denied-clipboard parts; `relay-e2e.mjs` mid-match reload; `relay_e2e.rs` `reloaded_guest_rejoins_mid_match_from_stored_token_and_converges` |
 | Crawler UI-5 false positive on re-selecting the active tool | `crates/ui/src/walk.rs` UI-5 rule (c68d9bb) |
-| QA4 Q4-1…Q4-8 | Pending Q4F (each fix ships with a discriminating test) |
+| QA4 Q4-1…Q4-8 | Q4F (9f16044): one discriminating test per finding in `crates/sim`, `crates/agent`, `crates/harness` (see `docs/handoff/q4f.md`) |

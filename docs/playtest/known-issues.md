@@ -15,12 +15,11 @@ State as of main `5c21a63` (2026-12-12).
 | Page reload lost the relay seat | CLIP a54e7a8 | Visual seat reloads mid-match on the live deploy (passed scripted on deploy #4) |
 | Mana / overcast confusion | M1 0725baf | QA5 first-timer: does cooldown-only casting read clearly? |
 | Players could not tell which wizard was theirs | U1 47dd7c7 | QA5 first-timer (the original reporter's situation) |
-| Q4-1 turn-1 heavy alpha strike; Q4-5 Napalm Brush self-burn | Q4F (pending) | QA5 Mechanic/Chaos Auditor |
+| Q4-1 turn-1 heavy alpha strike (heavy wands start on cd 1); Q4-5 Napalm Brush self-burn (Gunpowder fan, nozzle 22 px) | Q4F 9f16044 | QA5 Mechanic/Chaos Auditor, flat ground and ledges |
+| Q4-2 blink_step coords, Q4-3 airburst preview, Q4-4 cooldown wording, Q4-6 decided match ends at once, Q4-7 chain-blast grouping, Q4-8 falling powder lifting wizards | Q4F 9f16044 | QA5 CLI and visual seats |
 
 ## §2 Known open
 
-- **Q4-2…Q4-8** (blink_step coordinates, airburst preview, brief `cd` wording, non-active KO ending, chain-blast
-  grouping, unexplained post-settle shift): in Q4F.
 - **Player creations live in memory only** (`MemStorage`): custom spellbooks, skins, maps and settings are lost on
   reload. Fixed by Prof-1 (after the Artificer refactor).
 - **Reload catch-up is slow**: 17.8 s after a mid-match reload on the live deploy (wasm download + replay).
