@@ -1,0 +1,167 @@
+//! Relay seat-token persistence in `localStorage` (`brimstroke.seat.v1`).
+//!
+//! Stores only `{room, token, origin}` when a relay seat is granted so reloading the page mid-match
+//! (or in the lobby) automatically rejoins via `Hello { token: Some(...) }`. Cleared on Leave,
+//! Match Over, or relay refusal. Never logs the token; native builds are no-ops.
+
+use proto::SeatToken;
+use serde_json::{Value, json};
+
+/// Versioned `localStorage` key holding the active relay seat.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub const STORAGE_KEY: &str = "brimstroke.seat.v1";
+
+/// Serialises `{room, token, origin}` for storage.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn format_record(room: &str, token: &SeatToken, origin: &str) -> String {
+    json!({
+        "room": room,
+        "token": token.to_hex(),
+        "origin": origin,
+    })
+    .to_string()
+}
+
+/// Result of parsing a stored seat record against the current page origin.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParseResult {
+    Valid {
+        room: String,
+        token: SeatToken,
+    },
+    /// Record is well-formed but belongs to a different relay origin (do not use).
+    WrongOrigin,
+    /// Corrupt JSON, invalid room code, or malformed hex token (safe to delete).
+    Malformed,
+}
+
+/// Parses and validates a stored seat record. Never logs the token.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn parse_record(raw: &str, expected_origin: &str) -> ParseResult {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return ParseResult::Malformed;
+    };
+    let (Some(room), Some(tok_hex), Some(origin)) = (
+        v.get("room").and_then(Value::as_str),
+        v.get("token").and_then(Value::as_str),
+        v.get("origin").and_then(Value::as_str),
+    ) else {
+        return ParseResult::Malformed;
+    };
+    let room_ok = room.len() == 6 && room.bytes().all(|b| b.is_ascii_alphanumeric());
+    let Some(token) = SeatToken::from_hex(tok_hex) else {
+        return ParseResult::Malformed;
+    };
+    if !room_ok || origin.is_empty() {
+        return ParseResult::Malformed;
+    }
+    if origin != expected_origin {
+        return ParseResult::WrongOrigin;
+    }
+    ParseResult::Valid {
+        room: room.to_owned(),
+        token,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use proto::SeatToken;
+
+    use super::{ParseResult, STORAGE_KEY, format_record, parse_record};
+
+    fn storage_and_origin() -> Option<(web_sys::Storage, String)> {
+        let win = web_sys::window()?;
+        let storage = win.local_storage().ok()??;
+        let origin = win.location().origin().ok()?;
+        if origin.is_empty() || origin == "null" {
+            return None;
+        }
+        Some((storage, origin))
+    }
+
+    pub fn save(room: &str, token: &SeatToken) {
+        if let Some((storage, origin)) = storage_and_origin() {
+            let body = format_record(room, token, &origin);
+            let _ = storage.set_item(STORAGE_KEY, &body);
+        }
+    }
+
+    pub fn load() -> Option<(String, SeatToken)> {
+        let (storage, origin) = storage_and_origin()?;
+        let raw = storage.get_item(STORAGE_KEY).ok()??;
+        match parse_record(&raw, &origin) {
+            ParseResult::Valid { room, token } => Some((room, token)),
+            ParseResult::WrongOrigin => None,
+            ParseResult::Malformed => {
+                let _ = storage.remove_item(STORAGE_KEY);
+                None
+            }
+        }
+    }
+
+    pub fn clear() {
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            let _ = storage.remove_item(STORAGE_KEY);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use web::{clear, load, save};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save(_room: &str, _token: &SeatToken) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn load() -> Option<(String, SeatToken)> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn clear() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_seat_round_trips_and_checks_origin() {
+        let tok = SeatToken([
+            0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+            0xcd, 0xef,
+        ]);
+        let s = format_record("ABC234", &tok, "https://example.invalid");
+        assert_eq!(
+            parse_record(&s, "https://example.invalid"),
+            ParseResult::Valid {
+                room: "ABC234".into(),
+                token: tok.clone(),
+            }
+        );
+        assert_eq!(
+            parse_record(&s, "https://other.invalid"),
+            ParseResult::WrongOrigin
+        );
+        assert_eq!(
+            parse_record("not json", "https://example.invalid"),
+            ParseResult::Malformed
+        );
+        assert_eq!(
+            parse_record(
+                r#"{"room":"BAD","token":"00000000000000000000000000000001","origin":"https://example.invalid"}"#,
+                "https://example.invalid"
+            ),
+            ParseResult::Malformed
+        );
+        assert_eq!(
+            parse_record(
+                r#"{"room":"ABC234","token":"short","origin":"https://example.invalid"}"#,
+                "https://example.invalid"
+            ),
+            ParseResult::Malformed
+        );
+    }
+}

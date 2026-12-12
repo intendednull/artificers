@@ -1138,7 +1138,7 @@ mod tests {
         }
         assert_eq!(extract_room_code_input("?room=ABC234"), "ABC234");
         assert_eq!(
-            extract_room_code_input("https://brimstroke.fly.dev/?room=xyz789&foo=1"),
+            extract_room_code_input("https://example.invalid/?room=xyz789&foo=1"),
             "xyz789"
         );
         assert_eq!(extract_room_code_input("zz zz zz"), "zz zz zz");

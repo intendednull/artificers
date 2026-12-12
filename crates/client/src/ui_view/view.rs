@@ -828,6 +828,17 @@ fn spawn_wizard_row(
     });
 }
 
+/// Maps each code entry text input to its inline mobile-friendly Paste button in modals.
+fn paste_button_for(input_id: &str) -> Option<&'static str> {
+    match input_id {
+        "input.join.room_code" => Some("btn.join.paste_code"),
+        "input.p2p.answer_code" => Some("btn.p2p.paste_answer"),
+        "input.p2p.invite_code" => Some("btn.p2p.paste_invite"),
+        "input.import.code" => Some("btn.import.paste"),
+        _ => None,
+    }
+}
+
 fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, modal: &QaId) {
     let t = ctx.theme;
     // Scrim: swallows clicks on the screen behind.
@@ -940,8 +951,47 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                             ..default()
                         })
                         .with_children(|b| {
-                            for (_, id, n) in items {
-                                widget(b, ctx, id, n, Some(LAYER_MODAL));
+                            if name == "body" {
+                                let paired_btns: Vec<&str> = items
+                                    .iter()
+                                    .filter_map(|(_, id, _)| paste_button_for(id.as_str()))
+                                    .collect();
+                                for (_, id, n) in items {
+                                    if paired_btns.contains(&id.as_str()) {
+                                        continue;
+                                    }
+                                    if let Some(paste_id) = paste_button_for(id.as_str())
+                                        && let Some((_, pid, pn)) =
+                                            items.iter().find(|(_, x, _)| x.as_str() == paste_id)
+                                    {
+                                        b.spawn(Node {
+                                            flex_direction: FlexDirection::Row,
+                                            align_items: AlignItems::FlexEnd,
+                                            column_gap: Val::Px(8.0),
+                                            width: Val::Percent(100.0),
+                                            ..default()
+                                        })
+                                        .with_children(
+                                            |row| {
+                                                row.spawn(Node {
+                                                    flex_direction: FlexDirection::Column,
+                                                    flex_grow: 1.0,
+                                                    ..default()
+                                                })
+                                                .with_children(|left| {
+                                                    widget(left, ctx, id, n, Some(LAYER_MODAL));
+                                                });
+                                                widget(row, ctx, pid, pn, Some(LAYER_MODAL));
+                                            },
+                                        );
+                                        continue;
+                                    }
+                                    widget(b, ctx, id, n, Some(LAYER_MODAL));
+                                }
+                            } else {
+                                for (_, id, n) in items {
+                                    widget(b, ctx, id, n, Some(LAYER_MODAL));
+                                }
                             }
                         });
                 }

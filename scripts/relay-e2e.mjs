@@ -171,6 +171,20 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (val(gs, 'badge.lobby.room_code') !== code) throw new Error(`guest: room code ${val(gs, 'badge.lobby.room_code')}`);
     if (gs.nodes['btn.lobby.start_match']) throw new Error('guest sees the start button');
     log(`guest joined (${val(gs, 'badge.lobby.transport')})`);
+    // Verify seat token persisted in localStorage (never log the token itself).
+    const storedOk = await guest.eval(
+      `(() => {
+        const raw = localStorage.getItem('brimstroke.seat.v1');
+        if (!raw) return 'missing';
+        const o = JSON.parse(raw);
+        if (o.room !== ${JSON.stringify(code)}) return 'wrong room: ' + o.room;
+        if (!/^[0-9a-f]{32}$/.test(o.token ?? '')) return 'bad token format';
+        if (o.origin !== window.location.origin) return 'wrong origin: ' + o.origin;
+        return 'ok';
+      })()`,
+    );
+    if (storedOk !== 'ok') throw new Error(`guest: localStorage seat token check failed: ${storedOk}`);
+    log('guest: relay seat token persisted in localStorage (brimstroke.seat.v1)');
 
     // Ready up and start.
     await guest.click('btn.lobby.toggle_ready');
@@ -184,9 +198,10 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     await until(guest, 'the match', 20, (s) => s.active_screen === 'screen.match_hud');
     log('match started on both pages');
 
-    // Play; drop the guest's socket at turn 2.
+    // Play; drop the guest's socket at turn 2, then reload the guest page mid-match at turn 4.
     let dropped = false;
     let reconnected = false;
+    let reloaded = false;
     let forfeited = false;
     let shotMid = false;
     const over = new Set();
@@ -232,11 +247,45 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
             log(`guest: reconnected (transport ${st.transport}, HUD "${t}")`);
           }
         }
+        if (p === guest && reconnected && !reloaded && st.turn >= 4) {
+          const reloadTurn = st.turn;
+          log(`guest: reloading page mid-match at turn ${reloadTurn}, tick ${st.tick}`);
+          await guest.eval('window.__before_reload = true');
+          await send('Page.reload', {}, guest.sid);
+          const wReload = Date.now();
+          // Wait for the reloaded document's bridges to appear (do NOT call cmd({reset})).
+          while (
+            !(await guest
+              .eval('window.__before_reload !== true && !!window.__brimstroke_ui && !!window.__brimstroke_game')
+              .catch(() => false))
+          ) {
+            checkDeadline('reloading guest');
+            if (Date.now() - wReload > 60_000) throw new Error('guest: bridges never reappeared after reload');
+            await sleep(150);
+          }
+          await until(guest, 'auto-rejoin screen.match_hud after reload', 20, (rs) => rs.active_screen === 'screen.match_hud');
+          const wCatch = Date.now();
+          for (;;) {
+            checkDeadline('guest catching up after reload');
+            const gst = await guest.game('state');
+            if (gst.running && gst.turn >= reloadTurn) {
+              log(`guest: auto-rejoined from localStorage and caught up to turn ${gst.turn} in ${Date.now() - wReload} ms`);
+              break;
+            }
+            if (Date.now() - wCatch > 20_000) {
+              throw new Error(`guest: did not catch up to turn ${reloadTurn} after reload (${JSON.stringify(gst)})`);
+            }
+            await sleep(100);
+          }
+          planned.delete('guest');
+          reloaded = true;
+          await guest.shot('04b-relay-reloaded-guest');
+        }
         if (p === host && !shotMid && st.turn >= 3) {
           shotMid = true;
           await host.shot('04-relay-match-host');
         }
-        if (!full && reconnected && !forfeited && st.turn >= 6 && p === guest) {
+        if (!full && reconnected && reloaded && !forfeited && st.turn >= 6 && p === guest) {
           forfeited = true;
           log(`guest: forfeits at turn ${st.turn}`);
           await guest.act({ Key: 'Escape' });
@@ -247,13 +296,20 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       await sleep(50);
     }
     if (!reconnected) throw new Error('the guest never reconnected');
+    if (!reloaded) throw new Error('the guest never reloaded mid-match');
+    const hostCleared = await host.eval("localStorage.getItem('brimstroke.seat.v1') === null");
+    const guestCleared = await guest.eval("localStorage.getItem('brimstroke.seat.v1') === null");
+    if (!hostCleared || !guestCleared) {
+      throw new Error(`localStorage seat token not cleared after match end (hostCleared=${hostCleared}, guestCleared=${guestCleared})`);
+    }
+    log('both pages cleared localStorage seat token on match end');
     const [hEnd, gEnd] = [await host.game('state'), await guest.game('state')];
     const sum = (s) => JSON.stringify({ outcome: s.outcome, hash: s.hash, hashes: s.hashes, tick: s.tick, reconnects: s.reconnects });
     log(`host  ${sum(hEnd)}`);
     log(`guest ${sum(gEnd)}`);
     const same = JSON.stringify(hEnd.outcome) === JSON.stringify(gEnd.outcome) && hEnd.hash === gEnd.hash && hEnd.hashes === gEnd.hashes;
     const errors = consoleErrors.filter((e) => !/WebSocket|websocket/.test(e));
-    console.log(`e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash; guest reconnects ${gEnd.reconnects}; console errors ${errors.length}`);
+    console.log(`e2e: ${same ? 'PASS' : 'FAIL'}: same outcome and final confirmed turn hash after WS drop + page reload; console errors ${errors.length}`);
     for (const e of errors.slice(0, 10)) console.log(`  ${e}`);
     return same && hEnd.outcome && errors.length === 0 ? 0 : 1;
   }

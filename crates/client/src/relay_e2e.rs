@@ -532,3 +532,106 @@ fn relay_join_errors_kick_and_llm_slot() {
     h.expect("host");
     g.expect("guest");
 }
+
+/// A fresh client (simulating a page reload) rejoins a running relay match using only the stored
+/// `(room, SeatToken)`, catches up the whole log, finishes with the exact same final hash as the
+/// host, and a stale token on a missing room clears silently on `screen.title`.
+#[test]
+fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (conns, server) = serve(Arc::clone(&stop));
+    let (joined_tx, joined_rx) = channel::<()>();
+    let (ready_tx, ready_rx) = channel::<()>();
+
+    let host_conns = conns.clone();
+    let host = thread::spawn(move || {
+        let (mut c, _) = client(&host_conns);
+        create_room(&mut c, "Morgana");
+        joined_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        until(&mut c, 10, "the guest's seat", |c| {
+            c.shell
+                .model
+                .room()
+                .is_some_and(|r| r.lobby.seats.len() == 2)
+        });
+        click(&mut c, "btn.lobby.toggle_ready");
+        ready_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        until(&mut c, 10, "everyone ready with the map", |c| {
+            c.shell.model.room().is_some_and(|r| {
+                r.lobby
+                    .seats
+                    .iter()
+                    .all(|s| s.ready && s.level_ack == proto::LevelAck::Ok && s.spellbook.is_some())
+            })
+        });
+        click(&mut c, "btn.lobby.start_match");
+        until(&mut c, 10, "the match", |c| screen(c) == "screen.match_hud");
+        let mut planned = None;
+        until(&mut c, 240, "the host's result", |c| {
+            play_turns(c, &mut planned);
+            has_modal(c, "modal.post_match")
+        });
+        state()
+    });
+
+    let guest_conns = conns.clone();
+    let guest = thread::spawn(move || {
+        let (mut c, _) = client(&guest_conns);
+        thread::sleep(Duration::from_millis(200));
+        join_room(&mut c, "Hecate");
+        let saved_token = crate::play::current_seat_token().expect("relay seat token granted");
+        joined_tx.send(()).unwrap();
+        click(&mut c, "btn.lobby.toggle_ready");
+        until(&mut c, 10, "our ready flag", |c| {
+            c.shell
+                .model
+                .room()
+                .and_then(|r| r.lobby.seats.get(1).map(|s| s.ready))
+                == Some(true)
+        });
+        ready_tx.send(()).unwrap();
+        until(&mut c, 20, "the match", |c| screen(c) == "screen.match_hud");
+        let mut planned = None;
+        until(&mut c, 120, "turn 2", |c| {
+            play_turns(c, &mut planned);
+            state()["turn"].as_u64().unwrap_or(0) >= 2
+        });
+
+        // Simulate a page reload: drop the old Core/room completely and create a fresh Core that
+        // silently rejoins using only (CODE, saved_token).
+        drop(c);
+        let mut reloaded = Core::with_mode(Mode::Real);
+        reloaded.rejoin_stored(CODE, saved_token);
+        until(&mut reloaded, 20, "reloaded match screen", |c| {
+            screen(c) == "screen.match_hud" && state()["running"] == true
+        });
+        planned = None;
+        until(&mut reloaded, 240, "reloaded guest result", |c| {
+            play_turns(c, &mut planned);
+            has_modal(c, "modal.post_match")
+        });
+        let end = state();
+
+        // A stale token on a missing room must stay cleanly on screen.title with no modal error.
+        let mut stale = Core::with_mode(Mode::Real);
+        stale.rejoin_stored("ZZZZZZ", proto::SeatToken([0xAB; 16]));
+        for _ in 0..40 {
+            stale.tick(16);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(screen(&stale), "screen.title");
+        assert!(stale.shell.snapshot().open_modals.is_empty());
+        end
+    });
+
+    let h = host.join();
+    let g = guest.join();
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    let (h, g) = (h.expect("host"), g.expect("guest"));
+    eprintln!("reload host  {h}\nreload guest {g}");
+    assert!(h["outcome"].is_object() || h["outcome"] == "draw", "{h}");
+    assert_eq!(h["outcome"], g["outcome"]);
+    assert_eq!(h["hash"], g["hash"]);
+    assert_eq!(h["hashes"], g["hashes"]);
+}
