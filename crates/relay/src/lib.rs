@@ -255,9 +255,15 @@ async fn ws(State(app): State<Arc<App>>, upgrade: WebSocketUpgrade, req: Request
     if let Some(code) = &code
         && !app.rooms.owns(code)
         && !replayed
-        && let Some(owner) = app.owners.find(code).await
     {
-        if owner != app.machine_id {
+        let mut owner = app.owners.find_for_join(code, &app.machine_id).await;
+        if owner.as_deref() == Some(app.machine_id.as_str()) {
+            app.owners.forget(code);
+            owner = app.owners.find_for_join(code, &app.machine_id).await;
+        }
+        if let Some(owner) = owner
+            && owner != app.machine_id
+        {
             println!(
                 "{}",
                 format_join_log(
@@ -270,7 +276,6 @@ async fn ws(State(app): State<Arc<App>>, upgrade: WebSocketUpgrade, req: Request
             );
             return replay(&format!("instance={owner}"));
         }
-        app.owners.forget(code);
     }
     let max = net::ws_config();
     let upgrade = upgrade
