@@ -14,7 +14,11 @@ PM-maintained. Newest state at the top of each section.
      Mob-1 merges). Profiles spec committed (2e29cd5, §6 c00be08); Prof-1's pure codec (new files under
      `crates/ui/src/profile/**`, plus the frozen-ids content rule as its standalone contract commit) starts when
      machine load allows.
-  2. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
+  2. **Artificer 5+2 spellbook refactor (operator, 2026-12-12), lands right before Prof-1:** drop "wand" everywhere;
+     the class is the **Artificer**, players **craft** spells in a **spellbook** of **5 standard + 2 Ultimate** spell
+     slots (was 4 wands). Spec in progress (Neon + Fable). **Prof-1 is on hold until it lands**, so `.brimstroke`
+     files are born with 5+2 slots. UI docks should be data-driven by spell count (note for Mob-2).
+  3. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
      browser persistence (fixes the MemStorage backlog item), portable `.brimstroke` profile file
      (export/import, Merge/Replace/Cancel, untrusted-input validation + fuzz), honor-system Grimoire Feats and
      lifetime stats (everything unlocked from the start). Then **Prof-2** optional Tigris-only cloud sync with an
@@ -22,7 +26,7 @@ PM-maintained. Newest state at the top of each section.
      Prof-2 ships:** a critical security review of sync-key auth and `/api/profile`; the Tigris bucket and
      credentials are provisioned by the Concierge/lead (never `fly storage create` here; paths and Fly secrets
      only). The pure profile-codec work may start before Mobile lands if it doesn't touch Mobile's files.
-  3. **Map Sizes** (S 512×288, M 768×432, L 1024×576; Neon + Fable study): **Map-0** plumbing and S/M/L benchmarks
+  4. **Map Sizes** (S 512×288, M 768×432, L 1024×576; Neon + Fable study): **Map-0** plumbing and S/M/L benchmarks
      (`content`/`agent`/`harness`/tests only, closed presets, observation scaling with an `OBS_VERSION` bump, M/L
      INV and hash-trail suites, native + wasm flood and gunpowder benchmarks at S/M/L to measure L before promising
      it on mobile): runs in any clean headless Gemini Neon slot, after Q4F (both touch `harness`/`agent`).
@@ -35,11 +39,11 @@ PM-maintained. Newest state at the top of each section.
      **Map-1** camera, blast-front action director, edge arrows, per-level fuel/tide pacing, bot time-slicing:
      after Mobile lands (`camera.rs`, `input.rs`, sim pacing). **Map-2** World Canvas S/M/L, zoom/pan/brushes/prefab
      stamps, flagship map "The Belltower Foundry": paired with Prof-1 and the Workshop UX track.
-  4. **Ongoing Workshop UX (Pixel Wardrobe + World Canvas)** as a standing track: Neon owns
+  5. **Ongoing Workshop UX (Pixel Wardrobe + World Canvas)** as a standing track: Neon owns
      the UX direction; AGENTS rules 11–12 (features first, then simple presentation; deep, intuitive and
      optional; mobile in mind over time); pairs with Profiles & Sharing and Map Sizes. Waves sequenced alongside
      Prof-1 once Mobile lands.
-  5. **Community Gallery (approved 2026-12-12, after Workshop UX):** Tigris-only (no DB), content-addressed blobs,
+  6. **Community Gallery (approved 2026-12-12, after Workshop UX):** Tigris-only (no DB), content-addressed blobs,
      per-type index objects + 60 s relay RAM cache, strict server-side validation + canonical re-encoding +
      server-rendered thumbnails, client re-validation of everything downloaded. Names + fixed tags only (no
      creator blurb); popularity from deduplicated downloads with decay (no likes in v1); anonymous publisher key

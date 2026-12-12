@@ -179,6 +179,10 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
 - C4 and M1 both rewrote the r1/r2/r3 QA3 repro tests to use fresh `sp match new` matches, so the SIM-11 ignore
   patch was not needed and future SIM bumps no longer break them.
 
+- **Antigravity agents told to "wait if load > 12" tend to end their turn instead** (Q4F did) and are never woken.
+  Brief them with an explicit foreground loop: `while [ "$(cut -d' ' -f1 /proc/loadavg | cut -d. -f1)" -ge 12 ]; do
+  sleep 30; done`, and re-prompt any that stop.
+
 ## Resume point (2026-12-12 ~05:20 UTC)
 - **PI1-A is merged.** U1 47dd7c7; C4 1539ff6; M1 0725baf; corpus re-recorded fe144e7 (SIM 11, PROTO 3); fixes
   0e8ada6, 524703b, 7e12fe5. Combined tree: full CI green (326 tests, P2P proof, INV-2 seeds 1/7/42 + 3 replays),
