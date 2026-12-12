@@ -26,6 +26,12 @@ PM-maintained. Newest state at the top of each section.
      (`content`/`agent`/`harness`/tests only, closed presets, observation scaling with an `OBS_VERSION` bump, M/L
      INV and hash-trail suites, native + wasm flood and gunpowder benchmarks at S/M/L to measure L before promising
      it on mobile): runs in any clean headless Gemini Neon slot, after Q4F (both touch `harness`/`agent`).
+     **Custom sizes too (operator, 2026-12-12):** S/M/L stay as quick picks, plus custom `W×H` within engine limits:
+     multiples of 32 px (chunk-aligned), a minimum (around 256×160 or 320×192), max 1024×576, aspect between about
+     1:2 and 4:1 (**exact bounds from Fable at the Map-0 brief**). Map-0 adds validator bounds + alignment/aspect
+     checks, PNG/share-code checks, observation scaling for arbitrary non-16:9 ratios, and benchmarks at the
+     extremes (max area, widest, tallest). Lobby (Map-2/UI) shows the real `W×H` and a Small/Medium/Large
+     cell-count tier and warns when a map is too heavy for phones, using Map-0's measured thresholds.
      **Map-1** camera, blast-front action director, edge arrows, per-level fuel/tide pacing, bot time-slicing:
      after Mobile lands (`camera.rs`, `input.rs`, sim pacing). **Map-2** World Canvas S/M/L, zoom/pan/brushes/prefab
      stamps, flagship map "The Belltower Foundry": paired with Prof-1 and the Workshop UX track.
