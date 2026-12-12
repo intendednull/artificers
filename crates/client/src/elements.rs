@@ -340,7 +340,11 @@ mod tests {
             c_gunpowder(),
             "Brimstone Mortar"
         );
-        assert_eq!(wand_element(&t, ignis, 3), c_gunpowder(), "Napalm Brush (Gunpowder brush, Q4-5)");
+        assert_eq!(
+            wand_element(&t, ignis, 3),
+            c_gunpowder(),
+            "Napalm Brush (Gunpowder brush, Q4-5)"
+        );
 
         // Brimstone Mortar child flask bursts in Brimstone yellow, root bomb in Bomb amber.
         assert_eq!(
