@@ -44,7 +44,7 @@ PM-maintained. Newest state at the top of each section.
     client-quorum resurrection stays deferred. **Operational: `kill_timeout` 300 s is Fly's max, so until the
     handoff lands any deploy ends live matches with more than 5 min left → deploy only when no rooms are live.**
     The handoff needs a running sibling, so deploy.sh should start every Machine first; that is a new Fly
-    command, sent to the lead/Concierge for a nod. Objection fixed in H1: `find_for_join` warming retries only
+    command; **the Concierge approved it 2026-12-12** (brimstroke only, app-pinned token by path, deploy window only, min_machines_running stays 0). The PM adds it to deploy.sh when H1 merges. Objection fixed in H1: `find_for_join` warming retries only
     in the first ~15 s after start.
   - **H1 running** (Gemini Neon high, `72d27729-517d-473a-ae4f-5dc1225f36f2`, `../spellpaint-h1`,
     `h1-room-handoff`, target on /home): the find_for_join fix, then the room handoff.
