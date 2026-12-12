@@ -58,17 +58,29 @@ every item's bytes start with a format version, and every item codec and validat
 gallery and may not depend on `ui`.
 
 - **Spellbooks** meet both rules through `content::spellbook_bytes` / `spellbook_from_bytes`.
-- **Skins and maps do not yet.** `ui::docs::SkinDoc::to_bytes()` and `LevelDoc::to_bytes()` are
-  what the model saves today, and that module's own documentation calls them interim: bare
-  `proto::encode` with no version, defined in `ui`. `content` already has versioned forms
-  (`LevelData::to_blob()` with `LEVEL_FORMAT`, the skin blob with `SKIN_FORMAT`), and
-  `crates/client/src/play.rs` already converts a level between the two. The skin models differ
-  (`SkinDoc`: four layers and one custom colour; `content::Skin`: a 16-colour palette), so that
-  switch is a design decision, not a mechanical one.
-- **Before `Prof-1`'s storage half writes any skin or map**, their item bytes must be a versioned
-  form owned by `content`: the existing blob where the models agree, otherwise the document's wire
-  form moved into `content` behind a format byte. The editors convert at the storage boundary.
-  PM to sequence; Neon decides which skin model survives.
+- **Skins: the Wardrobe model, moved into `content` behind a format byte** (Neon's final ruling,
+  2026-12-12, after comparing both models). Four layers (hat 16×10, robe 12×12, Focus 10×4,
+  tombstone 12×14); each pixel is a value 0..=31: `0` transparent, `1..=24` the curated
+  occult-noir palette, `25..=31` seven custom RGB colours stored with the skin; an epitaph of at
+  most 32 characters; the 40 % core-opacity rule. The shipped Wardrobe keeps using the first
+  custom colour only; the other six can be opened in the editor later with no format change.
+  - The form is `[SKIN_FORMAT = 2] ++ postcard{layers, custom: [[u8; 3]; 7], epitaph}`, with the
+    codec and validator in `content::skin`. It replaces both `ui::docs::SkinDoc::to_bytes()`
+    (interim, unversioned, one custom RGBA colour) and `content`'s format-1 skin (a free
+    16-colour palette), which was never wired to the UI and is retired.
+  - The curated palette's 24 **indices are frozen** like module ids (§2.5): a colour may be
+    retuned, never reordered or removed. A skin's validity never depends on the RGB values.
+- **Maps:** `content::LevelData::to_blob()` (`LEVEL_FORMAT`, at most 1 MiB). `ui::docs::LevelDoc`
+  stays the editor's working document, but its `to_bytes()` form, also interim and unversioned,
+  is no longer stored or shared. `crates/client/src/play.rs` already converts between the two.
+- **Unit `Codec-1`** (PM: after SB-0..SB-3, beside `Prof-1`'s pure half, before its storage half)
+  makes the switch. The model saves and loads the `content` forms. Share-code text for skins and
+  maps becomes the same `<prefix>.<hex>` wrapper over the canonical bytes that spellbooks use,
+  with a new prefix (`bss2`, `bsl2`), so an old code is refused with a clear message. The PNG
+  skin cartridge follows the new model (a foreign colour snaps to the nearest palette entry or
+  takes a free custom slot). Tech §3.6 is corrected to match. **If the unit changes the bytes of
+  any blob that travels in a room (the skin blob does), it bumps `PROTO_VERSION`,** so a stale tab
+  is refused at `Hello` instead of failing to decode another player's skin.
 
 **Never in a profile, the file or the cloud object:** the sync key, the relay seat token
 (`brimstroke.seat.v1`), device-local settings (§2.4), replays.
@@ -172,7 +184,8 @@ content edit that reorders any of those would silently change what a saved creat
 rules prevent that:
 
 1. **Indices are append-only.** A new file `content/frozen_ids.ron` lists, in order, the id string
-   at each module, utility and material index. A `content` test fails if the compiled tables
+   at each module, utility and material index, and the 24 curated skin-palette entries (§1). A
+   `content` test fails if the compiled tables
    disagree with the list at any frozen index. Adding at the end is fine; removing or reordering is
    not (retire an entry in place when that is first needed). This also protects share codes
    already in players' hands.
