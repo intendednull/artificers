@@ -333,6 +333,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **`ui_picking` removal crashes the release wasm (Mob-3, 2026-12-12):** dropping Bevy's `ui_picking` saved 289 KB
+  brotli (−6%) and passed dev builds and every native/dev walk, but the release `web` profile wasm panicked at boot
+  in `parley-0.11.1/src/shape/mod.rs:94` (index out of bounds on a length-1 slice), which points to a fat-LTO or
+  `wasm-opt -Oz` miscompile. Kept `ui_picking`. Fable to investigate before retrying; CI now has a brotli wasm size
+  budget of 5,000,000 B (4.79 MB today).
+
 - **Community Gallery Moderation (deferred until Community Sharing ships; operator, 2026-12-12):** light, fully
   AI-managed moderation with no human queue: a vision model checks rendered pixel art and text checks run on
   publish, on report and in a periodic sweep; hide/remove with logs; the API key is a Fly secret (never in git).
