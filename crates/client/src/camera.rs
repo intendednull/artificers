@@ -76,7 +76,7 @@ pub struct CameraRig {
     /// Logical viewport size in screen pixels.
     pub view: Vec2,
     /// Current world target size in cells.
-    target_size: UVec2,
+    pub target_size: UVec2,
 }
 
 impl CameraRig {
