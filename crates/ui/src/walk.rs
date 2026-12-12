@@ -182,27 +182,42 @@ impl Coverage {
         self.actionable.extend(other.actionable.iter().cloned());
     }
 
-    /// The UI-2 report against the registry. Open families (ids that come from content) count
-    /// the members a walk saw.
+    /// The UI-2 report for the default desktop layout (`Both + Desktop`).
     pub fn report(&self) -> CoverageReport {
+        self.report_for(crate::LayoutMode::Desktop)
+    }
+
+    /// The UI-2 report for `layout` against per-id [`crate::Scope`] (mobile spec §7.1):
+    /// `Desktop` owes `Both + Desktop`, `CompactTouch` owes `Both + CompactTouch`. Open families
+    /// (ids that come from content) count the members a walk saw.
+    pub fn report_for(&self, layout: crate::LayoutMode) -> CoverageReport {
         let exempt: BTreeSet<&str> = EXEMPT.iter().map(|(id, _)| *id).collect();
-        let mut registry: BTreeSet<QaId> = ids::FIXED.iter().map(|f| f.id()).collect();
+        let mut registry: BTreeSet<QaId> = ids::FIXED
+            .iter()
+            .filter(|f| f.scope().includes(layout))
+            .map(|f| f.id())
+            .collect();
         for fam in ids::FAMILIES {
             if fam.family != Family::Open {
-                registry.extend(fam.all());
+                registry.extend(
+                    fam.all()
+                        .into_iter()
+                        .filter(|id| id.scope().includes(layout)),
+                );
             }
         }
         registry.extend(
             self.visible
                 .iter()
                 .filter(|id| {
-                    ids::FAMILIES.iter().any(|f| {
-                        f.family == Family::Open
-                            && id
-                                .as_str()
-                                .strip_prefix(f.prefix)
-                                .is_some_and(|r| r.starts_with('.'))
-                    })
+                    id.scope().includes(layout)
+                        && ids::FAMILIES.iter().any(|f| {
+                            f.family == Family::Open
+                                && id
+                                    .as_str()
+                                    .strip_prefix(f.prefix)
+                                    .is_some_and(|r| r.starts_with('.'))
+                        })
                 })
                 .cloned(),
         );
@@ -218,7 +233,7 @@ impl Coverage {
         let actionable: Vec<&QaId> = self
             .actionable
             .iter()
-            .filter(|id| !exempt.contains(id.as_str()))
+            .filter(|id| id.scope().includes(layout) && !exempt.contains(id.as_str()))
             .collect();
         let unactivated: Vec<QaId> = actionable
             .iter()
@@ -348,6 +363,10 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "palette.canvas.mat.27",
         "stub catalog has 16 paintable materials (B1)",
     ),
+    (
+        "btn.hud.touch.cancel_cast",
+        "needs live slingshot charging in HudFacts (Mob-1)",
+    ),
 ];
 
 /// Roles a walker activates (plus two clickable badges).
@@ -365,6 +384,7 @@ pub fn is_actionable(id: &QaId, role: Role) -> bool {
             | Role::Swatch
             | Role::Tool
             | Role::Canvas
+            | Role::Hold
     ) || matches!(
         id.as_str(),
         "badge.title.profile_preview" | "badge.canvas.validator"
@@ -394,6 +414,7 @@ impl SuiteResult {
 pub fn run_suite(suite: &Suite) -> SuiteResult {
     let mut shell = HeadlessShell::stub();
     shell.rooms.relay_up = !suite.setup.relay_down;
+    shell.set_layout(suite.setup.layout);
     let mut cov = Coverage::default();
     cov.observe(&shell.snapshot());
     for (i, step) in suite.steps.iter().enumerate() {
@@ -561,7 +582,9 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
             return Ok(());
         }
         "reload" => {
+            let layout = shell.model.layout();
             *shell = shell.reload();
+            shell.set_layout(layout);
             return Ok(());
         }
         other => return Err(format!("unknown action {other}")),
@@ -784,6 +807,10 @@ fn candidates(shell: &HeadlessShell, snap: &UiSnapshot, rng: &mut Rng) -> Vec<Ui
                     });
                 }
             }
+            Role::Hold => out.push(UiAction::Hold {
+                id: id.clone(),
+                down: !n.selected,
+            }),
             _ => out.push(UiAction::Click(id.clone())),
         }
     }
@@ -851,9 +878,15 @@ pub fn title_reachable(shell: &HeadlessShell) -> bool {
     frontier.iter().any(at_title)
 }
 
-/// Random crawl from a fresh stub shell (tech §10.2 crawler).
+/// Random crawl from a fresh stub shell (tech §10.2 crawler) in the default desktop layout.
 pub fn crawl(seed: u64, steps: u32) -> CrawlReport {
+    crawl_layout(seed, steps, crate::LayoutMode::Desktop)
+}
+
+/// Random crawl from a fresh stub shell in `layout`.
+pub fn crawl_layout(seed: u64, steps: u32, layout: crate::LayoutMode) -> CrawlReport {
     let mut shell = HeadlessShell::stub();
+    shell.set_layout(layout);
     let mut rng = Rng(seed, 0);
     let mut report = CrawlReport::default();
     // Per clicked id: (activations, activations that changed state or emitted effects).
@@ -879,7 +912,8 @@ pub fn crawl(seed: u64, steps: u32) -> CrawlReport {
             | UiAction::Type { id, .. }
             | UiAction::Select { id, .. }
             | UiAction::Canvas { id, .. }
-            | UiAction::Drag { from: id, .. } => {
+            | UiAction::Drag { from: id, .. }
+            | UiAction::Hold { id, down: true } => {
                 report.coverage.activated.insert(id.clone());
             }
             UiAction::Key(k) => {

@@ -24,12 +24,10 @@ use crate::config::Config;
 use crate::game::{Actors, SimClock};
 use crate::world_render::Probe;
 
-/// Compact-layout P2P caveat copy (mobile-spec §4.2, exposed for UI coordination with Mob-2).
-#[allow(dead_code)]
+/// Compact-layout P2P caveat copy (mobile-spec §4.2).
 pub const P2P_MOBILE_WARNING: &str = "P2P (Advanced): switching apps on mobile can pause the host connection. Use Relay rooms for phone play.";
 
-/// Returns the compact-layout P2P caveat when in `CompactTouch` (Mob-2 displays the UI text).
-#[allow(dead_code)]
+/// Returns the compact-layout P2P caveat when in `CompactTouch`.
 pub fn p2p_compact_warning(layout: ui::LayoutMode) -> Option<&'static str> {
     (layout == ui::LayoutMode::CompactTouch).then_some(P2P_MOBILE_WARNING)
 }

@@ -48,6 +48,12 @@ pub struct Theme {
     pub wind_left: Handle<Image>,
     /// Crisp 7×5 procedural right-pointing wind arrow (`→`) for the match HUD pill.
     pub wind_right: Handle<Image>,
+    /// Crisp 7×9 procedural left arrow (`◀`) for the compact touch movement pad.
+    pub touch_left: Handle<Image>,
+    /// Crisp 7×9 procedural right arrow (`▶`) for the compact touch movement pad.
+    pub touch_right: Handle<Image>,
+    /// Crisp 9×7 procedural up arrow (`▲`) for the compact touch hover pad.
+    pub touch_up: Handle<Image>,
 }
 
 /// Builds a crisp nearest-sampled white 1-bit pixel icon image, tinted via `ImageNode::with_color`.
@@ -125,6 +131,55 @@ fn wind_right_image() -> Image {
         [1, 1, 1, 1, 1, 1, 1],
         [0, 0, 0, 0, 1, 1, 0],
         [0, 0, 0, 0, 1, 0, 0],
+    ];
+    pixel_icon(rows)
+}
+
+/// Builds a crisp 7×9 white left triangle (`◀`) for the compact touch pad.
+fn touch_left_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 9] = [
+        [0, 0, 0, 0, 0, 1, 1],
+        [0, 0, 0, 0, 1, 1, 1],
+        [0, 0, 0, 1, 1, 1, 1],
+        [0, 0, 1, 1, 1, 1, 1],
+        [0, 1, 1, 1, 1, 1, 1],
+        [0, 0, 1, 1, 1, 1, 1],
+        [0, 0, 0, 1, 1, 1, 1],
+        [0, 0, 0, 0, 1, 1, 1],
+        [0, 0, 0, 0, 0, 1, 1],
+    ];
+    pixel_icon(rows)
+}
+
+/// Builds a crisp 7×9 white right triangle (`▶`) for the compact touch pad.
+fn touch_right_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 9] = [
+        [1, 1, 0, 0, 0, 0, 0],
+        [1, 1, 1, 0, 0, 0, 0],
+        [1, 1, 1, 1, 0, 0, 0],
+        [1, 1, 1, 1, 1, 0, 0],
+        [1, 1, 1, 1, 1, 1, 0],
+        [1, 1, 1, 1, 1, 0, 0],
+        [1, 1, 1, 1, 0, 0, 0],
+        [1, 1, 1, 0, 0, 0, 0],
+        [1, 1, 0, 0, 0, 0, 0],
+    ];
+    pixel_icon(rows)
+}
+
+/// Builds a crisp 9×7 white upward triangle (`▲`) for the compact touch hover pad.
+fn touch_up_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 9]; 7] = [
+        [0, 0, 0, 0, 1, 0, 0, 0, 0],
+        [0, 0, 0, 1, 1, 1, 0, 0, 0],
+        [0, 0, 1, 1, 1, 1, 1, 0, 0],
+        [0, 1, 1, 1, 1, 1, 1, 1, 0],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0],
     ];
     pixel_icon(rows)
 }
@@ -211,6 +266,9 @@ impl Theme {
             down_arrow: images.add(down_arrow_image()),
             wind_left: images.add(wind_left_image()),
             wind_right: images.add(wind_right_image()),
+            touch_left: images.add(touch_left_image()),
+            touch_right: images.add(touch_right_image()),
+            touch_up: images.add(touch_up_image()),
         }
     }
 
@@ -279,6 +337,12 @@ impl Theme {
             .copied()
             .min_by(|a, b| (a - px).abs().total_cmp(&(b - px).abs()))
             .unwrap_or(36.0);
+        self.header_font_px(px)
+    }
+
+    /// Jacquard 12 at an explicit logical pixel size (e.g. `32.0` for CompactTouch Title brand,
+    /// `24.0` for CompactTouch headers, mobile spec §2.1).
+    pub fn header_font_px(&self, px: f32) -> TextFont {
         TextFont {
             font: FontSource::Handle(self.header.clone()),
             font_size: px.into(),

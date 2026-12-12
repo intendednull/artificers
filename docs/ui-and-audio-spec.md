@@ -344,6 +344,8 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 | `btn.canvas.import` | Button | — | Opens import modal accepting share code or PNG file drop | Invalid/corrupt payload → `err.canvas.import_failed` |
 | `btn.canvas.exit` | Button | `Esc` | Returns to `screen.title` | Unsaved changes trigger `modal.confirm_discard` |
 
+> **Mobile Play-First Gate (`CompactTouch`):** On phone landscape viewports (`LayoutMode::CompactTouch`), `screen.world_canvas` and `screen.pixel_wardrobe` render `panel.mobile.editor_gate` (*"Editors work best on desktop or tablet"*) with a single `Back` CTA bound to `btn.canvas.exit` / `btn.wardrobe.save_back`. Interior painter controls carry `Scope::Desktop`.
+
 ---
 
 ### 3.7 Screen 5 — `screen.pixel_wardrobe` (Character & Cosmetic Painter)
@@ -396,6 +398,11 @@ Used when hosting or joining without a Fly Relay server (star topology; host run
 
 #### D. Alchemy Lab Sandbox Extra Bar (`screen.match_hud` when `mode == sandbox`)
 - `hud.sandbox.toolbar`: Toggle `No Cooldowns` (`toggle.sandbox.no_cooldowns`), `Live Paint Material` dropdown (`select.sandbox.paint_mat`), `Spawn Dummy Wizard` (`btn.sandbox.spawn_dummy`), `Reset Arena` (`btn.sandbox.reset`), `Open Spellforge` (`btn.sandbox.forge`).
+
+#### E. Compact Touch Controls (`screen.match_hud` when `layout == compact_touch`, `Scope::CompactTouch`)
+- Left-thumb movement pad (`Role::Hold`, drives `UiAction::Hold` → `sim::buttons`): `hold.hud.touch.left`, `hold.hud.touch.right`, `hold.hud.touch.hover` (enabled during local `ACTION_PHASE`, `RETREAT_PHASE`, and `Sandbox`; dimmed and disabled off-turn).
+- `btn.hud.touch.pass`: Bottom-right 2-tap safety confirm (`Pass` → `Pass?` for `1.8 s` → `Act::EndTurn`, enabled only during local `ACTION_PHASE`).
+- `btn.hud.touch.cancel_cast`: Top-center `× Cancel` pill, visible while `HudFacts` reports live slingshot charging (`aim.power > 0`).
 
 ---
 

@@ -20,6 +20,55 @@ pub struct SafeAreaInsets {
     pub left: f32,
 }
 
+impl SafeAreaInsets {
+    pub fn clamped(self) -> Self {
+        let c = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 64.0)
+            } else {
+                0.0
+            }
+        };
+        Self {
+            top: c(self.top),
+            right: c(self.right),
+            bottom: c(self.bottom),
+            left: c(self.left),
+        }
+    }
+
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    pub fn from_json(v: &serde_json::Value) -> Result<Self, String> {
+        let obj = v.as_object().ok_or_else(|| "expected object".to_string())?;
+        let get = |k: &str| -> Result<f32, String> {
+            match obj.get(k) {
+                None | Some(serde_json::Value::Null) => Ok(0.0),
+                Some(n) => n
+                    .as_f64()
+                    .map(|x| x as f32)
+                    .ok_or_else(|| format!("bad safe_area.{k}")),
+            }
+        };
+        Ok(Self {
+            top: get("top")?,
+            right: get("right")?,
+            bottom: get("bottom")?,
+            left: get("left")?,
+        }
+        .clamped())
+    }
+
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    pub fn to_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "top": self.top,
+            "right": self.right,
+            "bottom": self.bottom,
+            "left": self.left,
+        })
+    }
+}
+
 /// Explicit layout override from `?layout=` or bridge `cmd({"layout": ...})`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LayoutOverride {
@@ -50,7 +99,6 @@ pub fn parse_layout_param(search: &str) -> LayoutOverride {
 /// 1. Explicit override wins.
 /// 2. Auto: `(pointer: coarse) && min(vw, vh) <= 520`, OR `vw <= 960 && vh <= 480` (CSS px).
 /// 3. Otherwise `Desktop`.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn detect_layout(
     override_mode: LayoutOverride,
     coarse_pointer: bool,
@@ -245,6 +293,10 @@ mod web {
         shell_set_computed_layout(layout_str(mode));
         if has_ui {
             crate::ui_view::core::with(|c| {
+                if c.safe_area != next_insets {
+                    c.safe_area = next_insets;
+                    c.synced = false;
+                }
                 if c.shell.snapshot().layout != mode {
                     c.shell.set_layout(mode);
                     c.synced = false;
@@ -350,23 +402,31 @@ mod web {
     /// focus synchronously inside the browser user gesture (mobile spec §7.4).
     pub fn publish_targets(
         window: Query<&Window, With<bevy::window::PrimaryWindow>>,
-        has_ui: Option<Res<crate::ui_view::input::HitList>>,
+        hits: Option<Res<crate::ui_view::input::HitList>>,
         mut cache: ResMut<ShellCache>,
         _main: bevy::ecs::system::NonSendMarker,
     ) {
-        if has_ui.is_none() {
+        let Some(hits) = hits else {
             return;
-        }
+        };
         let (win_w, win_h) = window
             .single()
             .map_or((0.0, 0.0), |w| (w.width(), w.height()));
+        let is_topmost = |id: &QaId, r: ui::Rect| -> bool {
+            let p = Vec2::new(r.x as f32 + r.w as f32 * 0.5, r.y as f32 + r.h as f32 * 0.5);
+            matches!(
+                hits.at(p),
+                Some((_, crate::ui_view::view::Hit::Node(hit_id))) if hit_id == id
+            )
+        };
         let payload = crate::ui_view::core::with(|c| {
             let snap = c.shell.snapshot();
             let mut inputs = Vec::new();
             for (id, node) in &snap.nodes {
                 if node.role == Role::TextInput
                     && node.enabled
-                    && let Some(r) = c.bounds.get(id)
+                    && let Some(&r) = c.bounds.get(id)
+                    && is_topmost(id, r)
                 {
                     inputs.push(json!({
                         "id": id.as_str(),
@@ -384,7 +444,10 @@ mod web {
             let share = c
                 .bounds
                 .get(&copy_id)
-                .filter(|_| snap.nodes.get(&copy_id).is_some_and(|n| n.enabled))
+                .copied()
+                .filter(|&r| {
+                    snap.nodes.get(&copy_id).is_some_and(|n| n.enabled) && is_topmost(&copy_id, r)
+                })
                 .and_then(|r| {
                     let room = c.shell.model.room()?;
                     if matches!(room.net, Some(ui::TransportState::P2p { .. }))

@@ -12,10 +12,15 @@ let bridgeWrapped = false;
 let onLayoutCmd = null;
 
 let layoutOverride = null; // 'compact_touch' | 'desktop' | null (auto)
+let safeAreaOverride = null; // { top, right, bottom, left } | null (DOM env)
 let computedLayout = 'desktop';
 let coarseMq = null;
 let safeProbe = null;
 let safeArea = { top: 0, right: 0, bottom: 0, left: 0 };
+
+function effectiveSafeArea() {
+  return safeAreaOverride ? { ...safeAreaOverride } : { ...safeArea };
+}
 
 let targets = { inputs: [], share: null, winW: 0, winH: 0 };
 let activeInputId = null;
@@ -314,12 +319,27 @@ function wrapBridge() {
     const res = origView();
     if (res && typeof res === 'object') {
       res.layout = computedLayout;
-      res.safe_area = { ...safeArea };
+      res.safe_area = effectiveSafeArea();
     }
     return res;
   };
 
   b.cmd = (x) => {
+    if (x && typeof x === 'object' && Object.prototype.hasOwnProperty.call(x, 'safe_area')) {
+      const val = x.safe_area;
+      if (val === null) {
+        safeAreaOverride = null;
+      } else if (val && typeof val === 'object') {
+        safeAreaOverride = {
+          top: clampInset(val.top ?? 0),
+          right: clampInset(val.right ?? 0),
+          bottom: clampInset(val.bottom ?? 0),
+          left: clampInset(val.left ?? 0),
+        };
+      }
+      const next = { ...x, safe_area: effectiveSafeArea() };
+      return origCmd(next);
+    }
     if (x && typeof x === 'object' && Object.prototype.hasOwnProperty.call(x, 'layout')) {
       const val = x.layout;
       if (val !== 'compact_touch' && val !== 'desktop' && val !== null) {
@@ -339,7 +359,13 @@ function wrapBridge() {
     }
     const out = origCmd(x);
     if (x && typeof x === 'object' && (Object.prototype.hasOwnProperty.call(x, 'reset') || Object.prototype.hasOwnProperty.call(x, 'reload'))) {
-      computedLayout = detectLayoutNow();
+      const rl = x.reset && typeof x.reset === 'object' ? x.reset.layout : null;
+      if (rl === 'compact_touch' || rl === 'desktop') {
+        layoutOverride = rl;
+        computedLayout = rl;
+      } else {
+        computedLayout = detectLayoutNow();
+      }
       if (onLayoutCmd) onLayoutCmd(computedLayout);
     }
     return out;
@@ -420,7 +446,7 @@ export function shell_env_json() {
     vw: window.innerWidth || 0,
     vh: window.innerHeight || 0,
     layout_override: layoutOverride,
-    safe_area: safeArea,
+    safe_area: effectiveSafeArea(),
     kb_open: !!(bar && bar.dataset.open === '1'),
   });
 }

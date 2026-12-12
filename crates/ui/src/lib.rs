@@ -73,6 +73,18 @@ pub enum Scope {
     CompactTouch,
 }
 
+impl Scope {
+    /// Whether an id with this scope is owed by `layout` in UI-2 coverage.
+    pub const fn includes(self, layout: LayoutMode) -> bool {
+        matches!(
+            (self, layout),
+            (Scope::Both, _)
+                | (Scope::Desktop, LayoutMode::Desktop)
+                | (Scope::CompactTouch, LayoutMode::CompactTouch)
+        )
+    }
+}
+
 /// Minimum size of an actionable node in compact touch layout, CSS px (mobile spec §2.1; UI-8).
 pub const MIN_TOUCH_TARGET: u32 = 44;
 

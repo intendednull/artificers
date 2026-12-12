@@ -30,6 +30,11 @@ impl QaId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Layout scope of this id (`Both`, `Desktop`, or `CompactTouch`; mobile spec §7.1).
+    pub fn scope(&self) -> crate::Scope {
+        registry::scope(&self.0)
+    }
 }
 
 impl core::fmt::Display for QaId {
@@ -68,6 +73,10 @@ pub struct FixedId(pub &'static str);
 impl FixedId {
     pub fn id(self) -> QaId {
         QaId(self.0.to_owned())
+    }
+
+    pub fn scope(self) -> crate::Scope {
+        registry::scope(self.0)
     }
 }
 
@@ -259,6 +268,65 @@ mod tests {
         let ok: QaId = serde_json::from_str("\"screen.title\"").unwrap();
         assert_eq!(ok, SCREEN_TITLE.id());
         assert!(serde_json::from_str::<QaId>("\"screen.nowhere\"").is_err());
+    }
+
+    #[test]
+    fn scopes_match_mobile_spec() {
+        use crate::{LayoutMode, Scope};
+        for id in [
+            HOLD_HUD_TOUCH_LEFT,
+            HOLD_HUD_TOUCH_RIGHT,
+            HOLD_HUD_TOUCH_HOVER,
+            BTN_HUD_TOUCH_PASS,
+            BTN_HUD_TOUCH_CANCEL_CAST,
+            PANEL_MOBILE_EDITOR_GATE,
+        ] {
+            assert_eq!(id.scope(), Scope::CompactTouch, "{}", id.0);
+            assert!(id.scope().includes(LayoutMode::CompactTouch));
+            assert!(!id.scope().includes(LayoutMode::Desktop));
+        }
+        for id in [
+            "tool.canvas.pencil",
+            "slider.canvas.brush_size",
+            "btn.canvas.save",
+            "canvas.canvas.level",
+            "err.canvas.import_failed",
+            "palette.canvas.mat.2",
+            "stamp.canvas.prefab.gunpowder_keg",
+            "err.canvas.spawns",
+            "canvas.wardrobe.grid",
+            "input.wardrobe.epitaph",
+            "btn.wardrobe.export",
+            "err.wardrobe.too_transparent",
+            "tab.wardrobe.slot.hat",
+            "list.wardrobe.preset.lamplighter",
+            "palette.wardrobe.color.0",
+        ] {
+            let qa = QaId::parse(id).expect(id);
+            assert_eq!(qa.scope(), Scope::Desktop, "{id}");
+            assert!(qa.scope().includes(LayoutMode::Desktop));
+            assert!(!qa.scope().includes(LayoutMode::CompactTouch));
+        }
+        for id in [
+            "screen.title",
+            "screen.world_canvas",
+            "screen.pixel_wardrobe",
+            "btn.title.world_canvas",
+            "btn.title.wardrobe",
+            "btn.lobby.open_wardrobe",
+            "btn.canvas.exit",
+            "btn.wardrobe.save_back",
+            "screen.spellforge",
+            "tab.forge.preset.0",
+            "canvas.forge.testbox",
+            "btn.hud.wand.0",
+            "btn.hud.utility",
+        ] {
+            let qa = QaId::parse(id).expect(id);
+            assert_eq!(qa.scope(), Scope::Both, "{id}");
+            assert!(qa.scope().includes(LayoutMode::Desktop));
+            assert!(qa.scope().includes(LayoutMode::CompactTouch));
+        }
     }
 
     /// Every id the UA spec names must be registered (UI-2's denominator). Scans backticked

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use ui::shell::{HeadlessShell, MemStorage, RoomService};
 
 use crate::play::{ClientRooms, ClientSim, Mode};
+pub use crate::shell::SafeAreaInsets;
 
 /// The shell over the client's services (real local rooms + sim, or the D1 stubs).
 pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim>;
@@ -96,6 +97,15 @@ pub struct Core {
     pub generation: u64,
     /// UI sound cues (`audio.ron` patch names) for the audio director, drained each frame.
     pub cues: Vec<&'static str>,
+    /// Explicit layout override (`?layout=` or `cmd({"layout": ...})`); `None` = auto-detect.
+    pub layout_override: Option<ui::LayoutMode>,
+    /// Safe-area insets in CSS px (`0..=64`), mirrored from `crate::shell::SafeAreaInsets`.
+    pub safe_area: SafeAreaInsets,
+    /// Set when `btn.hud.touch.cancel_cast` is clicked so `ui_view` clears `LocalInput.charging`
+    /// and aborts any active slingshot.
+    pub cancel_cast_pending: bool,
+    /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar (§2.5).
+    pub inspected_module: Option<QaId>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -139,6 +149,10 @@ impl Core {
             effects_seen,
             generation: 0,
             cues: Vec::new(),
+            layout_override: None,
+            safe_area: SafeAreaInsets::default(),
+            cancel_cast_pending: false,
+            inspected_module: None,
         }
     }
 
@@ -151,15 +165,26 @@ impl Core {
             UiAction::Click(id) | UiAction::Type { id, .. } | UiAction::Select { id, .. } => {
                 usable(id).then(|| id.clone())
             }
+            UiAction::Hold { id, down: true } => usable(id).then(|| id.clone()),
             UiAction::Canvas { id, .. } => usable(id).then(|| id.clone()),
             UiAction::Drag { from, .. } => usable(from).then(|| from.clone()),
             UiAction::Key(k) => self.shell.model.key_target(k).filter(|id| usable(id)),
             _ => None,
         };
         let clicked = matches!(action, UiAction::Click(_)) && activated.is_some();
+        let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
+            && activated.is_some();
+        if let UiAction::Click(id) | UiAction::Hover(id) = &action
+            && id.as_str().starts_with("card.forge.module.")
+        {
+            self.inspected_module = Some(id.clone());
+        }
         let screen = snap.active_screen.clone();
         if let Some(id) = activated {
             self.coverage.activated.insert(id);
+        }
+        if cancel_cast {
+            self.cancel_cast_pending = true;
         }
         self.shell.act(action);
         self.flush_effects();
@@ -272,10 +297,15 @@ impl Core {
         s
     }
 
-    fn reset(&mut self, relay_down: bool, mode: Mode) {
+    fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
+        let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
         self.shell.rooms.leave();
         self.mode = mode;
         self.shell = new_shell(mode, !relay_down);
+        self.shell.set_layout(prev_layout);
+        if layout.is_some() {
+            self.layout_override = layout;
+        }
         self.after_swap();
     }
 
@@ -283,8 +313,10 @@ impl Core {
         // As after a page reload (UI-9): a fresh model over the same storage.
         let storage = self.shell.storage.clone();
         let relay_up = self.shell.rooms.stub.relay_up;
+        let layout = self.shell.model.layout();
         self.shell.rooms.leave();
         self.shell = build_shell(self.mode, relay_up, storage);
+        self.shell.set_layout(layout);
         self.after_swap();
     }
 
@@ -293,6 +325,8 @@ impl Core {
         self.open_select = None;
         self.focus = None;
         self.select_all = false;
+        self.cancel_cast_pending = false;
+        self.inspected_module = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
     }
@@ -337,9 +371,30 @@ impl Core {
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let real = r.get("real").and_then(Value::as_bool).unwrap_or(false);
-            self.reset(down, if real { Mode::Real } else { Mode::Stub });
+            let layout = match r.get("layout") {
+                Some(v) if !v.is_null() => Some(
+                    serde_json::from_value::<ui::LayoutMode>(v.clone())
+                        .map_err(|e| format!("bad layout: {e}"))?,
+                ),
+                _ => None,
+            };
+            self.reset(down, if real { Mode::Real } else { Mode::Stub }, layout);
         } else if c.get("reload").is_some() {
             self.reload();
+        } else if let Some(lv) = c.get("layout") {
+            if lv.is_null() {
+                self.layout_override = None;
+                self.synced = false;
+            } else {
+                let mode: ui::LayoutMode =
+                    serde_json::from_value(lv.clone()).map_err(|e| format!("bad layout: {e}"))?;
+                self.layout_override = Some(mode);
+                self.shell.set_layout(mode);
+                self.observe();
+            }
+        } else if let Some(sa) = c.get("safe_area") {
+            self.safe_area = SafeAreaInsets::from_json(sa)?;
+            self.synced = false;
         } else if let Some(m) = c.get("manual_clock").and_then(Value::as_bool) {
             self.manual_clock = m;
         } else if let Some(ms) = c.get("advance").and_then(Value::as_u64) {
@@ -369,6 +424,9 @@ impl Core {
             "synced": self.synced,
             "settled": self.shell.settled(),
             "manual_clock": self.manual_clock,
+            "layout": self.shell.model.layout(),
+            "safe_area": self.safe_area.to_json(),
+            "held": self.shell.held(),
             "open_select": self.open_select.as_ref().map(QaId::as_str),
             "focus": self.focus.as_ref().map(QaId::as_str),
             "canvas_sizes": sizes,
@@ -392,7 +450,7 @@ impl Core {
     }
 
     fn coverage_json(&self) -> Value {
-        let r = self.coverage.report();
+        let r = self.coverage.report_for(self.shell.model.layout());
         fn ids(v: &[QaId]) -> Vec<&str> {
             v.iter().map(QaId::as_str).collect()
         }
@@ -466,5 +524,25 @@ mod tests {
         c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
         c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));
         assert_eq!(c.cues, vec![CUE_CLICK, CUE_ERROR], "empty code is rejected");
+    }
+
+    #[test]
+    fn bridge_layout_and_safe_area_commands() {
+        let mut c = Core::with_mode(Mode::Stub);
+        assert_eq!(c.call("cmd", r#"{"layout": "compact_touch"}"#), "true");
+        let v: Value = serde_json::from_str(&c.call("view", "")).unwrap();
+        assert_eq!(v["layout"], "compact_touch");
+        assert_eq!(
+            c.call(
+                "cmd",
+                r#"{"safe_area": {"top": 0, "right": 44, "bottom": 10, "left": 99}}"#
+            ),
+            "true"
+        );
+        let v: Value = serde_json::from_str(&c.call("view", "")).unwrap();
+        assert_eq!(v["safe_area"]["left"], 64.0);
+        assert_eq!(v["safe_area"]["right"], 44.0);
+        assert_eq!(c.call("cmd", r#"{"layout": null}"#), "true");
+        assert_eq!(c.layout_override, None);
     }
 }

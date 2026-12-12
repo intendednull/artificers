@@ -8,15 +8,20 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use ui::{QaId, Role, UiNode, UiSnapshot};
+use ui::{LayoutMode, QaId, Role, UiNode, UiSnapshot};
 
 use super::canvas::CanvasImages;
+use super::core::SafeAreaInsets;
 use super::layout::{self, Backdrop, Flow, Placement, Region};
 use super::theme::Theme;
 
 /// Root of the whole UI tree.
 #[derive(Component)]
 pub struct UiRoot;
+
+/// Marker on `Overflow::scroll_y()` containers so `measure()` clips scrolled-out descendants.
+#[derive(Component)]
+pub struct ScrollClip;
 
 /// The widget entity of a snapshot node (its rect is the node's `bounds`).
 #[derive(Component, Clone, Debug)]
@@ -85,6 +90,7 @@ impl BaseBorder {
 /// Everything the builder needs besides the snapshot.
 pub struct BuildCtx<'a> {
     pub theme: &'a Theme,
+    pub layout: LayoutMode,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
@@ -98,6 +104,30 @@ pub struct BuildCtx<'a> {
     pub local_seat: Option<sim::SeatId>,
     /// V1 element accent colours for Wands 1–4 (`btn.hud.wand.0..3`).
     pub wand_colors: [Color; 4],
+    /// Window viewport in CSS px.
+    pub viewport: Vec2,
+    /// Active safe-area insets in CSS px (applied on `UiRoot` in `CompactTouch`).
+    pub safe_area: SafeAreaInsets,
+    /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar.
+    pub inspected_module: Option<&'a QaId>,
+}
+
+impl BuildCtx<'_> {
+    fn compact(&self) -> bool {
+        self.layout == LayoutMode::CompactTouch
+    }
+
+    /// Usable inner viewport dimensions (CSS px minus safe-area insets in `CompactTouch`).
+    fn usable_viewport(&self) -> Vec2 {
+        if self.compact() {
+            Vec2::new(
+                (self.viewport.x - self.safe_area.left - self.safe_area.right).max(320.0),
+                (self.viewport.y - self.safe_area.top - self.safe_area.bottom).max(240.0),
+            )
+        } else {
+            super::DESIGN
+        }
+    }
 }
 
 /// A structural fingerprint: when it changes, the tree is rebuilt.
@@ -113,18 +143,35 @@ pub fn structure_key(
     my_turn: bool,
     local_seat: Option<sim::SeatId>,
     wand_tips: [[u8; 3]; 4],
+    viewport: Vec2,
+    safe_area: SafeAreaInsets,
+    inspected_module: Option<&QaId>,
 ) -> String {
     use core::fmt::Write;
     let mut k = String::with_capacity(4096);
     let _ = write!(
         k,
-        "{generation}|{}|{:?}|{:?}|{:?}|{}",
+        "{generation}|{:?}|{}|{:?}|{:?}|{:?}|{}",
+        snap.layout,
         snap.active_screen,
         snap.open_modals,
         focus,
         open,
         backdrop.map_or(0, |b| b.nodes.len())
     );
+    if snap.layout == LayoutMode::CompactTouch {
+        let _ = write!(
+            k,
+            "|vp:{}x{}|sa:{},{},{},{}|ins:{:?}",
+            viewport.x.round() as i32,
+            viewport.y.round() as i32,
+            safe_area.top.round() as i32,
+            safe_area.right.round() as i32,
+            safe_area.bottom.round() as i32,
+            safe_area.left.round() as i32,
+            inspected_module,
+        );
+    }
     if snap.active_screen.as_str() == "screen.match_hud" {
         let timer_low = hud
             .ticks_left
@@ -175,6 +222,8 @@ pub fn structure_key(
             let _ = write!(k, "=loc:{}", u8::from(n.value.as_deref() == Some("Local")));
         } else if id.as_str().starts_with("btn.hud.wand.") || id.as_str() == "btn.hud.utility" {
             let _ = write!(k, "=rdy:{}", u8::from(n.value.as_deref() == Some("ready")));
+        } else if id.as_str() == "btn.hud.touch.pass" {
+            let _ = write!(k, "={}", n.label);
         }
     }
     k
@@ -420,6 +469,25 @@ fn region_node(r: &Region) -> Node {
     n
 }
 
+/// Strips desktop hotkey prefixes (`[1] Ember Dart` → `Ember Dart`, `[Q] Gust Wave` → `Gust Wave`).
+fn strip_key_prefix(s: &str) -> &str {
+    if s.starts_with('[')
+        && let Some((_, rest)) = s.split_once("] ")
+    {
+        return rest;
+    }
+    s
+}
+
+/// Truncates a string to at most `max_chars` Unicode scalars with `…` when shortened.
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_owned();
+    }
+    let head: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{head}…")
+}
+
 /// Spawns the whole tree for `snap` (and, under a modal, a dimmed copy of the screen behind).
 pub fn build(
     commands: &mut Commands,
@@ -429,13 +497,24 @@ pub fn build(
 ) {
     let t = ctx.theme;
     let screen = snap.active_screen.as_str();
-    let sl = layout::screen_layout(screen);
+    let sl = layout::screen_layout_for(screen, snap.layout);
     let bg = match sl.backdrop {
         Backdrop::Slate => t.slate_bg,
         Backdrop::World => t.void.with_alpha(0.35),
         Backdrop::Clear => Color::NONE,
     };
     let modal = snap.open_modals.last().cloned();
+    let compact = ctx.compact();
+    let root_padding = if compact {
+        UiRect {
+            left: Val::Px(ctx.safe_area.left),
+            right: Val::Px(ctx.safe_area.right),
+            top: Val::Px(ctx.safe_area.top),
+            bottom: Val::Px(ctx.safe_area.bottom),
+        }
+    } else {
+        UiRect::ZERO
+    };
     commands
         .spawn((
             UiRoot,
@@ -443,39 +522,59 @@ pub fn build(
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
+                padding: root_padding,
                 ..default()
             },
             BackgroundColor(bg),
             GlobalZIndex(10),
         ))
         .with_children(|root| {
-            // The screen node itself spans the root.
-            if modal.is_none() {
-                screen_layer(root, ctx, snap, true);
-            } else if let Some(b) = behind {
-                screen_layer(root, ctx, b, false);
-            }
-            if let Some(m) = &modal {
-                modal_layer(root, ctx, snap, m);
-            }
-            // Toasts float above everything.
-            let toasts: Vec<_> = snap
-                .nodes
-                .iter()
-                .filter(|(id, _)| id.as_str().starts_with("toast."))
-                .collect();
-            if !toasts.is_empty() {
-                root.spawn((region_node(&layout::TOASTS), ZIndex(50)))
-                    .with_children(|r| {
+            let spawn_contents = |frame: &mut ChildSpawnerCommands| {
+                // The screen node itself spans the frame.
+                if modal.is_none() {
+                    screen_layer(frame, ctx, snap, true);
+                } else if let Some(b) = behind {
+                    screen_layer(frame, ctx, b, false);
+                }
+                if let Some(m) = &modal {
+                    modal_layer(frame, ctx, snap, m);
+                }
+                // Toasts float above everything.
+                let toasts: Vec<_> = snap
+                    .nodes
+                    .iter()
+                    .filter(|(id, _)| id.as_str().starts_with("toast."))
+                    .collect();
+                if !toasts.is_empty() {
+                    let mut tr = region_node(&layout::TOASTS);
+                    if compact {
+                        tr.top = Val::Auto;
+                        tr.bottom = Val::Px(10.0);
+                        tr.left = Val::Percent(22.0);
+                        tr.width = Val::Percent(56.0);
+                    }
+                    frame.spawn((tr, ZIndex(50))).with_children(|r| {
                         for (id, n) in toasts {
                             widget(r, ctx, id, n, Some(Layer(4)));
                         }
                     });
-            }
-            if let Some(sel) = ctx.open_select
-                && snap.nodes.contains_key(sel)
-            {
-                dropdown(root, ctx, sel, snap.nodes.get(sel));
+                }
+                if let Some(sel) = ctx.open_select
+                    && snap.nodes.contains_key(sel)
+                {
+                    dropdown(frame, ctx, sel, snap.nodes.get(sel));
+                }
+            };
+            if compact {
+                // Relative-positioned 100% inner frame respects UiRoot's safe-area padding.
+                root.spawn(Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                })
+                .with_children(spawn_contents);
+            } else {
+                spawn_contents(root);
             }
         });
 }
@@ -484,7 +583,8 @@ pub fn build(
 fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, live: bool) {
     let t = ctx.theme;
     let lay = live.then_some(LAYER_SCREEN);
-    let sl = layout::screen_layout(snap.active_screen.as_str());
+    let compact = ctx.compact();
+    let sl = layout::screen_layout_for(snap.active_screen.as_str(), snap.layout);
     // Bucket nodes by region, in rule order.
     let mut buckets: BTreeMap<&'static str, Vec<(Placement, &QaId, &UiNode)>> = BTreeMap::new();
     for (id, n) in &snap.nodes {
@@ -522,7 +622,10 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         let screen_str = snap.active_screen.as_str();
         let is_title = screen_str == "screen.title";
         let is_lobby = screen_str == "screen.lobby_room";
+        let is_forge = screen_str == "screen.spellforge";
         let is_match = screen_str == "screen.match_hud";
+        let is_editor_gate =
+            compact && matches!(screen_str, "screen.world_canvas" | "screen.pixel_wardrobe");
         let is_sandbox = snap
             .nodes
             .get(&ui::ids::HUD_PHASE.id())
@@ -540,18 +643,27 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             }
             let dock_dim = is_match && r.name == "dock" && !ctx.my_turn;
             let mut rnode = region_node(r);
-            if (is_title && matches!(r.name, "topright" | "corner"))
-                || (is_match && r.name == "pause")
-            {
-                rnode.justify_content = JustifyContent::FlexEnd;
-            }
-            if is_lobby && r.name == "top" {
-                rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(6.0));
-            }
-            if is_lobby && r.name == "bottom" {
-                rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(8.0));
+            let mut scrollable = false;
+            if compact {
+                scrollable =
+                    configure_compact_region(screen_str, r.name, &mut rnode, ctx.usable_viewport());
+            } else {
+                if (is_title && matches!(r.name, "topright" | "corner"))
+                    || (is_match && r.name == "pause")
+                {
+                    rnode.justify_content = JustifyContent::FlexEnd;
+                }
+                if is_lobby && r.name == "top" {
+                    rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(6.0));
+                }
+                if is_lobby && r.name == "bottom" {
+                    rnode.padding = UiRect::axes(Val::Px(12.0), Val::Px(8.0));
+                }
             }
             let mut e = s.spawn(rnode);
+            if scrollable {
+                e.insert(ScrollClip);
+            }
             if r.panel {
                 e.insert((
                     BackgroundColor(t.slate_bg.with_alpha(0.92)),
@@ -562,7 +674,8 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 e.insert(BackgroundColor(Color::NONE));
             }
             e.with_children(|rg| {
-                if let Some((_, px)) = sl.header.filter(|(h, _)| *h == r.name)
+                if !compact
+                    && let Some((_, px)) = sl.header.filter(|(h, _)| *h == r.name)
                     && let Some(n) = snap.nodes.get(&snap.active_screen)
                 {
                     rg.spawn((
@@ -593,25 +706,88 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         ));
                     }
                 }
-                if is_title && r.name == "rail" {
-                    spawn_title_rail(rg, ctx, &items, lay);
-                    return;
-                }
-                if is_lobby && r.name == "bottom" {
-                    spawn_lobby_bottom(rg, ctx, &items, lay);
-                    return;
-                }
-                if is_match && r.name == "top" {
-                    spawn_hud_top_pill(rg, ctx, &items, snap, local_turn, local_color, lay);
-                    return;
-                }
-                if is_match && r.name == "pause" {
-                    spawn_hud_pause(rg, ctx, &items, lay);
-                    return;
-                }
-                if is_match && r.name == "dock" {
-                    spawn_hud_dock(rg, ctx, &items, dock_dim, lay);
-                    return;
+                if compact {
+                    if is_title && r.name == "rail" {
+                        spawn_title_rail_compact(rg, ctx, snap, &items, lay);
+                        return;
+                    }
+                    if is_editor_gate && r.name == "gate" {
+                        spawn_editor_gate(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_lobby && r.name == "top" {
+                        spawn_lobby_top_compact(rg, ctx, snap, &items, lay);
+                        return;
+                    }
+                    if is_lobby && r.name == "players" {
+                        spawn_lobby_players_compact(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_lobby && r.name == "settings" {
+                        spawn_lobby_settings_compact(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_lobby && r.name == "bottom" {
+                        spawn_lobby_bottom_compact(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_forge && r.name == "top" {
+                        spawn_forge_top_compact(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_forge && r.name == "left" {
+                        spawn_forge_left_compact(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_forge && r.name == "right" {
+                        spawn_forge_right_compact(rg, ctx, snap, &items, lay);
+                        return;
+                    }
+                    if is_match && r.name == "top" {
+                        spawn_hud_top_pill(rg, ctx, &items, snap, local_turn, local_color, lay);
+                        return;
+                    }
+                    if is_match && r.name == "pause" {
+                        spawn_hud_pause(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_match && r.name == "pad" {
+                        spawn_hud_touch_pad(rg, ctx, &items, local_color, lay);
+                        return;
+                    }
+                    if is_match && r.name == "dock" {
+                        spawn_hud_dock_compact(rg, ctx, &items, dock_dim, lay);
+                        return;
+                    }
+                    if is_match && r.name == "actions" {
+                        spawn_hud_actions_compact(rg, ctx, &items, local_color, lay);
+                        return;
+                    }
+                    if is_match && r.name == "sandbox" {
+                        spawn_hud_sandbox_compact(rg, ctx, &items, lay);
+                        return;
+                    }
+                } else {
+                    if is_title && r.name == "rail" {
+                        spawn_title_rail(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_lobby && r.name == "bottom" {
+                        spawn_lobby_bottom(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_match && r.name == "top" {
+                        spawn_hud_top_pill(rg, ctx, &items, snap, local_turn, local_color, lay);
+                        return;
+                    }
+                    if is_match && r.name == "pause" {
+                        spawn_hud_pause(rg, ctx, &items, lay);
+                        return;
+                    }
+                    if is_match && r.name == "dock" {
+                        spawn_hud_dock(rg, ctx, &items, dock_dim, lay);
+                        return;
+                    }
                 }
                 // Grouped families: one row per index.
                 let mut rows: BTreeMap<u16, Vec<(&QaId, &UiNode)>> = BTreeMap::new();
@@ -650,6 +826,2150 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             },
             BackgroundColor(t.void.with_alpha(0.72)),
         ));
+    }
+}
+
+/// Refines region geometry to exact CSS-px anchors for `CompactTouch` (at `UiScale(1.0)`).
+/// Returns `true` when the region uses `Overflow::scroll_y()` and should receive [`ScrollClip`].
+fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable: Vec2) -> bool {
+    let mut scroll = false;
+    match (screen, region) {
+        ("screen.title", "rail") => {
+            rnode.left = Val::Px(12.0);
+            rnode.top = Val::Px(0.0);
+            rnode.bottom = Val::Px(0.0);
+            rnode.width = Val::Px(344.0_f32.min(usable.x - 190.0).max(280.0));
+            rnode.height = Val::Auto;
+            rnode.justify_content = JustifyContent::Center;
+            rnode.align_items = AlignItems::Stretch;
+            rnode.row_gap = Val::Px(4.0);
+        }
+        ("screen.title", "topright") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(12.0);
+            rnode.top = Val::Px(8.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Auto;
+            rnode.justify_content = JustifyContent::FlexEnd;
+            rnode.column_gap = Val::Px(6.0);
+        }
+        ("screen.title", "corner") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(12.0);
+            rnode.top = Val::Auto;
+            rnode.bottom = Val::Px(8.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Auto;
+            rnode.justify_content = JustifyContent::FlexEnd;
+        }
+        ("screen.lobby_room", "top") => {
+            rnode.left = Val::Px(6.0);
+            rnode.right = Val::Px(6.0);
+            rnode.top = Val::Px(4.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Px(48.0);
+            rnode.padding = UiRect::axes(Val::Px(8.0), Val::Px(1.0));
+            rnode.column_gap = Val::Px(6.0);
+            rnode.flex_wrap = FlexWrap::NoWrap;
+        }
+        ("screen.lobby_room", "players") => {
+            rnode.left = Val::Px(6.0);
+            rnode.top = Val::Px(56.0);
+            rnode.bottom = Val::Px(56.0);
+            rnode.width = Val::Percent(62.0);
+            rnode.height = Val::Auto;
+            rnode.padding = UiRect::all(Val::Px(4.0));
+            rnode.row_gap = Val::Px(2.0);
+            rnode.overflow = Overflow::scroll_y();
+            scroll = true;
+        }
+        ("screen.lobby_room", "settings") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(6.0);
+            rnode.top = Val::Px(56.0);
+            rnode.bottom = Val::Px(56.0);
+            rnode.width = Val::Percent(35.5);
+            rnode.height = Val::Auto;
+            rnode.padding = UiRect::all(Val::Px(4.0));
+            rnode.row_gap = Val::Px(3.0);
+            rnode.overflow = Overflow::scroll_y();
+            scroll = true;
+        }
+        ("screen.lobby_room", "bottom") => {
+            rnode.left = Val::Px(6.0);
+            rnode.right = Val::Px(6.0);
+            rnode.top = Val::Auto;
+            rnode.bottom = Val::Px(4.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Px(48.0);
+            rnode.padding = UiRect::axes(Val::Px(8.0), Val::Px(1.0));
+            rnode.column_gap = Val::Px(6.0);
+        }
+        ("screen.spellforge", "top") => {
+            rnode.left = Val::Px(6.0);
+            rnode.right = Val::Px(6.0);
+            rnode.top = Val::Px(4.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Px(46.0);
+            rnode.padding = UiRect::axes(Val::Px(6.0), Val::Px(1.0));
+            rnode.column_gap = Val::Px(4.0);
+            rnode.flex_wrap = FlexWrap::NoWrap;
+        }
+        ("screen.spellforge", "left") => {
+            rnode.left = Val::Px(6.0);
+            rnode.top = Val::Px(54.0);
+            rnode.bottom = Val::Px(4.0);
+            rnode.width = Val::Percent(50.0);
+            rnode.height = Val::Auto;
+            rnode.padding = UiRect::all(Val::Px(4.0));
+            rnode.row_gap = Val::Px(3.0);
+            rnode.overflow = Overflow::scroll_y();
+            scroll = true;
+        }
+        ("screen.spellforge", "right") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(6.0);
+            rnode.top = Val::Px(54.0);
+            rnode.bottom = Val::Px(4.0);
+            rnode.width = Val::Percent(47.5);
+            rnode.height = Val::Auto;
+            rnode.padding = UiRect::all(Val::Px(4.0));
+            rnode.row_gap = Val::Px(3.0);
+        }
+        ("screen.world_canvas" | "screen.pixel_wardrobe", "gate") => {
+            rnode.left = Val::Px(0.0);
+            rnode.top = Val::Px(0.0);
+            rnode.width = Val::Percent(100.0);
+            rnode.height = Val::Percent(100.0);
+            rnode.justify_content = JustifyContent::Center;
+            rnode.align_items = AlignItems::Center;
+        }
+        ("screen.match_hud", "wizards") => {
+            rnode.left = Val::Px(6.0);
+            rnode.top = Val::Px(6.0);
+            rnode.width = Val::Px(148.0);
+            rnode.height = Val::Auto;
+            rnode.padding = UiRect::all(Val::Px(4.0));
+            rnode.row_gap = Val::Px(2.0);
+        }
+        ("screen.match_hud", "top") => {
+            rnode.left = Val::Px(160.0);
+            rnode.right = Val::Px(118.0);
+            rnode.top = Val::Px(6.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Auto;
+            rnode.justify_content = JustifyContent::Center;
+        }
+        ("screen.match_hud", "pause") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(6.0);
+            rnode.top = Val::Px(6.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Auto;
+            rnode.justify_content = JustifyContent::FlexEnd;
+            rnode.column_gap = Val::Px(6.0);
+        }
+        ("screen.match_hud", "alerts") => {
+            rnode.left = Val::Px(164.0);
+            rnode.right = Val::Px(164.0);
+            rnode.top = Val::Px(50.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Auto;
+            rnode.align_items = AlignItems::Center;
+            rnode.row_gap = Val::Px(4.0);
+        }
+        ("screen.match_hud", "pad") => {
+            rnode.left = Val::Px(8.0);
+            rnode.top = Val::Auto;
+            rnode.bottom = Val::Px(8.0);
+            rnode.width = Val::Px(110.0);
+            rnode.height = Val::Auto;
+            rnode.align_items = AlignItems::Center;
+            rnode.row_gap = Val::Px(6.0);
+        }
+        ("screen.match_hud", "actions") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(8.0);
+            rnode.top = Val::Auto;
+            rnode.bottom = Val::Px(8.0);
+            rnode.width = Val::Px(84.0);
+            rnode.height = Val::Auto;
+            rnode.align_items = AlignItems::Stretch;
+            rnode.row_gap = Val::Px(6.0);
+        }
+        ("screen.match_hud", "bars") => {
+            rnode.left = Val::Px(124.0);
+            rnode.right = Val::Px(98.0);
+            rnode.top = Val::Auto;
+            rnode.bottom = Val::Px(62.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Auto;
+            rnode.justify_content = JustifyContent::Center;
+        }
+        ("screen.match_hud", "dock") => {
+            rnode.left = Val::Px(124.0);
+            rnode.right = Val::Px(98.0);
+            rnode.top = Val::Auto;
+            rnode.bottom = Val::Px(8.0);
+            rnode.width = Val::Auto;
+            rnode.height = Val::Auto;
+            rnode.justify_content = JustifyContent::Center;
+        }
+        ("screen.match_hud", "sandbox") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(6.0);
+            rnode.top = Val::Px(56.0);
+            rnode.width = Val::Px(224.0);
+            rnode.height = Val::Auto;
+            rnode.padding = UiRect::all(Val::Px(5.0));
+            rnode.row_gap = Val::Px(4.0);
+            rnode.column_gap = Val::Px(4.0);
+        }
+        _ => {}
+    }
+    scroll
+}
+
+/// CompactTouch Title rail (mobile spec §2.2):
+/// Compact `Brimstroke` wordmark (`32 px`) + tagline (`11 px`) directly above a `344 px` left rail
+/// holding `Quick Duel` (`48 px`), `Create Room | Join Room` (`44 px`), hairline, and a 2×2
+/// `44 px` Workshop grid (`Spellforge | Alchemy Lab`, `World Canvas | Wardrobe`).
+fn spawn_title_rail_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+    // Brand header directly above rail.
+    let title = snap
+        .nodes
+        .get(&snap.active_screen)
+        .map_or("Brimstroke", |n| n.label.as_str());
+    rg.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(1.0),
+        margin: UiRect::bottom(Val::Px(2.0)),
+        ..default()
+    })
+    .with_children(|hdr| {
+        hdr.spawn((
+            Text::new(title),
+            t.header_font_px(32.0),
+            TextColor(t.brass_bright),
+            TextShadow {
+                offset: Vec2::splat(2.0),
+                color: t.void,
+            },
+        ));
+        hdr.spawn((
+            Text::new("occult noir alchemy duels"),
+            t.body_font_px(11.0),
+            TextColor(t.ash),
+        ));
+    });
+
+    rg.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            row_gap: Val::Px(6.0),
+            padding: UiRect::all(Val::Px(8.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        BackgroundColor(t.slate_bg.with_alpha(0.92)),
+        BorderColor::all(t.ink_border),
+    ))
+    .with_children(|card| {
+        if let Some((id, n)) = find("btn.title.quick_duel") {
+            let fill = t.slate_panel.mix(&t.brass, 0.16);
+            let border = t.brass_bright;
+            let mut e = card.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    min_height: Val::Px(48.0),
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                BackgroundColor(fill),
+                BorderColor::all(border),
+                BaseBorder::all(border),
+            ));
+            if let Some(layer) = live {
+                e.insert((QaTag(id.clone()), layer));
+                if n.enabled {
+                    e.insert(Hit::Node(id.clone()));
+                }
+            }
+            e.with_children(|b| {
+                b.spawn((
+                    Text::new(n.label.clone()),
+                    t.body_font_px(18.0),
+                    TextColor(t.brass_bright),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Label,
+                    },
+                ));
+                b.spawn((Text::new("vs Bot"), t.body_font_px(11.0), TextColor(t.ash)));
+            });
+        }
+
+        let online = [find("btn.title.create_room"), find("btn.title.join_room")];
+        if online.iter().any(Option::is_some) {
+            card.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|row| {
+                for (id, n) in online.into_iter().flatten() {
+                    let border = t.brass;
+                    let mut e = row.spawn((
+                        Node {
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            min_width: Val::Px(44.0),
+                            min_height: Val::Px(44.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(t.slate_panel),
+                        BorderColor::all(border),
+                        BaseBorder::all(border),
+                    ));
+                    if let Some(layer) = live {
+                        e.insert((QaTag(id.clone()), layer));
+                        if n.enabled {
+                            e.insert(Hit::Node(id.clone()));
+                        }
+                    }
+                    e.with_children(|b| {
+                        b.spawn((
+                            Text::new(n.label.clone()),
+                            t.body_font_px(14.0),
+                            TextColor(t.parchment),
+                            Bind {
+                                id: id.clone(),
+                                part: Part::Label,
+                            },
+                        ));
+                    });
+                }
+            });
+        }
+
+        // Hairline divider separating Play from Workshop.
+        card.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Px(1.0),
+                margin: UiRect::vertical(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(t.ink_border),
+        ));
+
+        // Tier 2: 2×2 Workshop grid (mobile spec §2.2 order: Spellforge | Alchemy Lab, World Canvas | Wardrobe).
+        let grid = [
+            [
+                ("btn.title.spellforge", "Spellforge"),
+                ("btn.title.sandbox", "Alchemy Lab"),
+            ],
+            [
+                ("btn.title.world_canvas", "World Canvas"),
+                ("btn.title.wardrobe", "Wardrobe"),
+            ],
+        ];
+        for pair in grid {
+            card.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|row| {
+                for (wanted, display) in pair {
+                    let Some((id, n)) = find(wanted) else {
+                        continue;
+                    };
+                    let fill = t.slate_bg.mix(&t.slate_panel, 0.65);
+                    let border = t.ink_border;
+                    let mut e = row.spawn((
+                        Node {
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            min_width: Val::Px(44.0),
+                            min_height: Val::Px(44.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(fill),
+                        BorderColor::all(border),
+                        BaseBorder::all(border),
+                    ));
+                    if let Some(layer) = live {
+                        e.insert((QaTag(id.clone()), layer));
+                        if n.enabled {
+                            e.insert(Hit::Node(id.clone()));
+                        }
+                    }
+                    e.with_children(|b| {
+                        b.spawn((
+                            Text::new(display),
+                            t.body_font_px(13.0),
+                            TextColor(t.parchment.with_alpha(0.92)),
+                        ));
+                    });
+                }
+            });
+        }
+    });
+}
+
+/// Play-First Editor Gate card (mobile spec §2.6) for World Canvas & Pixel Wardrobe in `CompactTouch`.
+fn spawn_editor_gate(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let gate_item = items
+        .iter()
+        .find(|(_, id, _)| id.as_str() == "panel.mobile.editor_gate");
+    let back_item = items
+        .iter()
+        .find(|(_, id, _)| matches!(id.as_str(), "btn.canvas.exit" | "btn.wardrobe.save_back"));
+    let heading = gate_item.map_or("Editor", |(_, _, n)| n.label.as_str());
+    let body = gate_item
+        .and_then(|(_, _, n)| n.value.as_deref())
+        .unwrap_or("Editors work best on desktop or tablet.");
+    let fill = t.void.mix(&t.slate_bg, 0.45);
+    let mut card = rg.spawn((
+        Node {
+            width: Val::Px(380.0_f32.min(ctx.usable_viewport().x - 32.0)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(10.0),
+            padding: UiRect::all(Val::Px(20.0)),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BackgroundColor(fill),
+        BorderColor::all(t.brass),
+    ));
+    if let (Some(layer), Some((_, gid, _))) = (live, gate_item) {
+        card.insert((QaTag((*gid).clone()), layer));
+    }
+    card.with_children(|c| {
+        c.spawn((
+            Text::new(heading),
+            t.header_font_px(24.0),
+            TextColor(t.brass_bright),
+        ));
+        c.spawn((
+            Text::new(body),
+            t.body_font_px(14.0),
+            TextColor(t.parchment),
+            TextLayout::justify(Justify::Center),
+        ));
+        c.spawn((
+            Text::new(
+                "Your saved custom maps and wizard looks stay selectable in Lobby and Title.",
+            ),
+            t.body_font_px(12.0),
+            TextColor(t.ash),
+            TextLayout::justify(Justify::Center),
+        ));
+        if let Some((_, bid, bn)) = back_item {
+            let mut btn = c.spawn((
+                Node {
+                    min_width: Val::Px(140.0),
+                    min_height: Val::Px(48.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
+                    margin: UiRect::top(Val::Px(4.0)),
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                BackgroundColor(t.slate_panel.mix(&t.brass, 0.14)),
+                BorderColor::all(t.brass_bright),
+                BaseBorder::all(t.brass_bright),
+            ));
+            if let Some(layer) = live {
+                btn.insert((QaTag((*bid).clone()), layer));
+                if bn.enabled {
+                    btn.insert(Hit::Node((*bid).clone()));
+                }
+            }
+            btn.with_children(|b| {
+                b.spawn((
+                    Text::new(bn.label.clone()),
+                    t.body_font_px(14.0),
+                    TextColor(t.brass_bright),
+                    Bind {
+                        id: (*bid).clone(),
+                        part: Part::Label,
+                    },
+                ));
+            });
+        }
+    });
+}
+
+/// Compact Lobby top bar (mobile spec §2.3): `Lobby` `24 px` | `Room CODE` | `Copy Link` | Transport.
+fn spawn_lobby_top_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let label = snap
+        .nodes
+        .get(&snap.active_screen)
+        .map_or("Lobby", |n| n.label.as_str());
+    rg.spawn((
+        Text::new(label),
+        t.header_font_px(24.0),
+        TextColor(t.brass_bright),
+        Node {
+            margin: UiRect::right(Val::Px(6.0)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+    ));
+    for (_, id, n) in items {
+        if id.as_str() == "btn.lobby.add_bot" {
+            rg.spawn(Node {
+                margin: UiRect::left(Val::Auto),
+                flex_shrink: 0.0,
+                ..default()
+            })
+            .with_children(|r| widget(r, ctx, id, n, live));
+        } else {
+            widget(rg, ctx, id, n, live);
+        }
+    }
+}
+
+/// Compact Lobby players roster: slim header + up to 4 single-line `46 px` seat rows so all 4
+/// seats stay visible at `800×360` with zero scrolling or clipping.
+fn spawn_lobby_players_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let mut groups: BTreeMap<u16, Vec<(&QaId, &UiNode)>> = BTreeMap::new();
+    let mut singles: Vec<(&QaId, &UiNode)> = Vec::new();
+    for (pl, id, n) in items {
+        if let Some(k) = pl.row {
+            groups.entry(k).or_default().push((id, n));
+        } else {
+            singles.push((id, n));
+        }
+    }
+    for (id, n) in &singles {
+        if id.as_str() == "list.lobby.players" {
+            let mut hdr = rg.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                flex_shrink: 0.0,
+                ..default()
+            });
+            if let Some(layer) = live {
+                hdr.insert((QaTag((*id).clone()), layer));
+            }
+            hdr.with_children(|h| {
+                h.spawn((
+                    Text::new(value_text(id, n)),
+                    t.body_font_px(11.0),
+                    TextColor(t.ash),
+                    Bind {
+                        id: (*id).clone(),
+                        part: Part::Value,
+                    },
+                ));
+            });
+        } else {
+            widget(rg, ctx, id, n, live);
+        }
+    }
+    let two_col = groups.len() > 4;
+    let spawn_seat = |parent: &mut ChildSpawnerCommands,
+                      seat_idx: u16,
+                      row_items: &[(&QaId, &UiNode)]| {
+        let pc = t.player_color(usize::from(seat_idx));
+        if two_col {
+            parent
+                .spawn((
+                    Node {
+                        width: Val::Percent(49.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(2.0),
+                        padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                        border: UiRect {
+                            left: Val::Px(3.0),
+                            bottom: Val::Px(1.0),
+                            ..default()
+                        },
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BorderColor {
+                        left: pc,
+                        bottom: t.ink_border,
+                        top: Color::NONE,
+                        right: Color::NONE,
+                    },
+                ))
+                .with_children(|card| {
+                    let meta: Vec<_> = row_items
+                        .iter()
+                        .filter(|(id, _)| {
+                            let s = id.as_str();
+                            s.starts_with("badge.lobby.ready.")
+                                || s.starts_with("readout.lobby.llm_token.")
+                        })
+                        .collect();
+                    if !meta.is_empty() {
+                        card.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(4.0),
+                            ..default()
+                        })
+                        .with_children(|top| {
+                            for (id, n) in meta {
+                                let txt = if id.as_str().starts_with("readout.lobby.llm_token.") {
+                                    truncate_chars(n.value.as_deref().unwrap_or(""), 10)
+                                } else {
+                                    value_text(id, n)
+                                };
+                                let mut e = top.spawn(Node {
+                                    padding: UiRect::axes(Val::Px(3.0), Val::Px(0.0)),
+                                    ..default()
+                                });
+                                if let Some(layer) = live {
+                                    e.insert((QaTag((*id).clone()), layer));
+                                }
+                                e.with_children(|c| {
+                                    c.spawn((
+                                        Text::new(txt),
+                                        t.body_font_px(10.0),
+                                        TextColor(if n.selected { t.acid } else { t.ash }),
+                                    ));
+                                });
+                            }
+                        });
+                    }
+                    card.spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::NoWrap,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(3.0),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for (id, n) in row_items {
+                            let s = id.as_str();
+                            if s.starts_with("badge.lobby.ready.")
+                                || s.starts_with("readout.lobby.llm_token.")
+                            {
+                                continue;
+                            }
+                            spawn_lobby_seat_control_compact(row, ctx, id, n, true, live);
+                        }
+                    });
+                });
+        } else {
+            parent
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::NoWrap,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(4.0),
+                        padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                        border: UiRect {
+                            left: Val::Px(3.0),
+                            bottom: Val::Px(1.0),
+                            ..default()
+                        },
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BorderColor {
+                        left: pc,
+                        bottom: t.ink_border,
+                        top: Color::NONE,
+                        right: Color::NONE,
+                    },
+                ))
+                .with_children(|row| {
+                    for (id, n) in row_items {
+                        spawn_lobby_seat_control_compact(row, ctx, id, n, false, live);
+                    }
+                });
+        }
+    };
+
+    if two_col {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(4.0),
+            row_gap: Val::Px(3.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|grid| {
+            for (seat_idx, row_items) in &groups {
+                spawn_seat(grid, *seat_idx, row_items);
+            }
+        });
+    } else {
+        for (seat_idx, row_items) in &groups {
+            spawn_seat(rg, *seat_idx, row_items);
+        }
+    }
+}
+
+fn spawn_lobby_seat_control_compact(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    two_col: bool,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let s = id.as_str();
+    if s.starts_with("btn.lobby.team.") {
+        let short = n.label.strip_prefix("Team ").unwrap_or(&n.label);
+        let display = truncate_chars(short, if two_col { 4 } else { 15 });
+        let team_val = n.value.as_deref().filter(|v| !two_col && !v.is_empty());
+        let mut e = row.spawn((
+            Node {
+                min_width: Val::Px(if two_col { 44.0 } else { 116.0 }),
+                height: Val::Px(44.0),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                align_items: if two_col {
+                    AlignItems::Center
+                } else {
+                    AlignItems::FlexStart
+                },
+                padding: UiRect::axes(Val::Px(if two_col { 3.0 } else { 7.0 }), Val::Px(2.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(t.slate_panel),
+            BorderColor::all(t.ink_border),
+            BaseBorder::all(t.ink_border),
+        ));
+        if let Some(layer) = live {
+            e.insert((QaTag(id.clone()), layer));
+            if n.enabled {
+                e.insert(Hit::Node(id.clone()));
+            }
+        }
+        e.with_children(|b| {
+            b.spawn((
+                Text::new(display),
+                t.body_font_px(11.0),
+                TextColor(if n.enabled { t.parchment } else { t.ash }),
+            ));
+            if let Some(tv) = team_val {
+                b.spawn((Text::new(tv), t.body_font_px(10.0), TextColor(t.ash)));
+            }
+        });
+    } else if s.starts_with("btn.lobby.kick.") {
+        let mut e = row.spawn((
+            Node {
+                min_width: Val::Px(44.0),
+                height: Val::Px(44.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(3.0), Val::Px(2.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(t.slate_panel.mix(&t.crimson, 0.14)),
+            BorderColor::all(t.crimson),
+            BaseBorder::all(t.crimson),
+        ));
+        if let Some(layer) = live {
+            e.insert((QaTag(id.clone()), layer));
+            if n.enabled {
+                e.insert(Hit::Node(id.clone()));
+            }
+        }
+        e.with_children(|b| {
+            b.spawn((
+                Text::new("Kick"),
+                t.body_font_px(11.0),
+                TextColor(t.crimson),
+            ));
+        });
+    } else if s.starts_with("btn.lobby.copy_llm_token.") {
+        let mut e = row.spawn((
+            Node {
+                min_width: Val::Px(44.0),
+                height: Val::Px(44.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(3.0), Val::Px(2.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(t.slate_panel),
+            BorderColor::all(t.brass),
+            BaseBorder::all(t.brass),
+        ));
+        if let Some(layer) = live {
+            e.insert((QaTag(id.clone()), layer));
+            if n.enabled {
+                e.insert(Hit::Node(id.clone()));
+            }
+        }
+        e.with_children(|b| {
+            b.spawn((
+                Text::new("Copy"),
+                t.body_font_px(11.0),
+                TextColor(t.brass_bright),
+            ));
+        });
+    } else if s.starts_with("readout.lobby.llm_token.") {
+        let mut e = row.spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                flex_shrink: 1.0,
+                ..default()
+            },
+            BackgroundColor(t.void.with_alpha(0.6)),
+            BorderColor::all(t.ink_border),
+        ));
+        if let Some(layer) = live {
+            e.insert((QaTag(id.clone()), layer));
+        }
+        let tok = truncate_chars(n.value.as_deref().unwrap_or(""), 9);
+        e.with_children(|b| {
+            b.spawn((Text::new(tok), t.body_font_px(10.0), TextColor(t.ash)));
+        });
+    } else if s.starts_with("select.lobby.spellbook.") {
+        row.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            min_width: Val::Px(54.0),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        })
+        .with_children(|cell| widget(cell, ctx, id, n, live));
+    } else {
+        widget(row, ctx, id, n, live);
+    }
+}
+
+/// Compact Lobby right settings column: Map, LLM Think, Match Rules toggle, and a 2×2 grid of
+/// `44 px` rule selects when expanded so everything fits cleanly at `360 px` height without clipping.
+fn spawn_lobby_settings_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+    for wanted in [
+        "select.lobby.map",
+        "select.lobby.llm_think",
+        "btn.lobby.toggle_rules",
+    ] {
+        if let Some((id, n)) = find(wanted) {
+            widget(rg, ctx, id, n, live);
+        }
+    }
+    let pairs = [
+        ("select.lobby.turn_timer", "select.lobby.retreat_timer"),
+        ("select.lobby.sudden_death", "select.lobby.sd_round"),
+    ];
+    for (a, b) in pairs {
+        let pair = [find(a), find(b)];
+        if pair.iter().all(Option::is_none) {
+            continue;
+        }
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(6.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for (id, n) in pair.into_iter().flatten() {
+                row.spawn(Node {
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                })
+                .with_children(|cell| {
+                    widget(cell, ctx, id, n, live);
+                });
+            }
+        });
+    }
+}
+
+/// Compact Lobby bottom action bar (mobile spec §2.3):
+/// Left: `Spellbook` + `Wizard`; Right: `Ready` + `Start Match` + `Leave` (all `≥ 44 px`).
+fn spawn_lobby_bottom_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+    rg.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(6.0),
+        ..default()
+    })
+    .with_children(|left| {
+        for wanted in ["btn.lobby.open_forge", "btn.lobby.open_wardrobe"] {
+            if let Some((id, n)) = find(wanted) {
+                widget(left, ctx, id, n, live);
+            }
+        }
+    });
+    rg.spawn(Node {
+        margin: UiRect::left(Val::Auto),
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(6.0),
+        ..default()
+    })
+    .with_children(|right| {
+        for wanted in [
+            "btn.lobby.toggle_ready",
+            "btn.lobby.start_match",
+            "btn.lobby.leave",
+        ] {
+            if let Some((id, n)) = find(wanted) {
+                widget(right, ctx, id, n, live);
+            }
+        }
+    });
+}
+
+/// Compact Spellforge top bar: book name input + Reset + Export + Import + Save & Back.
+fn spawn_forge_top_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    for (_, id, n) in items {
+        let short = match id.as_str() {
+            "btn.forge.testbox_reset" => Some("Reset"),
+            "btn.forge.export" => Some("Export"),
+            "btn.forge.import" => Some("Import"),
+            "btn.forge.save_back" => Some("Save & Back"),
+            _ => None,
+        };
+        if let Some(lbl) = short {
+            let is_save = id.as_str() == "btn.forge.save_back";
+            let (fill, border) = frame_colors(t, id, n);
+            let mut e = rg.spawn((
+                Node {
+                    margin: if is_save {
+                        UiRect::left(Val::Auto)
+                    } else {
+                        UiRect::ZERO
+                    },
+                    min_width: Val::Px(44.0),
+                    height: Val::Px(44.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                    border: UiRect::all(Val::Px(if is_save { 2.0 } else { 1.0 })),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(fill),
+                BorderColor::all(border),
+                BaseBorder::all(border),
+            ));
+            if let Some(layer) = live {
+                e.insert((QaTag((*id).clone()), layer));
+                if n.enabled {
+                    e.insert(Hit::Node((*id).clone()));
+                }
+            }
+            e.with_children(|b| {
+                b.spawn((
+                    Text::new(lbl),
+                    t.body_font_px(13.0),
+                    TextColor(if is_save {
+                        t.brass_bright
+                    } else {
+                        text_color(t, n)
+                    }),
+                ));
+            });
+        } else {
+            widget(rg, ctx, id, n, live);
+        }
+    }
+}
+
+/// Compact Spellforge left pane (mobile spec §2.5):
+/// Wand tabs (`W1`–`W4`, `Q`), 5-slot cast-chain rail (plus utility picker when open), compact
+/// budget/stats readout & errors, and bottom 2-column split (3×3 book switcher + 4:3 Testbox).
+fn spawn_forge_left_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    // Row 1: W1..W4 + Q tabs (`≥ 44×44` each).
+    let wand_tabs: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| {
+            id.as_str().starts_with("tab.forge.wand.") || id.as_str() == "tab.forge.utility"
+        })
+        .collect();
+    if !wand_tabs.is_empty() {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|row| {
+            for (_, id, n) in wand_tabs {
+                spawn_forge_compact_tab(row, ctx, id, n, live);
+            }
+        });
+    }
+
+    // Row 2: 5-slot cast-chain rail (`≥ 44×44` each).
+    let slots: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| id.as_str().starts_with("slot.forge.module."))
+        .collect();
+    if !slots.is_empty() {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|row| {
+            for (_, id, n) in slots {
+                spawn_forge_compact_slot(row, ctx, id, n, live);
+            }
+        });
+    }
+
+    // Swift utility choices when `tab.forge.utility` is toggled open: compact single row (`>= 44 px`).
+    let utils: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| id.as_str().starts_with("btn.forge.util."))
+        .collect();
+    if !utils.is_empty() {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::NoWrap,
+            column_gap: Val::Px(3.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|row| {
+            for (_, id, n) in utils {
+                let border = if n.selected {
+                    t.brass_bright
+                } else {
+                    t.ink_border
+                };
+                let short = match id.as_str() {
+                    "btn.forge.util.painters_bridge" => "Bridge".to_owned(),
+                    "btn.forge.util.cleanse_splash" => "Cleanse".to_owned(),
+                    "btn.forge.util.grapple_hook" => "Grapple".to_owned(),
+                    "btn.forge.util.gust_wave" => "Gust".to_owned(),
+                    "btn.forge.util.stone_wall" => "Wall".to_owned(),
+                    _ => truncate_chars(&pretty(&n.label), 6),
+                };
+                let mut e = row.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        min_width: Val::Px(44.0),
+                        height: Val::Px(44.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(2.0), Val::Px(2.0)),
+                        border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
+                        ..default()
+                    },
+                    BackgroundColor(if n.selected {
+                        t.ink_border
+                    } else {
+                        t.slate_panel
+                    }),
+                    BorderColor::all(border),
+                    BaseBorder::all(border),
+                ));
+                if let Some(layer) = live {
+                    e.insert((QaTag((*id).clone()), layer));
+                    if n.enabled {
+                        e.insert(Hit::Node((*id).clone()));
+                    }
+                }
+                e.with_children(|b| {
+                    b.spawn((
+                        Text::new(short),
+                        t.body_font_px(10.0),
+                        TextColor(if n.selected {
+                            t.brass_bright
+                        } else {
+                            t.parchment
+                        }),
+                    ));
+                });
+            }
+        });
+    }
+
+    // Row 3: Compact single-line metrics & stats.
+    let metrics: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| {
+            id.as_str().starts_with("meter.forge.") || id.as_str().starts_with("readout.forge.")
+        })
+        .collect();
+    if !metrics.is_empty() {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::NoWrap,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(4.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|row| {
+            for (_, id, n) in metrics {
+                let is_err = n.error_text.is_some();
+                let short = match id.as_str() {
+                    "meter.forge.wand_budget" => {
+                        format!("W {}", n.value.as_deref().unwrap_or("").replace(" / ", "/"))
+                    }
+                    "meter.forge.book_budget" => {
+                        format!("B {}", n.value.as_deref().unwrap_or("").replace(" / ", "/"))
+                    }
+                    _ => truncate_chars(n.value.as_deref().unwrap_or(""), 14),
+                };
+                let mut e = row.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(t.void.with_alpha(0.65)),
+                    BorderColor::all(if is_err { t.crimson } else { t.ink_border }),
+                ));
+                if let Some(layer) = live {
+                    e.insert((QaTag((*id).clone()), layer));
+                }
+                e.with_children(|c| {
+                    c.spawn((
+                        Text::new(short),
+                        t.body_font_px(10.0),
+                        TextColor(if is_err { t.crimson } else { t.parchment }),
+                        Bind {
+                            id: (*id).clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                });
+            }
+        });
+    }
+
+    // Inline validation errors, if any.
+    for (_, id, n) in items
+        .iter()
+        .filter(|(_, id, _)| id.as_str().starts_with("err."))
+    {
+        widget(rg, ctx, id, n, live);
+    }
+
+    // Row 4: Bottom 2-column split — 2-row (5+4) Book Switcher (left) + live 4:3 Testbox & mat_param (right).
+    let books: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| {
+            id.as_str().starts_with("tab.forge.preset.")
+                || id.as_str().starts_with("tab.forge.custom.")
+        })
+        .collect();
+    let testbox = items
+        .iter()
+        .find(|(_, id, _)| id.as_str() == "canvas.forge.testbox");
+    let mat_param = items
+        .iter()
+        .find(|(_, id, _)| id.as_str() == "select.forge.mat_param");
+
+    rg.spawn(Node {
+        width: Val::Percent(100.0),
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::FlexStart,
+        column_gap: Val::Px(5.0),
+        flex_shrink: 0.0,
+        ..default()
+    })
+    .with_children(|bot| {
+        bot.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(3.0),
+            row_gap: Val::Px(3.0),
+            ..default()
+        })
+        .with_children(|grid| {
+            for (_, id, n) in books {
+                spawn_forge_compact_book_tab(grid, ctx, id, n, live);
+            }
+        });
+
+        bot.spawn(Node {
+            width: Val::Px(104.0),
+            flex_shrink: 0.0,
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            ..default()
+        })
+        .with_children(|tb_col| {
+            if let Some((_, id, n)) = testbox {
+                spawn_forge_compact_testbox(tb_col, ctx, id, n, live);
+            }
+            if let Some((_, id, n)) = mat_param {
+                widget(tb_col, ctx, id, n, live);
+            }
+        });
+    });
+}
+
+fn spawn_forge_compact_tab(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let s = id.as_str();
+    let wand_idx = s
+        .strip_prefix("tab.forge.wand.")
+        .and_then(|i| i.parse::<usize>().ok());
+    let short = match wand_idx {
+        Some(i) => format!("W{}", i + 1),
+        None => "Q".to_owned(),
+    };
+    let stripe = wand_idx
+        .and_then(|i| ctx.wand_colors.get(i).copied())
+        .unwrap_or(t.brass);
+    let border = if n.error_text.is_some() {
+        t.crimson
+    } else if n.selected {
+        t.brass_bright
+    } else {
+        t.ink_border
+    };
+    let mut e = row.spawn((
+        Node {
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            min_width: Val::Px(44.0),
+            height: Val::Px(44.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect {
+                left: Val::Px(3.0),
+                top: Val::Px(if n.selected { 2.0 } else { 1.0 }),
+                right: Val::Px(if n.selected { 2.0 } else { 1.0 }),
+                bottom: Val::Px(if n.selected { 2.0 } else { 1.0 }),
+            },
+            ..default()
+        },
+        BackgroundColor(if n.selected {
+            t.ink_border
+        } else {
+            t.slate_panel
+        }),
+        BorderColor {
+            left: stripe,
+            top: border,
+            right: border,
+            bottom: border,
+        },
+        BaseBorder {
+            all: border,
+            left: Some(stripe),
+        },
+    ));
+    if let Some(layer) = live {
+        e.insert((QaTag(id.clone()), layer));
+        if n.enabled {
+            e.insert(Hit::Node(id.clone()));
+        }
+    }
+    e.with_children(|b| {
+        b.spawn((
+            Text::new(short),
+            t.body_font_px(13.0),
+            TextColor(if n.selected {
+                t.brass_bright
+            } else {
+                t.parchment
+            }),
+        ));
+    });
+}
+
+fn spawn_forge_compact_slot(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let empty = n.label.starts_with('(');
+    let border = if n.error_text.is_some() {
+        t.crimson
+    } else if n.selected {
+        t.brass_bright
+    } else {
+        t.ink_border
+    };
+    let display = if empty {
+        "—".to_owned()
+    } else {
+        truncate_chars(&pretty(&n.label), 7)
+    };
+    let mut e = row.spawn((
+        Node {
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            min_width: Val::Px(44.0),
+            height: Val::Px(44.0),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            padding: UiRect::all(Val::Px(2.0)),
+            border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
+            ..default()
+        },
+        BackgroundColor(if empty {
+            t.void.with_alpha(0.6)
+        } else if n.selected {
+            t.ink_border
+        } else {
+            t.slate_panel
+        }),
+        BorderColor::all(border),
+        BaseBorder::all(border),
+    ));
+    if let Some(layer) = live {
+        e.insert((QaTag(id.clone()), layer));
+        if n.enabled {
+            e.insert(Hit::Node(id.clone()));
+        }
+    }
+    e.with_children(|b| {
+        b.spawn((
+            Text::new(display),
+            t.body_font_px(11.0),
+            TextColor(if empty {
+                t.ash.with_alpha(0.55)
+            } else if n.selected {
+                t.brass_bright
+            } else {
+                t.parchment
+            }),
+        ));
+        if let Some(mat) = n.value.as_deref().filter(|v| !v.is_empty()) {
+            b.spawn((
+                Text::new(truncate_chars(mat, 6)),
+                t.body_font_px(11.0),
+                TextColor(t.cyan),
+            ));
+        }
+    });
+}
+
+fn spawn_forge_compact_book_tab(
+    grid: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let s = id.as_str();
+    let short = if let Some(i) = s
+        .strip_prefix("tab.forge.custom.")
+        .and_then(|i| i.parse::<usize>().ok())
+    {
+        format!("C{}", i + 1)
+    } else {
+        truncate_chars(&n.label, 5)
+    };
+    let border = if n.selected {
+        t.brass_bright
+    } else {
+        t.ink_border
+    };
+    let mut e = grid.spawn((
+        Node {
+            width: Val::Percent(18.5),
+            min_width: Val::Px(44.0),
+            height: Val::Px(44.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
+            ..default()
+        },
+        BackgroundColor(if n.selected {
+            t.ink_border
+        } else {
+            t.slate_panel
+        }),
+        BorderColor::all(border),
+        BaseBorder::all(border),
+    ));
+    if let Some(layer) = live {
+        e.insert((QaTag(id.clone()), layer));
+        if n.enabled {
+            e.insert(Hit::Node(id.clone()));
+        }
+    }
+    e.with_children(|b| {
+        b.spawn((
+            Text::new(short),
+            t.body_font_px(12.0),
+            TextColor(if n.selected {
+                t.brass_bright
+            } else {
+                t.parchment
+            }),
+        ));
+    });
+}
+
+fn spawn_forge_compact_testbox(
+    col: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let image = ctx.canvases.handle(id);
+    let mut e = col.spawn((
+        Node {
+            width: Val::Px(104.0),
+            height: Val::Px(78.0),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BorderColor::all(if n.enabled { t.brass } else { t.ink_border }),
+        BackgroundColor(t.void),
+        BaseBorder::all(if n.enabled { t.brass } else { t.ink_border }),
+    ));
+    if let Some(h) = image {
+        e.insert(ImageNode::new(h));
+    }
+    if let Some(layer) = live {
+        e.insert((QaTag(id.clone()), layer));
+        if n.enabled {
+            e.insert(Hit::Node(id.clone()));
+        }
+    }
+}
+
+/// Compact Spellforge right pane (mobile spec §2.5):
+/// Category filter pills (`All`, `Deliv`, `Trig`, `Mod`), scrollable module card grid (`≥ 44 px`),
+/// and a pinned tap-to-inspect bar along the bottom.
+fn spawn_forge_right_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let filters: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| id.as_str().starts_with("filter.forge.category."))
+        .collect();
+    if !filters.is_empty() {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|row| {
+            for (_, id, n) in filters {
+                let short = match id.as_str().rsplit('.').next().unwrap_or("") {
+                    "delivery" => "Deliv",
+                    "trigger" => "Trig",
+                    "modifier" => "Mod",
+                    _ => "All",
+                };
+                let border = if n.selected {
+                    t.brass_bright
+                } else {
+                    t.ink_border
+                };
+                let mut e = row.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        min_width: Val::Px(44.0),
+                        height: Val::Px(44.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
+                        ..default()
+                    },
+                    BackgroundColor(if n.selected {
+                        t.ink_border
+                    } else {
+                        t.slate_panel
+                    }),
+                    BorderColor::all(border),
+                    BaseBorder::all(border),
+                ));
+                if let Some(layer) = live {
+                    e.insert((QaTag((*id).clone()), layer));
+                    if n.enabled {
+                        e.insert(Hit::Node((*id).clone()));
+                    }
+                }
+                e.with_children(|b| {
+                    b.spawn((
+                        Text::new(short),
+                        t.body_font_px(12.0),
+                        TextColor(if n.selected {
+                            t.brass_bright
+                        } else {
+                            t.parchment
+                        }),
+                    ));
+                });
+            }
+        });
+    }
+
+    // Scrollable module card grid (`31%` width ≈ 3 columns, `44 px` height).
+    let cards: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| id.as_str().starts_with("card.forge.module."))
+        .collect();
+    rg.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_height: Val::Px(0.0),
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            align_content: AlignContent::FlexStart,
+            column_gap: Val::Px(4.0),
+            row_gap: Val::Px(4.0),
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+        ScrollClip,
+    ))
+    .with_children(|grid| {
+        for (_, id, n) in &cards {
+            let over = n.value.as_deref().is_some_and(|v| v.contains("over"));
+            let inspected = ctx.inspected_module == Some(*id);
+            let border = if inspected {
+                t.brass_bright
+            } else if !n.enabled {
+                t.ink_border
+            } else {
+                t.brass.with_alpha(0.65)
+            };
+            let pts_short = n
+                .value
+                .as_deref()
+                .and_then(|v| v.split_whitespace().next())
+                .map(|p| format!("{p}p"))
+                .unwrap_or_default();
+            let mut e = grid.spawn((
+                Node {
+                    width: Val::Percent(31.5),
+                    min_width: Val::Px(48.0),
+                    height: Val::Px(44.0),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::FlexStart,
+                    padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
+                    border: UiRect::all(Val::Px(if inspected { 2.0 } else { 1.0 })),
+                    ..default()
+                },
+                BackgroundColor(if !n.enabled {
+                    t.slate_bg
+                } else if over {
+                    t.slate_panel.with_alpha(0.65)
+                } else {
+                    t.slate_panel
+                }),
+                BorderColor::all(border),
+                BaseBorder::all(border),
+            ));
+            if let Some(layer) = live {
+                e.insert((QaTag((*id).clone()), layer));
+                if n.enabled {
+                    e.insert(Hit::Node((*id).clone()));
+                }
+            }
+            e.with_children(|b| {
+                b.spawn((
+                    Text::new(truncate_chars(&pretty(&n.label), 12)),
+                    t.body_font_px(11.0),
+                    TextColor(if !n.enabled {
+                        t.ash.with_alpha(0.55)
+                    } else {
+                        t.parchment
+                    }),
+                ));
+                b.spawn((
+                    Text::new(pts_short),
+                    t.body_font_px(11.0),
+                    TextColor(if over { t.amber } else { t.brass }),
+                ));
+            });
+        }
+    });
+
+    // Pinned bottom tap-to-inspect bar (mobile spec §2.5).
+    let inspect_text = ctx
+        .inspected_module
+        .and_then(|id| snap.nodes.get(id))
+        .map(|n| {
+            format!(
+                "{} · {} — tap card to add, tap slot twice to clear",
+                pretty(&n.label),
+                n.value.as_deref().unwrap_or("")
+            )
+        })
+        .unwrap_or_else(|| "Tap a module to add · Tap a slot twice to remove".to_owned());
+    rg.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            min_height: Val::Px(26.0),
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+            border: UiRect::top(Val::Px(1.0)),
+            ..default()
+        },
+        BackgroundColor(t.void.with_alpha(0.75)),
+        BorderColor::all(t.ink_border),
+    ))
+    .with_children(|bar| {
+        bar.spawn((
+            Text::new(inspect_text),
+            t.body_font_px(11.0),
+            TextColor(t.ash),
+        ));
+    });
+}
+
+/// CompactTouch bottom-left movement pad (mobile spec §3.2):
+/// Top centered `Hover ▲` (`56×48`), bottom row `◀` (`52×52`) and `▶` (`52×52`), `6 px` gaps.
+fn spawn_hud_touch_pad(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    local_color: Color,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+    let pad_btn = |parent: &mut ChildSpawnerCommands,
+                   id: &QaId,
+                   n: &UiNode,
+                   w: f32,
+                   h: f32,
+                   icon: Handle<Image>,
+                   icon_sz: Vec2,
+                   caption: Option<&str>| {
+        let active = n.selected && n.enabled;
+        let alpha = if !n.enabled { 0.25 } else { 0.84 };
+        let fill = if active {
+            t.slate_panel.mix(&local_color, 0.24).with_alpha(0.92)
+        } else {
+            t.void.mix(&t.slate_bg, 0.4).with_alpha(alpha)
+        };
+        let border = if active {
+            local_color
+        } else if !n.enabled {
+            t.ink_border.with_alpha(0.25)
+        } else {
+            t.ink_border
+        };
+        let tint = if active {
+            t.brass_bright
+        } else if !n.enabled {
+            t.ash.with_alpha(0.25)
+        } else {
+            t.parchment
+        };
+        let mut e = parent.spawn((
+            Node {
+                width: Val::Px(w),
+                height: Val::Px(h),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(2.0),
+                border: UiRect::all(Val::Px(if active { 2.0 } else { 1.0 })),
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(border),
+            BaseBorder::all(border),
+        ));
+        if let Some(layer) = live {
+            e.insert((QaTag(id.clone()), layer));
+            if n.enabled {
+                e.insert(Hit::Node(id.clone()));
+            }
+        }
+        e.with_children(|b| {
+            b.spawn((
+                Node {
+                    width: Val::Px(icon_sz.x),
+                    height: Val::Px(icon_sz.y),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ImageNode::new(icon).with_color(tint),
+            ));
+            if let Some(cap) = caption {
+                b.spawn((Text::new(cap), t.body_font_px(11.0), TextColor(tint)));
+            }
+        });
+    };
+
+    if let Some((id, n)) = find("hold.hud.touch.hover") {
+        pad_btn(
+            rg,
+            id,
+            n,
+            56.0,
+            48.0,
+            t.touch_up.clone(),
+            Vec2::new(14.0, 11.0),
+            Some("Hover"),
+        );
+    }
+    rg.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        column_gap: Val::Px(6.0),
+        ..default()
+    })
+    .with_children(|row| {
+        if let Some((id, n)) = find("hold.hud.touch.left") {
+            pad_btn(
+                row,
+                id,
+                n,
+                52.0,
+                52.0,
+                t.touch_left.clone(),
+                Vec2::new(14.0, 18.0),
+                None,
+            );
+        }
+        if let Some((id, n)) = find("hold.hud.touch.right") {
+            pad_btn(
+                row,
+                id,
+                n,
+                52.0,
+                52.0,
+                t.touch_right.clone(),
+                Vec2::new(14.0, 18.0),
+                None,
+            );
+        }
+    });
+}
+
+/// CompactTouch bottom-center wand/spell tap strip (mobile spec §3.5):
+/// data-driven equal-width buttons (`height: 46 px`, `4 px` gap) sized from the model's slot
+/// count (4 slots now; scales cleanly to 5+2 slots later), `3 px` left element stripe, hotkey
+/// prefix stripped, `40%` opacity off-turn.
+fn spawn_hud_dock_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    dock_dim: bool,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let bg = t.slate_bg.with_alpha(if dock_dim { 0.36 } else { 0.88 });
+    let border = t.ink_border.with_alpha(if dock_dim { 0.40 } else { 1.0 });
+    let count = items.len().max(1);
+    let slot_min_w = if count <= 4 {
+        72.0
+    } else {
+        ui::MIN_TOUCH_TARGET as f32
+    };
+    let name_chars = if count <= 4 { 11 } else { 7 };
+    let dock_max_w = (count as f32 * 120.0 + 4.0).max(484.0);
+    rg.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            max_width: Val::Px(dock_max_w),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(4.0),
+            padding: UiRect::all(Val::Px(3.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderColor::all(border),
+    ))
+    .with_children(|dock| {
+        for (slot_ord, (_, id, n)) in items.iter().enumerate() {
+            let wand_idx = id
+                .as_str()
+                .rsplit('.')
+                .next()
+                .and_then(|i| i.parse::<usize>().ok())
+                .unwrap_or(slot_ord);
+            let mut stripe = ctx.wand_colors.get(wand_idx).copied().unwrap_or(t.brass);
+            let cooling = n.value.as_deref().is_some_and(|v| v.starts_with("CD:"));
+            if dock_dim {
+                stripe = dim_alpha(stripe, 0.40);
+            } else if cooling || !n.enabled {
+                stripe = dim_alpha(stripe, 0.45);
+            }
+            let b_alpha = if dock_dim {
+                0.40
+            } else if cooling {
+                0.55
+            } else {
+                1.0
+            };
+            let fill = if n.selected && !dock_dim {
+                t.ink_border.with_alpha(0.95)
+            } else {
+                t.slate_panel.with_alpha(b_alpha)
+            };
+            let brd = if n.selected && !dock_dim {
+                t.brass_bright
+            } else {
+                t.ink_border.with_alpha(b_alpha)
+            };
+            let bw = if n.selected { 2.0 } else { 1.0 };
+            let mut e = dock.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    min_width: Val::Px(slot_min_w),
+                    height: Val::Px(46.0),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::FlexStart,
+                    padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                    border: UiRect {
+                        left: Val::Px(3.0),
+                        top: Val::Px(bw),
+                        right: Val::Px(bw),
+                        bottom: Val::Px(bw),
+                    },
+                    ..default()
+                },
+                BackgroundColor(fill),
+                BorderColor {
+                    left: stripe,
+                    top: brd,
+                    right: brd,
+                    bottom: brd,
+                },
+                BaseBorder {
+                    all: brd,
+                    left: Some(stripe),
+                },
+            ));
+            if let Some(layer) = live {
+                e.insert((QaTag((*id).clone()), layer));
+                if n.enabled {
+                    e.insert(Hit::Node((*id).clone()));
+                }
+            }
+            let name = truncate_chars(strip_key_prefix(&n.label), name_chars);
+            e.with_children(|b| {
+                b.spawn((
+                    Text::new(name),
+                    t.body_font_px(12.0),
+                    TextColor(
+                        if n.selected {
+                            t.brass_bright
+                        } else {
+                            t.parchment
+                        }
+                        .with_alpha(b_alpha),
+                    ),
+                ));
+                if let Some(cd) = n.value.as_deref().and_then(|v| v.strip_prefix("CD: ")) {
+                    b.spawn((
+                        Text::new(format!("CD {cd}")),
+                        t.body_font_px(11.0),
+                        TextColor(t.amber.with_alpha(if dock_dim { 0.45 } else { 1.0 })),
+                    ));
+                }
+            });
+        }
+    });
+}
+
+/// CompactTouch bottom-right `Pass` (`84×44`, 2-tap confirm) + `Swift` (`84×50`) cluster (§3.6).
+fn spawn_hud_actions_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    local_color: Color,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+    if let Some((id, n)) = find("btn.hud.touch.pass") {
+        let armed = n.selected && n.enabled;
+        let alpha = if n.enabled { 0.88 } else { 0.30 };
+        let fill = if armed {
+            t.slate_bg.mix(&t.amber, 0.25).with_alpha(0.95)
+        } else {
+            t.void.mix(&t.slate_bg, 0.45).with_alpha(alpha)
+        };
+        let border = if armed {
+            t.amber
+        } else if n.enabled {
+            t.ink_border
+        } else {
+            t.ink_border.with_alpha(0.35)
+        };
+        let mut e = rg.spawn((
+            Node {
+                width: Val::Px(84.0),
+                height: Val::Px(44.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(if armed { 2.0 } else { 1.0 })),
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(border),
+            BaseBorder::all(border),
+        ));
+        if let Some(layer) = live {
+            e.insert((QaTag(id.clone()), layer));
+            if n.enabled {
+                e.insert(Hit::Node(id.clone()));
+            }
+        }
+        e.with_children(|b| {
+            b.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(13.0),
+                TextColor(if armed {
+                    t.amber
+                } else if n.enabled {
+                    t.parchment
+                } else {
+                    t.ash.with_alpha(0.45)
+                }),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
+                },
+            ));
+        });
+    }
+
+    if let Some((id, n)) = find("btn.hud.utility") {
+        let ready = n.enabled && n.value.as_deref() == Some("ready");
+        let alpha = if ready { 0.92 } else { 0.45 };
+        let border = if ready { local_color } else { t.ink_border };
+        let fill = if ready {
+            t.slate_panel.mix(&local_color, 0.14).with_alpha(0.92)
+        } else {
+            t.slate_bg.with_alpha(alpha)
+        };
+        let mut e = rg.spawn((
+            Node {
+                width: Val::Px(84.0),
+                height: Val::Px(50.0),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                border: UiRect::all(Val::Px(if ready { 2.0 } else { 1.0 })),
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(border),
+            BaseBorder::all(border),
+        ));
+        if let Some(layer) = live {
+            e.insert((QaTag(id.clone()), layer));
+            if n.enabled {
+                e.insert(Hit::Node(id.clone()));
+            }
+        }
+        let short = truncate_chars(strip_key_prefix(&n.label), 9);
+        e.with_children(|b| {
+            b.spawn((
+                Text::new(short),
+                t.body_font_px(13.0),
+                TextColor(if ready {
+                    t.parchment
+                } else {
+                    t.ash.with_alpha(0.6)
+                }),
+            ));
+            let sub = match n.value.as_deref() {
+                Some("ready") | None => String::new(),
+                Some(v) => v.replace("CD: ", "CD "),
+            };
+            if !sub.is_empty() {
+                b.spawn((
+                    Text::new(sub),
+                    t.body_font_px(11.0),
+                    TextColor(t.amber.with_alpha(alpha)),
+                ));
+            }
+        });
+    }
+}
+
+/// CompactTouch Alchemy Lab sandbox bar: fits above bottom-right `Pass`/`Swift` with zero overlap.
+fn spawn_hud_sandbox_compact(
+    rg: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    live: Option<Layer>,
+) {
+    let find = |wanted: &str| {
+        items
+            .iter()
+            .find(|(_, id, _)| id.as_str() == wanted)
+            .map(|(_, id, n)| (*id, *n))
+    };
+    if let Some((id, n)) = find("hud.sandbox.toolbar") {
+        widget(rg, ctx, id, n, live);
+    }
+    let pairs = [
+        ("toggle.sandbox.no_cooldowns", "btn.sandbox.spawn_dummy"),
+        ("btn.sandbox.reset", "btn.sandbox.forge"),
+    ];
+    for (a, b) in pairs {
+        rg.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for wanted in [a, b] {
+                if let Some((id, n)) = find(wanted) {
+                    row.spawn(Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        ..default()
+                    })
+                    .with_children(|cell| widget(cell, ctx, id, n, live));
+                }
+            }
+        });
+    }
+    if let Some((id, n)) = find("select.sandbox.paint_mat") {
+        widget(rg, ctx, id, n, live);
     }
 }
 
@@ -932,6 +3252,23 @@ fn spawn_hud_top_pill(
         (1.0, t.ink_border, t.slate_bg.with_alpha(0.90))
     };
 
+    let compact = ctx.compact();
+    let hdr_font = if compact {
+        t.header_font_px(20.0)
+    } else {
+        t.header_font(24.0)
+    };
+    let body_font = if compact {
+        t.body_font_px(12.0)
+    } else {
+        t.body_font(1.0)
+    };
+    let small_font = if compact {
+        t.body_font_px(11.0)
+    } else {
+        t.body_font(0.75)
+    };
+
     rg.spawn((
         Node {
             flex_direction: FlexDirection::Column,
@@ -946,8 +3283,12 @@ fn spawn_hud_top_pill(
         pill.spawn(Node {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(10.0),
-            padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
+            column_gap: Val::Px(if compact { 6.0 } else { 10.0 }),
+            padding: if compact {
+                UiRect::axes(Val::Px(10.0), Val::Px(3.0))
+            } else {
+                UiRect::axes(Val::Px(14.0), Val::Px(5.0))
+            },
             ..default()
         })
         .with_children(|row| {
@@ -960,7 +3301,7 @@ fn spawn_hud_top_pill(
                     e.with_children(|c| {
                         c.spawn((
                             Text::new(value_text(phase_id, phase_node)),
-                            t.header_font(24.0),
+                            hdr_font.clone(),
                             TextColor(t.amber),
                             TextShadow {
                                 offset: Vec2::splat(2.0),
@@ -981,7 +3322,7 @@ fn spawn_hud_top_pill(
                     e.with_children(|c| {
                         c.spawn((
                             Text::new(value_text(ret_id, ret_node)),
-                            t.body_font(1.0),
+                            body_font.clone(),
                             TextColor(t.amber),
                             Bind {
                                 id: ret_id.clone(),
@@ -1000,7 +3341,7 @@ fn spawn_hud_top_pill(
                         if local_turn {
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
-                                t.header_font(24.0),
+                                hdr_font.clone(),
                                 TextColor(local_color),
                                 TextShadow {
                                     offset: Vec2::splat(2.0),
@@ -1014,7 +3355,7 @@ fn spawn_hud_top_pill(
                         } else if is_sandbox {
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
-                                t.header_font(24.0),
+                                hdr_font.clone(),
                                 TextColor(t.brass_bright),
                                 Bind {
                                     id: banner_id.clone(),
@@ -1024,7 +3365,7 @@ fn spawn_hud_top_pill(
                         } else {
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
-                                t.body_font(1.0),
+                                body_font.clone(),
                                 TextColor(t.ash),
                                 Bind {
                                     id: banner_id.clone(),
@@ -1036,7 +3377,7 @@ fn spawn_hud_top_pill(
                 }
                 if is_chaos {
                     if let Some((phase_id, phase_node)) = find("hud.phase") {
-                        row.spawn((Text::new("·"), t.body_font(0.75), TextColor(t.ash)));
+                        row.spawn((Text::new("·"), small_font.clone(), TextColor(t.ash)));
                         let mut e = row.spawn(Node::default());
                         if let Some(layer) = live {
                             e.insert((QaTag(phase_id.clone()), layer));
@@ -1044,7 +3385,7 @@ fn spawn_hud_top_pill(
                         e.with_children(|c| {
                             c.spawn((
                                 Text::new(value_text(phase_id, phase_node)),
-                                t.body_font(0.75),
+                                small_font.clone(),
                                 TextColor(t.ash),
                                 Bind {
                                     id: phase_id.clone(),
@@ -1060,7 +3401,7 @@ fn spawn_hud_top_pill(
                         .is_some_and(|tk| tk.div_ceil(sim::TICKS_PER_SECOND) <= 5);
                     row.spawn((
                         Text::new("·"),
-                        t.body_font(1.0),
+                        body_font.clone(),
                         TextColor(t.ash.with_alpha(0.6)),
                     ));
                     let mut e = row.spawn(Node::default());
@@ -1070,7 +3411,7 @@ fn spawn_hud_top_pill(
                     e.with_children(|c| {
                         c.spawn((
                             Text::new(value_text(timer_id, timer_node)),
-                            t.body_font(1.0),
+                            body_font.clone(),
                             TextColor(if timer_low { t.crimson } else { t.parchment }),
                             Bind {
                                 id: timer_id.clone(),
@@ -1090,7 +3431,7 @@ fn spawn_hud_top_pill(
                 e.with_children(|c| {
                     c.spawn((
                         Text::new(value_text(rd_id, rd_node)),
-                        t.body_font(1.0),
+                        body_font.clone(),
                         TextColor(t.parchment),
                         Bind {
                             id: rd_id.clone(),
@@ -1106,7 +3447,7 @@ fn spawn_hud_top_pill(
                 let mut e = row.spawn(Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
-                    column_gap: Val::Px(5.0),
+                    column_gap: Val::Px(if compact { 3.0 } else { 5.0 }),
                     ..default()
                 });
                 if let Some(layer) = live {
@@ -1116,8 +3457,8 @@ fn spawn_hud_top_pill(
                     if sign < 0 {
                         c.spawn((
                             Node {
-                                width: Val::Px(14.0),
-                                height: Val::Px(10.0),
+                                width: Val::Px(if compact { 11.0 } else { 14.0 }),
+                                height: Val::Px(if compact { 8.0 } else { 10.0 }),
                                 flex_shrink: 0.0,
                                 ..default()
                             },
@@ -1126,8 +3467,8 @@ fn spawn_hud_top_pill(
                     } else if sign > 0 {
                         c.spawn((
                             Node {
-                                width: Val::Px(14.0),
-                                height: Val::Px(10.0),
+                                width: Val::Px(if compact { 11.0 } else { 14.0 }),
+                                height: Val::Px(if compact { 8.0 } else { 10.0 }),
                                 flex_shrink: 0.0,
                                 ..default()
                             },
@@ -1136,7 +3477,7 @@ fn spawn_hud_top_pill(
                     }
                     c.spawn((
                         Text::new(mag_text),
-                        t.body_font(1.0),
+                        body_font.clone(),
                         TextColor(if sign == 0 { t.ash } else { t.parchment }),
                         Bind {
                             id: wind_id.clone(),
@@ -1363,9 +3704,16 @@ fn spawn_wizard_row(
     let dead = hp == 0;
     let low_hp = hp.saturating_mul(4) <= max_hp;
     let frac = (f32::from(hp) / f32::from(max_hp)).clamp(0.0, 1.0);
-    let name = hp_item
+    let compact = ctx.compact();
+    let ultra_slim = compact && ctx.hud.wizards.len() > 2;
+    let raw_name = hp_item
         .map(|(_, n)| n.label.clone())
         .unwrap_or_else(|| format!("Wizard {}", wid + 1));
+    let name = if compact {
+        truncate_chars(&raw_name, if ultra_slim { 7 } else { 10 })
+    } else {
+        raw_name
+    };
 
     let (border_rect, border_color, bg_color) = if is_active {
         let glow = pc.with_alpha(0.65);
@@ -1404,9 +3752,25 @@ fn spawn_wizard_row(
 
     rg.spawn((
         Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(3.0),
-            padding: UiRect::axes(Val::Px(7.0), Val::Px(4.0)),
+            flex_direction: if ultra_slim {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            align_items: if ultra_slim {
+                AlignItems::Center
+            } else {
+                AlignItems::Stretch
+            },
+            row_gap: Val::Px(if compact { 2.0 } else { 3.0 }),
+            column_gap: Val::Px(4.0),
+            padding: if ultra_slim {
+                UiRect::axes(Val::Px(4.0), Val::Px(1.0))
+            } else if compact {
+                UiRect::axes(Val::Px(5.0), Val::Px(2.0))
+            } else {
+                UiRect::axes(Val::Px(7.0), Val::Px(4.0))
+            },
             border: border_rect,
             ..default()
         },
@@ -1418,7 +3782,7 @@ fn spawn_wizard_row(
         row.spawn(Node {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(5.0),
+            column_gap: Val::Px(if compact { 3.0 } else { 5.0 }),
             ..default()
         })
         .with_children(|top| {
@@ -1435,7 +3799,11 @@ fn spawn_wizard_row(
             }
             top.spawn((
                 Text::new(name),
-                t.body_font(1.0),
+                if compact {
+                    t.body_font_px(11.0)
+                } else {
+                    t.body_font(1.0)
+                },
                 TextColor(if dead { pc.with_alpha(0.45) } else { pc }),
             ));
         });
@@ -1445,7 +3813,7 @@ fn spawn_wizard_row(
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::Wrap,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(6.0),
+            column_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
             row_gap: Val::Px(2.0),
             ..default()
         })
@@ -1454,7 +3822,13 @@ fn spawn_wizard_row(
             stats
                 .spawn((
                     Node {
-                        width: Val::Px(48.0),
+                        width: Val::Px(if ultra_slim {
+                            28.0
+                        } else if compact {
+                            36.0
+                        } else {
+                            48.0
+                        }),
                         height: Val::Px(4.0),
                         flex_shrink: 0.0,
                         ..default()
@@ -1563,19 +3937,26 @@ fn spawn_wizard_row(
     });
 }
 
-/// Maps each code entry text input to its inline mobile-friendly Paste button in modals.
-fn paste_button_for(input_id: &str) -> Option<&'static str> {
-    match input_id {
-        "input.join.room_code" => Some("btn.join.paste_code"),
-        "input.p2p.answer_code" => Some("btn.p2p.paste_answer"),
-        "input.p2p.invite_code" => Some("btn.p2p.paste_invite"),
-        "input.import.code" => Some("btn.import.paste"),
-        _ => None,
+/// Maps each code entry input (or code readout in `CompactTouch`) to its inline action button(s).
+fn paired_action_buttons_for(id: &str, compact: bool) -> &'static [&'static str] {
+    match id {
+        "input.join.room_code" => &["btn.join.paste_code"],
+        "input.p2p.answer_code" if compact => &["btn.p2p.paste_answer", "btn.p2p.accept_answer"],
+        "input.p2p.answer_code" => &["btn.p2p.paste_answer"],
+        "input.p2p.invite_code" if compact => &["btn.p2p.paste_invite", "btn.p2p.generate_answer"],
+        "input.p2p.invite_code" => &["btn.p2p.paste_invite"],
+        "input.import.code" => &["btn.import.paste"],
+        "readout.p2p.invite_code" if compact => &["btn.p2p.generate_invite", "btn.p2p.copy_invite"],
+        "readout.p2p.answer_code" if compact => &["btn.p2p.copy_answer"],
+        "readout.share.code" if compact => &["btn.share.copy"],
+        _ => &[],
     }
 }
 
 fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, modal: &QaId) {
     let t = ctx.theme;
+    let compact = ctx.compact();
+    let usable = ctx.usable_viewport();
     // Scrim: swallows clicks on the screen behind.
     root.spawn((
         Node {
@@ -1614,16 +3995,26 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     .then_with(|| layout::id_order(a.1.as_str(), b.1.as_str()))
             });
         }
+        let panel_w = layout::modal_width_for(modal.as_str(), ctx.layout, usable.x);
+        let panel_max_h = if compact {
+            Val::Px((usable.y - 8.0).max(200.0))
+        } else {
+            Val::Percent(92.0)
+        };
         scrim
             .spawn((
                 QaTag(modal.clone()),
                 Node {
-                    width: Val::Px(layout::modal_width(modal.as_str())),
-                    max_height: Val::Percent(92.0),
+                    width: Val::Px(panel_w),
+                    max_height: panel_max_h,
                     flex_direction: FlexDirection::Column,
-                    padding: UiRect::all(Val::Px(18.0)),
+                    padding: if compact {
+                        UiRect::axes(Val::Px(10.0), Val::Px(6.0))
+                    } else {
+                        UiRect::all(Val::Px(18.0))
+                    },
                     border: UiRect::all(Val::Px(2.0)),
-                    row_gap: Val::Px(10.0),
+                    row_gap: Val::Px(if compact { 4.0 } else { 10.0 }),
                     ..default()
                 },
                 BackgroundColor(t.slate_bg),
@@ -1637,24 +4028,50 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         align_items: AlignItems::Center,
                         column_gap: Val::Px(10.0),
                         border: UiRect::bottom(Val::Px(1.0)),
-                        padding: UiRect::bottom(Val::Px(6.0)),
+                        padding: UiRect::bottom(Val::Px(if compact { 2.0 } else { 6.0 })),
+                        flex_shrink: 0.0,
                         ..default()
                     })
                     .insert(BorderColor::all(t.ink_border))
                     .with_children(|h| {
                         h.spawn((
                             Text::new(label),
-                            t.header_font(36.0),
+                            if compact {
+                                t.header_font_px(20.0)
+                            } else {
+                                t.header_font(36.0)
+                            },
                             TextColor(t.brass_bright),
                         ));
                     });
                 if let Some(sub) = subtitle {
                     panel.spawn((
                         Text::new(sub),
-                        t.body_font(0.75),
+                        if compact {
+                            t.body_font_px(11.0)
+                        } else {
+                            t.body_font(0.75)
+                        },
                         TextColor(t.amber),
                         Node {
                             max_width: Val::Percent(100.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                    ));
+                }
+                if matches!(
+                    modal.as_str(),
+                    "modal.lobby_create" | "modal.p2p_host" | "modal.p2p_join"
+                ) && let Some(warning) = crate::lifecycle::p2p_compact_warning(ctx.layout)
+                {
+                    panel.spawn((
+                        Text::new(warning),
+                        t.body_font_px(10.0),
+                        TextColor(t.amber.with_alpha(0.88)),
+                        Node {
+                            max_width: Val::Percent(100.0),
+                            flex_shrink: 0.0,
                             ..default()
                         },
                     ));
@@ -1667,68 +4084,151 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     let Some(items) = buckets.get(name) else {
                         continue;
                     };
-                    panel
-                        .spawn(Node {
-                            flex_direction: dir,
-                            row_gap: Val::Px(8.0),
-                            column_gap: Val::Px(8.0),
-                            flex_wrap: FlexWrap::Wrap,
-                            justify_content: if name == "footer" {
-                                JustifyContent::FlexEnd
-                            } else {
-                                JustifyContent::FlexStart
-                            },
-                            margin: if name == "footer" {
-                                UiRect::top(Val::Px(8.0))
-                            } else {
-                                UiRect::ZERO
-                            },
-                            ..default()
-                        })
-                        .with_children(|b| {
-                            if name == "body" {
-                                let paired_btns: Vec<&str> = items
-                                    .iter()
-                                    .filter_map(|(_, id, _)| paste_button_for(id.as_str()))
-                                    .collect();
-                                for (_, id, n) in items {
-                                    if paired_btns.contains(&id.as_str()) {
-                                        continue;
-                                    }
-                                    if let Some(paste_id) = paste_button_for(id.as_str())
-                                        && let Some((_, pid, pn)) =
-                                            items.iter().find(|(_, x, _)| x.as_str() == paste_id)
-                                    {
-                                        b.spawn(Node {
-                                            flex_direction: FlexDirection::Row,
-                                            align_items: AlignItems::FlexEnd,
-                                            column_gap: Val::Px(8.0),
-                                            width: Val::Percent(100.0),
+                    let compact_body = compact && name == "body";
+                    let wrap_row_body =
+                        compact_body && matches!(modal.as_str(), "modal.pause" | "modal.settings");
+                    let mut sec = panel.spawn(Node {
+                        flex_direction: if wrap_row_body {
+                            FlexDirection::Row
+                        } else {
+                            dir
+                        },
+                        row_gap: Val::Px(if compact { 4.0 } else { 8.0 }),
+                        column_gap: Val::Px(if compact { 5.0 } else { 8.0 }),
+                        flex_wrap: if compact_body && !wrap_row_body {
+                            FlexWrap::NoWrap
+                        } else {
+                            FlexWrap::Wrap
+                        },
+                        justify_content: if name == "footer" {
+                            JustifyContent::FlexEnd
+                        } else {
+                            JustifyContent::FlexStart
+                        },
+                        margin: if name == "footer" {
+                            UiRect::top(Val::Px(if compact { 2.0 } else { 8.0 }))
+                        } else {
+                            UiRect::ZERO
+                        },
+                        flex_grow: if compact_body { 1.0 } else { 0.0 },
+                        flex_shrink: if compact_body { 1.0 } else { 0.0 },
+                        min_height: if compact_body {
+                            Val::Px(0.0)
+                        } else {
+                            Val::Auto
+                        },
+                        overflow: if compact_body {
+                            Overflow::scroll_y()
+                        } else {
+                            Overflow::DEFAULT
+                        },
+                        ..default()
+                    });
+                    if compact_body {
+                        sec.insert(ScrollClip);
+                    }
+                    sec.with_children(|b| {
+                        if name == "body" {
+                            let paired_btns: Vec<&str> = items
+                                .iter()
+                                .flat_map(|(_, id, _)| {
+                                    paired_action_buttons_for(id.as_str(), compact)
+                                        .iter()
+                                        .copied()
+                                })
+                                .collect();
+                            let mut skip_next = false;
+                            for (idx, (_, id, n)) in items.iter().enumerate() {
+                                if skip_next {
+                                    skip_next = false;
+                                    continue;
+                                }
+                                if paired_btns.contains(&id.as_str()) {
+                                    continue;
+                                }
+                                // CompactTouch: pair visibility & mode selects side-by-side in Create Room
+                                // so the modal fits cleanly at 360 px height with zero scrolling.
+                                if compact
+                                    && id.as_str() == "select.create.visibility"
+                                    && let Some((_, nid, nn)) = items.get(idx + 1)
+                                    && nid.as_str() == "select.create.mode"
+                                {
+                                    b.spawn(Node {
+                                        flex_direction: FlexDirection::Row,
+                                        column_gap: Val::Px(6.0),
+                                        width: Val::Percent(100.0),
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    })
+                                    .with_children(|row| {
+                                        row.spawn(Node {
+                                            flex_grow: 1.0,
+                                            flex_basis: Val::Px(0.0),
+                                            flex_direction: FlexDirection::Column,
                                             ..default()
                                         })
                                         .with_children(
-                                            |row| {
-                                                row.spawn(Node {
-                                                    flex_direction: FlexDirection::Column,
-                                                    flex_grow: 1.0,
-                                                    ..default()
-                                                })
-                                                .with_children(|left| {
-                                                    widget(left, ctx, id, n, Some(LAYER_MODAL));
-                                                });
-                                                widget(row, ctx, pid, pn, Some(LAYER_MODAL));
+                                            |c| widget(c, ctx, id, n, Some(LAYER_MODAL)),
+                                        );
+                                        row.spawn(Node {
+                                            flex_grow: 1.0,
+                                            flex_basis: Val::Px(0.0),
+                                            flex_direction: FlexDirection::Column,
+                                            ..default()
+                                        })
+                                        .with_children(
+                                            |c| widget(c, ctx, nid, nn, Some(LAYER_MODAL)),
+                                        );
+                                    });
+                                    skip_next = true;
+                                    continue;
+                                }
+                                let pair_ids = paired_action_buttons_for(id.as_str(), compact);
+                                let paired_found: Vec<_> = pair_ids
+                                    .iter()
+                                    .filter_map(|pid_str| {
+                                        items
+                                            .iter()
+                                            .find(|(_, x, _)| x.as_str() == *pid_str)
+                                            .map(|(_, pid, pn)| (*pid, *pn))
+                                    })
+                                    .collect();
+                                if !paired_found.is_empty() {
+                                    b.spawn(Node {
+                                        flex_direction: FlexDirection::Row,
+                                        align_items: AlignItems::FlexEnd,
+                                        column_gap: Val::Px(if compact { 6.0 } else { 8.0 }),
+                                        width: Val::Percent(100.0),
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    })
+                                    .with_children(|row| {
+                                        row.spawn(Node {
+                                            flex_direction: FlexDirection::Column,
+                                            flex_grow: 1.0,
+                                            flex_basis: Val::Px(0.0),
+                                            min_width: Val::Px(120.0),
+                                            ..default()
+                                        })
+                                        .with_children(
+                                            |left| {
+                                                widget(left, ctx, id, n, Some(LAYER_MODAL));
                                             },
                                         );
-                                        continue;
-                                    }
-                                    widget(b, ctx, id, n, Some(LAYER_MODAL));
+                                        for (pid, pn) in paired_found {
+                                            widget(row, ctx, pid, pn, Some(LAYER_MODAL));
+                                        }
+                                    });
+                                    continue;
                                 }
-                            } else {
-                                for (_, id, n) in items {
-                                    widget(b, ctx, id, n, Some(LAYER_MODAL));
-                                }
+                                widget(b, ctx, id, n, Some(LAYER_MODAL));
                             }
-                        });
+                        } else {
+                            for (_, id, n) in items {
+                                widget(b, ctx, id, n, Some(LAYER_MODAL));
+                            }
+                        }
+                    });
                 }
             });
     });
@@ -1736,11 +4236,104 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
 
 fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: Option<&UiNode>) {
     let t = ctx.theme;
-    let Some(anchor) = ctx.ui_rects.get(sel) else {
+    let compact = ctx.compact();
+    let Some(raw_anchor) = ctx.ui_rects.get(sel) else {
         return;
     };
     let current = node.and_then(|n| n.value.clone()).unwrap_or_default();
     let opts = (ctx.options)(sel);
+    if compact {
+        let usable = ctx.usable_viewport();
+        let origin = Vec2::new(ctx.safe_area.left, ctx.safe_area.top);
+        let anchor = Rect::from_corners(raw_anchor.min - origin, raw_anchor.max - origin);
+        let cols: usize = if opts.len() > 10 {
+            3
+        } else if opts.len() > 4 {
+            2
+        } else {
+            1
+        };
+        let col_w = 136.0_f32;
+        let drop_w = (cols as f32 * col_w + 12.0).min(usable.x - 12.0);
+        let rows = opts.len().div_ceil(cols);
+        let est_h = (rows as f32 * 46.0 + 8.0).min(usable.y - 12.0);
+        let left = anchor.min.x.clamp(4.0, (usable.x - drop_w - 4.0).max(4.0));
+        let top = if anchor.max.y + 2.0 + est_h <= usable.y - 4.0 {
+            anchor.max.y + 2.0
+        } else {
+            (anchor.min.y - est_h - 2.0).clamp(4.0, (usable.y - est_h - 4.0).max(4.0))
+        };
+        root.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(left),
+                top: Val::Px(top),
+                width: Val::Px(drop_w),
+                max_height: Val::Px(usable.y - 8.0),
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: Val::Px(2.0),
+                row_gap: Val::Px(2.0),
+                border: UiRect::all(Val::Px(2.0)),
+                padding: UiRect::all(Val::Px(3.0)),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            BackgroundColor(t.slate_panel),
+            BorderColor::all(t.brass),
+            ZIndex(100),
+            LAYER_DROPDOWN,
+            ScrollClip,
+        ))
+        .with_children(|list| {
+            let pct = match cols {
+                3 => 32.0,
+                2 => 48.5,
+                _ => 100.0,
+            };
+            for (label, enabled) in opts {
+                let on = label == current;
+                let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
+                    compact_spellbook(&label)
+                } else {
+                    label.clone()
+                };
+                list.spawn((
+                    Node {
+                        width: Val::Percent(pct),
+                        min_height: Val::Px(44.0),
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(if on { t.ink_border } else { Color::NONE }),
+                    BorderColor::all(Color::NONE),
+                    BaseBorder::all(Color::NONE),
+                    Hit::Option {
+                        select: sel.clone(),
+                        option: label,
+                    },
+                    LAYER_DROPDOWN,
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        Text::new(display),
+                        t.body_font_px(12.0),
+                        TextColor(if !enabled {
+                            t.ash.with_alpha(0.5)
+                        } else if on {
+                            t.brass_bright
+                        } else {
+                            t.parchment
+                        }),
+                    ));
+                });
+            }
+        });
+        return;
+    }
+    let anchor = raw_anchor;
     // Open upwards when the anchor is low on screen.
     let below = anchor.max.y < 440.0;
     let mut n = Node {
@@ -1960,6 +4553,37 @@ fn button_like<'a>(
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     let s = id.as_str();
+    let compact = ctx.compact();
+    // Slingshot `× Cancel` pill in CompactTouch (mobile spec §3.3).
+    if compact && s == "btn.hud.touch.cancel_cast" {
+        let mut e = p.spawn((
+            Node {
+                min_width: Val::Px(96.0),
+                min_height: Val::Px(44.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                border: UiRect::all(Val::Px(2.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(t.void.mix(&t.crimson, 0.22).with_alpha(0.94)),
+            BorderColor::all(t.crimson),
+            BaseBorder::all(t.crimson),
+        ));
+        e.with_children(|b| {
+            b.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(14.0),
+                TextColor(t.parchment),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
+                },
+            ));
+        });
+        return e;
+    }
     // Collapsible `Match Rules` drawer header (U2 §2): clean chevron + collapsed 1-line summary.
     if s == "btn.lobby.toggle_rules" {
         let border = if n.selected { t.brass } else { t.ink_border };
@@ -1971,12 +4595,18 @@ fn button_like<'a>(
         let mut e = p.spawn((
             Node {
                 width: Val::Percent(100.0),
+                min_height: if compact { Val::Px(44.0) } else { Val::Auto },
                 flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
                 align_items: AlignItems::Stretch,
-                row_gap: Val::Px(3.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                row_gap: Val::Px(if compact { 2.0 } else { 3.0 }),
+                padding: if compact {
+                    UiRect::axes(Val::Px(8.0), Val::Px(4.0))
+                } else {
+                    UiRect::axes(Val::Px(10.0), Val::Px(6.0))
+                },
                 border: UiRect::all(Val::Px(1.0)),
-                margin: UiRect::top(Val::Px(4.0)),
+                margin: UiRect::top(Val::Px(if compact { 2.0 } else { 4.0 })),
                 flex_shrink: 0.0,
                 ..default()
             },
@@ -1995,7 +4625,11 @@ fn button_like<'a>(
             .with_children(|hdr| {
                 hdr.spawn((
                     Text::new(n.label.clone()),
-                    t.body_font(1.0),
+                    if compact {
+                        t.body_font_px(13.0)
+                    } else {
+                        t.body_font(1.0)
+                    },
                     TextColor(if n.selected {
                         t.brass_bright
                     } else {
@@ -2033,7 +4667,11 @@ fn button_like<'a>(
             {
                 b.spawn((
                     Text::new(summary.clone()),
-                    t.body_font(0.75),
+                    if compact {
+                        t.body_font_px(11.0)
+                    } else {
+                        t.body_font(0.75)
+                    },
                     TextColor(t.ash),
                     Bind {
                         id: id.clone(),
@@ -2066,7 +4704,7 @@ fn button_like<'a>(
             }
         })
     });
-    let wide = s.starts_with("btn.pause.")
+    let wide = (!compact && s.starts_with("btn.pause."))
         || s.starts_with("tab.forge.preset.")
         || s.starts_with("tab.forge.custom.")
         || s.starts_with("list.wardrobe.preset.")
@@ -2090,8 +4728,21 @@ fn button_like<'a>(
         } else {
             AlignItems::Center
         },
-        column_gap: Val::Px(8.0),
-        padding: if hero_lobby {
+        justify_content: if compact && !card {
+            JustifyContent::Center
+        } else {
+            JustifyContent::FlexStart
+        },
+        column_gap: Val::Px(if compact { 5.0 } else { 8.0 }),
+        min_width: if compact { Val::Px(44.0) } else { Val::Auto },
+        min_height: if compact { Val::Px(44.0) } else { Val::Auto },
+        padding: if compact {
+            if hero_lobby {
+                UiRect::axes(Val::Px(12.0), Val::Px(6.0))
+            } else {
+                UiRect::axes(Val::Px(8.0), Val::Px(4.0))
+            }
+        } else if hero_lobby {
             UiRect::axes(Val::Px(16.0), Val::Px(8.0))
         } else if ready_lobby {
             UiRect::axes(Val::Px(12.0), Val::Px(7.0))
@@ -2103,6 +4754,9 @@ fn button_like<'a>(
         flex_shrink: 0.0,
         ..default()
     };
+    if compact && (s.starts_with("toggle.sandbox.") || s.starts_with("btn.sandbox.")) {
+        node.width = Val::Percent(100.0);
+    }
     if card {
         node.width = Val::Px(if n.role == Role::Slot { 118.0 } else { 132.0 });
         node.min_height = Val::Px(52.0);
@@ -2191,9 +4845,34 @@ fn button_like<'a>(
         if dim {
             label_color = dim_alpha(label_color, 0.40);
         }
+        let compact_label = if compact {
+            match s {
+                "btn.lobby.open_forge" => Some("Spellbook"),
+                "btn.lobby.open_wardrobe" => Some("Wizard"),
+                "btn.forge.testbox_reset" => Some("Reset"),
+                "toggle.sandbox.no_cooldowns" => Some("No CD"),
+                "btn.sandbox.spawn_dummy" => Some("Dummy"),
+                "btn.sandbox.reset" => Some("Reset"),
+                "btn.sandbox.forge" => Some("Forge"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let shown_label = if dup {
+            String::new()
+        } else if let Some(cl) = compact_label {
+            cl.to_owned()
+        } else {
+            pretty(&n.label)
+        };
         b.spawn((
-            Text::new(if dup { String::new() } else { pretty(&n.label) }),
-            t.body_font(1.0),
+            Text::new(shown_label),
+            if compact {
+                t.body_font_px(13.0)
+            } else {
+                t.body_font(1.0)
+            },
             TextColor(label_color),
             Bind {
                 id: id.clone(),
@@ -2213,7 +4892,11 @@ fn button_like<'a>(
                 }
                 b.spawn((
                     Text::new(shown_val),
-                    t.body_font(if ready_lobby { 1.0 } else { 0.75 }),
+                    if compact {
+                        t.body_font_px(if ready_lobby { 13.0 } else { 11.0 })
+                    } else {
+                        t.body_font(if ready_lobby { 1.0 } else { 0.75 })
+                    },
                     TextColor(val_color),
                     Bind {
                         id: id.clone(),
@@ -2284,15 +4967,67 @@ fn text_input<'a>(
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
+    let compact = ctx.compact();
     let focused = ctx.focus == Some(id);
     let border = if focused {
         t.brass_bright
     } else {
         t.ink_border
     };
-    let mut outer = labelled(p, ctx, n);
     let value = n.value.clone().unwrap_or_default();
     let shown = input_text(&value, focused);
+    if compact {
+        let inline = id.as_str() == "input.forge.book_name";
+        let mut outer = p.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(1.0),
+            min_width: Val::Px(if inline { 140.0 } else { 150.0 }),
+            min_height: Val::Px(44.0),
+            width: if inline {
+                Val::Px(146.0)
+            } else {
+                Val::Percent(100.0)
+            },
+            justify_content: JustifyContent::Center,
+            flex_shrink: 0.0,
+            ..default()
+        });
+        outer.with_children(|c| {
+            if !inline {
+                c.spawn((
+                    Text::new(n.label.clone()),
+                    t.body_font_px(11.0),
+                    TextColor(t.ash),
+                ));
+            }
+            c.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    min_height: Val::Px(if inline { 44.0 } else { 30.0 }),
+                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                    border: UiRect::all(Val::Px(if focused { 2.0 } else { 1.0 })),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(t.void),
+                BorderColor::all(border),
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new(shown),
+                    t.body_font_px(14.0),
+                    TextColor(if n.enabled { t.parchment } else { t.ash }),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Input,
+                    },
+                ));
+            });
+        });
+        outer.insert(BaseBorder::all(border));
+        return outer;
+    }
+    let mut outer = labelled(p, ctx, n);
     outer.with_children(|c| {
         c.spawn((
             Node {
@@ -2345,12 +5080,76 @@ fn select<'a>(
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
+    let compact = ctx.compact();
     let open = ctx.open_select == Some(id);
     let (fill, mut border) = frame_colors(t, id, n);
     if open {
         border = t.brass_bright;
     }
     let lobby_row = id.as_str().starts_with("select.lobby.spellbook.");
+    if compact {
+        let short_label = match id.as_str() {
+            "select.create.visibility" => "Visibility",
+            "select.lobby.turn_timer" => "Turn",
+            "select.lobby.retreat_timer" => "Retreat",
+            "select.lobby.sudden_death" => "Sudden Death",
+            "select.lobby.sd_round" => "SD Round",
+            "select.lobby.llm_think" => "LLM Think",
+            "select.sandbox.paint_mat" => "Paint",
+            "select.forge.mat_param" => "Material",
+            _ => n.label.as_str(),
+        };
+        let mut outer = p.spawn((
+            Node {
+                min_width: Val::Px(if lobby_row { 54.0 } else { 88.0 }),
+                min_height: Val::Px(44.0),
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                padding: UiRect::axes(Val::Px(if lobby_row { 4.0 } else { 7.0 }), Val::Px(2.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                flex_shrink: if lobby_row { 1.0 } else { 0.0 },
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(border),
+            BaseBorder::all(border),
+        ));
+        outer.with_children(|c| {
+            if !lobby_row {
+                c.spawn((
+                    Text::new(short_label),
+                    t.body_font_px(11.0),
+                    TextColor(t.ash),
+                ));
+            }
+            c.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|b| {
+                b.spawn((
+                    Text::new(truncate_chars(&value_text(id, n), 16)),
+                    t.body_font_px(12.0),
+                    TextColor(text_color(t, n)),
+                    Bind {
+                        id: id.clone(),
+                        part: Part::Value,
+                    },
+                ));
+                b.spawn((
+                    Text::new(if open { "^" } else { "v" }),
+                    t.body_font_px(12.0),
+                    TextColor(t.brass),
+                ));
+            });
+        });
+        return outer;
+    }
     let mut outer = if lobby_row {
         p.spawn(Node::default())
     } else {
@@ -2398,35 +5197,51 @@ fn slider<'a>(
     live: Option<Layer>,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
+    let compact = ctx.compact();
     let opts = (ctx.options)(id);
     let value = n.value.clone().unwrap_or_default();
     let at = opts.iter().position(|(o, _)| *o == value);
     // Wraps: label and value on one line, the track below it in narrow rails.
     let mut outer = p.spawn(Node {
+        width: if compact {
+            Val::Percent(100.0)
+        } else {
+            Val::Auto
+        },
+        min_height: if compact { Val::Px(44.0) } else { Val::Auto },
         flex_direction: FlexDirection::Row,
-        flex_wrap: FlexWrap::Wrap,
+        flex_wrap: if compact {
+            FlexWrap::NoWrap
+        } else {
+            FlexWrap::Wrap
+        },
         align_items: AlignItems::Center,
-        column_gap: Val::Px(10.0),
+        column_gap: Val::Px(if compact { 8.0 } else { 10.0 }),
         row_gap: Val::Px(4.0),
+        flex_shrink: 0.0,
         ..default()
     });
     outer.with_children(|c| {
         c.spawn((
             Text::new(n.label.clone()),
-            t.body_font(1.0),
+            if compact {
+                t.body_font_px(13.0)
+            } else {
+                t.body_font(1.0)
+            },
             TextColor(t.parchment),
             Node {
-                min_width: Val::Px(110.0),
+                min_width: Val::Px(if compact { 86.0 } else { 110.0 }),
                 ..default()
             },
         ));
         c.spawn((
             Node {
-                flex_basis: Val::Px(240.0),
+                flex_basis: Val::Px(if compact { 180.0 } else { 240.0 }),
                 flex_grow: 1.0,
-                min_width: Val::Px(150.0),
+                min_width: Val::Px(if compact { 120.0 } else { 150.0 }),
                 max_width: Val::Px(320.0),
-                height: Val::Px(18.0),
+                height: Val::Px(if compact { 32.0 } else { 18.0 }),
                 flex_direction: FlexDirection::Row,
                 border: UiRect::all(Val::Px(1.0)),
                 padding: UiRect::all(Val::Px(2.0)),
@@ -2578,14 +5393,19 @@ fn meter<'a>(
     let t = ctx.theme;
     let value = n.value.clone().unwrap_or_default();
     let (frac, over) = meter_fraction(&value).unwrap_or((0.0, false));
-    // Sleek centered Hover bar (U2 §3): `160 × 6 px`, amber-brass `#E4C07A` fill, directly above dock.
+    // Sleek centered Hover bar (U2 §3 / mobile spec §3.5): `160 × 6 px` desktop, `120 × 5 px` compact.
     if id.as_str() == "hud.bar.hover" {
+        let compact = ctx.compact();
         let mut outer = p.spawn((
             Node {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(8.0),
-                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                column_gap: Val::Px(if compact { 5.0 } else { 8.0 }),
+                padding: if compact {
+                    UiRect::axes(Val::Px(6.0), Val::Px(2.0))
+                } else {
+                    UiRect::axes(Val::Px(8.0), Val::Px(3.0))
+                },
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
@@ -2593,11 +5413,19 @@ fn meter<'a>(
             BorderColor::all(t.ink_border),
         ));
         outer.with_children(|c| {
-            c.spawn((Text::new("Hover"), t.body_font(0.75), TextColor(t.ash)));
+            c.spawn((
+                Text::new("Hover"),
+                if compact {
+                    t.body_font_px(11.0)
+                } else {
+                    t.body_font(0.75)
+                },
+                TextColor(t.ash),
+            ));
             c.spawn((
                 Node {
-                    width: Val::Px(160.0),
-                    height: Val::Px(6.0),
+                    width: Val::Px(if compact { 120.0 } else { 160.0 }),
+                    height: Val::Px(if compact { 5.0 } else { 6.0 }),
                     border: UiRect::all(Val::Px(1.0)),
                     ..default()
                 },
@@ -2988,7 +5816,11 @@ fn readout<'a>(
         }
         c.spawn((
             Text::new(value_text(id, n)),
-            t.body_font(if long || is_profile { 0.75 } else { 1.0 }),
+            if ctx.compact() && is_profile {
+                t.body_font_px(11.0)
+            } else {
+                t.body_font(if long || is_profile { 0.75 } else { 1.0 })
+            },
             TextColor(
                 if s == "hud.phase" && n.value.as_deref() == Some("retreat") {
                     t.amber

@@ -153,6 +153,8 @@ pub(super) enum ClipboardOp {
 #[derive(Clone, Debug)]
 pub struct UiModel {
     layout: crate::LayoutMode,
+    /// `sim::buttons` bits currently held via `Role::Hold` touch pads (`CompactTouch` only).
+    holds: u8,
     cat: Arc<Catalog>,
     screen: Screen,
     modals: Vec<Modal>,
@@ -203,6 +205,7 @@ impl UiModel {
             .unwrap_or_else(|| SkinDoc::preset(0));
         UiModel {
             layout: crate::LayoutMode::Desktop,
+            holds: 0,
             screen: Screen::Title,
             modals: Vec::new(),
             settings: Settings::default(),
@@ -304,6 +307,9 @@ impl UiModel {
                 self.errs.keys().collect::<Vec<_>>()
             ));
         }
+        if self.holds != 0 {
+            out.push(format!("held touch buttons {:#x}", self.holds));
+        }
         out
     }
 
@@ -338,7 +344,8 @@ impl UiModel {
     /// The only way state changes (tech §10.1).
     pub fn update(&mut self, action: UiAction) -> Vec<UiEffect> {
         self.last_rejection = None;
-        match action {
+        let screen_before = self.screen;
+        let out = match action {
             UiAction::Click(id) => {
                 if self.actionable(&id) {
                     self.click(&id)
@@ -346,8 +353,18 @@ impl UiModel {
                     Vec::new()
                 }
             }
-            // Contract stub: no `Role::Hold` nodes exist yet (Mob-2 adds them and the hold state).
-            UiAction::Hold { .. } => Vec::new(),
+            UiAction::Hold { id, down } => {
+                if let Some(bit) = hold_bit(&id) {
+                    if down {
+                        if self.actionable(&id) {
+                            self.holds |= bit;
+                        }
+                    } else {
+                        self.holds &= !bit;
+                    }
+                }
+                Vec::new()
+            }
             UiAction::Hover(id) => {
                 if self.visible_node(&id).is_some() {
                     self.hovered = Some(id);
@@ -420,6 +437,7 @@ impl UiModel {
             }
             UiAction::HudFacts(f) => {
                 self.hud.facts = *f;
+                self.hud_facts_updated();
                 Vec::new()
             }
             UiAction::MatchOver(facts) => self.match_over(*facts),
@@ -433,7 +451,17 @@ impl UiModel {
                 }
                 Vec::new()
             }
+        };
+        // Holds release on screen change, modal open, layout change, or when the pad is disabled.
+        if self.screen != screen_before
+            || self.layout != crate::LayoutMode::CompactTouch
+            || !matches!(self.screen, Screen::Match { .. })
+            || !self.modals.is_empty()
+            || !self.can_move()
+        {
+            self.holds = 0;
         }
+        out
     }
 
     fn visible_node(&self, id: &QaId) -> Option<UiNode> {
@@ -449,6 +477,7 @@ impl UiModel {
             t.2 = t.2.saturating_sub(dt);
         }
         self.toasts.retain(|t| t.2 > 0);
+        self.hud_tick(dt);
         let mut out = Vec::new();
         if let Some((p, waited)) = self.pending {
             let waited = waited.saturating_add(dt);
@@ -1030,19 +1059,25 @@ impl UiModel {
     }
 
     /// Sets the layout (host-side: the client's detection or a test override). Legal at any time;
-    /// changes visibility only. Contract stub (Mob-2 implements visibility and hold release).
+    /// changes visibility only and releases every hold (mobile spec §7.1).
     pub fn set_layout(&mut self, layout: crate::LayoutMode) {
         self.layout = layout;
+        self.holds = 0;
     }
 
     pub fn layout(&self) -> crate::LayoutMode {
         self.layout
     }
 
+    /// Releases every active `Role::Hold` touch control (e.g. on window blur).
+    pub fn release_holds(&mut self) {
+        self.holds = 0;
+    }
+
     /// `sim::buttons` bits of the `Role::Hold` nodes currently held; the client ORs them into its
-    /// local input. Contract stub: Mob-2 implements holds.
+    /// local input (mobile spec §7.1).
     pub fn held(&self) -> u8 {
-        0
+        self.holds
     }
 
     fn err_owner_visible(&self, id: &QaId, v: &View) -> bool {
@@ -1086,12 +1121,14 @@ impl UiModel {
         v.put(ids::BTN_GLOBAL_MUTE, self.mute_node());
         v.put(
             ids::BADGE_TITLE_PROFILE_PREVIEW,
-            UiNode::new(Role::Readout, self.profile_name.clone()).val(format!(
-                "{} · {} · v{}",
-                self.profile_name,
-                self.books[0].name,
-                env!("CARGO_PKG_VERSION")
-            )),
+            UiNode::new(Role::Readout, self.profile_name.clone())
+                .on(self.layout == crate::LayoutMode::Desktop)
+                .val(format!(
+                    "{} · {} · v{}",
+                    self.profile_name,
+                    self.books[0].name,
+                    env!("CARGO_PKG_VERSION")
+                )),
         );
     }
 
@@ -1211,6 +1248,15 @@ impl UiModel {
             Screen::WorldCanvas => self.canvas_errors(v),
             _ => {}
         }
+    }
+}
+
+fn hold_bit(id: &QaId) -> Option<u8> {
+    match id.as_str() {
+        "hold.hud.touch.left" => Some(sim::buttons::LEFT),
+        "hold.hud.touch.right" => Some(sim::buttons::RIGHT),
+        "hold.hud.touch.hover" => Some(sim::buttons::HOVER),
+        _ => None,
     }
 }
 
