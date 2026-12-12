@@ -167,7 +167,7 @@ fn estimate(sim: &Sim, shot: &ShotParams, end: Option<PreviewImpact>, w: &Wizard
         shot.blast
             .and_then(|b| sim.tables().blasts.get(usize::from(b))),
     ) {
-        let reach = i32::from(b.radius.min(64)) + 8;
+        let reach = i32::from(shot.blast_radius.unwrap_or(b.radius).min(64)) + 8;
         let d = dist(w.pos.x - at.x, w.pos.y - at.y);
         if d < reach {
             dmg += (i32::from(b.damage) * (reach - d) + reach - 1) / reach;

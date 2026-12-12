@@ -13,7 +13,8 @@
 # deploy/stage/dist/   trunk --release --cargo-profile web, with .br siblings (brotli -q 11)
 #
 # Env: CI_JOBS (cargo jobs, default 4), SMOKE_PORT (host port, default 18480),
-#      STAGE_REUSE_WEB=1 (keep an existing target/web-release instead of rebuilding it).
+#      STAGE_REUSE_WEB=1 (keep an existing $tgt/web-release instead of rebuilding it),
+#      CARGO_TARGET_DIR (build outside the checkout, e.g. ~/.cache/spellpaint-target/deploy).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ -z ${IN_NIX_SHELL:-} ]] || ! command -v trunk >/dev/null; then
@@ -25,13 +26,14 @@ case $mode in --stage-only|build|--smoke) ;; *) sed -n '2,17p' "$0"; exit 2 ;; e
 jobs=${CI_JOBS:-4}
 image=brimstroke-relay:local
 stage=deploy/stage
-web=target/web-release
+tgt=${CARGO_TARGET_DIR:-target}
+web=$tgt/web-release
 musl=x86_64-unknown-linux-musl
 echo "stage: $(rustc --version); jobs=$jobs; 1-min load=$(cut -d' ' -f1 /proc/loadavg)"
 
 # --- static relay ------------------------------------------------------------------------------
 nice -n 10 cargo build --release -j "$jobs" --target "$musl" -p relay
-relay=target/$musl/release/relay
+relay=$tgt/$musl/release/relay
 if ! file "$relay" | grep -q 'static'; then
   echo "stage: $relay is not statically linked: $(file "$relay")" >&2; exit 1
 fi

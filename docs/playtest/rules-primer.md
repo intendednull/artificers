@@ -37,7 +37,7 @@ Brush then fires a spark_bolt from the stream's end 1.5 s later (its `timed_fuse
 preview` shows where a shot goes: 0.6 s by default (what a human sees as the aim arc), up to
 `--ticks 180` (3 s) to see whether a lob clears a wall. Give it your plan (`--plan` /
 `--plan-file`) and it rehearses your moves on a copy and previews from where they really end,
-warning if you end airborne over a drop. A sliding wizard comes to rest (up to 0.4 s) before it
+warning if you end airborne over a drop or with damaging fall momentum. A sliding wizard comes to rest (up to 0.4 s) before it
 casts, in the preview and in the real turn alike, so the preview's `from [x, y]` is where the
 cast leaves. `rel.bearing_deg` is the straight line to a wizard;
 lobs need a higher angle, and `los.clear` tells you if a straight line is open.
@@ -74,7 +74,8 @@ pass. Steps:
   — `retreat`: `flee` (away from the shot), `left`, `right`, `hover_left`, `hover_right`,
   `stay`, or `{"to": [x, y]}`. Walking and hovering retreats go at most **72 px** across and hover
   at most 24 px up (a short hop, not a trip across the map). `{"to": [x, y]}` goes to that point
-  within 2 px and stays; a mid-air target becomes the footing under it (the cast's note says so).
+  within 2 px and stays; a mid-air target becomes the footing under it, and a target inside solid
+  terrain snaps to the surface above it (the cast's note says so).
   Every policy, `stay` included, first hovers towards footing if you are airborne over a drop of
   more than 60 px (the same rule as `move_to`). The events report where the retreat took you.
   Two safety options: `"only_if_arrived"` (default **true**: if an earlier move step was

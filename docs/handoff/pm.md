@@ -51,6 +51,10 @@ resets 2026-12-14 00:46 UTC). In-flight Claude sessions (I2a, I2b, I2c) finish t
 - **Shell:** the Antigravity command sandbox is broken on this host. Brief every Neon implementer that
   `run_command` with **`BypassSandbox: true`** (under `auto` + `auto_accept`) works for `nix develop`, `cargo`,
   `trunk`, `git` and tests, and is the operator-sanctioned route until the sandbox is fixed.
+- **Neon implementers end their turn while a build runs in the background, and Antigravity does not wake them
+  when it finishes.** Brief them to run builds and tests in the foreground and stay in-turn. If one stops anyway,
+  wait on the build's PID (`while kill -0 PID; do sleep 10; done` in a background Bash; never `pgrep -f` a
+  pattern that matches the waiting command itself), then re-prompt the agent.
 - Neon implementers sometimes end a turn before committing: verify the worktree, run the test yourself, and commit
   with `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
 
@@ -106,8 +110,11 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   (`../spellpaint-i2b`, `i2b-p2p-webrtc`; web-sys contract on main 62543f5), I2c `37b0365c-…`
   (`../spellpaint-i2c`, `i2c-sp-join`; proto claim-token contract to cherry-pick + route to Fable).
   All three hit the Claude weekly limit on 2026-12-10 and were resumed on 2026-12-11.
-- **Preview build (:8090):** a dedicated worktree `../spellpaint-play-build` (detached, own Bevy target) so it
-  never fights an implementer's target lock. `git -C ../spellpaint-play-build checkout --detach main`, then
+- **Disk (2026-12-11): `/storage` hit 99 %; `/home` has ~377 GB free.** Put heavy build output on /home:
+  `CARGO_TARGET_DIR=~/.cache/spellpaint-target/<purpose>` (stage-deploy.sh honours it). Don't create worktrees
+  with cold Bevy targets on /storage. Prune `target/*/incremental` in idle worktrees.
+- **Preview build (:8090):** build in a detached worktree with `CARGO_TARGET_DIR=~/.cache/spellpaint-target/play`
+  (the old `../spellpaint-play-build` was removed for disk). `git worktree add --detach <dir> main`, then
   `nice -n 10 nix develop -c trunk build --release --cargo-profile web` there (**`--cargo-profile web` is
   the shipped profile**; plain `--release` gives a 45 MB wasm instead of ~27 MB), then
   `rsync -a --delete ../spellpaint-play-build/dist/ /storage/projects/spellpaint-play/`. Server: Paseo

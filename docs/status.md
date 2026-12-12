@@ -219,8 +219,29 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   `trunk build --release --cargo-profile web` gives 26.8 MB raw / 7.5 MB gzip at c321717 (Bevy feature audit
   still worth doing). Preview builds now happen in `../spellpaint-play-build` (see `docs/handoff/pm.md`).
 - **Integration 2 running** (Claude Opus medium, spawned 2026-12-10 ~15:15):
-  - **I2a** `a595fcd5-2c24-45cd-a380-f9fe2833061a` (`../spellpaint-p1`, branch `i2a-relay-rooms`, warm Bevy
-    target): client relay rooms via WsWeb (create/join/lobby/match/reconnect), real-relay Suite B, two-page e2e.
+  - **I2a** `a595fcd5-…`: **merged 767c099** (handoff `docs/handoff/i2a.md`). Relay rooms are real in the browser
+    (create/join by code at the page origin, lobby incl. LLM slot/claim token/think time, lockstep match, concede,
+    reconnect by token; badge from session events). Walker `--relay` (Suite B on the real relay) and `--e2e`
+    (two browser contexts, reconnect, same hash) pass; stub A–F 332/332 ids. No gate-request change (same-origin
+    `POST /api/rooms`, `/ws?room=`). Screens for Neon's sign-off are in `~/concierge/artifacts/spellpaint/i2a/`.
+    Follow-ups: relay rematch; badge shows "0ms" before the first pong; a new admin after migration doesn't drive
+    bots; reload loses the seat (no localStorage); `?room=` deep link; draining has no UI; an unclaimed LLM slot
+    blocks Start (Neon).
+  - **Neon visual sign-off on I2a: GO** (2026-12-11). Rulings: kicked/room-lost reuse `toast.lobby.host_left`
+    (copy already distinct; note all three causes in UA §3.4 D); keep Start blocked while the LLM slot is
+    unclaimed. **P5 polish, client/ui, after I2b-2 and before deploy:**
+    - gate `badge.lobby.map_syncing` on `owner.is_some()`, and say "LLM Harness Slot is not ready (unclaimed)";
+    - the latency badge shows "—" until the first pong;
+    - keep `[Token …][Copy Token]` together when wrapping;
+    - the unclaimed slot shows "Preset: Ignis";
+    - the forfeit modal's Cancel gets a danger border (`view.rs:662` matches "forfeit"; it should match
+      "forfeit.confirm");
+    - QA-only HUD nodes render visibly (`hud.world.aim_arc`, `hud.aim.angle`, `hud.aim.power`,
+      `hud.selected_wand` → `layout::QA_ONLY`);
+    - `hud.toast.callout` should use the readout's Jacquard 36 px style.
+  - **I2b-2 (P2P client wiring)** on **Gemini Neon high** `ed4eae20-dd58-41ca-b502-09326db8605e`
+    (`../spellpaint-p1`, `i2b-p2p-client`): P2P modals → `P2pHost`/`RtcWeb`, pagehide/setInterval, HostLeft
+    toast, Neon's privacy subtitle, P2P two-browser e2e, screenshots for Neon.
   - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
     (`net::signal` packed invite/answer codes, `net::RtcWeb`, `net::P2pHost`; `scripts/p2p-proof.sh` two-tab
     Chromium match, same hash trail, in full CI). Fable approved packed codes and client STUN = `RtcConfig::public()`
@@ -248,9 +269,21 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   (`ae3cb452`) asked for the lobby ids: claim-token readout/copy (I2a proposed `readout.lobby.llm_token.<idx>`,
   `btn.lobby.copy_llm_token.<idx>`) and the think-allowance picker.
 - **:8090** now serves the `--cargo-profile web` build of 860b528 (26.8 MB wasm), built in `../spellpaint-play-build`.
-- **QA3 running** (Gemini 4 Neon high, `7b4ce775-9925-40b0-8631-6372cddd3850`, `../spellpaint-qa3`, `qa3-playtest`):
-  Neon plays an LLM seat vs Tactical on both maps + one online match via `sp host`/`sp join` on the local relay;
-  re-checks N1–N12 on SIM 10; report → `docs/playtest/qa-report-3.md`.
+- **QA3 merged a382087** (Gemini Neon, `docs/playtest/qa-report-3.md`): gate PASS (3/3 complete, 0 crashes,
+  violations, softlocks; replay ok; the online `sp join` match is byte-identical host vs joiner). N1–N12, `danger`
+  and Wet/Oiled are all verified. "Dramatically better than round 2." New: **R1 major** (`move_to ok` while
+  airborne → 20 HP fall damage, no preview warning); R2–R8 minor/polish (status-damage line order, retreat target
+  inside solid, Wand 3 blast radius 9 vs r12, move_to vertical tolerance, sky-expiry event, fall-line coords,
+  `sp host --help`).
+- **P4 merged** (Gemini Neon high, `a375e97a-…`; handoff `docs/handoff/p4.md`): R1–R8 all fixed with tests.
+  `move_to` holds cruise height across gaps and only says `ok` when grounded with 0 fall damage; `preview --plan`
+  warns of landing fall damage. Other fixes: causal turn-start status lines; a buried retreat target snaps up;
+  the observation's blast radius comes from `sim::wand_blast_radius` (contract, read-only); strict move_to
+  tolerance; sky-exit/expiry/arc lines; true fall apex; `sp host|join --help`. SIM_VERSION stays 10.
+  Brief obs ~543 tokens.
+- **Publishability (AGENTS rule 10):** build a license inventory before any public release: Cargo deps (e.g. a
+  `cargo deny check licenses` style report from the flake), bundled fonts (Pixelify Sans, Jacquard 12 — verify
+  OFL), any images/sounds, and the soundtrack model's output terms. Audit git history for secrets once.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).

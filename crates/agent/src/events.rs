@@ -32,8 +32,10 @@ struct Chain {
 struct TickCtx {
     /// Projectile impacts this tick (`Impact` events).
     impacts: Vec<sim::Px>,
-    /// Direct-hit damage this tick: the wizard and where it stood.
+    /// Direct-hit or lightning-arc damage this tick: the wizard and where it stood.
     hits: Vec<(WizardId, sim::Px)>,
+    /// Whether a primary cast occurred this tick (distinguishes instant rays/drills from mines).
+    cast_this_tick: bool,
 }
 
 /// `Burn (contact: Lava)`, `Blast (chain reaction)`, `Hit (by seat 2)`: the damage kind and
@@ -137,22 +139,59 @@ impl EventLog {
         let mut ctx = TickCtx {
             impacts: Vec::new(),
             hits: Vec::new(),
+            cast_this_tick: false,
         };
         for ev in events {
-            if let SimEvent::Impact { at, .. } = *ev {
-                ctx.impacts.push(at);
+            match *ev {
+                SimEvent::Impact { at, .. } => ctx.impacts.push(at),
+                SimEvent::Damage {
+                    wizard,
+                    cause: DamageCause::Hit | DamageCause::Arc,
+                    at,
+                    ..
+                } => ctx.hits.push((wizard, at)),
+                SimEvent::Cast { .. } => ctx.cast_this_tick = true,
+                _ => {}
             }
         }
-        for ev in events {
-            if let SimEvent::Damage {
-                wizard,
-                cause: DamageCause::Hit,
-                at,
-                ..
-            } = *ev
-            {
-                ctx.hits.push((wizard, at));
+        // QA3 R2: at a turn boundary (`end_turn` -> `begin_turn`), the sim emits the new turn's
+        // `WindChanged` and turn-start `Damage { cause: Status }` (and any KO from it) *before*
+        // `PhaseChanged { phase: TurnIntro, turn: next_turn, round }`. Process `PhaseChanged`
+        // ahead of those begin-turn events so they print under the new turn's tag (and after
+        // `round N begins`).
+        if let Some(intro_idx) = events.iter().position(|e| {
+            matches!(
+                e,
+                SimEvent::PhaseChanged {
+                    phase: TurnPhase::TurnIntro,
+                    ..
+                }
+            )
+        }) {
+            let begin_idx = events[..intro_idx]
+                .iter()
+                .position(|e| {
+                    matches!(
+                        e,
+                        SimEvent::WindChanged { .. }
+                            | SimEvent::Damage {
+                                cause: DamageCause::Status { .. },
+                                ..
+                            }
+                    )
+                })
+                .unwrap_or(intro_idx);
+            for ev in &events[..begin_idx] {
+                self.push_one(tables, ev, &ctx);
             }
+            self.push_one(tables, &events[intro_idx], &ctx);
+            for ev in &events[begin_idx..intro_idx] {
+                self.push_one(tables, ev, &ctx);
+            }
+            for ev in &events[intro_idx + 1..] {
+                self.push_one(tables, ev, &ctx);
+            }
+            return;
         }
         for ev in events {
             self.push_one(tables, ev, &ctx);
@@ -228,7 +267,7 @@ impl EventLog {
                 self.line(format!("T{t} {} used swift {text}", wizard_label(wizard)));
             }
             SimEvent::Impact { at, mat: m, .. } => {
-                // A direct hit names the wizard, not the cell behind it.
+                // A direct hit (projectile or lightning arc) names the wizard, not the cell behind it.
                 let hit = ctx
                     .hits
                     .iter()
@@ -237,6 +276,19 @@ impl EventLog {
                     .next();
                 match hit {
                     Some(w) => self.line(format!("T{t} impact [{}, {}] on {w}", at.x, at.y)),
+                    None if m == sim::MatId::AIR && ctx.cast_this_tick => {
+                        if at.y == 0 {
+                            self.line(format!(
+                                "T{t} ray left the map at [{}, {}] (no hit)",
+                                at.x, at.y
+                            ))
+                        } else {
+                            self.line(format!("T{t} ray ended at [{}, {}] (no hit)", at.x, at.y))
+                        }
+                    }
+                    None if m == sim::MatId::AIR => {
+                        self.line(format!("T{t} shot stopped at [{}, {}]", at.x, at.y))
+                    }
                     None => self.line(format!("T{t} impact [{}, {}] on {}", at.x, at.y, mat(m))),
                 }
             }
@@ -472,5 +524,136 @@ mod tests {
         let lines = log.since(0);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("T5 10 chain explosions r4 between [10, 20] and [19, 20]"));
+    }
+
+    #[test]
+    fn turn_start_status_damage_carries_new_turn_tag_after_round_begins() {
+        let t = tables();
+        let mut log = EventLog::new();
+        log.push(
+            &t,
+            1,
+            &[
+                SimEvent::WindChanged { wind: -12 },
+                SimEvent::Damage {
+                    wizard: WizardId(1),
+                    amount: 10,
+                    kind: DamageKind::Burn,
+                    at: Px { x: 400, y: 122 },
+                    cause: DamageCause::Status { stain: 2 },
+                    by: None,
+                },
+                SimEvent::PhaseChanged {
+                    phase: TurnPhase::TurnIntro,
+                    turn: 2,
+                    round: 2,
+                },
+                SimEvent::TurnBegan {
+                    seat: SeatId(1),
+                    wizard: WizardId(1),
+                },
+            ],
+        );
+        let lines = log.since(0);
+        assert_eq!(
+            lines,
+            vec![
+                "T3 round 2 begins",
+                "T3 wind now -0.12",
+                "T3 W2 took 10 Burn (Burning status)",
+                "T3 W2 to act",
+            ]
+        );
+    }
+
+    #[test]
+    fn lightning_arc_names_wizard_on_hit_and_avoids_air_on_miss() {
+        let t = tables();
+        let mut log = EventLog::new();
+        // Arc hitting W2: names W2, not Air.
+        log.push(
+            &t,
+            0,
+            &[
+                SimEvent::Cast {
+                    wizard: WizardId(0),
+                    wand: 0,
+                    aim: 0,
+                    power: 100,
+                    overcast: false,
+                },
+                SimEvent::Damage {
+                    wizard: WizardId(1),
+                    amount: 20,
+                    kind: DamageKind::Shock,
+                    at: Px { x: 366, y: 116 },
+                    cause: DamageCause::Arc,
+                    by: Some(SeatId(0)),
+                },
+                SimEvent::Impact {
+                    body: BodyId(1),
+                    at: Px { x: 362, y: 116 },
+                    mat: MatId::AIR,
+                },
+            ],
+        );
+        // Arc hitting top of map / open air: never prints "on Air".
+        log.push(
+            &t,
+            1,
+            &[
+                SimEvent::Cast {
+                    wizard: WizardId(0),
+                    wand: 0,
+                    aim: 16_384,
+                    power: 100,
+                    overcast: false,
+                },
+                SimEvent::Impact {
+                    body: BodyId(2),
+                    at: Px { x: 365, y: 0 },
+                    mat: MatId::AIR,
+                },
+            ],
+        );
+        log.push(
+            &t,
+            2,
+            &[
+                SimEvent::Cast {
+                    wizard: WizardId(0),
+                    wand: 0,
+                    aim: 8_192,
+                    power: 100,
+                    overcast: false,
+                },
+                SimEvent::Impact {
+                    body: BodyId(3),
+                    at: Px { x: 250, y: 80 },
+                    mat: MatId::AIR,
+                },
+            ],
+        );
+        let lines = log.since(0);
+        assert!(
+            lines.iter().any(|l| l == "T1 impact [362, 116] on W2"),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "T2 ray left the map at [365, 0] (no hit)"),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "T3 ray ended at [250, 80] (no hit)"),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("on Air")),
+            "never print 'on Air': {lines:?}"
+        );
     }
 }

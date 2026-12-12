@@ -21,7 +21,7 @@ use std::collections::VecDeque;
 
 use serde::Serialize;
 use sim::buttons::{HOVER, LEFT, RIGHT};
-use sim::{Act, SeatId, Sim, SimEvent, TickInput, TurnPhase, WizardId, WizardView};
+use sim::{Act, DamageCause, SeatId, Sim, SimEvent, TickInput, TurnPhase, WizardId, WizardView};
 
 use crate::action::{
     Retreat, Step, TurnPlan, check_cast, check_swift, reject_text, self_blast, swift_name,
@@ -104,6 +104,13 @@ struct Progress {
     backoffs: u8,
     /// After a back-off: hover towards the target until past this column (the wedge).
     climb_past: Option<i32>,
+    /// Highest (smallest) top-left `y` since the wizard was last grounded or hovering, for
+    /// braking falls before `FALL_SAFE_PX` (QA3 R1).
+    air_top: i32,
+    /// `move_to` reached the target window while airborne and is descending gently to land.
+    landing: bool,
+    /// Fall damage taken during this step (a `move_to` that hurts on landing is never `ok`).
+    fall_dmg: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +126,7 @@ struct RetreatRun {
     /// Where the retreat began (for [`RETREAT_MAX_PX`] and [`RETREAT_RISE_PX`]).
     start_x: i32,
     start_y: i32,
+    air_top: i32,
 }
 
 /// Runs one seat's plan.
@@ -148,6 +156,8 @@ pub struct Controller {
     settle: u16,
     /// The last input was a settling tick (for [`rehearse`]).
     settling: bool,
+    /// Active wizard driven on the last `input()` tick (for fall-damage observation).
+    active_wizard: Option<WizardId>,
 }
 
 impl Controller {
@@ -168,6 +178,7 @@ impl Controller {
             short: None,
             settle: 0,
             settling: false,
+            active_wizard: None,
         }
     }
 
@@ -192,6 +203,7 @@ impl Controller {
             self.short = None;
             self.settle = 0;
             self.settling = false;
+            self.active_wizard = None;
         }
     }
 
@@ -230,6 +242,20 @@ impl Controller {
 
     /// Feeds back the events of the tick that consumed the last input.
     pub fn observe(&mut self, events: &[SimEvent]) {
+        if let (Some(p), Some(me)) = (&mut self.cur, self.active_wizard) {
+            for ev in events {
+                if let SimEvent::Damage {
+                    wizard,
+                    amount,
+                    cause: DamageCause::Fall,
+                    ..
+                } = *ev
+                    && wizard == me
+                {
+                    p.fall_dmg = p.fall_dmg.saturating_add(amount);
+                }
+            }
+        }
         let Some(i) = self.pending_act.take() else {
             return;
         };
@@ -290,6 +316,7 @@ impl Controller {
         let Some(me) = Controller::me(sim) else {
             return TickInput::default();
         };
+        self.active_wizard = Some(me.id);
         let idle = TickInput {
             aim: angle_from_decideg(self.aim),
             ..TickInput::default()
@@ -375,26 +402,51 @@ impl Controller {
                     };
                     match guard.and_then(|()| check_cast(sim, info, wizard, wand, overcast)) {
                         Ok(()) => {
-                            // QA2 N8: a mid-air retreat target cannot be held once the fuel and
-                            // the window run out: go to the footing under it, and say so.
+                            // QA2 N8 & QA3 R3: snap a mid-air target to the footing below it, and
+                            // a target buried inside solid terrain to the surface above it first.
                             let (retreat, note) = match retreat {
-                                Retreat::To([x, y]) => match crate::world::stand_below(sim, x, y) {
-                                    Some(sy) if sy != y => (
-                                        Retreat::To([x, sy]),
-                                        Some(format!(
-                                            "retreat target [{x}, {y}] is mid-air; retreating to \
-                                             the footing under it at [{x}, {sy}]"
-                                        )),
-                                    ),
-                                    Some(_) => (retreat, None),
-                                    None => (
-                                        retreat,
-                                        Some(format!(
-                                            "retreat target [{x}, {y}] has no footing under it \
-                                             (the abyss): you will fall once the fuel runs out"
-                                        )),
-                                    ),
-                                },
+                                Retreat::To([x, y]) => {
+                                    use crate::world::RetreatSnap;
+                                    match crate::world::snap_retreat_target(sim, x, y) {
+                                        RetreatSnap::Keep => (retreat, None),
+                                        RetreatSnap::MidAir(sy) => (
+                                            Retreat::To([x, sy]),
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] is mid-air; retreating to \
+                                                 the footing under it at [{x}, {sy}]"
+                                            )),
+                                        ),
+                                        RetreatSnap::BuriedAbove(sy) => (
+                                            Retreat::To([x, sy]),
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] is inside solid terrain; \
+                                                 retreating to the surface above it at [{x}, {sy}]"
+                                            )),
+                                        ),
+                                        RetreatSnap::BuriedBelow(sy) => (
+                                            Retreat::To([x, sy]),
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] is inside solid terrain \
+                                                 (no surface above); retreating to the footing \
+                                                 under it at [{x}, {sy}]"
+                                            )),
+                                        ),
+                                        RetreatSnap::Abyss => (
+                                            retreat,
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] has no footing under it \
+                                                 (the abyss): you will fall once the fuel runs out"
+                                            )),
+                                        ),
+                                        RetreatSnap::Blocked => (
+                                            retreat,
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] is inside solid terrain \
+                                                 with no open footing in that column"
+                                            )),
+                                        ),
+                                    }
+                                }
                                 r => (r, None),
                             };
                             let i = self.push_report(&step, true, false, None, note, me);
@@ -410,6 +462,7 @@ impl Controller {
                                 crossing: false,
                                 start_x: me.pos.x,
                                 start_y: me.pos.y,
+                                air_top: top_left(me).1,
                             });
                             return TickInput {
                                 buttons: 0,
@@ -563,7 +616,16 @@ impl Controller {
             backoff: 0,
             backoffs: 0,
             climb_past: None,
+            air_top: top_left(me).1,
+            landing: false,
+            fall_dmg: 0,
         });
+        let (_, cur_py) = top_left(me);
+        if me.grounded || me.hovering {
+            p.air_top = cur_py;
+        } else {
+            p.air_top = p.air_top.min(cur_py);
+        }
         if me.pos.x == p.last_x {
             p.stall = p.stall.saturating_add(1);
         } else {
@@ -672,7 +734,41 @@ impl Controller {
                     p.backoffs += 1;
                     p.climb_past = Some(me.pos.x - away * (crate::world::W + 4));
                 }
-                let seek_out = if p.backoff > 0 {
+                let seek_out = if p.landing {
+                    // Reached target window while airborne: descend gently until grounded (QA3 R1).
+                    if me.grounded {
+                        p.landing = false;
+                        if p.fall_dmg > 0 {
+                            Seek::Unsafe(format!("landed with {} HP fall damage", p.fall_dmg))
+                        } else if (x - me.pos.x).abs() <= 2 && (y - me.pos.y).abs() <= 10 {
+                            Seek::Arrived
+                        } else if (y - me.pos.y).abs() <= 10 {
+                            // Landed within vertical tolerance after drifting horizontally: walk
+                            // the remaining few pixels on foot.
+                            seek(sim, me, x, y, p.stall, p.air_top, &mut p.crossing, true)
+                        } else {
+                            Seek::Unsafe(
+                                "target is in mid-air; landed safely on the footing below".into(),
+                            )
+                        }
+                    } else if !footing_below(sim, me) {
+                        Seek::Unsafe("airborne over an unsafe drop while landing".into())
+                    } else {
+                        let (px, py) = top_left(me);
+                        let dx_t = x - me.pos.x;
+                        let h = if dx_t.abs() > 1
+                            && safe_ahead(sim, px, py, dx_t.signum(), SAFE_DROP)
+                        {
+                            guarded(sim, me, dx_t.signum())
+                        } else if me.vx != 0 {
+                            dir_button(-me.vx.signum())
+                        } else {
+                            coast(sim, me)
+                        };
+                        let brake = me.hover > 0 && needs_fall_brake(me, p.air_top);
+                        Seek::Go(h | if brake { HOVER } else { 0 })
+                    }
+                } else if p.backoff > 0 {
                     p.backoff -= 1;
                     let h = guarded(sim, me, away);
                     if p.backoff == 0 || me.hover == 0 || h != dir_button(away) {
@@ -691,11 +787,29 @@ impl Controller {
                     if near_edge(sim, top_left(me).0, -away) {
                         p.climb_past = None;
                     }
-                    let lift = p.stall >= 1 || me.vy > 0;
+                    let lift = p.stall >= 1 || me.vy > 0 || needs_fall_brake(me, p.air_top);
                     Seek::Go(dir_button(-away) | if lift { HOVER } else { 0 })
                 } else {
                     p.climb_past = None;
-                    seek(sim, me, x, y, p.stall, &mut p.crossing)
+                    let s = seek(sim, me, x, y, p.stall, p.air_top, &mut p.crossing, true);
+                    match s {
+                        Seek::Arrived if !me.grounded => {
+                            // Never report `ok` while airborne (QA3 R1): land gently first.
+                            p.landing = true;
+                            if !footing_below(sim, me) {
+                                Seek::Unsafe(
+                                    "target is in mid-air with no safe footing below".into(),
+                                )
+                            } else {
+                                let brake = me.hover > 0 && needs_fall_brake(me, p.air_top);
+                                Seek::Go(coast(sim, me) | if brake { HOVER } else { 0 })
+                            }
+                        }
+                        Seek::Arrived if p.fall_dmg > 0 => {
+                            Seek::Unsafe(format!("took {} HP fall damage on the way", p.fall_dmg))
+                        }
+                        other => other,
+                    }
                 };
                 match seek_out {
                     Seek::Arrived => Err((true, None)),
@@ -810,29 +924,72 @@ fn landing_ahead(sim: &Sim, px: i32, py: i32, dir: i32, reach: i32) -> Option<i3
     })
 }
 
+/// Should an airborne controller pulse `HOVER` this tick to break a fall before `FALL_SAFE_PX`
+/// (70 px)? A single tick of hover resets the sim's `fall_top` and slows downward speed (QA3 R1).
+fn needs_fall_brake(me: &WizardView, air_top: i32) -> bool {
+    let (_, py) = top_left(me);
+    !me.grounded && me.vy > 0 && (py - air_top >= 35 || me.vy >= 448)
+}
+
 /// Greedy walk-and-hover towards `(x, y)` (hitbox centre). At a gap or ledge it hovers across
 /// when it can see footing on the far side within its fuel's reach (`crossing`).
-fn seek(sim: &Sim, me: &WizardView, x: i32, y: i32, stall: u16, crossing: &mut bool) -> Seek {
+///
+/// When `strict_tolerance` is true (`move_to`), ending grounded > 10 px directly above the target
+/// reports `Unsafe` (PARTIAL) rather than `Arrived` (QA3 R5), honouring the 2 px × 10 px primer
+/// tolerance.
+#[allow(clippy::too_many_arguments)]
+fn seek(
+    sim: &Sim,
+    me: &WizardView,
+    x: i32,
+    y: i32,
+    stall: u16,
+    air_top: i32,
+    crossing: &mut bool,
+    strict_tolerance: bool,
+) -> Seek {
     let (dx, dy) = (x - me.pos.x, y - me.pos.y);
     if dx.abs() <= 2 && dy.abs() <= 10 {
         return Seek::Arrived;
     }
     if dx.abs() <= 2 && me.grounded && dy > 10 {
-        // Directly above a target below us with no way down here: done as far as greedy goes.
+        // Directly above a target below us with solid terrain underfoot: cannot drop through.
+        if strict_tolerance {
+            return Seek::Unsafe(format!(
+                "standing {dy} px above target (vertical tolerance is 10 px); solid terrain \
+                 blocks the way down"
+            ));
+        }
         return Seek::Arrived;
     }
     let dir = if dx.abs() > 2 { dx.signum() } else { 0 };
+    let (px, py) = top_left(me);
     if me.grounded {
         *crossing = false;
+    } else if *crossing
+        && footing_below(sim, me)
+        && (dir == 0 || safe_ahead(sim, px, py, dir, SAFE_DROP))
+    {
+        // Reached safe footing on the far side of the gap: resume normal descent/seeking.
+        *crossing = false;
     }
-    if *crossing && me.hover > 0 && dir != 0 {
-        return Seek::Go(HOVER | dir_button(dir));
+    if *crossing && dir != 0 {
+        // QA3 R1: pulse hover to hold cruise height and brake falls instead of burning all fuel
+        // climbing to the ceiling and plummeting on the far side.
+        let hover = me.hover > 0
+            && (stall >= 1
+                || me.pos.y > y - 4
+                || (!footing_below(sim, me) && me.vy >= 64)
+                || needs_fall_brake(me, air_top));
+        return Seek::Go(dir_button(dir) | if hover { HOVER } else { 0 });
     }
     // Airborne and below the target: climb (QA2 N11: bobbing within 10 px under a ledge lip
     // never cleared it and burned all the fuel).
-    let want_up = dy < -10 || (!me.grounded && dir != 0 && dy < 0) || (dir != 0 && stall >= 3);
+    let want_up = dy < -10
+        || (!me.grounded && dir != 0 && dy < 0)
+        || (dir != 0 && stall >= 3)
+        || needs_fall_brake(me, air_top);
     let hover = want_up && me.hover > 0;
-    let (px, py) = top_left(me);
     let lift = if hover { HOVER } else { 0 };
     if dir == 0 {
         return Seek::Go(coast(sim, me) | lift);
@@ -866,6 +1023,12 @@ fn seek(sim: &Sim, me: &WizardView, x: i32, y: i32, stall: u16, crossing: &mut b
 }
 
 fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
+    let (_, cur_py) = top_left(me);
+    if me.grounded || me.hovering {
+        r.air_top = cur_py;
+    } else {
+        r.air_top = r.air_top.min(cur_py);
+    }
     if me.pos.x == r.last_x {
         r.stall = r.stall.saturating_add(1);
     } else {
@@ -940,10 +1103,12 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
             }
             walk(r.dir, r)
         }
-        Retreat::To([x, y]) => match seek(sim, me, x, y, r.stall, &mut r.crossing) {
-            Seek::Go(b) => b,
-            Seek::Arrived | Seek::Unsafe(_) => coast(sim, me),
-        },
+        Retreat::To([x, y]) => {
+            match seek(sim, me, x, y, r.stall, r.air_top, &mut r.crossing, false) {
+                Seek::Go(b) => b,
+                Seek::Arrived | Seek::Unsafe(_) => coast(sim, me),
+            }
+        }
     }
 }
 

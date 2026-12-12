@@ -1,0 +1,1 @@
+{"brain":"llm","done_turn":4,"error":"","final_hash":"2e46584105c7586e","note":"","outcome":"Win(TeamId(1))","pid":796256,"reconnects":0,"room":"0Y5YPD","rtt_ms":2,"seat":2,"state":"over","steps":["1. end_turn ok (ended at [377, 121], moved [+0, +0])"],"trail_len":5,"turn":4,"updated_ms":1797033979602,"url":"ws://127.0.0.1:18080/ws?room=0Y5YPD"}

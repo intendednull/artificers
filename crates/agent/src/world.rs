@@ -233,3 +233,57 @@ pub fn stand_below(sim: &Sim, x: i32, y: i32) -> Option<i32> {
     let cy = py + H / 2;
     Some(if cy - y <= 10 { y } else { cy })
 }
+
+/// How a `retreat {"to": [x, y]}` coordinate resolves against terrain (QA2 N8, QA3 R3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetreatSnap {
+    /// Already open and within 10 px above footing: keep `[x, y]`.
+    Keep,
+    /// Open (mid-air) with footing more than 10 px below at `[x, sy]`.
+    MidAir(i32),
+    /// Inside solid/powder terrain; nearest standing surface above it is `[x, sy]`.
+    BuriedAbove(i32),
+    /// Inside solid/powder terrain with no surface above; nearest footing below is `[x, sy]`.
+    BuriedBelow(i32),
+    /// Open (mid-air) or off-grid with no footing below (the abyss).
+    Abyss,
+    /// Inside solid/powder terrain with no open footing anywhere in that column.
+    Blocked,
+}
+
+/// Resolves a `retreat {"to": [x, y]}` target. If the hitbox at `[x, y]` overlaps solid/powder
+/// terrain (e.g. a mound raised the floor), searches **up** to the surface first before falling
+/// back downward (QA3 R3); if open (mid-air), projects down to the footing under it (QA2 N8).
+pub fn snap_retreat_target(sim: &Sim, x: i32, y: i32) -> RetreatSnap {
+    let (_, gh) = sim.size();
+    let px = x - W / 2;
+    let start = y - H / 2;
+    if mat_at(sim, x, y).is_none() {
+        return RetreatSnap::Abyss;
+    }
+    if !free(sim, px, start) {
+        if let Some(py) = (0..start)
+            .rev()
+            .find(|&py| free(sim, px, py) && support(sim, px, py).is_some())
+        {
+            return RetreatSnap::BuriedAbove(py + H / 2);
+        }
+        if let Some(py) = (start + 1..i32::from(gh))
+            .find(|&py| free(sim, px, py) && support(sim, px, py).is_some())
+        {
+            return RetreatSnap::BuriedBelow(py + H / 2);
+        }
+        return RetreatSnap::Blocked;
+    }
+    match (start..i32::from(gh)).find(|&py| free(sim, px, py) && support(sim, px, py).is_some()) {
+        Some(py) => {
+            let cy = py + H / 2;
+            if cy - y <= 10 {
+                RetreatSnap::Keep
+            } else {
+                RetreatSnap::MidAir(cy)
+            }
+        }
+        None => RetreatSnap::Abyss,
+    }
+}

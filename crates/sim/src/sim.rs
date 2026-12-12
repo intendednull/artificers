@@ -25,6 +25,8 @@ use crate::{
     TurnPhase, TurnView, WizardId, WizardView,
 };
 
+pub use spell::wand_blast_radius;
+
 use actors::{NO_SEAT, Wizard};
 use ca::{Effect, MatInfo, Span};
 use spell::Body;

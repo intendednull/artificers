@@ -618,10 +618,7 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &WizardView) -> (Vec<WandObs>, Optio
             gravity_pct: flies.map(|s| s.gravity_pct),
             wind_pct: flies.map(|s| s.wind_pct),
             damage: shot.map_or(0, |s| s.damage),
-            blast_radius: shot
-                .and_then(|s| s.blast)
-                .and_then(|b| t.blasts.get(usize::from(b)))
-                .map(|b| b.radius),
+            blast_radius: shot.and_then(|s| s.blast_radius),
         });
     }
     let swift = t

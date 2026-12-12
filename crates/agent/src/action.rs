@@ -549,10 +549,7 @@ pub fn self_blast(
     let me = sim.wizards().into_iter().find(|w| w.id == wizard)?;
     let t = sim.tables();
     let refs = &book_of(sim, info, &me).wands.get(usize::from(wand))?.0;
-    let radius = crate::aim::ShotParams::of_wand(t, refs)?
-        .blast
-        .and_then(|b| t.blasts.get(usize::from(b)))
-        .map(|b| i32::from(b.radius))?;
+    let radius = i32::from(sim::wand_blast_radius(t, refs)?);
     let mut p = sim::ShotPreview::default();
     sim.preview_shot(
         wizard,
