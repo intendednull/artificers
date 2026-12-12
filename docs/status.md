@@ -246,7 +246,8 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
     HostLeft in 163 ms. Full CI is green on the merged tree (p1 worktree), with stub walker 332/332. Screens for
     Neon are in `~/concierge/artifacts/spellpaint/i2b2/`. Follow-ups: rematch, real `navigator.clipboard`,
     display name on p2p_join, external STUN and Firefox test, relay-assisted signaling.
-  - **INTEGRATION 2 IS FULLY MERGED.**
+  - **INTEGRATION 2 IS FULLY MERGED.** Neon visual GO on P2P (2026-12-11): both creative deploy conditions
+    are cleared. Backlog nit: the P2P guest top bar shows a synthetic room code `P2PH05`; it should show `P2P GUEST`.
   - **P5 polish running** (Gemini Neon medium, `eeeb6137-8be7-4f61-8df8-094faff91b55`, `../spellpaint-p1`,
     `p5-polish`): Neon's I2a nits (list above).
   - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../spellpaint-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
