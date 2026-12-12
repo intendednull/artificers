@@ -137,7 +137,12 @@ impl Catalog {
         };
         // Index 0 is `spark_bolt` from `Tables::minimal`.
         t.modules.extend([
-            module("lobbed_bomb", ModuleKind::Delivery(DeliveryKind::Lob), 3, vec![]),
+            module(
+                "lobbed_bomb",
+                ModuleKind::Delivery(DeliveryKind::Lob),
+                3,
+                vec![],
+            ),
             module(
                 "alchemical_flask",
                 ModuleKind::Delivery(DeliveryKind::Flask),
@@ -145,11 +150,21 @@ impl Catalog {
                 flask_mats.clone(),
             ),
             module("bouncy", ModuleKind::Modifier, 1, vec![]),
-            module("on_impact", ModuleKind::Trigger(TriggerKind::OnImpact), 1, vec![]),
+            module(
+                "on_impact",
+                ModuleKind::Trigger(TriggerKind::OnImpact),
+                1,
+                vec![],
+            ),
             module("heavy_payload", ModuleKind::Modifier, 3, vec![]),
             module("triple_cast", ModuleKind::Modifier, 4, vec![]),
             module("material_trail", ModuleKind::Modifier, 2, flask_mats),
-            module("arc_lightning", ModuleKind::Delivery(DeliveryKind::Arc), 3, vec![]),
+            module(
+                "arc_lightning",
+                ModuleKind::Delivery(DeliveryKind::Arc),
+                3,
+                vec![],
+            ),
         ]);
         let util = |id: &str, kind, cooldown_turns| UtilityProps {
             id: id.into(),

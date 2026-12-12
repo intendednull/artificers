@@ -341,7 +341,10 @@ mod tests {
         let t = tables();
         // Four 7-point wands: 28 pts total (within budget), each wand has cooldown 2 (> 0).
         let heavy = wand(&[BIG, DELIVERY]);
-        let errs = validate_spellbook(&t, &book([heavy.clone(), heavy.clone(), heavy.clone(), heavy]));
+        let errs = validate_spellbook(
+            &t,
+            &book([heavy.clone(), heavy.clone(), heavy.clone(), heavy]),
+        );
         assert_eq!(errs.unwrap_err(), vec![SpellbookError::NoZeroCdWand]);
     }
 }

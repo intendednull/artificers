@@ -324,7 +324,13 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
         &mut sim,
         1,
         |_| {
-            act(Act::Cast { wand: 1, power: 100 }, 0x4000)
+            act(
+                Act::Cast {
+                    wand: 1,
+                    power: 100,
+                },
+                0x4000,
+            )
         },
         |_, _| true,
     );
@@ -345,9 +351,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
     let ev = run(
         &mut sim,
         1,
-        |_| {
-            act(Act::Cast { wand: 1, power: 50 }, 0)
-        },
+        |_| act(Act::Cast { wand: 1, power: 50 }, 0),
         |_, _| true,
     );
     assert!(ev.contains(&SimEvent::InputRejected {
@@ -362,7 +366,11 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
     settle(&mut sim);
     // Turn 1: a 7-point heavy bomb thrown far away sets cooldown 2.
     run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0], "7 pts: 2-turn cooldown");
+    assert_eq!(
+        wiz(&sim, 0).cooldowns,
+        [0, 0, 2, 0],
+        "7 pts: 2-turn cooldown"
+    );
     // Seat 1 times out; seat 0's Action on round 2 still has wand 2 on cooldown 2.
     run(
         &mut sim,
@@ -407,7 +415,10 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
         reason: RejectReason::OnCooldown { turns: 1 }
     }));
     let ev = run(&mut sim, 1, |_| cast(1, 100, 0x4000), |_, _| true);
-    assert!(ev.iter().any(|e| matches!(e, SimEvent::Cast { wand: 1, .. })));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Cast { wand: 1, .. }))
+    );
     // Round 4: wand 2 is ready again (cooldown 0).
     run(
         &mut sim,
@@ -417,7 +428,10 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
     );
     assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0]);
     let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
-    assert!(ev.iter().any(|e| matches!(e, SimEvent::Cast { wand: 2, .. })));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SimEvent::Cast { wand: 2, .. }))
+    );
     assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0]);
 }
 

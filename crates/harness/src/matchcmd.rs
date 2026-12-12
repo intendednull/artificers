@@ -508,10 +508,9 @@ fn options(
             // the brief printout stays within its token target (tech §5.2).
             let _ = writeln!(
                 s,
-                "  wand {}: {} ({}), cooldown {}, {state}",
+                "  wand {}: {}, cd {}, {state}",
                 w.slot,
                 w.modules.join(" + "),
-                w.delivery,
                 w.cooldown
             );
             continue;
@@ -543,17 +542,20 @@ fn options(
         );
     }
     if let Some(sw) = &obs.swift {
-        let _ = writeln!(
-            s,
-            "  swift (once a turn, does not end it): {}, cooldown {}, {}",
-            sw.name,
-            sw.cooldown,
-            if sw.ready {
-                "READY".to_string()
-            } else {
-                format!("cooldown {} left", sw.cd)
-            }
-        );
+        let sw_state = if sw.ready {
+            "READY".to_string()
+        } else {
+            format!("cd {} left", sw.cd)
+        };
+        if matches!(detail, Detail::Brief) {
+            let _ = writeln!(s, "  swift: {}, cd {}, {sw_state}", sw.name, sw.cooldown);
+        } else {
+            let _ = writeln!(
+                s,
+                "  swift (once a turn, does not end it): {}, cooldown {}, {sw_state}",
+                sw.name, sw.cooldown
+            );
+        }
     }
     let seat_arg = if live.file.seats.iter().filter(|x| *x == "llm").count() > 1 {
         format!(" --seat {}", seat.0 + 1)
