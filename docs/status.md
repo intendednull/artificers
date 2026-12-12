@@ -28,6 +28,14 @@ PM-maintained. Newest state at the top of each section.
      **Live-1..4** (benchmarks as we go) + **WeGo-1..4** (reuses Live-1's multi-seat tick and Lives respawn; sealed at
      the sequencer in v1, P2P host-trust caveat) → **Replay-1..2** (IndexedDB `replays` store: 5 recent + 100 starred,
      64 MiB; `.rbreplay` / `RBRP`; `#r=<id>&t=<tick>`) + in-match Inspect / Cast Log UI.
+     **Native Desktop Client (scoped by Fable + Neon; waiting on the Concierge's OK for unsigned early-access
+     GitHub Releases):** Nat-0 GitHub Actions 3-OS build + S/M/L bench (independent); Nat-1 `wss` online cross-play
+     (relay-only v1), clipboard/paste/CLI, desktop window/quit UX (after Mob-2 and SB-3); Nat-2 native Rust synth
+     behind `AudioCommand` (`bevy_audio`/`rodio`/`cpal`) with mandatory `--no-audio` for dev shells (parallel);
+     Nat-3 OS file-backed `Storage` + `rfd` dialogs (after Prof-1); Nat-4 packaging + `modal.version_mismatch` +
+     release-on-deploy (first public release after SB + Lives). About 5–6 track-weeks. **Prof-1 brief rule:** every
+     persistent item (profile, device id, sync key, seat token, keys, quality, replays) goes through **one
+     request-and-poll `Storage` adapter**, so Nat-3 is one file-backed implementation.
   4. **Wave 4 (Tigris + critical security review):** Prof-2 + Share-3 + Replay-3 (Concierge provisions the bucket on
      `runebreak`) → Share-2 (Party Auto-Share) → Community Gallery (critical security review).
   Rollout is light (AGENTS rule 7): deploy freely, no zero-live-rooms gate.
