@@ -28,9 +28,17 @@ PM-maintained. Newest state at the top of each section.
 - **After deploy (lead 2026-12-12):** no further Fly deploys until a clean, locally verified batch is ready.
   **Music integration is on hold** until the operator picks a model from the demos; worker `9caf3fec` is
   generating them under `~/.cache/brimstroke-music/`. Running on Gemini Neon high:
-  - **F1** `57b2a5ee-f532-466f-a19b-b7714ba73b66` (`../spellpaint-f1`, `f1-online-reliability`, target on /home):
-    relay logs which Machine served each join, `sp host https://`, e2e script timeouts, the first-join timeout,
-    and a room-resurrection design note.
+  - **F1 merged** (handoff + room-resurrection design note `docs/handoff/f1.md`):
+    - `net::http_post` (contract, no new deps) and `sp host https://`: a full native match against
+      https://brimstroke.fly.dev ran with byte-identical logs on both sides;
+    - the relay logs `join machine=… room=… outcome=welcomed|replayed|not_found` (no tokens or names);
+    - **the first-join timeout root cause is fixed**: a cold sibling lookup gave an immediate RoomNotFound, so
+      `Owners::find_for_join` now retries with backoff, and `Session` retries the initial join instead of
+      aborting;
+    - e2e scripts have overall timeouts and fail fast on a lost seat;
+    - `ci.sh` and `relay-local.sh` honour `CARGO_TARGET_DIR`.
+    Headless CI 302 passed, client 35/35. **These fixes are not live until the next deploy** (to be batched with
+    V1). Fable should rule on the resurrection design's §5 questions.
   - **V1** `fc0824e6-6f11-460d-8f63-9ac48e3686b7` (`../spellpaint-p1`, `v1-visual-polish`): wizard sprite upgrade
     (spec from Neon), element colours on wand tips and projectiles, SwiftCast audio, and the P2P GUEST label.
 
