@@ -37,6 +37,7 @@
 //! classes, the retreat pulse, the ambient bed) are held outside the one-shot budget.
 
 mod config;
+pub mod synth;
 
 use std::collections::BTreeMap;
 
