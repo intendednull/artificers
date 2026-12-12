@@ -121,6 +121,7 @@ fn synthetic_input(seed: u64, tick: u32) -> TickInput {
         0 => Some(Act::Cast {
             wand: (r & 3) as u8,
             power: ((r >> 8) % 100 + 1) as u8,
+            overcast: r & 4 != 0,
         }),
         1 => Some(Act::Swift {
             power: ((r >> 8) % 100 + 1) as u8,

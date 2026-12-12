@@ -77,8 +77,6 @@ pub enum SpellbookError {
         slot: u8,
     },
     UnknownUtility,
-    /// No wand in the book has a 0-turn cooldown (`wand_cooldown(pts) == 0`, tech §3.4).
-    NoZeroCdWand,
 }
 
 /// Checks a spellbook against `tables` (tech §3.4): 1–5 modules per wand, ≤ 10 points per wand,

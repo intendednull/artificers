@@ -129,7 +129,7 @@ impl Lab {
             ev: Vec::new(),
             aim: 0,
         };
-        lab.act(Act::Sandbox(SandboxOp::NoCooldowns(true)));
+        lab.act(Act::Sandbox(SandboxOp::InfiniteMana(true)));
         lab
     }
 
@@ -174,7 +174,11 @@ impl Lab {
 
     fn cast(&mut self, wand: u8, aim: u16, power: u8) {
         self.aim = aim;
-        self.act(Act::Cast { wand, power });
+        self.act(Act::Cast {
+            wand,
+            power,
+            overcast: false,
+        });
     }
 
     fn swift(&mut self, aim: u16, power: u8) {
@@ -917,7 +921,7 @@ fn ember_dart_never_burns_its_caster_on_the_starter_maps() {
                 ev: Vec::new(),
                 aim: 0,
             };
-            base.act(Act::Sandbox(SandboxOp::NoCooldowns(true)));
+            base.act(Act::Sandbox(SandboxOp::InfiniteMana(true)));
             base.run(60);
             for dir in 0..16u16 {
                 let mut lab = Lab {

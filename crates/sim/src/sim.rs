@@ -635,7 +635,11 @@ mod tests {
             buttons: (tick % 7) as u8,
             aim: (tick.wrapping_mul(977) & 0xFFFF) as u16,
             act: if tick % 50 == 49 {
-                Some(Act::Cast { wand: 1, power: 60 })
+                Some(Act::Cast {
+                    wand: 1,
+                    power: 60,
+                    overcast: false,
+                })
             } else {
                 None
             },

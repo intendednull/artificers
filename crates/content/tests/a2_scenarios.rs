@@ -77,6 +77,7 @@ fn ignis_mortar_kills_and_wins() {
         act: Some(Act::Cast {
             wand: 2,
             power: 100,
+            overcast: false,
         }),
     };
     tick(&mut sim, cast, &mut ev);
@@ -186,6 +187,7 @@ fn starter_maps_spawn_wizards_on_their_feet() {
                 0 => Some(Act::Cast {
                     wand: (r & 3) as u8,
                     power: ((r >> 8) % 100 + 1) as u8,
+                    overcast: false,
                 }),
                 1 => Some(Act::EndTurn),
                 _ => None,
