@@ -98,11 +98,22 @@ impl SocketEnds {
     }
 
     /// Pumps one upgraded WebSocket until either side closes.
-    pub async fn run(mut self, mut ws: WebSocket) {
+    pub async fn run(self, ws: WebSocket) {
+        self.run_with_hook(ws, |_| {}).await;
+    }
+
+    /// Pumps one upgraded WebSocket, calling `on_first_outcome` once when the room sends its first
+    /// `Welcome` or `Error` response (for join logging, with no tokens or player names exposed).
+    pub async fn run_with_hook(
+        mut self,
+        mut ws: WebSocket,
+        mut on_first_outcome: impl FnMut(&proto::ServerMsg),
+    ) {
         if !self.deliver(TransportEvent::Open).await {
             return;
         }
         let mut heard = false;
+        let mut logged = false;
         let hello_deadline = tokio::time::Instant::now() + FIRST_MESSAGE_TIMEOUT;
         loop {
             tokio::select! {
@@ -120,6 +131,13 @@ impl SocketEnds {
                 }
                 out = self.outbound.recv() => match out {
                     Some(bytes) => {
+                        if !logged
+                            && let Ok(msg) = proto::decode_server(&bytes)
+                            && matches!(msg, proto::ServerMsg::Welcome { .. } | proto::ServerMsg::Error { .. })
+                        {
+                            logged = true;
+                            on_first_outcome(&msg);
+                        }
                         if let Err(e) = ws.send(Message::Binary(bytes.into())).await {
                             self.deliver(TransportEvent::Closed(CloseReason::Error(e.to_string())))
                                 .await;
