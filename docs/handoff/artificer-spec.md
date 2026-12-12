@@ -316,6 +316,8 @@ replays (`.sprp`), the handoff header (`SPHO`) and the skin PNG chunk (`spSk`).
 
 ## 13. Crafted items (direction; ships later as an additive unit)
 
+The full contract is `docs/handoff/items-spec.md`; this section is the summary.
+
 Operator, 2026-12-12: an Artificer crafts **items** (jewelry and armor) and sets runes into them;
 the item casts the spell. There are **seven items: five regular and two Legendary**, one per
 slot. Items can be pixel-painted, and carry subtle effects derived from their runes. In
