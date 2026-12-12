@@ -484,3 +484,56 @@ fn missing_statuses_compile_inert() {
     let burning = &t.statuses[StatusKind::Burning as usize];
     assert_eq!(burning.duration_turns, 2);
 }
+
+#[test]
+fn blast_halo_and_chain_blast_validation() {
+    // Explosive debris is rejected (structural chain termination, tech §3.2).
+    let mut set = shipped();
+    set.blasts[0].debris = Some(Name("Gunpowder".into()));
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "blasts.ron" && item == "bomb" && message.contains("Explosive"))));
+
+    // Explosive halo_spawn is rejected.
+    let mut set = shipped();
+    set.blasts[0].halo_spawn = Some((Name("Gunpowder".into()), 6));
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "blasts.ron" && item == "bomb" && message.contains("Explosive"))));
+
+    // halo_spawn with one_in == 0 is rejected.
+    let mut set = shipped();
+    set.blasts[0].halo_spawn = Some((Name("Ember".into()), 0));
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "blasts.ron" && item == "bomb" && message.contains("one_in"))));
+
+    // ignite_pct > 100 is rejected.
+    let mut set = shipped();
+    set.blasts[0].ignite_pct = 101;
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "blasts.ron" && item == "bomb" && message.contains("ignite_pct"))));
+
+    // Unknown flags.chain_blast is rejected.
+    let mut set = shipped();
+    set.flags.chain_blast = Some("nonexistent".into());
+    assert!(has(&errors_of(&set), |e| matches!(e,
+        ContentError::UnknownName { file, item, kind: "blast", name }
+            if file == "flags.ron" && item == "chain_blast" && name == "nonexistent")));
+
+    // Valid halo_spawn, ignite_pct, and chain_blast compile cleanly.
+    let mut set = shipped();
+    set.blasts[0].ignite_pct = 60;
+    set.blasts[0].halo_spawn = Some((Name("Ember".into()), 6));
+    set.flags.chain_blast = Some("gunpowder_cell".into());
+    let t = compile(&set).unwrap();
+    assert_eq!(t.blasts[0].ignite_pct, 60);
+    assert_eq!(t.blasts[0].halo_spawn, Some((mat_id(&t, "Ember"), 6)));
+    let gp_idx = t
+        .blasts
+        .iter()
+        .position(|b| b.name == "gunpowder_cell")
+        .unwrap() as u8;
+    assert_eq!(t.flags.chain_blast, Some(gp_idx));
+}

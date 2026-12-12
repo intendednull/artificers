@@ -1860,6 +1860,8 @@ mod tests {
             damage: 12,
             impulse: 1024,
             debris: None,
+            ignite_pct: 0,
+            halo_spawn: None,
         });
         let bomb_mod = t.modules.len() as u8;
         t.modules.push(ModuleProps {

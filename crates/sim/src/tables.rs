@@ -266,6 +266,10 @@ pub struct FlagRules {
     /// Ticks a cell stays `CHARGED` after a `Conduct` reaches it (timer in `aux`; conductive
     /// materials must have [`AuxRole::None`]).
     pub charge_ticks: u8,
+    /// Blast index queued for secondary detonations when an explosion touches an `EXPLOSIVE`
+    /// cell (tech §3.2). `None` = no secondary blast queued.
+    #[serde(default)]
+    pub chain_blast: Option<u8>,
 }
 
 impl FlagRules {
@@ -273,6 +277,7 @@ impl FlagRules {
         burning_as: MatId::AIR,
         charged_as: MatId::AIR,
         charge_ticks: 0,
+        chain_blast: None,
     };
 }
 
@@ -401,6 +406,14 @@ pub struct BlastProps {
     pub impulse: Fx,
     /// Powder left at crater rims, if any.
     pub debris: Option<MatId>,
+    /// Percentage (0..=100) chance to set `BURNING` on burnable cells in the halo
+    /// (`radius < d <= radius + 2`). `0` = off.
+    #[serde(default)]
+    pub ignite_pct: u8,
+    /// Halo air-cell spawn `(mat, one_in)`: puts `mat` in `1 / one_in` air cells in the halo
+    /// (`radius < d <= radius + 2`). `None` = off.
+    #[serde(default)]
+    pub halo_spawn: Option<(MatId, u8)>,
 }
 
 /// Parameters of one sudden-death calamity (CD §1.4), run by the director at `TurnResolve`.
