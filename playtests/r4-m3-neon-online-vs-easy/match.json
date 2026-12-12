@@ -1,0 +1,21 @@
+{
+  "books": [
+    "",
+    ""
+  ],
+  "hp": 120,
+  "joined": {
+    "room": "A7PD2Y",
+    "seat": 1,
+    "url": "wss://brimstroke.fly.dev/ws?room=A7PD2Y"
+  },
+  "map": "relay level 01176897",
+  "max_ticks": 400000,
+  "seats": [
+    "remote",
+    "llm"
+  ],
+  "seed": 10989926233163379172,
+  "sim_version": 11,
+  "v": 1
+}

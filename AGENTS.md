@@ -1,12 +1,16 @@
-# AGENTS.md: Brimstroke (repo `spellpaint`)
+# AGENTS.md: Runebreak (repo `spellpaint`)
 
 Shared conventions for every model working here (Claude Opus / Fable, Gemini Neon, others).
 `CLAUDE.md` and `GEMINI.md` are symlinks to this file; edit only this one.
 
-**What it is:** a free, turn-based 2D browser PvP party sandbox. *Noita*-style reactive
-falling-sand world, *Worms*-style move/aim/cast turns with a short live retreat window,
-*Arcanists*-style wizards with modular Noita-style wands. Look and sound: **"occult noir Noita"**.
-Provisional title **Brimstroke**; crate and folder names stay title-neutral.
+**What it is:** a free, turn-based 2D browser PvP party sandbox. *Noita*-style reactive falling-sand
+world, *Worms*-style move/aim/cast turns with a short live retreat window, and **Artificers** who craft
+modular **5+2 spellbooks** (5 standard + 2 Ultimate spells) from ancient **runes** and test the limits of
+their power inside a **Runic Simulator**. Look and sound: **"post-civilization runic artifice"**: weathered
+ruins, salvaged bronze and glowing ancient runes, with warm synth-acoustic music (`docs/handoff/world-direction.md`;
+the specs still say "occult noir", "wizard" and "wand" until the alignment pass). Title **Runebreak**
+(operator, 2026-12-12; formerly "Brimstroke", which older docs and code still say until the SB-0/SB-3 rename
+pass); live at runebreak.fly.dev once deployed there. Crate and folder names stay title-neutral.
 
 ## Read first
 
@@ -46,10 +50,13 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    benchmark or determinism result.
 4. **Shared machine.** Check `uptime` before heavy builds, browser suites or soak runs; keep the
    1-minute load under ~12. Prefer `nix develop .#headless` + `cargo nextest -p <crate>` for the
-   inner loop.
+   inner loop. **The operator can hear this machine's speakers:** always launch test browsers with
+   `--mute-audio` (WebAudio still runs, output is silent; every helper in `scripts/` does), never play audio in
+   Paseo browser tabs, and if a test truly needs audio output, route it with `PULSE_SINK` to a null sink (ask the
+   Concierge if one has to be created) (operator, 2026-12-12).
 5. **Git.** Work in your assigned worktree and branch (`../spellpaint-<task>`), never in the
    main checkout unless told to. Commit locally; the PM merges to `main`. **Only the PM pushes, and
-   only `main`, to `origin` (github.com/intendednull/brimstroke) after each merged batch.** Before
+   only `main`, to `origin` (github.com/intendednull/runebreak) after each merged batch.** Before
    every push, run `gitleaks git --log-opts=<last-pushed>..main --redact` on the new commits. Never
    force-push. Feature branches and worktrees stay local. Credit the model that actually wrote the
    commit with a trailer, e.g.
@@ -57,13 +64,19 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
 6. **Dependencies and contract types change on `main` only**, through the PM, so `Cargo.lock`
    and `flake.lock` never conflict between worktrees. Ask the PM; don't add crates in a track.
-7. **No Fly.io commands** (`fly apps create`, `launch`, `deploy`) until the deploy gate in
-   `docs/deploy-conventions.md` is open. Secrets move as file paths, never values, never in git.
+7. **Fly.io: only the PM deploys, only our app** (`runebreak`), through `deploy/deploy.sh` with an
+   app-scoped token passed as a file path (never a value, never in git); no `fly apps create`/`launch` or
+   storage provisioning without the Concierge. **Rollout is light (operator, 2026-12-12):** "we don't need to
+   worry about breaking the live game." Ship to runebreak.fly.dev freely and iterate; rough edges in
+   production are fine; deploys are **not** gated on zero live rooms or long post-deploy verification. The real
+   safety rules stay: no secrets, app-scoped tokens by path, never touch anything outside our app, gitleaks
+   before pushes, and a **critical security review** before shipping auth or player-data code (Prof-2, Share-3,
+   Community Gallery).
 8. **Hold scope.** Do the unit you were given. Log other findings in `docs/status.md` →
    Backlog (or in your report) with enough context to pick up later.
 9. **Everything ends with something that runs:** tests, a fixture, a headless match, a walk
    suite. Report the exact command and its output.
-10. **Keep the repo publishable.** It is public at github.com/intendednull/brimstroke under
+10. **Keep the repo publishable.** It is public at github.com/intendednull/runebreak under
     MIT OR Apache-2.0 (operator, 2026-12-11). Never commit secrets, token values, private
     credentials or private data, and keep tracked files free of absolute local paths (home or
     `/storage` paths, token paths, concierge notes/artifacts), Fly org slugs or other app names,
@@ -81,6 +94,13 @@ you: outcome first, then evidence (commits, commands and their output), then dec
     not a bug to nerf, as long as matches stay fun and readable. Apply this to spell, cooldown and damage
     tuning and to QA/playtest and soak rubrics: judge crashes, softlocks, readability and fun, not burst KOs or
     seat skew as competitive-balance bugs (operator guideline, 2026-12-12).
+13. **QA and playtest coverage is a standing track, not one-off rounds.** Widen it every cycle: automated suites
+    and live agent exploration, rendered browser visual playtests, more seeds, maps and map sizes, 5+2
+    spellbooks, player counts, relay and P2P, desktop and mobile-landscape viewports, and real-device mobile
+    smoke checks once Mobile lands. Turn each real finding into a permanent automated regression test. Track it
+    in `docs/playtest/coverage-map.md` (covered vs uncovered; finding → test) and
+    `docs/playtest/known-issues.md` (suppression and regression-watch ledger). Judge findings under rule 12
+    (operator directive, 2026-12-12).
 
 ## Layout (target, tech §1)
 

@@ -111,6 +111,12 @@ mod web {
 #[cfg(target_arch = "wasm32")]
 pub use web::{clear, load, save};
 
+/// Whether a valid stored relay seat record exists for this page origin (never exposes the token).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn has_stored_seat() -> bool {
+    load().is_some()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save(_room: &str, _token: &SeatToken) {}
 

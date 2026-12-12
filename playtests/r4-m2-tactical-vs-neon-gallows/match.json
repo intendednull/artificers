@@ -1,0 +1,16 @@
+{
+  "books": [
+    "ignis",
+    "volta"
+  ],
+  "hp": 120,
+  "map": "gallows_bridges",
+  "max_ticks": 400000,
+  "seats": [
+    "bot:tactical",
+    "llm"
+  ],
+  "seed": 42,
+  "sim_version": 11,
+  "v": 1
+}

@@ -9,98 +9,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-use bevy::prelude::Resource;
 use serde_json::{Value, json};
 use ui::shell::{HeadlessShell, MemStorage, RoomService};
 
 use crate::play::{ClientRooms, ClientSim, Mode};
-
-/// Safe-area insets in CSS px (`env(safe-area-inset-*)`, clamped to `0.0..=64.0`), applied as
-/// inner padding on `UiRoot` in `CompactTouch` (mobile spec §1.1, §7.1). Populated by Mob-1's
-/// `shell` plugin on wasm and overridable via `cmd({"safe_area": ...})` for QA.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub struct SafeAreaInsets {
-    pub top: f32,
-    pub right: f32,
-    pub bottom: f32,
-    pub left: f32,
-}
-
-impl SafeAreaInsets {
-    pub fn clamped(self) -> Self {
-        let c = |v: f32| {
-            if v.is_finite() {
-                v.clamp(0.0, 64.0)
-            } else {
-                0.0
-            }
-        };
-        Self {
-            top: c(self.top),
-            right: c(self.right),
-            bottom: c(self.bottom),
-            left: c(self.left),
-        }
-    }
-
-    pub fn from_json(v: &Value) -> Result<Self, String> {
-        let obj = v.as_object().ok_or_else(|| "expected object".to_string())?;
-        let get = |k: &str| -> Result<f32, String> {
-            match obj.get(k) {
-                None | Some(Value::Null) => Ok(0.0),
-                Some(n) => n
-                    .as_f64()
-                    .map(|x| x as f32)
-                    .ok_or_else(|| format!("bad safe_area.{k}")),
-            }
-        };
-        Ok(Self {
-            top: get("top")?,
-            right: get("right")?,
-            bottom: get("bottom")?,
-            left: get("left")?,
-        }
-        .clamped())
-    }
-
-    pub fn to_json(self) -> Value {
-        json!({
-            "top": self.top,
-            "right": self.right,
-            "bottom": self.bottom,
-            "left": self.left,
-        })
-    }
-}
-
-/// One visible, enabled `Role::TextInput` rectangle in viewport CSS px, published after layout
-/// each frame so Mob-1's JS capture-phase `pointerup` listener can hit-test and focus
-/// `#brimstroke-kb-input` synchronously inside the touch gesture (mobile spec §7.4).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextInputRect {
-    pub id: ui::QaId,
-    pub label: String,
-    pub value: String,
-    /// True for room/P2P/share-code inputs (`autocapitalize="characters"` in `#brimstroke-kb-bar`).
-    pub is_code: bool,
-    pub rect: ui::Rect,
-}
-
-impl TextInputRect {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "id": self.id.as_str(),
-            "label": self.label,
-            "value": self.value,
-            "is_code": self.is_code,
-            "rect": self.rect,
-        })
-    }
-}
-
-/// Visible, enabled `Role::TextInput` rects updated each frame in `PostUpdate` (`measure`).
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
-pub struct TextInputRects(pub Vec<TextInputRect>);
+pub use crate::shell::SafeAreaInsets;
 
 /// The shell over the client's services (real local rooms + sim, or the D1 stubs).
 pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim>;
@@ -186,11 +99,10 @@ pub struct Core {
     pub cues: Vec<&'static str>,
     /// Explicit layout override (`?layout=` or `cmd({"layout": ...})`); `None` = auto-detect.
     pub layout_override: Option<ui::LayoutMode>,
-    /// Safe-area insets in CSS px (`0..=64`), applied on `UiRoot` in `CompactTouch`.
+    /// Safe-area insets in CSS px (`0..=64`), mirrored from `crate::shell::SafeAreaInsets`.
     pub safe_area: SafeAreaInsets,
-    /// Published visible `Role::TextInput` rectangles for Mob-1's DOM keyboard proxy (§7.4).
-    pub text_inputs: Vec<TextInputRect>,
-    /// Set when `btn.hud.touch.cancel_cast` is clicked so `ui_view` clears `LocalInput.charging`.
+    /// Set when `btn.hud.touch.cancel_cast` is clicked so `ui_view` clears `LocalInput.charging`
+    /// and aborts any active slingshot.
     pub cancel_cast_pending: bool,
     /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar (§2.5).
     pub inspected_module: Option<QaId>,
@@ -239,7 +151,6 @@ impl Core {
             cues: Vec::new(),
             layout_override: None,
             safe_area: SafeAreaInsets::default(),
-            text_inputs: Vec::new(),
             cancel_cast_pending: false,
             inspected_module: None,
         }
@@ -508,11 +419,6 @@ impl Core {
             .iter()
             .map(|(k, v)| (k.as_str(), *v))
             .collect();
-        let text_inputs: Vec<Value> = self
-            .text_inputs
-            .iter()
-            .map(TextInputRect::to_json)
-            .collect();
         json!({
             "frame": self.frame,
             "synced": self.synced,
@@ -524,7 +430,6 @@ impl Core {
             "open_select": self.open_select.as_ref().map(QaId::as_str),
             "focus": self.focus.as_ref().map(QaId::as_str),
             "canvas_sizes": sizes,
-            "text_inputs": text_inputs,
             "clipboard": self.shell.clipboard,
         })
     }

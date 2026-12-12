@@ -4,10 +4,82 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **Locked execution sequence (operator + lead, 2026-12-12; supersedes the order below where they differ):**
+  1. **Now:** ~~Q4F~~ + ~~Mob-1~~ **merged 9f16044 (SIM_VERSION 12)**, gated on a remote fdx host (CI, walk A–F
+     337/337, relay, e2e with reload, real-clipboard P2P all green); **Mob-3 merged 173f878** (gated on the merged
+     tree: incl. 60 s away + context-loss rejoin e2e); **Mob-2** done (Neon GO, Suite G at 844×390 / 800×360 / notch)
+     and now merging main locally to un-pend its Mob-1 touch/DOM walker steps and wire Mob-3's Host-P2P warning →
+     deploy and verify runebreak.fly.dev (retire `brimstroke`, no redirector) → QA-Driver.
+  2. **SB-0 hold released (lead, 2026-12-12).** Crafted items (5 paintable jewelry/armor items with socketed runes,
+     anvil + hammer animation, rune-driven item VFX) land as an additive **Items-1** unit (`ItemLooks`, Ultimates
+     swap into a Legendary slot): no change to SB-0 or Prof-1. Spec → `docs/handoff/items-spec.md` (Fable).
+     **Brief rules carried forward:** SB-1's spellbook decoder accepts earlier formats it can up-convert losslessly
+     (`rbb2.` survives a format 3 with painted items); Codec-1 factors the `w×h` indexed-pixel codec + validator
+     (24+7 palette) as a reusable piece for Items-1's 16×16 items; Pass B (SB-3) uses **"Rune"** in player copy
+     and `UiQaId`s (`card.craft.rune.*`) while Rust and `content/modules.ron` keep `Module`.
+     **Wave 2:** SB-0..4 (Artificer, 5+2, Runebreak rename and theme, Codec-1, and **Keys-0**: binding registry +
+     defaults, no hardcoded keys, inside SB-3) → **Prof-1 + Share-1** + **Keys-1** (Settings → Controls,
+     device-local `runebreak.keys.v1`; after SB-3 + Mob-2, independent of Prof-1), in parallel with **Lives-1..3**
+     (per-match `cast: u32` numbers ride Lives-1, SIM 14). Prof-1 starts after `enum Provenance { Gallery { id,
+     author }, Player { name } }` is in profiles-spec §2.2.
+  3. **Wave 3 (sim and modes, before shipping replays):** **Seats-1** (uncapped players: 32-seat configurable relay
+     ceiling; non-blocking warnings: maps S 2–4 / M 4–8 / L 7–14, P2P > 6, Turn-Based ≥ 7, mobile ≥ 10) + Map-0..2 +
+     **Live-1..4** (benchmarks as we go) + **WeGo-1..4** (reuses Live-1's multi-seat tick and Lives respawn; sealed at
+     the sequencer in v1, P2P host-trust caveat) → **Replay-1..2** (IndexedDB `replays` store: 5 recent + 100 starred,
+     64 MiB; `.rbreplay` / `RBRP`; `#r=<id>&t=<tick>`) + in-match Inspect / Cast Log UI.
+  4. **Wave 4 (Tigris + critical security review):** Prof-2 + Share-3 + Replay-3 (Concierge provisions the bucket on
+     `runebreak`) → Share-2 (Party Auto-Share) → Community Gallery (critical security review).
+  Rollout is light (AGENTS rule 7): deploy freely, no zero-live-rooms gate.
 - **Roadmap (operator, 2026-12-12), in order:**
   1. **Now:** QA4 playtest (`83e454d9`) and **Mobile Landscape Play-First** (Mob-1 touch & shell, Mob-2 compact
      layout & touch HUD, Mob-3 lifecycle & perf; spec `docs/handoff/mobile-spec.md` + Fable §7 ruling f5c25d1).
-  2. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
+     **Contract merged 13af5c6. Spawned 07:36 on Gemini Neon high:** Mob-1 `d2b14f55-8e8e-47aa-84d6-c3b9ac6eb73f`
+     (`../spellpaint-mob1`), Mob-2 `b8bb3abc-e6cf-4616-b47e-351f67c23562` (`../spellpaint-mob2`), Mob-3
+     `a09c53e3-2a99-4505-8d92-0995b42924f5` (`../spellpaint-mob3`); targets `~/.cache/spellpaint-target/mob{1,2,3}`.
+     Merge order: Mob-3 and Mob-1 as they land, Mob-2 last (its Playwright steps needing Mob-1's DOM run after
+     Mob-1 merges). Profiles spec committed (2e29cd5, §6 c00be08); Prof-1's pure codec (new files under
+     `crates/ui/src/profile/**`, plus the frozen-ids content rule as its standalone contract commit) starts when
+     machine load allows.
+     **QA-Driver** (small Gemini Neon unit, right after Mobile lands, before QA5): `scripts/qa-seat.mjs`, an
+     eyes-and-hands browser seat (real `screen.png` + raw `ui.md` snapshot; real hit-tested mouse/touch/keyboard
+     input via an append-only `commands.jsonl` with monotonic acks, never semantic bridge clicks) with a
+     multi-seat smoke test. **QA5+** then puts Gemini Neon agents in browser seats with rotating archetypes
+     (Visual Auditor, Mechanic/Chaos Auditor, a firewalled Naive First-Timer given no specs or known-issues) on
+     desktop 1280×720 and mobile 844×390 / 800×360 touch, with widened turn timers for LLM seats, adjudicating
+     findings against the specs and rule 12 before fixing. Living docs: `docs/playtest/coverage-map.md`,
+     `docs/playtest/known-issues.md` (AGENTS rule 13).
+     **Runebreak rename (operator, 2026-12-12):** title is **Runebreak**; GitHub `origin` moved to
+     github.com/intendednull/runebreak (old URL redirects); AGENTS updated (17c0614). New Fly app `runebreak`
+     (runebreak.fly.dev, own app-pinned token held by path outside the repo): **first deploy right after Mobile + Q4F
+     land** (free shared IPv4 + IPv6, scale to zero), then report smoke + cross-Machine join + scale-to-zero
+     evidence to the lead so the Concierge can retire `brimstroke` (**never destroy it here**; stop using its
+     token after the switch). The code/UI/docs rename (`Brimstroke` → `Runebreak`, `.runebreak` profile files,
+     `runebreak.*` storage keys incl. CLIP's seat key, `brimstroke-relay` image names) folds into **SB-0/SB-3**.
+     **Names (Fable, PM-confirmed):** `rb` prefix family (`rbb2.` spellbook, `rbs2.` skin, `rbl1.` map, `rbp1-` P2P,
+     `rbk1-` sync key, magic `RBPF`, `.runebreak`); keys `runebreak.{device,sync,seat}.v1`, IndexedDB `runebreak`,
+     hash domain `"runebreak-profile-v1"`; bridge/DOM ids renamed in Pass B; all `bs*` codes refused.
+     **Operator decision (2026-12-12): retire `brimstroke` outright, no redirector.** No further deploys to
+     `brimstroke`; after Mob-1/2/3 + Q4F merge and runebreak.fly.dev is verified (smoke, cross-Machine join,
+     scale-to-zero), the PM sends the evidence to the lead and the Concierge destroys `brimstroke` and revokes its
+     token. Old links stop working (accepted). `brimstroke.fly.dev` references leave docs/code in the runebreak
+     deploy config and the SB-0..SB-3 rename pass.
+  2. **Artificer 5+2 spellbook refactor (operator, 2026-12-12), lands right before Prof-1:** drop "wand" everywhere;
+     the class is the **Artificer**, players **craft** spells in a **spellbook** of **5 standard + 2 Ultimate** spell
+     slots (was 4 wands). **Fable's contract spec accepted** (→ `docs/handoff/artificer-spec.md`; Neon reconciling the
+     numbers): `Spellbook { spells: [SpellRef; 5], ultimates: [SpellRef; 2], swift }`, flat `slot` 0..=6,
+     `ultimate_only` modules, `spell_cooldown(pts, ultimate)`, versioned `bsb2.` spellbook bytes (old `bsb1.` codes
+     refused, no converter: lead ruling), SIM 13 / PROTO 4 / OBS 3. **Units:** SB-0 contract on main by the PM
+     after Mob-1/2/3 and Q4F merge, with no worktree open (Pass A identifier rename gated on identical hash
+     trails, then the types and version bumps); then SB-1 sim + content + codec, SB-2 agent + harness + bot
+     budget, SB-3 ui + client 7-slot dock and editor in parallel; SB-4 Ultimates (Neon specs) can trail into
+     Prof-1. Then `frozen_ids.ron`, then **Prof-1 (on hold until then)**. Mob-2: docks data-driven by spell count.
+     **World direction (operator, 2026-12-12; Neon `docs/handoff/world-direction.md`, 3df95d2):** post-civilization
+     planet, Artificers decode ancient runes and test spells in a Runic Simulator. Doc alignment of
+     `creative-design.md` + `ui-and-audio-spec.md` (Neon) and the in-game pass (`content/theme.ron` /
+     `render.ron` hexes, Simulator frame, copy map, rune glyphs, music prompts) land **with or right after SB-3**
+     and **after Mob-2 merges** (Mob-2 is editing the UA spec). Title: Neon recommends considering `Runebreak`
+     (alts `Runework`, `Artifex`, keep `Brimstroke`): **operator decision via Concierge; no rename until then.**
+  3. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
      browser persistence (fixes the MemStorage backlog item), portable `.brimstroke` profile file
      (export/import, Merge/Replace/Cancel, untrusted-input validation + fuzz), honor-system Grimoire Feats and
      lifetime stats (everything unlocked from the start). Then **Prof-2** optional Tigris-only cloud sync with an
@@ -15,10 +87,72 @@ PM-maintained. Newest state at the top of each section.
      Prof-2 ships:** a critical security review of sync-key auth and `/api/profile`; the Tigris bucket and
      credentials are provisioned by the Concierge/lead (never `fly storage create` here; paths and Fly secrets
      only). The pure profile-codec work may start before Mobile lands if it doesn't touch Mobile's files.
-  3. **Map Sizes**, and **Ongoing Workshop UX (Pixel Wardrobe + World Canvas)** as a standing track: Neon owns
+     **Sharing (Fable addendum → profiles-spec §10):** one share bundle (`.brimstroke` with `flags` bit 0 =
+     `BUNDLE`, items only, zero PII) carries inline `#share=` links, short `#s=` links, files and party fetches.
+     Units: **Share-1** (with/after Prof-1) bundle + import + inline links + file fallback + `modal.share_import` +
+     library browser (Default + Mine); **Share-2** (after Prof-1, PROTO 5) lobby "shelf" catalogs + on-demand
+     fetch in `RoomCore`, Party source, device-local auto-share toggles; **Share-3** (with Prof-2 + its security
+     review) `/api/share` on Tigris, short links (unlisted 128-bit `#s=` ids, no listing endpoint, 90-day expiry, `RELAY_SHARE_ENABLED=0` kill
+     switch, `share rm <id>` deny list: **lead accepted**), takedown. **Order (lead):** SB-0..SB-4 → Prof-1 +
+     Share-1 → Prof-2 + Share-3 (critical security review) → Share-2 (PROTO 5) → Map Sizes → Workshop UX →
+     Community Gallery (critical security review).
+     **Codec-1** (small unit, after SB-0..SB-3, alongside Prof-1's pure half, before its storage half): skin and map
+     item bytes become versioned `content` codecs (today `ui::docs::{SkinDoc, LevelDoc}::to_bytes()` are interim,
+     unversioned); the UI switches to them. **Skin model (Neon final): the Wardrobe's curated 24-colour palette + 7
+     custom RGB slots**, `[SKIN_FORMAT = 2] ++ postcard{layers, custom, epitaph}` in `content::skin`; palette indices
+     join `frozen_ids.ron`. Maps stored/shared as `LevelData::to_blob()`. Share codes `bss2`/`bsl2` (old refused).
+     **Codec-1 bumps PROTO_VERSION** because the skin blob travels in rooms. Specs: `docs/handoff/artificer-spec.md` and profiles-spec §10 (ed34fbf).
+     Budgets: standard spells ≤ 35 total, each Ultimate ≤ 20, no whole-book cap. PM
+     decisions: `BUNDLE` flag reserved in format 1; format code lives in `content::profile` (relay will depend on
+     `content` from Share-3).
+     **4 Lives + pick-anywhere respawn (operator rule change; Neon UX spec + Fable contract, PM accepted as its own
+     track):** per-Artificer `lives` (default 4), `TurnPhase::Respawn` at the start of the down Artificer's own turn,
+     `Act::Respawn { x, y }` with one validator + deterministic fallback, INV-13; SIM 14 / PROTO 5 / OBS 4 (Share-2
+     then PROTO 6). Units **Lives-1** sim + proto, **Lives-2** agent + harness + bots, **Lives-3** ui + client, after
+     SB-0..3 and in parallel with Prof-1's pure half and Codec-1; Live Trial later reuses it. Spec →
+     `docs/handoff/lives-spec.md` once Neon answers Fable's decisions 1–6. Also under study (no action yet): no hard
+     player cap (map-size player-count suggestions) and Live Mode.
+  4. **Map Sizes** (S 512×288, M 768×432, L 1024×576; Neon + Fable study): **Map-0** plumbing and S/M/L benchmarks
+     (`content`/`agent`/`harness`/tests only, closed presets, observation scaling with an `OBS_VERSION` bump, M/L
+     INV and hash-trail suites, native + wasm flood and gunpowder benchmarks at S/M/L to measure L before promising
+     it on mobile): runs in any clean headless Gemini Neon slot, after Q4F (both touch `harness`/`agent`).
+     **Custom sizes too (operator, 2026-12-12):** S/M/L stay as quick picks, plus custom `W×H` within engine limits:
+     multiples of 32 px (chunk-aligned), a minimum (around 256×160 or 320×192), max 1024×576, aspect between about
+     1:2 and 4:1 (**exact bounds from Fable at the Map-0 brief**). Map-0 adds validator bounds + alignment/aspect
+     checks, PNG/share-code checks, observation scaling for arbitrary non-16:9 ratios, and benchmarks at the
+     extremes (max area, widest, tallest). Lobby (Map-2/UI) shows the real `W×H` and a Small/Medium/Large
+     cell-count tier and warns when a map is too heavy for phones, using Map-0's measured thresholds.
+     **Map-1** camera, blast-front action director, edge arrows, per-level fuel/tide pacing, bot time-slicing:
+     after Mobile lands (`camera.rs`, `input.rs`, sim pacing). **Map-2** World Canvas S/M/L, zoom/pan/brushes/prefab
+     stamps, flagship map "The Belltower Foundry": paired with Prof-1 and the Workshop UX track.
+  5. **Ongoing Workshop UX (Pixel Wardrobe + World Canvas)** as a standing track: Neon owns
      the UX direction; AGENTS rules 11–12 (features first, then simple presentation; deep, intuitive and
      optional; mobile in mind over time); pairs with Profiles & Sharing and Map Sizes. Waves sequenced alongside
      Prof-1 once Mobile lands.
+  6. **Community Gallery (approved 2026-12-12, after Workshop UX):** Tigris-only (no DB), content-addressed blobs,
+     per-type index objects + 60 s relay RAM cache, strict server-side validation + canonical re-encoding +
+     server-rendered thumbnails, client re-validation of everything downloaded. Names + fixed tags only (no
+     creator blurb); popularity from deduplicated downloads with decay (no likes in v1); anonymous publisher key
+     minted on first publish (reused if cloud sync is enabled later). Publish terms: "Published creations are
+     public and free for other players to play and remix in Brimstroke." V1 removal tools ship with it: client
+     Hide/Mute, 3-report auto-quarantine, a private-6PN-only `sp gallery` takedown CLI (via `fly proxy`, separate
+     Fly admin secret held by path only). AI moderation stays in Backlog. **Critical security review before it
+     ships** (as for Prof-2). Prep done: `Item.provenance` reserved in the profile format.
+- **QA4 merged e1e16fe** (Gemini Neon `83e454d9`, `docs/playtest/qa-report-4.md`): **gate PASS** (3/3 complete incl.
+  an online match on the live deploy, 0 errors/violations/softlocks, replay ok, online host = joiner byte-identical).
+  Pure cooldowns "dramatically cleaner and more fun than mana"; chains "electric, dramatic and fair". Findings:
+  Q4-1 seat-1 turn-1 heavy-mortar alpha strike (70 HP before seat 2 acts) and Q4-5 Ignis Napalm Brush self-Inferno
+  dud → **Neon ruled (2026-12-12), folded into Q4F's single SIM 12 bump:** Q4-1 heavy (base cooldown ≥ 3) wands
+  start each non-Sandbox match on `cd: 1` (no nerf; round 1 becomes a skirmish, nukes unlock on each wizard's 2nd
+  turn). Q4-5 brush nozzle fix for all brush wands (`BRUSH_START` 7 → 18 px; `step_brush` locks origin and
+  direction at launch instead of following the caster) and Ignis wand 4 becomes a 3-way Napalm fan
+  (`triple_cast` + Oil `material_brush` + `timed_fuse` + `spark_bolt`, 7 pts / 2 CD; Ignis 22/28 pts, ladder
+  0/0/3/2). **Amended after Q4F testing** (oil flowed back onto a caster retreating on flat ground, ~55 HP): the
+  brush material is **Gunpowder** (powder arcs forward, no backflow) and `BRUSH_START` is **22** px; the name stays
+  "Napalm Brush" until SB-1 renames it "Powder Brush". Q4-2 `blink_step` reports
+  pre-teleport coordinates; Q4-3 preview misreports rising airburst; Q4-4 brief `cd` wording collides; Q4-6 a
+  non-active wizard KO'd in Intro/early Action doesn't end the turn/match (sim); Q4-7 crater gunpowder
+  secondaries not grouped/attributed; Q4-8 unexplained 15 px shift + burn after `settled` → **fix unit Q4F**.
 - **First human playtest (operator + a friend on brimstroke.fly.dev, 2026-12-12):** "the bones are there", "pretty
   kewl". Feedback:
   1. The friend couldn't tell which wizard was theirs for 3 rounds (player identity).
@@ -200,6 +334,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   pass on the prototype (Neon's recommendation, accepted by PM).
 
 ## Backlog
+
+- **`ui_picking` removal crashes the release wasm (Mob-3, 2026-12-12):** dropping Bevy's `ui_picking` saved 289 KB
+  brotli (−6%) and passed dev builds and every native/dev walk, but the release `web` profile wasm panicked at boot
+  in `parley-0.11.1/src/shape/mod.rs:94` (index out of bounds on a length-1 slice), which points to a fat-LTO or
+  `wasm-opt -Oz` miscompile. Kept `ui_picking`. Fable to investigate before retrying; CI now has a brotli wasm size
+  budget of 5,000,000 B (4.79 MB today).
 
 - **Community Gallery Moderation (deferred until Community Sharing ships; operator, 2026-12-12):** light, fully
   AI-managed moderation with no human queue: a vision model checks rendered pixel art and text checks run on

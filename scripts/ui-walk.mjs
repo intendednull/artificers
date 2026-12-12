@@ -118,7 +118,7 @@ const dir = (await readdir(browsers)).find((d) => d.startsWith('chromium-'));
 const chrome = join(browsers, dir, 'chrome-linux64', 'chrome');
 const profile = await mkdtemp(join(tmpdir(), 'ui-walk-'));
 const chromeArgs = [
-  '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  '--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   `--window-size=${W},${H}`, '--no-first-run', '--no-default-browser-check',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
   '--disable-backgrounding-occluded-windows',
@@ -126,7 +126,12 @@ const chromeArgs = [
 ];
 if (p2p && !opt.mdns) chromeArgs.push('--disable-features=WebRtcHideLocalIpsWithMdns');
 if (process.env.CHROME_HOST_RULES) chromeArgs.push(`--host-resolver-rules=${process.env.CHROME_HOST_RULES}`);
-const proc = spawn(chrome, [...chromeArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const proc = spawn(chrome, [...chromeArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+// Always take the whole browser process group down: on normal exit, an uncaught throw, or a signal
+// (a thrown top-level error used to leave Chromium running, orphaned to the user's systemd).
+const killBrowser = () => { try { process.kill(-proc.pid, 'SIGKILL'); } catch {} };
+process.on('exit', killBrowser);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(128 + (sig === 'SIGINT' ? 2 : sig === 'SIGTERM' ? 15 : 1)));
 const wsUrl = await new Promise((resolve, reject) => {
   let buf = '';
   proc.stderr.on('data', (d) => {
@@ -173,7 +178,10 @@ const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
 ({ sessionId: session } = await send('Target.attachToTarget', { targetId, flatten: true }));
 await send('Runtime.enable');
 await send('Page.enable');
-await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile });
+if (mobile) {
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+}
 if (!e2e && !p2p) await send('Page.navigate', { url: pageUrl });
 
 const evaluate = async (expr, sid = session) => {
@@ -236,9 +244,73 @@ async function synced() {
 // --- Real input.
 const center = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 let mods = 0;
+let nextTouchId = 1;
+const heldTouches = new Map(); // qaId -> { id, x, y }
 const mouse = (type, p, extra = {}) =>
   send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers: mods, ...extra });
-async function click(p) {
+async function touchDispatch(type, points) {
+  await send('Input.dispatchTouchEvent', {
+    type,
+    touchPoints: points.map((p) => ({
+      x: Math.round(p.x),
+      y: Math.round(p.y),
+      id: p.id,
+      radiusX: 1,
+      radiusY: 1,
+      force: type === 'touchEnd' || type === 'touchCancel' ? 0 : 1,
+    })),
+  });
+}
+async function releaseAllTouches() {
+  if (heldTouches.size === 0) return;
+  const pts = [...heldTouches.values()];
+  heldTouches.clear();
+  await touchDispatch('touchCancel', pts);
+  await synced();
+}
+async function releaseStaleTouches(snap) {
+  const toRelease = [];
+  for (const [id, pt] of [...heldTouches.entries()]) {
+    const n = snap.nodes[id];
+    if (!n || !n.enabled || snap.open_modals.length > 0) {
+      heldTouches.delete(id);
+      toRelease.push(pt);
+    }
+  }
+  if (toRelease.length > 0) {
+    await touchDispatch('touchEnd', toRelease);
+    await synced();
+  }
+}
+async function touchTap(p) {
+  const pt = { id: nextTouchId++, x: p.x, y: p.y };
+  await touchDispatch('touchStart', [pt]);
+  await synced();
+  await touchDispatch('touchEnd', [pt]);
+  await synced();
+}
+async function touchPath(points) {
+  const id = nextTouchId++;
+  await touchDispatch('touchStart', [{ id, x: points[0].x, y: points[0].y }]);
+  await synced();
+  for (const p of points.slice(1)) {
+    await touchDispatch('touchMove', [{ id, x: p.x, y: p.y }]);
+    await synced();
+  }
+  const last = points.at(-1);
+  await touchDispatch('touchEnd', [{ id, x: last.x, y: last.y }]);
+  await synced();
+}
+async function waitMouseReady() {
+  // Pointer::touch_mouse_guard suppresses compatibility mouse events for 20 frames after touch.
+  const target = (await ui('view')).frame + 22;
+  const t0 = Date.now();
+  while ((await ui('view')).frame < target) {
+    if (Date.now() - t0 > STEP_TIMEOUT) throw new Error('mouse guard never cleared');
+    await sleep(8);
+  }
+}
+async function mouseClick(p) {
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, modifiers: mods });
   await synced();
   await mouse('mousePressed', p);
@@ -246,7 +318,12 @@ async function click(p) {
   await mouse('mouseReleased', p);
   await synced();
 }
+async function click(p) {
+  if (mobile) return touchTap(p);
+  return mouseClick(p);
+}
 async function path(points) {
+  if (mobile) return touchPath(points);
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: points[0].x, y: points[0].y });
   await synced();
   await mouse('mousePressed', points[0]);
@@ -347,6 +424,23 @@ async function runStep(step) {
     case 'type': {
       const n = await node(step.id);
       await click(center(n.bounds));
+      if (mobile) {
+        const kbOpen = await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`);
+        if (!kbOpen) throw new Error(`tapping ${step.id} did not open #brimstroke-kb-bar`);
+        const activeId = await evaluate(`document.activeElement?.id ?? ''`);
+        if (activeId !== 'brimstroke-kb-input') throw new Error(`#brimstroke-kb-input not focused (active=${activeId})`);
+        for (let i = 0; i < [...(n.value ?? '')].length; i++) await keyEvent('keyDown', 'Backspace');
+        for (const ch of step.text) await typeChar(ch);
+        await synced();
+        const doneRect = await evaluate(`(() => { const r = document.getElementById('brimstroke-kb-done').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await touchTap(doneRect);
+        const stillOpen = await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`);
+        if (stillOpen) {
+          await evaluate(`document.getElementById('brimstroke-kb-done').click()`);
+          await synced();
+        }
+        return;
+      }
       const v = await ui('view');
       if (v.focus !== step.id) throw new Error(`clicking ${step.id} did not focus it (focus ${v.focus})`);
       for (let i = 0; i < [...(n.value ?? '')].length; i++) await keyEvent('keyDown', 'Backspace');
@@ -386,21 +480,34 @@ async function runStep(step) {
         return path(pts);
       }
       const p = await canvasPoint(step.id, step.x, step.y);
+      const useMouse = mobile && step.id === 'canvas.hud.world';
+      if (useMouse) {
+        await releaseAllTouches();
+        await waitMouseReady();
+      }
       if (step.op === 'paint') {
         mods |= 8;
         await keyEvent('rawKeyDown', 'ShiftLeft');
-        await click(p);
+        await (useMouse ? mouseClick(p) : click(p));
         await keyEvent('keyUp', 'ShiftLeft');
         mods &= ~8;
         return synced();
       }
-      return click(p);
+      return useMouse ? mouseClick(p) : click(p);
     }
     case 'hold': {
-      // Verify the hold node is drawn with real bounds (UI-8 checks >= 48x48 and safe area).
-      // Real touch hold dispatch (Input.dispatchTouchEvent) wires in once Mob-1 lands Role::Hold in ui_view/input.rs.
-      await node(step.id, { enabled: !!step.down });
-      await ui('act', { Hold: { id: step.id, down: !!step.down } });
+      // Real multi-touch dispatch through ui_view/input.rs (Role::Hold).
+      if (step.down) {
+        const p = center((await node(step.id)).bounds);
+        const existing = heldTouches.get(step.id);
+        const pt = existing ?? { id: nextTouchId++, x: p.x, y: p.y };
+        heldTouches.set(step.id, pt);
+        await touchDispatch('touchStart', [pt]);
+      } else {
+        const pt = heldTouches.get(step.id);
+        heldTouches.delete(step.id);
+        if (pt) await touchDispatch('touchEnd', [pt]);
+      }
       return synced();
     }
     case 'tick':
@@ -481,11 +588,12 @@ if (mobile) {
   await ui('cmd', { reset_coverage: true });
   const v = await synced();
   if (v.safe_area) reportedSafeArea = v.safe_area;
-  console.log('PENDING (Mob-1): portrait gate (#brimstroke-portrait-gate), DOM keyboard proxy (#brimstroke-kb-bar), real multi-touch slingshot & pinch-zoom');
 }
-// Give the canvas keyboard focus.
-await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
-await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
+// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #brimstroke-kb-bar).
+if (!mobile) {
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
+}
 let failed = 0;
 const results = [];
 for (const f of files) {
@@ -493,6 +601,7 @@ for (const f of files) {
   // Suites under tests/ui/real/ run on the real local services; the others on D1's stubs.
   const real = f.split(/[\\/]/).some((d) => d === 'real' || d === 'relay');
   const layout = suite.setup?.layout ?? (mobile ? 'compact_touch' : 'desktop');
+  await releaseAllTouches();
   await ui('cmd', { reset: { relay_down: !!suite.setup?.relay_down, real, layout } });
   await synced();
   const tag = basename(f, '.json');
@@ -501,7 +610,9 @@ for (const f of files) {
   for (let i = 0; i < suite.steps.length; i++) {
     try {
       await runStep(suite.steps[i]);
-      await maybeShot(await ui('snapshot'), tag, i);
+      const snap = await ui('snapshot');
+      if (mobile) await releaseStaleTouches(snap);
+      await maybeShot(snap, tag, i);
     } catch (e) {
       failure = { step: i, msg: e.message, def: suite.steps[i] };
       if (shotDir) {
@@ -520,6 +631,182 @@ for (const f of files) {
   results.push({ suite: tag, pass: !failure, failure });
 }
 const cov = await ui('coverage');
+if (mobile) {
+  const t0 = Date.now();
+  let mobFailure = null;
+  try {
+    await releaseAllTouches();
+    // 1. Portrait gate (#brimstroke-portrait-gate): CSS-only overlay, never tears down WebGL/WASM.
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await sleep(120);
+    const gateShow = await evaluate(`(() => {
+      const g = document.getElementById('brimstroke-portrait-gate');
+      const c = document.getElementById('brimstroke');
+      const r = c ? c.getBoundingClientRect() : null;
+      return { display: g ? getComputedStyle(g).display : '', cw: r ? r.width : 0, ch: r ? r.height : 0 };
+    })()`);
+    if (gateShow.display !== 'flex') throw new Error(`portrait gate did not display in 390x844 (display=${gateShow.display})`);
+    if (gateShow.cw <= 0 || gateShow.ch <= 0) throw new Error(`canvas collapsed under portrait gate (${gateShow.cw}x${gateShow.ch})`);
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `01-portrait-gate-390x844.png`), Buffer.from(data, 'base64'));
+    }
+    await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
+    await sleep(120);
+    await synced();
+    const gateHide = await evaluate(`getComputedStyle(document.getElementById('brimstroke-portrait-gate')).display`);
+    if (gateHide !== 'none') throw new Error(`portrait gate stayed visible in landscape ${W}x${H} (display=${gateHide})`);
+
+    // 2. Host-P2P mobile caveat in Create Room + #brimstroke-kb-bar DOM keyboard proxy on code input.
+    await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
+    await synced();
+    await touchTap(center((await node('btn.title.create_room')).bounds));
+    checkLayout(await ui('snapshot'));
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `13-create-room-p2p-warning-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchTap(center((await node('btn.create.cancel')).bounds));
+    await touchTap(center((await node('btn.title.join_room')).bounds));
+    await touchTap(center((await node('input.join.room_code')).bounds));
+    const kbState = await evaluate(`(() => {
+      const bar = document.getElementById('brimstroke-kb-bar');
+      const inp = document.getElementById('brimstroke-kb-input');
+      const paste = document.getElementById('brimstroke-kb-paste');
+      return {
+        open: bar?.dataset.open === '1',
+        focused: document.activeElement === inp,
+        autocap: inp?.getAttribute('autocapitalize') ?? '',
+        pasteVisible: !!paste && !paste.hidden,
+      };
+    })()`);
+    if (!kbState.open || !kbState.focused || kbState.autocap !== 'characters' || !kbState.pasteVisible) {
+      throw new Error(`#brimstroke-kb-bar bad state on code input: ${JSON.stringify(kbState)}`);
+    }
+    for (const ch of 'ABCD12') await typeChar(ch);
+    await synced();
+    const joinedVal = (await ui('snapshot')).nodes['input.join.room_code']?.value;
+    if (joinedVal !== 'ABCD12') throw new Error(`#brimstroke-kb-bar did not sync typed value (got ${JSON.stringify(joinedVal)})`);
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `12-dom-keyboard-proxy-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await evaluate(`document.getElementById('brimstroke-kb-done').click()`);
+    await synced();
+    if (await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`)) {
+      throw new Error('#brimstroke-kb-bar did not close on Done');
+    }
+
+    // 3. Real multi-touch gameplay on the live lockstep sim (Quick Duel vs Easy Bot):
+    //    real hold pad moves wizard, slingshot pull + Cancel aborts cast, 2-finger pinch does not cast,
+    //    slingshot pull + release casts a real spell.
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
+    await ui('cmd', { manual_clock: false });
+    await synced();
+    await touchTap(center((await node('btn.title.quick_duel')).bounds));
+    const waitLive = async (pred, msg, timeoutMs = 45000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const snap = await ui('snapshot');
+        if (pred(snap)) return snap;
+        await sleep(32);
+      }
+      throw new Error(`timed out waiting for ${msg}`);
+    };
+    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
+    await touchTap(center((await node('btn.lobby.toggle_ready')).bounds));
+    await touchTap(center((await node('btn.lobby.start_match')).bounds));
+    await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
+      'live Quick Duel Your Turn action phase',
+    );
+    const obsBefore = await evaluate(`window.__brimstroke_game.observe('brief')`);
+    const meBefore = obsBefore?.wizards?.find((w) => w.you);
+    if (!meBefore?.pos) throw new Error(`observe() missing wizard position: ${JSON.stringify(obsBefore)}`);
+    const padId = (meBefore.walk_room?.right ?? 0) >= (meBefore.walk_room?.left ?? 0)
+      ? 'hold.hud.touch.right'
+      : 'hold.hud.touch.left';
+    const padCenter = center((await node(padId)).bounds);
+    const holdPt = { id: nextTouchId++, x: padCenter.x, y: padCenter.y };
+    await touchDispatch('touchStart', [holdPt]);
+    await sleep(450);
+    const heldSnap = await ui('snapshot');
+    const heldView = await ui('view');
+    if (!heldSnap.nodes[padId]?.selected || !heldView.held) {
+      throw new Error(`real touch hold on ${padId} did not engage (selected=${heldSnap.nodes[padId]?.selected}, held=${heldView.held})`);
+    }
+    await touchDispatch('touchEnd', [holdPt]);
+    await synced();
+    const afterSnap = await ui('snapshot');
+    if (afterSnap.nodes[padId]?.selected) throw new Error(`${padId} stayed selected after touchEnd`);
+    const obsAfter = await evaluate(`window.__brimstroke_game.observe('brief')`);
+    const meAfter = obsAfter?.wizards?.find((w) => w.you);
+    const dx = Math.abs((meAfter?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
+    if (dx < 2) throw new Error(`real touch hold on ${padId} did not move wizard (before=${meBefore.pos}, after=${meAfter?.pos})`);
+
+    // Slingshot pull (> 16 px deadzone) -> btn.hud.touch.cancel_cast appears -> second finger taps Cancel -> no cast.
+    const anchor = { x: Math.round(W * 0.58), y: Math.round(H * 0.44) };
+    const pulled = { x: anchor.x - 64, y: anchor.y + 24 };
+    const slingId = nextTouchId++;
+    await touchDispatch('touchStart', [{ id: slingId, x: anchor.x, y: anchor.y }]);
+    await synced();
+    await touchDispatch('touchMove', [{ id: slingId, x: pulled.x, y: pulled.y }]);
+    await waitLive((s) => !!s.nodes['btn.hud.touch.cancel_cast']?.bounds, 'btn.hud.touch.cancel_cast during slingshot pull', 3000);
+    const cancelPos = center((await node('btn.hud.touch.cancel_cast')).bounds);
+    const cancelPt = { id: nextTouchId++, x: cancelPos.x, y: cancelPos.y };
+    await touchDispatch('touchStart', [cancelPt]);
+    await synced();
+    await touchDispatch('touchEnd', [cancelPt]);
+    await synced();
+    await touchDispatch('touchEnd', [{ id: slingId, x: pulled.x, y: pulled.y }]);
+    await sleep(160);
+    const postCancel = await ui('snapshot');
+    if (postCancel.nodes['hud.phase']?.value !== 'action') {
+      throw new Error(`cancelled slingshot fired a cast (phase=${postCancel.nodes['hud.phase']?.value})`);
+    }
+
+    // Two-finger pinch-zoom on open arena aborts slingshot without casting.
+    const p1 = { id: nextTouchId++, x: Math.round(W * 0.45), y: Math.round(H * 0.44) };
+    const p2 = { id: nextTouchId++, x: Math.round(W * 0.58), y: Math.round(H * 0.44) };
+    await touchDispatch('touchStart', [p1]);
+    await synced();
+    await touchDispatch('touchStart', [p2]);
+    await synced();
+    const p1m = { id: p1.id, x: Math.round(W * 0.36), y: p1.y };
+    const p2m = { id: p2.id, x: Math.round(W * 0.67), y: p2.y };
+    await touchDispatch('touchMove', [p1m, p2m]);
+    await synced();
+    await touchDispatch('touchEnd', [p1m, p2m]);
+    await sleep(160);
+    const postPinch = await ui('snapshot');
+    if (postPinch.nodes['hud.phase']?.value !== 'action') {
+      throw new Error(`two-finger pinch fired a cast (phase=${postPinch.nodes['hud.phase']?.value})`);
+    }
+
+    // Slingshot pull + release fires a real cast (phase leaves 'action').
+    const castId = nextTouchId++;
+    await touchDispatch('touchStart', [{ id: castId, x: anchor.x, y: anchor.y }]);
+    await synced();
+    await touchDispatch('touchMove', [{ id: castId, x: anchor.x - 72, y: anchor.y + 28 }]);
+    await synced();
+    await touchDispatch('touchEnd', [{ id: castId, x: anchor.x - 72, y: anchor.y + 28 }]);
+    await waitLive((s) => s.nodes['hud.phase']?.value !== 'action', 'slingshot release cast (phase leaving action)', 5000);
+    await ui('cmd', { manual_clock: true });
+  } catch (e) {
+    mobFailure = e.message;
+  }
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (mobFailure) {
+    failed++;
+    console.log(`FAIL Mobile DOM & Multi-Touch Real Checks (${secs}s): ${mobFailure}`);
+  } else {
+    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #brimstroke-kb-bar, real hold move, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
+  }
+  results.push({ suite: 'mobile_real_dom_touch', pass: !mobFailure, failure: mobFailure });
+}
 console.log(`UI-2 coverage (browser, real input): ${cov.summary}`);
 if (opt.verbose || cov.unseen.length < 40) console.log(`  unseen: ${cov.unseen.join(' ')}`);
 if (opt.verbose || cov.unactivated.length < 40) console.log(`  unactivated: ${cov.unactivated.join(' ')}`);

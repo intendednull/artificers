@@ -1,0 +1,489 @@
+// Browser shell for compact touch play (mobile spec §1, §4, §7).
+// Dumb DOM executor: holds no game state. Owns:
+// - safe-area inset measurement from CSS `env(safe-area-inset-*)` (`--sat/--sar/--sab/--sal`),
+// - layout detection inputs (`(pointer: coarse)`, CSS viewport size, `?layout=` override),
+// - `window.__brimstroke_ui` wrapper for `cmd({layout: ...})` and `view().layout` / `safe_area`,
+// - `#brimstroke-kb-bar` virtual keyboard proxy focused synchronously inside touch `pointerup`,
+// - Web Share API (`navigator.share`) shim with clipboard fallback for room links.
+
+let initialized = false;
+let bridgeGlobal = '__brimstroke_ui';
+let bridgeWrapped = false;
+let onLayoutCmd = null;
+
+let layoutOverride = null; // 'compact_touch' | 'desktop' | null (auto)
+let safeAreaOverride = null; // { top, right, bottom, left } | null (DOM env)
+let computedLayout = 'desktop';
+let coarseMq = null;
+let safeProbe = null;
+let safeArea = { top: 0, right: 0, bottom: 0, left: 0 };
+
+function effectiveSafeArea() {
+  return safeAreaOverride ? { ...safeAreaOverride } : { ...safeArea };
+}
+
+let targets = { inputs: [], share: null, winW: 0, winH: 0 };
+let activeInputId = null;
+let lastTouchOpenMs = -1000;
+let lastShareMs = -1000;
+
+const queue = [];
+const MAX_QUEUE = 64;
+
+function pushEvent(ev) {
+  if (queue.length < MAX_QUEUE) queue.push(ev);
+}
+
+function clampInset(v) {
+  const n = Number.parseFloat(v);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(64, Math.round(n * 100) / 100);
+}
+
+function ensureSafeProbe() {
+  if (safeProbe || !document.body) return;
+  safeProbe = document.createElement('div');
+  safeProbe.setAttribute('aria-hidden', 'true');
+  safeProbe.style.cssText =
+    'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+    'padding:var(--sat,0px) var(--sar,0px) var(--sab,0px) var(--sal,0px);';
+  document.body.appendChild(safeProbe);
+}
+
+function measureSafeArea() {
+  ensureSafeProbe();
+  if (!safeProbe) return safeArea;
+  const cs = window.getComputedStyle(safeProbe);
+  safeArea = {
+    top: clampInset(cs.paddingTop),
+    right: clampInset(cs.paddingRight),
+    bottom: clampInset(cs.paddingBottom),
+    left: clampInset(cs.paddingLeft),
+  };
+  return safeArea;
+}
+
+function parseQueryLayout() {
+  try {
+    const v = new URLSearchParams(window.location.search).get('layout');
+    if (v === 'compact_touch' || v === 'desktop') return v;
+  } catch {}
+  return null;
+}
+
+function isCoarsePointer() {
+  if (!coarseMq && typeof window.matchMedia === 'function') {
+    coarseMq = window.matchMedia('(pointer: coarse)');
+  }
+  return !!(coarseMq && coarseMq.matches);
+}
+
+function detectLayoutNow() {
+  if (layoutOverride === 'compact_touch' || layoutOverride === 'desktop') {
+    return layoutOverride;
+  }
+  const vw = window.innerWidth || 0;
+  const vh = window.innerHeight || 0;
+  if (isCoarsePointer() && Math.min(vw, vh) <= 520) return 'compact_touch';
+  if (vw > 0 && vh > 0 && vw <= 960 && vh <= 480) return 'compact_touch';
+  return 'desktop';
+}
+
+function sanitiseSingleLine(s) {
+  return String(s ?? '').replace(/[\r\n]/g, '');
+}
+
+function kbElements() {
+  return {
+    bar: document.getElementById('brimstroke-kb-bar'),
+    label: document.getElementById('brimstroke-kb-label'),
+    input: document.getElementById('brimstroke-kb-input'),
+    paste: document.getElementById('brimstroke-kb-paste'),
+    done: document.getElementById('brimstroke-kb-done'),
+  };
+}
+
+function positionKbBar() {
+  const { bar } = kbElements();
+  if (!bar || bar.dataset.open !== '1') return;
+  const vv = window.visualViewport;
+  const top = vv ? Math.max(6, Math.round(vv.offsetTop + 6)) : 6;
+  bar.style.top = `${top}px`;
+}
+
+function openKbBar(target) {
+  const { bar, label, input, paste } = kbElements();
+  if (!bar || !input) return;
+  activeInputId = target.id;
+  if (label) label.textContent = target.label || '';
+  input.value = sanitiseSingleLine(target.value || '');
+  if (target.code) {
+    input.setAttribute('autocapitalize', 'characters');
+  } else {
+    input.setAttribute('autocapitalize', 'sentences');
+  }
+  input.setAttribute('autocorrect', 'off');
+  input.setAttribute('autocomplete', 'off');
+  input.setAttribute('spellcheck', 'false');
+  input.setAttribute('enterkeyhint', 'done');
+  if (paste) paste.hidden = !target.code;
+  bar.dataset.open = '1';
+  positionKbBar();
+  // Synchronous focus inside the touch gesture so iOS Safari raises the virtual keyboard (§7.4).
+  try {
+    input.focus({ preventScroll: true });
+  } catch {
+    try { input.focus(); } catch {}
+  }
+  try {
+    const end = input.value.length;
+    input.setSelectionRange(end, end);
+  } catch {}
+  pushEvent({ kind: 'focus', id: target.id });
+}
+
+function closeKbBar(emitBlur) {
+  const { bar, input } = kbElements();
+  const wasOpen = activeInputId !== null || (bar && bar.dataset.open === '1');
+  activeInputId = null;
+  if (bar) delete bar.dataset.open;
+  if (input && document.activeElement === input) {
+    try { input.blur(); } catch {}
+  }
+  if (emitBlur && wasOpen) {
+    pushEvent({ kind: 'blur' });
+  }
+}
+
+function inShellOverlay(node) {
+  if (!node || typeof node.closest !== 'function') return false;
+  return !!(node.closest('#brimstroke-kb-bar') || node.closest('#brimstroke-portrait-gate'));
+}
+
+function canvasPoint(clientX, clientY) {
+  const canvas = document.getElementById('brimstroke');
+  if (!canvas) return { x: clientX, y: clientY };
+  const r = canvas.getBoundingClientRect();
+  let x = clientX - r.left;
+  let y = clientY - r.top;
+  if (targets.winW > 1 && targets.winH > 1 && r.width > 1 && r.height > 1) {
+    x = (x * targets.winW) / r.width;
+    y = (y * targets.winH) / r.height;
+  }
+  return { x, y };
+}
+
+function rectContains(r, x, y) {
+  return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+}
+
+function invokeWebShare(code, url) {
+  const fallbackCopy = () => {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+  };
+  if (typeof navigator.share === 'function') {
+    lastShareMs = performance.now();
+    try {
+      const p = navigator.share({
+        title: 'Brimstroke Duel',
+        text: `Join room ${code}`,
+        url,
+      });
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => fallbackCopy());
+      }
+      return true;
+    } catch {
+      fallbackCopy();
+      return false;
+    }
+  }
+  fallbackCopy();
+  return false;
+}
+
+function handleTouchUp(clientX, clientY, targetNode) {
+  if (inShellOverlay(targetNode)) return;
+  const now = performance.now();
+  if (now - lastTouchOpenMs < 80) return;
+  const { x, y } = canvasPoint(clientX, clientY);
+  // Check published TextInput rects (highest/last painted wins).
+  for (let i = targets.inputs.length - 1; i >= 0; i--) {
+    const inp = targets.inputs[i];
+    if (rectContains(inp, x, y)) {
+      lastTouchOpenMs = now;
+      openKbBar(inp);
+      return;
+    }
+  }
+  // Check published room share button so `navigator.share` fires synchronously inside the gesture.
+  if (targets.share && typeof navigator.share === 'function' && rectContains(targets.share, x, y)) {
+    lastTouchOpenMs = now;
+    invokeWebShare(targets.share.code, targets.share.url);
+  }
+}
+
+function installKbBarListeners() {
+  const { bar, input, paste, done } = kbElements();
+  if (!bar || !input) return;
+
+  // Keep DOM events inside `#brimstroke-kb-bar` from leaking to canvas/winit or CLIP's window
+  // paste listener (mobile spec §7.4).
+  for (const evName of [
+    'keydown', 'keyup', 'keypress', 'paste',
+    'pointerdown', 'pointermove', 'pointerup',
+    'touchstart', 'touchmove', 'touchend',
+    'mousedown', 'mouseup', 'click',
+  ]) {
+    bar.addEventListener(evName, (ev) => ev.stopPropagation());
+  }
+
+  input.addEventListener('input', () => {
+    if (!activeInputId) return;
+    const clean = sanitiseSingleLine(input.value);
+    if (clean !== input.value) input.value = clean;
+    pushEvent({ kind: 'type', id: activeInputId, text: clean });
+  });
+
+  input.addEventListener('keydown', (ev) => {
+    if (!activeInputId) return;
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const id = activeInputId;
+      const text = sanitiseSingleLine(input.value);
+      pushEvent({ kind: 'type', id, text });
+      pushEvent({ kind: 'key', key: 'Enter' });
+      closeKbBar(false);
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      pushEvent({ kind: 'key', key: 'Escape' });
+      closeKbBar(false);
+    }
+  });
+
+  input.addEventListener('blur', () => {
+    if (activeInputId !== null) {
+      closeKbBar(true);
+    }
+  });
+
+  if (paste) {
+    const keepFocus = (ev) => ev.preventDefault();
+    paste.addEventListener('pointerdown', keepFocus);
+    paste.addEventListener('mousedown', keepFocus);
+    paste.addEventListener('click', () => {
+      if (!activeInputId) return;
+      const id = activeInputId;
+      if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+        pushEvent({ kind: 'clipboard_failed' });
+        return;
+      }
+      navigator.clipboard.readText().then(
+        (raw) => {
+          const text = sanitiseSingleLine(String(raw ?? '').trim());
+          if (!text) {
+            pushEvent({ kind: 'clipboard_failed' });
+            return;
+          }
+          if (activeInputId === id) {
+            input.value = text;
+            try { input.focus(); } catch {}
+          }
+          pushEvent({ kind: 'type', id, text });
+        },
+        () => pushEvent({ kind: 'clipboard_failed' }),
+      );
+    });
+  }
+
+  if (done) {
+    const keepFocus = (ev) => ev.preventDefault();
+    done.addEventListener('pointerdown', keepFocus);
+    done.addEventListener('mousedown', keepFocus);
+    done.addEventListener('click', () => closeKbBar(true));
+  }
+}
+
+function wrapBridge() {
+  if (bridgeWrapped) return true;
+  const b = window[bridgeGlobal];
+  if (!b || typeof b.cmd !== 'function' || typeof b.view !== 'function') return false;
+  bridgeWrapped = true;
+
+  const origCmd = b.cmd.bind(b);
+  const origView = b.view.bind(b);
+
+  b.view = () => {
+    const res = origView();
+    if (res && typeof res === 'object') {
+      res.layout = computedLayout;
+      res.safe_area = effectiveSafeArea();
+    }
+    return res;
+  };
+
+  b.cmd = (x) => {
+    if (x && typeof x === 'object' && Object.prototype.hasOwnProperty.call(x, 'safe_area')) {
+      const val = x.safe_area;
+      if (val === null) {
+        safeAreaOverride = null;
+      } else if (val && typeof val === 'object') {
+        safeAreaOverride = {
+          top: clampInset(val.top ?? 0),
+          right: clampInset(val.right ?? 0),
+          bottom: clampInset(val.bottom ?? 0),
+          left: clampInset(val.left ?? 0),
+        };
+      }
+      const next = { ...x, safe_area: effectiveSafeArea() };
+      return origCmd(next);
+    }
+    if (x && typeof x === 'object' && Object.prototype.hasOwnProperty.call(x, 'layout')) {
+      const val = x.layout;
+      if (val !== 'compact_touch' && val !== 'desktop' && val !== null) {
+        return { error: `unknown layout ${JSON.stringify(val)}` };
+      }
+      layoutOverride = val;
+      computedLayout = detectLayoutNow();
+      if (onLayoutCmd) onLayoutCmd(computedLayout);
+      const rest = { ...x };
+      delete rest.layout;
+      if (Object.keys(rest).length === 0) {
+        return true;
+      }
+      const out = origCmd(rest);
+      if (onLayoutCmd) onLayoutCmd(computedLayout);
+      return out;
+    }
+    const out = origCmd(x);
+    if (x && typeof x === 'object' && (Object.prototype.hasOwnProperty.call(x, 'reset') || Object.prototype.hasOwnProperty.call(x, 'reload'))) {
+      const rl = x.reset && typeof x.reset === 'object' ? x.reset.layout : null;
+      if (rl === 'compact_touch' || rl === 'desktop') {
+        layoutOverride = rl;
+        computedLayout = rl;
+      } else {
+        computedLayout = detectLayoutNow();
+      }
+      if (onLayoutCmd) onLayoutCmd(computedLayout);
+    }
+    return out;
+  };
+
+  return true;
+}
+
+export function shell_init(globalName, layoutCb) {
+  if (initialized) return;
+  initialized = true;
+  bridgeGlobal = globalName || '__brimstroke_ui';
+  onLayoutCmd = layoutCb;
+  layoutOverride = parseQueryLayout();
+  measureSafeArea();
+  computedLayout = detectLayoutNow();
+
+  const onEnvChange = () => {
+    measureSafeArea();
+    positionKbBar();
+  };
+  window.addEventListener('resize', onEnvChange);
+  window.addEventListener('orientationchange', onEnvChange);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', onEnvChange);
+    window.visualViewport.addEventListener('scroll', positionKbBar);
+  }
+  if (typeof window.matchMedia === 'function') {
+    coarseMq = window.matchMedia('(pointer: coarse)');
+    if (typeof coarseMq.addEventListener === 'function') {
+      coarseMq.addEventListener('change', onEnvChange);
+    }
+  }
+
+  // Capture-phase touch `pointerup` (+ `touchend` fallback) hit-tests published input rects and
+  // focuses `#brimstroke-kb-input` synchronously inside the user gesture (mobile spec §7.4).
+  window.addEventListener(
+    'pointerup',
+    (ev) => {
+      if (ev.pointerType === 'touch') {
+        handleTouchUp(ev.clientX, ev.clientY, ev.target);
+      }
+    },
+    { capture: true },
+  );
+  window.addEventListener(
+    'touchend',
+    (ev) => {
+      const t = ev.changedTouches && ev.changedTouches[0];
+      if (t) {
+        handleTouchUp(t.clientX, t.clientY, ev.target);
+      }
+    },
+    { capture: true },
+  );
+
+  // Release held touch controls and cancel slingshot when tab blurs or hides (§7.1).
+  window.addEventListener('blur', () => pushEvent({ kind: 'window_blur' }));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') {
+      pushEvent({ kind: 'window_blur' });
+    }
+  });
+
+  installKbBarListeners();
+  wrapBridge();
+}
+
+export function shell_try_wrap_bridge() {
+  return wrapBridge();
+}
+
+export function shell_env_json() {
+  measureSafeArea();
+  const { bar } = kbElements();
+  return JSON.stringify({
+    coarse: isCoarsePointer(),
+    vw: window.innerWidth || 0,
+    vh: window.innerHeight || 0,
+    layout_override: layoutOverride,
+    safe_area: effectiveSafeArea(),
+    kb_open: !!(bar && bar.dataset.open === '1'),
+  });
+}
+
+export function shell_set_computed_layout(layout) {
+  computedLayout = layout;
+}
+
+export function shell_publish_targets(json) {
+  try {
+    const parsed = JSON.parse(json);
+    targets = {
+      inputs: Array.isArray(parsed.inputs) ? parsed.inputs : [],
+      share: parsed.share || null,
+      winW: Number(parsed.win_w) || 0,
+      winH: Number(parsed.win_h) || 0,
+    };
+  } catch {}
+}
+
+export function shell_close_kb_bar() {
+  closeKbBar(false);
+}
+
+export function shell_kb_open() {
+  const { bar } = kbElements();
+  return !!(bar && bar.dataset.open === '1');
+}
+
+export function shell_drain_events() {
+  if (queue.length === 0) return '[]';
+  const out = queue.splice(0, queue.length);
+  return JSON.stringify(out);
+}
+
+export function shell_share_room_link(code, url) {
+  // Skip duplicate share if `pointerup` already opened the native share sheet synchronously.
+  if (performance.now() - lastShareMs < 350) return;
+  invokeWebShare(code, url);
+}

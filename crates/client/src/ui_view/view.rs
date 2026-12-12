@@ -4060,11 +4060,15 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         },
                     ));
                 }
-                if compact && matches!(modal.as_str(), "modal.p2p_host" | "modal.p2p_join") {
+                if matches!(
+                    modal.as_str(),
+                    "modal.lobby_create" | "modal.p2p_host" | "modal.p2p_join"
+                ) && let Some(warning) = crate::lifecycle::p2p_compact_warning(ctx.layout)
+                {
                     panel.spawn((
-                        Text::new("P2P (Advanced): switching apps can pause mobile hosts — Relay recommended."),
+                        Text::new(warning),
                         t.body_font_px(10.0),
-                        TextColor(t.amber.with_alpha(0.85)),
+                        TextColor(t.amber.with_alpha(0.88)),
                         Node {
                             max_width: Val::Percent(100.0),
                             flex_shrink: 0.0,
@@ -4081,8 +4085,8 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         continue;
                     };
                     let compact_body = compact && name == "body";
-                    let wrap_row_body = compact_body
-                        && matches!(modal.as_str(), "modal.pause" | "modal.settings");
+                    let wrap_row_body =
+                        compact_body && matches!(modal.as_str(), "modal.pause" | "modal.settings");
                     let mut sec = panel.spawn(Node {
                         flex_direction: if wrap_row_body {
                             FlexDirection::Row
@@ -4163,16 +4167,18 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                                             flex_direction: FlexDirection::Column,
                                             ..default()
                                         })
-                                        .with_children(|c| widget(c, ctx, id, n, Some(LAYER_MODAL)));
+                                        .with_children(
+                                            |c| widget(c, ctx, id, n, Some(LAYER_MODAL)),
+                                        );
                                         row.spawn(Node {
                                             flex_grow: 1.0,
                                             flex_basis: Val::Px(0.0),
                                             flex_direction: FlexDirection::Column,
                                             ..default()
                                         })
-                                        .with_children(|c| {
-                                            widget(c, ctx, nid, nn, Some(LAYER_MODAL))
-                                        });
+                                        .with_children(
+                                            |c| widget(c, ctx, nid, nn, Some(LAYER_MODAL)),
+                                        );
                                     });
                                     skip_next = true;
                                     continue;
@@ -4204,9 +4210,11 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                                             min_width: Val::Px(120.0),
                                             ..default()
                                         })
-                                        .with_children(|left| {
-                                            widget(left, ctx, id, n, Some(LAYER_MODAL));
-                                        });
+                                        .with_children(
+                                            |left| {
+                                                widget(left, ctx, id, n, Some(LAYER_MODAL));
+                                            },
+                                        );
                                         for (pid, pn) in paired_found {
                                             widget(row, ctx, pid, pn, Some(LAYER_MODAL));
                                         }

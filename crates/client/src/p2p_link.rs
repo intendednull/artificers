@@ -33,9 +33,30 @@ const MAX_HOST_EVENTS: usize = 64;
 /// Extracts the `p2p=<value>` parameter from a URL fragment (`#p2p=...`) or query (`?p2p=...`).
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn extract_p2p_param(s: &str) -> Option<String> {
+    extract_url_param(s, "p2p")
+}
+
+/// Extracts the `room=<CODE>` parameter from a URL query (`?room=...`) or fragment (`#room=...`)
+/// for 1-tap relay room deep-links (mobile spec §2.3).
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn extract_room_param(s: &str) -> Option<String> {
+    let raw = extract_url_param(s, "room")?;
+    let code: String = raw
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .take(16)
+        .collect();
+    (!code.is_empty()).then_some(code)
+}
+
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+fn extract_url_param(s: &str, key: &str) -> Option<String> {
     let body = s.trim_start_matches(['#', '?']);
     for kv in body.split('&') {
-        if let Some(v) = kv.strip_prefix("p2p=") {
+        if let Some((k, v)) = kv.split_once('=')
+            && k == key
+        {
             let v = v.trim();
             if !v.is_empty() {
                 return Some(v.to_owned());
@@ -59,7 +80,10 @@ mod web {
 
     use crate::relay_link::AnyTransport;
 
-    use super::{GATHER_TIMEOUT_MS, HOST_PUMP_INTERVAL_MS, MAX_HOST_EVENTS, extract_p2p_param};
+    use super::{
+        GATHER_TIMEOUT_MS, HOST_PUMP_INTERVAL_MS, MAX_HOST_EVENTS, extract_p2p_param,
+        extract_room_param,
+    };
 
     /// Cryptographic entropy from `window.crypto.getRandomValues` (tech §4.3, handoff i2b).
     pub fn crypto_entropy() -> Box<dyn FnMut() -> [u8; 16]> {
@@ -89,6 +113,17 @@ mod web {
         }
     }
 
+    /// Formats a relay room deep-link as `{origin}/?room={code}` (mobile spec §2.3).
+    pub fn room_link(code: &str) -> String {
+        match web_sys::window()
+            .and_then(|w| w.location().origin().ok())
+            .filter(|o| !o.is_empty() && o != "null")
+        {
+            Some(origin) => format!("{origin}/?room={code}"),
+            None => format!("?room={code}"),
+        }
+    }
+
     /// Reads an invite code from `#p2p=...` or `?p2p=...` on the current page URL, if present.
     pub fn url_p2p_invite() -> Option<String> {
         let loc = web_sys::window()?.location();
@@ -99,6 +134,22 @@ mod web {
         }
         if let Ok(search) = loc.search()
             && let Some(v) = extract_p2p_param(&search)
+        {
+            return Some(v);
+        }
+        None
+    }
+
+    /// Reads a relay room code from `?room=...` or `#room=...` on the current page URL, if present.
+    pub fn url_room_code() -> Option<String> {
+        let loc = web_sys::window()?.location();
+        if let Ok(search) = loc.search()
+            && let Some(v) = extract_room_param(&search)
+        {
+            return Some(v);
+        }
+        if let Ok(hash) = loc.hash()
+            && let Some(v) = extract_room_param(&hash)
         {
             return Some(v);
         }
@@ -304,7 +355,9 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{GuestHandshake, GuestPoll, HostHandle, invite_link, url_p2p_invite};
+pub use web::{
+    GuestHandshake, GuestPoll, HostHandle, invite_link, room_link, url_p2p_invite, url_room_code,
+};
 
 #[cfg(test)]
 mod tests {
@@ -323,5 +376,19 @@ mod tests {
         assert_eq!(extract_p2p_param("#other=1"), None);
         assert_eq!(extract_p2p_param("#p2p="), None);
         assert_eq!(extract_p2p_param(""), None);
+    }
+
+    #[test]
+    fn extracts_room_code_from_query_or_hash() {
+        assert_eq!(
+            extract_room_param("?room=TEST99&layout=compact_touch").as_deref(),
+            Some("TEST99")
+        );
+        assert_eq!(
+            extract_room_param("#room=abc234").as_deref(),
+            Some("ABC234")
+        );
+        assert_eq!(extract_room_param("?room="), None);
+        assert_eq!(extract_room_param("?p2p=bsp1-invite-1"), None);
     }
 }

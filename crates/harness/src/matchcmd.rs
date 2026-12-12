@@ -495,20 +495,25 @@ fn options(
         agent::wizard_label(me.id),
         me.hover
     );
-    for w in &obs.wands {
-        let state = if w.ready {
+    let cd_state = |ready: bool, cd: u8, used: bool| -> String {
+        if ready {
             "READY".to_string()
-        } else if w.cd > 0 {
-            format!("on cooldown {} more turn(s)", w.cd)
+        } else if cd > 0 {
+            format!("{cd} turn{} left", if cd == 1 { "" } else { "s" })
+        } else if used {
+            "used this turn".to_string()
         } else {
-            "not ready".into()
-        };
+            "not ready".to_string()
+        }
+    };
+    for w in &obs.wands {
+        let state = cd_state(w.ready, w.cd, false);
         if matches!(detail, Detail::Brief) {
             // Brief: the ballistics are already in the JSON `wands` above; keep this line short so
             // the brief printout stays within its token target (tech §5.2).
             let _ = writeln!(
                 s,
-                "  wand {}: {}, cd {}, {state}",
+                "  wand {}: {}, cooldown {} · {state}",
                 w.slot,
                 w.modules.join(" + "),
                 w.cooldown
@@ -518,7 +523,7 @@ fn options(
         if let Some(how) = &w.instant {
             let _ = writeln!(
                 s,
-                "  wand {}: {} ({}), cooldown {}, {state}; instant: {how}",
+                "  wand {}: {} ({}), cooldown {} · {state}; instant: {how}",
                 w.slot,
                 w.modules.join(" + "),
                 w.delivery,
@@ -528,7 +533,7 @@ fn options(
         }
         let _ = writeln!(
             s,
-            "  wand {}: {} ({}), cooldown {}, {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
+            "  wand {}: {} ({}), cooldown {} · {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
             w.slot,
             w.modules.join(" + "),
             w.delivery,
@@ -542,17 +547,17 @@ fn options(
         );
     }
     if let Some(sw) = &obs.swift {
-        let sw_state = if sw.ready {
-            "READY".to_string()
-        } else {
-            format!("cd {} left", sw.cd)
-        };
+        let sw_state = cd_state(sw.ready, sw.cd, sim.turn().swift_used);
         if matches!(detail, Detail::Brief) {
-            let _ = writeln!(s, "  swift: {}, cd {}, {sw_state}", sw.name, sw.cooldown);
+            let _ = writeln!(
+                s,
+                "  swift: {}, cooldown {} · {sw_state}",
+                sw.name, sw.cooldown
+            );
         } else {
             let _ = writeln!(
                 s,
-                "  swift (once a turn, does not end it): {}, cooldown {}, {sw_state}",
+                "  swift (once a turn, does not end it): {}, cooldown {} · {sw_state}",
                 sw.name, sw.cooldown
             );
         }
@@ -580,7 +585,7 @@ fn options(
         .min();
     let wand = obs.wands.iter().find(|w| w.ready).map(|w| w.slot);
     match (obs.your_turn, foe, wand) {
-        (true, Some((_, bearing, id)), Some(wand)) => {
+        (true, Some((_, bearing, id)), Some(wand)) if detail != Detail::Brief => {
             let aim = example_aim(bearing);
             let plan = format!(
                 "{{\"steps\":[{{\"cast\":{{\"wand\":{wand},\"aim_deg\":{aim},\"power\":0.7,\
@@ -601,6 +606,7 @@ fn options(
                 );
             }
         }
+        (true, Some(_), Some(_)) => {}
         (true, _, None) => {
             if file_driver {
                 s.push_str(
@@ -860,17 +866,63 @@ fn preview_text(
         }
         None if p.instant => s.push_str("  the ray hits nothing within its range\n"),
         None => {
-            let _ = writeln!(
-                s,
-                "  no impact within {ticks} ticks ({:.1} s); the shot flies on from the last \
-                 point{}",
-                f64::from(ticks) / 60.0,
-                if ticks < agent::action::LONG_PREVIEW_TICKS {
-                    " (--ticks up to 180 looks further)"
-                } else {
-                    ""
+            let root_trig = wand_root_trigger(sim, &live.info, &me, wand);
+            let ended_early = p.path.len() < usize::from(ticks)
+                || (root_trig.is_some() && p.path.len() == usize::from(ticks) && {
+                    let mut probe = sim::ShotPreview::default();
+                    sim.preview_shot(
+                        me.id,
+                        wand,
+                        agent::angle_from_decideg(aim_dd),
+                        power.max(1),
+                        ticks.saturating_add(1),
+                        &mut probe,
+                    )
+                    .is_ok()
+                        && probe.impact.is_none()
+                        && probe.path.len() == p.path.len()
+                });
+            if ended_early && let Some(end) = p.path.last() {
+                let n = p.path.len();
+                match root_trig {
+                    Some((sim::tables::TriggerKind::Apex, payload)) => {
+                        let extra = payload
+                            .map_or(String::new(), |pl| format!(" (triggers {pl} downward)"));
+                        let _ = writeln!(
+                            s,
+                            "  airburst after {n} ticks at [{}, {}]{extra}",
+                            end.x, end.y
+                        );
+                    }
+                    Some((sim::tables::TriggerKind::Timer { .. }, payload)) => {
+                        let extra = payload.map_or(String::new(), |pl| format!(" (triggers {pl})"));
+                        let _ = writeln!(
+                            s,
+                            "  timed fuse fires after {n} ticks at [{}, {}]{extra}",
+                            end.x, end.y
+                        );
+                    }
+                    _ => {
+                        let _ = writeln!(
+                            s,
+                            "  shot expired after {n} ticks at [{}, {}]",
+                            end.x, end.y
+                        );
+                    }
                 }
-            );
+            } else {
+                let _ = writeln!(
+                    s,
+                    "  no impact within {ticks} ticks ({:.1} s); the shot flies on from the last \
+                     point{}",
+                    f64::from(ticks) / 60.0,
+                    if ticks < agent::action::LONG_PREVIEW_TICKS {
+                        " (--ticks up to 180 looks further)"
+                    } else {
+                        ""
+                    }
+                );
+            }
         }
     }
     if let Some(why) = agent::action::self_blast(sim, &live.info, me.id, wand, aim_dd, power) {
@@ -902,6 +954,44 @@ fn preview_text(
         }
     }
     s
+}
+
+/// The trigger (and next delivery label, if any) on the root cast of `wand`, for previewing
+/// mid-air trigger ends like Airburst and Timed Fuse (Q4-3).
+fn wand_root_trigger(
+    sim: &sim::Sim,
+    info: &agent::MatchInfo,
+    me: &WizardView,
+    wand: u8,
+) -> Option<(sim::tables::TriggerKind, Option<String>)> {
+    let t = sim.tables();
+    let book = me
+        .seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&t.default_spellbook);
+    let slots = &book.wands.get(usize::from(wand))?.0;
+    let mut seen_delivery = false;
+    let mut trigger = None;
+    for r in slots {
+        let m = t.modules.get(usize::from(r.module))?;
+        match m.kind {
+            sim::tables::ModuleKind::Delivery(_) if !seen_delivery => seen_delivery = true,
+            sim::tables::ModuleKind::Trigger(k) if seen_delivery && trigger.is_none() => {
+                trigger = Some(k);
+            }
+            sim::tables::ModuleKind::Delivery(_) if trigger.is_some() => {
+                let payload = match r.material {
+                    Some(mat) => {
+                        format!("{}[{}]", m.id, t.mat(mat).map_or("?", |p| p.name.as_str()))
+                    }
+                    None => m.id.clone(),
+                };
+                return Some((trigger?, Some(payload)));
+            }
+            _ => {}
+        }
+    }
+    trigger.map(|k| (k, None))
 }
 
 /// Checks what happens if an airborne wizard stops hovering at the end of its moves (QA3 R1):

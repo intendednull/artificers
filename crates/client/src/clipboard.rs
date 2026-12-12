@@ -161,6 +161,13 @@ mod web {
         (ctrl || meta) && !alt && code == "KeyV"
     }
 
+    fn is_in_kb_bar(ev: &web_sys::Event) -> bool {
+        ev.target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|el| el.closest("#brimstroke-kb-bar").ok().flatten())
+            .is_some()
+    }
+
     pub fn install_listeners() {
         let already = LISTENERS_INSTALLED.with(|f| {
             let prev = *f.borrow();
@@ -175,7 +182,12 @@ mod web {
         };
 
         // 1. Native DOM `paste` event: works in all browsers without `clipboard-read` permission.
+        //    Ignore events targeting `#brimstroke-kb-bar` so the virtual keyboard `<input>` owns
+        //    its own native paste without double-pasting (mobile spec §7.4).
         let on_paste = Closure::<dyn FnMut(web_sys::Event)>::new(|ev: web_sys::Event| {
+            if is_in_kb_bar(&ev) {
+                return;
+            }
             let focused = crate::ui_view::core::with(|c| c.focus.is_some());
             if !focused {
                 return;
@@ -205,7 +217,7 @@ mod web {
         //    event. If no native `paste` event follows (e.g. synthetic CDP key events on canvas),
         //    fall back to `navigator.clipboard.readText()`.
         let on_keydown = Closure::<dyn FnMut(web_sys::Event)>::new(|ev: web_sys::Event| {
-            if !is_paste_shortcut(&ev) {
+            if is_in_kb_bar(&ev) || !is_paste_shortcut(&ev) {
                 return;
             }
             let focused = crate::ui_view::core::with(|c| c.focus.is_some());
