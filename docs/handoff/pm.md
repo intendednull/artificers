@@ -183,6 +183,9 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   Brief them with an explicit foreground loop: `while [ "$(cut -d' ' -f1 /proc/loadavg | cut -d. -f1)" -ge 12 ]; do
   sleep 30; done`, and re-prompt any that stop.
 
+- **Default is local execution** (operator, 2026-12-12): builds, tests, merge gates and walks run on this machine,
+  `nice`d, keeping the 1-minute load under ~12. Fly hosts only when the operator asks for the machine; afterwards
+  verify `fly-dispatch ls` and `fly-dispatch compute ls` show 0 of our hosts.
 - **Remote gates when the operator needs the machine:** `fly-dispatch compute run` hosts keep the Nix store on a
   small root filesystem, so the full dev shell fails with "No space left" even with `disk=`. Use an agent host via
   `fdx` instead (store on the volume): `FDX_FLY_DISPATCH=<newer fly-dispatch bin> fdx up NAME --needs disk=120G`,
