@@ -8,11 +8,17 @@ Owner of this file: Fable, except §6, which is Neon's (`ae3cb452`) to fill in.
 Operator decisions (via the Concierge and the lead, 2026-12-12):
 
 1. **Phase A (`Prof-1`) then Phase C (`Prof-2`).** Real browser persistence and a portable
-   `.brimstroke` profile file first; then optional cloud save on Tigris with an anonymous sync key.
+   `.runebreak` profile file first; then optional cloud save on Tigris with an anonymous sync key.
    No database. No OAuth or passkeys now.
 2. **No browser-side encryption.** Profiles are stored as plaintext. Profiles hold no personal data
    beyond a display name.
-3. **Domain stays `brimstroke.fly.dev`.**
+3. **Title and domain: Runebreak, `runebreak.fly.dev`** (operator, 2026-12-12; this supersedes
+   "the domain stays `brimstroke.fly.dev`"). Browser storage belongs to the origin, so a profile
+   saved on the old origin would be invisible on the new one. Therefore **`Prof-1` deploys only on
+   the new origin**, after the `runebreak` app is live and the old origin redirects to it keeping
+   path and query (a fragment such as `#share=` or `#sync=` survives a redirect). Every name in
+   this spec that derives from the title uses the Runebreak form; the full table is in
+   `docs/handoff/artificer-spec.md` §12.
 4. **Progression is honor-system.** All gameplay is unlocked from the first tick. Grimoire Feats and
    lifetime stats live in the profile and are identical for guests and synced players. Editing the
    file to unlock things is allowed.
@@ -76,16 +82,16 @@ gallery and may not depend on `ui`.
 - **Unit `Codec-1`** (PM: after SB-0..SB-3, beside `Prof-1`'s pure half, before its storage half)
   makes the switch. The model saves and loads the `content` forms. Share-code text for skins and
   maps becomes the same `<prefix>.<hex>` wrapper over the canonical bytes that spellbooks use,
-  with a new prefix (`bss2`, `bsl2`), so an old code is refused with a clear message. The PNG
+  with a new prefix (`rbs2`, `rbl1`), so an old code is refused with a clear message. The PNG
   skin cartridge follows the new model (a foreign colour snaps to the nearest palette entry or
   takes a free custom slot). Tech §3.6 is corrected to match. **If the unit changes the bytes of
   any blob that travels in a room (the skin blob does), it bumps `PROTO_VERSION`,** so a stale tab
   is refused at `Hello` instead of failing to decode another player's skin.
 
 **Never in a profile, the file or the cloud object:** the sync key, the relay seat token
-(`brimstroke.seat.v1`), device-local settings (§2.4), replays.
+(`runebreak.seat.v1`), device-local settings (§2.4), replays.
 
-## 2. The `.brimstroke` format (version 1)
+## 2. The `.runebreak` format (version 1)
 
 ### 2.1 Container
 
@@ -93,7 +99,7 @@ All integers little-endian.
 
 | Offset | Size | Field |
 | :--- | :--- | :--- |
-| 0 | 4 | magic `BSPF` |
+| 0 | 4 | magic `RBPF` |
 | 4 | 2 | `format: u16` = 1 |
 | 6 | 2 | `flags: u16`: bit 0 = `BUNDLE` (a share bundle, §10.1); all other bits 0. A reader accepts 0 or 1 and rejects any other value |
 | 8 | 4 | `body_len: u32` |
@@ -170,7 +176,7 @@ entries it does not know and writes them back unchanged. Anything else (a new st
 
 - **`SyncedSettings`** (in the profile): `master`, `sfx`, `ambience`, `muted`, `colorblind`,
   `outline`, `reduced_flash`.
-- **`DeviceSettings`** (browser storage key `brimstroke.device.v1`, never in a profile): `bloom`,
+- **`DeviceSettings`** (browser storage key `runebreak.device.v1`, never in a profile): `bloom`,
   `rain`, `film_grain`, `shake`, `scale`, plus the mobile quality tier, pixel-scale cap and layout
   override.
 
@@ -310,7 +316,7 @@ Today the client builds its shell on `MemStorage`; creations are lost on reload.
   plus `DeviceSettings`, `skin` ↔ the skin item named by field 5, `book.N` ↔ the spellbook item with
   `slot: Some(N)`, `map.N` ↔ the map item with `slot: Some(N)`. The model keeps working unchanged
   until Neon's UI in §6 lands.
-- **Store:** IndexedDB, database `brimstroke`, object store `kv`, keys `profile.v1` (the encoded
+- **Store:** IndexedDB, database `runebreak`, object store `kv`, keys `profile.v1` (the encoded
   profile as bytes) and `profile.rev` (a counter). One small JS module does the reads and writes
   and holds no state of its own, like `audio.js`.
 - **Load before input.** The read is asynchronous. The view accepts no input until it has
@@ -328,11 +334,11 @@ Today the client builds its shell on `MemStorage`; creations are lost on reload.
   (stated from memory; verify on a device), which is why Settings → Profile offers a backup.
 - Native and tests: `MemStorage` stays; add a file-backed store for `sp` if useful.
 - Storage keys in use after this phase: IndexedDB `profile.v1`, `profile.rev`; `localStorage`
-  `brimstroke.seat.v1` (existing), `brimstroke.device.v1`, and in Phase C `brimstroke.sync.v1`.
+  `runebreak.seat.v1` (existing), `runebreak.device.v1`, and in Phase C `runebreak.sync.v1`.
 
 ### 5.2 Export and import
 
-- **Export** encodes the profile and offers it as `brimstroke-<display name>-<yyyy-mm-dd>.brimstroke`.
+- **Export** encodes the profile and offers it as `runebreak-<display name>-<yyyy-mm-dd>.runebreak`.
   Where `navigator.canShare({files})` is true (phones), use `navigator.share` so the player can
   save to Files or send it to themselves; otherwise an `<a download>` click. An over-quota profile
   cannot be exported whole (§4).
@@ -434,10 +440,10 @@ names stay crisp). Earned epitaph presets appear as one-tap chips in Pixel Wardr
 - Summary and feats: `readout.profile.summary` (e.g. "3 Spellbooks · 2 Maps · 1 Wardrobe · 4/10
   Feats · Best Turn 64 dmg") and `list.profile.feats` (scrollable; name, one-line description,
   earned brass check or muted lock; no hover tooltips).
-- File: `btn.profile.export` ("Export Profile (.brimstroke)") → `toast.profile.exported` ("Profile
+- File: `btn.profile.export` ("Export Profile (.runebreak)") → `toast.profile.exported` ("Profile
   exported"); `btn.profile.import` ("Import Profile") opens the file picker, validates, and opens
   `modal.profile_import`; on failure `err.profile.import_invalid` ("Could not read profile file —
-  check that it is a valid .brimstroke export.").
+  check that it is a valid .runebreak export.").
 - `modal.profile_import`: `readout.profile_import.summary` ("Found 2 Spellbooks, 1 Map, 1 Wardrobe,
   4 Feats (from Morgana)"); `btn.profile_import.merge` ("Merge (Recommended)", the brass primary
   button); `btn.profile_import.replace` ("Replace All", muted crimson, two-tap confirm "Replace
@@ -493,13 +499,13 @@ Where Neon's block and the rest of this spec differ, this is what holds:
 1. **Display name is 1–16 characters, not 20.** It is the default lobby seat name, and the room
    rejects names over 16 (`proto` `valid_name`). Raising it means changing the room rule on the
    relay and every client together; ask the PM if 20 matters.
-2. **The file picker accepts `.brimstroke` only, and sets no filter on iOS** (§5.2). The format is
+2. **The file picker accepts `.runebreak` only, and sets no filter on iOS** (§5.2). The format is
    binary; there is no `.json` form.
 3. **Import "Merge" follows §4:** creations that differ are kept as copies, feats union, stats merge
    by kind, and the local display name and title are kept (the file only fills fields never set on
    this device). That is what Neon's button text describes.
 4. **`input.profile_sync.key` reports a masked `value` in `UiSnapshot`** (§7.1): the model holds the
-   real text, the snapshot shows `bsk1-…` with the rest hidden. Same for `readout.profile_sync.link`.
+   real text, the snapshot shows `rbk1-…` with the rest hidden. Same for `readout.profile_sync.link`.
 5. **The prefilled connect panel is the confirmation required by §7.2**, provided nothing happens
    until the player presses Connect and the panel says what Connect does. Suggested line: "This
    device's creations will be merged into that cloud save."
@@ -529,20 +535,20 @@ Where Neon's block and the rest of this spec differ, this is what holds:
 
 ### 7.1 Sync key
 
-- **Form:** 20 random bytes (160 bits) from `crypto.getRandomValues`, written as `bsk1-` followed by
+- **Form:** 20 random bytes (160 bits) from `crypto.getRandomValues`, written as `rbk1-` followed by
   32 Crockford base32 characters. Decoding is case-insensitive, maps `I`/`L` to `1` and `O` to `0`,
   and ignores hyphens and spaces; exactly 32 symbols must remain.
 - **It is a bearer secret:** whoever has it can read, replace and delete that cloud profile. There
   is no recovery if it is lost on every device; the exported file is the backstop. The UI must say
   both things.
-- **On the wire:** only ever in the request header `Authorization: Bearer bsk1-…`, over HTTPS.
+- **On the wire:** only ever in the request header `Authorization: Bearer rbk1-…`, over HTTPS.
   **Never** in a path, a query string, a request or response body, a log line, an error message or
   an analytics event.
 - **On the server:** the relay computes
-  `object_id = hex(SHA-256("brimstroke-profile-v1" ‖ 0x00 ‖ key_bytes))` and uses the object
+  `object_id = hex(SHA-256("runebreak-profile-v1" ‖ 0x00 ‖ key_bytes))` and uses the object
   `profiles/v1/<object_id>`. It stores nothing else and keeps no table of keys. The bucket therefore
   holds hashes of keys, not keys: someone who can list the bucket cannot write to any profile.
-- **On the device:** `localStorage` key `brimstroke.sync.v1` holds the key, the last `ETag` and the
+- **On the device:** `localStorage` key `runebreak.sync.v1` holds the key, the last `ETag` and the
   merge base. It is device-local and is never exported.
 - **Never in a snapshot:** `UiSnapshot`, `view_state` and screenshots taken by walkers must not
   contain a real key. The Link a device node reports a masked value; the QR is drawn by the view
@@ -552,7 +558,7 @@ Where Neon's block and the rest of this spec differ, this is what holds:
 
 ### 7.2 Link a device
 
-- The first device shows a QR code and a copyable link `https://<origin>/#sync=bsk1-…`. The key is
+- The first device shows a QR code and a copyable link `https://<origin>/#sync=rbk1-…`. The key is
   in the **fragment**, which browsers do not send to servers and do not put in `Referer`.
 - The QR is generated locally. No third-party QR service or script.
 - On load, a client that finds `#sync=` removes it from the address bar at once
@@ -686,7 +692,7 @@ module if `fetch` is done there); sync state and status in `crates/ui/src/profil
 §6.8. Tests: the API against `MemStore` for every row of §7.3 and §7.6; a concurrency test (two
 `PUT`s, one `If-Match`, exactly one wins); a two-client convergence test (two profiles edited
 offline, both sync, both end with identical bytes and every creation present); a log-capture test
-asserting no `bsk1-` and no `Authorization` value ever appears in relay output; a browser e2e for
+asserting no `rbk1-` and no `Authorization` value ever appears in relay output; a browser e2e for
 Turn on → Link a device → edit on both → converge.
 
 ### 7.8 Privacy notice (text for Neon to place and polish)
@@ -801,7 +807,7 @@ pub fn import_bundle(local: &Profile, bundle: &[Item], now_ms: u64,
 | :--- | :--- | :--- |
 | Inline | the whole link is at most 2 000 characters (about 1.4 KB of compressed bundle) | `https://<origin>/#share=<base64url(deflate(bundle))>`, unpadded |
 | Short | larger, and the share API is available | `https://<origin>/#s=<id>`, `id` = 26 Crockford base32 characters |
-| File | larger, and there is no share API (before `Prof-2`, offline, P2P-only, or 429/503/507) | the bundle as a `.brimstroke` file through `navigator.share({files})` or a download, behind the same button |
+| File | larger, and there is no share API (before `Prof-2`, offline, P2P-only, or 429/503/507) | the bundle as a `.runebreak` file through `navigator.share({files})` or a download, behind the same button |
 
 - An inline link holds one spellbook (about 300 characters), one skin (about 700) or roughly ten
   spellbooks. Maps are 3–25 KB and always take the short or file route.
@@ -893,7 +899,7 @@ ShelfFail { hash: BlobHash }
 - **A preview is a fetch.** The catalog carries no thumbnails; the client fetches an item when it
   is selected and renders it.
 - **Settings:** three toggles (spellbooks, Artificers, maps), **device-local**
-  (`brimstroke.device.v1`, §2.4) and off by default. An opt-in to show one's library must not
+  (`runebreak.device.v1`, §2.4) and off by default. An opt-in to show one's library must not
   switch itself on for another device through sync. The catalog shows item names to everyone in
   the room, spectators included, and the toggle copy must say so.
 
@@ -937,7 +943,7 @@ across sources uses the duplicate rule of §4. Neon's `modal.library_browser` an
 
 - **Whole-library share:** `btn.profile.share_all` reads **Share All Creations**, with the subcopy
   "Spellbooks, Artificers & Maps — no settings or sync key". It stays distinct from
-  **Export Profile (.brimstroke)**, the full backup of §5.2.
+  **Export Profile (.runebreak)**, the full backup of §5.2.
 - **Skipped items:** `readout.share_import.skipped` in `modal.share_import`, shown only when
   something was skipped: "N already in your library (skipped).", "M invalid item(s) skipped
   (names).", or both in one line.

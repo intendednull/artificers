@@ -12,12 +12,16 @@ Operator (via the Concierge and the lead, 2026-12-12):
    Spellforge).
 2. **Five standard spell slots and two Ultimate slots** (was four wands), plus the Swift utility.
 3. **Ultimate slots get improved modifiers and exclusive effects** that standard slots cannot use.
-4. **This lands before `Prof-1`**, so saved spellbooks and `.brimstroke` files are born 5+2.
+4. **This lands before `Prof-1`**, so saved spellbooks and `.runebreak` files are born 5+2.
+
+5. **The title is Runebreak** (`runebreak.fly.dev`). The rename from Brimstroke lands with
+   SB-0..SB-3; the names are in §12.
 
 Settled between Fable, Neon and the PM:
 
 - Neon's numbers (§2) are final. Cooldowns and costs are tuned for AGENTS rule 12.
-- Old `bsb1.` share codes are refused with a message. There is no converter (lead).
+- Old `bsb1.` share codes, and every other `bs*` code, are refused with a message. There is no
+  converter (lead).
 - `UiQaId`s are renamed with no aliases, and the `forge` namespace becomes `craft` (PM).
 
 What has to be frozen before `Prof-1` is only the **shape**: 5+2 slots, one versioned spellbook
@@ -159,7 +163,7 @@ pub fn spellbook_bytes(book: &Spellbook) -> Vec<u8>;
 pub fn spellbook_from_bytes(bytes: &[u8], tables: &Tables) -> Result<Spellbook, SpellbookCodeError>;
 ```
 
-- **Share code:** `bsb2.` + lowercase hex of those bytes (about 150 characters), parsed as today
+- **Share code:** `rbb2.` + lowercase hex of those bytes (about 150 characters), parsed as today
   (whitespace ignored, hex case-insensitive). A `bsb1.` code returns `err.import.old_spellbook`.
   The unused base64 spellbook functions are deleted, and tech §3.6 is corrected to match.
 - **Everything stored uses the same bytes:** a profile `Item` of kind Spellbook (profiles-spec §1),
@@ -225,8 +229,9 @@ pub fn spellbook_from_bytes(bytes: &[u8], tables: &Tables) -> Result<Spellbook, 
 - **Spellcraft (Neon):** an `Ultimate` filter chip; `ultimate_only` modules carry a gold border
   and `ULT` badge, and are dimmed with "Ultimate slots (U1/U2) only" while a standard slot is
   selected. The module rail stays five cells wide for every slot.
-- **Wardrobe:** the `wand` layer is labelled **Focus** and its identifiers are renamed. The skin
-  bytes do not change, so stored skins and skin share codes stay valid.
+- **Wardrobe:** the `wand` layer is labelled **Focus** and its identifiers are renamed. This
+  rename changes no skin bytes. (The skin byte form changes separately, in unit `Codec-1`:
+  profiles-spec §1.)
 
 ## 8. Rename, in two passes
 
@@ -265,7 +270,7 @@ Then `content/frozen_ids.ron` (the contract commit of `Prof-1`'s pure part), the
 - `sp replay verify` passes on the re-recorded corpus; a headless Tactical vs Tactical match per
   starter book pair completes with every invariant holding and at least one Ultimate cast per seat.
 - Each starter book validates with the totals of §3, and its Ultimates open on cooldown 1.
-- A `bsb2.` code round-trips; a `bsb1.` code and a code with an `ultimate_only` module in a
+- A `rbb2.` code round-trips; a `bsb1.` code and a code with an `ultimate_only` module in a
   standard slot are refused with their ids.
 - Desktop and `CompactTouch` suites pass with the new ids, and no id containing `wand`, `wizard`
   or `forge` remains in the registry.
@@ -276,3 +281,31 @@ Then `content/frozen_ids.ron` (the contract commit of `Prof-1`'s pure part), the
 - Bot timing and the seven-row observation size are projected from four-slot measurements.
 - The three content points listed under the module table in §3.
 - Peak body count for the worst legal Ultimate. The random-book test measures it.
+
+## 12. Runebreak names
+
+Operator, 2026-12-12: the title is **Runebreak**. One rule: a name that reaches a player's disk,
+clipboard or a stored object is fixed before it first persists and never changes afterwards.
+Crate, folder and repo-internal names stay title-neutral, as do `SIM_VERSION`, `PROTO_VERSION`,
+replays (`.sprp`), the handoff header (`SPHO`) and the skin PNG chunk (`spSk`).
+
+| Thing | Name | Fixed before |
+| :--- | :--- | :--- |
+| Spellbook share code | `rbb2.` + hex (digit = `SPELLBOOK_FORMAT`) | SB-1 |
+| Skin share code | `rbs2.` + hex (digit = `SKIN_FORMAT`) | `Codec-1` |
+| Map share code | `rbl1.` + hex (digit = `LEVEL_FORMAT`) | `Codec-1` |
+| P2P invite and answer codes | `rbp1-invite-…`, `rbp1-answer-…` | SB-3 (they are ephemeral) |
+| Profile and bundle container magic | `RBPF` | `Prof-1` |
+| Profile and bundle file extension | `.runebreak` | `Prof-1` |
+| Browser storage | `localStorage` keys `runebreak.seat.v1`, `runebreak.device.v1`, `runebreak.sync.v1`; IndexedDB database `runebreak` | `Prof-1` |
+| Sync key prefix | `rbk1-` | `Prof-2` |
+| Cloud object id hash domain | `"runebreak-profile-v1"` | `Prof-2` |
+| Test bridge and DOM ids | `window.__runebreak_ui`, `#runebreak-kb-bar` | Pass B (not player data) |
+
+- **The prefix family** is `rb` + a kind letter + the codec's format number. Every `bs*` code
+  (`bsb1.`, `bss1.`, `bsl1.`, `bsp1-`) is refused with the old-code message; none is converted.
+- **The origin changes with the title.** Browser storage belongs to the origin, so `Prof-1` ships
+  only on `runebreak.fly.dev`, after the old origin redirects (profiles-spec §0, decision 3). The
+  only thing lost at the switch is a stored seat for rejoining a match in progress.
+- These names land in SB-0 (Rust identifiers and constants) and SB-3 (storage keys, bridge, DOM
+  ids, copy).
