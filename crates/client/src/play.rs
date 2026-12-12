@@ -2399,6 +2399,10 @@ mod tests {
             }
         }
         assert_eq!(screen(&c), "screen.lobby_room");
+        assert_eq!(
+            val(&c, "badge.lobby.room_code").as_deref(),
+            Some("P2P GUEST")
+        );
         assert!(
             val(&c, "badge.lobby.transport").is_some_and(|v| v.contains("P2P Fallback")),
             "{:?}",

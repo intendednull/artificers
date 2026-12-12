@@ -12,7 +12,7 @@
 //! - [`invite_link`] / [`url_p2p_invite`]: `{origin}/#p2p={code}` fragment links and auto-fill.
 
 /// Room code for P2P hosted rooms (same `[A-Z0-9]` code as the D1 stub; `badge.lobby.room_code`
-/// displays `P2P HOST` on the host and this code on guests).
+/// displays `P2P HOST` on the host and `P2P GUEST` on guests).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub const P2P_ROOM: &str = "P2PH05";
 

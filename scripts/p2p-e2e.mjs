@@ -183,6 +183,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
 
   // Verify P2P badges and host visibility hint.
   if (val(hs, 'badge.lobby.room_code') !== 'P2P HOST') throw new Error(`host: room code ${val(hs, 'badge.lobby.room_code')}`);
+  if (val(gs, 'badge.lobby.room_code') !== 'P2P GUEST') throw new Error(`guest: room code ${val(gs, 'badge.lobby.room_code')}`);
   if (!/P2P Fallback/.test(val(hs, 'badge.lobby.transport') ?? '')) throw new Error(`host: badge ${val(hs, 'badge.lobby.transport')}`);
   if (!/Keep this tab visible/.test(val(hs, 'screen.lobby_room') ?? '')) throw new Error(`host: visibility hint ${val(hs, 'screen.lobby_room')}`);
   if (!/P2P Fallback/.test(val(gs, 'badge.lobby.transport') ?? '')) throw new Error(`guest: badge ${val(gs, 'badge.lobby.transport')}`);
