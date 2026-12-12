@@ -4,6 +4,19 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **Fly GO from the operator (2026-12-11, via Concierge → lead).** Org `personal`; the Concierge is provisioning
+  the app (`brimstroke` if free, `sjc`) and an app-pinned token under `~/.config/fly-secrets/spellpaint/`. The
+  lead forwards `<app>` and `<token-path>`. **Deploy only when ALL hold:** (1) Integration 2 is fully merged
+  (I2a, I2b phase 2, I2c); (2) full CI, UI walk A–F, real-relay Suite B and Neon's visual sign-off on the
+  online/P2P screens all pass; (3) `scripts/stage-deploy.sh --smoke` is green on the merged build; (4) app and
+  token path have arrived. Command: `deploy/deploy.sh --org personal --app <app> --token-path <path>
+  --i-have-the-gate`. The token moves as a path only. Never use the user-wide flyctl login. Never touch another
+  app (`gs-*`, `gs-control`, `ejs-fio`, `datapacket-flowstall-lab`) or another org. First validate the token
+  read-only (`flyctl status --app <app> --json`). If the app-pinned token can't run `apps list --org`, switch
+  deploy.sh's org check to `flyctl status` + `.Organization.Slug`. The post-deploy Fly spike is part of the
+  deploy: fly-replay WS upgrade across 2 Machines, auto_stop vs open WS, 6PN sibling discovery, kill_timeout
+  drain, `sp join wss://<app>.fly.dev`, idle footprint. Report the URL and results to the lead.
+
 - **Lead decision (evening):** http://127.0.0.1:8090/ presented to the operator as a **verified playable
   local prototype** (P3a/P3b polish ongoing). Lead submitted `docs/deploy/gate-request.md` to the Concierge
   for async review. **Zero Fly commands until the operator OKs AND Integration 2 has merged.** Sequence:
