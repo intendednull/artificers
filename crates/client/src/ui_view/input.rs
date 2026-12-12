@@ -1,12 +1,20 @@
-//! Real pointer and keyboard input → `UiAction`s (tech §10.1). The view hit-tests its own node
-//! rects (measured after layout) instead of going through picking, so a press resolves to
-//! exactly one QA id, the topmost by layer, and walkers can predict it from `bounds`.
+//! Real pointer (mouse + multi-touch) and keyboard input → `UiAction`s (tech §10.1, mobile spec
+//! §3.1 & §7.5). The view hit-tests its own node rects (measured after layout) instead of going
+//! through picking, so each press resolves to exactly one QA id, the topmost by layer, and walkers
+//! can predict it from `bounds`.
+
+use std::collections::BTreeMap;
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use ui::{CanvasOp, QaId, Role, UiAction};
+
+use crate::pointer::{
+    Pointer, SlingshotRelease, TouchRole, eval_pinch, eval_slingshot, resolve_hold_pads,
+    slingshot_power_u8,
+};
 
 use super::core;
 use super::view::Hit;
@@ -37,6 +45,46 @@ pub struct Press {
     shift: bool,
 }
 
+/// Converts a Bevy `Touch::position()` into logical window coordinates matching `HitList` and
+/// `CameraRig::view`.
+///
+/// On wasm32, `winit` computes touch coordinates from DOM `offsetX/Y` (CSS pixels) scaled by
+/// `window.devicePixelRatio`, and `bevy_winit` divides by `Window::scale_factor()`. Whenever the
+/// canvas CSS size disagrees with `Window::width()/height()` (e.g. headless Chromium mobile
+/// emulation, browser zoom, or DPR capping), rescale into `Window` logical coordinates.
+fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(win) = web_sys::window() {
+            let sf = window.scale_factor().max(0.01);
+            let dpr = win.device_pixel_ratio() as f32;
+            let css = if dpr > 0.0 && (dpr - sf).abs() > 0.01 {
+                raw * (sf / dpr)
+            } else {
+                raw
+            };
+            if let Some(el) = win
+                .document()
+                .and_then(|d| d.get_element_by_id("brimstroke"))
+            {
+                let rect = el.get_bounding_client_rect();
+                let rw = rect.width() as f32;
+                let rh = rect.height() as f32;
+                if rw > 1.0 && rh > 1.0 {
+                    let sx = window.width() / rw;
+                    let sy = window.height() / rh;
+                    if (sx - 1.0).abs() > 0.01 || (sy - 1.0).abs() > 0.01 {
+                        return Vec2::new(css.x * sx, css.y * sy);
+                    }
+                }
+            }
+            return css;
+        }
+    }
+    let _ = window;
+    raw
+}
+
 /// Pointer → canvas pixel.
 fn canvas_px(rect: &Rect, size: (i32, i32), p: Vec2) -> (i32, i32) {
     let fx = ((p.x - rect.min.x) / rect.width().max(1.0)).clamp(0.0, 0.9999);
@@ -61,97 +109,415 @@ pub fn code_name(k: KeyCode) -> Option<String> {
     (!modifier && !s.contains('(')).then_some(s)
 }
 
+/// Triggers Web Share / full `{origin}/?room={CODE}` clipboard copy when `btn.lobby.copy_link`
+/// produces a relay/local room link in real mode.
+fn maybe_share_room_link(c: &core::Core) {
+    if c.mode != crate::play::Mode::Real {
+        return;
+    }
+    if let Some(code) = c
+        .shell
+        .clipboard
+        .as_deref()
+        .and_then(|s| s.strip_prefix("?room="))
+        .filter(|s| !s.is_empty())
+    {
+        crate::shell::share_room_link(code);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn pointer_and_keys(
     window: Single<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
     keys: Res<ButtonInput<KeyCode>>,
     mut kb: MessageReader<KeyboardInput>,
     hits: Res<HitList>,
+    mut pointer: ResMut<Pointer>,
     mut gate: ResMut<crate::input::InputGate>,
     mut press: Local<Press>,
+    mut mouse_hold: Local<Option<QaId>>,
+    mut touch_presses: Local<BTreeMap<u64, Press>>,
     mut hovered: Local<Option<QaId>>,
     // Actions reach the local match in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
-    let cursor = window.cursor_position();
+    pointer.begin_frame();
+    pointer.sync_mouse(window.cursor_position(), &mouse);
+
+    let has_touch_events = touches.any_just_pressed()
+        || touches.any_just_released()
+        || touches.any_just_canceled()
+        || touches.iter().next().is_some();
+    if has_touch_events {
+        pointer.note_touch_activity();
+    }
+
+    let cursor = pointer.mouse.pos;
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     let meta = keys.pressed(KeyCode::SuperLeft) || keys.pressed(KeyCode::SuperRight);
     let mod_cmd = ctrl || meta;
     let under = cursor.and_then(|c| hits.at(c).map(|(r, h)| (*r, h.clone())));
+    let kb_bar_open = crate::shell::kb_bar_active();
 
     core::with(|c| {
         let snap = c.shell.snapshot();
         let modal = !snap.open_modals.is_empty();
+        let in_match = snap.active_screen.as_str() == "screen.match_hud";
+        let can_slingshot = in_match
+            && !modal
+            && c.shell.model.my_turn()
+            && matches!(
+                c.shell.model.hud_facts().phase,
+                Some(sim::TurnPhase::Action | sim::TurnPhase::Sandbox)
+            );
         let role_of = |id: &QaId| snap.nodes.get(id).map(|n| n.role);
 
-        // Hover (model-visible).
-        let now = match &under {
-            Some((_, Hit::Node(id))) => Some(id.clone()),
-            _ => None,
-        };
-        if now != *hovered {
-            if let Some(id) = &now {
-                c.act(UiAction::Hover(id.clone()));
-                c.cue(core::CUE_HOVER);
+        // Visible enabled `Role::Hold` pads for touch hold ownership and slide-to-steer.
+        let hold_pads: Vec<(Rect, QaId)> = hits
+            .0
+            .iter()
+            .filter_map(|(r, _, h)| match h {
+                Hit::Node(id)
+                    if snap
+                        .nodes
+                        .get(id)
+                        .is_some_and(|n| n.role == Role::Hold && n.enabled) =>
+                {
+                    Some((*r, id.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        let prev_held = pointer.held_pad_ids();
+        if !in_match || modal {
+            pointer.release_all_holds();
+            pointer.abort_slingshot();
+            if let Some(id) = mouse_hold.take() {
+                c.act(UiAction::Hold { id, down: false });
             }
-            *hovered = now;
         }
 
-        // --- Pointer.
-        if mouse.just_pressed(MouseButton::Left)
-            && let Some(p) = cursor
-        {
-            *press = Press {
-                hit: under.as_ref().map(|u| u.1.clone()),
-                rect: under.as_ref().map_or(Rect::default(), |u| u.0),
-                start: p,
-                path: Vec::new(),
-                shift,
+        // --- Multi-touch (independent per-finger roles: HoldPad, Slingshot, PinchPan, UiWidget).
+        if has_touch_events || !pointer.touches.is_empty() {
+            // 1. Newly pressed fingers.
+            for t in touches.iter_just_pressed() {
+                let tid = t.id();
+                let pos = touch_logical_pos(t.position(), &window);
+                let hit_under = hits.at(pos).map(|(r, h)| (*r, h.clone()));
+                if let Some((_, Hit::Node(id))) = &hit_under
+                    && snap
+                        .nodes
+                        .get(id)
+                        .is_some_and(|n| n.role == Role::Hold && n.enabled)
+                {
+                    pointer.touches.insert(
+                        tid,
+                        TouchRole::HoldPad {
+                            active: vec![id.clone()],
+                        },
+                    );
+                    continue;
+                }
+                if let Some((_, Hit::Node(id))) = &hit_under
+                    && id.as_str() == "canvas.hud.world"
+                    && in_match
+                    && !modal
+                {
+                    match pointer.arena_finger_count() {
+                        0 => {
+                            let role = if can_slingshot {
+                                TouchRole::Slingshot {
+                                    anchor: pos,
+                                    current: pos,
+                                }
+                            } else {
+                                TouchRole::PinchPan { last: pos }
+                            };
+                            pointer.touches.insert(tid, role);
+                        }
+                        1 => {
+                            // Second arena finger aborts any slingshot without casting → PinchPan.
+                            pointer.promote_slingshot_to_pinch();
+                            pointer
+                                .touches
+                                .insert(tid, TouchRole::PinchPan { last: pos });
+                        }
+                        _ => {
+                            pointer.touches.insert(tid, TouchRole::Cancelled);
+                        }
+                    }
+                    continue;
+                }
+                // Regular UI widget touch.
+                if matches!(
+                    &hit_under,
+                    Some((_, Hit::Node(id))) if id.as_str() == "btn.hud.touch.cancel_cast"
+                ) {
+                    pointer.abort_slingshot();
+                }
+                let mut tp = Press {
+                    hit: hit_under.as_ref().map(|u| u.1.clone()),
+                    rect: hit_under.as_ref().map_or(Rect::default(), |u| u.0),
+                    start: pos,
+                    path: Vec::new(),
+                    shift,
+                };
+                if let Some(Hit::Node(id)) = &tp.hit
+                    && role_of(id) == Some(Role::Canvas)
+                {
+                    let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
+                    tp.path.push(canvas_px(&tp.rect, size, pos));
+                }
+                let keep_open = matches!(&tp.hit, Some(Hit::Option { .. }))
+                    || matches!((&tp.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
+                if !keep_open {
+                    c.open_select = None;
+                }
+                let tapped_text_input =
+                    matches!(&tp.hit, Some(Hit::Node(id)) if role_of(id) == Some(Role::TextInput));
+                if !tapped_text_input
+                    && !matches!((&tp.hit, &c.focus), (Some(Hit::Node(a)), Some(b)) if a == b)
+                {
+                    c.focus = None;
+                    c.select_all = false;
+                }
+                c.synced = false;
+                touch_presses.insert(tid, tp);
+                pointer.touches.insert(tid, TouchRole::UiWidget);
+            }
+
+            // 2. Held / moving fingers.
+            let mut pinch_samples: Vec<(u64, Vec2, Vec2)> = Vec::new();
+            for t in touches.iter() {
+                let tid = t.id();
+                let pos = touch_logical_pos(t.position(), &window);
+                let Some(role) = pointer.touches.get_mut(&tid) else {
+                    continue;
+                };
+                match role {
+                    TouchRole::HoldPad { active } => {
+                        *active = resolve_hold_pads(pos, &hold_pads);
+                    }
+                    TouchRole::Slingshot { current, .. } => {
+                        if !can_slingshot {
+                            *role = TouchRole::Cancelled;
+                        } else {
+                            *current = pos;
+                        }
+                    }
+                    TouchRole::PinchPan { last } => {
+                        pinch_samples.push((tid, *last, pos));
+                        *last = pos;
+                    }
+                    TouchRole::UiWidget => {
+                        if let Some(tp) = touch_presses.get_mut(&tid)
+                            && let Some(Hit::Node(id)) = &tp.hit
+                            && role_of(id) == Some(Role::Canvas)
+                        {
+                            let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
+                            let px = canvas_px(&tp.rect, size, pos);
+                            if tp.path.last() != Some(&px) && tp.path.len() < 4096 {
+                                tp.path.push(px);
+                            }
+                        }
+                    }
+                    TouchRole::Cancelled => {}
+                }
+            }
+            if pinch_samples.len() >= 2 {
+                pinch_samples.sort_by_key(|(id, _, _)| *id);
+                let (_, pa, ca) = pinch_samples[0];
+                let (_, pb, cb) = pinch_samples[1];
+                pointer.pinch = eval_pinch(pa, pb, ca, cb);
+            }
+
+            // 3. Canceled fingers (abort cleanly, zero click / zero cast).
+            for t in touches.iter_just_canceled() {
+                let tid = t.id();
+                pointer.touches.remove(&tid);
+                touch_presses.remove(&tid);
+            }
+
+            // 4. Released fingers.
+            for t in touches.iter_just_released() {
+                let tid = t.id();
+                let pos = touch_logical_pos(t.position(), &window);
+                let role = pointer.touches.remove(&tid);
+                let tp = touch_presses.remove(&tid);
+                match role {
+                    Some(TouchRole::Slingshot { anchor, .. }) => {
+                        let st = eval_slingshot(anchor, pos);
+                        if !st.in_deadzone
+                            && can_slingshot
+                            && let (Some(aim_dir), Some(pf)) = (st.aim_dir, st.power_frac)
+                        {
+                            pointer.slingshot_release = Some(SlingshotRelease {
+                                aim_dir,
+                                power: slingshot_power_u8(pf),
+                            });
+                        }
+                    }
+                    Some(TouchRole::UiWidget) => {
+                        if let Some(mut p) = tp {
+                            let release = hits.at(pos).map(|(_, h)| h.clone());
+                            let moved = pos.distance(p.start) > 8.0;
+                            if matches!(
+                                (&p.hit, &release),
+                                (Some(Hit::Node(a)), Some(Hit::Node(b)))
+                                    if a == b && a.as_str().starts_with("hud.roster.")
+                            ) {
+                                pointer.refollow_camera = true;
+                            }
+                            if let Some(action) =
+                                release_action(c, p.hit.take(), release, moved, &p, &snap)
+                            {
+                                let is_copy = matches!(
+                                    &action,
+                                    UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
+                                );
+                                c.act(action);
+                                if is_copy {
+                                    maybe_share_room_link(c);
+                                }
+                            }
+                            p.path.clear();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Reconcile `Role::Hold` transitions (set-diff handles multi-finger, slide-to-steer,
+        // off-turn disable, modal open, and cancel cleanly).
+        let next_held = pointer.held_pad_ids();
+        for id in prev_held.difference(&next_held) {
+            c.act(UiAction::Hold {
+                id: id.clone(),
+                down: false,
+            });
+        }
+        for id in next_held.difference(&prev_held) {
+            c.act(UiAction::Hold {
+                id: id.clone(),
+                down: true,
+            });
+        }
+        pointer.refresh_slingshot();
+
+        // --- Desktop Mouse (routed through `Pointer::mouse`; suppressed during touch activity).
+        if !pointer.touch_active() {
+            // Hover (model-visible).
+            let now = match &under {
+                Some((_, Hit::Node(id))) => Some(id.clone()),
+                _ => None,
             };
-            if let Some(Hit::Node(id)) = &press.hit
+            if now != *hovered {
+                if let Some(id) = &now {
+                    c.act(UiAction::Hover(id.clone()));
+                    c.cue(core::CUE_HOVER);
+                }
+                *hovered = now;
+            }
+
+            if pointer.mouse.left_just_pressed
+                && let Some(p) = cursor
+            {
+                *press = Press {
+                    hit: under.as_ref().map(|u| u.1.clone()),
+                    rect: under.as_ref().map_or(Rect::default(), |u| u.0),
+                    start: p,
+                    path: Vec::new(),
+                    shift,
+                };
+                if let Some(Hit::Node(id)) = &press.hit
+                    && snap
+                        .nodes
+                        .get(id)
+                        .is_some_and(|n| n.role == Role::Hold && n.enabled)
+                {
+                    if let Some(prev) = mouse_hold.replace(id.clone())
+                        && prev != *id
+                    {
+                        c.act(UiAction::Hold {
+                            id: prev,
+                            down: false,
+                        });
+                    }
+                    c.act(UiAction::Hold {
+                        id: id.clone(),
+                        down: true,
+                    });
+                }
+                if let Some(Hit::Node(id)) = &press.hit
+                    && role_of(id) == Some(Role::Canvas)
+                {
+                    let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
+                    let px = canvas_px(&press.rect, size, p);
+                    press.path.push(px);
+                }
+                // A press anywhere but the open dropdown or its select closes it; anywhere but the
+                // focused input blurs it.
+                let keep_open = matches!(&press.hit, Some(Hit::Option { .. }))
+                    || matches!((&press.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
+                if !keep_open {
+                    c.open_select = None;
+                }
+                if !matches!((&press.hit, &c.focus), (Some(Hit::Node(a)), Some(b)) if a == b) {
+                    c.focus = None;
+                    c.select_all = false;
+                }
+                c.synced = false;
+            }
+            if pointer.mouse.left_pressed
+                && let (Some(Hit::Node(id)), Some(p)) = (&press.hit, cursor)
                 && role_of(id) == Some(Role::Canvas)
             {
                 let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
                 let px = canvas_px(&press.rect, size, p);
-                press.path.push(px);
+                if press.path.last() != Some(&px) && press.path.len() < 4096 {
+                    press.path.push(px);
+                }
             }
-            // A press anywhere but the open dropdown or its select closes it; anywhere but the
-            // focused input blurs it.
-            let keep_open = matches!(&press.hit, Some(Hit::Option { .. }))
-                || matches!((&press.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
-            if !keep_open {
-                c.open_select = None;
+            if (pointer.mouse.left_just_released || !pointer.mouse.left_pressed)
+                && let Some(id) = mouse_hold.take()
+            {
+                c.act(UiAction::Hold { id, down: false });
             }
-            if !matches!((&press.hit, &c.focus), (Some(Hit::Node(a)), Some(b)) if a == b) {
-                c.focus = None;
-                c.select_all = false;
+            if pointer.mouse.left_just_released {
+                let pressed = press.hit.take();
+                let release = under.as_ref().map(|u| u.1.clone());
+                let moved = cursor.is_some_and(|p| p.distance(press.start) > 4.0);
+                if matches!(
+                    (&pressed, &release),
+                    (Some(Hit::Node(a)), Some(Hit::Node(b)))
+                        if a == b && a.as_str().starts_with("hud.roster.")
+                ) {
+                    pointer.refollow_camera = true;
+                }
+                if let Some(action) = release_action(c, pressed, release, moved, &press, &snap) {
+                    let is_copy = matches!(
+                        &action,
+                        UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
+                    );
+                    c.act(action);
+                    if is_copy {
+                        maybe_share_room_link(c);
+                    }
+                }
+                press.path.clear();
             }
-            c.synced = false;
-        }
-        if mouse.pressed(MouseButton::Left)
-            && let (Some(Hit::Node(id)), Some(p)) = (&press.hit, cursor)
-            && role_of(id) == Some(Role::Canvas)
-        {
-            let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
-            let px = canvas_px(&press.rect, size, p);
-            if press.path.last() != Some(&px) && press.path.len() < 4096 {
-                press.path.push(px);
-            }
-        }
-        if mouse.just_released(MouseButton::Left) {
-            let pressed = press.hit.take();
-            let release = under.as_ref().map(|u| u.1.clone());
-            let moved = cursor.is_some_and(|p| p.distance(press.start) > 4.0);
-            if let Some(action) = release_action(c, pressed, release, moved, &press, &snap) {
-                c.act(action);
-            }
-            press.path.clear();
         }
 
         // --- Keyboard.
         for ev in kb.read() {
+            if kb_bar_open {
+                continue;
+            }
             if ev.state != ButtonState::Pressed {
                 continue;
             }
@@ -244,9 +610,8 @@ pub fn pointer_and_keys(
         let world = matches!(&under, Some((_, Hit::Node(id))) if id.as_str() == "canvas.hud.world");
         // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
         // Outside the match screen the world takes no input at all.
-        let in_match = snap.active_screen.as_str() == "screen.match_hud";
         gate.pointer_captured = !in_match || modal || (under.is_some() && !world);
-        gate.keys_captured = !in_match || modal || c.focus.is_some();
+        gate.keys_captured = !in_match || modal || c.focus.is_some() || kb_bar_open;
     });
 }
 
@@ -275,6 +640,10 @@ fn release_action(
         Hit::Scrim => None,
         Hit::Node(id) => {
             let role = role_of(&id)?;
+            if role == Role::Hold {
+                // `Role::Hold` nodes are driven by `UiAction::Hold` on press/release, never clicked.
+                return None;
+            }
             if role == Role::Canvas {
                 // In a local match C2's input owns world clicks (aim + charge, then
                 // `ui_view::world_click`).

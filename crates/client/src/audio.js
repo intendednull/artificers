@@ -58,9 +58,14 @@ export function audio_init(patchesJson, tonesJson) {
     ensureContext();
     if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
   };
-  for (const ev of ['pointerdown', 'keydown', 'touchstart', 'mousedown']) {
+  for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchstart', 'touchend', 'mousedown', 'click']) {
     window.addEventListener(ev, gesture, { capture: true });
   }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running') {
+      ctx.resume().catch(() => {});
+    }
+  });
   if (new URLSearchParams(location.search).has('audiolog')) {
     setInterval(() => console.log('AUDIO ' + dbg.snapshot()), 1000);
   }

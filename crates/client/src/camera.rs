@@ -34,6 +34,7 @@ use sim::TurnPhase;
 use crate::config::Config;
 use crate::game::{Actors, GameSet, cell_to_world, world_to_cell};
 use crate::input::{InputGate, LocalInput};
+use crate::pointer::Pointer;
 
 /// Native headless render target size (3× the canonical grid).
 pub const HEADLESS_SIZE: (u32, u32) = (1536, 864);
@@ -69,6 +70,7 @@ pub struct CameraRig {
     pub zoom: f32,
     pub follow: bool,
     last_active: Option<sim::WizardId>,
+    last_phase: Option<TurnPhase>,
     /// Screen pixels per cell this frame.
     pub ppc: f32,
     /// Logical viewport size in screen pixels.
@@ -131,6 +133,7 @@ impl Plugin for CameraPlugin {
             zoom,
             follow: true,
             last_active: None,
+            last_phase: None,
             ppc: 1.0,
             view: Vec2::ONE,
             target_size: UVec2::ZERO,
@@ -203,11 +206,11 @@ fn drive_camera(
     cfg: Res<Config>,
     gate: Res<InputGate>,
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     motion: Res<AccumulatedMouseMotion>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
+    mut pointer: ResMut<Pointer>,
     mut rig: ResMut<CameraRig>,
     screen: Query<&Camera, With<ScreenCamera>>,
 ) {
@@ -221,7 +224,10 @@ fn drive_camera(
     }
     let dt = time.delta_secs().min(0.1);
 
-    if !gate.pointer_captured {
+    // Two-finger pinch-zoom and pan on `canvas.hud.world` (mobile spec §3.4).
+    if pointer.pinch.active {
+        apply_pinch_to_rig(&mut rig, pointer.pinch);
+    } else if !gate.pointer_captured && !pointer.touch_active() {
         let lines = match scroll.unit {
             MouseScrollUnit::Line => scroll.delta.y,
             MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
@@ -229,20 +235,30 @@ fn drive_camera(
         if lines != 0.0 {
             rig.zoom = (rig.zoom * 1.15f32.powf(lines)).clamp(1.0, 3.0);
         }
-        if mouse.pressed(MouseButton::Right) && motion.delta != Vec2::ZERO {
+        if pointer.mouse.right_pressed && motion.delta != Vec2::ZERO {
             rig.follow = false;
             let d = motion.delta / rig.ppc.max(0.01);
             rig.center += Vec2::new(-d.x, d.y);
             rig.vel = Vec2::ZERO;
         }
     }
-    if !gate.keys_captured && keys.just_pressed(KeyCode::KeyF) {
+    if (!gate.keys_captured && keys.just_pressed(KeyCode::KeyF)) || pointer.take_refollow_camera() {
         rig.follow = true;
     }
     let active = actors.active();
     if active.map(|w| w.id) != rig.last_active {
         rig.last_active = active.map(|w| w.id);
         rig.follow = true;
+    }
+    // Re-engage follow automatically on TurnIntro or projectile launch / Chaos (mobile spec §3.4).
+    let phase = actors.turn.map(|t| t.phase);
+    if phase != rig.last_phase {
+        let re_follow = matches!(phase, Some(TurnPhase::TurnIntro | TurnPhase::Chaos))
+            || (rig.last_phase == Some(TurnPhase::Action) && phase == Some(TurnPhase::Retreat));
+        if re_follow {
+            rig.follow = true;
+        }
+        rig.last_phase = phase;
     }
 
     // Pixels per cell: fit the whole arena (plus border) at 1×, then zoom.
@@ -295,6 +311,19 @@ fn drive_camera(
     }
 }
 
+/// Applies one frame of two-finger pinch-zoom and midpoint pan to [`CameraRig`] (mobile spec §3.4).
+fn apply_pinch_to_rig(rig: &mut CameraRig, pinch: crate::pointer::PinchDelta) {
+    rig.follow = false;
+    rig.vel = Vec2::ZERO;
+    if (pinch.zoom_ratio - 1.0).abs() > 1e-4 {
+        rig.zoom = (rig.zoom * pinch.zoom_ratio).clamp(1.0, 3.0);
+    }
+    if pinch.pan_px != Vec2::ZERO {
+        let d = pinch.pan_px / rig.ppc.max(0.01);
+        rig.center += Vec2::new(-d.x, d.y);
+    }
+}
+
 /// Sizes the cell-res target to the view (+2 cells of margin, even), puts the world camera on
 /// whole cells and offsets the blit by the sub-cell remainder.
 #[allow(clippy::type_complexity)]
@@ -336,10 +365,48 @@ mod tests {
             zoom: 1.0,
             follow: true,
             last_active: None,
+            last_phase: None,
             ppc,
             view,
             target_size: UVec2::ZERO,
         }
+    }
+
+    #[test]
+    fn pinch_scales_zoom_clamped_and_pans_center() {
+        let mut r = rig(Vec2::ZERO, 2.0, Vec2::new(844.0, 390.0));
+        apply_pinch_to_rig(
+            &mut r,
+            crate::pointer::PinchDelta {
+                zoom_ratio: 1.5,
+                pan_px: Vec2::new(20.0, -10.0),
+                active: true,
+            },
+        );
+        assert!(!r.follow);
+        assert!((r.zoom - 1.5).abs() < 1e-4);
+        // Dragging fingers right (+20 px) moves camera center left (-10 cells); up (-10 px) moves center down (-5 cells).
+        assert_eq!(r.center, Vec2::new(-10.0, -5.0));
+
+        // Zoom clamps at 3.0 max and 1.0 min.
+        apply_pinch_to_rig(
+            &mut r,
+            crate::pointer::PinchDelta {
+                zoom_ratio: 5.0,
+                pan_px: Vec2::ZERO,
+                active: true,
+            },
+        );
+        assert_eq!(r.zoom, 3.0);
+        apply_pinch_to_rig(
+            &mut r,
+            crate::pointer::PinchDelta {
+                zoom_ratio: 0.1,
+                pan_px: Vec2::ZERO,
+                active: true,
+            },
+        );
+        assert_eq!(r.zoom, 1.0);
     }
 
     #[test]
