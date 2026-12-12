@@ -630,6 +630,9 @@ impl UiModel {
             return Some("Needs at least 2 wizards".into());
         }
         if let Some(s) = seats.iter().find(|s| !s.ready) {
+            if s.kind == SeatKind::Bot(BotKind::LlmHarness) && s.owner.is_none() {
+                return Some(format!("{} is not ready (unclaimed)", s.name));
+            }
             return Some(format!("{} is not ready", s.name));
         }
         if r.lobby.level.is_none() {
@@ -755,8 +758,14 @@ impl UiModel {
         );
         let transport = match (r.net, r.kind) {
             (Some(TransportState::Reconnecting), _) => "Reconnecting...".to_owned(),
+            (Some(TransportState::Relay { rtt_ms }), _) if rtt_ms == u16::MAX => {
+                "Fly Relay (WebSocket) —".to_owned()
+            }
             (Some(TransportState::Relay { rtt_ms }), _) => {
                 format!("Fly Relay (WebSocket) {rtt_ms}ms")
+            }
+            (Some(TransportState::P2p { rtt_ms }), _) if rtt_ms == u16::MAX => {
+                "P2P Fallback (WebRTC) —".to_owned()
             }
             (Some(TransportState::P2p { rtt_ms }), _) => {
                 format!("P2P Fallback (WebRTC) {rtt_ms}ms")
@@ -764,8 +773,8 @@ impl UiModel {
             (Some(TransportState::Local), _) | (None, RoomKind::Local) => {
                 "Local Simulation".to_owned()
             }
-            (None, RoomKind::Relay) => "Fly Relay (WebSocket)".to_owned(),
-            (None, _) => "P2P Fallback (WebRTC)".to_owned(),
+            (None, RoomKind::Relay) => "Fly Relay (WebSocket) —".to_owned(),
+            (None, _) => "P2P Fallback (WebRTC) —".to_owned(),
         };
         v.put(
             ids::BADGE_LOBBY_TRANSPORT,
@@ -800,14 +809,14 @@ impl UiModel {
                 .on(admin)
                 .val(format!("Team {}", s.team.0 + 1)),
             );
-            let book = s.spellbook.as_ref().map_or_else(
-                || self.cat.tables.default_spellbook.name.clone(),
-                |b| b.name.clone(),
-            );
+            let effective = s
+                .spellbook
+                .as_ref()
+                .unwrap_or(&self.cat.tables.default_spellbook);
             let book_label = books
                 .iter()
-                .find(|(_, b)| Some(b) == s.spellbook.as_ref())
-                .map_or(book, |(o, _)| o.clone());
+                .find(|(_, b)| b == effective)
+                .map_or_else(|| effective.name.clone(), |(o, _)| o.clone());
             v.fam(
                 ids::SELECT_LOBBY_SPELLBOOK,
                 i,
@@ -883,7 +892,11 @@ impl UiModel {
                 .on(admin)
                 .val(r.map_name.clone()),
         );
-        if r.lobby.level.is_some() && seats.iter().any(|s| s.level_ack == LevelAck::Pending) {
+        if r.lobby.level.is_some()
+            && seats
+                .iter()
+                .any(|s| s.owner.is_some() && s.level_ack == LevelAck::Pending)
+        {
             v.put(
                 ids::BADGE_LOBBY_MAP_SYNCING,
                 UiNode::new(Role::Badge, "Map syncing to peers…"),
@@ -1087,6 +1100,9 @@ impl UiModel {
 #[cfg(test)]
 mod tests {
     use super::normalise_room_code;
+    use crate::{Catalog, TransportState, UiAction, UiModel};
+    use proto::{BotKind, ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatId, SeatKind};
+    use sim::MatchConfig;
 
     #[test]
     fn room_codes_normalise() {
@@ -1095,5 +1111,84 @@ mod tests {
         for bad in ["", "ABC23", "ABC2345", "ABCU23", "AB-234"] {
             assert_eq!(normalise_room_code(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn unclaimed_llm_slot_and_unmeasured_rtt() {
+        let mut cat = Catalog::stub();
+        let mut tables = (*cat.tables).clone();
+        tables.default_spellbook = cat.presets[0].clone();
+        cat.tables = std::sync::Arc::new(tables);
+        let mut m = UiModel::new(std::sync::Arc::new(cat), 1);
+        let level = sim::BlobHash(1);
+        let lobby = LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: Some(level),
+            llm_think_s: 120,
+            seats: vec![
+                LobbySeat {
+                    name: "Morgana".into(),
+                    kind: SeatKind::Human,
+                    team: sim::TeamId(0),
+                    ready: true,
+                    spellbook: None,
+                    skin: None,
+                    tombstone: sim::TombstoneMask::SOLID,
+                    owner: Some(ConnId(1)),
+                    level_ack: LevelAck::Ok,
+                },
+                LobbySeat {
+                    name: "LLM Harness Slot".into(),
+                    kind: SeatKind::Bot(BotKind::LlmHarness),
+                    team: sim::TeamId(1),
+                    ready: false,
+                    spellbook: None,
+                    skin: None,
+                    tombstone: sim::TombstoneMask::SOLID,
+                    owner: None,
+                    level_ack: LevelAck::Pending,
+                },
+            ],
+            started: false,
+        };
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+        let _ = m.update(UiAction::Transport(TransportState::Relay {
+            rtt_ms: u16::MAX,
+        }));
+        let s = m.view();
+        assert!(
+            !s.nodes
+                .contains_key(&crate::ids::BADGE_LOBBY_MAP_SYNCING.id())
+        );
+        let err = s
+            .nodes
+            .get(&crate::ids::ERR_LOBBY_CANNOT_START.id())
+            .and_then(|n| n.error_text.as_deref());
+        assert_eq!(err, Some("LLM Harness Slot is not ready (unclaimed)"));
+        let book = s
+            .nodes
+            .get(&crate::ids::SELECT_LOBBY_SPELLBOOK.at(1).unwrap())
+            .and_then(|n| n.value.as_deref());
+        assert_eq!(book, Some("Preset: Ignis"));
+        let tr = s
+            .nodes
+            .get(&crate::ids::BADGE_LOBBY_TRANSPORT.id())
+            .and_then(|n| n.value.as_deref());
+        assert_eq!(tr, Some("Fly Relay (WebSocket) —"));
+
+        let _ = m.update(UiAction::Transport(TransportState::P2p {
+            rtt_ms: u16::MAX,
+        }));
+        let s = m.view();
+        let tr = s
+            .nodes
+            .get(&crate::ids::BADGE_LOBBY_TRANSPORT.id())
+            .and_then(|n| n.value.as_deref());
+        assert_eq!(tr, Some("P2P Fallback (WebRTC) —"));
     }
 }

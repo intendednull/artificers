@@ -418,7 +418,9 @@ impl UiModel {
             UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
         );
         let net = match h.net {
+            Some(TransportState::Relay { rtt_ms }) if rtt_ms == u16::MAX => "Relay —".to_owned(),
             Some(TransportState::Relay { rtt_ms }) => format!("Relay {rtt_ms}ms"),
+            Some(TransportState::P2p { rtt_ms }) if rtt_ms == u16::MAX => "P2P —".to_owned(),
             Some(TransportState::P2p { rtt_ms }) => format!("P2P {rtt_ms}ms"),
             Some(TransportState::Reconnecting) => "Syncing...".to_owned(),
             Some(TransportState::Local) | None => "Local".to_owned(),
