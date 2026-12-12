@@ -2,7 +2,7 @@
 //! and an ordered list of id rules. The renderer is generic by role; this table only decides
 //! region, order and row grouping, so a new node lands somewhere sensible by its id prefix.
 
-use ui::QaId;
+use ui::{LayoutMode, QaId};
 
 /// How a region stacks its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,6 +306,161 @@ const HUD: ScreenLayout = ScreenLayout {
     backdrop: Backdrop::Clear,
 };
 
+// ---------------------------------------------------------------------------------------------
+// CompactTouch layouts (phone landscape 844×390 & 800×360, mobile spec §2–§3, §7).
+// Exact CSS-px anchors/heights are refined in `view.rs` at UiScale(1.0) inside `SafeAreaInsets`.
+
+const TITLE_COMPACT: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("rail", [1.5, 2.0, 46.0, 96.0], Flow::Column, false),
+        r("topright", [60.0, 2.0, 38.5, -1.0], Flow::Row, false),
+        r("corner", [56.0, 88.0, 42.5, -1.0], Flow::Row, false),
+    ],
+    rules: &[
+        p("btn.title.quick_duel", "rail"),
+        p("btn.title.create_room", "rail"),
+        p("btn.title.join_room", "rail"),
+        p("btn.title.spellforge", "rail"),
+        p("btn.title.sandbox", "rail"),
+        p("btn.title.world_canvas", "rail"),
+        p("btn.title.wardrobe", "rail"),
+        p("btn.title.settings", "topright"),
+        p("btn.global.mute", "topright"),
+        p("badge.title.", "corner"),
+    ],
+    header: Some(("rail", 32.0)),
+    backdrop: Backdrop::World,
+};
+
+const LOBBY_COMPACT: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("top", [1.0, 1.5, 98.0, -1.0], Flow::Row, true),
+        r("players", [1.0, 16.5, 57.5, 65.5], Flow::Column, true),
+        r("settings", [59.5, 16.5, 39.5, 65.5], Flow::Column, true),
+        r("bottom", [1.0, 83.5, 98.0, -1.0], Flow::Row, true),
+    ],
+    rules: &[
+        p("badge.lobby.room_code", "top"),
+        p("btn.lobby.copy_link", "top"),
+        p("badge.lobby.transport", "top"),
+        p("badge.lobby.map_syncing", "top"),
+        p("badge.lobby.peer_dropped", "top"),
+        p("btn.lobby.add_bot", "top"),
+        p("list.lobby.players", "players"),
+        g("btn.lobby.team.", "players"),
+        g("select.lobby.spellbook.", "players"),
+        g("badge.lobby.ready.", "players"),
+        g("btn.lobby.kick.", "players"),
+        g("readout.lobby.llm_token.", "players"),
+        g("btn.lobby.copy_llm_token.", "players"),
+        p("err.lobby.", "players"),
+        p("select.lobby.map", "settings"),
+        p("select.lobby.llm_think", "settings"),
+        p("btn.lobby.toggle_rules", "settings"),
+        p("select.lobby.turn_timer", "settings"),
+        p("select.lobby.retreat_timer", "settings"),
+        p("select.lobby.sudden_death", "settings"),
+        p("select.lobby.sd_round", "settings"),
+        p("btn.lobby.open_forge", "bottom"),
+        p("btn.lobby.open_wardrobe", "bottom"),
+        p("btn.lobby.toggle_ready", "bottom"),
+        p("btn.lobby.start_match", "bottom"),
+        p("btn.lobby.leave", "bottom"),
+    ],
+    header: Some(("top", 24.0)),
+    backdrop: Backdrop::Slate,
+};
+
+const FORGE_COMPACT: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("top", [1.0, 1.0, 98.0, -1.0], Flow::Row, true),
+        r("left", [1.0, 15.0, 47.0, 83.5], Flow::Column, true),
+        r("right", [49.0, 15.0, 50.0, 83.5], Flow::Column, true),
+    ],
+    rules: &[
+        p("input.forge.book_name", "top"),
+        p("btn.forge.testbox_reset", "top"),
+        p("btn.forge.export", "top"),
+        p("btn.forge.import", "top"),
+        p("btn.forge.save_back", "top"),
+        p("tab.forge.wand.", "left"),
+        p("tab.forge.utility", "left"),
+        p("slot.forge.module.", "left"),
+        p("btn.forge.util.", "left"),
+        p("meter.forge.", "left"),
+        p("readout.forge.", "left"),
+        p("err.forge.", "left"),
+        p("err.import.", "left"),
+        p("tab.forge.preset.", "left"),
+        p("tab.forge.custom.", "left"),
+        p("canvas.forge.testbox", "left"),
+        p("select.forge.mat_param", "left"),
+        p("filter.forge.category.", "right"),
+        p("card.forge.module.", "right"),
+    ],
+    header: None,
+    backdrop: Backdrop::Slate,
+};
+
+const EDITOR_GATE_COMPACT: ScreenLayout = ScreenLayout {
+    regions: &[rc("gate", [0.0, 0.0, 100.0, 100.0], Flow::Column, false)],
+    rules: &[
+        p("panel.mobile.editor_gate", "gate"),
+        p("btn.canvas.exit", "gate"),
+        p("btn.wardrobe.save_back", "gate"),
+    ],
+    header: None,
+    backdrop: Backdrop::Slate,
+};
+
+const HUD_COMPACT: ScreenLayout = ScreenLayout {
+    regions: &[
+        r("world", [0.0, 0.0, 100.0, 100.0], Flow::Column, false),
+        r("wizards", [0.8, 1.5, 20.0, -1.0], Flow::Column, true),
+        rc("top", [21.5, 1.5, 57.0, -1.0], Flow::Row, false),
+        r("pause", [79.0, 1.5, 20.0, -1.0], Flow::Row, false),
+        rc("alerts", [26.0, 12.0, 48.0, -1.0], Flow::Column, false),
+        r("pad", [1.0, 68.0, 16.0, -1.0], Flow::Column, false),
+        rc("bars", [20.0, 79.0, 60.0, -1.0], Flow::Row, false),
+        rc("dock", [17.0, 84.0, 66.0, -1.0], Flow::Row, false),
+        r("actions", [86.0, 68.0, 13.0, -1.0], Flow::Column, false),
+        r("sandbox", [69.0, 15.0, 30.0, -1.0], Flow::Wrap, true),
+    ],
+    rules: &[
+        p("canvas.hud.world", "world"),
+        p("hud.banner.turn", "top"),
+        p("hud.phase", "top"),
+        p("hud.bar.retreat", "top"),
+        p("hud.timer.turn", "top"),
+        p("hud.round.counter", "top"),
+        p("hud.wind.vane", "top"),
+        p("hud.net.transport", "pause"),
+        p("btn.hud.pause", "pause"),
+        g("hud.wizard.", "wizards"),
+        p("btn.hud.touch.cancel_cast", "alerts"),
+        p("badge.hud.", "alerts"),
+        p("hud.toast.callout", "alerts"),
+        p("hud.world.aim_arc", "alerts"),
+        p("hold.hud.touch.hover", "pad"),
+        p("hold.hud.touch.left", "pad"),
+        p("hold.hud.touch.right", "pad"),
+        p("hud.dock.wands", "dock"),
+        p("btn.hud.wand.", "dock"),
+        p("hud.selected_wand", "dock"),
+        p("btn.hud.touch.pass", "actions"),
+        p("btn.hud.utility", "actions"),
+        p("hud.bar.", "bars"),
+        p("hud.retreat.", "bars"),
+        p("hud.aim.", "bars"),
+        p("hud.sandbox.toolbar", "sandbox"),
+        p("toggle.sandbox.", "sandbox"),
+        p("select.sandbox.", "sandbox"),
+        p("btn.sandbox.", "sandbox"),
+    ],
+    header: None,
+    backdrop: Backdrop::Clear,
+};
+
 // Modals: a centred framed panel, tabs on top, a body column, a footer row of dismiss/confirm
 // buttons (`place_modal`).
 
@@ -319,18 +474,25 @@ const FOOTER: &[&str] = &[
     "main_menu",
 ];
 
-pub fn screen_layout(screen: &str) -> &'static ScreenLayout {
-    match screen {
-        "screen.lobby_room" => &LOBBY,
-        "screen.spellforge" => &FORGE,
-        "screen.world_canvas" => &CANVAS,
-        "screen.pixel_wardrobe" => &WARDROBE,
-        "screen.match_hud" => &HUD,
-        _ => &TITLE,
+pub fn screen_layout_for(screen: &str, mode: LayoutMode) -> &'static ScreenLayout {
+    match (mode, screen) {
+        (LayoutMode::CompactTouch, "screen.lobby_room") => &LOBBY_COMPACT,
+        (LayoutMode::CompactTouch, "screen.spellforge") => &FORGE_COMPACT,
+        (LayoutMode::CompactTouch, "screen.world_canvas" | "screen.pixel_wardrobe") => {
+            &EDITOR_GATE_COMPACT
+        }
+        (LayoutMode::CompactTouch, "screen.match_hud") => &HUD_COMPACT,
+        (LayoutMode::CompactTouch, _) => &TITLE_COMPACT,
+        (LayoutMode::Desktop, "screen.lobby_room") => &LOBBY,
+        (LayoutMode::Desktop, "screen.spellforge") => &FORGE,
+        (LayoutMode::Desktop, "screen.world_canvas") => &CANVAS,
+        (LayoutMode::Desktop, "screen.pixel_wardrobe") => &WARDROBE,
+        (LayoutMode::Desktop, "screen.match_hud") => &HUD,
+        (LayoutMode::Desktop, _) => &TITLE,
     }
 }
 
-/// Modal panel width in logical px.
+/// Modal panel width in logical px (desktop).
 pub fn modal_width(modal: &str) -> f32 {
     match modal {
         "modal.settings" => 680.0,
@@ -338,6 +500,14 @@ pub fn modal_width(modal: &str) -> f32 {
         "modal.share_code" | "modal.import_code" | "modal.p2p_host" | "modal.p2p_join" => 640.0,
         "modal.confirm_forfeit" | "modal.confirm_discard" => 440.0,
         _ => 520.0,
+    }
+}
+
+/// Modal panel width for `mode` and usable viewport width `usable_w` (mobile spec §2.1).
+pub fn modal_width_for(modal: &str, mode: LayoutMode, usable_w: f32) -> f32 {
+    match mode {
+        LayoutMode::Desktop => modal_width(modal),
+        LayoutMode::CompactTouch => (usable_w - 32.0).clamp(280.0, 580.0),
     }
 }
 
@@ -471,66 +641,78 @@ mod tests {
     /// every rule names a region its screen declares.
     #[test]
     fn every_reachable_node_is_placed() {
-        for screen in [
-            "screen.title",
-            "screen.lobby_room",
-            "screen.spellforge",
-            "screen.world_canvas",
-            "screen.pixel_wardrobe",
-            "screen.match_hud",
-        ] {
-            let l = screen_layout(screen);
-            for rule in l.rules {
-                assert!(
-                    l.regions.iter().any(|r| r.name == rule.region),
-                    "{screen}: rule {} names missing region {}",
-                    rule.pattern,
-                    rule.region
-                );
-            }
-        }
-        let mut seen = BTreeSet::new();
-        let mut unplaced = BTreeSet::new();
-        let mut frontier = vec![HeadlessShell::stub()];
-        for _ in 0..3 {
-            let mut next = Vec::new();
-            for sh in &frontier {
-                let snap = sh.snapshot();
-                for (id, n) in &snap.nodes {
-                    if !n.enabled || !matches!(n.role, Role::Button | Role::Tab | Role::Toggle) {
-                        continue;
-                    }
-                    let mut c = sh.clone();
-                    c.act(UiAction::Click(id.clone()));
-                    for _ in 0..60 {
-                        c.tick(16);
-                    }
-                    let s = c.snapshot();
-                    let key = format!("{} {:?}", s.active_screen, s.open_modals);
-                    if seen.insert(key) {
-                        let layout = screen_layout(s.active_screen.as_str());
-                        for nid in s.nodes.keys() {
-                            let st = nid.as_str();
-                            if st.starts_with("screen.") || st.starts_with("modal.") {
-                                continue;
-                            }
-                            let pl = if s.open_modals.is_empty() {
-                                place_screen(layout, nid)
-                            } else {
-                                place_modal(nid)
-                            };
-                            if pl.region == MISC.name {
-                                unplaced.insert(nid.to_string());
-                            }
-                        }
-                        next.push(c);
-                    }
+        for mode in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+            for screen in [
+                "screen.title",
+                "screen.lobby_room",
+                "screen.spellforge",
+                "screen.world_canvas",
+                "screen.pixel_wardrobe",
+                "screen.match_hud",
+            ] {
+                let l = screen_layout_for(screen, mode);
+                for rule in l.rules {
+                    assert!(
+                        l.regions.iter().any(|r| r.name == rule.region),
+                        "{mode:?} {screen}: rule {} names missing region {}",
+                        rule.pattern,
+                        rule.region
+                    );
                 }
             }
-            frontier = next;
+            let mut seen = BTreeSet::new();
+            let mut unplaced = BTreeSet::new();
+            let mut start = HeadlessShell::stub();
+            start.set_layout(mode);
+            let mut frontier = vec![start];
+            for _ in 0..3 {
+                let mut next = Vec::new();
+                for sh in &frontier {
+                    let snap = sh.snapshot();
+                    for (id, n) in &snap.nodes {
+                        if !n.enabled || !matches!(n.role, Role::Button | Role::Tab | Role::Toggle)
+                        {
+                            continue;
+                        }
+                        let mut c = sh.clone();
+                        c.act(UiAction::Click(id.clone()));
+                        for _ in 0..60 {
+                            c.tick(16);
+                        }
+                        let s = c.snapshot();
+                        let key = format!("{} {:?}", s.active_screen, s.open_modals);
+                        if seen.insert(key) {
+                            let layout = screen_layout_for(s.active_screen.as_str(), mode);
+                            for nid in s.nodes.keys() {
+                                let st = nid.as_str();
+                                if st.starts_with("screen.") || st.starts_with("modal.") {
+                                    continue;
+                                }
+                                let pl = if s.open_modals.is_empty() {
+                                    place_screen(layout, nid)
+                                } else {
+                                    place_modal(nid)
+                                };
+                                if pl.region == MISC.name {
+                                    unplaced.insert(nid.to_string());
+                                }
+                            }
+                            next.push(c);
+                        }
+                    }
+                }
+                frontier = next;
+            }
+            assert!(
+                seen.len() > 15,
+                "{mode:?}: explored only {} states",
+                seen.len()
+            );
+            assert!(
+                unplaced.is_empty(),
+                "{mode:?}: nodes with no region: {unplaced:?}"
+            );
         }
-        assert!(seen.len() > 15, "explored only {} states", seen.len());
-        assert!(unplaced.is_empty(), "nodes with no region: {unplaced:?}");
     }
 
     #[test]

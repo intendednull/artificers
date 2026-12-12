@@ -7,6 +7,7 @@
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
+//   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
 //   scripts/ui-walk.mjs --p2p [--shots DIR]              two browser contexts play a serverless P2P match
@@ -42,20 +43,30 @@ for (let i = 0; i < argv.length; i++) {
     opt[k] = v;
   } else files.push(argv[i]);
 }
-const [W, H] = (opt.size ?? '1280x720').split('x').map(Number);
+const [W, H] = (opt.size ?? (opt.mobile ? '844x390' : '1280x720')).split('x').map(Number);
 const shotDir = opt.shots ?? null;
 const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
+const mobile = !!opt.mobile;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
 const relay = !!opt.relay || e2e;
+const safeArea = opt['safe-area']
+  ? (() => {
+      const [top = 0, right = 0, bottom = 0, left = 0] = opt['safe-area'].split(',').map(Number);
+      return { top, right, bottom, left };
+    })()
+  : { top: 0, right: 0, bottom: 0, left: 0 };
 // RELAY_ORIGIN points --relay/--e2e at an already-running relay (e.g. https://<app>.fly.dev for the post-deploy
 // check); CHROME_HOST_RULES (e.g. "MAP <app>.fly.dev 1.2.3.4") pins DNS for Chromium when the local resolver lags.
 const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
 const external = !!process.env.RELAY_ORIGIN;
 
-if (files.length === 0 && relay) {
+if (files.length === 0 && mobile) {
+  for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
+    if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
+} else if (files.length === 0 && relay) {
   for (const f of (await readdir(join(repo, 'tests/ui/relay'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/relay', f));
 } else if (files.length === 0) {
@@ -97,7 +108,8 @@ if (relay && !external && !(await healthy())) {
 }
 const stopRelay = () => { if (relayProc) try { process.kill(-relayProc.pid, 'SIGTERM'); } catch {} };
 process.on('exit', stopRelay);
-const pageUrl = relay ? `${RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
+const baseUrl = relay ? `${RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
+const pageUrl = mobile ? `${baseUrl}?layout=compact_touch` : baseUrl;
 
 // --- Chromium over CDP.
 const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
@@ -384,6 +396,13 @@ async function runStep(step) {
       }
       return click(p);
     }
+    case 'hold': {
+      // Verify the hold node is drawn with real bounds (UI-8 checks >= 48x48 and safe area).
+      // Real touch hold dispatch (Input.dispatchTouchEvent) wires in once Mob-1 lands Role::Hold in ui_view/input.rs.
+      await node(step.id, { enabled: !!step.down });
+      await ui('act', { Hold: { id: step.id, down: !!step.down } });
+      return synced();
+    }
     case 'tick':
       await ui('cmd', { advance: step.ms });
       return synced();
@@ -395,15 +414,25 @@ async function runStep(step) {
   }
 }
 
-// --- UI-8: bounds in the viewport, actionable nodes not overlapping.
-const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas']);
+// --- UI-8: bounds in the viewport (and safe area + >= MIN_TOUCH_TARGET in CompactTouch), actionable nodes not overlapping.
+const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
+const MIN_TOUCH_TARGET = 44;
+const MIN_PAD_TARGET = 48;
 const layoutIssues = new Map();
+let reportedSafeArea = safeArea;
 function checkLayout(snap) {
+  const compact = snap.layout === 'compact_touch';
+  const sa = compact ? reportedSafeArea : { top: 0, right: 0, bottom: 0, left: 0 };
   const nodes = Object.entries(snap.nodes).filter(([, n]) => n.bounds);
   for (const [id, n] of nodes) {
     const b = n.bounds;
-    if (b.x < 0 || b.y < 0 || b.x + b.w > W + 1 || b.y + b.h > H + 1)
-      layoutIssues.set(`out:${id}`, `${id} outside the ${W}x${H} viewport: ${JSON.stringify(b)}`);
+    if (b.x < sa.left - 1 || b.y < sa.top - 1 || b.x + b.w > W - sa.right + 1 || b.y + b.h > H - sa.bottom + 1)
+      layoutIssues.set(`out:${id}`, `${id} outside ${W}x${H} (safe ${JSON.stringify(sa)}): ${JSON.stringify(b)}`);
+    if (compact && n.enabled && ACTIONABLE.has(n.role) && id !== 'canvas.hud.world') {
+      const min = id.startsWith('hold.hud.touch.') ? MIN_PAD_TARGET : MIN_TOUCH_TARGET;
+      if (b.w < min - 1 || b.h < min - 1)
+        layoutIssues.set(`touch:${id}`, `${id} smaller than ${min}x${min} CSS px: ${b.w}x${b.h}`);
+    }
   }
   const act = nodes.filter(([id, n]) => ACTIONABLE.has(n.role) && id !== 'canvas.hud.world');
   for (let i = 0; i < act.length; i++)
@@ -444,8 +473,16 @@ if (opt.probe) {
   console.log(consoleErrors);
   process.exit(0);
 }
-console.log(`ui-walk: ${W}x${H}, ${files.length} suite(s), dist on :${port}`);
+console.log(`ui-walk: ${W}x${H}${mobile ? ' (mobile compact_touch)' : ''}, ${files.length} suite(s), dist on :${port}`);
 await ui('cmd', { manual_clock: true });
+if (mobile) {
+  await ui('cmd', { layout: 'compact_touch' });
+  await ui('cmd', { safe_area: safeArea });
+  await ui('cmd', { reset_coverage: true });
+  const v = await synced();
+  if (v.safe_area) reportedSafeArea = v.safe_area;
+  console.log('PENDING (Mob-1): portrait gate (#brimstroke-portrait-gate), DOM keyboard proxy (#brimstroke-kb-bar), real multi-touch slingshot & pinch-zoom');
+}
 // Give the canvas keyboard focus.
 await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
 await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
@@ -455,7 +492,8 @@ for (const f of files) {
   const suite = JSON.parse(await readFile(f, 'utf8'));
   // Suites under tests/ui/real/ run on the real local services; the others on D1's stubs.
   const real = f.split(/[\\/]/).some((d) => d === 'real' || d === 'relay');
-  await ui('cmd', { reset: { relay_down: !!suite.setup?.relay_down, real } });
+  const layout = suite.setup?.layout ?? (mobile ? 'compact_touch' : 'desktop');
+  await ui('cmd', { reset: { relay_down: !!suite.setup?.relay_down, real, layout } });
   await synced();
   const tag = basename(f, '.json');
   let failure = null;

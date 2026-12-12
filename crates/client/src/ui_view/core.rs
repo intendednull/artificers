@@ -9,10 +9,98 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
+use bevy::prelude::Resource;
 use serde_json::{Value, json};
 use ui::shell::{HeadlessShell, MemStorage, RoomService};
 
 use crate::play::{ClientRooms, ClientSim, Mode};
+
+/// Safe-area insets in CSS px (`env(safe-area-inset-*)`, clamped to `0.0..=64.0`), applied as
+/// inner padding on `UiRoot` in `CompactTouch` (mobile spec §1.1, §7.1). Populated by Mob-1's
+/// `shell` plugin on wasm and overridable via `cmd({"safe_area": ...})` for QA.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct SafeAreaInsets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl SafeAreaInsets {
+    pub fn clamped(self) -> Self {
+        let c = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 64.0)
+            } else {
+                0.0
+            }
+        };
+        Self {
+            top: c(self.top),
+            right: c(self.right),
+            bottom: c(self.bottom),
+            left: c(self.left),
+        }
+    }
+
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let obj = v.as_object().ok_or_else(|| "expected object".to_string())?;
+        let get = |k: &str| -> Result<f32, String> {
+            match obj.get(k) {
+                None | Some(Value::Null) => Ok(0.0),
+                Some(n) => n
+                    .as_f64()
+                    .map(|x| x as f32)
+                    .ok_or_else(|| format!("bad safe_area.{k}")),
+            }
+        };
+        Ok(Self {
+            top: get("top")?,
+            right: get("right")?,
+            bottom: get("bottom")?,
+            left: get("left")?,
+        }
+        .clamped())
+    }
+
+    pub fn to_json(self) -> Value {
+        json!({
+            "top": self.top,
+            "right": self.right,
+            "bottom": self.bottom,
+            "left": self.left,
+        })
+    }
+}
+
+/// One visible, enabled `Role::TextInput` rectangle in viewport CSS px, published after layout
+/// each frame so Mob-1's JS capture-phase `pointerup` listener can hit-test and focus
+/// `#brimstroke-kb-input` synchronously inside the touch gesture (mobile spec §7.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextInputRect {
+    pub id: ui::QaId,
+    pub label: String,
+    pub value: String,
+    /// True for room/P2P/share-code inputs (`autocapitalize="characters"` in `#brimstroke-kb-bar`).
+    pub is_code: bool,
+    pub rect: ui::Rect,
+}
+
+impl TextInputRect {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id.as_str(),
+            "label": self.label,
+            "value": self.value,
+            "is_code": self.is_code,
+            "rect": self.rect,
+        })
+    }
+}
+
+/// Visible, enabled `Role::TextInput` rects updated each frame in `PostUpdate` (`measure`).
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextInputRects(pub Vec<TextInputRect>);
 
 /// The shell over the client's services (real local rooms + sim, or the D1 stubs).
 pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim>;
@@ -96,6 +184,16 @@ pub struct Core {
     pub generation: u64,
     /// UI sound cues (`audio.ron` patch names) for the audio director, drained each frame.
     pub cues: Vec<&'static str>,
+    /// Explicit layout override (`?layout=` or `cmd({"layout": ...})`); `None` = auto-detect.
+    pub layout_override: Option<ui::LayoutMode>,
+    /// Safe-area insets in CSS px (`0..=64`), applied on `UiRoot` in `CompactTouch`.
+    pub safe_area: SafeAreaInsets,
+    /// Published visible `Role::TextInput` rectangles for Mob-1's DOM keyboard proxy (§7.4).
+    pub text_inputs: Vec<TextInputRect>,
+    /// Set when `btn.hud.touch.cancel_cast` is clicked so `ui_view` clears `LocalInput.charging`.
+    pub cancel_cast_pending: bool,
+    /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar (§2.5).
+    pub inspected_module: Option<QaId>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -139,6 +237,11 @@ impl Core {
             effects_seen,
             generation: 0,
             cues: Vec::new(),
+            layout_override: None,
+            safe_area: SafeAreaInsets::default(),
+            text_inputs: Vec::new(),
+            cancel_cast_pending: false,
+            inspected_module: None,
         }
     }
 
@@ -151,15 +254,26 @@ impl Core {
             UiAction::Click(id) | UiAction::Type { id, .. } | UiAction::Select { id, .. } => {
                 usable(id).then(|| id.clone())
             }
+            UiAction::Hold { id, down: true } => usable(id).then(|| id.clone()),
             UiAction::Canvas { id, .. } => usable(id).then(|| id.clone()),
             UiAction::Drag { from, .. } => usable(from).then(|| from.clone()),
             UiAction::Key(k) => self.shell.model.key_target(k).filter(|id| usable(id)),
             _ => None,
         };
         let clicked = matches!(action, UiAction::Click(_)) && activated.is_some();
+        let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
+            && activated.is_some();
+        if let UiAction::Click(id) | UiAction::Hover(id) = &action
+            && id.as_str().starts_with("card.forge.module.")
+        {
+            self.inspected_module = Some(id.clone());
+        }
         let screen = snap.active_screen.clone();
         if let Some(id) = activated {
             self.coverage.activated.insert(id);
+        }
+        if cancel_cast {
+            self.cancel_cast_pending = true;
         }
         self.shell.act(action);
         self.flush_effects();
@@ -272,10 +386,15 @@ impl Core {
         s
     }
 
-    fn reset(&mut self, relay_down: bool, mode: Mode) {
+    fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
+        let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
         self.shell.rooms.leave();
         self.mode = mode;
         self.shell = new_shell(mode, !relay_down);
+        self.shell.set_layout(prev_layout);
+        if layout.is_some() {
+            self.layout_override = layout;
+        }
         self.after_swap();
     }
 
@@ -283,8 +402,10 @@ impl Core {
         // As after a page reload (UI-9): a fresh model over the same storage.
         let storage = self.shell.storage.clone();
         let relay_up = self.shell.rooms.stub.relay_up;
+        let layout = self.shell.model.layout();
         self.shell.rooms.leave();
         self.shell = build_shell(self.mode, relay_up, storage);
+        self.shell.set_layout(layout);
         self.after_swap();
     }
 
@@ -293,6 +414,8 @@ impl Core {
         self.open_select = None;
         self.focus = None;
         self.select_all = false;
+        self.cancel_cast_pending = false;
+        self.inspected_module = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
     }
@@ -337,9 +460,30 @@ impl Core {
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let real = r.get("real").and_then(Value::as_bool).unwrap_or(false);
-            self.reset(down, if real { Mode::Real } else { Mode::Stub });
+            let layout = match r.get("layout") {
+                Some(v) if !v.is_null() => Some(
+                    serde_json::from_value::<ui::LayoutMode>(v.clone())
+                        .map_err(|e| format!("bad layout: {e}"))?,
+                ),
+                _ => None,
+            };
+            self.reset(down, if real { Mode::Real } else { Mode::Stub }, layout);
         } else if c.get("reload").is_some() {
             self.reload();
+        } else if let Some(lv) = c.get("layout") {
+            if lv.is_null() {
+                self.layout_override = None;
+                self.synced = false;
+            } else {
+                let mode: ui::LayoutMode =
+                    serde_json::from_value(lv.clone()).map_err(|e| format!("bad layout: {e}"))?;
+                self.layout_override = Some(mode);
+                self.shell.set_layout(mode);
+                self.observe();
+            }
+        } else if let Some(sa) = c.get("safe_area") {
+            self.safe_area = SafeAreaInsets::from_json(sa)?;
+            self.synced = false;
         } else if let Some(m) = c.get("manual_clock").and_then(Value::as_bool) {
             self.manual_clock = m;
         } else if let Some(ms) = c.get("advance").and_then(Value::as_u64) {
@@ -364,14 +508,23 @@ impl Core {
             .iter()
             .map(|(k, v)| (k.as_str(), *v))
             .collect();
+        let text_inputs: Vec<Value> = self
+            .text_inputs
+            .iter()
+            .map(TextInputRect::to_json)
+            .collect();
         json!({
             "frame": self.frame,
             "synced": self.synced,
             "settled": self.shell.settled(),
             "manual_clock": self.manual_clock,
+            "layout": self.shell.model.layout(),
+            "safe_area": self.safe_area.to_json(),
+            "held": self.shell.held(),
             "open_select": self.open_select.as_ref().map(QaId::as_str),
             "focus": self.focus.as_ref().map(QaId::as_str),
             "canvas_sizes": sizes,
+            "text_inputs": text_inputs,
             "clipboard": self.shell.clipboard,
         })
     }
@@ -392,7 +545,7 @@ impl Core {
     }
 
     fn coverage_json(&self) -> Value {
-        let r = self.coverage.report();
+        let r = self.coverage.report_for(self.shell.model.layout());
         fn ids(v: &[QaId]) -> Vec<&str> {
             v.iter().map(QaId::as_str).collect()
         }
@@ -466,5 +619,25 @@ mod tests {
         c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
         c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));
         assert_eq!(c.cues, vec![CUE_CLICK, CUE_ERROR], "empty code is rejected");
+    }
+
+    #[test]
+    fn bridge_layout_and_safe_area_commands() {
+        let mut c = Core::with_mode(Mode::Stub);
+        assert_eq!(c.call("cmd", r#"{"layout": "compact_touch"}"#), "true");
+        let v: Value = serde_json::from_str(&c.call("view", "")).unwrap();
+        assert_eq!(v["layout"], "compact_touch");
+        assert_eq!(
+            c.call(
+                "cmd",
+                r#"{"safe_area": {"top": 0, "right": 44, "bottom": 10, "left": 99}}"#
+            ),
+            "true"
+        );
+        let v: Value = serde_json::from_str(&c.call("view", "")).unwrap();
+        assert_eq!(v["safe_area"]["left"], 64.0);
+        assert_eq!(v["safe_area"]["right"], 44.0);
+        assert_eq!(c.call("cmd", r#"{"layout": null}"#), "true");
+        assert_eq!(c.layout_override, None);
     }
 }

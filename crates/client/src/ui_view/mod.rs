@@ -26,19 +26,67 @@ use bevy::ui::{ComputedNode, UiGlobalTransform, UiScale, UiSystems};
 use bevy::window::PrimaryWindow;
 use ui::{QaId, Role, UiAction};
 
+pub use self::core::{SafeAreaInsets, TextInputRect, TextInputRects};
+
 use self::canvas::CanvasImages;
 use self::input::HitList;
 use self::theme::Theme;
-use self::view::{BaseBorder, Bind, BuildCtx, Hit, Layer, QaTag, UiRoot};
+use self::view::{BaseBorder, Bind, BuildCtx, Hit, Layer, QaTag, ScrollClip, UiRoot};
 
 /// Logical design size: the view is laid out for 1280×720 and scaled to the window.
 pub const DESIGN: Vec2 = Vec2::new(1280.0, 720.0);
+
+/// Auto-detection rule for `LayoutMode` (mobile spec §1.3, §7.1):
+/// `CompactTouch` when `(pointer: coarse) && min(vw, vh) <= 520` OR `vw <= 960 && vh <= 480` CSS px.
+pub fn detect_layout(viewport: Vec2, coarse: bool) -> ui::LayoutMode {
+    if (coarse && viewport.x.min(viewport.y) <= 520.0)
+        || (viewport.x <= 960.0 && viewport.y <= 480.0)
+    {
+        ui::LayoutMode::CompactTouch
+    } else {
+        ui::LayoutMode::Desktop
+    }
+}
+
+fn coarse_pointer() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
+            .is_some_and(|m| m.matches())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
+/// Parses `?layout=compact_touch|desktop` from a URL query string (mobile spec §7.1, §7.7).
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn parse_layout_query(search: &str) -> Option<ui::LayoutMode> {
+    let q = search.strip_prefix('?').unwrap_or(search);
+    for pair in q.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        if k == "layout" {
+            return match v {
+                "compact_touch" => Some(ui::LayoutMode::CompactTouch),
+                "desktop" => Some(ui::LayoutMode::Desktop),
+                _ => None,
+            };
+        }
+    }
+    None
+}
 
 pub struct UiViewPlugin;
 
 impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HitList>()
+            .init_resource::<SafeAreaInsets>()
+            .init_resource::<TextInputRects>()
             .insert_resource(crate::juice::HudOwnsCallouts)
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
@@ -95,6 +143,15 @@ fn setup(
     ));
     #[cfg(target_arch = "wasm32")]
     {
+        if let Some(mode) = web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .and_then(|s| parse_layout_query(&s))
+        {
+            core::with(|c| {
+                c.layout_override = Some(mode);
+                c.shell.set_layout(mode);
+            });
+        }
         bridge::install_bridge();
         crate::clipboard::install_listeners();
         // Auto-fill `modal.p2p_join` when opened from a `#p2p=...` or `?p2p=...` invite link
@@ -139,12 +196,47 @@ pub fn world_click(x: i32, y: i32) {
     });
 }
 
-/// Integer-ish scale so 1280×720 logical fills the window.
-fn scale_to_window(window: Single<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
+/// Syncs `LayoutMode` (override or auto-detect), `UiScale`, `SafeAreaInsets`, and cancel-cast.
+/// Desktop uses quarter-step scaling from 1280×720; `CompactTouch` uses `UiScale(1.0)` against
+/// the real viewport CSS px (mobile spec §1.3, §7.1).
+fn scale_to_window(
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut scale: ResMut<UiScale>,
+    mut safe_area: ResMut<SafeAreaInsets>,
+    mut local_input: Option<ResMut<crate::input::LocalInput>>,
+) {
     let size = Vec2::new(window.width(), window.height());
-    let s = (size / DESIGN).min_element().max(0.5);
-    // Quarter steps keep the pixel fonts crisp.
-    let s = (s * 4.0).floor() / 4.0;
+    let coarse = coarse_pointer();
+    let layout = core::with(|c| {
+        if safe_area.is_changed() {
+            c.safe_area = safe_area.clamped();
+        } else if *safe_area != c.safe_area {
+            *safe_area = c.safe_area;
+        }
+        if c.cancel_cast_pending {
+            c.cancel_cast_pending = false;
+            if let Some(local) = local_input.as_deref_mut() {
+                local.charging = None;
+                local.buttons &= !sim::buttons::CHARGE;
+            }
+        }
+        let want = c
+            .layout_override
+            .unwrap_or_else(|| detect_layout(size, coarse));
+        if c.shell.model.layout() != want {
+            c.shell.set_layout(want);
+            c.synced = false;
+        }
+        want
+    });
+    let s = match layout {
+        ui::LayoutMode::CompactTouch => 1.0,
+        ui::LayoutMode::Desktop => {
+            let raw = (size / DESIGN).min_element().max(0.5);
+            // Quarter steps keep the pixel fonts crisp.
+            (raw * 4.0).floor() / 4.0
+        }
+    };
     if (scale.0 - s).abs() > f32::EPSILON {
         scale.0 = s;
     }
@@ -183,6 +275,7 @@ fn clock(
 #[allow(clippy::too_many_arguments)]
 fn sync(
     mut commands: Commands,
+    window: Single<&Window, With<PrimaryWindow>>,
     theme: Res<Theme>,
     mut synced: ResMut<Synced>,
     mut canvases: ResMut<CanvasImages>,
@@ -193,6 +286,7 @@ fn sync(
     mut fills: Query<(&Bind, &mut Node), Without<Text>>,
     scale: Res<UiScale>,
 ) {
+    let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
         let snap = c.shell.snapshot();
         if snap.open_modals.is_empty() {
@@ -239,6 +333,9 @@ fn sync(
             my_turn,
             local_seat,
             wand_tips,
+            viewport,
+            c.safe_area,
+            c.inspected_module.as_ref(),
         );
         if key == synced.key && !new_image && !roots.is_empty() {
             view::refresh(
@@ -265,6 +362,7 @@ fn sync(
         let options = |id: &QaId| model.options(id);
         let ctx = BuildCtx {
             theme: &theme,
+            layout: snap.layout,
             focus: c.focus.as_ref(),
             open_select: c.open_select.as_ref(),
             ui_rects: &ui_rects,
@@ -276,6 +374,9 @@ fn sync(
             my_turn,
             local_seat,
             wand_colors,
+            viewport,
+            safe_area: c.safe_area,
+            inspected_module: c.inspected_module.as_ref(),
         };
         view::build(&mut commands, &ctx, &snap, behind.cloned().as_ref());
         // The dropdown anchors on last frame's rect; rebuild once more after layout if it was
@@ -337,34 +438,83 @@ fn to_qa_rect(r: Rect) -> ui::Rect {
     }
 }
 
-/// After layout: node bounds (viewport px) and canvas sizes into the core, and the hit list.
+fn is_code_input(id: &QaId) -> bool {
+    matches!(
+        id.as_str(),
+        "input.join.room_code"
+            | "input.p2p.answer_code"
+            | "input.p2p.invite_code"
+            | "input.import.code"
+    )
+}
+
+/// After layout: node bounds (viewport px), published text-input rects, canvas sizes, and hit list.
+#[allow(clippy::too_many_arguments)]
 fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
     tags: Query<(
+        Entity,
         &QaTag,
         &ComputedNode,
         &UiGlobalTransform,
         &InheritedVisibility,
     )>,
     hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&Layer>)>,
+    clips: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<ScrollClip>>,
+    parents: Query<&ChildOf>,
     stack: Res<bevy::ui::UiStack>,
     mut hit_list: ResMut<HitList>,
+    mut text_input_rects: ResMut<TextInputRects>,
 ) {
     let sf = window.scale_factor();
     let logical = |r: Rect| Rect::from_corners(r.min / sf, r.max / sf);
+    let clip_rects: BTreeMap<Entity, Rect> = clips
+        .iter()
+        .filter(|(_, n, _)| n.size.x > 0.0 && n.size.y > 0.0)
+        .map(|(e, n, xf)| (e, logical(rect_of(n, xf))))
+        .collect();
+    let clipped_out = |mut entity: Entity, r: Rect| -> bool {
+        for _ in 0..16 {
+            let Ok(child_of) = parents.get(entity) else {
+                break;
+            };
+            let parent = child_of.parent();
+            if let Some(clip) = clip_rects.get(&parent)
+                && (r.min.y < clip.min.y - 1.0 || r.max.y > clip.max.y + 1.0)
+            {
+                return true;
+            }
+            entity = parent;
+        }
+        false
+    };
     core::with(|c| {
         let snap = c.shell.snapshot();
         let mut bounds = BTreeMap::new();
         let mut sizes = BTreeMap::new();
-        for (tag, node, xf, vis) in &tags {
+        let mut inputs = Vec::new();
+        for (entity, tag, node, xf, vis) in &tags {
             if !vis.get() || node.size.x <= 0.0 {
                 continue;
             }
-            bounds.insert(tag.0.clone(), to_qa_rect(logical(rect_of(node, xf))));
-            if let Some(n) = snap.nodes.get(&tag.0)
-                && n.role == Role::Canvas
-            {
-                sizes.insert(tag.0.clone(), core::canvas_size(&tag.0, &n.label));
+            let r = logical(rect_of(node, xf));
+            if clipped_out(entity, r) {
+                continue;
+            }
+            let qa_rect = to_qa_rect(r);
+            bounds.insert(tag.0.clone(), qa_rect);
+            if let Some(n) = snap.nodes.get(&tag.0) {
+                if n.role == Role::Canvas {
+                    sizes.insert(tag.0.clone(), core::canvas_size(&tag.0, &n.label));
+                } else if n.role == Role::TextInput && n.enabled {
+                    inputs.push(TextInputRect {
+                        id: tag.0.clone(),
+                        label: n.label.clone(),
+                        value: n.value.clone().unwrap_or_default(),
+                        is_code: is_code_input(&tag.0),
+                        rect: qa_rect,
+                    });
+                }
             }
         }
         // Hit list in paint order (UiStack), so later entries are on top.
@@ -378,6 +528,9 @@ fn measure(
                 continue;
             }
             let r = logical(rect_of(node, xf));
+            if clipped_out(e, r) {
+                continue;
+            }
             match hit {
                 Hit::Option { select, option }
                 | Hit::Segment {
@@ -403,6 +556,10 @@ fn measure(
             list.push((r, layer.map_or(1, |l| l.0), hit.clone()));
         }
         hit_list.0 = list;
+        if text_input_rects.0 != inputs {
+            text_input_rects.0 = inputs.clone();
+        }
+        c.text_inputs = inputs;
         c.bounds = bounds;
         c.canvas_sizes = sizes;
         c.options = opts;
@@ -471,5 +628,49 @@ export function install(name, call) {
         });
         install(super::core::BRIDGE_GLOBAL, &call);
         call.forget();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ui::LayoutMode;
+
+    #[test]
+    fn layout_detection_matches_mobile_spec() {
+        assert_eq!(
+            detect_layout(Vec2::new(1280.0, 720.0), false),
+            LayoutMode::Desktop
+        );
+        assert_eq!(
+            detect_layout(Vec2::new(1024.0, 768.0), true),
+            LayoutMode::Desktop
+        );
+        assert_eq!(
+            detect_layout(Vec2::new(844.0, 390.0), false),
+            LayoutMode::CompactTouch
+        );
+        assert_eq!(
+            detect_layout(Vec2::new(800.0, 360.0), false),
+            LayoutMode::CompactTouch
+        );
+        assert_eq!(
+            detect_layout(Vec2::new(980.0, 420.0), true),
+            LayoutMode::CompactTouch
+        );
+    }
+
+    #[test]
+    fn layout_query_param_parses() {
+        assert_eq!(
+            parse_layout_query("?layout=compact_touch"),
+            Some(LayoutMode::CompactTouch)
+        );
+        assert_eq!(
+            parse_layout_query("?room=ABC234&layout=desktop"),
+            Some(LayoutMode::Desktop)
+        );
+        assert_eq!(parse_layout_query("?layout=other"), None);
+        assert_eq!(parse_layout_query(""), None);
     }
 }
