@@ -398,6 +398,13 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
 - *(was)* **Publishability:** build a license inventory before any public release: Cargo deps (e.g. a
   `cargo deny check licenses` style report from the flake), bundled fonts (Pixelify Sans, Jacquard 12 — verify
   OFL), any images/sounds, and the soundtrack model's output terms. Audit git history for secrets once.
+- **HIGH (verified 2026-12-12, Fable's accounts/profiles audit): player creations do not survive a reload.** The
+  client shell is `HeadlessShell<ClientRooms, MemStorage, ClientSim>` (`crates/client/src/ui_view/core.rs`), and
+  `MemStorage` (`crates/ui/src/shell.rs`) is the only `ui::shell::Storage` impl: custom spellbooks, skins, maps
+  and settings live in memory only. Only CLIP's relay seat token uses `localStorage`. Small fix when scheduled: a
+  wasm `LocalStorage` impl of `Storage` (versioned keys, size check, graceful quota failure; native keeps
+  `MemStorage` or a file). **Not started: accounts/profiles proposal is with the Concierge for the operator's
+  decision; this may fold into it.** Mind Mob-2 owns `ui_view/core.rs` until it merges.
 - **FIXED by CLIP (a54e7a8):** ~~HIGH (verified 2026-12-12, Fable's mobile audit): no real browser clipboard.~~ `UiEffect::CopyToClipboard` only
   sets `shell.clipboard` (`ui_view/core.rs`); there is no `navigator.clipboard.writeText` and no Ctrl+V / paste
   into text inputs. The e2e tests typed codes through the bridge, which hid it. Effect: "Copy" buttons (invite,
