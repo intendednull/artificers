@@ -49,4 +49,12 @@ web-sys = { workspace = true, features = [
     "EventTarget",
     "Performance",
     "Location",
+    # Real clipboard (copy buttons, paste into text inputs) and localStorage seat tokens.
+    "Navigator",
+    "Clipboard",
+    "ClipboardEvent",
+    "DataTransfer",
+    "Document",
+    "Event",
+    "Storage",
 ] }
