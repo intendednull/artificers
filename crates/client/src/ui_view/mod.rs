@@ -72,8 +72,12 @@ struct Synced {
     carry_ms: f32,
 }
 
-fn setup(mut commands: Commands, fonts: Res<crate::fonts::Fonts>) {
-    commands.insert_resource(Theme::load(&fonts));
+fn setup(
+    mut commands: Commands,
+    fonts: Res<crate::fonts::Fonts>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    commands.insert_resource(Theme::load(&fonts, &mut images));
     // The UI draws over the world camera (C2 owns order 0) without clearing it.
     commands.spawn((
         Camera2d,
@@ -195,15 +199,24 @@ fn sync(
             synced.behind.as_ref()
         };
         let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images);
+        let model = &c.shell.model;
+        let hud = model.hud_facts();
+        let my_turn = model.my_turn();
+        let local_seat = model.hud_seat();
+        let max_hp = model.room().map_or(120, |r| r.lobby.config.hp).max(1);
         let key = view::structure_key(
             &snap,
             behind,
             c.focus.as_ref(),
             c.open_select.as_ref(),
             c.generation,
+            hud,
+            max_hp,
+            my_turn,
+            local_seat,
         );
         if key == synced.key && !new_image && !roots.is_empty() {
-            view::refresh(&snap, c.focus.as_ref(), &mut texts, &mut fills);
+            view::refresh(&snap, c.focus.as_ref(), hud, max_hp, &mut texts, &mut fills);
             return;
         }
         // Rects of the last layout, in UI logical px (anchor for the dropdown).
@@ -216,7 +229,6 @@ fn sync(
         for e in &roots {
             commands.entity(e).despawn();
         }
-        let model = &c.shell.model;
         let options = |id: &QaId| model.options(id);
         let ctx = BuildCtx {
             theme: &theme,
@@ -225,6 +237,10 @@ fn sync(
             ui_rects: &ui_rects,
             canvases: &canvases,
             options: &options,
+            hud,
+            max_hp,
+            my_turn,
+            local_seat,
         };
         view::build(&mut commands, &ctx, &snap, behind.cloned().as_ref());
         // The dropdown anchors on last frame's rect; rebuild once more after layout if it was
@@ -371,13 +387,20 @@ fn hover_style(
         .cursor_position()
         .and_then(|p| hit_list.at(p).map(|(_, h)| h.clone()));
     for (hit, base, mut border) in &mut q {
-        let want = if Some(hit) == under.as_ref() && !matches!(hit, Hit::Scrim) {
+        let hovered = Some(hit) == under.as_ref() && !matches!(hit, Hit::Scrim);
+        let want = if hovered {
             theme.brass_bright
         } else {
-            base.0
+            base.all
         };
-        if border.top != want {
-            *border = BorderColor::all(want);
+        let left = base.left.unwrap_or(want);
+        if border.top != want || border.left != left {
+            *border = BorderColor {
+                left,
+                top: want,
+                right: want,
+                bottom: want,
+            };
         }
     }
 }

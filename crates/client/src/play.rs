@@ -894,6 +894,7 @@ impl Net {
         };
         let sim = ls.sim();
         let t = sim.turn();
+        let mut local_turn_began = false;
         if let Some(m) = &mut self.m {
             m.log.push(&self.tables, turn_before, &ev);
             if t.turn != turn_before {
@@ -914,6 +915,13 @@ impl Net {
             };
             for e in &ev {
                 match *e {
+                    SimEvent::TurnBegan { seat, .. } => {
+                        if m.local.contains(&seat)
+                            && m.kinds.get(usize::from(seat.0)) == Some(&SeatKind::Human)
+                        {
+                            local_turn_began = true;
+                        }
+                    }
                     SimEvent::Damage {
                         wizard,
                         amount,
@@ -961,6 +969,9 @@ impl Net {
         }
         if self.records.len() < MAX_RECORDS {
             self.records.push((*sim.stats(), ev));
+        }
+        if local_turn_began {
+            self.show_callout("Your Turn!", 900);
         }
     }
 
