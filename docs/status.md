@@ -275,8 +275,12 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   airborne → 20 HP fall damage, no preview warning); R2–R8 minor/polish (status-damage line order, retreat target
   inside solid, Wand 3 blast radius 9 vs r12, move_to vertical tolerance, sky-expiry event, fall-line coords,
   `sp host --help`).
-- **P4 running** (Gemini Neon high, `a375e97a-dbd8-474c-bc1c-0e6a86e1a479`, `../spellpaint-p4`, `p4-qa3-fixes`):
-  R1–R8, headless only.
+- **P4 merged** (Gemini Neon high, `a375e97a-…`; handoff `docs/handoff/p4.md`): R1–R8 all fixed with tests.
+  `move_to` holds cruise height across gaps and only says `ok` when grounded with 0 fall damage; `preview --plan`
+  warns of landing fall damage. Other fixes: causal turn-start status lines; a buried retreat target snaps up;
+  the observation's blast radius comes from `sim::wand_blast_radius` (contract, read-only); strict move_to
+  tolerance; sky-exit/expiry/arc lines; true fall apex; `sp host|join --help`. SIM_VERSION stays 10.
+  Brief obs ~543 tokens.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
