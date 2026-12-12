@@ -35,7 +35,7 @@ use content::present::{Lighting, RenderConsts};
 use content::schema::ContentSet;
 use sim::Phase;
 
-use crate::camera::{WorldBlit, WorldCamera};
+use crate::camera::{WorldBlit, WorldBlitHalf, WorldCamera, half_rect};
 use crate::config::{Config, ShowStage};
 use crate::game::{Actors, GameSet};
 use crate::palette::hex_linear;
@@ -475,15 +475,15 @@ fn update(
     mut emits: ResMut<Assets<EmitMaterial>>,
     mut blurs: ResMut<Assets<BlurMaterial>>,
     mut posts: ResMut<Assets<PostMaterial>>,
+    mut color_mats: ResMut<Assets<ColorMaterial>>,
     world_cam: Query<(&Transform, &RenderTarget), With<WorldCamera>>,
-    mut blit: Query<&mut Sprite, With<WorldBlit>>,
+    mut blit_sprites: Query<(&mut Sprite, Option<&WorldBlitHalf>), With<WorldBlit>>,
+    blit_meshes: Query<&MeshMaterial2d<ColorMaterial>, With<WorldBlit>>,
     mut pass_cams: Query<(&PassCamera, &mut RenderTarget, &mut Camera), Without<WorldCamera>>,
 ) {
     let post = &mut *post;
     post.frame = post.frame.wrapping_add(1);
-    let (Ok((cam_tf, RenderTarget::Image(world_rt))), Ok(mut sprite)) =
-        (world_cam.single(), blit.single_mut())
-    else {
+    let Ok((cam_tf, RenderTarget::Image(world_rt))) = world_cam.single() else {
         lights.0.clear();
         return;
     };
@@ -591,8 +591,24 @@ fn update(
         ShowStage::World => &world_rt.handle,
         ShowStage::Light => &post.light_out,
     };
-    if sprite.image != *blit_img {
-        sprite.image = blit_img.clone();
+    let blit_size = images.get(blit_img).map(Image::size);
+    for (mut sprite, half) in &mut blit_sprites {
+        if sprite.image != *blit_img {
+            sprite.image = blit_img.clone();
+        }
+        if let (Some(half), Some(img_size)) = (half, blit_size) {
+            let r = half_rect(half.0, img_size);
+            if sprite.rect != Some(r) {
+                sprite.rect = Some(r);
+            }
+        }
+    }
+    for mat_h in &blit_meshes {
+        if let Some(mut mat) = color_mats.get_mut(&mat_h.0)
+            && mat.texture.as_ref() != Some(blit_img)
+        {
+            mat.texture = Some(blit_img.clone());
+        }
     }
 
     if let Some(mut m) = posts.get_mut(&post.post) {

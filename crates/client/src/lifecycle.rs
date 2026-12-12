@@ -342,6 +342,7 @@ fn update_perf_and_quality(
             rig.ppc,
             cfg.fx,
             cfg.show.name(),
+            cfg.blit.name(),
             quality_src,
         );
     }
@@ -393,6 +394,7 @@ mod web {
             fx_vignette: bool,
             fx_grain: bool,
             show_stage: &str,
+            blit_mode: &str,
             quality_tier: &str,
         );
         fn lifecycle_quality_load() -> i32;
@@ -516,6 +518,7 @@ mod web {
         ppc: f32,
         fx: crate::config::Fx,
         show_stage: &str,
+        blit_mode: &str,
         quality_tier: &str,
     ) {
         let cw = lifecycle_canvas_w();
@@ -539,6 +542,7 @@ mod web {
             fx.vignette,
             fx.grain,
             show_stage,
+            blit_mode,
             quality_tier,
         );
     }
@@ -586,6 +590,7 @@ mod web {
         _ppc: f32,
         _fx: crate::config::Fx,
         _show_stage: &str,
+        _blit_mode: &str,
         _quality_tier: &str,
     ) {
     }
