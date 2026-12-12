@@ -19,6 +19,12 @@ PM-maintained. Newest state at the top of each section.
   - native `sp join wss://brimstroke.fly.dev` was welcomed (21 ms RTT);
   - auto_stop stopped an idle Machine within ~8 min.
   This host's resolver (nscd + Tailscale) cached NXDOMAIN for ~1 h after deploy; public DNS resolved at once.
+  **Spike complete → `docs/deploy/fly-spike-results.md`:** scale to zero confirmed (0 of 1 left running); cold start
+  0.81 s; 6/6 cross-Machine joins with both Machines up; drain holds a mid-match Machine until the match ends.
+  **Open:** (a) the first guest join after deploy timed out once (20 s), not reproduced; (b) a reconnect during a
+  drain can't reach the stopping Machine, so the player loses the match (room resurrection, tech §4.5, is the fix);
+  (c) `relay-e2e.mjs` needs an overall timeout; (d) `sp host` over https so a fully native match works on Fly;
+  (e) the relay could log which Machine served a join (for spike evidence).
 
 - **Fly GO from the operator (2026-12-11, via Concierge → lead).** Org `personal`; the Concierge is provisioning
   **app `brimstroke` exists** (https://brimstroke.fly.dev, own network, standalone: no gs-control / games
