@@ -40,6 +40,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         sim: ClientSim::default(),
         effects: Vec::new(),
         clipboard: None,
+        external_clipboard: false,
     };
     s.boot();
     s

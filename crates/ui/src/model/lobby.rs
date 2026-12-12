@@ -126,6 +126,20 @@ impl RoomState {
     }
 }
 
+/// Extracts the `room=` query/fragment parameter from a pasted room link (`?room=ABC234` or
+/// `https://host/?room=ABC234&...`); plain typed codes pass through unchanged.
+fn extract_room_code_input(text: &str) -> &str {
+    for sep in ["?room=", "&room=", "#room="] {
+        if let Some((_, rest)) = text.split_once(sep) {
+            return rest
+                .split(|c: char| c == '&' || c == '#' || c.is_whitespace())
+                .next()
+                .unwrap_or("");
+        }
+    }
+    text
+}
+
 /// Normalises a typed room code: uppercase, whitespace stripped, Crockford aliases folded
 /// (`O`→`0`, `I`/`L`→`1`). `None` unless exactly six Crockford base32 characters remain.
 pub fn normalise_room_code(s: &str) -> Option<String> {
@@ -204,7 +218,8 @@ impl UiModel {
                 self.errs.remove(&ids::ERR_CREATE_EMPTY_NAME.id());
             }
             "input.join.room_code" => {
-                f.join_code = text.chars().take(12).collect::<String>().to_uppercase();
+                let raw = extract_room_code_input(text.trim());
+                f.join_code = raw.chars().take(12).collect::<String>().to_uppercase();
                 self.errs.remove(&ids::ERR_JOIN_INVALID_FORMAT.id());
             }
             "input.join.player_name" => {
@@ -321,6 +336,7 @@ impl UiModel {
                     _ => Vec::new(),
                 }
             }
+            "btn.join.paste_code" => self.paste_effect(ids::INPUT_JOIN_ROOM_CODE),
             "btn.join.p2p_join" => {
                 self.close(Modal::LobbyJoin);
                 self.clear_errs("err.join.");
@@ -339,11 +355,10 @@ impl UiModel {
                 vec![UiEffect::P2p(P2pOp::GenerateInvite)]
             }
             "btn.p2p.copy_invite" => {
-                self.toast(ids::TOAST_P2P_INVITE_COPIED, "Invite copied");
-                vec![UiEffect::CopyToClipboard(
-                    self.lobby.invite_out.clone().unwrap_or_default(),
-                )]
+                let text = self.lobby.invite_out.clone().unwrap_or_default();
+                self.copy_effect(ids::TOAST_P2P_INVITE_COPIED, "Invite copied", text)
             }
+            "btn.p2p.paste_answer" => self.paste_effect(ids::INPUT_P2P_ANSWER_CODE),
             "btn.p2p.accept_answer" => {
                 let answer = self.lobby.answer_in.trim().to_owned();
                 if answer.is_empty() {
@@ -358,6 +373,7 @@ impl UiModel {
                 self.clear_errs("err.p2p.");
                 Vec::new()
             }
+            "btn.p2p.paste_invite" => self.paste_effect(ids::INPUT_P2P_INVITE_CODE),
             "btn.p2p.generate_answer" => {
                 let invite = self.lobby.invite_in.trim().to_owned();
                 if invite.is_empty() {
@@ -371,10 +387,8 @@ impl UiModel {
                 })]
             }
             "btn.p2p.copy_answer" => {
-                self.toast(ids::TOAST_P2P_ANSWER_COPIED, "Answer copied");
-                vec![UiEffect::CopyToClipboard(
-                    self.lobby.answer_out.clone().unwrap_or_default(),
-                )]
+                let text = self.lobby.answer_out.clone().unwrap_or_default();
+                self.copy_effect(ids::TOAST_P2P_ANSWER_COPIED, "Answer copied", text)
             }
             "btn.p2p.cancel" => {
                 let mut out = vec![UiEffect::P2p(P2pOp::Abort)];
@@ -681,8 +695,7 @@ impl UiModel {
             let Some(token) = r.claim_token(seat).map(str::to_owned) else {
                 return Vec::new();
             };
-            self.toast(ids::TOAST_LOBBY_COPIED, "Claim token copied");
-            return vec![UiEffect::CopyToClipboard(token)];
+            return self.copy_effect(ids::TOAST_LOBBY_COPIED, "Claim token copied", token);
         }
         let my_ready = r.my_seat().is_some_and(|s| s.ready);
         match s {
@@ -694,8 +707,7 @@ impl UiModel {
                 }
                 _ => {
                     let url = format!("?room={}", r.lobby.room.0);
-                    self.toast(ids::TOAST_LOBBY_COPIED, "Room link copied");
-                    vec![UiEffect::CopyToClipboard(url)]
+                    self.copy_effect(ids::TOAST_LOBBY_COPIED, "Room link copied", url)
                 }
             },
             "btn.lobby.add_bot" => {
@@ -1021,6 +1033,7 @@ impl UiModel {
                     ids::INPUT_JOIN_ROOM_CODE,
                     UiNode::new(Role::TextInput, "Room Code").val(f.join_code.clone()),
                 );
+                v.put(ids::BTN_JOIN_PASTE_CODE, UiNode::new(Role::Button, "Paste"));
                 v.put(
                     ids::INPUT_JOIN_PLAYER_NAME,
                     UiNode::new(Role::TextInput, "Display Name").val(f.join_name.clone()),
@@ -1060,6 +1073,10 @@ impl UiModel {
                     UiNode::new(Role::TextInput, "Guest's Answer Code").val(f.answer_in.clone()),
                 );
                 v.put(
+                    ids::BTN_P2P_PASTE_ANSWER,
+                    UiNode::new(Role::Button, "Paste"),
+                );
+                v.put(
                     ids::BTN_P2P_ACCEPT_ANSWER,
                     UiNode::new(Role::Button, "Accept Answer").on(self.pending.is_none()),
                 );
@@ -1069,6 +1086,10 @@ impl UiModel {
                 v.put(
                     ids::INPUT_P2P_INVITE_CODE,
                     UiNode::new(Role::TextInput, "Host's Invite Code").val(f.invite_in.clone()),
+                );
+                v.put(
+                    ids::BTN_P2P_PASTE_INVITE,
+                    UiNode::new(Role::Button, "Paste"),
                 );
                 v.put(
                     ids::BTN_P2P_GENERATE_ANSWER,
@@ -1102,8 +1123,9 @@ impl UiModel {
 
 #[cfg(test)]
 mod tests {
-    use super::normalise_room_code;
-    use crate::{Catalog, TransportState, UiAction, UiModel};
+    use super::{extract_room_code_input, normalise_room_code};
+    use crate::shell::HeadlessShell;
+    use crate::{Catalog, TransportState, UiAction, UiModel, ids};
     use proto::{BotKind, ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatId, SeatKind};
     use sim::MatchConfig;
 
@@ -1114,6 +1136,52 @@ mod tests {
         for bad in ["", "ABC23", "ABC2345", "ABCU23", "AB-234"] {
             assert_eq!(normalise_room_code(bad), None, "{bad}");
         }
+        assert_eq!(extract_room_code_input("?room=ABC234"), "ABC234");
+        assert_eq!(
+            extract_room_code_input("https://brimstroke.fly.dev/?room=xyz789&foo=1"),
+            "xyz789"
+        );
+        assert_eq!(extract_room_code_input("zz zz zz"), "zz zz zz");
+    }
+
+    #[test]
+    fn clipboard_failure_gives_honest_feedback_for_copy_and_paste() {
+        let mut sh = HeadlessShell::stub();
+        // Copy failure updates the copy toast honestly.
+        sh.act(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+        sh.act(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
+        sh.act(UiAction::Click(ids::BTN_P2P_GENERATE_INVITE.id()));
+        sh.act(UiAction::Click(ids::BTN_P2P_COPY_INVITE.id()));
+        let ok_toast = sh.snapshot().nodes[&ids::TOAST_P2P_INVITE_COPIED.id()]
+            .label
+            .clone();
+        assert_eq!(ok_toast, "Invite copied");
+        sh.act(UiAction::ClipboardFailed);
+        let fail_toast = sh.snapshot().nodes[&ids::TOAST_P2P_INVITE_COPIED.id()]
+            .label
+            .clone();
+        assert!(fail_toast.contains("Copy failed"), "{fail_toast}");
+
+        // Paste failure surfaces the modal's error node honestly.
+        sh.clipboard = None;
+        sh.act(UiAction::Click(ids::BTN_P2P_PASTE_ANSWER.id()));
+        let err = sh
+            .snapshot()
+            .nodes
+            .get(&ids::ERR_P2P_INVALID_ANSWER.id())
+            .and_then(|n| n.error_text.clone())
+            .expect("paste failure error");
+        assert!(err.contains("Paste failed"), "{err}");
+
+        // Paste succeeds when clipboard has text.
+        sh.clipboard = Some("bsp1-answer-7".into());
+        sh.act(UiAction::Click(ids::BTN_P2P_PASTE_ANSWER.id()));
+        assert_eq!(
+            sh.snapshot().nodes[&ids::INPUT_P2P_ANSWER_CODE.id()]
+                .value
+                .as_deref(),
+            Some("bsp1-answer-7")
+        );
     }
 
     #[test]

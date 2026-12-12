@@ -732,6 +732,9 @@ pub struct HeadlessShell<R = LoopbackRooms, S = MemStorage, M = ScriptedSim> {
     /// Every effect the model emitted, in order (for tests).
     pub effects: Vec<UiEffect>,
     pub clipboard: Option<String>,
+    /// When `true`, an external shell (the browser) executes `PasteFromClipboard` asynchronously
+    /// instead of reading `self.clipboard` synchronously.
+    pub external_clipboard: bool,
 }
 
 impl HeadlessShell {
@@ -752,6 +755,7 @@ impl HeadlessShell {
             sim: ScriptedSim::default(),
             effects: Vec::new(),
             clipboard: None,
+            external_clipboard: false,
         };
         s.boot();
         s
@@ -766,6 +770,7 @@ impl HeadlessShell {
             sim: ScriptedSim::default(),
             effects: Vec::new(),
             clipboard: None,
+            external_clipboard: self.external_clipboard,
         };
         s.boot();
         s
@@ -876,6 +881,15 @@ impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
                 StorageOp::Delete { key } => self.storage.delete(&key),
             },
             UiEffect::CopyToClipboard(s) => self.clipboard = Some(s),
+            UiEffect::PasteFromClipboard(id) => {
+                if !self.external_clipboard {
+                    if let Some(text) = self.clipboard.clone() {
+                        q.push_back(UiAction::Type { id, text });
+                    } else {
+                        q.push_back(UiAction::ClipboardFailed);
+                    }
+                }
+            }
             UiEffect::Sfx(_) | UiEffect::ApplySettings => {}
         }
     }
