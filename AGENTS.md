@@ -68,6 +68,8 @@ you: outcome first, then evidence (commits, commands and their output), then dec
 11. **Build features first, then work out how to present them simply.** Simplifying the presentation
     is a pass that comes after the feature work. Never hold back or cut a feature to keep the UI simple
     up front (operator guideline, 2026-12-12).
+    **Depth is intuitive and optional:** the game should run deep, but intuitively and optionally. A new
+    player can pick it up and have fun straight away; a player who wants to can go creative and deep.
 
 ## Layout (target, tech §1)
 
