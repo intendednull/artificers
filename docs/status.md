@@ -56,8 +56,14 @@ PM-maintained. Newest state at the top of each section.
     The handoff needs a running sibling, so deploy.sh should start every Machine first; that is a new Fly
     command; **the Concierge approved it 2026-12-12** (brimstroke only, app-pinned token by path, deploy window only, min_machines_running stays 0). The PM adds it to deploy.sh when H1 merges. Objection fixed in H1: `find_for_join` warming retries only
     in the first ~15 s after start.
-  - **H1 running** (Gemini Neon high, `72d27729-517d-473a-ae4f-5dc1225f36f2`, `../spellpaint-h1`,
-    `h1-room-handoff`, target on /home): the find_for_join fix, then the room handoff.
+  - **H1 merged** (handoff `docs/handoff/h1.md`):
+    - room handoff on drain (`RoomCore::export/import` contract with `HANDOFF_VERSION` 1; private
+      `/internal/adopt`; a playing room hands off at the next turn quorum or after 20 s; owner-cache probe;
+      falls back to running locally if refused);
+    - the `find_for_join` 15 s warming window.
+    Two-relay SIGTERM e2e: both clients finish on B. `deploy.sh` now starts every Machine before the rolling
+    deploy (28f802e). Fixed the join_e2e flake (80→120 HP). **Lead GO requested** for deploy #3 plus a live
+    handoff check (a second rolling deploy during a match).
   - **V1** `fc0824e6-6f11-460d-8f63-9ac48e3686b7` (`../spellpaint-p1`, `v1-visual-polish`): wizard sprite upgrade
     (spec from Neon), element colours on wand tips and projectiles, SwiftCast audio, and the P2P GUEST label.
 
