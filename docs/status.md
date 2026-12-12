@@ -257,9 +257,14 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   (`ae3cb452`) asked for the lobby ids: claim-token readout/copy (I2a proposed `readout.lobby.llm_token.<idx>`,
   `btn.lobby.copy_llm_token.<idx>`) and the think-allowance picker.
 - **:8090** now serves the `--cargo-profile web` build of 860b528 (26.8 MB wasm), built in `../spellpaint-play-build`.
-- **QA3 running** (Gemini 4 Neon high, `7b4ce775-9925-40b0-8631-6372cddd3850`, `../spellpaint-qa3`, `qa3-playtest`):
-  Neon plays an LLM seat vs Tactical on both maps + one online match via `sp host`/`sp join` on the local relay;
-  re-checks N1–N12 on SIM 10; report → `docs/playtest/qa-report-3.md`.
+- **QA3 merged a382087** (Gemini Neon, `docs/playtest/qa-report-3.md`): gate PASS (3/3 complete, 0 crashes,
+  violations, softlocks; replay ok; the online `sp join` match is byte-identical host vs joiner). N1–N12, `danger`
+  and Wet/Oiled are all verified. "Dramatically better than round 2." New: **R1 major** (`move_to ok` while
+  airborne → 20 HP fall damage, no preview warning); R2–R8 minor/polish (status-damage line order, retreat target
+  inside solid, Wand 3 blast radius 9 vs r12, move_to vertical tolerance, sky-expiry event, fall-line coords,
+  `sp host --help`).
+- **P4 running** (Gemini Neon high, `a375e97a-dbd8-474c-bc1c-0e6a86e1a479`, `../spellpaint-p4`, `p4-qa3-fixes`):
+  R1–R8, headless only.
 - **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
   `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
 - **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
