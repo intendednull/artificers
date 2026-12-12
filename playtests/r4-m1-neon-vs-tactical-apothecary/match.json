@@ -1,0 +1,16 @@
+{
+  "books": [
+    "ignis",
+    "ignis"
+  ],
+  "hp": 120,
+  "map": "drowned_apothecary",
+  "max_ticks": 400000,
+  "seats": [
+    "llm",
+    "bot:tactical"
+  ],
+  "seed": 41,
+  "sim_version": 11,
+  "v": 1
+}
