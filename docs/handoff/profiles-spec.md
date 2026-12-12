@@ -1,0 +1,577 @@
+# Profiles & optional cloud save: technical spec
+
+Author: Fable (technical designer, `b08eb958`), 2026-12-12. Status: **spec, nothing built.**
+Owner of this file: Fable, except §6, which is Neon's (`ae3cb452`) to fill in.
+
+## 0. Decisions this spec implements
+
+Operator decisions (via the Concierge and the lead, 2026-12-12):
+
+1. **Phase A (`Prof-1`) then Phase C (`Prof-2`).** Real browser persistence and a portable
+   `.brimstroke` profile file first; then optional cloud save on Tigris with an anonymous sync key.
+   No database. No OAuth or passkeys now.
+2. **No browser-side encryption.** Profiles are stored as plaintext. Profiles hold no personal data
+   beyond a display name.
+3. **Domain stays `brimstroke.fly.dev`.**
+4. **Progression is honor-system.** All gameplay is unlocked from the first tick. Grimoire Feats and
+   lifetime stats live in the profile and are identical for guests and synced players. Editing the
+   file to unlock things is allowed.
+5. **Gates.** The sync-key auth and `/api/profile` get a critical security review before shipping
+   (§8). The Tigris bucket and credentials are provisioned through the Concierge when Phase C is
+   ready; credentials move as file paths and Fly secrets only.
+
+Fixed properties, both phases:
+
+- **No `SIM_VERSION` or `PROTO_VERSION` change.** Profiles never enter a match: the lobby already
+  carries each seat's skin and spellbook.
+- **Accounts stay optional.** Every feature except cross-device sync works for a guest, offline.
+- **One format, one merge.** The exported file, the browser store and the cloud object are the same
+  bytes. File import, another open tab and cloud sync all use the same merge function.
+
+Out of scope: showing a title or seat colour to other players (a lobby protocol change, to schedule
+separately), sign-in providers, sharing profiles between players, recovery of a lost sync key.
+
+## 1. Data model and caps
+
+A profile is a set of **items** (creations), a few **fields** (single values), **stats** and
+**feats**.
+
+| Part | Content | Cap |
+| :--- | :--- | :--- |
+| Items: spellbooks | `postcard(sim::Spellbook)`, as the model stores under `book.*` today | 128 live, 4 KiB each |
+| Items: skins | `ui::docs::SkinDoc::to_bytes()` | 64 live, 16 KiB each |
+| Items: maps | `ui::docs::LevelDoc::to_bytes()` | 64 live, 1 MiB each |
+| Fields | display name, synced settings, selections (§2.3) | 32 fields, 4 KiB each |
+| Stats | `(StatId, u64)` pairs | 256 |
+| Feats | `(FeatId, earned_ms)` pairs | 256 |
+| Tombstones (deleted items) | envelope without bytes | 512 |
+| **Whole profile, encoded** | | **4 MiB (4 194 304 bytes)** |
+
+A typical profile is 20–100 KB. Item bytes are the document forms the model already saves, so
+`Prof-1` adds no new item codec. Share codes and PNG export remain the way to give one creation to
+another player.
+
+**Never in a profile, the file or the cloud object:** the sync key, the relay seat token
+(`brimstroke.seat.v1`), device-local settings (§2.4), replays.
+
+## 2. The `.brimstroke` format (version 1)
+
+### 2.1 Container
+
+All integers little-endian.
+
+| Offset | Size | Field |
+| :--- | :--- | :--- |
+| 0 | 4 | magic `BSPF` |
+| 4 | 2 | `format: u16` = 1 |
+| 6 | 2 | `flags: u16` = 0 (reserved; a reader rejects any other value) |
+| 8 | 4 | `body_len: u32` |
+| 12 | `body_len` | `postcard(ProfileBody)` |
+| 12 + `body_len` | 8 | `xxh3_64` of every byte before it |
+
+The total length must equal `20 + body_len` exactly and be at most 4 MiB. The checksum detects a
+truncated or damaged file. It is not a security feature.
+
+### 2.2 Body
+
+```rust
+pub struct ProfileBody {
+    pub profile_id: [u8; 16],   // random, minted once per profile; a label, not an identity
+    pub stamp: ContentStamp,    // the build that wrote these bytes
+    pub written_ms: u64,
+    pub fields: Vec<FieldEntry>,
+    pub items: Vec<Item>,
+    pub stats: Vec<(u16, u64)>, // StatId → value
+    pub feats: Vec<(u16, u64)>, // FeatId → earned_ms (earliest wins)
+}
+pub struct ContentStamp { pub sim_version: u32, pub content_hash: u64 }
+pub struct FieldEntry { pub key: u16, pub updated: u64, pub bytes: Vec<u8> }
+pub struct Item {
+    pub id: [u8; 16],           // random, stable for the life of the creation
+    pub kind: ItemKind,         // Spellbook = 0, Skin = 1, Map = 2
+    pub slot: Option<u8>,       // where the current fixed-slot UI shows it; None = library only
+    pub name: String,           // ≤ 32 chars, no control characters
+    pub updated: u64,           // ms since the Unix epoch, strictly increasing per item
+    pub deleted: bool,          // tombstone; `bytes` must then be empty
+    pub stamp: ContentStamp,    // content the bytes were last validated against
+    pub bytes: Vec<u8>,
+}
+```
+
+**Canonical encoding:** `fields` sorted by `key`, `items` by `id`, `stats` and `feats` by id, no
+duplicate keys or ids. Equal profiles therefore encode to equal bytes, which sync relies on.
+
+**Extending without a format bump:** new fields, stats and feats get new numeric ids. A reader keeps
+entries it does not know and writes them back unchanged. Anything else (a new struct member, a new
+`ItemKind`) is `format` 2 with a migration; a reader refuses a `format` newer than its own with
+"made by a newer version of the game".
+
+### 2.3 Field registry
+
+| Key | Meaning | Bytes |
+| :--- | :--- | :--- |
+| 1 | display name | UTF-8, 1–16 chars, no control characters (same rule as `proto` seat names) |
+| 2 | synced settings | `ui::docs::SyncedSettings::to_bytes()` (§2.4) |
+| 3 | active title | `FeatId` as `u16` LE |
+| 4 | default spellbook | item id, 16 bytes |
+| 5 | equipped skin | item id, 16 bytes |
+| 6+ | reserved for Neon (§6) | |
+
+### 2.4 Synced and device-local settings
+
+`ui::docs::Settings` splits in two:
+
+- **`SyncedSettings`** (in the profile): `master`, `sfx`, `ambience`, `muted`, `colorblind`,
+  `outline`, `reduced_flash`.
+- **`DeviceSettings`** (browser storage key `brimstroke.device.v1`, never in a profile): `bloom`,
+  `rain`, `film_grain`, `shake`, `scale`, plus the mobile quality tier, pixel-scale cap and layout
+  override.
+
+Signing in on a phone must never change how the game looks on a desktop. Neon may move a setting
+between the two lists in §6.
+
+### 2.5 Content stamps and stable ids
+
+Spellbooks refer to modules, utilities and materials by index, and maps store material ids. A
+content edit that reorders any of those would silently change what a saved creation means. Two
+rules prevent that:
+
+1. **Indices are append-only.** A new file `content/frozen_ids.ron` lists, in order, the id string
+   at each module, utility and material index. A `content` test fails if the compiled tables
+   disagree with the list at any frozen index. Adding at the end is fine; removing or reordering is
+   not (retire an entry in place when that is first needed). This also protects share codes
+   already in players' hands.
+2. **Re-validate on a stamp mismatch.** When an item's `stamp.content_hash` differs from the running
+   build's, the loader runs the item's validator again (§3). An item that no longer validates is
+   **kept** and marked "needs attention" in memory; it is shown, can be opened and fixed, and cannot
+   be taken into a match. On a successful save the item gets the current stamp. The model's present
+   behaviour of replacing an invalid stored book with a default is removed, because it destroys the
+   player's book.
+
+## 3. Reading untrusted bytes
+
+Every profile that is not the one this tab just wrote is untrusted: an imported file, the cloud
+object, the browser store. One function reads all three:
+
+```rust
+pub fn decode(bytes: &[u8], tables: &Tables, now_ms: u64) -> Result<(Profile, ImportReport), ProfileError>;
+pub enum ProfileError { TooLarge, NotAProfile, Truncated, Checksum, NewerFormat(u16), Malformed }
+```
+
+Order of checks, each before the next allocates anything:
+
+1. Length ≤ 4 MiB, ≥ 20; magic; `format`; `flags == 0`; `20 + body_len == len`; checksum.
+2. `postcard` decode of the body with **no trailing bytes**.
+3. Counts against §1; canonical order; no duplicate ids or keys.
+4. Per entry: lengths against §1; `name` and display name length and no control characters;
+   `deleted ⇒ bytes.is_empty()`; `updated` later than `now + 24 h` is clamped to `now` (a device
+   with a wrong clock must not win every merge forever).
+5. Per live item, the validator it already has: `proto::decode::<sim::Spellbook>` then
+   `validate_spellbook`; `SkinDoc::from_bytes`; `LevelDoc::from_bytes`. Known fields are parsed
+   with their own validators.
+
+Failure handling: steps 1–3 reject the whole input with a `ProfileError`. A failure in step 4 or 5
+drops **that entry only** and records it in `ImportReport { kept, skipped: Vec<(kind, name, reason)> }`,
+except the stamp-mismatch case of §2.5, which keeps the item. The UI shows the report.
+
+Requirements: `decode` never panics, never allocates more than a small multiple of the input
+length, and always terminates. `encode` refuses to produce bytes over any cap.
+
+**Tests (in `ui`, run by `scripts/ci.sh`):**
+
+- Round trip: `decode(encode(p)) == p` for generated profiles, including one at every cap.
+- **Mutation fuzz:** from a corpus of valid files, at least 50 000 seeded mutations per CI run (bit
+  flips, truncation at every offset of a small file, length and count fields set to 0, 1, cap, cap+1
+  and `u32::MAX`, duplicated and reordered entries, random tails). Each must return without panic
+  inside a time bound; a mutated file that is accepted must re-encode and decode to the same value.
+- One hand-written case per `ProfileError` variant and per skip reason.
+- If the flake gains `cargo-fuzz`, add a target on `decode`; it does not replace the seeded test.
+
+## 4. Merge
+
+```rust
+pub fn merge(local: &Profile, remote: &Profile, base: Option<&Base>, now_ms: u64,
+             new_id: &mut dyn FnMut() -> [u8; 16]) -> (Profile, MergeReport);
+pub struct Base { pub items: BTreeMap<[u8; 16], u64>, pub fields: BTreeMap<u16, u64>, pub stats: BTreeMap<u16, u64> }
+```
+
+`Base` is what both sides agreed on at the last successful sync with that remote: a hash per item
+(`xxh3_64` over kind, name, deleted and bytes), a hash per field and the stat values. It is `None`
+for a file import and for a first link.
+
+**Items**, by id:
+
+| Local | Remote | Result |
+| :--- | :--- | :--- |
+| present | absent | keep local |
+| absent | present | keep remote |
+| same content | same content | keep one; `updated` = the later |
+| changed since base | unchanged since base | local |
+| unchanged since base | changed since base | remote |
+| tombstone | edited (or the reverse) | the edit wins; nothing is copied |
+| both changed, or no base and they differ | | **conflict copy**: the later `updated` keeps the id and slot (tie: the larger content hash). The other is added as a new item with `new_id()`, `slot: None`, the same name plus `" (copy)"`, and is listed in `MergeReport.copies`. |
+
+Then, over the merged set:
+
+- **Duplicates:** two live items of the same kind with identical bytes and name but different ids
+  collapse: the smaller id survives and the other becomes a tombstone. (Two devices that made the
+  same conflict copy converge this way.)
+- **Slots:** if several live items of one kind claim the same slot, the latest `updated` keeps it
+  and the others become `slot: None`. They stay in the library.
+- **Tombstones** older than 180 days are dropped at encode time. A device offline for longer may
+  bring a deleted item back; that is the safe direction.
+
+**Fields:** the later `updated` wins. If both changed since base (or there is no base and they
+differ), the pair is also listed in `MergeReport.field_conflicts` so the UI may ask "Keep This
+Device / Keep Cloud" (Neon, §6). Without an answer the later one stands.
+
+**Stats:** with a base, `base + (local − base) + (remote − base)`, each difference floored at 0, so
+matches played on two devices both count. Without a base, the maximum. **Feats:** union, earliest
+`earned_ms`.
+
+**Caps:** merge never drops a live item to fit a cap. If the result exceeds §1 the profile is
+**over quota**: it stays complete in memory and in the browser store, export and cloud upload are
+refused with a clear message, and the player trims or exports single items. Import skips and
+reports the items that would exceed a cap.
+
+`merge` is pure and deterministic apart from `new_id`. Tests: every row of the table; commutativity
+up to conflict-copy ids (`merge(a,b)` and `merge(b,a)` hold the same contents); idempotence
+(`merge(m, remote)` after a sync changes nothing); the property that **no live item's bytes present
+in either input are absent from the output**; stats arithmetic; slot collisions.
+
+## 5. Phase A (`Prof-1`): persistence, export, import, grimoire
+
+### 5.1 Browser persistence
+
+Today the client builds its shell on `MemStorage`; creations are lost on reload. Replace it:
+
+- **Working copy in memory.** A new `ui::shell::ProfileStorage` implements the existing `Storage`
+  trait over an in-memory `Profile`, mapping the model's keys to the profile: `settings` ↔ field 2
+  plus `DeviceSettings`, `skin` ↔ the skin item named by field 5, `book.N` ↔ the spellbook item with
+  `slot: Some(N)`, `map.N` ↔ the map item with `slot: Some(N)`. The model keeps working unchanged
+  until Neon's UI in §6 lands.
+- **Store:** IndexedDB, database `brimstroke`, object store `kv`, keys `profile.v1` (the encoded
+  profile as bytes) and `profile.rev` (a counter). One small JS module does the reads and writes
+  and holds no state of its own, like `audio.js`.
+- **Load before input.** The read is asynchronous. The view accepts no input until it has
+  completed, then feeds the model its `Loaded` actions. If it has not completed in 2 s, or
+  IndexedDB is unavailable (some private modes), the session runs in memory only and Settings →
+  Profile says so.
+- **Never write unless the initial read succeeded** (found a profile, or found none). A failed read
+  followed by a write would replace the player's data with an empty profile.
+- **Write-behind:** 500 ms after the last change, and on `visibilitychange → hidden` and `pagehide`.
+- **Other tabs:** every write is compare-and-swap on `profile.rev` inside one transaction. If the
+  counter moved, the tab decodes the stored bytes (§3), merges them (§4) with its last-written
+  state as the base, and retries. Two tabs never overwrite each other.
+- `navigator.storage.persist()` is requested once, after the first creation is saved. It is a
+  request; browsers may refuse. Safari may evict site storage after a period without visits
+  (stated from memory; verify on a device), which is why Settings → Profile offers a backup.
+- Native and tests: `MemStorage` stays; add a file-backed store for `sp` if useful.
+- Storage keys in use after this phase: IndexedDB `profile.v1`, `profile.rev`; `localStorage`
+  `brimstroke.seat.v1` (existing), `brimstroke.device.v1`, and in Phase C `brimstroke.sync.v1`.
+
+### 5.2 Export and import
+
+- **Export** encodes the profile and offers it as `brimstroke-<display name>-<yyyy-mm-dd>.brimstroke`.
+  Where `navigator.canShare({files})` is true (phones), use `navigator.share` so the player can
+  save to Files or send it to themselves; otherwise an `<a download>` click. An over-quota profile
+  cannot be exported whole (§4).
+- **Import** opens a hidden `<input type="file">`, refuses a file over 4 MiB before reading it,
+  decodes (§3), and shows Neon's preview modal with the `ImportReport`. **Merge** is the default
+  and runs §4 with no base, so a creation that differs from the local one of the same id is kept as
+  a copy. **Replace All** is a separate, confirmed choice. Cancel changes nothing.
+- Both `navigator.share` and the file picker need a live user gesture, and Bevy handles a click a
+  frame later. CLIP's paste button has the same constraint and works; reuse its pattern and test on
+  a real iPhone. On iOS do not set `accept` on the file input: an unknown extension can make files
+  unselectable. Validation is by content, not by name.
+- A profile file is data from a stranger. Importing one must not be able to change device
+  settings, the sync key or the seat token, and it cannot: none of them is in the format.
+
+### 5.3 Stats and feats
+
+- A pure `ui::profile::grimoire::Tracker` consumes the client's `SimEvent` stream and the set of
+  local seats, and at `SimEvent::MatchEnded` returns stat increments and newly earned feats. No
+  sim, protocol or relay involvement; nothing is reported to anyone.
+- Counts only matches that reached `MatchEnded` with a local human seat. Sandbox, spectating and
+  replays never count. Whether bot matches and hot-seat matches count is Neon's call (§6); my
+  default is that bot matches count and a hot-seat match counts as played but earns nothing else.
+- `StatId` and `FeatId` are `u16`, append-only, declared in one registry in `ui` with their display
+  strings. Unknown ids in a profile are preserved.
+- Honor-system by decision: there is no validation of stats or feats beyond the caps.
+
+### 5.4 Files and sequencing
+
+| Area | Files |
+| :--- | :--- |
+| Format, validation, merge, fuzz | new `crates/ui/src/profile/{mod,format,merge}.rs` |
+| Grimoire | new `crates/ui/src/profile/grimoire.rs` |
+| Storage adapter | `crates/ui/src/shell.rs` (`ProfileStorage`), `crates/ui/src/docs.rs` (settings split) |
+| Settings → Profile UI | `crates/ui/src/model/*`, `crates/ui/src/ids/registry.rs`, `crates/client/src/ui_view/*`, UA spec, suites (after §6) |
+| Browser store, export, import | new `crates/client/src/{profile_store.rs, profile_store.js}` |
+| Frozen ids | `content/frozen_ids.ron`, a test in `crates/content` |
+
+`Mob-2` owns `crates/ui/**` and `ui_view/{core,layout,view,theme,mod}.rs` while it runs. The new
+`crates/ui/src/profile/**` files and the `content` test overlap nothing and can start now; the
+adapter, the settings split and the Settings → Profile UI should follow the `Mob-2` merge. PM to
+sequence. Dependencies (PM-owned): `web-sys` features for IndexedDB, files and share, or the JS
+module instead; nothing else new (`xxhash-rust` and `postcard` are already in the workspace).
+
+### 5.5 Done when
+
+`scripts/ci.sh` green including the §3 and §4 tests; a browser test that creates a spellbook, a
+skin and a map, reloads, and finds them; a two-tab test where each tab saves a different creation
+and both survive; export then import into a fresh browser profile reproduces the profile; import of
+a file with one corrupt item keeps the rest and reports the one; desktop Suites A–F unchanged.
+
+## 6. Neon's section: Settings → Profile, copy, and Grimoire Feats
+
+*Reserved for Neon (`ae3cb452`). Fable does not edit below this line except to answer a question
+marked for Fable.*
+
+Please fill in:
+
+1. **`UiQaId`s and copy** for Settings → Profile: display-name input, summary line, Export, Import
+   and its preview modal (Merge / Replace All / Cancel), the import report, the "needs attention"
+   marker on an item that no longer validates (§2.5), the over-quota message (§4), the
+   "not saved on this device" notice (§5.1), and the backup nudge.
+2. **Library:** how items with `slot: None` are shown and moved into a slot (conflict copies and
+   imported extras land there). Minimum needed by the merge rules: a list per kind with Move to
+   slot, Export and Delete.
+3. **Field-conflict prompt:** which fields ask "Keep This Device / Keep Cloud" and its wording.
+4. **Stats list:** `StatId`, name, what increments it, from which `SimEvent`.
+5. **Feats list:** `FeatId`, name, condition, and what it grants (title, tombstone stamp, wardrobe
+   template).
+6. **What counts:** bot matches, hot-seat matches, conceded matches.
+7. **Settings split:** any change to the two lists in §2.4, and further fields for §2.3.
+8. **Phase C UI:** the Sync Across Devices card, Turn on cloud save, Link a device (QR and link),
+   the link confirmation dialog (required, §7.2), status texts (`Synced`, `Offline — saved
+   locally`, `Cloud save full`, `Cloud copy unreadable`), Reset sync key, Turn off cloud save
+   (keep a local copy: default yes), Delete cloud data (two-step), and where the privacy notice
+   (§7.8) is linked.
+
+## 7. Phase C (`Prof-2`): cloud save
+
+### 7.1 Sync key
+
+- **Form:** 20 random bytes (160 bits) from `crypto.getRandomValues`, written as `bsk1-` followed by
+  32 Crockford base32 characters. Decoding is case-insensitive, maps `I`/`L` to `1` and `O` to `0`,
+  and ignores hyphens and spaces; exactly 32 symbols must remain.
+- **It is a bearer secret:** whoever has it can read, replace and delete that cloud profile. There
+  is no recovery if it is lost on every device; the exported file is the backstop. The UI must say
+  both things.
+- **On the wire:** only ever in the request header `Authorization: Bearer bsk1-…`, over HTTPS.
+  **Never** in a path, a query string, a request or response body, a log line, an error message or
+  an analytics event.
+- **On the server:** the relay computes
+  `object_id = hex(SHA-256("brimstroke-profile-v1" ‖ 0x00 ‖ key_bytes))` and uses the object
+  `profiles/v1/<object_id>`. It stores nothing else and keeps no table of keys. The bucket therefore
+  holds hashes of keys, not keys: someone who can list the bucket cannot write to any profile.
+- **On the device:** `localStorage` key `brimstroke.sync.v1` holds the key, the last `ETag` and the
+  merge base. It is device-local and is never exported.
+- **Never in a snapshot:** `UiSnapshot`, `view_state` and screenshots taken by walkers must not
+  contain a real key. The Link a device node reports a masked value; the QR is drawn by the view
+  from shell state.
+- **Reset sync key:** mint a new key, `PUT` the profile under it with `If-None-Match: *`, then
+  `DELETE` the old object. Other devices must be linked again.
+
+### 7.2 Link a device
+
+- The first device shows a QR code and a copyable link `https://<origin>/#sync=bsk1-…`. The key is
+  in the **fragment**, which browsers do not send to servers and do not put in `Referer`.
+- The QR is generated locally. No third-party QR service or script.
+- On load, a client that finds `#sync=` removes it from the address bar at once
+  (`history.replaceState`), validates the form, and shows a **confirmation dialog** before doing
+  anything. It never links silently. Reason: a link made by someone else would otherwise merge this
+  device's creations into *their* cloud profile.
+- On confirm: store the key, run a first sync with no base (§7.5). Nothing local is lost; conflicts
+  become copies.
+- `#sync=` is handled before `#p2p=` and `?room=`; a URL carrying both a sync key and a room is
+  refused.
+
+### 7.3 API
+
+Served by the relay on the public listener. Stateless: any Machine can answer any request.
+
+| Request | Preconditions | Success | Other answers |
+| :--- | :--- | :--- | :--- |
+| `GET /api/profile/status` | none, no auth | `200 {"enabled": bool, "max_bytes": 4194304}` | |
+| `GET /api/profile` | optional `If-None-Match` | `200` bytes, `ETag`, `Last-Modified`; `304` | `404` no profile |
+| `PUT /api/profile` | exactly one of `If-Match: <etag>` or `If-None-Match: *`; body ≤ 4 MiB | `200`/`201` with the new `ETag` | `412` precondition failed, `413` too large, `428` no precondition, `507` storage full (creation only) |
+| `DELETE /api/profile` | | `204`, also when nothing existed | |
+
+All: `401` for a missing or malformed `Authorization` header, `429` with `Retry-After` when rate
+limited, `503` when cloud save is disabled, the store is unreachable, or too many profile requests
+are in flight. Error bodies are `{"error": "<code>"}` and never echo input. Every response carries
+`Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; profile bodies are
+`application/octet-stream`.
+
+- **The server never parses a profile.** It stores and returns opaque bytes under a size cap.
+  Validation is the client's job on every read (§3). The cap, not the content, is the abuse control.
+- **No cookies and no CORS headers.** The credential is a header a browser will not attach
+  cross-site, so there is no CSRF surface. As defence in depth, `PUT` and `DELETE` carrying an
+  `Origin` header that is not the relay's own origin are refused with `403`.
+- **Store interface:**
+
+```rust
+pub trait ProfileStore: Send + Sync {
+    async fn get(&self, id: &ObjectId) -> Result<Option<Stored>, StoreError>;      // bytes, etag, last_modified
+    async fn put(&self, id: &ObjectId, bytes: Bytes, cond: Cond) -> Result<String, PutError>; // new etag
+    async fn delete(&self, id: &ObjectId) -> Result<(), StoreError>;
+    async fn usage(&self) -> Result<Usage, StoreError>;                             // objects, bytes
+}
+pub enum Cond { IfMatch(String), IfNoneMatch }
+pub enum PutError { Precondition, Store(StoreError) }
+```
+
+  `MemStore` (tests, `scripts/relay-local.sh`, CI) and `S3Store` (Tigris). With no bucket
+  configured the relay runs `enabled: false` and the client hides the cloud card. CI never needs a
+  credential.
+- `ObjectId` is built only from the hex of a hash. No part of an object key comes from user input.
+
+### 7.4 Tigris and dependencies
+
+- **Provisioning (Concierge):** a private bucket attached to the app. Per Fly's documentation (read
+  2026-12-12), `fly storage create` sets `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`
+  and `AWS_SECRET_ACCESS_KEY` as app secrets; region is `auto`. The relay reads exactly those.
+  A lifecycle rule expires objects under `profiles/` 400 days after last modification.
+- **To confirm at provisioning, before the security review:** the bucket's location type gives
+  strongly consistent conditional writes (two concurrent `PUT`s with the same `If-Match`: exactly
+  one succeeds); `If-None-Match: *` on `PUT` creates only; the lifecycle rule is in place.
+- **Compare-and-swap** is the store's own `If-Match` / `If-None-Match` on `PutObject`; the relay
+  passes the `ETag` through as an opaque string.
+- **Dependencies (PM-owned, on `main`):** SHA-256 and HMAC (RustCrypto `sha2`, `hmac`); an HTTPS
+  client for the relay using `rustls` with the `aws-lc-rs` provider and `webpki-roots`, as `net`'s
+  `wss` feature already does (`reqwest` is already a workspace dependency; otherwise extend
+  `net::http_native`); request signing (AWS Signature V4) either hand-written for the four
+  operations used, tested against AWS's published vectors, or a small signing crate. Requirements:
+  no OpenSSL, the musl static build still passes, licenses recorded (AGENTS rule 10). A QR encoder
+  for the client. This revises the tech spec's "relay has no TLS crate".
+- **Outbound hygiene:** certificate verification on; 10 s timeout; the response read from the store
+  is capped at 4 MiB plus headers; store errors are logged without request headers.
+
+### 7.5 Client sync
+
+State: the working profile, `etag`, and `base` (§4) from the last successful sync.
+
+1. `GET` with `If-None-Match: etag`. `304`: remote = base. `404`: there is no remote.
+2. A `200` body is **untrusted**: decode it with §3. If it is unreadable, do not overwrite it:
+   show `Cloud copy unreadable` (or "update the game" for `NewerFormat`) and offer an explicit
+   "Replace cloud copy with this device".
+3. `merged = merge(local, remote, base)`. Adopt `merged` locally.
+4. If `encode(merged)` differs from the remote bytes: `PUT` with `If-Match: etag`, or
+   `If-None-Match: *` after a `404`. On `412` go to 1, at most three times, then back off.
+5. On success record the new `etag` and `base`.
+
+- **When:** at startup, 5 s after the last local change, on a manual "Sync now", and when the page
+  becomes visible. At most one `PUT` per 30 s. Never blocks play; failures leave the status at
+  `Offline — saved locally` and retry later.
+- **Refresh:** if `Last-Modified` is older than 30 days, `PUT` the unchanged profile once, so an
+  active player's object never reaches the 400-day expiry.
+- **Over quota** (§4): no upload; status `Cloud save full`.
+- **Turn off cloud save:** forget the key and the base; local data stays unless the player chooses
+  otherwise. **Delete cloud data:** `DELETE`, then the same.
+
+### 7.6 Abuse controls
+
+All limiter state is in memory, per Machine, and bounded (an LRU of at most 10 000 entries). It
+resets when a Machine stops; that is accepted.
+
+| Control | Value | Answer |
+| :--- | :--- | :--- |
+| Body size | 4 MiB, enforced while reading, not after | `413` |
+| Body read timeout | 15 s | connection closed |
+| Profile requests in flight per Machine | 8 (two 4 MiB buffers each on a 256 MB Machine) | `503` |
+| Per profile: `PUT` | 6 per minute, 200 per day | `429` |
+| Per profile: `GET` | 30 per minute | `429` |
+| Per IP, all profile requests | 60 per minute | `429` |
+| Per IP, new profiles | 5 per day | `429` |
+| Bucket circuit breaker | creation refused above 4 GiB or 50 000 objects | `507` |
+| Inactive expiry | 400 days without a write (bucket lifecycle rule) | object removed |
+
+- The client IP is the `Fly-Client-IP` header **only when running on Fly** (`FLY_APP_NAME` set);
+  otherwise the socket's peer address. IPv6 addresses are limited per /64.
+- The circuit breaker reads usage by listing `profiles/v1/`, at most once per 6 hours per Machine,
+  and only when a creating `PUT` arrives with a stale figure. Existing profiles keep working when
+  it is open.
+- `RELAY_PROFILE_ENABLED=0` turns the whole API off at once (status reports `enabled: false`).
+- The profile API must not be able to starve rooms: its in-flight cap and limits are separate from
+  the WebSocket path.
+
+### 7.7 Files and tests
+
+New `crates/relay/src/profile/{mod,store,s3,limits}.rs`; new `crates/client/src/cloud.rs` (and a JS
+module if `fetch` is done there); sync state and status in `crates/ui/src/profile/sync.rs`; UI per
+§6.8. Tests: the API against `MemStore` for every row of §7.3 and §7.6; a concurrency test (two
+`PUT`s, one `If-Match`, exactly one wins); a two-client convergence test (two profiles edited
+offline, both sync, both end with identical bytes and every creation present); a log-capture test
+asserting no `bsk1-` and no `Authorization` value ever appears in relay output; a browser e2e for
+Turn on → Link a device → edit on both → converge.
+
+### 7.8 Privacy notice (text for Neon to place and polish)
+
+> **Cloud save is optional.** If you turn it on, we store one file for you: your display name, your
+> spellbooks, skins and maps, your sound and accessibility settings, and your stats and feats. It
+> is stored as-is, not encrypted, on Tigris object storage through Fly.io. We do not ask for or
+> store an email address, a real name or a password. Your sync key is the only way in; anyone who
+> has it can read, change or delete your cloud save, and we cannot recover it for you. Our servers
+> see your IP address when you connect, use it for rate limiting, and it may appear in short-lived
+> server logs. A cloud save that is not updated for about 13 months is deleted automatically. You
+> can export your profile or delete your cloud save at any time in Settings → Profile.
+
+The words "short-lived" and "about 13 months" must match what is actually configured; the review
+(§8) checks both.
+
+## 8. Critical security review checklist (before `Prof-2` ships)
+
+Reviewer: a session that did not write the code, given the code and this spec, not the author's
+summary. Every item needs evidence (a test name, a command and its output, or a line reference).
+
+**Key handling**
+1. Keys come from `crypto.getRandomValues`, 160 bits; no other randomness source.
+2. The key appears in no URL path or query, no body, no log, no error text, no toast other than the
+   deliberate Link a device display, no exported file, no `UiSnapshot`, `view_state` or walker
+   screenshot. The log-capture test exists and passes.
+3. `#sync=` is stripped from the address bar before anything else runs, is confirmed by the player
+   before linking, and a malformed value is ignored without error detail.
+4. Turn off, Reset and Delete each leave no key behind in `localStorage`.
+
+**Server**
+5. `Authorization` parsing is strict; any malformed value is `401` with no detail.
+6. Object keys are built only from the hash; no user-controlled path component.
+7. The body cap is enforced while streaming; the in-flight cap and read timeout work; a slow or
+   oversized upload cannot hold memory beyond the stated bound.
+8. Compare-and-swap holds under concurrency, against `MemStore` in CI and against the real bucket
+   once (§7.4).
+9. Every limit in §7.6 is tested; limiter memory is bounded; `Fly-Client-IP` is trusted only on Fly.
+10. No cookies, no CORS headers, `Origin` check on `PUT`/`DELETE`, `no-store` on every response.
+11. `DELETE` removes the object and a following `GET` is `404`.
+12. A panic or store error cannot print request headers or bodies.
+13. Room traffic is unaffected under a profile-request flood (a load test with both).
+
+**Client**
+14. The cloud object and imported files go through §3 and the mutation fuzz passes; a hostile
+    profile cannot panic the tab, exhaust memory or change device-local state.
+15. Merge never loses a live creation (the §4 property test) and never uploads an over-quota profile.
+16. An unreadable cloud copy is never overwritten without an explicit player action.
+17. No user string reaches `innerHTML` or an equivalent in any JS module.
+18. Evaluate a `Content-Security-Policy` for the static responses (at least `default-src 'self'`
+    plus what wasm and the relay socket need); adopt it or record why not.
+
+**Secrets, dependencies, operations**
+19. Bucket credentials exist only as Fly secrets; none in the repo, the image, CI logs or docs;
+    `gitleaks` clean on the range.
+20. Outbound TLS verifies certificates; no OpenSSL in the tree; musl build passes; new dependency
+    licenses recorded.
+21. The lifecycle rule and the bucket's consistency setting are confirmed on the real bucket.
+22. `RELAY_PROFILE_ENABLED=0` disables the API and the client degrades cleanly.
+23. The privacy notice matches the implementation (what is stored, log retention, expiry).
+
+## 9. Unverified, to settle during the work
+
+- Safari's storage eviction behaviour and whether `navigator.storage.persist()` helps there.
+- `navigator.share` with files and a programmatic file-picker click one frame after the tap on iOS.
+- Tigris: consistency of conditional writes for the chosen bucket type; `If-None-Match: *` on
+  `PutObject`; lifecycle rule syntax. Fly's and Tigris's documentation says these exist; none has
+  been exercised by us.
+- Exact crate choices and feature names for the HTTPS client and signing (PM).
+- Real profile sizes: the 20–100 KB figure is an estimate from codec sizes, not a measurement.
