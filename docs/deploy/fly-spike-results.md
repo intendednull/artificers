@@ -66,3 +66,16 @@ started both Machines.
 - **Autostop back to 0:** at 04:25:01 and 04:25:22 the proxy logged "excess capacity, autostopping" ("0 out of 1
   machines left running"); both relays logged `drained, exiting`.
 - So deploys no longer end live matches. The `kill_timeout` limit no longer applies while a sibling is running.
+
+## Deploy #4 (2026-12-12 ~07:10 UTC): Playtest Iteration 1
+Built from `a774d75` (U1, M1, C4, U2, CLIP; SIM_VERSION 11, PROTO_VERSION 3). Deployed with zero live rooms (both
+Machines stopped since 04:25). Gate: full CI, walk A–F (337/337 ids, 0 layout findings, 0 console errors), relay
+Suite B, relay e2e with page reload, real-clipboard P2P e2e, Neon GO on every unit; `stage-deploy --smoke` green
+(image 55.1 MB / 14 MB compressed, wasm 26 MB / 4.6 MB brotli, idle 780 KiB, 0.04 % CPU).
+- Rolling deploy over both Machines; `/healthz` 200; `/` serves `client-22558ca97a08c8b5_bg.wasm`; relays log
+  `proto 3`.
+- **Two-browser e2e against the live app** (`RELAY_ORIGIN=https://<app>.fly.dev node scripts/ui-walk.mjs --e2e`):
+  guest WS drop reconnected (Relay 111 ms); **guest page reload mid-match at turn 4 auto-rejoined from
+  localStorage and caught up in 17.8 s**; both pages finished with the same outcome and final hash
+  `6bc6f54993ebbd64`; 0 console errors.
+- Log scan: no 32+ hex strings other than `sha256:` digests.
