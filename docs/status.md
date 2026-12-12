@@ -4,6 +4,21 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **Roadmap (operator, 2026-12-12), in order:**
+  1. **Now:** QA4 playtest (`83e454d9`) and **Mobile Landscape Play-First** (Mob-1 touch & shell, Mob-2 compact
+     layout & touch HUD, Mob-3 lifecycle & perf; spec `docs/handoff/mobile-spec.md` + Fable §7 ruling f5c25d1).
+  2. **Profiles & optional accounts** (spec `docs/handoff/profiles-spec.md`, Fable + Neon): **Prof-1** real
+     browser persistence (fixes the MemStorage backlog item), portable `.brimstroke` profile file
+     (export/import, Merge/Replace/Cancel, untrusted-input validation + fuzz), honor-system Grimoire Feats and
+     lifetime stats (everything unlocked from the start). Then **Prof-2** optional Tigris-only cloud sync with an
+     anonymous sync key, plaintext, zero PII, abuse controls, privacy notice; no OAuth/passkeys. **Gates before
+     Prof-2 ships:** a critical security review of sync-key auth and `/api/profile`; the Tigris bucket and
+     credentials are provisioned by the Concierge/lead (never `fly storage create` here; paths and Fly secrets
+     only). The pure profile-codec work may start before Mobile lands if it doesn't touch Mobile's files.
+  3. **Map Sizes**, and **Ongoing Workshop UX (Pixel Wardrobe + World Canvas)** as a standing track: Neon owns
+     the UX direction; AGENTS rules 11–12 (features first, then simple presentation; deep, intuitive and
+     optional; mobile in mind over time); pairs with Profiles & Sharing and Map Sizes. Waves sequenced alongside
+     Prof-1 once Mobile lands.
 - **First human playtest (operator + a friend on brimstroke.fly.dev, 2026-12-12):** "the bones are there", "pretty
   kewl". Feedback:
   1. The friend couldn't tell which wizard was theirs for 3 rounds (player identity).
