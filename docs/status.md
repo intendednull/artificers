@@ -335,6 +335,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Community music packs (operator, 2026-12-12; later):** players make, share and use music packs that replace or
+  add tracks for `menu`, `match`, `sudden_death` and the stings (`victory`/`defeat`), shared like builds and maps and
+  possibly in the Community Gallery later. Needs when picked up: a pack format, licensing and attribution fields,
+  size caps, untrusted-audio validation, and lazy loading.
+
 - **`ui_picking` removal crashes the release wasm (Mob-3, 2026-12-12):** dropping Bevy's `ui_picking` saved 289 KB
   brotli (−6%) and passed dev builds and every native/dev walk, but the release `web` profile wasm panicked at boot
   in `parley-0.11.1/src/shape/mod.rs:94` (index out of bounds on a length-1 slice), which points to a fat-LTO or
