@@ -69,8 +69,9 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'applica
 const server = createServer(async (req, res) => {
   const path = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
   try {
-    const body = await readFile(path.endsWith('/') ? join(path, 'index.html') : path);
-    res.writeHead(200, { 'content-type': mime[extname(path)] ?? 'application/octet-stream' });
+    const file = path.endsWith('/') ? join(path, 'index.html') : path;
+    const body = await readFile(file);
+    res.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
     res.writeHead(404).end();
