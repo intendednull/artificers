@@ -220,8 +220,12 @@ pub fn spellbook_from_bytes(bytes: &[u8], tables: &Tables) -> Result<Spellbook, 
 | `tab.forge.wand.N`, `slot.forge.wand.N` | `tab.craft.spell.N`, `slot.craft.spell.N` |
 | `meter.forge.wand_budget`, `readout.forge.wand_stats`, `err.forge.wand_over_budget` | `meter.craft.spell_budget`, `readout.craft.spell_stats`, `err.craft.spell_over_budget` |
 | `hud.wizard.N.*` | `hud.artificer.N.*` |
+| `card.forge.module.*`, `slot.forge.module.*` | `card.craft.rune.*`, `slot.craft.rune.*` |
 | (new) | `err.craft.ultimate_only`, `err.import.old_spellbook` |
 
+- **"Rune" is the player-facing word for a module** (Neon): all copy and the ids above. The Rust
+  types, `content/modules.ron` and the frozen id list keep `Module`; renaming them changes
+  nothing a player sees.
 - **Keys (Neon):** `1`–`5` standard, `6`/`7` Ultimates with `E`/`R` as aliases, `Q` Swift. The
   client track checks `E` and `R` against existing bindings before adding them.
 - **`CompactTouch` (Neon):** all seven pills on one bottom bar (5 × 64 + 2 × 68 = 486 px), every
@@ -309,3 +313,51 @@ replays (`.sprp`), the handoff header (`SPHO`) and the skin PNG chunk (`spSk`).
   only thing lost at the switch is a stored seat for rejoining a match in progress.
 - These names land in SB-0 (Rust identifiers and constants) and SB-3 (storage keys, bridge, DOM
   ids, copy).
+
+## 13. Crafted items (direction; ships later as an additive unit)
+
+Operator, 2026-12-12: an Artificer crafts **items** (jewelry and armor) and sets runes into them;
+the item casts the spell. There are **seven items: five regular and two Legendary**, one per
+slot. Items can be pixel-painted, and carry subtle effects derived from their runes. In
+Spellcraft the Artificer hammers the current item on an anvil.
+
+**This changes nothing in `SB-0`, in `Prof-1` or in the sim.** What is decided:
+
+- **Slots 5 and 6 are the Legendary slots; the item type and sprite are free in every slot**
+  (Fable, Neon). "Which two of my seven items are Legendary" is the player's choice:
+  `btn.craft.toggle_legendary` ("★ Make Legendary") swaps the chosen item, with its type, sprite
+  and runes, into slot 5 or 6 and moves the item that was there down. The book is stored in that
+  order, so the keys stay `1`–`5` and `6`/`7` and there is one dock layout.
+  - The alternative, a mask in `Spellbook` marking any two slots, was rejected: it changes the
+    contract type, makes the control layout differ per book and adds 21 layouts to test, for no
+    difference in play.
+  - An item moved down may hold runes a regular slot cannot (`ultimate_only`, or more than 10
+    points). They are not removed silently: the ordinary validation errors show, with a one-tap
+    helper (`btn.craft.strip_apex`, Neon).
+- **The pixels are cosmetic and live outside `sim::Spellbook`**, in a wrapper around the stored
+  spellbook, as a later spellbook format:
+  ```rust
+  pub struct SpellbookDoc { pub book: sim::Spellbook, pub looks: Option<ItemLooks> }
+  pub struct ItemLooks    { pub custom: [[u8; 3]; 7], pub items: [ItemLook; 7] }   // index = slot
+  pub struct ItemLook     { pub kind: u8, pub pixels: Option<Vec<u8>> }
+  ```
+  - `kind` is a built-in template with append-only ids (defaults by slot: Ring, Amulet, Gauntlet,
+    Circlet, Pauldron, Mantle, Talisman; twelve templates in all, Neon). `pixels: None` draws the
+    template; `looks: None` means all seven are templates, and such a book is as small as today.
+  - A sprite is 16×16 in the skin's pixel encoding (0 transparent, 1..=24 curated, 25..=31 the
+    book's seven custom colours; profiles-spec §1), with at least 16 opaque pixels. `Codec-1`
+    builds that indexed-pixel codec and validator as a reusable piece.
+  - A fully painted book is about 1.2–1.9 KB, inside the 4 KiB cap of a profile spellbook item.
+    A book with more than one or two painted items does not fit an inline `#share=` link and
+    goes by short link or file.
+  - If items ever get a player-typed name, it goes in this wrapper too, never in `Spellbook`.
+- **In a match the looks travel as a cosmetic blob referenced by hash,** like the skin: clients
+  validate it, the sim never reads it, and the lobby state grows by a hash per seat only. Adding
+  that reference is a `PROTO_VERSION` bump in the unit that builds it.
+- **Rune effects and the anvil scene store nothing.** They are computed on the client from the
+  slot's runes.
+- **One decoder rule, to state in `SB-1`:** `spellbook_from_bytes` accepts every earlier format
+  it can up-convert without loss, so `rbb2.` codes keep working when painted books arrive.
+
+Unit (later): the wrapper format, template sprites, the painter and anvil scene, dock icons, the
+looks blob in a room, gallery thumbnails.
