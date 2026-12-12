@@ -9,6 +9,7 @@
 //! BLLLLB
 //! BBBBBB
 //! ticks 120           advance; may repeat, with expectations after each
+//! explode 16 12 bomb  enqueue a named blast at (x, y) (runs on the next tick)
 //! expect count(Stone) >= 4
 //! expect count(Lava) + count(Water) <= 2
 //! expect count(Oil, 0..2) == 8       in rows 0..2 (end exclusive)
@@ -69,6 +70,7 @@ enum Op {
 
 enum Step {
     Ticks(u32),
+    Explode(u16, u16, u8),
     Sum(Vec<Term>, Op, i64),
     At(u16, u16, MatId),
     Grid(Vec<Vec<Option<MatId>>>),
@@ -146,6 +148,25 @@ pub fn run(tables: Arc<Tables>, src: &str) -> Result<Report, FixtureError> {
             "seed" => seed = num(rest)? as u64,
             "wind" => wind = num(rest)?.clamp(-100, 100) as i8,
             "ticks" => steps.push((ln, Step::Ticks(num(rest)?.clamp(0, 100_000) as u32))),
+            "explode" => {
+                let mut parts = rest.split_whitespace();
+                let x = parts
+                    .next()
+                    .ok_or_else(|| err(ln, "expected `explode x y blast`"))?;
+                let y = parts
+                    .next()
+                    .ok_or_else(|| err(ln, "expected `explode x y blast`"))?;
+                let name = parts
+                    .next()
+                    .ok_or_else(|| err(ln, "expected `explode x y blast`"))?;
+                let blast = tables
+                    .blasts
+                    .iter()
+                    .position(|b| b.name == name)
+                    .map(|i| i as u8)
+                    .ok_or_else(|| err(ln, format!("unknown blast {name:?}")))?;
+                steps.push((ln, Step::Explode(num(x)? as u16, num(y)? as u16, blast)));
+            }
             "expect" if rest == "grid" => {
                 let mut rows = Vec::new();
                 while i < lines.len() {
@@ -234,6 +255,16 @@ pub fn run(tables: Arc<Tables>, src: &str) -> Result<Report, FixtureError> {
     for (ln, step) in &steps {
         let ln = *ln;
         match step {
+            Step::Explode(x, y, blast) => {
+                sim.enqueue(super::ca::Effect::Explode {
+                    x: *x,
+                    y: *y,
+                    blast: *blast,
+                    impulse_pct: 100,
+                    crater_pct: 100,
+                    by: super::actors::NO_SEAT,
+                });
+            }
             Step::Ticks(n) => {
                 for _ in 0..*n {
                     sim.tick(TickInput::default(), &mut events);

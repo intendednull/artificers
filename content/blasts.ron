@@ -3,14 +3,14 @@
 // module's `damage` is the direct hit on top).
 // impulse: knockback px/tick at centre. debris: powder left on crater rims.
 [
-  // CD §3.3 Lobbed Bomb "carves 18 px crater + strong knockback": read as diameter. TUNE(neon)
-  Blast(name: "bomb", radius: 9, power: 120, damage: 12, impulse: 4.0, debris: Sand),
+  // CD §3.3 Lobbed Bomb (C4: radius 9 → 11, impulse 4.0 → 4.8, halo ignite + Embers). TUNE(neon)
+  Blast(name: "bomb", radius: 11, power: 120, damage: 12, impulse: 4.8, debris: Sand, ignite_pct: 60, halo_spawn: (Ember, 6)),
   // Rune Mine detonation (22 px trigger radius is the module's `range`). TUNE(neon)
-  Blast(name: "mine", radius: 8, power: 100, damage: 10, impulse: 4.0),
-  // One gunpowder cell; chains carve the trench. TUNE(neon)
-  Blast(name: "gunpowder_cell", radius: 4, power: 60, damage: 6, impulse: 2.0),
-  // Fuel-air flash across a connected cloud: "medium impulse + flash burn". TUNE(neon)
-  Blast(name: "gas_flash", radius: 4, power: 20, damage: 10, impulse: 2.5),
+  Blast(name: "mine", radius: 8, power: 100, damage: 10, impulse: 4.0, ignite_pct: 60, halo_spawn: (Ember, 6)),
+  // One gunpowder cell; chains carve the trench (C4: r 4→6, pow 60→80, dmg 6→8, imp 2.0→2.8). TUNE(neon)
+  Blast(name: "gunpowder_cell", radius: 6, power: 80, damage: 8, impulse: 2.8, ignite_pct: 60, halo_spawn: (Ember, 6)),
+  // Fuel-air flash across a connected cloud (C4: r 4→7, pow 20→45, dmg 10→14, imp 2.5→4.0). TUNE(neon)
+  Blast(name: "gas_flash", radius: 7, power: 45, damage: 14, impulse: 4.0, ignite_pct: 60, halo_spawn: (Ember, 6)),
   // Slime + Flux/Electricity "violet detonation (high knockback + crater)". TUNE(neon)
   Blast(name: "slime_flux", radius: 8, power: 90, damage: 14, impulse: 6.0),
 ]

@@ -50,7 +50,7 @@
     phase: Solid, density: 255, hardness: 40,         // TUNE(neon)
     tags: [Flammable, Corrodible, Soft],
     surface: Some((friction: 20, bounce: 0)),         // TUNE(neon)
-    burn: Some((ticks: (180, 255), becomes: Ember, flame: 0.04, smoke: (Smoke, 0.03))), // Neon P3b (was 150..240, 0.06)
+    burn: Some((ticks: (110, 180), becomes: Ember, flame: 0.04, smoke: (Smoke, 0.03))), // C4 (was 180..255)
     render: (palette: ["#472D1C", "#634028", "#805536"], edge: Hard, anim: Planks, pattern: Planks),
     obs: (priority: 5),
   ),
@@ -157,7 +157,7 @@
     id: 17, name: "Acid", glyph: "a",
     phase: Liquid, density: 120, flow: 4,
     tags: [Corrosive, Hazard],
-    aux: Budget(4),                                   // CD: "~3–4 solid cells per acid cell"
+    aux: Budget(6),                                   // C4: 4 → 6 (reliable floor-breaching holes)
     stain: Some((kind: Corroding, rate: 12)),
     contact_damage: Some((hp_per_second: 4, kind: Corrode)), // TUNE(neon): CD says "4 HP/tick" (= 240/s); tech example uses 4/s
     render: (palette: ["#3A8C18", "#6CE026", "#C7FF66"], glow: "#80FF33", emissive: 85, edge: Soft, anim: Bubble, pattern: Clumps),

@@ -8,11 +8,11 @@
 // Phase 1 probabilities follow A1's fixture-tested stub (tests/ca). All are TUNE(neon).
 [
   // ------------------------------------------------------------ Acid (budget -1 per bite)
-  Reaction(a: Mat(Acid), b: Mat(Stone), p: 0.01, a_aux: -1, b_becomes: Air, sfx: acid),        // "eroded slowly"
-  Reaction(a: Mat(Acid), b: Mat(Dirt),  p: 0.06, a_aux: -1, b_becomes: Air, sfx: acid),
-  Reaction(a: Mat(Acid), b: Mat(Wood),  p: 0.06, a_aux: -1, b_becomes: Air, spawn: [(Smoke, Above, 0.2)], sfx: acid),
+  Reaction(a: Mat(Acid), b: Mat(Stone), p: 0.04, a_aux: -1, b_becomes: Air, sfx: acid),        // C4: 0.01 → 0.04
+  Reaction(a: Mat(Acid), b: Mat(Dirt),  p: 0.14, a_aux: -1, b_becomes: Air, sfx: acid),        // C4: 0.06 → 0.14
+  Reaction(a: Mat(Acid), b: Mat(Wood),  p: 0.14, a_aux: -1, b_becomes: Air, spawn: [(Smoke, Above, 0.2)], sfx: acid), // C4: 0.06 → 0.14
   Reaction(a: Mat(Acid), b: Mat(Ice),   p: 0.10, a_aux: -1, b_becomes: Water, sfx: acid),
-  Reaction(a: Mat(Acid), b: Mat(Metal), p: 0.20, a_aux: -1, b_becomes: ToxicGas, sfx: acid),   // "Gas Chamber"
+  Reaction(a: Mat(Acid), b: Mat(Metal), p: 0.30, a_aux: -1, b_becomes: ToxicGas, sfx: acid),   // C4: 0.20 → 0.30 "Gas Chamber"
 
   // ------------------------------------------------------------ Lava and water
   Reaction(a: Mat(Lava),  b: Mat(Water), p: 0.50, a_becomes: Stone, b_becomes: Steam, sfx: quench),
@@ -26,21 +26,22 @@
   Reaction(a: Mat(Fire),  b: Mat(Snow),  p: 0.50, a_becomes: Air, b_becomes: Water, sfx: quench),
 
   // ------------------------------------------------------------ Ignition: fuel side
-  Reaction(a: Mat(Wood),         b: Tag(Igniter), p: 0.03, a_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Wood),         b: Tag(Igniter), p: 0.07, a_flag: Set(BURNING), sfx: fire),   // C4: 0.03 → 0.07
   Reaction(a: Mat(Oil),          b: Tag(Igniter), p: 0.25, a_flag: Set(BURNING), sfx: fire),
   Reaction(a: Mat(BouncyShroom), b: Tag(Igniter), p: 0.01, a_flag: Set(BURNING), sfx: fire),   // "under sustained heat"
   Reaction(a: Mat(Brimstone),    b: Tag(Igniter), p: 0.25, a_flag: Set(BURNING), sfx: fire),
 
   // ------------------------------------------------------------ Ignition: igniter side
   // Through the BURNING stand-in this is also how fire runs along a beam.
-  Reaction(a: Mat(Fire),  b: Mat(Wood),         p: 0.30, b_flag: Set(BURNING), sfx: fire),
-  Reaction(a: Mat(Ember), b: Mat(Wood),         p: 0.10, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Fire),  b: Mat(Wood),         p: 0.45, b_flag: Set(BURNING), sfx: fire),     // C4: 0.30 → 0.45
+  Reaction(a: Mat(Ember), b: Mat(Wood),         p: 0.22, b_flag: Set(BURNING), sfx: fire),     // C4: 0.10 → 0.22
   Reaction(a: Mat(Lava),  b: Mat(Wood),         p: 0.20, b_flag: Set(BURNING), sfx: fire),
   Reaction(a: Mat(Fire),  b: Mat(Oil),          p: 1.00, b_flag: Set(BURNING), sfx: fire),
   Reaction(a: Mat(Ember), b: Mat(Oil),          p: 0.50, b_flag: Set(BURNING), sfx: fire),
   Reaction(a: Mat(Lava),  b: Mat(Oil),          p: 1.00, b_flag: Set(BURNING), sfx: fire),
   Reaction(a: Mat(Fire),  b: Mat(BouncyShroom), p: 0.05, b_flag: Set(BURNING), sfx: fire),
-  Reaction(a: Mat(Fire),  b: Mat(Brimstone),    p: 0.50, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Fire),  b: Mat(Brimstone),    p: 0.75, b_flag: Set(BURNING), sfx: fire),     // C4: 0.50 → 0.75
+  Reaction(a: Mat(Ember), b: Mat(Brimstone),    p: 0.40, b_flag: Set(BURNING), sfx: fire),     // C4
   Reaction(a: Mat(Lava),  b: Mat(Brimstone),    p: 0.50, b_flag: Set(BURNING), sfx: fire),
 
   // ------------------------------------------------------------ Melting
@@ -61,7 +62,7 @@
 
   // ------------------------------------------------------------ Electricity floods conductors (both sides)
   // Conduct is never queued through the CHARGED stand-in; only real Electricity seeds a flood
-  // (radius 90 px, <= 4096 cells: code).
+  // (radius 120 px, <= 4096 cells: code).
   Reaction(a: Mat(Electricity), b: Tag(Conductive),  p: 1.00, effect: Conduct, sfx: electric),
   Reaction(a: Tag(Conductive),  b: Mat(Electricity), p: 1.00, effect: Conduct, sfx: electric),
 
@@ -74,6 +75,6 @@
   // ------------------------------------------------------------ Other Phase 2 materials the Phase 1 books bind
   Reaction(a: Mat(Slime),     b: Mat(ArcaneFlux),  p: 1.00, a_becomes: Air, effect: Explode("slime_flux"), sfx: slime_flux),
   Reaction(a: Mat(Slime),     b: Mat(Electricity), p: 1.00, a_becomes: Air, effect: Explode("slime_flux"), sfx: slime_flux),
-  Reaction(a: Mat(Brimstone), b: Mat(Water),       p: 0.10, spawn: [(Steam, Above, 0.5)], sfx: quench),  // "hisses violently"
+  Reaction(a: Mat(Brimstone), b: Mat(Water),       p: 0.10, spawn: [(Steam, Above, 0.50), (ToxicGas, Above, 0.25)], sfx: quench),  // C4: "hisses violently" + ToxicGas
   Reaction(a: Mat(Sand),      b: Mat(Lava),        p: 0.02, a_becomes: Crystal),                         // "Glassblower"
 ]

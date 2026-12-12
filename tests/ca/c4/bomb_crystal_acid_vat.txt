@@ -1,0 +1,32 @@
+// C4 (c): a `bomb` shattering a Crystal Acid vat preserves the Acid so it spills downward and eats the floor below.
+seed 43
+B..............................B
+B..............................B
+B..............................B
+B............CCCCCC............B
+B............CaaaaC............B
+B............CaaaaC............B
+B............CaaaaC............B
+B............CaaaaC............B
+B............CCCCCC............B
+B..............................B
+B..............................B
+B..............................B
+B..............................B
+B..............................B
+B..............................B
+B..............................B
+B..............................B
+B..............................B
+B..............................B
+B..............................B
+BddddddddddddddddddddddddddddddB
+BddddddddddddddddddddddddddddddB
+BddddddddddddddddddddddddddddddB
+BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+explode 15 6 bomb
+ticks 2
+expect count(Crystal) == 0
+expect count(Acid) >= 16
+ticks 180
+expect count(Dirt) <= 65

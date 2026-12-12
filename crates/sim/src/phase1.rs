@@ -416,7 +416,7 @@ impl Tables {
                 burning_as: FIRE,
                 charged_as: ELECTRICITY,
                 charge_ticks: 20,
-                chain_blast: None,
+                chain_blast: Some(BLAST_GUNPOWDER),
             },
             ..base
         }
