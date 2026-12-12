@@ -8,12 +8,18 @@
 //! aim and sprites have something to follow. They never reach the sim; delete
 //! [`stand_ins`] once A2 lands.
 
+use std::collections::BTreeMap;
+
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use sim::view::Facing;
-use sim::{BodyView, Needs, Px, SeatId, SimEvent, TeamId, TurnView, WizardId, WizardView};
+use sim::view::{BodyKind, Facing};
+use sim::{
+    BodyId, BodyView, Needs, Px, SeatId, SimEvent, Spellbook, Tables, TeamId, TurnView, WizardId,
+    WizardView,
+};
 
 use crate::config::Config;
+use crate::elements::{self, ElementColors, ProjectileShape};
 use crate::input::LocalInput;
 use crate::palette::{WorldParams, hex_color};
 use crate::scene::{GameData, WorldSource};
@@ -54,23 +60,80 @@ pub struct SimClock {
 }
 
 /// What the world shows this frame: views copied once per frame from the source.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Debug)]
 pub struct Actors {
     pub size: (u16, u16),
     pub wizards: Vec<WizardView>,
     pub bodies: Vec<BodyView>,
     pub turn: Option<TurnView>,
+    /// Resolved seat spellbooks (indexed by `SeatId`).
+    pub books: Vec<Spellbook>,
     /// The wizards are client stand-ins (no wizards in the sim yet).
     pub stand_in: bool,
     /// Index into `wizards` of the active one.
     pub active: Option<usize>,
     /// Stand-in turn order cursor (Tab).
     stand_in_active: usize,
+    /// Last cast wand per wizard id (`id.0 % 64`).
+    pub cast_wand: [u8; 64],
+    /// Monotonic tick counter for staging multi-stage projectile spawns.
+    tick_seq: u64,
+    /// Per-wizard `(module, last_spawn_tick, stage_occurrence)` since the last `Cast`.
+    spawn_stages: Vec<Vec<(u8, u64, usize)>>,
+    /// Resolved element colours & silhouette per live projectile body.
+    pub body_styles: BTreeMap<BodyId, (ElementColors, ProjectileShape)>,
+}
+
+impl Default for Actors {
+    fn default() -> Self {
+        Self {
+            size: (0, 0),
+            wizards: Vec::new(),
+            bodies: Vec::new(),
+            turn: None,
+            books: Vec::new(),
+            stand_in: false,
+            active: None,
+            stand_in_active: 0,
+            cast_wand: [0; 64],
+            tick_seq: 0,
+            spawn_stages: vec![Vec::new(); 64],
+            body_styles: BTreeMap::new(),
+        }
+    }
 }
 
 impl Actors {
     pub fn active(&self) -> Option<&WizardView> {
         self.active.and_then(|i| self.wizards.get(i))
+    }
+
+    pub fn book_for<'a>(&'a self, w: &WizardView, default: &'a Spellbook) -> &'a Spellbook {
+        w.seat
+            .and_then(|s| self.books.get(usize::from(s.0)))
+            .unwrap_or(default)
+    }
+
+    pub fn wand_element(&self, w: &WizardView, wand: u8, tables: &Tables) -> ElementColors {
+        let book = self.book_for(w, &tables.default_spellbook);
+        elements::wand_element(tables, book, wand)
+    }
+
+    pub fn body_style(&self, b: &BodyView, tables: &Tables) -> (ElementColors, ProjectileShape) {
+        if let Some(&style) = self.body_styles.get(&b.id) {
+            return style;
+        }
+        let BodyKind::Projectile { module } = b.kind;
+        let shape = elements::shape_for_module(tables, module);
+        let wand = self.cast_wand[usize::from(b.owner.0 % 64)];
+        let book = self
+            .wizards
+            .iter()
+            .find(|w| w.id == b.owner)
+            .map_or(&tables.default_spellbook, |w| {
+                self.book_for(w, &tables.default_spellbook)
+            });
+        (elements::body_element(tables, book, wand, module, 0), shape)
     }
 }
 
@@ -261,8 +324,11 @@ fn follow_match(
         match source {
             WorldSource::Match(v) if v.generation == generation => v.sync(sim),
             _ => {
-                *source =
-                    WorldSource::Match(Box::new(crate::scene::MatchView::new(generation, sim)));
+                *source = WorldSource::Match(Box::new(crate::scene::MatchView::new(
+                    generation,
+                    sim,
+                    n.books(),
+                )));
                 cues.write(crate::audio::AudioCue(audio::Cue::MatchStarted {
                     local_team,
                     retreat_ticks: sim::PhaseTicks::default().retreat,
@@ -295,11 +361,32 @@ fn follow_match(
 
 fn refresh_actors(
     clock: Res<SimClock>,
+    data: Res<GameData>,
     source: Res<WorldSource>,
     keys: Res<ButtonInput<KeyCode>>,
     gate: Res<crate::input::InputGate>,
     mut actors: ResMut<Actors>,
 ) {
+    // Track cast wands and body spawn ticks even during render-side hitstop so element styles
+    // never miss an event.
+    let mut spawn_ticks: BTreeMap<BodyId, u64> = BTreeMap::new();
+    for (_, events) in &clock.frame_ticks {
+        actors.tick_seq = actors.tick_seq.wrapping_add(1);
+        let tick = actors.tick_seq;
+        for e in events {
+            match *e {
+                SimEvent::Cast { wizard, wand, .. } => {
+                    let wi = usize::from(wizard.0 % 64);
+                    actors.cast_wand[wi] = wand;
+                    actors.spawn_stages[wi].clear();
+                }
+                SimEvent::BodySpawned { body, .. } => {
+                    spawn_ticks.insert(body, tick);
+                }
+                _ => {}
+            }
+        }
+    }
     if clock.hold > 0.0 && !actors.wizards.is_empty() {
         return; // C3 hitstop: hold the views still.
     }
@@ -307,6 +394,48 @@ fn refresh_actors(
     actors.wizards = source.wizards();
     actors.bodies = source.bodies();
     actors.turn = source.turn();
+    actors.books = source.books().to_vec();
+    // Resolve and cache styles for newly seen projectiles; prune despawned ones.
+    let mut new_bodies: Vec<(u64, BodyView)> = actors
+        .bodies
+        .iter()
+        .filter(|b| !actors.body_styles.contains_key(&b.id))
+        .map(|b| {
+            (
+                spawn_ticks.get(&b.id).copied().unwrap_or(actors.tick_seq),
+                *b,
+            )
+        })
+        .collect();
+    new_bodies.sort_by_key(|(t, b)| (*t, b.id.0));
+    for (tick, b) in new_bodies {
+        let BodyKind::Projectile { module } = b.kind;
+        let wi = usize::from(b.owner.0 % 64);
+        let wand = actors.cast_wand[wi];
+        let occ = if let Some(entry) = actors.spawn_stages[wi].iter_mut().find(|e| e.0 == module) {
+            if tick > entry.1 {
+                entry.1 = tick;
+                entry.2 += 1;
+            }
+            entry.2
+        } else {
+            actors.spawn_stages[wi].push((module, tick, 0));
+            0
+        };
+        let book = actors
+            .wizards
+            .iter()
+            .find(|w| w.id == b.owner)
+            .map_or(&data.tables.default_spellbook, |w| {
+                actors.book_for(w, &data.tables.default_spellbook)
+            });
+        let colors = elements::body_element(&data.tables, book, wand, module, occ);
+        let shape = elements::shape_for_module(&data.tables, module);
+        actors.body_styles.insert(b.id, (colors, shape));
+    }
+    let live_ids: Vec<BodyId> = actors.bodies.iter().map(|b| b.id).collect();
+    actors.body_styles.retain(|id, _| live_ids.contains(id));
+
     actors.stand_in = false;
     if actors.wizards.is_empty() && !source.spawns().is_empty() {
         actors.wizards = stand_ins(source.spawns());

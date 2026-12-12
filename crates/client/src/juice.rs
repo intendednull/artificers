@@ -36,7 +36,6 @@ use crate::input::LocalInput;
 use crate::palette::hex;
 use crate::post::{Light, Lights, lighting, rain_blockers};
 use crate::scene::{GameData, WorldSource};
-use crate::sprites::WAND_TIPS;
 
 const Z_PARTICLE: f32 = 12.0;
 const Z_ARC: f32 = 13.0;
@@ -399,10 +398,10 @@ fn kind_bit(k: DamageKind) -> u8 {
     1 << (k as u8)
 }
 
-/// Wand-tip cell of a wizard: hand pivot 1.5 px above the hitbox centre, staff 9 px along `dir`
+/// Wand-tip cell of a wizard: hand pivot 1.5 px above the hitbox centre, staff 10 px along `dir`
 /// (world space, y up), as `sprites.rs` draws it.
 fn wand_tip(w: &WizardView, dir: Vec2) -> Vec2 {
-    px(w.pos) + Vec2::new(0.0, -1.5) + Vec2::new(dir.x, -dir.y) * 9.0
+    px(w.pos) + Vec2::new(0.0, -1.5) + Vec2::new(dir.x, -dir.y) * 10.0
 }
 
 fn facing_dir(w: &WizardView) -> Vec2 {
@@ -512,6 +511,7 @@ fn callout(
 fn events(
     mut commands: Commands,
     cfg: Res<Config>,
+    data: Res<GameData>,
     mut clock: ResMut<SimClock>,
     actors: Res<Actors>,
     source: Res<WorldSource>,
@@ -551,7 +551,7 @@ fn events(
                 if fx.juice
                     && let Some(w) = wiz(wizard)
                 {
-                    let c = color_of(WAND_TIPS[usize::from(wand % 4)]);
+                    let c = actors.wand_element(w, wand, &data.tables).tip_color();
                     let tip = wand_tip(w, facing_dir(w));
                     j.burst(
                         tip,
@@ -859,12 +859,12 @@ fn ramp_color(ramp: &[Color], t: f32) -> Color {
 }
 
 /// Emitters: projectile trails, hover motes, stain drips.
-fn emit(j: &mut Juice, actors: &Actors, retreat: bool) {
+fn emit(j: &mut Juice, actors: &Actors, tables: &sim::Tables, retreat: bool) {
     let prev = std::mem::take(&mut j.trail);
     for b in &actors.bodies {
         let p = px(b.pos);
-        let wand = j.wand_of[usize::from(b.owner.0 % 64)];
-        let c = color_of(WAND_TIPS[usize::from(wand % 4)]);
+        let (el, _) = actors.body_style(b, tables);
+        let c = el.tip_color();
         let from = prev
             .iter()
             .find(|(id, _)| *id == b.id)
@@ -930,6 +930,7 @@ fn simulate(
     mut commands: Commands,
     time: Res<Time<Real>>,
     cfg: Res<Config>,
+    data: Res<GameData>,
     clock: Res<SimClock>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
@@ -964,7 +965,7 @@ fn simulate(
     };
     let retreat = actors.turn.is_some_and(|t| t.phase == TurnPhase::Retreat);
     if fx.juice && !frozen {
-        emit(j, &actors, retreat);
+        emit(j, &actors, &data.tables, retreat);
     }
 
     // Particles.
@@ -1064,7 +1065,7 @@ fn simulate(
     }
 
     if fx.light {
-        push_lights(j, &actors, &input, dt, &mut lights);
+        push_lights(j, &actors, &data.tables, &input, dt, &mut lights);
     }
 
     // Floating text.
@@ -1168,7 +1169,14 @@ fn simulate(
 }
 
 /// Lights for the post pass: flashes, projectiles, the active wand tip, eyes, a few sparks.
-fn push_lights(j: &mut Juice, actors: &Actors, input: &LocalInput, dt: f32, lights: &mut Lights) {
+fn push_lights(
+    j: &mut Juice,
+    actors: &Actors,
+    tables: &sim::Tables,
+    input: &LocalInput,
+    dt: f32,
+    lights: &mut Lights,
+) {
     let l = &j.light;
     j.flashes.retain_mut(|f| {
         f.life -= dt;
@@ -1183,8 +1191,8 @@ fn push_lights(j: &mut Juice, actors: &Actors, input: &LocalInput, dt: f32, ligh
     });
     let (rmin, rmax, ps) = l.projectile;
     for (i, b) in actors.bodies.iter().enumerate() {
-        let wand = j.wand_of[usize::from(b.owner.0 % 64)];
-        let c = color_of(WAND_TIPS[usize::from(wand % 4)]);
+        let (el, _) = actors.body_style(b, tables);
+        let c = el.tip_color();
         let wob = ((j.frame as f32 * 0.4 + i as f32 * 1.7).sin() + 1.0) / 2.0;
         lights.0.push(Light {
             cell: px(b.pos),
@@ -1199,7 +1207,7 @@ fn push_lights(j: &mut Juice, actors: &Actors, input: &LocalInput, dt: f32, ligh
     for wz in actors.wizards.iter().filter(|w| w.alive) {
         if active == Some(wz.id) {
             let charge = input.charge().unwrap_or(0.0);
-            let c = color_of(WAND_TIPS[usize::from(input.wand % 4)]);
+            let c = actors.wand_element(wz, input.wand, tables).tip_color();
             lights.0.push(Light {
                 cell: wand_tip(wz, input.aim_dir),
                 color: linear(c) * ts * 1.6 * (1.0 + charge),

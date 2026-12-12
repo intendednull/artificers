@@ -758,6 +758,15 @@ impl Net {
         self.session.lockstep().map(|l| l.sim())
     }
 
+    /// Resolved spellbooks of the current match's seats (for wand-tip and projectile colours).
+    pub fn books(&self) -> Vec<sim::Spellbook> {
+        self.init
+            .borrow()
+            .as_ref()
+            .map(|init| init.seats.iter().map(|s| s.spellbook.clone()).collect())
+            .unwrap_or_default()
+    }
+
     fn human_seat(&self, seat: SeatId) -> bool {
         self.m.as_ref().is_some_and(|m| {
             m.local.contains(&seat)
@@ -2399,6 +2408,10 @@ mod tests {
             }
         }
         assert_eq!(screen(&c), "screen.lobby_room");
+        assert_eq!(
+            val(&c, "badge.lobby.room_code").as_deref(),
+            Some("P2P GUEST")
+        );
         assert!(
             val(&c, "badge.lobby.transport").is_some_and(|v| v.contains("P2P Fallback")),
             "{:?}",

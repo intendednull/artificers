@@ -14,8 +14,8 @@ use bevy::prelude::*;
 use content::present::Presentation;
 use content::schema::ContentSet;
 use sim::{
-    BodyView, Cell, DirtyRect, Level, MatId, MatchConfig, MatchInit, SeatInit, Sim, Tables, TeamId,
-    TombstoneMask, TurnView, WizardView,
+    BodyView, Cell, DirtyRect, Level, MatId, MatchConfig, MatchInit, SeatInit, Sim, Spellbook,
+    Tables, TeamId, TombstoneMask, TurnView, WizardView,
 };
 
 use crate::churn::{self, Churn};
@@ -105,6 +105,8 @@ pub enum WorldSource {
         sim: Box<Sim>,
         /// Level spawn pedestals, for the stand-in wizards until A2 fills `Sim::wizards`.
         spawns: Vec<(u16, u16)>,
+        /// Resolved seat spellbooks (for element colours).
+        books: Vec<Spellbook>,
     },
     Synthetic {
         grid: churn::Grid,
@@ -125,16 +127,18 @@ pub struct MatchView {
     pub wizards: Vec<WizardView>,
     pub bodies: Vec<BodyView>,
     pub turn: Option<TurnView>,
+    pub books: Vec<Spellbook>,
 }
 
 impl MatchView {
     /// A fresh copy of `sim`, wholly dirty.
-    pub fn new(generation: u64, sim: &Sim) -> MatchView {
+    pub fn new(generation: u64, sim: &Sim, books: Vec<Spellbook>) -> MatchView {
         let size = sim.size();
         let mut v = MatchView {
             generation,
             size,
             shadow: sim.cells().to_vec(),
+            books,
             ..MatchView::default()
         };
         v.dirty.push(DirtyRect {
@@ -159,7 +163,7 @@ impl MatchView {
         const C: usize = 32;
         let cells = sim.cells();
         if sim.size() != self.size || cells.len() != self.shadow.len() {
-            *self = MatchView::new(self.generation, sim);
+            *self = MatchView::new(self.generation, sim, std::mem::take(&mut self.books));
             return;
         }
         let (w, h) = (usize::from(self.size.0), usize::from(self.size.1));
@@ -202,10 +206,12 @@ impl WorldSource {
             Scene::Storm => duel_on(cavern(data, seed, true), seed, &data.tables),
         };
         let spawns = init.level.spawns.clone();
+        let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         let sim = Sim::new(data.tables.clone(), &init).map_err(|e| format!("Sim::new: {e:?}"))?;
         Ok(WorldSource::Sim {
             sim: Box::new(sim),
             spawns,
+            books,
         })
     }
 
@@ -261,6 +267,14 @@ impl WorldSource {
         match self {
             WorldSource::Sim { spawns, .. } => spawns,
             WorldSource::Match(_) | WorldSource::Synthetic { .. } => &[],
+        }
+    }
+
+    pub fn books(&self) -> &[Spellbook] {
+        match self {
+            WorldSource::Sim { books, .. } => books,
+            WorldSource::Match(m) => &m.books,
+            WorldSource::Synthetic { .. } => &[],
         }
     }
 }

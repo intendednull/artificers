@@ -737,8 +737,9 @@ impl UiModel {
         let admin = r.is_admin();
         let code = match r.kind {
             RoomKind::P2pHost => "P2P HOST".to_owned(),
+            RoomKind::P2pGuest => "P2P GUEST".to_owned(),
             RoomKind::Local => "LOCAL".to_owned(),
-            _ => r.lobby.room.0.clone(),
+            RoomKind::Relay => r.lobby.room.0.clone(),
         };
         v.put(
             ids::BADGE_LOBBY_ROOM_CODE,
