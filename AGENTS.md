@@ -47,7 +47,8 @@ you: outcome first, then evidence (commits, commands and their output), then dec
 3. **Toolchain comes from the flake.** `nix develop` (full) or `nix develop .#headless` (sim,
    harness, relay). No `rustup`, `cargo install`, `npm -g` or other imperative installs. The
    operator's shell is fish; scripts are bash with a shebang. Record `rustc --version` beside any
-   benchmark or determinism result.
+   benchmark or determinism result. One exception: GitHub release runners (native builds, Nat-0/Nat-4) use the
+   toolchain pinned in `rust-toolchain.toml`, which must match the flake's.
 4. **Shared machine.** Check `uptime` before heavy builds, browser suites or soak runs; keep the
    1-minute load under ~12. Prefer `nix develop .#headless` + `cargo nextest -p <crate>` for the
    inner loop. **The operator can hear this machine's speakers:** always launch test browsers with
@@ -58,7 +59,9 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    main checkout unless told to. Commit locally; the PM merges to `main`. **Only the PM pushes, and
    only `main`, to `origin` (github.com/intendednull/runebreak) after each merged batch.** Before
    every push, run `gitleaks git --log-opts=<last-pushed>..main --redact` on the new commits. Never
-   force-push. Feature branches and worktrees stay local. Credit the model that actually wrote the
+   force-push. Feature branches and worktrees stay local. The PM may also push **release tags**: a deploy that
+   changes `sim_id` or `PROTO_VERSION` is tagged at the deployed commit, which publishes native builds
+   (`docs/handoff/native-spec.md`). Credit the model that actually wrote the
    commit with a trailer, e.g.
    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` or
    `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`.
