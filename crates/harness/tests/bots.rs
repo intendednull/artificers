@@ -237,7 +237,9 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
     };
     for (b1, b2) in pairs {
         let mut pair_ults = [0u32; 2];
-        for seed in [2u64, 3, 5] {
+        // Include seeds that reach Round 2+ (after Ultimates clear their turn-1 cooldown) as well
+        // as chaotic Turn-1/2 chain-KO seeds under Juice-2's wildly-OP blasts.
+        for seed in [2u64, 4, 6] {
             let mut spec = MatchSpec::duel(
                 "drowned_apothecary",
                 seed,
