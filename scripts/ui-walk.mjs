@@ -344,9 +344,19 @@ async function path(points) {
 }
 const KEYS = {
   Escape: ['Escape', 27], Enter: ['Enter', 13], Space: [' ', 32], Comma: [',', 188], Period: ['.', 190],
-  BracketLeft: ['[', 219], BracketRight: [']', 221], Backspace: ['Backspace', 8], Tab: ['Tab', 9],
-  ShiftLeft: ['Shift', 16], ControlLeft: ['Control', 17],
+  BracketLeft: ['[', 219], BracketRight: [']', 221], Backspace: ['Backspace', 8], Delete: ['Delete', 46],
+  Tab: ['Tab', 9],
+  ArrowLeft: ['ArrowLeft', 37], ArrowUp: ['ArrowUp', 38], ArrowRight: ['ArrowRight', 39], ArrowDown: ['ArrowDown', 40],
+  ShiftLeft: ['Shift', 16], ShiftRight: ['Shift', 16],
+  ControlLeft: ['Control', 17], ControlRight: ['Control', 17],
+  AltLeft: ['Alt', 18], AltRight: ['Alt', 18],
+  MetaLeft: ['Meta', 91], MetaRight: ['Meta', 92],
+  F1: ['F1', 112], F2: ['F2', 113], F3: ['F3', 114], F4: ['F4', 115], F5: ['F5', 116], F6: ['F6', 117],
+  F7: ['F7', 118], F8: ['F8', 119], F9: ['F9', 120], F10: ['F10', 121], F11: ['F11', 122], F12: ['F12', 123],
 };
+const LONE_MODIFIERS = new Set([
+  'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight',
+]);
 function keyInfo(code) {
   if (KEYS[code]) return { key: KEYS[code][0], vk: KEYS[code][1] };
   let m;
@@ -475,6 +485,45 @@ async function runStep(step) {
     }
     case 'key':
       return press(step.key);
+    case 'capture': {
+      const inp = step.input ?? '';
+      if (inp.startsWith('key:')) {
+        const code = inp.slice(4);
+        if (LONE_MODIFIERS.has(code)) {
+          await keyEvent('rawKeyDown', code);
+          await keyEvent('keyUp', code);
+          return synced();
+        }
+        return press(code);
+      }
+      if (inp.startsWith('mouse:')) {
+        const idx = Number(inp.slice(6));
+        const btnName = ['left', 'middle', 'right', 'back', 'forward'][idx] ?? 'left';
+        const btnMask = [1, 4, 2, 8, 16][idx] ?? 1;
+        let pt = { x: W / 2, y: H / 2 };
+        if (btnName === 'left') {
+          const snap = await ui('snapshot');
+          const cap = Object.entries(snap.nodes).find(([k, n]) => k.startsWith('btn.controls.bind.') && n.selected && n.bounds);
+          if (cap) pt = center(cap[1].bounds);
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y, modifiers: mods });
+        await synced();
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: btnName, buttons: btnMask, clickCount: 1, modifiers: mods });
+        await synced();
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: btnName, buttons: 0, clickCount: 1, modifiers: mods });
+        return synced();
+      }
+      throw new Error(`unsupported capture input ${JSON.stringify(inp)}`);
+    }
+    case 'unbind': {
+      const p = center((await node(step.id)).bounds);
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, modifiers: mods });
+      await synced();
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'right', buttons: 2, clickCount: 1, modifiers: mods });
+      await synced();
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'right', buttons: 0, clickCount: 1, modifiers: mods });
+      return synced();
+    }
     case 'drag': {
       const a = center((await node(step.from)).bounds);
       const b = center((await node(step.to, { enabled: false })).bounds);
@@ -796,6 +845,93 @@ if (checkAudioPolish) {
     failure: errs.length ? errs.join('; ') : null,
     musicObs: { ...musicObs, suppressedViolations: [...musicObs.suppressedViolations] },
   });
+}
+if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
+  const t0 = Date.now();
+  let keysFailure = null;
+  try {
+    await evaluate(`localStorage.removeItem('runebreak.keys.v1')`);
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: false });
+    await synced();
+
+    // 1. Open Settings -> Controls and rebind Swift from Q to V via real mouse + keyboard.
+    await mouseClick(center((await node('btn.title.settings')).bounds));
+    await mouseClick(center((await node('tab.settings.controls')).bounds));
+    checkLayout(await ui('snapshot'));
+    await mouseClick(center((await node('btn.controls.bind.match.swift.0')).bounds));
+    await press('KeyV');
+    const swiftNode = await node('btn.controls.bind.match.swift.0');
+    if (swiftNode.value !== 'V') {
+      throw new Error(`expected btn.controls.bind.match.swift.0='V', got ${JSON.stringify(swiftNode.value)}`);
+    }
+    const rawStored = await evaluate(`localStorage.getItem('runebreak.keys.v1')`);
+    const parsedStored = rawStored ? JSON.parse(rawStored) : null;
+    if (!parsedStored || parsedStored.v !== 1 || JSON.stringify(parsedStored.binds?.['match.swift']) !== '["key:KeyV",null]') {
+      throw new Error(`unexpected localStorage['runebreak.keys.v1']: ${JSON.stringify(rawStored)}`);
+    }
+
+    // 2. Reload and confirm persistence from runebreak.keys.v1.
+    await ui('cmd', { reload: true });
+    await synced();
+    await mouseClick(center((await node('btn.title.settings')).bounds));
+    await mouseClick(center((await node('tab.settings.controls')).bounds));
+    const reloadedSwift = await node('btn.controls.bind.match.swift.0');
+    if (reloadedSwift.value !== 'V') {
+      throw new Error(`rebound Swift did not survive reload (got ${JSON.stringify(reloadedSwift.value)})`);
+    }
+    await mouseClick(center((await node('btn.settings.close')).bounds));
+
+    // 3. Start a real Quick Duel, verify HUD shows [V] on Swift, press KeyV, and confirm Swift cast!
+    const waitLive = async (pred, msg, timeoutMs = 45000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const snap = await ui('snapshot');
+        if (pred(snap)) return snap;
+        await sleep(32);
+      }
+      throw new Error(`timed out waiting for ${msg}`);
+    };
+    await mouseClick(center((await node('btn.title.quick_duel')).bounds));
+    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
+    await mouseClick(center((await node('btn.lobby.toggle_ready')).bounds));
+    await mouseClick(center((await node('btn.lobby.start_match')).bounds));
+    const turnSnap = await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
+      'live Quick Duel Your Turn action phase',
+    );
+    const utilBefore = turnSnap.nodes['btn.hud.utility'];
+    if (!utilBefore || !utilBefore.label.includes('[V]')) {
+      throw new Error(`HUD utility did not reflect rebound [V] key (got ${JSON.stringify(utilBefore)})`);
+    }
+    await press('KeyV');
+    await waitLive(
+      (s) => s.nodes['btn.hud.utility']?.value === 'USED',
+      'rebound KeyV firing Swift utility in live match',
+      5000,
+    );
+
+    // 4. Reset to defaults via Pause -> Settings -> Controls and verify localStorage clears overrides.
+    await mouseClick(center((await node('btn.hud.pause')).bounds));
+    await mouseClick(center((await node('btn.pause.settings')).bounds));
+    await mouseClick(center((await node('tab.settings.controls')).bounds));
+    await mouseClick(center((await node('btn.controls.reset_defaults')).bounds));
+    const resetStored = await evaluate(`localStorage.getItem('runebreak.keys.v1')`);
+    if (resetStored !== '{"v":1,"binds":{}}') {
+      throw new Error(`reset_defaults expected '{"v":1,"binds":{}}', got ${JSON.stringify(resetStored)}`);
+    }
+    await ui('cmd', { manual_clock: true });
+  } catch (e) {
+    keysFailure = e.message;
+  }
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (keysFailure) {
+    failed++;
+    console.log(`FAIL Keys-1 Real Rebind + Persistence + Live Match Cast (${secs}s): ${keysFailure}`);
+  } else {
+    console.log(`pass Keys-1 Real Rebind + Persistence + Live Match Cast (Swift Q->V, runebreak.keys.v1 reload, live KeyV cast, reset defaults, ${secs}s)`);
+  }
+  results.push({ suite: 'keys1_real_rebind_match', pass: !keysFailure, failure: keysFailure });
 }
 const cov = await ui('coverage');
 if (mobile) {
