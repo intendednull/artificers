@@ -25,6 +25,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::relay_link::{AnyTransport, with_endpoint};
@@ -387,10 +388,17 @@ struct RowStats {
     last_by: Option<usize>,
 }
 
+/// Monotonic match generation across all `Net` instances so immediate 1-click rematches always
+/// trigger a fresh Bevy world rebuild even when transitioning `Match -> Match` in a single frame.
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
 fn entropy() -> Box<dyn FnMut() -> [u8; 16]> {
     static START: OnceLock<Instant> = OnceLock::new();
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
     let start = *START.get_or_init(Instant::now);
-    let mut n: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut n: u64 = COUNTER
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15);
     Box::new(move || {
         n = n
             .wrapping_add(start.elapsed().as_nanos() as u64)
@@ -856,8 +864,13 @@ impl Net {
             leaving_concede: None,
         });
         self.records.clear();
-        self.generation += 1;
+        self.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
         self.callout = None;
+        set_human(|h| {
+            h.end_turn = false;
+            h.power = None;
+            h.charge = None;
+        });
     }
 
     /// The one local human team in a match against bots (victory/defeat stings); `None` for
@@ -1137,6 +1150,17 @@ impl Net {
             .and_then(|id| artificers.iter().find(|w| w.id == id));
         let human_turn = t.active_seat.is_some_and(|s| self.human_seat(s));
         let local_seat = self.local_human_seat();
+        // QM-2: the spell dock always reflects the local seat's own cooldowns (and never stamps
+        // the active opponent's cooldowns or `swift_used` onto the local player's buttons).
+        // Spectators (`local_seat == None`) follow the active artificer.
+        let dock_artificer = match local_seat {
+            Some(seat) => active
+                .filter(|w| w.seat == Some(seat))
+                .or_else(|| artificers.iter().find(|w| w.seat == Some(seat) && w.alive))
+                .or_else(|| artificers.iter().find(|w| w.seat == Some(seat))),
+            None => active,
+        };
+        let dock_turn = local_seat.is_none() || t.active_seat == local_seat;
         let names = self.m.as_ref().map(|m| m.names.as_slice()).unwrap_or(&[]);
         Some(HudFacts {
             phase: Some(t.phase),
@@ -1165,9 +1189,9 @@ impl Net {
                     is_active: t.active_artificer == Some(w.id),
                 })
                 .collect(),
-            spell_cooldowns: active.map_or([0; sim::SLOTS], |w| w.cooldowns),
-            swift_cooldown: active.map_or(0, |w| w.swift_cooldown),
-            swift_used: t.swift_used,
+            spell_cooldowns: dock_artificer.map_or([0; sim::SLOTS], |w| w.cooldowns),
+            swift_cooldown: dock_artificer.map_or(0, |w| w.swift_cooldown),
+            swift_used: dock_turn && t.swift_used,
             aim: (human_turn && matches!(t.phase, TurnPhase::Action)).then_some(HudAim {
                 angle: human.aim,
                 power: human.charge.unwrap_or(0),
@@ -2282,8 +2306,12 @@ impl SimService for ClientSim {
                 if let Some(p) = n.post_match() {
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
-                // The rematch screen's lobby, before any click can reach the finished room.
-                if let Some(l) = n.lobby_for_model() {
+                // Local rooms rebuild on rematch; online rooms stay finished (`Phase::Over`) and
+                // spin up a fresh room on `btn.post.rematch` ("New Room") rather than faking a
+                // zombie unstarted lobby (QM-3).
+                if !n.is_remote()
+                    && let Some(l) = n.lobby_for_model()
+                {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
                 if let Some(m) = &mut n.m {
@@ -2301,9 +2329,6 @@ impl SimService for ClientSim {
                         p.highlight = Some("Forfeited — match continues without you".into());
                     }
                     out.push(UiAction::MatchOver(Box::new(p)));
-                }
-                if let Some(l) = n.lobby_for_model() {
-                    out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
@@ -2611,15 +2636,27 @@ mod tests {
                 "post-match winner readout"
             );
             if map == 0 {
-                // Rematch: a fresh room with the same seats, a second match starts.
+                // Rematch (MF-P1-3): 1 click launches a fresh match immediately (same seats/map,
+                // new seed, bumped generation, fresh 120 HP, zero Not-Ready lobby detour).
+                let gen_before = with_net(|n| n.generation).unwrap_or(0);
+                let seed_before = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
                 click(&mut c, "btn.post.rematch");
                 c.tick(16);
-                assert_eq!(screen(&c), "screen.lobby_room");
-                click(&mut c, "btn.lobby.toggle_ready");
-                click(&mut c, "btn.lobby.start_match");
-                c.tick(16);
                 assert_eq!(screen(&c), "screen.match_hud", "rematch: {:?}", modals(&c));
+                assert!(modals(&c).is_empty(), "rematch modals: {:?}", modals(&c));
                 assert_eq!(state()["turn"], 0);
+                assert_eq!(val(&c, "hud.artificer.0.hp").as_deref(), Some("120"));
+                assert_eq!(val(&c, "hud.artificer.1.hp").as_deref(), Some("120"));
+                let gen_after = with_net(|n| n.generation).unwrap_or(0);
+                let seed_after = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
+                assert!(
+                    gen_after > gen_before,
+                    "rematch must bump generation ({gen_before} -> {gen_after})"
+                );
+                assert_ne!(
+                    seed_before, seed_after,
+                    "rematch must generate a fresh seed"
+                );
                 // Forfeit ends it for the bot's team.
                 click(&mut c, "btn.hud.pause");
                 click(&mut c, "btn.pause.forfeit");
@@ -3014,6 +3051,26 @@ mod tests {
             hl.as_deref().is_some_and(|s| s.contains("Forfeited")),
             "unexpected post-match highlight: {hl:?}"
         );
+        // QM-8: "Forfeited — match continues without you" disables Rematch and labels Main Menu
+        // "Return to Title", so clicking Rematch never drops Host into a dead zombie lobby.
+        {
+            let snap = c.shell.snapshot();
+            let rematch_btn = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
+            assert!(
+                !rematch_btn.enabled,
+                "Rematch must be disabled after continuing-match forfeit: {rematch_btn:?}"
+            );
+            let menu_btn = &snap.nodes[&QaId::parse("btn.post.main_menu").unwrap()];
+            assert_eq!(menu_btn.label, "Return to Title");
+        }
+        click(&mut c, "btn.post.rematch");
+        c.tick(16);
+        assert_eq!(
+            modals(&c),
+            vec!["modal.post_match"],
+            "disabled Rematch must not leave modal.post_match"
+        );
+
         // Guest immediately inherited admin + both bots.
         assert!(guest_net.session.is_admin());
         assert!(guest_net.m.as_ref().unwrap().bots[2].is_some());
@@ -3062,5 +3119,308 @@ mod tests {
         click(&mut c2, "btn.post.main_menu");
         c2.tick(16);
         assert_eq!(screen(&c2), "screen.title");
+    }
+
+    #[test]
+    fn hud_spell_cooldowns_reflect_local_seat_not_active_opponent() {
+        // QM-2 regression: in a 2-seat Relay match, casting a cooldown spell & swift utility on
+        // the active seat must NEVER stamp those cooldowns or `USED` onto the non-active local
+        // seat's HUD dock, while the local seat's own cooldowns must remain visible during the
+        // opponent's turn.
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("QM2CDS".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut seat0 = connect_relay_peer(&mut room_host, "QM2CDS", "Morgana");
+        let mut seat1 = connect_relay_peer(&mut room_host, "QM2CDS", "Hecate");
+        pump_relay(&mut room_host, &mut [&mut seat0, &mut seat1], 12);
+
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        seat0.session.set_level(blob).unwrap();
+        pump_relay(&mut room_host, &mut [&mut seat0, &mut seat1], 16);
+
+        seat0.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        seat1.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room_host, &mut [&mut seat0, &mut seat1], 8);
+
+        seat0.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room_host, &mut [&mut seat0, &mut seat1], 16);
+        seat0.begin_match();
+        seat1.begin_match();
+
+        let mut h0 = HumanFrame::default();
+        let mut h1 = HumanFrame::default();
+        let step_both = |host: &mut RoomHost<Loopback>,
+                         a: &mut Net,
+                         b: &mut Net,
+                         ha: &mut HumanFrame,
+                         hb: &mut HumanFrame| {
+            host.pump(wall_ms());
+            a.step(16, ha);
+            b.step(16, hb);
+        };
+
+        // Wait until Turn 0 enters Action phase so we know which seat opens.
+        for _ in 0..300 {
+            step_both(&mut room_host, &mut seat0, &mut seat1, &mut h0, &mut h1);
+            if seat0
+                .sim()
+                .is_some_and(|s| s.turn().phase == TurnPhase::Action)
+                && seat1
+                    .sim()
+                    .is_some_and(|s| s.turn().phase == TurnPhase::Action)
+            {
+                break;
+            }
+        }
+        let opener = seat0.sim().unwrap().turn().active_seat.expect("opener");
+        let (first, second) = if opener == SeatId(0) {
+            (&mut seat0, &mut seat1)
+        } else {
+            (&mut seat1, &mut seat0)
+        };
+        let second_seat = if opener == SeatId(0) {
+            SeatId(1)
+        } else {
+            SeatId(0)
+        };
+
+        // Pick a spell slot that puts the opener on a multi-turn cooldown (a Round-1 ready slot
+        // whose derived cooldown > 0).
+        let first_book = first.books()[usize::from(opener.0)].clone();
+        let costs = sim::validate_spellbook(&first.tables, &first_book).expect("valid preset book");
+        let cd_slot = (0..sim::SLOTS as u8)
+            .find(|&slot| {
+                let Some(art) = first
+                    .sim()
+                    .unwrap()
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(opener))
+                else {
+                    return false;
+                };
+                let is_ult = usize::from(slot) >= sim::STANDARD_SLOTS;
+                art.cooldowns[usize::from(slot)] == 0
+                    && sim::spell_cooldown(costs[usize::from(slot)].pts, is_ult) > 0
+            })
+            .expect("starter preset has a Round-1 ready spell with cooldown > 0");
+
+        // Opener casts Swift utility first, then casts `cd_slot`.
+        let second_cds_before = second
+            .sim()
+            .unwrap()
+            .artificers()
+            .into_iter()
+            .find(|w| w.seat == Some(second_seat))
+            .unwrap()
+            .cooldowns;
+        let second_swift_before = second
+            .sim()
+            .unwrap()
+            .artificers()
+            .into_iter()
+            .find(|w| w.seat == Some(second_seat))
+            .unwrap()
+            .swift_cooldown;
+
+        first.m.as_mut().unwrap().pending = Some(Act::Swift { power: 100 });
+        for _ in 0..40 {
+            step_both(&mut room_host, first, second, &mut h0, &mut h1);
+            if first.sim().unwrap().turn().swift_used && second.sim().unwrap().turn().swift_used {
+                break;
+            }
+        }
+        assert!(
+            first.sim().unwrap().turn().swift_used,
+            "opener swift cast should succeed"
+        );
+        // On opener's turn after casting Swift:
+        // - opener sees `swift_used == true`
+        // - waiting seat MUST see `swift_used == false` and its own `swift_cooldown`!
+        let f_first = first.facts(&h0).unwrap();
+        let f_second = second.facts(&h1).unwrap();
+        assert!(
+            f_first.swift_used,
+            "active seat must see its own swift USED"
+        );
+        assert!(
+            !f_second.swift_used,
+            "QM-2: waiting seat must NOT see opponent's swift USED"
+        );
+        assert_eq!(f_second.swift_cooldown, second_swift_before);
+
+        // Now opener casts `cd_slot`, putting opener on cooldown on `cd_slot`.
+        first.m.as_mut().unwrap().pending = Some(Act::Cast {
+            slot: cd_slot,
+            power: 60,
+        });
+        for _ in 0..60 {
+            step_both(&mut room_host, first, second, &mut h0, &mut h1);
+            if first.sim().unwrap().turn().phase == TurnPhase::Retreat
+                && second.sim().unwrap().turn().phase == TurnPhase::Retreat
+            {
+                break;
+            }
+        }
+        let f_first = first.facts(&h0).unwrap();
+        let f_second = second.facts(&h1).unwrap();
+        assert!(
+            f_first.spell_cooldowns[usize::from(cd_slot)] > 0,
+            "opener's slot {cd_slot} should be on cooldown: {:?}",
+            f_first.spell_cooldowns
+        );
+        assert_eq!(
+            f_second.spell_cooldowns, second_cds_before,
+            "QM-2: waiting seat's dock cooldowns must match its own artificer, not active opponent's ({:?})",
+            f_first.spell_cooldowns
+        );
+
+        // Advance until the second seat's turn begins (`Action`), and verify the FIRST seat
+        // STILL sees its own cooldown on `cd_slot` during the second seat's turn (and still has
+        // casting disabled via `UiModel`)!
+        for _ in 0..1200 {
+            step_both(&mut room_host, first, second, &mut h0, &mut h1);
+            if first.sim().unwrap().turn().active_seat == Some(second_seat)
+                && first.sim().unwrap().turn().phase == TurnPhase::Action
+            {
+                break;
+            }
+        }
+        assert_eq!(first.sim().unwrap().turn().active_seat, Some(second_seat));
+        let f_first_during_opp = first.facts(&h0).unwrap();
+        let opener_real_cd = first
+            .sim()
+            .unwrap()
+            .artificers()
+            .into_iter()
+            .find(|w| w.seat == Some(opener))
+            .unwrap()
+            .cooldowns;
+        assert_eq!(
+            f_first_during_opp.spell_cooldowns, opener_real_cd,
+            "QM-2: local seat must keep seeing its own cooldowns during opponent's turn"
+        );
+        assert!(
+            f_first_during_opp.spell_cooldowns[usize::from(cd_slot)] > 0,
+            "opener's slot {cd_slot} must remain visibly on cooldown during opponent's turn"
+        );
+
+        // Verify UiModel stamps the local cooldown onto btn.hud.spell.<cd_slot> while disabling it.
+        let mut model = ui::UiModel::new(real_catalog(), 1);
+        model.update(UiAction::RoomJoined {
+            lobby: Box::new(first.lobby_for_model().unwrap()),
+            seat: Some(opener),
+        });
+        model.update(UiAction::HudFacts(Box::new(f_first_during_opp)));
+        let snap = model.view();
+        let slot_node = &snap.nodes[&QaId::parse(&format!("btn.hud.spell.{cd_slot}")).unwrap()];
+        assert!(
+            !slot_node.enabled,
+            "spell buttons must remain disabled on opponent's turn"
+        );
+        assert_eq!(
+            slot_node.value.as_deref(),
+            Some(format!("CD: {}", opener_real_cd[usize::from(cd_slot)]).as_str()),
+            "local dock must display local seat's real cooldown"
+        );
+    }
+
+    #[test]
+    fn local_quick_duel_rematch_starts_fresh_match_in_one_click() {
+        // MF-P1-3 regression: Quick Duel with custom rules (Unlimited timer) & non-default map
+        // (Gallows Bridges) -> forfeit -> 1 click on btn.post.rematch immediately launches a fresh
+        // match with 120/120 HP, new seed, preserved Unlimited timer & map, and zero Not-Ready
+        // lobby detour or red error.
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.lobby_room");
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.map").unwrap(),
+            option: "Gallows Bridges".into(),
+        });
+        click(&mut c, "btn.lobby.toggle_rules");
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.turn_timer").unwrap(),
+            option: "Unlimited".into(),
+        });
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.match_hud");
+        let seed_1 = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
+        let gen_1 = with_net(|n| n.generation).unwrap();
+
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        for _ in 0..200 {
+            c.tick(16);
+            if modals(&c).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        assert!(modals(&c).iter().any(|m| m == "modal.post_match"));
+
+        // Single click on Rematch must immediately launch Match 2!
+        click(&mut c, "btn.post.rematch");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.match_hud");
+        assert!(modals(&c).is_empty());
+        assert!(
+            !c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&QaId::parse("err.lobby.cannot_start").unwrap()),
+            "must never show red Not Ready error on Quick Duel rematch"
+        );
+        assert_eq!(state()["turn"], 0);
+        assert_eq!(val(&c, "hud.artificer.0.hp").as_deref(), Some("120"));
+        assert_eq!(val(&c, "hud.artificer.1.hp").as_deref(), Some("120"));
+        assert_eq!(
+            c.shell
+                .model
+                .room()
+                .and_then(|r| r.lobby.config.phase_ticks.action),
+            None,
+            "rematch must preserve Unlimited turn timer config"
+        );
+        // Advance past the 1s TurnIntro banner into Action phase and verify the HUD renders ∞.
+        for _ in 0..120 {
+            c.tick(16);
+            if val(&c, "hud.phase").as_deref() == Some("action") {
+                break;
+            }
+        }
+        assert_eq!(val(&c, "hud.phase").as_deref(), Some("action"));
+        assert_eq!(
+            val(&c, "hud.timer.turn").as_deref(),
+            Some("∞"),
+            "rematch must preserve Unlimited turn timer in Action phase"
+        );
+        assert_eq!(
+            c.shell.model.room().map(|r| r.map_name.as_str()),
+            Some("Gallows Bridges"),
+            "rematch must preserve selected map"
+        );
+        let seed_2 = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
+        let gen_2 = with_net(|n| n.generation).unwrap();
+        assert_ne!(seed_1, seed_2, "rematch must use a fresh seed");
+        assert!(gen_2 > gen_1, "rematch must increment world generation");
+
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        for _ in 0..200 {
+            c.tick(16);
+            if modals(&c).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        click(&mut c, "btn.post.main_menu");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.title");
+        assert!(c.shell.model.leaks().is_empty());
     }
 }
