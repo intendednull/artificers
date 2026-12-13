@@ -258,8 +258,8 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let t = compile(&set).unwrap();
     assert_eq!(
         t.modules.len(),
-        38,
-        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 Noita Runes"
+        52,
+        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 + 14 TF-1 Terrain-Flux Runes"
     );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(
@@ -619,4 +619,41 @@ fn blast_halo_and_chain_blast_validation() {
         .position(|b| b.name == "gunpowder_cell")
         .unwrap() as u8;
     assert_eq!(t.flags.chain_blast, Some(gp_idx));
+}
+
+#[test]
+fn terrain_flux_schema_and_validation() {
+    let t = compile(&shipped()).unwrap();
+    // Material durability & rubble & keep_out (§3).
+    assert_eq!(
+        t.materials[usize::from(mat_id(&t, "Stone").0)].hardness,
+        130
+    );
+    assert_eq!(
+        t.materials[usize::from(mat_id(&t, "Stone").0)].rubble,
+        Some(mat_id(&t, "Sand"))
+    );
+    assert_eq!(t.materials[usize::from(mat_id(&t, "Metal").0)].keep_out, 18);
+    assert_eq!(t.flags.graded_band, 40);
+
+    // Reject non-Powder rubble (§3.1).
+    let mut bad_rubble = shipped();
+    bad_rubble.materials[2].rubble = Some(Name("Water".into()));
+    assert!(has(&errors_of(&bad_rubble), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "materials.ron" && item == "Stone" && message.contains("Powder"))));
+
+    // Reject Construct without material list.
+    let mut bad_construct = shipped();
+    bad_construct.modules[38].param = None;
+    assert!(has(&errors_of(&bad_construct), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "modules.ron" && item == "runic_bridge" && message.contains("Material"))));
+
+    // Reject Explosive edge_spawn on Drill/Beam.
+    let mut bad_edge = shipped();
+    bad_edge.modules[43].stats.as_mut().unwrap().edge_spawn = Some((Name("Gunpowder".into()), 6));
+    assert!(has(&errors_of(&bad_edge), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "modules.ron" && item == "carving_lance" && message.contains("Explosive"))));
 }

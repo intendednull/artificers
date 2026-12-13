@@ -9,6 +9,7 @@ mod actors;
 mod ca;
 pub mod fixture;
 mod spell;
+mod stamp;
 mod status;
 mod swift;
 mod turn;
@@ -461,6 +462,7 @@ impl Sim {
                 },
                 vx: b.vx,
                 vy: b.vy,
+                burrowing: b.burrowing,
             })
             .collect()
     }

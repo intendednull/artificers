@@ -37,10 +37,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::stamp::{StampRule, StampShape};
 use super::{CHUNK, Sim};
 use crate::rng::mix64;
-use crate::tables::{AuxRole, FlagOp, MatTags, ReactionEffect, ReactionRule, SpawnAt};
-use crate::{Burn, Cell, CellFlags, MatId, Phase, Px, SimEvent, Tables};
+use crate::tables::{AuxRole, BlastProps, FlagOp, MatTags, ReactionEffect, ReactionRule, SpawnAt};
+use crate::{Burn, Cell, CellFlags, MatId, Phase, Px, SimEvent, StampKind, Tables};
 
 /// Effects resolved per tick; the rest stay queued (tech §2.9: explosions ≤ 16 per tick).
 pub(super) const EFFECTS_PER_TICK: u32 = 16;
@@ -51,8 +52,12 @@ pub(super) const EFFECT_QUEUE_CAP: usize = 4096;
 pub(super) const CONDUCT_RADIUS: i32 = 120;
 /// Cells visited per flood-fill effect (tech §2.9).
 pub(super) const FLOOD_CAP: usize = 4096;
-/// Crater radius cap, so one explosion touches at most ~12 900 cells.
+/// Crater radius cap for carving blasts, so one explosion touches at most ~12 900 cells.
 pub(super) const BLAST_RADIUS_CAP: u16 = 64;
+/// Radius cap for shatter wave blasts (`terrain-flux-spec.md` §4.4).
+pub(super) const SHATTER_RADIUS_CAP: u16 = 88;
+/// Ring radius expansion per tick for shatter wave blasts (`terrain-flux-spec.md` §4.4).
+const SHATTER_WAVE_STEP: u16 = 8;
 
 pub(super) const SALT_INIT: u64 = 0x494E_4954;
 const SALT_TICK: u64 = 0x4341_5354_4550;
@@ -60,6 +65,7 @@ const SALT_NEW: u64 = 0x4E45_5743_454C_4C00;
 const SALT_SPAWN: u64 = 0x5350_4157_4E00_0000;
 const SALT_BURN: u64 = 0x4255_524E_0000_0000;
 const SALT_BLAST: u64 = 0x424C_4153_5400_0000;
+const SALT_STAMP: u64 = 0x5354_414D_5000_0000;
 
 /// A queued grid effect (tech §2.6 step 4). `Warp` and `Polymorph` act on artificers (A3) and are
 /// not queued by the automaton; `FlashFill` is queued as an `Explode` until its gas materials
@@ -76,6 +82,21 @@ pub(super) enum Effect {
         crater_pct: u16,
         /// The seat that set it off (damage attribution), `actors::NO_SEAT` for none.
         by: u8,
+    },
+    /// Next 8 px expanding ring of a shatter blast (`terrain-flux-spec.md` §4.4).
+    ShatterWave {
+        x: u16,
+        y: u16,
+        blast: u8,
+        target_radius: u16,
+        r_prev: u16,
+        key_tick: u32,
+    },
+    /// Queued terrain stamp (e.g., Boulder Fill disc after impact blast, Dome ring, Fault fissure).
+    Stamp {
+        shape: StampShape,
+        rule: StampRule,
+        salt: u32,
     },
     Conduct {
         x: u16,
@@ -142,6 +163,10 @@ pub(super) struct MatInfo {
     pub explosive: bool,
     pub aux: AuxRole,
     pub burn: Option<Burn>,
+    /// Powder this solid shatters into (`terrain-flux-spec.md` §3.1).
+    pub rubble: Option<MatId>,
+    /// Extra `Fill` keep-out margin in px round rival teams (`terrain-flux-spec.md` §3.3).
+    pub keep_out: u8,
     /// Bit `b` set when the table has a rule `(this, b)`.
     pub row: u64,
     /// A solid with no reactions, timers or flags to run: nothing to do when updated.
@@ -161,6 +186,8 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo]> {
             explosive: false,
             aux: AuxRole::None,
             burn: None,
+            rubble: None,
+            keep_out: 0,
             row: 0,
             inert: true,
         };
@@ -185,6 +212,8 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo]> {
             explosive: m.tags.contains(MatTags::EXPLOSIVE),
             aux: m.aux,
             burn: m.burn,
+            rubble: m.rubble,
+            keep_out: m.keep_out,
             row,
             inert: m.phase == Phase::Solid && row == 0 && matches!(m.aux, AuxRole::None),
         };
@@ -215,6 +244,44 @@ fn roll(p: u16, r16: u64) -> bool {
 pub(super) fn scaled_radius(radius: u16, crater_pct: u16) -> u16 {
     let r = u32::from(radius).saturating_mul(u32::from(crater_pct)) / 100;
     u16::try_from(r).unwrap_or(u16::MAX).min(BLAST_RADIUS_CAP)
+}
+
+/// A blast radius scaled by `CraterPct`, using [`SHATTER_RADIUS_CAP`] (88) for shatter blasts
+/// and [`BLAST_RADIUS_CAP`] (64) for carving blasts (`terrain-flux-spec.md` §4.4).
+pub(super) fn scaled_blast_radius(b: &BlastProps, crater_pct: u16) -> u16 {
+    let cap = if b.shatter {
+        SHATTER_RADIUS_CAP
+    } else {
+        BLAST_RADIUS_CAP
+    };
+    let r = u32::from(b.radius).saturating_mul(u32::from(crater_pct)) / 100;
+    u16::try_from(r).unwrap_or(u16::MAX).min(cap)
+}
+
+/// Graded blast carving / shattering check (`terrain-flux-spec.md` §3.2):
+/// - `power == 0` or `hardness == 255`: never breaks terrain.
+/// - `hardness <= power`: breaks across full blast radius.
+/// - `1 <= hardness - power < band`: breaks within `radius * (band - shortfall) / band` (squared
+///   integer test).
+/// - `hardness - power >= band`: untouched.
+#[inline]
+pub(super) fn blast_breaks(hardness: u8, power: u8, d2: i64, r2: i64, band: u8) -> bool {
+    if power == 0 || hardness == u8::MAX {
+        return false;
+    }
+    if hardness <= power {
+        return true;
+    }
+    if band == 0 {
+        return false;
+    }
+    let shortfall = i64::from(hardness) - i64::from(power);
+    let b = i64::from(band);
+    if shortfall >= b {
+        return false;
+    }
+    let keep = b - shortfall;
+    d2 * (b * b) <= r2 * (keep * keep)
 }
 
 pub(super) fn in_range(lo: u8, hi: u8, r: u64) -> u8 {
@@ -342,7 +409,7 @@ impl Sim {
 
     /// Marks `(x, y)` and its 8 neighbours dirty for the next tick.
     #[inline]
-    fn wake(&mut self, x: u16, y: u16) {
+    pub(super) fn wake(&mut self, x: u16, y: u16) {
         let (lx, ly) = (x % CHUNK, y % CHUNK);
         if (1..CHUNK - 1).contains(&lx) && (1..CHUNK - 1).contains(&ly) {
             // Interior of one chunk (and so of the grid): one rectangle, no clipping.
@@ -886,8 +953,11 @@ impl Sim {
     }
 
     /// Tech §2.6 step 4: up to [`EFFECTS_PER_TICK`] effects, first-in first-out.
+    /// Shatter wave continuations are deferred until the end of the tick so waves expand at
+    /// strictly [`SHATTER_WAVE_STEP`] (8 px) per tick (`terrain-flux-spec.md` §4.4).
     pub(super) fn run_effects(&mut self, out: &mut Vec<SimEvent>) {
         let tables = self.tables.clone();
+        let mut next_tick: Vec<Effect> = Vec::new();
         for _ in 0..EFFECTS_PER_TICK {
             let Some(e) = self.state.effects.pop_front() else {
                 break;
@@ -901,22 +971,106 @@ impl Sim {
                     crater_pct,
                     by,
                 } => {
-                    self.explode(&tables, x, y, blast, crater_pct, by, out);
+                    if let Some(cont) = self.explode(&tables, x, y, blast, crater_pct, by, out) {
+                        next_tick.push(cont);
+                    }
                     self.blast_actors(x, y, blast, impulse_pct, crater_pct, by, out);
+                }
+                Effect::ShatterWave {
+                    x,
+                    y,
+                    blast,
+                    target_radius,
+                    r_prev,
+                    key_tick,
+                } => {
+                    if let Some(cont) =
+                        self.shatter_ring(&tables, x, y, blast, target_radius, r_prev, key_tick)
+                    {
+                        next_tick.push(cont);
+                    }
+                }
+                Effect::Stamp { shape, rule, salt } => {
+                    let key = mix64(
+                        tick_key(self.state.seed, self.state.tick, SALT_STAMP) ^ u64::from(salt),
+                    );
+                    self.stamp(shape, rule, key);
+                    self.emit_stamp_event(shape, rule, out);
                 }
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
             }
         }
+        for e in next_tick {
+            self.enqueue(e);
+        }
     }
 
-    /// Carves a crater: solids and powders within the radius whose hardness is at most the blast's
-    /// power (and below 255) are destroyed; liquids stay in place and flammable ones are set
-    /// `BURNING`. Explosive cells flash into [`crate::FlagRules::burning_as`] and one in three
-    /// enqueues [`crate::FlagRules::chain_blast`] at full size inheriting `by`; fuel-air gases
-    /// with a `FlashFill` rule against `burning_as` sympathetically flash into flame and enqueue
-    /// their flash blast. In the outer halo (`radius < d <= radius + halo_pad`, 3–4 px), burnable
-    /// cells ignite, explosive/flash-gas cells sympathetically detonate with `ignite_pct`% chance,
-    /// and `Air` cells spawn `halo_spawn` (`1 / one_in`). Each decision reads its own bits of `rr`.
+    /// Runs one expanding ring `(r_prev, r_next]` of a shatter blast (`8 px/tick`), applying
+    /// graded shattering (§3.2) and the unified `Shatter` cell rule (§2). Returns the continuation
+    /// effect for next tick if `r_next < target_radius`.
+    #[allow(clippy::too_many_arguments)]
+    fn shatter_ring(
+        &mut self,
+        t: &Tables,
+        x: u16,
+        y: u16,
+        blast: u8,
+        target_radius: u16,
+        r_prev: u16,
+        key_tick: u32,
+    ) -> Option<Effect> {
+        let b = t.blasts.get(usize::from(blast))?;
+        let r_next = r_prev.saturating_add(SHATTER_WAVE_STEP).min(target_radius);
+        let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
+        let rad = i32::from(r_next);
+        let r_prev2 = i64::from(r_prev) * i64::from(r_prev);
+        let r_next2 = i64::from(r_next) * i64::from(r_next);
+        let target_r2 = i64::from(target_radius) * i64::from(target_radius);
+        let band = t.flags.graded_band;
+        let key = mix64(
+            tick_key(self.state.seed, key_tick, SALT_BLAST) ^ (u64::from(x) << 16 | u64::from(y)),
+        );
+        let (y0, y1) = ((i32::from(y) - rad).max(0), (i32::from(y) + rad).min(h - 1));
+        let (x0, x1) = ((i32::from(x) - rad).max(0), (i32::from(x) + rad).min(w - 1));
+        for yy in y0..=y1 {
+            let dy = i64::from(yy - i32::from(y));
+            for xx in x0..=x1 {
+                let dx = i64::from(xx - i32::from(x));
+                let d2 = dx * dx + dy * dy;
+                if d2 > r_next2 || (r_prev > 0 && d2 <= r_prev2) {
+                    continue;
+                }
+                let (ux, uy) = (xx as u16, yy as u16);
+                let c = self.state.cells[self.idx(ux, uy)];
+                if c.mat == MatId::AIR {
+                    continue;
+                }
+                let info = self.info(c.mat);
+                if blast_breaks(info.hardness, b.power, d2, target_r2, band) {
+                    let rr = cell_rng(key, ux, uy);
+                    self.apply_shatter_cell(ux, uy, rr);
+                } else {
+                    self.wake(ux, uy);
+                }
+            }
+        }
+        (r_next < target_radius).then_some(Effect::ShatterWave {
+            x,
+            y,
+            blast,
+            target_radius,
+            r_prev: r_next,
+            key_tick,
+        })
+    }
+
+    /// Carves a crater (or initiates an 8 px/tick shatter wave when `b.shatter` is true):
+    /// solids and powders within the graded radius (§3.2) are destroyed; liquids stay in place and
+    /// flammable ones are set `BURNING`. Explosive cells flash into [`crate::FlagRules::burning_as`]
+    /// and one in three enqueues [`crate::FlagRules::chain_blast`] at full size inheriting `by`;
+    /// fuel-air gases with a `FlashFill` rule against `burning_as` sympathetically flash into flame
+    /// and enqueue their flash blast. A blast with `power == 0` skips terrain carving (damage &
+    /// knockback only).
     #[allow(clippy::too_many_arguments)]
     fn explode(
         &mut self,
@@ -927,14 +1081,42 @@ impl Sim {
         crater_pct: u16,
         by: u8,
         out: &mut Vec<SimEvent>,
-    ) {
-        let Some(b) = t.blasts.get(usize::from(blast)) else {
-            return;
-        };
+    ) -> Option<Effect> {
+        let b = t.blasts.get(usize::from(blast))?;
+        let radius = scaled_blast_radius(b, crater_pct);
+        if b.shatter {
+            let at = Px {
+                x: i32::from(x),
+                y: i32::from(y),
+            };
+            out.push(SimEvent::Explosion { at, radius });
+            out.push(SimEvent::Stamp {
+                kind: StampKind::Shatter,
+                at,
+                to: at,
+                size: radius,
+                mat: MatId::AIR,
+            });
+            if b.power == 0 || radius == 0 {
+                return None;
+            }
+            return self.shatter_ring(t, x, y, blast, radius, 0, self.state.tick);
+        }
+        if b.power == 0 {
+            out.push(SimEvent::Explosion {
+                at: Px {
+                    x: i32::from(x),
+                    y: i32::from(y),
+                },
+                radius,
+            });
+            return None;
+        }
         let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
-        let radius = scaled_radius(b.radius, crater_pct);
         let rad = i32::from(radius);
         let (r2, inner) = (rad * rad, (rad - 1) * (rad - 1));
+        let r2_i64 = i64::from(r2);
+        let band = t.flags.graded_band;
         let has_halo = b.ignite_pct > 0 || b.halo_spawn.is_some_and(|(_, one_in)| one_in >= 1);
         let halo_pad = if rad >= 20 {
             8
@@ -987,7 +1169,7 @@ impl Sim {
                         }
                         continue;
                     }
-                    if info.hardness == u8::MAX || info.hardness > b.power {
+                    if !blast_breaks(info.hardness, b.power, i64::from(d2), r2_i64, band) {
                         continue;
                     }
                     let rr = cell_rng(key, xx, yy);
@@ -1087,6 +1269,7 @@ impl Sim {
             },
             radius,
         });
+        None
     }
 
     /// Floods `CHARGED` through connected conductive cells from `(x, y)`, within

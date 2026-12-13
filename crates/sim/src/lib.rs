@@ -39,7 +39,7 @@ pub use config::{
 };
 pub use event::{
     DamageCause, DamageKind, InitError, Needs, Outcome, RejectReason, RestoreError, SfxClass,
-    SfxStat, SimEvent, TickStats, TurnPhase,
+    SfxStat, SimEvent, StampKind, TickStats, TurnPhase,
 };
 pub use fixed::{Angle, FX_ONE, Fx, Px};
 pub use init::{
@@ -64,7 +64,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 14;
+pub const SIM_VERSION: u32 = 15;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

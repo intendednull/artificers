@@ -655,7 +655,7 @@ impl Sim {
             return;
         };
         let imp_pct = i64::from(impulse_pct);
-        let reach = i32::from(super::ca::scaled_radius(b.radius, crater_pct)) + BLAST_REACH;
+        let reach = i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH;
         let reach64 = i64::from(reach);
         let max_mag = i64::from(MAX_SPEED) * 4;
         let (x, y) = (i32::from(x), i32::from(y));

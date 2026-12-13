@@ -205,8 +205,9 @@ fn craters_are_significantly_larger_and_spare_bedrock() {
     };
 
     let cases = [
-        ("lobbed_bomb", 0u8, 17u16, 350usize, false),
-        ("heavy_mortar+lobbed_bomb", 1u8, 25u16, 800usize, false),
+        // TF-1 raised Stone hardness 120→130 with graded carving (bomb power 125 -> 35/40 radius).
+        ("lobbed_bomb", 0u8, 17u16, 290usize, false),
+        ("heavy_mortar+lobbed_bomb", 1u8, 25u16, 650usize, false),
         ("meteor_orb", 5u8, 28u16, 1000usize, true),
         ("cataclysm_charge+meteor_orb", 6u8, 56u16, 3500usize, true),
     ];
@@ -774,8 +775,8 @@ fn material_durability_contrast_tiers_hold() {
     lab2.cast(1, 1_450, 100);
     lab2.ticks(80);
     assert!(
-        stone2_before - lab2.count("Stone") >= 250,
-        "lobbed_bomb (power 125) must carve Stone"
+        stone2_before - lab2.count("Stone") >= 200,
+        "lobbed_bomb (power 125) must chip/carve Stone (130)"
     );
     assert_eq!(
         lab2.count("Metal"),
