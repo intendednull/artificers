@@ -851,6 +851,14 @@ impl AudioDirector {
                 self.set_music(MusicState::SuddenDeath, 0);
                 (EventKey::SuddenDeath, None)
             }
+            SimEvent::Stamp {
+                kind, at, to, mat, ..
+            } => {
+                variant = Some(mat.0);
+                let mx = at.x / 2 + to.x / 2 + ((at.x & 1) + (to.x & 1)) / 2;
+                let my = at.y / 2 + to.y / 2 + ((at.y & 1) + (to.y & 1)) / 2;
+                (EventKey::Stamp(*kind), Some((mx, my)))
+            }
             SimEvent::MatchEnded { outcome } => {
                 self.handle_match_ended(*outcome);
                 return;

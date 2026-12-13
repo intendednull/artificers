@@ -179,6 +179,7 @@ fn scale_to_window(
     mut safe_area: ResMut<SafeAreaInsets>,
     mut local_input: Option<ResMut<crate::input::LocalInput>>,
     mut pointer: Option<ResMut<crate::pointer::Pointer>>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
 ) {
     let size = Vec2::new(window.width(), window.height());
     let layout = core::with(|c| {
@@ -191,6 +192,10 @@ fn scale_to_window(
             c.cancel_cast_pending = false;
             if let Some(p) = pointer.as_deref_mut() {
                 p.abort_slingshot();
+            }
+            if let Some(ps) = paint.as_deref_mut() {
+                ps.cancel();
+                ps.cancel_requested = true;
             }
             if let Some(local) = local_input.as_deref_mut() {
                 local.charging = None;

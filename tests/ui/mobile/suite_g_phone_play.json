@@ -422,7 +422,7 @@
     {"do": "click", "id": "btn.join.confirm"},
     {"wait": {"settled": true}},
     {"expect": {"screen": "screen.lobby_room", "node": "badge.lobby.room_code", "value": "234567"}},
-    {"do": "select", "id": "select.lobby.spellbook.1", "option": "Preset: Terra"},
+    {"do": "select", "id": "select.lobby.spellbook.1", "option": "Preset: Geoclast"},
     {"do": "click", "id": "btn.lobby.copy_link"},
     {"expect": {"node": "toast.lobby.copied", "clipboard_contains": "?room=234567"}},
     {"do": "click", "id": "btn.lobby.leave"},

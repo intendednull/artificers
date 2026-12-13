@@ -5190,11 +5190,30 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     let anchor = raw_anchor;
     // Open upwards when the anchor is low on screen.
     let below = anchor.max.y < 440.0;
+    let two_col = opts.len() > 8;
     let mut n = Node {
         position_type: PositionType::Absolute,
-        left: Val::Px(anchor.min.x),
-        min_width: Val::Px(anchor.width().max(160.0)),
-        flex_direction: FlexDirection::Column,
+        left: Val::Px(if two_col {
+            anchor.min.x.clamp(4.0, 1280.0 - 292.0)
+        } else {
+            anchor.min.x
+        }),
+        min_width: Val::Px(if two_col {
+            280.0
+        } else {
+            anchor.width().max(160.0)
+        }),
+        max_width: if two_col { Val::Px(284.0) } else { Val::Auto },
+        flex_direction: if two_col {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        },
+        flex_wrap: if two_col {
+            FlexWrap::Wrap
+        } else {
+            FlexWrap::NoWrap
+        },
         border: UiRect::all(Val::Px(1.0)),
         padding: UiRect::all(Val::Px(2.0)),
         ..default()
@@ -5221,6 +5240,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             };
             list.spawn((
                 Node {
+                    width: if two_col {
+                        Val::Percent(50.0)
+                    } else {
+                        Val::Auto
+                    },
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     ..default()

@@ -279,7 +279,7 @@ impl Catalog {
                 4,
             ),
             book(
-                "Terra",
+                "Geoclast",
                 [
                     spell(&[("heavy_payload", None), ("lobbed_bomb", None)]),
                     spell(&[("spark_bolt", None)]),
