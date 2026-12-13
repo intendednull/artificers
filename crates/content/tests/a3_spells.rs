@@ -304,7 +304,7 @@ fn ignis_brimstone_mortar_blasts_then_scatters_brimstone() {
     let t = tables();
     let mut lab = Lab::new(&t, book(&t, "Ignis"), level(&t));
     lab.run(10);
-    lab.cast(2, 9_000, 70);
+    lab.cast(4, 9_000, 70);
     let mut brim = 0;
     for _ in 0..400 {
         lab.run(1);
@@ -317,11 +317,11 @@ fn ignis_brimstone_mortar_blasts_then_scatters_brimstone() {
 }
 
 #[test]
-fn ignis_napalm_brush_paints_oil_then_lights_it() {
+fn ignis_powder_brush_paints_gunpowder_then_lights_it() {
     let t = tables();
     let mut lab = Lab::new(&t, book(&t, "Ignis"), level(&t));
     lab.run(10);
-    lab.cast(3, RIGHT, 100);
+    lab.cast(2, RIGHT, 100);
     lab.run(60);
     let gp = lab.count("Gunpowder");
     assert!(gp >= 100, "the 3-way fan painted gunpowder: {gp}");
@@ -341,6 +341,30 @@ fn ignis_napalm_brush_paints_oil_then_lights_it() {
     assert!(
         lab.count("Gunpowder") < gp,
         "detonating gunpowder is consumed"
+    );
+}
+
+#[test]
+fn ignis_cinder_mine_sticks_detonates_and_fires_on_impact_spark() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), level(&t));
+    lab.run(10);
+    lab.cast(3, 6_000, 50);
+    lab.run(300);
+    assert_eq!(lab.sim.bodies().len(), 1, "cinder mine stuck and armed");
+    let before_spawned = lab.spawned();
+    // Drop a dummy within the mine's 22 px trigger radius.
+    let mx = lab.sim.bodies()[0].pos.x as u16;
+    let target = lab.dummy(mx.saturating_add(4));
+    lab.run(40);
+    assert!(
+        lab.spawned() > before_spawned,
+        "mine detonation fired on_impact spark_bolt payload"
+    );
+    assert!(
+        lab.damage_to(target, DamageKind::Blast) > 0
+            || lab.damage_to(target, DamageKind::Impact) > 0,
+        "mine damaged the dummy"
     );
 }
 
@@ -437,6 +461,21 @@ fn volta_frost_prism_freezes_water_and_chills() {
     );
 }
 
+#[test]
+fn volta_gale_saw_homes_onto_target() {
+    let t = tables();
+    let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
+    let target = lab.dummy(190);
+    lab.run(10);
+    // Aim slightly high so only Homing Drift bends the sawblade into the dummy.
+    lab.cast(3, 4_000, 80);
+    lab.run(120);
+    assert!(
+        lab.damage_to(target, DamageKind::Impact) > 0,
+        "homing sawblade hit the dummy"
+    );
+}
+
 /// Up over cover: the bolt bursts at its apex, the water flask falls, and its impact arc
 /// electrifies the puddle.
 #[test]
@@ -444,7 +483,7 @@ fn volta_thunderhead_rains_water_and_shocks_the_puddle() {
     let t = tables();
     let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
     lab.run(10);
-    lab.cast(3, 13_000, 60);
+    lab.cast(4, 13_000, 60);
     let mut water = 0;
     let mut charged = 0;
     for _ in 0..400 {
@@ -499,7 +538,7 @@ fn vial_miasma_canister_floods_toxic_gas_after_its_fuse() {
     let t = tables();
     let mut lab = Lab::new(&t, book(&t, "Vial"), level(&t));
     lab.run(10);
-    lab.cast(1, 6_000, 70);
+    lab.cast(2, 6_000, 70);
     lab.run(80);
     assert_eq!(lab.count("ToxicGas"), 0, "nothing before the 1.5 s fuse");
     lab.run(80);
@@ -515,7 +554,7 @@ fn vial_volatile_gel_detonates_slime_with_flux() {
     let t = tables();
     let mut lab = Lab::new(&t, book(&t, "Vial"), level(&t));
     lab.run(10);
-    lab.cast(2, 8_000, 70);
+    lab.cast(3, 8_000, 70);
     lab.run(500);
     assert!(
         lab.explosions().contains(&8),
@@ -532,7 +571,7 @@ fn vial_pilot_light_bounces_and_ignites_gas() {
     fill(&t, &mut lv, 160, 240, 163, H - 2, "Stone");
     let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
     lab.run(10);
-    lab.cast(3, RIGHT, 100);
+    lab.cast(1, RIGHT, 100);
     lab.run(9);
     let b = lab.sim.bodies();
     assert_eq!(b.len(), 1, "it bounced instead of bursting");
@@ -545,9 +584,29 @@ fn vial_pilot_light_bounces_and_ignites_gas() {
     fill(&t, &mut lv, 200, 250, 299, H - 2, "ToxicGas");
     let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
     lab.run(5);
-    lab.cast(3, RIGHT, 100);
+    lab.cast(1, RIGHT, 100);
     lab.run(60);
     assert!(!lab.explosions().is_empty(), "gas flash");
+}
+
+#[test]
+fn vial_burrow_acid_digs_blasts_and_spills_acid() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 150, 240, 170, H - 2, "Dirt");
+    fill(&t, &mut lv, 171, 240, 175, H - 2, "Stone");
+    let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
+    lab.run(10);
+    let dirt_before = lab.count("Dirt");
+    lab.cast(4, 2_000, 100);
+    let mut acid = 0;
+    for _ in 0..200 {
+        lab.run(1);
+        acid = acid.max(lab.count("Acid"));
+    }
+    assert!(lab.count("Dirt") < dirt_before, "dug through soft dirt");
+    assert!(!lab.explosions().is_empty(), "detonated on stone");
+    assert!(acid >= 40, "on_impact flask spilled acid: {acid}");
 }
 
 #[test]
@@ -743,7 +802,7 @@ fn oiled_artificer_hit_by_a_spark_bursts_into_inferno() {
         lab.wiz(target).stains[StatusKind::Oiled as usize] >= 30,
         "oiled"
     );
-    lab.cast(3, RIGHT, 100);
+    lab.cast(1, RIGHT, 100);
     lab.run(20);
     assert!(
         lab.damage_to(target, DamageKind::Burn) >= 24,
@@ -874,6 +933,7 @@ fn preview_matches_real_flight_for_every_shipped_spell() {
                     continue;
                 }
                 let lead = ids[ids.len() / 2];
+                let multi_copy = ids.len() > 1;
                 let pos = |lab: &Lab| {
                     lab.sim
                         .bodies()
@@ -881,12 +941,26 @@ fn preview_matches_real_flight_for_every_shipped_spell() {
                         .find(|v| v.id == lead)
                         .map(|v| v.pos)
                 };
+                let mut sibling_altered_world = false;
                 for (k, want) in p
                     .path
                     .iter()
                     .enumerate()
                     .take(p.path.len().saturating_sub(1))
                 {
+                    if multi_copy
+                        && lab.ev.iter().any(|e| match *e {
+                            SimEvent::Impact { body, .. } => body != lead,
+                            SimEvent::Explosion { .. } => true,
+                            _ => false,
+                        })
+                    {
+                        // A sibling copy in a multi-copy fan (e.g. `cluster_nova` Powder Keg
+                        // Barrage) already impacted and placed blocking cells / blasted the world,
+                        // so the quiescent single-copy preview no longer applies past this tick.
+                        sibling_altered_world = true;
+                        break;
+                    }
                     assert_eq!(
                         pos(&lab),
                         Some(*want),
@@ -897,7 +971,7 @@ fn preview_matches_real_flight_for_every_shipped_spell() {
                     lab.run(1);
                 }
                 // At the preview's end the body is gone, or resting where the preview stopped.
-                if let Some(imp) = p.impact {
+                if !sibling_altered_world && let Some(imp) = p.impact {
                     lab.run(1);
                     let now = pos(&lab);
                     assert!(
@@ -1022,14 +1096,14 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
         sim::buttons::RIGHT
     };
 
-    // Cast spell 4 (index 3, Napalm Brush: 7 pts, 2 CD -> ready on Turn 1).
+    // Cast spell 3 (index 2, Powder Brush: 7 pts, 2 CD -> ready on Turn 1).
     ev.clear();
     sim.tick(
         TickInput {
             buttons: 0,
             aim,
             act: Some(Act::Cast {
-                slot: 3,
+                slot: 2,
                 power: 100,
             }),
         },
@@ -1037,8 +1111,8 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
     );
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { slot: 3, .. })),
-        "Napalm Brush cast succeeded: {ev:?}"
+            .any(|e| matches!(e, SimEvent::Cast { slot: 2, .. })),
+        "Powder Brush cast succeeded: {ev:?}"
     );
     // Triple-cast spawns 3 brush bodies.
     assert_eq!(
@@ -1192,4 +1266,142 @@ fn q4_5_napalm_brush_fans_three_streams_and_does_not_oil_or_burn_retreating_cast
         max_wet, 0,
         "launch-locked liquid brush followed by retreat must not wet caster (got {max_wet})"
     );
+}
+
+// ------------------------------------------------------------------------ SB-1 Ultimates & Apex Runes
+
+#[test]
+fn ignis_ultimates_hellfire_deluge_and_powder_keg_barrage() {
+    let t = tables();
+    // U1 (slot 5): Hellfire Deluge = cataclysm_charge, meteor_orb, on_impact, alchemical_deluge[Lava]
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), level(&t));
+    lab.run(10);
+    lab.cast(5, 8_000, 80);
+    let mut lava = 0;
+    for _ in 0..350 {
+        lab.run(1);
+        lava = lava.max(lab.count("Lava"));
+    }
+    // meteor radius 15 × 175% = 26.
+    assert!(
+        lab.explosions().contains(&26),
+        "Hellfire Deluge crater radius 26: {:?}",
+        lab.explosions()
+    );
+    assert!(lava >= 150, "alchemical_deluge[Lava] released lava: {lava}");
+
+    // U2 (slot 6): Powder Keg Barrage = cluster_nova, flask[Gunpowder], on_impact, lobbed_bomb
+    let mut lab = Lab::new(&t, book(&t, "Ignis"), level(&t));
+    lab.run(10);
+    lab.cast(6, 8_000, 80);
+    assert_eq!(lab.sim.bodies().len(), 5, "cluster_nova spawns 5 copies");
+    lab.run(350);
+    assert!(
+        lab.explosions().len() >= 5,
+        "5 gunpowder flasks + 5 lobbed bombs detonate: {:?}",
+        lab.explosions().len()
+    );
+}
+
+#[test]
+fn volta_ultimates_tempest_apocalypse_and_maelstrom_sawstorm() {
+    let t = tables();
+    // U1 (slot 5): Tempest Apocalypse = cataclysm_charge, alchemical_deluge[Water], on_impact, cluster_nova, lightning_arc
+    let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
+    lab.run(10);
+    lab.cast(5, 8_000, 80);
+    let mut water = 0;
+    let mut charged = 0;
+    for _ in 0..350 {
+        lab.run(1);
+        water = water.max(lab.count("Water"));
+        charged = charged.max(lab.count_flag(CellFlags::CHARGED));
+    }
+    assert!(water >= 150, "alchemical_deluge[Water]: {water}");
+    assert!(
+        lab.spawned() >= 6,
+        "1 flask + 5 cluster_nova lightning_arc copies: {}",
+        lab.spawned()
+    );
+    assert!(
+        charged >= 20,
+        "fanned lightning arcs electrified puddle: {charged}"
+    );
+
+    // U2 (slot 6): Maelstrom Sawstorm = cluster_nova, abyssal_homing, ricochet_saw, on_impact, lightning_arc
+    let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
+    let target = lab.dummy(210);
+    lab.run(10);
+    lab.cast(6, 3_000, 80);
+    assert_eq!(lab.sim.bodies().len(), 5, "5 homing sawblades");
+    lab.run(250);
+    assert!(
+        lab.damage_to(target, DamageKind::Impact) > 0
+            || lab.damage_to(target, DamageKind::Shock) > 0,
+        "Maelstrom Sawstorm damaged target"
+    );
+}
+
+#[test]
+fn vial_ultimates_acid_monsoon_and_hex_cataclysm() {
+    let t = tables();
+    // U1 (slot 5): Acid Monsoon = cluster_nova, alchemical_deluge[Acid], on_impact, material_brush[ToxicGas]
+    let mut lab = Lab::new(&t, book(&t, "Vial"), level(&t));
+    lab.run(10);
+    lab.cast(5, 8_000, 80);
+    assert_eq!(lab.sim.bodies().len(), 5, "5 acid deluge flasks");
+    let mut acid = 0;
+    let mut gas = 0;
+    for _ in 0..350 {
+        lab.run(1);
+        acid = acid.max(lab.count("Acid"));
+        gas = gas.max(lab.count("ToxicGas"));
+    }
+    assert!(acid >= 200, "5× alchemical_deluge[Acid]: {acid}");
+    assert!(gas >= 100, "on_impact material_brush[ToxicGas]: {gas}");
+
+    // U2 (slot 6): Hex Cataclysm = cataclysm_charge, meteor_orb, on_impact, alchemical_deluge[HexOoze]
+    let mut lab = Lab::new(&t, book(&t, "Vial"), level(&t));
+    lab.run(10);
+    lab.cast(6, 8_000, 80);
+    let mut ooze = 0;
+    for _ in 0..350 {
+        lab.run(1);
+        ooze = ooze.max(lab.count("HexOoze"));
+    }
+    assert!(lab.explosions().contains(&26), "meteor crater 26");
+    assert!(ooze >= 150, "alchemical_deluge[HexOoze]: {ooze}");
+}
+
+#[test]
+fn brimstone_wake_combines_dig_and_lava_trail_in_ultimate_slot() {
+    let t = tables();
+    let mut lv = level(&t);
+    fill(&t, &mut lv, 150, 240, 175, H - 2, "Dirt");
+    let mut b = book(&t, "Ignis");
+    b.ultimates[0] = SpellRef(vec![
+        ModuleRef {
+            module: module(&t, "brimstone_wake"),
+            material: Some(mat(&t, "Lava")),
+        },
+        ModuleRef {
+            module: module(&t, "spark_bolt"),
+            material: None,
+        },
+    ]);
+    sim::validate_spellbook(&t, &b).expect("brimstone_wake legal in Ultimate slot");
+    let mut lab = Lab::new(&t, b, lv);
+    lab.run(10);
+    let dirt_before = lab.count("Dirt");
+    lab.cast(5, RIGHT, 100);
+    let mut lava = 0;
+    for _ in 0..80 {
+        lab.run(1);
+        lava = lava.max(lab.count("Lava"));
+    }
+    assert!(
+        lab.count("Dirt") < dirt_before,
+        "brimstone_wake dug through dirt"
+    );
+    assert!(lava >= 4, "brimstone_wake left a Lava trail: {lava}");
 }

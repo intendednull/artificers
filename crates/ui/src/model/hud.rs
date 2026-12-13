@@ -208,7 +208,7 @@ impl UiModel {
             )
     }
 
-    pub(super) fn can_move(&self) -> bool {
+    pub fn can_move(&self) -> bool {
         self.my_turn()
             && matches!(
                 self.hud.facts.phase,
@@ -537,18 +537,20 @@ impl UiModel {
             UiNode::new(Role::Meter, "Hover").val(format!("{hover}/100")),
         );
         if self.layout == crate::LayoutMode::CompactTouch {
-            let can_move = self.can_move();
-            for (id, label, bit) in [
-                (ids::HOLD_HUD_TOUCH_LEFT, "Left", sim::buttons::LEFT),
-                (ids::HOLD_HUD_TOUCH_RIGHT, "Right", sim::buttons::RIGHT),
-                (ids::HOLD_HUD_TOUCH_HOVER, "Hover", sim::buttons::HOVER),
-            ] {
-                v.put(
-                    id,
-                    UiNode::new(Role::Hold, label)
-                        .on(can_move)
-                        .sel(self.holds & bit != 0),
-                );
+            if self.touch_controls == crate::TouchControlMode::Buttons {
+                let can_move = self.can_move();
+                for (id, label, bit) in [
+                    (ids::HOLD_HUD_TOUCH_LEFT, "Left", sim::buttons::LEFT),
+                    (ids::HOLD_HUD_TOUCH_RIGHT, "Right", sim::buttons::RIGHT),
+                    (ids::HOLD_HUD_TOUCH_HOVER, "Hover", sim::buttons::HOVER),
+                ] {
+                    v.put(
+                        id,
+                        UiNode::new(Role::Hold, label)
+                            .on(can_move)
+                            .sel(self.holds & bit != 0),
+                    );
+                }
             }
             let can_pass = mine && phase == Some(TurnPhase::Action);
             let armed = can_pass && h.pass_confirm_ms > 0;
@@ -706,7 +708,14 @@ impl UiModel {
                 );
                 if h.cheatsheet {
                     let help = if self.layout == crate::LayoutMode::CompactTouch {
-                        "Left pad move & hover · Drag arena to aim · Release to cast · Pinch to zoom"
+                        match self.touch_controls {
+                            crate::TouchControlMode::Joystick => {
+                                "Left thumbstick move & hover · Drag right arena to aim · Release to cast · Pinch to zoom"
+                            }
+                            crate::TouchControlMode::Buttons => {
+                                "Left pad move & hover · Drag arena to aim · Release to cast · Pinch to zoom"
+                            }
+                        }
                     } else {
                         "A/D walk · W/Space hover · 1–5 spells · 6/E & 7/R Ultimates · Q swift · F center · Esc pause"
                     };
@@ -954,6 +963,14 @@ mod tests {
     #[test]
     fn compact_touch_holds_set_bits_and_release_on_modal_phase_and_layout() {
         let mut m = local_action_model();
+        // Default CompactTouch mode is Joystick: classic hold pads are hidden.
+        let s = m.view();
+        assert!(!s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
+        assert!(!s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_RIGHT.id()));
+        assert!(!s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_HOVER.id()));
+
+        // Switch to Buttons fallback: classic hold pads appear and work identically.
+        m.set_touch_controls(crate::TouchControlMode::Buttons);
         let s = m.view();
         assert!(s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
         assert!(s.nodes[&ids::HOLD_HUD_TOUCH_LEFT.id()].enabled);
@@ -1003,9 +1020,20 @@ mod tests {
         });
         assert_eq!(m.held(), 0, "disabled hold pad ignores press");
 
-        // Switching layout releases holds and hides touch controls.
+        // Switching back to Joystick releases holds and hides hold pads.
         facts.phase = Some(TurnPhase::Action);
         m.update(UiAction::HudFacts(Box::new(facts)));
+        m.update(UiAction::Hold {
+            id: ids::HOLD_HUD_TOUCH_LEFT.id(),
+            down: true,
+        });
+        assert_eq!(m.held(), sim::buttons::LEFT);
+        m.set_touch_controls(crate::TouchControlMode::Joystick);
+        assert_eq!(m.held(), 0);
+        assert!(!m.view().nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
+
+        // Switching layout releases holds and hides touch controls.
+        m.set_touch_controls(crate::TouchControlMode::Buttons);
         m.update(UiAction::Hold {
             id: ids::HOLD_HUD_TOUCH_LEFT.id(),
             down: true,

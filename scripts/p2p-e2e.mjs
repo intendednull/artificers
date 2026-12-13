@@ -162,18 +162,18 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     if (st.running && st.driver === 'human' && st.phase === 'Action' && planned.get(p.name) !== st.turn) {
       planned.set(p.name, st.turn);
       const obs = await p.game('observe', 'brief');
-      const enemy = (obs.wizards ?? []).find((w) => w.rel && typeof w.rel === 'object');
+      const enemy = (obs.artificers ?? []).find((w) => w.rel && typeof w.rel === 'object');
       const bearing = enemy?.rel?.bearing_deg ?? 0;
-      const hps = (obs.wizards ?? []).map((w) => `${w.id}:${w.hp}`).join(' ');
-      // Sweep low-arc lobs over the platform toward the opponent with wand 1 (or first ready).
-      const ready = (obs.wands ?? []).filter((w) => w.ready);
-      const wand = ready[0]?.slot ?? 1;
+      const hps = (obs.artificers ?? []).map((w) => `${w.id}:${w.hp}`).join(' ');
+      // Sweep low-arc lobs over the platform toward the opponent with slot 1 (or first ready).
+      const ready = (obs.spells ?? []).filter((w) => w.ready);
+      const slot = ready[0]?.slot ?? 1;
       const right = Math.cos((bearing * Math.PI) / 180) >= 0;
       const lift = [10, 14, 18][Math.floor(st.turn / 2) % 3];
       const aim = (bearing + (right ? lift : -lift) + 360) % 360;
       const power = 0.85;
-      log(`${p.name}: turn ${st.turn} (round ${st.round}, ${hps}) casting wand ${wand} @ ${aim.toFixed(1)}°`);
-      const r = await p.game('act', { steps: [{ cast: { wand, aim_deg: aim, power, retreat: 'stay' } }] });
+      log(`${p.name}: turn ${st.turn} (round ${st.round}, ${hps}) casting slot ${slot} @ ${aim.toFixed(1)}°`);
+      const r = await p.game('act', { steps: [{ cast: { slot, aim_deg: aim, power, retreat: 'stay' } }] });
       if (r.error) log(`${p.name}: plan refused on turn ${st.turn}: ${r.error}`);
     }
     return st;

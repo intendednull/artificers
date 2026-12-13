@@ -213,7 +213,7 @@ fn roll(p: u16, r16: u64) -> bool {
 /// Value in `lo..=hi` (either order) from `r`.
 /// A blast radius scaled by a cast's `CraterPct`, capped at [`BLAST_RADIUS_CAP`].
 pub(super) fn scaled_radius(radius: u16, crater_pct: u16) -> u16 {
-    let r = u32::from(radius) * u32::from(crater_pct) / 100;
+    let r = u32::from(radius).saturating_mul(u32::from(crater_pct)) / 100;
     u16::try_from(r).unwrap_or(u16::MAX).min(BLAST_RADIUS_CAP)
 }
 

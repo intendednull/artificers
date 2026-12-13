@@ -314,7 +314,7 @@ impl Theme {
             });
         let size = t.map_or(8, |t| t.fonts.size);
         Theme {
-            void: tok("noir.void", "#0A0C10"),
+            void: tok("noir.void", "#090A0F"),
             slate_bg: tok("noir.slate_bg", "#14181F"),
             slate_panel: tok("noir.slate_panel", "#1C232C"),
             ink_border: tok("noir.ink_border", "#303C47"),

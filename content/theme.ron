@@ -2,7 +2,7 @@
 // The ui model never names a colour; the bevy_ui view reads these.
 Theme(
   colors: [
-    ("noir.void",         "#0A0C10"),
+    ("noir.void",         "#090A0F"),
     ("noir.slate_bg",     "#14181F"),
     ("noir.slate_panel",  "#1C232C"),
     ("noir.ink_border",   "#303C47"),

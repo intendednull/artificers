@@ -62,6 +62,18 @@ pub enum LayoutMode {
     CompactTouch,
 }
 
+/// Touch movement control mode in `CompactTouch` (Mob-Joystick).
+/// Device-local preference (default `Joystick`); never synced in profiles or wire protocol.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchControlMode {
+    #[default]
+    Joystick,
+    Buttons,
+}
+
 /// The layouts a registered id appears in. UI-2 coverage is owed per layout: a desktop run owes
 /// `Both + Desktop`, a compact run `Both + CompactTouch`.
 #[derive(

@@ -18,9 +18,17 @@ cargo nextest run -p sim
 Design and architecture live in `docs/` (start with `docs/tech-architecture.md` and
 `docs/creative-design.md`).
 
+## Credits & Audio
+
+- **Soundtrack:** Generated with **[ACE Music](https://acemusic.ai)** (`ACE-Music-V1-Flash`) and
+  bundled in `web/music/`. See [`web/music/CREDITS.md`](web/music/CREDITS.md) for per-track
+  provenance, prompts, and ACE Music v1 Flash Community License output terms.
+- **Sound effects:** Combat, alchemy, and UI sound effects (as well as offline fallback audio) are
+  synthesised procedurally at runtime via WebAudio.
+
 ## License
 
-Licensed under either of
+The source code in this repository is licensed under either of
 
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
 - MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
@@ -36,7 +44,9 @@ additional terms or conditions.
 - `content/fonts/`: Jacquard 12 and Pixelify Sans, both under the SIL Open Font License 1.1
   (license texts beside the fonts; see `content/fonts/README.md`). The OFL, not the license
   above, covers these font files.
-- Audio is synthesised procedurally at runtime; the repository bundles no recorded or generated
-  music or sound files.
+- `web/music/`: Streamed `.m4a` soundtrack tracks generated with **[ACE Music](https://acemusic.ai)**
+  (`ACE-Music-V1-Flash`). These bundled audio tracks are subject to the ACE Music v1 Flash
+  Community License output terms (not the MIT / Apache-2.0 code license above); see
+  [`web/music/CREDITS.md`](web/music/CREDITS.md) for full details.
 - Cargo dependencies keep their own licenses (all permissive: MIT, Apache-2.0, BSD, Zlib, ISC,
   Unicode-3.0, BSL-1.0, and similar).

@@ -7,11 +7,84 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#121114" />
     <title>Runebreak</title>
+    <script>
+      // Early console capture for `?debug=gpu` so WebGL2/wgpu/shader errors from page start are kept.
+      (function () {
+        try {
+          if (new URLSearchParams(window.location.search).get('debug') !== 'gpu') return;
+          var MAX = 20;
+          var logs = (window.__runebreak_gpu_logs = []);
+          function fmt(args) {
+            var out = [];
+            for (var i = 0; i < args.length; i++) {
+              var a = args[i];
+              if (typeof a === 'string') out.push(a);
+              else if (a instanceof Error) out.push(a.stack || a.message || String(a));
+              else {
+                try { out.push(JSON.stringify(a)); } catch (_) { out.push(String(a)); }
+              }
+            }
+            var s = out.join(' ').replace(/\s+/g, ' ').trim();
+            return s.length > 400 ? s.slice(0, 397) + '...' : s;
+          }
+          function push(tag, args) {
+            logs.push(tag + ' ' + fmt(args));
+            if (logs.length > MAX) logs.splice(0, logs.length - MAX);
+          }
+          var origErr = console.error;
+          var origWarn = console.warn;
+          console.error = function () {
+            try { push('[ERR]', arguments); } catch (_) {}
+            return origErr.apply(console, arguments);
+          };
+          console.warn = function () {
+            try { push('[WRN]', arguments); } catch (_) {}
+            return origWarn.apply(console, arguments);
+          };
+          window.addEventListener('error', function (ev) {
+            try {
+              push('[ERR]', [(ev && (ev.message || (ev.error && ev.error.stack))) || 'window.error']);
+            } catch (_) {}
+          });
+          window.addEventListener('unhandledrejection', function (ev) {
+            try { push('[ERR]', ['unhandledrejection:', ev && ev.reason]); } catch (_) {}
+          });
+        } catch (_) {}
+      })();
+    </script>
     <!-- wasm-opt runs in release builds only. Rust's wasm32 target emits these features by
          default; binaryen must be told, or it rejects the module. -->
     <link data-trunk rel="rust" href="../crates/client/Cargo.toml" data-bin="client"
           data-wasm-opt="s"
           data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
+    <link data-trunk rel="copy-dir" href="music" />
+    <script>
+      // Prefetch music/manifest.json and the first menu track in parallel with WASM download
+      // so menu music starts immediately on boot without waiting on a post-WASM fetch
+      // (Audio-Polish).
+      (function () {
+        try {
+          var manifestUrl = new URL('music/manifest.json', document.baseURI);
+          var manifestP = fetch(manifestUrl.href)
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .catch(function () { return null; });
+          var trackP = manifestP.then(function (data) {
+            var tracks = data && data.slots && data.slots.menu;
+            if (!Array.isArray(tracks) || tracks.length === 0) return null;
+            var keepers = tracks.filter(function (t) { return !!t.saved; });
+            var pool = keepers.length > 0 ? keepers : tracks;
+            var track = pool[Math.floor(Math.random() * pool.length)];
+            if (!track || !track.audio) return null;
+            var audioUrl = new URL(track.audio, manifestUrl).href;
+            return fetch(audioUrl)
+              .then(function (r) { return r.ok ? r.arrayBuffer() : null; })
+              .then(function (ab) { return ab ? { slot: 'menu', track: track, ab: ab } : null; })
+              .catch(function () { return null; });
+          }).catch(function () { return null; });
+          window.__brimstroke_music_preload = { manifest: manifestP, menuTrack: trackP };
+        } catch (_) {}
+      })();
+    </script>
     <style>
       :root {
         --sat: env(safe-area-inset-top, 0px);

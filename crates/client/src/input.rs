@@ -307,11 +307,14 @@ fn read_input(
         false
     };
 
-    // OR `UiModel::held()` (`Role::Hold` touch movement pads) into `LocalInput.buttons` (§7.1).
-    if ui_present {
-        let held = crate::ui_view::core::with(|c| c.shell.held());
-        b = combine_held_buttons(b, held);
-    }
+    // OR `UiModel::held()` (`Role::Hold` touch pads) and active floating joystick bits into
+    // `LocalInput.buttons` (§7.1, Mob-Joystick).
+    let model_held = if ui_present {
+        crate::ui_view::core::with(|c| c.shell.held())
+    } else {
+        0
+    };
+    b = combine_held_buttons(b, model_held | pointer.joystick_buttons());
 
     // Touch pull-back slingshot (mobile spec §3.3) takes priority over desktop mouse while active.
     if let Some(rel) = pointer.take_slingshot_release() {
@@ -483,6 +486,70 @@ mod tests {
         assert!(
             end_x > start_x,
             "held RIGHT bit must move wizard right ({start_x} -> {end_x})"
+        );
+    }
+
+    #[test]
+    fn joystick_diagonal_matches_keyboard_tick_input_deterministically() {
+        let data = crate::scene::GameData::load().unwrap();
+        let mut init = sim::MatchInit::duel(42, &data.tables);
+        init.config.phase_ticks.intro = 2;
+        let mut sim_kb = sim::Sim::new(data.tables.clone(), &init).unwrap();
+        let mut sim_joy = sim::Sim::new(data.tables.clone(), &init).unwrap();
+        let mut evs = Vec::new();
+        for _ in 0..10 {
+            sim_kb.tick(TickInput::default(), &mut evs);
+            sim_joy.tick(TickInput::default(), &mut evs);
+            if sim_kb.turn().phase == sim::TurnPhase::Action {
+                break;
+            }
+        }
+        assert_eq!(sim_kb.turn().phase, sim::TurnPhase::Action);
+        let active = sim_kb.turn().active_artificer.unwrap();
+        let start = sim_kb
+            .artificers()
+            .iter()
+            .find(|w| w.id == active)
+            .unwrap()
+            .pos;
+
+        let stick = crate::pointer::eval_joystick(
+            Vec2::new(80.0, 280.0),
+            Vec2::new(80.0 + 32.0, 280.0 - 32.0),
+        );
+        assert_eq!(stick.buttons, buttons::RIGHT | buttons::HOVER);
+
+        let mut kb_in = LocalInput {
+            buttons: buttons::RIGHT | buttons::HOVER,
+            ..default()
+        };
+        let mut joy_in = LocalInput {
+            buttons: combine_held_buttons(0, stick.buttons),
+            ..default()
+        };
+        for _ in 0..24 {
+            let tk = kb_in.take_tick_input();
+            let tj = joy_in.take_tick_input();
+            assert_eq!(tk, tj, "joystick TickInput must match keyboard bit-for-bit");
+            sim_kb.tick(tk, &mut evs);
+            sim_joy.tick(tj, &mut evs);
+        }
+        assert_eq!(sim_kb.state_hash(), sim_joy.state_hash());
+        let end = sim_joy
+            .artificers()
+            .into_iter()
+            .find(|w| w.id == active)
+            .unwrap();
+        assert!(
+            end.pos.x > start.x,
+            "diagonal up-right must move right ({} -> {})",
+            start.x,
+            end.pos.x
+        );
+        assert!(
+            end.hover < 100,
+            "diagonal up-right must engage hover jetpack (hover={})",
+            end.hover
         );
     }
 }

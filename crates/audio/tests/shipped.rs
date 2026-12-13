@@ -54,7 +54,7 @@ fn every_director_patch_exists_in_patches_and_agrees_on_looping() {
             .flat_map(|a| a.beds.iter().map(String::as_str)),
     );
     if let Some(m) = &cfg.music {
-        for l in [&m.menu, &m.in_match, &m.sudden_death] {
+        for l in [&m.menu, &m.crafting, &m.in_match, &m.sudden_death] {
             loops.extend(l.iter().map(String::as_str));
         }
     }
@@ -165,4 +165,104 @@ fn swift_cast_triggers_dedicated_swift_cast_patch() {
     d.drain(&mut b);
     assert_eq!(b.count("swift_cast"), 1);
     assert_eq!(b.count("cast"), 0);
+}
+
+#[test]
+fn shipped_streamed_mode_has_zero_ambience_or_procedural_music_beds() {
+    let (_, mut d) = shipped();
+    d.set_streamed_music(true);
+    let mut b = NullBackend::default();
+    let view = View {
+        x: 256,
+        width: 512,
+        underground: false,
+    };
+    d.cue(&Cue::Menu);
+    for _ in 0..800 {
+        d.frame(view);
+    }
+    d.cue(&Cue::Crafting);
+    d.frame(view);
+    d.cue(&Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+    });
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::PhaseChanged {
+            phase: TurnPhase::TurnIntro,
+            turn: 1,
+            round: 1,
+        }],
+    );
+    d.frame(view);
+    d.sim_tick(&TickStats::default(), &[SimEvent::SuddenDeath { round: 8 }]);
+    d.frame(view);
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::MatchEnded {
+            outcome: sim::Outcome::Win(TeamId(0)),
+        }],
+    );
+    d.frame(view);
+    d.drain(&mut b);
+
+    for patch in [
+        "rain",
+        "cellar_wind",
+        "drone_menu",
+        "match_pulse",
+        "sd_bed",
+        "chord_swell",
+        "sting_victory",
+        "sting_defeat",
+    ] {
+        assert_eq!(
+            b.count(patch),
+            0,
+            "shipped director emitted `{patch}` in streamed mode"
+        );
+    }
+    assert!(b.live_loops().is_empty(), "{:?}", b.live_loops());
+    assert_eq!(b.count("sting_turn_intro"), 1);
+    assert_eq!(b.count("sudden_death"), 1);
+}
+
+#[test]
+fn shipped_fallback_ambience_beds_are_gentle() {
+    #[derive(Deserialize)]
+    #[serde(rename = "Audio")]
+    struct AudioLayers {
+        patches: Vec<PatchLayers>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename = "Patch")]
+    struct PatchLayers {
+        name: String,
+        layers: Vec<LayerGain>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename = "Layer")]
+    struct LayerGain {
+        #[serde(default)]
+        gain_db: f32,
+    }
+    let parsed: AudioLayers = ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(AUDIO_RON)
+        .expect("audio.ron patches parse");
+    for bed in ["rain", "cellar_wind"] {
+        let p = parsed
+            .patches
+            .iter()
+            .find(|p| p.name == bed)
+            .unwrap_or_else(|| panic!("missing bed `{bed}`"));
+        for l in &p.layers {
+            assert!(
+                l.gain_db <= -30.0,
+                "fallback bed `{bed}` layer too loud ({} dB > -30 dB)",
+                l.gain_db
+            );
+        }
+    }
 }

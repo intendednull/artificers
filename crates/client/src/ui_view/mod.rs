@@ -13,6 +13,7 @@
 pub mod canvas;
 pub mod core;
 pub mod input;
+pub mod joystick;
 pub mod layout;
 pub mod theme;
 pub mod view;
@@ -46,11 +47,18 @@ impl Plugin for UiViewPlugin {
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
             .init_resource::<Synced>()
-            .add_systems(Startup, setup)
+            .add_systems(Startup, (setup, joystick::setup))
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
             .add_systems(
                 Update,
-                (scale_to_window, drain_clipboard, clock, sync, audio_out)
+                (
+                    scale_to_window,
+                    drain_clipboard,
+                    clock,
+                    sync,
+                    joystick::update,
+                    audio_out,
+                )
                     .chain()
                     .after(crate::play::ForwardInput)
                     .before(crate::game::GameSet::Tick),
@@ -360,9 +368,15 @@ fn audio_out(
         }
         let snap_screen = c.shell.model.screen().id().id();
         if last_screen.as_ref() != Some(&snap_screen) {
-            // Menu music outside a match; the match start cue comes from the game plugin.
-            if snap_screen.as_str() != "screen.match_hud" {
-                cues.write(crate::audio::AudioCue(Cue::Menu));
+            // Menu / crafting music outside a match; the match start cue comes from the game plugin.
+            match snap_screen.as_str() {
+                "screen.match_hud" => {}
+                "screen.spellcraft" | "screen.world_canvas" | "screen.pixel_wardrobe" => {
+                    cues.write(crate::audio::AudioCue(Cue::Crafting));
+                }
+                _ => {
+                    cues.write(crate::audio::AudioCue(Cue::Menu));
+                }
             }
             *last_screen = Some(snap_screen);
         }

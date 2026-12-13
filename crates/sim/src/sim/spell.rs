@@ -12,9 +12,9 @@
 //! tick pipeline applies those writes; [`Sim::preview_shot`] discards them. Both run the same
 //! function, so the aim preview cannot drift from the real flight (Fable's ruling).
 //!
-//! **Bounded work.** At most 3 casts per spell, 3 copies per cast (27 bodies), 256 bodies, 12 px
-//! of sweep per body per tick, fixed caps on every cell write (trail, brush, flask, drill,
-//! cryo), at most two `Conduct` effects per arc.
+//! **Bounded work.** At most 3 casts per spell, 5 copies per cast (up to 125 bodies), 256 bodies
+//! total, 12 px of sweep per body per tick, fixed caps on every cell write (trail, brush, flask,
+//! drill, cryo), at most two `Conduct` effects per arc.
 
 use serde::{Deserialize, Serialize};
 
@@ -34,8 +34,12 @@ use crate::{
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
-/// Direct-hit soft cap per cast (CD §3.2: "~40–45 HP"), split across copies.
+/// Direct-hit soft cap per cast for standard slots (`0..=4`), split across copies.
 const DIRECT_CAP: u16 = 45;
+/// Direct-hit soft cap per cast for Ultimate slots (`5..=6`), split across copies (`artificer-spec.md` §2).
+const ULTIMATE_DIRECT_CAP: u16 = 65;
+/// Maximum copies per cast (`artificer-spec.md` §2).
+const MAX_COPIES: u8 = 5;
 /// Launch power of a cast fired by a trigger, percent of its module speed.
 const TRIGGER_POWER: u8 = 60;
 /// Airburst fires at the apex or after this many ticks of flight (CD §3.3: 1.2 s).
@@ -113,14 +117,21 @@ pub(super) struct Node {
     pub trigger: Option<TriggerKind>,
 }
 
-/// Compiles a spell into its cast tree, root first (tech §3.4). `None` if the spell breaks the
-/// grammar or names an unknown module (a validated spellbook never does).
-pub(super) fn compile(t: &Tables, wand: &[ModuleRef]) -> Option<Vec<Node>> {
+/// Compiles a spell into its cast tree, root first (tech §3.4, `artificer-spec.md` §2). `None` if
+/// the spell breaks the grammar or names an unknown module (a validated spellbook never does).
+/// `ultimate` selects the per-cast direct-damage cap ([`ULTIMATE_DIRECT_CAP`] vs [`DIRECT_CAP`]),
+/// applied to every stage of the spell (root and triggered payloads alike).
+pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<Vec<Node>> {
     let mut nodes: Vec<Node> = Vec::with_capacity(3);
     let (mut dmg, mut imp, mut grav, mut crater, mut cells) =
         (100u32, 100u32, 100u32, 100u32, 100u32);
     let (mut bounces, mut copies, mut spread) = (0u8, 1u8, 0u16);
     let (mut trail, mut cryo, mut dig, mut homing) = (None, false, false, 0u16);
+    let direct_cap = if ultimate {
+        ULTIMATE_DIRECT_CAP
+    } else {
+        DIRECT_CAP
+    };
     let mut open = true; // before this cast's delivery
     for mref in wand {
         let m = t.modules.get(usize::from(mref.module))?;
@@ -128,14 +139,14 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef]) -> Option<Vec<Node>> {
             (ModuleKind::Modifier, true) => {
                 for md in &m.mods {
                     match *md {
-                        StatMod::Copies(n) => copies = n.clamp(1, 3),
+                        StatMod::Copies(n) => copies = n.clamp(1, MAX_COPIES),
                         StatMod::Spread(a) => spread = a,
-                        StatMod::DamagePct(p) => dmg = dmg * u32::from(p) / 100,
-                        StatMod::ImpulsePct(p) => imp = imp * u32::from(p) / 100,
-                        StatMod::GravityPct(p) => grav = grav * u32::from(p) / 100,
-                        StatMod::CraterPct(p) => crater = crater * u32::from(p) / 100,
+                        StatMod::DamagePct(p) => dmg = dmg.saturating_mul(u32::from(p)) / 100,
+                        StatMod::ImpulsePct(p) => imp = imp.saturating_mul(u32::from(p)) / 100,
+                        StatMod::GravityPct(p) => grav = grav.saturating_mul(u32::from(p)) / 100,
+                        StatMod::CraterPct(p) => crater = crater.saturating_mul(u32::from(p)) / 100,
                         StatMod::Bounces(n) => bounces = bounces.saturating_add(n),
-                        StatMod::CellsPct(p) => cells = cells * u32::from(p) / 100,
+                        StatMod::CellsPct(p) => cells = cells.saturating_mul(u32::from(p)) / 100,
                     }
                 }
                 for b in &m.behaviours {
@@ -149,13 +160,14 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef]) -> Option<Vec<Node>> {
             }
             (ModuleKind::Delivery(kind), true) => {
                 let s = m.stats;
-                let pct = |v: u32, p: u32| u16::try_from(v * p / 100).unwrap_or(u16::MAX);
+                let pct =
+                    |v: u32, p: u32| u16::try_from(v.saturating_mul(p) / 100).unwrap_or(u16::MAX);
                 let speed = match (s.speed, kind) {
                     (v, _) if v > 0 => v,
                     (_, DeliveryKind::Bolt) => BOLT_SPEED,
                     _ => LOB_SPEED,
                 };
-                let cap = DIRECT_CAP / u16::from(copies);
+                let cap = direct_cap / u16::from(copies);
                 nodes.push(Node {
                     module: mref.module,
                     kind,
@@ -202,7 +214,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef]) -> Option<Vec<Node>> {
 /// Shares [`compile`] and [`scaled_radius`] with the runtime so observations, guards and bots
 /// report the exact radius that `SimEvent::Explosion` emits.
 pub fn spell_blast_radius(t: &Tables, wand: &[ModuleRef]) -> Option<u16> {
-    compile(t, wand)?
+    compile(t, wand, false)?
         .into_iter()
         .filter_map(|n| {
             let b = t.blasts.get(usize::from(n.blast?))?;
@@ -385,8 +397,8 @@ impl Sim {
     /// The compiled cast `stage` of a spell slot `0..=6`, or `None` past its last trigger.
     fn node_of(&self, book: u8, slot: u8, stage: u8) -> Option<Node> {
         let b = self.book(book)?;
-        let (spell, _) = b.slot(slot)?;
-        compile(&self.tables, &spell.0)?
+        let (spell, ultimate) = b.slot(slot)?;
+        compile(&self.tables, &spell.0, ultimate)?
             .get(usize::from(stage))
             .copied()
     }
@@ -548,11 +560,17 @@ impl Sim {
                 b.vy = clamp_speed(b.vy + HOMING_ACCEL * uy / Q14);
             }
         }
-        let gravity = GRAVITY * i32::from(self.state.config.gravity.pct()) / 100;
-        let wind = i32::from(self.state.wind);
+        let gravity = i64::from(GRAVITY) * i64::from(self.state.config.gravity.pct()) / 100;
+        let wind = i64::from(self.state.wind);
         let vy0 = b.vy;
-        b.vy = clamp_speed(b.vy + gravity * i32::from(n.gravity_pct) / 100);
-        b.vx = clamp_speed(b.vx + WIND_ACCEL * wind * i32::from(n.wind_pct) / 10_000);
+        let dv_y = gravity * i64::from(n.gravity_pct) / 100;
+        let dv_x = i64::from(WIND_ACCEL) * wind * i64::from(n.wind_pct) / 10_000;
+        b.vy = clamp_speed(
+            (i64::from(b.vy) + dv_y).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
+        );
+        b.vx = clamp_speed(
+            (i64::from(b.vx) + dv_x).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
+        );
 
         match n.trigger {
             Some(TriggerKind::Apex) if (vy0 < 0 && b.vy >= 0) || b.age >= APEX_TICKS => {
@@ -894,10 +912,16 @@ impl Sim {
             out,
         );
         if b.node.blast.is_none() {
-            let imp = HIT_IMPULSE * i32::from(b.node.impulse_pct) / 100;
+            let imp = i64::from(HIT_IMPULSE) * i64::from(b.node.impulse_pct) / 100;
             let (ux, uy) = normalise((b.vx, b.vy));
-            w.vx = clamp_speed(w.vx + imp * ux / Q14);
-            w.vy = clamp_speed(w.vy + imp * uy / Q14);
+            let dvx = imp * i64::from(ux) / i64::from(Q14);
+            let dvy = imp * i64::from(uy) / i64::from(Q14);
+            w.vx = clamp_speed(
+                (i64::from(w.vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
+            );
+            w.vy = clamp_speed(
+                (i64::from(w.vy) + dvy).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
+            );
         }
         if b.node.kind == DeliveryKind::Bolt && !b.node.cryo {
             status::ignite(&t, &mut w, out);
@@ -1407,12 +1431,18 @@ impl Sim {
             );
             let c = w.centre();
             let (ux, uy) = normalise((c.x - from.0, c.y - from.1));
-            let mut imp = ARC_IMPULSE * i32::from(node.impulse_pct) / 100;
+            let mut imp = i64::from(ARC_IMPULSE) * i64::from(node.impulse_pct) / 100;
             if wet {
                 imp = imp * 3 / 2;
             }
-            w.vx = clamp_speed(w.vx + imp * ux / Q14);
-            w.vy = clamp_speed(w.vy + imp * uy / Q14 - imp / 3);
+            let dvx = imp * i64::from(ux) / i64::from(Q14);
+            let dvy = imp * i64::from(uy) / i64::from(Q14) - imp / 3;
+            w.vx = clamp_speed(
+                (i64::from(w.vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
+            );
+            w.vy = clamp_speed(
+                (i64::from(w.vy) + dvy).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
+            );
             w.grounded = false;
             w.hovering = false;
             self.state.artificers[wi] = w;
@@ -1804,7 +1834,12 @@ mod tests {
     #[test]
     fn grammar_compiles_to_a_cast_tree() {
         let t = tables();
-        let n = compile(&t, &wand(&[MOD, BOLT, IMPACT, CRYO, BOLT, FUSE, BOLT])).unwrap();
+        let n = compile(
+            &t,
+            &wand(&[MOD, BOLT, IMPACT, CRYO, BOLT, FUSE, BOLT]),
+            false,
+        )
+        .unwrap();
         assert_eq!(n.len(), 3);
         // Modifiers apply only to the cast they precede.
         assert_eq!((n[0].damage, n[0].bounces, n[0].cryo), (15, 2, false));
@@ -1813,27 +1848,89 @@ mod tests {
         assert_eq!(n[1].trigger, Some(TriggerKind::Timer { ticks: 90 }));
         assert_eq!(n[2].trigger, None);
         // Out of grammar.
-        assert!(compile(&t, &wand(&[BOLT, MOD])).is_none());
-        assert!(compile(&t, &wand(&[BOLT, IMPACT])).is_none());
-        assert!(compile(&t, &wand(&[IMPACT, BOLT])).is_none());
-        assert!(compile(&t, &wand(&[MOD])).is_none());
+        assert!(compile(&t, &wand(&[BOLT, MOD]), false).is_none());
+        assert!(compile(&t, &wand(&[BOLT, IMPACT]), false).is_none());
+        assert!(compile(&t, &wand(&[IMPACT, BOLT]), false).is_none());
+        assert!(compile(&t, &wand(&[MOD]), false).is_none());
     }
 
     #[test]
     fn copies_split_the_direct_hit_cap() {
         let mut t = tables();
         t.modules[usize::from(BOLT)].stats.damage = 200;
-        let one = compile(&t, &wand(&[BOLT])).unwrap();
+        let five_mod = t.modules.len() as u8;
+        t.modules.push(module(
+            ModuleKind::Modifier,
+            vec![
+                StatMod::Copies(5),
+                StatMod::Spread(6554),
+                StatMod::CellsPct(65),
+            ],
+            vec![],
+        ));
+        let nine_mod = t.modules.len() as u8;
+        t.modules.push(module(
+            ModuleKind::Modifier,
+            vec![StatMod::Copies(9)],
+            vec![],
+        ));
+        let one = compile(&t, &wand(&[BOLT]), false).unwrap();
         assert_eq!(one[0].damage, DIRECT_CAP);
-        let three = compile(&t, &wand(&[TRIPLE, BOLT])).unwrap();
+        let one_ult = compile(&t, &wand(&[BOLT]), true).unwrap();
+        assert_eq!(one_ult[0].damage, ULTIMATE_DIRECT_CAP);
+        let three = compile(&t, &wand(&[TRIPLE, BOLT]), false).unwrap();
         assert_eq!((three[0].copies, three[0].damage), (3, DIRECT_CAP / 3));
         assert_eq!(three[0].cells, 60);
+        // 5-copy Ultimate: 65 / 5 = 13 direct damage per copy (`artificer-spec.md` §2).
+        let five_ult = compile(&t, &wand(&[five_mod, BOLT]), true).unwrap();
+        assert_eq!(
+            (five_ult[0].copies, five_ult[0].damage),
+            (5, ULTIMATE_DIRECT_CAP / 5)
+        );
+        assert_eq!(five_ult[0].damage, 13);
+        assert_eq!(five_ult[0].cells, 65);
+        // Copies above 5 clamp to 5, and a later Copies replaces an earlier one (non-multiplying).
+        let clamped = compile(&t, &wand(&[five_mod, nine_mod, BOLT]), true).unwrap();
+        assert_eq!((clamped[0].copies, clamped[0].damage), (5, 13));
+        let replaced = compile(&t, &wand(&[five_mod, TRIPLE, BOLT]), true).unwrap();
+        assert_eq!(
+            (replaced[0].copies, replaced[0].damage),
+            (3, ULTIMATE_DIRECT_CAP / 3)
+        );
+        // Triggered payload inherits the slot's direct cap (standard 45 vs Ultimate 65).
+        let std_chain = compile(&t, &wand(&[BOLT, IMPACT, BOLT]), false).unwrap();
+        assert_eq!((std_chain[0].damage, std_chain[1].damage), (45, 45));
+        let ult_chain = compile(&t, &wand(&[BOLT, IMPACT, five_mod, BOLT]), true).unwrap();
+        assert_eq!((ult_chain[0].damage, ult_chain[1].damage), (65, 13));
+    }
+
+    #[test]
+    fn stacked_pct_multipliers_saturate_without_overflow() {
+        let mut t = tables();
+        let huge = t.modules.len() as u8;
+        t.modules.push(module(
+            ModuleKind::Modifier,
+            vec![
+                StatMod::DamagePct(u16::MAX),
+                StatMod::ImpulsePct(u16::MAX),
+                StatMod::GravityPct(u16::MAX),
+                StatMod::CraterPct(u16::MAX),
+                StatMod::CellsPct(u16::MAX),
+            ],
+            vec![],
+        ));
+        let nodes = compile(&t, &wand(&[huge, huge, huge, huge, BOLT]), true).unwrap();
+        assert_eq!(nodes[0].damage, ULTIMATE_DIRECT_CAP);
+        assert_eq!(nodes[0].impulse_pct, u16::MAX);
+        assert_eq!(nodes[0].gravity_pct, u16::MAX);
+        assert_eq!(nodes[0].crater_pct, u16::MAX);
+        assert_eq!(nodes[0].cells, u16::MAX);
     }
 
     #[test]
     fn fan_is_symmetric_and_the_lead_copy_is_the_centre() {
         let t = tables();
-        let n = compile(&t, &wand(&[TRIPLE, BOLT])).unwrap()[0];
+        let n = compile(&t, &wand(&[TRIPLE, BOLT]), false).unwrap()[0];
         let d = aim_dir(0);
         assert_eq!(copy_dir(d, &n, lead_copy(&n)), d);
         let (a, b) = (copy_dir(d, &n, 0), copy_dir(d, &n, 2));

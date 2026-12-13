@@ -148,9 +148,9 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           return st;
         }
         const obs = await p.game('observe', 'brief');
-        const rel = (obs.wizards ?? []).find((w) => w.rel && typeof w.rel === 'object');
+        const rel = (obs.artificers ?? []).find((w) => w.rel && typeof w.rel === 'object');
         const bearing = rel?.rel?.bearing_deg ?? 0;
-        const r = await p.game('act', { steps: [{ cast: { wand: 1, aim_deg: bearing + 8, power: 0.8, retreat: 'stay' } }] });
+        const r = await p.game('act', { steps: [{ cast: { slot: 1, aim_deg: bearing + 8, power: 0.8, retreat: 'stay' } }] });
         if (r.error) log(`${p.name}: plan refused on turn ${st.turn}: ${r.error}`);
       }
       return st;

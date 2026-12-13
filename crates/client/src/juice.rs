@@ -106,7 +106,7 @@ pub fn default_juice() -> JuiceTuning {
         masterpiece_dmg: 45,
         arc_ms: 600,
         arc_every: 4,
-        arc_color: s(AMBER),
+        arc_color: s("#E4C07A"),
     }
 }
 

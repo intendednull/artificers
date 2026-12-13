@@ -1,137 +1,169 @@
 # Creative & Game Design Specification
-**Provisional Game Title:** **`Brimstroke`** *(working repo: `.`; see Section 8)*  
-**Aesthetic Anchor:** **Occult Noir *Noita*** *(see full Art, Audio & UI-Walking QA spec in [ui-and-audio-spec.md](./ui-and-audio-spec.md))*  
+**Official Game Title:** **`Runebreak`** *(locked 2026-12-12; formerly provisional `"Brimstroke"`; live at `runebreak.fly.dev`; crate & folder names stay title-neutral `spellpaint`)*  
+**Aesthetic Anchor:** **Post-Civilization Runic Artifice & The Runic Simulator** *(see [world-direction.md](./handoff/world-direction.md) and [ui-and-audio-spec.md](./ui-and-audio-spec.md))*  
 **Owner:** Creative Lead & Game Designer (Neon)  
-**Target Stack:** Browser-first Rust / Bevy / WASM deterministic falling-sand simulation + LLM-playable QA harness  
-**Status:** v1.1 Provisional Lock (Full Creative Autonomy — Ready for Playable Prototype Build)
+**Target Stack:** Browser-first & Native Desktop Rust / Bevy / WASM deterministic falling-sand simulation + LLM-playable QA harness  
+**Status:** v2.0 Aligned Lock (Runebreak / Artificer / 5+2 Spellcraft / Pure Cooldowns / ACE Music V1 Flash)
 
 ---
 
-## 0. Vision & Creative Pillars
+## 0. Vision, Backstory & Creative Pillars
+
+### Canonical Backstory
+> *On a post-civilization planet, a group of travelers uncover an ancient world of lost magic. They discover the language of the ancients. They call themselves **Artificers**. Through this language of mysterious **Runes** they learn to construct spells for all manner of work. However, the fun sorts of work involve testing the limits of their power. And so, through a difficult construction of runes, they invent a **Simulator**. Any may enter, and try their masterful creations.*
 
 ### Elevator Pitch
-> **Occult Noir *Noita* meets *Worms* & *Arcanists*' turn-based PvP comedy — in a free browser sandbox where rival occultists paint rain-slicked battlegrounds, paint their own shadowy wizards, and snap together chaotic modular wands.**
+> **Post-Civilization Runic Artifice meets *Noita*'s reactive falling-sand physics and *Worms* / *Arcanists*' chaotic PvP party sandbox — where Artificers paint weathered ruin battlegrounds, customize salvaged-bronze travelers and painted crafted items, and snap ancient Runes into 5+2 Spellbooks inside the Runic Simulator.**
 
-In most artillery games, terrain is static wallpaper you punch circles out of. Here, **the world is an active, hostile occult alchemy engine.** Bathing *Noita*'s merciless every-pixel physics in rain-lashed, gaslamp-lit 1930s occult noir, every pixel you paint in the editor or spray mid-battle has mass, state, conductivity, flammability, and chemical reactions. You don't just shoot a rival — you melt the ice bridge beneath them into a conductive puddle, splash oil through the crack in their cathedral ceiling, zap the copper girder they're hugging, or curse them into a grumpy swamp toad and punt them into a vat of virulent acid.
+In most artillery games, terrain is static wallpaper you punch circles out of. In **Runebreak**, **the world is a volatile, every-pixel elemental sandbox.** Every pixel you paint in the editor or spray mid-battle has mass, state, conductivity, flammability, and chemical reactions. You don't just shoot a rival — you melt the ice bridge beneath them into a conductive puddle, splash oil through the crack in their ruin ceiling, zap the copper girder they're hugging, or hex them into a grumpy swamp toad and launch them into a vat of virulent acid.
+
+### Core Design Principles (`AGENTS.md` Rules 11 & 12)
+1. **Wildly OP, Chaotic Party-Game Balance — "Big & Overpowered" (Rule 12):** Tune for spectacle, big swings, absurd chain reactions, and hilarious outcomes over tight competitive symmetry. **Default to the BIG end of every dial** — blast radius, terrain destruction, knockback/yeet, particle volume, screen impact, chain-reaction spread, and Legendary/Ultimate power; **when unsure, go bigger.** Keep reduced-motion (`shake`) and `reduced_flash` accessibility toggles strictly respected, but make the default experience loud and punchy. A dramatic one-turn KO or a runaway chain reaction is a feature — not a bug to nerf — as long as matches stay fun and readable. Playtest and soak rubrics judge crashes, softlocks, readability, and fun, never punishing burst KOs or seat skew as competitive-balance bugs.
+2. **The Living, Churning Map — Equal-Footed Creation, Destruction & Material Toughness:** The battlefield is in **constant flux**: players continuously add, reshape, fortify, and demolish terrain every turn, and chain reactions fall out naturally from that churning terrain rather than from scripted combos alone. **Creation and defense are first-class playstyles** on the same "big and overpowered" footing as destruction — players can paint new terrain mid-match, erect fortresses, walls, overhangs, bridges, traps, shields, and reinforced/hardened cover that genuinely hold out against demolishers. **Material durability tiers & distinct failure modes** reward clever construction and weapon choice: loose sand/soil crumbles at a touch, brittle rock/wood/ice shatters into falling rubble, burns, or melts, sturdy stone/metal absorbs sustained punishment, and bedrock/runestone anchors hold the line. Building is juiced as deeply as blowing things up.
+3. **Features First, Intuitive & Optional Depth (Rule 11):** Build full features first, then simplify presentation without cutting depth. A new player picks up a starter 5+2 Spellbook and has a blast on Turn 1; a tinkerer can go deep into Runic Spellcraft, 16×16 painted Crafted Items, World Canvas arenas, Pixel Wardrobe, and custom rules. Lore is felt through palette, rune glyphs, framing, and music — never wordy lore dumps.
 
 ### The Five Core Pillars
-1. **Every Pixel Is a Weapon (and a Trap):** No decorative terrain. Wood burns and collapses into falling embers; copper chains lightning; acid chews through bunkers and vents explosive toxic gas; water quenches lava into emergency stone bridges.
-2. **Tactical Intent, Chaotic Consequence:** Movement, hovering, and aiming are crisp, deterministic, and skill-rewarding — *until* your spell hits the canvas, where cascading physics reactions turn smart plays (and tragic miscalculations) into unforgettable stories.
-3. **30-Second Mastery, 300-Hour Alchemy:** Jump in immediately with 6 iconic pre-built Spellbooks that feel great on Turn 1, then dive into the **Spellforge** to snap together Noita-style modular wands and invent broken-feeling (yet mathematically bounded) elemental contraptions.
-4. **Snappy Turns, Big Spectacle:** Tight 20-second turns, a heart-pounding 3-second **Retreat Window** while your own blast erupts behind you, and a capped **Chaos Resolution** phase so giant chain reactions shine without stalling match pacing.
-5. **Paint Your Arena, Wear Your Drip:** Zero-friction browser pixel painting with automatic indie-pixel-art shading, shareable map/skin/spellbook codes, and strict readability guardrails so player-made wizards stay crisp at tiny pixel scale.
+1. **Every Pixel Is a Weapon (and a Trap):** No decorative terrain. Wood burns and collapses into falling embers; metal chains lightning (`120 px` conduct radius); acid chews through bunkers and vents explosive toxic gas; water quenches lava into emergency stone bridges.
+2. **Tactical Intent, Chaotic Consequence:** Movement, hovering, and aiming are crisp, deterministic, and skill-rewarding — *until* your spell hits the canvas, where cascading physics reactions turn smart plays (and tragic backfires) into unforgettable stories.
+3. **30-Second Mastery, 300-Hour Artifice:** Jump in immediately with iconic pre-built **5+2 Spellbooks** (`Ignis`, `Volta`, `Vial`) that feel explosive on Turn 1, then open **Spellcraft** to snap together ancient **Runes** (stored internally as `Module` in RON/Rust) and forge custom **Crafted Items** with zero mana bookkeeping.
+4. **Snappy Pacing, Big Spectacle:** Tight turns with a heart-pounding 3-second **Retreat Window**, **4 Lives + Pick-Anywhere Respawn** so one wild early KO fuels a comeback instead of ending the fun, plus **Live Trial** (real-time) and **Simultaneous (`WeGo`)** modes for larger lobbies.
+5. **Paint Your Arena, Paint Your Gear, Share Anywhere:** Browser and desktop pixel painting with automatic indie-pixel-art shading, shareable `rbb2.` / `rbs2.` / `rbl1.` codes, portable `.runebreak` profiles, `.rbreplay` match archives, and strict silhouette readability guardrails.
 
 ---
 
-## 1. Core Fun Loop & Turn Dynamics
+## 1. Core Fun Loop, Play Styles, Lives & Uncapped Scale
 
-### 1.1 Match Modes & Scale
-| Mode | Players | Wizards / Side | Base HP | Target Match Length | Notes |
+### 1.1 Match Formats, Play Styles & Uncapped Players
+*(Contracts: [`docs/handoff/seats-and-keys-spec.md`](./handoff/seats-and-keys-spec.md), [`docs/handoff/live-and-wego-spec.md`](./handoff/live-and-wego-spec.md), [`docs/handoff/lives-spec.md`](./handoff/lives-spec.md))*
+
+| Format | Seats | Artificers / Seat | Base HP | Default Lives | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Quick Duel (1v1)** | 2 | 1 | 120 HP | 3–5 min | Fastest jump-in mode; great for 1v1 ranked/rematch & LLM QA duels. |
-| **Squad Skirmish (1v1 / 2v2)** | 2–4 | 2 per team (4 total) | 100 HP | 6–9 min | Classic *Worms* alternating squad turns; combos across teammates shine. |
-| **Arcane Party (FFA)** | 3–6 | 1 per player | 100 HP | 5–8 min | Peak browser party chaos; shifting alliances and accidental multi-kills. |
-| **Alchemy Lab (Sandbox)** | 1–2 | 1+ (free spawn) | Infinite / Toggle | Unlimited | Live testbed for painting maps, testing custom wands, and triggering reactions. |
+| **Quick Duel (1v1)** | 2 | 1 | 120 HP | 4 (lobby: 1/2/4/6) | Fastest jump-in mode; instant rematch & LLM QA duels. |
+| **Squad Skirmish** | 2+ | 2 per seat (in 2-seat Squad) | 100 HP | 2 / Artificer (4 / seat) | Alternating team turns where cross-Artificer combos shine. |
+| **Arcane Party (FFA)** | 3+ (uncapped) | 1 per seat | 100 HP | 4 | Peak party-game chaos; shifting alliances and accidental multi-kills. |
+| **Trial Lab (Sandbox)** | 1–2 | 1+ (free spawn) | Infinite / Toggle | Ignored | Live Simulator testbed for custom spells, materials, and chain reactions. |
 
-### 1.2 Spatial Scale & Wizard Physics
-- **Canonical Arena Resolution:** **`512 × 288`** simulation pixels (16:9, 147,456 cells — chunky, iconic pixel readability and blazing fast at 60Hz in WASM). Optional **Large Arena (`640 × 360`)** for 4–6 wizard FFA if sim budget permits.
-- **Wizard Dimensions:**
-  - **Cosmetic Canvas:** `16 × 20` px (allows tall wizard hats, flowing robes, and held staffs).
+#### Uncapped Players & Map Size Suggestions (`docs/handoff/seats-and-keys-spec.md`)
+- **No game-rule cap on player count.** The public Fly relay enforces a **safety ceiling of 32 seats per room** (a configurable relay/P2P-host DoS guard, not a game rule; 1-byte IDs set an absolute ceiling of 254). P2P star hosting is practical up to ~6–8 players (non-blocking warning above 6).
+- **Arena Sizes & Suggested Player Ranges:** Both presets and arbitrary custom dimensions use one integer formula (`one player per 288×144 cells`, capped by width `w / 64`):
+  - **Small (`S`, `512 × 288`):** canonical fast-duel arena — suggested **2–4 players**.
+  - **Medium (`M`, `768 × 432`):** suggested **4–8 players**.
+  - **Large (`L`, `1024 × 576`):** suggested **7–14 players**.
+  - **Custom sizes** compute the same suggestion dynamically (`min = max(2, (max + 1) / 2)`).
+- **Guidance, Never Blocking (`badge.lobby.guidance`):** Exceeding a map's suggested player range, taking `≥ 7` seats into Turn-Based, hosting P2P above 6 seats, or playing `≥ 10` seats on `CompactTouch` shows helpful lobby guidance without ever disabling `Start Match`. Seats beyond a level's authored spawn pedestals are placed automatically by the deterministic respawn scan, maximizing separation.
+
+#### Three Play Styles (`select.lobby.play_style`, `docs/handoff/live-and-wego-spec.md`)
+All three play styles share the exact same falling-sand physics, materials, reactions, 5+2 Spellbooks, renderer, audio, and profiles:
+1. **Turn-Based (Classic):** The 5-phase turn loop (§1.3), preceded by `TurnPhase::Respawn` when an Artificer is down. Full support for local, Relay, P2P, bots, and LLM seats.
+2. **Live Trial (Real-Time):** Continuous 60 Hz real-time combat with no turns, no retreat phase, and no settle pause.
+   - **Netcode:** Input-delay lockstep timed by the sequencer (`BUNDLE_TICKS = 2`, adaptive 2–6 tick jitter buffer, no rollback).
+   - **Performance Guardrails:** Deterministic `LIVE_CELL_BUDGET` awake-cell cap per tick (distant sand slows cleanly under overload instead of dropping frames) and per-seat live projectile share `max(16, 256 / seats)`.
+   - **Real-Time Rules (at 60 Hz):** Global cast recovery `36` ticks (`0.6 s`); Standard cooldowns `0/1/2/3` map to `72 / 240 / 420 / 660` ticks (base 3 starts at `360`); Ultimate cooldowns `3/4/5` map to `900 / 1200 / 1500` ticks (all start at `900`); Swift cooldowns `1/2` map to `300 / 480` ticks; desktop click casts immediately with distance-to-power (`20%` at feet → `100%` at `≥ 180 px`); status ticks every `120` ticks; stepped Lava Tide sudden death starts at `90 / 120 / 150 s` on S / M / L (`8 / 12 / 16 px` every `180` ticks). Reactive bots play; LLM seats are excluded in v1.
+3. **Simultaneous (`WeGo`):** Every seat plans simultaneously on a frozen local sim clone (`10 / 12 / 15 / 20 s`, default `12 s`) and locks a `≤ 240`-tick input slice. The sequencer seals all plans and reveals them together for a simultaneous `Execute` phase (`TurnIntro → Execute [240 ticks] → Chaos [480 cap] → TurnResolve`), preserving Turn-Based round cooldowns, wind, and sudden death. Supports Tactical bots and parallel LLM seats; P2P lobbies display a host-trust caveat (use Relay for sealed plans).
+
+### 1.2 Spatial Scale & Artificer Physics
+- **Artificer Dimensions:**
+  - **Cosmetic Canvas:** `16 × 20` px (hoods, masks, traveler cloaks, salvaged-bronze Focus).
   - **Core Body Sprite:** `12 × 18` px.
-  - **Deterministic Hitbox:** `8 × 14` px centered (so hats/capes never unfairly snag on pixel ledges or catch stray grazing shots).
+  - **Deterministic Hitbox:** `8 × 14` px centered (headgear and cloaks never unfairly snag on pixel ledges or catch grazing shots).
 - **Terrain Traversal & Feel:**
-  - **Auto-Step:** Wizards automatically climb 1–3 px vertical pixel bumps while walking so cratered, jagged terrain feels smooth instead of snagging on single stray pixels.
-  - **Arcane Hover Boots (Noita-style Jetpack):** Holding `W` / `Up` / `Space` engages upward hover-thrust using a **100-unit per-turn Hover Gauge** (refreshes every turn). Hovering leaves tiny cosmetic arcane sparks, lets players flutter across acid pools, scale ledges, and dodge down shafts, while the per-turn fuel cap prevents stalling.
-  - **Knockback & Tumbling:** Explosions, Lightning, Gusts, and Bouncy Shrooms apply deterministic velocity impulses. Airborne/knocked-back wizards tumble visually, bounce off `BouncyShroom`, and take minor **Impact / Fall Damage** only on extreme drops (`> 70 px` vertical fall or high-velocity wall slam: `8–20 HP`). Falling out the bottom abyss is an instant **Ring-Out KO**.
+  - **Auto-Step:** Artificers automatically step over `1–3 px` vertical bumps while walking so blasted, uneven ruins traverse smoothly.
+  - **Runic Hover Boots (*Noita*-style Jetpack):** Holding `W` / `Up` / `Space` engages upward hover-thrust using a **100-unit Hover Gauge** (refills to `100` each turn in Turn-Based/Simultaneous; recharges at `65/s` grounded or `20/s` airborne after `24` ticks off hover in Live Trial).
+  - **Knockback & Tumbling:** Explosions, Lightning, Gusts, and Bouncy Shrooms apply deterministic velocity impulses. Airborne Artificers tumble visually, bounce off `BouncyShroom`, and take **Impact / Fall Damage** on extreme drops (`> 70 px` vertical fall or high-speed wall slam: `8–20 HP`). Falling out the bottom abyss is an instant **Ring-Out KO** (left and right map edges are solid walls).
 
-### 1.3 The 5-Phase Deterministic Turn Loop
+### 1.3 The 5-Phase Deterministic Turn Loop (Turn-Based)
 ```mermaid
 flowchart LR
-    A["1. TURN_INTRO<br/>(1.0s / 60 ticks)"] --> B["2. ACTION_PHASE<br/>(20s default)"]
-    B -->|"Primary Wand Cast<br/>or Timer Expires"| C["3. RETREAT_PHASE<br/>(3.0s — live sim!)"]
+    R["0. RESPAWN<br/>(if down; 10s)"] --> A["1. TURN_INTRO<br/>(1.0s / 60 ticks)"]
+    A --> B["2. ACTION_PHASE<br/>(20s default)"]
+    B -->|"Spell Cast<br/>or Timer Expires"| C["3. RETREAT_PHASE<br/>(3.0s — live sim!)"]
     C --> D["4. CHAOS_RESOLUTION<br/>(1.5s min / 8.0s cap)"]
     D --> E["5. TURN_RESOLVE<br/>(1.0s + Sudden Death)"]
-    E -->|"Next Wizard"| A
+    E -->|"Next Artificer"| A
 ```
 
-1. **`TURN_INTRO` (1.0s / 60 ticks; runs live at 60 Hz — unthrottled in headless/LLM mode):**
-   - Camera smoothly frames the active wizard.
-   - **Wind Shift:** Wind updates subtly (`-1.0` to `+1.0`, shifting smoothly by up to `±0.25` per round so players can read and adapt to gusts). Wind affects **lobbed projectiles, falling powders (Snow/Ash), and drifting Gases (Smoke/Toxic Gas)**.
-   - **Start-of-Turn Economy & Status:** Active wizard regenerates **`+25 Mana`** (up to `100`), ticks down Wand Cooldowns by `1`, refills **Hover Gauge to `100`**, and takes any start-of-turn status ticks (`Burning`, `Corroding`, `Choking`).
-2. **`ACTION_PHASE` (Default 20s; lobby options: 15s / 20s / 30s / Unlimited):**
-   - Active wizard moves freely (Walk + Hover Boots) and aims with mouse/vector.
+1. **`TURN_INTRO` (`1.0 s` / 60 ticks):**
+   - Camera frames the active Artificer with a concentric seat-color pulse and `▼ YOU` marker.
+   - **Wind Shift:** Wind updates subtly (`-1.0` to `+1.0`, shifting up to `±0.25` per round), affecting lobbed projectiles, falling powders (`Snow`/`Ash`), and drifting gases (`Smoke`/`ToxicGas`).
+   - **Start-of-Turn Refresh & Status:** Refills **Hover Gauge to `100`** and applies start-of-turn status ticks (`Burning`, `Corroding`, `Choking`). Pure-cooldown casting means **no mana pool or Overcast**.
+2. **`ACTION_PHASE` (Default `20 s`; lobby options: `15 s` / `20 s` / `30 s` / `Unlimited`):**
+   - Active Artificer moves freely within Hover Gauge and aims.
    - **Action Budget per Turn:**
-     - Free movement within Hover Gauge.
-     - Up to **1 `Swift` Utility cast** (does *not* end the turn; costs Mana & triggers its own cooldown — e.g., *Blink Step*, *Painter's Bridge*, *Cleanse Splash*).
-     - **1 Primary Wand cast** (selecting Wand `1`–`4`, aiming, and releasing). Firing a Primary Wand immediately ends `ACTION_PHASE` and starts `RETREAT_PHASE`.
-   - If the timer expires without firing, the wizard skips directly to `TURN_RESOLVE` (no penalty beyond lost offense, plus `+10` consolation Mana so passive turns still build pressure).
-3. **`RETREAT_PHASE` (Default 3.0s; configurable 2s–5s):**
-   - **The signature *Worms* × *Noita* adrenaline window!**
-   - The fired spell is **immediately live** in the pixel world — bombs arc, flasks shatter, oil spreads, and triggers detonate in real time while the caster scrambles.
-   - The active wizard receives **Panic Sprint (`+25%` walk speed)** and an emergency **`+30` Hover Fuel burst** (even if they drained their gauge during `ACTION_PHASE`!) so they always have a fighting chance to dive behind a lip, hop off a burning plank, or flee their own sawblade.
-4. **`CHAOS_RESOLUTION` (Dynamic: `1.5s` min, `8.0s` hard cap):**
-   - Wizard input locks; the camera switches to **Action Director** framing.
-   - The simulation ticks at full rate until **Quiescence** is reached:
-     - All active projectiles & trigger chains have finished.
-     - All explosions/shockwaves have finished.
-     - All living wizards are grounded and below rest velocity (`|v| < threshold`).
-   - **Anti-Stall Rule:** Slow ambient environmental processes (fire chewing across a distant wooden bridge, a puddle of acid slowly draining, smoke drifting upward) do **not** keep `CHAOS_RESOLUTION` open — they keep simmering organically across future turns! And the `8.0s` hard cap guarantees turns never hang even during a massive gunpowder chain reaction.
-5. **`TURN_RESOLVE` (1.0s):**
-   - Cumulative turn damage banners pop per wizard (e.g., `-42 BLAST + BURN!`, `ALCHEMICAL COMBO!`).
-   - Wizards at `≤ 0 HP` trigger their **Death Spectacle** (elemental poof + their custom painted **Tombstone** drops as a physical pixel object onto the terrain!).
-   - If **Sudden Death** is active, the round's environmental escalation step triggers here.
-   - Win/Draw check runs; turn passes in round-robin order.
+     - Up to **1 `Swift` Utility cast** (`Q`; does *not* end the turn; governed by its own cooldown).
+     - **1 Spell cast** — choosing any ready **Standard Spell (`1–5`)** or **Ultimate Spell (`6/E`, `7/R`)**. Firing immediately ends `ACTION_PHASE` and enters `RETREAT_PHASE`.
+   - Passing (`Enter`) or letting the timer expire skips directly to `TURN_RESOLVE`.
+3. **`RETREAT_PHASE` (Default `3.0 s`; configurable `2 s–5 s`):**
+   - **The signature *Worms* × *Noita* adrenaline window!** The cast spell is immediately live while the caster scrambles with **Panic Sprint (`+25%` walk speed)** and an emergency **`+30` Hover Fuel burst**.
+4. **`CHAOS_RESOLUTION` (`1.5 s` min, `8.0 s` hard cap):**
+   - Input locks; **Action Director** camera tracks live projectiles, chain reactions, and flying Artificers until **Quiescence** (no live projectiles/triggers/effects and all living Artificers grounded below rest velocity) or the `8.0 s` cap.
+   - **Anti-Stall Rule:** Slow ambient processes (wood burning, puddles draining, smoke drifting) keep simmering across turns without holding `CHAOS_RESOLUTION` open.
+5. **`TURN_RESOLVE` (`1.0 s`):**
+   - Cumulative damage banners pop; Artificers at `≤ 0 HP` trigger their **Death Spectacle** (elemental burst + custom painted **Tombstone** dropping as physical terrain); cooldowns tick down by `1` for the active Artificer (except the spell just cast); Sudden Death steps fire; win/draw check runs.
 
-### 1.4 Sudden Death & Environmental Escalation
-Matches **never** stall into defensive stalemates. At **Round 8** (configurable: 6 / 8 / 10 / Off), a 1-round warning rumble plays, then one of **4 Sudden Death Calamities** escalates every turn end:
+### 1.4 4 Lives & Pick-Anywhere Respawn (`docs/handoff/lives-spec.md`)
+- **Multi-Life Default:** Every Artificer starts with **`4` lives by default** (`MatchConfig.lives` `1..=9`; lobby selector `1 (Classic) / 2 / 4 (Default) / 6`). In a two-seat Squad (2 Artificers per seat), the lobby defaults to `2` per Artificer so each seat still totals `4` lives. Setting `lives = 1` reproduces classic single-life elimination with zero pips or respawn phase. `Trial Lab` (Sandbox) ignores lives.
+- **Down vs. Eliminated:** An Artificer knocked out with lives remaining loses 1 life and becomes **down** (off-map, untargetable, still in turn order and counted as in play). Losing the final life eliminates that Artificer. Conceding or leaving removes all of a seat's Artificers regardless of remaining lives.
+- **Pick-Anywhere Respawn (`Act::Respawn { x, y }`):**
+  - *Turn-Based:* When turn rotation reaches a down Artificer, the turn opens with `TurnPhase::Respawn` (`10 s` timer), then flows straight into `TurnIntro` and a full normal turn — letting the player pick with current battlefield info and act immediately so respawns cannot be camped.
+  - *Live Trial:* `2 s` (`120` ticks) knockout spectacle → `8 s` (`480` ticks) pick window → `2 s` (`120` ticks) invulnerability halo (ended early by casting any spell or Swift).
+  - *Simultaneous:* Down Artificers include `Act::Respawn` in their plan; at tick `0` of `Execute`, all respawns resolve in rotating seat order via `respawn_snap`, separating colliding secret picks cleanly.
+- **Deterministic Placement & Snap Rules:**
+  - Valid points stay inside arena margins (`x ∈ 12..w−12`, `y ∈ 16..h−20`), at least `24 px` above the Lava Tide, with a `12×18` clearance box free of `Solid` and contact-damage hazard cells (harmless liquids/gases and **mid-air drops** with full Hover are legal; placement never carves terrain).
+  - Minimum enemy distance is **`40 px`**, relaxing to `20 px` then `8 px` only when no scanned spot passes. Solid and hazard rules never relax.
+  - The sim snaps clicks within `16 px` (`respawn_snap`); timer expiry or forfeit uses the top scanned fallback candidate (or top-center in an all-lava arena) so a respawn never fails.
+- **Cooldown Rule on Respawn:** HP and Hover refill to full, stains/statuses clear, and **Standard spell & Swift cooldowns reset to `0`**. **Ultimate cooldowns are kept** and continue counting down, so dying is never a shortcut to recharge an Ultimate.
+- **Pacing, Cast Numbers & Replays:** Default Sudden Death scales with lives (`1 → Rd 8`, `2 → Rd 9`, `4 → Rd 10`, `6 → Rd 12`), Lava Tide rises `16 / 24 / 32 px` per round on S / M / L, and the round limit is `30` (`40` at 6 lives), tie-broken by remaining team lives → total standing HP → draw. Every accepted cast receives a monotonic per-match **cast number** carried onto projectiles, damage, chain explosions, and knockouts — powering the live **Cast Log**, in-match **Build Inspection** (with 1-click Save Spellbook / Artificer carrying `Provenance::Player`), and deterministic `.rbreplay` (`RBRP`) archives ([`docs/handoff/replays-and-inspect-spec.md`](./handoff/replays-and-inspect-spec.md)).
+
+### 1.5 Sudden Death & Environmental Escalation
+Matches never stall into defensive stalemates. At the configured Sudden Death round (default scales with lives: `Rd 8 / 9 / 10 / 12`, overridable in Lobby or `Off`), a 1-round warning rumble plays, then one of **4 Sudden Death Calamities** escalates every round:
 
 | Calamity | Behavior | Tactical Shift |
 | :--- | :--- | :--- |
-| **1. Rising Lava Tide** *(Default)* | Bottom hazard plane rises **14 px** per round of real simulated `Lava` (or `Acid` on Ice/Metal maps). Boils water into steam, ignites lower wood, melts ice. | Forces vertical climbs; water-on-lava stone building becomes clutch! |
+| **1. Rising Lava Tide** *(Default)* | Bottom hazard plane rises `16 / 24 / 32 px` per round (S / M / L) of real simulated `Lava`. Boils water into steam, ignites lower wood, melts ice. | Forces vertical climbs; water-on-lava stone building becomes clutch! |
 | **2. Alchemical Storm** | Each round drops a dramatic weather band across the sky: alternating **Acid Rain**, **Oil Downpour + Lightning Strikes**, and **Falling Ember Meteors**. | Shatters roof campers and turns open ground into a shifting chemical minefield. |
-| **3. Ceiling Collapse** | Chunks of `Sand`/`Gravel`, loose `Gunpowder` kegs, and glowing `Embers` periodically shear off the top border. | Punishes deep hideouts and adds sudden explosive loot to the arena. |
-| **4. Arcane Meltdown** | All spell damage `+50%`, knockback `+40%`, Mana costs halved, and Overcast wobble doubled! | Pure hyper-lethal finale where every turn is a highlight reel. |
+| **3. Ceiling Collapse** | Chunks of `Sand`/`Gravel`, loose `Gunpowder` kegs, and glowing `Embers` shear off the top border. | Punishes deep hideouts and drops volatile fuel into the arena. |
+| **4. Runic Meltdown** | All spell damage `+50%`, knockback `+40%`, and spell cooldowns tick twice as fast! | Pure hyper-lethal finale where every turn is a highlight reel. |
 
 ---
 
 ## 2. Dangerous Pixel Sandbox (Materials, Reactions & Stains)
 
 ### 2.1 Core Material Roster (27 Active Materials + Air = 28 IDs)
-Engineered to fit cleanly inside a `u8` (5 bits, `0..=27`) with **zero filler**: every material has an unmistakable silhouette/color and at least two emergent PvP interactions.
+Engineered to fit cleanly inside a `u8` (`0..=27`, append-only frozen indices in `content/frozen_ids.ron`) with **zero filler**: every material has an unmistakable silhouette/color and multiple emergent PvP interactions.
 
 #### A. Solids (Static Structural Terrain)
 | ID | Material | Visual Identity | Physical & PvP Role |
 | :-: | :--- | :--- | :--- |
-| `0` | **Air** | Transparent (shows parallax cavern) | Empty space; conducts wind and projectile flight. |
-| `1` | **Bedrock** | Deep violet-obsidian veined rock | Indestructible map anchors/borders (immune to acid, fire, and standard blasts). |
-| `2` | **Stone** | Slate grey dungeon rock | High blast resistance; blocks fire; eroded slowly by `Acid`. |
-| `3` | **Dirt** | Warm earthy brown | Easily blasted or drilled; breaks into falling `Sand` at blast rims. |
-| `4` | **Wood** | Warm amber timber planks | Load-bearing bridges/towers; **flammable** → burns into falling `Ember` + `Smoke` + `Ash`, collapsing footing! |
-| `5` | **Metal** | Riveted copper-steel sheen | Blast-resistant; **instant electrical conductor** (chains `Electricity` across entire connected structures); rapidly corroded by `Acid` → vents `ToxicGas`! |
+| `0` | **Air** | Transparent (shows twilight ruins backdrop) | Empty space; conducts wind and projectile flight. |
+| `1` | **Bedrock** | Deep carved basalt-obsidian monolith rock | Indestructible map anchors/borders (immune to acid, fire, and standard blasts). |
+| `2` | **Stone** | Weathered slate ruin masonry | High blast resistance; blocks fire; eroded slowly by `Acid`. |
+| `3` | **Dirt** | Warm earthy soil | Easily blasted or drilled; breaks into falling `Sand` at blast rims. |
+| `4` | **Wood** | Warm salvaged timber planks | Load-bearing bridges/towers; **flammable** → burns into falling `Ember` + `Smoke` + `Ash`, collapsing footing! |
+| `5` | **Metal** | Riveted salvaged bronze-steel sheen | Blast-resistant; **instant electrical conductor** (chains `Electricity` across connected structures up to `120 px`); rapidly corroded by `Acid` → vents `ToxicGas`! |
 | `6` | **Ice** | Translucent pale cyan | **Low-friction slippery footing**; melts into `Water` near `Fire`/`Lava`/blasts (dousing flames OR flooding rooms for shock combos!). |
-| `7` | **Crystal** | Iridescent magenta-white facets | Fragile; **reflects Beam/Laser bolts at mirror angles** for trickshots; shatters from shockwaves into short-range damaging splinters! |
-| `8` | **BouncyShroom** | Vibrant neon-teal/magenta fungus | **High restitution bounce pad** for both wizards and projectiles! Ignites under sustained heat. |
+| `7` | **Crystal** | Iridescent magenta-white facets | Fragile; **reflects Bolt/Beam shots at mirror angles** for trickshots; shatters from shockwaves into short-range splinters! |
+| `8` | **BouncyShroom** | Vibrant teal-magenta cavern fungus | **High restitution bounce pad** for both Artificers and projectiles! Ignites under sustained heat. |
 
 #### B. Powders (Falling Granular Physics — pile up, pour through holes, bury hazards)
 | ID | Material | Visual Identity | Physical & PvP Role |
 | :-: | :--- | :--- | :--- |
-| `9` | **Sand** | Warm golden-tan grains | Pours through blasted holes, smothers small fires, melts into `Crystal` if superheated by `Lava`! |
-| `10` | **Gunpowder** | Speckled charcoal black | Falls like sand; **instant violent chain detonation** on contact with `Fire`, `Ember`, `Lava`, or `Electricity`. |
-| `11` | **Ember** | Glowing orange-red cinders | Shed by burning `Wood` & blasts; falls downward igniting flammables below, cools into `Ash`. |
-| `12` | **Snow** | Bright soft white | Piles gently (drifts slightly in wind); slows walk speed slightly; melts into `Water` on heat. |
+| `9` | **Sand** | Warm limestone-tan grains | Pours through blasted holes, smothers small fires, melts into `Crystal` if superheated by `Lava`! |
+| `10` | **Gunpowder** | Speckled charcoal black | Falls like sand; **instant violent chain detonation** on contact with `Fire`, `Ember`, `Lava`, or `Electricity` (1-in-4 crater cells queue full secondary chain blasts!). |
+| `11` | **Ember** | Glowing orange-red cinders | Shed by burning `Wood` & blast halos; falls downward igniting flammables below, cools into `Ash`. |
+| `12` | **Snow** | Bright soft white | Piles gently (drifts in wind); slows walk speed slightly; melts into `Water` on heat. |
 | `13` | **Brimstone** | Vivid sulfur yellow | Ignites into fierce, sticky flames AND emits rising **`ToxicGas`**; hisses violently on `Water` contact! |
 | `14` | **Ash** | Pale cool grey | Inert burned byproduct; lightly smothers oil flames and dusts crater floors. |
 
-#### C. Liquids (Flowing, Density-Stratified, Wizard-Staining Fluids)
+#### C. Liquids (Flowing, Density-Stratified, Artificer-Staining Fluids)
 | ID | Material | Visual Identity | Physical & PvP Role |
 | :-: | :--- | :--- | :--- |
 | `15` | **Water** | Shimmering clear blue | Density `1.0`. Extinguishes `Fire`, washes off `Acid`/`Oil`/`Slime`, freezes to `Ice`, boils to `Steam` on `Lava` (forming `Stone` crust!), **conducts `Electricity`** across entire pools! |
-| `16` | **Oil** | Iridescent slick obsidian-purple | Density `0.8` (**floats on `Water`!**). Stains wizards `Oiled`; ignites into roaring sustained `Fire` (non-dousable, burning down to the waterline) and vents `Smoke`! *(Unignited `Oil` indirectly heated into `OilVapor` is reserved for Phase 2.)* |
-| `17` | **Acid** | Bubbling neon-lime green | Density `1.2`. **Corrodes downward** through `Stone`, `Dirt`, `Wood`, `Metal`, `Ice` (bounded corrosion budget of ~3–4 solid cells per acid cell so small drops can't drill infinitely to void, while pools devour whole floors!). |
-| `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, deals heavy burn damage. |
-| `19` | **Slime** | Thick glowing chartreuse-violet goo | Density `1.4`. Clings sluggishly; heavily slows wizards & halves Hover lift. **Alchemical Combo:** Touching `ArcaneFlux` or `Electricity` triggers a **violet shockwave blast!** |
-| `20` | **ArcaneFlux** | Shimmering cyan-magenta liquid | Density `0.9`. Inspired by *Noita*'s Teleportatium: dipping/splashing **warps a wizard `45–85 px`** in a safe-checked arc (escaping traps OR warping into chaos!) and restores `+15 Mana`. Ignites into volatile sparks. |
-| `21` | **HexOoze** | Bubbling hot-pink witch-brew elixir | Density `1.1`. Inspired by *Noita*'s Polymorphine: splashing a wizard transforms them into a **1-Turn Cursed Toad** *(see Section 2.3 — dark-comedy occult noir, balanced for competitive PvP!)*. |
+| `16` | **Oil** | Iridescent slick obsidian-violet | Density `0.8` (**floats on `Water`!**). Stains Artificers `Oiled`; survives blast craters and ignites into roaring sustained `Fire` (non-dousable, burning down to the waterline) while venting `Smoke`! |
+| `17` | **Acid** | Bubbling neon-lime green | Density `1.2`. **Corrodes downward** through `Stone`, `Dirt`, `Wood`, `Metal`, `Ice` (bounded corrosion budget so small drops don't drill infinitely while pools devour whole bunkers!). |
+| `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, deals uncapped burn damage. |
+| `19` | **Slime** | Thick glowing chartreuse-violet goo | Density `1.4`. Clings sluggishly; heavily slows Artificers & halves Hover lift. **Alchemical Combo:** Touching `ArcaneFlux` or `Electricity` triggers a **violet shockwave blast!** |
+| `20` | **ArcaneFlux** | Shimmering cyan-magenta runic liquid | Density `0.9`. Inspired by *Noita*'s Teleportatium: dipping/splashing **warps an Artificer `45–85 px`** in a safe-checked arc (escaping traps OR warping straight into chaos!) and ignites into volatile sparks. |
+| `21` | **HexOoze** | Bubbling hot-pink runic elixir | Density `1.1`. Inspired by *Noita*'s Polymorphine: splashing an Artificer transforms them into a **1-Turn Cursed Toad** *(see §2.3 — pure dark-comedy slapstick, fair in PvP!)*. |
 
 #### D. Gases (Rising / Drifting Atmospheres — strongly pushed by Wind!)
 | ID | Material | Visual Identity | Physical & PvP Role |
@@ -139,244 +171,282 @@ Engineered to fit cleanly inside a `u8` (5 bits, `0..=27`) with **zero filler**:
 | `22` | **Smoke** | Dark charcoal rising plumes | Emitted by `Fire`/`Wood`/burning `Oil`. Rises and pools against ceilings; inflicts `Choking` if dense; dissipates after lifetime. |
 | `23` | **Steam** | Crisp white rising vapor | Emitted by `Water` + `Lava`/`Fire`. Rises quickly and **condenses back into falling `Water` droplets** upon touching cool ceilings or `Ice`! |
 | `24` | **ToxicGas** | Sickly emerald drifting mist | Emitted by `Acid` + `Metal`, burning `Brimstone`, or Miasma spells. Hovers mid-air & drifts with **Wind**; deals poison ticks AND **flashes in a violent fuel-air explosion** if touched by `Fire` or `Electricity`! |
-| `25` | **OilVapor** | Faint amber heat-shimmer mist | *(Phase 2)* Rises off indirectly heated (unignited) `Oil` or dedicated delivery — not emitted directly by open oil flames. Highly volatile: ignites instantaneously in a sweeping chain blast! |
+| `25` | **OilVapor** | Faint amber heat-shimmer mist | *(Phase 2)* Rises off indirectly heated unignited `Oil` or dedicated delivery. Highly volatile: ignites instantaneously in a sweeping chain blast! |
 
 #### E. Energy / Transient States
 | ID | Material | Visual Identity | Physical & PvP Role |
 | :-: | :--- | :--- | :--- |
 | `26` | **Fire** | Dancing yellow-orange-red licks | Short-lived upward-climbing flame cells; ignites `Wood`, `Oil`, `Gunpowder`, `Brimstone`, `ToxicGas`, `OilVapor`; extinguished by `Water`/`Snow`. |
-| `27` | **Electricity** | Blinding cyan-white jagged arcs | High-speed transient pulse propagating through `Metal`, `Water`, and `Wet` wizards; triggers Shock damage + knockback, detonates `Gunpowder`/`Slime`/`ToxicGas`. |
+| `27` | **Electricity** | Blinding cyan-white jagged arcs | High-speed transient pulse propagating through `Metal`, `Water`, and `Wet` Artificers (`120 px` radius); triggers Shock damage + knockback, detonates `Gunpowder`/`Slime`/`ToxicGas`. |
 
 ### 2.2 The Chemical Reaction Matrix (Key Emergent Combos)
 | Reagent A | + Reagent B | Deterministic Outcome | Iconic PvP Moment |
 | :--- | :--- | :--- | :--- |
 | `Oil` | `Water` | `Oil` floats cleanly on top of `Water` | **"Napalm Pond":** Coat a water basin in oil, then flick 1 spark to light the surface ablaze. |
-| `Water` / `Metal` | `Electricity` | Instant flood-fill shock propagation (capped radius `90 px`) | **"The Conductive Bath":** Melt an enemy's ice ledge into water, then zap the puddle. |
+| `Water` / `Metal` | `Electricity` | Instant flood-fill shock propagation (capped radius `120 px`) | **"The Conductive Bath":** Melt an enemy's ice ledge into water, then zap the puddle. |
 | `Acid` | `Stone`/`Wood`/`Dirt` | Consumes solid cell (`-1` acid budget); emits brief fizz sparks | **"Floor-Eater":** Drop acid on a bunker roof to drop a camper straight into the abyss. |
 | `Acid` | `Metal` | Rapidly consumes `Metal` (`-1` budget) + spawns `ToxicGas` | **"Gas Chamber":** Melt steel catwalks while flooding the room below with explosive gas. |
 | `ToxicGas` / `OilVapor` | `Fire` / `Electricity` | **Fuel-Air Flash Detonation** (medium impulse + flash burn across connected cloud!) | **"Bunker Buster":** Fill a tunnel with gas on Turn 1, toss a single spark on Turn 2. |
 | `Lava` | `Water` | Hardens into **`Stone`** + bursts of rising **`Steam`** | **"Obsidian Bridge":** Hose down rising Sudden-Death lava to build emergency terrain! |
 | `Wood` | `Fire` / `Lava` | Ignites slowly → spawns `Fire`, `Smoke`, falling `Ember`, then `Ash` | **"The Chimney":** Burn a bridge from underneath; smoke chokes while embers ignite traps below. |
 | `Slime` | `ArcaneFlux` / `Electricity` | **Violet Alchemical Detonation** (high knockback + crater!) | **"Sticky Bomb":** Slow a rival in Slime so they can't retreat, then splash Flux to launch them. |
-| `Ice` / `Snow` | `Fire` / `Lava` | Melts rapidly into **`Water`** (which then douses weak fire!) | **"Flash Flood":** Collapse an ice dam to drown a Pyromancer's inferno—then electrocute them! |
+| `Ice` / `Snow` | `Fire` / `Lava` | Melts rapidly into **`Water`** (which then douses weak fire!) | **"Flash Flood":** Collapse an ice dam to drown a rival's inferno—then electrocute them! |
 | `Sand` | `Lava` | Superheats slowly into **`Crystal`** | **"Glassblower":** Forge reflective crystal surfaces mid-battle. |
-| `Gunpowder` | `Fire` / `Ember` / `Electricity` | **Chain Explosion** (high impulse, crater carve, flying sparks!) | **"The Fuse":** Paint a thin gunpowder line across the map and ignite it from safety. |
+| `Gunpowder` | `Fire` / `Ember` / `Electricity` | **Chain Explosion** (high impulse, crater carve, 1-in-4 secondary blasts, flying embers!) | **"The Fuse":** Paint a thin gunpowder ribbon across the map and ignite it from safety. |
 
-### 2.3 Wizard Stains & Status Effects (Noita Depth, PvP Clarity)
-Wizards physically absorb stains (`0–100%` gauge) from touching liquids/gases/fire. Only the **single dominant stain icon** displays next to the wizard's HP bar (plus subtle pixel tint/drips) so match state is readable in a split second:
+### 2.3 Artificer Stains & Status Effects (*Noita* Depth, PvP Clarity)
+Artificers physically absorb stains (`0–100%` gauge) from touching liquids, gases, and fire. Only the **single dominant stain icon** displays beside the Artificer's HP bar (plus subtle pixel drips) so match state reads in a split second:
 
 | Status / Stain | Trigger | Effect | Counterplay / Synergy |
 | :--- | :--- | :--- | :--- |
-| **Wet** | `Water` / melted `Ice` | Extinguishes `Burning`; `-50%` fire damage. **Vulnerability:** `2×` Electricity damage + extra shock knockback! | Use to wash off `Acid`/`Oil`, but watch out for Stormcallers! |
+| **Wet** | `Water` / melted `Ice` | Extinguishes `Burning`; `-50%` fire damage. **Vulnerability:** `2×` Electricity damage + extra shock knockback! | Wash off `Acid`/`Oil`, but watch out for Storm Artificers! |
 | **Oiled** | `Oil` | `+15%` slide/momentum. **Vulnerability:** Any `Fire`/`Spark` ignites into **Inferno** (`2×` burn dmg & immediate `+12` burst!). | Wash off with `Water` before someone flicks a spark. |
-| **Burning** | `Fire`, `Lava`, `Ember` | `10 HP` damage at turn start (lasts 2 turns); sheds tiny sparks that ignite `Oil`/`Gunpowder` you walk over! | Dive into `Water`, cast `Cleanse Splash`, or melt `Ice`. |
-| **Corroding** | `Acid` | `4 HP/sec` while immersed + `8 HP` residual DoT at turn start if coated. | Immediately wash off with `Water` or blink clear. |
+| **Burning** | `Fire`, `Lava`, `Ember` | `10 HP` damage at turn start (lasts 2 turns); sheds tiny sparks that ignite `Oil`/`Gunpowder` you walk over! (Direct contact with `Fire`/`Ember` is capped at `20 HP` per Artificer per turn; `Lava` is uncapped.) | Dive into `Water`, cast `Cleanse Splash`, or melt `Ice`. |
+| **Corroding** | `Acid` | `4 HP/sec` while immersed + `8 HP` residual DoT at turn start if coated. | Immediately wash off with `Water` or `Blink Step` clear. |
 | **Slimed** | `Slime` | `-45%` walk speed & `-50%` Hover efficiency! **Vulnerability:** Explodes if hit by `ArcaneFlux` or `Electricity`. | Wash off with `Water` or use `Blink Step`. |
-| **Choking** | Dense `Smoke` / `ToxicGas` | Breath meter drains in 2.5s; deals `6 HP/sec` while trapped in cloud (`ToxicGas` also applies brief mild aim jitter). | Blow clear with `Gust Wave` or climb out of gas pockets. |
+| **Choking** | Dense `Smoke` / `ToxicGas` | Breath meter drains in `2.5 s`; deals `6 HP/sec` while trapped in cloud (`ToxicGas` also applies mild aim jitter). | Blow clear with `Gust Wave` or climb out of gas pockets. |
 | **Chilled** | `Cryo` spells / prolonged `Ice` | `-25%` move speed for 1 turn; takes `+25%` brittle shatter damage from blunt/explosive impacts. | Warm up near fire or take cover. |
-| **Shocked** | `Electricity` | Instant burst + directional jolt knockback; disrupts hovering briefly (`0.5s`). | Stay off conductive `Metal` and dry out! |
-| **Polymorphed** | `HexOoze` | **1-Turn Cursed Toad!** Transforms into a `10×10` grumpy ink-black occult swamp toad with glowing sulfur eyes (`+25%` incoming knockback, bouncy hops, tiny croak-bump, cannot cast Wands this turn). Retains real HP; breaks early if hit for `≥ 10 HP` (`+8` bonus pop damage); grants 2-turn polymorph immunity afterward! | Hop furiously behind cover — dark occult comedy, never an unfair 1-shot or permastun! |
+| **Shocked** | `Electricity` | Instant burst + directional jolt knockback; disrupts hovering briefly (`0.5 s`). | Stay off conductive `Metal` and dry out! |
+| **Polymorphed** | `HexOoze` | **1-Turn Cursed Toad!** Transforms into a `10×10` grumpy swamp toad with glowing sulfur eyes (`+25%` incoming knockback, bouncy hops, tiny croak-bump, cannot cast Spells this turn). Retains real HP; breaks early if hit for `≥ 10 HP` (`+8` bonus pop damage); grants 2-turn polymorph immunity afterward! | Hop furiously behind cover — pure party-game comedy, never an unfair permastun! |
 
 ---
 
-## 3. Modular Spellcrafting, Economy & Iconic Spellbooks
+## 3. Modular Runic Spellcraft (`5+2`), Pure Cooldowns & Crafted Items
 
-### 3.1 Loadout Architecture
-Every wizard brings a **Spellbook** into battle:
-- **4 Primary Wands** (Hotkeys `1`–`4`) — each built from **1 to 5 snapped Modules** following the strict left-to-right grammar `Cast := Modifier* Delivery (Trigger Cast)?`.
-- **1 Swift Utility Spell** (Hotkey `Q`) — usable *once per turn without ending your turn* (costs Mana + 2–3 turn cooldown).
+*(Contracts: [`docs/handoff/artificer-spec.md`](./handoff/artificer-spec.md), [`docs/handoff/items-spec.md`](./handoff/items-spec.md))*
 
-New players click **1 of 6 Iconic Pre-Built Spellbooks** and play instantly. Tinkerers open the **Spellforge** to customize any Wand, test-fire it live into a mini sandbox preview box right inside the editor, and export/import Spellbooks via compact share codes!
+> **Terminology Note:** **`Rune`** is the player-facing word for a spell building block across UI copy and `UiQaId`s (`card.craft.rune.*`, `slot.craft.rune.*`). Rust types, `content/modules.ron`, and `content/frozen_ids.ron` keep the internal name **`Module`**.
 
-### 3.2 Anti-Nuke-Spam Guardrails (Why Players Build Combos, Not 1-Button Delete Wands)
-1. **Arcane Complexity Budget:**
-   - Each Wand has **`1–5` module slots** and a hard cap of **`10` Complexity Points**.
-   - A full 4-Wand Spellbook has a total cap of **`28` Complexity Points** (average `7` pts/wand — so if you build one glorious `10`-pt monster combo wand, your other wands must be lean, clever `5–6`-pt setups!).
-2. **Dual Economy: Mana + Per-Wand Cooldown:**
-   - **Mana Pool:** Start at `100` Mana (cap `100`), regenerate **`+25` Mana** at the start of every turn.
-   - A Wand's **Mana Cost** = sum of its module Mana costs (`5` to `85` Mana).
-   - A Wand's **Cooldown** scales cleanly with its Complexity Points:
-     - `1–4` pts → **0 turns** (spammable bread-and-butter!)
-     - `5–7` pts → **1 turn** cooldown (every other turn)
-     - `8–10` pts → **2–3 turns** cooldown (big signature finisher!)
-3. **Overcast / Arcane Backfire (High-Risk Clutch Mechanic):**
-   - Short on Mana by up to `20` points? You *may* force-cast anyway (**Overcast**) — your Mana drops to `0`, you suffer **`10` self-damage + `Burning`**, and your shot suffers a **`±15°` chaotic aim wobble**! Pure party-game legend material.
-4. **Direct-Hit Soft Cap vs. Uncapped Physics Chaos:**
-   - Individual direct projectile damage is tuned so **no single Wand deletes a 100 HP wizard with raw impact numbers alone** (soft ceiling `~40–45 HP` direct damage per cast; multi-cast modifiers scale per-projectile direct damage down).
-   - **Environmental chain reactions have NO damage cap.** Blast a rival for 20 HP through a burning wooden roof into an oil-soaked gunpowder cellar for 95 total damage? Legal, lethal, and celebrated with an on-screen **`ALCHEMICAL MASTERPIECE!`** callout!
-5. **Deterministic Trigger Recursion Cap:**
-   - Max **2 Trigger links** per Wand (`Modifier* Delivery → Trigger → Modifier* Delivery → Trigger → Modifier* Delivery` max) so browser frame budgets stay rock-solid and players can read every combo cleanly.
+### 3.1 `5+2` Loadout Architecture
+Every Artificer brings a **Spellbook** of **7 Spells + 1 Swift Utility** into the Runic Simulator:
+- **5 Standard Spells** (slots `1–5`, hotkeys `1`–`5`) — each built from **1 to 5 Runes** following the strict left-to-right grammar `Cast := Modifier* Delivery (Trigger Cast)?`.
+- **2 Ultimate Spells** (slots `6–7`, hotkeys `6`/`E` and `7`/`R`) — amplified slots (`≤ 20` pts each) that unlock forbidden **Apex Runes** (`ultimate_only: true`) with bigger multipliers and exclusive apocalyptic deliveries.
+- **1 Swift Utility** (hotkey `Q`) — usable *once per turn without ending your turn* (governed solely by its own cooldown).
 
-### 3.3 Modular Spell Catalogue (Snap-Together Building Blocks)
+New players pick one of the locked **5+2 Starter Spellbooks** (`Ignis`, `Volta`, `Vial`) and dive right in. Tinkerers open **Spellcraft** to assemble custom Rune chains, test-fire live inside the mini-sandbox preview box, hammer custom **Crafted Items** on the anvil, and share books via `rbb2.<hex>` codes.
 
-#### A. Delivery Modules (Core Payload — every Cast requires 1 Delivery)
-| Module | Pts | Mana | Direct Dmg | Behavior & Physics Role |
-| :--- | :-: | :-: | :-: | :--- |
-| **Spark Bolt** | 1 | 10 | 12 | Fast, low-gravity arcane bolt; crisp aim; ignites flammables & gases; reflects off `Crystal`! |
-| **Canister (Inert Shell)** | 1 | 5 | 0 | Cheap lobbed brass-and-glass carrier shell (gravity + wind); deals no direct damage on its own, built purely to carry `Bouncy`/`Timed Fuse`/`Airburst` Trigger payloads cleanly around corners! |
-| **Lobbed Bomb** | 3 | 25 | 24 | Classic *Worms* physics arc (gravity + wind); carves `18 px` crater + strong knockback! |
-| **Alchemical Flask `[Mat]`** | 2 | 15 | 6 | Fragile glass bottle filled with chosen material (`Water`, `Oil`, `Acid`, `Slime`, `ArcaneFlux`, `HexOoze`, `Gunpowder`, `Brimstone`). Shatters on impact releasing `90` live pixels! |
-| **Material Brush `[Mat]`** *(Element Painter!)* | 2 | 18 | 4 | Sprays a `0.7s` steerable/aimed stream of `110` real pixels (`Wood`, `Ice`, `Crystal`, `Oil`, `Water`, `Gunpowder`, `Snow`, `ToxicGas`) — **paint bridges, fuses, shields, or traps live in combat!** |
-| **Lightning Arc** | 3 | 30 | 20 | Instant crackling bolt (`140 px` reach) that **chains** through connected `Water`, `Metal`, and `Wet` wizards; high shock knockback! |
-| **Ricochet Sawblade** | 2 | 20 | 22 | Bounces up to 3 times off `Stone`/`Metal`, chews straight through `Wood`/`Dirt`, **CAN HIT THE CASTER** after bounce 1 (classic *Noita* hazard!). |
-| **Tunnel Drill** | 1 | 12 | 8 | Short-range piercing bore (`55 px`) that cleanly carves a walkable `14 px`-wide tunnel through `Stone`/`Dirt`/`Ice`/`Wood` with zero self-damage. |
-| **Rune Mine** | 2 | 20 | 22 | Lobbed proximity mine that sticks to terrain and arms at end of turn; detonates when *any* wizard enters `22 px`! |
+### 3.2 Pure-Cooldown Economy & Wildly OP Guardrails (No Mana, No Overcast)
+Per `artificer-spec.md` §2 and Rule 12, **Runebreak uses pure complexity-derived cooldowns** — zero mana pool, zero Overcast, zero deck-wrapping/recharge fiddliness, and zero hidden scaling:
 
-#### B. Trigger Links (The *Noita* Chain-Builder!)
-| Module | Pts | Mana | Behavior |
-| :--- | :-: | :-: | :--- |
-| **On-Impact Trigger** | 2 | +10 | When the preceding Delivery hits terrain or a wizard, immediately casts the next Module outward from the impact point! *(e.g. `Alchemical Flask [Oil]` → `On-Impact` → `Spark Bolt` = Instant Molotov!)* |
-| **Timed Fuse (`1.5s`)** | 1 | +5 | Holds detonation/payload for `1.5s` after launch (pairs amazingly with `Bouncy` + `Canister` for bank-shots around corners!). |
-| **Airburst / Apex Trigger** | 2 | +10 | Fires the next Module downward in a fan when the projectile reaches its apex or max flight time (`1.2s`) — rains flasks, embers, or lightning from above! |
+| Rule | Standard Slot (`0..=4`) | Ultimate Slot (`5..=6`) |
+| :--- | :--- | :--- |
+| **Runes per spell** | `1–5` | `1–5` |
+| **Grammar** | `Cast := Modifier* Delivery (Trigger Cast)?` (`≤ 2` triggers) | Same |
+| **Points per spell** | `≤ 10` | `≤ 20` |
+| **Shared pool budget** | All 5 standard spells total `≤ 35` pts (`BOOK_MAX_PTS`) | Not counted (max whole book: `35 + 2×20 = 75` pts) |
+| **`ultimate_only` Apex Runes** | Rejected (`err.craft.ultimate_only`) | Allowed (not required) |
+| **Cooldown (turns)** | **`1–4 → 0`**, **`5–6 → 1`**, **`7–8 → 2`**, **`9–10 → 3`** | **`1–10 → 3`**, **`11–15 → 4`**, **`16–20 → 5`** |
+| **Direct damage cap / cast** | **`45`** (split across copies) | **`65`** (split across copies) |
 
-#### C. Modifiers (Attach *before* a Delivery Module to mutate it)
-| Module | Pts | Mana | Effect |
-| :--- | :-: | :-: | :--- |
-| **Triple-Cast (Scatter)** | 3 | +20 | Fires 3 copies in a `18°` fan; direct damage per copy scaled to `50%`, pixel volume scaled to `60%` (area-denial monster, not a 3× nuke). |
-| **Bouncy** | 1 | +5 | Grants `+3` high-restitution bounces off solid terrain before triggering. |
-| **Heavy Mortar** | 2 | +15 | Steeper gravity arc, `+35%` crater radius & knockback impulse. |
-| **Knockback Surge** | 2 | +10 | `-30%` direct damage, **`+85%` physics launch impulse** — built for Ring-Outs and Lava dunks! |
-| **Material Trail `[Mat]`** *(Painter Mod)* | 2 | +12 | Projectile streams a live ribbon of `Oil`, `Fire`, `Gunpowder`, `Water`, or `Acid` across its entire flight arc! |
-| **Cryo / Freeze** | 2 | +12 | Chills hit wizards (`Chilled`), freezes `Water` puddles along impact radius into `Ice`, and cools `Lava`! |
-| **Digging Aura** | 2 | +12 | Projectile tunnels through soft `Dirt`, `Wood`, `Snow`, and `Sand` without detonating until it hits `Stone`/`Metal` or a wizard! |
-| **Homing Drift** | 2 | +15 | Gently curves mid-flight toward the nearest wizard within `85 px` *(warning: "nearest" can be YOU if fired carelessly!)*. |
+- **Zero-Cooldown Guarantee (`INV-12`):** Every valid Spellbook must include at least one *Standard* spell with `0`-turn cooldown (`≤ 4` pts), ensuring an Artificer always has a ready cast (`err.craft.no_zero_cd` otherwise). Ultimates never reach `0` cooldown.
+- **Opening Lockout:** Outside `Trial Lab` (Sandbox), every spell whose base cooldown is **`≥ 3`** (all Ultimates and `9–10`-pt standard spells) starts the match on **`cd: 1`**, becoming ready on that Artificer's second turn.
+- **Copies & Uncapped Physics Chaos:** The `Copies` clamp is **`5`** (a later `Copies` rune replaces an earlier one; direct damage cap splits evenly across copies so a 5-copy Ultimate deals at most `13` direct damage per copy while **environmental chain reactions have NO damage cap** — blasts, oil infernos, acid collapses, and gunpowder chains carry the spectacle!).
+- **Rejected Mechanics (Permanent):** Mana, Overcast, cast delay/recharge shuffling, unbounded recursion, and hidden per-slot stat multipliers (Ultimates are transparent data via `ultimate_only` Apex Runes).
 
-#### D. Swift Utility Spells (Dedicated `Q` Slot — Does Not End Turn!)
-| Utility | Mana | Cooldown | Effect |
-| :--- | :-: | :-: | :--- |
-| **Blink Step** | 20 | 2 turns | Instant line-of-sight warp up to `75 px` (cannot clip into solid rock; fizzles with a comical *bonk* if blocked). |
-| **Painter's Bridge** | 15 | 2 turns | Paints a crisp `38 × 5 px` plank of `Wood` (flammable!) or `Ice` (slippery!) at target angle ahead of the wizard. |
-| **Vine Grapple** | 15 | 2 turns | Fires a grapple up to `105 px` onto ceilings/ledges, reeling you straight toward the anchor *(v1 straight reel-in; optional pendulum swing later)*. |
-| **Gust Wave** | 10 | 1 turn | Cone air-blast (`70 px`) that shoves enemies back, clears `ToxicGas`/`Smoke`, fans `Fire`, and pushes liquid pools off ledges! |
-| **Cleanse Splash** | 10 | 2 turns | Douses yourself in `30` pixels of `Water` (extinguishes `Burning`, washes off `Acid`/`Oil`/`Slime`, briefly makes you `Wet`). |
+### 3.3 Modular Rune Catalogue (`content/modules.ron`)
+All indices are append-only and frozen once shipped (`content/frozen_ids.ron`).
 
-### 3.4 Six Iconic Pre-Built Spellbooks (Zero-Friction Jump-In)
-*(Every wand below strictly satisfies `Cast := Modifier* Delivery (Trigger Cast)?`, `1..=5` slots, `≤ 10` pts/wand, `≤ 28` pts/book, and `≤ 2` triggers.)*
+#### A. Standard Delivery Runes (`0..=8` — every Cast requires 1 Delivery)
+| Idx | Rune (`id`) | Pts | Direct Dmg | Behavior & Physics Role |
+| :-: | :--- | :-: | :-: | :--- |
+| `0` | **Spark Bolt** (`spark_bolt`) | 1 | 12 | Fast, low-gravity bolt (`speed 9.0`); ignites flammables & gases; reflects off `Crystal`! |
+| `1` | **Canister** (`canister`) | 1 | 0 | Cheap inert lobbed carrier shell (gravity + wind); built purely to bank `Bouncy` / `Timed Fuse` / `Airburst` Trigger payloads around corners! |
+| `2` | **Lobbed Bomb** (`lobbed_bomb`) | 3 | 24 | Classic artillery physics arc (`speed 7.6`, gravity + wind); carves `18 px` crater + strong knockback! |
+| `3` | **Alchemical Flask `[Mat]`** (`flask`) | 2 | 6 | Fragile vessel filled with `Water`, `Oil`, `Acid`, `Slime`, `ArcaneFlux`, `HexOoze`, `Gunpowder`, or `Brimstone`. Shatters releasing `115` live pixels! |
+| `4` | **Material Brush `[Mat]`** (`material_brush`) | 2 | 4 | Sprays a `0.7 s` steerable stream of `130` live pixels (`Wood`, `Ice`, `Crystal`, `Oil`, `Water`, `Gunpowder`, `Snow`, `ToxicGas`) — paint bridges, fuses, shields, or traps live in combat! |
+| `5` | **Lightning Arc** (`lightning_arc`) | 3 | 20 | Instant crackling arc (`140 px` reach) that **chains** through connected `Water`, `Metal`, and `Wet` Artificers; high shock knockback! |
+| `6` | **Ricochet Sawblade** (`ricochet_saw`) | 2 | 22 | Bounces up to `3` times off `Stone`/`Metal`, chews through `Wood`/`Dirt`, **CAN HIT THE CASTER** after bounce 1 (*Noita* comedy!). |
+| `7` | **Tunnel Drill** (`tunnel_drill`) | 1 | 8 | Short-range piercing bore (`55 px`) carving a walkable `14 px`-wide tunnel through terrain with zero self-damage. |
+| `8` | **Rune Mine** (`rune_mine`) | 2 | 22 | Lobbed proximity mine that sticks to terrain and arms at end of turn; detonates when *any* Artificer enters `22 px`! |
 
-| Spellbook | Archetype & Skill | 4 Wands (with Complexity / Mana) | Swift Utility | Signature Play |
-| :--- | :--- | :--- | :--- | :--- |
-| **1. Ignis** *(Pyromancer)* *(19/28 pt)* | Explosive Crowd-Pleaser (`Easy`) | **1. Ember Dart:** `Material Trail [Fire]` + `Spark Bolt` *(3pt/22m)*<br>**2. Oil Pitcher:** `Bouncy` + `Alchemical Flask [Oil]` *(3pt/20m)*<br>**3. Brimstone Mortar:** `Heavy Mortar` + `Lobbed Bomb` → `On-Impact` → `Flask [Brimstone]` *(9pt/65m)*<br>**4. Napalm Brush:** `Material Brush [Oil]` → `Timed Fuse` → `Spark Bolt` *(4pt/33m)* | **Gust Wave** | Bank an Oil Pitcher into a cave, then fan flames across it with Gust Wave! |
-| **2. Volta** *(Stormcaller)* *(23/28 pt)* | Precision & Shock AoE (`Medium`) | **1. Rainmaker:** `Triple-Cast` + `Alchemical Flask [Water]` *(5pt/35m)*<br>**2. Chain Bolt:** `Knockback Surge` + `Lightning Arc` *(5pt/40m)*<br>**3. Frost Prism:** `Cryo` + `Spark Bolt` *(3pt/22m)*<br>**4. Thunderhead:** `Spark Bolt` → `Airburst` → `Flask [Water]` → `On-Impact` → `Lightning Arc` *(10pt/75m)* | **Blink Step** | Arc Thunderhead over cover to rain Water at apex and instantly shock the puddle on impact! |
-| **3. Vial** *(Mad Alchemist)* *(15/28 pt)* | Terrain Melter & Gas Traps (`Medium`) | **1. Floor-Eater:** `Alchemical Flask [Acid]` *(2pt/15m)*<br>**2. Miasma Canister:** `Bouncy` + `Canister` → `Timed Fuse` → `Material Brush [ToxicGas]` *(5pt/33m)*<br>**3. Volatile Gel:** `Flask [Slime]` → `On-Impact` → `Flask [ArcaneFlux]` *(6pt/40m)*<br>**4. Pilot Light:** `Bouncy` + `Spark Bolt` *(2pt/15m)* | **Cleanse Splash** | Bank a Miasma Canister into a bunker to flood it with Toxic Gas, then bounce a Pilot Light inside! |
-| **4. Terra** *(Geomancer)* *(18/28 pt)* | Combat Painter & Yeeter (`Medium`) | **1. Mole Bore:** `Tunnel Drill` *(1pt/12m)*<br>**2. Yeet Boulder:** `Heavy Mortar` + `Knockback Surge` + `Lobbed Bomb` *(7pt/50m)*<br>**3. Fuse Painter:** `Material Brush [Gunpowder]` *(2pt/18m)*<br>**4. Bunker Crusher:** `Digging Aura` + `Lobbed Bomb` → `On-Impact` → `Spark Bolt` *(8pt/57m)* | **Painter's Bridge** | Paint a Gunpowder fuse along a wooden span, tunnel underneath, and detonate! |
-| **5. Jinx** *(Chaos Trickster)* *(18/28 pt)* | High-Comedy *Noita* Gremlin (`Hard`) | **1. Boomerang Saw:** `Bouncy` + `Ricochet Sawblade` *(3pt/25m)*<br>**2. Toad Hex:** `Alchemical Flask [HexOoze]` *(2pt/15m)*<br>**3. Warp Rain:** `Triple-Cast` + `Alchemical Flask [ArcaneFlux]` *(5pt/35m)*<br>**4. Spring Trap:** `Knockback Surge` + `Rune Mine` → `On-Impact` → `Flask [Slime]` *(8pt/55m)* | **Vine Grapple** | Curse a rival into a Cursed Toad, then Yeet them straight onto a Spring Trap! |
-| **6. Glacier** *(Cryo-Sniper)* *(18/28 pt)* | Trickshots & Control (`Hard`) | **1. Mirror Beam:** `Bouncy` + `Spark Bolt` *(2pt/15m)*<br>**2. Prism Wall:** `Material Brush [Crystal]` *(2pt/18m)*<br>**3. Flash Freeze:** `Cryo` + `Triple-Cast` + `Material Brush [Snow]` *(7pt/50m)*<br>**4. Shatter Lance:** `Homing Drift` + `Cryo` + `Lobbed Bomb` *(7pt/52m)* | **Blink Step** | Paint an angled `Crystal` mirror overhead, then bank a Mirror Beam around cover! |
+#### B. Trigger Runes (`9..=11` — Left-to-Right Chain-Builders)
+| Idx | Rune (`id`) | Pts | Behavior |
+| :-: | :--- | :-: | :--- |
+| `9` | **On-Impact Trigger** (`on_impact`) | 2 | When the preceding Delivery hits terrain or an Artificer, immediately casts the next Rune chain outward along the surface normal! |
+| `10` | **Timed Fuse** (`timed_fuse`) | 1 | Fires the payload `1.5 s` (`90` ticks) after launch — ideal with `Bouncy` + `Canister` bank-shots. |
+| `11` | **Airburst / Apex** (`airburst`) | 2 | Fires the next Rune chain downward when the projectile reaches its apex or max flight time (`1.2 s`). |
+
+#### C. Standard Modifier Runes (`12..=19` — Attach *before* a Delivery)
+| Idx | Rune (`id`) | Pts | Effect |
+| :-: | :--- | :-: | :--- |
+| `12` | **Triple-Cast** (`triple_cast`) | 3 | Fires `3` copies in an `18°` fan (`DamagePct 50`, `CellsPct 60`). |
+| `13` | **Bouncy** (`bouncy`) | 1 | Grants `+3` high-restitution bounces off solid terrain before triggering. |
+| `14` | **Heavy Mortar** (`heavy_mortar`) | 2 | Steeper gravity arc (`125%`), `+35%` crater radius & `+35%` knockback impulse. |
+| `15` | **Knockback Surge** (`knockback_surge`) | 2 | `70%` direct damage, **`185%` launch impulse** — built for Ring-Outs and Lava dunks! |
+| `16` | **Material Trail `[Mat]`** (`material_trail`) | 2 | Streams a live ribbon of `Oil`, `Fire`, `Gunpowder`, `Water`, or `Acid` across the flight arc. |
+| `17` | **Cryo / Freeze** (`cryo`) | 2 | Inflicts `Chilled`, freezes `Water` puddles into `Ice`, and cools `Lava`. |
+| `18` | **Digging Aura** (`digging_aura`) | 2 | Tunnels through soft `Dirt`, `Wood`, `Snow`, and `Sand` without detonating until hitting `Stone`/`Metal` or an Artificer. |
+| `19` | **Homing Drift** (`homing_drift`) | 2 | Gently curves mid-flight toward the nearest Artificer within `85 px` *(can lock onto YOU if careless!)*. |
+
+#### D. Locked `SB-1` Apex Runes (`20..=25`, `ultimate_only: true`)
+Unlocked exclusively in **Ultimate slots `6–7`** (`artificer-spec.md` §3):
+
+| Idx | Apex Rune (`id`) | Kind | Pts | Definition & Spectacle |
+| :-: | :--- | :--- | :-: | :--- |
+| `20` | **Cluster Nova** (`cluster_nova`) | Modifier | 4 | `Copies(5), SpreadDeg(36), DamagePct(55), CellsPct(65)` — 5-way barrage flooding arenas with payloads! |
+| `21` | **Cataclysm Charge** (`cataclysm_charge`) | Modifier | 4 | `CraterPct(175), ImpulsePct(185), DamagePct(130)` — colossal terrain-shattering shockwaves & map-crossing launches! |
+| `22` | **Abyssal Homing** (`abyssal_homing`) | Modifier | 3 | `Bounces(5), DamagePct(115), Homing(radius: 170)` — relentless long-range ricochet predator! |
+| `23` | **Brimstone Wake** (`brimstone_wake`) | Modifier | 3 | `Material([Lava, Acid, Gunpowder, Oil, Fire])`, `Trail + Dig` — bores through soft cover while leaving a burning/corrosive wake! |
+| `24` | **Meteor Orb** (`meteor_orb`) | Delivery (`Lob`) | 4 | `damage 30, speed 7.0, gravity 110%, wind 40%`, `meteor` blast (`radius 15, power 95, dmg 28, impulse 6.0`) — apocalyptic impact orb! |
+| `25` | **Alchemical Deluge** (`alchemical_deluge`) | Delivery (`Flask`) | 4 | `Material([Water, Oil, Acid, Lava, Brimstone, Gunpowder, ArcaneFlux, HexOoze])`, `damage 10, cells 240` — torrential flood vessel! |
+
+#### E. Swift Utility Spells (`Q` Slot — Does Not End Turn!)
+| Utility (`id`) | Cooldown | Effect |
+| :--- | :-: | :--- |
+| **Blink Step** (`blink_step`) | 2 turns | Instant line-of-sight warp up to `75 px` (cannot clip into solid rock; fizzles with a comical *bonk* if blocked). |
+| **Painter's Bridge** (`painters_bridge`) | 2 turns | Paints a crisp `38 × 5 px` plank of `Wood` (flammable) or `Ice` (slippery) ahead of the Artificer. |
+| **Vine Grapple** (`vine_grapple`) | 2 turns | Fires a grapple up to `105 px` onto ceilings/ledges, reeling straight toward the anchor. |
+| **Gust Wave** (`gust_wave`) | 1 turn | Cone air-blast (`70 px`) that shoves enemies back, clears `ToxicGas`/`Smoke`, fans `Fire`, and pushes liquid pools off ledges! |
+| **Cleanse Splash** (`cleanse_splash`) | 2 turns | Douses yourself in `30` pixels of `Water` (extinguishes `Burning`, washes off `Acid`/`Oil`/`Slime`, leaves you `Wet`). |
+
+#### F. Rune Expansion Roadmap (`SB-4` Tier 1 & `SB-5` Tier 2, `artificer-spec.md` §14)
+- **Tier 1 (`SB-4`, indices `26..=31`, data-only — zero sim code):**
+  - `26` **`short_fuse`** (Trigger, `1 pt`: `Timer(30)` / `0.5 s` rapid air-pop)
+  - `27` **`rail_lens`** (Modifier, `2 pts`: `GravityPct(10), DamagePct(120)` — flat high-velocity sniper shot)
+  - `28` **`twin_fork`** (Modifier, `2 pts`: `Copies(2), SpreadDeg(44), DamagePct(75), CellsPct(75)` — wide pincer fork)
+  - `29` **`float_rune`** (Modifier, `1 pt`: `GravityPct(0), Bounces(2)` — zero-G drifting ricochet)
+  - `30` **`abyssal_drill`** (Delivery `Drill`, `ultimate_only`, `4 pts`: `damage 14, range 150` — deep bunker-piercing bore)
+  - `31` **`starburst_ring`** (Modifier, `ultimate_only`, `4 pts`: `Copies(5), SpreadDeg(288), DamagePct(60), CellsPct(70)` — 360° omnidirectional airborne nova)
+- **Tier 2 (`SB-5`, new deterministic sim primitives, single `SIM_VERSION` bump):**
+  - **`PhaseStep`** (Modifier, `2 pts`): Scans aim line up to `48 px`, stops before indestructible rock or map edge, spawns at farthest free cell (never inside terrain; pure so preview & Tactical bot match).
+  - **`Boomerang`** (Modifier, `2 pts`): Constant pull back along launch direction (no infinite-orbit turn stall).
+  - **`Transmute`** (Delivery, `ultimate_only`, `4 pts`): On impact, converts convertible non-Air cells in a `~20 px` disc into the bound material (`[Gunpowder, Oil, Acid, Ice, Slime, HexOoze, Brimstone]`).
+  - **`ShedEcho`** (Modifier, `ultimate_only`, `4 pts`): Every `15` ticks the middle copy drops a reduced delivery copy straight down (max `3` per body, no trigger/re-shed).
+  - **`Vortex`** (Modifier, `ultimate_only`, `4 pts`): Pulls Artificers and other bodies within radius each tick from a single snapshot in ID order (pairs cleanly with `timed_fuse`; cells not pulled in v1).
+  - **`OnBounce`** (Trigger, `2 pts`): Fires payload along the surface normal on each of the body's first `3` bounces (capped per body; never-bounced fires once on final impact; Drill/Arc/Brush act as `on_impact`). Also adds sky-exit culling for zero-G shots and two-prong aim preview for even fans.
+
+### 3.4 Neon's Locked `5+2` Starter Spellbooks (`Ignis`, `Volta`, `Vial`)
+Every starter book satisfies `artificer-spec.md` §2–§3 (`5` Standard `≤ 35` pts total, `≥ 1` at `0 CD`; `2` Ultimates `≤ 20` pts each, opening on `cd: 1` outside Sandbox):
+
+#### 1. **Ignis** *(Pyro Artificer — Swift: **Gust Wave** · Standard `28/35` pts)*
+| Slot | Spell Name | Rune Chain | Pts → CD | Role |
+| :-: | :--- | :--- | :-: | :--- |
+| **1** | **Ember Dart** | `material_trail[Fire]`, `spark_bolt` | `3 → 0` | Spammable igniter leaving a trail of live flames. |
+| **2** | **Oil Pitcher** | `bouncy`, `flask[Oil]` | `3 → 0` | Bank-shot oil slick setup around cover. |
+| **3** | **Powder Brush** | `triple_cast`, `material_brush[Gunpowder]`, `timed_fuse`, `spark_bolt` | `7 → 2` | Sprays a 3-way Gunpowder fan, then lights all three streams `1.5 s` later! *(Renamed from Napalm Brush.)* |
+| **4** | **Cinder Mine** | `bouncy`, `rune_mine`, `on_impact`, `spark_bolt` | `6 → 1` | Bouncing proximity mine that sparks flammables when triggered. |
+| **5** | **Brimstone Mortar** | `heavy_mortar`, `lobbed_bomb`, `on_impact`, `flask[Brimstone]` | `9 → 3` *(starts `cd: 1`)* | Heavy crater blast showering burning sulfur & Toxic Gas. |
+| **U1** | **Hellfire Deluge** | `cataclysm_charge`, `meteor_orb`, `on_impact`, `alchemical_deluge[Lava]` | `14 → 4` | Colossal meteor impact flooding the crater with `240` cells of molten Lava! |
+| **U2** | **Powder Keg Barrage** | `cluster_nova`, `flask[Gunpowder]`, `on_impact`, `lobbed_bomb` | `11 → 4` | 5-way Gunpowder flask barrage triggering chained bombs on impact! |
+
+#### 2. **Volta** *(Storm Artificer — Swift: **Blink Step** · Standard `27/35` pts)*
+| Slot | Spell Name | Rune Chain | Pts → CD | Role |
+| :-: | :--- | :--- | :-: | :--- |
+| **1** | **Frost Prism** | `cryo`, `spark_bolt` | `3 → 0` | Fast cryo bolt chilling rivals and freezing pools into slippery Ice. |
+| **2** | **Rainmaker** | `triple_cast`, `flask[Water]` | `5 → 1` | 3-way Water drench prepping whole platforms for conduction. |
+| **3** | **Chain Bolt** | `knockback_surge`, `lightning_arc` | `5 → 1` | High-impulse conductive shock arc built for cliff Ring-Outs. |
+| **4** | **Gale Saw** | `homing_drift`, `ricochet_saw` | `4 → 0` | Spammable curving ricochet sawblade hunting targets around stone corners. |
+| **5** | **Thunderhead** | `spark_bolt`, `airburst`, `flask[Water]`, `on_impact`, `lightning_arc` | `10 → 3` *(starts `cd: 1`)* | Arcs over cover, bursts into Water at apex, and immediately shocks the puddle! |
+| **U1** | **Tempest Apocalypse** | `cataclysm_charge`, `alchemical_deluge[Water]`, `on_impact`, `cluster_nova`, `lightning_arc` | `17 → 5` | Tidal Water deluge instantly struck by a 5-way Lightning Nova! |
+| **U2** | **Maelstrom Sawstorm** | `cluster_nova`, `abyssal_homing`, `ricochet_saw`, `on_impact`, `lightning_arc` | `14 → 4` | Five long-range homing ricochet sawblades discharging Lightning on impact! |
+
+#### 3. **Vial** *(Alkahest Artificer — Swift: **Cleanse Splash** · Standard `24/35` pts)*
+| Slot | Spell Name | Rune Chain | Pts → CD | Role |
+| :-: | :--- | :--- | :-: | :--- |
+| **1** | **Floor-Eater** | `flask[Acid]` | `2 → 0` | Spammable acid bottle chewing bunkers into the abyss. |
+| **2** | **Pilot Light** | `bouncy`, `spark_bolt` | `2 → 0` | Bank-shot igniter for gas clouds and oil traps. |
+| **3** | **Miasma Canister** | `bouncy`, `canister`, `timed_fuse`, `material_brush[ToxicGas]` | `5 → 1` | Bouncing delayed canister flooding rooms with explosive Toxic Gas. |
+| **4** | **Volatile Gel** | `flask[Slime]`, `on_impact`, `flask[ArcaneFlux]` | `6 → 1` | Instant Slime + ArcaneFlux alchemical shockwave detonation! |
+| **5** | **Burrow Acid** | `digging_aura`, `lobbed_bomb`, `on_impact`, `flask[Acid]` | `9 → 3` *(starts `cd: 1`)* | Tunnels through soft cover to blast and flood hidden bunkers with Acid! |
+| **U1** | **Acid Monsoon** | `cluster_nova`, `alchemical_deluge[Acid]`, `on_impact`, `material_brush[ToxicGas]` | `12 → 4` | 5-way Acid flood venting clouds of explosive Toxic Gas on impact! |
+| **U2** | **Hex Cataclysm** | `cataclysm_charge`, `meteor_orb`, `on_impact`, `alchemical_deluge[HexOoze]` | `14 → 4` | Massive meteor blast drenching survivors in Cursed Toad HexOoze! |
+
+*(Planned future additional preset archetypes — **Terra** [Geomancer / Painter's Bridge], **Jinx** [Chaos Trickster / Vine Grapple], and **Glacier** [Cryo-Sniper / Blink Step] — will follow the exact same 5+2 pure-cooldown structure.)*
+
+### 3.5 7 Paintable Crafted Items (5 Regular + 2 Legendary, Anvil & Magic Hammer)
+*(Full contract: [`docs/handoff/items-spec.md`](./handoff/items-spec.md))*
+
+In **Runebreak**, an Artificer doesn't wave generic wands — they craft **7 salvaged jewelry & armor Items** (**5 Regular** in slots `1–5` + **2 Player-Anointed Legendary** in slots `6–7`) and socket ancient Runes into each item; the item casts the spell!
+
+- **Player-Anointed Legendary Swap:** Slots `5` and `6` (UI `6`/`7`) are the two Legendary slots, keeping one consistent HUD dock and keybind layout (`1–5`, `6/E`, `7/R`). Any item template or painted sprite can sit in any slot. Clicking **`★ Make Legendary`** (`btn.craft.toggle_legendary`) swaps a Regular item — template, custom pixels, and Runes together — into the chosen Legendary slot. If a demoted item still carries `ultimate_only` Runes or `> 10` pts, nothing is silently deleted: normal validation errors show alongside a 1-tap **`Strip Apex Runes`** (`btn.craft.strip_apex`) helper.
+- **12 Built-In Templates (`kind` `0..=11`, append-only):** Default slot assignments are `0` Signet Ring (S1), `1` Amulet (S2), `2` Gauntlet (S3), `3` Circlet (S4), `4` Pauldron (S5), `5` Mantle (L1/U1), `6` Talisman (L2/U2), plus `7` Brooch, `8` Bracer, `9` Buckler, `10` Lantern, `11` Mask.
+- **16×16 Pixel Painter & Cosmetic Format (`SpellbookDoc`, Format 3 `rbb3.`):** Players click `btn.craft.paint_item` in Spellcraft to pixel-paint any item at `16×16` using the shared `Codec-1` indexed pixel encoding (`0` transparent, `1..=24` frozen curated palette, `25..=31` seven book custom RGB colors, `≥ 16` opaque pixels). Item art is 100% cosmetic and lives outside `sim::Spellbook`: unpainted default books still write compact Format 2 (`rbb2.`), and in online matches `ItemLooks` travels as a validated cosmetic blob referenced by hash.
+- **Anvil & Magic Hammer Scene + Rune-Driven Visual Effects:** Inside `screen.spellcraft`, a `128×96` nearest-sampled scene shows the player's own Artificer skin swinging a magic hammer onto an anvil holding the current item — firing `anvil_strike`, bronze sparks, and a glowing rune ring whenever a Rune is socketed or the book is saved. Three zero-storage client-computed channels give every item living feedback derived purely from its Runes: (A) elemental surface aura, (B) `3–6` micro-particles (embers, acid drops, fumes, frost glints, sparks), and (C) modifier/trigger accents (orbiting rune dots, homing ticks, gravity pulse; subtly capped to `≤ 3` pixels in the HUD dock and paused on cooldown).
 
 ---
 
-## 4. Painted Levels, Characters & Cosmetics (Pixel-Art UGC)
+## 4. Painted Levels, Artificer Wardrobe & Portable Profiles
 
 ### 4.1 The World Canvas (Level Painter UX)
-Making a level should feel as joyful as playing *Powder Toy* or *Mario Maker* — playable in 60 seconds, deeply expressive for pixel artists:
+Making a level feels as playful as *Powder Toy* or *Mario Maker* — playable in 60 seconds, deeply expressive for pixel artists:
+- **Tool Strip:** Pencil (`1 px`), Round/Square Brush (`3–32 px`), Straight Line / Plank, Flood Fill, Scatter / Dither Spray, **Mirror-X Symmetry Toggle**, and **Prefab Hazard Stamps** (*Gunpowder Keg*, *Hanging Oil Lantern*, *Acid Vat*, *Crystal Chandelier*, *Bouncy Shroom Cluster*).
+- **Live "Test Physics" (`Space`) + `Reset Blueprint` (`Shift+R`):** Unpause falling sand right inside the editor to verify bridges hold and reactions chain, then snap cleanly back to your authored blueprint.
+- **Automatic Pixel-Art Polish Layer:** Authors paint raw `MaterialId` pixels; the client renders deterministic 3-tone dither grain, `1 px` rim highlights, under-shadows, inner tunnel occlusion, and wet sheen automatically.
 
-- **Tool Strip:**
-  - **Pencil (`1 px`)**, **Round / Square Brush (`3–32 px`)**, **Straight Line / Plank** (snaps clean bridges!), **Flood Fill**, **Scatter / Dither Spray** (paints organic stone veins, snowdrifts, and mossy soil!).
-  - **Mirror-X Symmetry Toggle:** Paint one side of an arena and instantly generate a tournament-fair mirrored duel map!
-  - **Prefab Hazard Stamps:** Drop ready-made physical props built out of real pixels — *Gunpowder Keg* (wood casing + gunpowder core), *Hanging Oil Lantern* (metal chain + crystal + oil + fire), *Acid Vat* (crystal flask filled with acid), *Crystal Chandelier*, *Bouncy Shroom Cluster*.
-  - **Live "Test Physics" Button (`Space`):** Unpauses the falling-sand engine right inside the editor so you can watch water fill pools, verify bridges hold, or blow up your own map with a test wand — then hit **`Reset Blueprint`** to snap right back to your clean authored canvas!
-- **Secret Sauce — Automatic Pixel-Art Polish Layer:**
-  - Authors paint raw physical **Material IDs** (`Stone`, `Wood`, `Dirt`, `Metal`).
-  - At render time, the client applies a lightweight **deterministic edge-highlight, inner shadow, and procedural grain shader/autotile pass**! A 30-second doodle of a stone cavern and wooden bridge instantly looks like handcrafted indie pixel art with crisp bevels and cozy texture, while remaining 100% faithful to the underlying physical pixel grid.
+### 4.2 Map Validation & Spawn Rules
+Before a custom map saves or shares for PvP, the client-side validator checks:
+1. **Spawn Pedestals:** `2` to `6` authored spawns, each with an unobstructed `16 × 22 px` clearance box above `≥ 8 px` of safe solid footing (additional seats in uncapped lobbies place automatically via the respawn scan).
+2. **Playable Density:** Solid + Powder coverage between **`12%` and `72%`** of arena area.
+3. **Map Metadata:** Title, Author Tag, Background Theme, Gravity Preset (`Normal 1.0×`, `Low-G 0.65×`, `Heavy 1.35×`), Wind Profile (`Calm`, `Gusty`, `Gale`), Default Sudden Death mode, and computed suggested player range (`seats-and-keys-spec.md` §1.4).
 
-### 4.2 Map Validation & Spawn Rules (Guaranteed Playable UGC)
-Before a custom map can be saved/shared for PvP matches, an instant client-side validator checks:
-1. **Spawn Markers:** `2` to `6` placed Spawn Pedestals. Each spawn must have an unobstructed **`16 × 22 px` clearance box** above at least `8 px` of solid footing (not `Lava`, `Acid`, `Fire`, or `Gunpowder` at Frame 0).
-2. **Playable Density:** Solid + Powder coverage between **`12%` and `72%`** of arena area (prevents empty voids or solid claustrophobic bricks).
-3. **Map Metadata:** Title, Author Tag, Background Theme (*Drowned Apothecary*, *Copper Foundry*, *Obsidian Reliquary*, *Gallows Bridges*, *Frozen Caldera*, *Gaslamp Spires*), Gravity Preset (`Normal 1.0×`, `Low-G 0.65×`, `Heavy 1.35×`), Wind Profile (`Calm`, `Gusty`, `Gale`), and Default Sudden Death mode.
+### 4.3 Launch Arena Pool (6 Weathered Post-Civilization Ruin Arenas)
+1. ***The Drowned Apothecary*** — Sunken stone-and-timber research shelves suspended over twin basins of `Oil` and `Water`, lined with breakable `Crystal` vessels of `Acid` and `HexOoze`.
+2. ***Copper Foundry*** — Salvaged conductive `Metal` catwalks, overhead `Water` cooling tanks, and suspended `Gunpowder` hoppers in an ancient smelter hall.
+3. ***Obsidian Reliquary*** — Sweeping reflective `Crystal` monolith arches above underground pools — trickshot heaven for mirror bolts and ice-melting floods.
+4. ***Gallows Bridges*** — Classic *Worms* ruin spans linked by flammable `Wood` bridges and bioluminescent `BouncyShroom` pads above rising hazards.
+5. ***Frozen Caldera*** — A thick `Ice` crust sealing a glowing `Lava` reservoir directly underneath — every blast threatens to turn the floor into a steamy pit!
+6. ***Gaslamp Spires*** — Narrow weathered `Stone` obelisk towers, `Snow` caps, howling `Wind`, and high-altitude knockback / grapple comedy!
 
-### 4.3 Launch Arena Pool (6 Occult Noir Starter Maps)
-1. ***The Drowned Apothecary*** — Rain-lashed stone-and-timber lab shelves suspended over twin basins of `Oil` and `Water`, lined with breakable `Crystal` flasks of `Acid` and `HexOoze`.
-2. ***Copper Foundry*** — Gaslamp-lit conductive `Metal` catwalks, overhead `Water` cooling tanks, and suspended `Gunpowder` hoppers.
-3. ***Obsidian Reliquary*** — Sweeping reflective `Crystal` cathedral arches above dark underground ponds — trickshot heaven for mirror beams and ice-melting floods.
-4. ***Gallows Bridges*** — Classic *Worms* island spans linked by damp, flammable `Wood` bridges and bioluminescent `BouncyShroom` pads over rising hazards.
-5. ***Frozen Caldera*** — A thick `Ice` crust sealing a glowing `Lava` reservoir directly underneath — every blast threatens to turn the floor into a steamy death pit!
-6. ***Gaslamp Spires*** — Narrow rain-slicked `Stone` clocktowers, `Snow` caps, howling `Wind`, and massive knockback / grapple comedy!
+### 4.4 Pixel Wardrobe (Artificer Skins & Focus Cosmetics)
+Players pick from 4 **Post-Civilization Runic Artifice** starter archetypes (**Wayfarer**, **Scribe**, **Forger**, **Seer**) or paint their own `16 × 20 px` Artificer across 4 modular layers (`Codec-1` `rbs2.` encoding: `0` transparent, `1..=24` frozen curated palette, `25..=31` seven custom RGB colors):
+1. **Hat / Headgear (`16 × 10`):** Wide-brimmed nomad hoods, ceramic dust-masks, bronze-trimmed cowls, salvaged rune circlets.
+2. **Robe / Cloak (`12 × 12`):** Weathered traveler cloaks with automated 2-frame walk shuffle and hover flutter.
+3. **Focus (`10 × 4` held layer, formerly `Wand`):** Rotates toward aim and flares a glowing element-tinted rune tip (salvaged bronze lantern rod, reagent staff, rune-carved baton, relic astrolabe).
+4. **Tombstone & Death Poof (`12 × 14` prop + 32-char epitaph):** Drops as a real physical pixel object onto terrain on KO, displaying your custom epitaph!
 
-### 4.4 Pixel Wardrobe (Occult Noir Wizard Skins & Cosmetics)
-Players customize their wizard using curated Occult Noir presets (*The Lamplighter*, *The Plague Alchemist*, *The Cinder Friar*, *The Wax-Seal Medium*) OR a **16 × 20 px Pixel Painter** with 4 modular slots:
-1. **Hat / Headgear (`16 × 10` top region):** Silhouette is king at pixel scale! Presets include *Wide-Brim Detective Witch Hat*, *Porcelain Plague Beak*, *Tattered Cinder Hood*, *Brass Alchemist Monocle*, *Wax-Sealed Crown*, *Flaming Halo*, *Mushroom Cap*.
-2. **Robe / Cloak (`12 × 12` core body):** Trench-cut occult cloaks + trim colors; engine automatically animates a subtle 2-frame walk shuffle and hover-boot coat flutter!
-3. **Wand / Staff (`10 × 4` held sprite):** Rotates smoothly toward aim vector and emits a tiny tip glow tinted to the currently selected Wand's primary element (e.g., brass lantern rod, glass alembic staff, iron censer, chalk-sigil wand).
-4. **Tombstone & Death Poof (`12 × 14` prop + 32-char epitaph):** When knocked out, your custom pixel gravestone (e.g., iron cemetery marker, spilled apothecary vial, charred skull, cracked obelisk) drops as a real falling object into the terrain, with a brief floating epitaph!
+**Anti-Camouflage Guardrails:** Mandatory `1 px` crisp **Player Rim Outline** (12 hues × 4 pip shapes for uncapped rooms; colorblind-safe palettes available) plus `≥ 40%` core opacity inside the `8 × 12` body region.
 
-**Anti-Camouflage & Pixel Readability Guardrails:**
-- Every wizard renders with a crisp **1px Team/Player Rim Outline** (toggleable thickness/colorblind palette) plus a subtle floating **Team Pip / Nameplate** so dark noir robes never blend unfairly into obsidian stone terrain.
-- Custom Robe/Hat sprites must keep **≥ 40% opaque pixel fill** within the core `8 × 12` torso/head region and stay strictly inside the `16 × 20` bounds (no invisible wizards, no screen-filling troll sprites!).
-- **Zero-Friction Sharing:** Maps, Wizard Skins, and Spellbooks serialize into compact compressed URL/Base64 share codes (and optional **PNG Cartridge exports** with embedded JSON/RLE payload — drag-and-drop a PNG right into the browser to import!).
+### 4.5 Portable Profiles, Honor-System Feats & Sharing (`docs/handoff/profiles-spec.md`)
+- **`.runebreak` (`RBPF`) Portable Profiles:** Browser persistence (IndexedDB `runebreak`) and native desktop files store Spellbooks, Skins, Maps, synced settings, lifetime stats, and honor-system **Runic Feats** (unlocking cosmetic titles & epitaph presets — zero mechanical gates, everything playable from Tick 0).
+- **Optional Anonymous Cloud Sync (`Prof-2`):** Opt-in sync via a `160`-bit `rbk1-` bearer key (no email/password, QR/link device pairing, deterministic 3-way merge with conflict copies).
+- **Zero-Friction Sharing:** Compact share codes (`rbb2.` / `rbs2.` / `rbl1.`), PNG Cartridges, 1-click `.runebreak` Share Bundles (`#share=` / short links), Party Auto-Share in lobbies, and device-local `.rbreplay` (`RBRP`) match archives with timestamp highlight links (`#r=<id>&t=<tick>`).
 
 ---
 
-## 5. Aesthetic Direction, UI Map, Audio & Game Feel
+## 5. Aesthetic Direction, UI, Audio & Game Feel Summary
 
-> **Full Canonical Spec:** See [ui-and-audio-spec.md](./ui-and-audio-spec.md) for exact hex palettes for all 28 materials, pixel auto-shading & 2D emissive bloom rules, procedural WebAudio synthesis recipes, and the complete screen-by-screen **Automated UI-Walking QA Map** with semantic `UiQaId` contracts!
+> **Full Canonical Spec:** See [world-direction.md](./handoff/world-direction.md) and [ui-and-audio-spec.md](./ui-and-audio-spec.md) for exact palette hexes, 28 material ramps, procedural pixel Rune glyphs, Pass B `UiQaId` contracts, `CompactTouch` mobile layout, Desktop Native UX, and audio synthesis/soundtrack details.
 
-### 5.1 Visual Identity: **"Occult Noir *Noita*"**
-- **High-Contrast Chiaroscuro:** Backgrounds use deep, desaturated midnight-slate/rain-veiled gothic parallax (`10–22%` luminance) with diagonal noir rain (masked beneath solid roofs) so **every foreground physical pixel pops unmistakably**.
-- **Automatic Occult Shading:** Players paint raw `MaterialId` pixels; the client adds deterministic 3-tone dither grain, `1px` top gaslamp rim highlights, `1px` ink under-shadows, inner tunnel occlusion, and wet sheen next to `Water`/`Oil`.
-- **Emissive Lighting Pass:** Active alchemy (`Fire`, `Lava`, `Acid`, `Electricity`, `ArcaneFlux`, `HexOoze`, `Brimstone`) and spell projectiles act as flickering dynamic light sources casting soft additive bloom across dark stone!
-
-### 5.2 HUD, Camera & Audio Summary
-- **Perimeter Brass & Slate HUD:** Uncluttered aged-parchment / burnished-brass framing keeping `≥ 85%` viewport open for combat. Includes Top Turn Ribbon + animated Wind Vane + Round/Sudden Death countdown, Bottom 4-Wand Action Dock (`1–4`) + Swift Utility (`Q`) + Mana/Hover bars, `0.6s` wind-aware Aim Arc (turning crimson on Overcast), pulsing **`RETREAT! 3.0s`** bar, and explicit **Fly Relay (primary) vs. P2P fallback transport indicator**.
-- **Action-Director Camera Framing:** Spring-follow + look-ahead in `ACTION_PHASE` (with right-click pan & scroll zoom), dual-subject zoom-out in `RETREAT_PHASE`, and smart projectile/chain-reaction/knockback tracking during `CHAOS_RESOLUTION`.
-- **Occult Noir WebAudio Engine:** Zero-bloat procedural synthesizer + cellar convolution reverb (`< 200 KB` budget) with aggregated voice-capped material foley (hearth fire crackle, acid sizzle, Tesla-coil crack, apothecary glass shatter, grumpy Cursed Toad croak), tactile chalk/brass/wax-seal UI clicks, noir rain bed, and minimalist D-Dorian contrabass/Rhodes noir stings.
-- **Impact Juice:** `25–45 ms` **hitstop**, directional trauma-based **screen shake**, pure-cosmetic sparks, chunky damage popups, and noir callout badges (`"SELF-OWN!"`, `"CONDUCTED!"`, `"FLOOR GONE!"`, `"TOAD DUNK!"`, `"ALCHEMICAL MASTERPIECE!"`).
+- **Visual Identity ("Post-Civilization Runic Artifice"):** Weathered basalt (`#14181F`), patinated iron (`#303C47`), salvaged bronze (`#C49A54`), solar rune-gold (`#F2D086`), sun-bleached limestone (`#EDE5D2`), and luminous ancient turquoise-cyan runes (`#3EEAD8`) against twilight-ruin parallax monoliths (`8–19%` luminance) framed by a subtle `2 px` **Runic Simulator** corner-bracket aperture border. Every Rune carries an original `7×7` (or `9×9` crown-framed Apex) carved pixel glyph, and `SimEvent::Cast` flares a crisp `16×16` / `24×24` rune ring at the Artificer's Focus tip.
+- **5+2 Pure-Cooldown HUD & Multi-Platform UX:** Uncluttered perimeter HUD (`≥ 85%` open battlefield on Desktop; `≥ 65%` on phone landscape `CompactTouch`) with 5 Standard + 2 Ultimate spell dock (`1–5`, `6/E`, `7/R`), Swift (`Q`), Hover bar, Lives diamond pips, Wind Vane, Retreat countdown, explicit Fly Relay / P2P / Local transport indicator, non-modal Build Inspection & Cast Log, customizable device-local keybinds (`seats-and-keys-spec.md` §2), `CompactTouch` slingshot/pinch/hold controls (`mobile-spec.md`), and Desktop Native builds for Linux/Windows/macOS (`native-spec.md`).
+- **Locked Soundtrack (`ACE Music V1 Flash`) + Procedural SFX:** **ACE Music V1 Flash** (locked by operator 2026-12-12) powers Runebreak's 7-slot warm synth-acoustic, playful-mysterious instrumental soundtrack (`menu`, `match`, `sudden_death`, `victory`, `defeat`, `crafting`, `exploration`, normalized to `-18 LUFS`), paired with the zero-bloat procedural SFX engine (`content/audio.ron`: aggregated fire/acid/blast/lightning foley, carved stone-and-crystal rune UI chimes, `ultimate_cast`, `anvil_strike`, and `respawn_beam`).
 
 ---
 
 ## 6. LLM-Playable Design Harmony (Multi-Model QA & AI Bots)
 
-Because the game will be played and stress-tested by LLMs (and fun AI bots!) via a deterministic headless/browser interface, every core creative rule is structured to be **100% intelligible without 60Hz twitch inputs**:
-
-- **Structured Turn Decision Contract:**
-  - During `ACTION_PHASE`, an LLM player receives:
-    1. Rendered arena snapshot (optional image) + compact structured state summary (wizard positions, HP, Mana, active Stains, Wind, Round/Sudden Death status, Wand cooldowns & module chains, plus a downsampled coarse semantic material map / hazard summary around each wizard).
-  2. Clean, discrete high-level turn command:
-     - `move_plan`: optional short movement sequence (e.g., walk left/right + hover burst duration, or target nearby foothold).
-     - `swift_utility`: optional (`use: bool`, `aim_angle`, `power`).
-     - `primary_cast`: `wand_slot (1..4)`, `aim_angle_deg`, `power (0.1..1.0)`, `allow_overcast (bool)`.
-     - `retreat_intent`: simple directional escape policy executed deterministically during the `3.0s` `RETREAT_PHASE` (`flee_away_from_shot`, `left`, `right`, `hover_left`, `hover_right`, `stay`).
-- **Why This Makes LLM Playtesting Genuinely Awesome:** Models can actually read the battlefield ("Opponent is `Wet` on a `Wood` bridge above `Lava`; I'll use `Stormcaller` Wand 2 `Chain Bolt` at `38°` and retreat left!") and execute real tactical turns without struggling with continuous real-time WASD timing, while remaining 100% deterministic and replayable!
+Runebreak's Turn-Based and Simultaneous (`WeGo`) modes are designed from the ground up to be played and stress-tested by LLMs and bots through a deterministic headless/online interface (`OBS v3`, [`docs/playtest/rules-primer.md`](./playtest/rules-primer.md)):
+- **Structured Observation (`OBS v3`):** Delivers `artificers` (positions, HP, lives in `OBS v4`, stains, danger warnings, relations), `spells` (all 7 slots `1..=5` standard + `6..=7` Ultimates marked `"ult": true`, pure cooldowns `cooldown`/`cd`/`ready`, compact elision for not-ready spells at `brief` `≤ 800` tokens), `swift`, `wind`, `hazards`, `events`, and downsampled semantic material maps.
+- **Discrete Turn Plans (`sp match act` / `sp join`):** `walk`, `hover`, `move_to`, `wait`, `swift`, and `cast {"slot": 1..=7, "aim_deg", "power", "retreat"}` (plus `{"respawn": [x, y]}` once `Lives` lands on `OBS v4`). `sp match preview --slot N` lets agents verify trajectories, triggers, and retreat safety deterministically.
 
 ---
 
-## 7. Phased Scope: MVP Vertical Slice vs. Full Vision
+## 7. Phased Scope & Roadmap
 
-To keep engineering velocity high and ship a **hands-on playable browser prototype** fast:
-
-### Phase 1 — Playable Browser Prototype (Vertical Slice + Full UI Walk)
-- `512 × 288` deterministic pixel sim with **17 Phase-1 Materials** (`Air` + 13 core materials: `Bedrock`, `Stone`, `Dirt`, `Wood`, `Metal`, `Ice`, `Gunpowder`, `Water`, `Oil`, `Acid`, `Lava`, `Fire`, `Electricity` + 3 reaction byproducts: `Ember`, `Smoke`, `Steam`) rendered with Occult Noir auto-shading & basic emissive glow.
-- Complete **5-Phase Turn Loop** (`TURN_INTRO` → `ACTION` → `RETREAT` → `CHAOS_RESOLUTION` → `TURN_RESOLVE`) + **Rising Lava Tide** Sudden Death.
-- **2–4 Wizards**, Walk + Auto-Step + Hover Boots + Knockback + core Stains (`Wet`, `Oiled`, `Burning`, `Corroding`).
-- **3 Pre-Built Spellbooks** (*Ignis*, *Volta*, *Vial*) using the real underlying modular Wand evaluator!
-- **2 Starter Maps** (*The Drowned Apothecary*, *Gallows Bridges*) + Basic LLM Action Interface.
-- **Complete UI Skeleton & QA Hooks** across all 6 screens defined in [ui-and-audio-spec.md](./ui-and-audio-spec.md) so Automated UI-Walking QA (Suites A–F) passes end-to-end on the prototype!
-
-### Phase 2 — Full Alchemy, Full Editors & Rich Audio/Visual Polish
-- Remaining materials (`Crystal`, `BouncyShroom`, `Sand`, `Snow`, `Brimstone`, `Ash`, `Slime`, `ArcaneFlux`, `HexOoze`, `ToxicGas`, `OilVapor`) + **1-Turn Cursed Toad** + all 4 Sudden Death modes.
-- Full **6 Pre-Built Spellbooks** + interactive **Spellforge** custom Wand builder with live testbox & share codes.
-- Full **World Canvas Level Painter** (brushes, symmetry, prefab stamps, validator, PNG carts) + **Pixel Wardrobe** (4 cosmetic slots + epitaphs).
-- Full **Occult Noir WebAudio foley & generative score**, noir rain pass, Action-Director camera polish, and browser multiplayer lobbies (Fly Relay primary + WebRTC P2P fallback).
+- **Shipped Core Foundation:** `512×288` deterministic falling-sand sim (`SIM_VERSION 13`), all 27+1 materials & chain-reaction overdrive, 5-phase Turn-Based loop, pure-cooldown 5+2 contract (`SB-0`), Fly Relay + H1 live drain handoff + WebRTC P2P fallback, `CompactTouch` Mobile Landscape (`Mob-1..3`), LLM seats (`sp join`), and automated Desktop + Mobile UI-walking suites.
+- **Active Alignment & Feature Waves:**
+  - **`SB-1..3`:** 6 Apex Runes (`20..=25`), Neon's locked 5+2 starter books (`Ignis`, `Volta`, `Vial`), `rbb2.` unified codec, `OBS v3` + Tactical bot thinning, Pass B `UiQaId` / Runebreak / Runic Artifice UI & 7-slot dock, `Keys-0` binding registry.
+  - **`ACE Music V1 Flash` Soundtrack:** 7-slot `-18 LUFS` instrumental soundtrack (`.m4a` web / `.ogg` native) alongside procedural SFX.
+  - **`Prof-1` + `Codec-1` + `Nat-0..4`:** Portable `.runebreak` (`RBPF`) profiles, `rbs2.`/`rbl1.` codecs, Runic Feats, and Linux/Windows/macOS Desktop Native builds.
+  - **`Lives-1..3` + `Inspect-1` + `Replay-1..3` + `Seats-1` + Map Sizes:** 4 Lives + Pick-Anywhere Respawn, cast numbers, Build Inspection, Cast Log, `.rbreplay` (`RBRP`) viewer/library, uncapped players (32-seat relay ceiling), S/M/L + custom map sizes.
+  - **`SB-4` / `SB-5` + `Items-1..3`:** Tier 1 (`26..=31`) & Tier 2 (`PhaseStep`, `Boomerang`, `Transmute`, `ShedEcho`, `Vortex`, `OnBounce`) Rune expansions + 7 paintable Crafted Items (`rbb3.`, Anvil & Magic Hammer scene, rune-driven item effects).
+  - **`Live-1..4` + `WeGo-1..4` + `Prof-2` + Community Gallery:** Live Trial (real-time) & Simultaneous (`WeGo`) play styles, optional anonymous Cloud Sync (`rbk1-`, security-reviewed), and Community Gallery.
 
 ---
 
-## 8. Game Title Candidates (Re-Evaluated for Occult Noir *Noita*)
+## 8. Official Game Title — `Runebreak` *(Locked)*
 
-| # | Title | Occult Noir Fit & Pitch | Strengths |
-| :-: | :--- | :--- | :--- |
-| **1** | **`Brimstroke`** *(Provisional Lock)* | *Brimstone + Brushstroke* | Unbeatable **Occult Noir *Noita*** resonance: evokes sulfur alchemy, dark ink brushwork, cursed grimoires, and pixel painting in two razor-sharp syllables! |
-| **2** | **Hexbrush** | *Hex (occult curse) + Brush* | Punchy, arcade-clean 2-syllable alternative; immediately clear and memorable. |
-| **3** | **Nocturne Ink** | *Noir midnight + living ink/paint* | Dripping with moody detective-occult style (slightly less overtly chaotic/explosive than `Brimstroke`). |
-| **4** | **Wandspill** | *Wands + spilled potions/ink* | Best leans into *Noita* slapstick chemical disasters, slightly lighter tone than noir. |
-| **5** | **Pixomancer** | *Pixel + Pyromancer/Occultist* | Strong genre clarity, leans slightly brighter/retro-arcade than occult noir. |
-| **6** | **Spellpaint** *(Working Repo Name)* | *Literal & approachable* | Crystal clear, though far less evocative of the Occult Noir *Noita* mood. |
+- **Title:** **`Runebreak`** *(locked by operator, 2026-12-12; supersedes provisional `"Brimstroke"` across UI, docs, share prefixes `rbb2.`/`rbs2.`/`rbl1.`, `.runebreak`, `.rbreplay`, and production host `runebreak.fly.dev`).*
+- **Why it fits:** Captures both halves of the world in two electric syllables — **ancient Runes** + **breaking the limits of power** inside the Simulator (shattering arenas, breaking physics, wildly OP chain reactions).
+- **Repo Neutrality:** Working repository, Rust crate names, internal folder paths, and internal replay/chunk tags (`spSk`, `spLv`, `SPHO`) remain title-neutral `spellpaint`.
 
 ---
 
-## 9. Provisional Creative Locks (Autonomous Prototype Defaults)
+## 9. Locked Creative Decisions Summary
 
-Per the Operator's full creative autonomy mandate, all four strategic forks are **provisionally locked** to keep prototype velocity unblocked (easily revisit-able after hands-on playtesting!):
-
-1. **Provisional Title:** **`Brimstroke`** (Occult Noir *Noita* champion).
-2. **Default Quick-Play Format:** **1v1 Single-Wizard Duel (`120 HP`, 3–5 min)** — fastest browser rematch loop and cleanest signal for LLM QA duels (with 2v2 Squads & 3–6p FFA supported in Lobby).
-3. **Hex-Ooze Polymorph Flavor:** **1-Turn Cursed Toad** — grumpy ink-black occult swamp toad with glowing sulfur eyes; hits the exact *Noita* dark-comedy contrast while staying strictly fair in PvP.
-4. **Mid-Combat Element Painting:** **Dedicated Spell Modules** (`Material Brush`, `Material Trail`, `Painter's Bridge`) alongside blasts — preserves meaningful Spellbook identity and tactical Mana tradeoffs rather than giving every wizard an identical universal brush.
+1. **Title & Domain:** **`Runebreak`** (`runebreak.fly.dev`), Post-Civilization Runic Artifice & The Runic Simulator.
+2. **Identity & Loadout:** **Artificers** crafting **5+2 pure-cooldown Spellbooks** (5 Standard + 2 Ultimate + Swift) from ancient **Runes**, cast through **7 Paintable Crafted Items** (5 Regular + 2 Player-Anointed Legendary, forged on an Anvil with a Magic Hammer).
+3. **Balance Philosophy (Rule 12):** Wildly OP, chaotic party-game balance celebrating dramatic chain reactions and funny outcomes.
+4. **Lives & Modes:** **4 Lives + Pick-Anywhere Respawn** by default; **Uncapped Players** (32-seat relay ceiling) with S/M/L + custom map suggestions; **Turn-Based**, **Live Trial**, and **Simultaneous (`WeGo`)** play styles.
+5. **Polymorph & Combat Painting:** **1-Turn Cursed Toad** (`HexOoze`) and dedicated painting Runes (`Material Brush`, `Material Trail`, `Painter's Bridge`) preserving distinct Spellbook identities.
+6. **Soundtrack Model:** **`ACE Music V1 Flash`** (7 instrumental slots at `-18 LUFS`, warm synth-acoustic playful-mysterious Runic Artifice direction) paired with procedural SFX.

@@ -72,3 +72,12 @@ strip = true
 
 [profile.web.package.sim]
 overflow-checks = true
+
+# Native desktop release: `cargo build -p client --profile dist` (native-spec §7).
+[profile.dist]
+inherits = "release"
+lto = "thin"
+strip = true
+
+[profile.dist.package.sim]
+overflow-checks = true

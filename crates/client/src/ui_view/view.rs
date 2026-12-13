@@ -4547,23 +4547,52 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     let compact_body = compact && name == "body";
                     let wrap_row_body =
                         compact_body && matches!(modal.as_str(), "modal.pause" | "modal.settings");
+                    let settings_footer = name == "footer" && modal.as_str() == "modal.settings";
                     let mut sec = panel.spawn(Node {
+                        width: if settings_footer {
+                            Val::Percent(100.0)
+                        } else {
+                            Val::Auto
+                        },
                         flex_direction: if wrap_row_body {
                             FlexDirection::Row
                         } else {
                             dir
                         },
+                        align_items: if settings_footer {
+                            AlignItems::Center
+                        } else {
+                            AlignItems::Default
+                        },
                         row_gap: Val::Px(if compact { 4.0 } else { 8.0 }),
-                        column_gap: Val::Px(if compact { 5.0 } else { 8.0 }),
-                        flex_wrap: if compact_body && !wrap_row_body {
+                        column_gap: Val::Px(if settings_footer {
+                            if compact { 8.0 } else { 12.0 }
+                        } else if compact {
+                            5.0
+                        } else {
+                            8.0
+                        }),
+                        flex_wrap: if settings_footer || (compact_body && !wrap_row_body) {
                             FlexWrap::NoWrap
                         } else {
                             FlexWrap::Wrap
                         },
-                        justify_content: if name == "footer" {
+                        justify_content: if settings_footer {
+                            JustifyContent::SpaceBetween
+                        } else if name == "footer" {
                             JustifyContent::FlexEnd
                         } else {
                             JustifyContent::FlexStart
+                        },
+                        border: if settings_footer {
+                            UiRect::top(Val::Px(1.0))
+                        } else {
+                            UiRect::ZERO
+                        },
+                        padding: if settings_footer {
+                            UiRect::top(Val::Px(if compact { 4.0 } else { 8.0 }))
+                        } else {
+                            UiRect::ZERO
                         },
                         margin: if name == "footer" {
                             UiRect::top(Val::Px(if compact { 2.0 } else { 8.0 }))
@@ -4584,6 +4613,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         },
                         ..default()
                     });
+                    if settings_footer {
+                        sec.insert(BorderColor::all(t.ink_border));
+                    }
                     if compact_body {
                         sec.insert(ScrollClip);
                     }
@@ -5443,6 +5475,8 @@ fn button_like<'a>(
             if !shown_val.is_empty() {
                 let mut val_color = if ready_lobby {
                     if n.selected { t.acid } else { t.parchment }
+                } else if s == "btn.settings.touch_controls" {
+                    if n.selected { t.cyan } else { t.brass_bright }
                 } else {
                     seat_color.unwrap_or(t.ash)
                 };
@@ -6224,6 +6258,41 @@ fn readout<'a>(
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     let s = id.as_str();
+    if s == "readout.settings.credits" {
+        let compact = ctx.compact();
+        let mut e = p.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexStart,
+            justify_content: JustifyContent::Center,
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_width: Val::Px(0.0),
+            row_gap: Val::Px(if compact { 1.0 } else { 2.0 }),
+            padding: UiRect::right(Val::Px(6.0)),
+            ..default()
+        });
+        e.with_children(|c| {
+            c.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(if compact { 10.0 } else { 11.0 }),
+                TextColor(t.brass),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
+                },
+            ));
+            c.spawn((
+                Text::new(value_text(id, n)),
+                t.body_font_px(if compact { 10.5 } else { 12.0 }),
+                TextColor(t.ash),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Value,
+                },
+            ));
+        });
+        return e;
+    }
     let banner = s == "hud.banner.turn";
     let callout = s == "hud.toast.callout";
     let actionable = ui::walk::is_actionable(id, n.role);

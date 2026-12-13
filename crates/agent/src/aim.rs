@@ -17,12 +17,12 @@ pub const HUD_TICKS: u16 = 36;
 pub fn hud_arc(
     sim: &Sim,
     artificer: ArtificerId,
-    wand: u8,
+    slot: u8,
     aim: Angle,
     power: u8,
     out: &mut ShotPreview,
 ) -> Result<(), RejectReason> {
-    sim.preview_shot(artificer, wand, aim, power, HUD_TICKS, out)
+    sim.preview_shot(artificer, slot, aim, power, HUD_TICKS, out)
 }
 
 /// Where a previewed shot takes effect: its impact, unless it left the map.
@@ -56,27 +56,30 @@ pub struct ShotParams {
 
 impl ShotParams {
     /// `None` when the spell has no delivery module (the sim rejects such a cast as `BadSpell`).
-    pub fn of_spell(t: &Tables, wand: &[ModuleRef]) -> Option<ShotParams> {
+    pub fn of_spell(t: &Tables, spell: &[ModuleRef]) -> Option<ShotParams> {
         let (mut dmg_pct, mut grav_pct, mut copies) = (100u32, 100u32, 1u8);
-        let blast = wand
+        let blast = spell
             .iter()
             .filter_map(|r| t.modules.get(usize::from(r.module)))
             .filter_map(|m| m.stats.blast)
             .max_by_key(|&b| (t.blasts.get(usize::from(b)).map_or(0, |b| b.damage), b));
-        let blast_radius = sim::spell_blast_radius(t, wand);
-        for mref in wand {
+        let blast_radius = sim::spell_blast_radius(t, spell);
+        for mref in spell {
             let m = t.modules.get(usize::from(mref.module))?;
             for md in &m.mods {
                 match *md {
-                    StatMod::Copies(n) => copies = n.clamp(1, 3),
-                    StatMod::DamagePct(p) => dmg_pct = dmg_pct * u32::from(p) / 100,
-                    StatMod::GravityPct(p) => grav_pct = grav_pct * u32::from(p) / 100,
+                    StatMod::Copies(n) => copies = n.clamp(1, 5),
+                    StatMod::DamagePct(p) => dmg_pct = dmg_pct.saturating_mul(u32::from(p)) / 100,
+                    StatMod::GravityPct(p) => {
+                        grav_pct = grav_pct.saturating_mul(u32::from(p)) / 100
+                    }
                     _ => {}
                 }
             }
             if let ModuleKind::Delivery(kind) = m.kind {
                 let s = m.stats;
-                let pct = |v: u32, p: u32| u16::try_from(v * p / 100).unwrap_or(u16::MAX);
+                let pct =
+                    |v: u32, p: u32| u16::try_from(v.saturating_mul(p) / 100).unwrap_or(u16::MAX);
                 return Some(ShotParams {
                     module: mref.module,
                     kind,
