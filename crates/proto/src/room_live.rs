@@ -20,8 +20,14 @@ use crate::{
 /// Maximum bundles emitted in a single `RoomCore::tick(now)` call (bounds work on OS stalls:
 /// 60 bundles = 120 ticks = 2 s per pump).
 const MAX_BUNDLES_PER_TICK: usize = 60;
-/// Number of recent 120-tick hash buckets kept for quorum and late-dissenter checking.
+/// Number of recent agreed 120-tick canonical hashes kept for late-dissenter checking.
 const LIVE_HASH_BUCKETS_KEPT: usize = 8;
+/// Undecided hash votes are accepted only within the last 4 checkpoints (480 ticks) of
+/// `next_bundle_tick`, bounding active buckets to at most 4 checkpoints + `MAX_SEATS` ended votes
+/// (<= 10) with zero eviction.
+const LIVE_HASH_WINDOW_TICKS: u32 = LIVE_HASH_INTERVAL_TICKS * 4;
+/// Hard defensive cap on pending hash buckets (strictly above 4 checkpoints + 6 `ended` votes).
+const LIVE_HASH_BUCKETS_CAP: usize = 12;
 /// Maximum `Ctl::SeatJoined` entries carried by one `LogEntry::Bundle` (`SeatLeft` is never
 /// dropped, keeping worst-case bundle frames well below `MAX_MSG`).
 const MAX_JOINS_PER_BUNDLE: usize = MAX_SEATS as usize;
@@ -585,6 +591,16 @@ impl RoomCore {
                                 old.push(owner);
                             }
                         }
+                        // Check the room connection cap BEFORE mutating seat ownership or closing
+                        // superseded connections, so a refused post-handoff reconnect never leaves
+                        // a seat owned by a non-existent connection.
+                        let live_old = old
+                            .iter()
+                            .filter(|id| self.conn_index(**id).is_some())
+                            .count();
+                        if self.conns.len().saturating_sub(live_old) >= MAX_ROOM_CONNS {
+                            return refuse(out, ErrorCode::RoomFull);
+                        }
                         for s in &mut self.seats {
                             if s.token.as_ref() == Some(&tok) && !s.out {
                                 s.s.owner = Some(from);
@@ -597,9 +613,6 @@ impl RoomCore {
                                 self.cleanup_conn_snapshot_state(now, id, out);
                                 out.push(Out::Close(id));
                             }
-                        }
-                        if self.conns.len() >= MAX_ROOM_CONNS {
-                            return refuse(out, ErrorCode::RoomFull);
                         }
                         conn.token = Some(tok);
                     } else if open_session {
@@ -985,6 +998,17 @@ impl RoomCore {
             }
             return;
         }
+        // Bound the pending key space instead of evicting: accept undecided votes ONLY strictly
+        // newer than the newest agreed checkpoint and within 4 checkpoints (480 ticks) of
+        // `next_bundle_tick`. At most 4 checkpoint buckets + `MAX_SEATS` (6) off-checkpoint `ended`
+        // buckets can ever exist (<= 10 < `LIVE_HASH_BUCKETS_CAP`), so colluding voters can never
+        // displace honest checkpoint votes.
+        let newest_agreed = l.canon_hashes.keys().next_back().copied().unwrap_or(0);
+        let min_tick = newest_agreed.max(l.next_bundle_tick.saturating_sub(LIVE_HASH_WINDOW_TICKS));
+        l.hash_buckets.retain(|&tk, _| tk > min_tick);
+        if lh.tick <= min_tick {
+            return;
+        }
         match voter {
             None => {
                 // Non-voters NEVER create hash buckets (`hub-spec.md` §5.2): they are only
@@ -1008,29 +1032,9 @@ impl RoomCore {
                     return;
                 }
                 if !l.hash_buckets.contains_key(&lh.tick)
-                    && l.hash_buckets.len() >= LIVE_HASH_BUCKETS_KEPT
+                    && l.hash_buckets.len() >= LIVE_HASH_BUCKETS_CAP
                 {
-                    // Evict so a single-vote minority cannot displace a multi-vote or newer
-                    // pending checkpoint: evict fewest-votes first, non-checkpoints before
-                    // checkpoints, oldest tick first. Never evict a multi-vote bucket unless
-                    // inserting a strictly newer regular checkpoint.
-                    let victim = l
-                        .hash_buckets
-                        .iter()
-                        .min_by_key(|&(&tk, b)| {
-                            (
-                                b.votes.len(),
-                                tk.is_multiple_of(LIVE_HASH_INTERVAL_TICKS),
-                                tk,
-                            )
-                        })
-                        .map(|(&tk, b)| (tk, b.votes.len()));
-                    match victim {
-                        Some((vk, vlen)) if vlen <= 1 || (is_checkpoint && vk < lh.tick) => {
-                            l.hash_buckets.remove(&vk);
-                        }
-                        _ => return,
-                    }
+                    return;
                 }
                 let bucket = l.hash_buckets.entry(lh.tick).or_default();
                 if bucket.votes.iter().any(|(tok, _, _)| *tok == v) {
@@ -1123,7 +1127,7 @@ impl RoomCore {
         let (canon_hash, ended) = best;
         let active_donor_for_tick = if let Phase::Live(l) = &mut self.phase {
             l.pending_split_restart = false;
-            l.hash_buckets.remove(&tick);
+            l.hash_buckets.retain(|&tk, _| tk > tick);
             l.canon_hashes.insert(tick, canon_hash);
             while l.canon_hashes.len() > LIVE_HASH_BUCKETS_KEPT {
                 l.canon_hashes.pop_first();
@@ -1831,21 +1835,28 @@ impl RoomCore {
             failed.push(act.donor);
         }
         let mut recipients = act.recipients;
-        if let Phase::Live(l) = &mut self.phase {
+        let is_reject = from_reject || act.from_reject;
+        // On a reject failover, never merge innocent waiting joiners into the rejecter's
+        // failed-donor batch; serve them in a fresh non-reject transfer once the rejecter settles.
+        if !is_reject && let Phase::Live(l) = &mut self.phase {
             for c in l.waiting_snapshot.drain(..) {
                 if !recipients.contains(&c) {
                     recipients.push(c);
                 }
             }
         }
-        self.start_snapshot_transfer(
-            now,
-            recipients,
-            failed,
-            true,
-            from_reject || act.from_reject,
-            out,
-        );
+        self.start_snapshot_transfer(now, recipients, failed, true, is_reject, out);
+        if is_reject {
+            let waiting = match &mut self.phase {
+                Phase::Live(l) if l.active_snapshot.is_none() && !l.waiting_snapshot.is_empty() => {
+                    Some(std::mem::take(&mut l.waiting_snapshot))
+                }
+                _ => None,
+            };
+            if let Some(innocent) = waiting {
+                self.start_snapshot_transfer(now, innocent, Vec::new(), true, false, out);
+            }
+        }
     }
 
     fn tick_snapshot_transfers(&mut self, now: u64, out: &mut Vec<Out>) {

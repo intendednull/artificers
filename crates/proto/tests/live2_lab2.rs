@@ -1542,3 +1542,224 @@ fn ejected_desynced_conn_is_never_picked_as_snapshot_donor() {
         "ejected desynced connection must NEVER be selected as a snapshot donor"
     );
 }
+
+/// Regression (R1): Two colluding seated voters cannot displace honest votes for the current
+/// checkpoint by filling old checkpoint buckets — pending hash keys are strictly bounded to the
+/// last 4 checkpoints (480 ticks) and strictly newer than the newest agreed checkpoint.
+#[test]
+fn two_colluding_voters_cannot_evict_honest_checkpoint_votes() {
+    for attack in [false, true] {
+        let mut room = empty_open_room();
+        let honest = [ConnId(1), ConnId(2), ConnId(3), ConnId(4)];
+        let bad = [ConnId(5), ConnId(6)];
+        let spec = ConnId(9);
+        for (i, c) in honest.iter().chain(bad.iter()).enumerate() {
+            let _ = room.handle(
+                0,
+                *c,
+                hello("P", Role::Player, None, None),
+                [i as u8 + 1; 16],
+            );
+            let _ = enter_seat_req(&mut room, 5 + i as u64, *c, i as u8);
+            let _ = room.tick(40 + 40 * i as u64);
+        }
+        let _ = room.handle(300, spec, hello("S", Role::Spectator, None, None), [9; 16]);
+        // Run to tick ~2400 (40 s) with nobody voting, so old checkpoints have no agreed hash.
+        let mut now = 300u64;
+        while now < 40_100 {
+            now += 500;
+            let _ = room.tick(now);
+        }
+        let RoomPhase::Live { tick, .. } = room.phase() else {
+            panic!("expected live phase");
+        };
+        let c = (tick / LIVE_HASH_INTERVAL_TICKS) * LIVE_HASH_INTERVAL_TICKS;
+        let mut all = Vec::new();
+        let vote = |room: &mut RoomCore, conn: ConnId, tick: u32, hash: u64, all: &mut Vec<Out>| {
+            all.extend(room.handle(
+                now,
+                conn,
+                ClientMsg::LiveHash(LiveHash {
+                    tick,
+                    hash,
+                    ended: false,
+                }),
+                [0; 16],
+            ));
+        };
+        if attack {
+            for k in 1..=7u32 {
+                for b in bad {
+                    vote(&mut room, b, LIVE_HASH_INTERVAL_TICKS * k, 7, &mut all);
+                }
+            }
+        }
+        let w = LIVE_HASH_INTERVAL_TICKS * 8;
+        for h in honest {
+            vote(&mut room, h, c, 42, &mut all);
+            if attack {
+                vote(&mut room, bad[0], w, 7, &mut all);
+            }
+        }
+        // A spectator with a wrong hash for `c` is ejected ONLY if the room agreed on a hash.
+        vote(&mut room, spec, c, 43, &mut all);
+        let agreed = all
+            .iter()
+            .any(|o| matches!(o, Out::Send(x, ServerMsg::Desync { .. }) if *x == spec));
+        assert!(
+            agreed,
+            "attack={attack}: checkpoint {c} (room tick {tick}) must reach an agreed hash"
+        );
+    }
+}
+
+/// Regression (R2): An innocent joiner waiting in `waiting_snapshot` while another joiner rejects
+/// is NEVER merged into the rejecter's failed-donor batch or closed with it; only the rejecter is
+/// closed and a fresh donor request is issued for the innocent waiting joiner.
+#[test]
+fn reject_failover_closes_only_rejecter_and_serves_innocent_waiting_joiner() {
+    let mut room = empty_open_room();
+    let d = ConnId(1);
+    let _ = room.handle(0, d, hello("Host", Role::Player, None, None), [1; 16]);
+    let _ = enter_seat_req(&mut room, 5, d, 0);
+    let mut now = 0u64;
+    while now < 40_000 {
+        now += 500;
+        let _ = room.tick(now);
+    }
+    let a = ConnId(10);
+    let j = ConnId(11);
+    let o = room.handle(now, a, hello("A", Role::Spectator, None, None), [9; 16]);
+    let (tid, t) = o
+        .iter()
+        .find_map(|x| match x {
+            Out::Send(_, ServerMsg::SnapshotWanted { transfer_id, tick }) => {
+                Some((*transfer_id, *tick))
+            }
+            _ => None,
+        })
+        .expect("wanted");
+    // Run past target tick; donor begins streaming (1 of 2 chunks sent).
+    while now < 43_000 {
+        now += 100;
+        let _ = room.tick(now);
+    }
+    let _ = room.handle(
+        now,
+        d,
+        ClientMsg::SnapshotBegin {
+            transfer_id: tid,
+            tick: t,
+            total_len: 100,
+            hash: BlobHash(1),
+        },
+        [0; 16],
+    );
+    let _ = room.handle(
+        now,
+        d,
+        ClientMsg::SnapshotChunk {
+            transfer_id: tid,
+            offset: 0,
+            bytes: vec![1; 50],
+        },
+        [0; 16],
+    );
+    // Innocent player arrives mid-stream and waits for the next transfer.
+    let oj = room.handle(now + 1, j, hello("J", Role::Player, None, None), [8; 16]);
+    assert!(oj.iter().any(|x| matches!(
+        x,
+        Out::Send(c, ServerMsg::SnapshotPending { .. }) if *c == j
+    )));
+    // Spectator rejects -> ONLY connection 10 (the rejecter) is closed, and a fresh donor request
+    // is immediately issued to `d` for innocent waiting joiner 11!
+    let r = room.handle(
+        now + 2,
+        a,
+        ClientMsg::SnapshotReject { transfer_id: tid },
+        [0; 16],
+    );
+    let closed: Vec<u16> = r
+        .iter()
+        .filter_map(|x| match x {
+            Out::Close(c) => Some(c.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(closed, vec![10], "only the rejecter must be closed");
+    assert!(
+        r.iter()
+            .any(|x| matches!(x, Out::Send(c, ServerMsg::SnapshotWanted { .. }) if *c == d)),
+        "innocent waiting joiner must get a fresh SnapshotWanted to honest donor"
+    );
+    assert!(
+        r.iter()
+            .any(|x| matches!(x, Out::Send(c, ServerMsg::SnapshotPending { .. }) if *c == j)),
+        "innocent waiting joiner must receive fresh SnapshotPending"
+    );
+    assert!(matches!(room.phase(), RoomPhase::Live { epoch: 1, .. }));
+}
+
+/// Regression (L1): A known-token reconnect rejected by `MAX_ROOM_CONNS` (e.g. post-handoff when
+/// other connections filled the room first) must NOT mutate `seat.owner` to the refused conn.
+#[test]
+fn known_token_reconnect_refused_by_conn_cap_leaves_seat_owner_unchanged() {
+    let mut cfg = RoomConfig::new(code(), RoomKind::Relay);
+    cfg.leave_grace_ms = 600_000;
+    cfg.away_grace_ms = 600_000;
+    let level_bytes = vec![1u8; 16];
+    let level = BlobHash::of(&level_bytes);
+    let start = MatchStart {
+        seed: 5,
+        config: sandbox_cfg(),
+        level,
+        seats: vec![],
+    };
+    let mut room = RoomCore::new_open_session(cfg.clone(), start, vec![(level, level_bytes)], 0);
+    let orig = ConnId(1);
+    let _ = room.handle(0, orig, hello("Orig", Role::Player, None, None), [1; 16]);
+    let _ = enter_seat_req(&mut room, 5, orig, 0);
+    assert_eq!(room.lobby().seats[0].owner, Some(orig));
+
+    // Export -> import leaves seat 0 unowned with token `[1; 16]`.
+    let exported = room.export(50);
+    let mut imported = RoomCore::import(cfg, &exported, 100).expect("import");
+    assert_eq!(imported.lobby().seats[0].owner, None);
+
+    // Fill all MAX_ROOM_CONNS (6 + 8 = 14) slots with fresh open-session connections.
+    for k in 0..14u16 {
+        let c = ConnId(100 + k);
+        let o = imported.handle(
+            110,
+            c,
+            hello("Filler", Role::Player, None, None),
+            [50 + k as u8; 16],
+        );
+        assert!(
+            o.iter()
+                .any(|x| matches!(x, Out::Send(to, ServerMsg::Welcome { .. }) if *to == c))
+        );
+    }
+
+    // Known-token reconnect for seat 0 is refused with RoomFull -> seat 0 owner MUST remain None!
+    let refused = ConnId(500);
+    let outs = imported.handle(
+        120,
+        refused,
+        hello("Orig", Role::Player, Some(proto::SeatToken([1; 16])), None),
+        [99; 16],
+    );
+    assert!(outs.iter().any(|x| matches!(
+        x,
+        Out::Send(c, ServerMsg::Error { code: ErrorCode::RoomFull }) if *c == refused
+    )));
+    assert!(
+        outs.iter()
+            .any(|x| matches!(x, Out::Close(c) if *c == refused))
+    );
+    assert_eq!(
+        imported.lobby().seats[0].owner,
+        None,
+        "refused known-token reconnect must never leave seat owned by a closed conn"
+    );
+}
