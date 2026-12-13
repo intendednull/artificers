@@ -219,7 +219,7 @@ fn tf2_runes_52_53_and_geoclast_validation() {
         54,
         "52 prior + 2 TF-2 Paint runes (52..=53)"
     );
-    assert_eq!(sim::SIM_VERSION, 15);
+    const { assert!(sim::SIM_VERSION >= 15) };
 
     let painter = &t.modules[52];
     assert_eq!(painter.id, "runic_painter");

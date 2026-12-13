@@ -43,7 +43,7 @@ const DIRECT_CAP: u16 = 45;
 /// Direct-hit soft cap per cast for Ultimate slots (`5..=6`), split across copies (`artificer-spec.md` §2).
 const ULTIMATE_DIRECT_CAP: u16 = 65;
 /// Maximum copies per cast (`artificer-spec.md` §2).
-const MAX_COPIES: u8 = 5;
+pub(super) const MAX_COPIES: u8 = 5;
 /// Launch power of a cast fired by a trigger, percent of its module speed.
 const TRIGGER_POWER: u8 = 60;
 /// Airburst fires at the apex or after this many ticks of flight (CD §3.3: 1.2 s).
@@ -69,17 +69,17 @@ const ARC_CHAIN_HOPS: usize = 2;
 /// Homing Drift steering, Fx/tick² ("gently curves"; Juice-2: 40 → 64 for snappier projectiles).
 const HOMING_ACCEL: Fx = 64;
 /// Cells a spark bolt may set alight in flight, and around its impact (Juice-2: 3 → 6).
-const SPARKS: u8 = 6;
+pub(super) const SPARKS: u8 = 6;
 /// Material Trail: thick blob droplets every `TRAIL_CADENCE` ticks, bounded to `TRAIL_MAX` blobs.
 const TRAIL_CADENCE: u16 = 2;
-const TRAIL_MAX: u16 = 48;
+pub(super) const TRAIL_MAX: u16 = 48;
 /// Spawn grace: no Material Trail cell, and no spark-bolt impact sparks, within this many px
 /// (Chebyshev) of the caster's hitbox, so fire, acid or ice laid at launch cannot spread or fall
 /// back into the caster.
 const TRAIL_GRACE_PX: i32 = 14;
 /// Material Brush: stream length in ticks (CD §3.3: 0.7 s), start distance from the caster's
 /// centre in px. The stream is two cells thick, so its line is `cells / 2` px long.
-const BRUSH_TICKS: u8 = 42;
+pub(super) const BRUSH_TICKS: u8 = 42;
 const BRUSH_START: i32 = 22;
 /// Tunnel Drill fallbacks when module stats omit `width` / `power`, and max scaled width (§4.2).
 const DRILL_WIDTH: u16 = 14;
@@ -90,14 +90,14 @@ const BRIDGE_START: i32 = 8;
 /// Construct caps & Pillar growth tuning (`terrain-flux-spec.md` §4.1; TF-Sim-v15 overdrive).
 const BOULDER_RADIUS_CAP: u16 = 36;
 const DOME_RADIUS_CAP: u16 = 48;
-const PILLAR_WIDTH_CAP: u16 = 48;
-const PILLAR_HEIGHT_CAP: u16 = 180;
+pub(super) const PILLAR_WIDTH_CAP: u16 = 48;
+pub(super) const PILLAR_HEIGHT_CAP: u16 = 180;
 const PILLAR_ROOT_PX: i32 = 16;
 const PILLAR_RISE_PX: i32 = 6;
 /// `Behaviour::Burrow` straight tunnel speed (4 px/tick) and caps (`terrain-flux-spec.md` §4.3).
 const BURROW_SPEED: Fx = 4 * 256;
-const BURROW_DIST_CAP: u16 = 260;
-const BURROW_WIDTH_CAP: u16 = 24;
+pub(super) const BURROW_DIST_CAP: u16 = 260;
+pub(super) const BURROW_WIDTH_CAP: u16 = 24;
 /// `DeliveryKind::Fault` fissure caps (`terrain-flux-spec.md` §4.4).
 const FAULT_RANGE_CAP: u16 = 200;
 const FAULT_WIDTH_CAP: u16 = 36;
@@ -108,9 +108,9 @@ const CRYO_RADIUS: u16 = 10;
 /// Flask and brush cells spread at most this far from their point (Chebyshev rings; TF-Sim-v15: 22 → 28 for 640-cell deluges).
 const RELEASE_RADIUS: i32 = 28;
 /// OnBounce fires the payload on at most this many bounces per body (`artificer-spec.md` §14.2).
-const ON_BOUNCE_MAX: u8 = 3;
+pub(super) const ON_BOUNCE_MAX: u8 = 3;
 /// Maximum PhaseStep shift distance in px (caps stacked PhaseStep modifiers).
-const PHASE_STEP_MAX: u16 = 128;
+pub(super) const PHASE_STEP_MAX: u16 = 128;
 /// Boomerang constant pull back along the launch direction, Fx/tick².
 const BOOMERANG_ACCEL: Fx = 64;
 /// Default and maximum disc radii for `DeliveryKind::Transmute`, in cells
@@ -120,12 +120,12 @@ const TRANSMUTE_RADIUS_CAP: u16 = 42;
 const TRANSMUTE_ULT_RADIUS_CAP: u16 = 40;
 /// ShedEcho drop cadence in ticks and maximum echoes dropped per middle-copy body.
 const SHED_INTERVAL: u16 = 15;
-const SHED_ECHO_MAX: u8 = 3;
+pub(super) const SHED_ECHO_MAX: u8 = 3;
 /// Caps on Vortex pull radius (px) and acceleration strength (Fx/tick²).
-const VORTEX_MAX_RADIUS: u16 = 160;
-const VORTEX_MAX_STRENGTH: u16 = 256;
+pub(super) const VORTEX_MAX_RADIUS: u16 = 160;
+pub(super) const VORTEX_MAX_STRENGTH: u16 = 256;
 /// Low-gravity / upward-accelerating bodies still rising above this y-coordinate cull cleanly.
-const SKY_CULL_Y: i32 = -128;
+pub(super) const SKY_CULL_Y: i32 = -128;
 /// rng salt for spell cell writes.
 const SALT_SPELL: u64 = 0x5350_454C_4C00_0000;
 
@@ -599,7 +599,7 @@ impl Sim {
     }
 
     /// The compiled cast `stage` of a spell slot `0..=6`, or `None` past its last trigger.
-    fn node_of(&self, book: u8, slot: u8, stage: u8) -> Option<Node> {
+    pub(super) fn node_of(&self, book: u8, slot: u8, stage: u8) -> Option<Node> {
         let b = self.book(book)?;
         let (spell, ultimate) = b.slot(slot)?;
         compile(&self.tables, &spell.0, ultimate)?
@@ -671,6 +671,12 @@ impl Sim {
 
     fn push_body(&mut self, mut b: Body, out: &mut Vec<SimEvent>) -> bool {
         if self.state.bodies.len() >= MAX_BODIES {
+            return false;
+        }
+        if self.state.live.is_some()
+            && b.book != NO_SEAT
+            && self.seat_live_bodies(b.book) >= self.seat_body_cap()
+        {
             return false;
         }
         b.id = self.state.next_body;
@@ -2014,7 +2020,7 @@ impl Sim {
 
         // 3. Grow bottom-up from `cur_y_i` to `actual_top`, stopping each x-column on Solid.
         if actual_top <= cur_y_i {
-            for c in 0..w_i {
+            for c in 0..w_i.min(64) {
                 let bit = 1u64 << (c as u32);
                 if (blocked & bit) != 0 {
                     continue;
@@ -2150,10 +2156,12 @@ impl Sim {
         if !armed {
             return true;
         }
-        let r = i32::from(b.node.range.max(1));
+        let r = i64::from(b.node.range.max(1));
         let victim = self.state.artificers.iter().position(|w| {
             let c = w.centre();
-            w.standing() && (c.x - x).pow(2) + (c.y - y).pow(2) <= r * r
+            let dx = i64::from(c.x) - i64::from(x);
+            let dy = i64::from(c.y) - i64::from(y);
+            w.standing() && dx * dx + dy * dy <= r * r
         });
         let Some(wi) = victim else {
             return true;

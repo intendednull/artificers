@@ -158,7 +158,7 @@ fn run(
     for _ in 0..max {
         let i = match sim.needs() {
             Needs::Input(_) => input(sim),
-            Needs::Nothing => TickInput::default(),
+            Needs::Nothing | Needs::All => TickInput::default(),
             Needs::Finished(_) => break,
         };
         let mut out = Vec::new();

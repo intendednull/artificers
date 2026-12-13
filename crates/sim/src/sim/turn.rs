@@ -20,7 +20,7 @@ use crate::{
 /// Emergency hover burst on entering `Retreat` (CD §1.3: +30 units).
 const RETREAT_HOVER: u16 = 3_000;
 /// Artificers a sandbox may hold, dummies included.
-const SANDBOX_MAX_ARTIFICERS: usize = 16;
+pub(super) const SANDBOX_MAX_ARTIFICERS: usize = 16;
 const PAINT_MAX_RADIUS: u8 = 16;
 /// rng stream.
 const STREAM_WIND: u8 = 0x57;
@@ -95,9 +95,17 @@ impl Sim {
         teams.dedup();
         let mut t = TurnState::sandbox();
         t.teams_at_start = u8::try_from(teams.len()).unwrap_or(u8::MAX);
+        if self.state.config.mode == MatchMode::Live {
+            self.state.turn = t;
+            self.start_live(super::live::LiveKind::LiveTrial);
+            return;
+        }
         if self.state.config.mode == MatchMode::Sandbox {
             t.active_artificer = self.state.artificers.first().map_or(NONE, |w| w.id);
             self.state.turn = t;
+            if self.state.seats > 1 {
+                self.start_live(super::live::LiveKind::OpenSandbox);
+            }
             return;
         }
         // Q4-1: heavy spells (base cooldown >= 3, which includes every Ultimate) start on cd 1
@@ -129,6 +137,9 @@ impl Sim {
         let t = &self.state.turn;
         if let Some(o) = t.outcome {
             return Needs::Finished(o);
+        }
+        if self.state.live.is_some() {
+            return Needs::All;
         }
         match t.phase {
             TurnPhase::Sandbox => Needs::Input(SeatId(0)),
@@ -280,7 +291,7 @@ impl Sim {
     }
 
     /// Wind shift for a new round (CD §1.3: smooth steps, bounded by the preset).
-    fn draw_wind(&mut self, out: &mut Vec<SimEvent>) {
+    pub(super) fn draw_wind(&mut self, out: &mut Vec<SimEvent>) {
         let (step, cap) = match self.state.config.wind {
             WindPreset::Calm => (10, 30),
             WindPreset::Gusty => (25, 100),
@@ -371,7 +382,7 @@ impl Sim {
     }
 
     /// Artificers at 0 HP are knocked out (the death spectacle; the tombstone prop is A3).
-    fn resolve_deaths(&mut self, out: &mut Vec<SimEvent>) {
+    pub(super) fn resolve_deaths(&mut self, out: &mut Vec<SimEvent>) {
         for w in &mut self.state.artificers {
             if w.alive && w.hp == 0 {
                 w.alive = false;
@@ -383,7 +394,7 @@ impl Sim {
         }
     }
 
-    fn clear_removed_seats(&mut self) {
+    pub(super) fn clear_removed_seats(&mut self) {
         let removed = self.state.turn.removed;
         for w in &mut self.state.artificers {
             if w.alive && w.seat != NO_SEAT && removed & (1 << (w.seat & 7)) != 0 {
@@ -450,7 +461,7 @@ impl Sim {
         })
     }
 
-    fn win_check(&mut self, out: &mut Vec<SimEvent>) -> bool {
+    pub(super) fn win_check(&mut self, out: &mut Vec<SimEvent>) -> bool {
         let mut teams: Vec<u8> = self
             .state
             .artificers
@@ -729,7 +740,7 @@ impl Sim {
         Ok(())
     }
 
-    fn sandbox_op(&mut self, op: SandboxOp) -> Result<(), RejectReason> {
+    pub(super) fn sandbox_op(&mut self, op: SandboxOp) -> Result<(), RejectReason> {
         let (w, h) = (self.state.w, self.state.h);
         match op {
             SandboxOp::Paint { x, y, mat, radius } => {
@@ -800,8 +811,12 @@ impl Sim {
         }
     }
 
-    /// `Sim::remove_seat` (tech §4.3): legal at any tick.
+    /// `Sim::remove_seat` (tech §4.3, `hub-spec.md` §5.3): legal at any tick.
     pub(super) fn remove_seat_now(&mut self, seat: SeatId) {
+        if self.is_open_sandbox() {
+            self.remove_seat_open_sandbox(seat);
+            return;
+        }
         if seat.0 >= self.state.seats {
             return;
         }

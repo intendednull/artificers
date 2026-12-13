@@ -457,7 +457,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
         let next_seat = match needs {
             Needs::Input(seat) => Some(seat),
             Needs::Finished(_) => None,
-            Needs::Nothing => return None,
+            Needs::Nothing | Needs::All => return None,
         };
         self.pending_hash.take().map(|(turn, tick, hash)| TurnHash {
             turn,
@@ -487,6 +487,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
                 DriverStep::Read
             }
             Needs::Finished(_) => DriverStep::Blocked,
+            Needs::All => DriverStep::Blocked,
             Needs::Nothing => {
                 self.frames = None;
                 self.tick(TickInput::default(), scratch, out);

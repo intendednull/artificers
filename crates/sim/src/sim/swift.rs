@@ -100,7 +100,7 @@ impl Sim {
 
     /// Blink Step: warp the hitbox centre up to `range × power %` px along `dir`, if the line
     /// there is open and the hitbox fits (backing off up to 8 px); otherwise fizzle.
-    fn blink(&mut self, wi: usize, dir: (i32, i32), range: u16, power: u8) {
+    pub(super) fn blink(&mut self, wi: usize, dir: (i32, i32), range: u16, power: u8) {
         let w = self.state.artificers[wi];
         let c = w.centre();
         let dist = (i32::from(range) * i32::from(power) / 100).max(8);
@@ -129,7 +129,13 @@ impl Sim {
     /// Painter's Bridge: a hole-free `range × 5` plank of the utility's material along `dir`,
     /// starting just past the hitbox (`terrain-flux-spec.md` §2). Uses the unified `Fill` stamp
     /// helper (INV-6 2 px guard + `keep_out`).
-    fn bridge(&mut self, wi: usize, dir: (i32, i32), u: &UtilityProps, out: &mut Vec<SimEvent>) {
+    pub(super) fn bridge(
+        &mut self,
+        wi: usize,
+        dir: (i32, i32),
+        u: &UtilityProps,
+        out: &mut Vec<SimEvent>,
+    ) {
         let Some(mat) = u.material.filter(|m| self.tables.mat(*m).is_some()) else {
             return;
         };
@@ -156,7 +162,7 @@ impl Sim {
     }
 
     /// Vine Grapple: a line up to `range` px; on terrain, reel straight in (v1, CD §3.3).
-    fn grapple(&mut self, wi: usize, dir: (i32, i32), range: u16) {
+    pub(super) fn grapple(&mut self, wi: usize, dir: (i32, i32), range: u16) {
         let c = self.state.artificers[wi].centre();
         let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
         let mut last = (c.x, c.y);
@@ -194,7 +200,7 @@ impl Sim {
 
     /// Gust Wave: a 60° cone of `range` px that shoves artificers and bodies, clears gases, fans
     /// flames downwind and pushes liquid along (CD §3.3).
-    fn gust(&mut self, wi: usize, dir: (i32, i32), range: u16) {
+    pub(super) fn gust(&mut self, wi: usize, dir: (i32, i32), range: u16) {
         let me = self.state.artificers[wi];
         let c = me.centre();
         let c = (c.x, c.y);
@@ -280,7 +286,7 @@ impl Sim {
 
     /// Cleanse Splash: `cells` Water (the material that stains Wet) over the caster, which
     /// washes off Burning, Oiled, Corroding and Slimed and leaves it briefly Wet (CD §3.3).
-    fn cleanse(&mut self, wi: usize, cells: u16, out: &mut Vec<SimEvent>) {
+    pub(super) fn cleanse(&mut self, wi: usize, cells: u16, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         let water = t
             .materials

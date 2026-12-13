@@ -14,6 +14,9 @@ pub enum Needs {
     Nothing,
     /// The match is over. Further ticks are no-ops.
     Finished(Outcome),
+    /// Real-time multi-seat tick (`Live Trial` / open `Sandbox`): every active seat supplies an
+    /// input to [`crate::Sim::tick_multi`] (`live-and-wego-spec.md` §1).
+    All,
 }
 
 /// How a match ended.
@@ -32,7 +35,7 @@ pub enum TurnPhase {
     Retreat,
     Chaos,
     TurnResolve,
-    /// `MatchMode::Sandbox` only.
+    /// `MatchMode::Sandbox` and `MatchMode::Live` (untimed, no turn phases).
     Sandbox,
 }
 
@@ -89,6 +92,10 @@ pub enum RejectReason {
     NotSandbox,
     /// A sandbox tool with an out-of-range position, material or artificer.
     BadTarget,
+    /// The seat already owns its maximum share of live bodies in Live / open Sandbox (`live-and-wego-spec.md` §2.3).
+    BodyCap,
+    /// No valid respawn spot within snap range (`lives-spec.md` §3).
+    BadRespawn,
 }
 
 /// What cell rule a [`SimEvent::Stamp`] applied (terrain-flux-spec §2, §8).
@@ -200,6 +207,12 @@ pub enum SimEvent {
     },
     MatchEnded {
         outcome: Outcome,
+    },
+    /// An artificer spawned or respawned (`lives-spec.md` §1, `hub-spec.md` §5.3).
+    Respawned {
+        artificer: ArtificerId,
+        at: Px,
+        fallback: bool,
     },
 }
 

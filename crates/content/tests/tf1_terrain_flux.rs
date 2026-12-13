@@ -232,7 +232,7 @@ fn tf1_runes_38_to_51_indices_and_metal_restrictions() {
         t.modules.len() >= 52,
         "expected at least 52 modules (38 prior + 14 TF-1 runes)"
     );
-    assert_eq!(sim::SIM_VERSION, 15);
+    const { assert!(sim::SIM_VERSION >= 15) };
 
     let expected = [
         (

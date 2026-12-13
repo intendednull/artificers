@@ -408,6 +408,28 @@ impl Sim {
         }
     }
 
+    /// Moves every living artificer one tick using per-seat movement `intents` (Live / open Sandbox).
+    pub(super) fn step_artificers_multi(
+        &mut self,
+        intents: &[u8; super::MAX_SEATS],
+        out: &mut Vec<SimEvent>,
+    ) {
+        let t = self.tables.clone();
+        for i in 0..self.state.artificers.len() {
+            let mut w = self.state.artificers[i];
+            if !w.alive {
+                continue;
+            }
+            let my_intent = if w.hp > 0 && usize::from(w.seat) < super::MAX_SEATS {
+                intents[usize::from(w.seat)]
+            } else {
+                0
+            };
+            self.step_artificer(&t, &mut w, my_intent, false, out);
+            self.state.artificers[i] = w;
+        }
+    }
+
     fn step_artificer(
         &mut self,
         t: &Tables,
@@ -619,7 +641,7 @@ impl Sim {
 
         // Footsteps.
         if grounded && now_grounded && dir != 0 && walked > 0 {
-            w.stride += walked;
+            w.stride = w.stride.saturating_add(walked);
             if w.stride >= FOOTSTEP_PX {
                 w.stride %= FOOTSTEP_PX;
                 out.push(SimEvent::Footstep {
@@ -751,8 +773,9 @@ impl Sim {
             }
             let mut rates = [0u8; STATUS_KINDS];
             // A capped material whose per-turn cap is spent counts as rate 0, so the best
-            // remaining hazard applies (P3c). A sandbox has no turns, so no cap there.
-            let capped = self.state.turn.phase != TurnPhase::Sandbox;
+            // remaining hazard applies (P3c). Solo sandbox has no turns/windows; Live and open
+            // Sandbox reset the cap every 120 ticks (`live-and-wego-spec.md` §2.2).
+            let capped = self.state.turn.phase != TurnPhase::Sandbox || self.state.live.is_some();
             let spent = w.capped_contact;
             let rate = |cd: crate::tables::ContactDamage| match cd.turn_cap {
                 Some(c) if capped && spent >= c => 0,

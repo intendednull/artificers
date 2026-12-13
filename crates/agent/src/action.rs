@@ -732,6 +732,8 @@ pub fn reject_text(r: RejectReason) -> String {
         RejectReason::CannotCast => "cannot cast now".into(),
         RejectReason::NotSandbox => "sandbox tools only work in the Alchemy Lab".into(),
         RejectReason::BadTarget => "bad target".into(),
+        RejectReason::BodyCap => "too many active projectiles for this seat".into(),
+        RejectReason::BadRespawn => "invalid respawn position".into(),
     }
 }
 

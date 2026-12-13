@@ -454,7 +454,8 @@ impl EventLog {
             | SimEvent::StainChanged { .. }
             | SimEvent::Footstep { .. }
             | SimEvent::Landed { .. }
-            | SimEvent::Stamp { .. } => {}
+            | SimEvent::Stamp { .. }
+            | SimEvent::Respawned { .. } => {}
         }
     }
 }

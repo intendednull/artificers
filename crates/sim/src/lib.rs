@@ -51,7 +51,8 @@ pub use input::{
     TickInput, buttons,
 };
 pub use sim::{
-    CellViolation, DirtyRect, PlannedStroke, Sim, fixture, plan_stroke, spell_blast_radius,
+    CellViolation, DirtyRect, LIVE_CELL_BUDGET, PlannedStroke, RespawnSpot, Sim, fixture,
+    plan_stroke, spell_blast_radius,
 };
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost,
@@ -69,7 +70,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 15;
+pub const SIM_VERSION: u32 = 16;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

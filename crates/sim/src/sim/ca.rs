@@ -506,7 +506,54 @@ impl Sim {
             *sp = Span::EMPTY;
         }
         self.stats.awake_chunks = self.cur.iter().filter(|s| !s.is_empty()).count() as u16;
+        self.ca_scan(t);
+    }
 
+    /// Budgeted automaton step for Live Trial / open Sandbox (`live-and-wego-spec.md` §2.3):
+    /// selects awake chunks in deterministic rotating order from `cursor` until at most `budget`
+    /// awake cells are scheduled, leaves remaining awake spans in `state.awake` for later ticks,
+    /// and scans only the selected chunks so `MOVED` is never left set (INV-4).
+    pub(super) fn ca_step_budgeted(&mut self, cursor: u16, budget: u32) -> u16 {
+        let tables = self.tables.clone();
+        let t = &*tables;
+        let total_chunks = self.state.awake.len();
+        if total_chunks == 0 {
+            return 0;
+        }
+        self.cur.clear();
+        self.cur.resize(total_chunks, Span::EMPTY);
+
+        let start = usize::from(cursor) % total_chunks;
+        let mut selected_cells = 0u32;
+        let mut selected_chunks = 0u16;
+        let mut next_cursor = start;
+
+        for offset in 0..total_chunks {
+            let ci = (start + offset) % total_chunks;
+            let sp = self.state.awake[ci];
+            if sp.is_empty() {
+                continue;
+            }
+            let cells = u32::from(sp.x1 - sp.x0 + 1) * u32::from(sp.y1 - sp.y0 + 1);
+            if selected_cells > 0 && selected_cells.saturating_add(cells) > budget {
+                next_cursor = ci;
+                break;
+            }
+            self.cur[ci] = sp;
+            self.state.awake[ci] = Span::EMPTY;
+            selected_cells = selected_cells.saturating_add(cells);
+            selected_chunks = selected_chunks.saturating_add(1);
+            next_cursor = (ci + 1) % total_chunks;
+        }
+        self.stats.awake_chunks = selected_chunks;
+
+        if selected_chunks > 0 {
+            self.ca_scan(t);
+        }
+        next_cursor as u16 // total_chunks <= 32 * 18 = 576
+    }
+
+    fn ca_scan(&mut self, t: &Tables) {
         let (h, cw) = (self.state.h, self.cw);
         let ltr = self.state.tick & 1 == 0;
         let key = tick_key(self.state.seed, self.state.tick, SALT_TICK);
@@ -1328,6 +1375,12 @@ impl Sim {
         let info = self.info(c.mat);
         if !info.valid {
             return Some("unknown material");
+        }
+        if c.shade > 3 {
+            return Some("shade out of range");
+        }
+        if (c.flags.bits() & !CellFlags::all().bits()) != 0 {
+            return Some("unknown cell flag bits");
         }
         if c.flags.contains(CellFlags::MOVED) {
             return Some("MOVED set between ticks");
