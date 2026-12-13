@@ -96,6 +96,7 @@ pub struct BuildCtx<'a> {
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
     pub canvases: &'a CanvasImages,
+    pub anvil_textures: &'a crate::anvil::AnvilTextures,
     pub options: &'a dyn Fn(&QaId) -> Vec<(String, bool)>,
     pub hud: &'a ui::HudFacts,
     pub max_hp: u16,
@@ -224,7 +225,11 @@ pub fn structure_key(
             let _ = write!(k, "=rdy:{}", u8::from(n.value.as_deref() == Some("ready")));
         } else if id.as_str() == "btn.hud.touch.pass" {
             let _ = write!(k, "={}", n.label);
-        } else if id.as_str().starts_with("btn.controls.bind.") {
+        } else if id.as_str().starts_with("btn.controls.bind.")
+            || id.as_str().starts_with("palette.anvil.custom.")
+            || id.as_str() == "btn.anvil.undo"
+            || id.as_str() == "btn.anvil.redo"
+        {
             let _ = write!(k, "={:?}", n.value);
         }
     }
@@ -373,6 +378,14 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         "hud.banner.turn" | "hud.toast.callout" => display_case(&v),
         // The snapshot keeps the whole claim token for walkers; the screen shows `a1b2…9f0e`.
         s if s.starts_with("readout.lobby.llm_token.") => mask_token(&v),
+        // Bound long share codes visually so `modal.share_code` never overflows off-screen;
+        // snapshot and clipboard still carry the full code.
+        "readout.share.code" if v.chars().count() > 240 => {
+            let chars: Vec<char> = v.chars().collect();
+            let head: String = chars[..144].iter().collect();
+            let tail: String = chars[chars.len() - 32..].iter().collect();
+            format!("{head}…{tail} ({} chars)", chars.len())
+        }
         _ => v,
     }
 }
@@ -4646,7 +4659,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                             && items
                                 .iter()
                                 .any(|(_, id, _)| id.as_str() == "slider.settings.master");
-                        if name == "body" && is_controls_desktop {
+                        if name == "body" && modal.as_str() == "modal.anvil" {
+                            super::anvil::spawn_anvil_body(b, ctx, snap);
+                        } else if name == "body" && is_controls_desktop {
                             spawn_controls_body(b, ctx, snap);
                         } else if is_compact_audio {
                             for pair in items.chunks(2) {
@@ -5167,13 +5182,30 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         return;
     }
     let anchor = raw_anchor;
-    // Open upwards when the anchor is low on screen.
-    let below = anchor.max.y < 440.0;
+    let multi_col = opts.len() > 8;
+    let cols = if multi_col { 2usize } else { 1usize };
+    let est_h = (opts.len().div_ceil(cols) as f32) * 30.0 + 8.0;
+    // Open upwards when the menu would extend past the bottom of the 1280×720 frame.
+    let below = anchor.max.y + 2.0 + est_h <= 712.0;
     let mut n = Node {
         position_type: PositionType::Absolute,
         left: Val::Px(anchor.min.x),
-        min_width: Val::Px(anchor.width().max(160.0)),
-        flex_direction: FlexDirection::Column,
+        min_width: Val::Px(anchor.width().max(if multi_col { 248.0 } else { 160.0 })),
+        width: if multi_col {
+            Val::Px(anchor.width().max(264.0))
+        } else {
+            Val::Auto
+        },
+        flex_direction: if multi_col {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        },
+        flex_wrap: if multi_col {
+            FlexWrap::Wrap
+        } else {
+            FlexWrap::NoWrap
+        },
         border: UiRect::all(Val::Px(1.0)),
         padding: UiRect::all(Val::Px(2.0)),
         ..default()
@@ -5200,7 +5232,15 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             };
             list.spawn((
                 Node {
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                    width: if multi_col {
+                        Val::Percent(50.0)
+                    } else {
+                        Val::Auto
+                    },
+                    padding: UiRect::axes(
+                        Val::Px(if multi_col { 8.0 } else { 10.0 }),
+                        Val::Px(4.0),
+                    ),
                     border: UiRect::all(Val::Px(1.0)),
                     ..default()
                 },
@@ -5908,6 +5948,7 @@ fn is_code_node(s: &str) -> bool {
             | "input.p2p.invite_code"
             | "input.p2p.answer_code"
             | "input.wardrobe.hex"
+            | "input.anvil.hex"
     )
 }
 
