@@ -32,22 +32,28 @@ use bevy::text::FontSize;
 use content::present::{Juice as JuiceTuning, Lighting};
 use sim::{ArtificerId, ArtificerView, DamageKind, Px, ShotPreview, SimEvent, TurnPhase};
 
-use crate::camera::{CameraRig, SCREEN_LAYER, ScreenCamera};
+use crate::camera::{CameraKick, CameraRig, SCREEN_LAYER, ScreenCamera};
 use crate::config::Config;
+use crate::elements::ProjectileShape;
 use crate::game::{Actors, GameSet, SimClock, cell_to_world};
 use crate::input::LocalInput;
 use crate::palette::hex;
 use crate::pointer::Pointer;
-use crate::post::{Light, Lights, lighting, rain_blockers};
+use crate::post::{Light, Lights, PostImpact, lighting, rain_blockers};
 use crate::scene::{GameData, WorldSource};
 
+const Z_SCORCH: f32 = 2.0;
 const Z_PARTICLE: f32 = 12.0;
+const Z_CORE_FLASH: f32 = 12.6;
 const Z_ARC: f32 = 13.0;
 const Z_TEXT: f32 = 50.0;
 const INK: &str = "#090A0F";
 const ASH: &str = "#4A4D5C";
+const CHARCOAL: &str = "#252836";
 const BONE: &str = "#E6DEC8";
 const AMBER: &str = "#F2D086";
+const GOLD_HOT: &str = "#FFE45E";
+const CRIMSON_HOT: &str = "#FF4B3A";
 const MOTE: &str = "#8F95A8";
 const WARN: &str = "#D9483B";
 /// Stain colours by `StatusKind` (Wet, Oiled, Burning, Corroding, Slimed, Choking, Chilled,
@@ -58,7 +64,13 @@ const STAINS: [&str; 9] = [
 ];
 /// Index of `Burning` in [`STAINS`]: its "drips" rise as embers.
 const STAIN_BURNING: usize = 2;
-const SHOCKWAVE_MS: f32 = 120.0;
+/// Rolling window (seconds) in which consecutive explosions count as a single chain reaction.
+const CHAIN_WINDOW_S: f32 = 0.95;
+/// Hard caps on cosmetic sprite pools so FPS stays smooth on desktop and mobile.
+const MAX_RING_PIXELS: usize = 1200;
+const MAX_SCORCHES: usize = 72;
+const MAX_CORE_FLASHES: usize = 40;
+const MAX_PARTICLE_CAP: usize = 1536;
 /// Concentric identity ring pulse on match start and local TurnIntro (U1 §2).
 const TURN_PULSE_S: f32 = 1.0;
 const TURN_PULSE_FROM_PX: f32 = 10.0;
@@ -113,6 +125,149 @@ pub struct Callout {
     pub self_inflicted: bool,
 }
 
+/// Presentation-only time dilation for dramatic chain-reaction peaks and KOs (Juice-1).
+/// Strictly visual: never alters `Sim` ticks, determinism, or online lockstep.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct PresentationTimeScale {
+    /// Current presentation `dt` multiplier (`0.45..=1.0`).
+    pub scale: f32,
+    remaining: f32,
+    min_scale: f32,
+}
+
+impl Default for PresentationTimeScale {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            remaining: 0.0,
+            min_scale: 1.0,
+        }
+    }
+}
+
+impl PresentationTimeScale {
+    pub fn trigger(&mut self, target_scale: f32, duration_s: f32, enabled: bool) {
+        if !enabled {
+            *self = Self::default();
+            return;
+        }
+        let target = target_scale.clamp(0.42, 1.0);
+        let dur = duration_s.clamp(0.15, 0.50);
+        if self.remaining <= 0.0 {
+            self.min_scale = target;
+            self.remaining = dur;
+        } else {
+            self.min_scale = self.min_scale.min(target);
+            self.remaining = self.remaining.max(dur);
+        }
+        self.scale = self.min_scale;
+    }
+
+    pub fn step(&mut self, raw_dt: f32, enabled: bool) {
+        if !enabled || self.remaining <= 0.0 {
+            *self = Self::default();
+            return;
+        }
+        self.remaining = (self.remaining - raw_dt.max(0.0)).max(0.0);
+        if self.remaining <= 0.0 {
+            *self = Self::default();
+            return;
+        }
+        // Smooth ease back to 1.0 over the tail 110 ms so slow-mo exits cleanly.
+        let tail = (self.remaining / 0.11).clamp(0.0, 1.0);
+        self.scale = 1.0 - (1.0 - self.min_scale) * tail;
+    }
+}
+
+/// Nonlinear blast-scaled trauma (Juice-1 BIG default).
+fn blast_trauma(radius: u16, chain_count: u32, is_ultimate: bool) -> f32 {
+    let r = f32::from(radius).max(1.0);
+    let base = 0.42 + 0.42 * (r / 9.0).powf(1.30);
+    let chain = if chain_count >= 2 {
+        0.14 * ((chain_count - 1).min(6) as f32).powf(0.85)
+    } else {
+        0.0
+    };
+    let ult = if is_ultimate { 1.45 } else { 1.0 };
+    ((base + chain) * ult).clamp(0.35, 1.0)
+}
+
+/// Directional camera kick strength in sim cells for a blast (Juice-1 BIG default).
+fn blast_camera_kick_cells(radius: u16, chain_count: u32, is_ultimate: bool) -> f32 {
+    let r = f32::from(radius).max(1.0);
+    let base = (r / 9.0).powf(1.35) * 8.5;
+    let chain = if chain_count >= 2 {
+        1.8 * (chain_count - 1).min(5) as f32
+    } else {
+        0.0
+    };
+    let ult = if is_ultimate { 1.45 } else { 1.0 };
+    ((base + chain) * ult).clamp(3.5, 21.0)
+}
+
+/// Hit-stop duration in milliseconds scaled by blast size, chain peak, and Ultimate status.
+fn blast_hitstop_ms(radius: u16, chain_count: u32, is_ultimate: bool, reduced_flash: bool) -> u8 {
+    let raw = if is_ultimate {
+        70.0 + (f32::from(radius) * 0.6).min(5.0)
+    } else if radius >= 9 {
+        56.0 + (f32::from(radius - 9) * 3.0).min(16.0)
+    } else if radius >= 6 {
+        40.0 + f32::from(radius - 6) * 4.0 + if chain_count >= 3 { 14.0 } else { 0.0 }
+    } else {
+        0.0
+    };
+    let ms = raw.round().clamp(0.0, 75.0) as u8;
+    if reduced_flash { ms.min(30) } else { ms }
+}
+
+/// Clamps full-screen impact flash & dynamic bloom spikes, strictly respecting `reduced_flash`.
+fn clamp_post_impact(
+    flash_rgb: Vec3,
+    bloom_boost: f32,
+    exposure_boost: f32,
+    reduced_flash: bool,
+) -> PostImpact {
+    if reduced_flash {
+        PostImpact {
+            flash_rgb: flash_rgb.clamp(Vec3::ZERO, Vec3::splat(0.035)),
+            bloom_boost: bloom_boost.clamp(0.0, 0.20),
+            exposure_boost: exposure_boost.clamp(0.0, 0.08),
+        }
+    } else {
+        PostImpact {
+            flash_rgb: flash_rgb.clamp(Vec3::ZERO, Vec3::splat(0.14)),
+            bloom_boost: bloom_boost.clamp(0.0, 2.25),
+            exposure_boost: exposure_boost.clamp(0.0, 0.95),
+        }
+    }
+}
+
+/// Elastic scale-punch for popping damage numbers (`pop` decays `1.0 -> 0.0`).
+fn damage_pop_scale(pop: f32, base_scale: f32) -> f32 {
+    if pop <= 0.0 {
+        return base_scale;
+    }
+    let t = (1.0 - pop).clamp(0.0, 1.0);
+    let elastic = 1.0 + 0.92 * (-t * 5.6).exp() * (t * 15.5).cos();
+    (base_scale * elastic).max(base_scale * 0.78)
+}
+
+/// Upward arc + brief apex hang before fading (`k` in `0..=1`).
+fn damage_rise_curve(k: f32) -> f32 {
+    let k = k.clamp(0.0, 1.0);
+    if k < 0.35 {
+        let u = k / 0.35;
+        1.0 - (1.0 - u).powi(3)
+    } else if k < 0.72 {
+        // Brief dramatic hang near apex so big numbers read crisply.
+        let u = (k - 0.35) / 0.37;
+        1.0 + 0.04 * u
+    } else {
+        let u = (k - 0.72) / 0.28;
+        1.04 + 0.16 * u
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Particle {
     /// Cells, y down.
@@ -121,11 +276,15 @@ struct Particle {
     life: f32,
     max: f32,
     color: Color,
-    /// Fade along the ember ramp instead of holding `color`.
+    /// Fade along the incandescent fireball ramp instead of holding `color`.
     ramp: bool,
     glow: bool,
     gravity: f32,
     resting: bool,
+    size_from: f32,
+    size_to: f32,
+    drag: f32,
+    sway: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -138,6 +297,27 @@ struct Flash {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct CoreFlash {
+    cell: Vec2,
+    size_from: f32,
+    size_to: f32,
+    age: f32,
+    max: f32,
+    color_hot: Color,
+    color_cool: Color,
+    rot: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ScorchDecal {
+    cell: Vec2,
+    size: f32,
+    age: f32,
+    max: f32,
+    rot: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Ring {
     cell: Vec2,
     from: f32,
@@ -147,6 +327,8 @@ struct Ring {
     color: Color,
     alpha_from: f32,
     alpha_to: f32,
+    thickness: f32,
+    ease_out: bool,
     /// Optional artificer to stay centred on while expanding (local turn pulse).
     follow: Option<ArtificerId>,
 }
@@ -171,6 +353,10 @@ struct Floater {
     /// Damage number: (artificer, running total, seconds since the last hit merged in).
     number: Option<(ArtificerId, u32, f32)>,
     pop: f32,
+    base_scale: f32,
+    vel_x: f32,
+    self_hit: bool,
+    ko: bool,
 }
 
 #[derive(Default)]
@@ -181,6 +367,8 @@ struct TurnStats {
     damage: u32,
     kos: u8,
     shown: u8,
+    last_cast_ultimate: bool,
+    last_cast_color: Option<Color>,
 }
 
 const SHOWN_SELF_OWN: u8 = 1;
@@ -188,6 +376,7 @@ const SHOWN_CONDUCTED: u8 = 2;
 const SHOWN_FLOOR: u8 = 4;
 const SHOWN_MASTER: u8 = 8;
 const SHOWN_DOUBLE_KO: u8 = 16;
+const SHOWN_ULTIMATE: u8 = 32;
 
 #[derive(Resource)]
 struct Juice {
@@ -201,10 +390,26 @@ struct Juice {
     /// Ring-buffer cursor once `parts` is full.
     next: usize,
     rings: Vec<Ring>,
+    core_flashes: Vec<CoreFlash>,
+    core_flash_pool: Vec<Entity>,
+    core_flash_img: Handle<Image>,
+    scorches: Vec<ScorchDecal>,
+    scorch_next: usize,
+    scorch_pool: Vec<Entity>,
+    scorch_img: Handle<Image>,
     pool: Vec<Entity>,
     arc_pool: Vec<Entity>,
     preview: ShotPreview,
     flashes: Vec<Flash>,
+    /// Decaying full-screen impact flash & dynamic bloom/exposure spike.
+    impact_flash_rgb: Vec3,
+    impact_bloom: f32,
+    impact_exposure: f32,
+    /// Rolling blast chain counter & window timer for escalating shake/slow-mo.
+    chain_blasts: u32,
+    chain_timer: f32,
+    /// Short cooldown preventing rapid chain pops from stutter-freezing repeatedly.
+    hitstop_cooldown: f32,
     floaters: Vec<Floater>,
     turn: TurnStats,
     /// Last spell cast per artificer id (projectile colour).
@@ -219,6 +424,7 @@ struct Juice {
     blocks: [bool; 256],
     tones: Vec<[Color; 3]>,
     seat_colors: Vec<Color>,
+    /// Incandescent fireball ramp: white-hot core prepended onto `tune.ember_ramp`.
     ramp: Vec<Color>,
     body_font: Handle<Font>,
     head_font: Handle<Font>,
@@ -265,8 +471,17 @@ impl Juice {
         }
     }
 
+    fn particle_cap(&self) -> usize {
+        let raw = usize::from(self.tune.particle_cap).max(16);
+        if raw >= 256 {
+            (raw * 3).min(MAX_PARTICLE_CAP)
+        } else {
+            raw
+        }
+    }
+
     fn push(&mut self, p: Particle) {
-        let cap = usize::from(self.tune.particle_cap).max(16);
+        let cap = self.particle_cap();
         if self.parts.len() < cap {
             self.parts.push(p);
         } else {
@@ -274,6 +489,46 @@ impl Juice {
             self.parts[i] = p;
             self.next = i + 1;
         }
+    }
+
+    fn push_scorch(&mut self, decal: ScorchDecal) {
+        // Merge overlapping chain-blast scorches instead of stacking opaque soot blobs in mid-air.
+        let merge_r = decal.size * 0.50;
+        if let Some(existing) = self
+            .scorches
+            .iter_mut()
+            .find(|s| (s.cell - decal.cell).length() < merge_r)
+        {
+            existing.size = existing.size.max(decal.size);
+            existing.age = 0.0;
+            return;
+        }
+        if self.scorches.len() < MAX_SCORCHES {
+            self.scorches.push(decal);
+        } else {
+            let i = self.scorch_next % MAX_SCORCHES;
+            self.scorches[i] = decal;
+            self.scorch_next = i + 1;
+        }
+    }
+
+    fn push_core_flash(&mut self, cf: CoreFlash) {
+        if self.core_flashes.len() >= MAX_CORE_FLASHES {
+            self.core_flashes.remove(0);
+        }
+        self.core_flashes.push(cf);
+    }
+
+    fn spike_impact(&mut self, rgb: Vec3, bloom: f32, exposure: f32, reduced: bool) {
+        let clamped = clamp_post_impact(
+            self.impact_flash_rgb + rgb,
+            self.impact_bloom.max(bloom) + bloom * 0.25,
+            self.impact_exposure.max(exposure) + exposure * 0.25,
+            reduced,
+        );
+        self.impact_flash_rgb = clamped.flash_rgb;
+        self.impact_bloom = clamped.bloom_boost;
+        self.impact_exposure = clamped.exposure_boost;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -287,6 +542,36 @@ impl Juice {
         colors: &[Color],
         glow: bool,
         gravity: f32,
+    ) {
+        self.burst_sized(
+            at,
+            n,
+            speed,
+            up,
+            life,
+            colors,
+            glow,
+            gravity,
+            (1.0, 1.0),
+            1.5,
+            0.0,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn burst_sized(
+        &mut self,
+        at: Vec2,
+        n: usize,
+        speed: (f32, f32),
+        up: f32,
+        life: (f32, f32),
+        colors: &[Color],
+        glow: bool,
+        gravity: f32,
+        size: (f32, f32),
+        drag: f32,
+        sway: f32,
     ) {
         for i in 0..n {
             let a = self.rand() * std::f32::consts::TAU;
@@ -304,6 +589,10 @@ impl Juice {
                 glow,
                 gravity,
                 resting: false,
+                size_from: size.0,
+                size_to: size.1,
+                drag,
+                sway,
             });
         }
     }
@@ -323,13 +612,21 @@ impl Juice {
             .map_or(color_of(BONE), |(_, c)| color_of(c))
     }
 
-    fn flash(&mut self, cell: Vec2, color: Vec3, strength: f32, radius: f32, reduced: bool) {
+    fn flash_secs(
+        &mut self,
+        cell: Vec2,
+        color: Vec3,
+        strength: f32,
+        radius: f32,
+        secs: f32,
+        reduced: bool,
+    ) {
         let s = if reduced {
             strength.min(self.light.reduced_flash_max)
         } else {
             strength
         };
-        let secs = f32::from(self.light.explosion_frames.max(1)) / 60.0;
+        let secs = secs.max(1.0 / 60.0);
         self.flashes.push(Flash {
             cell,
             color: color * s,
@@ -344,7 +641,8 @@ pub struct JuicePlugin;
 
 impl Plugin for JuicePlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<Callout>();
+        app.add_message::<Callout>()
+            .init_resource::<PresentationTimeScale>();
         let fx = app.world().resource::<Config>().fx;
         if !(fx.juice || fx.shake > 0.0 || fx.hitstop || fx.light) {
             return;
@@ -382,7 +680,8 @@ fn setup(
         tones[usize::from(m.id)] = [pick(0), pick(1), pick(2)];
     }
     let tune = r.juice.clone().unwrap_or_else(default_juice);
-    let ramp = tune.ember_ramp.iter().map(|c| color_of(c)).collect();
+    let mut ramp = vec![color_of("#FFF9E0")];
+    ramp.extend(tune.ember_ramp.iter().map(|c| color_of(c)));
     commands.insert_resource(Juice {
         tune,
         light: lighting(r),
@@ -393,10 +692,23 @@ fn setup(
         parts: Vec::new(),
         next: 0,
         rings: Vec::new(),
+        core_flashes: Vec::new(),
+        core_flash_pool: Vec::new(),
+        core_flash_img: images.add(core_flash_image()),
+        scorches: Vec::new(),
+        scorch_next: 0,
+        scorch_pool: Vec::new(),
+        scorch_img: images.add(scorch_decal_image()),
         pool: Vec::new(),
         arc_pool: Vec::new(),
         preview: ShotPreview::default(),
         flashes: Vec::new(),
+        impact_flash_rgb: Vec3::ZERO,
+        impact_bloom: 0.0,
+        impact_exposure: 0.0,
+        chain_blasts: 0,
+        chain_timer: 0.0,
+        hitstop_cooldown: 0.0,
         floaters: Vec::new(),
         turn: TurnStats::default(),
         spell_of: [0; 64],
@@ -420,6 +732,90 @@ fn setup(
         slingshot_cancel: None,
         slingshot_power: None,
     });
+}
+
+/// Builds a `24×24` ragged pixel-art radial starburst/fireball core image (tinted at draw time).
+fn core_flash_image() -> Image {
+    const D: usize = 24;
+    let c = (D as f32 - 1.0) * 0.5;
+    let r = c;
+    let mut px = Vec::with_capacity(D * D * 4);
+    for y in 0..D {
+        for x in 0..D {
+            let dx = x as f32 - c;
+            let dy = y as f32 - c;
+            let dist = dx.hypot(dy) / r;
+            let ang = dy.atan2(dx);
+            // Crisp 8-point starburst lobe modulation so muzzle flares and blast cores look punchy.
+            let lobe = 0.86 + 0.14 * (ang * 8.0).cos();
+            let d = (dist / lobe).min(1.0);
+            let a = if d < 0.45 {
+                255
+            } else {
+                let fall = (1.0 - (d - 0.45) / 0.55).powf(1.5);
+                (fall * 255.0).round().clamp(0.0, 255.0) as u8
+            };
+            px.extend_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: D as u32,
+            height: D as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    img
+}
+
+/// Builds a `32×32` ragged pixel-art scorch/crater char ring decal (tinted at draw time).
+fn scorch_decal_image() -> Image {
+    const D: usize = 32;
+    let c = (D as f32 - 1.0) * 0.5;
+    let r = c;
+    let mut px = Vec::with_capacity(D * D * 4);
+    for y in 0..D {
+        for x in 0..D {
+            let dx = x as f32 - c;
+            let dy = y as f32 - c;
+            let dist = dx.hypot(dy) / r;
+            let ang = dy.atan2(dx);
+            // Deterministic pixel-art jagged soot ring strongest around crater rim (0.45..0.92).
+            let h = ((x as u32 * 73856093) ^ (y as u32 * 19349663)) & 255;
+            let jitter = (h as f32 / 255.0 - 0.5) * 0.18 + 0.10 * (ang * 7.0).sin();
+            let d = dist + jitter;
+            let alpha = if d > 0.98 {
+                0.0
+            } else if d > 0.52 {
+                // Dark charred rim halo.
+                let rim = 1.0 - ((d - 0.72).abs() / 0.26).min(1.0);
+                0.35 + 0.65 * rim
+            } else {
+                // Lighter soot smudge across inner blast zone.
+                0.28 * (0.6 + 0.4 * (d / 0.52))
+            };
+            let a = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            px.extend_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: D as u32,
+            height: D as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    img
 }
 
 /// Builds a crisp `36×36` pixel circle of radius 16 CSS px with a 1 px `#090A0F` ink outline
@@ -582,18 +978,10 @@ fn kind_bit(k: DamageKind) -> u8 {
     1 << (k as u8)
 }
 
-/// Spell-tip cell of a artificer: hand pivot 1.5 px above the hitbox centre, staff 10 px along `dir`
+/// Spell-tip cell of an artificer: hand pivot 1.5 px above the hitbox centre, staff 10 px along `dir`
 /// (world space, y up), as `sprites.rs` draws it.
 fn focus_tip(w: &ArtificerView, dir: Vec2) -> Vec2 {
     px(w.pos) + Vec2::new(0.0, -1.5) + Vec2::new(dir.x, -dir.y) * 10.0
-}
-
-fn facing_dir(w: &ArtificerView) -> Vec2 {
-    if w.facing == sim::view::Facing::Left {
-        Vec2::new(-0.7, 0.7)
-    } else {
-        Vec2::new(0.7, 0.7)
-    }
 }
 
 /// Spawns an outlined text: four ink copies offset by `outline` px, then the face.
@@ -688,23 +1076,36 @@ fn callout(
         max: f32::from(j.tune.callout_ms) / 1000.0,
         number: None,
         pop: 1.0,
+        base_scale: 1.0,
+        vel_x: 0.0,
+        self_hit: false,
+        ko: false,
     });
+}
+
+/// Converts a sim binary angle (`0` = +X, `16384` = +Y world up) into a unit direction vector.
+fn aim_vec(aim: sim::Angle) -> Vec2 {
+    Vec2::from_angle(f32::from(aim) / 65536.0 * std::f32::consts::TAU)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn events(
     mut commands: Commands,
+    time: Res<Time<Real>>,
     cfg: Res<Config>,
     data: Res<GameData>,
     mut clock: ResMut<SimClock>,
     actors: Res<Actors>,
     source: Res<WorldSource>,
     rig: Res<CameraRig>,
+    mut cam_kick: ResMut<CameraKick>,
+    mut time_scale: ResMut<PresentationTimeScale>,
     mut juice: ResMut<Juice>,
     mut texts: TextQuery,
     mut out: MessageWriter<Callout>,
 ) {
     let fx = cfg.fx;
+    let raw_dt = time.delta_secs().min(0.05);
     let center_cell = {
         let (w, h) = actors.size;
         Vec2::new(
@@ -713,9 +1114,17 @@ fn events(
         )
     };
     let j = &mut *juice;
+    j.hitstop_cooldown = (j.hitstop_cooldown - raw_dt).max(0.0);
+    if j.chain_timer > 0.0 {
+        j.chain_timer = (j.chain_timer - raw_dt).max(0.0);
+        if j.chain_timer == 0.0 {
+            j.chain_blasts = 0;
+        }
+    }
     let wiz = |id: ArtificerId| actors.artificers.iter().find(|w| w.id == id);
     let (heavy_ms, ko_ms) = j.tune.hitstop_ms;
     let mut hold_ms: u8 = 0;
+    let mut urgent_hold = false;
     let mut frame_damage: u32 = 0;
     let mut frame_hit: u64 = 0;
     let ember0 = j.ramp.first().copied().unwrap_or(Color::WHITE);
@@ -725,11 +1134,24 @@ fn events(
             .unwrap_or(Color::WHITE)
     };
     let mut pulsed: Vec<ArtificerId> = Vec::new();
+    // Pre-scan KOs in this frame so fatal damage numbers pop with a lethal KO callout style.
+    let mut ko_victims: Vec<ArtificerId> = Vec::new();
+    for e in &clock.frame_events {
+        if let SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } = *e {
+            ko_victims.push(artificer);
+        }
+    }
     // Tick-0 match start concentric ring pulse on the local artificer (even if opponent moves first).
     if actors.match_generation == 0 {
         j.last_match_gen = 0;
+        j.scorches.clear();
+        j.scorch_next = 0;
     } else if actors.match_generation != j.last_match_gen {
         j.last_match_gen = actors.match_generation;
+        j.scorches.clear();
+        j.scorch_next = 0;
+        j.chain_blasts = 0;
+        j.chain_timer = 0.0;
         if fx.juice
             && let Some(local_seat) = actors.local_seat
         {
@@ -748,12 +1170,15 @@ fn events(
                     color: c,
                     alpha_from: 0.9,
                     alpha_to: 0.0,
+                    thickness: 1.0,
+                    ease_out: false,
                     follow: Some(w.id),
                 });
                 pulsed.push(w.id);
             }
         }
     }
+    let slow_mo_enabled = fx.hitstop && !fx.reduced_flash;
     for e in &clock.frame_events {
         match *e {
             SimEvent::TurnBegan { seat, artificer } => {
@@ -773,74 +1198,391 @@ fn events(
                         color: c,
                         alpha_from: 0.9,
                         alpha_to: 0.0,
+                        thickness: 1.0,
+                        ease_out: false,
                         follow: Some(w.id),
                     });
                     pulsed.push(w.id);
                 }
             }
             SimEvent::Cast {
-                artificer, slot, ..
+                artificer,
+                slot,
+                aim,
+                ..
             } => {
+                let is_ult = slot >= 5;
                 j.turn.caster = Some(artificer);
+                j.turn.last_cast_ultimate = is_ult;
                 j.spell_of[usize::from(artificer.0 % 64)] = slot;
-                if fx.juice
-                    && let Some(w) = wiz(artificer)
-                {
-                    let c = actors.spell_element(w, slot, &data.tables).tip_color();
-                    let tip = focus_tip(w, facing_dir(w));
-                    j.burst(
-                        tip,
-                        6,
-                        (10.0, 35.0),
-                        0.3,
-                        (0.12, 0.3),
-                        &[c, Color::WHITE],
+                if let Some(w) = wiz(artificer) {
+                    let el = actors.spell_element(w, slot, &data.tables);
+                    let c = el.tip_color();
+                    let core = Color::srgb_u8(el.core[0], el.core[1], el.core[2]);
+                    j.turn.last_cast_color = Some(c);
+                    let aim_dir = aim_vec(aim);
+                    let tip = focus_tip(w, aim_dir);
+                    let fwd = Vec2::new(aim_dir.x, -aim_dir.y);
+                    if fx.juice {
+                        // BIG directional muzzle flare cone + radial core burst.
+                        let cone_n = if is_ult { 48 } else { 24 };
+                        for i in 0..cone_n {
+                            let spread = j.spread() * if is_ult { 0.85 } else { 0.60 };
+                            let dir = Vec2::from_angle(spread).rotate(fwd);
+                            let spd = if is_ult {
+                                55.0 + j.rand() * 145.0
+                            } else {
+                                36.0 + j.rand() * 98.0
+                            };
+                            let l = if is_ult {
+                                0.28 + j.rand() * 0.42
+                            } else {
+                                0.18 + j.rand() * 0.28
+                            };
+                            let col = match i % 3 {
+                                0 => Color::WHITE,
+                                1 => core,
+                                _ => {
+                                    if is_ult {
+                                        color_of(GOLD_HOT)
+                                    } else {
+                                        c
+                                    }
+                                }
+                            };
+                            let jit = Vec2::new(j.spread(), j.spread()) * 1.5;
+                            j.push(Particle {
+                                pos: tip + jit,
+                                vel: dir * spd,
+                                life: l,
+                                max: l,
+                                color: col,
+                                ramp: false,
+                                glow: true,
+                                gravity: 35.0,
+                                resting: false,
+                                size_from: if is_ult { 3.2 } else { 2.4 },
+                                size_to: 0.8,
+                                drag: 2.0,
+                                sway: 0.0,
+                            });
+                        }
+                        // Instant muzzle starburst flash sprite at staff tip.
+                        let flash_rot = j.rand() * std::f32::consts::TAU;
+                        j.push_core_flash(CoreFlash {
+                            cell: tip,
+                            size_from: if is_ult { 22.0 } else { 13.0 },
+                            size_to: if is_ult { 44.0 } else { 24.0 },
+                            age: 0.0,
+                            max: if is_ult { 0.19 } else { 0.125 },
+                            color_hot: Color::WHITE,
+                            color_cool: if is_ult { color_of(GOLD_HOT) } else { c },
+                            rot: flash_rot,
+                        });
+                        // Chunky expanding cast flare ring at staff tip.
+                        j.rings.push(Ring {
+                            cell: tip,
+                            from: 2.0,
+                            to: if is_ult { 24.0 } else { 16.0 },
+                            age: 0.0,
+                            max: if is_ult { 0.20 } else { 0.14 },
+                            color: core,
+                            alpha_from: 1.0,
+                            alpha_to: 0.0,
+                            thickness: if is_ult { 3.2 } else { 2.4 },
+                            ease_out: true,
+                            follow: None,
+                        });
+                        if is_ult {
+                            // Extra golden-crimson Ultimate burst + TRIPLE runic shockwaves.
+                            let ult_cols =
+                                [Color::WHITE, color_of(GOLD_HOT), color_of(CRIMSON_HOT), c];
+                            j.burst_sized(
+                                px(w.pos),
+                                42,
+                                (50.0, 155.0),
+                                0.40,
+                                (0.45, 0.95),
+                                &ult_cols,
+                                true,
+                                55.0,
+                                (3.2, 1.0),
+                                1.5,
+                                8.0,
+                            );
+                            j.rings.push(Ring {
+                                cell: px(w.pos),
+                                from: 4.0,
+                                to: 42.0,
+                                age: 0.0,
+                                max: 0.28,
+                                color: color_of(GOLD_HOT),
+                                alpha_from: 1.0,
+                                alpha_to: 0.0,
+                                thickness: 3.6,
+                                ease_out: true,
+                                follow: None,
+                            });
+                            j.rings.push(Ring {
+                                cell: px(w.pos),
+                                from: 2.0,
+                                to: 30.0,
+                                age: 0.0,
+                                max: 0.22,
+                                color: color_of(CRIMSON_HOT),
+                                alpha_from: 0.98,
+                                alpha_to: 0.0,
+                                thickness: 2.8,
+                                ease_out: true,
+                                follow: None,
+                            });
+                            j.rings.push(Ring {
+                                cell: px(w.pos),
+                                from: 8.0,
+                                to: 54.0,
+                                age: 0.0,
+                                max: 0.36,
+                                color: Color::WHITE,
+                                alpha_from: 0.72,
+                                alpha_to: 0.0,
+                                thickness: 2.2,
+                                ease_out: true,
+                                follow: None,
+                            });
+                            if j.turn.shown & SHOWN_ULTIMATE == 0 {
+                                j.turn.shown |= SHOWN_ULTIMATE;
+                                callout(&mut commands, j, &mut out, "ULTIMATE!", px(w.pos), false);
+                            }
+                        }
+                    }
+                    if fx.light {
+                        let flash_col = if is_ult {
+                            Vec3::new(1.0, 0.72, 0.28)
+                        } else {
+                            linear(c) * 0.7 + Vec3::splat(0.3)
+                        };
+                        j.flash_secs(
+                            tip,
+                            flash_col,
+                            if is_ult { 4.5 } else { 2.8 },
+                            if is_ult { 68.0 } else { 36.0 },
+                            if is_ult { 0.25 } else { 0.14 },
+                            fx.reduced_flash,
+                        );
+                    }
+                    if is_ult {
+                        j.spike_impact(Vec3::new(0.26, 0.16, 0.06), 1.45, 0.62, fx.reduced_flash);
+                        j.kick(0.75, Some(tip), center_cell);
+                        cam_kick.impulse(-aim_dir, 9.5, fx.shake, fx.reduced_flash);
+                        hold_ms = hold_ms.max(if fx.reduced_flash { 28 } else { 52 });
+                        urgent_hold = true;
+                    } else {
+                        // Punchy cast bloom micro-pulse & recoil kick on every standard cast.
+                        j.spike_impact(Vec3::new(0.05, 0.03, 0.01), 0.35, 0.14, fx.reduced_flash);
+                        j.kick(0.16, Some(tip), center_cell);
+                        cam_kick.impulse(-aim_dir, 2.2, fx.shake, fx.reduced_flash);
+                    }
+                }
+            }
+            SimEvent::SwiftCast { artificer, .. } if fx.juice => {
+                if let Some(w) = wiz(artificer) {
+                    let at = px(w.pos);
+                    let cols = [Color::WHITE, color_of(AMBER), color_of("#46E0D8")];
+                    j.burst_sized(
+                        at,
+                        12,
+                        (24.0, 65.0),
+                        0.4,
+                        (0.18, 0.36),
+                        &cols,
                         true,
+                        20.0,
+                        (1.8, 0.7),
+                        2.0,
                         0.0,
                     );
+                    j.rings.push(Ring {
+                        cell: at,
+                        from: 3.0,
+                        to: 16.0,
+                        age: 0.0,
+                        max: 0.14,
+                        color: color_of("#46E0D8"),
+                        alpha_from: 0.85,
+                        alpha_to: 0.0,
+                        thickness: 1.8,
+                        ease_out: true,
+                        follow: None,
+                    });
                 }
             }
             SimEvent::Explosion { at, radius } => {
                 let at = px(at);
                 let r = f32::from(radius);
-                let bomb = radius >= u16::from(j.tune.bomb_radius);
+                let is_ult = j.turn.last_cast_ultimate;
+                j.chain_blasts = j.chain_blasts.saturating_add(1);
+                j.chain_timer = CHAIN_WINDOW_S;
+                let chain_n = j.chain_blasts;
+                let big = radius >= 9 || is_ult || chain_n >= 3;
+                let accent = j
+                    .turn
+                    .last_cast_color
+                    .unwrap_or_else(|| color_of("#FF8C24"));
                 if fx.juice {
-                    let (lo, hi) = j.tune.embers;
-                    let n = usize::from(lo)
-                        + ((r / 24.0).min(1.0) * f32::from(hi.saturating_sub(lo))) as usize;
-                    for _ in 0..n {
+                    // 1. MASSIVE blazing fireball sparks (white-hot → gold → crimson → dark smoke).
+                    let spark_n =
+                        ((42 + usize::from(radius) * 4) + if is_ult { 24 } else { 0 }).min(96);
+                    for _ in 0..spark_n {
                         let a = j.rand() * std::f32::consts::TAU;
-                        let s = r * 2.5 + 20.0 + j.rand() * (r * 5.0 + 30.0);
-                        let l = 0.35 + j.rand() * 0.35;
+                        let s = r * 4.6 + 44.0 + j.rand() * (r * 9.5 + 105.0);
+                        let l = 0.45 + j.rand() * 0.65;
+                        let sz = 2.4 + j.rand() * 1.9;
+                        let jit = Vec2::new(j.spread(), j.spread()) * (r * 0.35).min(6.0);
                         j.push(Particle {
-                            pos: at,
-                            vel: Vec2::new(a.cos(), a.sin() - 0.5) * s,
+                            pos: at + jit,
+                            vel: Vec2::new(a.cos(), a.sin() - 0.48) * s,
                             life: l,
                             max: l,
                             color: ember0,
                             ramp: true,
                             glow: true,
-                            gravity: 140.0,
+                            gravity: 130.0,
                             resting: false,
+                            size_from: sz,
+                            size_to: 1.0,
+                            drag: 1.65,
+                            sway: 0.0,
                         });
                     }
-                    let shock_color = j.ramp.first().copied().unwrap_or(Color::WHITE);
+                    // 2. Long-lived drifting glowing embers floating across the ruins.
+                    let ember_n = (18 + usize::from(radius) * 2).min(38);
+                    let ember_cols = [
+                        Color::WHITE,
+                        color_of(GOLD_HOT),
+                        color_of("#FF8C24"),
+                        color_of(CRIMSON_HOT),
+                    ];
+                    j.burst_sized(
+                        at,
+                        ember_n,
+                        (24.0, r * 5.8 + 65.0),
+                        0.72,
+                        (1.4, 2.8),
+                        &ember_cols,
+                        true,
+                        -18.0,
+                        (2.0, 0.9),
+                        1.3,
+                        18.0,
+                    );
+                    // 3. Vivid elemental accent sparks (electric cyan, acid lime, cryo, molten, arcane).
+                    let elem_n = if big { 28 } else { 18 };
+                    let elem_cols = [Color::WHITE, accent, color_of(GOLD_HOT)];
+                    j.burst_sized(
+                        at,
+                        elem_n,
+                        (48.0, r * 8.2 + 90.0),
+                        0.38,
+                        (0.28, 0.64),
+                        &elem_cols,
+                        true,
+                        42.0,
+                        (2.6, 1.0),
+                        1.9,
+                        0.0,
+                    );
+                    // 4. Dual layered incandescent core fireball starbursts (inner white-gold + outer crimson).
+                    let rot_outer = j.rand() * std::f32::consts::TAU;
+                    j.push_core_flash(CoreFlash {
+                        cell: at,
+                        size_from: (r * 2.4 + 14.0).clamp(20.0, 56.0),
+                        size_to: (r * 4.4 + 28.0).clamp(38.0, 96.0),
+                        age: 0.0,
+                        max: if big { 0.27 } else { 0.20 },
+                        color_hot: color_of("#FF8C24"),
+                        color_cool: color_of("#C92A1D"),
+                        rot: rot_outer,
+                    });
+                    let rot_inner = j.rand() * std::f32::consts::TAU;
+                    j.push_core_flash(CoreFlash {
+                        cell: at,
+                        size_from: (r * 1.8 + 10.0).clamp(16.0, 44.0),
+                        size_to: (r * 3.3 + 20.0).clamp(30.0, 76.0),
+                        age: 0.0,
+                        max: if big { 0.19 } else { 0.14 },
+                        color_hot: Color::WHITE,
+                        color_cool: color_of(GOLD_HOT),
+                        rot: rot_inner,
+                    });
+                    // 5. BIG multi-layered chunky expanding shockwave rings (3–4 layers!).
                     j.rings.push(Ring {
                         cell: at,
-                        from: 8.0,
-                        to: r + 6.0,
+                        from: 2.0,
+                        to: r * 1.65 + 12.0,
                         age: 0.0,
-                        max: SHOCKWAVE_MS / 1000.0,
-                        color: shock_color,
-                        alpha_from: 0.8,
-                        alpha_to: 0.8,
+                        max: if big { 0.21 } else { 0.16 },
+                        color: color_of("#FFF8E0"),
+                        alpha_from: 1.0,
+                        alpha_to: 0.0,
+                        thickness: if big { 4.4 } else { 3.2 },
+                        ease_out: true,
                         follow: None,
                     });
-                    // Debris in the tones of what ringed the blast.
+                    j.rings.push(Ring {
+                        cell: at,
+                        from: 4.0,
+                        to: r * 2.75 + 22.0,
+                        age: 0.0,
+                        max: if big { 0.30 } else { 0.24 },
+                        color: if is_ult { color_of(GOLD_HOT) } else { accent },
+                        alpha_from: 0.96,
+                        alpha_to: 0.0,
+                        thickness: if big { 3.5 } else { 2.8 },
+                        ease_out: true,
+                        follow: None,
+                    });
+                    j.rings.push(Ring {
+                        cell: at,
+                        from: 6.0,
+                        to: r * 3.6 + 28.0,
+                        age: 0.0,
+                        max: if big { 0.40 } else { 0.32 },
+                        color: color_of(CRIMSON_HOT),
+                        alpha_from: 0.72,
+                        alpha_to: 0.0,
+                        thickness: if big { 3.2 } else { 2.4 },
+                        ease_out: true,
+                        follow: None,
+                    });
+                    if big {
+                        j.rings.push(Ring {
+                            cell: at,
+                            from: 10.0,
+                            to: r * 4.5 + 36.0,
+                            age: 0.0,
+                            max: 0.48,
+                            color: color_of(GOLD_HOT),
+                            alpha_from: 0.55,
+                            alpha_to: 0.0,
+                            thickness: 2.2,
+                            ease_out: true,
+                            follow: None,
+                        });
+                    }
+                    // 6. Big persistent scorch/crater impact decal at detonation site.
+                    let rot_steps = (j.rand() * 4.0).floor() * std::f32::consts::FRAC_PI_2;
+                    j.push_scorch(ScorchDecal {
+                        cell: at,
+                        size: (r * 3.1 + 12.0).clamp(22.0, 74.0),
+                        age: 0.0,
+                        max: 45.0,
+                        rot: rot_steps,
+                    });
+                    // 7. Heavy flying terrain debris chunks in the tones of what ringed the blast.
                     let (w, h) = source.size();
                     let cells = source.cells();
-                    for k in 0..10 {
-                        let a = k as f32 / 10.0 * std::f32::consts::TAU;
+                    for k in 0..20 {
+                        let a = k as f32 / 20.0 * std::f32::consts::TAU;
                         let q = at + Vec2::new(a.cos(), a.sin()) * (r + 2.0);
                         let (x, y) = (q.x as i32, q.y as i32);
                         if x < 0 || y < 0 || x >= i32::from(w) || y >= i32::from(h) {
@@ -851,43 +1593,96 @@ fn events(
                             continue;
                         }
                         let tones = j.material_tones(m);
-                        j.burst(
+                        j.burst_sized(
                             q,
-                            2,
-                            (r * 2.0, r * 5.0 + 20.0),
-                            0.7,
-                            (0.8, 1.6),
+                            3,
+                            (r * 3.8 + 25.0, r * 8.0 + 60.0),
+                            0.95,
+                            (1.2, 2.4),
                             &tones,
                             false,
-                            220.0,
+                            260.0,
+                            (3.2, 2.0),
+                            0.65,
+                            0.0,
                         );
                     }
-                    let ash = [color_of(ASH)];
-                    let puffs = usize::from(radius).min(14);
-                    j.burst(at, puffs, (5.0, 16.0), 0.9, (0.6, 1.2), &ash, false, -12.0);
+                    // 8. BIG billowing rising smoke plumes.
+                    let smoke_cols = [color_of(CHARCOAL), color_of(ASH), color_of("#664C44")];
+                    let puffs = (16 + usize::from(radius) * 2).min(34);
+                    j.burst_sized(
+                        at,
+                        puffs,
+                        (12.0, 38.0),
+                        1.05,
+                        (1.3, 2.6),
+                        &smoke_cols,
+                        false,
+                        -30.0,
+                        (3.6, 7.6),
+                        1.9,
+                        10.0,
+                    );
                 }
                 if fx.light {
                     let (lo, hi) = j.light.explosion;
                     let span = f32::from(hi.saturating_sub(lo));
-                    let radius_px = f32::from(lo) + (r / 24.0).min(1.0) * span;
-                    j.flash(
+                    let base_rad = f32::from(lo) + (r / 18.0).min(1.8) * span;
+                    let radius_px =
+                        (base_rad * if is_ult { 1.75 } else { 1.55 }).clamp(58.0, 128.0);
+                    let strength = (4.2 + (r / 9.0).min(2.0)) * if is_ult { 1.35 } else { 1.0 };
+                    let flash_secs = if big { 0.30 } else { 0.22 };
+                    j.flash_secs(
                         at,
-                        Vec3::new(1.0, 0.45, 0.12),
-                        2.2,
+                        Vec3::new(1.0, 0.56, 0.18),
+                        strength,
                         radius_px,
+                        flash_secs,
                         fx.reduced_flash,
                     );
                 }
-                let kick = if bomb {
-                    j.tune.kick_bomb
-                } else {
-                    j.tune.kick_chain
+                // BIG dynamic bloom/exposure spike + blazing warm full-screen impact flash.
+                let flash_scale = (0.75 + (r / 10.0).min(1.4) * 0.65)
+                    * if is_ult { 1.45 } else { 1.0 }
+                    * if chain_n >= 3 { 1.3 } else { 1.0 };
+                j.spike_impact(
+                    Vec3::new(0.26, 0.15, 0.05) * flash_scale,
+                    1.15 * flash_scale,
+                    0.50 * flash_scale,
+                    fx.reduced_flash,
+                );
+                // Nonlinear blast-scaled screen shake & directional camera kick.
+                let trauma_kick = blast_trauma(radius, chain_n, is_ult);
+                j.kick(trauma_kick, Some(at), center_cell);
+                let recoil = {
+                    let d = center_cell - at;
+                    if d.length_squared() > 1.0 {
+                        Vec2::new(d.x, -d.y).normalize()
+                    } else {
+                        Vec2::Y
+                    }
                 };
-                j.kick(kick, Some(at), center_cell);
-                if bomb {
-                    hold_ms = hold_ms.max(heavy_ms);
+                cam_kick.impulse(
+                    recoil,
+                    blast_camera_kick_cells(radius, chain_n, is_ult),
+                    fx.shake,
+                    fx.reduced_flash,
+                );
+                // Crisp hit-stop (rate-limited on tiny chain pops so chains feel fluid, not stuttery).
+                let blast_hs = blast_hitstop_ms(radius, chain_n, is_ult, fx.reduced_flash);
+                if blast_hs > 0 && (big || j.hitstop_cooldown <= 0.0) {
+                    hold_ms = hold_ms.max(blast_hs);
+                    if big {
+                        urgent_hold = true;
+                    }
                 }
-                // FLOOR GONE!: a artificer standing within reach of the blast's lower half.
+                // Presentation-only slow-mo on chain-reaction peaks (>= 3 blasts) or Ultimate blasts.
+                if chain_n >= 3 {
+                    time_scale.trigger(0.46, 0.40, slow_mo_enabled);
+                } else if is_ult && radius >= 8 {
+                    time_scale.trigger(0.48, 0.36, slow_mo_enabled);
+                }
+                // FLOOR GONE!: an artificer standing within reach of the blast's lower half.
                 for &(id, grounded, p) in &j.last {
                     let d = px(p) + Vec2::new(0.0, 7.0) - at;
                     if grounded && d.length() <= r + 4.0 && d.y >= -r * 0.5 {
@@ -897,12 +1692,53 @@ fn events(
             }
             SimEvent::Impact { at, mat, .. } => {
                 let at = px(at);
-                let k = j.tune.kick_impact;
+                let k = (j.tune.kick_impact * 1.45).min(0.35);
                 j.kick(k, Some(at), center_cell);
+                let accent = j.turn.last_cast_color.unwrap_or(ember0);
                 if fx.juice {
                     let tones = j.material_tones(mat.0);
-                    j.burst(at, 5, (15.0, 45.0), 0.8, (0.4, 0.9), &tones, false, 220.0);
-                    j.burst(at, 4, (20.0, 60.0), 0.4, (0.1, 0.25), &[ember0], true, 0.0);
+                    j.burst_sized(
+                        at,
+                        10,
+                        (22.0, 68.0),
+                        0.8,
+                        (0.45, 1.05),
+                        &tones,
+                        false,
+                        230.0,
+                        (2.0, 1.2),
+                        0.9,
+                        0.0,
+                    );
+                    j.burst_sized(
+                        at,
+                        10,
+                        (30.0, 88.0),
+                        0.45,
+                        (0.14, 0.32),
+                        &[Color::WHITE, accent, ember0],
+                        true,
+                        40.0,
+                        (1.9, 0.8),
+                        1.8,
+                        0.0,
+                    );
+                    j.rings.push(Ring {
+                        cell: at,
+                        from: 2.0,
+                        to: 10.0,
+                        age: 0.0,
+                        max: 0.11,
+                        color: accent,
+                        alpha_from: 0.85,
+                        alpha_to: 0.0,
+                        thickness: 1.6,
+                        ease_out: true,
+                        follow: None,
+                    });
+                }
+                if fx.light {
+                    j.flash_secs(at, linear(accent), 1.6, 22.0, 0.10, fx.reduced_flash);
                 }
             }
             SimEvent::Damage {
@@ -917,9 +1753,42 @@ fn events(
                 frame_damage += u32::from(amount);
                 frame_hit |= 1u64 << (artificer.0 % 64);
                 let self_hit = j.turn.caster == Some(artificer);
+                let is_ko = ko_victims.contains(&artificer);
                 let anchor = wiz(artificer).map_or(px(at), |w| px(w.pos));
+                if amount >= 20 {
+                    let dmg_hs = if amount >= 35 { 48 } else { 34 };
+                    hold_ms = hold_ms.max(if fx.reduced_flash {
+                        dmg_hs.min(30)
+                    } else {
+                        dmg_hs
+                    });
+                    urgent_hold = true;
+                }
                 if fx.juice {
+                    // Elemental hit-sparks burst off damaged Artificers.
+                    let hit_col = match kind {
+                        DamageKind::Shock => color_of("#7DF2FF"),
+                        DamageKind::Corrode => color_of("#80FF33"),
+                        DamageKind::Burn => color_of("#FF8C24"),
+                        DamageKind::Choke => color_of("#5EDB4F"),
+                        _ => color_of(GOLD_HOT),
+                    };
+                    j.burst_sized(
+                        anchor,
+                        if amount >= 25 { 14 } else { 7 },
+                        (25.0, 75.0),
+                        0.5,
+                        (0.22, 0.50),
+                        &[Color::WHITE, hit_col],
+                        true,
+                        95.0,
+                        (2.0, 0.9),
+                        1.6,
+                        0.0,
+                    );
                     let batch = f32::from(j.tune.number_batch_ms) / 1000.0;
+                    let kind_col = j.number_color(kind_key(kind));
+                    let base_number_secs = f32::from(j.tune.number_ms) / 1000.0 + 0.20;
                     let merged = j.floaters.iter_mut().find(|f| {
                         f.number
                             .is_some_and(|(id, _, since)| id == artificer && since < batch)
@@ -928,31 +1797,98 @@ fn events(
                         let (id, total, _) = f.number.unwrap_or((artificer, 0, 0.0));
                         let total = total + u32::from(amount);
                         f.number = Some((id, total, 0.0));
-                        f.age = f.age.min(0.1);
+                        f.ko |= is_ko;
+                        f.self_hit |= self_hit;
+                        f.age = f.age.min(0.08);
                         f.pop = 1.0;
+                        let big_hit = total >= 25;
+                        f.base_scale = if f.ko {
+                            1.82
+                        } else if big_hit {
+                            1.60
+                        } else {
+                            1.22
+                        };
+                        f.max = if f.ko {
+                            1.55
+                        } else if big_hit {
+                            1.35
+                        } else {
+                            base_number_secs
+                        };
+                        let label = if f.ko {
+                            format!("-{total} KO!")
+                        } else if big_hit || f.self_hit {
+                            format!("-{total}!")
+                        } else {
+                            format!("-{total}")
+                        };
+                        let face_col = if f.ko || f.self_hit {
+                            color_of(CRIMSON_HOT)
+                        } else if big_hit {
+                            color_of(GOLD_HOT)
+                        } else {
+                            kind_col
+                        };
+                        if let Ok((_, mut tc, _)) = texts.get_mut(f.texts[4]) {
+                            tc.0 = face_col;
+                        }
                         let f: &Floater = f;
-                        set_text(&mut texts, f, &format!("-{total}"));
+                        set_text(&mut texts, f, &label);
                     } else {
-                        let color = if self_hit {
-                            j.number_color("Self")
+                        let total = u32::from(amount);
+                        let big_hit = total >= 25;
+                        let color = if is_ko || self_hit {
+                            color_of(CRIMSON_HOT)
+                        } else if big_hit {
+                            color_of(GOLD_HOT)
                         } else {
                             j.number_color(kind_key(kind))
                         };
                         let ppc = rig.ppc.max(1.0);
-                        let size = f32::from(j.tune.number_px) * ppc;
+                        let size = f32::from(j.tune.number_px) * ppc * 1.28;
                         let font = j.body_font.clone();
-                        let label = format!("-{amount}");
-                        let (root, texts) =
-                            spawn_text(&mut commands, &label, &font, size, color, ppc);
-                        let off = j.spread() * 3.0;
+                        let label = if is_ko {
+                            format!("-{total} KO!")
+                        } else if big_hit || self_hit {
+                            format!("-{total}!")
+                        } else {
+                            format!("-{total}")
+                        };
+                        let (root, texts) = spawn_text(
+                            &mut commands,
+                            &label,
+                            &font,
+                            size,
+                            color,
+                            (ppc * 1.5).max(2.0),
+                        );
+                        let off = j.spread() * 4.5;
+                        let vx = j.spread() * 18.0 * ppc;
                         j.floaters.push(Floater {
                             root,
                             texts,
-                            anchor: Some(anchor + Vec2::new(off, -12.0)),
+                            anchor: Some(anchor + Vec2::new(off, -14.0)),
                             age: 0.0,
-                            max: f32::from(j.tune.number_ms) / 1000.0,
-                            number: Some((artificer, u32::from(amount), 0.0)),
+                            max: if is_ko {
+                                1.55
+                            } else if big_hit {
+                                1.35
+                            } else {
+                                f32::from(j.tune.number_ms) / 1000.0 + 0.20
+                            },
+                            number: Some((artificer, total, 0.0)),
                             pop: 1.0,
+                            base_scale: if is_ko {
+                                1.82
+                            } else if big_hit {
+                                1.60
+                            } else {
+                                1.22
+                            },
+                            vel_x: vx,
+                            self_hit,
+                            ko: is_ko,
                         });
                     }
                     let shown = j.turn.shown;
@@ -965,7 +1901,8 @@ fn events(
                         if j.turn.shocked.count_ones() >= 2 && shown & SHOWN_CONDUCTED == 0 {
                             j.turn.shown |= SHOWN_CONDUCTED;
                             callout(&mut commands, j, &mut out, "Conducted!", anchor, false);
-                            hold_ms = hold_ms.max(heavy_ms);
+                            hold_ms = hold_ms.max(heavy_ms.max(40));
+                            urgent_hold = true;
                         }
                     }
                     // A chain: three kinds, or two environmental kinds past the threshold.
@@ -977,6 +1914,7 @@ fn events(
                         j.turn.shown |= SHOWN_MASTER;
                         let text = "Alchemical Masterpiece!";
                         callout(&mut commands, j, &mut out, text, anchor, false);
+                        time_scale.trigger(0.48, 0.38, slow_mo_enabled);
                     }
                 }
             }
@@ -992,33 +1930,104 @@ fn events(
                         .get(seat % j.seat_colors.len().max(1))
                         .copied()
                         .unwrap_or(Color::WHITE);
-                    let poof = [c, color_of(BONE)];
-                    j.burst(at, 20, (20.0, 70.0), 0.6, (0.5, 1.1), &poof, true, 60.0);
-                    j.burst(
+                    let poof = [Color::WHITE, c, color_of(GOLD_HOT), color_of(BONE)];
+                    j.burst_sized(
                         at,
-                        8,
-                        (6.0, 20.0),
-                        1.0,
-                        (0.9, 1.6),
-                        &[color_of(ASH)],
-                        false,
-                        -15.0,
+                        36,
+                        (30.0, 115.0),
+                        0.6,
+                        (0.6, 1.4),
+                        &poof,
+                        true,
+                        70.0,
+                        (2.6, 0.9),
+                        1.4,
+                        8.0,
                     );
+                    j.burst_sized(
+                        at,
+                        14,
+                        (8.0, 26.0),
+                        1.0,
+                        (1.0, 1.9),
+                        &[color_of(CHARCOAL), color_of(ASH)],
+                        false,
+                        -22.0,
+                        (2.8, 5.5),
+                        2.0,
+                        8.0,
+                    );
+                    j.push_core_flash(CoreFlash {
+                        cell: at,
+                        size_from: 18.0,
+                        size_to: 46.0,
+                        age: 0.0,
+                        max: 0.17,
+                        color_hot: Color::WHITE,
+                        color_cool: c,
+                        rot: 0.0,
+                    });
+                    j.rings.push(Ring {
+                        cell: at,
+                        from: 4.0,
+                        to: 36.0,
+                        age: 0.0,
+                        max: 0.24,
+                        color: Color::WHITE,
+                        alpha_from: 1.0,
+                        alpha_to: 0.0,
+                        thickness: 3.0,
+                        ease_out: true,
+                        follow: None,
+                    });
+                    j.rings.push(Ring {
+                        cell: at,
+                        from: 6.0,
+                        to: 48.0,
+                        age: 0.0,
+                        max: 0.34,
+                        color: c,
+                        alpha_from: 0.95,
+                        alpha_to: 0.0,
+                        thickness: 2.5,
+                        ease_out: true,
+                        follow: None,
+                    });
                     if j.turn.kos >= 2 && j.turn.shown & SHOWN_DOUBLE_KO == 0 {
                         j.turn.shown |= SHOWN_DOUBLE_KO;
                         callout(&mut commands, j, &mut out, "Double KO!", at, false);
                     }
                 }
                 if fx.light {
-                    j.flash(at, Vec3::new(0.9, 0.8, 1.0), 1.6, 40.0, fx.reduced_flash);
+                    j.flash_secs(
+                        at,
+                        Vec3::new(1.0, 0.88, 0.96),
+                        4.8,
+                        96.0,
+                        0.32,
+                        fx.reduced_flash,
+                    );
                 }
-                let k = j.tune.kick_knockout;
+                j.spike_impact(Vec3::new(0.35, 0.24, 0.14), 1.85, 0.80, fx.reduced_flash);
+                let k = (j.tune.kick_knockout * 1.65).min(1.0);
                 j.kick(k, Some(at), center_cell);
-                hold_ms = hold_ms.max(ko_ms);
+                let recoil = {
+                    let d = center_cell - at;
+                    if d.length_squared() > 1.0 {
+                        Vec2::new(d.x, -d.y).normalize()
+                    } else {
+                        Vec2::Y
+                    }
+                };
+                cam_kick.impulse(recoil, 16.0, fx.shake, fx.reduced_flash);
+                hold_ms = hold_ms.max(if fx.reduced_flash { 30 } else { ko_ms.max(75) });
+                urgent_hold = true;
+                time_scale.trigger(0.42, 0.46, slow_mo_enabled);
             }
             SimEvent::SuddenDeath { .. } => {
-                let k = j.tune.kick_sudden_death;
+                let k = (j.tune.kick_sudden_death * 1.4).min(1.0);
                 j.kick(k, None, center_cell);
+                cam_kick.impulse(Vec2::NEG_Y, 6.0, fx.shake, fx.reduced_flash);
             }
             SimEvent::Footstep { mat, at, .. } if fx.juice => {
                 let tones = j.material_tones(mat.0);
@@ -1035,15 +2044,18 @@ fn events(
             }
             SimEvent::Landed { mat, at, speed, .. } if fx.juice && speed > 384 => {
                 let tones = j.material_tones(mat.0);
-                j.burst(
+                j.burst_sized(
                     px(at),
-                    8,
-                    (8.0, 24.0),
-                    0.6,
-                    (0.3, 0.6),
+                    10,
+                    (10.0, 28.0),
+                    0.65,
+                    (0.35, 0.7),
                     &tones,
                     false,
-                    120.0,
+                    130.0,
+                    (1.8, 1.0),
+                    1.4,
+                    0.0,
                 );
             }
             _ => {}
@@ -1051,10 +2063,15 @@ fn events(
     }
     // Multi-kill-sized hit: 30+ damage across two or more artificers in one frame.
     if frame_damage >= 30 && frame_hit.count_ones() >= 2 {
-        hold_ms = hold_ms.max(ko_ms);
+        hold_ms = hold_ms.max(if fx.reduced_flash { 35 } else { ko_ms.max(68) });
+        urgent_hold = true;
+        time_scale.trigger(0.48, 0.38, slow_mo_enabled);
     }
     if fx.hitstop && hold_ms > 0 {
         clock.hold = clock.hold.max(f32::from(hold_ms) / 1000.0);
+        if !urgent_hold {
+            j.hitstop_cooldown = 0.14;
+        }
     }
 
     // FLOOR GONE!: a watched artificer is no longer standing.
@@ -1096,31 +2113,93 @@ fn ramp_color(ramp: &[Color], t: f32) -> Color {
     }
 }
 
-/// Emitters: projectile trails, hover motes, stain drips.
+/// Emitters: brighter, thicker elemental projectile trails, hover motes, stain drips.
 fn emit(j: &mut Juice, actors: &Actors, tables: &sim::Tables, retreat: bool) {
     let prev = std::mem::take(&mut j.trail);
     for b in &actors.bodies {
         let p = px(b.pos);
-        let (el, _) = actors.body_style(b, tables);
-        let c = el.tip_color();
+        let (el, shape) = actors.body_style(b, tables);
+        let tip = el.tip_color();
+        let core = Color::srgb_u8(el.core[0], el.core[1], el.core[2]);
         let from = prev
             .iter()
             .find(|(id, _)| *id == b.id)
             .map_or(p, |(_, q)| *q);
-        let steps = ((p - from).length().ceil() as usize).clamp(1, 12);
+        let delta = p - from;
+        let steps = ((delta.length() * 0.85).ceil() as usize).clamp(2, 12);
+        let ribbon_sz = match shape {
+            ProjectileShape::Bomb | ProjectileShape::Canister | ProjectileShape::Saw => 3.4,
+            _ => 2.8,
+        };
         for k in 0..steps {
-            let q = from + (p - from) * (k as f32 / steps as f32);
-            let l = 0.07 + 0.02 * j.rand();
+            let q = from + delta * (k as f32 / steps as f32);
+            let l = 0.18 + 0.10 * j.rand();
+            let col = if k % 2 == 0 { core } else { tip };
+            let vel = Vec2::new(j.spread(), j.spread()) * 6.0;
             j.push(Particle {
                 pos: q,
-                vel: Vec2::ZERO,
+                vel,
                 life: l,
                 max: l,
-                color: c,
+                color: col,
                 ramp: false,
                 glow: true,
                 gravity: 0.0,
                 resting: false,
+                size_from: ribbon_sz,
+                size_to: 0.9,
+                drag: 2.2,
+                sway: 0.0,
+            });
+        }
+        // Shed energetic trailing sparks / elemental wisps behind every projectile in flight.
+        let spark_col = match shape {
+            ProjectileShape::Bomb | ProjectileShape::Canister => color_of(GOLD_HOT),
+            _ => tip,
+        };
+        for _ in 0..2 {
+            let l = 0.25 + 0.22 * j.rand();
+            let jit = Vec2::new(j.spread(), j.spread()) * 2.0;
+            let vel = Vec2::new(j.spread() * 26.0, j.spread() * 26.0 - 12.0);
+            j.push(Particle {
+                pos: p + jit,
+                vel,
+                life: l,
+                max: l,
+                color: spark_col,
+                ramp: matches!(shape, ProjectileShape::Bomb | ProjectileShape::Canister),
+                glow: true,
+                gravity: if matches!(shape, ProjectileShape::Flask) {
+                    110.0
+                } else {
+                    25.0
+                },
+                resting: false,
+                size_from: 2.2,
+                size_to: 0.8,
+                drag: 1.6,
+                sway: 5.0,
+            });
+        }
+        // Bombs and canisters also trail chunky rising smoke puffs.
+        if matches!(shape, ProjectileShape::Bomb | ProjectileShape::Canister) {
+            let sl = 0.45 + 0.35 * j.rand();
+            let jit = Vec2::new(j.spread(), j.spread()) * 1.5;
+            let vx = j.spread() * 8.0;
+            j.push(Particle {
+                pos: p + jit,
+                vel: Vec2::new(vx, -16.0),
+                life: sl,
+                max: sl,
+                color: color_of(ASH),
+                ramp: false,
+                glow: false,
+                gravity: -20.0,
+                resting: false,
+                size_from: 2.4,
+                size_to: 4.4,
+                drag: 1.8,
+                sway: 6.0,
             });
         }
         j.trail.push((b.id, p));
@@ -1163,6 +2242,14 @@ fn emit(j: &mut Juice, actors: &Actors, tables: &sim::Tables, retreat: bool) {
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct SimFx<'w> {
+    time_scale: ResMut<'w, PresentationTimeScale>,
+    post_impact: ResMut<'w, PostImpact>,
+    juice: ResMut<'w, Juice>,
+    lights: ResMut<'w, Lights>,
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn simulate(
     mut commands: Commands,
@@ -1175,23 +2262,53 @@ fn simulate(
     pointer: Res<Pointer>,
     source: Res<WorldSource>,
     rig: Res<CameraRig>,
-    mut juice: ResMut<Juice>,
-    mut lights: ResMut<Lights>,
+    mut sim_fx: SimFx,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
     mut roots: Query<(&mut Transform, &mut Visibility), (Without<Sprite>, Without<Text2d>)>,
     mut texts: TextQuery,
 ) {
     let fx = cfg.fx;
-    let j = &mut *juice;
+    let j = &mut *sim_fx.juice;
+    let time_scale = &mut *sim_fx.time_scale;
+    let post_impact = &mut *sim_fx.post_impact;
+    let lights = &mut *sim_fx.lights;
     let frozen = clock.hold > 0.0;
+    let raw_dt = time.delta_secs().min(0.05);
+    // Advance presentation slow-mo window on real time so it always returns smoothly to 1.0×.
+    time_scale.step(raw_dt, fx.hitstop && !fx.reduced_flash);
     let dt = if frozen {
         0.0
     } else {
-        time.delta_secs().min(0.05)
+        raw_dt * time_scale.scale
     };
     if !frozen {
         j.frame = j.frame.wrapping_add(1);
     }
+    // Exponentially decay full-screen impact flash & dynamic bloom/exposure spike (tau ~105 ms).
+    let decay = (-raw_dt / 0.105).exp();
+    j.impact_flash_rgb *= decay;
+    j.impact_bloom *= decay;
+    j.impact_exposure *= decay;
+    if j.impact_bloom < 0.005 {
+        j.impact_bloom = 0.0;
+    }
+    if j.impact_exposure < 0.005 {
+        j.impact_exposure = 0.0;
+    }
+    if j.impact_flash_rgb.length_squared() < 1e-6 {
+        j.impact_flash_rgb = Vec3::ZERO;
+    }
+    *post_impact = if fx.light || fx.juice {
+        clamp_post_impact(
+            j.impact_flash_rgb,
+            j.impact_bloom,
+            j.impact_exposure,
+            fx.reduced_flash,
+        )
+    } else {
+        PostImpact::default()
+    };
+
     let (w, h) = source.size();
     let cells = source.cells();
     let blocked = |p: Vec2, blocks: &[bool; 256]| {
@@ -1210,6 +2327,7 @@ fn simulate(
     // Particles.
     let blocks = j.blocks;
     let ramp = j.ramp.clone();
+    let elapsed = time.elapsed_secs();
     j.parts.retain_mut(|p| {
         p.life -= dt;
         if p.life <= 0.0 {
@@ -1220,7 +2338,10 @@ fn simulate(
         }
         if !p.resting {
             p.vel.y += p.gravity * dt;
-            p.vel *= 1.0 - (1.5 * dt).min(0.5);
+            if p.sway > 0.0 {
+                p.vel.x += ((elapsed * 6.5 + p.pos.y * 0.15).sin() * p.sway) * dt;
+            }
+            p.vel *= 1.0 - (p.drag * dt).min(0.6);
             let next = p.pos + p.vel * dt;
             if p.gravity > 0.0 && !p.glow && blocked(next, &blocks) {
                 if p.vel.y > 0.0 && !blocked(Vec2::new(next.x, p.pos.y), &blocks) {
@@ -1240,11 +2361,11 @@ fn simulate(
     if j.next > j.parts.len() {
         j.next = 0;
     }
-    // Shockwave & identity pulse rings: 1 px expanding circles.
-    let mut ring_px: Vec<(Vec2, Color)> = Vec::new();
+    // Chunky multi-layered shockwave & identity pulse rings (bounded at MAX_RING_PIXELS).
+    let mut ring_px: Vec<(Vec2, Color, f32)> = Vec::new();
     j.rings.retain_mut(|r| {
         r.age += dt;
-        let t = (r.age / r.max.max(0.001)).clamp(0.0, 1.0);
+        let t_lin = (r.age / r.max.max(0.001)).clamp(0.0, 1.0);
         if r.age >= r.max {
             return false;
         }
@@ -1253,13 +2374,25 @@ fn simulate(
         {
             r.cell = px(w.pos);
         }
+        let t = if r.ease_out {
+            1.0 - (1.0 - t_lin).powi(2)
+        } else {
+            t_lin
+        };
         let rad = r.from + (r.to - r.from).max(0.0) * t;
-        let alpha = (r.alpha_from + (r.alpha_to - r.alpha_from) * t).clamp(0.0, 1.0);
+        let alpha = (r.alpha_from + (r.alpha_to - r.alpha_from) * t_lin).clamp(0.0, 1.0);
         let col = r.color.with_alpha(alpha);
-        let n = ((rad * std::f32::consts::TAU) as usize).clamp(16, 200);
-        for k in 0..n {
-            let a = k as f32 / n as f32 * std::f32::consts::TAU;
-            ring_px.push((r.cell + Vec2::new(a.cos(), a.sin()) * rad, col));
+        let budget = MAX_RING_PIXELS.saturating_sub(ring_px.len());
+        if budget >= 12 {
+            let step_px = (r.thickness * 0.85).max(1.0);
+            let n = ((rad * std::f32::consts::TAU / step_px) as usize)
+                .clamp(16, 140)
+                .min(budget);
+            let thick = (r.thickness * (1.0 - 0.35 * t_lin)).max(1.0);
+            for k in 0..n {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU;
+                ring_px.push((r.cell + Vec2::new(a.cos(), a.sin()) * rad, col, thick));
+            }
         }
         true
     });
@@ -1284,22 +2417,25 @@ fn simulate(
         };
         let drawn = if let Some(p) = j.parts.get(i) {
             let fade = (p.life / p.max).clamp(0.0, 1.0);
+            let age_frac = 1.0 - fade;
+            let sz = (p.size_from + (p.size_to - p.size_from) * age_frac).max(0.75);
             let a = if p.glow {
-                fade.sqrt()
+                fade.powf(0.45)
             } else {
-                fade.min(0.3) / 0.3
+                (fade.min(0.35) / 0.35) * 0.88
             };
-            Some((p.pos, p.color.with_alpha(a)))
+            Some((p.pos, p.color.with_alpha(a), sz))
         } else {
             ring_px.get(i - n_parts).copied()
         };
-        let Some((pos, color)) = drawn else {
+        let Some((pos, color, sz)) = drawn else {
             if *vis != Visibility::Hidden {
                 *vis = Visibility::Hidden;
             }
             continue;
         };
         s.color = color;
+        s.custom_size = Some(Vec2::splat(sz));
         let c = cell_to_world(pos.floor() + Vec2::splat(0.5), actors.size);
         tf.translation = c.extend(Z_PARTICLE);
         if *vis != Visibility::Inherited {
@@ -1307,30 +2443,118 @@ fn simulate(
         }
     }
 
-    if fx.light {
-        push_lights(j, &actors, &data.tables, &input, dt, &mut lights);
+    // Core fireball / muzzle flash burst sprites.
+    j.core_flashes.retain_mut(|cf| {
+        cf.age += dt;
+        cf.age < cf.max
+    });
+    while j.core_flash_pool.len() < j.core_flashes.len() {
+        let e = commands
+            .spawn((
+                Sprite {
+                    image: j.core_flash_img.clone(),
+                    custom_size: Some(Vec2::splat(16.0)),
+                    ..default()
+                },
+                Transform::from_xyz(0.0, 0.0, Z_CORE_FLASH),
+                Visibility::Hidden,
+            ))
+            .id();
+        j.core_flash_pool.push(e);
+    }
+    for (i, &e) in j.core_flash_pool.iter().enumerate() {
+        let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
+            continue;
+        };
+        let Some(cf) = j.core_flashes.get(i) else {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            continue;
+        };
+        let t = (cf.age / cf.max.max(0.001)).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(2);
+        let sz = cf.size_from + (cf.size_to - cf.size_from) * ease;
+        let alpha = (1.0 - t * t).clamp(0.0, 1.0) * if fx.reduced_flash { 0.55 } else { 0.95 };
+        s.color = cf.color_hot.mix(&cf.color_cool, t).with_alpha(alpha);
+        s.custom_size = Some(Vec2::splat(sz));
+        let c = cell_to_world(cf.cell, actors.size);
+        tf.translation = c.extend(Z_CORE_FLASH);
+        tf.rotation = Quat::from_rotation_z(cf.rot);
+        *vis = Visibility::Inherited;
     }
 
-    // Floating text.
+    // Persistent fading scorch/crater impact decals (above terrain, behind artificers).
+    j.scorches.retain_mut(|sc| {
+        sc.age += dt;
+        sc.age < sc.max
+    });
+    if j.scorch_next > j.scorches.len() {
+        j.scorch_next = 0;
+    }
+    while j.scorch_pool.len() < j.scorches.len() {
+        let e = commands
+            .spawn((
+                Sprite {
+                    image: j.scorch_img.clone(),
+                    custom_size: Some(Vec2::splat(24.0)),
+                    ..default()
+                },
+                Transform::from_xyz(0.0, 0.0, Z_SCORCH),
+                Visibility::Hidden,
+            ))
+            .id();
+        j.scorch_pool.push(e);
+    }
+    let soot_col = color_of("#101118");
+    let ember_col = color_of("#FF6A1A");
+    for (i, &e) in j.scorch_pool.iter().enumerate() {
+        let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
+            continue;
+        };
+        let Some(sc) = j.scorches.get(i) else {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            continue;
+        };
+        // Hot glowing ember-rim phase over first 2.0 s, cooling into subtle crater soot char.
+        let hot = (1.0 - sc.age / 2.0).clamp(0.0, 1.0);
+        let fade = ((sc.max - sc.age) / 10.0).clamp(0.0, 1.0);
+        let alpha = (0.28 + 0.38 * hot) * fade;
+        s.color = soot_col.mix(&ember_col, hot * 0.85).with_alpha(alpha);
+        s.custom_size = Some(Vec2::splat(sc.size));
+        let c = cell_to_world(sc.cell, actors.size);
+        tf.translation = c.extend(Z_SCORCH);
+        tf.rotation = Quat::from_rotation_z(sc.rot);
+        *vis = Visibility::Inherited;
+    }
+
+    if fx.light {
+        push_lights(j, &actors, &data.tables, &input, dt, lights);
+    }
+
+    // Floating text (popping damage numbers with elastic scale-punch + apex hang).
     let ppc = rig.ppc.max(1.0);
     if (ppc - j.font_ppc).abs() > 0.01 {
         j.font_ppc = ppc;
         for f in j.floaters.iter().filter(|f| f.number.is_some()) {
             for e in f.texts {
                 if let Ok((_, _, mut font)) = texts.get_mut(e) {
-                    font.font_size = FontSize::Px(f32::from(j.tune.number_px) * ppc);
+                    font.font_size = FontSize::Px(f32::from(j.tune.number_px) * ppc * 1.28);
                 }
             }
         }
     }
     let to_screen = |cell: Vec2| (cell_to_world(cell, actors.size) - rig.center) * rig.ppc;
-    let rise_px = f32::from(j.tune.number_rise_px) * ppc;
+    let rise_px = f32::from(j.tune.number_rise_px) * ppc * 1.65;
     let line = f32::from(j.tune.callout_px) * 1.2;
     let top = rig.view.y / 2.0 - f32::from(j.tune.callout_px) * 1.8;
     let mut slot = 0.0;
     j.floaters.retain_mut(|f| {
         f.age += dt;
-        f.pop = (f.pop - dt * 10.0).max(0.0); // 1.25 → 1.0 in 100 ms
+        // 240 ms elastic scale-punch decay (1.0 -> 0.0).
+        f.pop = (f.pop - dt * 4.2).max(0.0);
         if let Some(n) = f.number.as_mut() {
             n.2 += dt;
         }
@@ -1344,7 +2568,8 @@ fn simulate(
         let p = match f.anchor {
             Some(a) => {
                 let k = (f.age / f.max).min(1.0);
-                to_screen(a) + Vec2::new(0.0, rise_px * (1.0 - (1.0 - k) * (1.0 - k)))
+                let arc_x = f.vel_x * (1.0 - (1.0 - k).powi(2));
+                to_screen(a) + Vec2::new(arc_x, rise_px * damage_rise_curve(k))
             }
             None => {
                 let y = top - slot;
@@ -1353,8 +2578,13 @@ fn simulate(
             }
         };
         tf.translation = p.round().extend(Z_TEXT);
-        tf.scale = Vec3::splat(1.0 + 0.25 * f.pop);
-        let fade = ((f.max - f.age) / 0.3).clamp(0.0, 1.0);
+        let scale = if f.number.is_some() {
+            damage_pop_scale(f.pop, f.base_scale)
+        } else {
+            1.0 + 0.28 * f.pop
+        };
+        tf.scale = Vec3::splat(scale);
+        let fade = ((f.max - f.age) / 0.30).clamp(0.0, 1.0);
         for e in f.texts {
             if let Ok((_, mut c, _)) = texts.get_mut(e) {
                 c.0 = c.0.with_alpha(fade);
@@ -1384,6 +2614,10 @@ fn simulate(
                     max: 0.0,
                     number: None,
                     pop: 0.0,
+                    base_scale: 1.0,
+                    vel_x: 0.0,
+                    self_hit: false,
+                    ko: false,
                 });
             }
             if let Some(f) = &j.retreat {
@@ -1555,6 +2789,10 @@ fn simulate(
                     max: 0.0,
                     number: None,
                     pop: 0.0,
+                    base_scale: 1.0,
+                    vel_x: 0.0,
+                    self_hit: false,
+                    ko: false,
                 }
             });
             if let Ok((mut tf, mut vis)) = roots.get_mut(cancel.root) {
@@ -1587,6 +2825,10 @@ fn simulate(
                         max: 0.0,
                         number: None,
                         pop: 0.0,
+                        base_scale: 1.0,
+                        vel_x: 0.0,
+                        self_hit: false,
+                        ko: false,
                     }
                 });
                 set_text(&mut texts, power, &format!("{pct}%"));
@@ -1636,10 +2878,11 @@ fn push_lights(
     j.flashes.retain_mut(|f| {
         f.life -= dt;
         if f.life > 0.0 {
+            let frac = (f.life / f.max).clamp(0.0, 1.0);
             lights.0.push(Light {
                 cell: f.cell,
-                color: f.color * (f.life / f.max),
-                radius: f.radius,
+                color: f.color * frac.powf(1.35),
+                radius: f.radius * (0.75 + 0.25 * frac),
             });
         }
         f.life > 0.0
@@ -1651,8 +2894,8 @@ fn push_lights(
         let wob = ((j.frame as f32 * 0.4 + i as f32 * 1.7).sin() + 1.0) / 2.0;
         lights.0.push(Light {
             cell: px(b.pos),
-            color: linear(c) * ps * 1.6,
-            radius: f32::from(rmin) + (f32::from(rmax) - f32::from(rmin)) * wob,
+            color: linear(c) * ps * 2.1,
+            radius: f32::from(rmin) + 4.0 + (f32::from(rmax) - f32::from(rmin)) * wob,
         });
     }
     let active = actors.active().map(|w| w.id);
@@ -1695,11 +2938,11 @@ fn push_lights(
         });
     }
     lights.0.extend(eyes);
-    for p in j.parts.iter().filter(|p| p.glow).take(6) {
+    for p in j.parts.iter().filter(|p| p.glow).take(14) {
         lights.0.push(Light {
             cell: p.pos,
-            color: linear(p.color) * 0.5 * (p.life / p.max),
-            radius: 6.0,
+            color: linear(p.color) * 0.65 * (p.life / p.max),
+            radius: 8.5,
         });
     }
 }
@@ -1815,6 +3058,7 @@ fn shake(
     time: Res<Time<Real>>,
     cfg: Res<Config>,
     rig: Res<CameraRig>,
+    cam_kick: Res<CameraKick>,
     mut juice: ResMut<Juice>,
     mut cam: Query<&mut Transform, With<ScreenCamera>>,
 ) {
@@ -1822,23 +3066,28 @@ fn shake(
         return;
     };
     let dt = time.delta_secs().min(0.05);
-    let decay = juice.tune.trauma_decay;
+    let decay = juice.tune.trauma_decay * 0.78;
     juice.trauma = (juice.trauma - decay * dt).max(0.0);
     let scale = cfg.fx.shake;
-    if scale <= 0.0 || juice.trauma <= 0.0 {
+    if scale <= 0.0 || (juice.trauma <= 0.0 && cam_kick.offset == Vec2::ZERO) {
         tf.translation.x = 0.0;
         tf.translation.y = 0.0;
         return;
     }
     let ppc = rig.ppc.max(1.0);
     let t = time.elapsed_secs();
-    let amp = juice.trauma * juice.trauma * juice.tune.shake_px * scale;
-    let n1 = (t * 47.0).sin() * 0.6 + (t * 83.0 + 1.3).sin() * 0.4;
-    let n2 = (t * 59.0 + 0.7).sin() * 0.6 + (t * 97.0 + 2.1).sin() * 0.4;
+    let flash_damp = if cfg.fx.reduced_flash { 0.38 } else { 1.0 };
+    let amp = juice.trauma.powf(1.45) * juice.tune.shake_px * 2.65 * scale * flash_damp;
+    let n1 =
+        (t * 58.0).sin() * 0.52 + (t * 97.0 + 1.3).sin() * 0.32 + (t * 143.0 + 0.4).sin() * 0.16;
+    let n2 = (t * 67.0 + 0.7).sin() * 0.52
+        + (t * 113.0 + 2.1).sin() * 0.32
+        + (t * 157.0 + 1.9).sin() * 0.16;
     let d = juice.dir;
     let perp = Vec2::new(-d.y, d.x);
-    // Whole sim pixels, no rotation.
-    let off = ((d * n1 + perp * 0.35 * n2) * amp).round() * ppc;
+    let shake_cells = (d * n1 + perp * 0.42 * n2) * amp;
+    // Whole sim pixels, no rotation; combines high-energy shake + directional camera kick.
+    let off = (shake_cells + cam_kick.offset).round() * ppc;
     tf.translation.x = off.x;
     tf.translation.y = off.y;
 }
@@ -1884,10 +3133,23 @@ mod tests {
             parts: Vec::new(),
             next: 0,
             rings: Vec::new(),
+            core_flashes: Vec::new(),
+            core_flash_pool: Vec::new(),
+            core_flash_img: Handle::default(),
+            scorches: Vec::new(),
+            scorch_next: 0,
+            scorch_pool: Vec::new(),
+            scorch_img: Handle::default(),
             pool: Vec::new(),
             arc_pool: Vec::new(),
             preview: ShotPreview::default(),
             flashes: Vec::new(),
+            impact_flash_rgb: Vec3::ZERO,
+            impact_bloom: 0.0,
+            impact_exposure: 0.0,
+            chain_blasts: 0,
+            chain_timer: 0.0,
+            hitstop_cooldown: 0.0,
             floaters: Vec::new(),
             turn: TurnStats::default(),
             spell_of: [0; 64],
@@ -1967,5 +3229,158 @@ mod tests {
             ring_px > 60 && ring_px < 260,
             "expected crisp ring, got {ring_px} px"
         );
+    }
+
+    #[test]
+    fn blast_trauma_and_kick_scale_nonlinearly_with_radius_chains_and_ultimates() {
+        let small = blast_trauma(6, 1, false);
+        let bomb = blast_trauma(11, 1, false);
+        let chain = blast_trauma(11, 4, false);
+        let ult = blast_trauma(11, 1, true);
+        assert!(bomb > small, "bomb {bomb} should exceed small {small}");
+        assert!(chain > bomb, "chain {chain} should exceed single {bomb}");
+        assert!(ult > bomb, "ultimate {ult} should exceed standard {bomb}");
+        assert!(ult <= 1.0);
+
+        let k_small = blast_camera_kick_cells(6, 1, false);
+        let k_bomb = blast_camera_kick_cells(11, 1, false);
+        let k_ult = blast_camera_kick_cells(11, 1, true);
+        assert!(k_bomb > k_small);
+        assert!(k_ult > k_bomb);
+    }
+
+    #[test]
+    fn reduced_flash_clamps_screen_flash_bloom_and_hitstop() {
+        let full = clamp_post_impact(Vec3::new(0.28, 0.18, 0.08), 1.3, 0.55, false);
+        let clamped = clamp_post_impact(Vec3::new(0.28, 0.18, 0.08), 1.3, 0.55, true);
+        assert!(full.flash_rgb.x > 0.10);
+        assert!(full.bloom_boost > 1.0);
+        assert!(clamped.flash_rgb.x <= 0.035);
+        assert!(clamped.flash_rgb.y <= 0.035);
+        assert!(clamped.bloom_boost <= 0.20);
+        assert!(clamped.exposure_boost <= 0.08);
+
+        let hs_full = blast_hitstop_ms(12, 3, true, false);
+        let hs_reduced = blast_hitstop_ms(12, 3, true, true);
+        assert!((60..=75).contains(&hs_full));
+        assert!(hs_reduced <= 32);
+    }
+
+    #[test]
+    fn presentation_slow_mo_dilates_and_recovers_and_respects_disable() {
+        let mut ts = PresentationTimeScale::default();
+        assert_eq!(ts.scale, 1.0);
+        ts.trigger(0.50, 0.30, true);
+        assert!((ts.scale - 0.50).abs() < 1e-4);
+        // After full duration, recovers smoothly to 1.0.
+        for _ in 0..25 {
+            ts.step(1.0 / 60.0, true);
+        }
+        assert_eq!(ts.scale, 1.0);
+
+        // Disabled (e.g. reduced_flash or hitstop off) stays strictly at 1.0.
+        ts.trigger(0.45, 0.40, false);
+        assert_eq!(ts.scale, 1.0);
+    }
+
+    #[test]
+    fn scorch_and_particle_pools_stay_bounded_under_heavy_chains() {
+        let data = GameData::load().unwrap();
+        let tune = default_juice(); // particle_cap = 512 → bounded cap 1024
+        let mut j = Juice {
+            tune,
+            light: lighting(&data.present.render),
+            rng: 42,
+            trauma: 0.0,
+            dir: Vec2::Y,
+            frame: 0,
+            parts: Vec::new(),
+            next: 0,
+            rings: Vec::new(),
+            core_flashes: Vec::new(),
+            core_flash_pool: Vec::new(),
+            core_flash_img: Handle::default(),
+            scorches: Vec::new(),
+            scorch_next: 0,
+            scorch_pool: Vec::new(),
+            scorch_img: Handle::default(),
+            pool: Vec::new(),
+            arc_pool: Vec::new(),
+            preview: ShotPreview::default(),
+            flashes: Vec::new(),
+            impact_flash_rgb: Vec3::ZERO,
+            impact_bloom: 0.0,
+            impact_exposure: 0.0,
+            chain_blasts: 0,
+            chain_timer: 0.0,
+            hitstop_cooldown: 0.0,
+            floaters: Vec::new(),
+            turn: TurnStats::default(),
+            spell_of: [0; 64],
+            trail: Vec::new(),
+            last: Vec::new(),
+            floor_watch: Vec::new(),
+            retreat: None,
+            blocks: [false; 256],
+            tones: Vec::new(),
+            seat_colors: Vec::new(),
+            ramp: Vec::new(),
+            body_font: Handle::default(),
+            head_font: Handle::default(),
+            hud_callouts: false,
+            font_ppc: 0.0,
+            you_chevron: Handle::default(),
+            you_markers: Vec::new(),
+            last_match_gen: 0,
+            slingshot_ring_img: Handle::default(),
+            slingshot_ring: None,
+            slingshot_cancel: None,
+            slingshot_power: None,
+        };
+        for i in 0..100 {
+            j.burst_sized(
+                Vec2::new(i as f32, 0.0),
+                40,
+                (10.0, 50.0),
+                0.5,
+                (0.5, 1.0),
+                &[Color::WHITE],
+                true,
+                100.0,
+                (2.0, 1.0),
+                1.5,
+                0.0,
+            );
+            j.push_scorch(ScorchDecal {
+                cell: Vec2::new(i as f32 * 40.0, 0.0),
+                size: 24.0,
+                age: 0.0,
+                max: 30.0,
+                rot: 0.0,
+            });
+            j.push_core_flash(CoreFlash {
+                cell: Vec2::ZERO,
+                size_from: 10.0,
+                size_to: 20.0,
+                age: 0.0,
+                max: 0.1,
+                color_hot: Color::WHITE,
+                color_cool: Color::BLACK,
+                rot: 0.0,
+            });
+        }
+        assert!(j.parts.len() <= MAX_PARTICLE_CAP);
+        assert_eq!(j.scorches.len(), MAX_SCORCHES);
+        assert_eq!(j.core_flashes.len(), MAX_CORE_FLASHES);
+    }
+
+    #[test]
+    fn damage_pop_punches_above_base_scale_and_settles() {
+        let peak = damage_pop_scale(1.0, 1.4);
+        let settled = damage_pop_scale(0.0, 1.4);
+        assert!(peak > 1.4 * 1.5, "expected elastic overshoot, got {peak}");
+        assert!((settled - 1.4).abs() < 1e-4);
+        assert!(damage_rise_curve(0.35) >= 0.99);
+        assert!(damage_rise_curve(0.72) > damage_rise_curve(0.35));
     }
 }

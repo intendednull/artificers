@@ -45,7 +45,7 @@ use crate::world_render::CellTexture;
 /// Extra cells of light buffer around the world target on each side.
 pub const MARGIN: u32 = 32;
 /// Max cosmetic point lights per frame (uniform array size).
-pub const MAX_LIGHTS: usize = 32;
+pub const MAX_LIGHTS: usize = 48;
 
 const COMPOSITE_LAYER: usize = 27;
 const EMIT_LAYER: usize = 28;
@@ -65,6 +65,17 @@ pub struct Light {
 /// Lights queued this frame (cleared by the post pass after upload).
 #[derive(Resource, Default, Debug)]
 pub struct Lights(pub Vec<Light>);
+
+/// Transient full-screen impact flash & dynamic bloom/exposure spike driven by `juice.rs`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
+pub struct PostImpact {
+    /// Linear RGB full-screen flash tint (pre-scaled by intensity).
+    pub flash_rgb: Vec3,
+    /// Extra additive bloom strength boost during detonations and Ultimate casts.
+    pub bloom_boost: f32,
+    /// Extra exposure / incandescent core boost during detonations and Ultimate casts.
+    pub exposure_boost: f32,
+}
 
 #[derive(Clone, Copy, Debug, ShaderType)]
 pub struct EmitParams {
@@ -133,6 +144,8 @@ pub struct PostParams {
     pub rain_bg: Vec4,
     /// x/y vignette ramp start/end (fraction of the half-diagonal).
     pub vignette: Vec4,
+    /// rgb linear full-screen impact flash tint, w dynamic exposure/core boost.
+    pub impact_flash: Vec4,
 }
 
 impl PostParams {
@@ -231,7 +244,7 @@ impl Plugin for PostPlugin {
         embedded_asset!(app, "light.wesl");
         embedded_asset!(app, "blur.wesl");
         embedded_asset!(app, "post.wesl");
-        app.init_resource::<Lights>();
+        app.init_resource::<Lights>().init_resource::<PostImpact>();
         if !app.world().resource::<Config>().fx.post() {
             return;
         }
@@ -410,6 +423,7 @@ fn setup(
                 0.0,
                 0.0,
             ),
+            impact_flash: Vec4::ZERO,
         },
     });
 
@@ -466,6 +480,7 @@ fn update(
     data: Res<GameData>,
     actors: Res<Actors>,
     source: Res<WorldSource>,
+    impact: Option<Res<PostImpact>>,
     mut lights: ResMut<Lights>,
     mut images: ResMut<Assets<Image>>,
     mut emits: ResMut<Assets<EmitMaterial>>,
@@ -605,8 +620,18 @@ fn update(
         m.params.target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
         m.params.light.z = lsize.x as f32;
         m.params.light.w = lsize.y as f32;
+        // Dynamic bloom & full-screen impact flash spike from juice.
+        let imp = impact.as_deref().copied().unwrap_or_default();
+        let r = &data.present.render;
+        let base_gain = lighting(r).gain;
+        m.params.shade.x = base_gain + imp.exposure_boost.max(0.0) * 1.4;
+        m.params.shade.y = r.bloom_strength + imp.bloom_boost.max(0.0);
+        m.params.impact_flash = imp
+            .flash_rgb
+            .max(Vec3::ZERO)
+            .extend(imp.exposure_boost.max(0.0));
         // Wind leans the rain up to ±wind_deg.
-        let rain = &data.present.render.rain;
+        let rain = &r.rain;
         let wind = f32::from(actors.turn.map_or(0, |t| t.wind)) / 100.0;
         m.params.rain.z = (rain.angle_deg + wind * rain.wind_deg).to_radians().tan();
     }

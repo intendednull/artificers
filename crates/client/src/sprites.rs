@@ -44,12 +44,16 @@ const Z_PROJECTILE: f32 = 11.0;
 const IDLE_FRAME_S: f32 = 0.55;
 const WALK_FRAME_S: f32 = 0.11;
 const HOVER_FRAME_S: f32 = 0.09;
-const CAST_TOTAL_S: f32 = 0.18;
-const CAST_PUNCH_S: f32 = 0.07;
-const HURT_TOTAL_S: f32 = 0.18;
-const HURT_FLASH_S: f32 = 0.06;
+const CAST_TOTAL_S: f32 = 0.22;
+const CAST_PUNCH_S: f32 = 0.09;
+const HURT_TOTAL_S: f32 = 0.22;
+const HURT_FLASH_S: f32 = 0.08;
 /// Horizontal speed threshold (`Fx`, 256 = 1 px/tick) above which a grounded artificer plays `walk`.
 const WALK_VX_THRESHOLD: i32 = 24;
+/// Airborne `|vx| + |vy|` (`Fx`, 256 = 1 px/tick) threshold to trigger blast-knockback tumble.
+const KNOCKBACK_TUMBLE_SPEED: i32 = 460;
+/// Lower airborne speed threshold when also taking damage (`hurt_t > 0`).
+const KNOCKBACK_HURT_TUMBLE_SPEED: i32 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Archetype {
@@ -245,6 +249,8 @@ struct SpriteArt {
     eye_pair: Handle<Image>,
     /// 29×29 soft radial lantern glow (`radius 14 px`) beneath the active artificer's boots.
     footlight: Handle<Image>,
+    /// 15×15 soft radial arcane glow aura behind flying projectiles (Juice-1).
+    proj_glow: Handle<Image>,
     player_colors: Vec<Color>,
     /// Cached tiny projectile textures keyed by `(shape, element_colors, anim_frame)`.
     projectiles: BTreeMap<(ProjectileShape, ElementColors, u8), Handle<Image>>,
@@ -253,13 +259,46 @@ struct SpriteArt {
 #[derive(Component)]
 struct ArtificerSprite(ArtificerId);
 
+#[derive(Default, Clone, Copy, Debug)]
+struct TumbleState {
+    active: bool,
+    angle: f32,
+    dir: f32,
+}
+
+impl TumbleState {
+    /// Pure client-only knockback tumble stepper (zero sim hitbox effect).
+    /// Launches into a mid-air cartwheel spin when blasted at high speed; lands cleanly upright.
+    fn step(&mut self, grounded: bool, hovering: bool, vx: i32, vy: i32, hurt: bool, dt: f32) {
+        if grounded || hovering {
+            self.active = false;
+            self.angle = 0.0;
+            return;
+        }
+        let speed = vx.abs().saturating_add(vy.abs());
+        if !self.active
+            && (speed >= KNOCKBACK_TUMBLE_SPEED || (hurt && speed >= KNOCKBACK_HURT_TUMBLE_SPEED))
+        {
+            self.active = true;
+            self.dir = if vx < 0 { 1.0 } else { -1.0 };
+        }
+        if self.active {
+            let px_per_tick = speed as f32 / 256.0;
+            let spin = (px_per_tick * 4.8).clamp(12.0, 26.0);
+            self.angle = (self.angle + self.dir * spin * dt).rem_euclid(std::f32::consts::TAU);
+        }
+    }
+}
+
 #[derive(Component)]
 struct ArtificerAnim {
     seat: usize,
     clock: f32,
     cast_t: f32,
     cast_dir: Vec2,
+    cast_ultimate: bool,
     hurt_t: f32,
+    tumble: TumbleState,
 }
 
 #[derive(Component)]
@@ -272,6 +311,8 @@ struct EyeOverlay;
 struct StaffPivot;
 #[derive(Component)]
 struct StaffTip;
+#[derive(Component)]
+struct ProjectileGlow;
 #[derive(Component)]
 struct ProjectileSprite {
     id: BodyId,
@@ -730,6 +771,23 @@ fn footlight_image() -> Image {
     image(D as u32, D as u32, px)
 }
 
+/// Builds a `19×19` (`radius 9 px`) blazing radial arcane glow halo for flying projectiles.
+fn projectile_glow_image() -> Image {
+    const D: i32 = 19;
+    const R: f32 = 9.0;
+    let c = (D - 1) as f32 / 2.0;
+    let mut px = Vec::with_capacity((D * D * 4) as usize);
+    for y in 0..D {
+        for x in 0..D {
+            let dist = ((x as f32 - c).hypot(y as f32 - c) / R).min(1.0);
+            let falloff = (1.0 - dist).powf(1.35);
+            let a = (falloff * 255.0).round().clamp(0.0, 255.0) as u8;
+            px.extend_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    image(D as u32, D as u32, px)
+}
+
 /// Builds one of Neon's 4 tiny ink-rimmed projectile silhouettes for `(shape, el, frame)`.
 fn projectile_image(shape: ProjectileShape, el: ElementColors, frame: u8) -> Image {
     let ink = rgba("#090A0F");
@@ -883,6 +941,7 @@ fn make_art(mut commands: Commands, data: Res<GameData>, mut images: ResMut<Asse
         pip: images.add(pip_image()),
         eye_pair: images.add(eye_pair_image()),
         footlight: images.add(footlight_image()),
+        proj_glow: images.add(projectile_glow_image()),
         player_colors: colors
             .iter()
             .map(|c| crate::palette::hex_color(c))
@@ -897,6 +956,7 @@ fn sync_artificers(
     time: Res<Time<Real>>,
     data: Res<GameData>,
     clock: Res<SimClock>,
+    time_scale: Option<Res<crate::juice::PresentationTimeScale>>,
     art: Option<Res<SpriteArt>>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
@@ -921,10 +981,11 @@ fn sync_artificers(
         ),
     >,
     mut tips: Query<
-        &mut Sprite,
+        (&mut Sprite, &mut Transform),
         (
             With<StaffTip>,
             Without<ArtificerSprite>,
+            Without<StaffPivot>,
             Without<TeamPip>,
             Without<EyeOverlay>,
             Without<Footlight>,
@@ -968,10 +1029,11 @@ fn sync_artificers(
         return;
     };
     let frozen = clock.hold > 0.0;
+    let slow = time_scale.as_deref().map_or(1.0, |ts| ts.scale);
     let dt = if frozen {
         0.0
     } else {
-        time.delta_secs().min(0.05)
+        time.delta_secs().min(0.05) * slow
     };
     let color = |i: usize| {
         art.player_colors
@@ -996,7 +1058,9 @@ fn sync_artificers(
                     clock: f32::from(w.id.0) * 0.37,
                     cast_t: 0.0,
                     cast_dir: Vec2::X,
+                    cast_ultimate: false,
                     hurt_t: 0.0,
+                    tumble: TumbleState::default(),
                 },
                 Sprite::from_image(frames[Pose::Idle0 as usize].clone()),
                 Transform::from_xyz(0.0, 0.0, Z_ARTIFICER),
@@ -1052,12 +1116,17 @@ fn sync_artificers(
     }
 
     // Collect cast & hurt triggers from this frame's sim events.
-    let mut cast_ids: Vec<ArtificerId> = Vec::new();
+    let mut cast_ids: Vec<(ArtificerId, bool)> = Vec::new();
     let mut hurt_ids: Vec<ArtificerId> = Vec::new();
     for e in &clock.frame_events {
         match *e {
-            SimEvent::Cast { artificer, .. } | SimEvent::SwiftCast { artificer, .. } => {
-                cast_ids.push(artificer);
+            SimEvent::Cast {
+                artificer, slot, ..
+            } => {
+                cast_ids.push((artificer, slot >= 5));
+            }
+            SimEvent::SwiftCast { artificer, .. } => {
+                cast_ids.push((artificer, false));
             }
             SimEvent::Damage {
                 artificer, amount, ..
@@ -1091,9 +1160,13 @@ fn sync_artificers(
         // Update animation timers.
         anim.clock += dt;
         anim.cast_t = (anim.cast_t - dt).max(0.0);
+        if anim.cast_t == 0.0 {
+            anim.cast_ultimate = false;
+        }
         anim.hurt_t = (anim.hurt_t - dt).max(0.0);
-        if cast_ids.contains(&w.id) {
+        if let Some(&(_, is_ult)) = cast_ids.iter().find(|(id, _)| *id == w.id) {
             anim.cast_t = CAST_TOTAL_S;
+            anim.cast_ultimate = is_ult;
             anim.cast_dir = if is_active {
                 input.aim_dir.normalize_or_zero()
             } else if facing_left {
@@ -1105,12 +1178,20 @@ fn sync_artificers(
         if hurt_ids.contains(&w.id) {
             anim.hurt_t = HURT_TOTAL_S;
         }
+        let hurt = anim.hurt_t > 0.0;
+        anim.tumble
+            .step(w.grounded, w.hovering, w.vx, w.vy, hurt, dt);
 
         // Hitbox centre (8×14) → art centre: the art's feet line up with the hitbox bottom.
         let feet_y = w.pos.y as f32 + 7.0;
         let centre = Vec2::new(w.pos.x as f32, feet_y - (WIZ_H as f32 - 1.0) / 2.0);
         let p = cell_to_world(centre, actors.size);
         tf.translation = Vec3::new(p.x.round(), p.y.round(), Z_ARTIFICER);
+        tf.rotation = if anim.tumble.active {
+            Quat::from_rotation_z(anim.tumble.angle)
+        } else {
+            Quat::IDENTITY
+        };
         sprite.flip_x = facing_left;
 
         let charge = if is_active { input.charge() } else { None };
@@ -1205,7 +1286,7 @@ fn sync_artificers(
         let eye_y = (WIZ_H as f32 / 2.0) - (ey as f32 + 1.5);
         for kid in kids.iter() {
             if let Ok((mut fspr, mut fvis)) = footlights.get_mut(kid) {
-                if is_active && acting_phase {
+                if is_active && acting_phase && !anim.tumble.active {
                     fspr.color = color(anim.seat).with_alpha(0.25);
                     *fvis = Visibility::Inherited;
                 } else {
@@ -1214,12 +1295,17 @@ fn sync_artificers(
                 continue;
             }
             if let Ok(mut pip_tf) = pips.get_mut(kid) {
-                let bob = if is_active {
+                let bob = if is_active && !anim.tumble.active {
                     (anim.clock * 5.0).sin().round()
                 } else {
                     0.0
                 };
                 pip_tf.translation = Vec3::new(0.5, 14.5 + bob, 0.2);
+                pip_tf.rotation = if anim.tumble.active {
+                    Quat::from_rotation_z(-anim.tumble.angle)
+                } else {
+                    Quat::IDENTITY
+                };
                 continue;
             }
             if let Ok((mut etf, mut espr, mut evis)) = eyes.get_mut(kid) {
@@ -1237,19 +1323,20 @@ fn sync_artificers(
             if let Ok((mut stf, mut svis)) = staffs.get_mut(kid) {
                 *svis = Visibility::Inherited;
                 let base_offset = Vec2::new(if facing_left { -1.0 } else { 1.0 }, -2.0);
-                // Cast punch (+2 px along cast_dir during the 70 ms punch, easing back in settle).
-                let punch = if anim.cast_t > 0.0 {
+                // Cast punch (+3 px, or +4 px on Ultimates, along cast_dir during the punch).
+                let cast_k = if anim.cast_t > 0.0 {
                     let elapsed = CAST_TOTAL_S - anim.cast_t;
-                    let k = if elapsed < CAST_PUNCH_S {
+                    if elapsed < CAST_PUNCH_S {
                         1.0
                     } else {
                         (1.0 - (elapsed - CAST_PUNCH_S) / (CAST_TOTAL_S - CAST_PUNCH_S))
                             .clamp(0.0, 1.0)
-                    };
-                    (anim.cast_dir * 2.0 * k).round()
+                    }
                 } else {
-                    Vec2::ZERO
+                    0.0
                 };
+                let punch_px = if anim.cast_ultimate { 4.0 } else { 3.0 };
+                let punch = (anim.cast_dir * punch_px * cast_k).round();
                 // Subtle ±1 px jitter above 75% charge.
                 let jitter = if let Some(ch) = charge
                     && ch > 0.75
@@ -1276,15 +1363,29 @@ fn sync_artificers(
 
                 if let Ok(tip_kids) = staff_children.get(kid) {
                     for t in tip_kids.iter() {
-                        if let Ok(mut tip) = tips.get_mut(t) {
+                        if let Ok((mut tip, mut tip_tf)) = tips.get_mut(t) {
                             let base = element.tip_color();
-                            tip.color = if is_active {
-                                let ch = charge.unwrap_or(0.0);
-                                base.mix(&Color::WHITE, ch * 0.55)
+                            let ch = charge.unwrap_or(0.0);
+                            if cast_k > 0.0 {
+                                let flare = if anim.cast_ultimate {
+                                    Color::srgb_u8(255, 224, 110)
+                                } else {
+                                    Color::WHITE
+                                };
+                                tip.color =
+                                    base.mix(&flare, (0.55 + 0.45 * cast_k).clamp(0.0, 1.0));
+                                let max_scale = if anim.cast_ultimate { 4.2 } else { 3.0 };
+                                tip_tf.scale = Vec3::splat(1.0 + (max_scale - 1.0) * cast_k);
+                            } else if is_active {
+                                let pulse = 0.5 + 0.5 * (anim.clock * 14.0).sin();
+                                tip.color = base
+                                    .mix(&Color::WHITE, (ch * 0.65 + pulse * 0.15).clamp(0.0, 1.0));
+                                tip_tf.scale = Vec3::splat(1.0 + ch * 0.7 + pulse * 0.15);
                             } else {
                                 // Resting staff tip dimmed to ~45% brightness (no point light).
-                                base.mix(&Color::srgb_u8(15, 17, 26), 0.55)
-                            };
+                                tip.color = base.mix(&Color::srgb_u8(15, 17, 26), 0.55);
+                                tip_tf.scale = Vec3::ONE;
+                            }
                         }
                     }
                 }
@@ -1293,25 +1394,38 @@ fn sync_artificers(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_projectiles(
     mut commands: Commands,
     time: Res<Time<Real>>,
     data: Res<GameData>,
     clock: Res<SimClock>,
+    time_scale: Option<Res<crate::juice::PresentationTimeScale>>,
     art: Option<ResMut<SpriteArt>>,
     mut images: ResMut<Assets<Image>>,
     actors: Res<Actors>,
-    mut sprites: Query<(Entity, &mut ProjectileSprite, &mut Sprite, &mut Transform)>,
+    mut sprites: Query<(
+        Entity,
+        &mut ProjectileSprite,
+        &mut Sprite,
+        &mut Transform,
+        &Children,
+    )>,
+    mut glows: Query<
+        (&mut Sprite, &mut Transform),
+        (With<ProjectileGlow>, Without<ProjectileSprite>),
+    >,
 ) {
     let Some(mut art) = art else {
         return;
     };
+    let slow = time_scale.as_deref().map_or(1.0, |ts| ts.scale);
     let dt = if clock.hold > 0.0 {
         0.0
     } else {
-        time.delta_secs().min(0.05)
+        time.delta_secs().min(0.05) * slow
     };
+    let glow_img = art.proj_glow.clone();
     let mut handle_for = |shape: ProjectileShape, el: ElementColors, frame: u8| -> Handle<Image> {
         let key = (shape, el, frame);
         if let Some(h) = art.projectiles.get(&key) {
@@ -1325,14 +1439,26 @@ fn sync_projectiles(
         if !sprites.iter().any(|(_, s, ..)| s.id == b.id) {
             let (el, shape) = actors.body_style(b, &data.tables);
             let img = handle_for(shape, el, 0);
-            commands.spawn((
-                ProjectileSprite { id: b.id, age: 0.0 },
-                Sprite::from_image(img),
-                Transform::from_xyz(0.0, 0.0, Z_PROJECTILE),
-            ));
+            commands
+                .spawn((
+                    ProjectileSprite { id: b.id, age: 0.0 },
+                    Sprite::from_image(img),
+                    Transform::from_xyz(0.0, 0.0, Z_PROJECTILE),
+                ))
+                .with_children(|p| {
+                    p.spawn((
+                        ProjectileGlow,
+                        Sprite {
+                            image: glow_img.clone(),
+                            color: el.tip_color().with_alpha(0.75),
+                            ..default()
+                        },
+                        Transform::from_xyz(0.0, 0.0, -0.05),
+                    ));
+                });
         }
     }
-    for (e, mut ps, mut spr, mut tf) in &mut sprites {
+    for (e, mut ps, mut spr, mut tf, kids) in &mut sprites {
         match actors.bodies.iter().find(|b| b.id == ps.id) {
             Some(b) => {
                 ps.age += dt;
@@ -1355,10 +1481,27 @@ fn sync_projectiles(
                     ProjectileShape::Bomb | ProjectileShape::Canister => (0.0, 0.0),
                 };
                 tf.translation = Vec3::new(p.x.round() + ox, p.y.round() + oy, Z_PROJECTILE);
+                let pulse = 0.5 + 0.5 * (ps.age * 26.0).sin();
+                tf.scale = Vec3::splat(1.16 + 0.12 * pulse);
                 if shape == ProjectileShape::Saw {
-                    tf.rotation = Quat::from_rotation_z(-ps.age * 16.0);
+                    tf.rotation = Quat::from_rotation_z(-ps.age * 20.0);
                 } else {
                     tf.rotation = Quat::IDENTITY;
+                }
+                let glow_scale = match shape {
+                    ProjectileShape::Bomb | ProjectileShape::Canister | ProjectileShape::Saw => {
+                        1.55 + 0.35 * pulse
+                    }
+                    _ => 1.30 + 0.28 * pulse,
+                };
+                for kid in kids.iter() {
+                    if let Ok((mut gspr, mut gtf)) = glows.get_mut(kid) {
+                        gspr.color = el
+                            .tip_color()
+                            .mix(&Color::WHITE, 0.38 * pulse)
+                            .with_alpha(0.72 + 0.24 * pulse);
+                        gtf.scale = Vec3::splat(glow_scale);
+                    }
                 }
             }
             None => commands.entity(e).despawn(),
@@ -1433,5 +1576,40 @@ mod tests {
         let center = (14 * 29 + 14) * 4;
         assert_eq!(data[center + 3], 255);
         assert_eq!(data[3], 0);
+    }
+
+    #[test]
+    fn knockback_tumble_spins_in_air_and_lands_upright() {
+        let mut tumble = TumbleState::default();
+
+        // Normal walking / small hop stays upright.
+        tumble.step(false, false, 180, -200, false, 0.05);
+        assert!(!tumble.active);
+        assert_eq!(tumble.angle, 0.0);
+
+        // High-speed blast knockback to the right triggers clockwise tumble.
+        tumble.step(false, false, 700, -500, true, 0.05);
+        assert!(tumble.active);
+        assert_eq!(tumble.dir, -1.0);
+        assert!(
+            tumble.angle > 0.0,
+            "expected non-zero wrapped rotation angle"
+        );
+        let a1 = tumble.angle;
+        tumble.step(false, false, 600, -100, false, 0.05);
+        assert_ne!(tumble.angle, a1);
+
+        // Grounding restores upright orientation cleanly.
+        tumble.step(true, false, 0, 0, false, 0.05);
+        assert!(!tumble.active);
+        assert_eq!(tumble.angle, 0.0);
+
+        // Hovering also stabilizes upright.
+        tumble.step(false, false, -800, -400, false, 0.05);
+        assert!(tumble.active);
+        assert_eq!(tumble.dir, 1.0);
+        tumble.step(false, true, -200, -100, false, 0.05);
+        assert!(!tumble.active);
+        assert_eq!(tumble.angle, 0.0);
     }
 }

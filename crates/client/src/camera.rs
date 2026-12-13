@@ -40,6 +40,10 @@ use crate::pointer::Pointer;
 pub const HEADLESS_SIZE: (u32, u32) = (1536, 864);
 /// Spring stiffness (rad/s); critically damped.
 const OMEGA: f32 = 6.0;
+/// Directional camera-kick spring natural frequency (rad/s; chunky lunge + clean return).
+const KICK_OMEGA: f32 = 13.5;
+/// Maximum directional camera kick displacement (sim cells).
+const MAX_KICK_CELLS: f32 = 22.0;
 /// Look-ahead along the aim at 1× zoom, in cells.
 const LOOK_AHEAD: f32 = 40.0;
 /// Render layer of the blit sprite (the world uses the default layer 0).
@@ -60,6 +64,60 @@ pub struct WorldBlit;
 /// The offscreen target in native headless mode (screenshots read it).
 #[derive(Resource)]
 pub struct HeadlessTarget(pub Handle<Image>);
+
+/// Spring-damped directional camera kick on big blasts, Ultimates and KOs (Juice-1).
+/// Strictly respects `Config::fx.shake` (zero when shake is off) and `reduced_flash`.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub struct CameraKick {
+    /// Current screen-camera kick displacement in sim cells (world space, y up).
+    pub offset: Vec2,
+    vel: Vec2,
+}
+
+impl CameraKick {
+    /// Applies a directional kick impulse along `dir` (world space, y up).
+    pub fn impulse(
+        &mut self,
+        dir: Vec2,
+        strength_cells: f32,
+        shake_scale: f32,
+        reduced_flash: bool,
+    ) {
+        if shake_scale <= 0.0 || strength_cells <= 0.0 {
+            self.clear();
+            return;
+        }
+        let unit = dir.normalize_or_zero();
+        if unit == Vec2::ZERO {
+            return;
+        }
+        let flash_cap = if reduced_flash { 0.35 } else { 1.0 };
+        let mag = (strength_cells * shake_scale.clamp(0.0, 1.0) * flash_cap).min(MAX_KICK_CELLS);
+        // Immediate punch displacement + outward impulse so the lunge feels massive and instant.
+        self.offset = (self.offset + unit * (mag * 0.58)).clamp_length_max(MAX_KICK_CELLS);
+        self.vel += unit * (mag * KICK_OMEGA * 1.05);
+    }
+
+    /// Advances the critically-damped return spring back to `Vec2::ZERO`.
+    pub fn step(&mut self, dt: f32, shake_scale: f32) {
+        if shake_scale <= 0.0 {
+            self.clear();
+            return;
+        }
+        let dt = dt.clamp(0.0, 0.05);
+        let accel = -self.offset * (KICK_OMEGA * KICK_OMEGA) - self.vel * (2.0 * KICK_OMEGA);
+        self.vel += accel * dt;
+        self.offset = (self.offset + self.vel * dt).clamp_length_max(MAX_KICK_CELLS);
+        if self.offset.length_squared() < 1e-4 && self.vel.length_squared() < 1e-2 {
+            self.clear();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.offset = Vec2::ZERO;
+        self.vel = Vec2::ZERO;
+    }
+}
 
 #[derive(Resource, Debug)]
 pub struct CameraRig {
@@ -127,22 +185,23 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         let zoom = app.world().resource::<Config>().zoom;
-        app.insert_resource(CameraRig {
-            center: Vec2::ZERO,
-            vel: Vec2::ZERO,
-            zoom,
-            follow: true,
-            last_active: None,
-            last_phase: None,
-            ppc: 1.0,
-            view: Vec2::ONE,
-            target_size: UVec2::ZERO,
-        })
-        .add_systems(Startup, spawn_cameras)
-        .add_systems(
-            Update,
-            (drive_camera, place_world).chain().in_set(GameSet::Camera),
-        );
+        app.init_resource::<CameraKick>()
+            .insert_resource(CameraRig {
+                center: Vec2::ZERO,
+                vel: Vec2::ZERO,
+                zoom,
+                follow: true,
+                last_active: None,
+                last_phase: None,
+                ppc: 1.0,
+                view: Vec2::ONE,
+                target_size: UVec2::ZERO,
+            })
+            .add_systems(Startup, spawn_cameras)
+            .add_systems(
+                Update,
+                (drive_camera, place_world).chain().in_set(GameSet::Camera),
+            );
     }
 }
 
@@ -212,8 +271,10 @@ fn drive_camera(
     actors: Res<Actors>,
     input: Res<LocalInput>,
     has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    time_scale: Option<Res<crate::juice::PresentationTimeScale>>,
     mut pointer: ResMut<Pointer>,
     mut rig: ResMut<CameraRig>,
+    mut kick: ResMut<CameraKick>,
     screen: Query<&Camera, With<ScreenCamera>>,
 ) {
     let Some(view) = screen.single().ok().and_then(Camera::logical_viewport_size) else {
@@ -224,7 +285,12 @@ fn drive_camera(
     if gw == 0.0 {
         return;
     }
-    let dt = time.delta_secs().min(0.1);
+    let raw_dt = time.delta_secs().min(0.1);
+    kick.step(raw_dt, cfg.fx.shake);
+    let slow_k = time_scale
+        .as_deref()
+        .map_or(1.0, |ts| ts.scale.clamp(0.60, 1.0));
+    let dt = raw_dt * slow_k;
     let ui_present = has_ui.is_some();
     let (pan_held, center_just_pressed) = crate::input::with_keybinds(ui_present, |binds| {
         (
@@ -448,5 +514,29 @@ mod tests {
             Some(IVec2::new(16, 14))
         );
         assert_eq!(r.screen_to_cell(Vec2::new(-100.0, 0.0), size), None);
+    }
+
+    #[test]
+    fn camera_kick_lunges_and_springs_back_to_zero() {
+        let mut kick = CameraKick::default();
+        kick.impulse(Vec2::new(1.0, 0.0), 8.0, 1.0, false);
+        assert!(kick.offset.x > 2.0, "expected immediate directional lunge");
+        let peak = kick.offset.x;
+        // Advance ~0.6 s in 60 Hz steps; spring should return cleanly to zero.
+        for _ in 0..40 {
+            kick.step(1.0 / 60.0, 1.0);
+        }
+        assert!(
+            kick.offset.length() < 0.15,
+            "expected kick to settle near zero, got {:?}",
+            kick.offset
+        );
+        // Zero shake disables kick completely even if previously displaced.
+        kick.impulse(Vec2::new(0.0, 1.0), 10.0, 0.0, false);
+        assert_eq!(kick.offset, Vec2::ZERO);
+        // Reduced flash clamps peak kick well below normal.
+        let mut reduced = CameraKick::default();
+        reduced.impulse(Vec2::new(1.0, 0.0), 8.0, 1.0, true);
+        assert!(reduced.offset.x < peak * 0.5);
     }
 }
