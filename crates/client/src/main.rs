@@ -18,6 +18,7 @@ mod juice;
 mod lifecycle;
 mod p2p_link;
 mod palette;
+mod party;
 mod play;
 mod pointer;
 mod post;
@@ -56,6 +57,7 @@ fn main() {
         game::GamePlugin,
         audio::AudioPlugin,
         play::PlayPlugin,
+        party::PartyPlugin,
         shell::ShellPlugin,
         lifecycle::LifecyclePlugin,
         sprite_fix::SpriteQuadFixPlugin,

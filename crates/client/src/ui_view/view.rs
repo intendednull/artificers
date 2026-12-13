@@ -110,10 +110,12 @@ pub struct BuildCtx<'a> {
     pub safe_area: SafeAreaInsets,
     /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar.
     pub inspected_module: Option<&'a QaId>,
+    /// Live party state mirrored from `UiModel` for the Party Banner & Party Panel (`Party-2`).
+    pub party: super::party::PartyViewData<'a>,
 }
 
 impl BuildCtx<'_> {
-    fn compact(&self) -> bool {
+    pub(super) fn compact(&self) -> bool {
         self.layout == LayoutMode::CompactTouch
     }
 
@@ -146,6 +148,7 @@ pub fn structure_key(
     viewport: Vec2,
     safe_area: SafeAreaInsets,
     inspected_module: Option<&QaId>,
+    party: super::party::PartyViewData<'_>,
 ) -> String {
     use core::fmt::Write;
     let mut k = String::with_capacity(4096);
@@ -159,6 +162,30 @@ pub fn structure_key(
         open,
         backdrop.map_or(0, |b| b.nodes.len())
     );
+    if let Some(p) = party.state {
+        let _ = write!(
+            k,
+            "|pt:{}:{}:{}:{}:{:?}",
+            p.code.0,
+            p.leader.0,
+            u8::from(p.open),
+            u8::from(p.members_can_launch),
+            party.me.map(|m| m.0),
+        );
+        for m in &p.members {
+            let _ = write!(
+                k,
+                "|pm{}:{}:{}:{:?}",
+                m.id.0,
+                m.name,
+                u8::from(m.online),
+                m.presence
+            );
+        }
+    }
+    if let Some(ms) = party.follow_remaining_ms {
+        let _ = write!(k, "|pf:{}", ms.div_ceil(1000));
+    }
     if snap.layout == LayoutMode::CompactTouch {
         let _ = write!(
             k,
@@ -717,6 +744,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 }
             }
             let mut e = s.spawn(rnode);
+            if r.name == "party_follow" {
+                e.insert(ZIndex(45));
+            }
             if scrollable {
                 e.insert(ScrollClip);
             }
@@ -761,6 +791,14 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                             },
                         ));
                     }
+                }
+                if r.name == "party" {
+                    super::party::spawn_party_banner(rg, ctx, &items, lay);
+                    return;
+                }
+                if r.name == "party_follow" {
+                    super::party::spawn_party_follow(rg, ctx, &items, lay);
+                    return;
                 }
                 if compact {
                     if is_title && r.name == "rail" {
@@ -912,6 +950,20 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable
             rnode.height = Val::Auto;
             rnode.justify_content = JustifyContent::FlexEnd;
             rnode.column_gap = Val::Px(6.0);
+        }
+        ("screen.title", "party") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(12.0);
+            rnode.top = Val::Px(60.0);
+            rnode.width = Val::Px((usable.x - 376.0).clamp(240.0, 440.0));
+            rnode.height = Val::Auto;
+        }
+        ("screen.title", "party_follow") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(12.0);
+            rnode.top = Val::Px(188.0);
+            rnode.width = Val::Px((usable.x - 376.0).clamp(240.0, 440.0));
+            rnode.height = Val::Auto;
         }
         ("screen.title", "corner") => {
             rnode.left = Val::Auto;
@@ -1889,6 +1941,7 @@ fn spawn_forge_top_compact(
             "btn.craft.testbox_reset" => Some("Reset".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
+            "btn.party.open" => Some("Party".to_owned()),
             "btn.craft.save_back" => Some("Save".to_owned()),
             _ => None,
         };
@@ -4648,6 +4701,8 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                                 .any(|(_, id, _)| id.as_str() == "slider.settings.master");
                         if name == "body" && is_controls_desktop {
                             spawn_controls_body(b, ctx, snap);
+                        } else if name == "body" && modal.as_str() == "modal.party" {
+                            super::party::spawn_party_modal_body(b, ctx, snap);
                         } else if is_compact_audio {
                             for pair in items.chunks(2) {
                                 b.spawn(Node {
@@ -5243,7 +5298,7 @@ fn is_danger(s: &str) -> bool {
 }
 
 /// Frame colours of an actionable widget.
-fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
+pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     let s = id.as_str();
     let danger = is_danger(s);
     let primary = matches!(
@@ -5320,7 +5375,7 @@ fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     (fill, border)
 }
 
-fn text_color(t: &Theme, n: &UiNode) -> Color {
+pub(super) fn text_color(t: &Theme, n: &UiNode) -> Color {
     if !n.enabled {
         t.ash.with_alpha(0.55)
     } else if n.selected {
@@ -5901,6 +5956,9 @@ fn is_code_node(s: &str) -> bool {
         s,
         "badge.lobby.room_code"
             | "input.join.room_code"
+            | "badge.party.code"
+            | "readout.party.code"
+            | "input.party.code"
             | "readout.share.code"
             | "input.import.code"
             | "readout.p2p.invite_link"

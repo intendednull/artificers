@@ -341,6 +341,71 @@ pub enum UiAction {
     ClipboardFailed,
     /// Facts derived from the sim each frame, so the HUD is walked like a menu.
     HudFacts(Box<HudFacts>),
+    /// Global persistent party session events (`Party-2`, hub-spec §4).
+    Party(PartyUiEvent),
+}
+
+/// Connection lifecycle of the global persistent party socket, surfaced in the Party Banner/Panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartyConnStatus {
+    #[default]
+    Disconnected,
+    Creating,
+    Connecting,
+    Connected,
+    Reconnecting,
+    IdleHidden,
+}
+
+/// Outbound commands from `UiModel` to the party service (`ClientParty` / `LoopbackParty`).
+///
+/// `PartySecret` inside `Join` redacts itself in `Debug` (`PartySecret([REDACTED])`) and is never
+/// surfaced in `UiSnapshot`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartyOp {
+    Create {
+        name: String,
+    },
+    Join {
+        code: proto::PartyCode,
+        name: String,
+        secret: Option<proto::PartySecret>,
+    },
+    Leave,
+    SetName(String),
+    SetPresence(proto::Presence),
+    AnnounceGame {
+        room: proto::RoomCode,
+        replacing: Option<proto::RoomCode>,
+    },
+    ClearGame {
+        room: proto::RoomCode,
+    },
+    Kick(proto::MemberId),
+    TransferLeader(proto::MemberId),
+    SetOpen(bool),
+    SetMembersCanLaunch(bool),
+}
+
+/// Inbound events from the party service into `UiModel`. Never contains tokens or secrets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartyUiEvent {
+    Welcome {
+        member_id: proto::MemberId,
+        state: Box<proto::PartyState>,
+    },
+    State(Box<proto::PartyState>),
+    CodeRotated {
+        code: proto::PartyCode,
+    },
+    IdleDisconnected,
+    Reconnecting,
+    Reconnected,
+    Kicked,
+    Left,
+    Error(proto::PartyErrorCode),
+    Failed(String),
 }
 
 /// Coordinate-addressed canvas operations (tech §10.1).
@@ -475,6 +540,8 @@ pub enum UiEffect {
     Sfx(String),
     /// Apply settings (volumes, toggles, scale) to the shell.
     ApplySettings,
+    /// Global persistent party session command (`Party-2`, hub-spec §4).
+    Party(PartyOp),
 }
 
 /// Where a created room lives (UA §3.4).

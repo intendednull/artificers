@@ -1,0 +1,967 @@
+//! Global persistent Party UI state, banner, panel modal, invite parsing, and 3-2-1 match-launch
+//! auto-follow (`Party-2`, `docs/handoff/hub-spec.md` §4).
+//!
+//! Pure Bevy-free model code: no sockets, no clocks, no browser APIs. Credentials (`MemberToken`,
+//! `PartySecret`) live in `crates/client/src/party.rs` and are NEVER exposed in `UiSnapshot`.
+
+use proto::party::PARTY_MAX_NAME_CHARS;
+use proto::{
+    MAX_PARTY_MEMBERS, MemberId, PARTY_CODE_LEN, PartyCode, PartyErrorCode, PartySecret,
+    PartyState, Presence, RoomCode, normalize_party_code, valid_party_name, verify_party_secret,
+};
+
+use super::lobby::RoomKind;
+use super::{Modal, NodeExt, Pending, Screen, UiModel, View, on_off};
+use crate::ids::{self, QaId};
+use crate::{LayoutMode, PartyConnStatus, PartyOp, PartyUiEvent, Role, UiEffect, UiNode};
+
+/// Countdown length (ms) for the 3-2-1 party match-launch auto-follow banner.
+pub const FOLLOW_COUNTDOWN_MS: u32 = 3_000;
+
+/// Active 3-2-1 match-launch follow prompt when a party member announces a game room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FollowPrompt {
+    pub room: RoomCode,
+    pub leader_name: String,
+    pub remaining_ms: u32,
+}
+
+/// Pure UI state for the global persistent party layer.
+#[derive(Clone, Debug, Default)]
+pub struct PartyUiState {
+    pub conn: PartyConnStatus,
+    pub me: Option<MemberId>,
+    pub state: Option<PartyState>,
+    pub name_input: String,
+    /// Visible join input (never stores a `PartySecret` — secrets are stripped on parse).
+    pub code_input: String,
+    /// Optional secret parsed from a pasted `?party=<code>&secret=<hex>` link; redacted in `Debug`
+    /// and never exposed in `UiSnapshot`. Cleared immediately on submit, edit, or modal close.
+    pending_secret: Option<PartySecret>,
+    pub follow: Option<FollowPrompt>,
+    /// Room code the user explicitly clicked "Sit Out" on (prevents re-prompting for the same room).
+    dismissed_game: Option<RoomCode>,
+    last_sent_presence: Option<Presence>,
+}
+
+impl PartyUiState {
+    pub fn is_leader(&self) -> bool {
+        matches!((self.me, &self.state), (Some(me), Some(s)) if s.leader == me)
+    }
+
+    pub fn can_launch(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|s| self.is_leader() || s.members_can_launch)
+    }
+}
+
+/// Human-readable presence badge text (`In Hub`, `In Lobby`, `Crafting`, `Practice`, `In Match`, `Away`).
+pub fn presence_label(presence: Presence, online: bool) -> &'static str {
+    if !online {
+        return "Away";
+    }
+    match presence {
+        Presence::InLab => "In Hub",
+        Presence::AtStation(0) => "In Lobby",
+        Presence::AtStation(_) => "Crafting",
+        Presence::InPractice => "Practice",
+        Presence::InMatch => "In Match",
+        Presence::Away => "Away",
+    }
+}
+
+/// Maps the active screen to a client-settable `proto::Presence`.
+pub fn screen_presence(screen: Screen) -> Presence {
+    match screen {
+        Screen::Title => Presence::InLab,
+        Screen::LobbyRoom => Presence::AtStation(Presence::STATION_SIMULATOR),
+        Screen::Spellcraft => Presence::AtStation(Presence::STATION_CRAFTING),
+        Screen::PixelWardrobe => Presence::AtStation(Presence::STATION_CUSTOMIZE),
+        Screen::WorldCanvas => Presence::AtStation(Presence::STATION_WORLDS),
+        Screen::Match { sandbox: true } => Presence::InPractice,
+        Screen::Match { sandbox: false } => Presence::InMatch,
+    }
+}
+
+/// Parses a typed party code or pasted invite URL (`?party=<code>&secret=<hex>`, `?party=<code>`,
+/// `#p=<code>`, `#party=<code>&secret=<hex>`).
+///
+/// Always strips any `secret=` parameter from the returned visible code string so secrets never
+/// appear in `UiSnapshot` or visible inputs. A parsed secret is returned ONLY if it verifies
+/// against the normalized 13-char code in constant time (`verify_party_secret`).
+pub fn parse_party_invite_input(raw: &str) -> (String, Option<PartySecret>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (String::new(), None);
+    }
+
+    let mut code_part: Option<&str> = None;
+    let mut secret_part: Option<&str> = None;
+
+    // Scan both query (`?…`) and fragment (`#…`) segments if present.
+    let has_url_delim = trimmed.contains('?') || trimmed.contains('#') || trimmed.contains('=');
+    if has_url_delim {
+        let mut segments = Vec::new();
+        if let Some((_, after_q)) = trimmed.split_once('?') {
+            let (q, h) = after_q
+                .split_once('#')
+                .map_or((after_q, None), |(q, h)| (q, Some(h)));
+            segments.push(q);
+            if let Some(h) = h {
+                segments.push(h);
+            }
+        } else if let Some((_, after_h)) = trimmed.split_once('#') {
+            segments.push(after_h);
+        } else {
+            segments.push(trimmed);
+        }
+        for seg in segments {
+            for kv in seg.split('&') {
+                if let Some((k, v)) = kv.split_once('=') {
+                    let v = v.split_whitespace().next().unwrap_or("");
+                    match k.trim() {
+                        "party" | "p" if !v.is_empty() && code_part.is_none() => {
+                            code_part = Some(v);
+                        }
+                        "secret" if !v.is_empty() && secret_part.is_none() => {
+                            secret_part = Some(v);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    let visible_raw = code_part.unwrap_or(trimmed);
+    let visible: String = visible_raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(PARTY_CODE_LEN + 4)
+        .collect::<String>()
+        .to_ascii_uppercase();
+
+    let verified_secret = normalize_party_code(&visible)
+        .zip(secret_part.and_then(PartySecret::from_hex))
+        .and_then(|(code, sec)| verify_party_secret(&code, &sec).then_some(sec));
+
+    (visible, verified_secret)
+}
+
+fn party_error_message(code: PartyErrorCode) -> &'static str {
+    match code {
+        PartyErrorCode::PartyNotFound => "Party not found or expired",
+        PartyErrorCode::PartyFull => "That party is full (8/8 members)",
+        PartyErrorCode::PartyClosed => "That party is closed to new invites",
+        PartyErrorCode::NotLeader => "Only the party leader can do that",
+        PartyErrorCode::BadToken => "Party session expired — rejoin by code",
+        PartyErrorCode::BadRevivalProof => "Invalid party invite credentials",
+        PartyErrorCode::VersionMismatch => "Client version mismatch with party relay",
+        PartyErrorCode::RateLimited => "Too many party requests — wait a moment",
+        PartyErrorCode::TooLarge | PartyErrorCode::Malformed => "Invalid party request",
+        PartyErrorCode::CannotKickSelf => "You cannot kick yourself — use Leave Party",
+    }
+}
+
+fn format_members_summary(p: &PartyState, me: Option<MemberId>) -> String {
+    p.members
+        .iter()
+        .map(|m| {
+            let crown = if m.id == p.leader { "[Leader] " } else { "" };
+            let you = if Some(m.id) == me { " (You)" } else { "" };
+            let pres = presence_label(m.presence, m.online);
+            format!("{crown}{}{you} [{pres}]", m.name)
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn party_status_text(conn: PartyConnStatus, p: &PartyState) -> String {
+    let label = match conn {
+        PartyConnStatus::Connected => "Connected",
+        PartyConnStatus::Reconnecting => "Reconnecting…",
+        PartyConnStatus::IdleHidden => "Away (Idle)",
+        PartyConnStatus::Connecting => "Connecting…",
+        PartyConnStatus::Creating => "Creating…",
+        PartyConnStatus::Disconnected => "Offline",
+    };
+    format!("{label} · {}/{MAX_PARTY_MEMBERS}", p.members.len())
+}
+
+impl UiModel {
+    /// Current party snapshot, if joined.
+    pub fn party(&self) -> Option<&PartyState> {
+        self.party.state.as_ref()
+    }
+
+    /// Our `MemberId` inside the current party, if welcomed.
+    pub fn party_member_id(&self) -> Option<MemberId> {
+        self.party.me
+    }
+
+    /// Connection lifecycle of the party socket.
+    pub fn party_conn(&self) -> PartyConnStatus {
+        self.party.conn
+    }
+
+    /// Remaining ms on an active 3-2-1 match-launch follow prompt, if any.
+    pub fn party_follow_remaining_ms(&self) -> Option<u32> {
+        self.party.follow.as_ref().map(|f| f.remaining_ms)
+    }
+
+    /// `true` when clicking Quick Duel should open a Relay Duel room so party members can follow
+    /// together (active party with >= 2 members and launch permission).
+    pub(super) fn party_should_launch_relay(&self) -> bool {
+        self.party.conn == PartyConnStatus::Connected
+            && self.party.can_launch()
+            && self
+                .party
+                .state
+                .as_ref()
+                .is_some_and(|p| p.members.len() >= 2)
+    }
+
+    /// Open `modal.party`, seeding the display-name input from the profile name if empty.
+    pub(super) fn open_party_modal(&mut self) {
+        if self.party.name_input.is_empty() {
+            self.party.name_input = self.profile_name.clone();
+        }
+        self.clear_errs("err.party.");
+        self.open(Modal::Party);
+    }
+
+    pub(super) fn party_type(&mut self, id: &QaId, text: String) {
+        match id.as_str() {
+            "input.party.name" => {
+                self.party.name_input = text.chars().take(PARTY_MAX_NAME_CHARS).collect();
+                self.errs.remove(&ids::ERR_PARTY_EMPTY_NAME.id());
+                self.errs.remove(&ids::ERR_PARTY_FAILED.id());
+            }
+            "input.party.code" => {
+                let (visible, secret) = parse_party_invite_input(&text);
+                self.party.code_input = visible;
+                self.party.pending_secret = secret;
+                self.errs.remove(&ids::ERR_PARTY_INVALID_CODE.id());
+                self.errs.remove(&ids::ERR_PARTY_FAILED.id());
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn party_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        match id.as_str() {
+            "btn.party.open" => {
+                self.open_party_modal();
+                Vec::new()
+            }
+            "btn.party.close" => {
+                self.close(Modal::Party);
+                self.clear_errs("err.party.");
+                self.party.pending_secret = None;
+                Vec::new()
+            }
+            "btn.party.create" => {
+                let name = self.party.name_input.trim().to_owned();
+                if !valid_party_name(&name) {
+                    self.reject(
+                        ids::ERR_PARTY_EMPTY_NAME,
+                        "Enter a valid display name (1–16 characters)",
+                    );
+                    return Vec::new();
+                }
+                self.profile_name = name.clone();
+                self.clear_errs("err.party.");
+                self.party.conn = PartyConnStatus::Creating;
+                self.set_pending(Pending::PartyCreate);
+                vec![UiEffect::Party(PartyOp::Create { name })]
+            }
+            "btn.party.paste_code" => self.paste_effect(ids::INPUT_PARTY_CODE),
+            "btn.party.join" => {
+                let name = self.party.name_input.trim().to_owned();
+                let code = normalize_party_code(&self.party.code_input);
+                if !valid_party_name(&name) {
+                    self.reject(
+                        ids::ERR_PARTY_EMPTY_NAME,
+                        "Enter a valid display name (1–16 characters)",
+                    );
+                }
+                if code.is_none() {
+                    self.reject(
+                        ids::ERR_PARTY_INVALID_CODE,
+                        "Party codes are 13 Crockford letters or digits",
+                    );
+                }
+                match code {
+                    Some(code) if valid_party_name(&name) => {
+                        self.profile_name = name.clone();
+                        self.party.code_input = code.0.clone();
+                        let secret = self
+                            .party
+                            .pending_secret
+                            .take()
+                            .filter(|s| verify_party_secret(&code, s));
+                        self.clear_errs("err.party.");
+                        self.party.conn = PartyConnStatus::Connecting;
+                        self.set_pending(Pending::PartyJoin);
+                        vec![UiEffect::Party(PartyOp::Join { code, name, secret })]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            "btn.party.copy_link" => {
+                let Some(code) = self.party.state.as_ref().map(|p| p.code.0.clone()) else {
+                    return Vec::new();
+                };
+                // Outgoing invite links carry `#p=<code>` (hub-spec §4.3); never include PartySecret
+                // so a closed party cannot be bypassed and no secret hits HTTP logs/history.
+                // The browser shell expands `#p=<code>` to `{origin}/#p=<code>`.
+                self.copy_effect(
+                    ids::TOAST_PARTY_COPIED,
+                    "Party invite link copied",
+                    format!("#p={code}"),
+                )
+            }
+            "btn.party.leave" => {
+                self.party.conn = PartyConnStatus::Disconnected;
+                self.party.me = None;
+                self.party.state = None;
+                self.party.follow = None;
+                self.party.dismissed_game = None;
+                self.party.last_sent_presence = None;
+                self.party.pending_secret = None;
+                if matches!(
+                    self.pending(),
+                    Some(Pending::PartyCreate | Pending::PartyJoin)
+                ) {
+                    self.pending = None;
+                }
+                self.clear_errs("err.party.");
+                vec![UiEffect::Party(PartyOp::Leave)]
+            }
+            "toggle.party.open" => {
+                let Some(open) = self.party.state.as_ref().map(|p| !p.open) else {
+                    return Vec::new();
+                };
+                vec![UiEffect::Party(PartyOp::SetOpen(open))]
+            }
+            "toggle.party.members_launch" => {
+                let Some(allow) = self.party.state.as_ref().map(|p| !p.members_can_launch) else {
+                    return Vec::new();
+                };
+                vec![UiEffect::Party(PartyOp::SetMembersCanLaunch(allow))]
+            }
+            "btn.party.follow_now" => self.accept_party_follow(),
+            "btn.party.follow_cancel" => {
+                if let Some(f) = self.party.follow.take() {
+                    self.party.dismissed_game = Some(f.room);
+                }
+                Vec::new()
+            }
+            s if s.starts_with("btn.party.promote.") => {
+                let Some(idx) = s
+                    .strip_prefix("btn.party.promote.")
+                    .and_then(|n| n.parse::<usize>().ok())
+                else {
+                    return Vec::new();
+                };
+                let Some(target) = self
+                    .party
+                    .state
+                    .as_ref()
+                    .and_then(|p| p.members.get(idx))
+                    .map(|m| m.id)
+                else {
+                    return Vec::new();
+                };
+                vec![UiEffect::Party(PartyOp::TransferLeader(target))]
+            }
+            s if s.starts_with("btn.party.kick.") => {
+                let Some(idx) = s
+                    .strip_prefix("btn.party.kick.")
+                    .and_then(|n| n.parse::<usize>().ok())
+                else {
+                    return Vec::new();
+                };
+                let Some(target) = self
+                    .party
+                    .state
+                    .as_ref()
+                    .and_then(|p| p.members.get(idx))
+                    .map(|m| m.id)
+                else {
+                    return Vec::new();
+                };
+                vec![UiEffect::Party(PartyOp::Kick(target))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn party_tick(&mut self, dt_ms: u32) -> Vec<UiEffect> {
+        let should_join = if let Some(f) = &mut self.party.follow {
+            f.remaining_ms = f.remaining_ms.saturating_sub(dt_ms);
+            f.remaining_ms == 0
+        } else {
+            false
+        };
+        if should_join {
+            self.accept_party_follow()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn accept_party_follow(&mut self) -> Vec<UiEffect> {
+        let Some(f) = self.party.follow.take() else {
+            return Vec::new();
+        };
+        self.party.dismissed_game = Some(f.room.clone());
+        // Already in the announced room: nothing to do.
+        if self.room.as_ref().is_some_and(|r| r.lobby.room == f.room) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        // Leave any previous room/sandbox cleanly before joining the party's match room.
+        if self.room.take().is_some() || self.hud.active {
+            out.push(UiEffect::LeaveRoom);
+            self.hud = super::HudState::default();
+        }
+        self.modals.clear();
+        self.clear_errs("err.");
+        self.set_pending(Pending::Join);
+        out.push(UiEffect::JoinRoom {
+            code: f.room,
+            name: self.profile_name.clone(),
+        });
+        out
+    }
+
+    pub(super) fn party_event(&mut self, ev: PartyUiEvent) -> Vec<UiEffect> {
+        match ev {
+            PartyUiEvent::Welcome { member_id, state } => {
+                if matches!(
+                    self.pending(),
+                    Some(Pending::PartyCreate | Pending::PartyJoin)
+                ) {
+                    self.pending = None;
+                }
+                self.party.conn = PartyConnStatus::Connected;
+                self.party.me = Some(member_id);
+                self.party.state = Some(*state);
+                self.party.code_input.clear();
+                self.party.pending_secret = None;
+                self.clear_errs("err.party.");
+                self.sync_follow_from_state();
+                self.party.last_sent_presence = None;
+                self.party_on_screen_changed()
+            }
+            PartyUiEvent::State(state) => {
+                self.party.state = Some(*state);
+                self.sync_follow_from_state();
+                Vec::new()
+            }
+            PartyUiEvent::CodeRotated { code } => {
+                if let Some(p) = &mut self.party.state {
+                    p.code = code;
+                }
+                self.toast(ids::TOAST_PARTY_NOTICE, "Party code rotated for security");
+                Vec::new()
+            }
+            PartyUiEvent::IdleDisconnected => {
+                self.party.conn = PartyConnStatus::IdleHidden;
+                Vec::new()
+            }
+            PartyUiEvent::Reconnecting => {
+                self.party.conn = PartyConnStatus::Reconnecting;
+                Vec::new()
+            }
+            PartyUiEvent::Reconnected => {
+                self.party.conn = PartyConnStatus::Connected;
+                self.party.last_sent_presence = None;
+                self.party_on_screen_changed()
+            }
+            PartyUiEvent::Kicked => {
+                self.party.conn = PartyConnStatus::Disconnected;
+                self.party.me = None;
+                self.party.state = None;
+                self.party.follow = None;
+                self.party.dismissed_game = None;
+                self.party.last_sent_presence = None;
+                self.party.pending_secret = None;
+                self.toast(ids::TOAST_PARTY_NOTICE, "You were removed from the party");
+                Vec::new()
+            }
+            PartyUiEvent::Left => {
+                self.party.conn = PartyConnStatus::Disconnected;
+                self.party.me = None;
+                self.party.state = None;
+                self.party.follow = None;
+                self.party.dismissed_game = None;
+                self.party.last_sent_presence = None;
+                self.party.pending_secret = None;
+                Vec::new()
+            }
+            PartyUiEvent::Error(code) => {
+                let msg = party_error_message(code);
+                if matches!(
+                    self.pending(),
+                    Some(Pending::PartyCreate | Pending::PartyJoin)
+                ) {
+                    self.pending = None;
+                    self.party.conn = PartyConnStatus::Disconnected;
+                }
+                if self.modals.contains(&Modal::Party) {
+                    self.reject(ids::ERR_PARTY_FAILED, msg);
+                } else {
+                    self.toast(ids::TOAST_PARTY_NOTICE, msg);
+                }
+                Vec::new()
+            }
+            PartyUiEvent::Failed(reason) => {
+                if matches!(
+                    self.pending(),
+                    Some(Pending::PartyCreate | Pending::PartyJoin)
+                ) {
+                    self.pending = None;
+                }
+                self.party.conn = PartyConnStatus::Disconnected;
+                self.party.me = None;
+                self.party.state = None;
+                self.party.follow = None;
+                self.party.last_sent_presence = None;
+                if self.modals.contains(&Modal::Party) {
+                    self.reject(ids::ERR_PARTY_FAILED, reason);
+                } else {
+                    self.toast(ids::TOAST_PARTY_NOTICE, &reason);
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    fn sync_follow_from_state(&mut self) {
+        let Some(p) = &self.party.state else {
+            self.party.follow = None;
+            return;
+        };
+        let Some(game) = p.game.clone() else {
+            self.party.follow = None;
+            self.party.dismissed_game = None;
+            return;
+        };
+        // Already in this game room, already in a real match, or explicitly dismissed.
+        let in_same_room = self.room.as_ref().is_some_and(|r| r.lobby.room == game);
+        let in_live_match = matches!(self.screen, Screen::Match { sandbox: false });
+        if in_same_room || in_live_match || self.party.dismissed_game.as_ref() == Some(&game) {
+            if in_same_room {
+                self.party.follow = None;
+            }
+            return;
+        }
+        let leader_name = p
+            .members
+            .iter()
+            .find(|m| m.id == p.leader)
+            .map_or_else(|| "Party".to_owned(), |m| m.name.clone());
+        if let Some(f) = &mut self.party.follow
+            && f.room == game
+        {
+            f.leader_name = leader_name;
+            return;
+        }
+        self.party.follow = Some(FollowPrompt {
+            room: game,
+            leader_name,
+            remaining_ms: FOLLOW_COUNTDOWN_MS,
+        });
+    }
+
+    /// Called right after `room_joined`: clears any matching follow prompt and announces our new
+    /// Relay room to the party when we are allowed to launch matches.
+    pub(super) fn party_on_room_joined(&mut self) -> Vec<UiEffect> {
+        let Some(room) = &self.room else {
+            return Vec::new();
+        };
+        let code = room.lobby.room.clone();
+        let is_relay =
+            room.kind == RoomKind::Relay && proto::normalize_activity_room_code(&code.0).is_some();
+        if self.party.follow.as_ref().is_some_and(|f| f.room == code) {
+            self.party.follow = None;
+        }
+        if !is_relay || self.party.conn != PartyConnStatus::Connected || !self.party.can_launch() {
+            return Vec::new();
+        }
+        let existing = self.party.state.as_ref().and_then(|p| p.game.clone());
+        if existing.as_ref() == Some(&code) {
+            return Vec::new();
+        }
+        vec![UiEffect::Party(PartyOp::AnnounceGame {
+            room: code,
+            replacing: existing,
+        })]
+    }
+
+    /// Called when leaving a room (`go_title`): leaves the party intact, and clears `party.game`
+    /// if we launched it.
+    pub(super) fn party_on_room_left(
+        &mut self,
+        old: Option<(RoomKind, RoomCode)>,
+    ) -> Vec<UiEffect> {
+        let mut out = Vec::new();
+        if let Some((RoomKind::Relay, code)) = old
+            && self.party.conn == PartyConnStatus::Connected
+            && self.party.can_launch()
+            && self.party.state.as_ref().and_then(|p| p.game.as_ref()) == Some(&code)
+        {
+            out.push(UiEffect::Party(PartyOp::ClearGame { room: code }));
+        }
+        out
+    }
+
+    /// Syncs our screen presence to the party socket when connected and changed.
+    pub(super) fn party_on_screen_changed(&mut self) -> Vec<UiEffect> {
+        if self.party.conn != PartyConnStatus::Connected || self.party.state.is_none() {
+            return Vec::new();
+        }
+        let want = screen_presence(self.screen);
+        if self.party.last_sent_presence == Some(want) {
+            return Vec::new();
+        }
+        self.party.last_sent_presence = Some(want);
+        vec![UiEffect::Party(PartyOp::SetPresence(want))]
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // View builders
+
+    /// Persistent Party Pill & Banner shown across Title, Lobby, and Creative screens.
+    pub(super) fn view_party_banner(&self, v: &mut View) {
+        if matches!(self.screen, Screen::Match { .. }) {
+            return;
+        }
+        match &self.party.state {
+            None => {
+                v.put(
+                    ids::BTN_PARTY_OPEN,
+                    UiNode::new(Role::Button, "Party")
+                        .tip("Create or join a persistent party of up to 8 friends"),
+                );
+            }
+            Some(p) => {
+                let online = p.members.iter().filter(|m| m.online).count();
+                let pill_val = if self.party.conn == PartyConnStatus::Reconnecting {
+                    format!("Reconnecting · {}/{MAX_PARTY_MEMBERS}", p.members.len())
+                } else {
+                    format!("{online}/{MAX_PARTY_MEMBERS} online")
+                };
+                v.put(
+                    ids::BTN_PARTY_OPEN,
+                    UiNode::new(Role::Button, format!("Party ({})", p.members.len()))
+                        .sel(true)
+                        .val(pill_val)
+                        .tip("Open Party panel to manage members, leader & invite link"),
+                );
+                // Show the inline banner card (member presence badges + monospace code + Copy Invite)
+                // on Title (Desktop & CompactTouch) and on Lobby / Creative screens (Desktop).
+                let show_inline_banner =
+                    self.screen == Screen::Title || self.layout == LayoutMode::Desktop;
+                if show_inline_banner {
+                    v.put(
+                        ids::LIST_PARTY_MEMBERS,
+                        UiNode::new(Role::List, "Party Members")
+                            .val(format_members_summary(p, self.party.me)),
+                    );
+                    v.put(
+                        ids::BADGE_PARTY_CODE,
+                        UiNode::new(Role::Badge, "Party Code")
+                            .val(p.code.0.clone())
+                            .tip("13-character party code (monospaced for easy reading)"),
+                    );
+                    v.put(
+                        ids::BTN_PARTY_COPY_LINK,
+                        UiNode::new(Role::Button, "Copy Invite")
+                            .tip("Copy clickable party invite link to clipboard"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// 3-2-1 Match-Launch Auto-Follow Banner (shown when a party member announces a match room).
+    pub(super) fn view_party_follow(&self, v: &mut View) {
+        if matches!(self.screen, Screen::Match { sandbox: false }) {
+            return;
+        }
+        let Some(f) = &self.party.follow else {
+            return;
+        };
+        let secs = f.remaining_ms.div_ceil(1000).clamp(1, 3);
+        v.put(
+            ids::PANEL_PARTY_FOLLOW,
+            UiNode::new(Role::Panel, "Party Match Launching").val(format!(
+                "{} launched Room {} · Joining in {secs}…",
+                f.leader_name, f.room.0
+            )),
+        );
+        v.put(
+            ids::BTN_PARTY_FOLLOW_NOW,
+            UiNode::new(Role::Button, "Join Now").tip("Join your party's match room immediately"),
+        );
+        v.put(
+            ids::BTN_PARTY_FOLLOW_CANCEL,
+            UiNode::new(Role::Button, "Sit Out")
+                .tip("Dismiss this match invite and stay in your party"),
+        );
+    }
+
+    /// Contents of `modal.party`.
+    pub(super) fn view_party_modal(&self, v: &mut View) {
+        let busy = matches!(
+            self.pending(),
+            Some(Pending::PartyCreate | Pending::PartyJoin)
+        );
+        match &self.party.state {
+            None => {
+                v.put(
+                    ids::INPUT_PARTY_NAME,
+                    UiNode::new(Role::TextInput, "Display Name")
+                        .val(self.party.name_input.clone())
+                        .on(!busy)
+                        .tip("Your display name shown to party members (1–16 characters)"),
+                );
+                v.put(
+                    ids::BTN_PARTY_CREATE,
+                    UiNode::new(
+                        Role::Button,
+                        if busy && self.party.conn == PartyConnStatus::Creating {
+                            "Creating Party…"
+                        } else {
+                            "Create Party"
+                        },
+                    )
+                    .on(!busy)
+                    .tip("Create a new persistent party and get an invite link"),
+                );
+                v.put(
+                    ids::INPUT_PARTY_CODE,
+                    UiNode::new(Role::TextInput, "Party Code or Invite Link")
+                        .val(self.party.code_input.clone())
+                        .on(!busy)
+                        .tip("Enter a 13-character party code or paste an invite link"),
+                );
+                v.put(
+                    ids::BTN_PARTY_PASTE_CODE,
+                    UiNode::new(Role::Button, "Paste")
+                        .on(!busy)
+                        .tip("Paste a party code or invite link from clipboard"),
+                );
+                v.put(
+                    ids::BTN_PARTY_JOIN,
+                    UiNode::new(
+                        Role::Button,
+                        if busy && self.party.conn == PartyConnStatus::Connecting {
+                            "Joining Party…"
+                        } else {
+                            "Join Party"
+                        },
+                    )
+                    .on(!busy)
+                    .tip("Join an existing party using its 13-character code"),
+                );
+            }
+            Some(p) => {
+                let is_leader = self.party.is_leader();
+                v.put(
+                    ids::BADGE_PARTY_STATUS,
+                    UiNode::new(Role::Badge, "Status").val(party_status_text(self.party.conn, p)),
+                );
+                v.put(
+                    ids::READOUT_PARTY_CODE,
+                    UiNode::new(Role::Readout, "Party Code")
+                        .val(p.code.0.clone())
+                        .tip("Share this 13-character code or click Copy Invite Link"),
+                );
+                v.put(
+                    ids::BTN_PARTY_COPY_LINK,
+                    UiNode::new(Role::Button, "Copy Invite Link")
+                        .tip("Copy clickable party invite link to clipboard"),
+                );
+                v.put(
+                    ids::LIST_PARTY_MEMBERS,
+                    UiNode::new(Role::List, "Members")
+                        .val(format_members_summary(p, self.party.me)),
+                );
+                if is_leader {
+                    for (idx, m) in p.members.iter().enumerate() {
+                        if Some(m.id) == self.party.me {
+                            continue;
+                        }
+                        v.fam(
+                            ids::BTN_PARTY_PROMOTE,
+                            idx,
+                            UiNode::new(Role::Button, format!("Promote {}", m.name))
+                                .on(m.online)
+                                .tip("Transfer party leadership to this member"),
+                        );
+                        v.fam(
+                            ids::BTN_PARTY_KICK,
+                            idx,
+                            UiNode::new(Role::Button, format!("Kick {}", m.name))
+                                .tip("Remove member and rotate the party code & secret"),
+                        );
+                    }
+                    v.put(
+                        ids::TOGGLE_PARTY_OPEN,
+                        UiNode::new(Role::Toggle, "Open to Invites")
+                            .sel(p.open)
+                            .val(on_off(p.open))
+                            .tip("Allow new players to join via your party code or invite link"),
+                    );
+                    v.put(
+                        ids::TOGGLE_PARTY_MEMBERS_LAUNCH,
+                        UiNode::new(Role::Toggle, "Members Can Launch")
+                            .sel(p.members_can_launch)
+                            .val(on_off(p.members_can_launch))
+                            .tip("Allow any member to broadcast a match room to the party"),
+                    );
+                }
+                v.put(
+                    ids::BTN_PARTY_LEAVE,
+                    UiNode::new(Role::Button, "Leave Party")
+                        .tip("Leave this party and clear saved reconnect credentials"),
+                );
+            }
+        }
+        v.put(ids::BTN_PARTY_CLOSE, UiNode::new(Role::Button, "Close"));
+    }
+}
+
+/// Public helper for formatting a party invite code for clipboard copy (used by tests & view).
+pub fn normalize_code_for_join(raw: &str) -> Option<PartyCode> {
+    let (visible, _) = parse_party_invite_input(raw);
+    normalize_party_code(&visible)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::HeadlessShell;
+    use crate::{UiAction, ids};
+    use proto::{PartyMember, derive_party_code};
+
+    #[test]
+    fn invite_parser_strips_secret_and_verifies_constant_time() {
+        let secret = PartySecret([0x42; 16]);
+        let code = derive_party_code(&secret);
+        let url = format!(
+            "https://runebreak.fly.dev/?party={}&secret={}",
+            code.0,
+            secret.to_hex()
+        );
+        let (visible, parsed_secret) = parse_party_invite_input(&url);
+        assert_eq!(visible, code.0);
+        assert_eq!(parsed_secret, Some(secret.clone()));
+        assert!(
+            !visible.contains(&secret.to_hex()),
+            "visible code input must never retain secret"
+        );
+
+        // Wrong secret is rejected while still extracting the code cleanly.
+        let bad_url = format!(
+            "https://runebreak.fly.dev/?party={}&secret={}",
+            code.0,
+            PartySecret([0x99; 16]).to_hex()
+        );
+        let (vis2, sec2) = parse_party_invite_input(&bad_url);
+        assert_eq!(vis2, code.0);
+        assert_eq!(sec2, None);
+
+        // Fragment `#p=<code>` format (hub-spec §4.3).
+        let frag = format!("https://runebreak.fly.dev/#p={}", code.0.to_lowercase());
+        let (vis3, sec3) = parse_party_invite_input(&frag);
+        assert_eq!(vis3, code.0);
+        assert_eq!(sec3, None);
+    }
+
+    #[test]
+    fn presence_badges_match_spec() {
+        assert_eq!(presence_label(Presence::InLab, true), "In Hub");
+        assert_eq!(presence_label(Presence::AtStation(0), true), "In Lobby");
+        assert_eq!(presence_label(Presence::AtStation(1), true), "Crafting");
+        assert_eq!(presence_label(Presence::InPractice, true), "Practice");
+        assert_eq!(presence_label(Presence::InMatch, true), "In Match");
+        assert_eq!(presence_label(Presence::InLab, false), "Away");
+        assert_eq!(presence_label(Presence::Away, true), "Away");
+    }
+
+    #[test]
+    fn follow_banner_counts_down_3_2_1_and_auto_joins_leaving_party_intact() {
+        let mut sh = HeadlessShell::stub();
+        let code = derive_party_code(&PartySecret([0x33; 16]));
+        let state = PartyState {
+            code,
+            leader: MemberId(1),
+            members: vec![
+                PartyMember {
+                    id: MemberId(1),
+                    name: "Morgana".into(),
+                    presence: Presence::InLab,
+                    online: true,
+                },
+                PartyMember {
+                    id: MemberId(2),
+                    name: "Hecate".into(),
+                    presence: Presence::InLab,
+                    online: true,
+                },
+            ],
+            open: true,
+            members_can_launch: true,
+            lab: None,
+            practice: None,
+            game: Some(RoomCode("234567".into())),
+        };
+        sh.act(UiAction::Party(PartyUiEvent::Welcome {
+            member_id: MemberId(2),
+            state: Box::new(state),
+        }));
+        let snap = sh.snapshot();
+        assert_eq!(
+            snap.nodes[&ids::PANEL_PARTY_FOLLOW.id()].value.as_deref(),
+            Some("Morgana launched Room 234567 · Joining in 3…")
+        );
+        sh.tick(1100);
+        assert_eq!(
+            sh.snapshot().nodes[&ids::PANEL_PARTY_FOLLOW.id()]
+                .value
+                .as_deref(),
+            Some("Morgana launched Room 234567 · Joining in 2…")
+        );
+        sh.tick(1000);
+        assert_eq!(
+            sh.snapshot().nodes[&ids::PANEL_PARTY_FOLLOW.id()]
+                .value
+                .as_deref(),
+            Some("Morgana launched Room 234567 · Joining in 1…")
+        );
+        sh.tick(1000);
+        let joined = sh.snapshot();
+        assert_eq!(joined.active_screen, ids::SCREEN_LOBBY_ROOM.id());
+        assert_eq!(
+            joined.nodes[&ids::BADGE_LOBBY_ROOM_CODE.id()]
+                .value
+                .as_deref(),
+            Some("234567")
+        );
+        assert!(sh.model.party().is_some(), "party persists into room");
+
+        // Leaving the lobby returns to Title with the party intact!
+        sh.act(UiAction::Click(ids::BTN_LOBBY_LEAVE.id()));
+        assert_eq!(sh.snapshot().active_screen, ids::SCREEN_TITLE.id());
+        assert!(
+            sh.model.party().is_some(),
+            "party must remain intact after leaving match/lobby"
+        );
+    }
+}

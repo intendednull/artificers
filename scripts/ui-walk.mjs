@@ -51,7 +51,8 @@ const WAIT_TIMEOUT_MS = 5000;
 const mobile = !!opt.mobile;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
-const relay = !!opt.relay || e2e;
+const party = !!opt.party;
+const relay = !!opt.relay || e2e || party;
 const safeArea = opt['safe-area']
   ? (() => {
       const [top = 0, right = 0, bottom = 0, left = 0] = opt['safe-area'].split(',').map(Number);
@@ -189,7 +190,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceSc
 if (mobile) {
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 }
-if (!e2e && !p2p) await send('Page.navigate', { url: pageUrl });
+if (!e2e && !p2p && !party) await send('Page.navigate', { url: pageUrl });
 
 const evaluate = async (expr, sid = session) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sid);
@@ -205,6 +206,19 @@ if (e2e) {
   let code = 1;
   try {
     code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+  } finally {
+    ws.close();
+    proc.kill();
+    server.close();
+    stopRelay();
+  }
+  process.exit(code);
+}
+if (party) {
+  const { runPartyE2e } = await import('./party-e2e.mjs');
+  let code = 1;
+  try {
+    code = await runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
   } finally {
     ws.close();
     proc.kill();
