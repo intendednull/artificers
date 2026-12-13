@@ -1060,6 +1060,15 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     if ((await ui('snapshot')).nodes['btn.craft.strip_apex']?.bounds) {
       await mouseClick(center((await node('btn.craft.strip_apex')).bounds));
     }
+    // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes, so stripping can leave
+    // a trigger with no delivery: lead with a standard delivery (real drag) so Save is accepted.
+    if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
+      await mouseClick(center((await node('filter.craft.category.delivery')).bounds));
+      await runStep({ do: 'drag', from: 'card.craft.rune.spark_bolt', to: 'slot.craft.rune.0' });
+      if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
+        throw new Error('demoted Ultimate still has no delivery after adding spark_bolt');
+      }
+    }
     await mouseClick(center((await node('btn.craft.save_back')).bounds));
     await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',
