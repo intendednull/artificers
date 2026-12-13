@@ -457,7 +457,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
         let next_seat = match needs {
             Needs::Input(seat) => Some(seat),
             Needs::Finished(_) => None,
-            Needs::Nothing => return None,
+            Needs::Nothing | Needs::All => return None,
         };
         self.pending_hash.take().map(|(turn, tick, hash)| TurnHash {
             turn,
@@ -487,6 +487,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
                 DriverStep::Read
             }
             Needs::Finished(_) => DriverStep::Blocked,
+            Needs::All => DriverStep::Blocked,
             Needs::Nothing => {
                 self.frames = None;
                 self.tick(TickInput::default(), scratch, out);
@@ -1166,6 +1167,7 @@ mod tests {
             debris: None,
             ignite_pct: 0,
             halo_spawn: None,
+            shatter: false,
         });
         let air = tables.materials[0].clone();
         tables.materials.push(MatProps {
@@ -1195,6 +1197,7 @@ mod tests {
                 bounces: 0,
                 cells: 0,
                 range: 0,
+                ..ModuleStats::default()
             },
             mods: Vec::new(),
             behaviours: Vec::new(),

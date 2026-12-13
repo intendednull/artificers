@@ -1,18 +1,18 @@
-// Ignis, the Pyromancer (`artificer-spec.md` §3, Neon's 5+2 starter book).
-// Standard total: 28/35 pts (ladder 0/0/2/1/3); Ultimates: 14 (4 CD), 11 (4 CD).
+// Ignis, the Pyromancer (TF-Sim-v15 terrain-churn 5+2 starter book).
+// Standard total: 25/35 pts (ladder 0/0/1/1/3); Ultimates: 14 (4 CD), 12 (4 CD).
 Spellbook(
   name: "Ignis",
   default: true,   // the book resolve substitutes for an invalid one (tech §4.4)
   spells: [
-    Spell(name: "Ember Dart",       slots: [Bound("material_trail", Fire), Plain("spark_bolt")]),                                           // 3 pt / 0 CD
-    Spell(name: "Oil Pitcher",      slots: [Plain("bouncy"), Bound("flask", Oil)]),                                                         // 3 pt / 0 CD
-    Spell(name: "Powder Brush",     slots: [Plain("triple_cast"), Bound("material_brush", Gunpowder), Plain("timed_fuse"), Plain("spark_bolt")]), // 7 pt / 2 CD
-    Spell(name: "Cinder Mine",      slots: [Plain("bouncy"), Plain("rune_mine"), Plain("on_impact"), Plain("spark_bolt")]),                 // 6 pt / 1 CD
-    Spell(name: "Brimstone Mortar", slots: [Plain("heavy_mortar"), Plain("lobbed_bomb"), Plain("on_impact"), Bound("flask", Brimstone)]),   // 9 pt / 3 CD
+    Spell(name: "Ember Dart",       slots: [Bound("material_trail", Fire), Plain("spark_bolt")]),                                         // 3 pt / 0 CD
+    Spell(name: "Slag Bastion",     slots: [Bound("bastion_dome", Stone)]),                                                               // 3 pt / 0 CD
+    Spell(name: "Brimstone Boulder", slots: [Bound("boulder_drop", Brimstone), Plain("timed_fuse"), Plain("spark_bolt")]),                // 5 pt / 1 CD
+    Spell(name: "Magma Lance",      slots: [Plain("knockback_surge"), Plain("carving_lance")]),                                           // 5 pt / 1 CD
+    Spell(name: "Brimstone Mortar", slots: [Plain("heavy_mortar"), Plain("lobbed_bomb"), Plain("on_impact"), Bound("flask", Oil)]),       // 9 pt / 3 CD
   ],
   ultimates: [
-    Spell(name: "Hellfire Deluge",    slots: [Plain("cataclysm_charge"), Plain("meteor_orb"), Plain("on_impact"), Bound("alchemical_deluge", Lava)]), // 14 pt / 4 CD
-    Spell(name: "Powder Keg Barrage", slots: [Plain("cluster_nova"), Bound("flask", Gunpowder), Plain("on_impact"), Plain("lobbed_bomb")]),           // 11 pt / 4 CD
+    Spell(name: "Hellfire Deluge",   slots: [Plain("cataclysm_charge"), Plain("meteor_orb"), Plain("on_impact"), Bound("alchemical_deluge", Lava)]),          // 14 pt / 4 CD
+    Spell(name: "Volcanic Monolith", slots: [Plain("cataclysm_charge"), Bound("worldforge_monolith", Gunpowder), Plain("timed_fuse"), Plain("lobbed_bomb")]), // 12 pt / 4 CD
   ],
   swift: "gust_wave",
 )

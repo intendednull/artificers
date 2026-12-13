@@ -14,16 +14,16 @@
          stats: (damage: 28, speed: 8.2, gravity_pct: 112, wind_pct: 100, blast: "bomb", bounces: 0)), // Juice-2: punchier & less floaty (~315 px flat span)
   Module(id: "flask", kind: Delivery(Flask), pts: 2,
          param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
-         stats: (damage: 8, speed: 7.8, gravity_pct: 110, wind_pct: 100, cells: 115)), // Juice-2: snappier arc (~295 px flat span)
+         stats: (damage: 8, speed: 7.8, gravity_pct: 110, wind_pct: 100, cells: 220)), // TF-Sim-v15: 115 → 220 cells
   Module(id: "material_brush", kind: Delivery(Brush), pts: 2,
          param: Material([Wood, Ice, Crystal, Oil, Water, Gunpowder, Snow, ToxicGas]),
-         stats: (damage: 4, speed: 4.0, gravity_pct: 40, wind_pct: 50, cells: 130)),  // C4: 110 → 130; 0.7 s stream: duration is code. TUNE(neon)
+         stats: (damage: 4, speed: 4.0, gravity_pct: 40, wind_pct: 50, cells: 260)),  // TF-Sim-v15: 130 → 260 cells; 0.7 s stream
   Module(id: "lightning_arc", kind: Delivery(Arc), pts: 3,
          stats: (damage: 20, range: 140)),
   Module(id: "ricochet_saw", kind: Delivery(Saw), pts: 2,
          stats: (damage: 28, speed: 8.0, gravity_pct: 28, wind_pct: 0, bounces: 3)),  // Juice-2: faster, deadlier sawblade
   Module(id: "tunnel_drill", kind: Delivery(Drill), pts: 1,
-         stats: (damage: 8, range: 55)),                                          // 14 px tunnel width is code
+         stats: (damage: 8, range: 55, width: 14, power: 130)),                  // TF-1: cuts Stone (130), stops at Metal (200)
   Module(id: "rune_mine", kind: Delivery(Mine), pts: 2,
          stats: (damage: 22, speed: 4.5, gravity_pct: 100, wind_pct: 100, blast: "mine", range: 22)),
 
@@ -34,7 +34,7 @@
 
   // --- C. Modifiers ---
   Module(id: "triple_cast", kind: Modifier, pts: 3,
-         mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(60)]),
+         mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(75)]),
   Module(id: "bouncy", kind: Modifier, pts: 1, mods: [Bounces(3)]),
   Module(id: "heavy_mortar", kind: Modifier, pts: 2,
          mods: [GravityPct(125), CraterPct(150), ImpulsePct(175)]),             // Juice-2: CraterPct 135→150, ImpulsePct 135→175
@@ -47,7 +47,7 @@
 
   // --- D. Apex Runes (ultimate_only, indices 20..=25; `artificer-spec.md` §3) ---
   Module(id: "cluster_nova", kind: Modifier, pts: 4, ultimate_only: true,
-         mods: [Copies(5), SpreadDeg(36), DamagePct(75), CellsPct(85)]),        // Juice-2: screen-filling 5-way barrage
+         mods: [Copies(5), SpreadDeg(36), DamagePct(75), CellsPct(90)]),        // TF-Sim-v15: CellsPct 85→90
   Module(id: "cataclysm_charge", kind: Modifier, pts: 4, ultimate_only: true,
          mods: [CraterPct(200), ImpulsePct(260), DamagePct(150)]),              // Juice-2: 2x crater, 2.6x yeet, 1.5x dmg
   Module(id: "abyssal_homing", kind: Modifier, pts: 3, ultimate_only: true,
@@ -58,20 +58,20 @@
          stats: (damage: 40, speed: 7.5, gravity_pct: 115, wind_pct: 40, blast: "meteor", bounces: 0)), // Juice-2: apocalyptic meteor
   Module(id: "alchemical_deluge", kind: Delivery(Flask), pts: 4, ultimate_only: true,
          param: Material([Water, Oil, Acid, Lava, Brimstone, Gunpowder, ArcaneFlux, HexOoze]),
-         stats: (damage: 16, speed: 7.8, gravity_pct: 120, wind_pct: 80, cells: 360)), // Juice-2: biblical 360-cell flood
+         stats: (damage: 16, speed: 7.8, gravity_pct: 120, wind_pct: 80, cells: 640)), // TF-Sim-v15: 360→640 cell flood
 
   // --- E. Tier 1 Noita Runes (indices 26..=31; `artificer-spec.md` §14.1) ---
   Module(id: "short_fuse", kind: Trigger(Timer(ticks: 30)), pts: 1),
   Module(id: "rail_lens", kind: Modifier, pts: 2,
          mods: [GravityPct(10), DamagePct(120)]),
   Module(id: "twin_fork", kind: Modifier, pts: 2,
-         mods: [Copies(2), SpreadDeg(44), DamagePct(75), CellsPct(75)]),
+         mods: [Copies(2), SpreadDeg(44), DamagePct(75), CellsPct(85)]),
   Module(id: "float_rune", kind: Modifier, pts: 1,
          mods: [GravityPct(0), Bounces(2)]),
   Module(id: "abyssal_drill", kind: Delivery(Drill), pts: 4, ultimate_only: true,
-         stats: (damage: 14, range: 150)),
+         stats: (damage: 14, range: 150, width: 14, power: 130)),
   Module(id: "starburst_ring", kind: Modifier, pts: 4, ultimate_only: true,
-         mods: [Copies(5), SpreadDeg(288), DamagePct(60), CellsPct(70)]),
+         mods: [Copies(5), SpreadDeg(288), DamagePct(60), CellsPct(80)]),
 
   // --- F. Tier 2 Noita Runes (indices 32..=37; `artificer-spec.md` §14.2) ---
   Module(id: "on_bounce", kind: Trigger(OnBounce), pts: 2),
@@ -81,9 +81,55 @@
          behaviours: [Boomerang]),
   Module(id: "transmute_orb", kind: Delivery(Transmute), pts: 4, ultimate_only: true,
          param: Material([Gunpowder, Oil, Acid, Lava, Water, Ice, Slime, HexOoze, Brimstone]),
-         stats: (damage: 8, speed: 7.0, gravity_pct: 90, wind_pct: 60, range: 20)),
+         stats: (damage: 8, speed: 7.0, gravity_pct: 90, wind_pct: 60, range: 28)),
   Module(id: "vortex_core", kind: Modifier, pts: 4, ultimate_only: true,
          behaviours: [Vortex(radius: 88, strength: 96)]),
   Module(id: "shed_echo", kind: Modifier, pts: 4, ultimate_only: true,
          behaviours: [ShedEcho]),
+
+  // --- G. Terrain-Flux Runes (indices 38..=51; `terrain-flux-spec.md` §6; TF-Sim-v15 overdrive) ---
+  Module(id: "runic_bridge", kind: Delivery(Construct(Bridge)), pts: 2,
+         param: Material([Stone, Wood, Ice, Crystal, BouncyShroom, Dirt]),
+         stats: (range: 120, width: 10)),
+  Module(id: "earth_pillar", kind: Delivery(Construct(Pillar)), pts: 3,
+         param: Material([Stone, Dirt, Wood, Ice, Crystal, BouncyShroom]),
+         stats: (speed: 9.5, gravity_pct: 25, wind_pct: 0, range: 92, width: 22, impulse: 8.5)),
+  Module(id: "boulder_drop", kind: Delivery(Construct(Boulder)), pts: 3,
+         param: Material([Stone, Dirt, Ice, Crystal, Sand, Snow, Gunpowder, Brimstone, BouncyShroom]),
+         stats: (damage: 8, speed: 7.5, gravity_pct: 115, wind_pct: 60, blast: "boulder_impact", range: 24)),
+  Module(id: "worldforge_monolith", kind: Delivery(Construct(Pillar)), pts: 4, ultimate_only: true,
+         param: Material([Stone, Dirt, Wood, Ice, Crystal, BouncyShroom, Gunpowder, Brimstone]),
+         stats: (damage: 28, speed: 9.5, gravity_pct: 25, wind_pct: 0, range: 176, width: 40, impulse: 12.0)),
+  Module(id: "burrow_mole", kind: Modifier, pts: 2,
+         behaviours: [Burrow(distance: 130, width: 10, power: 140)]),
+  Module(id: "carving_lance", kind: Delivery(Drill), pts: 3,
+         stats: (damage: 22, range: 210, width: 14, power: 140, impulse: 4.5, edge_spawn: (Ember, 12))),
+  Module(id: "acid_geyser", kind: Delivery(Brush), pts: 3,
+         param: Material([Acid, Lava, Oil, Water, Slime, HexOoze]),
+         stats: (damage: 6, speed: 4.0, gravity_pct: 40, wind_pct: 50, cells: 420)),
+  Module(id: "obliteration_beam", kind: Delivery(Drill), pts: 5, ultimate_only: true,
+         stats: (damage: 42, range: 380, width: 28, power: 220, impulse: 8.5, edge_spawn: (Ember, 6))),
+  Module(id: "crumble_wave", kind: Delivery(Lob), pts: 3,
+         stats: (damage: 8, speed: 7.8, gravity_pct: 105, wind_pct: 80, blast: "crumble_shatter")),
+  Module(id: "fault_cleaver", kind: Delivery(Fault), pts: 3,
+         stats: (damage: 8, speed: 9.5, gravity_pct: 25, wind_pct: 0, blast: "fault_impact", range: 140, width: 14, power: 160)),
+  Module(id: "tectonic_quake", kind: Delivery(Lob), pts: 5, ultimate_only: true,
+         stats: (damage: 16, speed: 7.4, gravity_pct: 115, wind_pct: 50, blast: "tectonic_shatter")),
+  Module(id: "singularity_collapse", kind: Delivery(Lob), pts: 5, ultimate_only: true,
+         stats: (damage: 16, speed: 7.2, gravity_pct: 75, wind_pct: 30, blast: "cataclysm_crater"),
+         behaviours: [Vortex(radius: 96, strength: 112)]),
+  Module(id: "bastion_dome", kind: Delivery(Construct(Dome)), pts: 3,
+         param: Material([Stone, Wood, Ice, Crystal, BouncyShroom, Dirt]),
+         stats: (speed: 7.6, gravity_pct: 100, wind_pct: 80, range: 38, width: 11)),
+  Module(id: "petrify_wave", kind: Delivery(Transmute), pts: 2,
+         param: Material([Stone, Metal, Ice, Crystal, Wood, Dirt, BouncyShroom]),
+         stats: (damage: 4, speed: 8.0, gravity_pct: 85, wind_pct: 60, range: 30)),
+
+  // --- H. Terrain-Flux Paint Runes (indices 52..=53; `terrain-flux-spec.md` §5, §6; TF-Sim-v15 overdrive) ---
+  Module(id: "runic_painter", kind: Delivery(Paint), pts: 3,
+         param: Material([Stone, Dirt, Wood, Ice, Crystal, BouncyShroom, Sand, Snow, Gunpowder, Brimstone, Water, Oil, Slime]),
+         stats: (speed: 12.0, cells: 220, range: 180, width: 6)),
+  Module(id: "world_brush", kind: Delivery(Paint), pts: 5, ultimate_only: true,
+         param: Material([Stone, Metal, Dirt, Wood, Ice, Crystal, BouncyShroom, Sand, Snow, Gunpowder, Brimstone, Water, Oil, Acid, Lava, HexOoze]),
+         stats: (speed: 12.0, cells: 560, range: 380, width: 13)),
 ]
