@@ -191,6 +191,7 @@ pub const SELECT_SETTINGS_COLORBLIND: FixedId = FixedId("select.settings.colorbl
 pub const SLIDER_SETTINGS_OUTLINE_WIDTH: FixedId = FixedId("slider.settings.outline_width");
 pub const TOGGLE_SETTINGS_REDUCED_FLASH: FixedId = FixedId("toggle.settings.reduced_flash");
 pub const TAB_SETTINGS_CONTROLS: FixedId = FixedId("tab.settings.controls");
+pub const READOUT_SETTINGS_CREDITS: FixedId = FixedId("readout.settings.credits");
 pub const BTN_SETTINGS_CLOSE: FixedId = FixedId("btn.settings.close");
 pub const READOUT_POST_WINNER: FixedId = FixedId("readout.post.winner");
 pub const LIST_POST_STATS: FixedId = FixedId("list.post.stats");
@@ -564,6 +565,7 @@ pub const FIXED: &[FixedId] = &[
     SLIDER_SETTINGS_OUTLINE_WIDTH,
     TOGGLE_SETTINGS_REDUCED_FLASH,
     TAB_SETTINGS_CONTROLS,
+    READOUT_SETTINGS_CREDITS,
     BTN_SETTINGS_CLOSE,
     READOUT_POST_WINNER,
     LIST_POST_STATS,

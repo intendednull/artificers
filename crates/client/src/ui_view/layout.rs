@@ -564,8 +564,10 @@ pub fn place_modal(id: &QaId) -> Placement {
         (TOASTS.name, 0)
     } else if s.starts_with("tab.") {
         ("tabs", 0)
-    } else if s.starts_with("btn.") && FOOTER.contains(&last) {
+    } else if s == "readout.settings.credits" {
         ("footer", 0)
+    } else if s.starts_with("btn.") && FOOTER.contains(&last) {
+        ("footer", 1)
     } else {
         // Body order: read-outs first, then inputs, controls, errors last.
         let o = match s.split('.').next().unwrap_or("") {

@@ -326,6 +326,10 @@ pub struct AudioDirector {
     /// Frame of the next menu swell, and the swell sequence state.
     swell_at: Option<u64>,
     swell_seq: u32,
+    /// When `true`, an external streamed soundtrack (ACE Music) owns the score; the director
+    /// still emits `AudioCommand::Music` and combat/UI SFX, while suppressing synthesized
+    /// ambience beds (`rain`, `cellar_wind`) and procedural score loops/swells/stings.
+    streamed_music: bool,
 }
 
 impl AudioDirector {
@@ -359,6 +363,7 @@ impl AudioDirector {
             music_loops: Vec::new(),
             swell_at: None,
             swell_seq: 0,
+            streamed_music: false,
         })
     }
 
@@ -394,6 +399,60 @@ impl AudioDirector {
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
         self.push_buses();
+    }
+
+    /// Enables or disables external streamed-music mode (Music-1 / Audio-Polish).
+    ///
+    /// When `true`, [`AudioCommand::Music`] state transitions and all combat/UI SFX continue
+    /// unchanged, while synthesized ambience beds (`rain`, `cellar_wind`) and procedural score
+    /// loops/swells/stings (`drone_menu`, `match_pulse`, `sd_bed`, `chord_swell`,
+    /// `sting_victory`, `sting_defeat`) are stopped and suppressed. Passing `false` restores the
+    /// procedural fallback beds and current music state's loops cleanly.
+    pub fn set_streamed_music(&mut self, active: bool) {
+        if self.streamed_music == active {
+            return;
+        }
+        self.streamed_music = active;
+        if active {
+            for (v, _) in self.beds.drain(..) {
+                self.out.push(AudioCommand::Stop { voice: v });
+            }
+            for (_, v, _) in self.music_loops.drain(..) {
+                self.out.push(AudioCommand::Stop { voice: v });
+            }
+            self.swell_at = None;
+            if let Some(m) = &self.cfg.music {
+                let mut score_oneshots = Vec::new();
+                if let Some((p, _, _)) = m.swell {
+                    score_oneshots.push(p);
+                }
+                if let Some(p) = m.victory {
+                    score_oneshots.push(p);
+                }
+                if let Some(p) = m.defeat {
+                    score_oneshots.push(p);
+                }
+                if !score_oneshots.is_empty() {
+                    let ringing: Vec<VoiceId> = self
+                        .voices
+                        .iter()
+                        .filter(|(_, v)| score_oneshots.contains(&v.patch))
+                        .map(|(id, _)| *id)
+                        .collect();
+                    for id in ringing {
+                        self.voices.remove(&id);
+                        self.out.push(AudioCommand::Stop { voice: id });
+                    }
+                }
+            }
+        } else {
+            let (state, transpose) = self.music;
+            self.sync_procedural_music(state, transpose, false);
+        }
+    }
+
+    pub fn streamed_music(&self) -> bool {
+        self.streamed_music
     }
 
     /// One applied sim tick: its stats and events.
@@ -456,7 +515,8 @@ impl AudioDirector {
         self.view = view;
         self.update_loops();
         self.update_bed();
-        if let Some(at) = self.swell_at
+        if !self.streamed_music
+            && let Some(at) = self.swell_at
             && self.now >= at
             && self.music.0 == MusicState::Menu
             && let Some((p, _, _)) = self.cfg.music.as_ref().and_then(|m| m.swell)
@@ -630,6 +690,13 @@ impl AudioDirector {
         let entering = self.music.0 != state;
         self.music = (state, transpose);
         self.out.push(AudioCommand::Music { state, transpose });
+        if self.streamed_music {
+            return;
+        }
+        self.sync_procedural_music(state, transpose, entering);
+    }
+
+    fn sync_procedural_music(&mut self, state: MusicState, transpose: u8, entering: bool) {
         let Some(m) = self.cfg.music.clone() else {
             return;
         };
@@ -673,10 +740,10 @@ impl AudioDirector {
             if let Some(p) = sting {
                 self.trigger(p, None, None);
             }
-            self.swell_at = None;
-            if state == MusicState::Menu {
-                self.schedule_swell();
-            }
+        }
+        self.swell_at = None;
+        if state == MusicState::Menu {
+            self.schedule_swell();
         }
     }
 
@@ -931,6 +998,9 @@ impl AudioDirector {
     }
 
     fn update_bed(&mut self) {
+        if self.streamed_music {
+            return;
+        }
         let Some((beds, muffle)) = self.cfg.ambience.clone() else {
             return;
         };

@@ -56,9 +56,10 @@ impl Plugin for AudioPlugin {
             .unwrap_or_default();
         let config = DirectorConfig::from_audio_ron(&text)
             .unwrap_or_else(|e| panic!("built-in audio.ron is broken: {e}"));
-        let director = AudioDirector::new(&config, &data.tables.sfx_classes)
+        let mut director = AudioDirector::new(&config, &data.tables.sfx_classes)
             .unwrap_or_else(|e| panic!("built-in audio.ron is broken: {e}"));
         backend::init(&data.present.audio, &footstep_tones(&data.tables));
+        director.set_streamed_music(backend::streamed_music_active());
         app.add_message::<AudioCue>()
             .init_resource::<AudioSettings>()
             .insert_resource(Director {
@@ -86,17 +87,29 @@ fn drive(
 ) {
     let t0 = bevy::platform::time::Instant::now();
     let dir = &mut *dir;
+    dir.director
+        .set_streamed_music(backend::streamed_music_active());
+    let frame_cues: Vec<Cue> = cues.read().map(|AudioCue(c)| c.clone()).collect();
     if !dir.started {
         dir.started = true;
-        let cue = match &*source {
-            WorldSource::Sim { .. } => Cue::MatchStarted {
-                // Local scenes are hot-seat: any win plays the victory chord.
-                local_team: None,
-                retreat_ticks: sim::PhaseTicks::default().retreat,
-            },
-            WorldSource::Synthetic { .. } | WorldSource::Match(_) => Cue::Menu,
-        };
-        dir.director.cue(&cue);
+        // Start music immediately on launch (no gesture gate on native or web). If the UI
+        // already queued a screen music cue (e.g. `Cue::Menu` on the title screen over the live
+        // background arena sim), honor it directly so we never emit a transient `Match` slot
+        // before `Menu` and discard the preloaded menu track.
+        let has_music_cue = frame_cues
+            .iter()
+            .any(|c| matches!(c, Cue::Menu | Cue::Crafting | Cue::MatchStarted { .. }));
+        if !has_music_cue {
+            let cue = match &*source {
+                WorldSource::Sim { .. } => Cue::MatchStarted {
+                    // Local scenes are hot-seat: any win plays the victory chord.
+                    local_team: None,
+                    retreat_ticks: sim::PhaseTicks::default().retreat,
+                },
+                WorldSource::Synthetic { .. } | WorldSource::Match(_) => Cue::Menu,
+            };
+            dir.director.cue(&cue);
+        }
     }
     if dir.applied != Some(settings.0) {
         dir.applied = Some(settings.0);
@@ -105,7 +118,7 @@ fn drive(
     for (stats, events) in &clock.frame_ticks {
         dir.director.sim_tick(stats, events);
     }
-    for AudioCue(cue) in cues.read() {
+    for cue in &frame_cues {
         dir.director.cue(cue);
     }
 
@@ -206,12 +219,17 @@ mod backend {
         fn audio_init(patches: &str, tones: &str);
         fn audio_apply(commands: &str);
         fn audio_stat(rust_us: u32);
+        fn audio_streamed_active() -> bool;
     }
 
     pub fn init(patches: &content::present::AudioPatches, tones: &[(f32, f32)]) {
         let p = serde_json::to_string(&patches.patches).unwrap_or_else(|_| "[]".into());
         let t = serde_json::to_string(tones).unwrap_or_else(|_| "[]".into());
         audio_init(&p, &t);
+    }
+
+    pub fn streamed_music_active() -> bool {
+        audio_streamed_active()
     }
 
     #[derive(Default)]
@@ -237,6 +255,10 @@ mod backend {
 
     /// The native client is silent (tech §11.2): commands are counted and dropped.
     pub fn init(_: &content::present::AudioPatches, _: &[(f32, f32)]) {}
+
+    pub fn streamed_music_active() -> bool {
+        false
+    }
 
     #[derive(Default)]
     pub struct Backend {
