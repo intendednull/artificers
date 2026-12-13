@@ -1,4 +1,4 @@
-//! A2 scenarios on the **shipped** content (`content/*.ron`): a real wand kills a wizard and
+//! A2 scenarios on the **shipped** content (`content/*.ron`): a real spell kills a artificer and
 //! wins the match; touching liquids stains and burns. The sim's own `tests/scenarios.rs` covers
 //! the turn machine in detail on its Phase 1 stub.
 
@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use sim::tables::StatusKind;
 use sim::{
-    Act, DamageKind, Level, MatId, MatchConfig, MatchInit, Needs, Outcome, SeatInit, Sim, SimEvent,
-    Tables, TeamId, TickInput, TombstoneMask, TurnPhase, WizardId,
+    Act, ArtificerId, DamageKind, Level, MatId, MatchConfig, MatchInit, Needs, Outcome, SeatInit,
+    Sim, SimEvent, Tables, TeamId, TickInput, TombstoneMask, TurnPhase,
 };
 
 fn tables() -> Arc<Tables> {
@@ -34,7 +34,7 @@ fn level(t: &Tables, spawns: Vec<(u16, u16)>) -> Level {
 fn duel(t: &Arc<Tables>, level: Level, hp: u16) -> Sim {
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: t.default_spellbook.clone(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -69,10 +69,10 @@ fn ignis_mortar_kills_and_wins() {
     while sim.turn().phase != TurnPhase::Action {
         tick(&mut sim, TickInput::default(), &mut ev);
     }
-    // Ignis wand 3, "Brimstone Mortar" (9 pts -> 3-turn cooldown) starts on cd 1 on Turn 1
+    // Ignis spell 3, "Brimstone Mortar" (9 pts -> 3-turn cooldown) starts on cd 1 on Turn 1
     // (Q4-1); pass round 1 for both seats so it is ready on round 2.
     assert_eq!(
-        sim.wizards()[0].cooldowns[2],
+        sim.artificers()[0].cooldowns[2],
         1,
         "Q4-1: 3-CD wand starts on cd 1"
     );
@@ -89,17 +89,17 @@ fn ignis_mortar_kills_and_wins() {
             tick(&mut sim, TickInput::default(), &mut ev);
         }
     }
-    assert_eq!(sim.wizards()[0].cooldowns[2], 0, "ready on second turn");
+    assert_eq!(sim.artificers()[0].cooldowns[2], 0, "ready on second turn");
     let cast = TickInput {
         buttons: 0,
         aim: 0,
         act: Some(Act::Cast {
-            wand: 2,
+            slot: 2,
             power: 100,
         }),
     };
     tick(&mut sim, cast, &mut ev);
-    let w = sim.wizards()[0];
+    let w = sim.artificers()[0];
     assert_eq!(w.cooldowns[2], 3, "9–10 pts: 3 turns");
     for _ in 0..3000 {
         if matches!(sim.needs(), Needs::Finished(_)) {
@@ -110,7 +110,7 @@ fn ignis_mortar_kills_and_wins() {
     assert!(ev.iter().any(|e| matches!(
         e,
         SimEvent::Damage {
-            wizard: WizardId(1),
+            artificer: ArtificerId(1),
             kind: DamageKind::Impact,
             ..
         }
@@ -124,7 +124,7 @@ fn water_wets_and_lava_burns() {
     let t = tables();
     let mut lv = level(&t, vec![(100, 286), (300, 286)]);
     let (water, lava) = (mat(&t, "Water"), mat(&t, "Lava"));
-    // A water pool round wizard 0, a lava pool round wizard 1 (both walled by bedrock).
+    // A water pool round artificer 0, a lava pool round artificer 1 (both walled by bedrock).
     let bedrock = mat(&t, "Bedrock");
     for (x0, m) in [(90u16, water), (290, lava)] {
         for y in 270..287u16 {
@@ -139,7 +139,7 @@ fn water_wets_and_lava_burns() {
     for _ in 0..60 {
         tick(&mut sim, TickInput::default(), &mut ev);
     }
-    let w = sim.wizards();
+    let w = sim.artificers();
     assert!(w[0].stains[StatusKind::Wet as usize] > 0, "wet");
     assert!(w[1].stains[StatusKind::Burning as usize] > 0, "burning");
     assert!(w[1].hp < 120, "lava contact damage");
@@ -147,7 +147,7 @@ fn water_wets_and_lava_burns() {
     assert!(ev.iter().any(|e| matches!(
         e,
         SimEvent::Damage {
-            wizard: WizardId(1),
+            artificer: ArtificerId(1),
             kind: DamageKind::Burn,
             ..
         }
@@ -155,10 +155,10 @@ fn water_wets_and_lava_burns() {
 }
 
 /// Every starter map, built the way a local match is (`local_start` → `resolve` → `Sim::new`):
-/// wizards stand on their spawns (B2's feet-cell convention) without falling or taking
+/// artificers stand on their spawns (B2's feet-cell convention) without falling or taking
 /// damage, and a random-input free-for-all keeps INV-4/5/6.
 #[test]
-fn starter_maps_spawn_wizards_on_their_feet() {
+fn starter_maps_spawn_artificers_on_their_feet() {
     let t = tables();
     let levels = content::builtin::levels().expect("starter maps decode");
     assert!(!levels.is_empty());
@@ -182,7 +182,7 @@ fn starter_maps_spawn_wizards_on_their_feet() {
         for _ in 0..60 {
             tick(&mut sim, TickInput::default(), &mut ev);
         }
-        for (w, &(x, y)) in sim.wizards().iter().zip(&init.level.spawns) {
+        for (w, &(x, y)) in sim.artificers().iter().zip(&init.level.spawns) {
             assert!(w.grounded, "{name}: wizard {:?} grounded", w.id);
             assert_eq!(w.hp, w.max_hp, "{name}: no damage at spawn");
             // Hitbox centre of an 8×14 box whose bottom-centre cell is the spawn.
@@ -202,7 +202,7 @@ fn starter_maps_spawn_wizards_on_their_feet() {
             let r = sim::rng::rng(9, k, 0, 0, 3);
             let act = match r >> 28 {
                 0 => Some(Act::Cast {
-                    wand: (r & 3) as u8,
+                    slot: (r % 7) as u8,
                     power: ((r >> 8) % 100 + 1) as u8,
                 }),
                 1 => Some(Act::EndTurn),

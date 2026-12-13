@@ -11,7 +11,7 @@
 //! removals, checks for a winner and the turn limit, and passes the turn to the next seat still
 //! in play. Turn 0 belongs to `sim::first_seat(seed, seats)`. Every input, removal and tick folds into a digest.
 
-use sim::{Act, Needs, Outcome, SeatId, SimEvent, TeamId, TickInput, TurnPhase, WizardId};
+use sim::{Act, ArtificerId, Needs, Outcome, SeatId, SimEvent, TeamId, TickInput, TurnPhase};
 
 use crate::{LockstepSim, MatchStart};
 
@@ -165,7 +165,7 @@ impl FakeSim {
         self.enter(TurnPhase::TurnIntro, out);
         out.push(SimEvent::TurnBegan {
             seat: self.active,
-            wizard: WizardId(next),
+            artificer: ArtificerId(next),
         });
     }
 }
@@ -193,8 +193,8 @@ impl LockstepSim for FakeSim {
         if interactive && !ending {
             let act = match input.act {
                 None => 0,
-                Some(Act::Cast { wand, power, .. }) => {
-                    1 | u64::from(wand) << 8 | u64::from(power) << 16
+                Some(Act::Cast { slot, power, .. }) => {
+                    1 | u64::from(slot) << 8 | u64::from(power) << 16
                 }
                 Some(Act::Swift { power }) => 2 | u64::from(power) << 16,
                 Some(Act::EndTurn) => 3,
@@ -274,7 +274,7 @@ impl Gen {
         let act = match self.below(40) {
             0 => Some(Act::EndTurn),
             1 => Some(Act::Cast {
-                wand: self.below(4) as u8,
+                slot: self.below(sim::SLOTS as u64) as u8,
                 power: 1 + self.below(100) as u8,
             }),
             _ => None,

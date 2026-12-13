@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MatchConfig {
     pub mode: MatchMode,
-    /// Starting (and maximum) HP per wizard. Quick Play default 120 (status.md).
+    /// Starting (and maximum) HP per artificer. Quick Play default 120 (status.md).
     pub hp: u16,
     pub phase_ticks: PhaseTicks,
     pub sudden_death: SuddenDeath,
@@ -34,12 +34,12 @@ pub enum MatchMode {
 }
 
 impl MatchMode {
-    /// Wizards each seat controls, from the mode and the seat count (tech §4.3). The one rule
+    /// Artificers each seat controls, from the mode and the seat count (tech §4.3). The one rule
     /// shared by the sequencer (building `MatchStart`) and the lobby UI.
     ///
     /// Duel 1; Squad 2 with two seats (hot-seat 2v2 on one device each side), 1 with four;
     /// FreeForAll 1; Sandbox 1.
-    pub const fn wizards_per_seat(self, seats: u8) -> u8 {
+    pub const fn artificers_per_seat(self, seats: u8) -> u8 {
         match self {
             MatchMode::Squad if seats <= 2 => 2,
             MatchMode::Duel | MatchMode::Squad | MatchMode::FreeForAll | MatchMode::Sandbox => 1,
@@ -146,11 +146,11 @@ mod tests {
     use super::MatchMode;
 
     #[test]
-    fn wizards_per_seat() {
-        assert_eq!(MatchMode::Duel.wizards_per_seat(2), 1);
-        assert_eq!(MatchMode::Squad.wizards_per_seat(2), 2);
-        assert_eq!(MatchMode::Squad.wizards_per_seat(4), 1);
-        assert_eq!(MatchMode::FreeForAll.wizards_per_seat(5), 1);
-        assert_eq!(MatchMode::Sandbox.wizards_per_seat(1), 1);
+    fn artificers_per_seat() {
+        assert_eq!(MatchMode::Duel.artificers_per_seat(2), 1);
+        assert_eq!(MatchMode::Squad.artificers_per_seat(2), 2);
+        assert_eq!(MatchMode::Squad.artificers_per_seat(4), 1);
+        assert_eq!(MatchMode::FreeForAll.artificers_per_seat(5), 1);
+        assert_eq!(MatchMode::Sandbox.artificers_per_seat(1), 1);
     }
 }

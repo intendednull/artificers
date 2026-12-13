@@ -265,11 +265,11 @@ pub struct Live {
     pub events: EventLog,
     /// Step reports of the last `llm` turn driven.
     pub last_reports: Vec<StepReport>,
-    /// The active wizard and where it stood when its `Action` phase began.
-    action_from: Option<(sim::WizardId, [i32; 2])>,
-    /// Damage taken over the match: wizard, source (`seat 2`, `self: blast`, `lava tide`, …),
+    /// The active artificer and where it stood when its `Action` phase began.
+    action_from: Option<(sim::ArtificerId, [i32; 2])>,
+    /// Damage taken over the match: artificer, source (`seat 2`, `self: blast`, `lava tide`, …),
     /// total. For `sp match summarize`.
-    pub damage: Vec<(sim::WizardId, String, u32)>,
+    pub damage: Vec<(sim::ArtificerId, String, u32)>,
     track: Track,
     /// Joined DIRs: `join.json` as read at load (the `sp join` process's state).
     pub join: Option<Value>,
@@ -278,18 +278,18 @@ pub struct Live {
 /// What the event summaries need from earlier ticks (QA2 N1, N9, N12; QA3 R1, R2, R6, R7).
 #[derive(Default)]
 struct Track {
-    /// The active wizard and where it stood when its `Retreat` phase began.
-    retreat_from: Option<(sim::WizardId, [i32; 2])>,
-    /// Airborne wizards: their highest point (apex, smallest `y`) since leaving footing.
-    air: Vec<(sim::WizardId, [i32; 2])>,
-    /// Wizards a settle line reported still falling; their landing gets a line.
-    falling: Vec<sim::WizardId>,
+    /// The active artificer and where it stood when its `Retreat` phase began.
+    retreat_from: Option<(sim::ArtificerId, [i32; 2])>,
+    /// Airborne artificers: their highest point (apex, smallest `y`) since leaving footing.
+    air: Vec<(sim::ArtificerId, [i32; 2])>,
+    /// Artificers a settle line reported still falling; their landing gets a line.
+    falling: Vec<sim::ArtificerId>,
     /// Bodies in flight after the last tick.
     bodies: Vec<sim::BodyView>,
     /// Positions after the last tick.
-    pos: Vec<(sim::WizardId, [i32; 2])>,
+    pos: Vec<(sim::ArtificerId, [i32; 2])>,
     /// `(hp, alive)` after the last tick (for pre-turn-start-status HP in `settled`, QA3 R2).
-    hp: Vec<(sim::WizardId, u16, bool)>,
+    hp: Vec<(sim::ArtificerId, u16, bool)>,
 }
 
 /// Falls longer than this hurt (the sim's `FALL_SAFE_PX`, CD §1.2).
@@ -480,12 +480,12 @@ impl Live {
         }
         let track = Track {
             pos: sim0
-                .wizards()
+                .artificers()
                 .iter()
                 .map(|w| (w.id, [w.pos.x, w.pos.y]))
                 .collect(),
             hp: sim0
-                .wizards()
+                .artificers()
                 .iter()
                 .map(|w| (w.id, w.hp, w.alive))
                 .collect(),
@@ -643,7 +643,7 @@ impl Live {
     }
 
     /// Appends a tick's event lines, plus the movement summary of each `Action` phase and
-    /// every wizard's settled position and HP once a turn has fully resolved (after `Retreat`
+    /// every artificer's settled position and HP once a turn has fully resolved (after `Retreat`
     /// and `Chaos`: falls included).
     fn record(&mut self, turn_before: u32, events: &[sim::SimEvent]) {
         // QA3 R2: when a tick transitions from `TurnResolve` to the next turn's `TurnIntro`,
@@ -701,7 +701,7 @@ impl Live {
         }
         for e in events {
             if let sim::SimEvent::Damage {
-                wizard,
+                artificer,
                 amount,
                 cause,
                 by,
@@ -711,9 +711,9 @@ impl Live {
                 let own = self
                     .ls
                     .sim()
-                    .wizards()
+                    .artificers()
                     .iter()
-                    .find(|w| w.id == wizard)
+                    .find(|w| w.id == artificer)
                     .and_then(|w| w.seat);
                 let what = match cause {
                     sim::DamageCause::Status { stain } => {
@@ -727,22 +727,26 @@ impl Live {
                     Some(s) => format!("seat {} ({what})", s.0 + 1),
                     None => what,
                 };
-                match self.damage.iter_mut().find(|d| d.0 == wizard && d.1 == src) {
+                match self
+                    .damage
+                    .iter_mut()
+                    .find(|d| d.0 == artificer && d.1 == src)
+                {
                     Some(d) => d.2 += u32::from(amount),
-                    None => self.damage.push((wizard, src, u32::from(amount))),
+                    None => self.damage.push((artificer, src, u32::from(amount))),
                 }
             }
         }
     }
 
-    /// Each wizard's `(hp, alive)` after applying only `slice` of this tick's events to the
+    /// Each artificer's `(hp, alive)` after applying only `slice` of this tick's events to the
     /// previous tick's snapshot (`self.track.hp`). Used so `T{n} settled` reflects HP *before*
     /// `T{n+1}`'s turn-start status damage runs in the same tick (QA3 R2).
-    fn hp_after(&self, slice: &[sim::SimEvent]) -> Vec<(sim::WizardId, u16, bool)> {
-        let mut out: Vec<(sim::WizardId, u16, bool)> = self
+    fn hp_after(&self, slice: &[sim::SimEvent]) -> Vec<(sim::ArtificerId, u16, bool)> {
+        let mut out: Vec<(sim::ArtificerId, u16, bool)> = self
             .ls
             .sim()
-            .wizards()
+            .artificers()
             .iter()
             .map(|w| {
                 self.track
@@ -755,13 +759,17 @@ impl Live {
             .collect();
         for e in slice {
             match *e {
-                sim::SimEvent::Damage { wizard, amount, .. } => {
-                    if let Some((_, hp, _)) = out.iter_mut().find(|(id, _, _)| *id == wizard) {
+                sim::SimEvent::Damage {
+                    artificer, amount, ..
+                } => {
+                    if let Some((_, hp, _)) = out.iter_mut().find(|(id, _, _)| *id == artificer) {
                         *hp = hp.saturating_sub(amount);
                     }
                 }
-                sim::SimEvent::Knockout { wizard, .. } | sim::SimEvent::RingOut { wizard, .. } => {
-                    if let Some((_, hp, alive)) = out.iter_mut().find(|(id, _, _)| *id == wizard) {
+                sim::SimEvent::Knockout { artificer, .. }
+                | sim::SimEvent::RingOut { artificer, .. } => {
+                    if let Some((_, hp, alive)) = out.iter_mut().find(|(id, _, _)| *id == artificer)
+                    {
                         *hp = 0;
                         *alive = false;
                     }
@@ -781,15 +789,15 @@ impl Live {
                 _ => continue,
             };
             let sim = self.ls.sim();
-            let at = |id: sim::WizardId| {
-                sim.wizards()
+            let at = |id: sim::ArtificerId| {
+                sim.artificers()
                     .into_iter()
                     .find(|w| w.id == id)
                     .map(|w| [w.pos.x, w.pos.y])
             };
-            // Position at the start of this tick (before step_wizards ran in Retreat/TurnResolve):
+            // Position at the start of this tick (before step_artificers ran in Retreat/TurnResolve):
             // the exact cast origin / action end position (QA3 R1).
-            let prev_at = |id: sim::WizardId| {
+            let prev_at = |id: sim::ArtificerId| {
                 self.track
                     .pos
                     .iter()
@@ -801,7 +809,7 @@ impl Live {
                 TurnPhase::Action => {
                     self.action_from = sim
                         .turn()
-                        .active_wizard
+                        .active_artificer
                         .and_then(|id| at(id).map(|p| (id, p)));
                 }
                 TurnPhase::Retreat | TurnPhase::TurnResolve => {
@@ -812,14 +820,14 @@ impl Live {
                             format!(
                                 "T{} {} stayed at {} in its action",
                                 turn + 1,
-                                agent::wizard_label(id),
+                                agent::artificer_label(id),
                                 label(a)
                             )
                         } else {
                             format!(
                                 "T{} {} moved {} -> {} in its action",
                                 turn + 1,
-                                agent::wizard_label(id),
+                                agent::artificer_label(id),
                                 label(a),
                                 label(b)
                             )
@@ -844,12 +852,12 @@ impl Live {
     }
 
     /// `T{turn} W1 retreated [a] -> [b]` once the retreat window is over (QA2 N1: retreats
-    /// moved wizards with no line at all).
+    /// moved artificers with no line at all).
     fn close_retreat(&mut self, turn: u32) {
         let Some((id, a)) = self.track.retreat_from.take() else {
             return;
         };
-        let Some(w) = self.ls.sim().wizards().into_iter().find(|w| w.id == id) else {
+        let Some(w) = self.ls.sim().artificers().into_iter().find(|w| w.id == id) else {
             return;
         };
         let b = [w.pos.x, w.pos.y];
@@ -857,7 +865,7 @@ impl Live {
             let text = format!(
                 "T{} {} retreated [{}, {}] -> [{}, {}]{}",
                 turn + 1,
-                agent::wizard_label(id),
+                agent::artificer_label(id),
                 a[0],
                 a[1],
                 b[0],
@@ -875,9 +883,9 @@ impl Live {
         let t = turn + 1;
         let (gw, gh) = sim.size();
         let (gw, gh) = (i32::from(gw), i32::from(gh));
-        let wizards = sim.wizards();
+        let artificers = sim.artificers();
         let mut notes = Vec::new();
-        for w in &wizards {
+        for w in &artificers {
             let p = [w.pos.x, w.pos.y];
             let prev = self
                 .track
@@ -906,14 +914,14 @@ impl Live {
                     let (_, apex) = self.track.air.remove(k);
                     let drop = p[1] - apex[1];
                     let hurt = events.iter().any(|e| {
-                        matches!(*e, sim::SimEvent::Damage { wizard, cause: sim::DamageCause::Fall, .. } if wizard == w.id)
+                        matches!(*e, sim::SimEvent::Damage { artificer, cause: sim::DamageCause::Fall, .. } if artificer == w.id)
                     });
                     if drop > FALL_SAFE_PX && !hurt {
                         notes.push(format!(
                             "T{t} {} fell {drop} px ([{}, {}] -> [{}, {}]) with no fall damage: \
                              hover thrust or liquid on the way breaks a fall (only an unbroken \
                              drop of more than {FALL_SAFE_PX} px hurts)",
-                            agent::wizard_label(w.id),
+                            agent::artificer_label(w.id),
                             apex[0],
                             apex[1],
                             p[0],
@@ -924,7 +932,7 @@ impl Live {
                         self.track.falling.remove(i);
                         notes.push(format!(
                             "T{t} {} landed at [{}, {}]",
-                            agent::wizard_label(w.id),
+                            agent::artificer_label(w.id),
                             p[0],
                             p[1]
                         ));
@@ -933,8 +941,11 @@ impl Live {
                 (true, None) => {}
             }
         }
-        self.track.pos = wizards.iter().map(|w| (w.id, [w.pos.x, w.pos.y])).collect();
-        self.track.hp = wizards.iter().map(|w| (w.id, w.hp, w.alive)).collect();
+        self.track.pos = artificers
+            .iter()
+            .map(|w| (w.id, [w.pos.x, w.pos.y]))
+            .collect();
+        self.track.hp = artificers.iter().map(|w| (w.id, w.hp, w.alive)).collect();
         // A body gone without an impact: left the map (including above y=0) or expired in flight
         // (QA2 N12, QA3 R6).
         let bodies = sim.bodies();
@@ -984,14 +995,14 @@ impl Live {
                 if b.pos.y < 0 {
                     notes.push(format!(
                         "T{t} {}'s shot left the map above the sky at [{}, {}] (no impact)",
-                        agent::wizard_label(b.owner),
+                        agent::artificer_label(b.owner),
                         nx.clamp(0, gw - 1),
                         b.pos.y
                     ));
                 } else {
                     notes.push(format!(
                         "T{t} {}'s shot left the map at [{}, {}] (no impact)",
-                        agent::wizard_label(b.owner),
+                        agent::artificer_label(b.owner),
                         nx.clamp(0, gw - 1),
                         ny.clamp(0, gh - 1)
                     ));
@@ -999,7 +1010,7 @@ impl Live {
             } else if !had_explosion && !had_spawn {
                 notes.push(format!(
                     "T{t} {}'s shot expired in flight at [{}, {}] (no impact)",
-                    agent::wizard_label(b.owner),
+                    agent::artificer_label(b.owner),
                     b.pos.x.clamp(0, gw - 1),
                     b.pos.y
                 ));
@@ -1014,23 +1025,23 @@ impl Live {
     /// `T{turn} settled: …` for the turn that just resolved (1-based `turn`).
     /// When `hp_override` is `Some`, uses those `(hp, alive)` values (captured before the next
     /// turn's start-of-turn status damage, QA3 R2).
-    fn settle_note(&mut self, turn: u32, hp_override: Option<&[(sim::WizardId, u16, bool)]>) {
+    fn settle_note(&mut self, turn: u32, hp_override: Option<&[(sim::ArtificerId, u16, bool)]>) {
         let mut falling = Vec::new();
         let parts: Vec<String> = self
             .ls
             .sim()
-            .wizards()
+            .artificers()
             .iter()
             .map(|w| {
                 let (hp, alive) = hp_override
                     .and_then(|v| v.iter().find(|(id, _, _)| *id == w.id).map(|x| (x.1, x.2)))
                     .unwrap_or((w.hp, w.alive));
                 if alive && hp > 0 && !w.grounded && w.vy != 0 {
-                    // QA2 N1 / Q4-8: the turn machine moves on while a wizard is still airborne.
+                    // QA2 N1 / Q4-8: the turn machine moves on while a artificer is still airborne.
                     falling.push(w.id);
                     format!(
                         "{} still falling at [{}, {}] hp {} (a 'landed' line follows)",
-                        agent::wizard_label(w.id),
+                        agent::artificer_label(w.id),
                         w.pos.x,
                         w.pos.y,
                         hp
@@ -1038,13 +1049,13 @@ impl Live {
                 } else if alive && hp > 0 {
                     format!(
                         "{} at [{}, {}] hp {}",
-                        agent::wizard_label(w.id),
+                        agent::artificer_label(w.id),
                         w.pos.x,
                         w.pos.y,
                         hp
                     )
                 } else {
-                    format!("{} down", agent::wizard_label(w.id))
+                    format!("{} down", agent::artificer_label(w.id))
                 }
             })
             .collect();

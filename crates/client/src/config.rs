@@ -18,9 +18,9 @@
 //! | `headless` | native only: no window, render offscreen, wait for the GPU each frame | off |
 //! | `screenshot` | native headless only: PNG path | none |
 //! | `shot_at` | seconds before the screenshot | `2` |
-//! | `cast_at` | seconds: queue a full-ish cast of wand 1 for the active seat (headless shots) | none |
+//! | `cast_at` | seconds: queue a full-ish cast of spell 1 for the active seat (headless shots) | none |
 //! | `aim_deg` | aim for `cast_at`, degrees (0 right, 90 up) | `45` |
-//! | `cast_wand` | wand slot `0`–`3` for `cast_at` | `0` |
+//! | `cast_spell` | spell slot `0`–`3` for `cast_at` | `0` |
 //! | `fx` | `0`: every C3 effect off (the C2 picture, for QA and low-end machines) | `1` |
 //! | `light` | `0`, `1`: emissive light + bloom pass (C3) | `1` |
 //! | `rain` | `0`, `1`: skyline-masked noir rain | `1` |
@@ -121,7 +121,7 @@ pub struct Config {
     pub shot_at: f32,
     pub cast_at: Option<f32>,
     pub aim_deg: f32,
-    pub cast_wand: u8,
+    pub cast_spell: u8,
     pub fx: Fx,
     /// Show the `?perf=1` on-screen readout (Fable mobile ruling §7.6).
     pub perf: bool,
@@ -201,7 +201,7 @@ impl Config {
             shot_at: 2.0,
             cast_at: None,
             aim_deg: 45.0,
-            cast_wand: 0,
+            cast_spell: 0,
             fx: Fx::ON,
             perf: false,
             debug_gpu: false,
@@ -230,7 +230,7 @@ impl Config {
                 "shot_at" => c.shot_at = v.parse().unwrap_or(c.shot_at),
                 "cast_at" => c.cast_at = v.parse().ok(),
                 "aim_deg" => c.aim_deg = v.parse().unwrap_or(c.aim_deg),
-                "cast_wand" => c.cast_wand = v.parse::<u8>().unwrap_or(0).min(3),
+                "cast_wand" => c.cast_spell = v.parse::<u8>().unwrap_or(0).min(3),
                 "fx" => {
                     c.fx_override = true;
                     let keep = c.fx;

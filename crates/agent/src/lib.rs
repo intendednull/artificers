@@ -17,7 +17,7 @@
 //! - [`obs`]: the observation JSON at three detail levels; [`events`] feeds its `events`.
 //! - [`action`]: the turn plan schema (`steps`) and its validation.
 //! - [`control`]: the [`Controller`] that runs a plan tick by tick, including the retreat policy.
-//! - [`aim`]: the projectile preview (the HUD's 0.6 s arc) and the shot parameters of a wand.
+//! - [`aim`]: the projectile preview (the HUD's 0.6 s arc) and the shot parameters of a spell.
 //! - [`bot`]: the Easy and Tactical heuristic bots.
 //! - [`world`]: grid queries shared by all of the above.
 
@@ -90,8 +90,8 @@ pub fn decideg_from_angle(a: Angle) -> i32 {
     ((i64::from(a) * 3_600 + 32_768) / 65_536 % 3_600) as i32 // < 3600
 }
 
-/// Wizard label used in every agent-facing text: `W1` for wizard id 0.
-pub fn wizard_label(id: sim::WizardId) -> String {
+/// Artificer label used in every agent-facing text: `W1` for artificer id 0.
+pub fn artificer_label(id: sim::ArtificerId) -> String {
     format!("W{}", u16::from(id.0) + 1)
 }
 

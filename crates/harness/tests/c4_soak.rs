@@ -18,7 +18,7 @@ struct BigBlastTurn {
     map: &'static str,
     seed: u64,
     turn: u32,
-    wizard: u8,
+    artificer: u8,
     start_hp: u16,
     explosions: u32,
     blast_dmg: u32,
@@ -101,7 +101,7 @@ fn c4_100_match_bot_soak() {
                             map,
                             seed,
                             turn,
-                            wizard: w as u8,
+                            artificer: w as u8,
                             start_hp: start_hp[w],
                             explosions: turn_explosions,
                             blast_dmg: turn_blast_dmg[w],
@@ -116,7 +116,7 @@ fn c4_100_match_bot_soak() {
                             map,
                             seed,
                             turn,
-                            wizard: w as u8,
+                            artificer: w as u8,
                             start_hp: start_hp[w],
                             explosions: turn_explosions,
                             blast_dmg: turn_blast_dmg[w],
@@ -152,7 +152,7 @@ fn c4_100_match_bot_soak() {
                     );
                     cur_turn = t;
                     turn_explosions = 0;
-                    let wz = sim.wizards();
+                    let wz = sim.artificers();
                     start_hp = [wz[0].hp, wz[1].hp];
                     turn_blast_dmg = [0; 2];
                     turn_total_dmg = [0; 2];
@@ -165,12 +165,12 @@ fn c4_100_match_bot_soak() {
                             total_explosions += 1;
                         }
                         SimEvent::Damage {
-                            wizard,
+                            artificer,
                             amount,
                             kind,
                             ..
                         } => {
-                            let wi = usize::from(wizard.0);
+                            let wi = usize::from(artificer.0);
                             if wi < 2 {
                                 turn_total_dmg[wi] += u32::from(amount);
                                 if kind == DamageKind::Blast {
@@ -178,8 +178,8 @@ fn c4_100_match_bot_soak() {
                                 }
                             }
                         }
-                        SimEvent::Knockout { wizard, .. } => {
-                            let wi = usize::from(wizard.0);
+                        SimEvent::Knockout { artificer, .. } => {
+                            let wi = usize::from(artificer.0);
                             if wi < 2 {
                                 turn_ko[wi] = true;
                             }
@@ -272,7 +272,7 @@ fn c4_100_match_bot_soak() {
             ik.map,
             ik.seed,
             ik.turn,
-            ik.wizard,
+            ik.artificer,
             ik.start_hp,
             ik.explosions,
             ik.blast_dmg,
@@ -290,7 +290,7 @@ fn c4_100_match_bot_soak() {
             b.map,
             b.seed,
             b.turn,
-            b.wizard,
+            b.artificer,
             b.start_hp,
             b.explosions,
             b.blast_dmg,

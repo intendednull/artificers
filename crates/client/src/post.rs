@@ -6,7 +6,7 @@
 //! 1. **Emissive** (`light.wesl`, quarter res, `bloom_downsample`): each texel averages the
 //!    emissive glow of its `ds × ds` cells straight from the cell texture + LUT (row 4 B
 //!    emissive %, row 6 glow colour; `BURNING`/`CHARGED` flags add fire/arc glow), flickers
-//!    `Flicker` materials, and adds the cosmetic point [`Lights`] (projectiles, wand tips,
+//!    `Flicker` materials, and adds the cosmetic point [`Lights`] (projectiles, spell tips,
 //!    explosion flashes, sparks) that juice queues each frame. It covers the world target plus
 //!    a [`MARGIN`] so lights just off-screen still spill in.
 //! 2. **Blur H**, 3. **Blur V** (`blur.wesl`): separable Gaussian, `bloom_radius` texels.

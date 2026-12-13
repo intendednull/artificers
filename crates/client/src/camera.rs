@@ -8,9 +8,9 @@
 //! sub-cell remainder of the camera position. C3's light pass can share the cell-res target.
 //!
 //! Framing:
-//! - **Action:** critically damped spring follow of the active wizard, looking ahead along the
-//!   aim. Right-drag pans (and releases the follow until the active wizard changes or `F`).
-//! - **Retreat / Chaos (basic):** frame the centroid of the live bodies and the active wizard.
+//! - **Action:** critically damped spring follow of the active artificer, looking ahead along the
+//!   aim. Right-drag pans (and releases the follow until the active artificer changes or `F`).
+//! - **Retreat / Chaos (basic):** frame the centroid of the live bodies and the active artificer.
 //! - **Zoom:** mouse wheel, 1×–3× of the "whole arena fits" scale.
 //! - **Integer scaling** (`?intscale=1`, default): whole screen pixels per cell, and the camera
 //!   snaps to screen pixels, so cells never shimmer. Off: fractional scale, still nearest.
@@ -90,7 +90,7 @@ pub struct CameraRig {
     /// 1–3, relative to the fit-the-arena scale.
     pub zoom: f32,
     pub follow: bool,
-    last_active: Option<sim::WizardId>,
+    last_active: Option<sim::ArtificerId>,
     last_phase: Option<TurnPhase>,
     /// Screen pixels per cell this frame.
     pub ppc: f32,

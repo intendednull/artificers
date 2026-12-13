@@ -68,7 +68,7 @@ pub enum Part {
     /// Match HUD top-pill retreat countdown fill width (live-updated from `HudFacts`).
     RetreatFill,
     /// Match roster micro HP bar fill width (live-updated from `HudFacts`).
-    WizardHpFill,
+    ArtificerHpFill,
     /// Text input contents (with the caret when focused).
     Input,
 }
@@ -102,8 +102,8 @@ pub struct BuildCtx<'a> {
     pub retreat_ticks: u32,
     pub my_turn: bool,
     pub local_seat: Option<sim::SeatId>,
-    /// V1 element accent colours for Wands 1–4 (`btn.hud.wand.0..3`).
-    pub wand_colors: [Color; 4],
+    /// V1 element accent colours for Spells 1–4 (`btn.hud.wand.0..3`).
+    pub spell_colors: [Color; sim::SLOTS],
     /// Window viewport in CSS px.
     pub viewport: Vec2,
     /// Active safe-area insets in CSS px (applied on `UiRoot` in `CompactTouch`).
@@ -142,7 +142,7 @@ pub fn structure_key(
     max_hp: u16,
     my_turn: bool,
     local_seat: Option<sim::SeatId>,
-    wand_tips: [[u8; 3]; 4],
+    spell_tips: [[u8; 3]; sim::SLOTS],
     viewport: Vec2,
     safe_area: SafeAreaInsets,
     inspected_module: Option<&QaId>,
@@ -178,13 +178,13 @@ pub fn structure_key(
             .is_some_and(|t| t.div_ceil(sim::TICKS_PER_SECOND) <= 5);
         let _ = write!(
             k,
-            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|wc:{wand_tips:?}",
+            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|wc:{spell_tips:?}",
             u8::from(my_turn),
             local_seat,
             hud.wind_pct.signum(),
             u8::from(timer_low),
         );
-        for w in &hud.wizards {
+        for w in &hud.artificers {
             let low = w.hp.saturating_mul(4) <= max_hp;
             let dead = w.hp == 0;
             let _ = write!(
@@ -341,8 +341,8 @@ fn compact_timer(raw: &str) -> String {
     }
 }
 
-/// Ready wand cards show no suffix; cooldowns show `"· CD 2"`, used swift shows `"· USED"`.
-fn compact_wand_value(raw: &str) -> String {
+/// Ready spell cards show no suffix; cooldowns show `"· CD 2"`, used swift shows `"· USED"`.
+fn compact_spell_value(raw: &str) -> String {
     if raw.is_empty() || raw == "ready" {
         String::new()
     } else if let Some(n) = raw.strip_prefix("CD: ") {
@@ -359,7 +359,7 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
     }
     let v = n.value.clone().unwrap_or_default();
     match id.as_str() {
-        s if s.starts_with("btn.hud.wand.") || s == "btn.hud.utility" => compact_wand_value(&v),
+        s if s.starts_with("btn.hud.wand.") || s == "btn.hud.utility" => compact_spell_value(&v),
         "badge.lobby.transport" => compact_transport(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
         "badge.title.profile_preview" => compact_profile(&v),
@@ -1761,7 +1761,7 @@ fn spawn_lobby_settings_compact(
 }
 
 /// Compact Lobby bottom action bar (mobile spec §2.3):
-/// Left: `Spellbook` + `Wizard`; Right: `Ready` + `Start Match` + `Leave` (all `≥ 44 px`).
+/// Left: `Spellbook` + `Artificer`; Right: `Ready` + `Start Match` + `Leave` (all `≥ 44 px`).
 fn spawn_lobby_bottom_compact(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -1870,7 +1870,7 @@ fn spawn_forge_top_compact(
 }
 
 /// Compact Spellforge left pane (mobile spec §2.5):
-/// Wand tabs (`W1`–`W4`, `Q`), 5-slot cast-chain rail (plus utility picker when open), compact
+/// Spell tabs (`W1`–`W4`, `Q`), 5-slot cast-chain rail (plus utility picker when open), compact
 /// budget/stats readout & errors, and bottom 2-column split (3×3 book switcher + 4:3 Testbox).
 fn spawn_forge_left_compact(
     rg: &mut ChildSpawnerCommands,
@@ -1880,13 +1880,13 @@ fn spawn_forge_left_compact(
 ) {
     let t = ctx.theme;
     // Row 1: W1..W4 + Q tabs (`≥ 44×44` each).
-    let wand_tabs: Vec<_> = items
+    let spell_tabs: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| {
             id.as_str().starts_with("tab.forge.wand.") || id.as_str() == "tab.forge.utility"
         })
         .collect();
-    if !wand_tabs.is_empty() {
+    if !spell_tabs.is_empty() {
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
@@ -1895,7 +1895,7 @@ fn spawn_forge_left_compact(
             ..default()
         })
         .with_children(|row| {
-            for (_, id, n) in wand_tabs {
+            for (_, id, n) in spell_tabs {
                 spawn_forge_compact_tab(row, ctx, id, n, live);
             }
         });
@@ -2121,15 +2121,15 @@ fn spawn_forge_compact_tab(
 ) {
     let t = ctx.theme;
     let s = id.as_str();
-    let wand_idx = s
+    let spell_idx = s
         .strip_prefix("tab.forge.wand.")
         .and_then(|i| i.parse::<usize>().ok());
-    let short = match wand_idx {
+    let short = match spell_idx {
         Some(i) => format!("W{}", i + 1),
         None => "Q".to_owned(),
     };
-    let stripe = wand_idx
-        .and_then(|i| ctx.wand_colors.get(i).copied())
+    let stripe = spell_idx
+        .and_then(|i| ctx.spell_colors.get(i).copied())
         .unwrap_or(t.brass);
     let border = if n.error_text.is_some() {
         t.crimson
@@ -2673,7 +2673,7 @@ fn spawn_hud_touch_pad(
     });
 }
 
-/// CompactTouch bottom-center wand/spell tap strip (mobile spec §3.5):
+/// CompactTouch bottom-center spell/spell tap strip (mobile spec §3.5):
 /// data-driven equal-width buttons (`height: 46 px`, `4 px` gap) sized from the model's slot
 /// count (4 slots now; scales cleanly to 5+2 slots later), `3 px` left element stripe, hotkey
 /// prefix stripped, `40%` opacity off-turn.
@@ -2711,13 +2711,13 @@ fn spawn_hud_dock_compact(
     ))
     .with_children(|dock| {
         for (slot_ord, (_, id, n)) in items.iter().enumerate() {
-            let wand_idx = id
+            let spell_idx = id
                 .as_str()
                 .rsplit('.')
                 .next()
                 .and_then(|i| i.parse::<usize>().ok())
                 .unwrap_or(slot_ord);
-            let mut stripe = ctx.wand_colors.get(wand_idx).copied().unwrap_or(t.brass);
+            let mut stripe = ctx.spell_colors.get(spell_idx).copied().unwrap_or(t.brass);
             let cooling = n.value.as_deref().is_some_and(|v| v.starts_with("CD:"));
             if dock_dim {
                 stripe = dim_alpha(stripe, 0.40);
@@ -3146,7 +3146,7 @@ fn spawn_title_rail(
 }
 
 /// Lobby bottom action bar (U2 §2):
-/// Left: subtle secondary editors (`Edit Spellbook`, `Edit Wizard`).
+/// Left: subtle secondary editors (`Edit Spellbook`, `Edit Artificer`).
 /// Right (`margin-left: auto`): prominent `Ready` toggle → hero brass `Start Match` → muted `Leave`.
 fn spawn_lobby_bottom(
     rg: &mut ChildSpawnerCommands,
@@ -3559,8 +3559,8 @@ fn spawn_hud_pause(
     }
 }
 
-/// Bottom Match HUD wand dock (U2 §3): fit-content centered slate frame around the 4 elemental
-/// wand cards + hairline divider + `[Q]` Swift card, dimmed to 40% opacity off-turn.
+/// Bottom Match HUD spell dock (U2 §3): fit-content centered slate frame around the 4 elemental
+/// spell cards + hairline divider + `[Q]` Swift card, dimmed to 40% opacity off-turn.
 fn spawn_hud_dock(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -3622,7 +3622,7 @@ fn spawn_rows(
             .first()
             .is_some_and(|(id, _)| id.as_str().starts_with("hud.wizard."))
         {
-            spawn_wizard_row(rg, ctx, *k, items, live);
+            spawn_artificer_row(rg, ctx, *k, items, live);
             continue;
         }
         rg.spawn((
@@ -3673,7 +3673,7 @@ fn spawn_rows(
 /// `3 px` left accent border in `player_color` (`2 px` brighter glow + leading `▸` when active),
 /// real name (`Morgana (You)`, `Hecate`) in `player_color`, numeric HP + `48×4 px` micro HP bar
 /// (`player_color`, shifting crimson `≤ 25%` HP) + dominant stain pill (no `"HP"`/`"Stain"` labels).
-fn spawn_wizard_row(
+fn spawn_artificer_row(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
     wid: u16,
@@ -3681,7 +3681,7 @@ fn spawn_wizard_row(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    let wz = ctx.hud.wizards.iter().find(|w| u16::from(w.id.0) == wid);
+    let wz = ctx.hud.artificers.iter().find(|w| u16::from(w.id.0) == wid);
     let seat_idx = wz
         .and_then(|w| w.seat.map(|s| usize::from(s.0)))
         .unwrap_or(usize::from(wid));
@@ -3705,7 +3705,7 @@ fn spawn_wizard_row(
     let low_hp = hp.saturating_mul(4) <= max_hp;
     let frac = (f32::from(hp) / f32::from(max_hp)).clamp(0.0, 1.0);
     let compact = ctx.compact();
-    let ultra_slim = compact && ctx.hud.wizards.len() > 2;
+    let ultra_slim = compact && ctx.hud.artificers.len() > 2;
     let raw_name = hp_item
         .map(|(_, n)| n.label.clone())
         .unwrap_or_else(|| format!("Wizard {}", wid + 1));
@@ -3851,7 +3851,7 @@ fn spawn_wizard_row(
                     if let Some((hp_id, _)) = hp_item {
                         fill.insert(Bind {
                             id: (*hp_id).clone(),
-                            part: Part::WizardHpFill,
+                            part: Part::ArtificerHpFill,
                         });
                     }
                 });
@@ -4688,13 +4688,13 @@ fn button_like<'a>(
         .strip_prefix("btn.lobby.team.")
         .and_then(|i| i.parse::<usize>().ok())
         .map(|i| t.player_color(i));
-    let wand_stripe = s
+    let spell_stripe = s
         .strip_prefix("btn.hud.wand.")
         .and_then(|i| i.parse::<usize>().ok())
-        .and_then(|i| ctx.wand_colors.get(i).copied())
+        .and_then(|i| ctx.spell_colors.get(i).copied())
         .or_else(|| (s == "btn.hud.utility").then_some(t.brass));
     let left_accent = seat_color.or_else(|| {
-        wand_stripe.map(|c| {
+        spell_stripe.map(|c| {
             if dim {
                 dim_alpha(c, 0.40)
             } else if !n.enabled {
@@ -5887,7 +5887,7 @@ pub fn refresh(
             },
             Part::Error => n.error_text.clone().unwrap_or_else(|| n.label.clone()),
             Part::Input => input_text(n.value.as_deref().unwrap_or(""), focus == Some(&b.id)),
-            Part::MeterFill | Part::RetreatFill | Part::WizardHpFill => continue,
+            Part::MeterFill | Part::RetreatFill | Part::ArtificerHpFill => continue,
         };
         if text.0 != want {
             text.0 = want;
@@ -5909,14 +5909,14 @@ pub fn refresh(
             Part::RetreatFill => {
                 (hud.ticks_left.unwrap_or(0) as f32 / retreat_ticks as f32).clamp(0.0, 1.0)
             }
-            Part::WizardHpFill => {
+            Part::ArtificerHpFill => {
                 let wid =
                     b.id.as_str()
                         .strip_prefix("hud.wizard.")
                         .and_then(|r| r.strip_suffix(".hp"))
                         .and_then(|s| s.parse::<u8>().ok());
                 let hp = wid
-                    .and_then(|id| hud.wizards.iter().find(|w| w.id.0 == id).map(|w| w.hp))
+                    .and_then(|id| hud.artificers.iter().find(|w| w.id.0 == id).map(|w| w.hp))
                     .or_else(|| {
                         snap.nodes
                             .get(&b.id)
@@ -6007,8 +6007,8 @@ mod tests {
         assert_eq!(compact_timer("18"), "18s");
         assert_eq!(compact_timer("∞"), "∞");
 
-        assert_eq!(compact_wand_value("ready"), "");
-        assert_eq!(compact_wand_value("CD: 2"), "· CD 2");
-        assert_eq!(compact_wand_value("USED"), "· USED");
+        assert_eq!(compact_spell_value("ready"), "");
+        assert_eq!(compact_spell_value("CD: 2"), "· CD 2");
+        assert_eq!(compact_spell_value("USED"), "· USED");
     }
 }

@@ -5,8 +5,8 @@ use audio::{
     Settings, View,
 };
 use sim::{
-    BodyId, DamageCause, DamageKind, Outcome, Px, SeatId, SimEvent, TeamId, TickStats, TurnPhase,
-    WizardId,
+    ArtificerId, BodyId, DamageCause, DamageKind, Outcome, Px, SeatId, SimEvent, TeamId, TickStats,
+    TurnPhase,
 };
 
 const CLASSES: [&str; 12] = [
@@ -217,8 +217,8 @@ fn global_budget_steals_lowest_priority_and_spares_ui() {
     d.sim_tick(
         &TickStats::default(),
         &[SimEvent::Cast {
-            wizard: WizardId(0),
-            wand: 0,
+            artificer: ArtificerId(0),
+            slot: 0,
             aim: 0,
             power: 50,
         }],
@@ -473,7 +473,7 @@ fn loops_hold_while_no_sim_tick_runs() {
 fn pan_follows_uaspec_formula_and_clamps() {
     let mut r = Rig::new();
     let at = |x| SimEvent::Damage {
-        wizard: WizardId(0),
+        artificer: ArtificerId(0),
         amount: 5,
         kind: DamageKind::Impact,
         at: Px { x, y: 0 },
@@ -553,8 +553,8 @@ fn multikill_layers_extra_sound() {
     let cast = r.tick(
         &TickStats::default(),
         &[SimEvent::Cast {
-            wizard: WizardId(0),
-            wand: 1,
+            artificer: ArtificerId(0),
+            slot: 1,
             aim: 0,
             power: 90,
         }],
@@ -570,14 +570,14 @@ fn multikill_layers_extra_sound() {
         vec!["cast"]
     );
     let ko = |w| SimEvent::Knockout {
-        wizard: WizardId(w),
+        artificer: ArtificerId(w),
         at: Px { x: 100, y: 0 },
     };
     r.tick(
         &TickStats::default(),
         &[SimEvent::TurnBegan {
             seat: SeatId(0),
-            wizard: WizardId(0),
+            artificer: ArtificerId(0),
         }],
     );
     let one = r.tick(&TickStats::default(), &[ko(1)]);
@@ -590,7 +590,7 @@ fn multikill_layers_extra_sound() {
         &TickStats::default(),
         &[SimEvent::TurnBegan {
             seat: SeatId(1),
-            wizard: WizardId(1),
+            artificer: ArtificerId(1),
         }],
     );
     assert!(
@@ -755,7 +755,7 @@ fn footsteps_and_landings_carry_the_material() {
     d.sim_tick(
         &TickStats::default(),
         &[SimEvent::Footstep {
-            wizard: WizardId(0),
+            artificer: ArtificerId(0),
             mat: sim::MatId(15),
             at: Px { x: 256, y: 0 },
         }],
@@ -766,7 +766,7 @@ fn footsteps_and_landings_carry_the_material() {
     d.sim_tick(
         &TickStats::default(),
         &[SimEvent::Landed {
-            wizard: WizardId(0),
+            artificer: ArtificerId(0),
             mat: sim::MatId(2),
             at: Px { x: 256, y: 0 },
             speed: 900,
@@ -785,7 +785,7 @@ fn footsteps_and_landings_carry_the_material() {
 }
 
 #[test]
-fn hover_loop_follows_hovering_wizards() {
+fn hover_loop_follows_hovering_artificers() {
     let mut r = Rig::new();
     r.d = AudioDirector::new(&movement_config(), &CLASSES).unwrap();
     let mut s = TickStats::default();
@@ -838,7 +838,7 @@ fn zoom_and_offscreen_attenuation() {
         d.sim_tick(
             &TickStats::default(),
             &[SimEvent::Damage {
-                wizard: WizardId(0),
+                artificer: ArtificerId(0),
                 amount: 1,
                 kind: DamageKind::Impact,
                 at: Px { x, y: 0 },

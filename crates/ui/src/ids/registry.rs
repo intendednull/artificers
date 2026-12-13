@@ -268,7 +268,7 @@ pub const TAB_FORGE_CUSTOM: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 3),
 };
-/// Wand tabs 1–4 (keys `1`–`4`).
+/// Spell tabs 1–4 (keys `1`–`4`).
 pub const TAB_FORGE_WAND: FamilyId = FamilyId {
     prefix: "tab.forge.wand",
     suffix: "",
@@ -350,25 +350,25 @@ pub const PALETTE_WARDROBE_COLOR: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 24),
 };
-/// Wand dock cards (keys `1`–`4`).
+/// Spell dock cards (keys `1`–`4`).
 pub const BTN_HUD_WAND: FamilyId = FamilyId {
     prefix: "btn.hud.wand",
     suffix: "",
     family: Family::Indexed(0, 4),
 };
-/// Per-wizard HP bar; `<id>` = wizard id.
+/// Per-artificer HP bar; `<id>` = artificer id.
 pub const HUD_WIZARD_HP: FamilyId = FamilyId {
     prefix: "hud.wizard",
     suffix: "hp",
     family: Family::Indexed(0, 6),
 };
-/// Per-wizard dominant stain icon.
+/// Per-artificer dominant stain icon.
 pub const HUD_WIZARD_STAIN: FamilyId = FamilyId {
     prefix: "hud.wizard",
     suffix: "stain",
     family: Family::Indexed(0, 6),
 };
-/// Per-wizard danger pip.
+/// Per-artificer danger pip.
 pub const HUD_WIZARD_DANGER: FamilyId = FamilyId {
     prefix: "hud.wizard",
     suffix: "danger",

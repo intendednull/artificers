@@ -15,8 +15,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Angle, Calamity, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, SfxClass, Spellbook,
-    UtilityId, WandRef,
+    Angle, Calamity, CellFlags, DamageKind, Fx, MatId, ModuleRef, Phase, SfxClass, SpellRef,
+    Spellbook, UtilityId,
 };
 
 /// All compiled content the sim runs on. Not part of snapshots; identified by `content_hash`.
@@ -122,6 +122,7 @@ impl Tables {
                 mods: Vec::new(),
                 behaviours: Vec::new(),
                 materials: Vec::new(),
+                ultimate_only: false,
             }],
             utilities: vec![UtilityProps {
                 id: "gust_wave".into(),
@@ -136,8 +137,14 @@ impl Tables {
             sfx_classes: Vec::new(),
             default_spellbook: Spellbook {
                 name: "Default".into(),
-                wands: core::array::from_fn(|_| {
-                    WandRef(vec![ModuleRef {
+                spells: core::array::from_fn(|_| {
+                    SpellRef(vec![ModuleRef {
+                        module: 0,
+                        material: None,
+                    }])
+                }),
+                ultimates: core::array::from_fn(|_| {
+                    SpellRef(vec![ModuleRef {
                         module: 0,
                         material: None,
                     }])
@@ -167,7 +174,7 @@ pub struct MatProps {
     pub aux: AuxRole,
     /// Solids: footing properties.
     pub surface: Option<Surface>,
-    /// Stain applied to wizards in contact.
+    /// Stain applied to artificers in contact.
     pub stain: Option<StainProps>,
     pub contact_damage: Option<ContactDamage>,
     /// How a `BURNING` cell of this material burns. `None`: the material cannot hold the flag
@@ -296,9 +303,9 @@ pub struct StainProps {
 pub struct ContactDamage {
     pub hp_per_second: u16,
     pub kind: DamageKind,
-    /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a wizard takes
+    /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a artificer takes
     /// from touching *capped* materials to `n` HP per turn (after status scaling). All capped
-    /// materials share one per-wizard counter that resets at every turn start; each caps it at
+    /// materials share one per-artificer counter that resets at every turn start; each caps it at
     /// its own `n`. `None`: uncapped (Lava, Acid, Electricity).
     #[serde(default)]
     pub turn_cap: Option<u16>,
@@ -436,7 +443,7 @@ impl CalamityProps {
     }
 }
 
-/// Wizard statuses and stains (CD §2.3). Closed: polymorph's hitbox and input restriction are
+/// Artificer statuses and stains (CD §2.3). Closed: polymorph's hitbox and input restriction are
 /// code keyed off the kind (tech §3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum StatusKind {
@@ -490,6 +497,9 @@ pub struct ModuleProps {
     pub behaviours: Vec<Behaviour>,
     /// Allowed bound materials; empty = the module takes no material parameter.
     pub materials: Vec<MatId>,
+    /// True if this module may only be placed in Ultimate slots (`5..=6`).
+    #[serde(default)]
+    pub ultimate_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

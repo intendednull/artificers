@@ -352,10 +352,10 @@ fn sp_run(args: &[String]) -> ExitCode {
         r.ticks,
         r.ticks / sim::TICKS_PER_SECOND
     );
-    for w in &r.wizards {
+    for w in &r.artificers {
         println!(
             "  {} team {} hp {}/{} {} at [{}, {}]",
-            agent::wizard_label(w.id),
+            agent::artificer_label(w.id),
             agent::team_label(w.team),
             w.hp,
             w.max_hp,

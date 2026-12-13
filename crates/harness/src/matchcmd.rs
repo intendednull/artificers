@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use agent::{Detail, TurnPlan};
 use serde_json::Value;
-use sim::{Outcome, SeatId, WizardView};
+use sim::{ArtificerView, Outcome, SeatId};
 
 use crate::matchdir::{Live, MAX_ACT_LINES, MatchFile, Stop};
 
@@ -152,11 +152,11 @@ fn seat_flag(flags: &[(String, String)], n: usize) -> Result<Option<SeatId>, Usa
     }
 }
 
-fn wiz(sim: &sim::Sim, seat: SeatId) -> Option<WizardView> {
+fn wiz(sim: &sim::Sim, seat: SeatId) -> Option<ArtificerView> {
     let t = sim.turn();
-    let ws = sim.wizards();
+    let ws = sim.artificers();
     if t.active_seat == Some(seat)
-        && let Some(id) = t.active_wizard
+        && let Some(id) = t.active_artificer
     {
         return ws.into_iter().find(|w| w.id == id);
     }
@@ -169,7 +169,7 @@ fn outcome_text(live: &Live, o: Outcome) -> String {
         Outcome::Win(t) => {
             let seats: Vec<String> = live
                 .sim()
-                .wizards()
+                .artificers()
                 .iter()
                 .filter(|w| w.team == t)
                 .filter_map(|w| w.seat)
@@ -191,7 +191,7 @@ fn next_line(live: &Live) -> String {
     }
     match live.deciding() {
         Some(s) => {
-            let w = wiz(live.sim(), s).map_or("?".into(), |w| agent::wizard_label(w.id));
+            let w = wiz(live.sim(), s).map_or("?".into(), |w| agent::artificer_label(w.id));
             let seat = if live.file.seats.iter().filter(|x| *x == "llm").count() > 1 {
                 format!(" --seat {}", s.0 + 1)
             } else {
@@ -285,12 +285,12 @@ fn status(live: &Live) -> String {
         f64::from(t.wind) / 100.0,
         sim.tick_count()
     );
-    for w in sim.wizards() {
+    for w in sim.artificers() {
         let seat = w.seat.map_or(0, |s| usize::from(s.0));
         let _ = writeln!(
             s,
             "  {} seat {} ({}) team {}: hp {}/{}{} at [{}, {}]",
-            agent::wizard_label(w.id),
+            agent::artificer_label(w.id),
             seat + 1,
             live.file.seats.get(seat).map_or("?", String::as_str),
             agent::team_label(w.team),
@@ -492,7 +492,7 @@ fn options(
     };
     let mut s = format!(
         "\nYOUR OPTIONS ({}: hover fuel {}):\n",
-        agent::wizard_label(me.id),
+        agent::artificer_label(me.id),
         me.hover
     );
     let cd_state = |ready: bool, cd: u8, used: bool| -> String {
@@ -506,45 +506,55 @@ fn options(
             "not ready".to_string()
         }
     };
-    for w in &obs.wands {
-        let state = cd_state(w.ready, w.cd, false);
-        if matches!(detail, Detail::Brief) {
-            // Brief: the ballistics are already in the JSON `wands` above; keep this line short so
-            // the brief printout stays within its token target (tech §5.2).
+    if matches!(detail, Detail::Brief) {
+        // Brief: ballistics are in the JSON above; pack ready spells onto one line and keep full
+        // unambiguous cooldown phrasing for spells on cooldown so 7 slots stay under 800 tokens.
+        let ready: Vec<String> = obs
+            .spells
+            .iter()
+            .filter(|w| w.ready)
+            .map(|w| format!("{} {}", w.slot, w.delivery))
+            .collect();
+        if !ready.is_empty() {
+            let _ = writeln!(s, "  ready: {}", ready.join(", "));
+        }
+        for w in obs.spells.iter().filter(|w| !w.ready) {
+            let state = cd_state(w.ready, w.cd, false);
             let _ = writeln!(
                 s,
                 "  wand {}: {}, cooldown {} · {state}",
-                w.slot,
-                w.modules.join(" + "),
-                w.cooldown
+                w.slot, w.delivery, w.cooldown
             );
-            continue;
         }
-        if let Some(how) = &w.instant {
+    } else {
+        for w in &obs.spells {
+            let state = cd_state(w.ready, w.cd, false);
+            if let Some(how) = &w.instant {
+                let _ = writeln!(
+                    s,
+                    "  wand {}: {} ({}), cooldown {} · {state}; instant: {how}",
+                    w.slot,
+                    w.modules.join(" + "),
+                    w.delivery,
+                    w.cooldown
+                );
+                continue;
+            }
             let _ = writeln!(
                 s,
-                "  wand {}: {} ({}), cooldown {} · {state}; instant: {how}",
+                "  wand {}: {} ({}), cooldown {} · {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
                 w.slot,
                 w.modules.join(" + "),
                 w.delivery,
-                w.cooldown
+                w.cooldown,
+                w.damage,
+                w.blast_radius
+                    .map_or(String::new(), |r| format!(", blast r{r}")),
+                w.speed.unwrap_or(0.0),
+                w.gravity_pct.unwrap_or(0),
+                w.wind_pct.unwrap_or(0)
             );
-            continue;
         }
-        let _ = writeln!(
-            s,
-            "  wand {}: {} ({}), cooldown {} · {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
-            w.slot,
-            w.modules.join(" + "),
-            w.delivery,
-            w.cooldown,
-            w.damage,
-            w.blast_radius
-                .map_or(String::new(), |r| format!(", blast r{r}")),
-            w.speed.unwrap_or(0.0),
-            w.gravity_pct.unwrap_or(0),
-            w.wind_pct.unwrap_or(0)
-        );
     }
     if let Some(sw) = &obs.swift {
         let sw_state = cd_state(sw.ready, sw.cd, sim.turn().swift_used);
@@ -576,14 +586,14 @@ fn options(
          60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{\"to\":[x,y]}\n",
         );
     }
-    // A worked example: the first ready wand, 20° above the direct bearing to the nearest foe.
+    // A worked example: the first ready spell, 20° above the direct bearing to the nearest foe.
     let foe = obs
-        .wizards
+        .artificers
         .iter()
         .filter(|w| !w.you && !w.ally && !w.knocked_out)
         .filter_map(|w| w.rel.map(|r| (r.dist, r.bearing_deg, w.id.clone())))
         .min();
-    let wand = obs.wands.iter().find(|w| w.ready).map(|w| w.slot);
+    let wand = obs.spells.iter().find(|w| w.ready).map(|w| w.slot);
     match (obs.your_turn, foe, wand) {
         (true, Some((_, bearing, id)), Some(wand)) if detail != Detail::Brief => {
             let aim = example_aim(bearing);
@@ -695,22 +705,28 @@ fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
         };
         for st in &plan.steps {
             if let agent::Step::Cast {
-                wand,
+                slot,
                 aim,
                 power,
                 retreat,
                 ..
             } = *st
             {
-                shot = Some((wand, aim, power, Some(retreat)));
+                shot = Some((slot, aim, power, Some(retreat)));
             }
         }
         steps = plan.steps;
     }
     let (wand, aim, power) = (num("--wand")?, num("--aim")?, num("--power")?);
     if let (Some(wand), Some(aim), Some(power)) = (wand, aim, power) {
-        if !(1.0..=4.0).contains(&wand) || !(0.0..=1.0).contains(&power) || power == 0.0 {
-            return Err(Usage("--wand is 1-4, --power is in (0, 1]".into()));
+        if !(1.0..=sim::SLOTS as f64).contains(&wand)
+            || !(0.0..=1.0).contains(&power)
+            || power == 0.0
+        {
+            return Err(Usage(format!(
+                "--wand is 1-{}, --power is in (0, 1]",
+                sim::SLOTS
+            )));
         }
         if aim.abs() > 720.0 {
             return Err(Usage("--aim is degrees, 0 = right, 90 = up".into()));
@@ -854,7 +870,7 @@ fn preview_text(
         Some(i) => {
             let what = match i.hit {
                 sim::PreviewHit::Terrain(m) => live.mat_name(m),
-                sim::PreviewHit::Wizard(w) => format!("wizard {}", agent::wizard_label(w)),
+                sim::PreviewHit::Artificer(w) => format!("wizard {}", agent::artificer_label(w)),
                 sim::PreviewHit::OutOfBounds => "nothing: it leaves the map".into(),
             };
             let when = if p.instant {
@@ -866,7 +882,7 @@ fn preview_text(
         }
         None if p.instant => s.push_str("  the ray hits nothing within its range\n"),
         None => {
-            let root_trig = wand_root_trigger(sim, &live.info, &me, wand);
+            let root_trig = spell_root_trigger(sim, &live.info, &me, wand);
             let ended_early = p.path.len() < usize::from(ticks)
                 || (root_trig.is_some() && p.path.len() == usize::from(ticks) && {
                     let mut probe = sim::ShotPreview::default();
@@ -932,7 +948,7 @@ fn preview_text(
             why.trim_start_matches("not cast: ")
         );
     }
-    for w in sim.wizards() {
+    for w in sim.artificers() {
         if w.id == me.id || w.team == me.team || !w.alive {
             continue;
         }
@@ -945,7 +961,7 @@ fn preview_text(
             let _ = writeln!(
                 s,
                 "  closest to {} (at [{}, {}]): {d} px, at [{}, {}]",
-                agent::wizard_label(w.id),
+                agent::artificer_label(w.id),
                 w.pos.x,
                 w.pos.y,
                 pt.x,
@@ -958,10 +974,10 @@ fn preview_text(
 
 /// The trigger (and next delivery label, if any) on the root cast of `wand`, for previewing
 /// mid-air trigger ends like Airburst and Timed Fuse (Q4-3).
-fn wand_root_trigger(
+fn spell_root_trigger(
     sim: &sim::Sim,
     info: &agent::MatchInfo,
-    me: &WizardView,
+    me: &ArtificerView,
     wand: u8,
 ) -> Option<(sim::tables::TriggerKind, Option<String>)> {
     let t = sim.tables();
@@ -969,7 +985,7 @@ fn wand_root_trigger(
         .seat
         .and_then(|s| info.book(s))
         .unwrap_or(&t.default_spellbook);
-    let slots = &book.wands.get(usize::from(wand))?.0;
+    let slots = &book.slot(wand)?.0.0;
     let mut seen_delivery = false;
     let mut trigger = None;
     for r in slots {
@@ -994,10 +1010,10 @@ fn wand_root_trigger(
     trigger.map(|k| (k, None))
 }
 
-/// Checks what happens if an airborne wizard stops hovering at the end of its moves (QA3 R1):
+/// Checks what happens if an airborne artificer stops hovering at the end of its moves (QA3 R1):
 /// simulates idle ticks on a clone until it lands or rings out (up to 180 ticks) and returns
 /// `(fall_damage_hp, ringed_out, landed_pos)`.
-fn preview_fall_risk(sim: &sim::Sim, id: sim::WizardId) -> (u16, bool, Option<sim::Px>) {
+fn preview_fall_risk(sim: &sim::Sim, id: sim::ArtificerId) -> (u16, bool, Option<sim::Px>) {
     let mut s = sim.clone();
     let mut ev = Vec::new();
     let mut fall_dmg = 0u16;
@@ -1008,20 +1024,20 @@ fn preview_fall_risk(sim: &sim::Sim, id: sim::WizardId) -> (u16, bool, Option<si
         for e in &ev {
             match *e {
                 sim::SimEvent::Damage {
-                    wizard,
+                    artificer,
                     amount,
                     cause: sim::DamageCause::Fall,
                     ..
-                } if wizard == id => {
+                } if artificer == id => {
                     fall_dmg = fall_dmg.saturating_add(amount);
                 }
-                sim::SimEvent::RingOut { wizard, .. } if wizard == id => {
+                sim::SimEvent::RingOut { artificer, .. } if artificer == id => {
                     ring_out = true;
                 }
                 _ => {}
             }
         }
-        let Some(w) = s.wizards().into_iter().find(|w| w.id == id) else {
+        let Some(w) = s.artificers().into_iter().find(|w| w.id == id) else {
             break;
         };
         if ring_out || !w.alive {
@@ -1109,9 +1125,9 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
     let turn = live.sim().turn().turn;
     let hp_before: Vec<(String, u16)> = live
         .sim()
-        .wizards()
+        .artificers()
         .iter()
-        .map(|w| (agent::wizard_label(w.id), w.hp))
+        .map(|w| (agent::artificer_label(w.id), w.hp))
         .collect();
     let from = live.events.len();
     live.meta.cursor[i] = from as u32; // < 2^32 lines
@@ -1212,7 +1228,7 @@ fn act_result(
     seat: SeatId,
     turn: u32,
     plan: &TurnPlan,
-    me: sim::WizardId,
+    me: sim::ArtificerId,
     hp_before: &[(String, u16)],
     from: usize,
     steps: &[String],
@@ -1236,7 +1252,7 @@ fn act_result(
             "after your turn: {}",
             &l[l.find(':').map_or(0, |i| i + 2)..]
         );
-        let mine = format!("T{} {} took", turn + 1, agent::wizard_label(me));
+        let mine = format!("T{} {} took", turn + 1, agent::artificer_label(me));
         for d in lines.iter().filter(|l| l.starts_with(&mine)) {
             let _ = writeln!(out, "  {}", d.split_once(' ').map_or(d.as_str(), |x| x.1));
         }
@@ -1248,7 +1264,7 @@ fn act_result(
     if lines.len() > MAX_ACT_LINES {
         let _ = writeln!(out, "  … {} more lines", lines.len() - MAX_ACT_LINES);
     }
-    let after = live.sim().wizards();
+    let after = live.sim().artificers();
     let hp: Vec<String> = hp_before
         .iter()
         .zip(&after)
@@ -1317,7 +1333,7 @@ fn act_joined(
     seat: SeatId,
     turn: u32,
     plan: &TurnPlan,
-    me: sim::WizardId,
+    me: sim::ArtificerId,
     hp_before: Vec<(String, u16)>,
     from: usize,
 ) -> Result<u8, Usage> {
@@ -1432,19 +1448,23 @@ fn cmd_summarize(args: &[String]) -> Result<u8, Usage> {
     println!("\nDamage taken, by source:");
     for d in args {
         if let Ok(live) = Live::load(Path::new(d)) {
-            let mut ws: Vec<sim::WizardId> = live.damage.iter().map(|x| x.0).collect();
+            let mut ws: Vec<sim::ArtificerId> = live.damage.iter().map(|x| x.0).collect();
             ws.sort();
             ws.dedup();
             let parts: Vec<String> = ws
                 .iter()
                 .map(|w| {
-                    let mut src: Vec<&(sim::WizardId, String, u32)> =
+                    let mut src: Vec<&(sim::ArtificerId, String, u32)> =
                         live.damage.iter().filter(|x| x.0 == *w).collect();
                     src.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
                     let total: u32 = src.iter().map(|x| x.2).sum();
                     let list: Vec<String> =
                         src.iter().map(|x| format!("{} {}", x.2, x.1)).collect();
-                    format!("{} {total} ({})", agent::wizard_label(*w), list.join(", "))
+                    format!(
+                        "{} {total} ({})",
+                        agent::artificer_label(*w),
+                        list.join(", ")
+                    )
                 })
                 .collect();
             println!(

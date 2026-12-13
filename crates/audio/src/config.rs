@@ -23,7 +23,7 @@ pub struct DirectorConfig {
     /// `TickStats` class → continuous loop or rate-limited one-shot.
     #[serde(default)]
     pub classes: Vec<ClassRule>,
-    /// `TickStats::hover` (hovering wizards) → usually a `Loop` (UA §2.3 hover boots).
+    /// `TickStats::hover` (hovering artificers) → usually a `Loop` (UA §2.3 hover boots).
     #[serde(default)]
     pub hover: Option<ClassPlay>,
     #[serde(default)]
@@ -174,9 +174,9 @@ pub enum EventKey {
     /// The second and later knockouts within one turn (UA §2.4 multi-kill sting).
     MultiKill,
     RingOut,
-    /// A wizard's stride; the material under it rides along as the voice's `variant`.
+    /// A artificer's stride; the material under it rides along as the voice's `variant`.
     Footstep,
-    /// A wizard touched down; `variant` is the material.
+    /// A artificer touched down; `variant` is the material.
     Landed,
     SuddenDeath,
     MatchEnded,

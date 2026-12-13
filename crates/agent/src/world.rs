@@ -1,11 +1,11 @@
-//! Grid and wizard queries over a [`Sim`], mirroring the sim's own collision rules (solid and
+//! Grid and artificer queries over a [`Sim`], mirroring the sim's own collision rules (solid and
 //! powder cells block; off the grid is open). Read-only and integer-only.
 
 use sim::tables::MatTags;
-use sim::{MatId, Phase, Px, Sim, WIZARD_H, WIZARD_W, WizardView};
+use sim::{ARTIFICER_H, ARTIFICER_W, ArtificerView, MatId, Phase, Px, Sim};
 
-pub(crate) const W: i32 = WIZARD_W as i32;
-pub(crate) const H: i32 = WIZARD_H as i32;
+pub(crate) const W: i32 = ARTIFICER_W as i32;
+pub(crate) const H: i32 = ARTIFICER_H as i32;
 
 /// The material at `(x, y)`, or `None` off the grid.
 pub fn mat_at(sim: &Sim, x: i32, y: i32) -> Option<MatId> {
@@ -28,7 +28,7 @@ pub fn mat_name(sim: &Sim, m: MatId) -> String {
         .map_or_else(|| format!("Mat{}", m.0), |p| p.name.clone())
 }
 
-/// Solid and powder cells block wizards and bodies (as `Sim::blocks`).
+/// Solid and powder cells block artificers and bodies (as `Sim::blocks`).
 pub fn blocks(sim: &Sim, x: i32, y: i32) -> bool {
     mat_at(sim, x, y).is_some_and(|m| matches!(phase_of(sim, m), Phase::Solid | Phase::Powder))
 }
@@ -40,10 +40,10 @@ pub fn dangerous(sim: &Sim, m: MatId) -> bool {
     })
 }
 
-/// Within this many px of the hitbox, hot terrain puts a wizard in danger (Neon, P3b).
+/// Within this many px of the hitbox, hot terrain puts a artificer in danger (Neon, P3b).
 pub const DANGER_PX: i32 = 8;
 
-/// Why a wizard is in danger (Neon's P3b ruling on QA2 N4): the HUD's danger pip and the
+/// Why a artificer is in danger (Neon's P3b ruling on QA2 N4): the HUD's danger pip and the
 /// observation's `danger` line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Danger {
@@ -56,8 +56,8 @@ pub enum Danger {
 }
 
 /// Is `w` in danger, and why? Hot terrain wins over low HP (it says what to move away from).
-/// `None` once knocked out (a wizard at 0 HP is still `alive` until the turn resolves: low HP).
-pub fn danger(sim: &Sim, w: &WizardView) -> Option<Danger> {
+/// `None` once knocked out (a artificer at 0 HP is still `alive` until the turn resolves: low HP).
+pub fn danger(sim: &Sim, w: &ArtificerView) -> Option<Danger> {
     if !w.alive {
         return None;
     }
@@ -67,7 +67,7 @@ pub fn danger(sim: &Sim, w: &WizardView) -> Option<Danger> {
 
 /// The nearest hot cell within [`DANGER_PX`] of `w`'s hitbox (Chebyshev distance; the feet row
 /// counts as touching).
-fn hot_near(sim: &Sim, w: &WizardView) -> Option<Danger> {
+fn hot_near(sim: &Sim, w: &ArtificerView) -> Option<Danger> {
     let (px, py) = top_left(w);
     let (gw, _) = sim.size();
     let cells = sim.cells();
@@ -101,13 +101,13 @@ fn hot_near(sim: &Sim, w: &WizardView) -> Option<Danger> {
     best
 }
 
-/// Top-left pixel of a wizard's hitbox from its view (`pos` is the hitbox centre).
-pub fn top_left(w: &WizardView) -> (i32, i32) {
+/// Top-left pixel of a artificer's hitbox from its view (`pos` is the hitbox centre).
+pub fn top_left(w: &ArtificerView) -> (i32, i32) {
     (w.pos.x - W / 2, w.pos.y - H / 2)
 }
 
-/// The feet row of a wizard (bottom row of its hitbox).
-pub fn feet(w: &WizardView) -> Px {
+/// The feet row of a artificer (bottom row of its hitbox).
+pub fn feet(w: &ArtificerView) -> Px {
     Px {
         x: w.pos.x,
         y: w.pos.y - H / 2 + H - 1,
@@ -128,7 +128,7 @@ pub fn support(sim: &Sim, px: i32, py: i32) -> Option<MatId> {
         .and_then(|x| mat_at(sim, x, y))
 }
 
-/// Controllers never steer a wizard closer than this to the left or right map edge: past the
+/// Controllers never steer a artificer closer than this to the left or right map edge: past the
 /// edge is a ring-out, and a hover hop over a border wall would carry it there.
 pub const EDGE_MARGIN: i32 = 12;
 
@@ -144,7 +144,7 @@ pub fn near_edge(sim: &Sim, px: i32, dir: i32) -> bool {
     }
 }
 
-/// Is it safe for a wizard with top-left `(px, py)` to move in `dir`? Unsafe when it would
+/// Is it safe for a artificer with top-left `(px, py)` to move in `dir`? Unsafe when it would
 /// enter the edge margin, the column just ahead drops more than `max_drop` px below its feet
 /// (or into the abyss), or the first thing below is a dangerous material. A wall ahead is "safe"
 /// (walking just stops). Also meaningful airborne: "is there footing ahead of me".
@@ -170,9 +170,9 @@ pub fn safe_ahead(sim: &Sim, px: i32, py: i32, dir: i32, max_drop: i32) -> bool 
     false
 }
 
-/// Pixels a grounded wizard could walk in `dir` before a wall it cannot step up, an unsafe drop
+/// Pixels a grounded artificer could walk in `dir` before a wall it cannot step up, an unsafe drop
 /// or `limit`. A kinematic approximation of the sim's walk (3 px auto-step, 3 px snap down).
-pub fn walk_room(sim: &Sim, w: &WizardView, dir: i32, limit: i32) -> i32 {
+pub fn walk_room(sim: &Sim, w: &ArtificerView, dir: i32, limit: i32) -> i32 {
     let (mut px, mut py) = top_left(w);
     let mut n = 0;
     while n < limit {
@@ -219,7 +219,7 @@ pub fn line_of_sight(sim: &Sim, a: Px, b: Px) -> Option<(Px, MatId)> {
     None
 }
 
-/// Where a wizard whose hitbox centre is `(x, y)` comes to stand: the centre `y` of the first
+/// Where a artificer whose hitbox centre is `(x, y)` comes to stand: the centre `y` of the first
 /// free hitbox at or below it with blocking footing under it. `None` over the abyss (or when
 /// `(x, y)` is off the grid). A centre already standing (within 10 px above footing, the
 /// arrival tolerance of `move_to`) maps to itself.

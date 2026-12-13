@@ -44,14 +44,14 @@ use proto::{
 use serde_json::{Value, json};
 use sim::tables::StatusKind;
 use sim::{
-    Act, BlobHash, MatchInit, MatchMode, Needs, Outcome, SeatId, Sim, SimEvent, Tables, TickInput,
-    TickStats, TurnPhase, WizardId,
+    Act, ArtificerId, BlobHash, MatchInit, MatchMode, Needs, Outcome, SeatId, Sim, SimEvent,
+    Tables, TickInput, TickStats, TurnPhase,
 };
 use ui::catalog::Catalog;
 use ui::docs::LevelDoc;
 use ui::shell::{LoopbackRooms, RoomService, ScriptedSim, SimService};
 use ui::{
-    HudAim, HudFacts, HudWizard, P2pError, P2pEvent, P2pOp, PostMatchFacts, PostMatchRow,
+    HudAim, HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PostMatchFacts, PostMatchRow,
     RoomTransport, TestboxOp, TransportState, UiAction,
 };
 
@@ -93,15 +93,21 @@ fn build_catalog() -> Result<Catalog, String> {
     c.presets =
         content::spellbooks(&data.set, &data.tables).map_err(|e| format!("spellbooks: {e:?}"))?;
     // `spellbooks` compiles every def in order (or fails), so books and defs line up.
-    c.wand_names = c
+    c.spell_names = c
         .presets
         .iter()
         .zip(&data.set.spellbooks)
         .flat_map(|(b, def)| {
-            b.wands
+            b.spells
                 .iter()
                 .cloned()
-                .zip(def.wands.iter().map(|w| w.name.clone()))
+                .zip(def.spells.iter().map(|w| w.name.clone()))
+                .chain(
+                    b.ultimates
+                        .iter()
+                        .cloned()
+                        .zip(def.ultimates.iter().map(|w| w.name.clone())),
+                )
         })
         .collect();
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
@@ -848,7 +854,7 @@ impl Net {
         self.session.lockstep().map(|l| l.sim())
     }
 
-    /// Resolved spellbooks of the current match's seats (for wand-tip and projectile colours).
+    /// Resolved spellbooks of the current match's seats (for spell-tip and projectile colours).
     pub fn books(&self) -> Vec<sim::Spellbook> {
         self.init
             .borrow()
@@ -1007,9 +1013,9 @@ impl Net {
                     }
                 }
             }
-            let wizards = sim.wizards();
-            let seat_of = |w: WizardId| {
-                wizards
+            let artificers = sim.artificers();
+            let seat_of = |w: ArtificerId| {
+                artificers
                     .iter()
                     .find(|v| v.id == w)
                     .and_then(|v| v.seat)
@@ -1025,7 +1031,7 @@ impl Net {
                         }
                     }
                     SimEvent::Damage {
-                        wizard,
+                        artificer,
                         amount,
                         cause,
                         by,
@@ -1033,7 +1039,7 @@ impl Net {
                     } => {
                         // Credit the seat the sim names; hazards, the tide, reaction chains and
                         // falls (`by: None`) are nobody's.
-                        let victim = seat_of(wizard);
+                        let victim = seat_of(artificer);
                         let by = by.map(|s| usize::from(s.0));
                         let env = !matches!(
                             cause,
@@ -1054,8 +1060,8 @@ impl Net {
                             }
                         }
                     }
-                    SimEvent::Knockout { wizard, .. } | SimEvent::RingOut { wizard, .. } => {
-                        if let Some(v) = seat_of(wizard).filter(|v| *v < m.stats.len()) {
+                    SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
+                        if let Some(v) = seat_of(artificer).filter(|v| *v < m.stats.len()) {
                             m.stats[v].out_at.get_or_insert(sim.tick_count());
                             if let Some(by) = m.stats[v].last_by
                                 && by != v
@@ -1082,10 +1088,10 @@ impl Net {
     fn facts(&self, human: &HumanFrame) -> Option<HudFacts> {
         let sim = self.sim()?;
         let t = sim.turn();
-        let wizards = sim.wizards();
+        let artificers = sim.artificers();
         let active = t
-            .active_wizard
-            .and_then(|id| wizards.iter().find(|w| w.id == id));
+            .active_artificer
+            .and_then(|id| artificers.iter().find(|w| w.id == id));
         let human_turn = t.active_seat.is_some_and(|s| self.human_seat(s));
         let local_seat = self.local_human_seat();
         let names = self.m.as_ref().map(|m| m.names.as_slice()).unwrap_or(&[]);
@@ -1096,10 +1102,10 @@ impl Net {
             ticks_left: t.ticks_left,
             wind_pct: t.wind,
             active_seat: t.active_seat,
-            active_wizard: t.active_wizard,
-            wizards: wizards
+            active_artificer: t.active_artificer,
+            artificers: artificers
                 .iter()
-                .map(|w| HudWizard {
+                .map(|w| HudArtificer {
                     id: w.id,
                     team: w.team,
                     hp: w.hp,
@@ -1113,10 +1119,10 @@ impl Net {
                         .unwrap_or_default(),
                     seat: w.seat,
                     is_local: local_seat.is_some() && w.seat == local_seat,
-                    is_active: t.active_wizard == Some(w.id),
+                    is_active: t.active_artificer == Some(w.id),
                 })
                 .collect(),
-            wand_cooldowns: active.map_or([0; 4], |w| w.cooldowns),
+            spell_cooldowns: active.map_or([0; sim::SLOTS], |w| w.cooldowns),
             swift_cooldown: active.map_or(0, |w| w.swift_cooldown),
             swift_used: t.swift_used,
             aim: (human_turn && matches!(t.phase, TurnPhase::Action)).then_some(HudAim {
@@ -1210,12 +1216,12 @@ impl Net {
         }
         let plan = TurnPlan::from_json(plan).map_err(|e| format!("{e:?}"))?;
         let m = self.m.as_mut().ok_or("no match running")?;
-        let wizard = sim
-            .wizards()
+        let artificer = sim
+            .artificers()
             .iter()
             .find(|w| w.seat == Some(seat) && w.alive)
             .map(|w| w.id);
-        if let Some(w) = wizard
+        if let Some(w) = artificer
             && let Err(e) = plan.check(&sim, &m.info, w)
         {
             return Err(format!("{e:?}"));
@@ -1258,7 +1264,7 @@ impl Net {
             "round": t.round,
             "ticks_left": t.ticks_left,
             "active_seat": seat.map(|s| s.0),
-            "active_wizard": t.active_wizard.map(|w| w.0),
+            "active_wizard": t.active_artificer.map(|w| w.0),
             "driver": driver,
             "your_seats": m.map(|m| m.local.iter().map(|s| s.0).collect::<Vec<_>>()),
             "outcome": self.post_match().and_then(|p| p.outcome).map(|o| match o {
@@ -2239,8 +2245,8 @@ fn forward_input(
     if !match_running() {
         return;
     }
-    // The dock's selected wand (button or 1–4) is the one C2 previews and casts.
-    if let Some(w) = crate::ui_view::selected_wand() {
+    // The dock's selected spell (button or 1–4) is the one C2 previews and casts.
+    if let Some(w) = crate::ui_view::selected_spell() {
         input.wand = w;
     }
     let pending = input.pending_take();
@@ -2382,7 +2388,7 @@ mod tests {
     }
 
     /// Plays until the post-match modal: the human seat (via the game bridge, as an LLM would)
-    /// fires wand 1 at the enemy's bearing each turn. Returns the post-match facts' outcome.
+    /// fires spell 1 at the enemy's bearing each turn. Returns the post-match facts' outcome.
     fn play_out(c: &mut Core, max_ms: u32) -> Value {
         let mut t = 0;
         let mut planned = None;
@@ -2451,15 +2457,15 @@ mod tests {
     }
 
     #[test]
-    fn catalog_names_the_shipped_wands() {
+    fn catalog_names_the_shipped_spells() {
         let cat = real_catalog();
         let ignis = cat
             .presets
             .iter()
             .find(|b| b.name == "Ignis")
             .expect("Ignis");
-        assert_eq!(cat.wand_name(&ignis.wands[0]), Some("Ember Dart"));
-        assert_eq!(cat.wand_name(&sim::WandRef(Vec::new())), None);
+        assert_eq!(cat.spell_name(&ignis.spells[0]), Some("Ember Dart"));
+        assert_eq!(cat.spell_name(&sim::SpellRef(Vec::new())), None);
     }
 
     #[test]
@@ -2471,12 +2477,12 @@ mod tests {
             c.tick(100);
             assert_eq!(val(&c, "hud.net.transport").as_deref(), Some("Local"));
             assert!(val(&c, "hud.wizard.0.hp").is_some());
-            // The dock names the spellbook's wands, not their delivery modules.
+            // The dock names the spellbook's spells, not their delivery modules.
             let dock = c.shell.snapshot().nodes[&QaId::parse("btn.hud.wand.0").unwrap()]
                 .label
                 .clone();
             let named = real_catalog()
-                .wand_names
+                .spell_names
                 .iter()
                 .any(|(_, n)| dock == format!("[1] {n}"));
             assert!(named, "dock label {dock:?}");
