@@ -54,7 +54,7 @@ fn every_director_patch_exists_in_patches_and_agrees_on_looping() {
             .flat_map(|a| a.beds.iter().map(String::as_str)),
     );
     if let Some(m) = &cfg.music {
-        for l in [&m.menu, &m.in_match, &m.sudden_death] {
+        for l in [&m.menu, &m.crafting, &m.in_match, &m.sudden_death] {
             loops.extend(l.iter().map(String::as_str));
         }
     }

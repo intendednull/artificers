@@ -349,6 +349,10 @@ fn music_follows_match_phases() {
     let mut r = Rig::new();
     r.cue(Cue::Menu);
     assert_eq!(r.b.music(), Some((MusicState::Menu, 0)));
+    r.cue(Cue::Crafting);
+    assert_eq!(r.b.music(), Some((MusicState::Crafting, 0)));
+    r.cue(Cue::Menu);
+    assert_eq!(r.b.music(), Some((MusicState::Menu, 0)));
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(0)),
         retreat_ticks: 180,
@@ -889,6 +893,7 @@ fn music_config() -> DirectorConfig {
     }
     cfg.music = Some(audio::Music {
         menu: vec!["drone_menu".into()],
+        crafting: vec!["drone_menu".into()],
         in_match: vec!["match_pulse".into()],
         sudden_death: vec!["match_pulse".into(), "sd_bed".into()],
         victory: Some("sting_victory".into()),
@@ -937,6 +942,10 @@ fn music_states_play_their_loops_and_stings() {
             .all(|w| (480..=721).contains(&(w[1] - w[0]))),
         "{swells:?}"
     );
+
+    r.cue(Cue::Crafting);
+    assert_eq!(r.b.music(), Some((MusicState::Crafting, 0)));
+    assert_eq!(r.b.live_loops(), vec!["drone_menu", "rain"]);
 
     r.cue(Cue::MatchStarted {
         local_team: Some(TeamId(0)),

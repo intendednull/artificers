@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "decided": "2026-12-12",
+  "model": "ACE-Music-V1-Flash",
+  "slots": {
+    "menu": [
+      {
+        "clip_id": "b04__01_overgrown_rune_pulse_2m_s311",
+        "label": "B04-1 · Overgrown Rune Pulse — 2 min (Menus, D Dorian 110 BPM)",
+        "audio": "b04__01_overgrown_rune_pulse_2m_s311.m4a",
+        "duration_s": 119.92,
+        "lufs": -18.03,
+        "seed": 311,
+        "saved": true,
+        "trim_end_s": 116.0
+      },
+      {
+        "clip_id": "b12__03_obsidian_astrolabe_menus_165s_s1203",
+        "label": "B12-3 · Obsidian Astrolabe — Menus (~2:45, F# Dorian 102 BPM)",
+        "audio": "b12__03_obsidian_astrolabe_menus_165s_s1203.m4a",
+        "duration_s": 164.24,
+        "lufs": -18.05,
+        "seed": 1203,
+        "saved": true
+      },
+      {
+        "clip_id": "b05__01_stone_sanctuary_signal_2m_s501",
+        "label": "B05-1 · Stone Sanctuary Signal — 2 min (Menus alt, A Dorian 106 BPM)",
+        "audio": "b05__01_stone_sanctuary_signal_2m_s501.m4a",
+        "duration_s": 119.32,
+        "lufs": -18.03,
+        "seed": 501,
+        "saved": false
+      },
+      {
+        "clip_id": "b10__04_dusk_spire_lounge_menus_2m_s1004",
+        "label": "B10-4 · Dusk Spire Lounge — Menus (~2 min, A Minor 106 BPM)",
+        "audio": "b10__04_dusk_spire_lounge_menus_2m_s1004.m4a",
+        "duration_s": 124.32,
+        "lufs": -18.02,
+        "seed": 1004,
+        "saved": false
+      }
+    ],
+    "match": [
+      {
+        "clip_id": "b04__02_moss_circuitry_duel_2m_s322",
+        "label": "B04-2 · Moss & Circuitry Duel — 2 min (Combat, E Minor 114 BPM)",
+        "audio": "b04__02_moss_circuitry_duel_2m_s322.m4a",
+        "duration_s": 119.12,
+        "lufs": -18.03,
+        "seed": 322,
+        "saved": false
+      },
+      {
+        "clip_id": "b09__03_runeforge_crossfire_combat_2m_s903",
+        "label": "B09-3 · Runeforge Crossfire — Combat (C Minor, 116 BPM)",
+        "audio": "b09__03_runeforge_crossfire_combat_2m_s903.m4a",
+        "duration_s": 124.96,
+        "lufs": -18.04,
+        "seed": 903,
+        "saved": false
+      },
+      {
+        "clip_id": "b12__04_clockwork_ravine_combat_150s_s1204",
+        "label": "B12-4 · Clockwork Ravine — Combat (~2:30, D Minor 120 BPM)",
+        "audio": "b12__04_clockwork_ravine_combat_150s_s1204.m4a",
+        "duration_s": 149.92,
+        "lufs": -18.02,
+        "seed": 1204,
+        "saved": false
+      }
+    ],
+    "sudden_death": [
+      {
+        "clip_id": "b05__03_magma_conduit_overload_2m_s503",
+        "label": "B05-3 · Magma Conduit Overload — 2 min (Sudden Death, G Minor 128 BPM)",
+        "audio": "b05__03_magma_conduit_overload_2m_s503.m4a",
+        "duration_s": 119.64,
+        "lufs": -18.02,
+        "seed": 503,
+        "saved": true
+      },
+      {
+        "clip_id": "b08__04_shattered_leyline_sd_2m_s804",
+        "label": "B08-4 · Shattered Leyline Surge — Sudden Death (~2 min, F Minor 128 BPM)",
+        "audio": "b08__04_shattered_leyline_sd_2m_s804.m4a",
+        "duration_s": 124.36,
+        "lufs": -18.03,
+        "seed": 804,
+        "saved": true
+      }
+    ],
+    "victory": [
+      {
+        "clip_id": "b11__01_radiant_citadel_victory_2m_s1101",
+        "label": "B11-1 · Radiant Citadel — Victory (~2 min, D Dorian 112 BPM)",
+        "audio": "b11__01_radiant_citadel_victory_2m_s1101.m4a",
+        "duration_s": 124.04,
+        "lufs": -18.03,
+        "seed": 1101,
+        "saved": false
+      },
+      {
+        "clip_id": "b12__02_starlight_telemetry_victory_140s_s1202",
+        "label": "B12-2 · Starlight Telemetry — Victory Alt (~2:20, G Dorian 108 BPM)",
+        "audio": "b12__02_starlight_telemetry_victory_140s_s1202.m4a",
+        "duration_s": 139.2,
+        "lufs": -18.03,
+        "seed": 1202,
+        "saved": false
+      }
+    ],
+    "defeat": [
+      {
+        "clip_id": "b13__01_ash_moss_reset_defeat_100s_s1301",
+        "label": "B13-1 · Ash & Moss Reset — Defeat (~1:40, D Minor 82 BPM)",
+        "audio": "b13__01_ash_moss_reset_defeat_100s_s1301.m4a",
+        "duration_s": 99.08,
+        "lufs": -18.02,
+        "seed": 1301,
+        "saved": true
+      },
+      {
+        "clip_id": "b11__03_cooling_embers_defeat_2m_s1103",
+        "label": "B11-3 · Cooling Embers & Calibration — Defeat (~2 min, C Minor 92 BPM)",
+        "audio": "b11__03_cooling_embers_defeat_2m_s1103.m4a",
+        "duration_s": 124.08,
+        "lufs": -18.02,
+        "seed": 1103,
+        "saved": true
+      },
+      {
+        "clip_id": "b11__04_second_attempt_defeat_2m_s1104",
+        "label": "B11-4 · Second Attempt — Defeat Alt (~2 min, E Minor 96 BPM)",
+        "audio": "b11__04_second_attempt_defeat_2m_s1104.m4a",
+        "duration_s": 124.8,
+        "lufs": -18.0,
+        "seed": 1104,
+        "saved": false
+      },
+      {
+        "clip_id": "b13__02_quiet_forge_cooldown_defeat_130s_s1302",
+        "label": "B13-2 · Quiet Forge Cooldown — Defeat/Crafting (~2:10, F# Minor 86 BPM)",
+        "audio": "b13__02_quiet_forge_cooldown_defeat_130s_s1302.m4a",
+        "duration_s": 129.08,
+        "lufs": -18.02,
+        "seed": 1302,
+        "saved": false
+      }
+    ],
+    "crafting": [
+      {
+        "clip_id": "b09__02_sunken_kiln_craft_2m_s902",
+        "label": "B09-2 · Sunken Kiln Schematics — Crafting/Menus (B Minor, 104 BPM)",
+        "audio": "b09__02_sunken_kiln_craft_2m_s902.m4a",
+        "duration_s": 124.32,
+        "lufs": -18.02,
+        "seed": 902,
+        "saved": true
+      },
+      {
+        "clip_id": "b07__02_artificers_workbench_craft_s702",
+        "label": "B07-2 · Artificer's Workbench — Crafting (D Minor, 104 BPM)",
+        "audio": "b07__02_artificers_workbench_craft_s702.m4a",
+        "duration_s": 124.08,
+        "lufs": -18.03,
+        "seed": 702,
+        "saved": false
+      }
+    ],
+    "exploration": [
+      {
+        "clip_id": "b09__01_mist_aqueducts_exp_2m_s901",
+        "label": "B09-1 · Mist Over the Aqueducts — Exploration/Crafting (E Minor, 96 BPM)",
+        "audio": "b09__01_mist_aqueducts_exp_2m_s901.m4a",
+        "duration_s": 124.96,
+        "lufs": -18.02,
+        "seed": 901,
+        "saved": true
+      },
+      {
+        "clip_id": "b07__01_forgotten_aqueducts_exp_s701",
+        "label": "B07-1 · Forgotten Aqueducts — Exploration (G Dorian, 98 BPM)",
+        "audio": "b07__01_forgotten_aqueducts_exp_s701.m4a",
+        "duration_s": 124.2,
+        "lufs": -18.02,
+        "seed": 701,
+        "saved": false
+      }
+    ]
+  }
+}

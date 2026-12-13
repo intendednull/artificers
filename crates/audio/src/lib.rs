@@ -68,8 +68,10 @@ pub struct VoiceId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum MusicState {
     Silent,
-    /// Title, lobby and editors: the Dorian drone and Rhodes swells.
+    /// Title, lobby and settings: the Dorian drone and Rhodes swells.
     Menu,
+    /// Editors (spellcraft, world canvas, pixel wardrobe).
+    Crafting,
     /// The subdued bass pulse of an active match.
     Match,
     /// Match plus the climbing contrabass ostinato.
@@ -227,8 +229,10 @@ impl Default for Settings {
 pub enum Cue {
     /// A UI sound by patch name (`UiEffect::Sfx`).
     Ui(String),
-    /// On a menu or editor screen (title, lobby, spellforge, canvas, wardrobe).
+    /// On a menu screen (title, lobby, settings).
     Menu,
+    /// On an editor screen (spellcraft, world canvas, pixel wardrobe).
+    Crafting,
     /// A match began. `local_team` picks victory or defeat music (`None`: hot-seat or
     /// spectator, any win is a victory); `retreat_ticks` is `MatchConfig::retreat`.
     MatchStarted {
@@ -427,6 +431,11 @@ impl AudioDirector {
                 self.end_retreat();
                 self.sudden_death_round = None;
                 self.set_music(MusicState::Menu, 0);
+            }
+            Cue::Crafting => {
+                self.end_retreat();
+                self.sudden_death_round = None;
+                self.set_music(MusicState::Crafting, 0);
             }
             Cue::MatchStarted {
                 local_team,
@@ -627,6 +636,7 @@ impl AudioDirector {
         };
         let want: &[PatchIx] = match state {
             MusicState::Menu => &m.menu,
+            MusicState::Crafting => &m.crafting,
             MusicState::Match => &m.in_match,
             MusicState::SuddenDeath => &m.sudden_death,
             MusicState::Silent | MusicState::Victory | MusicState::Defeat => &[],

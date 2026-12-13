@@ -31,6 +31,7 @@ fn content_type(p: &Path) -> &'static str {
         "png" => "image/png",
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
+        "m4a" => "audio/mp4",
         "ogg" => "audio/ogg",
         "wav" => "audio/wav",
         "txt" | "ron" => "text/plain; charset=utf-8",
@@ -47,6 +48,23 @@ fn is_hashed(p: &Path) -> bool {
     let stem = stem.trim_end_matches("_bg");
     stem.rsplit_once('-')
         .is_some_and(|(_, h)| h.len() >= 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn cache_control(root: &Path, path: &Path) -> &'static str {
+    if path.file_name().is_some_and(|n| n == "index.html") {
+        "no-cache"
+    } else if is_hashed(path) {
+        "public, max-age=31536000, immutable"
+    } else if path
+        .strip_prefix(root)
+        .ok()
+        .is_some_and(|rel| rel.starts_with("music"))
+        && path.extension().and_then(|e| e.to_str()) == Some("m4a")
+    {
+        "public, max-age=86400"
+    } else {
+        "public, max-age=300"
+    }
 }
 
 pub async fn serve(root: &Path, method: &Method, uri: &Uri, headers: &HeaderMap) -> Response {
@@ -75,13 +93,7 @@ pub async fn serve(root: &Path, method: &Method, uri: &Uri, headers: &HeaderMap)
             Err(_) => return StatusCode::NOT_FOUND.into_response(),
         },
     };
-    let cache = if path.file_name().is_some_and(|n| n == "index.html") {
-        "no-cache"
-    } else if is_hashed(&path) {
-        "public, max-age=31536000, immutable"
-    } else {
-        "public, max-age=300"
-    };
+    let cache = cache_control(root, &path);
     let mut res = Response::new(if method == Method::HEAD {
         Body::empty()
     } else {
@@ -127,5 +139,47 @@ mod tests {
         assert!(is_hashed(Path::new("client-1a2b3c4d5e6f7a8b.js")));
         assert!(!is_hashed(Path::new("favicon.ico")));
         assert!(!is_hashed(Path::new("my-icon.png")));
+    }
+
+    #[tokio::test]
+    async fn music_assets_get_audio_mp4_and_cache_headers() {
+        let dir = std::env::temp_dir().join(format!(
+            "spellpaint-relay-music-test-{}",
+            std::process::id()
+        ));
+        let music = dir.join("music");
+        tokio::fs::create_dir_all(&music).await.unwrap();
+        tokio::fs::write(music.join("track.m4a"), b"fake-m4a")
+            .await
+            .unwrap();
+        tokio::fs::write(music.join("manifest.json"), b"{}")
+            .await
+            .unwrap();
+
+        let track_uri: Uri = "/music/track.m4a".parse().unwrap();
+        let track_res = serve(&dir, &Method::GET, &track_uri, &HeaderMap::new()).await;
+        assert_eq!(track_res.status(), StatusCode::OK);
+        assert_eq!(
+            track_res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "audio/mp4"
+        );
+        assert_eq!(
+            track_res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "public, max-age=86400"
+        );
+
+        let manifest_uri: Uri = "/music/manifest.json".parse().unwrap();
+        let manifest_res = serve(&dir, &Method::GET, &manifest_uri, &HeaderMap::new()).await;
+        assert_eq!(manifest_res.status(), StatusCode::OK);
+        assert_eq!(
+            manifest_res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/json"
+        );
+        assert_eq!(
+            manifest_res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "public, max-age=300"
+        );
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 }
