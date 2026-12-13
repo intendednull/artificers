@@ -525,7 +525,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
 
     fn read(&mut self, entry: &LogEntry, active: SeatId) {
         match entry {
-            LogEntry::Start(_) => {}
+            LogEntry::Start(_) | LogEntry::OpenStart { .. } | LogEntry::Bundle { .. } => {}
             LogEntry::Input { seat, turn, frames } => {
                 if *seat == active
                     && *turn == self.turn
@@ -540,18 +540,19 @@ impl<S: ReplaySim> ReplayDriver<S> {
                     });
                 }
             }
-            LogEntry::Ctl(ctl) => match *ctl {
+            LogEntry::Ctl(ctl) => match ctl {
                 Ctl::Forfeit(seat) => {
-                    if seat == active {
-                        self.forfeit = Some((seat, self.turn));
+                    if *seat == active {
+                        self.forfeit = Some((*seat, self.turn));
                     }
                 }
                 Ctl::SeatLeft(seat) | Ctl::Concede(seat) => {
-                    if !self.removed.contains(&seat) {
-                        self.removed.push(seat);
-                        self.sim.remove_seat(seat);
+                    if !self.removed.contains(seat) {
+                        self.removed.push(*seat);
+                        self.sim.remove_seat(*seat);
                     }
                 }
+                Ctl::SeatJoined { .. } => {}
             },
         }
     }
