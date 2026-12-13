@@ -893,11 +893,11 @@ fn render_paint_overlay(
 
     let ppc = rig.ppc.max(1.0);
     let wiz_scr = (cell_to_world(origin_v, paint.map_size) - rig.center) * ppc;
-    let offset_y = (38.0 * ppc + 24.0).max(62.0);
+    let offset_y = (44.0 * ppc + 42.0).max(86.0);
     let gx = wiz_scr
         .x
         .clamp(-rig.view.x * 0.5 + 68.0, rig.view.x * 0.5 - 68.0);
-    let gy = (wiz_scr.y + offset_y).clamp(-rig.view.y * 0.5 + 34.0, rig.view.y * 0.5 - 24.0);
+    let gy = (wiz_scr.y + offset_y).clamp(-rig.view.y * 0.5 + 48.0, rig.view.y * 0.5 - 24.0);
 
     let rem = paint.ink_remaining_pct;
     let gauge_label = if truncated || rem == 0 {
