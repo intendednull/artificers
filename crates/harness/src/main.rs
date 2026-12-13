@@ -27,8 +27,8 @@
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: sp version | sp hash-trail [--seed N] [--ticks N] [--every N] \
-                     | sp bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N] \
+const USAGE: &str = "usage: sp version | sp hash-trail [--seed N] [--ticks N] [--every N] [--size S|M|L|XS|WIDE|TALL|WxH] \
+                     | sp bench [--scene churn|flood] [--seed N] [--warmup N] [--ticks N] [--size S|M|L|XS|WIDE|TALL|WxH] \
                      | sp replay trail FILE | sp replay verify FILE... \
                      | sp replay record-corpus DIR | sp ui walk [suite.json ...] | sp ui crawl [--seed N] [--steps N] \
                      | sp run [--map M] [--seed N] [--p1 K] [--p2 K] [--books B,B] [--max-ticks N] [--quiet] \
@@ -52,11 +52,25 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("hash-trail") => match parse_trail_args(&args[1..]) {
-            Ok((seed, ticks, every)) => {
+            Ok((seed, ticks, every, None)) => {
                 for (tick, hash) in harness::hash_trail(seed, ticks, every) {
                     println!("{tick} {hash:016x}");
                 }
                 ExitCode::SUCCESS
+            }
+            Ok((seed, ticks, every, Some((w, h)))) => {
+                match harness::hash_trail_sized(w, h, seed, ticks, every) {
+                    Ok(trail) => {
+                        for (tick, hash) in trail {
+                            println!("{tick} {hash:016x}");
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("sp hash-trail: {e}");
+                        ExitCode::FAILURE
+                    }
+                }
             }
             Err(e) => {
                 eprintln!("sp hash-trail: {e}\n{USAGE}");
@@ -87,36 +101,46 @@ fn main() -> ExitCode {
             }
         },
         Some("bench") => match parse_bench_args(&args[1..]) {
-            Ok((scene, seed, warmup, ticks)) => match harness::bench(seed, scene, warmup, ticks) {
-                Some(r) => {
-                    let target = if cfg!(target_arch = "wasm32") {
-                        "wasm32"
-                    } else {
-                        "native"
-                    };
-                    println!(
-                        "bench {scene:?} seed {seed} target {target}: {} ticks after {warmup} warmup\n  \
-                         tick us: mean {} p50 {} p95 {} p99 {} max {}\n  \
-                         awake chunks: mean {} max {} of {}\n  \
-                         real-time factor at mean: {:.1}x",
-                        r.ticks,
-                        r.mean_us,
-                        r.p50_us,
-                        r.p95_us,
-                        r.p99_us,
-                        r.max_us,
-                        r.mean_awake_chunks,
-                        r.max_awake_chunks,
-                        r.chunks,
-                        16_667.0 / r.mean_us.max(1) as f64,
-                    );
-                    ExitCode::SUCCESS
+            Ok((scene, seed, warmup, ticks, size)) => {
+                let res = match size {
+                    None => harness::bench(seed, scene, warmup, ticks)
+                        .ok_or_else(|| "arena failed to build".to_string()),
+                    Some((w, h)) => harness::bench_sized(w, h, seed, scene, warmup, ticks),
+                };
+                match res {
+                    Ok(r) => {
+                        let target = if cfg!(target_arch = "wasm32") {
+                            "wasm32"
+                        } else {
+                            "native"
+                        };
+                        let dims = size.unwrap_or((harness::arena::W, harness::arena::H));
+                        println!(
+                            "bench {scene:?} {}x{} seed {seed} target {target}: {} ticks after {warmup} warmup\n  \
+                             tick us: mean {} p50 {} p95 {} p99 {} max {}\n  \
+                             awake chunks: mean {} max {} of {}\n  \
+                             real-time factor at mean: {:.1}x",
+                            dims.0,
+                            dims.1,
+                            r.ticks,
+                            r.mean_us,
+                            r.p50_us,
+                            r.p95_us,
+                            r.p99_us,
+                            r.max_us,
+                            r.mean_awake_chunks,
+                            r.max_awake_chunks,
+                            r.chunks,
+                            16_667.0 / r.mean_us.max(1) as f64,
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("sp bench: {e}");
+                        ExitCode::FAILURE
+                    }
                 }
-                None => {
-                    eprintln!("sp bench: arena failed to build");
-                    ExitCode::FAILURE
-                }
-            },
+            }
             Err(e) => {
                 eprintln!("sp bench: {e}\n{USAGE}");
                 ExitCode::from(2)
@@ -227,8 +251,11 @@ fn ui_crawl(args: &[String]) -> ExitCode {
     }
 }
 
-fn parse_trail_args(args: &[String]) -> Result<(u64, u32, u32), String> {
-    let (mut seed, mut ticks, mut every) = (1u64, 600u32, 60u32);
+type TrailArgs = (u64, u32, u32, Option<(u16, u16)>);
+type BenchArgs = (harness::arena::Scene, u64, u32, u32, Option<(u16, u16)>);
+
+fn parse_trail_args(args: &[String]) -> Result<TrailArgs, String> {
+    let (mut seed, mut ticks, mut every, mut size) = (1u64, 600u32, 60u32, None);
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -237,15 +264,21 @@ fn parse_trail_args(args: &[String]) -> Result<(u64, u32, u32), String> {
             "--seed" => seed = value.parse().map_err(bad)?,
             "--ticks" => ticks = value.parse().map_err(bad)?,
             "--every" => every = value.parse().map_err(bad)?,
+            "--size" => {
+                size = Some(
+                    harness::arena::parse_size(value)
+                        .ok_or_else(|| format!("invalid map size {value}"))?,
+                );
+            }
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    Ok((seed, ticks, every))
+    Ok((seed, ticks, every, size))
 }
 
-fn parse_bench_args(args: &[String]) -> Result<(harness::arena::Scene, u64, u32, u32), String> {
-    let (mut scene, mut seed, mut warmup, mut ticks) =
-        (harness::arena::Scene::Churn, 1u64, 0u32, 600u32);
+fn parse_bench_args(args: &[String]) -> Result<BenchArgs, String> {
+    let (mut scene, mut seed, mut warmup, mut ticks, mut size) =
+        (harness::arena::Scene::Churn, 1u64, 0u32, 600u32, None);
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -258,10 +291,16 @@ fn parse_bench_args(args: &[String]) -> Result<(harness::arena::Scene, u64, u32,
             "--seed" => seed = value.parse().map_err(bad)?,
             "--warmup" => warmup = value.parse().map_err(bad)?,
             "--ticks" => ticks = value.parse().map_err(bad)?,
+            "--size" => {
+                size = Some(
+                    harness::arena::parse_size(value)
+                        .ok_or_else(|| format!("invalid map size {value}"))?,
+                );
+            }
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    Ok((scene, seed, warmup, ticks))
+    Ok((scene, seed, warmup, ticks, size))
 }
 
 /// Flags shared by `sp run` and `sp observe`, plus the observe-only ones.

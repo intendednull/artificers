@@ -48,7 +48,14 @@ pub use items::{
     decode_spellbook_doc_lenient, encode_looks_blob, encode_spellbook_doc,
     encode_spellbook_doc_code, validate_item_looks,
 };
-pub use level::{LevelData, LevelMeta, LevelReport, LevelRule, level_palette};
+pub use level::{
+    LEVEL_ALIGN, LEVEL_MAX_H, LEVEL_MAX_W, LEVEL_MIN_H, LEVEL_MIN_W, LevelCodecError, LevelData,
+    LevelMeta, LevelReport, LevelRule, MAP_SIZE_LARGE, MAP_SIZE_MEDIUM, MAP_SIZE_SMALL,
+    MAP_TIER_MEDIUM_MAX_CELLS, MAP_TIER_SMALL_MAX_CELLS, MOBILE_SOFT_ADVISORY_THRESHOLD_CELLS,
+    MapSizeError, MapSizePreset, MapSizeTier, MobileMapAdvisory, OPEN_SESSION_MAX_CELLS,
+    fits_open_session, is_aligned_map_size, is_valid_map_aspect, level_palette, map_cells,
+    validate_map_dimensions,
+};
 pub use load::{Files, PRESENTATION_FILES, SIM_FILES, SPELLBOOK_DIR, load, load_presentation};
 pub use pixel::{
     CURATED_PALETTE, CURATED_PALETTE_LEN, CUSTOM_SLOT_START, CUSTOM_SLOTS, CustomPalette,

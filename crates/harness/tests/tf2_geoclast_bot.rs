@@ -1,4 +1,4 @@
-//! TF-2 Agent, Proto & Headless Tactical Bot verification for `Act::CastStroke`, `OBS_VERSION = 4`,
+//! TF-2 Agent, Proto & Headless Tactical Bot verification for `Act::CastStroke`, `OBS_VERSION`,
 //! `PROTO_VERSION = 5`, and the `Geoclast` 4th starter book.
 
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use sim::{
 #[test]
 fn agent_obs_v4_paint_metadata_and_json_cast_stroke_controller() {
     assert_eq!(proto::PROTO_VERSION, 5);
-    assert_eq!(agent::obs::OBS_VERSION, 4);
+    assert_eq!(agent::obs::OBS_VERSION, 5);
 
     let set = content::load(&content::builtin::files()).expect("content loads");
     let t = Arc::new(content::compile(&set).expect("content compiles"));
@@ -63,7 +63,8 @@ fn agent_obs_v4_paint_metadata_and_json_cast_stroke_controller() {
     }
     let seat = sim.turn().active_seat.unwrap();
     let obs = agent::obs::observe(&sim, &info, seat, agent::Detail::Brief, &[]);
-    assert_eq!(obs.v, 4);
+    assert_eq!(obs.v, agent::obs::OBS_VERSION);
+    assert_eq!(obs.arena, [512, 288]);
     assert!(obs.spells[0].paint.is_some());
     assert!(obs.spells[5].paint.is_some());
     assert!(obs.spells[1].paint.is_none());

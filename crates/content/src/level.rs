@@ -27,9 +27,27 @@ use sim::{BlobHash, Calamity, GravityPreset, MatId, Phase, Tables, WindPreset};
 pub const LEVEL_FORMAT: u16 = 1;
 /// Runebreak map share-code prefix (`artificer-spec.md` §12).
 pub const LEVEL_CODE_PREFIX: &str = "rbl1";
-/// Widest and tallest level accepted (tech §2.3 hard cap).
+/// Smallest level accepted (`Map-0` locked bounds).
+pub const LEVEL_MIN_W: u16 = 256;
+pub const LEVEL_MIN_H: u16 = 160;
+/// Widest and tallest level accepted (tech §2.3 hard cap, `Map-0` locked bounds).
 pub const LEVEL_MAX_W: u16 = 1024;
 pub const LEVEL_MAX_H: u16 = 576;
+/// Chunk alignment required for custom map widths and heights (32 px; preset Medium `768×432`
+/// is explicitly whitelisted since `432 % 32 == 16`).
+pub const LEVEL_ALIGN: u16 = 32;
+/// Quick preset dimensions (`Map-0`).
+pub const MAP_SIZE_SMALL: (u16, u16) = (512, 288);
+pub const MAP_SIZE_MEDIUM: (u16, u16) = (768, 432);
+pub const MAP_SIZE_LARGE: (u16, u16) = (1024, 576);
+/// Cell-count tier cutoffs (`Map-0` / `Bench-SML-SIM16`).
+pub const MAP_TIER_SMALL_MAX_CELLS: u32 = 200_000;
+pub const MAP_TIER_MEDIUM_MAX_CELLS: u32 = 400_000;
+/// Non-blocking soft mobile advisory begins strictly above this cell count (`> 250_000`).
+pub const MOBILE_SOFT_ADVISORY_THRESHOLD_CELLS: u32 = 250_000;
+/// Open-session cell cap (Fable ruling): keeps open sessions safely under `Live-2`'s `1 MiB`
+/// compressed snapshot cap (`768 × 432 = 331_776`).
+pub const OPEN_SESSION_MAX_CELLS: u32 = (MAP_SIZE_MEDIUM.0 as u32) * (MAP_SIZE_MEDIUM.1 as u32);
 /// Largest canonical blob (tech §4.4 blob cap).
 pub const LEVEL_BLOB_MAX: usize = 1 << 20;
 /// Title and author lengths, in chars.
@@ -45,6 +63,199 @@ pub const FOOTING_W: u16 = 8;
 /// Solid + powder share of the arena, percent (CD §4.2).
 pub const DENSITY_MIN_PCT: u64 = 12;
 pub const DENSITY_MAX_PCT: u64 = 72;
+
+/// Quick map-size presets (`Map-0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapSizePreset {
+    Small,
+    Medium,
+    Large,
+}
+
+impl MapSizePreset {
+    pub const ALL: [MapSizePreset; 3] = [
+        MapSizePreset::Small,
+        MapSizePreset::Medium,
+        MapSizePreset::Large,
+    ];
+
+    pub const fn dims(self) -> (u16, u16) {
+        match self {
+            MapSizePreset::Small => MAP_SIZE_SMALL,
+            MapSizePreset::Medium => MAP_SIZE_MEDIUM,
+            MapSizePreset::Large => MAP_SIZE_LARGE,
+        }
+    }
+
+    pub const fn cells(self) -> u32 {
+        let (w, h) = self.dims();
+        map_cells(w, h)
+    }
+
+    pub const fn from_dims(w: u16, h: u16) -> Option<MapSizePreset> {
+        match (w, h) {
+            MAP_SIZE_SMALL => Some(MapSizePreset::Small),
+            MAP_SIZE_MEDIUM => Some(MapSizePreset::Medium),
+            MAP_SIZE_LARGE => Some(MapSizePreset::Large),
+            _ => None,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            MapSizePreset::Small => "Small",
+            MapSizePreset::Medium => "Medium",
+            MapSizePreset::Large => "Large",
+        }
+    }
+}
+
+/// Cell-count tier for lobby labels and performance guidance (`Map-0` / `Bench-SML-SIM16`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapSizeTier {
+    /// `cells <= 200_000` (no phone warning).
+    Small,
+    /// `200_001..=400_000` (soft non-blocking mobile advisory when `cells > 250_000`).
+    Medium,
+    /// `> 400_000` up to `589_824` (strong non-blocking phone warning).
+    Large,
+}
+
+impl MapSizeTier {
+    pub const fn of_cells(cells: u32) -> MapSizeTier {
+        if cells <= MAP_TIER_SMALL_MAX_CELLS {
+            MapSizeTier::Small
+        } else if cells <= MAP_TIER_MEDIUM_MAX_CELLS {
+            MapSizeTier::Medium
+        } else {
+            MapSizeTier::Large
+        }
+    }
+
+    pub const fn of_dims(w: u16, h: u16) -> MapSizeTier {
+        MapSizeTier::of_cells(map_cells(w, h))
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            MapSizeTier::Small => "Small",
+            MapSizeTier::Medium => "Medium",
+            MapSizeTier::Large => "Large",
+        }
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            MapSizeTier::Small => "S",
+            MapSizeTier::Medium => "M",
+            MapSizeTier::Large => "L",
+        }
+    }
+}
+
+/// Non-blocking mobile performance advisory derived from a map's cell count (`Map-0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MobileMapAdvisory {
+    /// `cells <= 250_000`: no phone warning.
+    None,
+    /// `250_001..=400_000`: soft non-blocking advisory.
+    Soft,
+    /// `> 400_000`: strong non-blocking phone warning.
+    Strong,
+}
+
+impl MobileMapAdvisory {
+    pub const fn of_cells(cells: u32) -> MobileMapAdvisory {
+        if cells <= MOBILE_SOFT_ADVISORY_THRESHOLD_CELLS {
+            MobileMapAdvisory::None
+        } else if cells <= MAP_TIER_MEDIUM_MAX_CELLS {
+            MobileMapAdvisory::Soft
+        } else {
+            MobileMapAdvisory::Strong
+        }
+    }
+
+    pub const fn of_dims(w: u16, h: u16) -> MobileMapAdvisory {
+        MobileMapAdvisory::of_cells(map_cells(w, h))
+    }
+
+    pub const fn message(self) -> Option<&'static str> {
+        match self {
+            MobileMapAdvisory::None => None,
+            MobileMapAdvisory::Soft => {
+                Some("Medium map — big liquid floods may slow down on older phones.")
+            }
+            MobileMapAdvisory::Strong => Some(
+                "Large map — designed for desktop; phones may drop frames during big reactions.",
+            ),
+        }
+    }
+}
+
+/// Why a map's `(w, h)` dimensions failed `Map-0` validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MapSizeError {
+    /// Outside `256..=1024` × `160..=576`.
+    OutOfBounds { w: u32, h: u32 },
+    /// Not 32-px aligned (and not the whitelisted `768×432` Medium preset).
+    BadAlignment { w: u16, h: u16 },
+    /// Aspect ratio outside `1:2`..=`4:1` (`w * 2 >= h && w <= h * 4`).
+    BadAspect { w: u16, h: u16 },
+}
+
+/// Total cell count (`w × h`) in `u32`.
+pub const fn map_cells(w: u16, h: u16) -> u32 {
+    (w as u32) * (h as u32)
+}
+
+/// True when `(w, h)` satisfies the `Map-0` alignment rule:
+/// `w % 32 == 0 && (h % 32 == 0 || (w == 768 && h == 432))`.
+pub const fn is_aligned_map_size(w: u16, h: u16) -> bool {
+    w.is_multiple_of(LEVEL_ALIGN)
+        && (h.is_multiple_of(LEVEL_ALIGN) || (w == MAP_SIZE_MEDIUM.0 && h == MAP_SIZE_MEDIUM.1))
+}
+
+/// True when `(w, h)` satisfies the integer-only `1:2`..=`4:1` aspect ratio check:
+/// `w * 2 >= h && w <= h * 4`.
+pub const fn is_valid_map_aspect(w: u16, h: u16) -> bool {
+    let w = w as u32;
+    let h = h as u32;
+    w > 0 && h > 0 && w * 2 >= h && w <= h * 4
+}
+
+/// Validates map dimensions against `Map-0` bounds, alignment, and aspect ratio.
+pub const fn validate_map_dimensions_u32(w: u32, h: u32) -> Result<(), MapSizeError> {
+    if w < LEVEL_MIN_W as u32
+        || w > LEVEL_MAX_W as u32
+        || h < LEVEL_MIN_H as u32
+        || h > LEVEL_MAX_H as u32
+    {
+        return Err(MapSizeError::OutOfBounds { w, h });
+    }
+    let w16 = w as u16;
+    let h16 = h as u16;
+    if !is_aligned_map_size(w16, h16) {
+        return Err(MapSizeError::BadAlignment { w: w16, h: h16 });
+    }
+    if !is_valid_map_aspect(w16, h16) {
+        return Err(MapSizeError::BadAspect { w: w16, h: h16 });
+    }
+    Ok(())
+}
+
+/// Validates `u16` map dimensions against `Map-0` bounds, alignment, and aspect ratio.
+pub const fn validate_map_dimensions(w: u16, h: u16) -> Result<(), MapSizeError> {
+    validate_map_dimensions_u32(w as u32, h as u32)
+}
+
+/// True when `(w, h)` is a valid map size whose cell count fits within
+/// [`OPEN_SESSION_MAX_CELLS`] (`<= 768 × 432 = 331_776`).
+pub const fn fits_open_session(w: u16, h: u16) -> bool {
+    validate_map_dimensions(w, h).is_ok() && map_cells(w, h) <= OPEN_SESSION_MAX_CELLS
+}
 
 /// Level metadata (tech §3.6). Serialised as JSON in `spLv` and as postcard in `LevelBlob`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -157,10 +368,26 @@ pub enum LevelCodecError {
     OldCode,
     /// PNG without an `spLv` chunk, or metadata that is not valid JSON of the right shape.
     BadMetadata,
-    /// Size outside 1..=1024 × 1..=576 or runs that do not cover the grid exactly.
+    /// Width or height is outside `256..=1024` × `160..=576`.
+    OutOfBounds { w: u32, h: u32 },
+    /// Width or height is not 32-px aligned (and not the whitelisted `768×432` Medium preset).
+    BadAlignment { w: u16, h: u16 },
+    /// Aspect ratio is outside `1:2`..=`4:1` (`w * 2 >= h && w <= h * 4`).
+    BadAspect { w: u16, h: u16 },
+    /// Cell buffer or runs do not cover the `w × h` grid canonically.
     BadGrid,
     /// A cell or palette index that cannot be a material (≥ 64; 240–255 are reserved markers).
     BadIndex(u8),
+}
+
+impl From<MapSizeError> for LevelCodecError {
+    fn from(err: MapSizeError) -> Self {
+        match err {
+            MapSizeError::OutOfBounds { w, h } => LevelCodecError::OutOfBounds { w, h },
+            MapSizeError::BadAlignment { w, h } => LevelCodecError::BadAlignment { w, h },
+            MapSizeError::BadAspect { w, h } => LevelCodecError::BadAspect { w, h },
+        }
+    }
 }
 
 impl LevelCodecError {
@@ -238,11 +465,39 @@ struct LevelWire {
 }
 
 impl LevelData {
+    /// Validates `(self.w, self.h)` against `Map-0` bounds, alignment, and aspect ratio.
+    pub const fn validate_dimensions(&self) -> Result<(), MapSizeError> {
+        validate_map_dimensions(self.w, self.h)
+    }
+
+    /// Total cell count (`w × h`).
+    pub const fn cell_count(&self) -> u32 {
+        map_cells(self.w, self.h)
+    }
+
+    /// Lobby size tier (`Small` / `Medium` / `Large`) from cell count.
+    pub const fn size_tier(&self) -> MapSizeTier {
+        MapSizeTier::of_dims(self.w, self.h)
+    }
+
+    /// Non-blocking mobile performance advisory from cell count.
+    pub const fn mobile_advisory(&self) -> MobileMapAdvisory {
+        MobileMapAdvisory::of_dims(self.w, self.h)
+    }
+
+    /// Matching quick preset (`Small`, `Medium`, `Large`), if any.
+    pub const fn size_preset(&self) -> Option<MapSizePreset> {
+        MapSizePreset::from_dims(self.w, self.h)
+    }
+
+    /// True when this level's dimensions are valid and fit within [`OPEN_SESSION_MAX_CELLS`].
+    pub const fn fits_open_session(&self) -> bool {
+        fits_open_session(self.w, self.h)
+    }
+
     fn check_grid(&self) -> Result<(), LevelCodecError> {
-        if !(1..=LEVEL_MAX_W).contains(&self.w)
-            || !(1..=LEVEL_MAX_H).contains(&self.h)
-            || self.cells.len() != usize::from(self.w) * usize::from(self.h)
-        {
+        validate_map_dimensions(self.w, self.h)?;
+        if self.cells.len() != usize::from(self.w) * usize::from(self.h) {
             return Err(LevelCodecError::BadGrid);
         }
         if let Some(m) = self.cells.iter().find(|m| m.0 >= MatId::LIMIT) {
@@ -295,9 +550,7 @@ impl LevelData {
         // Worst case: 1024×576 single-cell runs at ≤ 4 bytes each, plus metadata.
         let raw = inflate(blob, 3 << 20).ok_or(LevelCodecError::Malformed)?;
         let wire: LevelWire = from_postcard_exact(&raw).ok_or(LevelCodecError::Malformed)?;
-        if !(1..=LEVEL_MAX_W).contains(&wire.w) || !(1..=LEVEL_MAX_H).contains(&wire.h) {
-            return Err(LevelCodecError::BadGrid);
-        }
+        validate_map_dimensions(wire.w, wire.h)?;
         let n = usize::from(wire.w) * usize::from(wire.h);
         let mut cells = Vec::with_capacity(n);
         let mut prev: Option<u8> = None;
@@ -361,19 +614,19 @@ impl LevelData {
 
     /// Reads a PNG cartridge. Palette colours are ignored (index = material id).
     pub fn from_png(bytes: &[u8]) -> Result<LevelData, LevelCodecError> {
-        let (img, meta) = pngx::decode(
-            bytes,
-            *b"spLv",
-            u32::from(LEVEL_MAX_W),
-            u32::from(LEVEL_MAX_H),
-        )
-        .ok_or(LevelCodecError::Malformed)?;
+        let (img, meta) = pngx::decode_checked(bytes, *b"spLv", |w, h| {
+            validate_map_dimensions_u32(w, h).map_err(LevelCodecError::from)
+        })
+        .map_err(|e| match e {
+            pngx::DecodeError::Malformed => LevelCodecError::Malformed,
+            pngx::DecodeError::Check(err) => err,
+        })?;
         let meta = meta.ok_or(LevelCodecError::BadMetadata)?;
         let meta: LevelMeta =
             serde_json::from_slice(&meta).map_err(|_| LevelCodecError::BadMetadata)?;
         let level = LevelData {
             meta,
-            // Bounded by `pngx::decode`.
+            // Bounded by `validate_map_dimensions_u32`.
             w: img.w as u16,
             h: img.h as u16,
             cells: img.px.into_iter().map(MatId).collect(),
