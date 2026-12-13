@@ -7,16 +7,16 @@
 //! bytes, and [`SdpCore::to_sdp`] rebuilds a minimal SDP from it. That is smaller than deflated
 //! SDP (a LAN invite is about 170 characters) and needs no compression dependency.
 //!
-//! Text form: `bsp1-invite-<base64url>` or `bsp1-answer-<base64url>`. Decoding ignores
-//! whitespace and anything before `bsp1-` (a code pasted inside a link or a chat line), and a
+//! Text form: `rbp1-invite-<base64url>` or `rbp1-answer-<base64url>`. Decoding ignores
+//! whitespace and anything before `rbp1-` (a code pasted inside a link or a chat line), and a
 //! checksum catches truncated pastes. Pure and target-independent, so it is tested natively.
 
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 const VERSION: u8 = 1;
-const INVITE_PREFIX: &str = "bsp1-invite-";
-const ANSWER_PREFIX: &str = "bsp1-answer-";
+const INVITE_PREFIX: &str = "rbp1-invite-";
+const ANSWER_PREFIX: &str = "rbp1-answer-";
 /// Candidates kept per code (bounds the code and the parse).
 pub const MAX_CANDIDATES: usize = 12;
 /// Longest code text accepted by [`Signal::decode`].
@@ -395,7 +395,7 @@ impl Signal {
             return Err(CodeError::Malformed);
         }
         let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        let at = compact.find("bsp1-").ok_or(CodeError::Malformed)?;
+        let at = compact.find("rbp1-").ok_or(CodeError::Malformed)?;
         let rest = &compact[at..];
         let prefix = match expected {
             SignalKind::Invite => INVITE_PREFIX,
@@ -635,7 +635,7 @@ a=max-message-size:262144\r\n";
     fn code_round_trips_and_is_short() {
         let sig = invite();
         let code = sig.encode();
-        assert!(code.starts_with("bsp1-invite-"), "{code}");
+        assert!(code.starts_with("rbp1-invite-"), "{code}");
         assert!(code.len() < 200, "{} chars: {code}", code.len());
         assert_eq!(Signal::decode(&code, SignalKind::Invite).unwrap(), sig);
         // Wrapped by a chat client, inside a link with more parameters.
@@ -663,7 +663,7 @@ a=max-message-size:262144\r\n";
             Signal::decode(&code, SignalKind::Answer),
             Err(CodeError::Malformed)
         );
-        for cut in [1, 5, 20, code.len() - "bsp1-invite-".len() - 1] {
+        for cut in [1, 5, 20, code.len() - "rbp1-invite-".len() - 1] {
             assert_eq!(
                 Signal::decode(&code[..code.len() - cut], SignalKind::Invite),
                 Err(CodeError::Malformed),
@@ -678,9 +678,9 @@ a=max-message-size:262144\r\n";
         assert!(Signal::decode(&flipped, SignalKind::Invite).is_err());
         for junk in [
             "",
-            "bsp1-invite-",
-            "bsp1-invite-1",
-            "bsp1-answer-ice",
+            "rbp1-invite-",
+            "rbp1-invite-1",
+            "rbp1-answer-ice",
             "hello",
         ] {
             assert!(Signal::decode(junk, SignalKind::Invite).is_err(), "{junk}");

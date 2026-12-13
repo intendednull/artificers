@@ -8,26 +8,158 @@
 //!
 //! | Input | Effect |
 //! | :--- | :--- |
-//! | A / D, ← / →, `hold.hud.touch.left\|right` | walk |
-//! | W, Space, `hold.hud.touch.hover` | hover |
-//! | S, ↓ | down (drop through / crouch) |
+//! | `MoveLeft` / `MoveRight` (default A/D, ←/→), `hold.hud.touch.left\|right` | walk |
+//! | `Hover` (default W, Space), `hold.hud.touch.hover` | hover |
+//! | `Down` (default S, ↓) | down (drop through / crouch) |
 //! | mouse / touch slingshot | aim from the active artificer |
-//! | 1–4 | select spell |
-//! | hold left button / pull-back slingshot | charge (`CHARGE` bit); release casts selected spell |
-//! | Q | swift utility at full power |
-//! | Enter | end turn |
+//! | `Spell1`–`Spell5` (1–5), `Ultimate1` (6/E), `Ultimate2` (7/R) | select spell |
+//! | `Cast` (hold left button / pull-back slingshot) | charge (`CHARGE` bit); release casts selected spell |
+//! | `CancelOrPan` (right button) | cancel active cast charge, or pan camera |
+//! | `Swift` (Q) | swift utility at full power |
+//! | `PassTurn` (Enter) | end turn |
 //!
+//! All keyboard/mouse match inputs route through `ui::KeyBinds` (`Keys-0`, `seats-and-keys-spec.md`).
 //! The UI view (D2) gets first pick: it sets [`InputGate`] in `PreUpdate`, routes mouse and
 //! multi-touch through [`crate::pointer::Pointer`], and world input ignores captured controls.
 
 use std::f32::consts::TAU;
+use std::sync::OnceLock;
 
 use bevy::prelude::*;
 use sim::{Act, TickInput, buttons};
+use ui::{KeyAction, KeyBinds};
 
 use crate::camera::CameraRig;
 use crate::game::{Actors, cell_to_world};
 use crate::pointer::Pointer;
+
+/// Maps a DOM `KeyboardEvent.code` string from [`KeyBinds`] to a Bevy [`KeyCode`].
+pub fn input_code_to_keycode(code: &str) -> Option<KeyCode> {
+    Some(match code {
+        "KeyA" => KeyCode::KeyA,
+        "KeyB" => KeyCode::KeyB,
+        "KeyC" => KeyCode::KeyC,
+        "KeyD" => KeyCode::KeyD,
+        "KeyE" => KeyCode::KeyE,
+        "KeyF" => KeyCode::KeyF,
+        "KeyG" => KeyCode::KeyG,
+        "KeyH" => KeyCode::KeyH,
+        "KeyI" => KeyCode::KeyI,
+        "KeyJ" => KeyCode::KeyJ,
+        "KeyK" => KeyCode::KeyK,
+        "KeyL" => KeyCode::KeyL,
+        "KeyM" => KeyCode::KeyM,
+        "KeyN" => KeyCode::KeyN,
+        "KeyO" => KeyCode::KeyO,
+        "KeyP" => KeyCode::KeyP,
+        "KeyQ" => KeyCode::KeyQ,
+        "KeyR" => KeyCode::KeyR,
+        "KeyS" => KeyCode::KeyS,
+        "KeyT" => KeyCode::KeyT,
+        "KeyU" => KeyCode::KeyU,
+        "KeyV" => KeyCode::KeyV,
+        "KeyW" => KeyCode::KeyW,
+        "KeyX" => KeyCode::KeyX,
+        "KeyY" => KeyCode::KeyY,
+        "KeyZ" => KeyCode::KeyZ,
+        "Digit0" => KeyCode::Digit0,
+        "Digit1" => KeyCode::Digit1,
+        "Digit2" => KeyCode::Digit2,
+        "Digit3" => KeyCode::Digit3,
+        "Digit4" => KeyCode::Digit4,
+        "Digit5" => KeyCode::Digit5,
+        "Digit6" => KeyCode::Digit6,
+        "Digit7" => KeyCode::Digit7,
+        "Digit8" => KeyCode::Digit8,
+        "Digit9" => KeyCode::Digit9,
+        "ArrowLeft" => KeyCode::ArrowLeft,
+        "ArrowRight" => KeyCode::ArrowRight,
+        "ArrowUp" => KeyCode::ArrowUp,
+        "ArrowDown" => KeyCode::ArrowDown,
+        "Space" => KeyCode::Space,
+        "Enter" => KeyCode::Enter,
+        "Tab" => KeyCode::Tab,
+        "Escape" => KeyCode::Escape,
+        "Backspace" => KeyCode::Backspace,
+        "Minus" => KeyCode::Minus,
+        "Equal" => KeyCode::Equal,
+        "BracketLeft" => KeyCode::BracketLeft,
+        "BracketRight" => KeyCode::BracketRight,
+        "Semicolon" => KeyCode::Semicolon,
+        "Quote" => KeyCode::Quote,
+        "Comma" => KeyCode::Comma,
+        "Period" => KeyCode::Period,
+        "Slash" => KeyCode::Slash,
+        "Backslash" => KeyCode::Backslash,
+        "Backquote" => KeyCode::Backquote,
+        "ShiftLeft" => KeyCode::ShiftLeft,
+        "ShiftRight" => KeyCode::ShiftRight,
+        "ControlLeft" => KeyCode::ControlLeft,
+        "ControlRight" => KeyCode::ControlRight,
+        "AltLeft" => KeyCode::AltLeft,
+        "AltRight" => KeyCode::AltRight,
+        "F1" => KeyCode::F1,
+        "F2" => KeyCode::F2,
+        "F3" => KeyCode::F3,
+        "F4" => KeyCode::F4,
+        "F5" => KeyCode::F5,
+        "F6" => KeyCode::F6,
+        "F7" => KeyCode::F7,
+        "F8" => KeyCode::F8,
+        "F9" => KeyCode::F9,
+        "F10" => KeyCode::F10,
+        "F11" => KeyCode::F11,
+        "F12" => KeyCode::F12,
+        _ => return None,
+    })
+}
+
+/// Maps a canonical mouse input code (`"MouseLeft"`..`"Mouse5"`) to a Bevy [`MouseButton`].
+pub fn input_code_to_mouse(code: &str) -> Option<MouseButton> {
+    Some(match code {
+        "MouseLeft" => MouseButton::Left,
+        "MouseRight" => MouseButton::Right,
+        "MouseMiddle" => MouseButton::Middle,
+        "Mouse4" => MouseButton::Back,
+        "Mouse5" => MouseButton::Forward,
+        _ => return None,
+    })
+}
+
+/// Zero-allocation borrow of the active [`KeyBinds`] table (from the UI model when present, else
+/// the static defaults for headless/bench runs).
+pub fn with_keybinds<R>(has_ui: bool, f: impl FnOnce(&KeyBinds) -> R) -> R {
+    if has_ui {
+        crate::ui_view::core::with(|c| f(c.shell.model.keybinds()))
+    } else {
+        static DEFAULTS: OnceLock<KeyBinds> = OnceLock::new();
+        f(DEFAULTS.get_or_init(KeyBinds::defaults))
+    }
+}
+
+pub fn action_pressed(
+    binds: &KeyBinds,
+    action: KeyAction,
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+) -> bool {
+    binds.slots(action).into_iter().flatten().any(|code| {
+        input_code_to_keycode(code).is_some_and(|k| keys.pressed(k))
+            || input_code_to_mouse(code).is_some_and(|m| mouse.pressed(m))
+    })
+}
+
+pub fn action_just_pressed(
+    binds: &KeyBinds,
+    action: KeyAction,
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+) -> bool {
+    binds.slots(action).into_iter().flatten().any(|code| {
+        input_code_to_keycode(code).is_some_and(|k| keys.just_pressed(k))
+            || input_code_to_mouse(code).is_some_and(|m| mouse.just_pressed(m))
+    })
+}
 
 /// Set by the UI view every frame (D2): the cursor is over UI (not the world canvas) or a modal
 /// is open; a text field has focus or a modal is open.
@@ -47,7 +179,7 @@ pub struct LocalInput {
     pub aim: u16,
     /// Unit aim vector in world space (y up), for the camera look-ahead and the staff sprite.
     pub aim_dir: Vec2,
-    /// Selected spell `0..=3`.
+    /// Selected spell `0..=6` (`0..=4` standard, `5..=6` Ultimate).
     pub wand: u8,
     /// Seconds the desktop cast button has been held, while charging.
     pub charging: Option<f32>,
@@ -141,43 +273,42 @@ fn read_input(
     }
 
     let mut b = 0;
-    if !gate.keys_captured {
-        let held = |ks: &[KeyCode]| ks.iter().any(|k| keys.pressed(*k));
-        if held(&[KeyCode::KeyA, KeyCode::ArrowLeft]) {
-            b |= buttons::LEFT;
-        }
-        if held(&[KeyCode::KeyD, KeyCode::ArrowRight]) {
-            b |= buttons::RIGHT;
-        }
-        if held(&[KeyCode::KeyW, KeyCode::Space]) {
-            b |= buttons::HOVER;
-        }
-        if held(&[KeyCode::KeyS, KeyCode::ArrowDown]) {
-            b |= buttons::DOWN;
-        }
-        for (i, k) in [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if keys.just_pressed(k) {
-                input.wand = i as u8;
+    let ui_present = has_ui.is_some();
+    let cancel_pressed = if !gate.keys_captured {
+        with_keybinds(ui_present, |binds| {
+            if action_pressed(binds, KeyAction::MoveLeft, &keys, &mouse) {
+                b |= buttons::LEFT;
             }
-        }
-        if keys.just_pressed(KeyCode::KeyQ) {
-            input.pending = Some(Act::Swift { power: 100 });
-        }
-        if keys.just_pressed(KeyCode::Enter) {
-            input.pending = Some(Act::EndTurn);
-        }
-    }
+            if action_pressed(binds, KeyAction::MoveRight, &keys, &mouse) {
+                b |= buttons::RIGHT;
+            }
+            if action_pressed(binds, KeyAction::Hover, &keys, &mouse) {
+                b |= buttons::HOVER;
+            }
+            if action_pressed(binds, KeyAction::Down, &keys, &mouse) {
+                b |= buttons::DOWN;
+            }
+            for i in 0..sim::SLOTS as u8 {
+                if let Some(act) = KeyAction::for_spell_slot(i)
+                    && action_just_pressed(binds, act, &keys, &mouse)
+                {
+                    input.wand = i;
+                }
+            }
+            if action_just_pressed(binds, KeyAction::Swift, &keys, &mouse) {
+                input.pending = Some(Act::Swift { power: 100 });
+            }
+            if action_just_pressed(binds, KeyAction::PassTurn, &keys, &mouse) {
+                input.pending = Some(Act::EndTurn);
+            }
+            action_just_pressed(binds, KeyAction::CancelOrPan, &keys, &mouse)
+        })
+    } else {
+        false
+    };
 
     // OR `UiModel::held()` (`Role::Hold` touch movement pads) into `LocalInput.buttons` (§7.1).
-    if has_ui.is_some() {
+    if ui_present {
         let held = crate::ui_view::core::with(|c| c.shell.held());
         b = combine_held_buttons(b, held);
     }
@@ -227,7 +358,10 @@ fn read_input(
             if start {
                 input.charging = Some(0.0);
             }
-            if let Some(s) = input.charging.as_mut() {
+            if cancel_pressed && input.charging.is_some() {
+                input.charging = None;
+                b &= !buttons::CHARGE;
+            } else if let Some(s) = input.charging.as_mut() {
                 *s += time.delta_secs();
                 b |= buttons::CHARGE;
                 if pointer.mouse.left_just_released || !pointer.mouse.left_pressed {

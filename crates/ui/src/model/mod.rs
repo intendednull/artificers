@@ -23,6 +23,7 @@ use std::sync::Arc;
 use crate::catalog::Catalog;
 use crate::docs::{self, Settings, SkinDoc};
 use crate::ids::{self, FamilyId, FixedId, QaId};
+use crate::keys::KeyBinds;
 use crate::{Role, UiAction, UiEffect, UiNode, UiSnapshot};
 
 pub use canvas::{CanvasState, CanvasTool};
@@ -51,7 +52,7 @@ pub const PENDING_TIMEOUT_MS: u32 = 10_000;
 pub enum Screen {
     Title,
     LobbyRoom,
-    Spellforge,
+    Spellcraft,
     WorldCanvas,
     PixelWardrobe,
     Match { sandbox: bool },
@@ -62,7 +63,7 @@ impl Screen {
         match self {
             Screen::Title => ids::SCREEN_TITLE,
             Screen::LobbyRoom => ids::SCREEN_LOBBY_ROOM,
-            Screen::Spellforge => ids::SCREEN_SPELLFORGE,
+            Screen::Spellcraft => ids::SCREEN_SPELLCRAFT,
             Screen::WorldCanvas => ids::SCREEN_WORLD_CANVAS,
             Screen::PixelWardrobe => ids::SCREEN_PIXEL_WARDROBE,
             Screen::Match { .. } => ids::SCREEN_MATCH_HUD,
@@ -159,6 +160,7 @@ pub struct UiModel {
     screen: Screen,
     modals: Vec<Modal>,
     settings: Settings,
+    keybinds: KeyBinds,
     settings_tab: u8,
     profile_name: String,
     toasts: Vec<(QaId, String, u32)>,
@@ -191,11 +193,11 @@ pub struct UiModel {
 
 impl UiModel {
     /// A fresh model on the title screen. `profile_seed` picks the default display name
-    /// (`Occultist-XXXX`); the shell passes something stable per install.
+    /// (`Artificer-XXXX`); the shell passes something stable per install.
     pub fn new(cat: Arc<Catalog>, profile_seed: u32) -> UiModel {
         let books = core::array::from_fn(|i| {
             let mut b = cat.tables.default_spellbook.clone();
-            b.name = format!("Grimoire {}", i + 1);
+            b.name = format!("Codex {}", i + 1);
             b
         });
         let skin = cat
@@ -209,8 +211,9 @@ impl UiModel {
             screen: Screen::Title,
             modals: Vec::new(),
             settings: Settings::default(),
+            keybinds: KeyBinds::defaults(),
             settings_tab: 0,
-            profile_name: format!("Occultist-{:04}", profile_seed % 10_000),
+            profile_name: format!("Artificer-{:04}", profile_seed % 10_000),
             toasts: Vec::new(),
             pending: None,
             errs: BTreeMap::new(),
@@ -256,6 +259,12 @@ impl UiModel {
     }
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+    pub fn keybinds(&self) -> &KeyBinds {
+        &self.keybinds
+    }
+    pub fn keybinds_mut(&mut self) -> &mut KeyBinds {
+        &mut self.keybinds
     }
     pub fn room(&self) -> Option<&RoomState> {
         self.room.as_ref()
@@ -442,7 +451,7 @@ impl UiModel {
             }
             UiAction::MatchOver(facts) => self.match_over(*facts),
             UiAction::CanvasReadout { id, value } => {
-                if id == ids::CANVAS_FORGE_TESTBOX.id() {
+                if id == ids::CANVAS_CRAFT_TESTBOX.id() {
                     self.forge.testbox_readout = Some(value);
                 } else if id == ids::CANVAS_CANVAS_LEVEL.id() {
                     self.canvas.readout = Some(value);
@@ -645,7 +654,7 @@ impl UiModel {
         match self.screen {
             Screen::Title => self.title_click(s),
             Screen::LobbyRoom => self.lobby_click(id),
-            Screen::Spellforge => self.forge_click(id),
+            Screen::Spellcraft => self.forge_click(id),
             Screen::WorldCanvas => self.canvas_click(id),
             Screen::PixelWardrobe => self.wardrobe_click(id),
             Screen::Match { .. } => self.hud_click(id),
@@ -676,7 +685,7 @@ impl UiModel {
                 self.open(Modal::LobbyJoin);
                 Vec::new()
             }
-            "btn.title.spellforge" => self.open_forge(Screen::Title),
+            "btn.title.spellcraft" => self.open_forge(Screen::Title),
             "btn.title.world_canvas" => {
                 self.screen = Screen::WorldCanvas;
                 Vec::new()
@@ -707,7 +716,7 @@ impl UiModel {
             {
                 self.lobby_type(id, text)
             }
-            "input.forge.book_name" => self.forge_rename(text),
+            "input.craft.book_name" => self.forge_rename(text),
             "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),
             _ => {}
         }
@@ -728,7 +737,7 @@ impl UiModel {
             s if s.starts_with("select.create.") || s.starts_with("select.lobby.") => {
                 return self.lobby_select(id, option);
             }
-            s if s.starts_with("select.forge.") => return self.forge_select(option),
+            s if s.starts_with("select.craft.") => return self.forge_select(option),
             s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {
                 return self.canvas_select(id, option);
             }
@@ -761,7 +770,7 @@ impl UiModel {
                     None => match self.screen {
                         Screen::Title => return None,
                         Screen::LobbyRoom => ids::BTN_LOBBY_LEAVE,
-                        Screen::Spellforge => ids::BTN_FORGE_SAVE_BACK,
+                        Screen::Spellcraft => ids::BTN_CRAFT_SAVE_BACK,
                         Screen::WorldCanvas => ids::BTN_CANVAS_EXIT,
                         Screen::PixelWardrobe => ids::BTN_WARDROBE_SAVE_BACK,
                         Screen::Match { .. } => ids::BTN_HUD_PAUSE,
@@ -785,7 +794,7 @@ impl UiModel {
                 "Enter" => Some(ids::BTN_TITLE_QUICK_DUEL),
                 "KeyC" => Some(ids::BTN_TITLE_CREATE_ROOM),
                 "KeyJ" => Some(ids::BTN_TITLE_JOIN_ROOM),
-                "KeyF" => Some(ids::BTN_TITLE_SPELLFORGE),
+                "KeyF" => Some(ids::BTN_TITLE_SPELLCRAFT),
                 "KeyW" => Some(ids::BTN_TITLE_WORLD_CANVAS),
                 "KeyP" => Some(ids::BTN_TITLE_WARDROBE),
                 "KeyL" => Some(ids::BTN_TITLE_SANDBOX),
@@ -794,7 +803,7 @@ impl UiModel {
             }
             .map(FixedId::id),
             Screen::LobbyRoom => (key == "KeyR").then(|| ids::BTN_LOBBY_TOGGLE_READY.id()),
-            Screen::Spellforge => self.forge_key(key),
+            Screen::Spellcraft => self.forge_key(key),
             Screen::WorldCanvas => self.canvas_key(key),
             Screen::PixelWardrobe => None,
             Screen::Match { .. } => self.hud_key(key),
@@ -802,7 +811,7 @@ impl UiModel {
     }
 
     fn drag(&mut self, from: &QaId, to: &QaId) -> Vec<UiEffect> {
-        if self.screen == Screen::Spellforge && self.modals.is_empty() {
+        if self.screen == Screen::Spellcraft && self.modals.is_empty() {
             self.forge_drag(from, to)
         } else {
             Vec::new()
@@ -811,7 +820,7 @@ impl UiModel {
 
     fn canvas_op(&mut self, id: &QaId, op: crate::CanvasOp) -> Vec<UiEffect> {
         match id.as_str() {
-            "canvas.forge.testbox" => self.testbox_op(op),
+            "canvas.craft.testbox" => self.testbox_op(op),
             "canvas.canvas.level" => self.level_op(op),
             "canvas.wardrobe.grid" => self.wardrobe_op(op),
             "canvas.hud.world" => self.world_op(op),
@@ -838,7 +847,7 @@ impl UiModel {
                     *slot = b;
                 } else {
                     let mut fallback = self.cat.tables.default_spellbook.clone();
-                    fallback.name = format!("Grimoire {}", i + 1);
+                    fallback.name = format!("Codex {}", i + 1);
                     *slot = fallback;
                 }
             }
@@ -923,30 +932,35 @@ impl UiModel {
             }
             "btn.import.confirm" => {
                 let text = self.import.1.clone();
-                let ok = match self.import.0 {
-                    DocKind::Spellbook => self.forge_import(&text),
-                    DocKind::Level => self.canvas_import(&text),
-                    DocKind::Skin => self.wardrobe_import(&text),
-                };
-                if ok {
-                    self.close(Modal::ImportCode);
-                    self.clear_import_errs();
-                } else {
-                    let (err, msg) = match self.import.0 {
-                        DocKind::Spellbook => (
+                let res: Result<(), (FixedId, &'static str)> = match self.import.0 {
+                    DocKind::Spellbook => self.forge_import(&text).map_err(|e| match e {
+                        docs::BookCodeError::OldFormat => (
+                            ids::ERR_IMPORT_OLD_SPELLBOOK,
+                            "This code is from an older 4-spell format — rebuild it in Spellcraft (rbb2)",
+                        ),
+                        docs::BookCodeError::Invalid => (
                             ids::ERR_IMPORT_INVALID_SPELLBOOK,
                             "Not a valid spellbook code (malformed or over budget)",
                         ),
-                        DocKind::Level => (
-                            ids::ERR_CANVAS_IMPORT_FAILED,
-                            "Not a valid map code (corrupt payload)",
-                        ),
-                        DocKind::Skin => (
-                            ids::ERR_WARDROBE_IMPORT_FAILED,
-                            "Not a valid skin code (corrupt payload)",
-                        ),
-                    };
-                    self.reject(err, msg);
+                    }),
+                    DocKind::Level => self.canvas_import(&text).then_some(()).ok_or((
+                        ids::ERR_CANVAS_IMPORT_FAILED,
+                        "Not a valid map code (corrupt payload)",
+                    )),
+                    DocKind::Skin => self.wardrobe_import(&text).then_some(()).ok_or((
+                        ids::ERR_WARDROBE_IMPORT_FAILED,
+                        "Not a valid skin code (corrupt payload)",
+                    )),
+                };
+                match res {
+                    Ok(()) => {
+                        self.close(Modal::ImportCode);
+                        self.clear_import_errs();
+                    }
+                    Err((err, msg)) => {
+                        self.clear_import_errs();
+                        self.reject(err, msg);
+                    }
                 }
                 Vec::new()
             }
@@ -970,7 +984,7 @@ impl UiModel {
                 self.close(Modal::ConfirmDiscard);
                 let mut out = Vec::new();
                 match self.screen {
-                    Screen::Spellforge => self.forge_discard(),
+                    Screen::Spellcraft => self.forge_discard(),
                     Screen::WorldCanvas => out = self.canvas_discard(),
                     Screen::PixelWardrobe => self.wardrobe.doc = self.skin.clone(),
                     _ => {}
@@ -1015,7 +1029,7 @@ impl UiModel {
             None => match self.screen {
                 Screen::Title => self.view_title(&mut v),
                 Screen::LobbyRoom => self.view_lobby(&mut v),
-                Screen::Spellforge => self.view_forge(&mut v),
+                Screen::Spellcraft => self.view_forge(&mut v),
                 Screen::WorldCanvas => self.view_canvas(&mut v),
                 Screen::PixelWardrobe => self.view_wardrobe(&mut v),
                 Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
@@ -1094,7 +1108,7 @@ impl UiModel {
             "canvas" => ids::SCREEN_WORLD_CANVAS,
             "wardrobe" if id.as_str() == "err.wardrobe.import_failed" => ids::MODAL_IMPORT_CODE,
             "wardrobe" => ids::SCREEN_PIXEL_WARDROBE,
-            "forge" => ids::SCREEN_SPELLFORGE,
+            "craft" => ids::SCREEN_SPELLCRAFT,
             _ => return false,
         };
         // Screen-owned errors only show when no modal covers the screen.
@@ -1110,10 +1124,10 @@ impl UiModel {
             (ids::BTN_TITLE_QUICK_DUEL, "Quick Duel"),
             (ids::BTN_TITLE_CREATE_ROOM, "Create Room"),
             (ids::BTN_TITLE_JOIN_ROOM, "Join Room"),
-            (ids::BTN_TITLE_SPELLFORGE, "Spellforge"),
+            (ids::BTN_TITLE_SPELLCRAFT, "Spellcraft"),
             (ids::BTN_TITLE_WORLD_CANVAS, "World Canvas"),
             (ids::BTN_TITLE_WARDROBE, "Pixel Wardrobe"),
-            (ids::BTN_TITLE_SANDBOX, "Alchemy Lab"),
+            (ids::BTN_TITLE_SANDBOX, "Trial Lab"),
             (ids::BTN_TITLE_SETTINGS, "Settings"),
         ] {
             v.put(id, UiNode::new(Role::Button, label));
@@ -1171,7 +1185,10 @@ impl UiModel {
             }
             1 => {
                 v.put(ids::TOGGLE_SETTINGS_BLOOM, toggle("Emissive Glow", s.bloom));
-                v.put(ids::TOGGLE_SETTINGS_RAIN, toggle("Noir Rain", s.rain));
+                v.put(
+                    ids::TOGGLE_SETTINGS_RAIN,
+                    toggle("Atmospheric Mist", s.rain),
+                );
                 v.put(
                     ids::TOGGLE_SETTINGS_SCREEN_SHAKE,
                     UiNode::new(Role::Toggle, "Screen Shake")
@@ -1249,7 +1266,7 @@ impl UiModel {
         );
         // The reason the editor could not save stays visible behind the choice.
         match self.screen {
-            Screen::Spellforge => self.forge_errors(v),
+            Screen::Spellcraft => self.forge_errors(v),
             Screen::WorldCanvas => self.canvas_errors(v),
             _ => {}
         }
@@ -1267,12 +1284,12 @@ fn hold_bit(id: &QaId) -> Option<u8> {
 
 fn screen_label(s: Screen) -> &'static str {
     match s {
-        Screen::Title => "Brimstroke",
+        Screen::Title => "Runebreak",
         Screen::LobbyRoom => "Lobby",
-        Screen::Spellforge => "Spellforge",
+        Screen::Spellcraft => "Spellcraft",
         Screen::WorldCanvas => "World Canvas",
         Screen::PixelWardrobe => "Pixel Wardrobe",
-        Screen::Match { sandbox: true } => "Alchemy Lab",
+        Screen::Match { sandbox: true } => "Trial Lab",
         Screen::Match { sandbox: false } => "Match",
     }
 }

@@ -7,7 +7,7 @@
     {"do": "click", "id": "tab.wardrobe.slot.hat"},
     {"expect": {"node": "tab.wardrobe.slot.hat", "selected": true, "value": "16×10"}},
     {"do": "click", "id": "tab.wardrobe.slot.robe"},
-    {"do": "click", "id": "tab.wardrobe.slot.wand"},
+    {"do": "click", "id": "tab.wardrobe.slot.focus"},
     {"do": "click", "id": "tab.wardrobe.slot.tombstone"},
     {"expect": {"node": "canvas.wardrobe.grid", "label_contains": "tombstone 12×14"}},
     {"do": "click", "id": "tab.wardrobe.slot.robe"},

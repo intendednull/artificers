@@ -47,9 +47,9 @@ const Z_TEXT: f32 = 50.0;
 const INK: &str = "#090A0F";
 const ASH: &str = "#4A4D5C";
 const BONE: &str = "#E6DEC8";
-const AMBER: &str = "#E4C07A";
+const AMBER: &str = "#F2D086";
 const MOTE: &str = "#8F95A8";
-const WARN: &str = "#C93636";
+const WARN: &str = "#D9483B";
 /// Stain colours by `StatusKind` (Wet, Oiled, Burning, Corroding, Slimed, Choking, Chilled,
 /// Shocked, Polymorphed), from the matching materials' glow/tones.
 const STAINS: [&str; 9] = [
@@ -94,7 +94,7 @@ pub fn default_juice() -> JuiceTuning {
         masterpiece_dmg: 45,
         arc_ms: 600,
         arc_every: 4,
-        arc_color: s(AMBER),
+        arc_color: s("#E4C07A"),
     }
 }
 

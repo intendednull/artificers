@@ -16,11 +16,13 @@
 pub mod catalog;
 pub mod docs;
 pub mod ids;
+pub mod keys;
 pub mod model;
 pub mod shell;
 pub mod walk;
 
 pub use catalog::Catalog;
+pub use keys::{KeyAction, KeyBinds, KeyContext};
 pub use model::UiModel;
 
 use std::collections::BTreeMap;
@@ -29,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 pub use ids::QaId;
 
-/// Everything a walker can see (tech §10.1). Also what `window.__brimstroke_ui.snapshot()`
+/// Everything a walker can see (tech §10.1). Also what `window.__runebreak_ui.snapshot()`
 /// returns, as JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiSnapshot {
@@ -339,9 +341,9 @@ pub enum UiEffect {
         act: sim::Act,
         target: Option<(i32, i32)>,
     },
-    /// Alchemy Lab sandbox controls (UA §3.8 D).
+    /// Trial Lab sandbox controls (UA §3.8 D).
     Sandbox(SandboxOp),
-    /// Spellforge live testbox (UA §3.5 `canvas.forge.testbox`). Read-outs come back as
+    /// Spellcraft live testbox (UA §3.5 `canvas.craft.testbox`). Read-outs come back as
     /// [`UiAction::CanvasReadout`].
     Testbox(TestboxOp),
     /// Cells an editor stroke changed on a canvas document (level blueprint, skin grid, the
@@ -356,7 +358,7 @@ pub enum UiEffect {
     LevelPhysics {
         running: bool,
     },
-    /// Start a local match (Quick Duel, Alchemy Lab) with no network. The shell resolves it
+    /// Start a local match (Quick Duel, Trial Lab) with no network. The shell resolves it
     /// with `content::resolve` against its local blobs, like any other start (tech §4.4).
     StartLocal {
         start: Box<sim::MatchStart>,

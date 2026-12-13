@@ -262,7 +262,7 @@ struct LevelWire {
 // Skins
 
 /// Wardrobe layer names, in tab order (`tab.wardrobe.slot.<name>`).
-pub const SKIN_LAYERS: &[&str] = &["hat", "robe", "wand", "tombstone"];
+pub const SKIN_LAYERS: &[&str] = &["hat", "robe", "focus", "tombstone"];
 /// Layer sizes `(w, h)` (UA §3.7).
 pub const SKIN_SIZES: [(u16, u16); 4] = [(16, 10), (12, 12), (10, 4), (12, 14)];
 /// Preset slot names (`list.wardrobe.preset.<name>`).
@@ -272,6 +272,8 @@ pub const SKIN_PRESETS: &[&str] = &[
     "cinder_friar",
     "wax_seal_medium",
 ];
+/// Display names for [`SKIN_PRESETS`] (Runic Artifice pass; slot ids stay stable).
+pub const SKIN_PRESET_LABELS: &[&str] = &["Wayfarer", "Scribe", "Forger", "Seer"];
 /// Curated palette size; pixel values are `0` transparent, `1..=24` palette, `25` custom hex.
 pub const PALETTE_LEN: u8 = 24;
 pub const CUSTOM_COLOUR: u8 = 25;
@@ -428,9 +430,23 @@ impl Settings {
 // ---------------------------------------------------------------------------------------------
 // Share codes
 
-pub const BOOK_CODE: &str = "bsb1";
+/// 5+2 spellbook share code prefix (`artificer-spec.md` §4 & §12). Payload starts with version
+/// byte `2` followed by `proto::encode(book)`.
+pub const BOOK_CODE: &str = "rbb2";
+/// Pre-5+2 (4-wand) spellbook code prefix, rejected with a dedicated `err.import.old_spellbook`.
+pub const OLD_BOOK_CODE: &str = "bsb1";
+pub const BOOK_FORMAT_VERSION: u8 = 2;
 pub const LEVEL_CODE: &str = "bsl1";
 pub const SKIN_CODE: &str = "bss1";
+
+/// Reason a spellbook share code failed to parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookCodeError {
+    /// Legacy 4-wand `bsb1.` share code (`err.import.old_spellbook`).
+    OldFormat,
+    /// Malformed or unrecognized code (`err.import.invalid_spellbook`).
+    Invalid,
+}
 
 /// `<prefix>.<lowercase hex>`.
 pub fn share_code(prefix: &str, bytes: &[u8]) -> String {
@@ -459,11 +475,30 @@ pub fn parse_share_code(prefix: &str, code: &str) -> Option<Vec<u8>> {
 }
 
 pub fn book_code(book: &Spellbook) -> String {
-    share_code(BOOK_CODE, &proto::encode(book))
+    let body = proto::encode(book);
+    let mut framed = Vec::with_capacity(1 + body.len());
+    framed.push(BOOK_FORMAT_VERSION);
+    framed.extend_from_slice(&body);
+    share_code(BOOK_CODE, &framed)
+}
+
+pub fn parse_book_code_result(code: &str) -> Result<Spellbook, BookCodeError> {
+    let trimmed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    if let Some((p, _)) = trimmed.split_once('.')
+        && p.eq_ignore_ascii_case(OLD_BOOK_CODE)
+    {
+        return Err(BookCodeError::OldFormat);
+    }
+    let bytes = parse_share_code(BOOK_CODE, &trimmed).ok_or(BookCodeError::Invalid)?;
+    let (&ver, payload) = bytes.split_first().ok_or(BookCodeError::Invalid)?;
+    if ver != BOOK_FORMAT_VERSION {
+        return Err(BookCodeError::Invalid);
+    }
+    proto::decode(payload).map_err(|_| BookCodeError::Invalid)
 }
 
 pub fn parse_book_code(code: &str) -> Option<Spellbook> {
-    proto::decode(&parse_share_code(BOOK_CODE, code)?).ok()
+    parse_book_code_result(code).ok()
 }
 
 #[cfg(test)]
@@ -492,15 +527,31 @@ mod tests {
 
     #[test]
     fn share_codes_round_trip_and_reject_junk() {
-        let c = share_code("bsb1", &[0, 255, 16]);
-        assert_eq!(c, "bsb1.00ff10");
+        let c = share_code("rbb2", &[2, 0, 255, 16]);
+        assert_eq!(c, "rbb2.0200ff10");
         assert_eq!(
-            parse_share_code("bsb1", " BSB1.00FF10 "),
-            Some(vec![0, 255, 16])
+            parse_share_code("rbb2", " RBB2.0200FF10 "),
+            Some(vec![2, 0, 255, 16])
         );
-        for bad in ["", "bsb1.", "bsb1.0", "bsl1.00", "bsb1.zz", "nonsense"] {
-            assert_eq!(parse_share_code("bsb1", bad), None, "{bad}");
+        for bad in ["", "rbb2.", "rbb2.0", "bsl1.00", "rbb2.zz", "nonsense"] {
+            assert_eq!(parse_share_code("rbb2", bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn book_code_uses_rbb2_and_flags_old_bsb1() {
+        let book = sim::Tables::minimal().default_spellbook;
+        let code = book_code(&book);
+        assert!(code.starts_with("rbb2.02"), "{code}");
+        assert_eq!(parse_book_code(&code), Some(book));
+        assert_eq!(
+            parse_book_code_result("bsb1.001122"),
+            Err(BookCodeError::OldFormat)
+        );
+        assert_eq!(
+            parse_book_code_result("rbb2.01deadbeef"),
+            Err(BookCodeError::Invalid)
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Page lifecycle & mobile perf guardrails (Fable mobile ruling §7.2, §7.3, §7.6).
 //!
-//! - **WebGL context loss (`webglcontextlost` on `#brimstroke`):** shows the occult-noir DOM
+//! - **WebGL context loss (`webglcontextlost` on `#runebreak`):** shows the Runic Artifice DOM
 //!   overlay `data-qa="overlay.shell.context_lost"` with one reload button (CLIP's
-//!   `brimstroke.seat.v1` rejoins relay rooms; local/P2P matches note that they do not survive a
+//!   `runebreak.seat.v1` rejoins relay rooms; local/P2P matches note that they do not survive a
 //!   reload). Auto-reloads on `visibilitychange -> visible` with context lost at most once per
 //!   30 s (`sessionStorage`).
 //! - **Visibility reconnect:** on `visibilitychange -> visible`, notifies [`crate::play`] so relay
@@ -11,10 +11,10 @@
 //!   released on leave (feature-detected, silent failure).
 //! - **Perf guardrails:**
 //!   1. `?perf=1` on-screen readout (fps, frame CPU ms, max tick ms, wasm memory bytes) +
-//!      `window.__brimstroke_perf`.
+//!      `window.__runebreak_perf`.
 //!   2. Auto quality tier: starts at full quality; if the average frame time over the first
 //!      seconds of a real match exceeds 20 ms, switches to `light=0` and remembers it in
-//!      `localStorage` (`brimstroke.quality.v1`). `?fx=` and `?light=` override.
+//!      `localStorage` (`runebreak.quality.v1`). `?fx=` and `?light=` override.
 //!   3. Backing-store DPR cap: caps device-pixel scale at 2× in `CompactTouch` (`?dpr=` overrides).
 
 use bevy::prelude::*;
@@ -49,7 +49,7 @@ const AUTO_QUALITY_DT_CAP_MS: f32 = 250.0;
 /// Perf HUD / telemetry update cadence (seconds).
 const PERF_UPDATE_PERIOD_S: f32 = 0.25;
 
-/// Reads the persisted `light` quality preference (`brimstroke.quality.v1`), if any.
+/// Reads the persisted `light` quality preference (`runebreak.quality.v1`), if any.
 pub fn stored_quality_light() -> Option<bool> {
     web::quality_load()
 }
@@ -141,7 +141,7 @@ impl AutoQuality {
     }
 }
 
-/// Rolling frame & sim-tick telemetry for `?perf=1` and `window.__brimstroke_perf`.
+/// Rolling frame & sim-tick telemetry for `?perf=1` and `window.__runebreak_perf`.
 #[derive(Resource, Default)]
 struct PerfTracker {
     since_emit_s: f32,

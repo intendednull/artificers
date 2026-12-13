@@ -65,7 +65,7 @@ fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
             };
             if let Some(el) = win
                 .document()
-                .and_then(|d| d.get_element_by_id("brimstroke"))
+                .and_then(|d| d.get_element_by_id("runebreak"))
             {
                 let rect = el.get_bounding_client_rect();
                 let rw = rect.width() as f32;

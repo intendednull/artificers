@@ -366,12 +366,12 @@ mod tests {
     #[test]
     fn extracts_p2p_invite_from_hash_or_query() {
         assert_eq!(
-            extract_p2p_param("#p2p=bsp1-invite-abc123").as_deref(),
-            Some("bsp1-invite-abc123")
+            extract_p2p_param("#p2p=rbp1-invite-abc123").as_deref(),
+            Some("rbp1-invite-abc123")
         );
         assert_eq!(
-            extract_p2p_param("?foo=1&p2p=bsp1-invite-xyz&bar=2").as_deref(),
-            Some("bsp1-invite-xyz")
+            extract_p2p_param("?foo=1&p2p=rbp1-invite-xyz&bar=2").as_deref(),
+            Some("rbp1-invite-xyz")
         );
         assert_eq!(extract_p2p_param("#other=1"), None);
         assert_eq!(extract_p2p_param("#p2p="), None);
@@ -389,6 +389,6 @@ mod tests {
             Some("ABC234")
         );
         assert_eq!(extract_room_param("?room="), None);
-        assert_eq!(extract_room_param("?p2p=bsp1-invite-1"), None);
+        assert_eq!(extract_room_param("?p2p=rbp1-invite-1"), None);
     }
 }

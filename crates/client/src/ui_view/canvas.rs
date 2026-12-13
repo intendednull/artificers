@@ -25,7 +25,7 @@ impl CanvasImages {
         match id.as_str() {
             "canvas.canvas.level" => self.level.clone(),
             "canvas.wardrobe.grid" => self.skin.clone(),
-            "canvas.forge.testbox" => self.testbox.clone(),
+            "canvas.craft.testbox" => self.testbox.clone(),
             _ => None,
         }
     }
@@ -105,7 +105,7 @@ impl CanvasImages {
             }
         }
         if has("canvas.wardrobe.grid") {
-            let layer = ["hat", "robe", "wand", "tombstone"]
+            let layer = ["hat", "robe", "focus", "tombstone"]
                 .iter()
                 .position(|s| {
                     snap.nodes
@@ -144,7 +144,7 @@ impl CanvasImages {
                 created |= put(&mut self.skin, images, u32::from(w), u32::from(h), px);
             }
         }
-        if has("canvas.forge.testbox") && self.testbox.is_none() {
+        if has("canvas.craft.testbox") && self.testbox.is_none() {
             created |= put(&mut self.testbox, images, 160, 120, testbox_cavern(theme));
         }
         created

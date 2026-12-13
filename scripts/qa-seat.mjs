@@ -49,14 +49,14 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-// Keep the bridge global name in one constant (will rename from __brimstroke_ui to __runebreak_ui).
-const UI_BRIDGE_GLOBAL = '__brimstroke_ui';
+// Keep the bridge global name in one constant (renamed to __runebreak_ui in Pass B).
+const UI_BRIDGE_GLOBAL = '__runebreak_ui';
 const DOM_IDS = {
-  canvas: 'brimstroke',
-  kbBar: 'brimstroke-kb-bar',
-  kbInput: 'brimstroke-kb-input',
-  kbDone: 'brimstroke-kb-done',
-  kbPaste: 'brimstroke-kb-paste',
+  canvas: 'runebreak',
+  kbBar: 'runebreak-kb-bar',
+  kbInput: 'runebreak-kb-input',
+  kbDone: 'runebreak-kb-done',
+  kbPaste: 'runebreak-kb-paste',
 };
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');

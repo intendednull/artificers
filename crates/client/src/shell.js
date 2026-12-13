@@ -2,12 +2,12 @@
 // Dumb DOM executor: holds no game state. Owns:
 // - safe-area inset measurement from CSS `env(safe-area-inset-*)` (`--sat/--sar/--sab/--sal`),
 // - layout detection inputs (`(pointer: coarse)`, CSS viewport size, `?layout=` override),
-// - `window.__brimstroke_ui` wrapper for `cmd({layout: ...})` and `view().layout` / `safe_area`,
-// - `#brimstroke-kb-bar` virtual keyboard proxy focused synchronously inside touch `pointerup`,
+// - `window.__runebreak_ui` wrapper for `cmd({layout: ...})` and `view().layout` / `safe_area`,
+// - `#runebreak-kb-bar` virtual keyboard proxy focused synchronously inside touch `pointerup`,
 // - Web Share API (`navigator.share`) shim with clipboard fallback for room links.
 
 let initialized = false;
-let bridgeGlobal = '__brimstroke_ui';
+let bridgeGlobal = '__runebreak_ui';
 let bridgeWrapped = false;
 let onLayoutCmd = null;
 
@@ -95,11 +95,11 @@ function sanitiseSingleLine(s) {
 
 function kbElements() {
   return {
-    bar: document.getElementById('brimstroke-kb-bar'),
-    label: document.getElementById('brimstroke-kb-label'),
-    input: document.getElementById('brimstroke-kb-input'),
-    paste: document.getElementById('brimstroke-kb-paste'),
-    done: document.getElementById('brimstroke-kb-done'),
+    bar: document.getElementById('runebreak-kb-bar'),
+    label: document.getElementById('runebreak-kb-label'),
+    input: document.getElementById('runebreak-kb-input'),
+    paste: document.getElementById('runebreak-kb-paste'),
+    done: document.getElementById('runebreak-kb-done'),
   };
 }
 
@@ -158,14 +158,14 @@ function closeKbBar(emitBlur) {
 function inShellOverlay(node) {
   if (!node || typeof node.closest !== 'function') return false;
   return !!(
-    node.closest('#brimstroke-kb-bar') ||
-    node.closest('#brimstroke-portrait-gate') ||
+    node.closest('#runebreak-kb-bar') ||
+    node.closest('#runebreak-portrait-gate') ||
     node.closest('[data-qa="overlay.shell.gpu_debug"]')
   );
 }
 
 function canvasPoint(clientX, clientY) {
-  const canvas = document.getElementById('brimstroke');
+  const canvas = document.getElementById('runebreak');
   if (!canvas) return { x: clientX, y: clientY };
   const r = canvas.getBoundingClientRect();
   let x = clientX - r.left;
@@ -191,7 +191,7 @@ function invokeWebShare(code, url) {
     lastShareMs = performance.now();
     try {
       const p = navigator.share({
-        title: 'Brimstroke Duel',
+        title: 'Runebreak Duel',
         text: `Join room ${code}`,
         url,
       });
@@ -233,7 +233,7 @@ function installKbBarListeners() {
   const { bar, input, paste, done } = kbElements();
   if (!bar || !input) return;
 
-  // Keep DOM events inside `#brimstroke-kb-bar` from leaking to canvas/winit or CLIP's window
+  // Keep DOM events inside `#runebreak-kb-bar` from leaking to canvas/winit or CLIP's window
   // paste listener (mobile spec §7.4).
   for (const evName of [
     'keydown', 'keyup', 'keypress', 'paste',
@@ -381,7 +381,7 @@ function wrapBridge() {
 export function shell_init(globalName, layoutCb) {
   if (initialized) return;
   initialized = true;
-  bridgeGlobal = globalName || '__brimstroke_ui';
+  bridgeGlobal = globalName || '__runebreak_ui';
   onLayoutCmd = layoutCb;
   layoutOverride = parseQueryLayout();
   measureSafeArea();
@@ -405,7 +405,7 @@ export function shell_init(globalName, layoutCb) {
   }
 
   // Capture-phase touch `pointerup` (+ `touchend` fallback) hit-tests published input rects and
-  // focuses `#brimstroke-kb-input` synchronously inside the user gesture (mobile spec §7.4).
+  // focuses `#runebreak-kb-input` synchronously inside the user gesture (mobile spec §7.4).
   window.addEventListener(
     'pointerup',
     (ev) => {
