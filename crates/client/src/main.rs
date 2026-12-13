@@ -17,6 +17,7 @@ mod input;
 mod juice;
 mod lifecycle;
 mod p2p_link;
+mod paint;
 mod palette;
 mod play;
 mod pointer;
@@ -56,6 +57,7 @@ fn main() {
         game::GamePlugin,
         audio::AudioPlugin,
         play::PlayPlugin,
+        paint::PaintPlugin,
         shell::ShellPlugin,
         lifecycle::LifecyclePlugin,
         sprite_fix::SpriteQuadFixPlugin,

@@ -200,6 +200,9 @@ impl LockstepSim for FakeSim {
                 Some(Act::EndTurn) => 3,
                 // The fake sim has no sandbox; fold a fixed tag so the input still hashes.
                 Some(Act::Sandbox(_)) => 4,
+                Some(Act::CastStroke { slot, stroke }) => {
+                    5 | u64::from(slot) << 8 | u64::from(stroke.n) << 16
+                }
             };
             self.fold(u64::from(input.buttons) | u64::from(input.aim) << 8 | act << 24);
         }
@@ -212,7 +215,9 @@ impl LockstepSim for FakeSim {
             TurnPhase::Retreat if ending => self.enter(TurnPhase::Chaos, out),
             TurnPhase::TurnIntro if self.in_phase >= r.intro => self.enter(TurnPhase::Action, out),
             TurnPhase::Action => match input.act {
-                Some(Act::Cast { .. }) => self.enter(TurnPhase::Retreat, out),
+                Some(Act::Cast { .. } | Act::CastStroke { .. }) => {
+                    self.enter(TurnPhase::Retreat, out)
+                }
                 Some(Act::EndTurn) => self.enter(TurnPhase::TurnResolve, out),
                 _ if self.in_phase >= r.action => self.enter(TurnPhase::TurnResolve, out),
                 _ => {}

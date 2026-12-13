@@ -5190,11 +5190,24 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     let anchor = raw_anchor;
     // Open upwards when the anchor is low on screen.
     let below = anchor.max.y < 440.0;
+    let two_col = opts.len() > 8;
     let mut n = Node {
         position_type: PositionType::Absolute,
-        left: Val::Px(anchor.min.x),
-        min_width: Val::Px(anchor.width().max(160.0)),
-        flex_direction: FlexDirection::Column,
+        left: Val::Px(if two_col {
+            anchor.min.x.clamp(4.0, 1280.0 - 292.0)
+        } else {
+            anchor.min.x
+        }),
+        min_width: Val::Px(if two_col {
+            280.0
+        } else {
+            anchor.width().max(160.0)
+        }),
+        flex_direction: if two_col {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        },
         border: UiRect::all(Val::Px(1.0)),
         padding: UiRect::all(Val::Px(2.0)),
         ..default()
@@ -5204,6 +5217,42 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     } else {
         n.bottom = Val::Px(720.0 - anchor.min.y + 2.0);
     }
+    let spawn_opt = |col: &mut ChildSpawnerCommands, label: String, enabled: bool| {
+        let on = label == current;
+        let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
+            compact_spellbook(&label)
+        } else {
+            label.clone()
+        };
+        col.spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(if on { t.ink_border } else { Color::NONE }),
+            BorderColor::all(Color::NONE),
+            BaseBorder::all(Color::NONE),
+            Hit::Option {
+                select: sel.clone(),
+                option: label,
+            },
+            LAYER_DROPDOWN,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Text::new(display),
+                t.body_font(1.0),
+                TextColor(if !enabled {
+                    t.ash.with_alpha(0.5)
+                } else if on {
+                    t.brass_bright
+                } else {
+                    t.parchment
+                }),
+            ));
+        });
+    };
     root.spawn((
         n,
         BackgroundColor(t.slate_panel),
@@ -5212,41 +5261,30 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         LAYER_DROPDOWN,
     ))
     .with_children(|list| {
-        for (label, enabled) in opts {
-            let on = label == current;
-            let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
-                compact_spellbook(&label)
-            } else {
-                label.clone()
-            };
-            list.spawn((
-                Node {
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(if on { t.ink_border } else { Color::NONE }),
-                BorderColor::all(Color::NONE),
-                BaseBorder::all(Color::NONE),
-                Hit::Option {
-                    select: sel.clone(),
-                    option: label,
-                },
-                LAYER_DROPDOWN,
-            ))
-            .with_children(|row| {
-                row.spawn((
-                    Text::new(display),
-                    t.body_font(1.0),
-                    TextColor(if !enabled {
-                        t.ash.with_alpha(0.5)
-                    } else if on {
-                        t.brass_bright
-                    } else {
-                        t.parchment
-                    }),
-                ));
-            });
+        if two_col {
+            let split = opts.len().div_ceil(2);
+            let mut it = opts.into_iter();
+            let left: Vec<_> = it.by_ref().take(split).collect();
+            let right: Vec<_> = it.collect();
+            for col_opts in [left, right] {
+                list.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        min_width: Val::Px(136.0),
+                        ..default()
+                    },
+                    LAYER_DROPDOWN,
+                ))
+                .with_children(|col| {
+                    for (label, enabled) in col_opts {
+                        spawn_opt(col, label, enabled);
+                    }
+                });
+            }
+        } else {
+            for (label, enabled) in opts {
+                spawn_opt(list, label, enabled);
+            }
         }
     });
 }

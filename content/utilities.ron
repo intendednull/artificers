@@ -2,9 +2,9 @@
 // The wire form has no material slot for the swift utility, so the two bridges are two rows.
 [
   Utility(id: "blink_step",     kind: Blink,   cooldown_turns: 2, range: 75),
-  Utility(id: "bridge_wood",    kind: Bridge,  cooldown_turns: 2, range: 38, material: Wood),  // 38 x 5 px plank
-  Utility(id: "bridge_ice",     kind: Bridge,  cooldown_turns: 2, range: 38, material: Ice),
+  Utility(id: "bridge_wood",    kind: Bridge,  cooldown_turns: 2, range: 56, material: Wood),  // 56 x 7 px plank
+  Utility(id: "bridge_ice",     kind: Bridge,  cooldown_turns: 2, range: 56, material: Ice),
   Utility(id: "vine_grapple",   kind: Grapple, cooldown_turns: 2, range: 105),
   Utility(id: "gust_wave",      kind: Gust,    cooldown_turns: 1, range: 70),
-  Utility(id: "cleanse_splash", kind: Cleanse, cooldown_turns: 2, range: 30),  // 30 Water cells
+  Utility(id: "cleanse_splash", kind: Cleanse, cooldown_turns: 2, range: 90),  // 90 Water cells
 ]

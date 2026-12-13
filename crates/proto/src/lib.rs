@@ -48,7 +48,7 @@ pub use sim::SeatId;
 pub use sim::{BlobHash, MatchStart, SeatStart};
 
 /// Bumped on any wire-format change. `Hello` carries it.
-pub const PROTO_VERSION: u16 = 4;
+pub const PROTO_VERSION: u16 = 5;
 
 /// Maximum message size in bytes (tech §4.3); blob chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;

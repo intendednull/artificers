@@ -168,7 +168,7 @@ impl<S: LockstepSim> Driver<S> {
         let next_seat = match needs {
             Needs::Input(seat) => Some(seat),
             Needs::Finished(_) => None,
-            Needs::Nothing => return,
+            Needs::Nothing | Needs::All => return,
         };
         if let Some((turn, tick, hash)) = self.pending_hash.take() {
             self.hashes.push(TurnHash {
@@ -199,6 +199,7 @@ impl<S: LockstepSim> Driver<S> {
                 Step::Read
             }
             Needs::Finished(_) => Step::Blocked,
+            Needs::All => Step::Blocked,
             Needs::Nothing => {
                 self.frames = None;
                 self.tick(TickInput::default(), scratch, out);

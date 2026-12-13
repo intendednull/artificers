@@ -50,7 +50,7 @@ pub fn hash_trail(seed: u64, ticks: u32, every: u32) -> Vec<(u32, u64)> {
     for t in 0..ticks {
         let input = match sim.needs() {
             Needs::Input(_) => synthetic_input(seed, t),
-            Needs::Nothing => TickInput::default(),
+            Needs::Nothing | Needs::All => TickInput::default(),
             Needs::Finished(_) => break,
         };
         sim.tick(input, &mut out);
