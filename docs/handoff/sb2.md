@@ -43,8 +43,8 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
 3. **Brief Token Budget (`agent::agent::brief_observation_budget_on_5_plus_2_and_worst_case`):**
    - 5+2 duel `drowned_apothecary` (level 0, 7 ready, 12 events, 5 hazards): **717 tokens** (≤ 800).
    - 5+2 duel `gallows_bridges` (level 0, 7 ready, 12 events, 5 hazards): **710 tokens** (≤ 800).
-   - Worst case (6 Artificers with blocked LOS, synthetic heavy 5+2 book with 7 ready spells, 12 events, 5 hazards): **789 tokens** (3,156 bytes, level 2: `events=6, hazards=5`) (≤ 800).
-   - Cascade stress (12 long chain-explosion events, 6 Artificers, heavy 5+2 7 ready): **744 tokens** (`compact_artificers=4, events=3, hazards=3`) (≤ 800).
+   - Worst case (6 Artificers with blocked LOS and `below` on all 6, synthetic heavy 5+2 book with 7 ready spells, 12 events, 5 hazards): **769 tokens** (3,075 bytes; level 3: `events=6, hazards=3`) (≤ 800).
+   - Cascade stress (12 long chain-explosion events, 6 Artificers with blocked LOS + `below`, heavy 5+2 7 ready): **752 tokens** (`compact_artificers=4, events=3, hazards=3`, level 5) (≤ 800).
    - `sp observe --map drowned_apothecary --seed 7 --detail brief` (turn 1): `1987 chars compact, ~497 tokens (chars/4; target 800)`.
 4. **Tactical Bot 7-Slot Play & Timing (`rustc 1.97.1 (8bab26f4f 2026-07-14)`):**
    - `agent::bot::tests::tactical_seven_slot_plan_time_stays_within_four_slot_baseline` (24 Round-2 states across 2 maps × 3 books × 4 seeds, apples-to-apples 4-slot vs 7-slot on identical states):

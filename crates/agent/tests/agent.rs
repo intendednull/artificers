@@ -1057,12 +1057,18 @@ fn brief_observation_budget_on_5_plus_2_and_worst_case() {
             }
         }
     }
-    for k in 0..5usize {
-        let bx = 50 + k * 90;
-        let by = 244;
-        for dy in 0..4 {
-            for dx in 0..4 {
-                init.level.cells[(by + dy) * 512 + (bx + dx)] = lava;
+    // Five distinct Lava hazard pools held in stone bowls directly beneath the 6 spawns so all
+    // 6 Artificers have `below` populated and `hazards` has 5 distinct regions.
+    let lava_spans = [(56, 64), (131, 139), (206, 214), (281, 289), (356, 440)];
+    for (x0, x1) in lava_spans {
+        for x in (x0 - 1)..=(x1) {
+            init.level.cells[248 * 512 + x] = stone;
+        }
+        for y in 244..248usize {
+            init.level.cells[y * 512 + (x0 - 1)] = stone;
+            init.level.cells[y * 512 + x1] = stone;
+            for x in x0..x1 {
+                init.level.cells[y * 512 + x] = lava;
             }
         }
     }
@@ -1094,7 +1100,11 @@ fn brief_observation_budget_on_5_plus_2_and_worst_case() {
     assert_eq!(obs.artificers.len(), usize::from(sim::Sim::MAX_ARTIFICERS));
     assert_eq!(obs.spells.len(), sim::SLOTS);
     assert!(obs.spells.iter().all(|s| s.ready));
-    // Verify blocked LOS is present on non-`you` artificers.
+    // Verify blocked LOS and `below` are present on every living Artificer.
+    assert!(
+        obs.artificers.iter().all(|w| w.below.is_some()),
+        "all 6 artificers should have `below` populated"
+    );
     assert!(
         obs.artificers
             .iter()
