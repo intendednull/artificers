@@ -334,49 +334,53 @@ mod tests {
         let (t, books) = shipped();
         let by_name = |name: &str| books.iter().find(|b| b.name == name).expect(name);
 
-        // Ignis
+        // Ignis (5+2 starter book: Ember Dart, Oil Pitcher, Powder Brush, Cinder Mine, Brimstone Mortar)
         let ignis = by_name("Ignis");
         assert_eq!(spell_element(&t, ignis, 0), c_fire(), "Ember Dart");
         assert_eq!(spell_element(&t, ignis, 1), c_oil(), "Oil Pitcher");
         assert_eq!(
             spell_element(&t, ignis, 2),
             c_gunpowder(),
-            "Brimstone Mortar"
+            "Powder Brush (Gunpowder brush, Q4-5)"
         );
+        assert_eq!(spell_element(&t, ignis, 3), c_generic_bolt(), "Cinder Mine");
         assert_eq!(
-            spell_element(&t, ignis, 3),
+            spell_element(&t, ignis, 4),
             c_gunpowder(),
-            "Napalm Brush (Gunpowder brush, Q4-5)"
+            "Brimstone Mortar"
         );
 
         // Brimstone Mortar child flask bursts in Brimstone yellow, root bomb in Bomb amber.
         assert_eq!(
-            body_element(&t, ignis, 2, mod_id(&t, "lobbed_bomb"), 0),
+            body_element(&t, ignis, 4, mod_id(&t, "lobbed_bomb"), 0),
             c_gunpowder()
         );
         assert_eq!(
-            body_element(&t, ignis, 2, mod_id(&t, "flask"), 0),
+            body_element(&t, ignis, 4, mod_id(&t, "flask"), 0),
             c_brimstone()
         );
 
-        // Vial
+        // Vial (5+2 starter book: Floor-Eater, Pilot Light, Miasma Canister, Volatile Gel, Burrow Acid)
         let vial = by_name("Vial");
         assert_eq!(spell_element(&t, vial, 0), c_acid(), "Floor-Eater");
-        assert_eq!(spell_element(&t, vial, 1), c_toxic(), "Miasma Canister");
-        assert_eq!(spell_element(&t, vial, 2), c_slime(), "Volatile Gel");
-        assert_eq!(spell_element(&t, vial, 3), c_generic_bolt(), "Pilot Light");
+        assert_eq!(spell_element(&t, vial, 1), c_generic_bolt(), "Pilot Light");
+        assert_eq!(spell_element(&t, vial, 2), c_toxic(), "Miasma Canister");
+        assert_eq!(spell_element(&t, vial, 3), c_slime(), "Volatile Gel");
+        assert_eq!(spell_element(&t, vial, 4), c_gunpowder(), "Burrow Acid");
 
         // Volatile Gel: stage 0 is Slime, triggered stage 1 is ArcaneFlux.
         let flask = mod_id(&t, "flask");
-        assert_eq!(body_element(&t, vial, 2, flask, 0), c_slime());
-        assert_eq!(body_element(&t, vial, 2, flask, 1), c_arcane());
+        assert_eq!(body_element(&t, vial, 3, flask, 0), c_slime());
+        assert_eq!(body_element(&t, vial, 3, flask, 1), c_arcane());
+        assert_eq!(body_element(&t, vial, 4, flask, 0), c_acid());
 
-        // Volta
+        // Volta (5+2 starter book: Frost Prism, Rainmaker, Chain Bolt, Gale Saw, Thunderhead)
         let volta = by_name("Volta");
         assert_eq!(spell_element(&t, volta, 0), c_ice(), "Frost Prism");
         assert_eq!(spell_element(&t, volta, 1), c_water(), "Rainmaker");
         assert_eq!(spell_element(&t, volta, 2), c_electric(), "Chain Bolt");
-        assert_eq!(spell_element(&t, volta, 3), c_water(), "Thunderhead");
+        assert_eq!(spell_element(&t, volta, 3), c_saw(), "Gale Saw");
+        assert_eq!(spell_element(&t, volta, 4), c_water(), "Thunderhead");
     }
 
     #[test]

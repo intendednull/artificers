@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Browser UI walker (tech §10.2): runs tests/ui/suite_*.json against the trunk build in headless
 // Chromium, acting through REAL pointer and keyboard events at each node's on-screen rect (read
-// from window.__brimstroke_ui), and checking expectations with the same Rust `walk::check` the
+// from window.__runebreak_ui), and checking expectations with the same Rust `walk::check` the
 // headless walker uses. No npm packages: Chrome DevTools Protocol over the built-in WebSocket.
 //
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
@@ -197,7 +197,7 @@ const evaluate = async (expr, sid = session) => {
   return r.result.value;
 };
 const ui = (method, arg) =>
-  evaluate(`window.__brimstroke_ui.${method}(${arg === undefined ? '' : JSON.stringify(arg)})`);
+  evaluate(`window.__runebreak_ui.${method}(${arg === undefined ? '' : JSON.stringify(arg)})`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (e2e) {
@@ -230,7 +230,7 @@ if (p2p) {
 // Wait for the bridge and the first laid-out frame.
 {
   const t0 = Date.now();
-  while (!(await evaluate('!!window.__brimstroke_ui').catch(() => false))) {
+  while (!(await evaluate('!!window.__runebreak_ui').catch(() => false))) {
     if (Date.now() - t0 > 180_000) throw new Error('bridge never appeared');
     await sleep(250);
   }
@@ -432,18 +432,20 @@ async function runStep(step) {
       const n = await node(step.id);
       await click(center(n.bounds));
       if (mobile) {
-        const kbOpen = await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`);
-        if (!kbOpen) throw new Error(`tapping ${step.id} did not open #brimstroke-kb-bar`);
+        const kbOpen = await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`);
+        if (!kbOpen) throw new Error(`tapping ${step.id} did not open #runebreak-kb-bar`);
         const activeId = await evaluate(`document.activeElement?.id ?? ''`);
-        if (activeId !== 'brimstroke-kb-input') throw new Error(`#brimstroke-kb-input not focused (active=${activeId})`);
-        for (let i = 0; i < [...(n.value ?? '')].length; i++) await keyEvent('keyDown', 'Backspace');
+        if (activeId !== 'runebreak-kb-input') throw new Error(`#runebreak-kb-input not focused (active=${activeId})`);
+        await evaluate(`(() => { const el = document.getElementById('runebreak-kb-input'); if (el) el.setSelectionRange(0, el.value.length); })()`);
+        await keyEvent('keyDown', 'Backspace');
+        await keyEvent('keyUp', 'Backspace');
         for (const ch of step.text) await typeChar(ch);
         await synced();
-        const doneRect = await evaluate(`(() => { const r = document.getElementById('brimstroke-kb-done').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        const doneRect = await evaluate(`(() => { const r = document.getElementById('runebreak-kb-done').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
         await touchTap(doneRect);
-        const stillOpen = await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`);
+        const stillOpen = await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`);
         if (stillOpen) {
-          await evaluate(`document.getElementById('brimstroke-kb-done').click()`);
+          await evaluate(`document.getElementById('runebreak-kb-done').click()`);
           await synced();
         }
         return;
@@ -653,7 +655,7 @@ const musicObs = {
     await sleep(50);
   }
 }
-// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #brimstroke-kb-bar).
+// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #runebreak-kb-bar).
 if (!mobile) {
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
@@ -688,7 +690,7 @@ async function sampleAudio(snap, isReal) {
   } else if (snap.active_screen === 'screen.lobby_room' && snap.open_modals.length === 0) {
     musicObs.lobby = a.musicSlot;
     if (a.musicTrack) musicObs.lobbyTrack = a.musicTrack;
-  } else if (['screen.spellforge', 'screen.world_canvas', 'screen.pixel_wardrobe'].includes(snap.active_screen)) {
+  } else if (['screen.spellcraft', 'screen.world_canvas', 'screen.pixel_wardrobe'].includes(snap.active_screen)) {
     musicObs.crafting = a.musicSlot;
   } else if (isReal && snap.active_screen === 'screen.match_hud' && hasPost) {
     musicObs.postMatch = a.musicSlot;
@@ -801,12 +803,12 @@ if (mobile) {
   let mobFailure = null;
   try {
     await releaseAllTouches();
-    // 1. Portrait gate (#brimstroke-portrait-gate): CSS-only overlay, never tears down WebGL/WASM.
+    // 1. Portrait gate (#runebreak-portrait-gate): CSS-only overlay, never tears down WebGL/WASM.
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await sleep(120);
     const gateShow = await evaluate(`(() => {
-      const g = document.getElementById('brimstroke-portrait-gate');
-      const c = document.getElementById('brimstroke');
+      const g = document.getElementById('runebreak-portrait-gate');
+      const c = document.getElementById('runebreak');
       const r = c ? c.getBoundingClientRect() : null;
       return { display: g ? getComputedStyle(g).display : '', cw: r ? r.width : 0, ch: r ? r.height : 0 };
     })()`);
@@ -820,10 +822,10 @@ if (mobile) {
     await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
     await sleep(120);
     await synced();
-    const gateHide = await evaluate(`getComputedStyle(document.getElementById('brimstroke-portrait-gate')).display`);
+    const gateHide = await evaluate(`getComputedStyle(document.getElementById('runebreak-portrait-gate')).display`);
     if (gateHide !== 'none') throw new Error(`portrait gate stayed visible in landscape ${W}x${H} (display=${gateHide})`);
 
-    // 2. Host-P2P mobile caveat in Create Room + #brimstroke-kb-bar DOM keyboard proxy on code input.
+    // 2. Host-P2P mobile caveat in Create Room + #runebreak-kb-bar DOM keyboard proxy on code input.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
     await synced();
     await touchTap(center((await node('btn.title.create_room')).bounds));
@@ -837,9 +839,9 @@ if (mobile) {
     await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('input.join.room_code')).bounds));
     const kbState = await evaluate(`(() => {
-      const bar = document.getElementById('brimstroke-kb-bar');
-      const inp = document.getElementById('brimstroke-kb-input');
-      const paste = document.getElementById('brimstroke-kb-paste');
+      const bar = document.getElementById('runebreak-kb-bar');
+      const inp = document.getElementById('runebreak-kb-input');
+      const paste = document.getElementById('runebreak-kb-paste');
       return {
         open: bar?.dataset.open === '1',
         focused: document.activeElement === inp,
@@ -848,26 +850,27 @@ if (mobile) {
       };
     })()`);
     if (!kbState.open || !kbState.focused || kbState.autocap !== 'characters' || !kbState.pasteVisible) {
-      throw new Error(`#brimstroke-kb-bar bad state on code input: ${JSON.stringify(kbState)}`);
+      throw new Error(`#runebreak-kb-bar bad state on code input: ${JSON.stringify(kbState)}`);
     }
     for (const ch of 'ABCD12') await typeChar(ch);
     await synced();
     const joinedVal = (await ui('snapshot')).nodes['input.join.room_code']?.value;
-    if (joinedVal !== 'ABCD12') throw new Error(`#brimstroke-kb-bar did not sync typed value (got ${JSON.stringify(joinedVal)})`);
+    if (joinedVal !== 'ABCD12') throw new Error(`#runebreak-kb-bar did not sync typed value (got ${JSON.stringify(joinedVal)})`);
     if (shotDir) {
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       await mkdir(shotDir, { recursive: true });
       await writeFile(join(shotDir, `12-dom-keyboard-proxy-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
-    await evaluate(`document.getElementById('brimstroke-kb-done').click()`);
+    await evaluate(`document.getElementById('runebreak-kb-done').click()`);
     await synced();
-    if (await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`)) {
-      throw new Error('#brimstroke-kb-bar did not close on Done');
+    if (await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`)) {
+      throw new Error('#runebreak-kb-bar did not close on Done');
     }
 
     // 3. Real multi-touch gameplay on the live lockstep sim (Quick Duel vs Easy Bot):
-    //    real hold pad moves wizard, slingshot pull + Cancel aborts cast, 2-finger pinch does not cast,
-    //    slingshot pull + release casts a real spell.
+    //    default floating virtual joystick (diagonal move + hover simultaneously), clean release,
+    //    Settings toggle Joystick <-> Buttons (+ localStorage persistence & classic hold pad),
+    //    right-side slingshot pull + Cancel, 2-finger pinch, and real slingshot cast.
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
@@ -888,29 +891,120 @@ if (mobile) {
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
       'live Quick Duel Your Turn action phase',
     );
-    const obsBefore = await evaluate(`window.__brimstroke_game.observe('brief')`);
-    const meBefore = obsBefore?.wizards?.find((w) => w.you);
-    if (!meBefore?.pos) throw new Error(`observe() missing wizard position: ${JSON.stringify(obsBefore)}`);
-    const padId = (meBefore.walk_room?.right ?? 0) >= (meBefore.walk_room?.left ?? 0)
-      ? 'hold.hud.touch.right'
-      : 'hold.hud.touch.left';
+    const initView = await ui('view');
+    const initSnap = await ui('snapshot');
+    if (initView.touch_controls !== 'joystick') {
+      throw new Error(`expected default touch_controls='joystick', got ${JSON.stringify(initView.touch_controls)}`);
+    }
+    if (initSnap.nodes['hold.hud.touch.left'] || initSnap.nodes['hold.hud.touch.right'] || initSnap.nodes['hold.hud.touch.hover']) {
+      throw new Error('classic hold.hud.touch.* buttons must be hidden in Joystick mode');
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `14-hud-joystick-rest-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+
+    // 3a. Floating joystick spawn on left-zone touch & diagonal drag -> BOTH move + hover simultaneously!
+    const obsBefore = await evaluate(`window.__runebreak_game.observe('brief')`);
+    const meBefore = (obsBefore?.artificers ?? obsBefore?.wizards)?.find((w) => w.you);
+    if (!meBefore?.pos) throw new Error(`observe() missing artificer position: ${JSON.stringify(obsBefore)}`);
+    const hoverBefore = meBefore.hover ?? 100;
+    const goRight = (meBefore.walk_room?.right ?? 0) >= (meBefore.walk_room?.left ?? 0);
+    const dirX = goRight ? 1 : -1;
+    const wantMoveBit = goRight ? 2 : 1; // sim::buttons::RIGHT (2) | LEFT (1)
+    const HOVER_BIT = 4; // sim::buttons::HOVER
+    const joyAnchor = { x: Math.round(W * 0.16), y: Math.round(H * 0.64) };
+    const joyDiag = { x: joyAnchor.x + dirX * 36, y: joyAnchor.y - 36 };
+    const joyId = nextTouchId++;
+    await touchDispatch('touchStart', [{ id: joyId, x: joyAnchor.x, y: joyAnchor.y }]);
+    await synced();
+    await touchDispatch('touchMove', [{ id: joyId, x: joyDiag.x, y: joyDiag.y }]);
+    await sleep(450);
+    const joyView = await ui('view');
+    if (!joyView.joystick) {
+      throw new Error(`floating joystick did not engage on left-zone touch at ${JSON.stringify(joyAnchor)}`);
+    }
+    const wantBits = wantMoveBit | HOVER_BIT;
+    if ((joyView.joystick.buttons & wantBits) !== wantBits) {
+      throw new Error(`diagonal joystick drag expected bits ${wantBits} (move+hover), got ${joyView.joystick.buttons} (${JSON.stringify(joyView.joystick)})`);
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `15-hud-joystick-active-diag-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchDispatch('touchEnd', [{ id: joyId, x: joyDiag.x, y: joyDiag.y }]);
+    await synced();
+    const afterJoyView = await ui('view');
+    if (afterJoyView.joystick !== null) {
+      throw new Error(`floating joystick did not clear on touchEnd: ${JSON.stringify(afterJoyView.joystick)}`);
+    }
+    const obsAfterJoy = await evaluate(`window.__runebreak_game.observe('brief')`);
+    const meAfterJoy = (obsAfterJoy?.artificers ?? obsAfterJoy?.wizards)?.find((w) => w.you);
+    const joyDx = Math.abs((meAfterJoy?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
+    const joyDy = Math.abs((meAfterJoy?.pos?.[1] ?? meBefore.pos[1]) - meBefore.pos[1]);
+    const hoverAfter = meAfterJoy?.hover ?? hoverBefore;
+    if (joyDx < 2) {
+      throw new Error(`diagonal joystick drag did not move artificer horizontally (before=${meBefore.pos}, after=${meAfterJoy?.pos})`);
+    }
+    if (hoverAfter >= hoverBefore && joyDy < 4) {
+      throw new Error(`diagonal joystick drag did not engage hover jetpack (hover ${hoverBefore} -> ${hoverAfter}, dy=${joyDy})`);
+    }
+
+    // 3b. Settings toggle Joystick <-> Buttons (+ localStorage persistence + classic buttons hold check).
+    await touchTap(center((await node('btn.hud.pause')).bounds));
+    await touchTap(center((await node('btn.pause.settings')).bounds));
+    await touchTap(center((await node('tab.settings.controls')).bounds));
+    const tcBtnBefore = await node('btn.settings.touch_controls');
+    if (tcBtnBefore.value !== 'Joystick') {
+      throw new Error(`expected btn.settings.touch_controls='Joystick', got ${JSON.stringify(tcBtnBefore.value)}`);
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `16-settings-touch-controls-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchTap(center(tcBtnBefore.bounds));
+    const tcBtnAfter = await node('btn.settings.touch_controls');
+    if (tcBtnAfter.value !== 'Buttons') {
+      throw new Error(`tapping btn.settings.touch_controls did not switch to 'Buttons' (got ${JSON.stringify(tcBtnAfter.value)})`);
+    }
+    const storedButtons = await evaluate(`localStorage.getItem('runebreak.touch_controls.v1')`);
+    if (storedButtons !== 'buttons') {
+      throw new Error(`expected localStorage['runebreak.touch_controls.v1']='buttons', got ${JSON.stringify(storedButtons)}`);
+    }
+    await touchTap(center((await node('btn.settings.close')).bounds));
+    await touchTap(center((await node('btn.pause.resume')).bounds));
+    const padId = goRight ? 'hold.hud.touch.right' : 'hold.hud.touch.left';
     const padCenter = center((await node(padId)).bounds);
     const holdPt = { id: nextTouchId++, x: padCenter.x, y: padCenter.y };
     await touchDispatch('touchStart', [holdPt]);
-    await sleep(450);
+    await sleep(220);
     const heldSnap = await ui('snapshot');
     const heldView = await ui('view');
     if (!heldSnap.nodes[padId]?.selected || !heldView.held) {
-      throw new Error(`real touch hold on ${padId} did not engage (selected=${heldSnap.nodes[padId]?.selected}, held=${heldView.held})`);
+      throw new Error(`Buttons fallback hold on ${padId} did not engage (selected=${heldSnap.nodes[padId]?.selected}, held=${heldView.held})`);
     }
     await touchDispatch('touchEnd', [holdPt]);
     await synced();
-    const afterSnap = await ui('snapshot');
-    if (afterSnap.nodes[padId]?.selected) throw new Error(`${padId} stayed selected after touchEnd`);
-    const obsAfter = await evaluate(`window.__brimstroke_game.observe('brief')`);
-    const meAfter = obsAfter?.wizards?.find((w) => w.you);
-    const dx = Math.abs((meAfter?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
-    if (dx < 2) throw new Error(`real touch hold on ${padId} did not move wizard (before=${meBefore.pos}, after=${meAfter?.pos})`);
+    if ((await ui('snapshot')).nodes[padId]?.selected) {
+      throw new Error(`${padId} stayed selected after touchEnd`);
+    }
+    // Switch back to default Joystick mode and confirm classic buttons hide again.
+    await touchTap(center((await node('btn.hud.pause')).bounds));
+    await touchTap(center((await node('btn.pause.settings')).bounds));
+    await touchTap(center((await node('tab.settings.controls')).bounds));
+    await touchTap(center((await node('btn.settings.touch_controls')).bounds));
+    const storedJoystick = await evaluate(`localStorage.getItem('runebreak.touch_controls.v1')`);
+    if (storedJoystick !== 'joystick') {
+      throw new Error(`expected localStorage['runebreak.touch_controls.v1']='joystick', got ${JSON.stringify(storedJoystick)}`);
+    }
+    await touchTap(center((await node('btn.settings.close')).bounds));
+    await touchTap(center((await node('btn.pause.resume')).bounds));
+    if ((await ui('snapshot')).nodes[padId]) {
+      throw new Error(`${padId} stayed visible after switching back to Joystick`);
+    }
 
     // Slingshot pull (> 16 px deadzone) -> btn.hud.touch.cancel_cast appears -> second finger taps Cancel -> no cast.
     const anchor = { x: Math.round(W * 0.58), y: Math.round(H * 0.44) };
@@ -968,7 +1062,7 @@ if (mobile) {
     failed++;
     console.log(`FAIL Mobile DOM & Multi-Touch Real Checks (${secs}s): ${mobFailure}`);
   } else {
-    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #brimstroke-kb-bar, real hold move, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
+    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #runebreak-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
   }
   results.push({ suite: 'mobile_real_dom_touch', pass: !mobFailure, failure: mobFailure });
 }

@@ -132,9 +132,9 @@ pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
     } else {
         let plugins = DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Brimstroke".into(),
+                title: "Runebreak".into(),
                 // web/index.html provides this canvas; ignored natively.
-                canvas: Some("#brimstroke".into()),
+                canvas: Some("#runebreak".into()),
                 fit_canvas_to_parent: true,
                 ..default()
             }),
@@ -353,10 +353,12 @@ fn drive_camera(
     cfg: Res<Config>,
     gate: Res<InputGate>,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     motion: Res<AccumulatedMouseMotion>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
+    has_ui: Option<Res<crate::ui_view::input::HitList>>,
     mut pointer: ResMut<Pointer>,
     mut rig: ResMut<CameraRig>,
     screen: Query<&Camera, With<ScreenCamera>>,
@@ -370,6 +372,20 @@ fn drive_camera(
         return;
     }
     let dt = time.delta_secs().min(0.1);
+    let ui_present = has_ui.is_some();
+    let (pan_held, center_just_pressed) = crate::input::with_keybinds(ui_present, |binds| {
+        (
+            crate::input::action_pressed(binds, ui::KeyAction::CancelOrPan, &keys, &mouse)
+                || pointer.mouse.right_pressed,
+            !gate.keys_captured
+                && crate::input::action_just_pressed(
+                    binds,
+                    ui::KeyAction::CenterCamera,
+                    &keys,
+                    &mouse,
+                ),
+        )
+    });
 
     // Two-finger pinch-zoom and pan on `canvas.hud.world` (mobile spec §3.4).
     if pointer.pinch.active {
@@ -382,14 +398,14 @@ fn drive_camera(
         if lines != 0.0 {
             rig.zoom = (rig.zoom * 1.15f32.powf(lines)).clamp(1.0, 3.0);
         }
-        if pointer.mouse.right_pressed && motion.delta != Vec2::ZERO {
+        if pan_held && motion.delta != Vec2::ZERO {
             rig.follow = false;
             let d = motion.delta / rig.ppc.max(0.01);
             rig.center += Vec2::new(-d.x, d.y);
             rig.vel = Vec2::ZERO;
         }
     }
-    if (!gate.keys_captured && keys.just_pressed(KeyCode::KeyF)) || pointer.take_refollow_camera() {
+    if center_just_pressed || pointer.take_refollow_camera() {
         rig.follow = true;
     }
     let active = actors.active();

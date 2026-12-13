@@ -12,8 +12,8 @@ use bevy::window::PrimaryWindow;
 use ui::{CanvasOp, QaId, Role, UiAction};
 
 use crate::pointer::{
-    Pointer, SlingshotRelease, TouchRole, eval_pinch, eval_slingshot, resolve_hold_pads,
-    slingshot_power_u8,
+    Pointer, SlingshotRelease, TouchRole, clamp_joystick_anchor, eval_pinch, eval_slingshot,
+    joystick_zone, resolve_hold_pads, slingshot_power_u8,
 };
 
 use super::core;
@@ -65,7 +65,7 @@ fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
             };
             if let Some(el) = win
                 .document()
-                .and_then(|d| d.get_element_by_id("brimstroke"))
+                .and_then(|d| d.get_element_by_id("runebreak"))
             {
                 let rect = el.get_bounding_client_rect();
                 let rw = rect.width() as f32;
@@ -166,6 +166,13 @@ pub fn pointer_and_keys(
         let snap = c.shell.snapshot();
         let modal = !snap.open_modals.is_empty();
         let in_match = snap.active_screen.as_str() == "screen.match_hud";
+        let viewport = Vec2::new(window.width(), window.height());
+        let joystick_enabled = snap.layout == ui::LayoutMode::CompactTouch
+            && c.shell.model.touch_controls() == ui::TouchControlMode::Joystick
+            && in_match
+            && !modal
+            && c.shell.model.can_move();
+        let joy_zone = joystick_zone(viewport, c.safe_area);
         let can_slingshot = in_match
             && !modal
             && c.shell.model.my_turn()
@@ -196,9 +203,12 @@ pub fn pointer_and_keys(
         if !in_match || modal {
             pointer.release_all_holds();
             pointer.abort_slingshot();
+            pointer.release_joystick();
             if let Some(id) = mouse_hold.take() {
                 c.act(UiAction::Hold { id, down: false });
             }
+        } else if !joystick_enabled {
+            pointer.release_joystick();
         }
 
         // --- Multi-touch (independent per-finger roles: HoldPad, Slingshot, PinchPan, UiWidget).
@@ -227,6 +237,20 @@ pub fn pointer_and_keys(
                     && in_match
                     && !modal
                 {
+                    // Floating left-thumb virtual joystick captures touches landing in the left
+                    // thumb zone without interfering with right-side slingshot or pinch-zoom.
+                    if joystick_enabled && !pointer.has_joystick_finger() && joy_zone.contains(pos)
+                    {
+                        let anchor = clamp_joystick_anchor(pos, viewport, c.safe_area);
+                        pointer.touches.insert(
+                            tid,
+                            TouchRole::Joystick {
+                                anchor,
+                                current: pos,
+                            },
+                        );
+                        continue;
+                    }
                     match pointer.arena_finger_count() {
                         0 => {
                             let role = if can_slingshot {
@@ -301,6 +325,13 @@ pub fn pointer_and_keys(
                 match role {
                     TouchRole::HoldPad { active } => {
                         *active = resolve_hold_pads(pos, &hold_pads);
+                    }
+                    TouchRole::Joystick { current, .. } => {
+                        if !joystick_enabled {
+                            *role = TouchRole::Cancelled;
+                        } else {
+                            *current = pos;
+                        }
                     }
                     TouchRole::Slingshot { current, .. } => {
                         if !can_slingshot {
@@ -407,7 +438,9 @@ pub fn pointer_and_keys(
                 down: true,
             });
         }
+        pointer.refresh_joystick();
         pointer.refresh_slingshot();
+        c.joystick_state = pointer.joystick;
 
         // --- Desktop Mouse (routed through `Pointer::mouse`; suppressed during touch activity).
         if !pointer.touch_active() {

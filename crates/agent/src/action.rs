@@ -5,14 +5,14 @@
 //! ```json
 //! {"steps": [
 //!   {"move_to": {"x": 140, "y": 198, "max_ticks": 240}},
-//!   {"cast": {"wand": 2, "aim_deg": 38.0, "power": 0.75, "retreat": "flee"}}
+//!   {"cast": {"slot": 2, "aim_deg": 38.0, "power": 0.75, "retreat": "flee"}}
 //! ]}
 //! ```
 //!
 //! Degrees: 0 = right, 90 = up, 180 = left (counter-clockwise, y up), quantised to 0.1°.
-//! Power: a fraction in `(0, 1]`, quantised to 1 %. Spells are numbered 1–4 as in the
-//! observation. Coordinates are pixels, `x` right and `y` **down**, the same frame as the
-//! observation's `pos` (a artificer's hitbox centre).
+//! Power: a fraction in `(0, 1]`, quantised to 1 %. Spells are numbered 1–7 (1–5 standard,
+//! 6–7 Ultimate) as in the observation. Coordinates are pixels, `x` right and `y` **down**,
+//! the same frame as the observation's `pos` (an artificer's hitbox centre).
 
 use serde::{Deserialize, Serialize};
 use sim::{ArtificerId, RejectReason, Sim, TurnPhase, validate_spellbook};
@@ -183,7 +183,7 @@ enum StepJson {
         power: f64,
     },
     Cast {
-        wand: i64,
+        slot: i64,
         aim_deg: f64,
         power: f64,
         #[serde(default)]
@@ -298,21 +298,21 @@ impl TurnPlan {
                     power: percent(i, power)?,
                 },
                 StepJson::Cast {
-                    wand,
+                    slot,
                     aim_deg,
                     power,
                     retreat,
                     only_if_arrived,
                     allow_self_blast,
                 } => {
-                    if !(1..=sim::SLOTS as i64).contains(&wand) {
+                    if !(1..=sim::SLOTS as i64).contains(&slot) {
                         return Err(err(
                             Some(i),
-                            format!("wand must be 1..={}, got {wand}", sim::SLOTS),
+                            format!("slot must be 1..={}, got {slot}", sim::SLOTS),
                         ));
                     }
                     Step::Cast {
-                        slot: (wand - 1) as u8, // checked above
+                        slot: (slot - 1) as u8, // checked above
                         aim: decideg(i, aim_deg)?,
                         power: percent(i, power)?,
                         retreat,
@@ -365,7 +365,7 @@ impl TurnPlan {
                     only_if_arrived,
                     allow_self_blast,
                 } => StepJson::Cast {
-                    wand: i64::from(slot) + 1,
+                    slot: i64::from(slot) + 1,
                     aim_deg: f64::from(aim) / 10.0,
                     power: f64::from(power) / 100.0,
                     retreat,
@@ -474,7 +474,7 @@ pub fn check_cast(
         .artificers()
         .into_iter()
         .find(|w| w.id == artificer)
-        .ok_or("no such wizard")?;
+        .ok_or("no such artificer")?;
     if !w.alive || w.hp == 0 {
         return Err("you are knocked out".into());
     }
@@ -483,28 +483,28 @@ pub fn check_cast(
         .and_then(|s| info.book(s))
         .unwrap_or(&sim.tables().default_spellbook);
     let costs = validate_spellbook(sim.tables(), book)
-        .map_err(|_| "your spellbook is invalid; no wand can be cast".to_string())?;
+        .map_err(|_| "your spellbook is invalid; no spell can be cast".to_string())?;
     let Some((spell, _)) = book.slot(slot) else {
         return Err(format!(
-            "wand {} does not exist (1..={})",
+            "slot {} does not exist (1..={})",
             slot + 1,
             sim::SLOTS
         ));
     };
     if costs.get(usize::from(slot)).is_none() {
         return Err(format!(
-            "wand {} does not exist (1..={})",
+            "slot {} does not exist (1..={})",
             slot + 1,
             sim::SLOTS
         ));
     }
     if crate::aim::ShotParams::of_spell(sim.tables(), &spell.0).is_none() {
-        return Err(format!("wand {} has no delivery module", slot + 1));
+        return Err(format!("slot {} has no delivery module", slot + 1));
     }
     let cd = w.cooldowns[usize::from(slot)];
     if cd > 0 {
         return Err(format!(
-            "wand {} is on cooldown for {cd} more turn{}",
+            "slot {} is on cooldown for {cd} more turn{}",
             slot + 1,
             if cd == 1 { "" } else { "s" }
         ));
@@ -581,7 +581,7 @@ pub fn check_swift(sim: &Sim, _info: &MatchInfo, artificer: ArtificerId) -> Resu
         .artificers()
         .into_iter()
         .find(|w| w.id == artificer)
-        .ok_or("no such wizard")?;
+        .ok_or("no such artificer")?;
     if sim.turn().swift_used {
         return Err("the swift utility was already used this turn".into());
     }
@@ -598,7 +598,7 @@ pub fn check_swift(sim: &Sim, _info: &MatchInfo, artificer: ArtificerId) -> Resu
 pub fn reject_text(r: RejectReason) -> String {
     match r {
         RejectReason::NotInteractive => "not your input phase".into(),
-        RejectReason::BadSpell => "that wand cannot be cast".into(),
+        RejectReason::BadSpell => "that spell cannot be cast".into(),
         RejectReason::BadPower => "power out of range".into(),
         RejectReason::OnCooldown { turns } => format!("on cooldown for {turns} more turn(s)"),
         RejectReason::SwiftAlreadyUsed => "swift already used this turn".into(),
@@ -618,7 +618,7 @@ mod tests {
             r#"{"steps": [
               {"move_to": {"x": 140, "y": 198, "max_ticks": 240}},
               {"swift": {"aim_deg": 15.0, "power": 0.8}},
-              {"cast": {"wand": 2, "aim_deg": 38.04, "power": 0.755, "retreat": "flee"}}
+              {"cast": {"slot": 2, "aim_deg": 38.04, "power": 0.755, "retreat": "flee"}}
             ]}"#,
         )
         .unwrap();
@@ -633,8 +633,15 @@ mod tests {
                 allow_self_blast: false,
             }
         );
+        // Ultimate slot 7 (0-based 6) round-trips cleanly.
+        let p_ult = TurnPlan::from_json(
+            r#"[{"cast": {"slot": 7, "aim_deg": 45, "power": 0.9, "retreat": "flee"}}]"#,
+        )
+        .unwrap();
+        assert!(matches!(p_ult.steps[0], Step::Cast { slot: 6, .. }));
+        assert_eq!(TurnPlan::from_value(p_ult.to_json()).unwrap(), p_ult);
         let p2 = TurnPlan::from_json(
-            r#"[{"cast": {"wand": 1, "aim_deg": 0, "power": 1, "only_if_arrived": false, "allow_self_blast": true}}]"#,
+            r#"[{"cast": {"slot": 1, "aim_deg": 0, "power": 1, "only_if_arrived": false, "allow_self_blast": true}}]"#,
         )
         .unwrap();
         assert!(matches!(
@@ -649,7 +656,7 @@ mod tests {
         let back = TurnPlan::from_value(p.to_json()).unwrap();
         assert_eq!(back, p);
         let p = TurnPlan::from_json(
-            r#"[{"walk": {"dir": "left", "px": 12}}, {"cast": {"wand": 1, "aim_deg": 0, "power": 1, "retreat": {"to": [3, 4]}}}]"#,
+            r#"[{"walk": {"dir": "left", "px": 12}}, {"cast": {"slot": 1, "aim_deg": 0, "power": 1, "retreat": {"to": [3, 4]}}}]"#,
         )
         .unwrap();
         assert!(matches!(
@@ -664,7 +671,7 @@ mod tests {
             vec![Step::EndTurn]
         );
         assert!(
-            TurnPlan::from_json(r#"[{"cast": {"wand": 1, "aim_deg": 0, "power": 1, "retreat": "flee_away_from_shot"}}]"#)
+            TurnPlan::from_json(r#"[{"cast": {"slot": 1, "aim_deg": 0, "power": 1, "retreat": "flee_away_from_shot"}}]"#)
                 .is_ok()
         );
     }
@@ -673,11 +680,16 @@ mod tests {
     fn rejections_are_specific() {
         let e = |s: &str| TurnPlan::from_json(s).unwrap_err().to_string();
         assert!(
-            e(r#"[{"cast": {"wand": 8, "aim_deg": 0, "power": 1}}]"#)
-                .contains("wand must be 1..=7")
+            e(r#"[{"cast": {"slot": 8, "aim_deg": 0, "power": 1}}]"#)
+                .contains("slot must be 1..=7")
         );
         assert!(
-            e(r#"[{"cast": {"wand": 1, "aim_deg": 0, "power": 0}}]"#).contains("power must be")
+            e(r#"[{"cast": {"slot": 0, "aim_deg": 0, "power": 1}}]"#)
+                .contains("slot must be 1..=7")
+        );
+        assert!(e(r#"[{"cast": {"wand": 1, "aim_deg": 0, "power": 1}}]"#).contains("bad plan"));
+        assert!(
+            e(r#"[{"cast": {"slot": 1, "aim_deg": 0, "power": 0}}]"#).contains("power must be")
         );
         assert!(e(r#"["end_turn", {"wait": {"ticks": 3}}]"#).contains("must be the last step"));
         assert!(e(r#"[{"wait": {"ticks": 0}}]"#).contains("1..=1800"));

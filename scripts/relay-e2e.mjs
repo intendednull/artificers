@@ -99,8 +99,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         name,
         sid: sessionId,
         eval: (e) => evaluate(e, sessionId),
-        ui: (m, a) => evaluate(`window.__brimstroke_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
-        game: (m, a) => evaluate(`window.__brimstroke_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+        ui: (m, a) => evaluate(`window.__runebreak_ui.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
+        game: (m, a) => evaluate(`window.__runebreak_game.${m}(${a === undefined ? '' : JSON.stringify(a)})`, sessionId),
         act: (a) => p.ui('act', a),
         click: (id) => p.act({ Click: id }),
         type: (id, text) => p.act({ Type: { id, text } }),
@@ -113,7 +113,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         },
       };
       const w0 = Date.now();
-      while (!(await p.eval('!!window.__brimstroke_ui && !!window.__brimstroke_game').catch(() => false))) {
+      while (!(await p.eval('!!window.__runebreak_ui && !!window.__runebreak_game').catch(() => false))) {
         checkDeadline(`loading ${name}`);
         if (Date.now() - w0 > 180_000) throw new Error(`${name}: bridges never appeared`);
         await sleep(250);
@@ -148,9 +148,9 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           return st;
         }
         const obs = await p.game('observe', 'brief');
-        const rel = (obs.wizards ?? []).find((w) => w.rel && typeof w.rel === 'object');
+        const rel = (obs.artificers ?? []).find((w) => w.rel && typeof w.rel === 'object');
         const bearing = rel?.rel?.bearing_deg ?? 0;
-        const r = await p.game('act', { steps: [{ cast: { wand: 1, aim_deg: bearing + 8, power: 0.8, retreat: 'stay' } }] });
+        const r = await p.game('act', { steps: [{ cast: { slot: 1, aim_deg: bearing + 8, power: 0.8, retreat: 'stay' } }] });
         if (r.error) log(`${p.name}: plan refused on turn ${st.turn}: ${r.error}`);
       }
       return st;
@@ -222,7 +222,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     // Verify seat token persisted in localStorage (never log the token itself).
     const storedOk = await guest.eval(
       `(() => {
-        const raw = localStorage.getItem('brimstroke.seat.v1');
+        const raw = localStorage.getItem('runebreak.seat.v1');
         if (!raw) return 'missing';
         const o = JSON.parse(raw);
         if (o.room !== ${JSON.stringify(code)}) return 'wrong room: ' + o.room;
@@ -232,7 +232,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
       })()`,
     );
     if (storedOk !== 'ok') throw new Error(`guest: localStorage seat token check failed: ${storedOk}`);
-    log('guest: relay seat token persisted in localStorage (brimstroke.seat.v1)');
+    log('guest: relay seat token persisted in localStorage (runebreak.seat.v1)');
 
     // Ready up and start.
     await guest.click('btn.lobby.toggle_ready');
@@ -378,7 +378,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           ctxReloadTurn = st.turn;
           log(`guest: triggering WebGL context loss mid-match at turn ${ctxReloadTurn}, tick ${st.tick}`);
           const lostOk = await guest.eval(`(() => {
-            const c = document.getElementById('brimstroke');
+            const c = document.getElementById('runebreak');
             const gl = c && c.getContext('webgl2');
             const ext = gl && gl.getExtension('WEBGL_lose_context');
             if (!ext) return false;
@@ -394,7 +394,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
               const el = document.querySelector('[data-qa="overlay.shell.context_lost"]');
               if (!el || getComputedStyle(el).display === 'none') return null;
               const btn = el.querySelector('[data-qa="btn.shell.context_lost.reload"]');
-              const warn = el.querySelector('.bs-ctx-warn');
+              const warn = el.querySelector('.rb-ctx-warn');
               return {
                 btnText: btn ? btn.textContent : '',
                 warnVisible: warn ? getComputedStyle(warn).display !== 'none' : false,
@@ -416,7 +416,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           // Wait for the reloaded document's bridges to appear (do NOT call cmd({reset})).
           while (
             !(await guest
-              .eval('window.__before_reload !== true && !!window.__brimstroke_ui && !!window.__brimstroke_game')
+              .eval('window.__before_reload !== true && !!window.__runebreak_ui && !!window.__runebreak_game')
               .catch(() => false))
           ) {
             checkDeadline('reloading guest after context loss');
@@ -458,8 +458,8 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (!reconnected) throw new Error('the guest never reconnected');
     if (!awayDone) throw new Error('the 60s away-grace test never ran');
     if (!ctxReloaded) throw new Error('the guest never reloaded via context-lost overlay');
-    const hostCleared = await host.eval("localStorage.getItem('brimstroke.seat.v1') === null");
-    const guestCleared = await guest.eval("localStorage.getItem('brimstroke.seat.v1') === null");
+    const hostCleared = await host.eval("localStorage.getItem('runebreak.seat.v1') === null");
+    const guestCleared = await guest.eval("localStorage.getItem('runebreak.seat.v1') === null");
     if (!hostCleared || !guestCleared) {
       throw new Error(`localStorage seat token not cleared after match end (hostCleared=${hostCleared}, guestCleared=${guestCleared})`);
     }

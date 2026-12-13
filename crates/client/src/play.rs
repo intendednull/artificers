@@ -2310,7 +2310,7 @@ export function install_game(name, call) {
         fn install_game(name: &str, call: &Closure<dyn FnMut(String, String) -> String>);
     }
 
-    /// Installs `window.__brimstroke_game` (tech §5.6).
+    /// Installs `window.__runebreak_game` (tech §5.6).
     pub fn install_bridge() {
         let call = Closure::<dyn FnMut(String, String) -> String>::new(|m: String, a: String| {
             super::bridge_call(&m, &a)
@@ -2322,7 +2322,7 @@ export function install_game(name, call) {
 
 /// The game bridge's JS global (tech §5.6).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const GAME_BRIDGE: &str = "__brimstroke_game";
+pub const GAME_BRIDGE: &str = "__runebreak_game";
 
 #[cfg(test)]
 mod tests {
@@ -2414,12 +2414,12 @@ mod tests {
             {
                 planned = Some(s["turn"].clone());
                 let obs: Value = serde_json::from_str(&bridge_call("observe", "brief")).unwrap();
-                let bearing = obs["wizards"]
+                let bearing = obs["artificers"]
                     .as_array()
                     .and_then(|w| w.iter().find(|w| w["rel"].is_object()))
                     .and_then(|w| w["rel"]["bearing_deg"].as_f64())
                     .unwrap_or(0.0);
-                let plan = json!({"steps": [{"cast": {"wand": 1, "aim_deg": bearing + 8.0, "power": 0.8, "retreat": "stay"}}]});
+                let plan = json!({"steps": [{"cast": {"slot": 1, "aim_deg": bearing + 8.0, "power": 0.8, "retreat": "stay"}}]});
                 let r: Value =
                     serde_json::from_str(&bridge_call("act", &plan.to_string())).unwrap();
                 if r.get("error").is_some() {
@@ -2476,9 +2476,9 @@ mod tests {
             // HUD facts come from the real sim.
             c.tick(100);
             assert_eq!(val(&c, "hud.net.transport").as_deref(), Some("Local"));
-            assert!(val(&c, "hud.wizard.0.hp").is_some());
+            assert!(val(&c, "hud.artificer.0.hp").is_some());
             // The dock names the spellbook's spells, not their delivery modules.
-            let dock = c.shell.snapshot().nodes[&QaId::parse("btn.hud.wand.0").unwrap()]
+            let dock = c.shell.snapshot().nodes[&QaId::parse("btn.hud.spell.0").unwrap()]
                 .label
                 .clone();
             let named = real_catalog()

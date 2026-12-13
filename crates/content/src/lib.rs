@@ -55,7 +55,10 @@ pub use pixel::{
     MAX_PIXEL_INDEX, PALETTE_TOTAL, PixelError, PixelGrid, TRANSPARENT, resolve_pixel,
 };
 pub use resolve::{Blobs, LocalSeat, LocalStartError, ResolveError, local_start, resolve};
-pub use share::{SpellbookCodeError, decode_spellbook_code, spellbook_code};
+pub use share::{
+    SPELLBOOK_FORMAT, SPELLBOOK_PREFIX, SpellbookCodeError, decode_spellbook_code, spellbook_bytes,
+    spellbook_code, spellbook_from_bytes,
+};
 pub use sim::tables::{self, Tables};
 pub use sim::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SLOTS, SPELL_MAX_MODULES, SPELL_MAX_PTS,

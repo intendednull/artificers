@@ -20,9 +20,9 @@ sp match new DIR [--map M] [--seed N] [--seats llm,bot:easy] [--books ignis,volt
                                      start a match in DIR (seats: llm, bot:easy, bot:tactical, pass)
 sp match rules                       the rules primer: read it first
 sp match observe DIR [--seat N] [--detail brief|standard|full] [--driver shell|file]
-                                     what your wizard sees, and your options (--driver file:
+                                     what your artificer sees, and your options (--driver file:
                                      for players who only write plan files; no commands shown)
-sp match preview DIR (--wand N --aim DEG --power P | --plan JSON | --plan-file F)
+sp match preview DIR (--slot N --aim DEG --power P | --plan JSON | --plan-file F)
                  [--ticks N] [--seat N]
                                      where a shot flies: 0.6 s by default (the HUD arc), up to
                                      180 ticks with --ticks; with a plan, from where its moves end
@@ -449,6 +449,19 @@ pub fn observe_text(live: &Live, seat: SeatId, detail: Detail, file_driver: bool
             "not your turn"
         }
     );
+    let opts = options(live, seat, &obs, detail, file_driver);
+    if detail == Detail::Brief {
+        // The CLI wrapper adds a header and `YOUR OPTIONS` around the JSON; if the combined text
+        // exceeds the 800-token brief cap, trim oldest events in the JSON so the whole printout
+        // stays within budget.
+        let cap_chars = Detail::Brief.token_target() * 4;
+        while !facts.events.is_empty()
+            && s.chars().count() + facts.to_json().chars().count() + 1 + opts.chars().count()
+                > cap_chars
+        {
+            facts.events.remove(0);
+        }
+    }
     s.push_str(&facts.to_json());
     s.push('\n');
     for (k, m) in maps {
@@ -474,7 +487,7 @@ pub fn observe_text(live: &Live, seat: SeatId, detail: Detail, file_driver: bool
             }
         }
     }
-    s.push_str(&options(live, seat, &obs, detail, file_driver));
+    s.push_str(&opts);
     s
 }
 
@@ -488,7 +501,7 @@ fn options(
     let d = live.dir.display();
     let sim = live.sim();
     let Some(me) = wiz(sim, seat) else {
-        return "you have no wizard left\n".into();
+        return "you have no artificer left\n".into();
     };
     let mut s = format!(
         "\nYOUR OPTIONS ({}: hover fuel {}):\n",
@@ -507,32 +520,40 @@ fn options(
         }
     };
     if matches!(detail, Detail::Brief) {
-        // Brief: ballistics are in the JSON above; pack ready spells onto one line and keep full
-        // unambiguous cooldown phrasing for spells on cooldown so 7 slots stay under 800 tokens.
+        // Brief: full spell details are in the JSON above; pack ready slot numbers onto one line
+        // and keep full unambiguous cooldown phrasing for spells on cooldown.
         let ready: Vec<String> = obs
             .spells
             .iter()
             .filter(|w| w.ready)
-            .map(|w| format!("{} {}", w.slot, w.delivery))
+            .map(|w| {
+                if w.ult {
+                    format!("{} [ULT]", w.slot)
+                } else {
+                    format!("{}", w.slot)
+                }
+            })
             .collect();
         if !ready.is_empty() {
             let _ = writeln!(s, "  ready: {}", ready.join(", "));
         }
         for w in obs.spells.iter().filter(|w| !w.ready) {
             let state = cd_state(w.ready, w.cd, false);
+            let ult = if w.ult { " [ULT]" } else { "" };
             let _ = writeln!(
                 s,
-                "  wand {}: {}, cooldown {} · {state}",
+                "  slot {}{ult}: {}, cooldown {} · {state}",
                 w.slot, w.delivery, w.cooldown
             );
         }
     } else {
         for w in &obs.spells {
             let state = cd_state(w.ready, w.cd, false);
+            let ult = if w.ult { " [ULT]" } else { "" };
             if let Some(how) = &w.instant {
                 let _ = writeln!(
                     s,
-                    "  wand {}: {} ({}), cooldown {} · {state}; instant: {how}",
+                    "  slot {}{ult}: {} ({}), cooldown {} · {state}; instant: {how}",
                     w.slot,
                     w.modules.join(" + "),
                     w.delivery,
@@ -542,7 +563,7 @@ fn options(
             }
             let _ = writeln!(
                 s,
-                "  wand {}: {} ({}), cooldown {} · {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
+                "  slot {}{ult}: {} ({}), cooldown {} · {state}; dmg {}{}, speed {} px/tick, gravity {}%, wind {}%",
                 w.slot,
                 w.modules.join(" + "),
                 w.delivery,
@@ -581,7 +602,7 @@ fn options(
         s.push_str(
             "  steps: walk {dir: left|right, px} | hover {dir?: left|right|up, ticks} | \
          move_to {x, y, max_ticks?} | wait {ticks} | swift {aim_deg, power} | \
-         cast {wand: 1-4, aim_deg, power: 0-1, retreat?} | end_turn\n  \
+         cast {slot: 1-7, aim_deg, power: 0-1, retreat?} | end_turn\n  \
          angles: 0 = right, 90 = up, 180 = left. A cast or end_turn must be last. \
          60 ticks = 1 s. retreat: flee|left|right|hover_left|hover_right|stay|{\"to\":[x,y]}\n",
         );
@@ -593,12 +614,12 @@ fn options(
         .filter(|w| !w.you && !w.ally && !w.knocked_out)
         .filter_map(|w| w.rel.map(|r| (r.dist, r.bearing_deg, w.id.clone())))
         .min();
-    let wand = obs.spells.iter().find(|w| w.ready).map(|w| w.slot);
-    match (obs.your_turn, foe, wand) {
-        (true, Some((_, bearing, id)), Some(wand)) if detail != Detail::Brief => {
+    let slot = obs.spells.iter().find(|w| w.ready).map(|w| w.slot);
+    match (obs.your_turn, foe, slot) {
+        (true, Some((_, bearing, id)), Some(slot)) if detail != Detail::Brief => {
             let aim = example_aim(bearing);
             let plan = format!(
-                "{{\"steps\":[{{\"cast\":{{\"wand\":{wand},\"aim_deg\":{aim},\"power\":0.7,\
+                "{{\"steps\":[{{\"cast\":{{\"slot\":{slot},\"aim_deg\":{aim},\"power\":0.7,\
                  \"retreat\":\"flee\"}}}}]}}"
             );
             if file_driver {
@@ -611,7 +632,7 @@ fn options(
                 let _ = writeln!(
                     s,
                     "  example (illustrative, not advice: {id} is at bearing {bearing}°):\n    \
-                     sp match preview {d} --wand {wand} --aim {aim} --power 0.7{seat_arg}\n    \
+                     sp match preview {d} --slot {slot} --aim {aim} --power 0.7{seat_arg}\n    \
                      sp match act {d}{seat_arg} --plan '{plan}'"
                 );
             }
@@ -620,12 +641,12 @@ fn options(
         (true, _, None) => {
             if file_driver {
                 s.push_str(
-                    "  no wand is ready: move and/or pass with {\"steps\":[\"end_turn\"]}\n",
+                    "  no spell is ready: move and/or pass with {\"steps\":[\"end_turn\"]}\n",
                 );
             } else {
                 let _ = writeln!(
                     s,
-                    "  no wand is ready: move and/or pass with sp match act {d}{seat_arg} --plan \
+                    "  no spell is ready: move and/or pass with sp match act {d}{seat_arg} --plan \
                      '{{\"steps\":[{{\"end_turn\":null}}]}}'"
                 );
             }
@@ -653,7 +674,7 @@ fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
         args,
         &[
             "--seat",
-            "--wand",
+            "--slot",
             "--aim",
             "--power",
             "--plan",
@@ -717,14 +738,14 @@ fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
         }
         steps = plan.steps;
     }
-    let (wand, aim, power) = (num("--wand")?, num("--aim")?, num("--power")?);
-    if let (Some(wand), Some(aim), Some(power)) = (wand, aim, power) {
-        if !(1.0..=sim::SLOTS as f64).contains(&wand)
+    let (slot, aim, power) = (num("--slot")?, num("--aim")?, num("--power")?);
+    if let (Some(slot), Some(aim), Some(power)) = (slot, aim, power) {
+        if !(1.0..=sim::SLOTS as f64).contains(&slot)
             || !(0.0..=1.0).contains(&power)
             || power == 0.0
         {
             return Err(Usage(format!(
-                "--wand is 1-{}, --power is in (0, 1]",
+                "--slot is 1-{}, --power is in (0, 1]",
                 sim::SLOTS
             )));
         }
@@ -733,17 +754,17 @@ fn cmd_preview(args: &[String]) -> Result<u8, Usage> {
         }
         let retreat = shot.and_then(|s| s.3);
         shot = Some((
-            wand as u8 - 1,
+            slot as u8 - 1,
             (aim * 10.0).round() as i32,
             (power * 100.0).round() as u8,
             retreat,
         ));
-    } else if wand.is_some() || aim.is_some() || power.is_some() {
-        return Err(Usage("--wand, --aim and --power go together".into()));
+    } else if slot.is_some() || aim.is_some() || power.is_some() {
+        return Err(Usage("--slot, --aim and --power go together".into()));
     }
     let Some(shot) = shot else {
         return Err(Usage(
-            "give --wand/--aim/--power, or a plan with a cast step".into(),
+            "give --slot/--aim/--power, or a plan with a cast step".into(),
         ));
     };
     let out = preview_text(&live, seat, &steps, shot, ticks);
@@ -756,11 +777,11 @@ fn preview_text(
     live: &Live,
     seat: SeatId,
     steps: &[agent::Step],
-    (wand, aim_dd, power, retreat): (u8, i32, u8, Option<agent::Retreat>),
+    (slot, aim_dd, power, retreat): (u8, i32, u8, Option<agent::Retreat>),
     ticks: u16,
 ) -> String {
     let Some(me0) = wiz(live.sim(), seat) else {
-        return "you have no wizard\n".into();
+        return "you have no artificer\n".into();
     };
     let mut s = String::new();
     // With movement steps: preview from where they really end, on a clone of the match.
@@ -833,15 +854,20 @@ fn preview_text(
         }
     }
     let mut p = sim::ShotPreview::default();
+    let ult = if usize::from(slot) >= sim::STANDARD_SLOTS {
+        " [ULT]"
+    } else {
+        ""
+    };
     let head = format!(
-        "preview wand {} at {:.1}° power {}%",
-        wand + 1,
+        "preview slot {}{ult} at {:.1}° power {}%",
+        slot + 1,
         f64::from(aim_dd) / 10.0,
         power
     );
     if let Err(r) = sim.preview_shot(
         me.id,
-        wand,
+        slot,
         agent::angle_from_decideg(aim_dd),
         power.max(1),
         ticks,
@@ -870,7 +896,9 @@ fn preview_text(
         Some(i) => {
             let what = match i.hit {
                 sim::PreviewHit::Terrain(m) => live.mat_name(m),
-                sim::PreviewHit::Artificer(w) => format!("wizard {}", agent::artificer_label(w)),
+                sim::PreviewHit::Artificer(w) => {
+                    format!("artificer {}", agent::artificer_label(w))
+                }
                 sim::PreviewHit::OutOfBounds => "nothing: it leaves the map".into(),
             };
             let when = if p.instant {
@@ -882,13 +910,13 @@ fn preview_text(
         }
         None if p.instant => s.push_str("  the ray hits nothing within its range\n"),
         None => {
-            let root_trig = spell_root_trigger(sim, &live.info, &me, wand);
+            let root_trig = spell_root_trigger(sim, &live.info, &me, slot);
             let ended_early = p.path.len() < usize::from(ticks)
                 || (root_trig.is_some() && p.path.len() == usize::from(ticks) && {
                     let mut probe = sim::ShotPreview::default();
                     sim.preview_shot(
                         me.id,
-                        wand,
+                        slot,
                         agent::angle_from_decideg(aim_dd),
                         power.max(1),
                         ticks.saturating_add(1),
@@ -941,7 +969,7 @@ fn preview_text(
             }
         }
     }
-    if let Some(why) = agent::action::self_blast(sim, &live.info, me.id, wand, aim_dd, power) {
+    if let Some(why) = agent::action::self_blast(sim, &live.info, me.id, slot, aim_dd, power) {
         let _ = writeln!(
             s,
             "  WARNING (self-blast guard, the cast would be refused): {}",
@@ -972,20 +1000,20 @@ fn preview_text(
     s
 }
 
-/// The trigger (and next delivery label, if any) on the root cast of `wand`, for previewing
+/// The trigger (and next delivery label, if any) on the root cast of `slot`, for previewing
 /// mid-air trigger ends like Airburst and Timed Fuse (Q4-3).
 fn spell_root_trigger(
     sim: &sim::Sim,
     info: &agent::MatchInfo,
     me: &ArtificerView,
-    wand: u8,
+    slot: u8,
 ) -> Option<(sim::tables::TriggerKind, Option<String>)> {
     let t = sim.tables();
     let book = me
         .seat
         .and_then(|s| info.book(s))
         .unwrap_or(&t.default_spellbook);
-    let slots = &book.slot(wand)?.0.0;
+    let slots = &book.slot(slot)?.0.0;
     let mut seen_delivery = false;
     let mut trigger = None;
     for r in slots {
@@ -1113,7 +1141,7 @@ fn cmd_act(args: &[String]) -> Result<u8, Usage> {
         _ => {}
     }
     let Some(me) = wiz(live.sim(), seat) else {
-        return reject(&mut live, seat, "you have no wizard".into());
+        return reject(&mut live, seat, "you have no artificer".into());
     };
     let plan = match TurnPlan::from_json(&text)
         .and_then(|p| p.check(live.sim(), &live.info, me.id).map(|()| p))

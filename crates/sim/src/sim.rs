@@ -806,4 +806,56 @@ mod tests {
         sim.tick(TickInput::default(), &mut Vec::new());
         assert_eq!(sim.stats().awake_chunks, 0);
     }
+
+    /// Regression test (SB-1 flood stress): when solid terrain forms across `y = 0..ARTIFICER_H`
+    /// while an artificer is against the top edge, `unstick` falls back downward instead of
+    /// pinning the artificer at `py = 0` and tripping INV-6.
+    #[test]
+    fn unstick_escapes_downward_when_pinned_at_top_edge() {
+        use crate::{Level, MatId, MatchMode, SeatInit, TombstoneMask};
+        let tables = Arc::new(Tables::phase1_stub());
+        let stone = MatId(
+            tables
+                .materials
+                .iter()
+                .position(|m| m.name == "Stone")
+                .expect("Stone") as u8,
+        );
+        let mut lv = Level::flat(128, 96);
+        lv.spawns = vec![(64, 15)];
+        // A solid Stone bar at y = 6..12 across the whole width leaves no room above y = 0.
+        for y in 6..=12usize {
+            for x in 0..128usize {
+                lv.cells[y * 128 + x] = stone;
+            }
+        }
+        let mut init = MatchInit {
+            seed: 1,
+            config: MatchConfig {
+                mode: MatchMode::Sandbox,
+                ..MatchConfig::duel()
+            },
+            level: lv,
+            seats: vec![SeatInit {
+                team: TeamId(0),
+                artificers: 1,
+                spellbook: tables.default_spellbook.clone(),
+                tombstone: TombstoneMask::SOLID,
+            }],
+        };
+        // Spawn top-left at y = 0 overlapping the Stone bar at y = 6..12.
+        init.level.spawns = vec![(64, 13)];
+        let mut sim = Sim::new(tables, &init).unwrap();
+        let mut ev = Vec::new();
+        for _ in 0..40 {
+            ev.clear();
+            sim.tick(TickInput::default(), &mut ev);
+            sim.check_actors().expect("INV-6 must hold");
+        }
+        assert!(
+            sim.artificers()[0].pos.y > 12,
+            "artificer escaped below the top-edge Stone bar: {:?}",
+            sim.artificers()[0].pos
+        );
+    }
 }

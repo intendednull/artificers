@@ -230,11 +230,15 @@ impl UiModel {
                     .val(format!("{lw}×{lh}")),
             );
         }
-        for (name, _) in &self.cat.skins {
+        for (i, (name, _)) in self.cat.skins.iter().enumerate() {
+            let label = docs::SKIN_PRESET_LABELS
+                .get(i)
+                .copied()
+                .unwrap_or(name.as_str());
             v.named(
                 ids::LIST_WARDROBE_PRESET,
                 name,
-                UiNode::new(Role::Card, name.clone()).sel(w.preset.as_deref() == Some(name)),
+                UiNode::new(Role::Card, label).sel(w.preset.as_deref() == Some(name)),
             );
         }
         let l = usize::from(w.layer.min(3));
@@ -283,7 +287,7 @@ impl UiModel {
             v.error(
                 ids::ERR_WARDROBE_TOO_TRANSPARENT,
                 &format!(
-                    "Core fill is {fill}%; at least {}% keeps your wizard visible",
+                    "Core fill is {fill}%; at least {}% keeps your artificer visible",
                     docs::CORE_FILL_PCT
                 ),
             );

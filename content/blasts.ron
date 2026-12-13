@@ -13,4 +13,6 @@
   Blast(name: "gas_flash", radius: 7, power: 45, damage: 14, impulse: 4.0, ignite_pct: 60, halo_spawn: (Ember, 6)),
   // Slime + Flux/Electricity "violet detonation (high knockback + crater)". TUNE(neon)
   Blast(name: "slime_flux", radius: 8, power: 90, damage: 14, impulse: 6.0),
+  // Ultimate Meteor Orb impact blast (`artificer-spec.md` §3).
+  Blast(name: "meteor", radius: 15, power: 95, damage: 28, impulse: 6.0),
 ]

@@ -18,7 +18,7 @@ nix develop --command bash -c 'trunk build && node scripts/ui-walk.mjs --shots t
 node scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_c_spellforge.json   # inside nix develop
 ```
 
-It reads `window.__brimstroke_ui` (`snapshot()`, `view()`, `act(action)`, `check(expect)`,
+It reads `window.__runebreak_ui` (`snapshot()`, `view()`, `act(action)`, `check(expect)`,
 `options(id)`, `coverage()`, `cmd(…)`), clicks node centres, opens dropdowns and clicks the option
 row, types into focused inputs key by key, drags cards onto rail slots, maps canvas coordinates
 through the canvas's `bounds` (`paint` is Shift+click, `drag_path` a held-button stroke), and asks
@@ -92,8 +92,8 @@ All given fields must hold:
 
 `ui::shell` documents them. Scripted relay: rooms create as `ABC234` (relay), `P2PH05` (P2P host)
 or `LOCAL`; joining `234567` succeeds, `FFFFFF` is full, `PPPPPP` in progress, anything else not
-found; `setup.relay_down` fails relay creation. P2P codes are `bsp1-invite-<n>` and
-`bsp1-answer-<n>`, `bsp1-answer-ice` fails ICE. The scripted sim runs intro 1 s → action (bots
+found; `setup.relay_down` fails relay creation. P2P codes are `rbp1-invite-<n>` and
+`rbp1-answer-<n>`, `rbp1-answer-ice` fails ICE. The scripted sim runs intro 1 s → action (bots
 cast after 0.5 s) → retreat 3 s → chaos 2 s → resolve 1 s.
 
 ## Coverage (UI-2)

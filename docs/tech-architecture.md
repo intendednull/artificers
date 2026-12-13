@@ -341,16 +341,17 @@ All codecs and validators live in `content`, pure and shared by client and CLI.
 
 | Asset | Primary file form | Canonical form (hashed, sent on the wire) | Typical size |
 | :--- | :--- | :--- | :--- |
-| **Level** | Indexed 8-bit PNG, **palette index = material ID**, palette colours = material display colours. Metadata JSON in a private ancillary chunk `spLv`. Indices 240–255 reserved for markers. | `LevelBlob` = `postcard{meta, w, h, rle(mat ids)}`, deflated | 2–20 KB |
+| **Level** | Indexed 8-bit PNG, **palette index = material ID**, palette colours = material display colours. Metadata JSON in a private ancillary chunk `spLv`. Indices 240–255 reserved for markers. Share code: `rbl1.<hex>`. | `LevelBlob` = `[LEVEL_FORMAT = 1] ++ postcard{meta, w, h, rle(mat ids)}`, deflated | 2–20 KB |
 | **Prefab stamp** | Same PNG form, index 255 = "leave untouched" | same | < 1 KB |
-| **Skin** | PNG sheet (32×32) with chunk `spSk`, or share code | four indexed bitmaps (hat 16×10, robe 12×12, wand 10×4, tombstone 12×14) at 4 bits/px + 16-colour palette + 32-char epitaph | ~350 B |
-| **Spellbook** | Share code | §3.4 | ~40 B |
-| **Replay** | `.sprp` | `postcard{sim_id, MatchStart, referenced blobs, log entries, turn hashes}` (§4.4), so a replay starts through the same resolve step as a live match | 50–300 KB |
+| **Skin** | PNG sheet (`32×32`) with chunk `spSk`, or share code `rbs2.<hex>` | `[SKIN_FORMAT = 2] ++ postcard{layers, custom: [[u8; 3]; 7], epitaph}` (hat 16×10, robe 12×12, Focus 10×4, tombstone 12×14; `0` transparent, `1..=24` frozen curated palette, `25..=31` custom RGB; 32-char epitaph; `profiles-spec.md` §1) | ~400 B |
+| **Spellbook** | Share code `rbb2.<hex>` (painted crafted items: `rbb3.<hex>`, `items-spec.md` §2) | `[SPELLBOOK_FORMAT = 2] ++ postcard(Spellbook)` (5+2 slots; `artificer-spec.md` §4) | ~75 B (~150 hex chars) |
+| **Profile / Share bundle** | `.runebreak` (magic `RBPF`, format `1`, `xxh3_64` checksum; `profiles-spec.md` §2) | `RBPF` container wrapping `postcard(ProfileBody)` (flags bit 0 = `BUNDLE`) | 20–100 KB (cap 4 MiB) |
+| **Replay** | `.rbreplay` (player file: magic `RBRP`, format `1`, `xxh3_64` checksum; `replays-and-inspect-spec.md` §4; harness corpus keeps `.sprp`/JSON) | `postcard{sim_id, MatchStart, referenced blobs, log entries, turn hashes}` (§4.4), wrapped in `RBRP` with advisory `ReplaySummary` for `.rbreplay` | 50–300 KB (cap 4 MiB) |
 
 - A level PNG opens in any image viewer and can be painted in any pixel editor that preserves palettes. Levels contain materials only; per-pixel custom colours are not supported (the polish shader and `shade` provide the look).
 - Level metadata: `{format, title, author, theme, gravity_pct, wind_profile, sudden_death, spawns: [[x, y]]}`. Validation implements CD §4.2 exactly.
 - Skins are cosmetic and never enter sim state, with one exception: the **tombstone's opacity mask** (21 bytes) is in `MatchInit` because it becomes terrain. Its colours are drawn by the client over cells carrying the `DECAL` flag and erode as those cells are destroyed.
-- Share codes are `base64url(deflate(canonical form))` in the URL fragment for skins and spellbooks. Levels get the same text share code for copy-paste (UA §3.6), but at 3–25 KB it is too long for links that survive chat apps, so the PNG cartridge and the in-room transfer (§4.4) are the main routes.
+- Share codes use `<prefix>.<hex>` (lowercase hex, whitespace ignored and hex case-insensitive on decode) over the versioned canonical bytes: **`rbb2.<hex>`** of `[2] ++ postcard(Spellbook)` for spellbooks (`artificer-spec.md` §4), **`rbs2.<hex>`** for skins (`Codec-1`), and **`rbl1.<hex>`** for levels (`profiles-spec.md` §1). Legacy `bs*` codes (`bsb1.`, `bss1.`, `bsl1.`, `bsp1-`) are refused with an explicit old-code error (no converter). Levels at 3–25 KB are too long for chat links, so `.runebreak` bundles, short links, PNG cartridges, and in-room blob transfer (§4.4) are the main routes.
 
 ---
 

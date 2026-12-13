@@ -811,13 +811,22 @@ fn shipped_spellbooks_round_trip_through_share_codes() {
     let set = load(&builtin::files()).unwrap();
     let t = compile(&set).unwrap();
     for book in spellbooks(&set, &t).unwrap() {
+        let bytes = crate::spellbook_bytes(&book);
+        assert_eq!(bytes[0], crate::SPELLBOOK_FORMAT);
+        assert_eq!(crate::spellbook_from_bytes(&bytes, &t), Ok(book.clone()));
+
         let code = spellbook_code(&book);
-        assert!(code.len() < 120, "{}: {} chars", book.name, code.len());
+        assert!(code.starts_with("rbb2."), "{}: {code}", book.name);
+        assert!(code.len() < 300, "{}: {} chars", book.name, code.len());
         assert!(
-            code.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            code["rbb2.".len()..]
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         );
-        assert_eq!(decode_spellbook_code(&code, &t), Ok(book));
+        assert_eq!(decode_spellbook_code(&code, &t), Ok(book.clone()));
+        // Whitespace and case-insensitivity are accepted.
+        let spaced = format!("  {}\n  ", code.to_ascii_uppercase());
+        assert_eq!(decode_spellbook_code(&spaced, &t), Ok(book));
     }
 }
 
@@ -834,12 +843,40 @@ fn bad_spellbook_codes_are_refused() {
         Err(SpellbookCodeError::Malformed)
     );
     assert_eq!(
-        decode_spellbook_code(&"A".repeat(600), &t),
+        decode_spellbook_code("rbb2.", &t),
         Err(SpellbookCodeError::Malformed)
     );
+    assert_eq!(
+        decode_spellbook_code(&format!("rbb2.{}", "00".repeat(5000)), &t),
+        Err(SpellbookCodeError::Malformed)
+    );
+    // Legacy Brimstroke spellbook prefixes (`bsb1.`, `bsb2.`, etc.) are refused as OldFormat.
+    for old in ["bsb1.00ff", "BSB1.deadbeef", "bsb2.0200", " bsb99. "] {
+        let err = decode_spellbook_code(old, &t).unwrap_err();
+        assert_eq!(err, SpellbookCodeError::OldFormat, "{old}");
+        assert_eq!(err.ui_id(), "err.import.old_spellbook");
+    }
     let code = spellbook_code(&book);
     assert_eq!(
         decode_spellbook_code(&code[..code.len() - 3], &t),
+        Err(SpellbookCodeError::Malformed)
+    );
+    // Trailing bytes and wrong format byte are refused.
+    let mut trailing = crate::spellbook_bytes(&book);
+    trailing.push(0);
+    assert_eq!(
+        crate::spellbook_from_bytes(&trailing, &t),
+        Err(SpellbookCodeError::Malformed)
+    );
+    let mut wrong_fmt = crate::spellbook_bytes(&book);
+    wrong_fmt[0] = 1;
+    assert_eq!(
+        crate::spellbook_from_bytes(&wrong_fmt, &t),
+        Err(SpellbookCodeError::Malformed)
+    );
+    wrong_fmt[0] = 3;
+    assert_eq!(
+        crate::spellbook_from_bytes(&wrong_fmt, &t),
         Err(SpellbookCodeError::Malformed)
     );
     book.name = "x".repeat(21);
@@ -847,6 +884,22 @@ fn bad_spellbook_codes_are_refused() {
         decode_spellbook_code(&spellbook_code(&book), &t),
         Err(SpellbookCodeError::Malformed)
     );
+    // An ultimate_only module placed in a standard slot is refused with Invalid.
+    let mut ult_in_std = t.default_spellbook.clone();
+    let apex_idx = t
+        .modules
+        .iter()
+        .position(|m| m.ultimate_only && m.id == "meteor_orb")
+        .expect("meteor_orb exists") as u8;
+    ult_in_std.spells[0] = SpellRef(vec![ModuleRef {
+        module: apex_idx,
+        material: None,
+    }]);
+    assert!(matches!(
+        decode_spellbook_code(&spellbook_code(&ult_in_std), &t),
+        Err(SpellbookCodeError::Invalid(ref errs))
+            if errs.contains(&sim::SpellbookError::UltimateOnlyInStandardSlot { slot: 0, pos: 0 })
+    ));
     let mut over = t.default_spellbook.clone();
     over.spells[0] = SpellRef(vec![ModuleRef {
         module: 200,

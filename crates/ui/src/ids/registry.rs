@@ -4,7 +4,7 @@ use super::{Family, FamilyId, FixedId};
 
 pub const SCREEN_TITLE: FixedId = FixedId("screen.title");
 pub const SCREEN_LOBBY_ROOM: FixedId = FixedId("screen.lobby_room");
-pub const SCREEN_SPELLFORGE: FixedId = FixedId("screen.spellforge");
+pub const SCREEN_SPELLCRAFT: FixedId = FixedId("screen.spellcraft");
 pub const SCREEN_WORLD_CANVAS: FixedId = FixedId("screen.world_canvas");
 pub const SCREEN_PIXEL_WARDROBE: FixedId = FixedId("screen.pixel_wardrobe");
 pub const SCREEN_MATCH_HUD: FixedId = FixedId("screen.match_hud");
@@ -22,7 +22,7 @@ pub const MODAL_CONFIRM_FORFEIT: FixedId = FixedId("modal.confirm_forfeit");
 pub const BTN_TITLE_QUICK_DUEL: FixedId = FixedId("btn.title.quick_duel");
 pub const BTN_TITLE_CREATE_ROOM: FixedId = FixedId("btn.title.create_room");
 pub const BTN_TITLE_JOIN_ROOM: FixedId = FixedId("btn.title.join_room");
-pub const BTN_TITLE_SPELLFORGE: FixedId = FixedId("btn.title.spellforge");
+pub const BTN_TITLE_SPELLCRAFT: FixedId = FixedId("btn.title.spellcraft");
 pub const BTN_TITLE_WORLD_CANVAS: FixedId = FixedId("btn.title.world_canvas");
 pub const BTN_TITLE_WARDROBE: FixedId = FixedId("btn.title.wardrobe");
 pub const BTN_TITLE_SANDBOX: FixedId = FixedId("btn.title.sandbox");
@@ -85,7 +85,7 @@ pub const SELECT_LOBBY_RETREAT_TIMER: FixedId = FixedId("select.lobby.retreat_ti
 pub const SELECT_LOBBY_LLM_THINK: FixedId = FixedId("select.lobby.llm_think");
 pub const SELECT_LOBBY_SUDDEN_DEATH: FixedId = FixedId("select.lobby.sudden_death");
 pub const SELECT_LOBBY_SD_ROUND: FixedId = FixedId("select.lobby.sd_round");
-pub const BTN_LOBBY_OPEN_FORGE: FixedId = FixedId("btn.lobby.open_forge");
+pub const BTN_LOBBY_OPEN_CRAFT: FixedId = FixedId("btn.lobby.open_craft");
 pub const BTN_LOBBY_OPEN_WARDROBE: FixedId = FixedId("btn.lobby.open_wardrobe");
 pub const BTN_LOBBY_TOGGLE_READY: FixedId = FixedId("btn.lobby.toggle_ready");
 pub const ERR_LOBBY_INVALID_SPELLBOOK: FixedId = FixedId("err.lobby.invalid_spellbook");
@@ -93,22 +93,26 @@ pub const BTN_LOBBY_START_MATCH: FixedId = FixedId("btn.lobby.start_match");
 pub const ERR_LOBBY_CANNOT_START: FixedId = FixedId("err.lobby.cannot_start");
 pub const BTN_LOBBY_LEAVE: FixedId = FixedId("btn.lobby.leave");
 pub const TOAST_LOBBY_HOST_LEFT: FixedId = FixedId("toast.lobby.host_left");
-pub const INPUT_FORGE_BOOK_NAME: FixedId = FixedId("input.forge.book_name");
-pub const TAB_FORGE_UTILITY: FixedId = FixedId("tab.forge.utility");
-pub const SELECT_FORGE_MAT_PARAM: FixedId = FixedId("select.forge.mat_param");
-pub const METER_FORGE_WAND_BUDGET: FixedId = FixedId("meter.forge.wand_budget");
-pub const ERR_FORGE_WAND_OVER_BUDGET: FixedId = FixedId("err.forge.wand_over_budget");
-pub const METER_FORGE_BOOK_BUDGET: FixedId = FixedId("meter.forge.book_budget");
-pub const ERR_FORGE_BOOK_OVER_BUDGET: FixedId = FixedId("err.forge.book_over_budget");
-pub const READOUT_FORGE_WAND_STATS: FixedId = FixedId("readout.forge.wand_stats");
-pub const ERR_FORGE_MISSING_DELIVERY: FixedId = FixedId("err.forge.missing_delivery");
-pub const ERR_FORGE_NO_ZERO_CD: FixedId = FixedId("err.forge.no_zero_cd");
-pub const CANVAS_FORGE_TESTBOX: FixedId = FixedId("canvas.forge.testbox");
-pub const BTN_FORGE_TESTBOX_RESET: FixedId = FixedId("btn.forge.testbox_reset");
-pub const BTN_FORGE_EXPORT: FixedId = FixedId("btn.forge.export");
-pub const BTN_FORGE_IMPORT: FixedId = FixedId("btn.forge.import");
+pub const INPUT_CRAFT_BOOK_NAME: FixedId = FixedId("input.craft.book_name");
+pub const TAB_CRAFT_UTILITY: FixedId = FixedId("tab.craft.utility");
+pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
+pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
+pub const ERR_CRAFT_SPELL_OVER_BUDGET: FixedId = FixedId("err.craft.spell_over_budget");
+pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
+pub const ERR_CRAFT_BOOK_OVER_BUDGET: FixedId = FixedId("err.craft.book_over_budget");
+pub const READOUT_CRAFT_SPELL_STATS: FixedId = FixedId("readout.craft.spell_stats");
+pub const ERR_CRAFT_MISSING_DELIVERY: FixedId = FixedId("err.craft.missing_delivery");
+pub const ERR_CRAFT_NO_ZERO_CD: FixedId = FixedId("err.craft.no_zero_cd");
+pub const ERR_CRAFT_ULTIMATE_ONLY: FixedId = FixedId("err.craft.ultimate_only");
+pub const BTN_CRAFT_TOGGLE_LEGENDARY: FixedId = FixedId("btn.craft.toggle_legendary");
+pub const BTN_CRAFT_STRIP_APEX: FixedId = FixedId("btn.craft.strip_apex");
+pub const CANVAS_CRAFT_TESTBOX: FixedId = FixedId("canvas.craft.testbox");
+pub const BTN_CRAFT_TESTBOX_RESET: FixedId = FixedId("btn.craft.testbox_reset");
+pub const BTN_CRAFT_EXPORT: FixedId = FixedId("btn.craft.export");
+pub const BTN_CRAFT_IMPORT: FixedId = FixedId("btn.craft.import");
 pub const ERR_IMPORT_INVALID_SPELLBOOK: FixedId = FixedId("err.import.invalid_spellbook");
-pub const BTN_FORGE_SAVE_BACK: FixedId = FixedId("btn.forge.save_back");
+pub const ERR_IMPORT_OLD_SPELLBOOK: FixedId = FixedId("err.import.old_spellbook");
+pub const BTN_CRAFT_SAVE_BACK: FixedId = FixedId("btn.craft.save_back");
 pub const TOOL_CANVAS_PENCIL: FixedId = FixedId("tool.canvas.pencil");
 pub const TOOL_CANVAS_LINE: FixedId = FixedId("tool.canvas.line");
 pub const TOOL_CANVAS_FILL: FixedId = FixedId("tool.canvas.fill");
@@ -147,7 +151,7 @@ pub const HUD_WIND_VANE: FixedId = FixedId("hud.wind.vane");
 pub const HUD_ROUND_COUNTER: FixedId = FixedId("hud.round.counter");
 pub const HUD_NET_TRANSPORT: FixedId = FixedId("hud.net.transport");
 pub const BTN_HUD_PAUSE: FixedId = FixedId("btn.hud.pause");
-pub const HUD_DOCK_WANDS: FixedId = FixedId("hud.dock.wands");
+pub const HUD_DOCK_SPELLS: FixedId = FixedId("hud.dock.spells");
 pub const BTN_HUD_UTILITY: FixedId = FixedId("btn.hud.utility");
 pub const HUD_BAR_HOVER: FixedId = FixedId("hud.bar.hover");
 pub const HUD_TOAST_CALLOUT: FixedId = FixedId("hud.toast.callout");
@@ -157,7 +161,7 @@ pub const HUD_WORLD_AIM_ARC: FixedId = FixedId("hud.world.aim_arc");
 pub const BADGE_HUD_CAST_WARN: FixedId = FixedId("badge.hud.cast_warn");
 pub const HUD_AIM_ANGLE: FixedId = FixedId("hud.aim.angle");
 pub const HUD_AIM_POWER: FixedId = FixedId("hud.aim.power");
-pub const HUD_SELECTED_WAND: FixedId = FixedId("hud.selected_wand");
+pub const HUD_SELECTED_SPELL: FixedId = FixedId("hud.selected_spell");
 pub const HUD_BAR_RETREAT: FixedId = FixedId("hud.bar.retreat");
 pub const HUD_RETREAT_REMAINING_MS: FixedId = FixedId("hud.retreat.remaining_ms");
 pub const BADGE_HUD_CAMERA_DIRECTOR: FixedId = FixedId("badge.hud.camera_director");
@@ -166,7 +170,7 @@ pub const TOGGLE_SANDBOX_NO_COOLDOWNS: FixedId = FixedId("toggle.sandbox.no_cool
 pub const SELECT_SANDBOX_PAINT_MAT: FixedId = FixedId("select.sandbox.paint_mat");
 pub const BTN_SANDBOX_SPAWN_DUMMY: FixedId = FixedId("btn.sandbox.spawn_dummy");
 pub const BTN_SANDBOX_RESET: FixedId = FixedId("btn.sandbox.reset");
-pub const BTN_SANDBOX_FORGE: FixedId = FixedId("btn.sandbox.forge");
+pub const BTN_SANDBOX_CRAFT: FixedId = FixedId("btn.sandbox.craft");
 pub const BTN_PAUSE_RESUME: FixedId = FixedId("btn.pause.resume");
 pub const BADGE_PAUSE_LIVE_CLOCK: FixedId = FixedId("badge.pause.live_clock");
 pub const BTN_PAUSE_CONTROLS: FixedId = FixedId("btn.pause.controls");
@@ -211,15 +215,16 @@ pub const BTN_IMPORT_CONFIRM: FixedId = FixedId("btn.import.confirm");
 pub const BTN_IMPORT_CANCEL: FixedId = FixedId("btn.import.cancel");
 pub const BTN_DISCARD_CONFIRM: FixedId = FixedId("btn.discard.confirm");
 pub const BTN_DISCARD_CANCEL: FixedId = FixedId("btn.discard.cancel");
-pub const ERR_FORGE_BAD_ORDER: FixedId = FixedId("err.forge.bad_order");
+pub const ERR_CRAFT_BAD_ORDER: FixedId = FixedId("err.craft.bad_order");
 
-// --- Mobile landscape (`CompactTouch`, mobile spec §3.7, §7.1).
+// --- Mobile landscape (`CompactTouch`, mobile spec §3.7, §7.1, Mob-Joystick).
 pub const HOLD_HUD_TOUCH_LEFT: FixedId = FixedId("hold.hud.touch.left");
 pub const HOLD_HUD_TOUCH_RIGHT: FixedId = FixedId("hold.hud.touch.right");
 pub const HOLD_HUD_TOUCH_HOVER: FixedId = FixedId("hold.hud.touch.hover");
 pub const BTN_HUD_TOUCH_PASS: FixedId = FixedId("btn.hud.touch.pass");
 pub const BTN_HUD_TOUCH_CANCEL_CAST: FixedId = FixedId("btn.hud.touch.cancel_cast");
 pub const PANEL_MOBILE_EDITOR_GATE: FixedId = FixedId("panel.mobile.editor_gate");
+pub const BTN_SETTINGS_TOUCH_CONTROLS: FixedId = FixedId("btn.settings.touch_controls");
 
 /// Team colour of seat `<idx>`.
 pub const BTN_LOBBY_TEAM: FamilyId = FamilyId {
@@ -258,44 +263,44 @@ pub const BTN_LOBBY_COPY_LLM_TOKEN: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 6),
 };
-pub const TAB_FORGE_PRESET: FamilyId = FamilyId {
-    prefix: "tab.forge.preset",
+pub const TAB_CRAFT_PRESET: FamilyId = FamilyId {
+    prefix: "tab.craft.preset",
     suffix: "",
     family: Family::Indexed(0, 6),
 };
 /// Custom spellbook slots.
-pub const TAB_FORGE_CUSTOM: FamilyId = FamilyId {
-    prefix: "tab.forge.custom",
+pub const TAB_CRAFT_CUSTOM: FamilyId = FamilyId {
+    prefix: "tab.craft.custom",
     suffix: "",
     family: Family::Indexed(0, 3),
 };
-/// Spell tabs 1–4 (keys `1`–`4`).
-pub const TAB_FORGE_WAND: FamilyId = FamilyId {
-    prefix: "tab.forge.wand",
+/// Spell tabs 1–5 (standard) and 6–7 (Ultimate/Legendary).
+pub const TAB_CRAFT_SPELL: FamilyId = FamilyId {
+    prefix: "tab.craft.spell",
     suffix: "",
-    family: Family::Indexed(0, 4),
+    family: Family::Indexed(0, 7),
 };
 /// Swift utility choice; suffix = utility id from content.
-pub const BTN_FORGE_UTIL: FamilyId = FamilyId {
-    prefix: "btn.forge.util",
+pub const BTN_CRAFT_UTIL: FamilyId = FamilyId {
+    prefix: "btn.craft.util",
     suffix: "",
     family: Family::Open,
 };
 /// Cast-chain rail slots.
-pub const SLOT_FORGE_MODULE: FamilyId = FamilyId {
-    prefix: "slot.forge.module",
+pub const SLOT_CRAFT_RUNE: FamilyId = FamilyId {
+    prefix: "slot.craft.rune",
     suffix: "",
     family: Family::Indexed(0, 5),
 };
-/// Module library filter.
-pub const FILTER_FORGE_CATEGORY: FamilyId = FamilyId {
-    prefix: "filter.forge.category",
+/// Rune library filter.
+pub const FILTER_CRAFT_CATEGORY: FamilyId = FamilyId {
+    prefix: "filter.craft.category",
     suffix: "",
-    family: Family::Named(&["all", "delivery", "trigger", "modifier"]),
+    family: Family::Named(&["all", "delivery", "trigger", "modifier", "ultimate"]),
 };
-/// Module library card; suffix = module id from content.
-pub const CARD_FORGE_MODULE: FamilyId = FamilyId {
-    prefix: "card.forge.module",
+/// Rune library card; suffix = module id from content.
+pub const CARD_CRAFT_RUNE: FamilyId = FamilyId {
+    prefix: "card.craft.rune",
     suffix: "",
     family: Family::Open,
 };
@@ -332,7 +337,7 @@ pub const ERR_CANVAS_RULE: FamilyId = FamilyId {
 pub const TAB_WARDROBE_SLOT: FamilyId = FamilyId {
     prefix: "tab.wardrobe.slot",
     suffix: "",
-    family: Family::Named(&["hat", "robe", "wand", "tombstone"]),
+    family: Family::Named(&["hat", "robe", "focus", "tombstone"]),
 };
 /// Preset skins.
 pub const LIST_WARDROBE_PRESET: FamilyId = FamilyId {
@@ -351,27 +356,27 @@ pub const PALETTE_WARDROBE_COLOR: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 24),
 };
-/// Spell dock cards (keys `1`–`4`).
-pub const BTN_HUD_WAND: FamilyId = FamilyId {
-    prefix: "btn.hud.wand",
+/// Spell dock cards (standard `0..5` + Ultimate `5..7`).
+pub const BTN_HUD_SPELL: FamilyId = FamilyId {
+    prefix: "btn.hud.spell",
     suffix: "",
-    family: Family::Indexed(0, 4),
+    family: Family::Indexed(0, 7),
 };
 /// Per-artificer HP bar; `<id>` = artificer id.
-pub const HUD_WIZARD_HP: FamilyId = FamilyId {
-    prefix: "hud.wizard",
+pub const HUD_ARTIFICER_HP: FamilyId = FamilyId {
+    prefix: "hud.artificer",
     suffix: "hp",
     family: Family::Indexed(0, 6),
 };
 /// Per-artificer dominant stain icon.
-pub const HUD_WIZARD_STAIN: FamilyId = FamilyId {
-    prefix: "hud.wizard",
+pub const HUD_ARTIFICER_STAIN: FamilyId = FamilyId {
+    prefix: "hud.artificer",
     suffix: "stain",
     family: Family::Indexed(0, 6),
 };
 /// Per-artificer danger pip.
-pub const HUD_WIZARD_DANGER: FamilyId = FamilyId {
-    prefix: "hud.wizard",
+pub const HUD_ARTIFICER_DANGER: FamilyId = FamilyId {
+    prefix: "hud.artificer",
     suffix: "danger",
     family: Family::Indexed(0, 6),
 };
@@ -380,7 +385,7 @@ pub const HUD_WIZARD_DANGER: FamilyId = FamilyId {
 pub const FIXED: &[FixedId] = &[
     SCREEN_TITLE,
     SCREEN_LOBBY_ROOM,
-    SCREEN_SPELLFORGE,
+    SCREEN_SPELLCRAFT,
     SCREEN_WORLD_CANVAS,
     SCREEN_PIXEL_WARDROBE,
     SCREEN_MATCH_HUD,
@@ -398,7 +403,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_TITLE_QUICK_DUEL,
     BTN_TITLE_CREATE_ROOM,
     BTN_TITLE_JOIN_ROOM,
-    BTN_TITLE_SPELLFORGE,
+    BTN_TITLE_SPELLCRAFT,
     BTN_TITLE_WORLD_CANVAS,
     BTN_TITLE_WARDROBE,
     BTN_TITLE_SANDBOX,
@@ -459,7 +464,7 @@ pub const FIXED: &[FixedId] = &[
     SELECT_LOBBY_LLM_THINK,
     SELECT_LOBBY_SUDDEN_DEATH,
     SELECT_LOBBY_SD_ROUND,
-    BTN_LOBBY_OPEN_FORGE,
+    BTN_LOBBY_OPEN_CRAFT,
     BTN_LOBBY_OPEN_WARDROBE,
     BTN_LOBBY_TOGGLE_READY,
     ERR_LOBBY_INVALID_SPELLBOOK,
@@ -467,22 +472,26 @@ pub const FIXED: &[FixedId] = &[
     ERR_LOBBY_CANNOT_START,
     BTN_LOBBY_LEAVE,
     TOAST_LOBBY_HOST_LEFT,
-    INPUT_FORGE_BOOK_NAME,
-    TAB_FORGE_UTILITY,
-    SELECT_FORGE_MAT_PARAM,
-    METER_FORGE_WAND_BUDGET,
-    ERR_FORGE_WAND_OVER_BUDGET,
-    METER_FORGE_BOOK_BUDGET,
-    ERR_FORGE_BOOK_OVER_BUDGET,
-    READOUT_FORGE_WAND_STATS,
-    ERR_FORGE_MISSING_DELIVERY,
-    ERR_FORGE_NO_ZERO_CD,
-    CANVAS_FORGE_TESTBOX,
-    BTN_FORGE_TESTBOX_RESET,
-    BTN_FORGE_EXPORT,
-    BTN_FORGE_IMPORT,
+    INPUT_CRAFT_BOOK_NAME,
+    TAB_CRAFT_UTILITY,
+    SELECT_CRAFT_MAT_PARAM,
+    METER_CRAFT_SPELL_BUDGET,
+    ERR_CRAFT_SPELL_OVER_BUDGET,
+    METER_CRAFT_BOOK_BUDGET,
+    ERR_CRAFT_BOOK_OVER_BUDGET,
+    READOUT_CRAFT_SPELL_STATS,
+    ERR_CRAFT_MISSING_DELIVERY,
+    ERR_CRAFT_NO_ZERO_CD,
+    ERR_CRAFT_ULTIMATE_ONLY,
+    BTN_CRAFT_TOGGLE_LEGENDARY,
+    BTN_CRAFT_STRIP_APEX,
+    CANVAS_CRAFT_TESTBOX,
+    BTN_CRAFT_TESTBOX_RESET,
+    BTN_CRAFT_EXPORT,
+    BTN_CRAFT_IMPORT,
     ERR_IMPORT_INVALID_SPELLBOOK,
-    BTN_FORGE_SAVE_BACK,
+    ERR_IMPORT_OLD_SPELLBOOK,
+    BTN_CRAFT_SAVE_BACK,
     TOOL_CANVAS_PENCIL,
     TOOL_CANVAS_LINE,
     TOOL_CANVAS_FILL,
@@ -521,7 +530,7 @@ pub const FIXED: &[FixedId] = &[
     HUD_ROUND_COUNTER,
     HUD_NET_TRANSPORT,
     BTN_HUD_PAUSE,
-    HUD_DOCK_WANDS,
+    HUD_DOCK_SPELLS,
     BTN_HUD_UTILITY,
     HUD_BAR_HOVER,
     HUD_TOAST_CALLOUT,
@@ -531,7 +540,7 @@ pub const FIXED: &[FixedId] = &[
     BADGE_HUD_CAST_WARN,
     HUD_AIM_ANGLE,
     HUD_AIM_POWER,
-    HUD_SELECTED_WAND,
+    HUD_SELECTED_SPELL,
     HUD_BAR_RETREAT,
     HUD_RETREAT_REMAINING_MS,
     BADGE_HUD_CAMERA_DIRECTOR,
@@ -540,7 +549,7 @@ pub const FIXED: &[FixedId] = &[
     SELECT_SANDBOX_PAINT_MAT,
     BTN_SANDBOX_SPAWN_DUMMY,
     BTN_SANDBOX_RESET,
-    BTN_SANDBOX_FORGE,
+    BTN_SANDBOX_CRAFT,
     BTN_PAUSE_RESUME,
     BADGE_PAUSE_LIVE_CLOCK,
     BTN_PAUSE_CONTROLS,
@@ -582,13 +591,14 @@ pub const FIXED: &[FixedId] = &[
     BTN_IMPORT_CANCEL,
     BTN_DISCARD_CONFIRM,
     BTN_DISCARD_CANCEL,
-    ERR_FORGE_BAD_ORDER,
+    ERR_CRAFT_BAD_ORDER,
     HOLD_HUD_TOUCH_LEFT,
     HOLD_HUD_TOUCH_RIGHT,
     HOLD_HUD_TOUCH_HOVER,
     BTN_HUD_TOUCH_PASS,
     BTN_HUD_TOUCH_CANCEL_CAST,
     PANEL_MOBILE_EDITOR_GATE,
+    BTN_SETTINGS_TOUCH_CONTROLS,
 ];
 
 /// Every id family, for coverage (UI-2) and lookup.
@@ -599,30 +609,30 @@ pub const FAMILIES: &[FamilyId] = &[
     BTN_LOBBY_KICK,
     READOUT_LOBBY_LLM_TOKEN,
     BTN_LOBBY_COPY_LLM_TOKEN,
-    TAB_FORGE_PRESET,
-    TAB_FORGE_CUSTOM,
-    TAB_FORGE_WAND,
-    BTN_FORGE_UTIL,
-    SLOT_FORGE_MODULE,
-    FILTER_FORGE_CATEGORY,
-    CARD_FORGE_MODULE,
+    TAB_CRAFT_PRESET,
+    TAB_CRAFT_CUSTOM,
+    TAB_CRAFT_SPELL,
+    BTN_CRAFT_UTIL,
+    SLOT_CRAFT_RUNE,
+    FILTER_CRAFT_CATEGORY,
+    CARD_CRAFT_RUNE,
     PALETTE_CANVAS_MAT,
     STAMP_CANVAS_PREFAB,
     ERR_CANVAS_RULE,
     TAB_WARDROBE_SLOT,
     LIST_WARDROBE_PRESET,
     PALETTE_WARDROBE_COLOR,
-    BTN_HUD_WAND,
-    HUD_WIZARD_HP,
-    HUD_WIZARD_STAIN,
-    HUD_WIZARD_DANGER,
+    BTN_HUD_SPELL,
+    HUD_ARTIFICER_HP,
+    HUD_ARTIFICER_STAIN,
+    HUD_ARTIFICER_DANGER,
 ];
 
 /// Layout scope of a registered QA id (mobile spec §7.1):
 /// - `CompactTouch`: touch HUD holds/buttons and the Play-First editor gate panel.
 /// - `Desktop`: interior controls of World Canvas and Pixel Wardrobe (both screens and their
 ///   exit/back buttons remain `Both` because the editor gate uses them).
-/// - `Both`: everything else, including Spellforge.
+/// - `Both`: everything else, including Spellcraft.
 pub fn scope(id: &str) -> crate::Scope {
     if matches!(
         id,
@@ -632,6 +642,7 @@ pub fn scope(id: &str) -> crate::Scope {
             | "btn.hud.touch.pass"
             | "btn.hud.touch.cancel_cast"
             | "panel.mobile.editor_gate"
+            | "btn.settings.touch_controls"
     ) {
         return crate::Scope::CompactTouch;
     }

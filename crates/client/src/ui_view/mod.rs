@@ -1,7 +1,7 @@
 //! The `bevy_ui` view of the `ui` model (tech §10, track D2).
 //!
 //! - [`core`]: the `ui` shell (stub services for now), what walkers can see, and the
-//!   `window.__brimstroke_ui` bridge's JSON surface.
+//!   `window.__runebreak_ui` bridge's JSON surface.
 //! - [`layout`]: per-screen regions and id rules (data); [`view`]: the generic by-role renderer;
 //!   [`input`]: pointer and keyboard → `UiAction`; [`canvas`]: editor canvas images;
 //!   [`theme`]: `theme.ron` tokens and the OFL fonts.
@@ -13,6 +13,7 @@
 pub mod canvas;
 pub mod core;
 pub mod input;
+pub mod joystick;
 pub mod layout;
 pub mod theme;
 pub mod view;
@@ -46,11 +47,18 @@ impl Plugin for UiViewPlugin {
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
             .init_resource::<Synced>()
-            .add_systems(Startup, setup)
+            .add_systems(Startup, (setup, joystick::setup))
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
             .add_systems(
                 Update,
-                (scale_to_window, drain_clipboard, clock, sync, audio_out)
+                (
+                    scale_to_window,
+                    drain_clipboard,
+                    clock,
+                    sync,
+                    joystick::update,
+                    audio_out,
+                )
                     .chain()
                     .after(crate::play::ForwardInput)
                     .before(crate::game::GameSet::Tick),
@@ -118,12 +126,12 @@ fn setup(
     core::with(|c| c.synced = false);
 }
 
-/// The match HUD's selected spell (`btn.hud.wand.N` with `selected`), if a match is shown.
+/// The match HUD's selected spell (`btn.hud.spell.N` with `selected`), if a match is shown.
 pub fn selected_spell() -> Option<u8> {
     core::with(|c| {
         let snap = c.shell.snapshot();
-        (0..4u8).find(|&i| {
-            ui::ids::BTN_HUD_WAND
+        (0..sim::SLOTS as u8).find(|&i| {
+            ui::ids::BTN_HUD_SPELL
                 .at(u16::from(i))
                 .and_then(|id| snap.nodes.get(&id))
                 .is_some_and(|n| n.selected)
@@ -363,7 +371,7 @@ fn audio_out(
             // Menu / crafting music outside a match; the match start cue comes from the game plugin.
             match snap_screen.as_str() {
                 "screen.match_hud" => {}
-                "screen.spellforge" | "screen.world_canvas" | "screen.pixel_wardrobe" => {
+                "screen.spellcraft" | "screen.world_canvas" | "screen.pixel_wardrobe" => {
                     cues.write(crate::audio::AudioCue(Cue::Crafting));
                 }
                 _ => {
@@ -402,7 +410,7 @@ fn to_qa_rect(r: Rect) -> ui::Rect {
 
 /// After layout: node bounds (viewport px), canvas sizes, and hit list.
 /// `crate::shell::ShellPlugin` reads `c.bounds` in `Last` to publish visible `Role::TextInput`
-/// rects to `#brimstroke-kb-bar`.
+/// rects to `#runebreak-kb-bar`.
 #[allow(clippy::too_many_arguments)]
 fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
@@ -561,7 +569,7 @@ export function install(name, call) {
         fn install(name: &str, call: &Closure<dyn FnMut(String, String) -> String>);
     }
 
-    /// Installs `window.__brimstroke_ui` (tech §5.6, §10.2).
+    /// Installs `window.__runebreak_ui` (tech §5.6, §10.2).
     pub fn install_bridge() {
         let call = Closure::<dyn FnMut(String, String) -> String>::new(|m: String, a: String| {
             super::core::with(|c| c.call(&m, &a))

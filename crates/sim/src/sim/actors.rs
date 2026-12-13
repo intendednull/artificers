@@ -257,6 +257,26 @@ impl Sim {
                 }
             }
         }
+        // Fallback when boxed against the top edge or a ceiling (e.g. Lava+Water Stone crust or
+        // Cryo Ice forming near y = 0): search downward inside the grid so an artificer cannot be
+        // pinned at py = 0 (INV-6).
+        let grid_h = i32::from(self.state.h);
+        if let Some(d) = (1..=UNSTICK_PX).find(|&d| py + d + H <= grid_h && self.free(px, py + d)) {
+            return Some((px, py + d));
+        }
+        for s in 1..=UNSTICK_PX {
+            for dx in [inward * s, -inward * s] {
+                let nx = px + dx;
+                if nx < 0 || nx + W > grid_w {
+                    continue;
+                }
+                if let Some(d) =
+                    (1..=UNSTICK_PX).find(|&d| py + d + H <= grid_h && self.free(nx, py + d))
+                {
+                    return Some((nx, py + d));
+                }
+            }
+        }
         None
     }
 
@@ -608,7 +628,7 @@ impl Sim {
         let Some(b) = t.blasts.get(usize::from(blast)) else {
             return;
         };
-        let imp_pct = i32::from(impulse_pct);
+        let imp_pct = i64::from(impulse_pct);
         let reach = i32::from(super::ca::scaled_radius(b.radius, crater_pct)) + BLAST_REACH;
         let (x, y) = (i32::from(x), i32::from(y));
         let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32| -> Option<i32> {
@@ -617,12 +637,18 @@ impl Sim {
                 return None;
             }
             let fall = reach - d;
-            let mag = b.impulse * imp_pct / 100 * fall / reach;
+            let mag = i64::from(b.impulse) * imp_pct / 100 * i64::from(fall) / i64::from(reach);
             let (ux, uy) = if d == 0 { (0, -1) } else { (dx, dy) };
-            let dd = d.max(1);
-            *vx = clamp_speed(*vx + mag * ux / dd);
+            let dd = i64::from(d.max(1));
+            let dvx = mag * i64::from(ux) / dd;
             // A little extra lift, so blasts launch rather than skid.
-            *vy = clamp_speed(*vy + mag * uy / dd - mag / 3);
+            let dvy = mag * i64::from(uy) / dd - mag / 3;
+            *vx = clamp_speed(
+                (i64::from(*vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
+            );
+            *vy = clamp_speed(
+                (i64::from(*vy) + dvy).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
+            );
             Some(fall)
         };
         for i in 0..self.state.artificers.len() {

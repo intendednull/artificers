@@ -95,7 +95,7 @@ pub fn utility_effect(tables: &Tables, u: &sim::tables::UtilityProps) -> String 
             format!("reels the caster up to {r} px towards the first surface along its aim")
         }
         UtilityKind::Gust => format!(
-            "a 60-degree cone {r} px long along its aim: shoves wizards and shots, clears gas, \
+            "a 60-degree cone {r} px long along its aim: shoves artificers and shots, clears gas, \
              fans flames, pushes liquid"
         ),
         UtilityKind::Cleanse => format!(
@@ -255,8 +255,13 @@ impl EventLog {
                 aim,
                 power,
             } => {
+                let ult = if usize::from(slot) >= sim::STANDARD_SLOTS {
+                    " (Ultimate)"
+                } else {
+                    ""
+                };
                 self.line(format!(
-                    "T{t} {} cast wand {} at {:.1}° power {}%",
+                    "T{t} {} cast spell {}{ult} at {:.1}° power {}%",
                     artificer_label(artificer),
                     slot + 1,
                     f64::from(decideg_from_angle(aim)) / 10.0,
