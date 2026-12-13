@@ -192,30 +192,32 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-13 ~04:50 local)
-- **Live on runebreak.fly.dev:** `ffc5d60` = main: SIM 14 / PROTO 4 with Party-1 (relay party layer, no UI yet) and P0A
-  Audio-Voice-Limit on top of everything listed before (Juice-1/2, Keys-1, Q5-1, SB-1..5, Audio-Polish, Music-1 ...).
-  **No release tag** until the first real release (operator: after SB and Lives; Nat-4 not built; Nat-0 Linux dry run
-  failed).
-- **Pushes go only through `~/.cache/spellpaint-pm/push.sh`** (gitleaks exit status, fast-forward, rule-10 path check).
-  A piped gitleaks once let a flagged push through (false positive: RFC 6455 sample key, now in `.gitleaksignore`).
-- **Gates:** local `~/.cache/spellpaint-pm/gate.sh <tree> <log>` (one target dir per worktree, waits for load < 12). In
-  gaming mode, `~/.cache/spellpaint-pm/fly-gate.sh <worktree> <branch> <label>` on a Sprite (validated green on
-  `0000bda`, ~78 min; one transient host restart seen, retry once then use an ephemeral Machine). Fly teardown after the
-  last gaming session confirmed: 0 project hosts.
-- **Neon burn window (Concierge, 2026-12-13 ~04:50):** every ui-walk, qa-seat and soak runs on Fly, never locally
-  (local Chromium walks pushed load to 28). Local `ci.sh` is fine; walks via
-  `WALKS_ONLY=1 ~/.cache/spellpaint-pm/fly-gate.sh <worktree> <branch> <label>` (trunk build + walk A-F + --mobile on a
-  Sprite; `FLY_NEEDS=...` overrides). Compute Machines ran out of root disk on the flake closure before, so prefer Sprites.
-- **Incoming:** Terrain-Flux batch (TF-1 + TF-2-sim + TF-2-ui; prefer one bump), Live-1 + Lab-1 (Fable BLOCK-MUST-FIX on
-  `c7246c5`: B1-B4 + honest-play restore test + M2/M4/lows/M1 bench; merge only after Fable PASS). Whichever lands
-  second takes the next SIM number. Party-2 next on the party track (client credential storage unverified; `Fly-Client-IP`
-  live check open).
-- **Rules learned:** one CARGO_TARGET_DIR per worktree; UA-spec id test `PLANNED` list is shrink-only; quote commit hashes
-  only after the command prints them; gate on exit statuses, never through a pipe.
-- **Other open items:** relay hardening (unauthenticated `/internal/*`, R2 per-address cap, R3 revival tie-break), restore
-  M3 (backlog), Nat-0 Linux dry run, flaky `relay_e2e` reconnect under load, SFX rework held for research `ad65cd10`,
-  lives-spec header renumbering. Worktrees to remove (check merged first): `-music`, `-codec1`, `-prof1-pure`, `-q5-1`,
-  `-items1`, `-replay1`, `-audio-polish`, `-sb1`, `-sb2`, `-sb3`, `-docs-align`, `-mob-joystick`, `-noita-runes`,
-  `-juice1`, `-juice2`, `-keys1`.
+## Resume point (2026-12-13 ~12:00 local)
+- **Live on runebreak.fly.dev:** main `12f9cc8`, **SIM 16 / PROTO 6 / OBS 5**: Terrain-Flux (TF-1, TF-2-sim, TF-Sim-v15,
+  TF-2-ui), Live-1 + Lab-1, Live-2 + Lab-2, Map-0, batch 2 (Maps-Terrain-1, License-Audit-1, Items-2, Fix-RematchCD,
+  Fix-CombatStats, Fix-CustomMap), Party-1, P0B, UX-0, P0A audio, everything earlier. Wasm 5,047,714 B brotli (budget
+  5,250,000; PM may ratchet to 6,000,000 for named-feature growth, record it in `scripts/check-wasm-size.sh`).
+  **No release tag** until the first real release (Lives + Nat-4).
+- **Verify before reporting:** a deploy is "live" only after reading its exit status AND confirming the live page serves
+  the smoked wasm hash (`curl -s https://runebreak.fly.dev/ | grep -oE "client-[0-9a-f]+_bg.wasm"`).
+- **Gates:** local is OK again (Concierge, after the Neon burn window): `scripts/ci.sh` + `ui-walk.mjs` + `--mobile`,
+  niced, one walk at a time, per-worktree `CARGO_TARGET_DIR` (`pm-<worktree>`). Wasm size is only checked by
+  `stage-deploy` (CI builds debug), so big UI batches can pass the gate and still fail the deploy smoke.
+  Fly gate (`fly-gate.sh`, `FLY_ROOT`, `WALKS_ONLY`) works on Sprites only intermittently since Sprites 2 (~14:40 UTC):
+  the 41 MB repo bundle (39 MB `web/music`) exceeds the ~10-20 MB push limit. Slim pushes (ship music separately) are
+  the fix if Fly gates are needed again.
+- **Merge queue (Neon resumes 00:46 UTC; all rebase onto 12f9cc8+):** Fix-MobilePaint (hotfix: P0-1 mobile paint
+  cancel + 3 P1s; must only cancel when the release lands on UI), Party-1-Hardening follow-up (IPv4 caps 16/96, M1
+  revive gate, L1 /56 counting, fx_b/fx_c), Party-2 (Fable re-review of the B1/B2/M1/M2 pass; Sit Out = prompt-only
+  until Join Now or leave/rejoin), QA-Harness-1 (adapt suites H/I to SIM 16 + Fix-CustomMap labels; Spellcraft desktop
+  card grid may clip, UX-2), Size-1 (parley boot panic blocking `ui_picking` removal, ~289 KB; opt-level z vs s; twiggy),
+  then batch 3 (Hub-1, UX-1/2/3, Prof-1, Share-1, Replay-2, Maps-Terrain-2, fixes, Bot-Terrain-1-SIM16, ...).
+- **Rules learned:** one CARGO_TARGET_DIR per worktree; delete a unit's target dir when it lands; pushes only via
+  `~/.cache/spellpaint-pm/push.sh` (exit-status gated); never `pkill -f` a pattern in my own command (use TaskStop); state
+  results (hashes, LIVE, green) only after reading them; resolve conflicts per hunk (never `checkout --ours/--theirs` on
+  a file with other side's changes); when two units add tests at the same spot, keep both whole.
+- **Other open items:** relay hardening (unauthenticated `/internal/*`, Fly-Client-IP behaviour, Party-1-Hardening
+  L2/L3, room half of R2), restore M3, Live-2 lows, web caching (`immutable` for hashed assets, favicon 404), 29 legacy
+  `brimstroke.fly.dev` references, flaky `relay_e2e` reconnect under load, SFX rework held for research `ad65cd10`,
+  lives-spec header renumbering (it planned SIM 14).
 - Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.
