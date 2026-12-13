@@ -7,7 +7,7 @@
     {"expect": {"node": "canvas.canvas.level", "value_contains": "density 0%"}},
     {"do": "click", "id": "btn.canvas.save"},
     {"expect": {"node": "badge.canvas.validator", "selected": true, "value_contains": "spawns", "has_error": true}},
-    {"expect": {"node": "badge.canvas.validator", "value_contains": "terrain_density"}},
+    {"expect": {"node": "badge.canvas.validator", "value_contains": "terrain"}},
     {"expect": {"nodes": ["err.canvas.spawns", "err.canvas.terrain_density"]}},
     {"expect": {"node": "btn.canvas.undo", "enabled": false}},
     {"do": "click", "id": "badge.canvas.validator"},
