@@ -1,0 +1,277 @@
+name: Native Desktop Builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUNEBREAK_NO_AUDIO: '1'
+
+jobs:
+  build:
+    name: Build (${{ matrix.artifact_os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            artifact_os: linux-x86_64
+            archive_ext: tar.gz
+            bin_ext: ''
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            artifact_os: windows-x86_64
+            archive_ext: zip
+            bin_ext: '.exe'
+          - target: aarch64-apple-darwin
+            os: macos-14
+            artifact_os: macos-arm64
+            archive_ext: zip
+            bin_ext: ''
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            artifact_os: macos-x86_64
+            archive_ext: zip
+            bin_ext: ''
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev
+
+      - name: Set up Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: |
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}-dist
+
+      - name: Determinism gate (golden replays & INV-2 hash trails)
+        shell: bash
+        env:
+          # Override .cargo/config.toml's local clang+mold setting on Ubuntu 22.04.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ''
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_OS: ${{ matrix.artifact_os }}
+          BIN_EXT: ${{ matrix.bin_ext }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile dist -p harness --bin sp --target "$TARGET"
+          sp="target/${TARGET}/dist/sp${BIN_EXT}"
+          "$sp" version
+          "$sp" replay verify tests/replays/*.json
+
+          mkdir -p dist-out
+          trail="dist-out/hash-trail-${ARTIFACT_OS}.txt"
+          : > "$trail"
+          for seed in 1 7 42; do
+            echo "# hash-trail seed=$seed" >> "$trail"
+            "$sp" hash-trail --seed "$seed" --ticks 1200 --every 60 >> "$trail"
+          done
+          for f in tests/replays/*.json; do
+            echo "# replay $f" >> "$trail"
+            "$sp" replay trail "$f" >> "$trail"
+          done
+
+      - name: Verify net/wss (aws-lc-rs) builds on target
+        shell: bash
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ''
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo check --locked -p net --features wss --target "$TARGET"
+
+      - name: Build native client (dist profile)
+        shell: bash
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ''
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --locked --profile dist -p client --target "$TARGET"
+
+      - name: Package release archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_OS: ${{ matrix.artifact_os }}
+          ARCHIVE_EXT: ${{ matrix.archive_ext }}
+          BIN_EXT: ${{ matrix.bin_ext }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="dryrun-${GITHUB_SHA::7}"
+          fi
+          bin="target/${TARGET}/dist/client${BIN_EXT}"
+          bin_size=$(wc -c < "$bin")
+          echo "Binary size (${ARTIFACT_OS}): ${bin_size} bytes"
+
+          stage="dist-stage/runebreak-${tag}-${ARTIFACT_OS}"
+          rm -rf dist-stage
+          mkdir -p "$stage" dist-out
+
+          cp LICENSE-MIT LICENSE-APACHE "$stage/"
+          bash scripts/third-party-notices.sh "$stage/THIRD-PARTY-NOTICES.txt"
+
+          archive="dist-out/runebreak-${tag}-${ARTIFACT_OS}.${ARCHIVE_EXT}"
+          if [[ "$ARTIFACT_OS" == linux-* ]]; then
+            cp "$bin" "$stage/runebreak"
+            chmod +x "$stage/runebreak"
+            tar -C dist-stage -czf "$archive" "runebreak-${tag}-${ARTIFACT_OS}"
+          elif [[ "$ARTIFACT_OS" == windows-* ]]; then
+            cp "$bin" "$stage/runebreak.exe"
+            powershell -NoProfile -Command "Compress-Archive -Path '$stage' -DestinationPath '$archive' -Force"
+          else
+            app="$stage/Runebreak.app"
+            mkdir -p "$app/Contents/MacOS"
+            cp "$bin" "$app/Contents/MacOS/runebreak"
+            chmod +x "$app/Contents/MacOS/runebreak"
+            cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Runebreak</string>
+            <key>CFBundleDisplayName</key>
+            <string>Runebreak</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.fly.runebreak.client</string>
+            <key>CFBundleExecutable</key>
+            <string>runebreak</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${tag}</string>
+            <key>CFBundleVersion</key>
+            <string>${tag}</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+            codesign --force --deep --sign - "$app"
+            ditto -c -k --sequesterRsrc --keepParent "$stage" "$archive"
+          fi
+
+          archive_size=$(wc -c < "$archive")
+          echo "Archive size (${ARTIFACT_OS}): ${archive_size} bytes"
+          {
+            echo "### ${ARTIFACT_OS} (\`${TARGET}\`)"
+            echo "- Binary: \`${bin_size}\` bytes"
+            echo "- Archive: \`$(basename "$archive")\` (\`${archive_size}\` bytes)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-${{ matrix.artifact_os }}
+          path: dist-out/*
+          if-no-files-found: error
+
+  verify-and-checksum:
+    name: Verify INV-2 & Checksums
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: build-*
+          merge-multiple: true
+          path: release-files
+
+      - name: Cross-platform INV-2 determinism check
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-files
+          ref="hash-trail-linux-x86_64.txt"
+          for other in hash-trail-windows-x86_64.txt hash-trail-macos-arm64.txt hash-trail-macos-x86_64.txt; do
+            diff -u "$ref" "$other"
+            echo "INV-2 match: $ref == $other"
+          done
+          rm -f hash-trail-*.txt
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-files
+          sha256sum runebreak-*.tar.gz runebreak-*.zip > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+          {
+            echo "### SHA256SUMS.txt"
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-bundle
+          path: release-files/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: verify-and-checksum
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-bundle
+          path: release-files
+
+      - name: Create draft GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" \
+            --draft \
+            --title "Runebreak ${tag} (early access)" \
+            --generate-notes \
+            release-files/runebreak-*.tar.gz \
+            release-files/runebreak-*.zip \
+            release-files/SHA256SUMS.txt
