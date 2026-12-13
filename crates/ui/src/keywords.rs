@@ -249,11 +249,11 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "heavy_mortar" | "heavy_payload" => (
-            "Steeper arc with +35% crater radius and +35% knockback impulse.",
+            "Steeper arc with +50% crater radius and +75% knockback impulse.",
             &["Modifier"],
         ),
         "knockback_surge" => (
-            "Trades damage (-30%) for massive +85% knockback to launch foes into hazards.",
+            "Trades damage (-30%) for massive +160% knockback to launch foes into hazards.",
             &["Modifier"],
         ),
         "material_trail" => (
@@ -278,11 +278,11 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Modifier", "Legendary"],
         ),
         "cataclysm_charge" => (
-            "Apex blast: +75% crater, +85% knockback, and +30% damage. Hazard: extreme self-blast risk.",
+            "Apex blast: +100% crater, +160% knockback, and +50% damage. Hazard: extreme self-blast risk.",
             &["Apex", "Modifier", "Legendary"],
         ),
         "abyssal_homing" => (
-            "Apex seeker: +5 bounces, +15% damage, and aggressive 170 px target tracking.",
+            "Apex seeker: +5 bounces, +30% damage, and aggressive 190 px target tracking.",
             &["Apex", "Modifier", "Legendary"],
         ),
         "brimstone_wake" => (
@@ -294,8 +294,58 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Delivery", "Legendary"],
         ),
         "alchemical_deluge" => (
-            "Apex flask: unleashes a 240-cell flood of your bound material across the battlefield.",
+            "Apex flask: unleashes a 360-cell flood of your bound material across the battlefield.",
             &["Apex", "Delivery", "Legendary"],
+        ),
+        // Tier 1 Noita Runes (`Juice-2` / `SB-4`, indices 26..=31)
+        "short_fuse" => (
+            "Triggers the next rune in the chain after a rapid 0.5s fuse delay.",
+            &["Trigger"],
+        ),
+        "rail_lens" => (
+            "Flattens trajectory to 10% gravity with +20% direct-hit damage for laser-straight shots.",
+            &["Modifier"],
+        ),
+        "twin_fork" => (
+            "Splits the next delivery into 2 projectiles in a wide 44-degree fork.",
+            &["Modifier", "Delivery"],
+        ),
+        "float_rune" | "float" => (
+            "Removes gravity for weightless flight and adds 2 wall bounces.",
+            &["Modifier"],
+        ),
+        "abyssal_drill" => (
+            "Apex borer: carves a deep 150 px tunnel straight through solid rock.",
+            &["Apex", "Delivery", "Solid", "Legendary"],
+        ),
+        "starburst_ring" => (
+            "Apex ring: fires 5 copies evenly in a full radial starburst.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        // Tier 2 Noita Runes (`Juice-2` / `SB-5`, indices 32..=37)
+        "on_bounce" => (
+            "Triggers the next rune on each of the first 3 bounces (or on final impact if it never bounced).",
+            &["Trigger"],
+        ),
+        "phase_step" => (
+            "Warps the cast point up to 48 px forward along your aim line, firing cleanly past thin cover.",
+            &["Modifier"],
+        ),
+        "boomerang" => (
+            "Pulls the projectile back along its launch line to curve around cover. Hazard: can return to sender.",
+            &["Modifier"],
+        ),
+        "transmute_orb" => (
+            "Apex orb: converts terrain in a 20 px radius on impact into your bound material.",
+            &["Apex", "Delivery", "Legendary"],
+        ),
+        "vortex_core" => (
+            "Apex gravity well: pulls nearby artificers and projectiles within 88 px toward the shot in flight.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        "shed_echo" => (
+            "Apex carpet-bomb: drops up to 3 reduced echo copies straight down along the shot's flight path.",
+            &["Apex", "Modifier", "Legendary"],
         ),
         _ => ("Runic spell component.", &[]),
     }
@@ -370,5 +420,63 @@ mod tests {
             assert!(!def.is_empty(), "empty summary for {key}");
             assert_eq!(lookup(&key.to_lowercase()), Some(def));
         }
+    }
+
+    #[test]
+    fn every_builtin_module_has_bespoke_tooltip_summary() {
+        let files = content::builtin::files();
+        let set = content::load(&files).expect("builtin content loads");
+        let tables = content::compile(&set).expect("builtin content compiles");
+        assert!(
+            tables.modules.len() >= 38,
+            "expected at least 38 modules in content/modules.ron, got {}",
+            tables.modules.len()
+        );
+
+        for m in &tables.modules {
+            let (summary, kws) = module_summary(&m.id);
+            assert_ne!(
+                summary, "Runic spell component.",
+                "module {:?} fell back to generic tooltip summary",
+                m.id
+            );
+            assert!(!summary.is_empty(), "module {:?} has empty summary", m.id);
+            assert!(!kws.is_empty(), "module {:?} has no tooltip keywords", m.id);
+            for k in kws {
+                assert!(
+                    lookup(k).is_some(),
+                    "module {:?} references unknown keyword {:?}",
+                    m.id,
+                    k
+                );
+            }
+        }
+
+        // Verify the 5 refreshed Juice-2 stat tooltips match content/modules.ron.
+        assert!(module_summary("heavy_mortar").0.contains("+50% crater"));
+        assert!(module_summary("heavy_mortar").0.contains("+75% knockback"));
+        assert!(
+            module_summary("knockback_surge")
+                .0
+                .contains("+160% knockback")
+        );
+        assert!(
+            module_summary("cataclysm_charge")
+                .0
+                .contains("+100% crater")
+        );
+        assert!(
+            module_summary("cataclysm_charge")
+                .0
+                .contains("+160% knockback")
+        );
+        assert!(module_summary("cataclysm_charge").0.contains("+50% damage"));
+        assert!(module_summary("abyssal_homing").0.contains("+30% damage"));
+        assert!(module_summary("abyssal_homing").0.contains("190 px"));
+        assert!(
+            module_summary("alchemical_deluge")
+                .0
+                .contains("360-cell flood")
+        );
     }
 }
