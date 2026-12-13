@@ -157,7 +157,11 @@ function closeKbBar(emitBlur) {
 
 function inShellOverlay(node) {
   if (!node || typeof node.closest !== 'function') return false;
-  return !!(node.closest('#runebreak-kb-bar') || node.closest('#runebreak-portrait-gate'));
+  return !!(
+    node.closest('#runebreak-kb-bar') ||
+    node.closest('#runebreak-portrait-gate') ||
+    node.closest('[data-qa="overlay.shell.gpu_debug"]')
+  );
 }
 
 function canvasPoint(clientX, clientY) {

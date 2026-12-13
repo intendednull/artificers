@@ -16,6 +16,7 @@
 //! | `bench` | `1`: cycle the benchmark scenarios, one `BENCH` line each | off |
 //! | `secs` | measured seconds per scenario or report (after 1 s warm-up) | `3` |
 //! | `headless` | native only: no window, render offscreen, wait for the GPU each frame | off |
+//! | `no-audio` | native only: silent mode — do not add the audio output plugin or open a device | off |
 //! | `screenshot` | native headless only: PNG path | none |
 //! | `shot_at` | seconds before the screenshot | `2` |
 //! | `cast_at` | seconds: queue a full-ish cast of spell 1 for the active seat (headless shots) | none |
@@ -31,12 +32,78 @@
 //! | `hitstop` | `0`, `1`: 25–45 ms render-side hitstop on heavy hits | `1` |
 //! | `flash` | `0`: reduced flash (caps explosion/lightning light, a11y) | `1` |
 //! | `perf` | `1`: on-screen perf readout (fps, frame CPU ms, max tick ms, wasm memory) | `0` |
+//! | `debug` | `gpu`: on-screen WebGL2 / render-pipeline diagnostics overlay with Copy button | off |
+//! | `show` | `out`, `world`, `light`: texture drawn by the final on-screen blit | `out` |
+//! | `blit` | `sprite`, `split`, `mesh`: how `WorldBlit` draws the world/post texture | `mesh` |
+//! | `probe` | `sprites`: bright top-left 1-instance vs 2-instance `Sprite` batch probe | off |
 //! | `dpr` | explicit backing-store scale factor (`0.5`–`4.0`; overrides phone 2× cap) | auto |
 
 use bevy::prelude::*;
 
 use crate::scene::Scene;
 use crate::world_render::UploadMode;
+
+/// Which render-pipeline texture the final on-screen `WorldBlit` draws (`?show=`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShowStage {
+    /// Normal post-processed output (or raw world when `?fx=0`).
+    #[default]
+    Out,
+    /// Raw cell-resolution world render target (before `PostMaterial`).
+    World,
+    /// Blurred light buffer (`BLUR_V` output).
+    Light,
+}
+
+impl ShowStage {
+    pub fn parse(s: &str) -> Option<ShowStage> {
+        match s {
+            "out" => Some(ShowStage::Out),
+            "world" => Some(ShowStage::World),
+            "light" => Some(ShowStage::Light),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ShowStage::Out => "out",
+            ShowStage::World => "world",
+            ShowStage::Light => "light",
+        }
+    }
+}
+
+/// How `WorldBlit` draws the cell-resolution world/post texture to the screen (`?blit=`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlitMode {
+    /// Single `Sprite` (the old default; black world on an Adreno 650 phone, P0 2026-12-12).
+    Sprite,
+    /// Two half-image `Sprite`s of the same texture at adjacent depth (one 2-instance batch).
+    Split,
+    /// Textured `Mesh2d` quad with `ColorMaterial` (non-instanced mesh path). Default since the P0 fix.
+    #[default]
+    Mesh,
+}
+
+impl BlitMode {
+    pub fn parse(s: &str) -> Option<BlitMode> {
+        match s {
+            "sprite" => Some(BlitMode::Sprite),
+            "split" => Some(BlitMode::Split),
+            "mesh" => Some(BlitMode::Mesh),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BlitMode::Sprite => "sprite",
+            BlitMode::Split => "split",
+            BlitMode::Mesh => "mesh",
+        }
+    }
+}
 
 #[derive(Resource, Clone, Debug)]
 pub struct Config {
@@ -51,6 +118,8 @@ pub struct Config {
     pub bench: bool,
     pub secs: f32,
     pub headless: bool,
+    /// Native silent mode (`--no-audio`): do not add the audio output plugin (native-spec §3.1).
+    pub no_audio: bool,
     pub screenshot: Option<String>,
     pub shot_at: f32,
     pub cast_at: Option<f32>,
@@ -59,6 +128,14 @@ pub struct Config {
     pub fx: Fx,
     /// Show the `?perf=1` on-screen readout (Fable mobile ruling §7.6).
     pub perf: bool,
+    /// Show the `?debug=gpu` WebGL2 / render-pipeline diagnostics overlay.
+    pub debug_gpu: bool,
+    /// Texture displayed by the final on-screen blit (`?show=world|light|out`).
+    pub show: ShowStage,
+    /// How `WorldBlit` draws to the screen (`?blit=sprite|split|mesh`).
+    pub blit: BlitMode,
+    /// Draw the `?probe=sprites` 1-instance vs 2-instance sprite batch probe on `SCREEN_LAYER`.
+    pub probe_sprites: bool,
     /// Explicit `?dpr=` backing-store scale override (overrides the 2× phone cap).
     pub dpr: Option<f32>,
     /// True when `?fx=` was explicitly supplied (disables auto quality tier & stored quality).
@@ -110,8 +187,8 @@ impl Fx {
 }
 
 impl Config {
-    pub fn load() -> Config {
-        let mut c = Config {
+    pub(crate) fn defaults() -> Config {
+        Config {
             scene: Scene::Starter(0),
             seed: 1,
             upload: UploadMode::Auto,
@@ -123,6 +200,7 @@ impl Config {
             bench: false,
             secs: 3.0,
             headless: false,
+            no_audio: false,
             screenshot: None,
             shot_at: 2.0,
             cast_at: None,
@@ -130,10 +208,18 @@ impl Config {
             cast_spell: 0,
             fx: Fx::ON,
             perf: false,
+            debug_gpu: false,
+            show: ShowStage::Out,
+            blit: BlitMode::Mesh,
+            probe_sprites: false,
             dpr: None,
             fx_override: false,
             light_override: false,
-        };
+        }
+    }
+
+    pub fn load() -> Config {
+        let mut c = Config::defaults();
         let on = |v: &str| v != "0";
         for (k, v) in options() {
             match k.as_str() {
@@ -148,6 +234,7 @@ impl Config {
                 "bench" => c.bench = on(&v),
                 "secs" => c.secs = v.parse().unwrap_or(c.secs),
                 "headless" => c.headless = on(&v),
+                "no-audio" => c.no_audio = on(&v),
                 "screenshot" => c.screenshot = Some(v),
                 "shot_at" => c.shot_at = v.parse().unwrap_or(c.shot_at),
                 "cast_at" => c.cast_at = v.parse().ok(),
@@ -177,6 +264,10 @@ impl Config {
                 "flash" => c.fx.reduced_flash = !on(&v),
                 "hitstop" => c.fx.hitstop = on(&v),
                 "perf" => c.perf = on(&v),
+                "debug" => c.debug_gpu = v == "gpu",
+                "show" => c.show = ShowStage::parse(&v).unwrap_or(c.show),
+                "blit" => c.blit = BlitMode::parse(&v).unwrap_or(c.blit),
+                "probe" => c.probe_sprites = v == "sprites",
                 "dpr" => {
                     c.dpr = v
                         .parse::<f32>()
@@ -191,6 +282,7 @@ impl Config {
         }
         if !c.fx_override
             && !c.light_override
+            && c.show != ShowStage::Light
             && !c.bench
             && !c.headless
             && crate::lifecycle::stored_quality_light() == Some(false)
@@ -244,4 +336,37 @@ fn options() -> Vec<(String, String)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn show_stage_parses_and_formats() {
+        assert_eq!(ShowStage::parse("out"), Some(ShowStage::Out));
+        assert_eq!(ShowStage::parse("world"), Some(ShowStage::World));
+        assert_eq!(ShowStage::parse("light"), Some(ShowStage::Light));
+        assert_eq!(ShowStage::parse("bogus"), None);
+        assert_eq!(ShowStage::Out.name(), "out");
+        assert_eq!(ShowStage::World.name(), "world");
+        assert_eq!(ShowStage::Light.name(), "light");
+    }
+
+    #[test]
+    fn blit_mode_parses_and_formats() {
+        assert_eq!(BlitMode::parse("sprite"), Some(BlitMode::Sprite));
+        assert_eq!(BlitMode::parse("split"), Some(BlitMode::Split));
+        assert_eq!(BlitMode::parse("mesh"), Some(BlitMode::Mesh));
+        assert_eq!(BlitMode::parse("bogus"), None);
+        assert_eq!(BlitMode::Sprite.name(), "sprite");
+        assert_eq!(BlitMode::Split.name(), "split");
+        assert_eq!(BlitMode::Mesh.name(), "mesh");
+    }
+
+    #[test]
+    fn fx_off_disables_post_pipeline() {
+        assert!(Fx::ON.post());
+        assert!(!Fx::OFF.post());
+    }
 }

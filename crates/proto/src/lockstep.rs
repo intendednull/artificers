@@ -360,8 +360,32 @@ impl<S: LockstepSim> Lockstep<S> {
     }
 
     /// Changes the locally driven seats (seat ownership moved, e.g. bots after admin migration).
+    /// Drops any unsent local input and rolls back active speculation for seats this client no
+    /// longer drives so canonical entries from the new owner apply immediately.
     pub fn set_local_seats(&mut self, local: Vec<SeatId>) {
         self.local = local;
+        if let Some((seat, _)) = self.batch_key
+            && !self.local.contains(&seat)
+        {
+            self.batch.clear();
+            self.batch_key = None;
+        }
+        self.outbox
+            .retain(|m| !matches!(m, ClientMsg::Input { seat, .. } if !self.local.contains(seat)));
+        if let Some(spec) = &self.spec
+            && !self.local.contains(&spec.seat)
+            && let Some(spec) = self.spec.take()
+        {
+            self.d = spec.base;
+            let mut discard = Vec::new();
+            self.d
+                .run(&self.log, REPLAY_TICK_CAP, &mut self.scratch, &mut discard);
+        }
+    }
+
+    /// The seats currently driven locally by this lockstep driver.
+    pub fn local_seats(&self) -> &[SeatId] {
+        &self.local
     }
 
     /// The next sequence number this client expects. `resume_seq` on reconnect is this minus 1.
@@ -637,5 +661,95 @@ impl<S: LockstepSim> Lockstep<S> {
     /// `true` when every received entry is applied and nothing is speculative.
     pub fn caught_up(&self) -> bool {
         self.spec.is_none() && self.d.cursor == self.log.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{FakeRules, FakeSim};
+    use sim::{BlobHash, MatchConfig, MatchStart, SeatStart, TeamId, TombstoneMask};
+
+    fn three_seat_start() -> MatchStart {
+        let spellbook = sim::Tables::minimal().default_spellbook.clone();
+        MatchStart {
+            seed: 2, // first_seat(2, 3) -> deterministic active seat
+            config: MatchConfig::duel(),
+            level: BlobHash(1),
+            seats: (0..3)
+                .map(|i| SeatStart {
+                    team: TeamId(i),
+                    artificers: 1,
+                    spellbook: spellbook.clone(),
+                    tombstone: TombstoneMask::SOLID,
+                    skin: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn set_local_seats_hands_over_active_bot_mid_turn_cleanly() {
+        let start = three_seat_start();
+        let active = sim::first_seat(start.seed, 3);
+        let other = SeatId((active.0 + 1) % 3);
+
+        let mut host = Lockstep::new(
+            FakeSim::from_start(&start, FakeRules::default()),
+            0,
+            vec![other, active],
+        );
+        let mut guest = Lockstep::new(
+            FakeSim::from_start(&start, FakeRules::default()),
+            0,
+            vec![SeatId((active.0 + 2) % 3)],
+        );
+
+        // Advance both past TurnIntro into Action for `active`.
+        let mut ev = Vec::new();
+        host.advance(64, &mut ev);
+        guest.advance(64, &mut ev);
+        assert_eq!(host.local_turn(), Some(active));
+        assert_eq!(guest.local_turn(), None);
+
+        // Host pushes 2 speculative ticks (not yet flushed: < BATCH_TICKS).
+        assert!(host.push_local(TickInput::default(), &mut ev));
+        assert!(host.push_local(TickInput::default(), &mut ev));
+        assert!(host.is_speculating());
+
+        // Mid-turn migration: Host loses `active`, Guest gains `active`.
+        host.set_local_seats(vec![other]);
+        assert!(!host.is_speculating());
+        let mut host_out = Vec::new();
+        host.drain_outgoing(&mut host_out);
+        assert!(host_out.is_empty(), "unsent bot input must be dropped");
+
+        guest.set_local_seats(vec![SeatId((active.0 + 2) % 3), active]);
+        assert_eq!(guest.local_turn(), Some(active));
+
+        // Guest immediately casts for `active` on the same turn (pushing a full batch through
+        // Retreat so Lockstep flushes it); both peers stay in sync.
+        let cast = TickInput {
+            buttons: 0,
+            aim: 2048,
+            act: Some(Act::Cast { slot: 0, power: 75 }),
+        };
+        assert!(guest.push_local(cast, &mut ev));
+        for _ in 1..BATCH_TICKS {
+            assert!(guest.push_local(TickInput::default(), &mut ev));
+        }
+        let mut guest_out = Vec::new();
+        guest.drain_outgoing(&mut guest_out);
+        let ClientMsg::Input { seat, turn, frames } = guest_out.remove(0) else {
+            panic!("expected Cast input batch");
+        };
+        assert_eq!(seat, active);
+        let entry = LogEntry::Input { seat, turn, frames };
+        host.on_log(1, entry.clone()).unwrap();
+        guest.on_log(1, entry).unwrap();
+        host.advance(64, &mut ev);
+        guest.advance(64, &mut ev);
+        assert_eq!(host.sim().turn(), guest.sim().turn());
+        assert_eq!(host.sim().phase(), guest.sim().phase());
     }
 }

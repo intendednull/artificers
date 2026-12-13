@@ -25,8 +25,10 @@ pub mod builtin;
 mod compile;
 pub mod level;
 mod load;
+pub mod pixel;
 mod pngx;
 pub mod present;
+pub mod profile;
 mod resolve;
 pub mod schema;
 pub mod share;
@@ -39,6 +41,10 @@ mod ugc_tests;
 pub use compile::{compile, spellbooks};
 pub use level::{LevelData, LevelMeta, LevelReport, LevelRule, level_palette};
 pub use load::{Files, PRESENTATION_FILES, SIM_FILES, SPELLBOOK_DIR, load, load_presentation};
+pub use pixel::{
+    CURATED_PALETTE, CURATED_PALETTE_LEN, CUSTOM_SLOT_START, CUSTOM_SLOTS, CustomPalette,
+    MAX_PIXEL_INDEX, PALETTE_TOTAL, PixelError, PixelGrid, TRANSPARENT, resolve_pixel,
+};
 pub use resolve::{Blobs, LocalSeat, LocalStartError, ResolveError, local_start, resolve};
 pub use share::{SpellbookCodeError, decode_spellbook_code, spellbook_code};
 pub use sim::tables::{self, Tables};

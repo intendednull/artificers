@@ -360,9 +360,15 @@ fn audio_out(
         }
         let snap_screen = c.shell.model.screen().id().id();
         if last_screen.as_ref() != Some(&snap_screen) {
-            // Menu music outside a match; the match start cue comes from the game plugin.
-            if snap_screen.as_str() != "screen.match_hud" {
-                cues.write(crate::audio::AudioCue(Cue::Menu));
+            // Menu / crafting music outside a match; the match start cue comes from the game plugin.
+            match snap_screen.as_str() {
+                "screen.match_hud" => {}
+                "screen.spellcraft" | "screen.world_canvas" | "screen.pixel_wardrobe" => {
+                    cues.write(crate::audio::AudioCue(Cue::Crafting));
+                }
+                _ => {
+                    cues.write(crate::audio::AudioCue(Cue::Menu));
+                }
             }
             *last_screen = Some(snap_screen);
         }

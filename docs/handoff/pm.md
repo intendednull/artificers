@@ -192,10 +192,40 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~05:20 UTC)
-- **PI1-A is merged.** U1 47dd7c7; C4 1539ff6; M1 0725baf; corpus re-recorded fe144e7 (SIM 11, PROTO 3); fixes
-  0e8ada6, 524703b, 7e12fe5. Combined tree: full CI green (326 tests, P2P proof, INV-2 seeds 1/7/42 + 3 replays),
-  walk A–F 332/332 ids, 0 layout findings, 0 console errors; real-relay Suite B green.
-- Contract for the clipboard unit on main: 95dcc08 (web-sys features).
-- Next: Wave PI1-B (U2 + clipboard/localStorage) on Gemini Neon, then gitleaks + push main, deploy #4, QA4.
-- The scratch worktree `../spellpaint-sim11` (detached) and `../spellpaint-deploy3` can be removed.
+## Resume point (2026-12-12 ~19:00 local, before compaction)
+- **Live on runebreak.fly.dev:** `a5fcce7` (music1 branch = live `4ccbd0b` P0 fix + Music-1). P0 (Adreno 650 compressed
+  sprite UVs) fixed by `sprite_fix.rs`; Music-1 streams 19 ACE-Music tracks. **Open operator decision:** where the
+  ACE Music attribution link goes (README and/or in-game Credits), per its licence §3; `web/music/CREDITS.md` has
+  the terms.
+- **main** = `3a88936` (SB-0 `31456af` SIM 13 / PROTO 4, Nat-2 `15bf672`, QA5 docs, Fable's tech §1 row). Not deployed
+  since SB-0 (placeholder books): next deploy goes out after SB-1+SB-2 land.
+- **Integration branches (committed, not yet on main):**
+  1. `int-content` in `../spellpaint-int`: Codec-1 + Prof-1-pure + PM fixes (profile tests on format-2 Skin; XXH3 →
+     workspace `xxhash-rust`; `check-deps.sh` allows `content -> xxhash-rust`). **Background gate running** (task
+     `bp00zgtxs`, log `~/.cache/spellpaint-pm/int-content{,.ci,.walk}`): first run failed only on check-deps (fixed).
+     **Gate result (2026-12-12 ~19:20): GREEN.** `ci.sh` all green (check-deps ok, 382 headless + 33 wss + 3
+     join_e2e + 70 client tests), walk A–F 337/337, 0 layout findings, 0 console errors. **Next action:**
+     `git merge --no-ff int-content` into main (main has only Fable's tech §1 doc commit + PM docs since).
+  2. `int-music` in `../spellpaint-int2`: `ac2dc85` = main + Music-1 (no conflicts; workspace + wasm compile clean).
+     Merge after int-content, then **one full CI + walk A–F on the combined main**, then gitleaks + push.
+- **Merge queue after that (lead hands over finished branches; PM gates on the merged tree with the full `ci.sh`):**
+  SB-1+SB-2 combined commit (SB-2 `544bf0a3` is merging SB-1 `6c4b75e` + fixing 2 agent tests) → **SB-4** `152b267`
+  (data only, SIM 13) → Docs-Align `138f37c` (`rules-primer.md` is `include_str!`'d by harness: after SB-2) →
+  Items-1-codec `c98d133` → Replay-1-core `c33dc72` (swap its XXH3 to `xxhash-rust`; add `proto`/`net ->
+  xxhash-rust` to check-deps and ask Fable for tech §1) → SB-3 `25138866` (running) → **SB-5** `0f63e80` **only with a
+  SIM_VERSION bump** (it changes existing behaviour, e.g. sky cull; takes the next free number vs Lives-1). Q5-1 fix
+  unit is running under the lead. Then deploy, release tag if `sim_id`/PROTO changed (AGENTS rule 5).
+- **Lead-driven, arriving later:** **Audio-Polish** `7b1b8eff` (`../spellpaint-audio-polish`, branch `audio-polish` off live
+  `music1` `a5fcce7`): silences the synth `rain`/`cellar_wind` beds and legacy score under ACE tracks, instant menu-music
+  start on the first gesture, "ACE Music" (https://acemusic.ai) credit in README **and** the in-game Settings
+  (operator decision). Deploy it straight from its branch (same live base), then merge with `int-music`. **When merging
+  music1/audio-polish onto main (which has Nat-2): native builds start menu music at launch with no gesture gate**,
+  with `--no-audio`/`RUNEBREAK_NO_AUDIO` speaker safety intact (operator). **Q5-1** `95b78aa6` (`../spellpaint-q5-1`,
+  `q5-1-bot-migration` from main `3a88936`): relay bot-AI admin migration fix (`proto`/`net`/`relay` + `relay_e2e` test).
+  SFX rework is held for the Concierge's SFX research.
+- **Other open items:** Nat-0's GitHub dry run failed on Linux (macOS-arm cancelled): fix later. Flaky test
+  `relay_e2e` reconnect under load (backlog). Merged worktrees to remove after landing: `../spellpaint-music`,
+  `-int`, `-int2`, `-codec1`, `-prof1-pure`, `-sb1`, `-sb2`, `-items1`, `-docs-align`, `-replay1`, `-noita-runes`.
+- **Ownership:** PM drives merges/deploys and its own units; the lead drives the Neon fan-out (SB-1/2/3, Codec-1,
+  Prof-1-pure, Items-1, Docs-Align, Replay-1, Noita-Runes, Q5-1) and hands finished branches to the PM.
+- Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.

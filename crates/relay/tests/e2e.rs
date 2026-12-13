@@ -1083,6 +1083,300 @@ fn owner_cache_confirms_before_fly_replay_after_handoff() {
     );
 }
 
+/// Generates one deterministic `Cast` tick input without depending directly on `sim`.
+fn sample_cast_input() -> impl Fn() -> proto::Frames {
+    let mut g = Gen(1);
+    let cast = loop {
+        let inp = g.input();
+        if format!("{:?}", inp.act).starts_with("Some(Cast") {
+            break inp;
+        }
+    };
+    move || proto::Frames::encode(&[cast])
+}
+
+/// Steps all clients in `t`, driving human seats with `rng.input()` and driving bot seats with a
+/// real `Cast` input ONLY when `Session::owned_bots()` says that client owns the bot seat.
+fn step_with_dynamic_bots(t: &mut Table) {
+    let cast = sample_cast_input()().decode().next().unwrap();
+    let now = t.t0.elapsed().as_millis() as u64;
+    for c in &mut t.clients {
+        c.s.pump(now);
+        let owned_bots = c.s.owned_bots();
+        if let Some(ls) = c.s.lockstep_mut() {
+            let mut ev = Vec::new();
+            ls.advance(256, &mut ev);
+            if let Some(seat) = ls.local_turn() {
+                let is_bot = owned_bots.iter().any(|(s, _)| *s == seat);
+                let input = if is_bot { cast } else { c.rng.input() };
+                ls.push_local(input, &mut ev);
+                ls.advance(256, &mut ev);
+            }
+        }
+        c.s.flush();
+        c.events.extend(c.s.drain_events());
+    }
+    std::thread::sleep(Duration::from_millis(1));
+}
+
+fn until_dynamic_bots(t: &mut Table, secs: u64, what: &str, done: impl Fn(&Table) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while !done(t) {
+        if Instant::now() >= deadline {
+            let seen: Vec<_> = t
+                .clients
+                .iter()
+                .map(|c| {
+                    (
+                        c.s.state().clone(),
+                        c.s.is_admin(),
+                        c.s.owned_bots(),
+                        c.s.lockstep().map(|l| (l.turn(), l.outcome())),
+                        c.events.clone(),
+                    )
+                })
+                .collect();
+            panic!("timed out waiting for {what}: {seen:?}");
+        }
+        step_with_dynamic_bots(t);
+    }
+}
+
+/// Sets up a 3-seat Relay room (Host + Guest + Bot), starts the match, and returns
+/// `(host_idx, guest_idx, host_seat, bot_seat)`.
+fn start_three_seat_bot_match(
+    t: &mut Table,
+    addr: SocketAddr,
+    code: &str,
+    bot_kind: proto::BotKind,
+) -> (usize, usize, proto::SeatId, proto::SeatId) {
+    t.join(addr, code, "Ada", Role::Player);
+    t.join(addr, code, "Bo", Role::Player);
+    until_dynamic_bots(t, 10, "both humans seated", |t| {
+        t.all_in(&SessionState::Lobby)
+            && t.clients
+                .iter()
+                .all(|c| c.s.lobby().is_some_and(|l| l.seats.len() == 2))
+    });
+    let host_idx = t.admin();
+    let guest_idx = 1 - host_idx;
+    t.clients[host_idx]
+        .s
+        .lobby_op(LobbyOp::AddBot(bot_kind))
+        .unwrap();
+    until_dynamic_bots(t, 10, "bot added", |t| {
+        t.clients
+            .iter()
+            .all(|c| c.s.lobby().is_some_and(|l| l.seats.len() == 3))
+    });
+    t.clients[host_idx].s.set_level(vec![7; 4_096]).unwrap();
+    until_dynamic_bots(t, 10, "level acked", |t| {
+        t.clients[host_idx]
+            .s
+            .lobby()
+            .is_some_and(|l| l.seats.iter().all(|s| s.level_ack == proto::LevelAck::Ok))
+    });
+    for c in &mut t.clients {
+        c.s.lobby_op(LobbyOp::SetReady(true)).unwrap();
+    }
+    until_dynamic_bots(t, 10, "all ready", |t| {
+        t.clients[host_idx]
+            .s
+            .lobby()
+            .is_some_and(|l| l.seats.iter().all(|s| s.ready))
+    });
+    t.clients[host_idx].s.lobby_op(LobbyOp::Start).unwrap();
+    until_dynamic_bots(t, 10, "match started", |t| t.all_in(&SessionState::Playing));
+
+    let lobby = t.clients[host_idx].s.lobby().unwrap().clone();
+    let host_seat = lobby.admin;
+    let bot_seat = lobby
+        .seats
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.kind == proto::SeatKind::Bot(bot_kind))
+        .map(|(i, _)| proto::SeatId(i as u8))
+        .expect("bot seat");
+    (host_idx, guest_idx, host_seat, bot_seat)
+}
+
+/// Regression for Q5-1: in a 3-seat Relay room (Host + Guest + Bot), when the Host forfeits and
+/// leaves mid-match, the departing Host ends cleanly in ~1 RTT (no 10 s hang), Guest is promoted
+/// to admin and takes over bot driving, the Bot casts a real spell on its next turn (NOT a no-op
+/// or forfeit timeout), and the match finishes cleanly with zero desyncs or errors.
+#[test]
+fn host_forfeit_migrates_bots_to_guest_and_bot_casts_real_turn() {
+    let rt = runtime();
+    let relay = start(&rt, "m-q51-forfeit", Siblings::None);
+    let code = create_room(relay.addr);
+    let mut t = Table::new();
+    let (host_idx, guest_idx, host_seat, bot_seat) =
+        start_three_seat_bot_match(&mut t, relay.addr, &code, proto::BotKind::Easy);
+
+    assert!(t.clients[host_idx].s.is_admin());
+    assert!(t.clients[host_idx].s.drives_bots());
+    assert_eq!(
+        t.clients[host_idx].s.owned_bots(),
+        vec![(bot_seat, proto::BotKind::Easy)]
+    );
+    assert!(!t.clients[guest_idx].s.is_admin());
+    assert!(!t.clients[guest_idx].s.drives_bots());
+
+    // Play at least 1 turn so we are genuinely mid-match.
+    until_dynamic_bots(&mut t, 15, "turn >= 1", |t| {
+        t.clients[guest_idx]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.turn() >= 1)
+    });
+    let log_before = t.clients[guest_idx].s.lockstep().unwrap().log().len();
+
+    // Host forfeits and leaves cleanly.
+    let forfeit_at = Instant::now();
+    t.clients[host_idx].s.concede_and_leave(host_seat);
+    until_dynamic_bots(&mut t, 5, "host ended and guest promoted", |t| {
+        t.state(host_idx) == &SessionState::Ended
+            && t.clients[guest_idx].s.is_admin()
+            && t.clients[guest_idx].s.drives_bots()
+    });
+    assert!(
+        forfeit_at.elapsed() < Duration::from_secs(2),
+        "departing host hung for {:?}",
+        forfeit_at.elapsed()
+    );
+    assert_eq!(
+        t.clients[guest_idx].s.owned_bots(),
+        vec![(bot_seat, proto::BotKind::Easy)]
+    );
+    assert!(t.clients[guest_idx].s.has_conceded(host_seat));
+
+    // Remaining peer (Guest) drives both itself and the migrated Bot to match completion.
+    until_dynamic_bots(&mut t, 45, "guest finishes match with migrated bot", |t| {
+        t.clients[guest_idx]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.outcome().is_some())
+    });
+    until_dynamic_bots(&mut t, 10, "relay sees match over", |_| {
+        relay.rooms() == (1, 0)
+    });
+
+    let ls = t.clients[guest_idx].s.lockstep().unwrap();
+    assert_eq!(ls.desync(), None);
+    let post_forfeit_log = &ls.log()[log_before..];
+    let bot_cast_after_migration = post_forfeit_log.iter().any(|entry| {
+        matches!(
+            entry,
+            proto::LogEntry::Input { seat, frames, .. }
+                if *seat == bot_seat
+                    && frames
+                        .decode()
+                        .any(|inp| format!("{:?}", inp.act).starts_with("Some(Cast"))
+        )
+    });
+    assert!(
+        bot_cast_after_migration,
+        "migrated bot must cast a real spell after host leaves; log={post_forfeit_log:?}"
+    );
+    assert!(
+        !ls.log()
+            .contains(&proto::LogEntry::Ctl(proto::Ctl::Forfeit(bot_seat))),
+        "bot must not time out / forfeit after admin migration"
+    );
+    assert!(
+        !t.clients[guest_idx].events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Desync(_) | SessionEvent::Error(_) | SessionEvent::Failed(_)
+        )),
+        "unexpected guest errors: {:?}",
+        t.clients[guest_idx].events
+    );
+}
+
+/// Regression for Q5-1 (mid-turn handover): when the Host drops mid-turn while a Bot is currently
+/// active, Guest takes over bot ownership immediately and finishes that exact turn with a real
+/// cast (zero forfeit, zero desync).
+#[test]
+fn host_disconnect_mid_bot_turn_migrates_bot_to_guest() {
+    let rt = runtime();
+    let relay = start(&rt, "m-q51-midturn", Siblings::None);
+    let code = create_room(relay.addr);
+    let mut t = Table::new();
+    let (host_idx, guest_idx, _host_seat, bot_seat) =
+        start_three_seat_bot_match(&mut t, relay.addr, &code, proto::BotKind::Tactical);
+
+    // Step ONLY non-bot turns until the Bot's turn begins on Host (before Host pushes bot input).
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let bot_turn = loop {
+        assert!(Instant::now() < deadline, "bot never became active");
+        let now = t.t0.elapsed().as_millis() as u64;
+        for c in &mut t.clients {
+            c.s.pump(now);
+        }
+        if let Some(ls) = t.clients[host_idx].s.lockstep_mut() {
+            let mut ev = Vec::new();
+            ls.advance(256, &mut ev);
+            if ls.local_turn() == Some(bot_seat) {
+                break ls.turn();
+            }
+        }
+        for c in &mut t.clients {
+            if let Some(ls) = c.s.lockstep_mut() {
+                let mut ev = Vec::new();
+                ls.advance(256, &mut ev);
+                if let Some(seat) = ls.local_turn()
+                    && seat != bot_seat
+                {
+                    ls.push_local(c.rng.input(), &mut ev);
+                    ls.advance(256, &mut ev);
+                }
+            }
+            c.s.flush();
+            c.events.extend(c.s.drain_events());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+
+    // Host drops abruptly mid-bot-turn without sending any bot input or Concede.
+    t.clients[host_idx].s.leave();
+    until_dynamic_bots(&mut t, 5, "guest inherits active bot mid-turn", |t| {
+        t.clients[guest_idx].s.is_admin()
+            && t.clients[guest_idx].s.owned_bots() == vec![(bot_seat, proto::BotKind::Tactical)]
+    });
+
+    // Wait for that exact bot turn to finish with a real Cast from Guest.
+    until_dynamic_bots(&mut t, 15, "guest finishes migrated bot turn", |t| {
+        t.clients[guest_idx]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.turn() > bot_turn || l.outcome().is_some())
+    });
+
+    let ls = t.clients[guest_idx].s.lockstep().unwrap();
+    let cast_on_same_turn = ls.log().iter().any(|entry| {
+        matches!(
+            entry,
+            proto::LogEntry::Input { seat, turn, frames }
+                if *seat == bot_seat
+                    && *turn == bot_turn
+                    && frames
+                        .decode()
+                        .any(|inp| format!("{:?}", inp.act).starts_with("Some(Cast"))
+        )
+    });
+    assert!(
+        cast_on_same_turn,
+        "guest must cast for bot on the exact active turn {bot_turn}; log={:?}",
+        ls.log()
+    );
+    assert!(
+        !ls.log()
+            .contains(&proto::LogEntry::Ctl(proto::Ctl::Forfeit(bot_seat))),
+        "active bot must not forfeit on mid-turn host disconnect"
+    );
+    assert_eq!(ls.desync(), None);
+}
+
 /// Two players through an already-running relay (the deploy image under `docker run`; see
 /// `scripts/stage-deploy.sh --smoke`): create, join, level, ready, start, play to convergence.
 /// `RELAY_EXTERNAL=127.0.0.1:18480 cargo nextest run -p relay --run-ignored only external_relay`

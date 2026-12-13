@@ -497,7 +497,7 @@ impl RoomCore {
             Ok(msg) => self.handle(now, from, msg, fresh),
             Err(code) => {
                 let mut out = vec![Out::Send(from, ServerMsg::Error { code }), Out::Close(from)];
-                self.drop_conn(now, from, &mut out);
+                self.drop_conn(now, now, from, &mut out);
                 out
             }
         }
@@ -539,7 +539,7 @@ impl RoomCore {
                 self.input(from, seat, turn, frames, &mut out)
             }
             ClientMsg::TurnHash(th) => self.turn_hash(now, from, th, &mut out),
-            ClientMsg::Concede(seat) => self.concede(from, seat, &mut out),
+            ClientMsg::Concede(seat) => self.concede(now, from, seat, &mut out),
             ClientMsg::Ephemeral(bytes) => {
                 for c in &self.conns {
                     if c.id != from {
@@ -561,7 +561,10 @@ impl RoomCore {
     /// The transport of `conn` closed.
     pub fn closed(&mut self, now: u64, conn: ConnId) -> Vec<Out> {
         let mut out = Vec::new();
-        self.drop_conn(now, conn, &mut out);
+        self.drop_conn(now, now, conn, &mut out);
+        if matches!(self.phase, Phase::Playing(_)) {
+            self.check_quorum(now, &mut out);
+        }
         out
     }
 
@@ -578,7 +581,7 @@ impl RoomCore {
         for (id, last_heard) in silent {
             out.push(Out::Close(id));
             // The grace period counts from the last message, not from now.
-            self.drop_conn(last_heard, id, &mut out);
+            self.drop_conn(last_heard, now, id, &mut out);
         }
         if let Phase::Playing(_) = self.phase {
             // Two graces (tech §4.3, Fable mobile ruling §2):
@@ -599,6 +602,24 @@ impl RoomCore {
                         p.deadline = None;
                     }
                     self.append(LogEntry::Ctl(Ctl::SeatLeft(seat)), &mut out);
+                }
+            }
+            // If the relay admin left while no other human was connected and another human later
+            // returned, promote them once the admin's leave grace expires so built-in bots keep a
+            // live driver rather than forfeiting.
+            if self.cfg.kind == RoomKind::Relay {
+                let admin_gone = self.seats.get(usize::from(self.admin.0)).is_some_and(|s| {
+                    s.out
+                        || (s.s.owner.is_none()
+                            && s.gone_since
+                                .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leave_grace_ms))
+                });
+                if admin_gone {
+                    let before = self.admin_conn();
+                    if self.migrate_admin(Some(now)) {
+                        self.claims_to_new_admin(before, &mut out);
+                        self.broadcast_lobby(&mut out);
+                    }
                 }
             }
             // 2. An ownerless active seat gone >= `leave_grace_ms` forfeits its turn (a seat
@@ -842,51 +863,81 @@ impl RoomCore {
     }
 
     /// Forgets a connection: its seats lose their owner (and later leave the match).
-    fn drop_conn(&mut self, now: u64, id: ConnId, out: &mut Vec<Out>) {
+    fn drop_conn(&mut self, gone_at: u64, now: u64, id: ConnId, out: &mut Vec<Out>) {
         let Some(i) = self.conn_index(id) else { return };
         self.conns.remove(i);
         for s in &mut self.seats {
             if s.s.owner == Some(id) {
                 s.s.owner = None;
-                s.gone_since = Some(now);
+                s.gone_since = Some(gone_at);
             }
         }
         if self.cfg.kind == RoomKind::Relay {
             let before = self.admin_conn();
-            self.migrate_admin();
+            self.migrate_admin(Some(now));
             self.claims_to_new_admin(before, out);
         }
         self.broadcast_lobby(out);
     }
 
-    /// Relay rooms: if the admin seat has no owner, the lowest owned human seat becomes admin,
-    /// and bot seats move to the new admin's connection.
-    fn migrate_admin(&mut self) {
-        let admin_owned = self
-            .seats
-            .get(usize::from(self.admin.0))
-            .is_some_and(|s| s.s.owner.is_some());
-        if admin_owned {
-            return;
+    /// Relay rooms: if the admin seat has no owner or is out of the match, the lowest-indexed
+    /// connected human seat (preferring one still in play) becomes admin, and built-in bot seats
+    /// (`Easy` / `Tactical`) move to the new admin's connection. Returns `true` if `admin` or any
+    /// bot seat's owner changed.
+    fn migrate_admin(&mut self, deadline_now: Option<u64>) -> bool {
+        let cur_admin = self.seats.get(usize::from(self.admin.0));
+        let cur_owner = cur_admin.and_then(|s| s.s.owner);
+        let cur_out = cur_admin.is_some_and(|s| s.out);
+        if cur_owner.is_some() && !cur_out {
+            return false;
         }
-        let Some(i) = self
+        let next = self
             .seats
             .iter()
-            .position(|s| s.s.owner.is_some() && s.s.kind == SeatKind::Human)
-        else {
-            return;
+            .position(|s| s.s.owner.is_some() && !s.out && s.s.kind == SeatKind::Human)
+            .or_else(|| {
+                self.seats.iter().position(|s| {
+                    s.s.owner.is_some() && s.s.owner != cur_owner && s.s.kind == SeatKind::Human
+                })
+            });
+        let Some(i) = next else {
+            return false;
         };
-        self.admin = SeatId(i as u8); // < MAX_SEATS
+        let new_admin = SeatId(i as u8); // < MAX_SEATS
         let (owner, token) = (self.seats[i].s.owner, self.seats[i].token.clone());
-        for s in &mut self.seats {
+        let mut changed = self.admin != new_admin;
+        self.admin = new_admin;
+        let active_seat = match &self.phase {
+            Phase::Playing(p) if !p.forfeited => Some(p.active),
+            _ => None,
+        };
+        let mut active_migrated = false;
+        for (idx, s) in self.seats.iter_mut().enumerate() {
+            let owned_by_old_or_none =
+                s.s.owner.is_none() || (cur_owner.is_some() && s.s.owner == cur_owner);
             if matches!(s.s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical))
-                && s.s.owner.is_none()
+                && owned_by_old_or_none
+                && s.s.owner != owner
             {
                 s.s.owner = owner;
                 s.token = token.clone();
                 s.gone_since = None;
+                changed = true;
+                if active_seat == Some(SeatId(idx as u8)) {
+                    active_migrated = true;
+                }
             }
         }
+        if active_migrated
+            && let Some(now) = deadline_now
+            && let Some(seat) = active_seat
+            && let Some(fresh_deadline) = self.turn_deadline(now, seat)
+            && let Phase::Playing(p) = &mut self.phase
+            && let Some(cur) = p.deadline
+        {
+            p.deadline = Some(cur.max(fresh_deadline));
+        }
+        changed
     }
 
     /// Keeps `admin` pointing at a seat.
@@ -1338,7 +1389,7 @@ impl RoomCore {
         self.append(LogEntry::Input { seat, turn, frames }, out);
     }
 
-    fn concede(&mut self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
+    fn concede(&mut self, now: u64, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
         if !self.owns(from, seat) {
             return err(out, from, ErrorCode::NotAdmin);
         }
@@ -1352,8 +1403,17 @@ impl RoomCore {
         s.out = true;
         if p.active == seat {
             p.forfeited = true;
+            p.deadline = None;
         }
         self.append(LogEntry::Ctl(Ctl::Concede(seat)), out);
+        if self.cfg.kind == RoomKind::Relay && seat == self.admin {
+            let before = self.admin_conn();
+            if self.migrate_admin(Some(now)) {
+                self.claims_to_new_admin(before, out);
+                self.broadcast_lobby(out);
+            }
+        }
+        self.check_quorum(now, out);
     }
 
     fn turn_hash(&mut self, now: u64, from: ConnId, th: TurnHash, out: &mut Vec<Out>) {
@@ -1611,3 +1671,231 @@ struct HandoffBody {
 
 #[cfg(test)]
 const _: () = assert!(BLOB_CHUNK + 64 < crate::MAX_BLOB_MSG as usize);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Frames;
+    use sim::{Act, TickInput};
+
+    fn relay_room() -> RoomCore {
+        RoomCore::new(RoomConfig::new(RoomCode("Q51TST".into()), RoomKind::Relay))
+    }
+
+    fn hello_player(name: &str) -> ClientMsg {
+        ClientMsg::Hello {
+            proto: PROTO_VERSION,
+            sim_id: 42,
+            room: RoomCode("Q51TST".into()),
+            token: None,
+            name: name.into(),
+            role: Role::Player,
+            resume_seq: None,
+        }
+    }
+
+    fn start_three_seat_match(bot_kind: BotKind) -> (RoomCore, ConnId, ConnId) {
+        let mut room = relay_room();
+        let host = ConnId(1);
+        let guest = ConnId(2);
+        let level = BlobHash(0xBEEF);
+        let _ = room.handle(0, host, hello_player("Host"), [1; 16]);
+        let _ = room.handle(10, guest, hello_player("Guest"), [2; 16]);
+        let _ = room.handle(
+            20,
+            host,
+            ClientMsg::Lobby(LobbyOp::AddBot(bot_kind)),
+            [3; 16],
+        );
+        let _ = room.handle(
+            30,
+            host,
+            ClientMsg::Lobby(LobbyOp::SetLevel(level)),
+            [4; 16],
+        );
+        let _ = room.handle(40, host, ClientMsg::Lobby(LobbyOp::BlobOk(level)), [5; 16]);
+        let _ = room.handle(50, guest, ClientMsg::Lobby(LobbyOp::BlobOk(level)), [6; 16]);
+        let _ = room.handle(60, host, ClientMsg::Lobby(LobbyOp::SetReady(true)), [7; 16]);
+        let _ = room.handle(
+            70,
+            guest,
+            ClientMsg::Lobby(LobbyOp::SetReady(true)),
+            [8; 16],
+        );
+        let _ = room.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [9; 16]);
+        assert!(matches!(room.phase(), RoomPhase::Playing { turn: 0, .. }));
+        (room, host, guest)
+    }
+
+    fn cast_frames() -> Frames {
+        Frames::encode(&[TickInput {
+            buttons: 0,
+            aim: 4096,
+            act: Some(Act::Cast { slot: 0, power: 80 }),
+        }])
+    }
+
+    #[test]
+    fn host_concede_mid_match_promotes_guest_and_accepts_guest_bot_inputs() {
+        let (mut room, host, guest) = start_three_seat_match(BotKind::Easy);
+        let bot = SeatId(2);
+        assert_eq!(room.lobby().admin, SeatId(0));
+        assert_eq!(room.lobby().seats[2].owner, Some(host));
+
+        // Host forfeits mid-match: RoomCore logs Concede, promotes Guest to admin, moves Easy Bot
+        // to Guest, and broadcasts LobbyState immediately.
+        let outs = room.handle(200, host, ClientMsg::Concede(SeatId(0)), [10; 16]);
+        assert!(room.log().contains(&LogEntry::Ctl(Ctl::Concede(SeatId(0)))));
+        let lobby = room.lobby();
+        assert_eq!(lobby.admin, SeatId(1));
+        assert_eq!(lobby.seats[2].owner, Some(guest));
+        assert!(outs.iter().any(|o| matches!(
+            o,
+            Out::Send(c, ServerMsg::LobbyState(l))
+                if *c == guest && l.admin == SeatId(1) && l.seats[2].owner == Some(guest)
+        )));
+
+        // Advance to Turn 1 with Bot (seat 2) active via Guest's sole remaining voter hash.
+        let th = TurnHash {
+            turn: 0,
+            tick: 100,
+            hash: 0xABCD,
+            next_seat: Some(bot),
+        };
+        let _ = room.handle(250, guest, ClientMsg::TurnHash(th), [11; 16]);
+        assert_eq!(
+            room.phase(),
+            RoomPhase::Playing {
+                turn: 1,
+                active: bot,
+            }
+        );
+
+        // Stale bot inputs from the departed Host are rejected.
+        let before = room.log().len();
+        let _ = room.handle(
+            300,
+            host,
+            ClientMsg::Input {
+                seat: bot,
+                turn: 1,
+                frames: cast_frames(),
+            },
+            [12; 16],
+        );
+        assert_eq!(room.log().len(), before);
+
+        // Bot inputs from the newly promoted admin (Guest) are accepted and logged.
+        let _ = room.handle(
+            310,
+            guest,
+            ClientMsg::Input {
+                seat: bot,
+                turn: 1,
+                frames: cast_frames(),
+            },
+            [13; 16],
+        );
+        assert_eq!(room.log().len(), before + 1);
+        assert!(matches!(
+            room.log().last(),
+            Some(LogEntry::Input {
+                seat,
+                turn: 1,
+                ..
+            }) if *seat == bot
+        ));
+    }
+
+    #[test]
+    fn host_disconnect_mid_bot_turn_migrates_bot_and_preserves_turn() {
+        let (mut room, host, guest) = start_three_seat_match(BotKind::Tactical);
+        let bot = SeatId(2);
+
+        // Reach Turn 1 where Tactical Bot is active.
+        let th = TurnHash {
+            turn: 0,
+            tick: 80,
+            hash: 0x1234,
+            next_seat: Some(bot),
+        };
+        let _ = room.handle(200, host, ClientMsg::TurnHash(th), [10; 16]);
+        let _ = room.handle(210, guest, ClientMsg::TurnHash(th), [11; 16]);
+        assert_eq!(
+            room.phase(),
+            RoomPhase::Playing {
+                turn: 1,
+                active: bot,
+            }
+        );
+        let old_deadline = room.deadline();
+
+        // Host disconnects mid-bot-turn at t = 15_000.
+        let outs = room.closed(15_000, host);
+        let lobby = room.lobby();
+        assert_eq!(lobby.admin, SeatId(1));
+        assert_eq!(lobby.seats[2].owner, Some(guest));
+        assert!(outs.iter().any(|o| matches!(
+            o,
+            Out::Send(c, ServerMsg::LobbyState(l))
+                if *c == guest && l.admin == SeatId(1) && l.seats[2].owner == Some(guest)
+        )));
+        // Deadline is extended (not forfeited) so Guest has full think budget to finish the turn.
+        if let (Some(old), Some(new)) = (old_deadline, room.deadline()) {
+            assert!(new >= old);
+        }
+
+        // Guest immediately submits a Cast for the bot on Turn 1; RoomCore accepts it.
+        let before = room.log().len();
+        let _ = room.handle(
+            15_100,
+            guest,
+            ClientMsg::Input {
+                seat: bot,
+                turn: 1,
+                frames: cast_frames(),
+            },
+            [12; 16],
+        );
+        assert_eq!(room.log().len(), before + 1);
+    }
+
+    #[test]
+    fn admin_migration_prefers_active_human_over_conceded_human() {
+        let mut room = relay_room();
+        let host = ConnId(1);
+        let g1 = ConnId(2);
+        let g2 = ConnId(3);
+        let level = BlobHash(0xCAFE);
+        let _ = room.handle(0, host, hello_player("Host"), [1; 16]);
+        let _ = room.handle(10, g1, hello_player("Guest1"), [2; 16]);
+        let _ = room.handle(20, g2, hello_player("Guest2"), [3; 16]);
+        let _ = room.handle(
+            30,
+            host,
+            ClientMsg::Lobby(LobbyOp::AddBot(BotKind::Easy)),
+            [4; 16],
+        );
+        let _ = room.handle(
+            40,
+            host,
+            ClientMsg::Lobby(LobbyOp::SetLevel(level)),
+            [5; 16],
+        );
+        for c in [host, g1, g2] {
+            let _ = room.handle(50, c, ClientMsg::Lobby(LobbyOp::BlobOk(level)), [6; 16]);
+            let _ = room.handle(60, c, ClientMsg::Lobby(LobbyOp::SetReady(true)), [7; 16]);
+        }
+        let _ = room.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [8; 16]);
+
+        // Guest1 (seat 1) concedes first; Host still owns admin + bot.
+        let _ = room.handle(200, g1, ClientMsg::Concede(SeatId(1)), [9; 16]);
+        assert_eq!(room.lobby().admin, SeatId(0));
+
+        // Now Host concedes: Guest2 (seat 2, still active) is promoted over conceded Guest1.
+        let _ = room.handle(300, host, ClientMsg::Concede(SeatId(0)), [10; 16]);
+        let lobby = room.lobby();
+        assert_eq!(lobby.admin, SeatId(2));
+        assert_eq!(lobby.seats[3].owner, Some(g2));
+    }
+}
