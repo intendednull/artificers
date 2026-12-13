@@ -1,6 +1,6 @@
 # SB-3 Handoff: 5+2 UI & Client, Pass B Runebreak Rename, Runic Artifice Theme & Keys-0
 
-**Branch:** `sb3-ui-client` (branched from `sb0-contract`, merged `main` at `1dd9e82` including `SB-0`, P0 `sprite_fix.rs` + `Mesh2d` blit, `QA-Driver`, `Nat-0`, `Nat-2`, `Codec-1`, `Prof-1-pure`, `Music-1`, `Q5-1`)
+**Branch:** `sb3-ui-client` (branched from `sb0-contract`, merged `main` through `6ed2f34` including `SB-0`, P0 `sprite_fix.rs` + `Mesh2d` blit, `QA-Driver`, `Nat-0`, `Nat-2`, `Codec-1`, `Prof-1-pure`, `Music-1`, `Q5-1`, `Items-1-codec`, and `Replay-1-core`)
 **Status:** Complete & verified post-merge (full `scripts/ci.sh` including all crates, `p2p-proof.sh`, and `INV-2`, plus Desktop `1280×720` Suites A–F + real + Music-1, and Mobile `844×390` & `800×360` Suite G + real multi-touch checks).
 
 ## 1. Delivered Scope
@@ -35,7 +35,7 @@
 
 ## 2. File Ownership & Parallel Merge Notes
 - **Untouched (strict ownership respected):** `crates/sim/**`, `crates/agent/**`, `crates/harness/**`, `content/{modules,blasts,spellbooks/*}.ron`, `crates/content/**`, `web/audio.js`, `crates/client/src/audio.*`, `crates/relay/**`, `crates/client/src/sprites.rs`, `crates/client/src/world_render.rs`, `crates/client/src/sprite_fix.rs`, `Cargo.toml`, `Cargo.lock`.
-- **Clean `main` merge (`1dd9e82`):** Preserved P0 `sprite_fix.rs` and `Mesh2d` default blit untouched, kept `?debug=gpu` early capture and `<link data-trunk rel="copy-dir" href="music" />` alongside Pass B `#runebreak*`/`__runebreak_*` ids, updated `crates/client/src/ui_view/mod.rs` and `scripts/ui-walk.mjs` Workshop music screen check to `"screen.spellcraft"`, synced `scripts/qa-seat.mjs` and `scripts/p2p-proof.mjs` to Pass B ids (`__runebreak_ui`, `#runebreak`, `rbp1-invite-`/`rbp1-answer-`), and retained `noir.void: "#090A0F"` in `content/theme.ron` + `arc_color: "#E4C07A"` in `content/render.ron`/`crates/client/src/juice.rs` so `crates/content/src/tests.rs` passes without editing `crates/content/**`.
+- **Clean `main` merges (`1dd9e82` & `6ed2f34`):** Preserved P0 `sprite_fix.rs` and `Mesh2d` default blit untouched, kept `?debug=gpu` early capture and `<link data-trunk rel="copy-dir" href="music" />` alongside Pass B `#runebreak*`/`__runebreak_*` ids, updated `crates/client/src/ui_view/mod.rs` and `scripts/ui-walk.mjs` Workshop music screen check to `"screen.spellcraft"`, synced `scripts/qa-seat.mjs` and `scripts/p2p-proof.mjs` to Pass B ids (`__runebreak_ui`, `#runebreak`, `rbp1-invite-`/`rbp1-answer-`), retained `noir.void: "#090A0F"` in `content/theme.ron` + `arc_color: "#E4C07A"` in `content/render.ron`/`crates/client/src/juice.rs` so `crates/content/src/tests.rs` passes without editing `crates/content/**`, and cleanly fast-merged `6ed2f34` (`Items-1-codec` + `Replay-1-core`, zero conflicts).
 - `LocalInput::wand` Rust field name was intentionally retained in `crates/client/src/input.rs` so `sprites.rs` compiles untouched.
 - `scripts/ui-walk.mjs` reads `(obs?.artificers ?? obs?.wizards)` so it remains compatible both before and after SB-2 renames the observation JSON field.
 - `crates/client/src/audio.js` (`__brimstroke_audio`) was left untouched for Music-1.
