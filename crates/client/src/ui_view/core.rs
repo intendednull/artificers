@@ -34,11 +34,12 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         .map_or(sim::BlobHash(0), |(_, d)| sim::BlobHash::of(&d.to_bytes()));
     let mut rooms = ClientRooms::new(mode, level);
     rooms.stub.relay_up = relay_up;
+    let sim = ClientSim::new(mode);
     let mut s = HeadlessShell {
         model: ui::UiModel::new(cat, 1234),
         rooms,
         storage,
-        sim: ClientSim::default(),
+        sim,
         effects: Vec::new(),
         clipboard: None,
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
@@ -332,6 +333,8 @@ impl Core {
         // A local match holds still while the pause menu (or a modal over it) is open.
         let paused = !self.shell.model.view().open_modals.is_empty();
         crate::play::with_net(|n| n.paused = paused);
+        self.shell.sim.modal_paused = paused;
+        self.shell.sim.is_mobile = self.shell.model.layout() == ui::LayoutMode::CompactTouch;
         self.shell.tick(dt_ms);
         self.flush_effects();
         self.observe();
@@ -354,6 +357,7 @@ impl Core {
 
     fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
         let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
+        crate::replay::close_active();
         self.shell.rooms.leave();
         self.mode = mode;
         self.shell = new_shell(mode, !relay_down);

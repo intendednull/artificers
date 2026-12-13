@@ -15,6 +15,7 @@ mod canvas;
 mod forge;
 mod hud;
 mod lobby;
+mod replay;
 mod wardrobe;
 
 use std::collections::BTreeMap;
@@ -32,6 +33,10 @@ pub use canvas::{CanvasState, CanvasTool};
 pub use forge::ForgeState;
 pub use hud::HudState;
 pub use lobby::RoomState;
+pub use replay::{
+    MAX_CAST_LOG_ENTRIES, ReplayState, format_cast_log_panel, format_tick_mmss,
+    parse_timeline_target, push_bounded_cast_log, timeline_bucket_label,
+};
 pub use wardrobe::WardrobeState;
 
 /// Storage keys (tech §10.1 persistence).
@@ -64,6 +69,7 @@ pub enum Screen {
     WorldCanvas,
     PixelWardrobe,
     Match { sandbox: bool },
+    Replay,
 }
 
 impl Screen {
@@ -75,6 +81,7 @@ impl Screen {
             Screen::WorldCanvas => ids::SCREEN_WORLD_CANVAS,
             Screen::PixelWardrobe => ids::SCREEN_PIXEL_WARDROBE,
             Screen::Match { .. } => ids::SCREEN_MATCH_HUD,
+            Screen::Replay => ids::SCREEN_REPLAY,
         }
     }
 }
@@ -149,6 +156,7 @@ pub enum DocKind {
     Spellbook,
     Level,
     Skin,
+    Replay,
 }
 
 /// The last clipboard operation requested, so `UiAction::ClipboardFailed` gives honest feedback.
@@ -187,6 +195,7 @@ pub struct UiModel {
     canvas: CanvasState,
     wardrobe: WardrobeState,
     hud: HudState,
+    replay: ReplayState,
     /// Text of `readout.share.code` while `modal.share_code` is open.
     share: String,
     /// `modal.import_code`: the document kind and the pasted text.
@@ -239,6 +248,7 @@ impl UiModel {
             canvas: CanvasState::new(),
             wardrobe: WardrobeState::new(skin.clone()),
             hud: HudState::default(),
+            replay: ReplayState::default(),
             share: String::new(),
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
@@ -345,6 +355,9 @@ impl UiModel {
         if self.hud.active {
             out.push("running match".into());
         }
+        if self.replay.active {
+            out.push("active replay viewer".into());
+        }
         if self.canvas.physics {
             out.push("World Canvas physics running".into());
         }
@@ -389,6 +402,7 @@ impl UiModel {
                 .or_else(|| self.forge_options(id))
                 .or_else(|| self.canvas_options(id))
                 .or_else(|| self.hud_options(id))
+                .or_else(|| self.replay_options(id))
                 .unwrap_or_default(),
         }
     }
@@ -502,7 +516,22 @@ impl UiModel {
                 self.hud_facts_updated();
                 Vec::new()
             }
-            UiAction::MatchOver(facts) => self.match_over(*facts),
+            UiAction::MatchOver(facts) => {
+                self.replay_on_match_over(&facts);
+                self.match_over(*facts)
+            }
+            UiAction::ReplayFacts(facts) => {
+                self.replay_facts_updated(*facts);
+                Vec::new()
+            }
+            UiAction::ReplayExported(code) => {
+                self.replay_exported(code);
+                Vec::new()
+            }
+            UiAction::ReplayImportFailed(msg) => {
+                self.replay_import_failed(msg);
+                Vec::new()
+            }
             UiAction::CanvasReadout { id, value } => {
                 if id == ids::CANVAS_CRAFT_TESTBOX.id() {
                     self.forge.testbox_readout = Some(value);
@@ -514,6 +543,12 @@ impl UiModel {
                 Vec::new()
             }
         };
+        // Clear previous match's Cast Log when a fresh match starts (§2).
+        if matches!(self.screen, Screen::Match { .. })
+            && !matches!(screen_before, Screen::Match { .. })
+        {
+            self.replay_on_match_start();
+        }
         // Holds release on screen change, modal open, layout change, Joystick mode, or when the pad is disabled.
         if self.screen != screen_before
             || self.layout != crate::LayoutMode::CompactTouch
@@ -634,6 +669,7 @@ impl UiModel {
                         DocKind::Spellbook => ids::ERR_IMPORT_INVALID_SPELLBOOK,
                         DocKind::Level => ids::ERR_CANVAS_IMPORT_FAILED,
                         DocKind::Skin => ids::ERR_WARDROBE_IMPORT_FAILED,
+                        DocKind::Replay => ids::ERR_IMPORT_INVALID_REPLAY,
                     };
                     self.reject(err, PASTE_ERR);
                 }
@@ -670,6 +706,11 @@ impl UiModel {
             self.canvas.physics = false;
             out.push(UiEffect::LevelPhysics { running: false });
         }
+        if self.replay.active {
+            self.replay.active = false;
+            self.replay.facts = crate::ReplayFacts::default();
+            out.push(UiEffect::Replay(crate::ReplayOp::Exit));
+        }
         self.modals.clear();
         self.errs.clear();
         self.capturing = None;
@@ -705,7 +746,13 @@ impl UiModel {
             Some(Modal::LobbyCreate | Modal::LobbyJoin | Modal::P2pHost | Modal::P2pJoin) => {
                 return self.lobby_modal_click(id);
             }
-            Some(Modal::Pause | Modal::ConfirmForfeit | Modal::PostMatch) => {
+            Some(Modal::Pause | Modal::ConfirmForfeit) => {
+                return self.hud_modal_click(id);
+            }
+            Some(Modal::PostMatch) => {
+                if let Some(eff) = self.post_match_replay_click(id) {
+                    return eff;
+                }
                 return self.hud_modal_click(id);
             }
             None => {}
@@ -717,6 +764,7 @@ impl UiModel {
             Screen::WorldCanvas => self.canvas_click(id),
             Screen::PixelWardrobe => self.wardrobe_click(id),
             Screen::Match { .. } => self.hud_click(id),
+            Screen::Replay => self.replay_click(id),
         }
     }
 
@@ -755,6 +803,10 @@ impl UiModel {
             "btn.title.sandbox" => self.start_sandbox(),
             "btn.title.settings" => {
                 self.open(Modal::Settings);
+                Vec::new()
+            }
+            "btn.title.replay_import" => {
+                self.open_import(DocKind::Replay);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -819,6 +871,7 @@ impl UiModel {
                 return self.canvas_select(id, option);
             }
             "select.sandbox.paint_mat" => return self.sandbox_select(option),
+            "slider.replay.timeline" => return self.replay_select(id, option),
             _ => return Vec::new(),
         }
         let mut out = vec![UiEffect::ApplySettings];
@@ -864,6 +917,7 @@ impl UiModel {
                         Screen::WorldCanvas => ids::BTN_CANVAS_EXIT,
                         Screen::PixelWardrobe => ids::BTN_WARDROBE_SAVE_BACK,
                         Screen::Match { .. } => ids::BTN_HUD_PAUSE,
+                        Screen::Replay => ids::BTN_REPLAY_EXIT,
                     },
                 }
                 .id(),
@@ -897,6 +951,7 @@ impl UiModel {
             Screen::WorldCanvas => self.canvas_key(key),
             Screen::PixelWardrobe => None,
             Screen::Match { .. } => self.hud_key(key),
+            Screen::Replay => self.replay_key(key),
         }
     }
 
@@ -1172,6 +1227,17 @@ impl UiModel {
             }
             "btn.import.confirm" => {
                 let text = self.import.1.clone();
+                if self.import.0 == DocKind::Replay {
+                    if text.trim().is_empty() {
+                        self.clear_import_errs();
+                        self.reject(
+                            ids::ERR_IMPORT_INVALID_REPLAY,
+                            "Paste a replay code (rbrp1.…) to watch",
+                        );
+                        return Vec::new();
+                    }
+                    return vec![UiEffect::Replay(crate::ReplayOp::ImportCode(text))];
+                }
                 let res: Result<(), (FixedId, &'static str)> = match self.import.0 {
                     DocKind::Spellbook => self.forge_import(&text).map_err(|e| match e {
                         docs::BookCodeError::OldFormat => (
@@ -1191,6 +1257,7 @@ impl UiModel {
                         ids::ERR_WARDROBE_IMPORT_FAILED,
                         "Not a valid skin code (corrupt payload)",
                     )),
+                    DocKind::Replay => unreachable!(),
                 };
                 match res {
                     Ok(()) => {
@@ -1273,6 +1340,7 @@ impl UiModel {
                 Screen::WorldCanvas => self.view_canvas(&mut v),
                 Screen::PixelWardrobe => self.view_wardrobe(&mut v),
                 Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
+                Screen::Replay => self.view_replay(&mut v),
             },
             Some(&m) => {
                 let mut modal_node = UiNode::new(Role::Modal, modal_label(m));
@@ -1284,8 +1352,10 @@ impl UiModel {
                     Modal::LobbyCreate | Modal::LobbyJoin | Modal::P2pHost | Modal::P2pJoin => {
                         self.view_lobby_modal(&mut v, m)
                     }
-                    Modal::Pause | Modal::ConfirmForfeit | Modal::PostMatch => {
-                        self.view_hud_modal(&mut v, m)
+                    Modal::Pause | Modal::ConfirmForfeit => self.view_hud_modal(&mut v, m),
+                    Modal::PostMatch => {
+                        self.view_hud_modal(&mut v, m);
+                        self.view_post_match_replay(&mut v);
                     }
                     Modal::Settings => self.view_settings(&mut v),
                     Modal::ShareCode => self.view_share(&mut v),
@@ -1386,6 +1456,7 @@ impl UiModel {
             (ids::BTN_TITLE_WORLD_CANVAS, "World Canvas"),
             (ids::BTN_TITLE_WARDROBE, "Pixel Wardrobe"),
             (ids::BTN_TITLE_SANDBOX, "Trial Lab"),
+            (ids::BTN_TITLE_REPLAY_IMPORT, "Import Replay"),
             (ids::BTN_TITLE_SETTINGS, "Settings"),
         ] {
             v.put(id, UiNode::new(Role::Button, label));
@@ -1593,6 +1664,7 @@ fn screen_label(s: Screen) -> &'static str {
         Screen::PixelWardrobe => "Pixel Wardrobe",
         Screen::Match { sandbox: true } => "Trial Lab",
         Screen::Match { sandbox: false } => "Match",
+        Screen::Replay => "Replay Viewer",
     }
 }
 

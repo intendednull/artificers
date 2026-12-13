@@ -15,6 +15,7 @@ pub mod core;
 pub mod input;
 pub mod joystick;
 pub mod layout;
+pub mod replay;
 pub mod theme;
 pub mod tooltip;
 pub mod view;
@@ -374,7 +375,7 @@ fn audio_out(
         if last_screen.as_ref() != Some(&snap_screen) {
             // Menu / crafting music outside a match; the match start cue comes from the game plugin.
             match snap_screen.as_str() {
-                "screen.match_hud" => {}
+                "screen.match_hud" | "screen.replay" => {}
                 "screen.spellcraft" | "screen.world_canvas" | "screen.pixel_wardrobe" => {
                     cues.write(crate::audio::AudioCue(Cue::Crafting));
                 }

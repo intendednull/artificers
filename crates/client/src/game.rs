@@ -322,6 +322,31 @@ fn follow_match(
     source: &mut WorldSource,
     cues: &mut MessageWriter<crate::audio::AudioCue>,
 ) -> bool {
+    if let Some(records) = crate::replay::with_active_world(|generation, sim, books, records| {
+        match source {
+            WorldSource::Match(v) if v.generation == generation => v.sync(sim, None),
+            _ => {
+                *source = WorldSource::Match(Box::new(crate::scene::MatchView::new(
+                    generation,
+                    sim,
+                    books.to_vec(),
+                    None,
+                )));
+                cues.write(crate::audio::AudioCue(audio::Cue::MatchStarted {
+                    local_team: None,
+                    retreat_ticks: sim::PhaseTicks::default().retreat,
+                }));
+            }
+        }
+        records
+    }) {
+        clock.ticks_last_frame = records.len() as u32;
+        for (stats, events) in records {
+            clock.frame_events.extend_from_slice(&events);
+            clock.frame_ticks.push((stats, events));
+        }
+        return true;
+    }
     let live = crate::play::with_net(|n| {
         let generation = n.generation;
         let records = std::mem::take(&mut n.records);

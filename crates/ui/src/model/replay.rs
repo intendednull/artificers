@@ -1,0 +1,611 @@
+//! Replay Viewer UI model, transport controls, timeline scrubbing & Cast Log (`Replay-2`,
+//! `docs/handoff/replays-and-inspect-spec.md` §2, §6–§7, §10).
+//!
+//! Pure data and transitions only: no Bevy, no I/O, no wall clocks. The shell (`ClientSim` in
+//! `crates/client/src/replay.rs` or `ScriptedSim` in `crates/ui/src/shell.rs`) drives the
+//! deterministic [`proto::replay_player::ReplayPlayer`] and feeds [`ReplayFacts`] back via
+//! [`UiAction::ReplayFacts`].
+
+use crate::ids::{self, QaId};
+use crate::{
+    CastLogEntry, CastLogFilter, PostMatchFacts, ReplayFacts, ReplayOp, Role, UiEffect, UiNode,
+};
+
+use super::{Modal, NodeExt, Screen, UiModel, View};
+
+/// §2 hard cap on stored Cast Log lines: oldest ordinary lines are dropped first; highlights
+/// (knockouts, Ultimates, 3+ explosion chains) are always preserved up to the cap.
+pub const MAX_CAST_LOG_ENTRIES: usize = 4_096;
+
+/// Timeline slider percentage steps (`0%`, `10%`, …, `100%`).
+const TIMELINE_STEPS: [&str; 11] = [
+    "0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%",
+];
+
+/// Replay viewer and Post-Match Cast Log state stored on [`UiModel`].
+#[derive(Clone, Debug)]
+pub struct ReplayState {
+    /// Currently inside the Replay Viewer (`Screen::Replay`).
+    pub active: bool,
+    /// Whether the shell holds a recorded match replay available for Watch / Export.
+    pub has_latest_replay: bool,
+    /// Cast Log recorded during the most recent match (survives into `Modal::PostMatch`; cleared
+    /// when a new match starts, §2).
+    pub post_cast_log: Vec<CastLogEntry>,
+    /// Live playback facts pushed by the replay player.
+    pub facts: ReplayFacts,
+    /// Whether the non-modal Cast Log overlay is open in `Screen::Replay`.
+    pub show_cast_log: bool,
+    /// Active Cast Log filter (`All | Highlights | Me`, §2).
+    pub log_filter: CastLogFilter,
+}
+
+impl Default for ReplayState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            has_latest_replay: false,
+            post_cast_log: Vec::new(),
+            facts: ReplayFacts::default(),
+            show_cast_log: true,
+            log_filter: CastLogFilter::All,
+        }
+    }
+}
+
+/// Appends `entry` into a §2 bounded Cast Log (`<= 4_096` lines). When full, drops the oldest
+/// non-highlight entry so highlights (knockouts, Ultimates, 3+ chains) are preserved.
+pub fn push_bounded_cast_log(entries: &mut Vec<CastLogEntry>, entry: CastLogEntry) {
+    if entries.len() >= MAX_CAST_LOG_ENTRIES {
+        if let Some(idx) = entries.iter().position(|e| !e.is_highlight()) {
+            entries.remove(idx);
+        } else if entry.is_highlight() {
+            // All 4,096 slots are already highlights; drop the oldest to keep bounded memory.
+            entries.remove(0);
+        } else {
+            return;
+        }
+    }
+    entries.push(entry);
+}
+
+/// Formats `tick` at 60 Hz as `m:ss`.
+pub fn format_tick_mmss(tick: u32) -> String {
+    let total_secs = tick / sim::TICKS_PER_SECOND;
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    format!("{mins}:{secs:02}")
+}
+
+/// Computes the nearest 10%-bucket label (`"0%"`..=`"100%"`) for `SLIDER_REPLAY_TIMELINE`.
+pub fn timeline_bucket_label(current_tick: u32, total_ticks: u32) -> &'static str {
+    if total_ticks == 0 {
+        return TIMELINE_STEPS[0];
+    }
+    let clamped = current_tick.min(total_ticks);
+    let pct = ((u64::from(clamped) * 100 + u64::from(total_ticks) / 2) / u64::from(total_ticks))
+        .min(100) as usize;
+    let idx = ((pct + 5) / 10).min(TIMELINE_STEPS.len() - 1);
+    TIMELINE_STEPS[idx]
+}
+
+/// Parses a `"NN%"` timeline option into a target tick within `0..=total_ticks`.
+pub fn parse_timeline_target(option: &str, total_ticks: u32) -> Option<u32> {
+    let pct: u64 = option.trim().strip_suffix('%')?.parse().ok()?;
+    if pct > 100 {
+        return None;
+    }
+    Some(((u64::from(total_ticks) * pct) / 100) as u32)
+}
+
+/// Formats filtered Cast Log entries as newline-separated readable lines (showing the newest
+/// `max_lines` entries in chronological order so panels remain crisp and bounded).
+pub fn format_cast_log_panel(
+    entries: &[CastLogEntry],
+    filter: CastLogFilter,
+    max_lines: usize,
+) -> String {
+    let matching: Vec<&CastLogEntry> = entries.iter().filter(|e| filter.matches(e)).collect();
+    if matching.is_empty() {
+        return if entries.is_empty() {
+            "No casts recorded in this match.".to_owned()
+        } else {
+            format!("No casts match filter ({}).", filter.label())
+        };
+    }
+    let start = matching.len().saturating_sub(max_lines.max(1));
+    matching[start..]
+        .iter()
+        .map(|e| e.format_line())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl UiModel {
+    /// Read access to the replay state (for Bevy view styling and tests).
+    pub fn replay_state(&self) -> &ReplayState {
+        &self.replay
+    }
+
+    /// Called when a match ends and `Modal::PostMatch` opens.
+    pub(super) fn replay_on_match_over(&mut self, facts: &PostMatchFacts) {
+        self.replay.post_cast_log.clear();
+        for entry in &facts.cast_log {
+            push_bounded_cast_log(&mut self.replay.post_cast_log, entry.clone());
+        }
+        self.replay.has_latest_replay = facts.has_replay;
+    }
+
+    /// Clears the previous match's Cast Log when a fresh match begins (§2).
+    pub(super) fn replay_on_match_start(&mut self) {
+        self.replay.post_cast_log.clear();
+        self.replay.log_filter = CastLogFilter::All;
+    }
+
+    /// Receives live replay playback facts from the shell.
+    pub(super) fn replay_facts_updated(&mut self, facts: ReplayFacts) {
+        self.replay.facts = facts;
+        self.replay.active = true;
+        self.replay.has_latest_replay = true;
+        if self.modals.last() == Some(&Modal::ImportCode) {
+            self.close(Modal::ImportCode);
+            self.clear_import_errs();
+        }
+        self.screen = Screen::Replay;
+    }
+
+    /// Opens `Modal::ShareCode` with an exported `rbrp1.<base64url>` replay code.
+    pub(super) fn replay_exported(&mut self, code: String) {
+        self.open_share(code);
+    }
+
+    /// Surfaces a replay import validation failure on `err.import.invalid_replay` (UI-3).
+    pub(super) fn replay_import_failed(&mut self, msg: String) {
+        self.clear_import_errs();
+        self.reject(ids::ERR_IMPORT_INVALID_REPLAY, msg);
+    }
+
+    /// Adds the Post-Match Cast Log panel and Watch / Export Replay buttons to `Modal::PostMatch`.
+    pub(super) fn view_post_match_replay(&self, v: &mut View) {
+        let log_text = format_cast_log_panel(&self.replay.post_cast_log, CastLogFilter::All, 12);
+        let count = self.replay.post_cast_log.len();
+        v.put(
+            ids::PANEL_POST_CAST_LOG,
+            UiNode::new(Role::Panel, format!("Cast Log ({count})"))
+                .val(log_text)
+                .tip("Full turn-by-turn spell cast log from this match"),
+        );
+        v.put(
+            ids::BTN_POST_WATCH_REPLAY,
+            UiNode::new(Role::Button, "Watch Replay")
+                .on(self.replay.has_latest_replay)
+                .tip("Replay this match deterministically with scrubbing & Cast Log"),
+        );
+        v.put(
+            ids::BTN_POST_EXPORT_REPLAY,
+            UiNode::new(Role::Button, "Export Replay")
+                .on(self.replay.has_latest_replay)
+                .tip("Copy a shareable RBRP replay code to share with friends"),
+        );
+    }
+
+    /// Handles Replay-2 buttons inside `Modal::PostMatch`. Returns `None` if `id` belongs to
+    /// `hud_modal_click`.
+    pub(super) fn post_match_replay_click(&mut self, id: &QaId) -> Option<Vec<UiEffect>> {
+        match id.as_str() {
+            "btn.post.watch_replay" => {
+                let mut out = Vec::new();
+                if self.room.take().is_some() || self.hud.active {
+                    out.push(UiEffect::LeaveRoom);
+                }
+                self.modals.clear();
+                self.errs.clear();
+                self.pending = None;
+                self.hud = super::HudState::default();
+                self.replay.active = true;
+                self.replay.show_cast_log = true;
+                self.replay.log_filter = CastLogFilter::All;
+                self.replay.facts = ReplayFacts {
+                    cast_log: self.replay.post_cast_log.clone(),
+                    ..ReplayFacts::default()
+                };
+                self.screen = Screen::Replay;
+                out.push(UiEffect::Replay(ReplayOp::OpenLatest));
+                Some(out)
+            }
+            "btn.post.export_replay" => Some(vec![UiEffect::Replay(ReplayOp::ExportLatest)]),
+            _ => None,
+        }
+    }
+
+    /// Emits all visible nodes of `Screen::Replay`.
+    pub(super) fn view_replay(&self, v: &mut View) {
+        let f = &self.replay.facts;
+        let playable = f.incompatible_reason.is_none();
+        let title = if f.map_title.is_empty() {
+            "Match Replay"
+        } else {
+            f.map_title.as_str()
+        };
+        let status = if let Some(reason) = &f.incompatible_reason {
+            format!("{title} · Incompatible — {reason}")
+        } else {
+            let hash_tag = if let Some(mismatch) = &f.hash_mismatch {
+                format!(" · HASH MISMATCH ({mismatch})")
+            } else if f.finished {
+                " · Finished".to_owned()
+            } else if f.paused {
+                " · Paused".to_owned()
+            } else {
+                String::new()
+            };
+            format!(
+                "{title} · Rd {} · Turn {} · {} / {} · {}{}",
+                f.current_round.max(1),
+                f.current_turn,
+                format_tick_mmss(f.current_tick),
+                format_tick_mmss(f.total_ticks),
+                f.speed.label(),
+                hash_tag
+            )
+        };
+        v.put(
+            ids::READOUT_REPLAY_STATUS,
+            UiNode::new(Role::Readout, "Replay").val(status),
+        );
+
+        // Transport controls.
+        let play_label = if f.paused { "Play" } else { "Pause" };
+        v.put(
+            ids::BTN_REPLAY_PLAY_PAUSE,
+            UiNode::new(Role::Button, play_label)
+                .on(playable)
+                .sel(f.paused)
+                .tip("Play or pause replay playback (Space)"),
+        );
+        v.put(
+            ids::BTN_REPLAY_SPEED,
+            UiNode::new(Role::Button, "Speed")
+                .val(f.speed.label())
+                .on(playable)
+                .tip("Cycle playback speed: 0.5× / 1× / 2× / 4× (F)"),
+        );
+        v.put(
+            ids::BTN_REPLAY_PREV_TURN,
+            UiNode::new(Role::Button, "< Turn")
+                .on(playable)
+                .tip("Step back to the previous turn (Left Arrow)"),
+        );
+        v.put(
+            ids::BTN_REPLAY_NEXT_TURN,
+            UiNode::new(Role::Button, "Turn >")
+                .on(playable)
+                .tip("Step forward to the next turn (Right Arrow)"),
+        );
+        v.put(
+            ids::SLIDER_REPLAY_TIMELINE,
+            UiNode::new(Role::Slider, "Timeline")
+                .val(timeline_bucket_label(f.current_tick, f.total_ticks))
+                .on(playable)
+                .tip("Scrub replay timeline using RAM-budgeted keyframes"),
+        );
+        v.put(
+            ids::BTN_REPLAY_RESTART,
+            UiNode::new(Role::Button, "Restart")
+                .on(playable)
+                .tip("Jump back to tick 0"),
+        );
+
+        // Cast Log overlay controls.
+        v.put(
+            ids::BTN_REPLAY_TOGGLE_LOG,
+            UiNode::new(Role::Toggle, "Cast Log")
+                .sel(self.replay.show_cast_log)
+                .tip("Show or hide the non-modal Cast Log panel (L)"),
+        );
+        if self.replay.show_cast_log {
+            v.put(
+                ids::BTN_REPLAY_LOG_FILTER,
+                UiNode::new(Role::Button, "Filter")
+                    .val(self.replay.log_filter.label())
+                    .tip("Filter Cast Log: All / Highlights / Me"),
+            );
+            let visible_entries: Vec<CastLogEntry> = f
+                .cast_log
+                .iter()
+                .filter(|e| !playable || e.tick <= f.current_tick || f.finished)
+                .cloned()
+                .collect();
+            let text = format_cast_log_panel(&visible_entries, self.replay.log_filter, 24);
+            v.put(
+                ids::PANEL_REPLAY_CAST_LOG,
+                UiNode::new(
+                    Role::Panel,
+                    format!(
+                        "Cast Log ({} · {})",
+                        visible_entries.len(),
+                        self.replay.log_filter.label()
+                    ),
+                )
+                .val(text),
+            );
+        }
+
+        v.put(
+            ids::BTN_REPLAY_EXPORT,
+            UiNode::new(Role::Button, "Export")
+                .on(self.replay.has_latest_replay)
+                .tip("Copy shareable RBRP replay code"),
+        );
+        v.put(
+            ids::BTN_REPLAY_EXIT,
+            UiNode::new(Role::Button, "Exit Replay")
+                .tip("Leave the replay viewer and return to Title (Esc)"),
+        );
+    }
+
+    pub(super) fn replay_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        match id.as_str() {
+            "btn.replay.play_pause" => {
+                let next_paused = !self.replay.facts.paused;
+                self.replay.facts.paused = next_paused;
+                vec![UiEffect::Replay(ReplayOp::SetPaused(next_paused))]
+            }
+            "btn.replay.speed" => {
+                let next_speed = self.replay.facts.speed.next();
+                self.replay.facts.speed = next_speed;
+                vec![UiEffect::Replay(ReplayOp::SetSpeed(next_speed))]
+            }
+            "btn.replay.prev_turn" => vec![UiEffect::Replay(ReplayOp::StepTurn(-1))],
+            "btn.replay.next_turn" => vec![UiEffect::Replay(ReplayOp::StepTurn(1))],
+            "btn.replay.restart" => {
+                self.replay.facts.current_tick = 0;
+                self.replay.facts.finished = false;
+                vec![UiEffect::Replay(ReplayOp::Restart)]
+            }
+            "btn.replay.toggle_log" => {
+                self.replay.show_cast_log = !self.replay.show_cast_log;
+                Vec::new()
+            }
+            "btn.replay.log_filter" => {
+                self.replay.log_filter = self.replay.log_filter.next();
+                Vec::new()
+            }
+            "btn.replay.export" => vec![UiEffect::Replay(ReplayOp::ExportLatest)],
+            "btn.replay.exit" => {
+                let mut out = vec![UiEffect::Replay(ReplayOp::Exit)];
+                self.replay.active = false;
+                self.replay.facts = ReplayFacts::default();
+                out.extend(self.go_title());
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn replay_select(&mut self, id: &QaId, option: &str) -> Vec<UiEffect> {
+        if id.as_str() == "slider.replay.timeline"
+            && let Some(target) = parse_timeline_target(option, self.replay.facts.total_ticks)
+        {
+            self.replay.facts.current_tick = target;
+            self.replay.facts.finished =
+                self.replay.facts.total_ticks > 0 && target >= self.replay.facts.total_ticks;
+            return vec![UiEffect::Replay(ReplayOp::SeekTick(target))];
+        }
+        Vec::new()
+    }
+
+    pub(super) fn replay_options(&self, id: &QaId) -> Option<Vec<(String, bool)>> {
+        if id.as_str() == "slider.replay.timeline" {
+            return Some(
+                TIMELINE_STEPS
+                    .iter()
+                    .map(|&s| (s.to_owned(), true))
+                    .collect(),
+            );
+        }
+        None
+    }
+
+    pub(super) fn replay_key(&self, key: &str) -> Option<QaId> {
+        let id = match key {
+            "Space" => ids::BTN_REPLAY_PLAY_PAUSE,
+            "KeyF" => ids::BTN_REPLAY_SPEED,
+            "ArrowLeft" => ids::BTN_REPLAY_PREV_TURN,
+            "ArrowRight" => ids::BTN_REPLAY_NEXT_TURN,
+            "KeyL" => ids::BTN_REPLAY_TOGGLE_LOG,
+            _ => return None,
+        };
+        Some(id.id())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::Catalog;
+    use crate::ReplaySpeed;
+    use crate::UiAction;
+    use crate::shell::HeadlessShell;
+
+    fn sample_entry(tick: u32, seat: u8, ult: bool, kos: u8, chain: u16) -> CastLogEntry {
+        CastLogEntry {
+            tick,
+            round: 1,
+            turn: 1,
+            seat: sim::SeatId(seat),
+            caster: if seat == 0 {
+                "Ignis".into()
+            } else {
+                "Volta".into()
+            },
+            slot: if ult { 5 } else { 0 },
+            spell_name: if ult {
+                "Cataclysm".into()
+            } else {
+                "Ember Bolt".into()
+            },
+            rune_chain: "Lob Bomb → Fire Trail".into(),
+            damage: if kos > 0 { 95 } else { 24 },
+            chain,
+            knockouts: kos,
+            is_ultimate: ult,
+            is_local: seat == 0,
+        }
+    }
+
+    #[test]
+    fn cast_log_respects_4096_cap_and_preserves_highlights() {
+        let mut log = Vec::new();
+        // Push an early highlight at tick 10.
+        push_bounded_cast_log(&mut log, sample_entry(10, 0, true, 1, 3));
+        // Flood with 4,200 ordinary casts.
+        for i in 0..4_200u32 {
+            push_bounded_cast_log(&mut log, sample_entry(100 + i, 1, false, 0, 1));
+        }
+        assert_eq!(log.len(), MAX_CAST_LOG_ENTRIES);
+        assert_eq!(
+            log[0].tick, 10,
+            "early highlight must never be evicted by ordinary lines"
+        );
+        assert!(log[0].is_highlight());
+    }
+
+    #[test]
+    fn cast_log_filters_all_highlights_and_me() {
+        let entries = vec![
+            sample_entry(60, 0, false, 0, 1),  // local ordinary
+            sample_entry(120, 1, false, 0, 1), // enemy ordinary
+            sample_entry(180, 1, true, 1, 4),  // enemy ultimate KO highlight
+        ];
+        let all = format_cast_log_panel(&entries, CastLogFilter::All, 10);
+        assert_eq!(all.lines().count(), 3);
+        let hl = format_cast_log_panel(&entries, CastLogFilter::Highlights, 10);
+        assert_eq!(hl.lines().count(), 1);
+        assert!(hl.contains("Cataclysm"));
+        assert!(hl.contains("ULT"));
+        assert!(hl.contains("4x chain"));
+        assert!(hl.contains("1 KO"));
+        let me = format_cast_log_panel(&entries, CastLogFilter::Me, 10);
+        assert_eq!(me.lines().count(), 1);
+        assert!(me.contains("Ignis"));
+    }
+
+    #[test]
+    fn replay_transport_controls_speed_pause_scrub_and_clean_exit() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+        let facts = ReplayFacts {
+            map_title: "Gallows Bridges".into(),
+            current_tick: 120,
+            total_ticks: 1_200,
+            current_turn: 2,
+            current_round: 1,
+            paused: false,
+            speed: ReplaySpeed::Normal,
+            finished: false,
+            hash_verified: true,
+            hash_mismatch: None,
+            incompatible_reason: None,
+            moment_ticks: vec![600],
+            cast_log: vec![sample_entry(60, 0, false, 0, 1)],
+        };
+        let _ = m.update(UiAction::ReplayFacts(Box::new(facts)));
+        assert_eq!(m.screen(), Screen::Replay);
+
+        // Pause -> Play toggle.
+        let eff = m.update(UiAction::Click(ids::BTN_REPLAY_PLAY_PAUSE.id()));
+        assert_eq!(eff, vec![UiEffect::Replay(ReplayOp::SetPaused(true))]);
+        assert_eq!(
+            m.view().nodes[&ids::BTN_REPLAY_PLAY_PAUSE.id()].label,
+            "Play"
+        );
+        let eff = m.update(UiAction::Click(ids::BTN_REPLAY_PLAY_PAUSE.id()));
+        assert_eq!(eff, vec![UiEffect::Replay(ReplayOp::SetPaused(false))]);
+
+        // Speed cycle: 1× -> 2× -> 4× -> 0.5× -> 1×.
+        for expected in [
+            ReplaySpeed::Double,
+            ReplaySpeed::Quad,
+            ReplaySpeed::Half,
+            ReplaySpeed::Normal,
+        ] {
+            let eff = m.update(UiAction::Click(ids::BTN_REPLAY_SPEED.id()));
+            assert_eq!(eff, vec![UiEffect::Replay(ReplayOp::SetSpeed(expected))]);
+            assert_eq!(
+                m.view().nodes[&ids::BTN_REPLAY_SPEED.id()].value.as_deref(),
+                Some(expected.label())
+            );
+        }
+
+        // Scrub timeline slider to 50% -> tick 600.
+        let eff = m.update(UiAction::Select {
+            id: ids::SLIDER_REPLAY_TIMELINE.id(),
+            option: "50%".into(),
+        });
+        assert_eq!(eff, vec![UiEffect::Replay(ReplayOp::SeekTick(600))]);
+
+        // Step Turn backward / forward and Restart.
+        assert_eq!(
+            m.update(UiAction::Click(ids::BTN_REPLAY_PREV_TURN.id())),
+            vec![UiEffect::Replay(ReplayOp::StepTurn(-1))]
+        );
+        assert_eq!(
+            m.update(UiAction::Click(ids::BTN_REPLAY_NEXT_TURN.id())),
+            vec![UiEffect::Replay(ReplayOp::StepTurn(1))]
+        );
+        assert_eq!(
+            m.update(UiAction::Click(ids::BTN_REPLAY_RESTART.id())),
+            vec![UiEffect::Replay(ReplayOp::Restart)]
+        );
+
+        // Toggle Cast Log and filter.
+        let _ = m.update(UiAction::Click(ids::BTN_REPLAY_LOG_FILTER.id()));
+        assert_eq!(
+            m.view().nodes[&ids::BTN_REPLAY_LOG_FILTER.id()]
+                .value
+                .as_deref(),
+            Some("Highlights")
+        );
+        let _ = m.update(UiAction::Click(ids::BTN_REPLAY_TOGGLE_LOG.id()));
+        assert!(
+            !m.view()
+                .nodes
+                .contains_key(&ids::PANEL_REPLAY_CAST_LOG.id())
+        );
+        let _ = m.update(UiAction::Click(ids::BTN_REPLAY_TOGGLE_LOG.id()));
+        assert!(
+            m.view()
+                .nodes
+                .contains_key(&ids::PANEL_REPLAY_CAST_LOG.id())
+        );
+
+        // Exit Replay leaves zero leaks on Title.
+        let eff = m.update(UiAction::Click(ids::BTN_REPLAY_EXIT.id()));
+        assert!(eff.contains(&UiEffect::Replay(ReplayOp::Exit)));
+        assert_eq!(m.screen(), Screen::Title);
+        assert!(m.leaks().is_empty(), "leaks: {:?}", m.leaks());
+    }
+
+    #[test]
+    fn title_import_rejects_bad_replay_code_and_surfaces_error() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_REPLAY_IMPORT.id()));
+        assert_eq!(sh.snapshot().open_modals, vec![ids::MODAL_IMPORT_CODE.id()]);
+        sh.act(UiAction::Type {
+            id: ids::INPUT_IMPORT_CODE.id(),
+            text: "not-a-replay".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_IMPORT_CONFIRM.id()));
+        assert_eq!(
+            sh.model.last_rejection(),
+            Some(&ids::ERR_IMPORT_INVALID_REPLAY.id())
+        );
+        assert!(
+            sh.snapshot()
+                .nodes
+                .contains_key(&ids::ERR_IMPORT_INVALID_REPLAY.id())
+        );
+    }
+}

@@ -99,7 +99,7 @@ const TITLE: ScreenLayout = ScreenLayout {
         r("brand", [6.0, 8.0, 40.0, -1.0], Flow::Column, false),
         r("rail", [6.0, 26.0, 29.0, -1.0], Flow::Column, true),
         r("corner", [66.0, 89.0, 32.0, -1.0], Flow::Row, false),
-        r("topright", [74.0, 2.0, 24.0, -1.0], Flow::Row, false),
+        r("topright", [58.0, 2.0, 40.0, -1.0], Flow::Row, false),
     ],
     rules: &[
         p("btn.title.quick_duel", "rail"),
@@ -110,6 +110,7 @@ const TITLE: ScreenLayout = ScreenLayout {
         p("btn.title.wardrobe", "rail"),
         p("btn.title.sandbox", "rail"),
         p("badge.title.", "corner"),
+        p("btn.title.replay_import", "topright"),
         p("btn.title.settings", "topright"),
         p("btn.global.mute", "topright"),
     ],
@@ -326,6 +327,7 @@ const TITLE_COMPACT: ScreenLayout = ScreenLayout {
         p("btn.title.sandbox", "rail"),
         p("btn.title.world_canvas", "rail"),
         p("btn.title.wardrobe", "rail"),
+        p("btn.title.replay_import", "topright"),
         p("btn.title.settings", "topright"),
         p("btn.global.mute", "topright"),
         p("badge.title.", "corner"),
@@ -474,6 +476,8 @@ const FOOTER: &[&str] = &[
     "cancel",
     "close",
     "retry",
+    "watch_replay",
+    "export_replay",
     "rematch",
     "main_menu",
 ];
@@ -486,12 +490,14 @@ pub fn screen_layout_for(screen: &str, mode: LayoutMode) -> &'static ScreenLayou
             &EDITOR_GATE_COMPACT
         }
         (LayoutMode::CompactTouch, "screen.match_hud") => &HUD_COMPACT,
+        (LayoutMode::CompactTouch, "screen.replay") => &super::replay::REPLAY_COMPACT,
         (LayoutMode::CompactTouch, _) => &TITLE_COMPACT,
         (LayoutMode::Desktop, "screen.lobby_room") => &LOBBY,
         (LayoutMode::Desktop, "screen.spellcraft") => &FORGE,
         (LayoutMode::Desktop, "screen.world_canvas") => &CANVAS,
         (LayoutMode::Desktop, "screen.pixel_wardrobe") => &WARDROBE,
         (LayoutMode::Desktop, "screen.match_hud") => &HUD,
+        (LayoutMode::Desktop, "screen.replay") => &super::replay::REPLAY_DESKTOP,
         (LayoutMode::Desktop, _) => &TITLE,
     }
 }
@@ -655,6 +661,7 @@ mod tests {
                 "screen.world_canvas",
                 "screen.pixel_wardrobe",
                 "screen.match_hud",
+                "screen.replay",
             ] {
                 let l = screen_layout_for(screen, mode);
                 for rule in l.rules {
