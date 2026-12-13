@@ -119,7 +119,7 @@ state machine and its protocol do not change (§4.4).
 
 ```rust
 pub struct PartyState {
-    pub code: String,                    // 10 Crockford characters
+    pub code: String,                    // 13 Crockford characters (65 bits)
     pub leader: MemberId,
     pub members: Vec<Member>,            // at most 8
     pub open: bool,                      // false: only token holders may come back
@@ -136,18 +136,34 @@ Working names; the PM lands the types.
 ### 4.2 Rules
 
 - **Join:** `PartyHello { code, token, name }`. A known token takes its member slot back. An
-  unknown or absent token joins as a new member when the party is `open` and has room.
+  unknown or absent token joins as a new member when the party is `open` and has room. When the
+  party is full, a join evicts the member slot that has been away longest (never the leader's),
+  so abandoned slots cannot fill a party for good.
 - **Presence** is reported by the client and fanned out; `online` and `Away` come from the
   connection. It is cosmetic: at most 2 updates a second per member.
-- **Leader:** the creator. When the leader has been gone for the leave grace, leadership moves
-  to the longest-present online member, as room admin does today. The leader may kick, close
-  the party to new members and allow or forbid members launching matches.
-- **Kick** removes the member, invalidates the token and **rotates the code and secret**; the
-  new ones go to the remaining members only. Without rotation a kicked member rejoins by link.
+- **Leader:** the creator. When the leader has been offline for the **leader grace of
+  10 minutes**, leadership moves to the longest-present online member. This is deliberately far
+  longer than the 10 s connection grace: a hidden tab goes silent within seconds, and a leader
+  who switches tabs must not hand the power to kick to the next member. The leader may kick,
+  close the party to new members and allow or forbid members launching matches.
+- **Kick** removes the member, invalidates the token and **rotates the code and secret**.
+  Without rotation a kicked member rejoins by link. Connected members get the new code and
+  secret at once. **The old code is retired, not freed:** the party keeps its last 8 retired
+  codes (also across a drain handoff) and the relay keeps answering for them, so nothing can
+  revive one while the party lives. A `PartyHello` on a retired code with a valid member token
+  takes the slot back and is told the new code and secret; without a valid token it is refused,
+  even with the old secret. So a member who was offline during the kick comes back to the real
+  party, and the kicked member cannot collect them on the old code. Residual: once the whole
+  party has died, the old code can be revived by anyone who held its secret.
 - **Lifetime:** a party lives while a member is connected, then for the room idle time (150 s).
   A member whose tab is hidden for about 5 minutes is disconnected and shown `Away`; the client
   rejoins silently when the tab is visible.
-- Every message fits `MAX_MSG` (4 KiB). Names use the existing display-name limits.
+- Every message fits `MAX_MSG` (4 KiB). Names use the existing display-name limits and also
+  refuse invisible characters.
+- **Relay limits** (from the `Party-1` security review): per-address limits key IPv6 on its /64
+  and fail closed when their table is full; a revival that creates a party is charged as a
+  creation; a party nobody joins within 30 s is dropped; a socket that has not completed
+  `PartyHello` within 10 s is closed, and a party holds at most 16 such sockets.
 
 ### 4.3 Invites
 
@@ -179,8 +195,12 @@ old links and the other members' auto-rejoin still meet.
 - **Proof of membership:** the code is derived from a 16-byte party secret by a cryptographic
   hash. A relay with no memory of the party can check that a reviver holds the secret. A revived
   party has fresh tokens; members holding the secret are admitted as returning members.
+- **Code length: 13 Crockford characters, 65 bits.** Anyone who finds *some* secret deriving a
+  dead party's code could revive and squat it. At 50 bits (10 characters) that search is a few
+  GPU-days; at 65 bits it is out of reach. Fixed before any link ships.
 - **Two Machines reviving at once:** each probes its siblings before creating. If two copies
-  still exist, the Machine with the higher id closes its copy and its members reconnect.
+  still exist, the Machine with the higher id closes its copy and its members reconnect. The
+  check repeats periodically while the party lives, not only once after revival.
 - Needs a hash crate in `proto` (a dependency decision for the PM) and a spike on Fly.
 
 ### 4.6 `Share-2` on the party

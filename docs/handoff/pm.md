@@ -192,21 +192,27 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~22:15 local)
-- **Live on runebreak.fly.dev:** `be71225` (audio-polish branch = P0 fix + Music-1 + Audio-Polish).
-- **main** `f9add78` (pushed): everything through int-sb = SB-1+SB-2, Docs-Align, SB-3 (Runic Artifice, 5+2 HUD /
-  Spellcraft, Keys-0), Mob-Joystick, on top of int-content, int-music, Q5-1, int-ir, int-audio. SIM 13 / PROTO 4.
-  PM fixes in int-sb: walk-suite conflict, tactical timing test min-of-5, UA-spec id test `PLANNED` list (shrink-only:
-  each UI unit deletes its entries when it registers them).
-- **Next batch `int-juice`** (`../spellpaint-int2`): Juice-2 `8af3c94` (includes SB-4 + SB-5, **SIM 14**) merges cleanly
-  but 6 agent/harness tests fail (blast radius literal 14→25, retreat ring-out, Ultimates unused in Volta vs Vial,
-  q4_3 airburst, q4_7 crater, r2 burn). Handed back to the lead: Juice-2 merges main f9add78 and fixes them. Then add
-  Juice-1 (`juice1-client`, uncommitted when last checked) → gate → push → **deploy + release tag** (sim_id changes).
-- **After that:** Q5-1 client wire (q5-1.md §4), TF-1 (`tf1-sim` on Juice-2, SIM 15), TF-2 (SIM/PROTO/OBS +1).
-  lives-spec header needs renumbering (it planned SIM 14).
-- **Other open items:** `scripts/qa-seat.mjs:91` doc example still says `card.forge.module.0`; Nat-0 GitHub dry run failed
-  on Linux; flaky `relay_e2e` reconnect under load; SFX rework held for research `ad65cd10`. Worktrees to remove:
+## Resume point (2026-12-13 ~01:25 local)
+- **Live on runebreak.fly.dev:** `c8182b2` = main through int-juice: SIM 14 / PROTO 4 (Juice-2 + SB-4 + SB-5, Q5-1-client,
+  Juice-1, Keys-1, SB-1/2/3, Docs-Align, Mob-Joystick, Audio-Polish, Music-1, Codec-1, Prof-1-pure, Items-1-codec,
+  Replay-1-core). **No release tag:** native-spec records the operator's "first public release after SB and Lives"; Lives
+  and Nat-4 are not built and Nat-0's `native.yml` dry run failed on Linux. Tag again at the first real release.
+- **Gaming mode (Concierge, 2026-12-13 ~01:10):** all gates/walks/soaks/benches on Fly. Gate:
+  `~/.cache/spellpaint-pm/fly-gate.sh <worktree> <branch> <label>` (one Sprite, `--needs nix,mem=6G,cpu=8,disk=80G`, full
+  ci.sh + walk A-F + --mobile, results in `~/.cache/spellpaint-pm/fly/<label>/`). At most 1 niced local cargo job, no
+  local browsers/GPU. Tear down Fly hosts when the Concierge ends gaming mode (`fly-dispatch ls`, `compute ls`).
+  Local gate script `gate.sh` (one target dir per worktree) is for after gaming mode.
+- **Next batch: Terrain-Flux** (TF-1 `ec77e09`/`f33d617`, TF-2-sim `6107707`, TF-2-ui): lead hands one batch merged with
+  main after full ci.sh + walks. Preferred: one bump for the batch (SIM 15, PROTO 5, OBS 4). Also queued with the lead:
+  Keys-1 is done; `audio-limit`, `ux0` units in flight.
+- **Hub spec** (`a5a7956`, `b532465`): Party-1 deps chosen = `blake3` (default-features off + std) + `subtle`, tech §1
+  `365286d`; widen check-deps and record licences when Party-1 lands; critical security review before it ships. From
+  Lab-1 on, sim units extend restore validation and the fuzz corpus. Fable owes tech §4 and profiles-spec §10.4 edits
+  when Party-1 / Share-2 are scheduled.
+- **Rules learned:** never share a CARGO_TARGET_DIR across worktrees (stale sim build → false INV-2 failure). UA-spec id
+  test has a shrink-only `PLANNED` list. Quote commit hashes only after the command printed them.
+- **Other open items:** Nat-0 GitHub dry run failed on Linux; flaky `relay_e2e` reconnect under load; SFX rework held for
+  research `ad65cd10`; lives-spec header renumbering (it planned SIM 14). Worktrees to remove (check merged first):
   `-music`, `-codec1`, `-prof1-pure`, `-q5-1`, `-items1`, `-replay1`, `-audio-polish`, `-sb1`, `-sb2`, `-sb3`,
-  `-docs-align`, `-mob-joystick`, `-noita-runes` (check each is merged first).
-- Gate: `~/.cache/spellpaint-pm/gate.sh <tree> <log>` (waits for load < 12; full ci.sh + walk A-F + --mobile).
+  `-docs-align`, `-mob-joystick`, `-noita-runes`, `-juice1`, `-juice2`, `-keys1`.
 - Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.

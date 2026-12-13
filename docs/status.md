@@ -369,6 +369,15 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Relay hardening (Fable's Party-1 security review, 2026-12-13; lead ticket):** `/internal/owns` and `/internal/adopt`
+  have no authentication (shared by rooms and parties; needs a Fly secret through the Concierge). Live-check that Fly's
+  proxy overwrites a client-sent `Fly-Client-IP` and strips `fly-replay-src`. Room hello deadline: any frame, even a
+  WebSocket ping, cancels it (`crates/relay/src/chan.rs` ~124); the Party-1 fix commit carries the one-line fix.
+  Fable's Party-1 re-review (2026-12-13, PASS on `4de9fe6`) adds **R2**: no cap on concurrent parties or sockets per
+  address (one address can fill the 300-party table in ~20 min; a /56 holds 256 keys; rooms have no limits at all), so
+  add one per-address concurrent cap covering parties and rooms; and **R3**: the two-Machine tie-break is by Machine id
+  only (`crates/relay/src/parties.rs` ~1302), so a revived retired code on a lower-id Machine beats the real party; an
+  existing party must win over a revival. The hello-deadline bug is fixed in Party-1 (`4de9fe6`).
 - **Sim: `drill()` and swift-bridge loops skip cells at oblique angles** (Fable, terrain-flux-spec §1): mirrored
   arithmetic on a 14 × 210 corridor misses 0 cells at 0°, 169/1,856 at 22°, 331/1,898 (17 %) at 45°. Fixed by TF-1's
   stamp helper; a standalone fix would need its own `SIM_VERSION` bump. Not yet reproduced in the sim.
