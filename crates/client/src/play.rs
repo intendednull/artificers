@@ -403,6 +403,8 @@ pub struct Net {
     sandbox: Option<SandboxRuntime>,
     /// Recent cast & swift events (for browser CI / game bridge inspection).
     recent_casts: VecDeque<CastRecord>,
+    /// Monotonic count of recorded cast & swift events (never saturates at `MAX_RECENT_CASTS`).
+    cast_seq: u64,
     /// Per-tick records since the renderer last drained them.
     pub records: Vec<(TickStats, Vec<SimEvent>)>,
     /// A world rebuild is needed (new match sim): the renderer re-uploads everything.
@@ -528,6 +530,7 @@ impl Net {
             m: None,
             sandbox: None,
             recent_casts: VecDeque::new(),
+            cast_seq: 0,
             records: Vec::new(),
             generation: 0,
             paused: false,
@@ -758,6 +761,7 @@ impl Net {
                 _ => None,
             };
             if let Some(r) = rec {
+                self.cast_seq = self.cast_seq.saturating_add(1);
                 if self.recent_casts.len() >= MAX_RECENT_CASTS {
                     self.recent_casts.pop_front();
                 }
@@ -1151,6 +1155,7 @@ impl Net {
         });
         self.records.clear();
         self.recent_casts.clear();
+        self.cast_seq = 0;
         self.generation = next_generation();
         self.callout = None;
     }
@@ -1587,7 +1592,7 @@ impl Net {
                 .collect(),
             spell_cooldowns: active.map_or([0; sim::SLOTS], |w| w.cooldowns),
             swift_cooldown: active.map_or(0, |w| w.swift_cooldown),
-            swift_used: t.swift_used,
+            swift_used: t.swift_used && t.phase != TurnPhase::Sandbox,
             aim: (human_turn && matches!(t.phase, TurnPhase::Action | TurnPhase::Sandbox))
                 .then_some(HudAim {
                     angle: human.aim,
@@ -1785,10 +1790,15 @@ impl Net {
                 })
                 .collect()
         });
+        let player_alive = t
+            .active_artificer
+            .and_then(|id| sim.artificers().into_iter().find(|w| w.id == id))
+            .is_some_and(|w| w.alive && w.hp > 0);
         json!({
             "running": true,
             "sandbox": self.sandbox.is_some(),
             "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
+            "player_alive": player_alive,
             "tick": sim.tick_count(),
             "phase": format!("{:?}", t.phase),
             "turn": t.turn,
@@ -1803,6 +1813,7 @@ impl Net {
                 Outcome::Draw => json!("draw"),
             }),
             "reports": reports,
+            "cast_seq": self.cast_seq,
             "recent_casts": recent_casts,
             "rendered_wands": rendered_wands,
             // Lockstep agreement (two-tab e2e): the last confirmed turn hash and its count.
@@ -3634,6 +3645,15 @@ mod tests {
         }
         click(&mut c, "btn.hud.utility");
         c.tick(32);
+        // Swift stays enabled and ready in Trial Lab so repeated KeyQ casts never lock on USED.
+        let util_after_1 =
+            c.shell.snapshot().nodes[&QaId::parse("btn.hud.utility").unwrap()].clone();
+        assert!(
+            util_after_1.enabled && util_after_1.value.as_deref() == Some("ready"),
+            "Trial Lab Swift must stay enabled & ready after casting: {util_after_1:?}"
+        );
+        c.act(UiAction::Key("KeyQ".into()));
+        c.tick(32);
 
         let st = state();
         let casts = st["recent_casts"].as_array().expect("recent_casts array");
@@ -3647,9 +3667,10 @@ mod tests {
             vec![0, 1, 2, 3, 4, 5, 6],
             "every slot 0..=6 must emit its exact SimEvent::Cast slot: {casts:?}"
         );
-        assert!(
-            casts.iter().any(|r| r["kind"] == "swift"),
-            "Swift must emit SimEvent::SwiftCast: {casts:?}"
+        let swift_count = casts.iter().filter(|r| r["kind"] == "swift").count();
+        assert_eq!(
+            swift_count, 2,
+            "repeated Swift (click + KeyQ) must emit 2 SimEvent::SwiftCast events: {casts:?}"
         );
 
         // Pause freezes Trial Lab ticks completely while modal.pause is open.

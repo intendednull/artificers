@@ -960,12 +960,21 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       }
       throw new Error(`timed out waiting for ${msg}`);
     };
-    const arenaPt = { x: Math.round(W * 0.58), y: Math.round(H * 0.42) };
+    const arenaPt = { x: Math.round(W * 0.72), y: Math.round(H * 0.26) };
+    const chargedCastClick = async (pt) => {
+      await waitMouseReady();
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      await sleep(200);
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      await synced();
+    };
     const castAndExpectSlot = async (expectedSlot) => {
-      const before = ((await evaluate(`window.__runebreak_game.state()`)).recent_casts ?? []).length;
-      await mouseClick(arenaPt);
+      await waitGame((s) => s.player_alive === true, `Trial Lab player alive before slot ${expectedSlot}`, 4000);
+      const before = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+      await chargedCastClick(arenaPt);
       const st = await waitGame(
-        (s) => (s.recent_casts ?? []).length > before,
+        (s) => (s.cast_seq ?? 0) > before,
         `SimEvent::Cast for slot ${expectedSlot}`,
         6000,
       );
@@ -1004,16 +1013,23 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       }
       await castAndExpectSlot(slot);
     }
-    const beforeSwift = ((await evaluate(`window.__runebreak_game.state()`)).recent_casts ?? []).length;
-    await press('KeyQ');
-    const afterSwift = await waitGame(
-      (s) => (s.recent_casts ?? []).length > beforeSwift,
-      'Trial Lab Swift (KeyQ) cast',
-      6000,
-    );
-    const swiftEv = afterSwift.recent_casts.at(-1);
-    if (!swiftEv || swiftEv.kind !== 'swift') {
-      throw new Error(`expected swift cast event, got ${JSON.stringify(swiftEv)}`);
+    for (let repeat = 0; repeat < 2; repeat++) {
+      await waitGame((s) => s.player_alive === true, `Trial Lab player alive before Swift #${repeat + 1}`, 4000);
+      const beforeSwift = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+      await press('KeyQ');
+      const afterSwift = await waitGame(
+        (s) => (s.cast_seq ?? 0) > beforeSwift,
+        `Trial Lab Swift (KeyQ) cast #${repeat + 1}`,
+        6000,
+      );
+      const swiftEv = afterSwift.recent_casts.at(-1);
+      if (!swiftEv || swiftEv.kind !== 'swift') {
+        throw new Error(`expected swift cast event #${repeat + 1}, got ${JSON.stringify(swiftEv)}`);
+      }
+      const utilSnap = (await ui('snapshot')).nodes['btn.hud.utility'];
+      if (!utilSnap?.enabled || utilSnap.value !== 'ready') {
+        throw new Error(`Trial Lab Swift locked after cast #${repeat + 1}: ${JSON.stringify(utilSnap)}`);
+      }
     }
 
     // 2. Pause freezes Trial Lab clock; rebind Spell 3 -> KeyF via Keys-1; swap slot 0 <-> slot 5
@@ -1430,9 +1446,19 @@ if (mobile) {
     if (!mobLabSnap.nodes['toggle.sandbox.no_cooldowns']?.selected) {
       throw new Error('mobile Trial Lab toggle.sandbox.no_cooldowns did not default ON');
     }
+    const waitMobAlive = async (label) => {
+      const t = Date.now();
+      while (Date.now() - t < 4000) {
+        const st = await evaluate(`window.__runebreak_game.state()`);
+        if (st.player_alive === true) return;
+        await sleep(32);
+      }
+      throw new Error(`mobile Trial Lab player stayed dead before ${label}`);
+    };
     const labCastCheck = async (slot) => {
+      await waitMobAlive(`slot ${slot}`);
       await touchTap(center((await node(`btn.hud.spell.${slot}`)).bounds));
-      const before = ((await evaluate(`window.__runebreak_game.state()`)).recent_casts ?? []).length;
+      const before = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
       const sid = nextTouchId++;
       await touchDispatch('touchStart', [{ id: sid, x: anchor.x, y: anchor.y }]);
       await synced();
@@ -1442,7 +1468,7 @@ if (mobile) {
       const start = Date.now();
       while (Date.now() - start < 6000) {
         const st = await evaluate(`window.__runebreak_game.state()`);
-        if ((st.recent_casts ?? []).length > before) {
+        if ((st.cast_seq ?? 0) > before) {
           const last = st.recent_casts.at(-1);
           if (last.kind !== 'cast' || last.slot !== slot) {
             throw new Error(`mobile Trial Lab expected cast slot ${slot}, got ${JSON.stringify(last)}`);
@@ -1455,13 +1481,14 @@ if (mobile) {
     };
     await labCastCheck(2);
     await labCastCheck(5);
-    const beforeMobSwift = ((await evaluate(`window.__runebreak_game.state()`)).recent_casts ?? []).length;
+    await waitMobAlive('Swift');
+    const beforeMobSwift = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
     await touchTap(center((await node('btn.hud.utility')).bounds));
     const swT0 = Date.now();
     let swOk = false;
     while (Date.now() - swT0 < 6000) {
       const st = await evaluate(`window.__runebreak_game.state()`);
-      if ((st.recent_casts ?? []).length > beforeMobSwift && st.recent_casts.at(-1).kind === 'swift') {
+      if ((st.cast_seq ?? 0) > beforeMobSwift && st.recent_casts.at(-1).kind === 'swift') {
         swOk = true;
         break;
       }

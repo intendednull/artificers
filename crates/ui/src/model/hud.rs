@@ -552,6 +552,7 @@ impl UiModel {
             );
         }
         let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
+        let swift_used = f.swift_used && !h.sandbox;
         let swift_hint = self.keybinds.hint(KeyAction::Swift);
         v.put(
             ids::BTN_HUD_UTILITY,
@@ -562,8 +563,8 @@ impl UiModel {
                     self.swift_name().unwrap_or_else(|| "Swift".into())
                 ),
             )
-            .on(act && !f.swift_used && swift_cd == 0)
-            .val(if f.swift_used {
+            .on(act && !swift_used && swift_cd == 0)
+            .val(if swift_used {
                 "USED".to_owned()
             } else if swift_cd > 0 {
                 format!("CD: {swift_cd}")
