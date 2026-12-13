@@ -1,14 +1,15 @@
-// Procedural WebAudio backend (tech §11.2, UA §2.1). A dumb executor: every decision (which
-// sound, caps, stealing, ducking, panning, attenuation, the score) is the Rust director's; this
-// file only plays `audio::AudioCommand`s (JSON) by synthesising the `content/audio.ron` patches:
-// oscillators, noise, partials, FM and click sources; filters with sweeps; ADSR; AM; crush and
-// drive; three buses; a procedural cellar convolution tail; a limiter on the master. The
-// footstep retuning table (`tones`, per MatId) is computed in Rust and passed in as data.
+// Procedural WebAudio backend + streamed soundtrack (tech §11.2, UA §2.1, Music-1).
+// Every decision (which sound, caps, stealing, ducking, panning, attenuation, music state) is
+// the Rust director's; this file plays `audio::AudioCommand`s (JSON) by synthesising the
+// `content/audio.ron` patches and streaming `music/manifest.json` tracks via fetch +
+// decodeAudioData + AudioBufferSourceNode through `musicGain` -> Ambience -> Master -> limiter.
 //
 // The AudioContext is created on the first user gesture (autoplay rule). Until then commands
-// update state only (held loops start when the context appears; one-shots are dropped).
+// update state only (held loops and the pending music slot start when the context is running;
+// one-shots are dropped).
 //
-// QA: window.__brimstroke_audio — live voices, recent commands, play counts, context state.
+// QA: window.__brimstroke_audio — live voices, recent commands, play counts, context state,
+// musicSlot, musicTrack, musicManifest, musicDecoded.
 // `?audiolog=1` also prints a one-line summary to the console every second.
 
 let patches = {};
@@ -20,6 +21,39 @@ const voices = new Map(); // director voice id -> { patch, looping, gain, pan, b
 let noise = null;
 let clicks = null;
 
+// Streamed soundtrack state (Music-1).
+const SCORE_PATCHES = new Set([
+  'drone_menu',
+  'match_pulse',
+  'sd_bed',
+  'chord_swell',
+  'sting_victory',
+  'sting_defeat',
+]);
+const SLOT_BY_STATE = {
+  Silent: null,
+  Menu: 'menu',
+  Crafting: 'crafting',
+  Match: 'match',
+  SuddenDeath: 'sudden_death',
+  Victory: 'victory',
+  Defeat: 'defeat',
+};
+const MUSIC_GAIN_LEVEL = 0.50;
+
+let musicGain = null;
+let manifestUrl = null;
+let manifest = null;
+let manifestState = 'loading'; // 'loading' | 'ready' | 'failed'
+let streamFallback = false;
+let desiredSlot = null;
+let activeDeck = null;   // { slot, track, source, gain, advanceTimer, cleanupTimer }
+let outgoingDeck = null; // { source, gain, cleanupTimer } — at most 1 outgoing during fade
+let pendingAbort = null;
+let pendingSlot = null;
+let loadSeq = 0;
+const bags = new Map();  // slot -> { queue: Track[], lastClipId: string | null }
+
 const dbg = {
   ctx: 'none',
   started: 0,
@@ -29,11 +63,18 @@ const dbg = {
   counts: {},
   last: [],
   music: 'Silent',
+  musicSlot: null,
+  musicTrack: null,
+  musicManifest: 'loading',
+  musicDecoded: 0,
+  musicFallback: false,
   // Per-frame cost: the Rust director system (incl. this backend) and this backend alone, in µs,
   // as an exponential moving average and a running max.
   cost: { rust_us: 0, rust_max: 0, js_us: 0, js_max: 0 },
   live() {
-    return [...voices.values()].filter((v) => v.node || !ctx).map((v) => v.patch);
+    return [...voices.values()]
+      .filter((v) => v.node || (!ctx && !(SCORE_PATCHES.has(v.patch) && isScoreSuppressed())))
+      .map((v) => v.patch);
   },
   voices() {
     return [...voices.values()].filter((v) => v.node).length;
@@ -41,6 +82,9 @@ const dbg = {
   snapshot() {
     return JSON.stringify({
       ctx: this.ctx, voices: this.voices(), live: this.live(), music: this.music,
+      musicSlot: this.musicSlot, musicTrack: this.musicTrack,
+      musicManifest: this.musicManifest, musicDecoded: this.musicDecoded,
+      musicFallback: this.musicFallback,
       started: this.started, stopped: this.stopped, errors: this.errors, counts: this.counts,
       buses: level, cost: {
         rust_us: Math.round(this.cost.rust_us), rust_max: this.cost.rust_max,
@@ -54,16 +98,30 @@ export function audio_init(patchesJson, tonesJson) {
   for (const p of JSON.parse(patchesJson)) patches[p.name] = p;
   tones = JSON.parse(tonesJson);
   window.__brimstroke_audio = dbg;
+  loadManifest();
   const gesture = () => {
     ensureContext();
-    if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+    if (!ctx) return;
+    if (ctx.state === 'running') {
+      syncMusic();
+    } else {
+      ctx.resume().then(() => {
+        if (!ctx) return;
+        dbg.ctx = ctx.state;
+        if (ctx.state === 'running') syncMusic();
+      }).catch(() => {});
+    }
   };
   for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchstart', 'touchend', 'mousedown', 'click']) {
     window.addEventListener(ev, gesture, { capture: true });
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running') {
-      ctx.resume().catch(() => {});
+      ctx.resume().then(() => {
+        if (!ctx) return;
+        dbg.ctx = ctx.state;
+        if (ctx.state === 'running') syncMusic();
+      }).catch(() => {});
     }
   });
   if (new URLSearchParams(location.search).has('audiolog')) {
@@ -114,7 +172,8 @@ function apply(c) {
     dbg.started++;
     const v = { patch: p.patch, looping: p.looping, gain: p.gain / 1000, pan: p.pan / 1000, bus: p.bus, variant: p.variant, semitones: p.semitones || 0, node: null };
     voices.set(p.voice, v);
-    if (ctx) start(p.voice, v);
+    const suppressed = SCORE_PATCHES.has(p.patch) && isScoreSuppressed();
+    if (ctx && !suppressed) start(p.voice, v);
     else if (!p.looping) voices.delete(p.voice);
   } else if (c.Param) {
     const v = voices.get(c.Param.voice);
@@ -135,8 +194,20 @@ function apply(c) {
     level[c.BusLevel.bus] = c.BusLevel.level / 1000;
     if (ctx) setBus(c.BusLevel.bus);
   } else if (c.Music) {
-    // Telemetry only: the director plays the score's loops and stings as ordinary voices.
     dbg.music = c.Music.state + (c.Music.transpose ? '+' + c.Music.transpose : '');
+    const slot = Object.prototype.hasOwnProperty.call(SLOT_BY_STATE, c.Music.state)
+      ? SLOT_BY_STATE[c.Music.state]
+      : null;
+    if (slot !== desiredSlot) {
+      desiredSlot = slot;
+      dbg.musicSlot = desiredSlot;
+      if (manifestState === 'ready' && streamFallback) {
+        streamFallback = false;
+        dbg.musicFallback = false;
+        suppressProceduralScore();
+      }
+      syncMusic();
+    }
   }
 }
 
@@ -148,7 +219,11 @@ function ensureContext() {
   if (!AC) return;
   ctx = new AC();
   dbg.ctx = ctx.state;
-  ctx.onstatechange = () => (dbg.ctx = ctx.state);
+  ctx.onstatechange = () => {
+    if (!ctx) return;
+    dbg.ctx = ctx.state;
+    if (ctx.state === 'running') syncMusic();
+  };
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -6;
   limiter.knee.value = 6;
@@ -169,11 +244,306 @@ function ensureContext() {
     rev.connect(verb);
     bus[name] = { gain, rev };
   }
+  musicGain = ctx.createGain();
+  musicGain.gain.value = MUSIC_GAIN_LEVEL;
+  musicGain.connect(bus.Ambience.gain);
   for (const b of ['Master', 'Sfx', 'Ambience']) setBus(b);
   noise = { White: noiseBuffer('White'), Pink: noiseBuffer('Pink'), Brown: noiseBuffer('Brown') };
   clicks = new Map();
-  // Loops that started before the gesture.
-  for (const [id, v] of voices) if (v.looping && !v.node) start(id, v);
+  // Loops that started before the gesture (suppress procedural score once manifest is ready).
+  for (const [id, v] of voices) {
+    if (v.looping && !v.node && !(SCORE_PATCHES.has(v.patch) && isScoreSuppressed())) {
+      start(id, v);
+    }
+  }
+  if (ctx.state === 'running') syncMusic();
+}
+
+// ------------------------------------------------------------------------- streamed soundtrack
+
+function isScoreSuppressed() {
+  return manifestState === 'ready' && !streamFallback;
+}
+
+function suppressProceduralScore() {
+  if (!ctx) return;
+  for (const v of voices.values()) {
+    if (SCORE_PATCHES.has(v.patch) && v.node) {
+      release(v.node, 0.3);
+      v.node = null;
+    }
+  }
+}
+
+function restoreProceduralScore() {
+  if (!ctx) return;
+  for (const [id, v] of voices) {
+    if (v.looping && !v.node && SCORE_PATCHES.has(v.patch)) {
+      start(id, v);
+    }
+  }
+}
+
+async function loadManifest() {
+  manifestState = 'loading';
+  dbg.musicManifest = 'loading';
+  try {
+    manifestUrl = new URL('music/manifest.json', document.baseURI);
+    const res = await fetch(manifestUrl.href);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (!data || typeof data.slots !== 'object' || !data.slots) {
+      throw new Error('invalid manifest');
+    }
+    manifest = data;
+    manifestState = 'ready';
+    dbg.musicManifest = 'ready';
+    streamFallback = false;
+    dbg.musicFallback = false;
+    suppressProceduralScore();
+    syncMusic();
+  } catch (_) {
+    manifest = null;
+    manifestState = 'failed';
+    dbg.musicManifest = 'failed';
+    streamFallback = true;
+    dbg.musicFallback = true;
+    restoreProceduralScore();
+  }
+}
+
+function shuffleInPlace(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+// Weighted-keeper shuffle bag: saved: true keepers first in random order, then the rest,
+// avoiding an immediate repeat across a reshuffle boundary.
+function nextTrack(slot) {
+  const tracks = manifest && manifest.slots && manifest.slots[slot];
+  if (!Array.isArray(tracks) || tracks.length === 0) return null;
+  let bag = bags.get(slot);
+  if (!bag) {
+    bag = { queue: [], lastClipId: null };
+    bags.set(slot, bag);
+  }
+  if (tracks.length === 1) {
+    bag.lastClipId = tracks[0].clip_id;
+    return tracks[0];
+  }
+  if (bag.queue.length === 0) {
+    const keepers = shuffleInPlace(tracks.filter((t) => !!t.saved));
+    const rest = shuffleInPlace(tracks.filter((t) => !t.saved));
+    const order = keepers.concat(rest);
+    if (bag.lastClipId && order.length > 1 && order[0].clip_id === bag.lastClipId) {
+      const swapWith = keepers.length > 1
+        ? 1 + Math.floor(Math.random() * (keepers.length - 1))
+        : 1;
+      const tmp = order[0];
+      order[0] = order[swapWith];
+      order[swapWith] = tmp;
+    }
+    bag.queue = order;
+  }
+  const track = bag.queue.shift();
+  bag.lastClipId = track.clip_id;
+  return track;
+}
+
+function crossfadeFor(slot, isAdvance) {
+  if (isAdvance) return 1.2;
+  if (slot === 'sudden_death' || slot === 'victory' || slot === 'defeat') return 0.8;
+  return 1.2;
+}
+
+function destroyDeck(deck) {
+  if (!deck) return;
+  if (deck.advanceTimer != null) {
+    clearTimeout(deck.advanceTimer);
+    deck.advanceTimer = null;
+  }
+  if (deck.cleanupTimer != null) {
+    clearTimeout(deck.cleanupTimer);
+    deck.cleanupTimer = null;
+  }
+  if (deck.source) {
+    deck.source.onended = null;
+    try { deck.source.stop(); } catch (_) {}
+    try { deck.source.disconnect(); } catch (_) {}
+    try { deck.source.buffer = null; } catch (_) {}
+    deck.source = null;
+  }
+  if (deck.gain) {
+    try { deck.gain.disconnect(); } catch (_) {}
+    deck.gain = null;
+  }
+}
+
+function fadeOutActive(fadeSecs) {
+  if (!activeDeck) return;
+  // Guarantee at most 1 outgoing buffer during a fade.
+  if (outgoingDeck) {
+    destroyDeck(outgoingDeck);
+    outgoingDeck = null;
+  }
+  const out = activeDeck;
+  activeDeck = null;
+  if (out.advanceTimer != null) {
+    clearTimeout(out.advanceTimer);
+    out.advanceTimer = null;
+  }
+  if (!ctx) {
+    destroyDeck(out);
+    return;
+  }
+  outgoingDeck = out;
+  const t = ctx.currentTime;
+  const cur = out.gain ? out.gain.gain.value : 0;
+  if (out.gain) {
+    out.gain.gain.cancelScheduledValues(t);
+    out.gain.gain.setValueAtTime(cur, t);
+    out.gain.gain.linearRampToValueAtTime(0, t + fadeSecs);
+  }
+  if (out.source) {
+    try { out.source.stop(t + fadeSecs + 0.05); } catch (_) {}
+  }
+  out.cleanupTimer = setTimeout(() => {
+    if (outgoingDeck === out) outgoingDeck = null;
+    destroyDeck(out);
+  }, Math.ceil((fadeSecs + 0.12) * 1000));
+}
+
+function cancelPendingFetch() {
+  loadSeq++;
+  if (pendingAbort) {
+    pendingAbort.abort();
+    pendingAbort = null;
+  }
+  pendingSlot = null;
+}
+
+function syncMusic() {
+  if (!ctx || ctx.state !== 'running') return;
+  if (manifestState !== 'ready' || streamFallback) return;
+  if (desiredSlot === null) {
+    cancelPendingFetch();
+    fadeOutActive(1.2);
+    dbg.musicTrack = null;
+    return;
+  }
+  if (activeDeck && activeDeck.slot === desiredSlot && !pendingAbort) {
+    return;
+  }
+  if (pendingAbort && pendingSlot === desiredSlot) {
+    return;
+  }
+  playSlot(desiredSlot, { isAdvance: false });
+}
+
+async function playSlot(slot, { isAdvance }) {
+  cancelPendingFetch();
+  const track = nextTrack(slot);
+  if (!track) {
+    triggerStreamFallback(slot);
+    return;
+  }
+  const ac = new AbortController();
+  pendingAbort = ac;
+  pendingSlot = slot;
+  const mySeq = loadSeq;
+  try {
+    const url = new URL(track.audio, manifestUrl).href;
+    const res = await fetch(url, { signal: ac.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const ab = await res.arrayBuffer();
+    if (ac.signal.aborted || mySeq !== loadSeq) return;
+    if (!ctx || ctx.state !== 'running') {
+      if (pendingAbort === ac) {
+        pendingAbort = null;
+        pendingSlot = null;
+      }
+      return;
+    }
+    const audioBuffer = await ctx.decodeAudioData(ab);
+    if (ac.signal.aborted || mySeq !== loadSeq) return;
+    if (pendingAbort === ac) {
+      pendingAbort = null;
+      pendingSlot = null;
+    }
+    if (!ctx || ctx.state !== 'running' || desiredSlot !== slot) return;
+    dbg.musicDecoded++;
+    startDeck(slot, track, audioBuffer, crossfadeFor(slot, isAdvance));
+  } catch (err) {
+    if (ac.signal.aborted || mySeq !== loadSeq || (err && err.name === 'AbortError')) {
+      return;
+    }
+    if (pendingAbort === ac) {
+      pendingAbort = null;
+      pendingSlot = null;
+    }
+    triggerStreamFallback(slot);
+  }
+}
+
+function triggerStreamFallback(slot) {
+  if (desiredSlot !== slot) return;
+  streamFallback = true;
+  dbg.musicFallback = true;
+  fadeOutActive(0.8);
+  dbg.musicTrack = null;
+  restoreProceduralScore();
+}
+
+function startDeck(slot, track, audioBuffer, fadeSecs) {
+  const hadActive = !!activeDeck;
+  if (hadActive) fadeOutActive(fadeSecs);
+
+  const t = ctx.currentTime;
+  const source = ctx.createBufferSource();
+  source.buffer = audioBuffer;
+  const gain = ctx.createGain();
+  const fadeIn = hadActive ? fadeSecs : 0.15;
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(1, t + fadeIn);
+  source.connect(gain);
+  gain.connect(musicGain);
+  source.start(t);
+
+  const deck = {
+    slot,
+    track,
+    source,
+    gain,
+    advanceTimer: null,
+    cleanupTimer: null,
+  };
+  activeDeck = deck;
+  dbg.musicSlot = slot;
+  dbg.musicTrack = track.clip_id;
+
+  const endS = track.trim_end_s != null
+    ? Math.min(track.trim_end_s, audioBuffer.duration)
+    : audioBuffer.duration;
+  const advanceFade = crossfadeFor(slot, true);
+  const advanceAfterS = Math.max(0.2, endS - advanceFade);
+  deck.advanceTimer = setTimeout(() => {
+    if (activeDeck !== deck || desiredSlot !== slot) return;
+    playSlot(slot, { isAdvance: true });
+  }, Math.round(advanceAfterS * 1000));
+
+  source.onended = () => {
+    if (activeDeck !== deck) return;
+    activeDeck = null;
+    destroyDeck(deck);
+    if (desiredSlot === slot && !pendingAbort && !streamFallback) {
+      playSlot(slot, { isAdvance: true });
+    }
+  };
 }
 
 function setBus(b) {

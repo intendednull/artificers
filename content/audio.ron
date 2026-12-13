@@ -99,6 +99,7 @@ Audio(
     ambience: (beds: ["rain", "cellar_wind"], underground_db: -4.0),
     music: (
       menu: ["drone_menu"],
+      crafting: ["drone_menu"],
       match: ["match_pulse"],
       sudden_death: ["match_pulse", "sd_bed"],
       victory: "sting_victory",
