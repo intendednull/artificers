@@ -1063,12 +1063,15 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes, so stripping can leave
     // a leading trigger with no delivery before it (timed_fuse, lobbed_bomb). Remove leading runes
     // (select slot 0, click it again) until the spell validates, so Save is accepted.
-    for (let i = 0; i < 4 && (await ui('snapshot')).nodes['err.craft.missing_delivery']; i++) {
-      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
-      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
-    }
+    // Exactly one removal: the error node can lag a frame, and a loop would strip the spell empty.
     if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
-      throw new Error('demoted Ultimate still has no delivery after removing its leading runes');
+      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
+      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
+      await waitLive(
+        (s) => !s.nodes['err.craft.missing_delivery'] && !!s.nodes['slot.craft.rune.0'],
+        'demoted Ultimate valid after dropping its leading trigger',
+        8000,
+      );
     }
     await mouseClick(center((await node('btn.craft.save_back')).bounds));
     await waitLive(
