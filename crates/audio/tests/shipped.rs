@@ -62,6 +62,7 @@ fn every_director_patch_exists_in_patches_and_agrees_on_looping() {
         ClassPlay::Loop { patch, .. } => Some(patch.as_str()),
         ClassPlay::Burst { .. } => None,
     }));
+    loops.extend(cfg.sustained.iter().map(|s| s.patch.as_str()));
     loops.extend(cfg.retreat.as_ref().and_then(|r| r.pulse.as_deref()));
     for p in &cfg.patches {
         let s = synth
@@ -91,7 +92,9 @@ fn shipped_director_runs_a_turn_within_caps() {
     let mut b = NullBackend::default();
     let view = View {
         x: 256,
+        y: 144,
         width: 512,
+        height: 288,
         underground: false,
     };
     let class = |name: &str| classes().iter().position(|c| c == name).unwrap() as u8;
@@ -151,7 +154,9 @@ fn swift_cast_triggers_dedicated_swift_cast_patch() {
     let mut b = NullBackend::default();
     let view = View {
         x: 256,
+        y: 144,
         width: 512,
+        height: 288,
         underground: false,
     };
     d.sim_tick(
@@ -174,7 +179,9 @@ fn shipped_streamed_mode_has_zero_ambience_or_procedural_music_beds() {
     let mut b = NullBackend::default();
     let view = View {
         x: 256,
+        y: 144,
         width: 512,
+        height: 288,
         underground: false,
     };
     d.cue(&Cue::Menu);
@@ -216,6 +223,7 @@ fn shipped_streamed_mode_has_zero_ambience_or_procedural_music_beds() {
         "chord_swell",
         "sting_victory",
         "sting_defeat",
+        "sting_turn_intro",
     ] {
         assert_eq!(
             b.count(patch),
@@ -224,7 +232,6 @@ fn shipped_streamed_mode_has_zero_ambience_or_procedural_music_beds() {
         );
     }
     assert!(b.live_loops().is_empty(), "{:?}", b.live_loops());
-    assert_eq!(b.count("sting_turn_intro"), 1);
     assert_eq!(b.count("sudden_death"), 1);
 }
 

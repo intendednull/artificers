@@ -16,6 +16,18 @@ pub struct DirectorConfig {
     /// One-shot voice budget across all patches (UA §2.1). Loops and music are not counted.
     #[serde(default = "default_max_voices")]
     pub max_voices: u16,
+    /// Hard global ceiling on `Bus::Sfx` one-shot starts per 60-frame second (`0` = unlimited).
+    /// High-priority cues (`priority >= 80`: UI, KO bells, retreat ticks) bypass this ceiling.
+    #[serde(default)]
+    pub max_starts_per_sec: u16,
+    /// When `true`, new `Bus::Sfx` one-shots (`priority < 80`) attenuate by `1 / sqrt(active_sfx)`
+    /// so stacked blasts and reactions stay readable instead of piling up.
+    #[serde(default)]
+    pub sfx_crowd_duck: bool,
+    /// Maximum cumulative linear gain (per mille) across all live `Bus::Sfx` voices (`0` = none).
+    /// When live SFX gain exceeds this ceiling, `Bus::Sfx` smoothly ducks to stay under it.
+    #[serde(default)]
+    pub sfx_gain_ceiling: u16,
     pub patches: Vec<Patch>,
     /// Sim event → patches. Several rows for one key layer their patches.
     #[serde(default)]
@@ -23,6 +35,9 @@ pub struct DirectorConfig {
     /// `TickStats` class → continuous loop or rate-limited one-shot.
     #[serde(default)]
     pub classes: Vec<ClassRule>,
+    /// Sustained-interaction aggregators: repeated reactions crossfade into a single warm loop.
+    #[serde(default)]
+    pub sustained: Vec<SustainedRule>,
     /// `TickStats::hover` (hovering artificers) → usually a `Loop` (UA §2.3 hover boots).
     #[serde(default)]
     pub hover: Option<ClassPlay>,
@@ -36,6 +51,75 @@ pub struct DirectorConfig {
     /// The generative score (UA §2.4): which loops and stings each music state plays.
     #[serde(default)]
     pub music: Option<Music>,
+}
+
+/// Sustained-interaction aggregator: when a reaction category repeats rapidly or runs for a
+/// prolonged stretch, the director suppresses harsh one-shot retriggering (and crossfades out
+/// any base class loop) in favour of one warm, gain-capped looping bed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SustainedRule {
+    /// Category name (e.g. `"sustained_fire"`, `"sustained_sizzle"`).
+    pub name: String,
+    /// Looping patch played while sustained.
+    pub patch: String,
+    /// Patch names whose repeated triggers feed this category and are suppressed while engaged.
+    #[serde(default)]
+    pub sources: Vec<String>,
+    /// Sim events that feed this category directly (even if not bound to a one-shot patch).
+    #[serde(default)]
+    pub events: Vec<EventKey>,
+    /// Sfx class names whose continuous tick activity feeds this category.
+    #[serde(default)]
+    pub classes: Vec<String>,
+    /// Rolling window in 60 Hz frames for trigger-rate detection (`30` = 0.5 s).
+    #[serde(default = "default_sustained_window")]
+    pub window_frames: u16,
+    /// Distinct active trigger frames within `window_frames` required to engage.
+    #[serde(default = "default_sustained_threshold")]
+    pub threshold: u16,
+    /// Consecutive active ticks of a bound class required to engage (`0` = disabled).
+    #[serde(default = "default_sustained_class_frames")]
+    pub class_sustain_frames: u16,
+    /// Weighted activity level at which the bed reaches `max_gain_db`.
+    #[serde(default = "default_sustained_full")]
+    pub full_activity: u32,
+    /// Maximum gain cap for the sustained bed in dB (clamped `<= 0.0 dB`).
+    #[serde(default = "default_sustained_max_gain_db")]
+    pub max_gain_db: f32,
+    /// Gain fade-in step per frame, per mille.
+    #[serde(default = "default_sustained_attack")]
+    pub attack: u16,
+    /// Gain fade-out step per frame, per mille.
+    #[serde(default = "default_sustained_release")]
+    pub release: u16,
+    /// Idle grace frames after last activity before ramping down.
+    #[serde(default = "default_sustained_hold")]
+    pub hold_frames: u16,
+}
+
+fn default_sustained_window() -> u16 {
+    30
+}
+fn default_sustained_threshold() -> u16 {
+    4
+}
+fn default_sustained_class_frames() -> u16 {
+    30
+}
+fn default_sustained_full() -> u32 {
+    24
+}
+fn default_sustained_max_gain_db() -> f32 {
+    -4.0
+}
+fn default_sustained_attack() -> u16 {
+    40
+}
+fn default_sustained_release() -> u16 {
+    25
+}
+fn default_sustained_hold() -> u16 {
+    10
 }
 
 /// Music state → patches (UA §2.4). Loops are held while their state lasts and cross-fade
@@ -60,6 +144,10 @@ pub struct Music {
     /// A one-shot repeated during `Menu` every `every.0..=every.1` frames (Rhodes swell).
     #[serde(default)]
     pub swell: Option<Swell>,
+    /// Additional procedural stings/loops suppressed whenever streamed ACE Music is active
+    /// (e.g. `sting_turn_intro`, which otherwise plays an intermittent synth drone over music).
+    #[serde(default)]
+    pub suppress_with_music: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,10 +156,12 @@ pub struct Swell {
     pub every: (u16, u16),
 }
 
-/// Distance attenuation of positioned sounds, by camera zoom and horizontal distance (Neon's
-/// ruling): 0 dB while the view is at most `zoom_near` cells wide, falling linearly to `zoom_db`
-/// at `zoom_far`; on-screen sounds are unattenuated, falling linearly to `offscreen_db` at one
-/// viewport width from the centre and held there (never muted).
+/// Distance attenuation and offscreen culling of positioned sounds: 0 dB while the view is at
+/// most `zoom_near` cells wide, falling linearly to `zoom_db` at `zoom_far`; on-screen sounds are
+/// unattenuated, falling linearly to `offscreen_db` at one viewport width from the centre.
+/// When `micro_cull_pct > 0`, micro-reaction patches beyond `micro_cull_pct%` of the viewport
+/// dimension from the camera centre are culled completely; when `cull_pct > 0`, all positioned
+/// sounds beyond `cull_pct%` are culled.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Space {
     #[serde(default = "default_zoom_near")]
@@ -82,6 +172,14 @@ pub struct Space {
     pub zoom_db: f32,
     #[serde(default = "default_offscreen_db")]
     pub offscreen_db: f32,
+    /// Distance (percent of viewport width/height from centre) beyond which `micro` patches cull.
+    /// `0` disables culling.
+    #[serde(default)]
+    pub micro_cull_pct: u16,
+    /// Distance (percent of viewport width/height from centre) beyond which any positioned patch
+    /// culls. `0` disables culling.
+    #[serde(default)]
+    pub cull_pct: u16,
 }
 
 impl Default for Space {
@@ -91,6 +189,8 @@ impl Default for Space {
             zoom_far: default_zoom_far(),
             zoom_db: default_zoom_db(),
             offscreen_db: default_offscreen_db(),
+            micro_cull_pct: 0,
+            cull_pct: 0,
         }
     }
 }
@@ -135,6 +235,10 @@ pub struct Patch {
     /// Duck the ambience bus while this patch plays (UA §2.2 gunpowder: `-6 dB`).
     #[serde(default)]
     pub duck: Option<Duck>,
+    /// Micro-reaction patch (sizzle, burn, splash, dig, minor impacts): culled cleanly when far
+    /// offscreen if `space.micro_cull_pct > 0`.
+    #[serde(default)]
+    pub micro: bool,
 }
 
 fn default_bus() -> Bus {
@@ -306,16 +410,37 @@ pub(crate) type PatchIx = u16;
 #[derive(Clone, Debug)]
 pub(crate) struct Compiled {
     pub max_voices: u16,
+    pub max_starts_per_sec: u16,
+    pub sfx_crowd_duck: bool,
+    pub sfx_gain_ceiling: u16,
     pub patches: Vec<CPatch>,
     /// Sorted by key; several rows per key allowed.
     pub events: Vec<(EventKey, PatchIx)>,
     /// Indexed by `SfxClass`; slot [`HOVER_SLOT`] is `TickStats::hover`.
     pub classes: [Option<CClass>; SLOTS],
+    pub sustained: Vec<CSustained>,
     pub retreat: Option<CRetreat>,
     /// Bed patches and the underground muffle gain, per mille.
     pub ambience: Option<(Vec<PatchIx>, u16)>,
     pub space: CSpace,
     pub music: Option<CMusic>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CSustained {
+    pub patch: PatchIx,
+    pub sources: Vec<PatchIx>,
+    pub events: Vec<EventKey>,
+    /// Class indices into `TickStats::classes` (`0..TickStats::CLASSES`).
+    pub classes: Vec<usize>,
+    pub window_frames: u16,
+    pub threshold: u16,
+    pub class_sustain_frames: u16,
+    pub full_activity: u32,
+    pub max_gain: u16,
+    pub attack: u16,
+    pub release: u16,
+    pub hold_frames: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -329,6 +454,7 @@ pub(crate) struct CMusic {
     pub transposed: Vec<PatchIx>,
     /// `(patch, min frames, max frames)`.
     pub swell: Option<(PatchIx, u16, u16)>,
+    pub suppress_with_music: Vec<PatchIx>,
 }
 
 /// Continuous-activity slots: the sfx classes, then hover.
@@ -343,6 +469,10 @@ pub(crate) struct CSpace {
     pub zoom_gain: u16,
     /// Per mille at one viewport width and beyond.
     pub offscreen_gain: u16,
+    /// Percent of viewport dimension from centre at which micro patches cull (`0` = disabled).
+    pub micro_cull_pct: u16,
+    /// Percent of viewport dimension from centre at which all positioned patches cull (`0` = disabled).
+    pub cull_pct: u16,
 }
 
 impl Compiled {
@@ -365,6 +495,7 @@ pub(crate) struct CPatch {
     pub min_gap: u16,
     /// `(ambience gain per mille, frames)`.
     pub duck: Option<(u16, u16)>,
+    pub micro: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -455,6 +586,7 @@ impl DirectorConfig {
                 len: p.len,
                 min_gap: p.min_gap,
                 duck: p.duck.map(|d| (db_to_milli(d.db).min(1000), d.frames)),
+                micro: p.micro,
             });
         }
         let find = |name: &str, used_by: &str| -> Result<PatchIx, ConfigError> {
@@ -514,6 +646,52 @@ impl DirectorConfig {
             });
         }
 
+        let mut sustained = Vec::with_capacity(self.sustained.len());
+        for s in &self.sustained {
+            let used_by = format!("sustained `{}`", s.name);
+            if s.window_frames == 0
+                || s.threshold == 0
+                || s.full_activity == 0
+                || s.attack == 0
+                || s.release == 0
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "{used_by}: window_frames, threshold, full_activity, attack and release must be > 0"
+                )));
+            }
+            let patch = find(&s.patch, &used_by)?;
+            let sources = s
+                .sources
+                .iter()
+                .map(|src| find(src, &used_by))
+                .collect::<Result<Vec<_>, _>>()?;
+            let s_classes = s
+                .classes
+                .iter()
+                .map(|c| {
+                    class_names
+                        .iter()
+                        .take(TickStats::CLASSES)
+                        .position(|n| n.as_ref() == c)
+                        .ok_or_else(|| ConfigError::UnknownClass(c.clone()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            sustained.push(CSustained {
+                patch,
+                sources,
+                events: s.events.clone(),
+                classes: s_classes,
+                window_frames: s.window_frames,
+                threshold: s.threshold,
+                class_sustain_frames: s.class_sustain_frames,
+                full_activity: s.full_activity,
+                max_gain: db_to_milli(s.max_gain_db).clamp(1, 1000),
+                attack: s.attack,
+                release: s.release,
+                hold_frames: s.hold_frames,
+            });
+        }
+
         let retreat = match &self.retreat {
             None => None,
             Some(r) => {
@@ -557,6 +735,8 @@ impl DirectorConfig {
             zoom_gain: db_to_milli(sp.zoom_db).min(1000),
             // "never muted": at least -60 dB
             offscreen_gain: db_to_milli(sp.offscreen_db).clamp(1, 1000),
+            micro_cull_pct: sp.micro_cull_pct,
+            cull_pct: sp.cull_pct,
         };
         let music = match &self.music {
             None => None,
@@ -588,15 +768,20 @@ impl DirectorConfig {
                     defeat: one(&m.defeat, "music.defeat")?,
                     transposed: list(&m.transposed, "music.transposed")?,
                     swell,
+                    suppress_with_music: list(&m.suppress_with_music, "music.suppress_with_music")?,
                 })
             }
         };
         Ok(Compiled {
             music,
             max_voices: self.max_voices,
+            max_starts_per_sec: self.max_starts_per_sec,
+            sfx_crowd_duck: self.sfx_crowd_duck,
+            sfx_gain_ceiling: self.sfx_gain_ceiling,
             patches,
             events,
             classes,
+            sustained,
             retreat,
             ambience,
             space,

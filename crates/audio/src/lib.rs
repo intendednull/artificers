@@ -39,25 +39,29 @@
 mod config;
 pub mod synth;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use sim::{Outcome, SimEvent, TeamId, TickStats, TurnPhase};
 
 pub use config::{
     Ambience, ClassPlay, ClassRule, ConfigError, DirectorConfig, Duck, EventKey, EventRule, Music,
-    Patch, Retreat, Space, Swell, db_to_milli,
+    Patch, Retreat, Space, SustainedRule, Swell, db_to_milli,
 };
 use config::{CClass, Compiled, PatchIx, SLOTS};
 
-/// Mix buses (UA §2.1). `Master` scales the other two.
+/// Five independent mix buses (UA §2.1 + P0A bus split). `Master` scales the other four.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Bus {
     Master,
-    /// Foley and combat.
-    Sfx,
-    /// Rain, drone, music and stings.
+    /// Streamed soundtrack (ACE Music) and procedural score fallback.
+    Music,
+    /// Environmental ambience beds, sustained environmental beds, and atmospheric stings.
     Ambience,
+    /// Combat, spells, reaction foley, explosions, and sustained rumble.
+    Sfx,
+    /// UI clicks, hovers, page turns, and errors.
+    Ui,
 }
 
 /// A voice handle, unique for the director's lifetime.
@@ -198,8 +202,14 @@ impl NullBackend {
 pub struct View {
     /// Horizontal centre of the viewport.
     pub x: i32,
-    /// Viewport width; 0 disables panning.
+    /// Vertical centre of the viewport.
+    #[serde(default)]
+    pub y: i32,
+    /// Viewport width; 0 disables panning and horizontal culling.
     pub width: u16,
+    /// Viewport height; 0 disables vertical culling.
+    #[serde(default)]
+    pub height: u16,
     /// Camera deep underground: the ambient bed muffles (UA §2.4).
     pub underground: bool,
 }
@@ -208,17 +218,27 @@ pub struct View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub master: u8,
+    #[serde(default = "default_bus_vol")]
+    pub music: u8,
     pub sfx: u8,
     pub ambience: u8,
+    #[serde(default = "default_bus_vol")]
+    pub ui: u8,
     pub muted: bool,
+}
+
+fn default_bus_vol() -> u8 {
+    100
 }
 
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
             master: 100,
+            music: 100,
             sfx: 100,
             ambience: 100,
+            ui: 100,
             muted: false,
         }
     }
@@ -250,6 +270,12 @@ pub struct DirectorStats {
     pub dropped_cap: u32,
     pub dropped_gap: u32,
     pub dropped_muted: u32,
+    /// Dropped by the global per-second SFX start rate ceiling.
+    pub dropped_rate: u32,
+    /// Dropped because the sound was culled far offscreen.
+    pub dropped_culled: u32,
+    /// Suppressed because a sustained reaction bed is active for this category.
+    pub suppressed_sustained: u32,
     /// UI cues naming no patch.
     pub unknown_cue: u32,
 }
@@ -259,6 +285,7 @@ struct Voice {
     patch: PatchIx,
     start: u64,
     end: u64,
+    gain: u16,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -286,6 +313,49 @@ struct RetreatClock {
     pulse: Option<VoiceId>,
 }
 
+/// Rolling state for one sustained-interaction category (`sustained_fire`, `sustained_sizzle`,
+/// `sustained_rumble`, `sustained_flow`). Pure integer state; bounded queue size.
+#[derive(Clone, Debug, Default)]
+struct SustainedState {
+    /// Distinct trigger frames `(frame, weight)` within the rule's window.
+    hits: VecDeque<(u64, u32)>,
+    /// Sum of weights in `hits`.
+    weight_sum: u32,
+    /// Consecutive frames with continuous class activity.
+    class_streak: u16,
+    /// Last frame `class_streak` was incremented.
+    last_class_frame: Option<u64>,
+    /// Weighted class activity accumulated during the current frame.
+    frame_class_weight: u32,
+    /// Last non-zero activity level seen while engaged (held cleanly over short inter-tick gaps).
+    held_activity: u32,
+    /// Last frame any discrete trigger or class activity arrived.
+    last_active: Option<u64>,
+    /// Horizontal centroid accumulator for the current frame.
+    frame_x_sum: i64,
+    frame_x_count: u32,
+    /// True once engaged; stays true until faded out to 0 or hard-stopped.
+    engaged: bool,
+    /// Live sustained loop voice, if playing.
+    voice: Option<LoopVoice>,
+}
+
+impl SustainedState {
+    fn reset(&mut self) {
+        self.hits.clear();
+        self.weight_sum = 0;
+        self.class_streak = 0;
+        self.last_class_frame = None;
+        self.frame_class_weight = 0;
+        self.held_activity = 0;
+        self.last_active = None;
+        self.frame_x_sum = 0;
+        self.frame_x_count = 0;
+        self.engaged = false;
+        self.voice = None;
+    }
+}
+
 /// Loop param updates smaller than these are not sent (rate limit), unless the target is reached.
 const PARAM_GAIN_STEP: u16 = 10;
 const PARAM_PAN_STEP: i16 = 20;
@@ -293,6 +363,16 @@ const PARAM_PAN_STEP: i16 = 20;
 const PAN_MAX: i64 = 850;
 /// Sudden-death transposition cap, semitones.
 const SD_MAX_TRANSPOSE: u16 = 12;
+/// Bounded rolling window length for sustained trigger tracking.
+const MAX_SUSTAINED_HITS: usize = 256;
+/// One second in 60 Hz director frames, for `max_starts_per_sec`.
+const RATE_WINDOW_FRAMES: u64 = 60;
+/// Priority threshold at or above which cues bypass SFX crowd ducking & global rate caps
+/// (UI = 100, retreat tick = 90, KO bell / stings = 80).
+const HIGH_PRIORITY: u8 = 80;
+/// Fast crossfade release step (per mille per frame) when a base class loop yields to its
+/// sustained bed (~10 frames = 0.17 s).
+const SUSTAINED_CROSSFADE_RELEASE: u16 = 100;
 
 /// The director. See the crate docs for the calling protocol.
 #[derive(Clone, Debug)]
@@ -305,12 +385,22 @@ pub struct AudioDirector {
 
     voices: BTreeMap<VoiceId, Voice>,
     last_start: BTreeMap<PatchIx, u64>,
+    /// Start frames of recent non-high-priority `Bus::Sfx` one-shots, for `max_starts_per_sec`.
+    sfx_start_times: VecDeque<u64>,
     loops: [Option<LoopVoice>; SLOTS],
     acc: [ClassAcc; SLOTS],
+    /// Rolling state for each configured sustained-interaction category.
+    sustained: Vec<SustainedState>,
+    /// When `false`, sim events and `TickStats` do not emit SFX (Title backdrop, menus, paused
+    /// match/Trial Lab, or post-match modal).
+    sim_active: bool,
+    /// Latched `true` on `SimEvent::MatchEnded` until the next `Cue::MatchStarted` or
+    /// `set_sim_active(true)` resumes a new session.
+    match_ended: bool,
 
     view: View,
     settings: Settings,
-    sent_bus: [Option<u16>; 3],
+    sent_bus: [Option<u16>; 5],
     /// `(ambience gain per mille, until frame)`.
     duck: Option<(u16, u64)>,
 
@@ -340,19 +430,25 @@ impl AudioDirector {
         config: &DirectorConfig,
         class_names: &[S],
     ) -> Result<Self, ConfigError> {
+        let cfg = config.compile(class_names)?;
+        let sustained_len = cfg.sustained.len();
         Ok(AudioDirector {
-            cfg: config.compile(class_names)?,
+            cfg,
             now: 0,
             next_voice: 0,
             out: Vec::new(),
             stats: DirectorStats::default(),
             voices: BTreeMap::new(),
             last_start: BTreeMap::new(),
+            sfx_start_times: VecDeque::new(),
             loops: [None; SLOTS],
             acc: [ClassAcc::default(); SLOTS],
+            sustained: vec![SustainedState::default(); sustained_len],
+            sim_active: true,
+            match_ended: false,
             view: View::default(),
             settings: Settings::default(),
-            sent_bus: [None; 3],
+            sent_bus: [None; 5],
             duck: None,
             beds: Vec::new(),
             music: (MusicState::Silent, 0),
@@ -388,6 +484,138 @@ impl AudioDirector {
             .values()
             .filter(|v| self.cfg.patches[usize::from(v.patch)].name == patch)
             .count()
+    }
+
+    /// Live simulation/SFX loops (continuous class loops + sustained beds + retreat pulse),
+    /// excluding ambience beds and procedural music loops.
+    pub fn active_loops(&self) -> usize {
+        let class_loops = self.loops.iter().filter(|l| l.is_some()).count();
+        let sustained_loops = self.sustained.iter().filter(|s| s.voice.is_some()).count();
+        let retreat_loop = usize::from(self.retreat.and_then(|r| r.pulse).is_some());
+        class_loops + sustained_loops + retreat_loop
+    }
+
+    /// Total live simulation/reaction voices (`Bus::Sfx` one-shots + class loops + sustained beds).
+    pub fn active_sfx_voices(&self) -> usize {
+        let one_shots = self
+            .voices
+            .values()
+            .filter(|v| self.cfg.patches[usize::from(v.patch)].bus == Bus::Sfx)
+            .count();
+        let class_loops = self.loops.iter().filter(|l| l.is_some()).count();
+        let sustained_loops = self.sustained.iter().filter(|s| s.voice.is_some()).count();
+        one_shots + class_loops + sustained_loops
+    }
+
+    /// Patch names of currently active sustained reaction beds.
+    pub fn active_sustained_beds(&self) -> Vec<&str> {
+        self.sustained
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                s.voice.map(|_| {
+                    self.cfg.patches[usize::from(self.cfg.sustained[i].patch)]
+                        .name
+                        .as_str()
+                })
+            })
+            .collect()
+    }
+
+    /// Cumulative linear gain (per mille) across all currently live `Bus::Sfx` voices
+    /// (one-shots + class loops + sustained beds), before dynamic bus ceiling scaling.
+    pub fn active_sfx_gain_sum(&self) -> u32 {
+        let mut sum: u32 = self
+            .voices
+            .values()
+            .filter(|v| self.cfg.patches[usize::from(v.patch)].bus == Bus::Sfx)
+            .map(|v| u32::from(v.gain))
+            .sum();
+        for (i, lv) in self.loops.iter().enumerate() {
+            if let Some(lv) = lv
+                && matches!(
+                    self.cfg.classes[i],
+                    Some(CClass::Loop { patch, .. })
+                        if self.cfg.patches[usize::from(patch)].bus == Bus::Sfx
+                )
+            {
+                sum = sum.saturating_add(u32::from(lv.gain));
+            }
+        }
+        for (i, st) in self.sustained.iter().enumerate() {
+            if let Some(lv) = st.voice
+                && self.cfg.patches[usize::from(self.cfg.sustained[i].patch)].bus == Bus::Sfx
+            {
+                sum = sum.saturating_add(u32::from(lv.gain));
+            }
+        }
+        sum
+    }
+
+    /// Effective cumulative `Bus::Sfx` gain (per mille) after applying the director's dynamic
+    /// loudness ceiling (`sfx_gain_ceiling`).
+    pub fn effective_sfx_gain_sum(&self) -> u32 {
+        let sum = self.active_sfx_gain_sum();
+        let scale = self.sfx_ceiling_scale(sum);
+        sum.saturating_mul(u32::from(scale)) / 1000
+    }
+
+    /// Enables or disables simulation audio (match / Trial Lab gating).
+    ///
+    /// When set to `false` (Title backdrop, Lobby, Spellcraft, Wardrobe, World Canvas, Pause,
+    /// Settings, or Post-Match modal), all active SFX one-shots, class loops, sustained beds,
+    /// and retreat audio are immediately stopped and subsequent sim ticks emit zero SFX.
+    pub fn set_sim_active(&mut self, active: bool) {
+        if self.sim_active == active {
+            return;
+        }
+        self.sim_active = active;
+        if active {
+            self.match_ended = false;
+        } else {
+            self.stop_all_sfx();
+        }
+    }
+
+    pub fn sim_active(&self) -> bool {
+        self.sim_active
+    }
+
+    /// Immediately stops all active simulation SFX one-shots, continuous class loops,
+    /// sustained reaction beds, retreat audio, and explosion ducking.
+    /// Preserves music state, streamed music, ambience beds, and high-priority UI cues.
+    pub fn stop_all_sfx(&mut self) {
+        self.end_retreat();
+        let sfx_ids: Vec<VoiceId> = self
+            .voices
+            .iter()
+            .filter(|(_, v)| {
+                let p = &self.cfg.patches[usize::from(v.patch)];
+                p.bus == Bus::Sfx && p.priority < 100
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in sfx_ids {
+            self.voices.remove(&id);
+            self.out.push(AudioCommand::Stop { voice: id });
+        }
+        for slot in &mut self.loops {
+            if let Some(lv) = slot.take() {
+                self.out.push(AudioCommand::Stop { voice: lv.voice });
+            }
+        }
+        for a in &mut self.acc {
+            *a = ClassAcc::default();
+        }
+        for st in &mut self.sustained {
+            if let Some(lv) = st.voice.take() {
+                self.out.push(AudioCommand::Stop { voice: lv.voice });
+            }
+            st.reset();
+        }
+        self.sfx_start_times.clear();
+        self.duck = None;
+        self.push_buses();
     }
 
     /// Hands the commands produced so far to `backend`, in order.
@@ -433,6 +661,7 @@ impl AudioDirector {
                 if let Some(p) = m.defeat {
                     score_oneshots.push(p);
                 }
+                score_oneshots.extend(m.suppress_with_music.iter().copied());
                 if !score_oneshots.is_empty() {
                     let ringing: Vec<VoiceId> = self
                         .voices
@@ -458,6 +687,23 @@ impl AudioDirector {
 
     /// One applied sim tick: its stats and events.
     pub fn sim_tick(&mut self, stats: &TickStats, events: &[SimEvent]) {
+        // Always honour `MatchEnded` when ending an active match (even if the UI already opened
+        // `modal.post_match` on this frame and flipped `sim_active` to `false`), silencing all
+        // SFX and transitioning music to Victory / Defeat cleanly.
+        if let Some(outcome) = events.iter().find_map(|e| match e {
+            SimEvent::MatchEnded { outcome } => Some(*outcome),
+            _ => None,
+        }) {
+            if self.sim_active
+                || matches!(self.music.0, MusicState::Match | MusicState::SuddenDeath)
+            {
+                self.handle_match_ended(outcome);
+            }
+            return;
+        }
+        if !self.sim_active || self.match_ended {
+            return;
+        }
         for e in events {
             self.event(e);
         }
@@ -469,10 +715,15 @@ impl AudioDirector {
                     a.count = a.count.saturating_add(u64::from(s.count));
                     a.x_sum = a.x_sum.saturating_add(s.x_sum);
                     a.ticks = a.ticks.saturating_add(1);
+                    if i < TickStats::CLASSES && s.count > 0 {
+                        let x = centroid(u64::from(s.count), s.x_sum);
+                        self.record_sustained_class(i, s.count, x);
+                    }
                 }
                 Some(CClass::Burst { patch, min_count }) if s.count >= min_count => {
                     let x = centroid(u64::from(s.count), s.x_sum);
-                    self.trigger(patch, x, None);
+                    let pos = x.map(|cx| (cx, self.view.y));
+                    self.trigger_weighted(patch, pos, None, s.count.min(64));
                 }
                 _ => {}
             }
@@ -487,12 +738,12 @@ impl AudioDirector {
                 None => self.stats.unknown_cue += 1,
             },
             Cue::Menu => {
-                self.end_retreat();
+                self.stop_all_sfx();
                 self.sudden_death_round = None;
                 self.set_music(MusicState::Menu, 0);
             }
             Cue::Crafting => {
-                self.end_retreat();
+                self.stop_all_sfx();
                 self.sudden_death_round = None;
                 self.set_music(MusicState::Crafting, 0);
             }
@@ -500,7 +751,8 @@ impl AudioDirector {
                 local_team,
                 retreat_ticks,
             } => {
-                self.end_retreat();
+                self.stop_all_sfx();
+                self.match_ended = false;
                 self.local_team = *local_team;
                 self.retreat_ticks = *retreat_ticks;
                 self.sudden_death_round = None;
@@ -510,11 +762,12 @@ impl AudioDirector {
         }
     }
 
-    /// Ends the frame: updates loops, the bed and ducking from what arrived since the last
-    /// frame, then advances the clock and frees finished one-shot voices.
+    /// Ends the frame: updates loops, sustained reaction beds, the ambient bed and ducking from
+    /// what arrived since the last frame, then advances the clock and frees finished one-shots.
     pub fn frame(&mut self, view: View) {
         self.view = view;
         self.update_loops();
+        self.update_sustained();
         self.update_bed();
         if !self.streamed_music
             && let Some(at) = self.swell_at
@@ -534,13 +787,31 @@ impl AudioDirector {
         self.now += 1;
         let now = self.now;
         self.voices.retain(|_, v| v.end > now);
+        self.prune_sfx_starts(now);
     }
 
     // -----------------------------------------------------------------------------------------
 
+    fn handle_match_ended(&mut self, outcome: Outcome) {
+        self.stop_all_sfx();
+        self.match_ended = true;
+        let won = match (outcome, self.local_team) {
+            (Outcome::Win(_), None) => true,
+            (Outcome::Win(t), Some(me)) => t == me,
+            (Outcome::Draw, _) => false,
+        };
+        let state = if won {
+            MusicState::Victory
+        } else {
+            MusicState::Defeat
+        };
+        self.set_music(state, 0);
+        self.fire_variant(EventKey::MatchEnded, None, None);
+    }
+
     fn event(&mut self, e: &SimEvent) {
         let mut variant = None;
-        let (key, x) = match e {
+        let (key, pos) = match e {
             SimEvent::PhaseChanged { phase, round, .. } => {
                 self.phase_changed(*phase, *round);
                 (EventKey::Phase(*phase), None)
@@ -553,10 +824,10 @@ impl AudioDirector {
             SimEvent::InputRejected { .. } => (EventKey::InputRejected, None),
             SimEvent::Cast { .. } => (EventKey::Cast, None),
             SimEvent::SwiftCast { .. } => (EventKey::SwiftCast, None),
-            SimEvent::BodySpawned { at, .. } => (EventKey::BodySpawned, Some(at.x)),
-            SimEvent::Impact { at, .. } => (EventKey::Impact, Some(at.x)),
-            SimEvent::Explosion { at, .. } => (EventKey::Explosion, Some(at.x)),
-            SimEvent::Damage { kind, at, .. } => (EventKey::Damage(*kind), Some(at.x)),
+            SimEvent::BodySpawned { at, .. } => (EventKey::BodySpawned, Some((at.x, at.y))),
+            SimEvent::Impact { at, .. } => (EventKey::Impact, Some((at.x, at.y))),
+            SimEvent::Explosion { at, .. } => (EventKey::Explosion, Some((at.x, at.y))),
+            SimEvent::Damage { kind, at, .. } => (EventKey::Damage(*kind), Some((at.x, at.y))),
             SimEvent::StainChanged { .. } => (EventKey::StainChanged, None),
             SimEvent::StatusApplied { .. } => (EventKey::StatusApplied, None),
             SimEvent::Knockout { at, .. } => {
@@ -564,16 +835,16 @@ impl AudioDirector {
                 if self.kos_this_turn >= 2 {
                     self.fire(EventKey::MultiKill, None);
                 }
-                (EventKey::Knockout, Some(at.x))
+                (EventKey::Knockout, Some((at.x, at.y)))
             }
-            SimEvent::RingOut { at, .. } => (EventKey::RingOut, Some(at.x)),
+            SimEvent::RingOut { at, .. } => (EventKey::RingOut, Some((at.x, at.y))),
             SimEvent::Footstep { mat, at, .. } => {
                 variant = Some(mat.0);
-                (EventKey::Footstep, Some(at.x))
+                (EventKey::Footstep, Some((at.x, at.y)))
             }
             SimEvent::Landed { mat, at, .. } => {
                 variant = Some(mat.0);
-                (EventKey::Landed, Some(at.x))
+                (EventKey::Landed, Some((at.x, at.y)))
             }
             SimEvent::SuddenDeath { round } => {
                 self.sudden_death_round = Some(*round);
@@ -581,36 +852,26 @@ impl AudioDirector {
                 (EventKey::SuddenDeath, None)
             }
             SimEvent::MatchEnded { outcome } => {
-                self.end_retreat();
-                let won = match (outcome, self.local_team) {
-                    (Outcome::Win(_), None) => true,
-                    (Outcome::Win(t), Some(me)) => *t == me,
-                    (Outcome::Draw, _) => false,
-                };
-                let state = if won {
-                    MusicState::Victory
-                } else {
-                    MusicState::Defeat
-                };
-                self.set_music(state, 0);
-                (EventKey::MatchEnded, None)
+                self.handle_match_ended(*outcome);
+                return;
             }
         };
-        self.fire_variant(key, x, variant);
+        self.record_sustained_event(key, pos);
+        self.fire_variant(key, pos, variant);
     }
 
     /// Triggers every patch mapped to `key`, in authoring order.
-    fn fire(&mut self, key: EventKey, x: Option<i32>) {
-        self.fire_variant(key, x, None);
+    fn fire(&mut self, key: EventKey, pos: Option<(i32, i32)>) {
+        self.fire_variant(key, pos, None);
     }
 
-    fn fire_variant(&mut self, key: EventKey, x: Option<i32>, variant: Option<u8>) {
+    fn fire_variant(&mut self, key: EventKey, pos: Option<(i32, i32)>, variant: Option<u8>) {
         let mut i = self.cfg.events.partition_point(|&(k, _)| k < key);
         while let Some(&(k, patch)) = self.cfg.events.get(i) {
             if k != key {
                 break;
             }
-            self.trigger(patch, x, variant);
+            self.trigger(patch, pos, variant);
             i += 1;
         }
     }
@@ -775,14 +1036,17 @@ impl AudioDirector {
         p.clamp(-PAN_MAX, PAN_MAX) as i16
     }
 
-    /// Distance attenuation of a sound at column `x`, per mille (`Space`). Unpositioned sounds
-    /// (UI, stings, music) are never attenuated. Linear in amplitude between the dB endpoints.
-    fn spatial(&self, x: Option<i32>) -> u16 {
-        let Some(x) = x else { return 1000 };
+    /// Distance attenuation and offscreen culling of a positioned sound (`Space`).
+    /// Returns `None` when the sound is culled far offscreen; unpositioned sounds (`None`) are
+    /// never attenuated or culled (`Some(1000)`).
+    fn spatial_and_cull(&self, patch: PatchIx, pos: Option<(i32, i32)>) -> Option<u16> {
+        let Some((x, y)) = pos else {
+            return Some(1000);
+        };
         let sp = self.cfg.space;
         let w = i64::from(self.view.width);
         if w == 0 {
-            return 1000;
+            return Some(1000);
         }
         let lerp = |from: i64, to: i64, t: i64, span: i64| from + (to - from) * t / span;
         let (near, far) = (i64::from(sp.zoom_near), i64::from(sp.zoom_far));
@@ -793,17 +1057,61 @@ impl AudioDirector {
         } else {
             lerp(1000, i64::from(sp.zoom_gain), w - near, far - near)
         };
-        // On screen within w/2 of the centre; full roll-off at w.
-        let d = (i64::from(x) - i64::from(self.view.x)).abs();
+        let dx = (i64::from(x) - i64::from(self.view.x)).abs();
+        let h = i64::from(self.view.height);
+        let dy = if h > 0 {
+            (i64::from(y) - i64::from(self.view.y)).abs()
+        } else {
+            0
+        };
+        // Normalized viewport distance in per-mille (500 = screen edge, 1000 = 1 viewport away).
+        let nx = dx.saturating_mul(1000) / w;
+        let ny = if h > 0 {
+            dy.saturating_mul(1000) / h
+        } else {
+            0
+        };
+        let norm_d = nx.max(ny);
+
+        let is_micro = self.cfg.patches[usize::from(patch)].micro;
+        let cull_pct = if is_micro && sp.micro_cull_pct > 0 {
+            sp.micro_cull_pct
+        } else {
+            sp.cull_pct
+        };
+        if cull_pct > 0 {
+            let cull_at = i64::from(cull_pct) * 10;
+            if norm_d >= cull_at {
+                return None;
+            }
+            if is_micro && sp.micro_cull_pct > 50 && norm_d > 500 {
+                // Smoothly taper micro-reactions from full at the screen edge to 0 at cull_at.
+                let off = lerp(1000, 0, norm_d - 500, (cull_at - 500).max(1)).clamp(0, 1000);
+                if off == 0 {
+                    return None;
+                }
+                return Some((zoom * off / 1000) as u16);
+            }
+        }
+
+        // Standard roll-off: on screen within half-view of centre; full roll-off at 1 view.
         let half = (w / 2).max(1);
-        let off = if d <= half {
+        let off = if ny <= nx {
+            if dx <= half {
+                1000
+            } else if dx >= w {
+                i64::from(sp.offscreen_gain)
+            } else {
+                lerp(1000, i64::from(sp.offscreen_gain), dx - half, w - half)
+            }
+        } else if norm_d <= 500 {
             1000
-        } else if d >= w {
+        } else if norm_d >= 1000 {
             i64::from(sp.offscreen_gain)
         } else {
-            lerp(1000, i64::from(sp.offscreen_gain), d - half, w - half)
+            lerp(1000, i64::from(sp.offscreen_gain), norm_d - 500, 500)
         };
-        (zoom * off / 1000) as u16
+        Some((zoom * off / 1000) as u16)
     }
 
     fn alloc_voice(&mut self) -> VoiceId {
@@ -836,20 +1144,70 @@ impl AudioDirector {
         voice
     }
 
-    /// Starts a one-shot of `patch` at column `x`, applying mute, gap, caps and stealing.
-    fn trigger(&mut self, patch: PatchIx, x: Option<i32>, variant: Option<u8>) {
+    fn prune_sfx_starts(&mut self, now: u64) {
+        while let Some(&t) = self.sfx_start_times.front() {
+            if now >= t.saturating_add(RATE_WINDOW_FRAMES) {
+                self.sfx_start_times.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Starts a one-shot of `patch` at `pos`, applying mute, offscreen culling, sustained-bed
+    /// aggregation, gap, global rate cap, caps/stealing, and crowd ducking.
+    fn trigger(&mut self, patch: PatchIx, pos: Option<(i32, i32)>, variant: Option<u8>) {
+        self.trigger_weighted(patch, pos, variant, 1);
+    }
+
+    fn trigger_weighted(
+        &mut self,
+        patch: PatchIx,
+        pos: Option<(i32, i32)>,
+        variant: Option<u8>,
+        weight: u32,
+    ) {
         let now = self.now;
         if self.settings.muted {
             self.stats.dropped_muted += 1;
             return;
         }
+        if self.streamed_music
+            && self
+                .cfg
+                .music
+                .as_ref()
+                .is_some_and(|m| m.suppress_with_music.contains(&patch))
+        {
+            return;
+        }
+        let Some(spatial) = self.spatial_and_cull(patch, pos) else {
+            self.stats.dropped_culled += 1;
+            return;
+        };
+        let x = pos.map(|(px, _)| px);
+        // Feed any sustained category bound to this patch; once engaged, suppress repetitive
+        // one-shot retriggers in favour of the single warm sustained bed.
+        if self.record_sustained_patch(patch, weight.max(1), x) {
+            self.stats.suppressed_sustained += 1;
+            return;
+        }
         let p = &self.cfg.patches[usize::from(patch)];
-        let (cap, priority, min_gap) = (p.max_voices, p.priority, p.min_gap);
+        let (bus, cap, priority, min_gap) = (p.bus, p.max_voices, p.priority, p.min_gap);
         if let Some(&last) = self.last_start.get(&patch)
             && now < last + u64::from(min_gap)
         {
             self.stats.dropped_gap += 1;
             return;
+        }
+        // Global per-second SFX rate limit (UI, retreat tick, KO bell, stings bypass).
+        let rate_limited = bus == Bus::Sfx && priority < HIGH_PRIORITY;
+        if rate_limited && self.cfg.max_starts_per_sec > 0 {
+            self.prune_sfx_starts(now);
+            if self.sfx_start_times.len() >= usize::from(self.cfg.max_starts_per_sec) {
+                self.stats.dropped_rate += 1;
+                return;
+            }
         }
         // Per-patch cap: steal this patch's oldest voice not started this frame.
         let mine = self.voices.values().filter(|v| v.patch == patch).count();
@@ -887,21 +1245,31 @@ impl AudioDirector {
                 }
             }
         }
+        // Smooth crowd ducking: attenuate new SFX by `1 / sqrt(active_sfx + 1)` as voices stack.
+        let crowd_scale = if self.cfg.sfx_crowd_duck && rate_limited {
+            let n = self.active_sfx_voices().saturating_add(1) as u64;
+            inv_sqrt_milli(n)
+        } else {
+            1000
+        };
         let voice = self.alloc_voice();
         let p = &self.cfg.patches[usize::from(patch)];
+        let gain =
+            (u64::from(p.gain) * u64::from(spatial) / 1000 * u64::from(crowd_scale) / 1000) as u16;
         self.voices.insert(
             voice,
             Voice {
                 patch,
                 start: now,
                 end: now + u64::from(p.len),
+                gain,
             },
         );
         let cmd = AudioCommand::Play {
             voice,
             patch: p.name.clone(),
             bus: p.bus,
-            gain: (u32::from(p.gain) * u32::from(self.spatial(x)) / 1000) as u16,
+            gain,
             pan: self.pan(x),
             looping: false,
             variant,
@@ -910,6 +1278,9 @@ impl AudioDirector {
         let duck = p.duck;
         self.out.push(cmd);
         self.last_start.insert(patch, now);
+        if rate_limited && self.cfg.max_starts_per_sec > 0 {
+            self.sfx_start_times.push_back(now);
+        }
         self.stats.played += 1;
         if let Some((level, frames)) = duck {
             let until = now + u64::from(frames);
@@ -918,7 +1289,137 @@ impl AudioDirector {
                 None => (level, until),
             });
             self.push_buses();
+        } else if self.cfg.sfx_gain_ceiling > 0 && bus == Bus::Sfx {
+            self.push_buses();
         }
+    }
+
+    /// Records a discrete trigger for any sustained rule that lists `patch` in `sources`.
+    /// Returns `true` if the one-shot should be suppressed because the sustained bed is engaged.
+    fn record_sustained_patch(&mut self, patch: PatchIx, weight: u32, x: Option<i32>) -> bool {
+        let mut suppressed = false;
+        let now = self.now;
+        for i in 0..self.cfg.sustained.len() {
+            if !self.cfg.sustained[i].sources.contains(&patch) {
+                continue;
+            }
+            let rule = &self.cfg.sustained[i];
+            let st = &mut self.sustained[i];
+            Self::push_sustained_hit(rule, st, now, weight, x);
+            if st.engaged {
+                suppressed = true;
+            }
+        }
+        suppressed
+    }
+
+    fn record_sustained_event(&mut self, key: EventKey, pos: Option<(i32, i32)>) {
+        let now = self.now;
+        for i in 0..self.cfg.sustained.len() {
+            if !self.cfg.sustained[i].events.contains(&key) {
+                continue;
+            }
+            let patch = self.cfg.sustained[i].patch;
+            if self.spatial_and_cull(patch, pos).is_none() {
+                continue;
+            }
+            let x = pos.map(|(px, _)| px);
+            let rule = &self.cfg.sustained[i];
+            let st = &mut self.sustained[i];
+            Self::push_sustained_hit(rule, st, now, 1, x);
+        }
+    }
+
+    fn record_sustained_class(&mut self, class_ix: usize, count: u32, x: Option<i32>) {
+        let now = self.now;
+        for i in 0..self.cfg.sustained.len() {
+            if !self.cfg.sustained[i].classes.contains(&class_ix) {
+                continue;
+            }
+            let patch = self.cfg.sustained[i].patch;
+            if self
+                .spatial_and_cull(patch, x.map(|cx| (cx, self.view.y)))
+                .is_none()
+            {
+                continue;
+            }
+            let rule = &self.cfg.sustained[i];
+            let st = &mut self.sustained[i];
+            if st.last_class_frame != Some(now) {
+                if st.last_class_frame.is_some_and(|prev| now <= prev + 2) {
+                    st.class_streak = st.class_streak.saturating_add(1);
+                } else {
+                    st.class_streak = 1;
+                }
+                st.last_class_frame = Some(now);
+            }
+            let w = (count / 16).max(1).min(rule.full_activity);
+            st.frame_class_weight = st
+                .frame_class_weight
+                .saturating_add(w)
+                .min(rule.full_activity.saturating_mul(2));
+            st.last_active = Some(now);
+            if let Some(cx) = x {
+                st.frame_x_sum = st.frame_x_sum.saturating_add(i64::from(cx));
+                st.frame_x_count = st.frame_x_count.saturating_add(1);
+            }
+            if rule.class_sustain_frames > 0 && st.class_streak >= rule.class_sustain_frames {
+                st.engaged = true;
+            }
+        }
+    }
+
+    fn push_sustained_hit(
+        rule: &config::CSustained,
+        st: &mut SustainedState,
+        now: u64,
+        weight: u32,
+        x: Option<i32>,
+    ) {
+        let win = u64::from(rule.window_frames);
+        while let Some(&(t, w)) = st.hits.front() {
+            if now >= t.saturating_add(win) {
+                st.hits.pop_front();
+                st.weight_sum = st.weight_sum.saturating_sub(w);
+            } else {
+                break;
+            }
+        }
+        let max_frame_w = rule.full_activity.saturating_mul(2);
+        if let Some(back) = st.hits.back_mut()
+            && back.0 == now
+        {
+            let prev = back.1;
+            let next = prev.saturating_add(weight).min(max_frame_w);
+            back.1 = next;
+            st.weight_sum = st.weight_sum.saturating_add(next - prev);
+        } else {
+            if st.hits.len() >= MAX_SUSTAINED_HITS
+                && let Some((_, old_w)) = st.hits.pop_front()
+            {
+                st.weight_sum = st.weight_sum.saturating_sub(old_w);
+            }
+            let w = weight.min(max_frame_w);
+            st.hits.push_back((now, w));
+            st.weight_sum = st.weight_sum.saturating_add(w);
+        }
+        st.last_active = Some(now);
+        if let Some(cx) = x {
+            st.frame_x_sum = st.frame_x_sum.saturating_add(i64::from(cx));
+            st.frame_x_count = st.frame_x_count.saturating_add(1);
+        }
+        if st.hits.len() >= usize::from(rule.threshold) {
+            st.engaged = true;
+        }
+    }
+
+    /// True if `patch` is a source of any currently engaged sustained bed.
+    fn is_suppressed_by_sustained(&self, patch: PatchIx) -> bool {
+        self.cfg
+            .sustained
+            .iter()
+            .zip(&self.sustained)
+            .any(|(r, st)| st.engaged && r.sources.contains(&patch))
     }
 
     fn steal(&mut self, id: VoiceId) {
@@ -943,14 +1444,26 @@ impl AudioDirector {
             if acc.ticks == 0 {
                 continue;
             }
+            let suppressed = self.is_suppressed_by_sustained(patch);
             let avg = acc.count / u64::from(acc.ticks);
-            let level = (avg.saturating_mul(1000) / u64::from(full)).min(1000);
+            let level = if suppressed {
+                0
+            } else {
+                (avg.saturating_mul(1000) / u64::from(full)).min(1000)
+            };
             let x = centroid(acc.count, acc.x_sum);
             // An empty tick has no centroid: attenuate as last heard while fading.
             let at = x.or(self.loops[i].map(|l| l.x));
-            let target = (level * u64::from(self.patch_gain(patch)) / 1000
-                * u64::from(self.spatial(at))
+            let spatial = self
+                .spatial_and_cull(patch, at.map(|cx| (cx, self.view.y)))
+                .unwrap_or(0);
+            let target = (level * u64::from(self.patch_gain(patch)) / 1000 * u64::from(spatial)
                 / 1000) as u16;
+            let eff_release = if suppressed {
+                release.max(SUSTAINED_CROSSFADE_RELEASE)
+            } else {
+                release
+            };
             match self.loops[i] {
                 None if target > 0 => {
                     let gain = target.min(attack);
@@ -969,7 +1482,7 @@ impl AudioDirector {
                     let gain = if target > lv.gain {
                         lv.gain.saturating_add(attack).min(target)
                     } else {
-                        lv.gain.saturating_sub(release).max(target)
+                        lv.gain.saturating_sub(eff_release).max(target)
                     };
                     if gain == 0 {
                         self.out.push(AudioCommand::Stop { voice: lv.voice });
@@ -993,6 +1506,126 @@ impl AudioDirector {
                         });
                     }
                     self.loops[i] = Some(lv);
+                }
+            }
+        }
+    }
+
+    fn update_sustained(&mut self) {
+        let now = self.now;
+        for i in 0..self.cfg.sustained.len() {
+            let (patch, win, full, max_gain, attack, release, hold) = {
+                let r = &self.cfg.sustained[i];
+                (
+                    r.patch,
+                    u64::from(r.window_frames),
+                    r.full_activity,
+                    r.max_gain,
+                    r.attack,
+                    r.release,
+                    u64::from(r.hold_frames),
+                )
+            };
+
+            let (x, engaged, recent_active, activity, prev_voice) = {
+                let st = &mut self.sustained[i];
+                while let Some(&(t, w)) = st.hits.front() {
+                    if now >= t.saturating_add(win) {
+                        st.hits.pop_front();
+                        st.weight_sum = st.weight_sum.saturating_sub(w);
+                    } else {
+                        break;
+                    }
+                }
+                let x = (st.frame_x_count > 0)
+                    .then(|| (st.frame_x_sum / i64::from(st.frame_x_count)) as i32);
+                st.frame_x_sum = 0;
+                st.frame_x_count = 0;
+                let class_w = core::mem::take(&mut st.frame_class_weight);
+                let recent_active = st
+                    .last_active
+                    .is_some_and(|t| now <= t.saturating_add(hold));
+                let cur_activity = st.weight_sum.saturating_add(class_w);
+                if cur_activity > 0 {
+                    st.held_activity = cur_activity;
+                } else if !recent_active {
+                    st.held_activity = 0;
+                    st.class_streak = 0;
+                }
+                let activity = if cur_activity > 0 {
+                    cur_activity
+                } else if recent_active {
+                    st.held_activity
+                } else {
+                    0
+                };
+                (x, st.engaged, recent_active, activity, st.voice)
+            };
+
+            let at = x.or(prev_voice.map(|l| l.x));
+            let target = if engaged && recent_active && !self.settings.muted && self.sim_active {
+                let level =
+                    (u64::from(activity).saturating_mul(1000) / u64::from(full)).clamp(250, 1000);
+                let spatial = self
+                    .spatial_and_cull(patch, at.map(|cx| (cx, self.view.y)))
+                    .unwrap_or(0);
+                (level * u64::from(max_gain) / 1000 * u64::from(self.patch_gain(patch)) / 1000
+                    * u64::from(spatial)
+                    / 1000) as u16
+            } else {
+                0
+            };
+
+            match prev_voice {
+                None if target > 0 => {
+                    let gain = target.min(attack).max(1);
+                    let pan = self.pan(x);
+                    let voice = self.start_loop(patch, gain, pan);
+                    let lx = x.unwrap_or(self.view.x);
+                    self.sustained[i].voice = Some(LoopVoice {
+                        voice,
+                        gain,
+                        pan,
+                        x: lx,
+                    });
+                }
+                None => {
+                    if !recent_active {
+                        self.sustained[i].engaged = false;
+                        self.sustained[i].class_streak = 0;
+                    }
+                }
+                Some(mut lv) => {
+                    let gain = if target > lv.gain {
+                        lv.gain.saturating_add(attack).min(target)
+                    } else {
+                        lv.gain.saturating_sub(release).max(target)
+                    };
+                    if gain == 0 {
+                        self.out.push(AudioCommand::Stop { voice: lv.voice });
+                        self.sustained[i].voice = None;
+                        if !recent_active {
+                            self.sustained[i].engaged = false;
+                            self.sustained[i].class_streak = 0;
+                        }
+                        continue;
+                    }
+                    let pan = if x.is_some() { self.pan(x) } else { lv.pan };
+                    let reached = gain == target && gain != lv.gain;
+                    if gain.abs_diff(lv.gain) >= PARAM_GAIN_STEP
+                        || (pan - lv.pan).abs() >= PARAM_PAN_STEP
+                        || reached
+                    {
+                        lv.gain = gain;
+                        lv.pan = pan;
+                        lv.x = at.unwrap_or(lv.x);
+                        self.out.push(AudioCommand::Param {
+                            voice: lv.voice,
+                            gain,
+                            pan,
+                        });
+                    }
+                    self.sustained[i].voice = Some(lv);
                 }
             }
         }
@@ -1030,7 +1663,18 @@ impl AudioDirector {
         }
     }
 
-    /// Sends bus levels that changed: settings, mute and ambience ducking.
+    fn sfx_ceiling_scale(&self, sum: u32) -> u16 {
+        let ceil = u32::from(self.cfg.sfx_gain_ceiling);
+        if ceil == 0 || sum <= ceil {
+            1000
+        } else {
+            ((ceil.saturating_mul(1000)) / sum).clamp(150, 1000) as u16
+        }
+    }
+
+    /// Sends bus levels that changed: settings, mute, SFX ceiling ducking, and ambience ducking.
+    /// `Bus::Music` and `Bus::Ambience` are strictly independent: changing `ambience` never alters
+    /// `Bus::Music`, and changing `music` never alters `Bus::Ambience`.
     fn push_buses(&mut self) {
         let s = self.settings;
         let master = if s.muted {
@@ -1038,12 +1682,18 @@ impl AudioDirector {
         } else {
             u16::from(s.master.min(100)) * 10
         };
+        let music = u16::from(s.music.min(100)) * 10;
         let duck = self.duck.map_or(1000, |(l, _)| u32::from(l));
         let amb = (u32::from(s.ambience.min(100)) * 10 * duck / 1000) as u16;
+        let sfx_scale = self.sfx_ceiling_scale(self.active_sfx_gain_sum());
+        let sfx = (u32::from(s.sfx.min(100)) * 10 * u32::from(sfx_scale) / 1000) as u16;
+        let ui = u16::from(s.ui.min(100)) * 10;
         let levels = [
             (Bus::Master, master),
-            (Bus::Sfx, u16::from(s.sfx.min(100)) * 10),
+            (Bus::Music, music),
             (Bus::Ambience, amb),
+            (Bus::Sfx, sfx),
+            (Bus::Ui, ui),
         ];
         for (i, (bus, level)) in levels.into_iter().enumerate() {
             if self.sent_bus[i] != Some(level) {
@@ -1056,4 +1706,13 @@ impl AudioDirector {
 
 fn centroid(count: u64, x_sum: u64) -> Option<i32> {
     (count > 0).then(|| (x_sum / count).min(i32::MAX as u64) as i32)
+}
+
+/// Deterministic integer approximation of `1000 / sqrt(n)` for `n >= 1`, clamped to `1..=1000`.
+fn inv_sqrt_milli(n: u64) -> u16 {
+    if n <= 1 {
+        return 1000;
+    }
+    let root = n.saturating_mul(1_000_000).isqrt().max(1);
+    (1_000_000 / root).clamp(1, 1000) as u16
 }

@@ -17,8 +17,8 @@
 let patches = {};
 let tones = [];
 let ctx = null;
-const bus = {}; // Master / Sfx / Ambience -> { gain, rev }
-const level = { Master: 1, Sfx: 1, Ambience: 1 };
+const bus = {}; // Master / Music / Ambience / Sfx / Ui -> { gain, rev }
+const level = { Master: 1, Music: 1, Ambience: 1, Sfx: 1, Ui: 1 };
 const voices = new Map(); // director voice id -> { patch, looping, gain, pan, bus, variant, node }
 let noise = null;
 let clicks = null;
@@ -37,6 +37,7 @@ const SCORE_PATCHES = new Set([
   'chord_swell',
   'sting_victory',
   'sting_defeat',
+  'sting_turn_intro',
 ]);
 const SUPPRESSED_WITH_MUSIC_PATCHES = new Set([
   ...SCORE_PATCHES,
@@ -288,7 +289,13 @@ function apply(c) {
     const v = voices.get(c.Stop.voice);
     voices.delete(c.Stop.voice);
     dbg.stopped++;
-    if (v && v.node) release(v.node, v.looping ? releaseOf(v.patch) : 0.03);
+    if (v && v.node) {
+      const fastStop = v.bus === 'Sfx' || (typeof v.patch === 'string' && v.patch.startsWith('sustained_'));
+      const rel = v.looping
+        ? (fastStop ? Math.min(releaseOf(v.patch), 0.15) : releaseOf(v.patch))
+        : 0.03;
+      release(v.node, rel);
+    }
   } else if (c.BusLevel) {
     level[c.BusLevel.bus] = c.BusLevel.level / 1000;
     if (ctx) setBus(c.BusLevel.bus);
@@ -337,17 +344,27 @@ function ensureContext() {
   verb.buffer = cellarImpulse();
   verb.connect(master);
   bus.Master = { gain: master };
-  for (const name of ['Sfx', 'Ambience']) {
+  // Dedicated SFX bus limiter (P0A Audio-Voice-Limit): guarantees stacked blasts/reactions
+  // never clip, overwhelm the player, or pump the streamed ACE Music on the Music bus.
+  const sfxLimiter = ctx.createDynamicsCompressor();
+  sfxLimiter.threshold.value = -10;
+  sfxLimiter.knee.value = 6;
+  sfxLimiter.ratio.value = 16;
+  sfxLimiter.attack.value = 0.002;
+  sfxLimiter.release.value = 0.12;
+  sfxLimiter.connect(master);
+  for (const name of ['Music', 'Ambience', 'Sfx', 'Ui']) {
     const gain = ctx.createGain();
-    gain.connect(master);
+    gain.connect(name === 'Sfx' ? sfxLimiter : master);
     const rev = ctx.createGain();
     rev.connect(verb);
     bus[name] = { gain, rev };
   }
   musicGain = ctx.createGain();
   musicGain.gain.value = MUSIC_GAIN_LEVEL;
-  musicGain.connect(bus.Ambience.gain);
-  for (const b of ['Master', 'Sfx', 'Ambience']) setBus(b);
+  // Route streamed ACE Music strictly through Bus::Music -> Master (NEVER Bus::Ambience).
+  musicGain.connect(bus.Music.gain);
+  for (const b of ['Master', 'Music', 'Ambience', 'Sfx', 'Ui']) setBus(b);
   noise = { White: noiseBuffer('White'), Pink: noiseBuffer('Pink'), Brown: noiseBuffer('Brown') };
   clicks = new Map();
   if (ctx.state === 'running') onContextUnlocked();

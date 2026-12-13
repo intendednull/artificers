@@ -4640,8 +4640,41 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         sec.insert(ScrollClip);
                     }
                     sec.with_children(|b| {
+                        let is_compact_audio = compact
+                            && name == "body"
+                            && modal.as_str() == "modal.settings"
+                            && items
+                                .iter()
+                                .any(|(_, id, _)| id.as_str() == "slider.settings.master");
                         if name == "body" && is_controls_desktop {
                             spawn_controls_body(b, ctx, snap);
+                        } else if is_compact_audio {
+                            for pair in items.chunks(2) {
+                                b.spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    column_gap: Val::Px(10.0),
+                                    width: Val::Percent(100.0),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                })
+                                .with_children(|row| {
+                                    for (_, id, n) in pair {
+                                        row.spawn(Node {
+                                            flex_grow: 1.0,
+                                            flex_basis: Val::Px(0.0),
+                                            min_width: Val::Px(0.0),
+                                            flex_direction: FlexDirection::Column,
+                                            ..default()
+                                        })
+                                        .with_children(
+                                            |cell| {
+                                                widget(cell, ctx, id, n, Some(LAYER_MODAL));
+                                            },
+                                        );
+                                    }
+                                });
+                            }
                         } else if name == "body" {
                             let paired_btns: Vec<&str> = items
                                 .iter()
@@ -6099,6 +6132,9 @@ fn slider<'a>(
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     let compact = ctx.compact();
+    let compact_audio = compact
+        && id.as_str().starts_with("slider.settings.")
+        && id.as_str() != "slider.settings.outline_width";
     let opts = (ctx.options)(id);
     let value = n.value.clone().unwrap_or_default();
     let at = opts.iter().position(|(o, _)| *o == value);
@@ -6117,7 +6153,13 @@ fn slider<'a>(
             FlexWrap::Wrap
         },
         align_items: AlignItems::Center,
-        column_gap: Val::Px(if compact { 8.0 } else { 10.0 }),
+        column_gap: Val::Px(if compact_audio {
+            6.0
+        } else if compact {
+            8.0
+        } else {
+            10.0
+        }),
         row_gap: Val::Px(4.0),
         flex_shrink: 0.0,
         ..default()
@@ -6125,24 +6167,50 @@ fn slider<'a>(
     outer.with_children(|c| {
         c.spawn((
             Text::new(n.label.clone()),
-            if compact {
+            if compact_audio {
+                t.body_font_px(12.0)
+            } else if compact {
                 t.body_font_px(13.0)
             } else {
                 t.body_font(1.0)
             },
             TextColor(t.parchment),
             Node {
-                min_width: Val::Px(if compact { 86.0 } else { 110.0 }),
+                min_width: Val::Px(if compact_audio {
+                    62.0
+                } else if compact {
+                    86.0
+                } else {
+                    110.0
+                }),
                 ..default()
             },
         ));
         c.spawn((
             Node {
-                flex_basis: Val::Px(if compact { 180.0 } else { 240.0 }),
+                flex_basis: Val::Px(if compact_audio {
+                    96.0
+                } else if compact {
+                    180.0
+                } else {
+                    240.0
+                }),
                 flex_grow: 1.0,
-                min_width: Val::Px(if compact { 120.0 } else { 150.0 }),
+                min_width: Val::Px(if compact_audio {
+                    80.0
+                } else if compact {
+                    120.0
+                } else {
+                    150.0
+                }),
                 max_width: Val::Px(320.0),
-                height: Val::Px(if compact { 32.0 } else { 18.0 }),
+                height: Val::Px(if compact_audio {
+                    30.0
+                } else if compact {
+                    32.0
+                } else {
+                    18.0
+                }),
                 flex_direction: FlexDirection::Row,
                 border: UiRect::all(Val::Px(1.0)),
                 padding: UiRect::all(Val::Px(2.0)),
@@ -6186,10 +6254,14 @@ fn slider<'a>(
         });
         c.spawn((
             Text::new(value),
-            t.body_font(1.0),
+            if compact_audio {
+                t.body_font_px(12.0)
+            } else {
+                t.body_font(1.0)
+            },
             TextColor(t.brass_bright),
             Node {
-                min_width: Val::Px(36.0),
+                min_width: Val::Px(if compact_audio { 26.0 } else { 36.0 }),
                 ..default()
             },
             Bind {

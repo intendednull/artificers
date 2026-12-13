@@ -383,8 +383,10 @@ fn audio_out(
         let s = c.shell.model.settings();
         let want = Settings {
             master: s.master,
+            music: s.music,
             sfx: s.sfx,
             ambience: s.ambience,
+            ui: s.ui,
             muted: s.muted,
         };
         if settings.0 != want {

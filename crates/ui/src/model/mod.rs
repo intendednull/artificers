@@ -41,6 +41,8 @@ pub mod keys {
     pub const TOUCH_CONTROLS: &str = "touch_controls";
     /// Device-local keybind overrides (`runebreak.keys.v1`); never synced in profiles.
     pub const KEYBINDS: &str = "keybinds";
+    /// Device-local audio mixer preferences (`runebreak.audio.v1`); never synced in profiles.
+    pub const AUDIO: &str = "audio";
     /// `book.0` … `book.2`: custom spellbook slots.
     pub const BOOK_PREFIX: &str = "book.";
     /// `map.0` …: saved World Canvas maps.
@@ -252,6 +254,7 @@ impl UiModel {
     pub fn boot(&self) -> Vec<UiEffect> {
         let mut keys = vec![
             keys::SETTINGS.to_owned(),
+            keys::AUDIO.to_owned(),
             keys::TOUCH_CONTROLS.to_owned(),
             keys::KEYBINDS.to_owned(),
             keys::SKIN.to_owned(),
@@ -299,6 +302,10 @@ impl UiModel {
             self.errs
                 .insert(ids::ERR_CONTROLS_CONFLICT.id(), notices.join("; "));
         }
+    }
+    /// Tolerantly loads persisted `runebreak.audio.v1` JSON into the active audio settings.
+    pub fn load_audio_json(&mut self, raw: &str) {
+        self.settings.apply_audio_json(raw);
     }
     pub fn room(&self) -> Option<&RoomState> {
         self.room.as_ref()
@@ -369,9 +376,11 @@ impl UiModel {
                 .collect()
         };
         match id.as_str() {
-            "slider.settings.master" | "slider.settings.sfx" | "slider.settings.ambience" => {
-                nums(0, 100, 10)
-            }
+            "slider.settings.master"
+            | "slider.settings.music"
+            | "slider.settings.sfx"
+            | "slider.settings.ambience"
+            | "slider.settings.ui" => nums(0, 100, 10),
             "slider.settings.outline_width" => nums(1, 2, 1),
             "select.settings.scale" => s(docs::SCALE_OPTIONS),
             "select.settings.colorblind" => s(docs::COLORBLIND_OPTIONS),
@@ -682,6 +691,10 @@ impl UiModel {
                     key: keys::SETTINGS.into(),
                     bytes: self.settings.to_bytes(),
                 }),
+                UiEffect::Storage(crate::StorageOp::Save {
+                    key: keys::AUDIO.into(),
+                    bytes: self.settings.audio_to_json().into_bytes(),
+                }),
             ];
         }
         match self.modals.last().copied() {
@@ -771,10 +784,28 @@ impl UiModel {
     fn select(&mut self, id: &QaId, option: &str) -> Vec<UiEffect> {
         let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0) as u8;
         let num = option.parse::<u8>().unwrap_or(0);
+        let mut audio_changed = false;
         match id.as_str() {
-            "slider.settings.master" => self.settings.master = num,
-            "slider.settings.sfx" => self.settings.sfx = num,
-            "slider.settings.ambience" => self.settings.ambience = num,
+            "slider.settings.master" => {
+                self.settings.master = num.min(100);
+                audio_changed = true;
+            }
+            "slider.settings.music" => {
+                self.settings.music = num.min(100);
+                audio_changed = true;
+            }
+            "slider.settings.sfx" => {
+                self.settings.sfx = num.min(100);
+                audio_changed = true;
+            }
+            "slider.settings.ambience" => {
+                self.settings.ambience = num.min(100);
+                audio_changed = true;
+            }
+            "slider.settings.ui" => {
+                self.settings.ui = num.min(100);
+                audio_changed = true;
+            }
             "slider.settings.outline_width" => self.settings.outline = num.clamp(1, 2),
             "select.settings.scale" => self.settings.scale = pos(docs::SCALE_OPTIONS),
             "select.settings.colorblind" => {
@@ -790,7 +821,14 @@ impl UiModel {
             "select.sandbox.paint_mat" => return self.sandbox_select(option),
             _ => return Vec::new(),
         }
-        vec![UiEffect::ApplySettings]
+        let mut out = vec![UiEffect::ApplySettings];
+        if audio_changed {
+            out.push(UiEffect::Storage(crate::StorageOp::Save {
+                key: keys::AUDIO.into(),
+                bytes: self.settings.audio_to_json().into_bytes(),
+            }));
+        }
+        out
     }
 
     fn key(&mut self, key: &str) -> Vec<UiEffect> {
@@ -885,6 +923,10 @@ impl UiModel {
         if key == keys::SETTINGS {
             if let Some(s) = Settings::from_bytes(bytes) {
                 self.settings = s;
+            }
+        } else if key == keys::AUDIO {
+            if let Ok(raw) = core::str::from_utf8(bytes) {
+                self.load_audio_json(raw);
             }
         } else if key == keys::TOUCH_CONTROLS {
             match bytes {
@@ -1060,14 +1102,22 @@ impl UiModel {
                         key: keys::SETTINGS.into(),
                         bytes: self.settings.to_bytes(),
                     }),
+                    UiEffect::Storage(crate::StorageOp::Save {
+                        key: keys::AUDIO.into(),
+                        bytes: self.settings.audio_to_json().into_bytes(),
+                    }),
                     UiEffect::ApplySettings,
                 ];
             }
             _ => {}
         }
+        let mut audio_changed = false;
         let s = &mut self.settings;
         match id.as_str() {
-            "toggle.settings.mute" => s.muted = !s.muted,
+            "toggle.settings.mute" => {
+                s.muted = !s.muted;
+                audio_changed = true;
+            }
             "toggle.settings.bloom" => s.bloom = !s.bloom,
             "toggle.settings.rain" => s.rain = !s.rain,
             "toggle.settings.screen_shake" => {
@@ -1077,7 +1127,14 @@ impl UiModel {
             "toggle.settings.reduced_flash" => s.reduced_flash = !s.reduced_flash,
             _ => return Vec::new(),
         }
-        vec![UiEffect::ApplySettings]
+        let mut out = vec![UiEffect::ApplySettings];
+        if audio_changed {
+            out.push(UiEffect::Storage(crate::StorageOp::Save {
+                key: keys::AUDIO.into(),
+                bytes: self.settings.audio_to_json().into_bytes(),
+            }));
+        }
+        out
     }
 
     fn open_share(&mut self, code: String) {
@@ -1377,11 +1434,13 @@ impl UiModel {
         match self.settings_tab {
             0 => {
                 v.put(ids::SLIDER_SETTINGS_MASTER, slider("Master", s.master));
+                v.put(ids::SLIDER_SETTINGS_MUSIC, slider("Music", s.music));
                 v.put(ids::SLIDER_SETTINGS_SFX, slider("Effects", s.sfx));
                 v.put(
                     ids::SLIDER_SETTINGS_AMBIENCE,
                     slider("Ambience", s.ambience),
                 );
+                v.put(ids::SLIDER_SETTINGS_UI, slider("UI", s.ui));
                 v.put(ids::TOGGLE_SETTINGS_MUTE, toggle("Mute", s.muted));
             }
             1 => {
