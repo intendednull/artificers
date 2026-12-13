@@ -114,6 +114,38 @@ pub struct BuildCtx<'a> {
     pub safe_area: SafeAreaInsets,
     /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar.
     pub inspected_module: Option<&'a QaId>,
+    /// True while `modal.post_match` is open (freezes/hides HUD turn countdown).
+    pub match_over: bool,
+    /// True while Sudden Death is active in the current match.
+    pub sudden_death: bool,
+}
+
+/// True only during an active timed `Action` countdown with ≤ 5 s left (never on `Unlimited`,
+/// `TurnIntro`/`TurnResolve`, `Sandbox`, or `MatchOver`).
+pub(crate) fn hud_timer_low(hud: &ui::HudFacts, match_over: bool) -> bool {
+    !match_over
+        && hud.phase == Some(sim::TurnPhase::Action)
+        && hud
+            .ticks_left
+            .is_some_and(|tk| tk.div_ceil(sim::TICKS_PER_SECOND) <= 5)
+}
+
+/// Whether a Sudden Death option is not yet active in matches (marked `(Coming Soon)` in view).
+pub(crate) fn is_coming_soon_calamity(raw: &str) -> bool {
+    matches!(
+        raw,
+        "Alchemical Storm" | "Ceiling Collapse" | "Runic Meltdown" | "Arcane Meltdown"
+    )
+}
+
+/// Display-only label for `select.lobby.sudden_death` so unimplemented calamities are clearly
+/// marked `(Coming Soon)` while canonical snapshot option keys stay stable for QA suites.
+pub(crate) fn display_sudden_death(raw: &str) -> String {
+    if is_coming_soon_calamity(raw) {
+        format!("{raw} (Coming Soon)")
+    } else {
+        raw.to_owned()
+    }
 }
 
 impl BuildCtx<'_> {
@@ -150,6 +182,8 @@ pub fn structure_key(
     viewport: Vec2,
     safe_area: SafeAreaInsets,
     inspected_module: Option<&QaId>,
+    match_over: bool,
+    sudden_death: bool,
 ) -> String {
     use core::fmt::Write;
     let mut k = String::with_capacity(4096);
@@ -177,16 +211,16 @@ pub fn structure_key(
         );
     }
     if snap.active_screen.as_str() == "screen.match_hud" {
-        let timer_low = hud
-            .ticks_left
-            .is_some_and(|t| t.div_ceil(sim::TICKS_PER_SECOND) <= 5);
+        let timer_low = hud_timer_low(hud, match_over);
         let _ = write!(
             k,
-            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|wc:{spell_tips:?}",
+            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|mo:{}|sd:{}|wc:{spell_tips:?}",
             u8::from(my_turn),
             local_seat,
             hud.wind_pct.signum(),
             u8::from(timer_low),
+            u8::from(match_over),
+            u8::from(sudden_death),
         );
         for w in &hud.artificers {
             let low = w.hp.saturating_mul(4) <= max_hp;
@@ -372,6 +406,7 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         s if s.starts_with("btn.hud.spell.") || s == "btn.hud.utility" => compact_spell_value(&v),
         s if s.starts_with("tab.craft.spell.") && v == "Swap here" => "Swap".to_owned(),
         "badge.lobby.transport" => compact_transport(&v),
+        "select.lobby.sudden_death" => display_sudden_death(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
         "badge.title.profile_preview" => compact_profile(&v),
         "hud.timer.turn" => compact_timer(&v),
@@ -3694,30 +3729,31 @@ fn spawn_hud_top_pill(
                         });
                     }
                 } else if !is_sandbox && let Some((timer_id, timer_node)) = find("hud.timer.turn") {
-                    let timer_low = ctx
-                        .hud
-                        .ticks_left
-                        .is_some_and(|tk| tk.div_ceil(sim::TICKS_PER_SECOND) <= 5);
-                    row.spawn((
-                        Text::new("·"),
-                        body_font.clone(),
-                        TextColor(t.ash.with_alpha(0.6)),
-                    ));
-                    let mut e = row.spawn(Node::default());
-                    if let Some(layer) = live {
-                        e.insert((QaTag(timer_id.clone()), layer));
-                    }
-                    e.with_children(|c| {
-                        c.spawn((
-                            Text::new(value_text(timer_id, timer_node)),
+                    let timer_raw = timer_node.value.as_deref().unwrap_or("");
+                    let hide_timer = ctx.match_over && timer_raw != "∞";
+                    if !hide_timer {
+                        let timer_low = hud_timer_low(ctx.hud, ctx.match_over) && timer_raw != "∞";
+                        row.spawn((
+                            Text::new("·"),
                             body_font.clone(),
-                            TextColor(if timer_low { t.crimson } else { t.parchment }),
-                            Bind {
-                                id: timer_id.clone(),
-                                part: Part::Value,
-                            },
+                            TextColor(t.ash.with_alpha(0.6)),
                         ));
-                    });
+                        let mut e = row.spawn(Node::default());
+                        if let Some(layer) = live {
+                            e.insert((QaTag(timer_id.clone()), layer));
+                        }
+                        e.with_children(|c| {
+                            c.spawn((
+                                Text::new(value_text(timer_id, timer_node)),
+                                body_font.clone(),
+                                TextColor(if timer_low { t.crimson } else { t.parchment }),
+                                Bind {
+                                    id: timer_id.clone(),
+                                    part: Part::Value,
+                                },
+                            ));
+                        });
+                    }
                 }
             }
 
@@ -3731,13 +3767,24 @@ fn spawn_hud_top_pill(
                     c.spawn((
                         Text::new(value_text(rd_id, rd_node)),
                         body_font.clone(),
-                        TextColor(t.parchment),
+                        TextColor(if ctx.sudden_death && !is_sandbox {
+                            t.amber
+                        } else {
+                            t.parchment
+                        }),
                         Bind {
                             id: rd_id.clone(),
                             part: Part::Value,
                         },
                     ));
                 });
+                if ctx.sudden_death && !is_sandbox {
+                    row.spawn((
+                        Text::new(if compact { "· LAVA" } else { "· LAVA TIDE" }),
+                        small_font.clone(),
+                        TextColor(t.crimson),
+                    ));
+                }
             }
 
             if let Some((wind_id, wind_node)) = find("hud.wind.vane") {
@@ -5162,8 +5209,12 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             };
             for (label, enabled) in opts {
                 let on = label == current;
+                let coming_soon =
+                    sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
                 let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                     compact_spellbook(&label)
+                } else if sel.as_str() == "select.lobby.sudden_death" {
+                    display_sudden_death(&label)
                 } else {
                     label.clone()
                 };
@@ -5193,6 +5244,8 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                             t.ash.with_alpha(0.5)
                         } else if on {
                             t.brass_bright
+                        } else if coming_soon {
+                            t.ash
                         } else {
                             t.parchment
                         }),
@@ -5234,8 +5287,12 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     }
     let spawn_opt = |col: &mut ChildSpawnerCommands, label: String, enabled: bool| {
         let on = label == current;
+        let coming_soon =
+            sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
         let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
             compact_spellbook(&label)
+        } else if sel.as_str() == "select.lobby.sudden_death" {
+            display_sudden_death(&label)
         } else {
             label.clone()
         };
@@ -5262,6 +5319,8 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                     t.ash.with_alpha(0.5)
                 } else if on {
                     t.brass_bright
+                } else if coming_soon {
+                    t.ash
                 } else {
                     t.parchment
                 }),
@@ -6789,6 +6848,7 @@ fn readout<'a>(
         .local_seat
         .map_or(t.cyan, |seat| t.player_color(usize::from(seat.0)));
     let is_your_turn_callout = callout && n.label.eq_ignore_ascii_case("Your Turn!");
+    let is_sudden_death_callout = callout && n.label.to_ascii_lowercase().contains("sudden death");
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Trial Lab");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";
@@ -6801,14 +6861,16 @@ fn readout<'a>(
         t.parchment
     };
     let long = n.value.as_ref().is_some_and(|v| v.len() > 48);
-    let border_px = if is_your_turn_callout {
+    let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {
         1.0
     } else {
         0.0
     };
-    let frame_border = if is_your_turn_callout {
+    let frame_border = if is_sudden_death_callout {
+        t.crimson
+    } else if is_your_turn_callout {
         local_color
     } else if is_profile {
         t.ink_border
@@ -6830,7 +6892,7 @@ fn readout<'a>(
                 AlignItems::Center
             },
             column_gap: Val::Px(6.0),
-            padding: if is_your_turn_callout {
+            padding: if is_your_turn_callout || is_sudden_death_callout {
                 UiRect::axes(Val::Px(18.0), Val::Px(6.0))
             } else if badge {
                 UiRect::axes(Val::Px(8.0), Val::Px(3.0))
@@ -6843,7 +6905,9 @@ fn readout<'a>(
             max_width: Val::Percent(100.0),
             ..default()
         },
-        BackgroundColor(if is_your_turn_callout {
+        BackgroundColor(if is_sudden_death_callout {
+            t.slate_bg.mix(&t.crimson, 0.28).with_alpha(0.92)
+        } else if is_your_turn_callout {
             t.slate_bg.mix(&local_color, 0.14).with_alpha(0.90)
         } else if is_profile {
             t.slate_bg.with_alpha(0.82)
@@ -6863,7 +6927,9 @@ fn readout<'a>(
             c.spawn((
                 Text::new(value_text(id, n)),
                 t.header_font(36.0),
-                TextColor(if is_your_turn_callout {
+                TextColor(if is_sudden_death_callout {
+                    t.amber
+                } else if is_your_turn_callout {
                     local_color
                 } else {
                     t.brass_bright
@@ -7133,5 +7199,67 @@ mod tests {
         assert_eq!(compact_spell_value("ready"), "");
         assert_eq!(compact_spell_value("CD: 2"), "· CD 2");
         assert_eq!(compact_spell_value("USED"), "· USED");
+    }
+
+    #[test]
+    fn unlimited_and_post_match_timer_never_crimson() {
+        let mut hud = ui::HudFacts {
+            phase: Some(sim::TurnPhase::Action),
+            ticks_left: Some(60),
+            ..ui::HudFacts::default()
+        };
+        assert!(hud_timer_low(&hud, false), "active 1s Action turn is low");
+        assert!(
+            !hud_timer_low(&hud, true),
+            "post-match must never render crimson 1s"
+        );
+
+        hud.ticks_left = None;
+        assert!(
+            !hud_timer_low(&hud, false),
+            "Unlimited turn timer must never render crimson"
+        );
+
+        hud.ticks_left = Some(60);
+        for non_action in [
+            sim::TurnPhase::TurnIntro,
+            sim::TurnPhase::TurnResolve,
+            sim::TurnPhase::Chaos,
+            sim::TurnPhase::Retreat,
+            sim::TurnPhase::Sandbox,
+        ] {
+            hud.phase = Some(non_action);
+            assert!(
+                !hud_timer_low(&hud, false),
+                "phase {non_action:?} with 1s left must not trigger crimson turn countdown"
+            );
+        }
+    }
+
+    #[test]
+    fn sudden_death_display_marks_unimplemented_coming_soon() {
+        let id = ui::ids::SELECT_LOBBY_SUDDEN_DEATH.id();
+        let node = |v: &str| {
+            let mut n = UiNode::new(Role::Select, "Sudden Death");
+            n.value = Some(v.to_owned());
+            n
+        };
+        assert_eq!(
+            value_text(&id, &node("Rising Lava Tide")),
+            "Rising Lava Tide"
+        );
+        assert_eq!(value_text(&id, &node("Off")), "Off");
+        assert_eq!(
+            value_text(&id, &node("Alchemical Storm")),
+            "Alchemical Storm (Coming Soon)"
+        );
+        assert_eq!(
+            value_text(&id, &node("Ceiling Collapse")),
+            "Ceiling Collapse (Coming Soon)"
+        );
+        assert_eq!(
+            value_text(&id, &node("Runic Meltdown")),
+            "Runic Meltdown (Coming Soon)"
+        );
     }
 }

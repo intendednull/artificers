@@ -1310,6 +1310,17 @@ impl UiModel {
 
     /// The snapshot (tech §10.1). Pure.
     pub fn view(&self) -> UiSnapshot {
+        self.build_view(self.modals.last().copied())
+    }
+
+    /// Snapshot of the underlying screen without any modal overlay, always derived from the
+    /// latest state (used as the dimmed backdrop behind modals so HUD HP and timer stay fresh
+    /// on the match-ending tick).
+    pub fn view_screen(&self) -> UiSnapshot {
+        self.build_view(None)
+    }
+
+    fn build_view(&self, modal: Option<Modal>) -> UiSnapshot {
         let mut v = View::default();
         let mut screen_node = UiNode::new(Role::Screen, screen_label(self.screen));
         if self.screen == Screen::LobbyRoom
@@ -1321,7 +1332,7 @@ impl UiModel {
             screen_node = screen_node.val("Keep this tab visible while hosting");
         }
         v.put(self.screen.id(), screen_node);
-        match self.modals.last() {
+        match modal {
             None => match self.screen {
                 Screen::Title => self.view_title(&mut v),
                 Screen::LobbyRoom => self.view_lobby(&mut v),
@@ -1333,7 +1344,7 @@ impl UiModel {
                 Screen::PixelWardrobe => self.view_wardrobe(&mut v),
                 Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
             },
-            Some(&m) => {
+            Some(m) => {
                 let mut modal_node = UiNode::new(Role::Modal, modal_label(m));
                 if let Some(sub) = modal_subtitle(m) {
                     modal_node = modal_node.val(sub);
@@ -1365,7 +1376,11 @@ impl UiModel {
         }
         UiSnapshot {
             active_screen: self.screen.id().id(),
-            open_modals: self.modals.iter().map(|m| m.id().id()).collect(),
+            open_modals: if modal.is_some() {
+                self.modals.iter().map(|m| m.id().id()).collect()
+            } else {
+                Vec::new()
+            },
             nodes: v.nodes,
             settled: self.pending.is_none() && self.toasts.is_empty(),
             layout: self.layout,

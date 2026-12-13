@@ -292,6 +292,12 @@ pub fn match_running() -> bool {
     with_net(|n| n.m.as_ref().is_some_and(|m| !m.over_sent)).unwrap_or(false)
 }
 
+/// Whether Sudden Death is currently active in the running match (for persistent HUD alerts).
+pub fn sudden_death_active() -> bool {
+    with_net(|n| n.sandbox.is_none() && n.sim().is_some_and(|s| s.turn().sudden_death))
+        .unwrap_or(false)
+}
+
 /// Snapshot of the current room/match lifecycle state for `lifecycle.rs` (wake lock, context-lost
 /// overlay copy).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -442,9 +448,178 @@ pub struct Match {
     /// Per-seat event-log cursor for "since your last observation".
     cursors: Vec<usize>,
     stats: Vec<RowStats>,
+    /// Active seat for the currently resolving turn (updated on `TurnBegan` / `Cast`).
+    turn_seat: Option<usize>,
+    /// Whether the active seat has cast a spell or swift utility this turn.
+    turn_cast: bool,
+    /// Last known HP per `ArtificerId` (used to attribute remaining HP on `RingOut`).
+    artificer_hp: Vec<u16>,
+    /// Configured Sudden Death calamity for callout copy.
+    calamity: Option<sim::Calamity>,
     pub over_sent: bool,
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
+}
+
+/// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RecordedTickFlags {
+    local_turn_began: bool,
+    sudden_death_began: bool,
+}
+
+/// Applies one tick's `SimEvent`s to `Match` combat stats (`dealt`, `env`, `self_dmg`, `kos`,
+/// `out_at`) and turn-attribution state (`turn_seat`, `turn_cast`, `artificer_hp`).
+fn apply_match_events(
+    m: &mut Match,
+    ev: &[SimEvent],
+    artificer_seats: &[Option<usize>],
+    fallback_active_seat: Option<usize>,
+    tick: u32,
+) -> RecordedTickFlags {
+    let mut flags = RecordedTickFlags::default();
+    let n_seats = m.stats.len();
+    let seat_of = |w: ArtificerId| {
+        artificer_seats
+            .get(usize::from(w.0))
+            .copied()
+            .flatten()
+            .filter(|&s| s < n_seats)
+    };
+    let take_hp = |hp: &mut Vec<u16>, id: ArtificerId| -> u16 {
+        let i = usize::from(id.0);
+        if i < hp.len() {
+            std::mem::take(&mut hp[i])
+        } else {
+            0
+        }
+    };
+    for e in ev {
+        match *e {
+            SimEvent::TurnBegan { seat, .. } => {
+                let s = usize::from(seat.0);
+                if s < m.stats.len() {
+                    m.turn_seat = Some(s);
+                }
+                m.turn_cast = false;
+                if m.local.contains(&seat) && m.kinds.get(s) == Some(&SeatKind::Human) {
+                    flags.local_turn_began = true;
+                }
+            }
+            SimEvent::Cast { artificer, .. } | SimEvent::SwiftCast { artificer, .. } => {
+                if let Some(s) = seat_of(artificer) {
+                    m.turn_seat = Some(s);
+                    m.turn_cast = true;
+                }
+            }
+            SimEvent::SuddenDeath { .. } => {
+                flags.sudden_death_began = true;
+            }
+            SimEvent::Damage {
+                artificer,
+                amount,
+                cause,
+                by,
+                ..
+            } => {
+                let ai = usize::from(artificer.0);
+                if ai < m.artificer_hp.len() {
+                    m.artificer_hp[ai] = m.artificer_hp[ai].saturating_sub(amount);
+                }
+                let victim = seat_of(artificer);
+                let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
+                let active = m
+                    .turn_seat
+                    .or(fallback_active_seat)
+                    .filter(|&b| b < m.stats.len());
+                let last_attacker = victim
+                    .and_then(|v| m.stats[v].last_by)
+                    .filter(|&b| b < m.stats.len());
+                let is_env_cause = !matches!(
+                    cause,
+                    sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
+                );
+                let dmg = u32::from(amount);
+                if let Some(b) = explicit_by {
+                    if victim == Some(b) {
+                        m.stats[b].self_dmg += dmg;
+                    } else {
+                        if let Some(v) = victim {
+                            m.stats[v].last_by = Some(b);
+                        }
+                        if is_env_cause {
+                            m.stats[b].env += dmg;
+                        } else {
+                            m.stats[b].dealt += dmg;
+                        }
+                    }
+                } else {
+                    // Environmental, chain-reaction blast, status DoT, Inferno, contact hazard,
+                    // fall/slam, or Rising Lava Tide (`by: None`).
+                    let attributed_opponent = match cause {
+                        sim::DamageCause::Status { .. } => last_attacker
+                            .filter(|&b| Some(b) != victim)
+                            .or_else(|| active.filter(|&a| Some(a) != victim)),
+                        sim::DamageCause::Tide => active
+                            .filter(|&a| Some(a) != victim)
+                            .or_else(|| last_attacker.filter(|&b| Some(b) != victim)),
+                        _ => active.filter(|&a| Some(a) != victim).or_else(|| {
+                            (!m.turn_cast)
+                                .then_some(last_attacker)
+                                .flatten()
+                                .filter(|&b| Some(b) != victim)
+                        }),
+                    };
+                    if let Some(b) = attributed_opponent {
+                        m.stats[b].env += dmg;
+                        if let Some(v) = victim {
+                            m.stats[v].last_by = Some(b);
+                        }
+                    } else if let Some(v) = victim {
+                        m.stats[v].self_dmg += dmg;
+                    }
+                }
+            }
+            SimEvent::Knockout { artificer, .. } => {
+                let _ = take_hp(&mut m.artificer_hp, artificer);
+                if let Some(v) = seat_of(artificer) {
+                    m.stats[v].out_at.get_or_insert(tick);
+                    let active = m
+                        .turn_seat
+                        .or(fallback_active_seat)
+                        .filter(|&b| b < m.stats.len());
+                    let killer = m.stats[v]
+                        .last_by
+                        .filter(|&b| b != v && b < m.stats.len())
+                        .or_else(|| active.filter(|&a| a != v));
+                    if let Some(by) = killer {
+                        m.stats[by].kos = m.stats[by].kos.saturating_add(1);
+                    }
+                }
+            }
+            SimEvent::RingOut { artificer, .. } => {
+                let lost = take_hp(&mut m.artificer_hp, artificer);
+                if let Some(v) = seat_of(artificer) {
+                    m.stats[v].out_at.get_or_insert(tick);
+                    let active = m
+                        .turn_seat
+                        .or(fallback_active_seat)
+                        .filter(|&b| b < m.stats.len());
+                    let killer = active
+                        .filter(|&a| a != v)
+                        .or_else(|| m.stats[v].last_by.filter(|&b| b != v && b < m.stats.len()));
+                    if let Some(by) = killer {
+                        m.stats[by].env += u32::from(lost);
+                        m.stats[by].kos = m.stats[by].kos.saturating_add(1);
+                    } else if lost > 0 {
+                        m.stats[v].self_dmg += u32::from(lost);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    flags
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -617,6 +792,10 @@ impl Net {
             log: EventLog::new(),
             cursors: vec![0],
             stats: vec![RowStats::default()],
+            turn_seat: Some(0),
+            turn_cast: false,
+            artificer_hp: Vec::new(),
+            calamity: None,
             over_sent: false,
             leaving_concede: None,
         });
@@ -1151,6 +1330,21 @@ impl Net {
                 _ => None,
             })
             .collect();
+        let (turn_seat, artificer_hp) = self.session.lockstep().map_or((None, Vec::new()), |ls| {
+            let sim = ls.sim();
+            let arts = sim.artificers();
+            let max_id = arts
+                .iter()
+                .map(|w| usize::from(w.id.0) + 1)
+                .max()
+                .unwrap_or(0);
+            let mut hp = vec![0u16; max_id];
+            for w in &arts {
+                hp[usize::from(w.id.0)] = w.hp;
+            }
+            (sim.turn().active_seat.map(|s| usize::from(s.0)), hp)
+        });
+        let calamity = init.config.sudden_death.calamity;
         self.m = Some(Match {
             info: MatchInfo::from_init(&init),
             names: l.seats.iter().map(|s| s.name.clone()).collect(),
@@ -1163,6 +1357,10 @@ impl Net {
             log: EventLog::new(),
             cursors: vec![0; n],
             stats: vec![RowStats::default(); n],
+            turn_seat,
+            turn_cast: false,
+            artificer_hp,
+            calamity,
             over_sent: false,
             leaving_concede: None,
         });
@@ -1247,6 +1445,16 @@ impl Net {
     /// Advances the match by `dt_ms` of (possibly manual) time.
     /// Shows a C3 highlight callout in `hud.toast.callout` for `ms`.
     pub fn show_callout(&mut self, text: &str, ms: u32) {
+        // Never let a routine turn banner clobber an active Sudden Death alert.
+        if self.callout_ms > 0
+            && text.eq_ignore_ascii_case("Your Turn!")
+            && self
+                .callout
+                .as_deref()
+                .is_some_and(|c| c.to_ascii_lowercase().contains("sudden death"))
+        {
+            return;
+        }
         self.callout = Some(text.to_owned());
         self.callout_ms = ms;
     }
@@ -1483,7 +1691,7 @@ impl Net {
         };
         let sim = ls.sim();
         let t = sim.turn();
-        let mut local_turn_began = false;
+        let mut flags = RecordedTickFlags::default();
         if let Some(m) = &mut self.m {
             m.log.push(&self.tables, turn_before, &ev);
             if t.turn != turn_before {
@@ -1495,65 +1703,28 @@ impl Net {
                 }
             }
             let artificers = sim.artificers();
-            let seat_of = |w: ArtificerId| {
-                artificers
-                    .iter()
-                    .find(|v| v.id == w)
-                    .and_then(|v| v.seat)
-                    .map(|s| usize::from(s.0))
-            };
-            for e in &ev {
-                match *e {
-                    SimEvent::TurnBegan { seat, .. } => {
-                        if m.local.contains(&seat)
-                            && m.kinds.get(usize::from(seat.0)) == Some(&SeatKind::Human)
-                        {
-                            local_turn_began = true;
-                        }
-                    }
-                    SimEvent::Damage {
-                        artificer,
-                        amount,
-                        cause,
-                        by,
-                        ..
-                    } => {
-                        // Credit the seat the sim names; hazards, the tide, reaction chains and
-                        // falls (`by: None`) are nobody's.
-                        let victim = seat_of(artificer);
-                        let by = by.map(|s| usize::from(s.0));
-                        let env = !matches!(
-                            cause,
-                            sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
-                        );
-                        if let Some(v) = victim.filter(|v| *v < m.stats.len())
-                            && by.is_some_and(|b| b != v)
-                        {
-                            m.stats[v].last_by = by;
-                        }
-                        if let Some(by) = by.filter(|b| *b < m.stats.len()) {
-                            if victim == Some(by) {
-                                m.stats[by].self_dmg += u32::from(amount);
-                            } else if env {
-                                m.stats[by].env += u32::from(amount);
-                            } else {
-                                m.stats[by].dealt += u32::from(amount);
-                            }
-                        }
-                    }
-                    SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
-                        if let Some(v) = seat_of(artificer).filter(|v| *v < m.stats.len()) {
-                            m.stats[v].out_at.get_or_insert(sim.tick_count());
-                            if let Some(by) = m.stats[v].last_by
-                                && by != v
-                                && by < m.stats.len()
-                            {
-                                m.stats[by].kos = m.stats[by].kos.saturating_add(1);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+            let max_id = artificers
+                .iter()
+                .map(|w| usize::from(w.id.0) + 1)
+                .max()
+                .unwrap_or(0);
+            let mut artificer_seats = vec![None; max_id];
+            if m.artificer_hp.len() < max_id {
+                m.artificer_hp.resize(max_id, 0);
+            }
+            for w in &artificers {
+                artificer_seats[usize::from(w.id.0)] = w.seat.map(|s| usize::from(s.0));
+            }
+            flags = apply_match_events(
+                m,
+                &ev,
+                &artificer_seats,
+                t.active_seat.map(|s| usize::from(s.0)),
+                sim.tick_count(),
+            );
+            // Keep tracked HP synced with the sim after processing this tick's events.
+            for w in &artificers {
+                m.artificer_hp[usize::from(w.id.0)] = if w.alive { w.hp } else { 0 };
             }
         }
         if !catching_up {
@@ -1563,7 +1734,13 @@ impl Net {
             if self.records.len() < MAX_RECORDS {
                 self.records.push((stats, ev));
             }
-            if local_turn_began {
+            if flags.sudden_death_began {
+                let banner = match self.m.as_ref().and_then(|m| m.calamity) {
+                    Some(sim::Calamity::LavaTide) => "SUDDEN DEATH — LAVA TIDE RISING!",
+                    _ => "SUDDEN DEATH!",
+                };
+                self.show_callout(banner, 3_000);
+            } else if flags.local_turn_began {
                 self.show_callout("Your Turn!", 900);
             }
         }
@@ -1572,6 +1749,7 @@ impl Net {
     fn facts(&self, human: &HumanFrame) -> Option<HudFacts> {
         let sim = self.sim()?;
         let t = sim.turn();
+        let finished = self.finished();
         let artificers = sim.artificers();
         let active = t
             .active_artificer
@@ -1595,7 +1773,7 @@ impl Net {
             phase: Some(t.phase),
             turn: t.turn,
             round: t.round,
-            ticks_left: t.ticks_left,
+            ticks_left: if finished { None } else { t.ticks_left },
             wind_pct: t.wind,
             active_seat: t.active_seat,
             active_artificer: t.active_artificer,
@@ -1604,7 +1782,7 @@ impl Net {
                 .map(|w| HudArtificer {
                     id: w.id,
                     team: w.team,
-                    hp: w.hp,
+                    hp: if w.alive { w.hp } else { 0 },
                     hover: w.hover,
                     stain: top_stain(&w.stains),
                     danger: agent::world::danger(sim, w).is_some(),
@@ -1627,11 +1805,13 @@ impl Net {
             spell_cooldowns: dock_artificer.map_or([0; sim::SLOTS], |w| w.cooldowns),
             swift_cooldown: dock_artificer.map_or(0, |w| w.swift_cooldown),
             swift_used: dock_turn && t.swift_used && t.phase != TurnPhase::Sandbox,
-            aim: (human_turn && matches!(t.phase, TurnPhase::Action | TurnPhase::Sandbox))
-                .then_some(HudAim {
-                    angle: human.aim,
-                    power: human.charge.unwrap_or(0),
-                }),
+            aim: (!finished
+                && human_turn
+                && matches!(t.phase, TurnPhase::Action | TurnPhase::Sandbox))
+            .then_some(HudAim {
+                angle: human.aim,
+                power: human.charge.unwrap_or(0),
+            }),
             callout: self.callout.clone(),
         })
     }
@@ -4198,5 +4378,276 @@ mod tests {
         click(&mut c, "btn.forfeit.confirm");
         c.tick(32);
         assert!(!match_running());
+    }
+
+    fn test_match(names: &[&str], hp: u16) -> Match {
+        let n = names.len();
+        let seats = (0..n)
+            .map(|i| agent::SeatInfo {
+                team: sim::TeamId(i as u8),
+                spellbook: real_catalog().tables.default_spellbook.clone(),
+            })
+            .collect();
+        Match {
+            info: MatchInfo {
+                seed: 1,
+                config: sim::MatchConfig::duel(),
+                seats,
+            },
+            names: names.iter().map(|s| (*s).to_owned()).collect(),
+            kinds: vec![SeatKind::Human; n],
+            local: vec![SeatId(0)],
+            ctls: (0..n).map(|i| Controller::new(SeatId(i as u8))).collect(),
+            bots: vec![None; n],
+            llm: vec![None; n],
+            pending: None,
+            log: EventLog::new(),
+            cursors: vec![0; n],
+            stats: vec![RowStats::default(); n],
+            turn_seat: Some(0),
+            turn_cast: false,
+            artificer_hp: vec![hp; n],
+            calamity: Some(sim::Calamity::LavaTide),
+            over_sent: false,
+            leaving_concede: None,
+        }
+    }
+
+    fn rows_of(m: &Match, end_tick: u32) -> Vec<PostMatchRow> {
+        m.names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let s = m.stats[i];
+                PostMatchRow {
+                    name: name.clone(),
+                    team: sim::TeamId(i as u8),
+                    survived_ticks: s.out_at.unwrap_or(end_tick),
+                    damage_dealt: s.dealt,
+                    env_damage: s.env,
+                    self_damage: s.self_dmg,
+                    kos: s.kos,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn env_chain_blast_lava_tide_and_ringout_credit_stats_and_kos() {
+        let seat_map = [Some(0usize), Some(1usize)];
+        let px = sim::Px { x: 100, y: 100 };
+
+        // (a) CT-4: 120-HP gunpowder-shelf chain blast (`by: None`) on Easy Bot's turn.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(1),
+                artificer: ArtificerId(1),
+            },
+            SimEvent::Cast {
+                artificer: ArtificerId(1),
+                slot: 0,
+                aim: 0,
+                power: 80,
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(0),
+                amount: 120,
+                kind: sim::DamageKind::Blast,
+                at: px,
+                cause: sim::DamageCause::Blast,
+                by: None,
+            },
+            SimEvent::Knockout {
+                artificer: ArtificerId(0),
+                at: px,
+            },
+        ];
+        apply_match_events(&mut m, &ev, &seat_map, Some(1), 240);
+        assert_eq!(m.stats[1].env, 120);
+        assert_eq!(m.stats[1].kos, 1);
+        assert_eq!(m.stats[0].out_at, Some(240));
+        let hl = highlight(&rows_of(&m, 240));
+        assert!(
+            !hl.contains("Cold Feet") && hl.contains("Easy Bot") && hl.contains("120"),
+            "chain-blast KO must celebrate the killer, got: {hl}"
+        );
+
+        // (b) Direct hit + Rising Lava Tide KO (`DamageCause::Tide, by: None`).
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(0),
+                artificer: ArtificerId(0),
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 35,
+                kind: sim::DamageKind::Impact,
+                at: px,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(0)),
+            },
+            SimEvent::SuddenDeath { round: 6 },
+            SimEvent::TurnBegan {
+                seat: SeatId(1),
+                artificer: ArtificerId(1),
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 85,
+                kind: sim::DamageKind::Burn,
+                at: px,
+                cause: sim::DamageCause::Tide,
+                by: None,
+            },
+            SimEvent::Knockout {
+                artificer: ArtificerId(1),
+                at: px,
+            },
+        ];
+        let flags = apply_match_events(&mut m, &ev, &seat_map, Some(1), 600);
+        assert!(flags.sudden_death_began);
+        assert_eq!(m.stats[0].dealt, 35);
+        assert_eq!(m.stats[0].env, 85);
+        assert_eq!(m.stats[0].kos, 1);
+        let hl = highlight(&rows_of(&m, 600));
+        assert_eq!(hl, "Heaviest Hand: Player · 120 damage");
+
+        // (c) Self-plunge into Rising Lava Tide with zero prior opponent hits -> self_dmg (not Cold Feet).
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(0),
+                artificer: ArtificerId(0),
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(0),
+                amount: 120,
+                kind: sim::DamageKind::Burn,
+                at: px,
+                cause: sim::DamageCause::Tide,
+                by: None,
+            },
+            SimEvent::Knockout {
+                artificer: ArtificerId(0),
+                at: px,
+            },
+        ];
+        apply_match_events(&mut m, &ev, &seat_map, Some(0), 700);
+        assert_eq!(m.stats[0].self_dmg, 120);
+        assert_eq!(m.stats[1].kos, 0);
+        let hl = highlight(&rows_of(&m, 700));
+        assert!(
+            !hl.contains("Cold Feet") && hl.contains("120 self-damage"),
+            "lava self-plunge must not report Cold Feet, got: {hl}"
+        );
+
+        // (d) Ring-out KO with zero prior damage credits env damage + KO to the active opponent.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(0),
+                artificer: ArtificerId(0),
+            },
+            SimEvent::RingOut {
+                artificer: ArtificerId(1),
+                at: px,
+            },
+        ];
+        apply_match_events(&mut m, &ev, &seat_map, Some(0), 300);
+        assert_eq!(m.stats[0].env, 120);
+        assert_eq!(m.stats[0].kos, 1);
+        assert_eq!(
+            highlight(&rows_of(&m, 300)),
+            "Heaviest Hand: Player · 120 damage"
+        );
+    }
+
+    #[test]
+    fn sudden_death_callout_is_not_clobbered_by_your_turn() {
+        let mut c = Core::with_mode(Mode::Real);
+        quick_duel(&mut c, 0);
+        c.tick(100);
+        with_net(|n| {
+            n.show_callout("SUDDEN DEATH — LAVA TIDE RISING!", 3_000);
+            n.show_callout("Your Turn!", 900);
+        });
+        let callout = with_net(|n| n.callout.clone()).flatten();
+        assert_eq!(
+            callout.as_deref(),
+            Some("SUDDEN DEATH — LAVA TIDE RISING!"),
+            "Sudden Death banner must survive same-tick Your Turn! callout"
+        );
+    }
+
+    #[test]
+    fn unlimited_quick_duel_ko_flushes_zero_hp_and_never_shows_crimson_1s() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        click(&mut c, "btn.lobby.toggle_rules");
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.turn_timer").unwrap(),
+            option: "Unlimited".into(),
+        });
+        c.tick(16);
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+
+        // Unlimited match must show ∞ (never 1s) even during TurnIntro and never trigger crimson.
+        let hud_now = c.shell.model.view_screen();
+        assert_eq!(
+            hud_now.nodes[&ui::ids::HUD_TIMER_TURN.id()]
+                .value
+                .as_deref(),
+            Some("∞"),
+            "Unlimited turn timer must show ∞ even in TurnIntro"
+        );
+        assert!(!crate::ui_view::view::hud_timer_low(
+            c.shell.model.hud_facts(),
+            false
+        ));
+
+        // Play the real match to a natural KO.
+        let _ = play_out(&mut c, 600_000);
+
+        // Backdrop HUD behind modal.post_match must have flushed 0 HP for the KO'd artificer
+        // and show ∞ (never crimson 1s).
+        let backdrop = c.shell.model.view_screen();
+        let hps: Vec<u16> = (0..2)
+            .filter_map(|i| {
+                backdrop
+                    .nodes
+                    .get(&ui::ids::HUD_ARTIFICER_HP.at(i).unwrap())
+                    .and_then(|n| n.value.as_deref()?.parse::<u16>().ok())
+            })
+            .collect();
+        assert!(
+            hps.contains(&0),
+            "dead artificer's HUD HP behind modal.post_match must be flushed to 0, got: {hps:?}"
+        );
+        assert_eq!(
+            backdrop.nodes[&ui::ids::HUD_TIMER_TURN.id()]
+                .value
+                .as_deref(),
+            Some("∞"),
+            "Unlimited match behind modal.post_match must render ∞, never 1s"
+        );
+        assert!(
+            !crate::ui_view::view::hud_timer_low(c.shell.model.hud_facts(), true),
+            "post-match timer must never trigger crimson low-time styling"
+        );
+        let hl = c
+            .snapshot()
+            .nodes
+            .get(&ui::ids::BADGE_POST_HIGHLIGHT.id())
+            .map(|n| n.label.clone())
+            .unwrap_or_default();
+        assert!(
+            !hl.contains("Cold Feet"),
+            "KO match must never claim Cold Feet, got: {hl}"
+        );
     }
 }
