@@ -5,6 +5,7 @@ use sim::{Act, MatchConfig, MatchMode, MatchStart, SeatStart, TeamId, TurnPhase}
 
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View};
 use crate::ids::{self, QaId};
+use crate::keys::KeyAction;
 use crate::{
     CanvasOp, HudFacts, PaintedCell, PostMatchFacts, Role, SandboxOp, TransportState, UiEffect,
     UiNode,
@@ -162,7 +163,7 @@ impl UiModel {
     /// seat has no name). The Sandbox has no turns.
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if phase == Some(TurnPhase::Sandbox) {
-            return "Alchemy Lab".into();
+            return "Trial Lab".into();
         }
         if mine {
             return "Your Turn".into();
@@ -207,7 +208,7 @@ impl UiModel {
             )
     }
 
-    pub(super) fn can_move(&self) -> bool {
+    pub fn can_move(&self) -> bool {
         self.my_turn()
             && matches!(
                 self.hud.facts.phase,
@@ -248,13 +249,13 @@ impl UiModel {
     }
 
     pub(super) fn hud_key(&self, key: &str) -> Option<QaId> {
-        match key {
-            "Digit1" | "Digit2" | "Digit3" | "Digit4" => {
-                ids::BTN_HUD_WAND.at(u16::from(key.as_bytes()[5] - b'1'))
-            }
-            "KeyQ" => Some(ids::BTN_HUD_UTILITY.id()),
-            _ => None,
+        if let Some(slot) = self.keybinds.spell_slot_for_key(key) {
+            return ids::BTN_HUD_SPELL.at(u16::from(slot));
         }
+        if self.keybinds.matches_key(KeyAction::Swift, key) {
+            return Some(ids::BTN_HUD_UTILITY.id());
+        }
+        None
     }
 
     pub(super) fn hud_click(&mut self, id: &QaId) -> Vec<UiEffect> {
@@ -272,10 +273,10 @@ impl UiModel {
         }
         self.hud.pass_confirm_ms = 0;
         if let Some(i) = s
-            .strip_prefix("btn.hud.wand.")
+            .strip_prefix("btn.hud.spell.")
             .and_then(|i| i.parse::<u8>().ok())
         {
-            self.hud.selected_spell = i;
+            self.hud.selected_spell = i.min((sim::SLOTS - 1) as u8);
             self.hud.warn = None;
             return Vec::new();
         }
@@ -301,7 +302,7 @@ impl UiModel {
             }
             "btn.sandbox.spawn_dummy" => return vec![UiEffect::Sandbox(SandboxOp::SpawnDummy)],
             "btn.sandbox.reset" => return vec![UiEffect::Sandbox(SandboxOp::Reset)],
-            "btn.sandbox.forge" => return self.open_forge(Screen::Match { sandbox: true }),
+            "btn.sandbox.craft" => return self.open_forge(Screen::Match { sandbox: true }),
             _ => {}
         }
         Vec::new()
@@ -365,9 +366,13 @@ impl UiModel {
                     self.hud.facts.spell_cooldowns[usize::from(w)]
                 };
                 if cd > 0 {
+                    let name = if usize::from(w) >= sim::STANDARD_SLOTS {
+                        format!("Ultimate {}", usize::from(w) - sim::STANDARD_SLOTS + 1)
+                    } else {
+                        format!("Spell {}", w + 1)
+                    };
                     self.hud.warn = Some(format!(
-                        "Wand {} is on cooldown for {cd} turn{}",
-                        w + 1,
+                        "{name} is on cooldown for {cd} turn{}",
                         if cd == 1 { "" } else { "s" }
                     ));
                     self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
@@ -469,41 +474,52 @@ impl UiModel {
             UiNode::new(Role::Hud, "Network").val(net),
         );
         v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
-        v.put(ids::HUD_DOCK_WANDS, UiNode::new(Role::Panel, "Wands"));
+        v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
         let act = self.can_act();
         let hover = self.active_hover();
-        for w in 0..4u8 {
+        for w in 0..sim::SLOTS as u8 {
             let cd = if h.no_cooldowns {
                 0
             } else {
                 f.spell_cooldowns[usize::from(w)]
             };
-            v.fam(
-                ids::BTN_HUD_WAND,
-                usize::from(w),
-                UiNode::new(
-                    Role::Button,
-                    match self.spell_name(w) {
-                        Some(n) => format!("[{}] {n}", w + 1),
-                        None => format!("[{}] Wand {}", w + 1, w + 1),
-                    },
-                )
-                .on(act && cd == 0)
-                .sel(h.selected_spell == w)
-                .val(if cd > 0 {
-                    format!("CD: {cd}")
+            let is_ult = usize::from(w) >= sim::STANDARD_SLOTS;
+            let hint = KeyAction::for_spell_slot(w)
+                .map(|a| self.keybinds.hint(a))
+                .unwrap_or_else(|| (w + 1).to_string());
+            let name = self.spell_name(w).unwrap_or_else(|| {
+                if is_ult {
+                    format!("Ult {}", usize::from(w) - sim::STANDARD_SLOTS + 1)
                 } else {
-                    "ready".to_owned()
-                }),
+                    format!("Spell {}", w + 1)
+                }
+            });
+            let label = if is_ult {
+                format!("★[{hint}] {name}")
+            } else {
+                format!("[{hint}] {name}")
+            };
+            v.fam(
+                ids::BTN_HUD_SPELL,
+                usize::from(w),
+                UiNode::new(Role::Button, label)
+                    .on(act && cd == 0)
+                    .sel(h.selected_spell == w)
+                    .val(if cd > 0 {
+                        format!("CD: {cd}")
+                    } else {
+                        "ready".to_owned()
+                    }),
             );
         }
         let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
+        let swift_hint = self.keybinds.hint(KeyAction::Swift);
         v.put(
             ids::BTN_HUD_UTILITY,
             UiNode::new(
                 Role::Button,
                 format!(
-                    "[Q] {}",
+                    "[{swift_hint}] {}",
                     self.swift_name().unwrap_or_else(|| "Swift".into())
                 ),
             )
@@ -521,18 +537,20 @@ impl UiModel {
             UiNode::new(Role::Meter, "Hover").val(format!("{hover}/100")),
         );
         if self.layout == crate::LayoutMode::CompactTouch {
-            let can_move = self.can_move();
-            for (id, label, bit) in [
-                (ids::HOLD_HUD_TOUCH_LEFT, "Left", sim::buttons::LEFT),
-                (ids::HOLD_HUD_TOUCH_RIGHT, "Right", sim::buttons::RIGHT),
-                (ids::HOLD_HUD_TOUCH_HOVER, "Hover", sim::buttons::HOVER),
-            ] {
-                v.put(
-                    id,
-                    UiNode::new(Role::Hold, label)
-                        .on(can_move)
-                        .sel(self.holds & bit != 0),
-                );
+            if self.touch_controls == crate::TouchControlMode::Buttons {
+                let can_move = self.can_move();
+                for (id, label, bit) in [
+                    (ids::HOLD_HUD_TOUCH_LEFT, "Left", sim::buttons::LEFT),
+                    (ids::HOLD_HUD_TOUCH_RIGHT, "Right", sim::buttons::RIGHT),
+                    (ids::HOLD_HUD_TOUCH_HOVER, "Hover", sim::buttons::HOVER),
+                ] {
+                    v.put(
+                        id,
+                        UiNode::new(Role::Hold, label)
+                            .on(can_move)
+                            .sel(self.holds & bit != 0),
+                    );
+                }
             }
             let can_pass = mine && phase == Some(TurnPhase::Action);
             let armed = can_pass && h.pass_confirm_ms > 0;
@@ -565,8 +583,9 @@ impl UiModel {
                     UiNode::new(Role::Hud, "Aim Power").val(aim.power.to_string()),
                 );
                 v.put(
-                    ids::HUD_SELECTED_WAND,
-                    UiNode::new(Role::Hud, "Selected Wand").val((h.selected_spell + 1).to_string()),
+                    ids::HUD_SELECTED_SPELL,
+                    UiNode::new(Role::Hud, "Selected Spell")
+                        .val((h.selected_spell + 1).to_string()),
                 );
             }
             Some(TurnPhase::Retreat) => {
@@ -613,32 +632,32 @@ impl UiModel {
                     .unwrap_or("")
             };
             let label = if base_name.is_empty() {
-                format!("Wizard {}", i + 1)
+                format!("Artificer {}", i + 1)
             } else if wz.is_local {
                 format!("{base_name} (You)")
             } else {
                 base_name.to_owned()
             };
             v.fam(
-                ids::HUD_WIZARD_HP,
+                ids::HUD_ARTIFICER_HP,
                 i,
                 UiNode::new(Role::Hud, label).val(wz.hp.to_string()),
             );
             if let Some((kind, _)) = wz.stain {
                 v.fam(
-                    ids::HUD_WIZARD_STAIN,
+                    ids::HUD_ARTIFICER_STAIN,
                     i,
                     UiNode::new(Role::Hud, "Stain").val(format!("{kind:?}")),
                 );
             }
             if wz.danger {
-                v.fam(ids::HUD_WIZARD_DANGER, i, UiNode::new(Role::Hud, "!"));
+                v.fam(ids::HUD_ARTIFICER_DANGER, i, UiNode::new(Role::Hud, "!"));
             }
         }
         if sandbox {
             v.put(
                 ids::HUD_SANDBOX_TOOLBAR,
-                UiNode::new(Role::Panel, "Alchemy Lab"),
+                UiNode::new(Role::Panel, "Trial Lab"),
             );
             v.put(
                 ids::TOGGLE_SANDBOX_NO_COOLDOWNS,
@@ -662,8 +681,8 @@ impl UiModel {
                 UiNode::new(Role::Button, "Reset Arena"),
             );
             v.put(
-                ids::BTN_SANDBOX_FORGE,
-                UiNode::new(Role::Button, "Open Spellforge"),
+                ids::BTN_SANDBOX_CRAFT,
+                UiNode::new(Role::Button, "Open Spellcraft"),
             );
         }
     }
@@ -689,9 +708,16 @@ impl UiModel {
                 );
                 if h.cheatsheet {
                     let help = if self.layout == crate::LayoutMode::CompactTouch {
-                        "Left pad move & hover · Drag arena to aim · Release to cast · Pinch to zoom"
+                        match self.touch_controls {
+                            crate::TouchControlMode::Joystick => {
+                                "Left thumbstick move & hover · Drag right arena to aim · Release to cast · Pinch to zoom"
+                            }
+                            crate::TouchControlMode::Buttons => {
+                                "Left pad move & hover · Drag arena to aim · Release to cast · Pinch to zoom"
+                            }
+                        }
                     } else {
-                        "A/D walk · W/Space hover · 1–4 wands · Q swift · Esc pause"
+                        "A/D walk · W/Space hover · 1–5 spells · 6/E & 7/R Ultimates · Q swift · F center · Esc pause"
                     };
                     v.put(ids::PANEL_PAUSE_CHEATSHEET, UiNode::new(Role::Panel, help));
                 }
@@ -704,7 +730,7 @@ impl UiModel {
                     UiNode::new(
                         Role::Button,
                         if h.sandbox {
-                            "Exit Alchemy Lab"
+                            "Exit Trial Lab"
                         } else {
                             "Forfeit"
                         },
@@ -731,7 +757,7 @@ impl UiModel {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        format!("{} — Last Occultist Standing", names.join(" & "))
+                        format!("{} — Last Artificer Standing", names.join(" & "))
                     }
                     Some(sim::Outcome::Draw) => "Mutual Annihilation — Draw".to_owned(),
                     None => "No Contest".to_owned(),
@@ -762,7 +788,7 @@ impl UiModel {
                     .unwrap_or_default();
                 v.put(
                     ids::LIST_POST_STATS,
-                    UiNode::new(Role::List, format!("{rows} wizards")).val(table),
+                    UiNode::new(Role::List, format!("{rows} artificers")).val(table),
                 );
                 if let Some(hl) = post.and_then(|p| p.highlight.clone()) {
                     v.put(ids::BADGE_POST_HIGHLIGHT, UiNode::new(Role::Badge, hl));
@@ -872,11 +898,36 @@ mod tests {
             Some("Hecate's Turn")
         );
         assert_eq!(
-            s.nodes[&ids::HUD_WIZARD_HP.at(0).unwrap()].label,
+            s.nodes[&ids::HUD_ARTIFICER_HP.at(0).unwrap()].label,
             "Morgana (You)"
         );
-        assert_eq!(s.nodes[&ids::HUD_WIZARD_HP.at(1).unwrap()].label, "Hecate");
+        assert_eq!(
+            s.nodes[&ids::HUD_ARTIFICER_HP.at(1).unwrap()].label,
+            "Hecate"
+        );
         assert!(!m.my_turn());
+    }
+
+    #[test]
+    fn hud_key_routes_5_plus_2_spells_and_ultimates_via_keybinds() {
+        let mut m = local_action_model();
+        m.set_layout(crate::LayoutMode::Desktop);
+        for (key, expected_slot) in [
+            ("Digit1", "1"),
+            ("Digit5", "5"),
+            ("Digit6", "6"),
+            ("KeyE", "6"),
+            ("Digit7", "7"),
+            ("KeyR", "7"),
+        ] {
+            m.update(UiAction::Key(key.into()));
+            let s = m.view();
+            assert_eq!(
+                s.nodes[&ids::HUD_SELECTED_SPELL.id()].value.as_deref(),
+                Some(expected_slot),
+                "key {key}"
+            );
+        }
     }
 
     fn local_action_model() -> UiModel {
@@ -912,6 +963,14 @@ mod tests {
     #[test]
     fn compact_touch_holds_set_bits_and_release_on_modal_phase_and_layout() {
         let mut m = local_action_model();
+        // Default CompactTouch mode is Joystick: classic hold pads are hidden.
+        let s = m.view();
+        assert!(!s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
+        assert!(!s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_RIGHT.id()));
+        assert!(!s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_HOVER.id()));
+
+        // Switch to Buttons fallback: classic hold pads appear and work identically.
+        m.set_touch_controls(crate::TouchControlMode::Buttons);
         let s = m.view();
         assert!(s.nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
         assert!(s.nodes[&ids::HOLD_HUD_TOUCH_LEFT.id()].enabled);
@@ -961,9 +1020,20 @@ mod tests {
         });
         assert_eq!(m.held(), 0, "disabled hold pad ignores press");
 
-        // Switching layout releases holds and hides touch controls.
+        // Switching back to Joystick releases holds and hides hold pads.
         facts.phase = Some(TurnPhase::Action);
         m.update(UiAction::HudFacts(Box::new(facts)));
+        m.update(UiAction::Hold {
+            id: ids::HOLD_HUD_TOUCH_LEFT.id(),
+            down: true,
+        });
+        assert_eq!(m.held(), sim::buttons::LEFT);
+        m.set_touch_controls(crate::TouchControlMode::Joystick);
+        assert_eq!(m.held(), 0);
+        assert!(!m.view().nodes.contains_key(&ids::HOLD_HUD_TOUCH_LEFT.id()));
+
+        // Switching layout releases holds and hides touch controls.
+        m.set_touch_controls(crate::TouchControlMode::Buttons);
         m.update(UiAction::Hold {
             id: ids::HOLD_HUD_TOUCH_LEFT.id(),
             down: true,

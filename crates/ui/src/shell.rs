@@ -17,7 +17,7 @@
 //! | join `234567` | joins a room hosted by "Host" |
 //! | join `FFFFFF` / `PPPPPP` | `RoomFull` / `InProgress` |
 //! | join anything else | `RoomNotFound` |
-//! | P2P invite / answer codes | `bsp1-invite-<n>` / `bsp1-answer-<n>`; anything else is malformed; `bsp1-answer-ice` fails ICE |
+//! | P2P invite / answer codes | `rbp1-invite-<n>` / `rbp1-answer-<n>`; anything else is malformed; `rbp1-answer-ice` fails ICE |
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -340,15 +340,15 @@ impl RoomService for LoopbackRooms {
                 }
                 self.invites += 1;
                 vec![UiAction::P2p(P2pEvent::Invite(format!(
-                    "bsp1-invite-{}",
+                    "rbp1-invite-{}",
                     self.invites
                 )))]
             }
             P2pOp::AcceptAnswer(a) => {
-                if a == "bsp1-answer-ice" {
+                if a == "rbp1-answer-ice" {
                     return fail(P2pError::IceFailed);
                 }
-                if !a.starts_with("bsp1-answer-") {
+                if !a.starts_with("rbp1-answer-") {
                     return fail(P2pError::InvalidAnswer);
                 }
                 let Some(l) = &mut self.room else {
@@ -368,11 +368,11 @@ impl RoomService for LoopbackRooms {
                 self.changed()
             }
             P2pOp::GenerateAnswer { invite, .. } => {
-                if !invite.starts_with("bsp1-invite-") {
+                if !invite.starts_with("rbp1-invite-") {
                     return fail(P2pError::InvalidInvite);
                 }
                 self.guest_wait = 3;
-                vec![UiAction::P2p(P2pEvent::Answer("bsp1-answer-1".into()))]
+                vec![UiAction::P2p(P2pEvent::Answer("rbp1-answer-1".into()))]
             }
             P2pOp::Abort => {
                 self.guest_wait = 0;
@@ -679,7 +679,7 @@ impl SimService for ScriptedSim {
             }
         };
         vec![UiAction::CanvasReadout {
-            id: ids::CANVAS_FORGE_TESTBOX.id(),
+            id: ids::CANVAS_CRAFT_TESTBOX.id(),
             value,
         }]
     }

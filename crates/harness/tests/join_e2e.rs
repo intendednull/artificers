@@ -303,8 +303,8 @@ fn scripted_llm_vs_bot_with_reconnect_by_token() {
     let ls = l.to_str().unwrap();
     let mut joiner = join(&url, &room, &token, &l, &["--name", "Scripted"]);
     let plans = [
-        r#"{"steps":[{"cast":{"wand":3,"aim_deg":40,"power":0.9,"retreat":"flee"}}]}"#,
-        r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":15,"power":1.0}}]}"#,
+        r#"{"steps":[{"cast":{"slot":3,"aim_deg":40,"power":0.9,"retreat":"flee"}}]}"#,
+        r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"slot":1,"aim_deg":15,"power":1.0}}]}"#,
         r#"["end_turn"]"#,
     ];
     let (mut played, mut restarted) = (0, false);

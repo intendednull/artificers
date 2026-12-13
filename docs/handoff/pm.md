@@ -192,10 +192,21 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~05:20 UTC)
-- **PI1-A is merged.** U1 47dd7c7; C4 1539ff6; M1 0725baf; corpus re-recorded fe144e7 (SIM 11, PROTO 3); fixes
-  0e8ada6, 524703b, 7e12fe5. Combined tree: full CI green (326 tests, P2P proof, INV-2 seeds 1/7/42 + 3 replays),
-  walk A–F 332/332 ids, 0 layout findings, 0 console errors; real-relay Suite B green.
-- Contract for the clipboard unit on main: 95dcc08 (web-sys features).
-- Next: Wave PI1-B (U2 + clipboard/localStorage) on Gemini Neon, then gitleaks + push main, deploy #4, QA4.
-- The scratch worktree `../spellpaint-sim11` (detached) and `../spellpaint-deploy3` can be removed.
+## Resume point (2026-12-12 ~22:15 local)
+- **Live on runebreak.fly.dev:** `be71225` (audio-polish branch = P0 fix + Music-1 + Audio-Polish).
+- **main** `f9add78` (pushed): everything through int-sb = SB-1+SB-2, Docs-Align, SB-3 (Runic Artifice, 5+2 HUD /
+  Spellcraft, Keys-0), Mob-Joystick, on top of int-content, int-music, Q5-1, int-ir, int-audio. SIM 13 / PROTO 4.
+  PM fixes in int-sb: walk-suite conflict, tactical timing test min-of-5, UA-spec id test `PLANNED` list (shrink-only:
+  each UI unit deletes its entries when it registers them).
+- **Next batch `int-juice`** (`../spellpaint-int2`): Juice-2 `8af3c94` (includes SB-4 + SB-5, **SIM 14**) merges cleanly
+  but 6 agent/harness tests fail (blast radius literal 14→25, retreat ring-out, Ultimates unused in Volta vs Vial,
+  q4_3 airburst, q4_7 crater, r2 burn). Handed back to the lead: Juice-2 merges main f9add78 and fixes them. Then add
+  Juice-1 (`juice1-client`, uncommitted when last checked) → gate → push → **deploy + release tag** (sim_id changes).
+- **After that:** Q5-1 client wire (q5-1.md §4), TF-1 (`tf1-sim` on Juice-2, SIM 15), TF-2 (SIM/PROTO/OBS +1).
+  lives-spec header needs renumbering (it planned SIM 14).
+- **Other open items:** `scripts/qa-seat.mjs:91` doc example still says `card.forge.module.0`; Nat-0 GitHub dry run failed
+  on Linux; flaky `relay_e2e` reconnect under load; SFX rework held for research `ad65cd10`. Worktrees to remove:
+  `-music`, `-codec1`, `-prof1-pure`, `-q5-1`, `-items1`, `-replay1`, `-audio-polish`, `-sb1`, `-sb2`, `-sb3`,
+  `-docs-align`, `-mob-joystick`, `-noita-runes` (check each is merged first).
+- Gate: `~/.cache/spellpaint-pm/gate.sh <tree> <log>` (waits for load < 12; full ci.sh + walk A-F + --mobile).
+- Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.

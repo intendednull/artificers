@@ -29,6 +29,19 @@ pub const SLINGSHOT_MAX_PULL_PX: f32 = 120.0;
 /// 6 px gap between `hover` and `left`/`right` smoothly engages diagonal `HOVER | RIGHT/LEFT`.
 pub const HOLD_SLIDE_MARGIN_PX: f32 = 8.0;
 
+/// Floating virtual thumbstick outer travel radius `R`, in logical CSS px (Mob-Joystick).
+pub const JOYSTICK_RADIUS_PX: f32 = 46.0;
+/// Floating virtual thumbstick inner nub radius, in logical CSS px.
+pub const JOYSTICK_NUB_RADIUS_PX: f32 = 18.0;
+/// Horizontal deadzone as a fraction of [`JOYSTICK_RADIUS_PX`] (~10.1 CSS px).
+pub const JOYSTICK_HORIZ_DEADZONE_FRAC: f32 = 0.22;
+/// Upward hover threshold as a fraction of [`JOYSTICK_RADIUS_PX`] (~13.8 CSS px screen-up).
+pub const JOYSTICK_HOVER_THRESHOLD_FRAC: f32 = 0.30;
+/// Left-thumb capture zone width as a fraction of usable viewport width (~40%).
+pub const JOYSTICK_ZONE_WIDTH_FRAC: f32 = 0.40;
+/// Clearance below top safe-area for the top-left roster & turn pill (CSS px).
+pub const JOYSTICK_ZONE_TOP_CLEARANCE_PX: f32 = 64.0;
+
 /// Desktop mouse snapshot routed through [`Pointer`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MousePointer {
@@ -49,6 +62,8 @@ pub enum TouchRole {
         /// Currently held QA id(s) owned by this finger.
         active: Vec<QaId>,
     },
+    /// Left-thumb floating virtual analog joystick (`CompactTouch` default, Mob-Joystick).
+    Joystick { anchor: Vec2, current: Vec2 },
     /// First open-arena finger during local `Action` phase: pull-back slingshot aim & power.
     Slingshot { anchor: Vec2, current: Vec2 },
     /// Open-arena finger participating in two-finger camera pinch-zoom and pan.
@@ -100,6 +115,88 @@ impl Default for PinchDelta {
             active: false,
         }
     }
+}
+
+/// Live floating virtual thumbstick state read by `input.rs` and `ui_view/joystick.rs` (Mob-Joystick).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JoystickState {
+    /// Clamped screen-space logical CSS px where the outer ring is anchored.
+    pub anchor: Vec2,
+    /// Clamped screen-space logical CSS px of the inner thumb nub (`|nub - anchor| <= JOYSTICK_RADIUS_PX`).
+    pub nub: Vec2,
+    /// Normalized stick deflection `[-1.0, 1.0]` (`x` right, `y` down, length `<= 1.0`).
+    pub axis: Vec2,
+    /// Digital `sim::buttons` bitmask (`LEFT`, `RIGHT`, `HOVER`) mapped from `axis`.
+    pub buttons: u8,
+}
+
+/// Evaluates floating virtual thumbstick deflection `(current - anchor)` against
+/// [`JOYSTICK_RADIUS_PX`] into a clamped nub position, normalized axis, and digital
+/// `sim::buttons` bitmask (`LEFT`, `RIGHT`, `HOVER`).
+///
+/// Horizontal and upward hover thresholds are evaluated independently so diagonal up-left or
+/// up-right pushes engage BOTH movement AND hover simultaneously.
+pub fn eval_joystick(anchor: Vec2, current: Vec2) -> JoystickState {
+    let raw = current - anchor;
+    let len = raw.length();
+    let clamped = if len > JOYSTICK_RADIUS_PX {
+        raw * (JOYSTICK_RADIUS_PX / len)
+    } else {
+        raw
+    };
+    let axis = clamped / JOYSTICK_RADIUS_PX;
+    let mut b = 0u8;
+    if axis.x <= -JOYSTICK_HORIZ_DEADZONE_FRAC {
+        b |= sim::buttons::LEFT;
+    } else if axis.x >= JOYSTICK_HORIZ_DEADZONE_FRAC {
+        b |= sim::buttons::RIGHT;
+    }
+    if axis.y <= -JOYSTICK_HOVER_THRESHOLD_FRAC {
+        b |= sim::buttons::HOVER;
+    }
+    JoystickState {
+        anchor,
+        nub: anchor + clamped,
+        axis,
+        buttons: b,
+    }
+}
+
+/// Left-thumb floating joystick capture zone in logical CSS px: spans the left ~40% of usable
+/// width below the top HUD/roster bar and clear of safe-area insets. HUD buttons on higher
+/// layers (e.g. spell dock) always win hit-testing before open-arena joystick capture.
+pub fn joystick_zone(viewport: Vec2, safe_area: crate::shell::SafeAreaInsets) -> Rect {
+    let usable_w = (viewport.x - safe_area.left - safe_area.right).max(320.0);
+    let left = safe_area.left;
+    let right = safe_area.left + usable_w * JOYSTICK_ZONE_WIDTH_FRAC;
+    let top = safe_area.top + JOYSTICK_ZONE_TOP_CLEARANCE_PX;
+    let bottom = (viewport.y - safe_area.bottom).max(top + 80.0);
+    Rect::new(left, top, right, bottom)
+}
+
+/// Clamps a floating joystick anchor so the outer ring + border never clip off-screen or into
+/// notch/home-indicator safe-area insets.
+pub fn clamp_joystick_anchor(
+    pos: Vec2,
+    viewport: Vec2,
+    safe_area: crate::shell::SafeAreaInsets,
+) -> Vec2 {
+    let pad = JOYSTICK_RADIUS_PX + 8.0;
+    let min_x = safe_area.left + pad;
+    let max_x = (viewport.x - safe_area.right - pad).max(min_x);
+    let min_y = safe_area.top + pad;
+    let max_y = (viewport.y - safe_area.bottom - pad).max(min_y);
+    Vec2::new(pos.x.clamp(min_x, max_x), pos.y.clamp(min_y, max_y))
+}
+
+/// Default bottom-left resting center of the subtle Runic Artifice joystick ring indicator.
+/// Sits cleanly clear of safe-area insets and the bottom-center spell dock (`left: 124 px`).
+pub fn joystick_rest_center(viewport: Vec2, safe_area: crate::shell::SafeAreaInsets) -> Vec2 {
+    clamp_joystick_anchor(
+        Vec2::new(safe_area.left + 64.0, viewport.y - safe_area.bottom - 62.0),
+        viewport,
+        safe_area,
+    )
 }
 
 /// Evaluates pull-back slingshot geometry from screen-space logical `anchor` and `current`
@@ -200,6 +297,8 @@ pub struct Pointer {
     pub had_touch_this_frame: bool,
     /// Remaining frames to ignore synthetic browser mouse events after a touch ends.
     touch_mouse_guard: u8,
+    /// Live floating virtual joystick state while the left thumb is engaged (Mob-Joystick).
+    pub joystick: Option<JoystickState>,
     /// Live slingshot state when an arena finger is currently pulling back.
     pub slingshot: Option<SlingshotState>,
     /// One-frame slingshot cast release emitted when a pull ends outside the deadzone.
@@ -273,6 +372,37 @@ impl Pointer {
         }
         self.slingshot = None;
         self.slingshot_release = None;
+    }
+
+    /// Returns `true` if any active touch finger currently owns the floating virtual joystick.
+    pub fn has_joystick_finger(&self) -> bool {
+        self.touches
+            .values()
+            .any(|r| matches!(r, TouchRole::Joystick { .. }))
+    }
+
+    /// Digital `sim::buttons` bitmask (`LEFT`, `RIGHT`, `HOVER`) from the active floating joystick.
+    pub fn joystick_buttons(&self) -> u8 {
+        self.joystick.map_or(0, |j| j.buttons)
+    }
+
+    /// Recomputes [`Pointer::joystick`] from the active `TouchRole::Joystick` finger (if any).
+    pub fn refresh_joystick(&mut self) {
+        self.joystick = self.touches.values().find_map(|r| match *r {
+            TouchRole::Joystick { anchor, current } => Some(eval_joystick(anchor, current)),
+            _ => None,
+        });
+    }
+
+    /// Releases any active floating joystick finger immediately (e.g. off-turn, modal open, blur,
+    /// layout/mode switch) and clears movement/hover outputs.
+    pub fn release_joystick(&mut self) {
+        for role in self.touches.values_mut() {
+            if matches!(role, TouchRole::Joystick { .. }) {
+                *role = TouchRole::Cancelled;
+            }
+        }
+        self.joystick = None;
     }
 
     /// Recomputes [`Pointer::slingshot`] from the active `TouchRole::Slingshot` finger (if any).
@@ -456,5 +586,129 @@ mod tests {
         let released = p.release_all_holds();
         assert_eq!(released, vec![id_right]);
         assert!(p.held_pad_ids().is_empty());
+    }
+
+    #[test]
+    fn joystick_deadzone_cardinals_and_simultaneous_diagonal_hover() {
+        let anchor = Vec2::new(100.0, 260.0);
+
+        // Center and small deflections inside 0.22 * R (~10.1 px) -> neutral (0 bits).
+        assert_eq!(eval_joystick(anchor, anchor).buttons, 0);
+        assert_eq!(
+            eval_joystick(anchor, anchor + Vec2::new(8.0, -10.0)).buttons,
+            0
+        );
+        assert_eq!(
+            eval_joystick(anchor, anchor + Vec2::new(-8.0, 12.0)).buttons,
+            0
+        );
+
+        // Pure left & pure right (no accidental hover).
+        let left = eval_joystick(anchor, anchor + Vec2::new(-24.0, 0.0));
+        assert_eq!(left.buttons, sim::buttons::LEFT);
+        let right = eval_joystick(anchor, anchor + Vec2::new(24.0, 0.0));
+        assert_eq!(right.buttons, sim::buttons::RIGHT);
+
+        // Pure up (screen-up is negative y, >= 0.30 * R ~= 13.8 px) -> hover only.
+        let up = eval_joystick(anchor, anchor + Vec2::new(0.0, -20.0));
+        assert_eq!(up.buttons, sim::buttons::HOVER);
+
+        // Pure down -> neutral (0 bits, never triggers hover or crouch).
+        let down = eval_joystick(anchor, anchor + Vec2::new(0.0, 40.0));
+        assert_eq!(down.buttons, 0);
+
+        // Crucial: diagonal up-left activates BOTH LEFT and HOVER simultaneously!
+        let up_left = eval_joystick(anchor, anchor + Vec2::new(-30.0, -30.0));
+        assert_eq!(up_left.buttons, sim::buttons::LEFT | sim::buttons::HOVER);
+
+        // Crucial: diagonal up-right activates BOTH RIGHT and HOVER simultaneously!
+        let up_right = eval_joystick(anchor, anchor + Vec2::new(30.0, -30.0));
+        assert_eq!(up_right.buttons, sim::buttons::RIGHT | sim::buttons::HOVER);
+    }
+
+    #[test]
+    fn joystick_clamps_nub_radius_and_respects_long_drag_angle() {
+        let anchor = Vec2::new(120.0, 250.0);
+        // Far diagonal drag clamps nub onto radius R circle and keeps BOTH RIGHT & HOVER.
+        let far_diag = eval_joystick(anchor, anchor + Vec2::new(140.0, -140.0));
+        assert!((far_diag.nub.distance(anchor) - JOYSTICK_RADIUS_PX).abs() < 1e-3);
+        assert!((far_diag.axis.length() - 1.0).abs() < 1e-3);
+        assert_eq!(far_diag.buttons, sim::buttons::RIGHT | sim::buttons::HOVER);
+
+        // Far nearly-horizontal drag (120 px right, 12 px up -> ~5.7 deg) stays RIGHT only
+        // so players dragging hard sideways don't accidentally burn jetpack fuel.
+        let far_horiz = eval_joystick(anchor, anchor + Vec2::new(120.0, -12.0));
+        assert!((far_horiz.nub.distance(anchor) - JOYSTICK_RADIUS_PX).abs() < 1e-3);
+        assert_eq!(far_horiz.buttons, sim::buttons::RIGHT);
+    }
+
+    #[test]
+    fn joystick_zone_and_anchor_clamp_respect_safe_area() {
+        let vp = Vec2::new(844.0, 390.0);
+        let sa = crate::shell::SafeAreaInsets {
+            top: 0.0,
+            right: 44.0,
+            bottom: 20.0,
+            left: 44.0,
+        };
+        let z = joystick_zone(vp, sa);
+        assert!(z.contains(Vec2::new(100.0, 260.0)));
+        assert!(!z.contains(Vec2::new(480.0, 260.0))); // right playfield belongs to slingshot
+        assert!(!z.contains(Vec2::new(100.0, 20.0))); // top roster clearance
+
+        // Touching right at bottom-left bezel clamps anchor cleanly inside safe-area bounds.
+        let clamped = clamp_joystick_anchor(Vec2::new(10.0, 385.0), vp, sa);
+        assert!(clamped.x - JOYSTICK_RADIUS_PX >= sa.left);
+        assert!(clamped.y + JOYSTICK_RADIUS_PX <= vp.y - sa.bottom);
+
+        // Resting center sits cleanly inside safe-area bounds and left of the 124 px dock margin.
+        let rest = joystick_rest_center(vp, sa);
+        assert!(rest.x - JOYSTICK_RADIUS_PX >= sa.left);
+        assert!(rest.x + JOYSTICK_RADIUS_PX < sa.left + 124.0);
+        assert!(rest.y + JOYSTICK_RADIUS_PX <= vp.y - sa.bottom);
+    }
+
+    #[test]
+    fn joystick_coexists_with_slingshot_and_resets_cleanly_on_release() {
+        let mut p = Pointer::default();
+        // Left thumb owns joystick diagonally up-right.
+        p.touches.insert(
+            1,
+            TouchRole::Joystick {
+                anchor: Vec2::new(90.0, 260.0),
+                current: Vec2::new(126.0, 224.0),
+            },
+        );
+        // Right thumb simultaneously owns slingshot on right playfield.
+        p.touches.insert(
+            2,
+            TouchRole::Slingshot {
+                anchor: Vec2::new(560.0, 200.0),
+                current: Vec2::new(490.0, 220.0),
+            },
+        );
+        p.refresh_joystick();
+        p.refresh_slingshot();
+        assert!(p.has_joystick_finger());
+        assert_eq!(p.arena_finger_count(), 1);
+        assert_eq!(
+            p.joystick_buttons(),
+            sim::buttons::RIGHT | sim::buttons::HOVER
+        );
+        assert!(p.slingshot.is_some());
+
+        // Aborting slingshot leaves joystick active.
+        p.abort_slingshot();
+        assert!(p.slingshot.is_none());
+        assert_eq!(
+            p.joystick_buttons(),
+            sim::buttons::RIGHT | sim::buttons::HOVER
+        );
+
+        // Touchcancel / focus-loss release clears joystick immediately.
+        p.release_joystick();
+        assert!(!p.has_joystick_finger());
+        assert!(p.joystick.is_none());
+        assert_eq!(p.joystick_buttons(), 0);
     }
 }

@@ -251,12 +251,12 @@ fn play_turns(c: &mut Core, planned: &mut Option<Value>) {
     {
         *planned = Some(s["turn"].clone());
         let obs: Value = serde_json::from_str(&bridge_call("observe", "brief")).unwrap();
-        let bearing = obs["wizards"]
+        let bearing = obs["artificers"]
             .as_array()
             .and_then(|w| w.iter().find(|w| w["rel"].is_object()))
             .and_then(|w| w["rel"]["bearing_deg"].as_f64())
             .unwrap_or(0.0);
-        let plan = json!({"steps": [{"cast": {"wand": 1, "aim_deg": bearing + 8.0, "power": 0.8, "retreat": "stay"}}]});
+        let plan = json!({"steps": [{"cast": {"slot": 1, "aim_deg": bearing + 8.0, "power": 0.8, "retreat": "stay"}}]});
         bridge_call("act", &plan.to_string());
     }
     c.tick(133); // 8 ticks: faster than real time

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 sim.workspace = true
+content.workspace = true
 serde.workspace = true
 ron.workspace = true
 

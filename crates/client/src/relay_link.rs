@@ -5,7 +5,7 @@
 //!
 //! The browser's endpoint is the page's own origin, so one build works behind
 //! `scripts/relay-local.sh` (dev proxy on :18080) and on Fly. Natively it is
-//! `$BRIMSTROKE_RELAY` (default `http://127.0.0.1:18080`). Tests install their own per thread
+//! `$RUNEBREAK_RELAY` (fallback `$BRIMSTROKE_RELAY`, default `http://127.0.0.1:18080`). Tests install their own per thread
 //! with [`set_endpoint`].
 //!
 //! A third transport (P2P, I2b) is another [`AnyTransport`] maker: the session and `play::Net`
@@ -97,9 +97,14 @@ impl HttpEndpoint {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn base() -> String {
-        std::env::var("BRIMSTROKE_RELAY")
+        std::env::var("RUNEBREAK_RELAY")
             .ok()
             .filter(|v| !v.is_empty())
+            .or_else(|| {
+                std::env::var("BRIMSTROKE_RELAY")
+                    .ok()
+                    .filter(|v| !v.is_empty())
+            })
             .unwrap_or_else(|| "http://127.0.0.1:18080".into())
     }
 }
@@ -218,8 +223,8 @@ mod tests {
             "ws://127.0.0.1:18080/ws?room=ABC234"
         );
         assert_eq!(
-            ws_url("https://brimstroke.fly.dev/", "ABC234"),
-            "wss://brimstroke.fly.dev/ws?room=ABC234"
+            ws_url("https://runebreak.fly.dev/", "ABC234"),
+            "wss://runebreak.fly.dev/ws?room=ABC234"
         );
         assert_eq!(
             room_from_body(r#"{"room":"ABC234"}"#).as_deref(),

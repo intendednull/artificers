@@ -27,6 +27,7 @@ mod relay_link;
 mod scene;
 mod seat_storage;
 mod shell;
+mod sprite_fix;
 mod sprites;
 mod ui_view;
 mod world_render;
@@ -57,6 +58,7 @@ fn main() {
         play::PlayPlugin,
         shell::ShellPlugin,
         lifecycle::LifecyclePlugin,
+        sprite_fix::SpriteQuadFixPlugin,
     ))
     .run();
 }

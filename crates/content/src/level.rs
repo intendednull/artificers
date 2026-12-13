@@ -7,7 +7,7 @@
 //! - **PNG cartridge**: 8-bit indexed PNG, palette index = material id, palette colours = material
 //!   display colours ([`level_palette`]), metadata JSON (integers and strings only) in the private
 //!   ancillary chunk `spLv`. Index 0 (Air) is transparent.
-//! - **Share code**: `base64url(LevelBlob)`.
+//! - **Share code**: `rbl1.<lowercase hex of LevelBlob>` (`artificer-spec.md` §12).
 //!
 //! **Spawn geometry** (CD §4.2): a spawn `(x, y)` is the cell at the artificer's feet, bottom centre.
 //! Its clearance box is columns `x-8..=x+7`, rows `y-21..=y` (16×22), all `Air`; its footing is
@@ -16,14 +16,17 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::pixel::{ShareCodeError, decode_hex_share_code, encode_hex_share_code};
 use crate::pngx;
 use crate::schema::ContentSet;
-use crate::share::{b64_decode, b64_encode, deflate, from_postcard_exact, inflate, to_postcard};
+use crate::share::{deflate, from_postcard_exact, inflate, to_postcard};
 use sim::tables::MatTags;
 use sim::{BlobHash, Calamity, GravityPreset, MatId, Phase, Tables, WindPreset};
 
 /// Current level format (`meta.format`).
 pub const LEVEL_FORMAT: u16 = 1;
+/// Runebreak map share-code prefix (`artificer-spec.md` §12).
+pub const LEVEL_CODE_PREFIX: &str = "rbl1";
 /// Widest and tallest level accepted (tech §2.3 hard cap).
 pub const LEVEL_MAX_W: u16 = 1024;
 pub const LEVEL_MAX_H: u16 = 576;
@@ -148,8 +151,10 @@ pub struct LevelData {
 /// Why level bytes could not be decoded. All map to `err.canvas.import_failed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LevelCodecError {
-    /// Too large, not deflate/postcard/PNG/base64, or trailing bytes.
+    /// Too large, not valid `rbl1.` hex/deflate/postcard/PNG, or trailing bytes.
     Malformed,
+    /// A retired legacy `bs*` share code (e.g. `bsl1.`); refused without conversion.
+    OldCode,
     /// PNG without an `spLv` chunk, or metadata that is not valid JSON of the right shape.
     BadMetadata,
     /// Size outside 1..=1024 × 1..=576 or runs that do not cover the grid exactly.
@@ -317,14 +322,21 @@ impl LevelData {
         Ok(level)
     }
 
-    /// The text share code: `base64url(LevelBlob)`.
+    /// The text share code: `rbl1.<lowercase hex of LevelBlob>` (`artificer-spec.md` §12).
     pub fn to_share_code(&self) -> Result<String, LevelCodecError> {
-        Ok(b64_encode(&self.to_blob()?))
+        Ok(encode_hex_share_code(LEVEL_CODE_PREFIX, &self.to_blob()?))
     }
 
+    /// Decodes an `rbl1.` share code (whitespace ignored, case-insensitive). Refuses legacy `bs*`
+    /// codes (e.g. `bsl1.`) with [`LevelCodecError::OldCode`].
     pub fn from_share_code(code: &str) -> Result<LevelData, LevelCodecError> {
         let blob =
-            b64_decode(code, LEVEL_BLOB_MAX / 3 * 4 + 4).ok_or(LevelCodecError::Malformed)?;
+            decode_hex_share_code(LEVEL_CODE_PREFIX, code, LEVEL_BLOB_MAX).map_err(
+                |e| match e {
+                    ShareCodeError::OldCode => LevelCodecError::OldCode,
+                    ShareCodeError::Malformed => LevelCodecError::Malformed,
+                },
+            )?;
         LevelData::from_blob(&blob)
     }
 

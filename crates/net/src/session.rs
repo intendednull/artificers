@@ -125,6 +125,9 @@ pub const P2P_LEAVE_GRACE_MS: u64 = 10_000;
 const INITIAL_JOIN_GIVE_UP_MS: u64 = 4_000;
 /// Per-attempt handshake timeout before the first `Welcome`.
 const INITIAL_CONNECT_DEAD_MS: u64 = 4_000;
+/// Maximum time [`Session::concede_and_leave`] waits for the room's canonical `Ctl::Concede`
+/// echo before closing locally so a departing peer never hangs on a stalled link.
+const LEAVE_ACK_TIMEOUT_MS: u64 = 1_500;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionState {
@@ -273,6 +276,12 @@ pub struct Session<T, S, F> {
     desync: Option<Turn>,
     /// Claim tokens of `LLM Harness Slot` seats (admin only), one per seat.
     claims: Vec<(SeatId, SeatToken)>,
+    /// Seats whose canonical `Ctl::Concede` has been observed in the log.
+    conceded: Vec<SeatId>,
+    /// Waiting for `Ctl::Concede(seat)` to echo before closing cleanly (`concede_and_leave`).
+    leaving_after_concede: Option<SeatId>,
+    /// When `leaving_after_concede` started waiting (ms, stamped on first pump).
+    leaving_since: Option<u64>,
 }
 
 impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
@@ -310,6 +319,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             fatal: None,
             desync: None,
             claims: Vec::new(),
+            conceded: Vec::new(),
+            leaving_after_concede: None,
+            leaving_since: None,
         }
     }
 
@@ -381,6 +393,54 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             .map(|(i, _)| SeatId(i as u8)) // ≤ MAX_SEATS
             .collect()
     }
+    /// `true` when this player session currently owns the room's admin seat. Updates dynamically
+    /// whenever `LobbyState` changes, including mid-match admin migration.
+    pub fn is_admin(&self) -> bool {
+        if self.cfg.role != Role::Player {
+            return false;
+        }
+        let (Some(l), Some(conn)) = (&self.lobby, self.conn) else {
+            return false;
+        };
+        l.seats
+            .get(usize::from(l.admin.0))
+            .is_some_and(|s| s.owner == Some(conn))
+    }
+    /// Built-in bot seats (`Easy` / `Tactical`) currently owned and driven by this session.
+    /// Updates dynamically on mid-match admin migration.
+    pub fn owned_bots(&self) -> Vec<(SeatId, proto::BotKind)> {
+        if self.cfg.role != Role::Player {
+            return Vec::new();
+        }
+        let (Some(l), Some(conn)) = (&self.lobby, self.conn) else {
+            return Vec::new();
+        };
+        l.seats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| match s.kind {
+                proto::SeatKind::Bot(k @ (proto::BotKind::Easy | proto::BotKind::Tactical))
+                    if s.owner == Some(conn) =>
+                {
+                    Some((SeatId(i as u8), k)) // ≤ MAX_SEATS
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    /// `true` when this session currently drives at least one built-in bot seat (`Easy` /
+    /// `Tactical`). Updates dynamically on mid-match admin migration.
+    pub fn drives_bots(&self) -> bool {
+        !self.owned_bots().is_empty()
+    }
+    /// Seats whose canonical `Ctl::Concede` has been observed in the log.
+    pub fn conceded_seats(&self) -> &[SeatId] {
+        &self.conceded
+    }
+    /// `true` once `Ctl::Concede(seat)` has been canonically logged by the room.
+    pub fn has_conceded(&self, seat: SeatId) -> bool {
+        self.conceded.contains(&seat)
+    }
     pub fn drain_events(&mut self) -> Vec<SessionEvent> {
         std::mem::take(&mut self.events)
     }
@@ -400,6 +460,22 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     pub fn concede(&mut self, seat: SeatId) -> Result<(), NotConnected> {
         self.send(&ClientMsg::Concede(seat))
+    }
+
+    /// Forfeits `seat` and leaves the room cleanly: sends `ClientMsg::Concede(seat)`, waits for
+    /// the room's canonical `Ctl::Concede(seat)` echo (one RTT, bounded by
+    /// `LEAVE_ACK_TIMEOUT_MS` so it never hangs on a stalled link), then closes the transport and
+    /// ends the session without reconnecting.
+    pub fn concede_and_leave(&mut self, seat: SeatId) {
+        if self.is_final() {
+            return;
+        }
+        if self.has_conceded(seat) || self.concede(seat).is_err() {
+            self.leave();
+            return;
+        }
+        self.leaving_after_concede = Some(seat);
+        self.leaving_since = None;
     }
 
     pub fn ephemeral(&mut self, bytes: Vec<u8>) -> Result<(), NotConnected> {
@@ -435,6 +511,10 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             t.close();
         }
         self.t = None;
+        self.welcomed = false;
+        self.hello_sent = false;
+        self.leaving_after_concede = None;
+        self.leaving_since = None;
         self.state = SessionState::Ended;
     }
 
@@ -507,6 +587,13 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                     self.t = None;
                     self.lost(now);
                 }
+            }
+        }
+        if self.leaving_after_concede.is_some() {
+            let since = *self.leaving_since.get_or_insert(now);
+            if now.saturating_sub(since) >= LEAVE_ACK_TIMEOUT_MS {
+                self.leave();
+                return;
             }
         }
         if self.send_failed && self.t.is_some() {
@@ -671,7 +758,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         if let Some(code) = self.fatal {
             return self.fail(Failure::Refused(code));
         }
-        if self.desync.is_some() || self.state == SessionState::Ended {
+        if self.desync.is_some()
+            || self.state == SessionState::Ended
+            || self.leaving_after_concede.is_some()
+        {
+            self.leaving_after_concede = None;
+            self.leaving_since = None;
             self.state = SessionState::Ended;
             return;
         }
@@ -794,6 +886,8 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 self.events.push(SessionEvent::Error(code));
                 if is_fatal(code) {
                     self.fatal = Some(code);
+                } else if self.leaving_after_concede.is_some() {
+                    self.leave();
                 }
             }
             ServerMsg::ClaimToken { seat, token } => {
@@ -850,6 +944,10 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
 
     fn log(&mut self, now: u64, seq: Seq, entry: LogEntry) {
+        let conceded_seat = match &entry {
+            LogEntry::Ctl(proto::Ctl::Concede(seat)) => Some(*seat),
+            _ => None,
+        };
         let result = match (&mut self.ls, entry) {
             (None, LogEntry::Start(start)) => {
                 match self.factory.build(&start, &self.blobs) {
@@ -876,6 +974,15 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         if result.is_err() {
             // A gap or duplicate start: resume from what we have on a fresh connection.
             self.drop_transport(now);
+            return;
+        }
+        if let Some(seat) = conceded_seat {
+            if !self.conceded.contains(&seat) {
+                self.conceded.push(seat);
+            }
+            if self.leaving_after_concede == Some(seat) {
+                self.leave();
+            }
         }
     }
 }
@@ -892,4 +999,204 @@ fn is_fatal(code: ErrorCode) -> bool {
             | ErrorCode::BadToken
             | ErrorCode::TooLarge
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use proto::testkit::{FakeRules, FakeSim};
+    use proto::{BotKind, RoomConfig, RoomKind, RoomPhase};
+
+    use super::*;
+    use crate::testkit::FakeFactory;
+    use crate::{Loopback, RoomHost};
+
+    type TestSess = Session<Loopback, FakeSim, FakeFactory>;
+
+    fn make_world() -> (RoomHost<Loopback>, Rc<RefCell<Vec<Loopback>>>) {
+        let mut n = 0u8;
+        let host = RoomHost::new(
+            RoomConfig::new(RoomCode("SESSQ5".into()), RoomKind::Relay),
+            Box::new(move || {
+                n = n.wrapping_add(1);
+                [n; 16]
+            }),
+        );
+        (host, Rc::default())
+    }
+
+    fn join_player(pending: &Rc<RefCell<Vec<Loopback>>>, name: &str) -> TestSess {
+        let p = Rc::clone(pending);
+        Session::new(
+            SessionConfig::new(
+                RoomCode("SESSQ5".into()),
+                name,
+                Role::Player,
+                7,
+                TransportKind::Relay,
+            ),
+            Box::new(move || {
+                let (a, b) = Loopback::pair();
+                p.borrow_mut().push(b);
+                a
+            }),
+            FakeFactory {
+                rules: FakeRules::default(),
+            },
+        )
+    }
+
+    fn pump_all(
+        host: &mut RoomHost<Loopback>,
+        pending: &Rc<RefCell<Vec<Loopback>>>,
+        clients: &mut [&mut TestSess],
+        now: &mut u64,
+        n: usize,
+    ) {
+        for _ in 0..n {
+            *now += 16;
+            for t in pending.borrow_mut().drain(..) {
+                host.accept(t).unwrap();
+            }
+            host.pump(*now);
+            for c in clients.iter_mut() {
+                c.pump(*now);
+            }
+        }
+    }
+
+    #[test]
+    fn session_dynamically_updates_admin_and_bot_ownership_and_concede_and_leave_ends_promptly() {
+        let (mut host, pending) = make_world();
+        let mut now = 0u64;
+        let mut s_host = join_player(&pending, "Host");
+        let mut s_guest = join_player(&pending, "Guest");
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+
+        s_host.lobby_op(LobbyOp::AddBot(BotKind::Easy)).unwrap();
+        s_host.set_level(vec![1, 2, 3]).unwrap();
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+        s_host.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        s_guest.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+        s_host.lobby_op(LobbyOp::Start).unwrap();
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+
+        assert!(matches!(host.room().phase(), RoomPhase::Playing { .. }));
+        assert!(s_host.is_admin());
+        assert!(s_host.drives_bots());
+        assert_eq!(s_host.owned_bots(), vec![(SeatId(2), BotKind::Easy)]);
+        assert!(!s_guest.is_admin());
+        assert!(!s_guest.drives_bots());
+        assert!(s_guest.owned_bots().is_empty());
+
+        // Host forfeits and leaves cleanly in 1 RTT (well under 10 s!).
+        let t_leave = now;
+        s_host.concede_and_leave(SeatId(0));
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+
+        assert_eq!(s_host.state(), &SessionState::Ended);
+        assert!(s_host.has_conceded(SeatId(0)));
+        assert!(
+            now - t_leave < 200,
+            "departing host took {} ms",
+            now - t_leave
+        );
+
+        // Guest dynamically promoted to admin and immediately drives the bot seat.
+        assert!(s_guest.is_admin());
+        assert!(s_guest.drives_bots());
+        assert_eq!(s_guest.owned_bots(), vec![(SeatId(2), BotKind::Easy)]);
+        assert_eq!(
+            s_guest.lockstep().unwrap().local_seats(),
+            &[SeatId(1), SeatId(2)]
+        );
+        assert!(s_guest.has_conceded(SeatId(0)));
+    }
+
+    #[test]
+    fn concede_and_leave_bounds_wait_when_room_stops_answering() {
+        let (mut host, pending) = make_world();
+        let mut now = 0u64;
+        let mut s_host = join_player(&pending, "Host");
+        let mut s_guest = join_player(&pending, "Guest");
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+        s_host.set_level(vec![1, 2, 3]).unwrap();
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+        s_host.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        s_guest.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+        s_host.lobby_op(LobbyOp::Start).unwrap();
+        pump_all(
+            &mut host,
+            &pending,
+            &mut [&mut s_host, &mut s_guest],
+            &mut now,
+            4,
+        );
+
+        // Room stops pumping; departing peer must still end at LEAVE_ACK_TIMEOUT_MS, never 10 s.
+        let t0 = now;
+        s_host.concede_and_leave(SeatId(0));
+        while s_host.state() != &SessionState::Ended && now - t0 < 5_000 {
+            now += 50;
+            s_host.pump(now);
+        }
+        assert_eq!(s_host.state(), &SessionState::Ended);
+        assert!(
+            now - t0 <= LEAVE_ACK_TIMEOUT_MS + 100,
+            "stalled leave took {} ms",
+            now - t0
+        );
+    }
 }

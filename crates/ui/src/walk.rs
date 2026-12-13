@@ -307,18 +307,54 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "err.lobby.invalid_spellbook",
         "the lobby only offers valid books; needs a room that hands back an invalid one (F1/B1)",
     ),
-    ("hud.wizard.0.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.1.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.2.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.3.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.4.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.5.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.0.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.1.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.2.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.3.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.4.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.5.danger", "scripted sim raises no danger (A2)"),
+    (
+        "hud.artificer.0.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.1.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.2.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.3.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.4.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.5.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.0.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.1.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.2.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.3.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.4.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.5.danger",
+        "scripted sim raises no danger (A2)",
+    ),
     (
         "palette.canvas.mat.17",
         "stub catalog has 16 paintable materials (B1)",
@@ -722,9 +758,10 @@ const TEXTS: &[&str] = &[
     "234567",
     "ffffff",
     "AB",
-    "bsp1-invite-1",
-    "bsp1-answer-1",
-    "bsp1-answer-ice",
+    "rbp1-invite-1",
+    "rbp1-answer-1",
+    "rbp1-answer-ice",
+    "bsb1.deadbeef",
     "not a code",
     "#00000000",
     "#c0ffee",
@@ -735,9 +772,13 @@ const KEYS: &[&str] = &[
     "Escape",
     "Enter",
     "KeyR",
+    "KeyE",
     "KeyQ",
     "Digit1",
     "Digit3",
+    "Digit5",
+    "Digit6",
+    "Digit7",
     "Space",
     "KeyM",
     "KeyB",
@@ -800,7 +841,7 @@ fn candidates(shell: &HeadlessShell, snap: &UiSnapshot, rng: &mut Rng) -> Vec<Ui
             }
             Role::Slot | Role::Card => {
                 out.push(UiAction::Click(id.clone()));
-                if let Some(to) = ids::SLOT_FORGE_MODULE.at(rng.below(5) as u16) {
+                if let Some(to) = ids::SLOT_CRAFT_RUNE.at(rng.below(5) as u16) {
                     out.push(UiAction::Drag {
                         from: id.clone(),
                         to,

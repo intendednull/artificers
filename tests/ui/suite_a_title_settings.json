@@ -4,14 +4,15 @@
   "steps": [
     {"expect": {"screen": "screen.title", "modals": []}},
     {"expect": {"enabled": true, "nodes": [
-      "btn.title.quick_duel", "btn.title.create_room", "btn.title.join_room", "btn.title.spellforge",
+      "btn.title.quick_duel", "btn.title.create_room", "btn.title.join_room", "btn.title.spellcraft",
       "btn.title.world_canvas", "btn.title.wardrobe", "btn.title.sandbox", "btn.title.settings", "btn.global.mute"
     ]}},
-    {"expect": {"node": "badge.title.profile_preview", "value_contains": "Occultist-"}},
+    {"expect": {"node": "badge.title.profile_preview", "value_contains": "Artificer-"}},
     {"do": "click", "id": "btn.global.mute"},
     {"expect": {"node": "btn.global.mute", "selected": true, "value": "muted"}},
     {"do": "click", "id": "btn.title.settings"},
     {"expect": {"modals": ["modal.settings"]}},
+    {"expect": {"node": "readout.settings.credits", "value_contains": "ACE Music (acemusic.ai)"}},
     {"expect": {"node": "tab.settings.audio", "selected": true}},
     {"expect": {"node": "toggle.settings.mute", "selected": true}, "note": "global mute and the settings toggle are one setting"},
     {"do": "select", "id": "slider.settings.master", "option": "50"},
