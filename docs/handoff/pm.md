@@ -203,7 +203,9 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   1. `int-content` in `../spellpaint-int`: Codec-1 + Prof-1-pure + PM fixes (profile tests on format-2 Skin; XXH3 →
      workspace `xxhash-rust`; `check-deps.sh` allows `content -> xxhash-rust`). **Background gate running** (task
      `bp00zgtxs`, log `~/.cache/spellpaint-pm/int-content{,.ci,.walk}`): first run failed only on check-deps (fixed).
-     If green: `git merge --no-ff int-content` into main.
+     **Gate result (2026-12-12 ~19:20): GREEN.** `ci.sh` all green (check-deps ok, 382 headless + 33 wss + 3
+     join_e2e + 70 client tests), walk A–F 337/337, 0 layout findings, 0 console errors. **Next action:**
+     `git merge --no-ff int-content` into main (main has only Fable's tech §1 doc commit + PM docs since).
   2. `int-music` in `../spellpaint-int2`: `ac2dc85` = main + Music-1 (no conflicts; workspace + wasm compile clean).
      Merge after int-content, then **one full CI + walk A–F on the combined main**, then gitleaks + push.
 - **Merge queue after that (lead hands over finished branches; PM gates on the merged tree with the full `ci.sh`):**
@@ -213,6 +215,14 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   xxhash-rust` to check-deps and ask Fable for tech §1) → SB-3 `25138866` (running) → **SB-5** `0f63e80` **only with a
   SIM_VERSION bump** (it changes existing behaviour, e.g. sky cull; takes the next free number vs Lives-1). Q5-1 fix
   unit is running under the lead. Then deploy, release tag if `sim_id`/PROTO changed (AGENTS rule 5).
+- **Lead-driven, arriving later:** **Audio-Polish** `7b1b8eff` (`../spellpaint-audio-polish`, branch `audio-polish` off live
+  `music1` `a5fcce7`): silences the synth `rain`/`cellar_wind` beds and legacy score under ACE tracks, instant menu-music
+  start on the first gesture, "ACE Music" (https://acemusic.ai) credit in README **and** the in-game Settings
+  (operator decision). Deploy it straight from its branch (same live base), then merge with `int-music`. **When merging
+  music1/audio-polish onto main (which has Nat-2): native builds start menu music at launch with no gesture gate**,
+  with `--no-audio`/`RUNEBREAK_NO_AUDIO` speaker safety intact (operator). **Q5-1** `95b78aa6` (`../spellpaint-q5-1`,
+  `q5-1-bot-migration` from main `3a88936`): relay bot-AI admin migration fix (`proto`/`net`/`relay` + `relay_e2e` test).
+  SFX rework is held for the Concierge's SFX research.
 - **Other open items:** Nat-0's GitHub dry run failed on Linux (macOS-arm cancelled): fix later. Flaky test
   `relay_e2e` reconnect under load (backlog). Merged worktrees to remove after landing: `../spellpaint-music`,
   `-int`, `-int2`, `-codec1`, `-prof1-pure`, `-sb1`, `-sb2`, `-items1`, `-docs-align`, `-replay1`, `-noita-runes`.
