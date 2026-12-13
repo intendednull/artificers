@@ -318,6 +318,8 @@ fn read_input(
     has_ui: Option<Res<crate::ui_view::input::HitList>>,
     mut pointer: ResMut<Pointer>,
     mut input: ResMut<LocalInput>,
+    // Reads `crate::play`'s thread-local turn ownership.
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     // When running without `UiViewPlugin` (`--headless` / `--bench`), keep `Pointer::mouse` synced.
     if has_ui.is_none() {
@@ -329,6 +331,23 @@ fn read_input(
 
     let mut b = 0;
     let ui_present = has_ui.is_some();
+    // Keep `input.wand` synced with the HUD dock's selected spell BEFORE reading any cast/slingshot
+    // release on this frame so `hud.selected_spell` and `input.wand` are one single source of truth.
+    if ui_present && let Some(w) = crate::ui_view::selected_spell() {
+        input.wand = w;
+    }
+    let live_human_turn = if actors.match_generation > 0 {
+        crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
+    } else {
+        true
+    };
+    let can_aim_local = crate::sprites::is_local_human_turn(&actors, live_human_turn)
+        || (live_human_turn
+            && actors
+                .turn
+                .is_some_and(|t| t.phase == sim::TurnPhase::Retreat));
+    let can_cast_local = crate::sprites::is_local_human_turn(&actors, live_human_turn);
+
     let cancel_pressed = if !gate.keys_captured {
         with_keybinds(ui_present, |binds| {
             if action_pressed(binds, KeyAction::MoveLeft, &keys, &mouse) {
@@ -343,15 +362,20 @@ fn read_input(
             if action_pressed(binds, KeyAction::Down, &keys, &mouse) {
                 b |= buttons::DOWN;
             }
-            for i in 0..sim::SLOTS as u8 {
-                if let Some(act) = KeyAction::for_spell_slot(i)
-                    && action_just_pressed(binds, act, &keys, &mouse)
-                {
-                    input.wand = i;
+            // When `UiViewPlugin` is present, `ui_view::input` already routes spell selection and
+            // Swift keys through `UiModel::hud_key` / `hud_mouse` in `PreUpdate`; avoid double-firing
+            // Swift or overriding a disabled cooling slot here.
+            if !ui_present {
+                for i in 0..sim::SLOTS as u8 {
+                    if let Some(act) = KeyAction::for_spell_slot(i)
+                        && action_just_pressed(binds, act, &keys, &mouse)
+                    {
+                        input.wand = i;
+                    }
                 }
-            }
-            if action_just_pressed(binds, KeyAction::Swift, &keys, &mouse) {
-                input.pending = Some(Act::Swift { power: 100 });
+                if action_just_pressed(binds, KeyAction::Swift, &keys, &mouse) {
+                    input.pending = Some(Act::Swift { power: 100 });
+                }
             }
             if action_just_pressed(binds, KeyAction::PassTurn, &keys, &mouse) {
                 input.pending = Some(Act::EndTurn);
@@ -373,18 +397,21 @@ fn read_input(
 
     // Touch pull-back slingshot (mobile spec §3.3) takes priority over desktop mouse while active.
     if let Some(rel) = pointer.take_slingshot_release() {
-        input.aim_dir = rel.aim_dir;
-        input.aim = angle_of(rel.aim_dir);
+        if can_cast_local {
+            input.aim_dir = rel.aim_dir;
+            input.aim = angle_of(rel.aim_dir);
+            input.pending = Some(Act::Cast {
+                slot: input.wand,
+                power: rel.power,
+            });
+        }
         input.slingshot_power = None;
         input.charging = None;
-        input.pending = Some(Act::Cast {
-            slot: input.wand,
-            power: rel.power,
-        });
         b &= !buttons::CHARGE;
     } else if let Some(sling) = pointer.slingshot {
         input.charging = None;
-        if !sling.in_deadzone
+        if can_cast_local
+            && !sling.in_deadzone
             && let (Some(dir), Some(pf)) = (sling.aim_dir, sling.power_frac)
         {
             input.aim_dir = dir;
@@ -398,9 +425,11 @@ fn read_input(
     } else {
         input.slingshot_power = None;
 
-        // Desktop mouse aim & charge (routed through `Pointer::mouse`; suppressed during touch).
+        // Desktop mouse aim & charge (routed through `Pointer::mouse`; suppressed during touch and
+        // on non-local turns so bots / remote players never track the local mouse).
         if !pointer.touch_active() {
-            if !gate.pointer_captured
+            if can_aim_local
+                && !gate.pointer_captured
                 && let (Some(cursor), Some(w)) = (pointer.mouse.pos, actors.active())
             {
                 let world = rig.screen_to_world(cursor);
@@ -412,52 +441,58 @@ fn read_input(
                 }
             }
 
-            let (cast_start, cast_held) = with_keybinds(ui_present, |binds| {
-                let mut just = false;
-                let mut held = false;
-                for code in binds.slots(KeyAction::Cast).into_iter().flatten() {
-                    if code == "mouse:0" {
-                        if !gate.pointer_captured && pointer.mouse.left_just_pressed {
-                            just = true;
-                        }
-                        if pointer.mouse.left_pressed && !pointer.mouse.left_just_released {
-                            held = true;
-                        }
-                    } else if let Some(mb) = input_code_to_mouse(code) {
-                        if !gate.pointer_captured && mouse.just_pressed(mb) {
-                            just = true;
-                        }
-                        if mouse.pressed(mb) && !mouse.just_released(mb) {
-                            held = true;
-                        }
-                    } else if let Some(kc) = input_code_to_keycode(code) {
-                        if !gate.keys_captured && keys.just_pressed(kc) {
-                            just = true;
-                        }
-                        if keys.pressed(kc) && !keys.just_released(kc) {
-                            held = true;
-                        }
-                    }
-                }
-                (just, held)
-            });
-            if cast_start {
-                input.charging = Some(0.0);
-            }
-            if cancel_pressed && input.charging.is_some() {
+            if !can_cast_local {
                 input.charging = None;
                 b &= !buttons::CHARGE;
-            } else if let Some(s) = input.charging.as_mut() {
-                *s += time.delta_secs();
-                b |= buttons::CHARGE;
-                if !cast_held {
-                    let power = ((*s / FULL_CHARGE_SECS).min(1.0) * 100.0).round().max(1.0) as u8;
-                    input.pending = Some(Act::Cast {
-                        slot: input.wand,
-                        power,
-                    });
+            } else {
+                let (cast_start, cast_held) = with_keybinds(ui_present, |binds| {
+                    let mut just = false;
+                    let mut held = false;
+                    for code in binds.slots(KeyAction::Cast).into_iter().flatten() {
+                        if code == "mouse:0" {
+                            if !gate.pointer_captured && pointer.mouse.left_just_pressed {
+                                just = true;
+                            }
+                            if pointer.mouse.left_pressed && !pointer.mouse.left_just_released {
+                                held = true;
+                            }
+                        } else if let Some(mb) = input_code_to_mouse(code) {
+                            if !gate.pointer_captured && mouse.just_pressed(mb) {
+                                just = true;
+                            }
+                            if mouse.pressed(mb) && !mouse.just_released(mb) {
+                                held = true;
+                            }
+                        } else if let Some(kc) = input_code_to_keycode(code) {
+                            if !gate.keys_captured && keys.just_pressed(kc) {
+                                just = true;
+                            }
+                            if keys.pressed(kc) && !keys.just_released(kc) {
+                                held = true;
+                            }
+                        }
+                    }
+                    (just, held)
+                });
+                if cast_start {
+                    input.charging = Some(0.0);
+                }
+                if cancel_pressed && input.charging.is_some() {
                     input.charging = None;
                     b &= !buttons::CHARGE;
+                } else if let Some(s) = input.charging.as_mut() {
+                    *s += time.delta_secs();
+                    b |= buttons::CHARGE;
+                    if !cast_held {
+                        let power =
+                            ((*s / FULL_CHARGE_SECS).min(1.0) * 100.0).round().max(1.0) as u8;
+                        input.pending = Some(Act::Cast {
+                            slot: input.wand,
+                            power,
+                        });
+                        input.charging = None;
+                        b &= !buttons::CHARGE;
+                    }
                 }
             }
         } else if input.charging.is_some() {
