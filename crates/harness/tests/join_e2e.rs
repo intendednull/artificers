@@ -221,7 +221,7 @@ fn bot_vs_bot_through_two_relays_and_the_dev_proxy() {
     wait_http(proxy);
     let url = format!("http://127.0.0.1:{proxy}");
     let (h, j) = (dir.join("host"), dir.join("joiner"));
-    let (room, token) = host(&mut procs, &url, &h, &["--bot", "tactical", "--hp", "60"]);
+    let (room, token) = host(&mut procs, &url, &h, &["--bot", "tactical", "--hp", "240"]);
     // Through the proxy too: whichever machine it lands on, it ends up on the room's owner.
     let ws = format!("ws://127.0.0.1:{proxy}");
     let mut joiner = join(&ws, &room, &token, &j, &["--bot", "easy"]);
