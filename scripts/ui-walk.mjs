@@ -1061,15 +1061,14 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       await mouseClick(center((await node('btn.craft.strip_apex')).bounds));
     }
     // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes, so stripping can leave
-    // a trigger with no delivery: lead with a standard delivery (real drag) so Save is accepted.
+    // a leading trigger with no delivery before it (timed_fuse, lobbed_bomb). Remove leading runes
+    // (select slot 0, click it again) until the spell validates, so Save is accepted.
+    for (let i = 0; i < 4 && (await ui('snapshot')).nodes['err.craft.missing_delivery']; i++) {
+      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
+      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
+    }
     if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
-      await mouseClick(center((await node('filter.craft.category.delivery')).bounds));
-      // The filtered card grid is rebuilt and laid out on a later frame.
-      await waitLive((s) => s.nodes['card.craft.rune.spark_bolt']?.bounds, 'spark_bolt card drawn', 8000);
-      await runStep({ do: 'drag', from: 'card.craft.rune.spark_bolt', to: 'slot.craft.rune.0' });
-      if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
-        throw new Error('demoted Ultimate still has no delivery after adding spark_bolt');
-      }
+      throw new Error('demoted Ultimate still has no delivery after removing its leading runes');
     }
     await mouseClick(center((await node('btn.craft.save_back')).bounds));
     await waitLive(
