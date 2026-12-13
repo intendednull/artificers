@@ -24,6 +24,8 @@ audio = { path = "crates/audio" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+blake3 = { version = "1", default-features = false, features = ["std"] }
+subtle = "2"
 bitflags = { version = "2", features = ["serde"] }
 ron = "0.12"
 png = "0.18"

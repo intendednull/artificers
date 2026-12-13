@@ -1,0 +1,5 @@
+# False positives, reviewed by the PM. Format: <commit>:<file>:<rule>:<line> (gitleaks fingerprint).
+# RFC 6455 example Sec-WebSocket-Key "dGhlIHNhbXBsZSBub25jZQ==" (base64 of "the sample nonce") in a raw
+# WebSocket upgrade request used by the Party-1 relay tests; a public test constant, not a secret.
+4de9fe688cba45fb4480710f2580ebc988b792d8:crates/relay/tests/party_e2e.rs:generic-api-key:1242
+cd4ed4073f530fae9f25c1dd6c9f9e7bb50c09e6:crates/relay/tests/party_e2e.rs:generic-api-key:1003

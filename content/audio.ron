@@ -19,22 +19,30 @@ Audio(
   // is Defeat, Neon), so the WebAudio backend stays a plain executor (tech §11.2).
   // Positioned sounds are attenuated by `space` (Neon's ruling).
   director: (
-    max_voices: 24,                                   // TUNE(neon)
+    max_voices: 12,                                   // P0A Audio-Voice-Limit: hard global one-shot SFX cap
+    max_starts_per_sec: 16,                           // hard ceiling on SFX one-shots/sec (UI/KO bypass)
+    sfx_crowd_duck: true,                             // 1/sqrt(active_sfx) gain scaling on stacking SFX
+    sfx_gain_ceiling: 2200,                           // cumulative Bus::Sfx linear gain ceiling (per mille)
     patches: [
       // §2.2 materials and reactions (names = sfx classes)
-      (name: "fire", max_voices: 1, priority: 30),                    // loop
-      (name: "acid", max_voices: 1, priority: 30),                    // loop
-      (name: "quench", max_voices: 3, len: 36, min_gap: 6),           // TUNE(neon) len/gap
-      (name: "gunpowder", max_voices: 4, priority: 60, len: 64, min_gap: 3,
-          duck: (db: -6.0, frames: 42)),                              // Juice-1: big sub-bass + long rumble tail
-      (name: "gas_flash", max_voices: 2, priority: 60, len: 54, min_gap: 3),   // Juice-1
-      (name: "electric", max_voices: 3, len: 20, min_gap: 2),         // TUNE(neon)
-      (name: "flask", max_voices: 4, len: 8, min_gap: 2),             // TUNE(neon)
-      (name: "crystal", max_voices: 4, len: 24, min_gap: 2),          // TUNE(neon)
-      (name: "bounce", max_voices: 4, len: 12, min_gap: 2),           // TUNE(neon)
-      (name: "slime_flux", max_voices: 2, priority: 60, len: 58, min_gap: 3),  // Juice-1
-      (name: "hexooze", max_voices: 2, len: 40, min_gap: 3),          // TUNE(neon)
-      (name: "warp", max_voices: 3, len: 20, min_gap: 2),             // TUNE(neon)
+      (name: "fire", max_voices: 1, priority: 30, micro: true),       // loop
+      (name: "acid", max_voices: 1, priority: 30, micro: true),       // loop
+      (name: "quench", max_voices: 2, len: 36, min_gap: 8, micro: true),      // 133 ms cooldown
+      (name: "gunpowder", max_voices: 2, priority: 60, len: 64, min_gap: 5,
+          duck: (db: -6.0, frames: 42)),                              // 83 ms cooldown; big sub-bass + rumble
+      (name: "gas_flash", max_voices: 2, priority: 60, len: 54, min_gap: 5),  // 83 ms cooldown
+      (name: "electric", max_voices: 2, len: 20, min_gap: 6, micro: true),    // 100 ms cooldown
+      (name: "flask", max_voices: 2, len: 8, min_gap: 6, micro: true),        // 100 ms cooldown
+      (name: "crystal", max_voices: 2, len: 24, min_gap: 6, micro: true),     // 100 ms cooldown
+      (name: "bounce", max_voices: 2, len: 12, min_gap: 6, micro: true),      // 100 ms cooldown
+      (name: "slime_flux", max_voices: 2, priority: 60, len: 58, min_gap: 5), // 83 ms cooldown
+      (name: "hexooze", max_voices: 2, len: 40, min_gap: 7, micro: true),     // 117 ms cooldown
+      (name: "warp", max_voices: 2, len: 20, min_gap: 6, micro: true),        // 100 ms cooldown
+      // P0A sustained-interaction beds (1 warm looping voice per active category)
+      (name: "sustained_fire", bus: Ambience, max_voices: 1, priority: 35, micro: true),
+      (name: "sustained_sizzle", bus: Ambience, max_voices: 1, priority: 35, micro: true),
+      (name: "sustained_rumble", bus: Sfx, max_voices: 1, priority: 45),
+      (name: "sustained_flow", bus: Ambience, max_voices: 1, priority: 35, micro: true),
       // §2.3 combat
       (name: "cast", max_voices: 2, priority: 70, len: 14),
       (name: "swift_cast", max_voices: 2, priority: 70, len: 6),
@@ -42,27 +50,27 @@ Audio(
       (name: "sudden_death", bus: Ambience, max_voices: 1, priority: 80, len: 170),
       (name: "retreat_tick", max_voices: 2, priority: 90, len: 3),
       (name: "retreat_pulse", bus: Ambience),                         // loop held for Retreat
-      (name: "impact", max_voices: 4, len: 16, min_gap: 2),           // Juice-1
+      (name: "impact", max_voices: 2, len: 16, min_gap: 5, micro: true),      // 83 ms cooldown
       // §2.3 movement: footstep filter retuned per material by the backend (variant = MatId)
-      (name: "footstep", max_voices: 3, priority: 40, len: 3, min_gap: 4),   // TUNE(neon)
+      (name: "footstep", max_voices: 2, priority: 40, len: 3, min_gap: 6, micro: true),
       (name: "hover", max_voices: 1, priority: 30),                   // loop
       // §2.4 soundscape and stings
       (name: "rain", bus: Ambience),                                  // ambient bed (loop)
       (name: "cellar_wind", bus: Ambience),                           // ambient bed (loop)
       (name: "sting_turn_intro", bus: Ambience, max_voices: 1, priority: 80, len: 80),
       (name: "sting_masterpiece", bus: Ambience, max_voices: 1, priority: 85, len: 110),
-      // §2.4 score (loops held by `music:`; stings and the swell are one-shots)
-      (name: "drone_menu", bus: Ambience),
-      (name: "match_pulse", bus: Ambience),
-      (name: "sd_bed", bus: Ambience),
-      (name: "chord_swell", bus: Ambience, max_voices: 1, priority: 70, len: 280),
-      (name: "sting_victory", bus: Ambience, max_voices: 1, priority: 85, len: 200),
-      (name: "sting_defeat", bus: Ambience, max_voices: 1, priority: 85, len: 200),
-      // §2.3 UI: above all foley, never stolen by it
-      (name: "ui_hover", max_voices: 2, priority: 100, len: 2, min_gap: 3),
-      (name: "ui_click", max_voices: 2, priority: 100, len: 3),
-      (name: "ui_page", max_voices: 1, priority: 100, len: 8),
-      (name: "ui_error", max_voices: 1, priority: 100, len: 6),
+      // §2.4 score (loops held by `music:`; stings and the swell are one-shots, on Bus::Music)
+      (name: "drone_menu", bus: Music),
+      (name: "match_pulse", bus: Music),
+      (name: "sd_bed", bus: Music),
+      (name: "chord_swell", bus: Music, max_voices: 1, priority: 70, len: 280),
+      (name: "sting_victory", bus: Music, max_voices: 1, priority: 85, len: 200),
+      (name: "sting_defeat", bus: Music, max_voices: 1, priority: 85, len: 200),
+      // §2.3 UI: dedicated Bus::Ui, above all foley, never stolen by it
+      (name: "ui_hover", bus: Ui, max_voices: 2, priority: 100, len: 2, min_gap: 3),
+      (name: "ui_click", bus: Ui, max_voices: 2, priority: 100, len: 3),
+      (name: "ui_page", bus: Ui, max_voices: 1, priority: 100, len: 8),
+      (name: "ui_error", bus: Ui, max_voices: 1, priority: 100, len: 6),
     ],
     events: [
       (on: Phase(TurnIntro), patch: "sting_turn_intro"),
@@ -92,6 +100,71 @@ Audio(
       (class: "hexooze", play: Burst(patch: "hexooze")),
       (class: "warp", play: Burst(patch: "warp")),
     ],
+    // P0A sustained-interaction aggregation: when reactions repeat >= 4 frames in 0.5 s (or burn/
+    // corrode continuously for >= 0.5 s), crossfade into one warm looping bed and suppress the
+    // harsh one-shot spam until activity subsides (fade-out ~0.65 s <= 1.0 s).
+    sustained: [
+      (
+        name: "sustained_fire",
+        patch: "sustained_fire",
+        sources: ["fire"],
+        events: [Damage(Burn)],
+        classes: ["fire"],
+        window_frames: 30,
+        threshold: 4,
+        class_sustain_frames: 30,
+        full_activity: 24,
+        max_gain_db: -4.0,
+        attack: 35,
+        release: 25,
+        hold_frames: 10,
+      ),
+      (
+        name: "sustained_sizzle",
+        patch: "sustained_sizzle",
+        sources: ["acid", "quench", "electric"],
+        events: [Damage(Corrode), Damage(Shock)],
+        classes: ["acid", "quench", "electric"],
+        window_frames: 30,
+        threshold: 4,
+        class_sustain_frames: 30,
+        full_activity: 24,
+        max_gain_db: -5.0,
+        attack: 35,
+        release: 25,
+        hold_frames: 10,
+      ),
+      (
+        name: "sustained_rumble",
+        patch: "sustained_rumble",
+        sources: ["gunpowder", "gas_flash", "slime_flux", "impact"],
+        events: [],
+        classes: ["gunpowder", "gas_flash", "slime_flux"],
+        window_frames: 30,
+        threshold: 4,
+        class_sustain_frames: 0,
+        full_activity: 32,
+        max_gain_db: -3.0,
+        attack: 45,
+        release: 25,
+        hold_frames: 10,
+      ),
+      (
+        name: "sustained_flow",
+        patch: "sustained_flow",
+        sources: ["flask", "bounce", "crystal", "hexooze", "warp"],
+        events: [],
+        classes: ["flask", "bounce", "crystal", "hexooze", "warp"],
+        window_frames: 30,
+        threshold: 4,
+        class_sustain_frames: 0,
+        full_activity: 24,
+        max_gain_db: -5.0,
+        attack: 35,
+        release: 25,
+        hold_frames: 10,
+      ),
+    ],
     // UA §2.3: 2x/s, accelerating in the final 1.0 s, over a pulse loop held for the phase.
     retreat: (tick: "retreat_tick", pulse: "retreat_pulse", interval: 30, final_window: 60, final_interval: 15),
     // Any hovering wizard = full hiss (TUNE(neon): fuel pitch-down needs fuel in TickStats).
@@ -106,9 +179,12 @@ Audio(
       defeat: "sting_defeat",
       transposed: ["sd_bed"],                     // +1 semitone every 2 rounds
       swell: (patch: "chord_swell", every: (480, 720)),   // every 8–12 s in menus
+      // Suppress procedural turn-intro synth drone while streamed ACE Music is playing.
+      suppress_with_music: ["sting_turn_intro"],
     ),
-    // Neon: 0 dB at <= 512 px view width, -4 dB at >= 1024; -6 dB at >= 1 view width off-centre.
-    space: (zoom_near: 512, zoom_far: 1024, zoom_db: -4.0, offscreen_db: -6.0),
+    // Distance attenuation & offscreen culling: 0 dB at <= 512 px view width, -4 dB at >= 1024;
+    // -9 dB at >= 1 view width off-centre; micro-reactions cull past 85% view; major SFX past 220%.
+    space: (zoom_near: 512, zoom_far: 1024, zoom_db: -4.0, offscreen_db: -9.0, micro_cull_pct: 85, cull_pct: 220),
   ),
 
   patches: [
@@ -181,6 +257,37 @@ Audio(
     ]),
     Patch(name: "warp", reverb_pct: 45, layers: [
       Layer(source: Osc(wave: Sine, hz: (points: [900.0, 220.0, 1400.0], ms: 150)), env: (attack_ms: 2, decay_ms: 150), gain_db: -6.0),
+    ]),
+
+    // ---------------------------------------------------------------- P0A sustained reaction beds
+    // Warm, non-fatiguing looping beds (Brown/Pink noise + low/mid filters; zero harsh white hiss).
+    Patch(name: "sustained_fire", looped: true, reverb_pct: 18, layers: [
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [240.0])))
+            , env: (attack_ms: 180, decay_ms: 0, sustain: 1.0, release_ms: 140), am_hz: Some(2.4), gain_db: -14.0),
+      Layer(source: Noise(Pink), filter: Some((kind: Bandpass, hz: (points: [420.0]), q: 1.4))
+            , env: (attack_ms: 200, decay_ms: 0, sustain: 1.0, release_ms: 140), am_hz: Some(3.8), gain_db: -22.0),
+      Layer(source: Clicks(rate: (3.0, 9.0)), filter: Some((kind: Bandpass, hz: (points: [1800.0]), q: 2.0))
+            , env: (decay_ms: 0, sustain: 1.0, release_ms: 120), gain_db: -24.0),
+    ]),
+    Patch(name: "sustained_sizzle", looped: true, reverb_pct: 22, layers: [
+      Layer(source: Noise(Pink), filter: Some((kind: Bandpass, hz: (points: [1200.0]), q: 1.8))
+            , env: (attack_ms: 160, decay_ms: 0, sustain: 1.0, release_ms: 140), am_hz: Some(6.0), gain_db: -18.0),
+      Layer(source: Noise(Brown), filter: Some((kind: Bandpass, hz: (points: [380.0]), q: 2.2))
+            , env: (attack_ms: 180, decay_ms: 0, sustain: 1.0, release_ms: 140), am_hz: Some(9.5), gain_db: -20.0),
+    ]),
+    Patch(name: "sustained_rumble", looped: true, reverb_pct: 32, layers: [
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [140.0])))
+            , env: (attack_ms: 120, decay_ms: 0, sustain: 1.0, release_ms: 150), am_hz: Some(3.2), gain_db: -10.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [52.0])), filter: Some((kind: Lowpass, hz: (points: [120.0])))
+            , env: (attack_ms: 160, decay_ms: 0, sustain: 1.0, release_ms: 150), am_hz: Some(4.5), gain_db: -18.0),
+      Layer(source: Noise(Pink), filter: Some((kind: Lowpass, hz: (points: [280.0])))
+            , env: (attack_ms: 160, decay_ms: 0, sustain: 1.0, release_ms: 140), gain_db: -20.0),
+    ]),
+    Patch(name: "sustained_flow", looped: true, reverb_pct: 20, layers: [
+      Layer(source: Noise(Pink), filter: Some((kind: Bandpass, hz: (points: [520.0]), q: 1.6))
+            , env: (attack_ms: 180, decay_ms: 0, sustain: 1.0, release_ms: 140), am_hz: Some(4.2), gain_db: -17.0),
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [220.0])))
+            , env: (attack_ms: 200, decay_ms: 0, sustain: 1.0, release_ms: 140), am_hz: Some(2.2), gain_db: -18.0),
     ]),
 
     // ---------------------------------------------------------------- §2.3 combat, movement, UI
@@ -260,8 +367,9 @@ Audio(
     Patch(name: "match_pulse", looped: true, layers: [
       Layer(source: Osc(wave: Sine, hz: (points: [55.0])), env: (attack_ms: 2000, decay_ms: 0, sustain: 1.0, release_ms: 2000), am_hz: Some(1.5), gain_db: -22.0),
     ]),
-    Patch(name: "sting_turn_intro", reverb_pct: 50, layers: [
-      Layer(source: Osc(wave: Saw, hz: (points: [293.7])), filter: Some((kind: Lowpass, hz: (points: [600.0, 1400.0], ms: 900))), env: (attack_ms: 400, decay_ms: 900), gain_db: -16.0),
+    Patch(name: "sting_turn_intro", reverb_pct: 35, layers: [
+      // Softened warm chime (suppressed under streamed ACE Music; Bus::Ambience in fallback mode).
+      Layer(source: Osc(wave: Triangle, hz: (points: [293.7])), filter: Some((kind: Lowpass, hz: (points: [520.0, 880.0], ms: 500))), env: (attack_ms: 120, decay_ms: 480), gain_db: -24.0),
     ]),
     Patch(name: "sting_masterpiece", reverb_pct: 60, layers: [
       Layer(source: Partials([73.4, 146.8, 174.6, 220.0, 293.7]), env: (attack_ms: 20, decay_ms: 1800), gain_db: -8.0),

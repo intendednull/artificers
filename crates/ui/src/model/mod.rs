@@ -41,6 +41,8 @@ pub mod keys {
     pub const TOUCH_CONTROLS: &str = "touch_controls";
     /// Device-local keybind overrides (`runebreak.keys.v1`); never synced in profiles.
     pub const KEYBINDS: &str = "keybinds";
+    /// Device-local audio mixer preferences (`runebreak.audio.v1`); never synced in profiles.
+    pub const AUDIO: &str = "audio";
     /// `book.0` … `book.2`: custom spellbook slots.
     pub const BOOK_PREFIX: &str = "book.";
     /// `map.0` …: saved World Canvas maps.
@@ -252,6 +254,7 @@ impl UiModel {
     pub fn boot(&self) -> Vec<UiEffect> {
         let mut keys = vec![
             keys::SETTINGS.to_owned(),
+            keys::AUDIO.to_owned(),
             keys::TOUCH_CONTROLS.to_owned(),
             keys::KEYBINDS.to_owned(),
             keys::SKIN.to_owned(),
@@ -299,6 +302,10 @@ impl UiModel {
             self.errs
                 .insert(ids::ERR_CONTROLS_CONFLICT.id(), notices.join("; "));
         }
+    }
+    /// Tolerantly loads persisted `runebreak.audio.v1` JSON into the active audio settings.
+    pub fn load_audio_json(&mut self, raw: &str) {
+        self.settings.apply_audio_json(raw);
     }
     pub fn room(&self) -> Option<&RoomState> {
         self.room.as_ref()
@@ -369,9 +376,11 @@ impl UiModel {
                 .collect()
         };
         match id.as_str() {
-            "slider.settings.master" | "slider.settings.sfx" | "slider.settings.ambience" => {
-                nums(0, 100, 10)
-            }
+            "slider.settings.master"
+            | "slider.settings.music"
+            | "slider.settings.sfx"
+            | "slider.settings.ambience"
+            | "slider.settings.ui" => nums(0, 100, 10),
             "slider.settings.outline_width" => nums(1, 2, 1),
             "select.settings.scale" => s(docs::SCALE_OPTIONS),
             "select.settings.colorblind" => s(docs::COLORBLIND_OPTIONS),
@@ -682,6 +691,10 @@ impl UiModel {
                     key: keys::SETTINGS.into(),
                     bytes: self.settings.to_bytes(),
                 }),
+                UiEffect::Storage(crate::StorageOp::Save {
+                    key: keys::AUDIO.into(),
+                    bytes: self.settings.audio_to_json().into_bytes(),
+                }),
             ];
         }
         match self.modals.last().copied() {
@@ -771,10 +784,28 @@ impl UiModel {
     fn select(&mut self, id: &QaId, option: &str) -> Vec<UiEffect> {
         let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0) as u8;
         let num = option.parse::<u8>().unwrap_or(0);
+        let mut audio_changed = false;
         match id.as_str() {
-            "slider.settings.master" => self.settings.master = num,
-            "slider.settings.sfx" => self.settings.sfx = num,
-            "slider.settings.ambience" => self.settings.ambience = num,
+            "slider.settings.master" => {
+                self.settings.master = num.min(100);
+                audio_changed = true;
+            }
+            "slider.settings.music" => {
+                self.settings.music = num.min(100);
+                audio_changed = true;
+            }
+            "slider.settings.sfx" => {
+                self.settings.sfx = num.min(100);
+                audio_changed = true;
+            }
+            "slider.settings.ambience" => {
+                self.settings.ambience = num.min(100);
+                audio_changed = true;
+            }
+            "slider.settings.ui" => {
+                self.settings.ui = num.min(100);
+                audio_changed = true;
+            }
             "slider.settings.outline_width" => self.settings.outline = num.clamp(1, 2),
             "select.settings.scale" => self.settings.scale = pos(docs::SCALE_OPTIONS),
             "select.settings.colorblind" => {
@@ -790,7 +821,14 @@ impl UiModel {
             "select.sandbox.paint_mat" => return self.sandbox_select(option),
             _ => return Vec::new(),
         }
-        vec![UiEffect::ApplySettings]
+        let mut out = vec![UiEffect::ApplySettings];
+        if audio_changed {
+            out.push(UiEffect::Storage(crate::StorageOp::Save {
+                key: keys::AUDIO.into(),
+                bytes: self.settings.audio_to_json().into_bytes(),
+            }));
+        }
+        out
     }
 
     fn key(&mut self, key: &str) -> Vec<UiEffect> {
@@ -885,6 +923,10 @@ impl UiModel {
         if key == keys::SETTINGS {
             if let Some(s) = Settings::from_bytes(bytes) {
                 self.settings = s;
+            }
+        } else if key == keys::AUDIO {
+            if let Ok(raw) = core::str::from_utf8(bytes) {
+                self.load_audio_json(raw);
             }
         } else if key == keys::TOUCH_CONTROLS {
             match bytes {
@@ -1060,14 +1102,22 @@ impl UiModel {
                         key: keys::SETTINGS.into(),
                         bytes: self.settings.to_bytes(),
                     }),
+                    UiEffect::Storage(crate::StorageOp::Save {
+                        key: keys::AUDIO.into(),
+                        bytes: self.settings.audio_to_json().into_bytes(),
+                    }),
                     UiEffect::ApplySettings,
                 ];
             }
             _ => {}
         }
+        let mut audio_changed = false;
         let s = &mut self.settings;
         match id.as_str() {
-            "toggle.settings.mute" => s.muted = !s.muted,
+            "toggle.settings.mute" => {
+                s.muted = !s.muted;
+                audio_changed = true;
+            }
             "toggle.settings.bloom" => s.bloom = !s.bloom,
             "toggle.settings.rain" => s.rain = !s.rain,
             "toggle.settings.screen_shake" => {
@@ -1077,7 +1127,14 @@ impl UiModel {
             "toggle.settings.reduced_flash" => s.reduced_flash = !s.reduced_flash,
             _ => return Vec::new(),
         }
-        vec![UiEffect::ApplySettings]
+        let mut out = vec![UiEffect::ApplySettings];
+        if audio_changed {
+            out.push(UiEffect::Storage(crate::StorageOp::Save {
+                key: keys::AUDIO.into(),
+                bytes: self.settings.audio_to_json().into_bytes(),
+            }));
+        }
+        out
     }
 
     fn open_share(&mut self, code: String) {
@@ -1348,13 +1405,14 @@ impl UiModel {
     }
 
     fn mute_node(&self) -> UiNode {
-        UiNode::new(Role::Toggle, "Mute")
+        UiNode::new(Role::Toggle, "Sound")
             .sel(self.settings.muted)
             .val(if self.settings.muted {
-                "muted"
+                "Sound: Muted"
             } else {
-                "unmuted"
+                "Sound: On"
             })
+            .tip("Mute or unmute all game audio (M)")
     }
 
     fn view_settings(&self, v: &mut View) {
@@ -1377,11 +1435,13 @@ impl UiModel {
         match self.settings_tab {
             0 => {
                 v.put(ids::SLIDER_SETTINGS_MASTER, slider("Master", s.master));
+                v.put(ids::SLIDER_SETTINGS_MUSIC, slider("Music", s.music));
                 v.put(ids::SLIDER_SETTINGS_SFX, slider("Effects", s.sfx));
                 v.put(
                     ids::SLIDER_SETTINGS_AMBIENCE,
                     slider("Ambience", s.ambience),
                 );
+                v.put(ids::SLIDER_SETTINGS_UI, slider("UI", s.ui));
                 v.put(ids::TOGGLE_SETTINGS_MUTE, toggle("Mute", s.muted));
             }
             1 => {
@@ -1411,7 +1471,7 @@ impl UiModel {
             2 => {
                 v.put(
                     ids::SELECT_SETTINGS_COLORBLIND,
-                    UiNode::new(Role::Select, "Colour-blind Mode")
+                    UiNode::new(Role::Select, "Color-blind Mode")
                         .val(opt(docs::COLORBLIND_OPTIONS, s.colorblind)),
                 );
                 v.put(
@@ -1454,7 +1514,7 @@ impl UiModel {
                             v.named(
                                 fam,
                                 spec.id,
-                                UiNode::new(Role::Button, spec.label)
+                                UiNode::new(Role::Button, spec.label.replace("Centre", "Center"))
                                     .sel(is_capturing)
                                     .val(val),
                             );
@@ -1898,5 +1958,187 @@ mod tests {
             bytes: Some(b"{broken json".to_vec()),
         });
         assert_eq!(model.keybinds(), &KeyBinds::defaults());
+    }
+
+    #[test]
+    fn ux0_copy_scrub_and_baseline_tooltips_across_screens() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1234);
+
+        let assert_clean = |snap: &UiSnapshot, where_: &str| {
+            for (id, n) in &snap.nodes {
+                for field in [
+                    Some(n.label.as_str()),
+                    n.value.as_deref(),
+                    n.error_text.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let lower = field.to_ascii_lowercase();
+                    assert!(
+                        !lower.contains("wizard"),
+                        "{where_} {id} contains legacy 'wizard': {field:?}"
+                    );
+                    assert!(
+                        !field.contains("Arcane Meltdown"),
+                        "{where_} {id} contains 'Arcane Meltdown': {field:?}"
+                    );
+                    assert!(
+                        !field.contains("gust_wave"),
+                        "{where_} {id} contains raw 'gust_wave': {field:?}"
+                    );
+                    assert!(
+                        !field.contains("1 pts"),
+                        "{where_} {id} contains ungrammatical '1 pts': {field:?}"
+                    );
+                    assert!(
+                        !lower.contains("unmuted"),
+                        "{where_} {id} contains 'unmuted': {field:?}"
+                    );
+                    assert!(
+                        !field.contains("Colour"),
+                        "{where_} {id} contains UK 'Colour': {field:?}"
+                    );
+                    assert!(
+                        !field.contains("Centre"),
+                        "{where_} {id} contains UK 'Centre': {field:?}"
+                    );
+                    assert!(
+                        !field.contains("Sandbox (You)"),
+                        "{where_} {id} contains 'Sandbox (You)': {field:?}"
+                    );
+                    assert!(
+                        !field.contains("★U1"),
+                        "{where_} {id} contains tofu '★U1': {field:?}"
+                    );
+                }
+            }
+        };
+
+        // 1. Title screen: Sound: On / Sound: Muted + clean copy.
+        let s = m.view();
+        assert_clean(&s, "title");
+        assert_eq!(
+            s.nodes[&ids::BTN_GLOBAL_MUTE.id()].value.as_deref(),
+            Some("Sound: On")
+        );
+        m.update(UiAction::Click(ids::BTN_GLOBAL_MUTE.id()));
+        assert_eq!(
+            m.view().nodes[&ids::BTN_GLOBAL_MUTE.id()].value.as_deref(),
+            Some("Sound: Muted")
+        );
+
+        // 2. Settings (all tabs): Color-blind Mode, Center Camera.
+        m.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        assert_clean(&m.view(), "settings.audio");
+        m.update(UiAction::Click(ids::TAB_SETTINGS_A11Y.id()));
+        let s = m.view();
+        assert_clean(&s, "settings.a11y");
+        assert_eq!(
+            s.nodes[&ids::SELECT_SETTINGS_COLORBLIND.id()].label,
+            "Color-blind Mode"
+        );
+        m.update(UiAction::Click(ids::TAB_SETTINGS_CONTROLS.id()));
+        let s = m.view();
+        assert_clean(&s, "settings.controls");
+        let center_id = ids::BTN_CONTROLS_BIND_0.named("camera.center").unwrap();
+        assert_eq!(s.nodes[&center_id].label, "Center Camera");
+        m.update(UiAction::Click(ids::BTN_SETTINGS_CLOSE.id()));
+
+        // 3. Spellcraft: every rune card has a rich 2-tier tooltip, no raw gust_wave or "1 pts".
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_UTILITY.id()));
+        let s = m.view();
+        assert_clean(&s, "spellcraft");
+        let mut rune_count = 0;
+        for (id, n) in &s.nodes {
+            if id.as_str().starts_with("card.craft.rune.") {
+                rune_count += 1;
+                let tip = n
+                    .tooltip
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("missing tooltip on {id}"));
+                assert!(!tip.title.is_empty());
+                assert!(!tip.summary.is_empty());
+                assert!(!tip.chips.is_empty(), "missing chips on {id}");
+            }
+        }
+        assert!(rune_count > 0);
+        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+
+        // 4. World Canvas: every material swatch has a tooltip; validator uses plain English.
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let s = m.view();
+        assert_clean(&s, "world_canvas");
+        let val = s.nodes[&ids::BADGE_CANVAS_VALIDATOR.id()]
+            .value
+            .as_deref()
+            .unwrap_or("");
+        assert_eq!(val, "Needs 2+ spawns & terrain");
+        let mut mat_count = 0;
+        for (id, n) in &s.nodes {
+            if id.as_str().starts_with("palette.canvas.mat.") {
+                mat_count += 1;
+                let tip = n
+                    .tooltip
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("missing tooltip on {id}"));
+                assert!(!tip.summary.is_empty());
+                assert!(!tip.chips.is_empty());
+            }
+        }
+        assert!(mat_count > 0);
+        m.update(UiAction::Click(ids::BTN_CANVAS_EXIT.id()));
+
+        // 5. Pixel Wardrobe: Color N (US English).
+        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        assert_clean(&m.view(), "wardrobe");
+        m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
+
+        // 6. Match HUD (Trial Lab sandbox + stain + danger): tooltips & "Artificer (You)".
+        m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
+        m.update(UiAction::HudFacts(Box::new(crate::HudFacts {
+            phase: Some(sim::TurnPhase::Sandbox),
+            round: 1,
+            artificers: vec![crate::HudArtificer {
+                id: sim::ArtificerId(0),
+                team: sim::TeamId(0),
+                hp: 120,
+                hover: 100,
+                stain: Some((sim::tables::StatusKind::Wet, 60)),
+                danger: true,
+                name: "Sandbox".into(),
+                seat: Some(sim::SeatId(0)),
+                is_local: true,
+                is_active: true,
+            }],
+            ..crate::HudFacts::default()
+        })));
+        let s = m.view();
+        assert_clean(&s, "match_hud");
+        assert_eq!(
+            s.nodes[&ids::HUD_ARTIFICER_HP.at(0).unwrap()].label,
+            "Artificer (You)"
+        );
+        for slot in 0..sim::SLOTS as u16 {
+            assert!(
+                s.nodes[&ids::BTN_HUD_SPELL.at(slot).unwrap()]
+                    .tooltip
+                    .is_some(),
+                "missing tooltip on spell slot {slot}"
+            );
+        }
+        assert!(s.nodes[&ids::BTN_HUD_UTILITY.id()].tooltip.is_some());
+        assert!(
+            s.nodes[&ids::HUD_ARTIFICER_STAIN.at(0).unwrap()]
+                .tooltip
+                .is_some()
+        );
+        assert!(
+            s.nodes[&ids::HUD_ARTIFICER_DANGER.at(0).unwrap()]
+                .tooltip
+                .is_some()
+        );
     }
 }

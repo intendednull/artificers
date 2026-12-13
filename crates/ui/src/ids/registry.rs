@@ -181,8 +181,10 @@ pub const BTN_FORFEIT_CONFIRM: FixedId = FixedId("btn.forfeit.confirm");
 pub const BTN_FORFEIT_CANCEL: FixedId = FixedId("btn.forfeit.cancel");
 pub const TAB_SETTINGS_AUDIO: FixedId = FixedId("tab.settings.audio");
 pub const SLIDER_SETTINGS_MASTER: FixedId = FixedId("slider.settings.master");
+pub const SLIDER_SETTINGS_MUSIC: FixedId = FixedId("slider.settings.music");
 pub const SLIDER_SETTINGS_SFX: FixedId = FixedId("slider.settings.sfx");
 pub const SLIDER_SETTINGS_AMBIENCE: FixedId = FixedId("slider.settings.ambience");
+pub const SLIDER_SETTINGS_UI: FixedId = FixedId("slider.settings.ui");
 pub const TOGGLE_SETTINGS_MUTE: FixedId = FixedId("toggle.settings.mute");
 pub const TAB_SETTINGS_VIDEO: FixedId = FixedId("tab.settings.video");
 pub const TOGGLE_SETTINGS_BLOOM: FixedId = FixedId("toggle.settings.bloom");
@@ -574,8 +576,10 @@ pub const FIXED: &[FixedId] = &[
     BTN_FORFEIT_CANCEL,
     TAB_SETTINGS_AUDIO,
     SLIDER_SETTINGS_MASTER,
+    SLIDER_SETTINGS_MUSIC,
     SLIDER_SETTINGS_SFX,
     SLIDER_SETTINGS_AMBIENCE,
+    SLIDER_SETTINGS_UI,
     TOGGLE_SETTINGS_MUTE,
     TAB_SETTINGS_VIDEO,
     TOGGLE_SETTINGS_BLOOM,

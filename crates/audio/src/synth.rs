@@ -80,9 +80,9 @@ impl SynthCommand {
                 semitones,
             } => {
                 let mut w0: u64 = 0; // tag 0
-                w0 |= (bus_to_u64(bus) & 0b11) << 3;
-                w0 |= u64::from(looping) << 5;
-                w0 |= u64::from(variant.is_some()) << 6;
+                w0 |= (bus_to_u64(bus) & 0b111) << 3;
+                w0 |= u64::from(looping) << 6;
+                w0 |= u64::from(variant.is_some()) << 7;
                 w0 |= u64::from(variant.unwrap_or(0)) << 8;
                 w0 |= u64::from(semitones) << 16;
                 w0 |= u64::from(voice.0) << 32;
@@ -99,7 +99,7 @@ impl SynthCommand {
             }
             SynthCommand::Stop { voice } => (2 | (u64::from(voice.0) << 32), 0),
             SynthCommand::BusLevel { bus, level } => {
-                let w0: u64 = 3 | ((bus_to_u64(bus) & 0b11) << 3);
+                let w0: u64 = 3 | ((bus_to_u64(bus) & 0b111) << 3);
                 let w1: u64 = u64::from(level) << 16;
                 (w0, w1)
             }
@@ -111,9 +111,9 @@ impl SynthCommand {
         let voice = VoiceId((w0 >> 32) as u32);
         match tag {
             0 => {
-                let bus = u64_to_bus((w0 >> 3) & 0b11);
-                let looping = ((w0 >> 5) & 1) != 0;
-                let has_variant = ((w0 >> 6) & 1) != 0;
+                let bus = u64_to_bus((w0 >> 3) & 0b111);
+                let looping = ((w0 >> 6) & 1) != 0;
+                let has_variant = ((w0 >> 7) & 1) != 0;
                 let variant = has_variant.then_some(((w0 >> 8) & 0xFF) as u8);
                 let semitones = ((w0 >> 16) & 0xFF) as u8;
                 let patch = PatchId((w1 & 0xFFFF) as u16);
@@ -137,7 +137,7 @@ impl SynthCommand {
             }
             2 => Some(SynthCommand::Stop { voice }),
             3 => {
-                let bus = u64_to_bus((w0 >> 3) & 0b11);
+                let bus = u64_to_bus((w0 >> 3) & 0b111);
                 let level = ((w1 >> 16) & 0xFFFF) as u16;
                 Some(SynthCommand::BusLevel { bus, level })
             }
@@ -149,15 +149,19 @@ impl SynthCommand {
 fn bus_to_u64(bus: Bus) -> u64 {
     match bus {
         Bus::Master => 0,
-        Bus::Sfx => 1,
+        Bus::Music => 1,
         Bus::Ambience => 2,
+        Bus::Sfx => 3,
+        Bus::Ui => 4,
     }
 }
 
 fn u64_to_bus(v: u64) -> Bus {
     match v {
         0 => Bus::Master,
+        1 => Bus::Music,
         2 => Bus::Ambience,
+        4 => Bus::Ui,
         _ => Bus::Sfx,
     }
 }
@@ -717,22 +721,43 @@ impl CellarReverb {
     }
 }
 
-/// Stereo-linked soft-knee master compressor/limiter matching `audio.js` (-6 dB threshold,
-/// 6 dB knee, 12:1 ratio, 3 ms attack, 150 ms release) plus hard full-scale safety ceiling.
-struct MasterLimiter {
+/// Stereo-linked soft-knee compressor/limiter matching `audio.js` plus hard full-scale safety
+/// ceiling (`soft_ceil`). Used on both the SFX bus (-10 dB, 16:1) and Master (-6 dB, 12:1).
+struct BusLimiter {
     env: f32,
     attack_coeff: f32,
     release_coeff: f32,
+    thresh_db: f32,
+    knee_db: f32,
+    ratio: f32,
 }
 
-impl MasterLimiter {
-    fn new(sample_rate: u32) -> Self {
+impl BusLimiter {
+    fn new(
+        sample_rate: u32,
+        thresh_db: f32,
+        knee_db: f32,
+        ratio: f32,
+        attack_s: f32,
+        release_s: f32,
+    ) -> Self {
         let sr = sample_rate as f32;
         Self {
             env: 0.0,
-            attack_coeff: 1.0 - (-1.0 / (0.003 * sr)).exp(),
-            release_coeff: 1.0 - (-1.0 / (0.150 * sr)).exp(),
+            attack_coeff: 1.0 - (-1.0 / (attack_s * sr)).exp(),
+            release_coeff: 1.0 - (-1.0 / (release_s * sr)).exp(),
+            thresh_db,
+            knee_db,
+            ratio,
         }
+    }
+
+    fn master(sample_rate: u32) -> Self {
+        Self::new(sample_rate, -6.0, 6.0, 12.0, 0.003, 0.150)
+    }
+
+    fn sfx(sample_rate: u32) -> Self {
+        Self::new(sample_rate, -10.0, 6.0, 16.0, 0.002, 0.120)
     }
 
     #[inline]
@@ -750,20 +775,16 @@ impl MasterLimiter {
             self.env = 0.0;
         }
 
-        // Soft-knee compressor curve in dB: threshold -6 dB, knee 6 dB, ratio 12:1.
         let gain = if self.env > 1e-6 {
             let db = 20.0 * self.env.log10();
-            const THRESH: f32 = -6.0;
-            const KNEE: f32 = 6.0;
-            const RATIO: f32 = 12.0;
-            let over = db - THRESH;
-            let gr_db = if over <= -KNEE * 0.5 {
+            let over = db - self.thresh_db;
+            let gr_db = if over <= -self.knee_db * 0.5 {
                 0.0
-            } else if over < KNEE * 0.5 {
-                let x = over + KNEE * 0.5;
-                (1.0 / RATIO - 1.0) * x * x / (2.0 * KNEE)
+            } else if over < self.knee_db * 0.5 {
+                let x = over + self.knee_db * 0.5;
+                (1.0 / self.ratio - 1.0) * x * x / (2.0 * self.knee_db)
             } else {
-                (1.0 / RATIO - 1.0) * over
+                (1.0 / self.ratio - 1.0) * over
             };
             10.0_f32.powf(gr_db / 20.0)
         } else {
@@ -873,12 +894,13 @@ pub struct Synth {
     voices: Box<[VoiceSlot; MAX_VOICES]>,
     next_seq: u64,
     rng: Rng,
-    bus_level: [f32; 3],
-    bus_target: [f32; 3],
+    bus_level: [f32; 5],
+    bus_target: [f32; 5],
     bus_smooth: f32,
     param_smooth: f32,
     reverb: CellarReverb,
-    limiter: MasterLimiter,
+    sfx_limiter: BusLimiter,
+    limiter: BusLimiter,
 }
 
 impl Synth {
@@ -1011,12 +1033,13 @@ impl Synth {
             voices: Box::new([VoiceSlot::default(); MAX_VOICES]),
             next_seq: 0,
             rng: Rng::new(0xA1C4_E317_9B2D_6F01),
-            bus_level: [1.0, 1.0, 1.0],
-            bus_target: [1.0, 1.0, 1.0],
+            bus_level: [1.0; 5],
+            bus_target: [1.0; 5],
             bus_smooth: 1.0 - (-1.0 / (0.02 * sr_f)).exp(),
             param_smooth: 1.0 - (-1.0 / (0.03 * sr_f)).exp(),
             reverb: CellarReverb::new(sr),
-            limiter: MasterLimiter::new(sr),
+            sfx_limiter: BusLimiter::sfx(sr),
+            limiter: BusLimiter::master(sr),
         }
     }
 
@@ -1127,9 +1150,15 @@ impl Synth {
                 for v in self.voices.iter_mut() {
                     if v.active && !v.releasing && v.id == voice {
                         let release_s = if v.looping {
-                            self.patches
+                            let base = self
+                                .patches
                                 .get(usize::from(v.patch))
-                                .map_or(0.1, |p| p.release_s)
+                                .map_or(0.1, |p| p.release_s);
+                            if v.bus == Bus::Sfx {
+                                base.min(0.15)
+                            } else {
+                                base
+                            }
                         } else {
                             0.03
                         };
@@ -1172,18 +1201,26 @@ impl Synth {
         let frames = out.len() / 2;
         for f in 0..frames {
             // Smooth bus levels.
-            for b in 0..3 {
+            for b in 0..5 {
                 self.bus_level[b] += self.bus_smooth * (self.bus_target[b] - self.bus_level[b]);
             }
 
-            let mut sfx_l = 0.0f32;
-            let mut sfx_r = 0.0f32;
-            let mut sfx_rev_l = 0.0f32;
-            let mut sfx_rev_r = 0.0f32;
+            let mut music_l = 0.0f32;
+            let mut music_r = 0.0f32;
+            let mut music_rev_l = 0.0f32;
+            let mut music_rev_r = 0.0f32;
             let mut amb_l = 0.0f32;
             let mut amb_r = 0.0f32;
             let mut amb_rev_l = 0.0f32;
             let mut amb_rev_r = 0.0f32;
+            let mut sfx_l = 0.0f32;
+            let mut sfx_r = 0.0f32;
+            let mut sfx_rev_l = 0.0f32;
+            let mut sfx_rev_r = 0.0f32;
+            let mut ui_l = 0.0f32;
+            let mut ui_r = 0.0f32;
+            let mut ui_rev_l = 0.0f32;
+            let mut ui_rev_r = 0.0f32;
             let mut master_dry_l = 0.0f32;
             let mut master_dry_r = 0.0f32;
 
@@ -1299,12 +1336,12 @@ impl Synth {
                 let rev = patch.reverb_send;
 
                 match v.bus {
-                    Bus::Sfx => {
-                        sfx_l += vl;
-                        sfx_r += vr;
+                    Bus::Music => {
+                        music_l += vl;
+                        music_r += vr;
                         if rev > 0.0 {
-                            sfx_rev_l += vl * rev;
-                            sfx_rev_r += vr * rev;
+                            music_rev_l += vl * rev;
+                            music_rev_r += vr * rev;
                         }
                     }
                     Bus::Ambience => {
@@ -1315,6 +1352,22 @@ impl Synth {
                             amb_rev_r += vr * rev;
                         }
                     }
+                    Bus::Sfx => {
+                        sfx_l += vl;
+                        sfx_r += vr;
+                        if rev > 0.0 {
+                            sfx_rev_l += vl * rev;
+                            sfx_rev_r += vr * rev;
+                        }
+                    }
+                    Bus::Ui => {
+                        ui_l += vl;
+                        ui_r += vr;
+                        if rev > 0.0 {
+                            ui_rev_l += vl * rev;
+                            ui_rev_r += vr * rev;
+                        }
+                    }
                     Bus::Master => {
                         master_dry_l += vl;
                         master_dry_r += vr;
@@ -1323,16 +1376,38 @@ impl Synth {
             }
 
             let bus_master = self.bus_level[0];
-            let bus_sfx = self.bus_level[1];
+            let bus_music = self.bus_level[1];
             let bus_amb = self.bus_level[2];
+            let bus_sfx = self.bus_level[3];
+            let bus_ui = self.bus_level[4];
+
+            let (sfx_lim_l, sfx_lim_r) = self.sfx_limiter.process(sfx_l * bus_sfx, sfx_r * bus_sfx);
 
             let (rev_l, rev_r) = self.reverb.process(
-                sfx_rev_l * bus_sfx + amb_rev_l * bus_amb,
-                sfx_rev_r * bus_sfx + amb_rev_r * bus_amb,
+                music_rev_l * bus_music
+                    + amb_rev_l * bus_amb
+                    + sfx_rev_l * bus_sfx
+                    + ui_rev_l * bus_ui,
+                music_rev_r * bus_music
+                    + amb_rev_r * bus_amb
+                    + sfx_rev_r * bus_sfx
+                    + ui_rev_r * bus_ui,
             );
 
-            let mix_l = (sfx_l * bus_sfx + amb_l * bus_amb + master_dry_l + rev_l) * bus_master;
-            let mix_r = (sfx_r * bus_sfx + amb_r * bus_amb + master_dry_r + rev_r) * bus_master;
+            let mix_l = (music_l * bus_music
+                + amb_l * bus_amb
+                + sfx_lim_l
+                + ui_l * bus_ui
+                + master_dry_l
+                + rev_l)
+                * bus_master;
+            let mix_r = (music_r * bus_music
+                + amb_r * bus_amb
+                + sfx_lim_r
+                + ui_r * bus_ui
+                + master_dry_r
+                + rev_r)
+                * bus_master;
 
             let (out_l, out_r) = self.limiter.process(mix_l, mix_r);
             out[f * 2] = out_l;
@@ -1348,8 +1423,10 @@ impl Synth {
 fn bus_index(bus: Bus) -> usize {
     match bus {
         Bus::Master => 0,
-        Bus::Sfx => 1,
+        Bus::Music => 1,
         Bus::Ambience => 2,
+        Bus::Sfx => 3,
+        Bus::Ui => 4,
     }
 }
 

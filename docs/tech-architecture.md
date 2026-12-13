@@ -492,6 +492,18 @@ Phase 2, not needed for launch: **room resurrection.** Because clients hold the 
 - **Transport priority is relay first, P2P as fallback** (operator decision). UA §3.4 matches: the transport badge has four states (`Relay`, `P2P Fallback`, `Local`, `Reconnecting`), and the invite and answer exchange above is `modal.p2p_host` and `modal.p2p_join`, covered by Suite B.
 - Hot-seat and versus-bot play need no network at all and are the true zero-infrastructure modes. For the game to outlive the relay, the static bundle must also be published somewhere that does not sleep or die (§9, O4).
 
+### 4.7 Party layer
+
+The contract is `docs/handoff/hub-spec.md` §4; this is the architectural summary.
+
+- **A second layer beside rooms.** `PartyCore` is a pure state machine in `proto`, like `RoomCore`, hosted by the relay under a party code. A client in a party holds a **second WebSocket** (`GET /ws/party?party=<code>`) that stays open across the hub, crafting, practice and matches. Rooms do not know about parties: a party only stores and announces room codes that members created the ordinary way, so `RoomCore`, the lobby and room tokens are untouched.
+- **Its own wire version.** Party frames are versioned by `PARTY_PROTO_VERSION` (and the drain export by `PARTY_HANDOFF_VERSION`), checked in `PartyHello`. They never travel on a room socket, and the room `PROTO_VERSION` does not move for party changes.
+- **No account and no storage.** A member is a 16-byte token and a display name. The 13-character Crockford party code is derived from a 16-byte party secret with `blake3`, so a relay with no memory of a party can check that whoever revives it held the secret (`POST /api/parties/revive`, or the first `PartyHello` carrying the secret). Tokens and secrets are compared in constant time (`subtle`), redacted in `Debug` and never logged; logs carry a short hash of the code.
+- **A kick rotates the code and secret.** The old code is retired, not freed: the party keeps its last 8 and the relay answers for them, so a member who was offline returns by token and nobody can revive an old code while the party lives.
+- **It reuses §4.5 unchanged:** owner discovery (`/internal/owns?party=`), `fly-replay` to the owning Machine, export and import on drain (`/internal/adopt?party=`, private listener only), host entropy, the 100 ms pump. Two Machines that revive the same party resolve in favour of the lower Machine id, re-checked periodically.
+- **Limits:** 8 members; 4 KiB frames; per-address limits on creation, connection and failed joins (IPv6 keyed on its /64); a party nobody joins is dropped after 30 s; a socket that has not completed `PartyHello` is closed after 10 s.
+- **Relay only.** There is no peer-to-peer party; P2P rooms (§4.6) stay available for direct matches.
+
 ---
 
 ## 5. LLM-playable interface

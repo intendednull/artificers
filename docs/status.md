@@ -369,6 +369,31 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Softlock: an Artificer encased with no free spot rises to `py = 0` and stays pinned** (Fable, Live-1 + Lab-1
+  re-review R2, 2026-12-13; `crates/sim/src/sim/actors.rs` ~462). Restore no longer rejects the state, but the player
+  (or dummy) stays stuck. Proposed for Neon: in an open session, respawn a seated Artificer pinned for 30 ticks and
+  remove a pinned dummy. Gameplay change, `SIM_VERSION` bump.
+- **Hub-2: trim dummies to 10 when promoting a solo Sandbox to an open session** (a solo Sandbox may hold 15, which
+  leaves no room for six seats). Remove the trimmed dummies' bodies too (Fable, Live-1 + Lab-1 final re-check).
+- **Sim fuzzing: Fable's structure-aware restore fuzzer** (decode a snapshot, mutate fields within the ranges the
+  validator accepts, play on with random inputs and seat churn) is not in the repo; it needs private sim types, so it
+  would live in `crates/sim` as an `#[ignore]` test. Fable can describe it. Also: keep the every-module restore
+  round-trip test green whenever a module or modifier is added (`validate_node` pins several fields to module stats).
+- **Sim restore: a body's `Node` is trusted after range checks only** (Fable, Live-1 + Lab-1 review M3, 2026-12-13): a
+  snapshot donor can inject bodies no spellbook could make (256 bodies of 4,096 cells, or 4,096 queued maximum stamps),
+  costing a joiner ~52 ms ticks at worst. The Live-1 + Lab-1 fix pass caps node fields at real content maximums; the
+  stronger check compares each body's node with the one compiled from `(book, slot, stage)`, after confirming no body's
+  node changes at run time (e.g. shed echoes). There is no spellbook hot-swap: a swap is leave and re-enter (hub-spec
+  §5.3); any future swap must remove the seat's live bodies or honest snapshots become unrestorable.
+- **Relay hardening (Fable's Party-1 security review, 2026-12-13; lead ticket):** `/internal/owns` and `/internal/adopt`
+  have no authentication (shared by rooms and parties; needs a Fly secret through the Concierge). Live-check that Fly's
+  proxy overwrites a client-sent `Fly-Client-IP` and strips `fly-replay-src`. Room hello deadline: any frame, even a
+  WebSocket ping, cancels it (`crates/relay/src/chan.rs` ~124); the Party-1 fix commit carries the one-line fix.
+  Fable's Party-1 re-review (2026-12-13, PASS on `4de9fe6`) adds **R2**: no cap on concurrent parties or sockets per
+  address (one address can fill the 300-party table in ~20 min; a /56 holds 256 keys; rooms have no limits at all), so
+  add one per-address concurrent cap covering parties and rooms; and **R3**: the two-Machine tie-break is by Machine id
+  only (`crates/relay/src/parties.rs` ~1302), so a revived retired code on a lower-id Machine beats the real party; an
+  existing party must win over a revival. The hello-deadline bug is fixed in Party-1 (`4de9fe6`).
 - **Sim: `drill()` and swift-bridge loops skip cells at oblique angles** (Fable, terrain-flux-spec §1): mirrored
   arithmetic on a 14 × 210 corridor misses 0 cells at 0°, 169/1,856 at 22°, 331/1,898 (17 %) at 45°. Fixed by TF-1's
   stamp helper; a standalone fix would need its own `SIM_VERSION` bump. Not yet reproduced in the sim.

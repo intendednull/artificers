@@ -2740,9 +2740,14 @@ fn lab1_restore_mutation_fuzzer_50000() {
                 sim.check_cells().unwrap_or_else(|v| {
                     panic!("iter {iter}: accepted snapshot failed immediate INV-4: {v:?}")
                 });
-                sim.check_actors().unwrap_or_else(|e| {
-                    panic!("iter {iter}: accepted snapshot failed immediate INV-5/8: {e}")
-                });
+                if let Err(e) = sim.check_actors() {
+                    // R2: `Sim::restore` intentionally does not reject saturating `stuck > 30`
+                    // (INV-6); INV-5/8/12 must NEVER fail immediately on restore.
+                    assert!(
+                        e.contains("INV-6"),
+                        "iter {iter}: accepted snapshot failed immediate INV-5/8: {e}"
+                    );
+                }
 
                 // Must survive 600 ticks of random valid inputs without panicking or breaking INV-4/5/8!
                 let (w, h) = sim.size();

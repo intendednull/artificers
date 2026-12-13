@@ -52,6 +52,9 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         if let Some(raw) = crate::shell::load_keybinds_json() {
             s.model.load_keybinds_json(&raw);
         }
+        if let Some(raw) = crate::shell::load_audio_json() {
+            s.model.load_audio_json(&raw);
+        }
     }
     s
 }
@@ -117,6 +120,8 @@ pub struct Core {
     pub inspected_module: Option<QaId>,
     /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
     pub joystick_state: Option<crate::pointer::JoystickState>,
+    /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
+    pub active_tooltip: Option<String>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -165,6 +170,7 @@ impl Core {
             cancel_cast_pending: false,
             inspected_module: None,
             joystick_state: None,
+            active_tooltip: None,
         }
     }
 
@@ -251,6 +257,13 @@ impl Core {
                     {
                         if let Ok(raw) = std::str::from_utf8(bytes) {
                             crate::shell::save_keybinds_json(raw);
+                        }
+                    }
+                    ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes })
+                        if self.mode == Mode::Real && key == ui::model::keys::AUDIO =>
+                    {
+                        if let Ok(raw) = std::str::from_utf8(bytes) {
+                            crate::shell::save_audio_json(raw);
                         }
                     }
                     _ => {}
@@ -370,6 +383,7 @@ impl Core {
         self.cancel_cast_pending = false;
         self.inspected_module = None;
         self.joystick_state = None;
+        self.active_tooltip = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
     }
@@ -490,6 +504,7 @@ impl Core {
             "focus": self.focus.as_ref().map(QaId::as_str),
             "canvas_sizes": sizes,
             "clipboard": self.shell.clipboard,
+            "tooltip": self.active_tooltip,
         })
     }
 

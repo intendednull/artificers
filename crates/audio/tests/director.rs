@@ -28,7 +28,9 @@ const GUNPOWDER: u8 = 3;
 
 const VIEW: View = View {
     x: 256,
+    y: 0,
     width: 512,
+    height: 0,
     underground: false,
 };
 
@@ -333,6 +335,7 @@ fn mute_and_settings_silence_everything() {
         sfx: 0,
         ambience: 35,
         muted: false,
+        ..Settings::default()
     });
     r.flush();
     assert_eq!(r.b.bus_level(Bus::Master), Some(800));
@@ -726,6 +729,7 @@ fn movement_config() -> DirectorConfig {
         len: 3,
         min_gap: 4,
         duck: None,
+        micro: false,
     });
     for name in ["hover", "cellar_wind"] {
         let mut p = cfg.patches[0].clone();
@@ -836,7 +840,9 @@ fn zoom_and_offscreen_attenuation() {
         let mut d = AudioDirector::new(&cfg, &CLASSES).unwrap();
         d.frame(View {
             x: 0,
+            y: 0,
             width,
+            height: 0,
             underground: false,
         });
         d.sim_tick(
@@ -903,6 +909,7 @@ fn music_config() -> DirectorConfig {
             patch: "chord_swell".into(),
             every: (480, 720),
         }),
+        suppress_with_music: Vec::new(),
     });
     cfg
 }
