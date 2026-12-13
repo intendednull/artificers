@@ -144,15 +144,22 @@ fn highlight(rows: &[PostMatchRow]) -> String {
         )
 }
 
+/// Maximum cached custom level blobs kept per client session for lobby upload & rematch.
+const MAX_CUSTOM_LEVELS: usize = 16;
+
 fn level_doc(l: &content::LevelData) -> LevelDoc {
-    LevelDoc {
-        name: l.meta.title.clone(),
-        w: l.w,
-        h: l.h,
-        cells: Arc::new(l.cells.iter().map(|m| m.0).collect()),
-        spawns: l.meta.spawns.iter().map(|&[x, y]| (x, y)).collect(),
-        ..LevelDoc::empty()
+    LevelDoc::from_level_data(l)
+}
+
+fn cache_custom_level(cache: &mut Vec<(BlobHash, Vec<u8>)>, doc_hash: BlobHash, blob: Vec<u8>) {
+    if let Some((_, existing)) = cache.iter_mut().find(|(h, _)| *h == doc_hash) {
+        *existing = blob;
+        return;
     }
+    if cache.len() >= MAX_CUSTOM_LEVELS {
+        cache.remove(0);
+    }
+    cache.push((doc_hash, blob));
 }
 
 /// `(doc hash the UI model knows, content level blob the room needs)` per starter arena.
@@ -286,8 +293,15 @@ struct Factory {
 }
 
 impl MatchFactory<Sim> for Factory {
-    fn check_level(&mut self, _hash: BlobHash, bytes: &[u8]) -> bool {
-        content::LevelData::from_blob(bytes).is_ok()
+    fn check_level(&mut self, hash: BlobHash, bytes: &[u8]) -> bool {
+        if BlobHash::of(bytes) != hash {
+            return false;
+        }
+        let Ok(level) = content::LevelData::from_blob(bytes) else {
+            return false;
+        };
+        level.cells.iter().all(|m| self.tables.mat(*m).is_some())
+            && level.validate(&self.tables).ok()
     }
 
     fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<Sim, String> {
@@ -354,6 +368,8 @@ pub struct Net {
     callout_ms: u32,
     /// Peak single-tick sim duration (ns) observed since `take_max_tick_ns` was last drained.
     max_tick_ns: u64,
+    /// Custom levels registered by the UI model: `(LevelDoc hash, canonical LevelBlob)`.
+    custom_levels: Vec<(BlobHash, Vec<u8>)>,
 }
 
 /// Drivers of a running (or just finished) match.
@@ -473,6 +489,7 @@ impl Net {
             callout: None,
             callout_ms: 0,
             max_tick_ns: 0,
+            custom_levels: Vec::new(),
         }
     }
 
@@ -767,14 +784,33 @@ impl Net {
         }
     }
 
-    /// The lobby as the model knows it: the level as its doc hash.
+    fn register_level(&mut self, doc_hash: BlobHash, blob: Vec<u8>) {
+        cache_custom_level(&mut self.custom_levels, doc_hash, blob);
+    }
+
+    fn level_blob(&self, doc_hash: BlobHash) -> Option<&[u8]> {
+        level_table()
+            .iter()
+            .find(|(d, _)| *d == doc_hash)
+            .or_else(|| self.custom_levels.iter().find(|(d, _)| *d == doc_hash))
+            .map(|(_, b)| b.as_slice())
+    }
+
+    /// Translates a wire `LevelBlob` hash back to the `LevelDoc` hash the local UI model knows,
+    /// or preserves the wire hash for remote custom maps the local model did not author.
+    fn model_level_hash(&self, blob_hash: BlobHash) -> BlobHash {
+        level_table()
+            .iter()
+            .chain(self.custom_levels.iter())
+            .find(|(_, b)| BlobHash::of(b) == blob_hash)
+            .map_or(blob_hash, |(d, _)| *d)
+    }
+
+    /// The lobby as the model knows it: the level as its doc hash when known locally.
     fn lobby_for_model(&self) -> Option<LobbyState> {
         let mut l = self.session.lobby()?.clone();
         if let Some(h) = l.level {
-            l.level = level_table()
-                .iter()
-                .find(|(_, b)| BlobHash::of(b) == h)
-                .map_or(Some(h), |(d, _)| Some(*d));
+            l.level = Some(self.model_level_hash(h));
         }
         Some(l)
     }
@@ -782,19 +818,23 @@ impl Net {
     fn op(&mut self, op: &LobbyOp) {
         let op = match op {
             LobbyOp::SetLevel(doc) => {
-                match level_table().iter().find(|(d, _)| d == doc) {
+                match self.level_blob(*doc).map(<[u8]>::to_vec) {
                     // Re-selecting the current level would reset its acks, and the session
                     // acknowledges a hash only once (net backlog).
-                    Some((_, blob))
+                    Some(blob)
                         if self.session.lobby().and_then(|l| l.level)
-                            == Some(BlobHash::of(blob)) => {}
-                    Some((_, blob)) => {
-                        let _ = self.session.set_level(blob.clone());
+                            == Some(BlobHash::of(&blob)) => {}
+                    Some(blob) => {
+                        let _ = self.session.set_level(blob);
                         if !self.is_remote() {
                             self.pump_level();
+                        } else {
+                            self.session.flush();
                         }
                     }
-                    None => bevy::log::warn!("custom levels are not uploaded yet (backlog)"),
+                    None => {
+                        bevy::log::warn!("SetLevel for unknown level hash {doc:?}");
+                    }
                 }
                 return;
             }
@@ -1336,6 +1376,11 @@ impl Net {
         let reports = seat
             .and_then(|s| m.map(|m| m.ctls[usize::from(s.0)].reports().to_vec()))
             .unwrap_or_default();
+        let level_hash = self.session.lobby().and_then(|l| l.level);
+        let level_title = level_hash
+            .and_then(|h| self.session.blobs().get(h))
+            .and_then(|b| content::LevelData::from_blob(b).ok())
+            .map(|l| l.meta.title);
         json!({
             "running": true,
             "tick": sim.tick_count(),
@@ -1355,6 +1400,9 @@ impl Net {
             // Lockstep agreement (two-tab e2e): the last confirmed turn hash and its count.
             "hash": self.session.lockstep().and_then(|l| l.hash_trail().last()).map(|h| format!("{:016x}", h.hash)),
             "hashes": self.session.lockstep().map_or(0, |l| l.hash_trail().len()),
+            "state_hash": format!("{:016x}", sim.clone().state_hash()),
+            "level_hash": level_hash.map(|h| format!("{:032x}", h.0)),
+            "level_title": level_title,
             "transport": format!("{:?}", self.session.badge()),
             "reconnects": self.reconnects,
         })
@@ -1434,6 +1482,10 @@ pub struct ClientRooms {
     /// Replays a finished room's seats into a fresh one before the next lobby action.
     rematch: Option<(String, LobbyState)>,
     name: String,
+    /// Cached custom levels (`doc_hash` → canonical `LevelBlob`) for uploads and local rematches.
+    custom_levels: Vec<(BlobHash, Vec<u8>)>,
+    /// Last remote custom level title announced to the UI model.
+    announced_level_name: Option<(BlobHash, String)>,
 }
 
 /// Which online transport backs an [`OnlineRoom`].
@@ -1513,7 +1565,37 @@ impl ClientRooms {
             lobby: None,
             rematch: None,
             name: String::new(),
+            custom_levels: Vec::new(),
+            announced_level_name: None,
         }
+    }
+
+    fn install_net(&self, mut net: Net) {
+        net.custom_levels = self.custom_levels.clone();
+        NET.with(|n| *n.borrow_mut() = Some(net));
+    }
+
+    /// Emits `UiAction::LevelName` once a non-starter custom level blob has arrived so guests see
+    /// the host's custom map title in `select.lobby.map`.
+    fn level_name_action(&mut self) -> Option<UiAction> {
+        let info = with_net(|n| {
+            let raw = n.session.lobby()?.level?;
+            if level_table().iter().any(|(_, b)| BlobHash::of(b) == raw) {
+                return None;
+            }
+            let bytes = n.session.blobs().get(raw)?;
+            let level = content::LevelData::from_blob(bytes).ok()?;
+            Some((n.model_level_hash(raw), level.meta.title))
+        })
+        .flatten()?;
+        if self.announced_level_name.as_ref() == Some(&info) {
+            return None;
+        }
+        self.announced_level_name = Some(info.clone());
+        Some(UiAction::LevelName {
+            hash: info.0,
+            name: info.1,
+        })
     }
 
     fn changed(&mut self) -> Vec<UiAction> {
@@ -1524,6 +1606,9 @@ impl ClientRooms {
                 out.push(UiAction::LobbyChanged(Box::new(l.clone())));
             }
             self.lobby = now;
+        }
+        if let Some(a) = self.level_name_action() {
+            out.push(a);
         }
         out
     }
@@ -1548,7 +1633,7 @@ impl ClientRooms {
             return;
         };
         let net = Net::open(&name, old.config.mode);
-        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.install_net(net);
         with_net(|n| {
             let me = n.me();
             for s in old.seats.iter().skip(1) {
@@ -1603,6 +1688,7 @@ impl ClientRooms {
         self.online = None;
         self.lobby = None;
         self.rematch = None;
+        self.announced_level_name = None;
     }
 
     /// Rejoins a relay room using a stored seat token (reloaded tab). Never opens a modal on
@@ -1620,7 +1706,7 @@ impl ClientRooms {
             NET.with(|n| *n.borrow_mut() = None);
         }
         let net = Net::connect_with_token(code, "Player", Some(token));
-        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.install_net(net);
         self.local = true;
         self.lobby = None;
         self.rematch = None;
@@ -1666,7 +1752,7 @@ impl ClientRooms {
                 };
                 let (link, room, name) = hs.into_open();
                 let net = Net::connect_p2p_guest(&room, &name, link);
-                NET.with(|n| *n.borrow_mut() = Some(net));
+                self.install_net(net);
                 self.local = true;
                 self.online = Some(OnlineRoom {
                     kind: OnlineKind::P2pGuest,
@@ -1696,7 +1782,7 @@ impl ClientRooms {
                 }
                 Some(Ok(code)) => {
                     let net = Net::connect(&code, &self.name);
-                    NET.with(|n| *n.borrow_mut() = Some(net));
+                    self.install_net(net);
                     self.local = true;
                     r.phase = OnlinePhase::Joining { create: Some(mode) };
                 }
@@ -1783,6 +1869,9 @@ impl ClientRooms {
                         lobby: Box::new(l),
                         seat,
                     });
+                    if let Some(a) = self.level_name_action() {
+                        out.push(a);
+                    }
                     let ts = transport_state(r.kind, rtt);
                     r.shown = Some(ts);
                     out.push(UiAction::Transport(ts));
@@ -1914,7 +2003,7 @@ impl RoomService for ClientRooms {
             {
                 let net = Net::open_p2p_host(name, mode);
                 let seat = net.session.owned_seats().first().copied();
-                NET.with(|n| *n.borrow_mut() = Some(net));
+                self.install_net(net);
                 self.local = true;
                 self.lobby = with_net(|n| n.lobby_for_model()).flatten();
                 return match self.lobby.clone() {
@@ -1950,7 +2039,7 @@ impl RoomService for ClientRooms {
         }
         let net = Net::open(name, mode);
         let seat = net.session.owned_seats().first().copied();
-        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.install_net(net);
         self.local = true;
         self.lobby = with_net(|n| n.lobby_for_model()).flatten();
         match &self.lobby {
@@ -1972,7 +2061,7 @@ impl RoomService for ClientRooms {
         }
         self.name = name.to_owned();
         let net = Net::connect(&code.0, name);
-        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.install_net(net);
         self.local = true;
         self.online = Some(OnlineRoom {
             kind: OnlineKind::Relay,
@@ -2015,6 +2104,11 @@ impl RoomService for ClientRooms {
             }
         }
         out
+    }
+
+    fn register_level(&mut self, doc_hash: BlobHash, blob: Vec<u8>) {
+        cache_custom_level(&mut self.custom_levels, doc_hash, blob.clone());
+        with_net(|n| n.register_level(doc_hash, blob));
     }
 
     fn leave(&mut self) {
@@ -3062,5 +3156,134 @@ mod tests {
         click(&mut c2, "btn.post.main_menu");
         c2.tick(16);
         assert_eq!(screen(&c2), "screen.title");
+    }
+
+    #[test]
+    fn custom_world_canvas_map_loads_in_local_quick_duel_and_rematch() {
+        let mut c = Core::with_mode(Mode::Real);
+        let cat = real_catalog();
+        let stone = cat.mat("Stone").expect("Stone");
+        let gunpowder = cat.mat("Gunpowder").expect("Gunpowder");
+
+        // Build a distinctive custom arena in World Canvas.
+        click(&mut c, "btn.title.world_canvas");
+        assert_eq!(screen(&c), "screen.world_canvas");
+        click(&mut c, "toggle.canvas.mirror_x");
+        click(&mut c, &format!("palette.canvas.mat.{}", stone.0));
+        click(&mut c, "tool.canvas.line");
+        c.act(UiAction::Select {
+            id: QaId::parse("slider.canvas.brush_size").unwrap(),
+            option: "32".into(),
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::DragPath(vec![(0, 240), (255, 240)]),
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::DragPath(vec![(0, 272), (255, 272)]),
+        });
+        // Stamp a Gunpowder Keg centered at (256, 223).
+        click(&mut c, "toggle.canvas.mirror_x");
+        click(&mut c, "stamp.canvas.prefab.gunpowder_keg");
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 256, y: 223 },
+        });
+        // Place two Spawn Pedestals using Q5-4 vertical surface snapping:
+        // (100, 211) is 12 px above the y=224 floor; (411, 231) is 7 px inside the floor.
+        click(&mut c, "tool.canvas.spawn");
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 100, y: 211 },
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 411, y: 231 },
+        });
+        assert_eq!(
+            val(&c, "badge.canvas.validator").as_deref(),
+            Some("pass"),
+            "snapped spawns must pass canonical validation: {:?}",
+            c.shell.model.level_doc().spawns
+        );
+        assert_eq!(
+            c.shell.model.level_doc().spawns,
+            vec![(100, 223), (411, 223)]
+        );
+        c.act(UiAction::Select {
+            id: QaId::parse("select.canvas.gravity").unwrap(),
+            option: "Low-G (0.65×)".into(),
+        });
+        c.act(UiAction::Select {
+            id: QaId::parse("select.canvas.wind").unwrap(),
+            option: "Gale".into(),
+        });
+        click(&mut c, "btn.canvas.save");
+        assert_eq!(c.shell.model.last_rejection(), None);
+        click(&mut c, "btn.canvas.exit");
+        assert_eq!(screen(&c), "screen.title");
+
+        // Quick Duel must auto-equip the newly saved custom map and boot Sim with it.
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.lobby_room");
+        assert_eq!(
+            val(&c, "select.lobby.map").as_deref(),
+            Some("Custom 1: Custom Map 1")
+        );
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.match_hud");
+        assert!(match_running());
+
+        let st = state();
+        assert_eq!(st["level_title"], "Custom Map 1", "state: {st}");
+        let (cell_stone, cell_keg, cell_sky, cfg) = with_net(|n| {
+            let sim = n.sim().expect("running sim");
+            let (w, _) = sim.size();
+            let at =
+                |x: u16, y: u16| sim.cells()[usize::from(y) * usize::from(w) + usize::from(x)].mat;
+            let cfg = n.init.borrow().as_ref().expect("init").config.clone();
+            (at(100, 250), at(256, 220), at(256, 150), cfg)
+        })
+        .expect("live net");
+        assert_eq!(cell_stone, stone, "custom stone slab must be in Sim");
+        assert_eq!(cell_keg, gunpowder, "custom gunpowder keg must be in Sim");
+        assert_eq!(cell_sky, sim::MatId::AIR, "sky above slab must be Air");
+        assert_eq!(cfg.gravity, sim::GravityPreset::Low);
+        assert_eq!(cfg.wind, sim::WindPreset::Gale);
+
+        // Forfeit and Rematch must preserve the custom map too.
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        for _ in 0..200 {
+            c.tick(16);
+            if modals(&c).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        assert!(modals(&c).iter().any(|m| m == "modal.post_match"));
+        click(&mut c, "btn.post.rematch");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.lobby_room");
+        assert_eq!(
+            val(&c, "select.lobby.map").as_deref(),
+            Some("Custom 1: Custom Map 1")
+        );
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.match_hud");
+        assert_eq!(state()["level_title"], "Custom Map 1");
+        let rematch_keg = with_net(|n| {
+            let sim = n.sim().expect("rematch sim");
+            let (w, _) = sim.size();
+            sim.cells()[220 * usize::from(w) + 256].mat
+        })
+        .expect("live net");
+        assert_eq!(rematch_keg, gunpowder);
     }
 }

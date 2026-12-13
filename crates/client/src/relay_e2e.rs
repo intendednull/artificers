@@ -635,3 +635,201 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
     assert_eq!(h["hash"], g["hash"]);
     assert_eq!(h["hashes"], g["hashes"]);
 }
+
+/// Regression test for HJ-1 & Q5-4: Host builds a custom map in World Canvas (with surface-snapped
+/// spawn pedestals), saves it, creates a Relay room (auto-equipping the custom map), Guest joins
+/// with zero local custom maps and sees the custom map name in Lobby, both seats boot the exact
+/// same custom terrain and agree on `state_hash()` and turn hashes over the relay.
+#[test]
+fn two_clients_load_and_play_custom_world_canvas_map_over_relay() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (conns, server) = serve(Arc::clone(&stop));
+    let (host_ready_tx, host_ready_rx) = channel::<()>();
+    let (guest_joined_tx, guest_joined_rx) = channel::<()>();
+    let (guest_ready_tx, guest_ready_rx) = channel::<()>();
+
+    let cat = crate::play::real_catalog();
+    let stone = cat.mat("Stone").expect("Stone");
+    let wood = cat.mat("Wood").expect("Wood");
+
+    let host_conns = conns.clone();
+    let host = thread::spawn(move || {
+        let (mut c, _) = client(&host_conns);
+
+        // Paint a distinctive Stone floor + central Wood pillar in World Canvas.
+        click(&mut c, "btn.title.world_canvas");
+        assert_eq!(screen(&c), "screen.world_canvas");
+        click(&mut c, "toggle.canvas.mirror_x");
+        click(&mut c, &format!("palette.canvas.mat.{}", stone.0));
+        click(&mut c, "tool.canvas.line");
+        c.act(UiAction::Select {
+            id: QaId::parse("slider.canvas.brush_size").unwrap(),
+            option: "32".into(),
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::DragPath(vec![(0, 240), (255, 240)]),
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::DragPath(vec![(0, 272), (255, 272)]),
+        });
+        // Paint a tall central Wood pillar (distinctive marker absent in starter maps).
+        click(&mut c, "toggle.canvas.mirror_x");
+        click(&mut c, &format!("palette.canvas.mat.{}", wood.0));
+        c.act(UiAction::Select {
+            id: QaId::parse("slider.canvas.brush_size").unwrap(),
+            option: "16".into(),
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::DragPath(vec![(256, 175), (256, 223)]),
+        });
+        // Place two Spawn Pedestals using Q5-4 surface snap (14 px above & 9 px inside floor).
+        click(&mut c, "tool.canvas.spawn");
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 110, y: 209 },
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 400, y: 233 },
+        });
+        assert_eq!(val(&c, "badge.canvas.validator").as_deref(), Some("pass"));
+        click(&mut c, "btn.canvas.save");
+        assert_eq!(c.shell.model.last_rejection(), None);
+        click(&mut c, "btn.canvas.exit");
+        assert_eq!(screen(&c), "screen.title");
+
+        // Create Relay room: newly saved Custom Map 1 auto-equips and uploads to the room.
+        click(&mut c, "btn.title.create_room");
+        typ(&mut c, "input.create.player_name", "Alice");
+        click(&mut c, "btn.create.confirm");
+        until(&mut c, 10, "host lobby with custom map", |c| {
+            screen(c) == "screen.lobby_room"
+                && val(c, "select.lobby.map").as_deref() == Some("Custom 1: Custom Map 1")
+                && c.shell.model.room().is_some_and(|r| {
+                    r.lobby
+                        .seats
+                        .first()
+                        .is_some_and(|s| s.level_ack == proto::LevelAck::Ok)
+                })
+        });
+        host_ready_tx.send(()).unwrap();
+
+        guest_joined_rx
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap();
+        until(&mut c, 10, "guest seat visible", |c| {
+            c.shell
+                .model
+                .room()
+                .is_some_and(|r| r.lobby.seats.len() == 2)
+        });
+        click(&mut c, "btn.lobby.toggle_ready");
+        guest_ready_rx
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap();
+        until(&mut c, 10, "both seats ready and custom map acked", |c| {
+            c.shell.model.room().is_some_and(|r| {
+                r.lobby
+                    .seats
+                    .iter()
+                    .all(|s| s.ready && s.level_ack == proto::LevelAck::Ok && s.spellbook.is_some())
+            })
+        });
+        click(&mut c, "btn.lobby.start_match");
+        until(&mut c, 10, "host match start", |c| {
+            screen(c) == "screen.match_hud" && state()["running"] == true
+        });
+
+        let boot_state = state();
+        let (pillar, floor) = crate::play::with_net(|n| {
+            let sim = n.sim().expect("host sim");
+            let (w, _) = sim.size();
+            let at =
+                |x: u16, y: u16| sim.cells()[usize::from(y) * usize::from(w) + usize::from(x)].mat;
+            (at(256, 200), at(110, 250))
+        })
+        .expect("host net");
+        assert_eq!(pillar, wood, "host sim missing custom wood pillar");
+        assert_eq!(floor, stone, "host sim missing custom stone floor");
+
+        // Play through 2 confirmed turns to verify lockstep hash agreement on custom map.
+        let mut planned = None;
+        until(&mut c, 120, "host 2 confirmed turn hashes", |c| {
+            play_turns(c, &mut planned);
+            state()["hashes"].as_u64().unwrap_or(0) >= 2 || has_modal(c, "modal.post_match")
+        });
+        (boot_state, state())
+    });
+
+    let guest_conns = conns.clone();
+    let guest = thread::spawn(move || {
+        let (mut c, _) = client(&guest_conns);
+        host_ready_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        join_room(&mut c, "Bob");
+        // Guest must receive the custom map blob and display its decoded title in Lobby!
+        until(
+            &mut c,
+            10,
+            "guest sees custom map name and acks blob",
+            |c| {
+                val(c, "select.lobby.map").as_deref() == Some("Custom Map 1")
+                    && c.shell.model.room().is_some_and(|r| {
+                        r.lobby
+                            .seats
+                            .get(1)
+                            .is_some_and(|s| s.level_ack == proto::LevelAck::Ok)
+                    })
+            },
+        );
+        guest_joined_tx.send(()).unwrap();
+        click(&mut c, "btn.lobby.toggle_ready");
+        until(&mut c, 10, "guest ready flag", |c| {
+            c.shell
+                .model
+                .room()
+                .and_then(|r| r.lobby.seats.get(1).map(|s| s.ready))
+                == Some(true)
+        });
+        guest_ready_tx.send(()).unwrap();
+
+        until(&mut c, 20, "guest match start", |c| {
+            screen(c) == "screen.match_hud" && state()["running"] == true
+        });
+        let boot_state = state();
+        let (pillar, floor) = crate::play::with_net(|n| {
+            let sim = n.sim().expect("guest sim");
+            let (w, _) = sim.size();
+            let at =
+                |x: u16, y: u16| sim.cells()[usize::from(y) * usize::from(w) + usize::from(x)].mat;
+            (at(256, 200), at(110, 250))
+        })
+        .expect("guest net");
+        assert_eq!(pillar, wood, "guest sim missing custom wood pillar");
+        assert_eq!(floor, stone, "guest sim missing custom stone floor");
+
+        let mut planned = None;
+        until(&mut c, 120, "guest 2 confirmed turn hashes", |c| {
+            play_turns(c, &mut planned);
+            state()["hashes"].as_u64().unwrap_or(0) >= 2 || has_modal(c, "modal.post_match")
+        });
+        (boot_state, state())
+    });
+
+    let h = host.join();
+    let g = guest.join();
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+    let ((h_boot, h_end), (g_boot, g_end)) = (h.expect("host thread"), g.expect("guest thread"));
+    assert_eq!(h_boot["level_title"], "Custom Map 1", "host boot: {h_boot}");
+    assert_eq!(
+        g_boot["level_title"], "Custom Map 1",
+        "guest boot: {g_boot}"
+    );
+    assert_eq!(h_boot["level_hash"], g_boot["level_hash"]);
+    assert_eq!(h_boot["state_hash"], g_boot["state_hash"]);
+    assert_eq!(h_end["hash"], g_end["hash"]);
+    assert!(h_end["hashes"].as_u64().unwrap_or(0) >= 2, "{h_end}");
+}

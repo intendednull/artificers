@@ -8,6 +8,9 @@ use crate::{CanvasOp, PaintedCell, Role, UiEffect, UiNode};
 
 const HISTORY: usize = 30;
 const BRUSH_MAX: u8 = 32;
+/// Vertical surface-snap search range (canvas px) when placing a Spawn Pedestal (`Q5-4`).
+const SPAWN_SNAP_DOWN: u16 = 24;
+const SPAWN_SNAP_UP: u16 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanvasTool {
@@ -265,8 +268,8 @@ impl UiModel {
 
     fn canvas_save(&mut self) -> Vec<UiEffect> {
         let c = &mut self.canvas;
-        let doc = c.pre_test.clone().unwrap_or_else(|| c.doc.clone());
-        let fails = doc.validate(&self.cat.hazards);
+        let mut doc = c.pre_test.clone().unwrap_or_else(|| c.doc.clone());
+        let fails = doc.validate_tables(&self.cat.tables);
         if let Some(first) = fails.first() {
             c.expanded = true;
             if let Some(id) = ids::ERR_CANVAS_RULE.named(first.rule) {
@@ -276,6 +279,9 @@ impl UiModel {
         }
         let slot = match c.saved_slot {
             Some(s) if s < self.maps.len() => {
+                if doc.name == "Untitled Map" {
+                    doc.name = self.maps[s].name.clone();
+                }
                 self.maps[s] = doc.clone();
                 s
             }
@@ -283,17 +289,21 @@ impl UiModel {
                 if self.maps.len() >= 8 {
                     self.maps.remove(0);
                 }
-                let mut d = doc.clone();
-                if d.name == "Untitled Map" {
-                    d.name = format!("Custom Map {}", self.maps.len() + 1);
+                if doc.name == "Untitled Map" {
+                    doc.name = format!("Custom Map {}", self.maps.len() + 1);
                 }
-                self.maps.push(d);
+                self.maps.push(doc.clone());
                 self.maps.len() - 1
             }
         };
+        c.doc.name = doc.name.clone();
+        if let Some(pre) = &mut c.pre_test {
+            pre.name = doc.name.clone();
+        }
         c.saved_slot = Some(slot);
         c.dirty = false;
         c.expanded = false;
+        self.preferred_map = Some(slot);
         vec![UiEffect::Storage(crate::StorageOp::Save {
             key: format!("{}{slot}", super::keys::MAP_PREFIX),
             bytes: doc.to_bytes(),
@@ -301,9 +311,14 @@ impl UiModel {
     }
 
     pub(super) fn canvas_import(&mut self, text: &str) -> bool {
-        let Some(doc) =
-            docs::parse_share_code(docs::LEVEL_CODE, text).and_then(|b| LevelDoc::from_bytes(&b))
-        else {
+        let doc = docs::parse_share_code(docs::LEVEL_CODE, text)
+            .and_then(|b| LevelDoc::from_bytes(&b))
+            .or_else(|| {
+                content::LevelData::from_share_code(text)
+                    .ok()
+                    .map(|l| LevelDoc::from_level_data(&l))
+            });
+        let Some(doc) = doc else {
             return false;
         };
         let c = &mut self.canvas;
@@ -343,6 +358,7 @@ impl UiModel {
                 if c.mirror && mirror(last.0) != last.0 {
                     targets.push((mirror(last.0), last.1));
                 }
+                let tables = &self.cat.tables;
                 for (x, y) in targets {
                     let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
                         continue;
@@ -359,8 +375,20 @@ impl UiModel {
                     {
                         c.doc.spawns.remove(i);
                         spawns_changed = true;
+                        continue;
+                    }
+                    // Smart vertical surface snap (Q5-4): snap clicks near a terrain surface onto
+                    // the top of safe footing rather than requiring a 1 px sweet spot.
+                    let snapped_y = snap_spawn_y(&c.doc, x, y, tables);
+                    if let Some(i) =
+                        c.doc.spawns.iter().position(|&(sx, sy)| {
+                            sx.abs_diff(x) <= 4 && sy.abs_diff(snapped_y) <= 4
+                        })
+                    {
+                        c.doc.spawns.remove(i);
+                        spawns_changed = true;
                     } else if c.doc.spawns.len() < 6 {
-                        c.doc.spawns.push((x, y));
+                        c.doc.spawns.push((x, snapped_y));
                         spawns_changed = true;
                     }
                 }
@@ -437,7 +465,7 @@ impl UiModel {
 
     pub(super) fn canvas_errors(&self, v: &mut View) {
         let doc = self.canvas.pre_test.as_ref().unwrap_or(&self.canvas.doc);
-        for f in doc.validate(&self.cat.hazards) {
+        for f in doc.validate_tables(&self.cat.tables) {
             if let Some(id) = ids::ERR_CANVAS_RULE.named(f.rule) {
                 v.error(id, &f.message);
             }
@@ -513,7 +541,7 @@ impl UiModel {
             UiNode::new(Role::Button, "Reset Blueprint").on(c.pre_test.is_some()),
         );
         let doc = c.pre_test.as_ref().unwrap_or(&c.doc);
-        let fails = doc.validate(&self.cat.hazards);
+        let fails = doc.validate_tables(&self.cat.tables);
         let status = if fails.is_empty() {
             "pass".to_owned()
         } else {
@@ -549,7 +577,7 @@ impl UiModel {
         let readout = c.readout.clone().unwrap_or_else(|| {
             format!(
                 "density {}% · spawns {}",
-                c.doc.density_pct(),
+                c.doc.density_pct_tables(&self.cat.tables),
                 c.doc.spawns.len()
             )
         });
@@ -628,9 +656,55 @@ fn stamp_shape(i: u8) -> Vec<(i32, i32, &'static str)> {
     }
 }
 
+/// Snaps a Spawn Pedestal click `(x, y)` vertically onto the nearest solid terrain surface
+/// (`Q5-4`): searches downward up to [`SPAWN_SNAP_DOWN`] px when clicked in air (stopping before
+/// entering solid terrain) and upward up to [`SPAWN_SNAP_UP`] px when clicked inside terrain.
+/// Prefers a surface with full 8 px safe footing and 16×22 headroom; falls back to the nearest
+/// safe surface column, or returns `y` unchanged when far from terrain (mid-air clicks).
+fn snap_spawn_y(doc: &LevelDoc, x: u16, y: u16, tables: &sim::Tables) -> u16 {
+    if doc.h < 2 {
+        return y;
+    }
+    let max_y = doc.h - 2;
+    if doc.get(x, y) == 0 {
+        // Clicked in air: scan downward through contiguous air up to SPAWN_SNAP_DOWN.
+        let end = y.saturating_add(SPAWN_SNAP_DOWN).min(max_y);
+        let mut fallback: Option<u16> = None;
+        for cy in y..=end {
+            if doc.get(x, cy) != 0 {
+                break;
+            }
+            if doc.has_safe_footing(x, cy, tables) && doc.has_clear_headroom(x, cy) {
+                return cy;
+            }
+            if fallback.is_none() && doc.is_safe_footing_cell(x, cy + 1, tables) {
+                fallback = Some(cy);
+            }
+        }
+        return fallback.unwrap_or(y);
+    }
+    // Clicked inside non-air terrain: scan upward up to SPAWN_SNAP_UP to emerge onto the surface.
+    let start = y.saturating_sub(SPAWN_SNAP_UP);
+    let mut fallback: Option<u16> = None;
+    for cy in (start..y).rev() {
+        if cy > max_y || doc.get(x, cy) != 0 {
+            continue;
+        }
+        if doc.has_safe_footing(x, cy, tables) && doc.has_clear_headroom(x, cy) {
+            return cy;
+        }
+        if fallback.is_none() && doc.is_safe_footing_cell(x, cy + 1, tables) {
+            fallback = Some(cy);
+        }
+    }
+    fallback.unwrap_or(y)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::line;
+    use super::{line, snap_spawn_y};
+    use crate::catalog::Catalog;
+    use crate::docs::LevelDoc;
 
     #[test]
     fn bresenham_endpoints() {
@@ -639,5 +713,45 @@ mod tests {
         assert_eq!(l.last(), Some(&(5, 2)));
         assert_eq!(l.len(), 6);
         assert_eq!(line((3, 3), (3, 3)), vec![(3, 3)]);
+    }
+
+    #[test]
+    fn spawn_pedestal_snaps_vertically_to_surface_and_preserves_midair() {
+        let cat = Catalog::stub();
+        let stone = cat.mat("Stone").unwrap().0;
+        let lava = cat.mat("Lava").unwrap().0;
+        let mut doc = LevelDoc::empty();
+        // Flat stone floor starting at y = 224.
+        for y in 224..doc.h {
+            for x in 0..doc.w {
+                doc.set(x, y, stone);
+            }
+        }
+        // Lava pit at x = 280..320 on top of floor.
+        for x in 280..320 {
+            doc.set(x, 224, lava);
+        }
+
+        // Exact surface click stays at y = 223.
+        assert_eq!(snap_spawn_y(&doc, 100, 223, &cat.tables), 223);
+        // 1 px, 10 px, and 24 px above floor all snap cleanly onto y = 223.
+        assert_eq!(snap_spawn_y(&doc, 100, 222, &cat.tables), 223);
+        assert_eq!(snap_spawn_y(&doc, 100, 213, &cat.tables), 223);
+        assert_eq!(snap_spawn_y(&doc, 100, 199, &cat.tables), 223);
+        // Clicking inside the stone floor (up to 20 px deep) emerges onto y = 223.
+        assert_eq!(snap_spawn_y(&doc, 100, 224, &cat.tables), 223);
+        assert_eq!(snap_spawn_y(&doc, 100, 235, &cat.tables), 223);
+        assert_eq!(snap_spawn_y(&doc, 100, 243, &cat.tables), 223);
+        // Clicking far in mid-air (> 24 px above floor) stays un-snapped so validator flags it.
+        assert_eq!(snap_spawn_y(&doc, 256, 10, &cat.tables), 10);
+        // Clicking above Lava does NOT snap onto hazardous footing.
+        assert_eq!(snap_spawn_y(&doc, 300, 215, &cat.tables), 215);
+
+        // Two snapped spawns pass full canonical validation.
+        doc.spawns
+            .push((100, snap_spawn_y(&doc, 100, 212, &cat.tables)));
+        doc.spawns
+            .push((411, snap_spawn_y(&doc, 411, 232, &cat.tables)));
+        assert_eq!(doc.validate_tables(&cat.tables), vec![]);
     }
 }
