@@ -487,10 +487,11 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Cast slot 3 (Powder Brush: 3-way Gunpowder brush + timed spark_bolt) across our deck and
-    // stay put so W1 catches Burning before the turn settles, then observe start-of-turn Burn
-    // ordering on round 2. (With Q4-5 BRUSH_START = 18 px, aiming 270° shoots below the thin wood deck.)
-    let ignite = r#"{"steps":[{"cast":{"slot":3,"aim_deg":15,"power":1.0,"retreat":"stay","allow_self_blast":true}}]}"#;
+    // Cast slot 3 (Powder Brush: 3-way Gunpowder brush + timed spark_bolt) upward at 60°/30% and
+    // stay put so W1 catches Burning on solid footing before the turn settles (without blasting
+    // straight through the wooden deck into the water basin below), then observe start-of-turn
+    // Burn ordering on round 2.
+    let ignite = r#"{"steps":[{"cast":{"slot":3,"aim_deg":60,"power":0.3,"retreat":"stay","allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", ignite]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
@@ -813,9 +814,9 @@ fn q4_3_preview_reports_airburst_at_apex() {
     ]);
     assert_eq!(code, 0, "{out}");
     // Volta slot 5 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
-    // aimed gently upward (8° power 50%) reaches apex in ~16 ticks well inside --ticks 120.
+    // aimed gently upward (8° power 35%) reaches apex in ~15 ticks well inside --ticks 120.
     let (code, pv) = sp(&[
-        "match", "preview", d, "--slot", "5", "--aim", "8", "--power", "0.5", "--ticks", "120",
+        "match", "preview", d, "--slot", "5", "--aim", "8", "--power", "0.35", "--ticks", "120",
     ]);
     assert_eq!(code, 0, "{pv}");
     assert!(
@@ -898,7 +899,7 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
 
 /// Q4-7: crater gunpowder secondaries (same-tick `by = Some(seat)` chain blasts) group into the
 /// turn's `N chain explosions` summary line alongside CA-ignited blasts rather than printing as
-/// separate ungrouped `explosion r6 at [...]` lines.
+/// separate ungrouped `explosion r10 at [...]` / `explosion r12 at [...]` lines.
 #[test]
 fn q4_7_crater_gunpowder_secondaries_group_consistently() {
     let dir = tmp("q4-7-chain");
@@ -927,7 +928,7 @@ fn q4_7_crater_gunpowder_secondaries_group_consistently() {
     let (code, out) = sp(&["match", "act", d, "--plan", lob]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("T3 explosion r14 at"),
+        out.contains("T3 explosion r25 at"),
         "expected primary mortar blast:\n{out}"
     );
     assert!(
@@ -935,7 +936,7 @@ fn q4_7_crater_gunpowder_secondaries_group_consistently() {
         "expected grouped chain explosions line:\n{out}"
     );
     assert!(
-        !out.contains("explosion r6 at ") && !out.contains("explosion r7 at "),
+        !out.contains("explosion r10 at ") && !out.contains("explosion r12 at "),
         "crater secondaries must not print as ungrouped explosion lines:\n{out}"
     );
     let _ = std::fs::remove_dir_all(&dir);

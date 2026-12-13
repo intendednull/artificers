@@ -310,8 +310,8 @@ fn ignis_brimstone_mortar_blasts_then_scatters_brimstone() {
         lab.run(1);
         brim = brim.max(lab.count("Brimstone"));
     }
-    // Heavy Mortar: crater 11 × 135 % = 14.
-    assert!(lab.explosions().contains(&14), "{:?}", lab.explosions());
+    // Heavy Mortar: crater 17 × 150 % = 25.
+    assert!(lab.explosions().contains(&25), "{:?}", lab.explosions());
     assert!(lab.spawned() >= 2, "bomb, then the on-impact flask");
     assert!(brim >= 80, "brimstone: {brim}");
 }
@@ -557,7 +557,7 @@ fn vial_volatile_gel_detonates_slime_with_flux() {
     lab.cast(3, 8_000, 70);
     lab.run(500);
     assert!(
-        lab.explosions().contains(&8),
+        lab.explosions().contains(&13),
         "slime + flux detonation: {:?}",
         lab.explosions()
     );
@@ -657,7 +657,7 @@ fn rune_mine_sticks_arms_and_detonates_on_approach() {
     let mx = u16::try_from(b[0].pos.x).expect("on grid");
     let target = lab.dummy(mx + 10);
     lab.run(5);
-    assert_eq!(lab.explosions(), vec![8]);
+    assert_eq!(lab.explosions(), vec![13]);
     assert!(lab.damage_to(target, DamageKind::Impact) >= 22);
     assert!(lab.sim.bodies().is_empty());
 }
@@ -1282,10 +1282,10 @@ fn ignis_ultimates_hellfire_deluge_and_powder_keg_barrage() {
         lab.run(1);
         lava = lava.max(lab.count("Lava"));
     }
-    // meteor radius 15 × 175% = 26.
+    // meteor radius 28 × 200% = 56.
     assert!(
-        lab.explosions().contains(&26),
-        "Hellfire Deluge crater radius 26: {:?}",
+        lab.explosions().contains(&56),
+        "Hellfire Deluge crater radius 56: {:?}",
         lab.explosions()
     );
     assert!(lava >= 150, "alchemical_deluge[Lava] released lava: {lava}");
@@ -1369,7 +1369,7 @@ fn vial_ultimates_acid_monsoon_and_hex_cataclysm() {
         lab.run(1);
         ooze = ooze.max(lab.count("HexOoze"));
     }
-    assert!(lab.explosions().contains(&26), "meteor crater 26");
+    assert!(lab.explosions().contains(&56), "meteor crater 56");
     assert!(ooze >= 150, "alchemical_deluge[HexOoze]: {ooze}");
 }
 

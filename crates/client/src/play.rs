@@ -372,6 +372,8 @@ pub struct Match {
     cursors: Vec<usize>,
     stats: Vec<RowStats>,
     pub over_sent: bool,
+    /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
+    leaving_concede: Option<SeatId>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -640,6 +642,49 @@ impl Net {
         if self.is_remote() {
             self.fill_spellbooks();
         }
+        self.sync_ownership();
+    }
+
+    /// Reconciles `Match` ownership (`m.local`, `m.bots`, `m.ctls`) with the session's live
+    /// `owned_seats()` and `owned_bots()` after mid-match `LobbyState` updates (e.g., Relay
+    /// admin/bot migration on Host forfeit or disconnect, Q5-1).
+    fn sync_ownership(&mut self) {
+        if self.m.is_none() {
+            return;
+        }
+        let local = self.session.owned_seats();
+        let owned_bots = if matches!(
+            self.session.state(),
+            SessionState::Ended | SessionState::Failed(_)
+        ) {
+            Vec::new()
+        } else {
+            self.session.owned_bots()
+        };
+        let Some(m) = &mut self.m else {
+            return;
+        };
+        m.local = local;
+        for (i, slot) in m.bots.iter_mut().enumerate() {
+            let seat = SeatId(i as u8); // ≤ MAX_SEATS
+            let kind = owned_bots
+                .iter()
+                .find_map(|&(s, k)| (s == seat).then_some(k))
+                .and_then(agent_bot_kind);
+            match kind {
+                Some(ak) => {
+                    if slot.is_none() {
+                        *slot = Some(Bot::new(ak, seat));
+                        if let Some(ctl) = m.ctls.get_mut(i) {
+                            *ctl = Controller::new(seat);
+                        }
+                    }
+                }
+                None => {
+                    *slot = None;
+                }
+            }
+        }
     }
 
     fn pump_until(&mut self, done: impl Fn(&Sess) -> bool) {
@@ -789,11 +834,8 @@ impl Net {
             .iter()
             .zip(&seats)
             .map(|(s, &id)| match s.kind {
-                SeatKind::Bot(BotKind::Easy) if local.contains(&id) => {
-                    Some(Bot::new(agent::BotKind::Easy, id))
-                }
-                SeatKind::Bot(BotKind::Tactical) if local.contains(&id) => {
-                    Some(Bot::new(agent::BotKind::Tactical, id))
+                SeatKind::Bot(k) if local.contains(&id) => {
+                    agent_bot_kind(k).map(|ak| Bot::new(ak, id))
                 }
                 _ => None,
             })
@@ -811,6 +853,7 @@ impl Net {
             cursors: vec![0; n],
             stats: vec![RowStats::default(); n],
             over_sent: false,
+            leaving_concede: None,
         });
         self.records.clear();
         self.generation += 1;
@@ -884,7 +927,7 @@ impl Net {
         if self.callout_ms == 0 {
             self.callout = None;
         }
-        if self.m.is_none() {
+        if self.m.is_none() || self.m.as_ref().is_some_and(|m| m.over_sent) {
             self.pump();
             return;
         }
@@ -1176,6 +1219,43 @@ impl Net {
                 .is_some_and(|l| l.desync().is_some())
     }
 
+    /// `true` when at least two distinct teams would still have living artificers after `seat`
+    /// concedes, so conceding `seat` will not finish the match for everyone else.
+    fn match_continues_after_concede(&self, seat: SeatId) -> bool {
+        let Some(sim) = self.sim() else {
+            return false;
+        };
+        let mut first_team: Option<sim::TeamId> = None;
+        for w in sim.artificers() {
+            if !w.alive {
+                continue;
+            }
+            if w.seat == Some(seat) || w.seat.is_some_and(|s| self.session.has_conceded(s)) {
+                continue;
+            }
+            match first_team {
+                None => first_team = Some(w.team),
+                Some(t) if t != w.team => return true,
+                Some(_) => {}
+            }
+        }
+        false
+    }
+
+    /// `true` once this client has conceded out of a continuing multi-player match and the room
+    /// has canonically logged the concede (or `concede_and_leave`'s bounded wait ended the
+    /// session). Never triggers for 2-team-remaining forfeits so they reach `finished() == true`.
+    fn should_leave_after_concede(&self) -> bool {
+        let Some(m) = &self.m else {
+            return false;
+        };
+        if m.leaving_concede.is_some() && *self.session.state() == SessionState::Ended {
+            return true;
+        }
+        self.local_human_seat()
+            .is_some_and(|s| self.session.has_conceded(s) && self.match_continues_after_concede(s))
+    }
+
     // --- The game bridge (tech §5.6): `window.__brimstroke_game`.
 
     /// The seat an agent would act for: the active seat if it is ours, else our first seat.
@@ -1278,6 +1358,14 @@ impl Net {
             "transport": format!("{:?}", self.session.badge()),
             "reconnects": self.reconnects,
         })
+    }
+}
+
+fn agent_bot_kind(k: BotKind) -> Option<agent::BotKind> {
+    match k {
+        BotKind::Easy => Some(agent::BotKind::Easy),
+        BotKind::Tactical => Some(agent::BotKind::Tactical),
+        BotKind::LlmHarness => None,
     }
 }
 
@@ -2140,7 +2228,14 @@ impl SimService for ClientSim {
                     .find(|s| m.kinds[usize::from(s.0)] == SeatKind::Human)
             });
             if let Some(s) = seat {
-                let _ = n.session.concede(s);
+                if n.match_continues_after_concede(s) {
+                    if let Some(m) = &mut n.m {
+                        m.leaving_concede = Some(s);
+                    }
+                    n.session.concede_and_leave(s);
+                } else {
+                    let _ = n.session.concede(s);
+                }
                 n.pump();
                 n.pump();
             }
@@ -2182,11 +2277,31 @@ impl SimService for ClientSim {
             if let Some(f) = n.facts(&h) {
                 out.push(UiAction::HudFacts(Box::new(f)));
             }
-            if n.finished() && n.m.as_ref().is_some_and(|m| !m.over_sent) {
+            let not_sent = n.m.as_ref().is_some_and(|m| !m.over_sent);
+            if not_sent && n.finished() {
                 if let Some(p) = n.post_match() {
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
                 // The rematch screen's lobby, before any click can reach the finished room.
+                if let Some(l) = n.lobby_for_model() {
+                    out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
+                }
+                if let Some(m) = &mut n.m {
+                    m.over_sent = true;
+                }
+                crate::seat_storage::clear();
+            } else if not_sent && n.should_leave_after_concede() {
+                // Continuing multi-player match (3+/4-player): leave cleanly once the room
+                // canonically echoed our concede (or `concede_and_leave`'s bounded timeout
+                // elapsed), opening `modal.post_match` immediately instead of hanging 10 s on
+                // `Pending::Concede` (Q5-1).
+                n.session.leave();
+                if let Some(mut p) = n.post_match() {
+                    if p.outcome.is_none() {
+                        p.highlight = Some("Forfeited — match continues without you".into());
+                    }
+                    out.push(UiAction::MatchOver(Box::new(p)));
+                }
                 if let Some(l) = n.lobby_for_model() {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
@@ -2640,5 +2755,312 @@ mod tests {
             toast.label.contains("host left"),
             "unexpected toast: {toast:?}"
         );
+    }
+
+    fn connect_relay_peer(host: &mut RoomHost<Loopback>, room: &str, name: &str) -> Net {
+        let (peer_end, host_end) = Loopback::pair();
+        assert!(host.accept(host_end).is_some());
+        Net::new(
+            Link::Remote,
+            room,
+            name,
+            TransportKind::Relay,
+            once_transport(AnyTransport(Box::new(peer_end))),
+        )
+    }
+
+    fn pump_relay(host: &mut RoomHost<Loopback>, peers: &mut [&mut Net], rounds: usize) {
+        for _ in 0..rounds {
+            host.pump(wall_ms());
+            for p in peers.iter_mut() {
+                p.pump();
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_bot_ownership_sync_creates_and_clears_bots_on_migration() {
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("Q5SYNC".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut host = connect_relay_peer(&mut room_host, "Q5SYNC", "Morgana");
+        let mut guest = connect_relay_peer(&mut room_host, "Q5SYNC", "Hecate");
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        host.session.set_level(blob).unwrap();
+        let mut cfg = host.session.lobby().unwrap().config.clone();
+        cfg.mode = MatchMode::FreeForAll;
+        host.session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+        host.session
+            .lobby_op(LobbyOp::AddBot(BotKind::Easy))
+            .unwrap();
+        host.session
+            .lobby_op(LobbyOp::AddBot(BotKind::Tactical))
+            .unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+
+        assert!(host.session.lockstep().is_some());
+        assert!(guest.session.lockstep().is_some());
+        host.begin_match();
+        guest.begin_match();
+
+        // Initially Host owns seats 0, 2, 3 and drives both bots; Guest owns only seat 1.
+        {
+            let hm = host.m.as_ref().unwrap();
+            assert_eq!(hm.local, vec![SeatId(0), SeatId(2), SeatId(3)]);
+            assert!(hm.bots[0].is_none() && hm.bots[1].is_none());
+            assert!(hm.bots[2].is_some() && hm.bots[3].is_some());
+        }
+        {
+            let gm = guest.m.as_mut().unwrap();
+            assert_eq!(gm.local, vec![SeatId(1)]);
+            assert!(gm.bots.iter().all(Option::is_none));
+            // Pre-populate seat 2's controller with a stale EndTurn plan to confirm
+            // `sync_ownership()` resets `m.ctls[2]` on lazy bot construction.
+            let sim = guest.session.lockstep().unwrap().sim().clone();
+            gm.ctls[2].set_plan(
+                &sim,
+                &TurnPlan {
+                    steps: vec![agent::Step::EndTurn],
+                },
+            );
+        }
+
+        // Host concedes while still connected; room immediately migrates admin + bots to Guest
+        // and broadcasts `LobbyState`. Verify live `sync_ownership()` clears Host's bots and
+        // updates Host's `m.local` before Host closes its socket.
+        host.session.concede(SeatId(0)).unwrap();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+
+        assert!(host.session.has_conceded(SeatId(0)));
+        assert!(!host.session.is_admin());
+        assert_eq!(host.m.as_ref().unwrap().local, vec![SeatId(0)]);
+        assert!(
+            host.m.as_ref().unwrap().bots.iter().all(Option::is_none),
+            "host still holds bots after live admin migration"
+        );
+        host.session.leave();
+        host.pump();
+        assert_eq!(host.session.state(), &SessionState::Ended);
+
+        // Guest dynamically synced `m.local`, lazily constructed both bots, and reset controllers.
+        assert!(guest.session.is_admin());
+        {
+            let gm = guest.m.as_ref().unwrap();
+            assert_eq!(gm.local, vec![SeatId(1), SeatId(2), SeatId(3)]);
+            assert!(gm.bots[0].is_none() && gm.bots[1].is_none());
+            assert!(gm.bots[2].is_some(), "Easy Bot must be instantiated");
+            assert!(gm.bots[3].is_some(), "Tactical Bot must be instantiated");
+            assert!(
+                gm.ctls[2].reports().is_empty(),
+                "inherited bot controller must be freshly reset"
+            );
+        }
+
+        // Drive Guest's match forward (passing Guest's own turns) and verify an inherited bot
+        // actually casts a real spell rather than collapsing into a 1-tick EndTurn no-op.
+        let mut bot_cast = false;
+        let mut human = HumanFrame::default();
+        for _ in 0..3_000 {
+            room_host.pump(wall_ms());
+            if guest.human_turn()
+                && guest
+                    .sim()
+                    .is_some_and(|s| s.turn().phase == TurnPhase::Action)
+            {
+                human.end_turn = true;
+            }
+            guest.step(16, &mut human);
+            let artificers = guest.sim().map(|s| s.artificers()).unwrap_or_default();
+            for (_, evs) in guest.records.drain(..) {
+                for ev in evs {
+                    if let SimEvent::Cast { artificer, .. } = ev
+                        && artificers.iter().any(|w| {
+                            w.id == artificer && matches!(w.seat, Some(SeatId(2) | SeatId(3)))
+                        })
+                    {
+                        bot_cast = true;
+                    }
+                }
+            }
+            if bot_cast {
+                break;
+            }
+        }
+        assert!(
+            bot_cast,
+            "inherited bot never cast a spell post-migration: {}",
+            guest.state_json()
+        );
+    }
+
+    #[test]
+    fn multiplayer_forfeit_leaves_promptly_while_duel_forfeit_finishes_normally() {
+        // Part A: 4-player Relay FFA (Host + Guest + Easy Bot + Tactical Bot).
+        // Host forfeits via the real UI flow and leaves promptly (< 500 ms, never hanging 10 s).
+        let mut c = Core::with_mode(Mode::Real);
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("Q5FORF".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let host_net = connect_relay_peer(&mut room_host, "Q5FORF", "Morgana");
+        let mut guest_net = connect_relay_peer(&mut room_host, "Q5FORF", "Hecate");
+
+        NET.with(|n| *n.borrow_mut() = Some(host_net));
+        c.shell.rooms.local = true;
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Joining {
+                create: Some(MatchMode::FreeForAll),
+            },
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+
+        for _ in 0..32 {
+            room_host.pump(wall_ms());
+            c.tick(16);
+            guest_net.pump();
+            if screen(&c) == "screen.lobby_room"
+                && guest_net.session.lobby().is_some_and(|l| l.level.is_some())
+            {
+                break;
+            }
+        }
+        assert_eq!(screen(&c), "screen.lobby_room");
+
+        // Add Easy + Tactical bots, ready both humans, and start the match.
+        with_net(|n| {
+            n.session.lobby_op(LobbyOp::AddBot(BotKind::Easy)).unwrap();
+            n.session
+                .lobby_op(LobbyOp::AddBot(BotKind::Tactical))
+                .unwrap();
+        });
+        for _ in 0..32 {
+            room_host.pump(wall_ms());
+            c.tick(16);
+            guest_net.pump();
+        }
+        click(&mut c, "btn.lobby.toggle_ready");
+        guest_net.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        for _ in 0..16 {
+            room_host.pump(wall_ms());
+            c.tick(16);
+            guest_net.pump();
+        }
+        click(&mut c, "btn.lobby.start_match");
+        for _ in 0..32 {
+            room_host.pump(wall_ms());
+            c.tick(16);
+            guest_net.pump();
+            if screen(&c) == "screen.match_hud" && guest_net.session.lockstep().is_some() {
+                break;
+            }
+        }
+        assert_eq!(screen(&c), "screen.match_hud");
+        guest_net.begin_match();
+
+        // Host forfeits via Pause -> Forfeit -> Confirm.
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        assert_eq!(c.shell.model.pending(), Some(ui::model::Pending::Concede));
+
+        // Must resolve within 25 frames (400 ms), nowhere near PENDING_TIMEOUT_MS (10_000 ms).
+        let mut waited_ms = 0u32;
+        for _ in 0..25 {
+            room_host.pump(wall_ms());
+            c.tick(16);
+            guest_net.pump();
+            waited_ms += 16;
+            if modals(&c).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        assert!(
+            modals(&c).iter().any(|m| m == "modal.post_match"),
+            "multi-player forfeit hung without modal.post_match after {waited_ms} ms: modals={:?} pending={:?}",
+            modals(&c),
+            c.shell.model.pending()
+        );
+        assert!(
+            waited_ms < 500,
+            "multi-player forfeit took {waited_ms} ms (expected < 500 ms)"
+        );
+        assert_eq!(c.shell.model.pending(), None);
+        assert_eq!(
+            with_net(|n| n.session.state().clone()),
+            Some(SessionState::Ended)
+        );
+        let hl = c
+            .shell
+            .snapshot()
+            .nodes
+            .get(&QaId::parse("badge.post.highlight").unwrap())
+            .map(|n| n.label.clone());
+        assert!(
+            hl.as_deref().is_some_and(|s| s.contains("Forfeited")),
+            "unexpected post-match highlight: {hl:?}"
+        );
+        // Guest immediately inherited admin + both bots.
+        assert!(guest_net.session.is_admin());
+        assert!(guest_net.m.as_ref().unwrap().bots[2].is_some());
+        assert!(guest_net.m.as_ref().unwrap().bots[3].is_some());
+
+        // Returning to main menu leaves zero UI leaks.
+        click(&mut c, "btn.post.main_menu");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.title");
+        assert!(
+            c.shell.model.leaks().is_empty(),
+            "leaks after forfeit return: {:?}",
+            c.shell.model.leaks()
+        );
+
+        // Part B: 2-player duel forfeit still finishes normally with opponent's win outcome.
+        let mut c2 = Core::with_mode(Mode::Real);
+        quick_duel(&mut c2, 0);
+        click(&mut c2, "btn.hud.pause");
+        click(&mut c2, "btn.pause.forfeit");
+        click(&mut c2, "btn.forfeit.confirm");
+        for _ in 0..200 {
+            c2.tick(16);
+            if modals(&c2).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        assert!(
+            modals(&c2).iter().any(|m| m == "modal.post_match"),
+            "2-player forfeit did not reach modal.post_match: {:?}",
+            modals(&c2)
+        );
+        assert_eq!(
+            state()["outcome"],
+            json!({"win": 1}),
+            "2-player forfeit must still record opponent's win outcome: {}",
+            state()
+        );
+        assert!(
+            val(&c2, "readout.post.winner")
+                .as_deref()
+                .is_some_and(|w| w.contains("Last Artificer Standing")),
+            "unexpected 2-player winner readout: {:?}",
+            val(&c2, "readout.post.winner")
+        );
+        click(&mut c2, "btn.post.main_menu");
+        c2.tick(16);
+        assert_eq!(screen(&c2), "screen.title");
     }
 }

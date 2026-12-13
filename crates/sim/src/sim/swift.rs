@@ -16,7 +16,7 @@ use crate::{
 // TUNE(neon) throughout.
 /// Gust Wave: cone half-angle as a cosine in Q14 (30°) and knockback at the caster, Fx/tick.
 const GUST_COS: i32 = 14_189;
-const GUST_IMPULSE: i32 = 5 * 256;
+const GUST_IMPULSE: i32 = 9 * 256;
 /// Gust Wave cell budgets: flames fanned, liquid cells pushed (per cast).
 const GUST_FANS: u32 = 200;
 const GUST_PUSHES: u32 = 600;
@@ -202,7 +202,7 @@ impl Sim {
                 let m = push(d);
                 let w = &mut self.state.artificers[i];
                 w.vx = clamp_speed(w.vx + m * dir.0 / Q14);
-                w.vy = clamp_speed(w.vy + m * dir.1 / Q14 - m / 4);
+                w.vy = clamp_speed(w.vy + m * dir.1 / Q14 - m / 3);
                 w.grounded = false;
                 w.reel = 0;
             }

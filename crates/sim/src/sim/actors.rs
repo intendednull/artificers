@@ -64,8 +64,8 @@ pub(super) const SIDE_EDGES_RING_OUT: bool = false;
 const SEALED_CHECK_TICKS: u32 = 15;
 /// Bodies alive at once (tech §3.4, INV-8).
 pub(super) const MAX_BODIES: usize = 256;
-/// Explosions reach this far beyond their crater radius (half a artificer's height).
-const BLAST_REACH: i32 = 8;
+/// Explosions reach this far beyond their crater radius (Juice-2: 8 → 12 px shockwave envelope).
+const BLAST_REACH: i32 = 12;
 /// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).
 const REEL_SPEED: Fx = 6 * 256;
 /// The reel ends this close to the anchor, in pixels.
@@ -200,6 +200,32 @@ impl Sim {
             .is_some_and(|m| matches!(self.info(m).phase, Phase::Solid | Phase::Powder))
     }
 
+    /// Solids always block artificers; powders block only when settled on a solid or deep pile
+    /// (never loose/falling embers, ash, or sand raining through the air, Q4-8 / Juice-2).
+    fn artificer_blocks(&self, x: i32, y: i32) -> bool {
+        let Some(m) = self.cell_mat(x, y) else {
+            return false;
+        };
+        match self.info(m).phase {
+            Phase::Solid => true,
+            Phase::Powder => {
+                let mut depth = 0;
+                for k in 1..=8 {
+                    match self.cell_mat(x, y + k) {
+                        Some(below) => match self.info(below).phase {
+                            Phase::Solid => return true,
+                            Phase::Powder => depth += 1,
+                            _ => return false,
+                        },
+                        None => return false,
+                    }
+                }
+                depth >= 8
+            }
+            _ => false,
+        }
+    }
+
     /// The hitbox at top-left `(px, py)` overlaps no blocking cell and stays inside the map's
     /// bounds for artificers: below the top edge, and between the side edges unless
     /// [`SIDE_EDGES_RING_OUT`]. Below the bottom edge is open (the abyss).
@@ -207,7 +233,7 @@ impl Sim {
         if py < 0 || (!SIDE_EDGES_RING_OUT && (px < 0 || px + W > i32::from(self.state.w))) {
             return false;
         }
-        (py..py + H).all(|y| (px..px + W).all(|x| !self.blocks(x, y)))
+        (py..py + H).all(|y| (px..px + W).all(|x| !self.artificer_blocks(x, y)))
     }
 
     /// The hitbox at top-left `(px, py)` overlaps a `Solid`-phase cell (INV-6).
@@ -331,7 +357,7 @@ impl Sim {
         let y = py + H;
         core::iter::once(px + W / 2)
             .chain(px..px + W)
-            .find(|&x| self.blocks(x, y))
+            .find(|&x| self.artificer_blocks(x, y))
             .and_then(|x| self.cell_mat(x, y))
     }
 
@@ -630,19 +656,32 @@ impl Sim {
         };
         let imp_pct = i64::from(impulse_pct);
         let reach = i32::from(super::ca::scaled_radius(b.radius, crater_pct)) + BLAST_REACH;
+        let reach64 = i64::from(reach);
+        let max_mag = i64::from(MAX_SPEED) * 4;
         let (x, y) = (i32::from(x), i32::from(y));
         let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32| -> Option<i32> {
-            let d = i32::try_from(isqrt((dx * dx + dy * dy) as u64)).unwrap_or(i32::MAX);
+            let d2 = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);
+            if d2 >= reach64 * reach64 {
+                return None;
+            }
+            let d = i32::try_from(isqrt(d2 as u64)).unwrap_or(i32::MAX);
             if d >= reach {
                 return None;
             }
             let fall = reach - d;
-            let mag = i64::from(b.impulse) * imp_pct / 100 * i64::from(fall) / i64::from(reach);
+            // Plumper shockwave knockback falloff (100% at centre down to 25% at edge of reach)
+            // so glancing blasts still pop artificers and bodies dramatically.
+            let imp_weight = i64::from(fall) * 3 + reach64;
+            let mag = (i64::from(b.impulse).saturating_mul(imp_pct) / 100)
+                .saturating_mul(imp_weight)
+                / (reach64 * 4);
+            let mag = mag.min(max_mag);
             let (ux, uy) = if d == 0 { (0, -1) } else { (dx, dy) };
             let dd = i64::from(d.max(1));
             let dvx = mag * i64::from(ux) / dd;
-            // A little extra lift, so blasts launch rather than skid.
-            let dvy = mag * i64::from(uy) / dd - mag / 3;
+            // Strong upward launch bias (Juice-2: 60% vs 33%) so blasts loft artificers in
+            // dramatic Worms-style arcs across the arena rather than skidding along the floor.
+            let dvy = mag * i64::from(uy) / dd - mag * 60 / 100;
             *vx = clamp_speed(
                 (i64::from(*vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
             );

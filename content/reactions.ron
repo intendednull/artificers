@@ -26,23 +26,23 @@
   Reaction(a: Mat(Fire),  b: Mat(Snow),  p: 0.50, a_becomes: Air, b_becomes: Water, sfx: quench),
 
   // ------------------------------------------------------------ Ignition: fuel side
-  Reaction(a: Mat(Wood),         b: Tag(Igniter), p: 0.07, a_flag: Set(BURNING), sfx: fire),   // C4: 0.03 → 0.07
-  Reaction(a: Mat(Oil),          b: Tag(Igniter), p: 0.25, a_flag: Set(BURNING), sfx: fire),
-  Reaction(a: Mat(BouncyShroom), b: Tag(Igniter), p: 0.01, a_flag: Set(BURNING), sfx: fire),   // "under sustained heat"
-  Reaction(a: Mat(Brimstone),    b: Tag(Igniter), p: 0.25, a_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Wood),         b: Tag(Igniter), p: 0.12, a_flag: Set(BURNING), sfx: fire),   // Juice-2: 0.07 → 0.12
+  Reaction(a: Mat(Oil),          b: Tag(Igniter), p: 0.45, a_flag: Set(BURNING), sfx: fire),   // Juice-2: 0.25 → 0.45
+  Reaction(a: Mat(BouncyShroom), b: Tag(Igniter), p: 0.02, a_flag: Set(BURNING), sfx: fire),   // "under sustained heat"
+  Reaction(a: Mat(Brimstone),    b: Tag(Igniter), p: 0.45, a_flag: Set(BURNING), sfx: fire),   // Juice-2: 0.25 → 0.45
 
   // ------------------------------------------------------------ Ignition: igniter side
   // Through the BURNING stand-in this is also how fire runs along a beam.
-  Reaction(a: Mat(Fire),  b: Mat(Wood),         p: 0.45, b_flag: Set(BURNING), sfx: fire),     // C4: 0.30 → 0.45
-  Reaction(a: Mat(Ember), b: Mat(Wood),         p: 0.22, b_flag: Set(BURNING), sfx: fire),     // C4: 0.10 → 0.22
-  Reaction(a: Mat(Lava),  b: Mat(Wood),         p: 0.20, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Fire),  b: Mat(Wood),         p: 0.65, b_flag: Set(BURNING), sfx: fire),     // Juice-2: 0.45 → 0.65
+  Reaction(a: Mat(Ember), b: Mat(Wood),         p: 0.38, b_flag: Set(BURNING), sfx: fire),     // Juice-2: 0.22 → 0.38
+  Reaction(a: Mat(Lava),  b: Mat(Wood),         p: 0.35, b_flag: Set(BURNING), sfx: fire),     // Juice-2: 0.20 → 0.35
   Reaction(a: Mat(Fire),  b: Mat(Oil),          p: 1.00, b_flag: Set(BURNING), sfx: fire),
-  Reaction(a: Mat(Ember), b: Mat(Oil),          p: 0.50, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Ember), b: Mat(Oil),          p: 0.80, b_flag: Set(BURNING), sfx: fire),     // Juice-2: 0.50 → 0.80
   Reaction(a: Mat(Lava),  b: Mat(Oil),          p: 1.00, b_flag: Set(BURNING), sfx: fire),
-  Reaction(a: Mat(Fire),  b: Mat(BouncyShroom), p: 0.05, b_flag: Set(BURNING), sfx: fire),
-  Reaction(a: Mat(Fire),  b: Mat(Brimstone),    p: 0.75, b_flag: Set(BURNING), sfx: fire),     // C4: 0.50 → 0.75
-  Reaction(a: Mat(Ember), b: Mat(Brimstone),    p: 0.40, b_flag: Set(BURNING), sfx: fire),     // C4
-  Reaction(a: Mat(Lava),  b: Mat(Brimstone),    p: 0.50, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Fire),  b: Mat(BouncyShroom), p: 0.08, b_flag: Set(BURNING), sfx: fire),
+  Reaction(a: Mat(Fire),  b: Mat(Brimstone),    p: 0.90, b_flag: Set(BURNING), sfx: fire),     // Juice-2: 0.75 → 0.90
+  Reaction(a: Mat(Ember), b: Mat(Brimstone),    p: 0.70, b_flag: Set(BURNING), sfx: fire),     // Juice-2: 0.40 → 0.70
+  Reaction(a: Mat(Lava),  b: Mat(Brimstone),    p: 0.80, b_flag: Set(BURNING), sfx: fire),     // Juice-2: 0.50 → 0.80
 
   // ------------------------------------------------------------ Melting
   Reaction(a: Mat(Ice),   b: Mat(Fire),  p: 0.08, a_becomes: Water, sfx: quench),
@@ -75,6 +75,6 @@
   // ------------------------------------------------------------ Other Phase 2 materials the Phase 1 books bind
   Reaction(a: Mat(Slime),     b: Mat(ArcaneFlux),  p: 1.00, a_becomes: Air, effect: Explode("slime_flux"), sfx: slime_flux),
   Reaction(a: Mat(Slime),     b: Mat(Electricity), p: 1.00, a_becomes: Air, effect: Explode("slime_flux"), sfx: slime_flux),
-  Reaction(a: Mat(Brimstone), b: Mat(Water),       p: 0.10, spawn: [(Steam, Above, 0.50), (ToxicGas, Above, 0.25)], sfx: quench),  // C4: "hisses violently" + ToxicGas
+  Reaction(a: Mat(Brimstone), b: Mat(Water),       p: 0.18, spawn: [(Steam, Above, 0.50), (ToxicGas, Above, 0.35)], sfx: quench),  // Juice-2: "hisses violently" + denser ToxicGas
   Reaction(a: Mat(Sand),      b: Mat(Lava),        p: 0.02, a_becomes: Crystal),                         // "Glassblower"
 ]

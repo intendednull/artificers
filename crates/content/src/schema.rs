@@ -408,6 +408,15 @@ pub enum Behaviour {
     Homing {
         radius: u16,
     },
+    PhaseStep {
+        distance: u16,
+    },
+    Boomerang,
+    ShedEcho,
+    Vortex {
+        radius: u16,
+        strength: u16,
+    },
 }
 
 /// One swift utility (CD §3.3 D). Its verb is a closed kind in code.

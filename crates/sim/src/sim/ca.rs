@@ -911,10 +911,12 @@ impl Sim {
 
     /// Carves a crater: solids and powders within the radius whose hardness is at most the blast's
     /// power (and below 255) are destroyed; liquids stay in place and flammable ones are set
-    /// `BURNING`. Explosive cells flash into [`crate::FlagRules::burning_as`] and one in four
-    /// enqueues [`crate::FlagRules::chain_blast`] at full size inheriting `by`. In the outer halo
-    /// (`radius < d <= radius + 2`), burnable cells ignite with `ignite_pct`% chance and `Air`
-    /// cells spawn `halo_spawn` (`1 / one_in`). Each decision reads its own bits of `rr`.
+    /// `BURNING`. Explosive cells flash into [`crate::FlagRules::burning_as`] and one in three
+    /// enqueues [`crate::FlagRules::chain_blast`] at full size inheriting `by`; fuel-air gases
+    /// with a `FlashFill` rule against `burning_as` sympathetically flash into flame and enqueue
+    /// their flash blast. In the outer halo (`radius < d <= radius + halo_pad`, 3–4 px), burnable
+    /// cells ignite, explosive/flash-gas cells sympathetically detonate with `ignite_pct`% chance,
+    /// and `Air` cells spawn `halo_spawn` (`1 / one_in`). Each decision reads its own bits of `rr`.
     #[allow(clippy::too_many_arguments)]
     fn explode(
         &mut self,
@@ -934,8 +936,24 @@ impl Sim {
         let rad = i32::from(radius);
         let (r2, inner) = (rad * rad, (rad - 1) * (rad - 1));
         let has_halo = b.ignite_pct > 0 || b.halo_spawn.is_some_and(|(_, one_in)| one_in >= 1);
-        let outer = if has_halo { rad + 2 } else { rad };
+        let halo_pad = if rad >= 20 {
+            8
+        } else if rad >= 12 {
+            6
+        } else {
+            4
+        };
+        let outer = if has_halo { rad + halo_pad } else { rad };
         let halo_r2 = outer * outer;
+        let flash_blast = |m: MatId| -> Option<u8> {
+            if m == MatId::AIR || t.flags.burning_as == MatId::AIR {
+                return None;
+            }
+            match t.reactions.get(m, t.flags.burning_as)?.effect {
+                Some(ReactionEffect::FlashFill { blast }) => Some(blast),
+                _ => None,
+            }
+        };
         let key = mix64(
             tick_key(self.state.seed, self.state.tick, SALT_BLAST)
                 ^ (u64::from(x) << 16 | u64::from(y)),
@@ -974,7 +992,7 @@ impl Sim {
                     }
                     let rr = cell_rng(key, xx, yy);
                     let mat = if info.explosive {
-                        if ((rr >> 10) & 3) == 0
+                        if (rr >> 10).is_multiple_of(3)
                             && let Some(chain) = t.flags.chain_blast
                         {
                             self.enqueue(Effect::Explode {
@@ -987,7 +1005,21 @@ impl Sim {
                             });
                         }
                         t.flags.burning_as
-                    } else if rr.is_multiple_of(8) {
+                    } else if info.phase == Phase::Gas
+                        && let Some(fb) = flash_blast(c.mat)
+                    {
+                        if (rr >> 16).is_multiple_of(12) {
+                            self.enqueue(Effect::Explode {
+                                x: xx,
+                                y: yy,
+                                blast: fb,
+                                impulse_pct: 100,
+                                crater_pct: 100,
+                                by,
+                            });
+                        }
+                        t.flags.burning_as
+                    } else if rr.is_multiple_of(4) {
                         t.flags.burning_as
                     } else if d2 > inner && (rr >> 8) & 1 == 0 {
                         b.debris.unwrap_or(MatId::AIR)
@@ -1007,12 +1039,43 @@ impl Sim {
                             self.put(xx, yy, fresh);
                         }
                     } else if b.ignite_pct > 0
-                        && info.burn.is_some()
                         && ((rr >> 32) & 0xFFFF) * 100 < u64::from(b.ignite_pct) * 65_536
                     {
-                        let mut c = c;
-                        self.apply_flag(t, &mut c, FlagOp::Set(CellFlags::BURNING), rr);
-                        self.put(xx, yy, c);
+                        if info.explosive {
+                            if ((rr >> 10) & 1) == 0
+                                && let Some(chain) = t.flags.chain_blast
+                            {
+                                self.enqueue(Effect::Explode {
+                                    x: xx,
+                                    y: yy,
+                                    blast: chain,
+                                    impulse_pct: 100,
+                                    crater_pct: 100,
+                                    by,
+                                });
+                            }
+                            let fresh = self.new_cell(t.flags.burning_as, rr);
+                            self.put(xx, yy, fresh);
+                        } else if info.phase == Phase::Gas
+                            && let Some(fb) = flash_blast(c.mat)
+                        {
+                            if (rr >> 16).is_multiple_of(10) {
+                                self.enqueue(Effect::Explode {
+                                    x: xx,
+                                    y: yy,
+                                    blast: fb,
+                                    impulse_pct: 100,
+                                    crater_pct: 100,
+                                    by,
+                                });
+                            }
+                            let fresh = self.new_cell(t.flags.burning_as, rr);
+                            self.put(xx, yy, fresh);
+                        } else if info.burn.is_some() {
+                            let mut c = c;
+                            self.apply_flag(t, &mut c, FlagOp::Set(CellFlags::BURNING), rr);
+                            self.put(xx, yy, c);
+                        }
                     }
                 }
             }
