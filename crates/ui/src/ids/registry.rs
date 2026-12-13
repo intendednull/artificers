@@ -195,6 +195,8 @@ pub const SELECT_SETTINGS_COLORBLIND: FixedId = FixedId("select.settings.colorbl
 pub const SLIDER_SETTINGS_OUTLINE_WIDTH: FixedId = FixedId("slider.settings.outline_width");
 pub const TOGGLE_SETTINGS_REDUCED_FLASH: FixedId = FixedId("toggle.settings.reduced_flash");
 pub const TAB_SETTINGS_CONTROLS: FixedId = FixedId("tab.settings.controls");
+pub const BTN_CONTROLS_RESET_DEFAULTS: FixedId = FixedId("btn.controls.reset_defaults");
+pub const ERR_CONTROLS_CONFLICT: FixedId = FixedId("err.controls.conflict");
 pub const READOUT_SETTINGS_CREDITS: FixedId = FixedId("readout.settings.credits");
 pub const BTN_SETTINGS_CLOSE: FixedId = FixedId("btn.settings.close");
 pub const READOUT_POST_WINNER: FixedId = FixedId("readout.post.winner");
@@ -379,6 +381,18 @@ pub const HUD_ARTIFICER_DANGER: FamilyId = FamilyId {
     prefix: "hud.artificer",
     suffix: "danger",
     family: Family::Indexed(0, 6),
+};
+/// Primary keybind capture button (`btn.controls.bind.<action>.0`, seats-and-keys-spec §2.4).
+pub const BTN_CONTROLS_BIND_0: FamilyId = FamilyId {
+    prefix: "btn.controls.bind",
+    suffix: "0",
+    family: Family::Named(crate::keys::REBINDABLE_ACTION_IDS),
+};
+/// Secondary keybind capture button (`btn.controls.bind.<action>.1`, seats-and-keys-spec §2.4).
+pub const BTN_CONTROLS_BIND_1: FamilyId = FamilyId {
+    prefix: "btn.controls.bind",
+    suffix: "1",
+    family: Family::Named(crate::keys::REBINDABLE_ACTION_IDS),
 };
 
 /// Every fixed id, for coverage (UI-2) and lookup.
@@ -574,6 +588,8 @@ pub const FIXED: &[FixedId] = &[
     SLIDER_SETTINGS_OUTLINE_WIDTH,
     TOGGLE_SETTINGS_REDUCED_FLASH,
     TAB_SETTINGS_CONTROLS,
+    BTN_CONTROLS_RESET_DEFAULTS,
+    ERR_CONTROLS_CONFLICT,
     READOUT_SETTINGS_CREDITS,
     BTN_SETTINGS_CLOSE,
     READOUT_POST_WINNER,
@@ -626,13 +642,16 @@ pub const FAMILIES: &[FamilyId] = &[
     HUD_ARTIFICER_HP,
     HUD_ARTIFICER_STAIN,
     HUD_ARTIFICER_DANGER,
+    BTN_CONTROLS_BIND_0,
+    BTN_CONTROLS_BIND_1,
 ];
 
 /// Layout scope of a registered QA id (mobile spec §7.1):
-/// - `CompactTouch`: touch HUD holds/buttons and the Play-First editor gate panel.
+/// - `CompactTouch`: touch HUD holds/buttons, the Play-First editor gate panel, and touch controls toggle.
 /// - `Desktop`: interior controls of World Canvas and Pixel Wardrobe (both screens and their
-///   exit/back buttons remain `Both` because the editor gate uses them).
-/// - `Both`: everything else, including Spellcraft.
+///   exit/back buttons remain `Both` because the editor gate uses them), and keyboard/mouse
+///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable).
+/// - `Both`: everything else, including Spellcraft and `tab.settings.controls`.
 pub fn scope(id: &str) -> crate::Scope {
     if matches!(
         id,
@@ -648,6 +667,8 @@ pub fn scope(id: &str) -> crate::Scope {
     }
     if (id.contains(".canvas.") && id != "btn.canvas.exit")
         || (id.contains(".wardrobe.") && id != "btn.wardrobe.save_back")
+        || id.starts_with("btn.controls.")
+        || id == "err.controls.conflict"
     {
         return crate::Scope::Desktop;
     }

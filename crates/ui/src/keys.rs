@@ -27,6 +27,15 @@ pub enum KeyContext {
 }
 
 impl KeyContext {
+    /// Human-readable section heading for Settings → Controls.
+    pub const fn label(self) -> &'static str {
+        match self {
+            KeyContext::Match => "Match",
+            KeyContext::CameraUi => "Camera & UI",
+            KeyContext::Editors => "Editors",
+        }
+    }
+
     /// Whether two actions in these contexts can be active simultaneously and therefore conflict.
     pub const fn conflicts_with(self, other: KeyContext) -> bool {
         !matches!(
@@ -290,6 +299,126 @@ pub const ACTION_REGISTRY: &[ActionSpec] = &[
     },
 ];
 
+/// Every rebindable action id in [`ACTION_REGISTRY`] order, used by the `btn.controls.bind.<action>.<0|1>`
+/// QA id families.
+pub const REBINDABLE_ACTION_IDS: &[&str] = &[
+    "match.move_left",
+    "match.move_right",
+    "match.hover",
+    "match.down",
+    "match.slot.1",
+    "match.slot.2",
+    "match.slot.3",
+    "match.slot.4",
+    "match.slot.5",
+    "match.slot.6",
+    "match.slot.7",
+    "match.swift",
+    "match.cast",
+    "camera.cancel_pan",
+    "match.pass",
+    "camera.center",
+    "camera.overview",
+    "ui.cast_log",
+    "ui.pin_inspect",
+];
+
+/// Parses `"btn.controls.bind.<action>.<0|1>"` into `(KeyAction, slot)` for rebindable actions.
+pub fn parse_bind_qa_id(id: &str) -> Option<(KeyAction, u8)> {
+    let rest = id.strip_prefix("btn.controls.bind.")?;
+    let (action_id, slot_str) = rest.rsplit_once('.')?;
+    let slot = match slot_str {
+        "0" => 0,
+        "1" => 1,
+        _ => return None,
+    };
+    let action = KeyAction::from_id(action_id)?;
+    action.spec().rebindable.then_some((action, slot))
+}
+
+/// Known W3C physical `KeyboardEvent.code` names (bindable and reserved).
+pub fn is_known_key_code(code: &str) -> bool {
+    if let Some(rest) = code.strip_prefix("Key") {
+        return rest.len() == 1 && rest.as_bytes()[0].is_ascii_uppercase();
+    }
+    if let Some(rest) = code.strip_prefix("Digit") {
+        return rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit();
+    }
+    if let Some(rest) = code.strip_prefix("Numpad") {
+        return matches!(
+            rest,
+            "0" | "1"
+                | "2"
+                | "3"
+                | "4"
+                | "5"
+                | "6"
+                | "7"
+                | "8"
+                | "9"
+                | "Add"
+                | "Subtract"
+                | "Multiply"
+                | "Divide"
+                | "Decimal"
+                | "Enter"
+        );
+    }
+    matches!(
+        code,
+        "ArrowLeft"
+            | "ArrowRight"
+            | "ArrowUp"
+            | "ArrowDown"
+            | "Space"
+            | "Enter"
+            | "Tab"
+            | "Escape"
+            | "Backspace"
+            | "Delete"
+            | "Insert"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+            | "Minus"
+            | "Equal"
+            | "BracketLeft"
+            | "BracketRight"
+            | "Backslash"
+            | "IntlBackslash"
+            | "Semicolon"
+            | "Quote"
+            | "Backquote"
+            | "Comma"
+            | "Period"
+            | "Slash"
+            | "ShiftLeft"
+            | "ShiftRight"
+            | "CapsLock"
+            | "ControlLeft"
+            | "ControlRight"
+            | "AltLeft"
+            | "AltRight"
+            | "MetaLeft"
+            | "MetaRight"
+            | "SuperLeft"
+            | "SuperRight"
+            | "F1"
+            | "F2"
+            | "F3"
+            | "F4"
+            | "F5"
+            | "F6"
+            | "F7"
+            | "F8"
+            | "F9"
+            | "F10"
+            | "F11"
+            | "F12"
+    )
+}
+
 /// Reserved inputs that can never be bound (`Escape`, `Ctrl`, `Alt`, `Meta`, `F1`–`F12`, chords).
 /// `ShiftLeft` / `ShiftRight` alone are bindable (seats-and-keys-spec §2.2).
 pub fn is_reserved_input(input: &str) -> bool {
@@ -331,7 +460,7 @@ pub fn is_valid_input(input: &str) -> bool {
         return false;
     }
     if let Some(code) = input.strip_prefix("key:") {
-        return !code.is_empty() && code.bytes().all(|b| b.is_ascii_alphanumeric());
+        return is_known_key_code(code);
     }
     if let Some(btn) = input.strip_prefix("mouse:") {
         return matches!(btn, "0" | "1" | "2" | "3" | "4");
@@ -358,15 +487,48 @@ pub fn short_input_label(input: &str) -> String {
         if let Some(k) = code.strip_prefix("Key") {
             return k.to_owned();
         }
+        if let Some(n) = code.strip_prefix("Numpad") {
+            return match n {
+                "Add" => "Num+".into(),
+                "Subtract" => "Num-".into(),
+                "Multiply" => "Num*".into(),
+                "Divide" => "Num/".into(),
+                "Decimal" => "Num.".into(),
+                "Enter" => "NumEnt".into(),
+                other => format!("Num{other}"),
+            };
+        }
         return match code {
-            "ArrowLeft" => "←".into(),
-            "ArrowRight" => "→".into(),
-            "ArrowUp" => "↑".into(),
-            "ArrowDown" => "↓".into(),
+            "ArrowLeft" => "Left".into(),
+            "ArrowRight" => "Right".into(),
+            "ArrowUp" => "Up".into(),
+            "ArrowDown" => "Down".into(),
             "Space" => "Space".into(),
             "Enter" => "Enter".into(),
+            "Tab" => "Tab".into(),
             "Escape" => "Esc".into(),
-            "ShiftLeft" | "ShiftRight" => "Shift".into(),
+            "Backspace" => "Bksp".into(),
+            "Delete" => "Del".into(),
+            "Insert" => "Ins".into(),
+            "PageUp" => "PgUp".into(),
+            "PageDown" => "PgDn".into(),
+            "Minus" => "-".into(),
+            "Equal" => "=".into(),
+            "BracketLeft" => "[".into(),
+            "BracketRight" => "]".into(),
+            "Backslash" | "IntlBackslash" => "\\".into(),
+            "Semicolon" => ";".into(),
+            "Quote" => "'".into(),
+            "Backquote" => "`".into(),
+            "Comma" => ",".into(),
+            "Period" => ".".into(),
+            "Slash" => "/".into(),
+            "ShiftLeft" => "LShift".into(),
+            "ShiftRight" => "RShift".into(),
+            "ControlLeft" | "ControlRight" => "Ctrl".into(),
+            "AltLeft" | "AltRight" => "Alt".into(),
+            "MetaLeft" | "MetaRight" | "SuperLeft" | "SuperRight" => "Meta".into(),
+            "CapsLock" => "Caps".into(),
             other => other.to_owned(),
         };
     }
@@ -463,6 +625,18 @@ impl KeyBinds {
         for slot in 0..sim::SLOTS as u8 {
             if let Some(action) = KeyAction::for_spell_slot(slot)
                 && self.matches_key(action, dom_code)
+            {
+                return Some(slot);
+            }
+        }
+        None
+    }
+
+    /// Returns the flat spell slot (`0..=6`) bound to mouse button `0..=4`, if any.
+    pub fn spell_slot_for_mouse(&self, button: u8) -> Option<u8> {
+        for slot in 0..sim::SLOTS as u8 {
+            if let Some(action) = KeyAction::for_spell_slot(slot)
+                && self.matches_mouse(action, button)
             {
                 return Some(slot);
             }
@@ -916,5 +1090,36 @@ mod tests {
         assert!(KeyContext::CameraUi.conflicts_with(KeyContext::Editors));
         assert!(!KeyContext::Match.conflicts_with(KeyContext::Editors));
         assert!(!KeyContext::Editors.conflicts_with(KeyContext::Match));
+    }
+
+    #[test]
+    fn rebindable_action_ids_match_registry_and_parse_qa_ids() {
+        let from_reg: Vec<&str> = ACTION_REGISTRY
+            .iter()
+            .filter(|s| s.rebindable)
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(REBINDABLE_ACTION_IDS, from_reg.as_slice());
+        assert_eq!(
+            parse_bind_qa_id("btn.controls.bind.match.swift.0"),
+            Some((KeyAction::Swift, 0))
+        );
+        assert_eq!(
+            parse_bind_qa_id("btn.controls.bind.match.slot.6.1"),
+            Some((KeyAction::Ultimate1, 1))
+        );
+        assert_eq!(parse_bind_qa_id("btn.controls.bind.ui.pause.0"), None);
+        assert_eq!(parse_bind_qa_id("btn.controls.bind.match.swift.2"), None);
+    }
+
+    #[test]
+    fn unknown_key_code_falls_back_to_default() {
+        let raw = r#"{"v":1,"binds":{"match.swift":["key:NotARealKey","key:KeyV"]}}"#;
+        let (loaded, notices) = KeyBinds::from_json_overrides(raw);
+        assert!(notices.is_empty());
+        assert_eq!(
+            loaded.slots(KeyAction::Swift),
+            [Some("key:KeyQ"), Some("key:KeyV")]
+        );
     }
 }

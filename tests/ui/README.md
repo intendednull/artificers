@@ -61,6 +61,8 @@ Each step has exactly one of `do`, `wait`, `expect`, or only a `note`. Any step 
 | `{"do": "type", "id": …, "text": …}` | Replaces the input's text. |
 | `{"do": "select", "id": …, "option": …}` | Selects and sliders; the option must exist and be enabled. Slider options are numbers as text. |
 | `{"do": "key", "key": …}` | DOM `KeyboardEvent.code` (`Escape`, `Enter`, `KeyQ`, `Digit1`, `Space`, `Comma`, `BracketRight`); modifiers as `Ctrl+KeyZ`, `Shift+KeyR`. |
+| `{"do": "capture", "input": …}` | Injects a canonical keybind input (`key:KeyV`, `key:ShiftLeft`, `key:Escape`, `mouse:0`–`mouse:4`) while Settings → Controls is capturing. |
+| `{"do": "unbind", "id": …}` | Clears a `btn.controls.bind.<action>.<0\|1>` slot (browser: right-click on the slot). |
 | `{"do": "drag", "from": …, "to": …}` | Card or slot onto a slot (Spellforge rail). |
 | `{"do": "canvas", "id": …, "op": "click_at" \| "paint", "x": …, "y": …}` | Coordinate input in the canvas's own pixel space. |
 | `{"do": "canvas", "id": …, "op": "drag_path", "path": [[x, y], …]}` | A stroke. |

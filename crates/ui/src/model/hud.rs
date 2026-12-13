@@ -258,6 +258,17 @@ impl UiModel {
         None
     }
 
+    /// HUD button bound to a mouse button (`0..=4`), if any (e.g. side mouse button bound to Swift).
+    pub fn hud_mouse(&self, button: u8) -> Option<QaId> {
+        if let Some(slot) = self.keybinds.spell_slot_for_mouse(button) {
+            return ids::BTN_HUD_SPELL.at(u16::from(slot));
+        }
+        if self.keybinds.matches_mouse(KeyAction::Swift, button) {
+            return Some(ids::BTN_HUD_UTILITY.id());
+        }
+        None
+    }
+
     pub(super) fn hud_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
         if s == "btn.hud.touch.pass" {
@@ -710,14 +721,25 @@ impl UiModel {
                     let help = if self.layout == crate::LayoutMode::CompactTouch {
                         match self.touch_controls {
                             crate::TouchControlMode::Joystick => {
-                                "Left thumbstick move & hover · Drag right arena to aim · Release to cast · Pinch to zoom"
+                                "Left thumbstick move & hover · Drag right arena to aim · Release to cast · Pinch to zoom".to_owned()
                             }
                             crate::TouchControlMode::Buttons => {
-                                "Left pad move & hover · Drag arena to aim · Release to cast · Pinch to zoom"
+                                "Left pad move & hover · Drag arena to aim · Release to cast · Pinch to zoom".to_owned()
                             }
                         }
                     } else {
-                        "A/D walk · W/Space hover · 1–5 spells · 6/E & 7/R Ultimates · Q swift · F center · Esc pause"
+                        format!(
+                            "{}/{} walk · {} hover · {}-{} spells · {} & {} Ultimates · {} swift · {} center · Esc pause",
+                            self.keybinds.hint(KeyAction::MoveLeft),
+                            self.keybinds.hint(KeyAction::MoveRight),
+                            self.keybinds.hint(KeyAction::Hover),
+                            self.keybinds.hint(KeyAction::Spell1),
+                            self.keybinds.hint(KeyAction::Spell5),
+                            self.keybinds.hint(KeyAction::Ultimate1),
+                            self.keybinds.hint(KeyAction::Ultimate2),
+                            self.keybinds.hint(KeyAction::Swift),
+                            self.keybinds.hint(KeyAction::CenterCamera),
+                        )
                     };
                     v.put(ids::PANEL_PAUSE_CHEATSHEET, UiNode::new(Role::Panel, help));
                 }
