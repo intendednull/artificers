@@ -200,22 +200,22 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let set = shipped();
     let t = compile(&set).unwrap();
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
-    // Playtest Iteration 1 (M1): (book, total pts, [(pts, cooldown); 4]).
+    // `artificer-spec.md` §3: (book, standard total pts, [(pts, cooldown); 7]).
     let expected = [
         (
             "Ignis",
-            23,
-            [(3, 0), (3, 0), (9, 3), (7, 2), (1, 0), (3, 3), (2, 3)],
+            28,
+            [(3, 0), (3, 0), (7, 2), (6, 1), (9, 3), (14, 4), (11, 4)],
         ),
         (
             "Vial",
-            16,
-            [(2, 0), (5, 1), (6, 1), (2, 0), (1, 0), (3, 3), (2, 3)],
+            24,
+            [(2, 0), (2, 0), (5, 1), (6, 1), (9, 3), (12, 4), (14, 4)],
         ),
         (
             "Volta",
-            24,
-            [(3, 0), (5, 1), (5, 1), (10, 3), (1, 0), (3, 3), (2, 3)],
+            27,
+            [(3, 0), (5, 1), (5, 1), (4, 0), (10, 3), (17, 5), (14, 4)],
         ),
     ];
     assert_eq!(books.len(), expected.len());
@@ -250,6 +250,43 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     }
     assert_eq!(t.default_spellbook.name, "Ignis");
     assert_eq!(t.default_spellbook, books[0]);
+}
+
+#[test]
+fn apex_runes_and_meteor_blast_match_artificer_spec() {
+    let set = shipped();
+    let t = compile(&set).unwrap();
+    assert_eq!(t.modules.len(), 26, "20 standard + 6 Apex Runes");
+    for (i, m) in t.modules[..20].iter().enumerate() {
+        assert!(
+            !m.ultimate_only,
+            "module {i} ({}) must not be ultimate_only",
+            m.id
+        );
+    }
+    let expected_apex = [
+        (20, "cluster_nova", 4),
+        (21, "cataclysm_charge", 4),
+        (22, "abyssal_homing", 3),
+        (23, "brimstone_wake", 3),
+        (24, "meteor_orb", 4),
+        (25, "alchemical_deluge", 4),
+    ];
+    for (idx, id, pts) in expected_apex {
+        let m = &t.modules[idx];
+        assert_eq!(m.id, id, "append-only index {idx}");
+        assert_eq!(m.pts, pts, "{id} pts");
+        assert!(m.ultimate_only, "{id} must be ultimate_only");
+    }
+    let meteor = t
+        .blasts
+        .iter()
+        .find(|b| b.name == "meteor")
+        .expect("meteor blast row");
+    assert_eq!(
+        (meteor.radius, meteor.power, meteor.damage, meteor.impulse),
+        (15, 95, 28, 6 * sim::FX_ONE)
+    );
 }
 
 #[test]

@@ -44,4 +44,19 @@
   Module(id: "cryo", kind: Modifier, pts: 2, behaviours: [Cryo]),
   Module(id: "digging_aura", kind: Modifier, pts: 2, behaviours: [Dig]),
   Module(id: "homing_drift", kind: Modifier, pts: 2, behaviours: [Homing(radius: 85)]),
+
+  // --- D. Apex Runes (ultimate_only, indices 20..=25; `artificer-spec.md` §3) ---
+  Module(id: "cluster_nova", kind: Modifier, pts: 4, ultimate_only: true,
+         mods: [Copies(5), SpreadDeg(36), DamagePct(55), CellsPct(65)]),
+  Module(id: "cataclysm_charge", kind: Modifier, pts: 4, ultimate_only: true,
+         mods: [CraterPct(175), ImpulsePct(185), DamagePct(130)]),
+  Module(id: "abyssal_homing", kind: Modifier, pts: 3, ultimate_only: true,
+         mods: [Bounces(5), DamagePct(115)], behaviours: [Homing(radius: 170)]),
+  Module(id: "brimstone_wake", kind: Modifier, pts: 3, ultimate_only: true,
+         param: Material([Lava, Acid, Gunpowder, Oil, Fire]), behaviours: [Trail, Dig]),
+  Module(id: "meteor_orb", kind: Delivery(Lob), pts: 4, ultimate_only: true,
+         stats: (damage: 30, speed: 7.0, gravity_pct: 110, wind_pct: 40, blast: "meteor", bounces: 0)),
+  Module(id: "alchemical_deluge", kind: Delivery(Flask), pts: 4, ultimate_only: true,
+         param: Material([Water, Oil, Acid, Lava, Brimstone, Gunpowder, ArcaneFlux, HexOoze]),
+         stats: (damage: 10, speed: 6.5, gravity_pct: 110, wind_pct: 80, cells: 240)),
 ]
