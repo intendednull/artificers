@@ -11,10 +11,10 @@ use super::spell::Origin;
 use super::status;
 use crate::rng::rng;
 use crate::spellbook::{spell_cooldown, validate_spellbook};
-use crate::tables::CalamityProps;
+use crate::tables::{CalamityProps, DeliveryKind};
 use crate::{
-    Act, ArtificerId, Calamity, MatchMode, Needs, Outcome, RejectReason, SandboxOp, SeatId,
-    SimEvent, TeamId, TickInput, TurnPhase, WindPreset,
+    Act, ArtificerId, Calamity, MatchMode, Needs, Outcome, RejectReason, STROKE_MAX_PTS, SandboxOp,
+    SeatId, SimEvent, Stroke, TeamId, TickInput, TurnPhase, WindPreset,
 };
 
 /// Emergency hover burst on entering `Retreat` (CD §1.3: +30 units).
@@ -575,6 +575,20 @@ impl Sim {
                 }
                 _ => reject(out, RejectReason::CannotCast),
             },
+            Act::CastStroke { slot, stroke } => match phase {
+                TurnPhase::Action | TurnPhase::Sandbox => {
+                    match self.cast_stroke(slot, stroke, input.aim, out) {
+                        Ok(()) if phase == TurnPhase::Action => {
+                            self.state.turn.cast = true;
+                            self.state.turn.cast_spell = slot;
+                            self.enter_retreat(out);
+                        }
+                        Ok(()) => {}
+                        Err(r) => reject(out, r),
+                    }
+                }
+                _ => reject(out, RejectReason::CannotCast),
+            },
         }
         input.buttons
     }
@@ -640,6 +654,78 @@ impl Sim {
         };
         let dir = (crate::trig::cos(aim), -crate::trig::sin(aim));
         self.launch(origin, 0, &node, dir, power, out);
+        Ok(())
+    }
+
+    fn cast_stroke(
+        &mut self,
+        slot: u8,
+        stroke: Stroke,
+        aim: crate::Angle,
+        out: &mut Vec<SimEvent>,
+    ) -> Result<(), RejectReason> {
+        if usize::from(slot) >= crate::SLOTS {
+            return Err(RejectReason::BadSpell);
+        }
+        if stroke.n == 0 || usize::from(stroke.n) > STROKE_MAX_PTS {
+            return Err(RejectReason::BadTarget);
+        }
+        let wi = self.active_index().ok_or(RejectReason::CannotCast)?;
+        let w = self.state.artificers[wi];
+        if !w.standing() {
+            return Err(RejectReason::CannotCast);
+        }
+        let book = if w.seat == NO_SEAT {
+            &self.tables.default_spellbook
+        } else {
+            self.state
+                .books
+                .get(usize::from(w.seat))
+                .ok_or(RejectReason::CannotCast)?
+        };
+        let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
+        let cost = costs[usize::from(slot)];
+        let ultimate = usize::from(slot) >= crate::STANDARD_SLOTS;
+        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
+        if node.kind != DeliveryKind::Paint {
+            return Err(RejectReason::BadSpell);
+        }
+        let no_cd = self.state.turn.no_cooldowns;
+        let cd = w.cooldowns[usize::from(slot)];
+        if cd > 0 && !no_cd {
+            return Err(RejectReason::OnCooldown { turns: cd });
+        }
+        if self.state.bodies.len() >= MAX_BODIES {
+            return Err(RejectReason::CannotCast);
+        }
+        let c = w.centre();
+        let p0x = i32::from(stroke.pts[0].0).clamp(0, i32::from(self.state.w.saturating_sub(1)));
+        let facing_left = if p0x != c.x {
+            p0x < c.x
+        } else {
+            crate::trig::cos(aim) < 0
+        };
+        {
+            let w = &mut self.state.artificers[wi];
+            w.facing_left = facing_left;
+            if !no_cd {
+                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts, ultimate);
+            }
+        }
+        out.push(SimEvent::Cast {
+            artificer: ArtificerId(w.id),
+            slot,
+            aim,
+            power: 100,
+        });
+        let origin = Origin {
+            owner: w.id,
+            book: w.seat,
+            slot,
+            x: c.x,
+            y: c.y,
+        };
+        self.launch_paint(origin, 0, &node, &stroke, out);
         Ok(())
     }
 

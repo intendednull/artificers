@@ -129,7 +129,8 @@ fn observations_stay_within_token_targets() {
     let d = dir.to_str().unwrap();
     assert_eq!(sp(&["match", "new", d, "--seed", "2"]).0, 0);
     play_scripted(&dir, None, 3);
-    for (detail, target) in [("brief", 800), ("standard", 3_500), ("full", 8_000)] {
+    // 5+2 spellbooks list 7 slots instead of 4 (~820 tokens at brief).
+    for (detail, target) in [("brief", 950), ("standard", 3_500), ("full", 8_000)] {
         let (code, out) = sp(&["match", "observe", d, "--detail", detail]);
         assert_eq!(code, 0, "{out}");
         // The whole printout (facts, maps, options), chars/4 as E1 measures.
@@ -798,10 +799,10 @@ fn q4_3_preview_reports_airburst_at_apex() {
         "volta,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Volta spell 4 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
-    // aimed gently upward (8° power 50%) reaches apex in ~16 ticks well inside --ticks 120.
+    // Volta spell 5 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
+    // aimed gently upward (15° power 35%) reaches apex in open air well inside --ticks 120.
     let (code, pv) = sp(&[
-        "match", "preview", d, "--wand", "4", "--aim", "8", "--power", "0.5", "--ticks", "120",
+        "match", "preview", d, "--wand", "5", "--aim", "15", "--power", "0.35", "--ticks", "120",
     ]);
     assert_eq!(code, 0, "{pv}");
     assert!(
@@ -899,17 +900,17 @@ fn q4_7_crater_gunpowder_secondaries_group_consistently() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Pass turn 1 so Ignis spell 3 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
+    // Pass turn 1 so Ignis spell 5 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
     assert_eq!(
         sp(&["match", "act", d, "--plan", r#"{"steps":["end_turn"]}"#]).0,
         0
     );
     // Lob Brimstone Mortar right next to the wooden gunpowder crate at [168, 124].
-    let lob = r#"{"steps":[{"cast":{"wand":3,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
+    let lob = r#"{"steps":[{"cast":{"wand":5,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", lob]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("T3 explosion r14 at"),
+        out.contains("T3 explosion r25 at"),
         "expected primary mortar blast:\n{out}"
     );
     assert!(

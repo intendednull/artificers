@@ -98,6 +98,15 @@ pub enum Step {
         /// the caster. JSON default `false`: such a cast is refused and the turn passes.
         allow_self_blast: bool,
     },
+    /// Painted cast (`DeliveryKind::Paint`); ends `Action`. `slot` is 0-based (`0..=6`).
+    CastStroke {
+        slot: u8,
+        stroke: sim::Stroke,
+        retreat: Retreat,
+        /// Skip the cast (and pass) when an earlier movement step this turn did not arrive.
+        /// JSON default `true`.
+        only_if_arrived: bool,
+    },
     EndTurn,
 }
 
@@ -110,13 +119,17 @@ impl Step {
             Step::Wait { .. } => "wait",
             Step::Swift { .. } => "swift",
             Step::Cast { .. } => "cast",
+            Step::CastStroke { .. } => "cast_stroke",
             Step::EndTurn => "end_turn",
         }
     }
 
     /// Ends the `Action` phase.
     pub fn is_final(&self) -> bool {
-        matches!(self, Step::Cast { .. } | Step::EndTurn)
+        matches!(
+            self,
+            Step::Cast { .. } | Step::CastStroke { .. } | Step::EndTurn
+        )
     }
 }
 
@@ -193,6 +206,14 @@ enum StepJson {
         #[serde(default)]
         allow_self_blast: bool,
     },
+    CastStroke {
+        wand: i64,
+        points: Vec<[i64; 2]>,
+        #[serde(default)]
+        retreat: Retreat,
+        #[serde(default = "yes")]
+        only_if_arrived: bool,
+    },
     EndTurn,
 }
 
@@ -261,7 +282,7 @@ impl TurnPlan {
                 None,
                 format!(
                     "bad plan: {e}. Expected {{\"steps\": [ ... ]}} with steps walk, hover, \
-                     move_to, wait, swift, cast, end_turn"
+                     move_to, wait, swift, cast, cast_stroke, end_turn"
                 ),
             )
         })?;
@@ -320,6 +341,54 @@ impl TurnPlan {
                         allow_self_blast,
                     }
                 }
+                StepJson::CastStroke {
+                    wand,
+                    points,
+                    retreat,
+                    only_if_arrived,
+                } => {
+                    if !(1..=sim::SLOTS as i64).contains(&wand) {
+                        return Err(err(
+                            Some(i),
+                            format!("wand must be 1..={}, got {wand}", sim::SLOTS),
+                        ));
+                    }
+                    if points.is_empty() || points.len() > sim::STROKE_MAX_PTS {
+                        return Err(err(
+                            Some(i),
+                            format!(
+                                "cast_stroke points must have 1..={} [x, y] waypoints, got {}",
+                                sim::STROKE_MAX_PTS,
+                                points.len()
+                            ),
+                        ));
+                    }
+                    let mut pts = [(0u16, 0u16); sim::STROKE_MAX_PTS];
+                    for (dst, [x, y]) in pts.iter_mut().zip(points.iter().copied()) {
+                        let ux = u16::try_from(x).map_err(|_| {
+                            err(
+                                Some(i),
+                                format!("cast_stroke point x must be in 0..=65535, got {x}"),
+                            )
+                        })?;
+                        let uy = u16::try_from(y).map_err(|_| {
+                            err(
+                                Some(i),
+                                format!("cast_stroke point y must be in 0..=65535, got {y}"),
+                            )
+                        })?;
+                        *dst = (ux, uy);
+                    }
+                    Step::CastStroke {
+                        slot: (wand - 1) as u8, // checked above
+                        stroke: sim::Stroke {
+                            n: points.len() as u8, // checked 1..=16 above
+                            pts,
+                        },
+                        retreat,
+                        only_if_arrived,
+                    }
+                }
                 StepJson::EndTurn => Step::EndTurn,
             });
         }
@@ -372,6 +441,23 @@ impl TurnPlan {
                     only_if_arrived,
                     allow_self_blast,
                 },
+                Step::CastStroke {
+                    slot,
+                    stroke,
+                    retreat,
+                    only_if_arrived,
+                } => {
+                    let count = usize::from(stroke.n).min(sim::STROKE_MAX_PTS);
+                    StepJson::CastStroke {
+                        wand: i64::from(slot) + 1,
+                        points: stroke.pts[..count]
+                            .iter()
+                            .map(|&(x, y)| [i64::from(x), i64::from(y)])
+                            .collect(),
+                        retreat,
+                        only_if_arrived,
+                    }
+                }
                 Step::EndTurn => StepJson::EndTurn,
             })
             .collect();
@@ -452,6 +538,10 @@ impl TurnPlan {
                 Step::Cast { slot, .. } => {
                     check_cast(sim, info, artificer, slot).map_err(|m| err(Some(i), m))?;
                 }
+                Step::CastStroke { slot, stroke, .. } => {
+                    check_cast_stroke(sim, info, artificer, slot, stroke)
+                        .map_err(|m| err(Some(i), m))?;
+                }
                 Step::Swift { .. } => {
                     check_swift(sim, info, artificer).map_err(|m| err(Some(i), m))?;
                 }
@@ -511,6 +601,42 @@ pub fn check_cast(
     }
     if sim.bodies().len() >= 256 {
         return Err("too many bodies in flight; try again next turn".into());
+    }
+    Ok(())
+}
+
+/// Would the sim accept `Act::CastStroke` on `slot` (`0..=6`) with `stroke` now?
+pub fn check_cast_stroke(
+    sim: &Sim,
+    info: &MatchInfo,
+    artificer: ArtificerId,
+    slot: u8,
+    stroke: sim::Stroke,
+) -> Result<(), String> {
+    check_cast(sim, info, artificer, slot)?;
+    if stroke.n == 0 || usize::from(stroke.n) > sim::STROKE_MAX_PTS {
+        return Err(format!(
+            "cast_stroke needs 1..={} waypoints, got {}",
+            sim::STROKE_MAX_PTS,
+            stroke.n
+        ));
+    }
+    let w = sim
+        .artificers()
+        .into_iter()
+        .find(|w| w.id == artificer)
+        .ok_or("no such wizard")?;
+    let book = book_of(sim, info, &w);
+    let (spell, _) = book
+        .slot(slot)
+        .ok_or_else(|| format!("wand {} does not exist (1..={})", slot + 1, sim::SLOTS))?;
+    let shot = crate::aim::ShotParams::of_spell(sim.tables(), &spell.0)
+        .ok_or_else(|| format!("wand {} has no delivery module", slot + 1))?;
+    if shot.kind != sim::tables::DeliveryKind::Paint {
+        return Err(format!(
+            "wand {} is not a Paint spell; use cast instead",
+            slot + 1
+        ));
     }
     Ok(())
 }
@@ -667,11 +793,27 @@ mod tests {
             TurnPlan::from_json(r#"[{"cast": {"wand": 1, "aim_deg": 0, "power": 1, "retreat": "flee_away_from_shot"}}]"#)
                 .is_ok()
         );
+        let ps = TurnPlan::from_json(
+            r#"[{"cast_stroke": {"wand": 1, "points": [[120, 200], [150, 180], [180, 180]], "retreat": "left"}}]"#,
+        )
+        .unwrap();
+        assert_eq!(TurnPlan::from_value(ps.to_json()).unwrap(), ps);
+        assert!(matches!(
+            ps.steps[0],
+            Step::CastStroke {
+                slot: 0,
+                stroke: sim::Stroke { n: 3, .. },
+                retreat: Retreat::Left,
+                only_if_arrived: true,
+            }
+        ));
     }
 
     #[test]
     fn rejections_are_specific() {
         let e = |s: &str| TurnPlan::from_json(s).unwrap_err().to_string();
+        assert!(e(r#"[{"cast_stroke": {"wand": 1, "points": []}}]"#).contains("1..=16"));
+        assert!(e(r#"[{"cast_stroke": {"wand": 1, "points": [[-1, 5]]}}]"#).contains("0..=65535"));
         assert!(
             e(r#"[{"cast": {"wand": 8, "aim_deg": 0, "power": 1}}]"#)
                 .contains("wand must be 1..=7")

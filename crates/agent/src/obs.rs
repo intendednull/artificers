@@ -23,7 +23,7 @@ use crate::world::{
 use crate::{MatchInfo, artificer_label, team_label};
 
 /// Observation format version.
-pub const OBS_VERSION: u32 = 3;
+pub const OBS_VERSION: u32 = 4;
 
 /// How much to include.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
@@ -189,6 +189,19 @@ pub struct SpellObs {
     pub damage: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blast_radius: Option<u16>,
+    /// Paint stroke metadata when this slot's root delivery is `Paint` (`cast_stroke` or `cast`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paint: Option<PaintObs>,
+}
+
+/// Parameters for a `DeliveryKind::Paint` spell slot (`OBS_VERSION >= 4`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PaintObs {
+    pub material: String,
+    pub reach_px: u16,
+    pub ink_px: u16,
+    pub brush_radius: u16,
+    pub max_points: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -534,22 +547,41 @@ fn direction(dx: i32, dy: i32) -> &'static str {
 
 /// What an instant delivery does, and the trigger payload after it, if any. `None` for flying
 /// deliveries.
-fn instant_note(sim: &Sim, wand: &[sim::ModuleRef], kind: DeliveryKind) -> Option<String> {
+fn instant_note(
+    sim: &Sim,
+    wand: &[sim::ModuleRef],
+    shot: &crate::aim::ShotParams,
+) -> Option<String> {
     let t = sim.tables();
     let props = |r: &sim::ModuleRef| t.modules.get(usize::from(r.module));
     let root = wand
         .iter()
         .find(|r| props(r).is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_))))?;
     let m = props(root)?;
-    let what = match kind {
+    let what = match shot.kind {
         DeliveryKind::Brush => format!(
             "{1} stream ~{0} px along aim, 0.7 s",
-            m.stats.cells / 2,
+            shot.cells / 2,
             root.material
                 .map_or("material".into(), |x| mat_name(sim, x))
         ),
         DeliveryKind::Arc => format!("ray up to {} px along aim", m.stats.range),
         DeliveryKind::Drill => format!("tunnel up to {} px along aim", m.stats.range),
+        DeliveryKind::Construct(sim::tables::ConstructShape::Bridge) => format!(
+            "{} bridge {}×{} px along aim",
+            root.material
+                .map_or("material".into(), |x| mat_name(sim, x)),
+            m.stats.range,
+            m.stats.width.max(1)
+        ),
+        DeliveryKind::Paint => format!(
+            "paints {} stroke (reach {} px, ink {} px, r {} px); use cast_stroke with 1..=16 points or plain cast",
+            root.material
+                .map_or("material".into(), |x| mat_name(sim, x)),
+            shot.range,
+            shot.cells,
+            shot.width
+        ),
         _ => return None,
     };
     // A trigger and a later delivery: the payload goes off from where the stream/ray ends.
@@ -602,7 +634,16 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, O
                 })
                 .collect();
         let shot = crate::aim::ShotParams::of_spell(t, &w.0);
-        let instant = shot.and_then(|s| instant_note(sim, &w.0, s.kind));
+        let instant = shot.and_then(|s| instant_note(sim, &w.0, &s));
+        let paint = shot.and_then(|s| {
+            (s.kind == DeliveryKind::Paint).then(|| PaintObs {
+                material: s.material.map_or("material".into(), |x| mat_name(sim, x)),
+                reach_px: s.range,
+                ink_px: s.cells,
+                brush_radius: s.width,
+                max_points: sim::STROKE_MAX_PTS as u8,
+            })
+        });
         let flies = shot.filter(|_| instant.is_none());
         let cooldown = costs.map_or(0, |c| sim::spell_cooldown(c[i].pts, ultimate));
         let cd = me.cooldowns[i];
@@ -622,6 +663,7 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, O
             wind_pct: flies.map(|s| s.wind_pct),
             damage: shot.map_or(0, |s| s.damage),
             blast_radius: shot.and_then(|s| s.blast_radius),
+            paint,
         });
     }
     let swift = t

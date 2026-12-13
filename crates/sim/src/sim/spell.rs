@@ -23,6 +23,7 @@ use super::actors::{Artificer, GRAVITY, MAX_BODIES, MAX_SPEED, NO_SEAT, clamp_sp
 use super::ca::{Effect, cell_rng, scaled_blast_radius, scaled_radius, tick_key};
 use super::stamp::{StampRule, StampShape, corridor_contains};
 use super::status;
+use super::stroke::{LiveStroke, plan_stroke, rotate_stroke};
 use crate::tables::{
     Behaviour, ConstructShape, DeliveryKind, FlagOp, MatTags, ModuleKind, StatMod, StatusKind,
     TriggerKind,
@@ -30,9 +31,9 @@ use crate::tables::{
 use crate::trig::{Q14, cos, isqrt, sin};
 use crate::{ARTIFICER_H, ARTIFICER_W};
 use crate::{
-    Angle, ArtificerId, BodyId, CellFlags, DamageCause, DamageKind, Fx, MatId, ModuleRef, Phase,
-    PreviewHit, PreviewImpact, Px, RejectReason, ShotPreview, SimEvent, Spellbook, StampKind,
-    Tables,
+    Angle, ArtificerId, BodyId, CellFlags, DamageCause, DamageKind, Fx, MAX_LIVE_STROKES, MatId,
+    ModuleRef, Phase, PreviewHit, PreviewImpact, Px, RejectReason, STROKE_MAX_INK, STROKE_MAX_PTS,
+    STROKE_MAX_RADIUS, ShotPreview, SimEvent, Spellbook, StampKind, Stroke, Tables,
 };
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
@@ -54,6 +55,10 @@ const WIND_ACCEL: i32 = 8;
 /// Fallback launch speeds when a module's `speed` is 0, Fx/tick.
 const BOLT_SPEED: Fx = 9 * 256;
 const LOB_SPEED: Fx = 6 * 256;
+/// Fallback pen drawing speed when a Paint module's `speed` is 0 (`terrain-flux-spec.md` §5.3).
+const PEN_SPEED: Fx = 12 * 256;
+/// Plain `Act::Cast` straight-stroke start offset clear of caster hitbox (px).
+const PAINT_CAST_START: i32 = 12;
 /// Direct-hit knockback for projectiles without a blast, Fx/tick (Juice-2: 1.0 → 3.0 px/tick).
 const HIT_IMPULSE: Fx = 3 * 256;
 /// Lightning Arc knockback, Fx/tick ("high shock knockback"; Juice-2: 3.0 → 6.0 [2x]); Wet 3/2.
@@ -273,6 +278,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     |v: u32, p: u32| u16::try_from(v.saturating_mul(p) / 100).unwrap_or(u16::MAX);
                 let speed = match (s.speed, kind) {
                     (v, _) if v > 0 => v,
+                    (_, DeliveryKind::Paint) => PEN_SPEED,
                     (
                         _,
                         DeliveryKind::Bolt
@@ -380,6 +386,9 @@ pub(super) enum Mode {
         rooted: bool,
         damaged: u16,
     },
+    /// A tick-paced painting pen (`DeliveryKind::Paint`, `terrain-flux-spec.md` §5.3):
+    /// walks `State::strokes` matching `Body::id` at `node.speed` px/tick, stamping `Fill` discs.
+    Pen { cursor: u16, radius: u8 },
 }
 
 /// Whether a delivery kind supports `Behaviour::Burrow` (`terrain-flux-spec.md` §4.3).
@@ -531,14 +540,19 @@ fn normalise((x, y): (i32, i32)) -> (i32, i32) {
     }
 }
 
-/// Direction of copy `k` of `n` across `spread`.
-fn copy_dir(dir: (i32, i32), node: &Node, k: u8) -> (i32, i32) {
+/// Fan angle offset for copy `k` of `n` across `spread`.
+fn copy_angle_offset(node: &Node, k: u8) -> i32 {
     let n = node.copies.max(1);
     if n == 1 {
-        return dir;
+        return 0;
     }
-    let off = i32::from(node.spread) * i32::from(k) / i32::from(n - 1) - i32::from(node.spread) / 2;
-    rotate(dir, off)
+    i32::from(node.spread) * i32::from(k) / i32::from(n - 1) - i32::from(node.spread) / 2
+}
+
+/// Direction of copy `k` of `n` across `spread`.
+fn copy_dir(dir: (i32, i32), node: &Node, k: u8) -> (i32, i32) {
+    let off = copy_angle_offset(node, k);
+    if off == 0 { dir } else { rotate(dir, off) }
 }
 
 /// The copy whose path the preview follows: the centre one.
@@ -701,6 +715,11 @@ impl Sim {
         power: u8,
         out: &mut Vec<SimEvent>,
     ) {
+        if node.kind == DeliveryKind::Paint {
+            let stroke = self.straight_stroke_for_cast((o.x, o.y), stage, node, dir, power);
+            self.launch_paint(o, stage, node, &stroke, out);
+            return;
+        }
         let mut o = o;
         if node.phase_step > 0 {
             let (nx, ny) = self.phase_step_origin((o.x, o.y), dir, node.phase_step);
@@ -730,6 +749,131 @@ impl Sim {
                     }
                     self.push_body(b, out);
                 }
+            }
+        }
+    }
+
+    /// Plain `Act::Cast` (and trigger payload) fallback for `DeliveryKind::Paint`
+    /// (`terrain-flux-spec.md` §5.1): builds a straight 2-point stroke along `dir` of `power`%
+    /// of `min(effective_ink, effective_range)`.
+    fn straight_stroke_for_cast(
+        &self,
+        origin: (i32, i32),
+        stage: u8,
+        node: &Node,
+        dir: (i32, i32),
+        power: u8,
+    ) -> Stroke {
+        let eff_range = node.range.saturating_add(node.phase_step);
+        let eff_ink = node.cells.min(STROKE_MAX_INK);
+        let max_len = i32::from(eff_range.min(eff_ink));
+        let len =
+            (max_len * i32::from(power.clamp(1, 100)) / 100).max(if max_len > 0 { 1 } else { 0 });
+        let start = if stage == 0 {
+            PAINT_CAST_START.min(i32::from(eff_range))
+        } else {
+            0
+        };
+        let end = (start + len).min(i32::from(eff_range));
+        let max_x = i32::from(self.state.w.saturating_sub(1));
+        let max_y = i32::from(self.state.h.saturating_sub(1));
+        let p0 = (
+            (origin.0 + dir.0 * start / Q14).clamp(0, max_x) as u16,
+            (origin.1 + dir.1 * start / Q14).clamp(0, max_y) as u16,
+        );
+        let p1 = (
+            (origin.0 + dir.0 * end / Q14).clamp(0, max_x) as u16,
+            (origin.1 + dir.1 * end / Q14).clamp(0, max_y) as u16,
+        );
+        let mut pts = [(0u16, 0u16); STROKE_MAX_PTS];
+        pts[0] = p0;
+        pts[1] = p1;
+        Stroke { n: 2, pts }
+    }
+
+    /// Spawns tick-paced `Mode::Pen` bodies for a `DeliveryKind::Paint` cast (`Act::CastStroke` or
+    /// straight-stroke `Act::Cast` fallback, `terrain-flux-spec.md` §5.3–§5.4).
+    /// - `phase_step` adds its distance to `range`.
+    /// - `copies` (`twin_fork`, `triple_cast`, `starburst_ring`, `cluster_nova`) rotate the stroke
+    ///   about the caster by the fan angles.
+    /// - `crater_pct` scales brush radius (capped at `STROKE_MAX_RADIUS = 16`).
+    /// - Copies beyond `MAX_LIVE_STROKES` (32) or `MAX_BODIES` (256) are dropped.
+    pub(super) fn launch_paint(
+        &mut self,
+        o: Origin,
+        stage: u8,
+        node: &Node,
+        stroke: &Stroke,
+        out: &mut Vec<SimEvent>,
+    ) {
+        let Some(mat) = node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
+            return;
+        };
+        let eff_range = node.range.saturating_add(node.phase_step);
+        let eff_ink = node.cells.min(STROKE_MAX_INK);
+        let radius =
+            scaled_radius(node.width.max(1), node.crater_pct).clamp(1, STROKE_MAX_RADIUS) as u8;
+        let origin_px = Px { x: o.x, y: o.y };
+
+        for k in 0..node.copies.max(1) {
+            if self.state.strokes.len() >= MAX_LIVE_STROKES || self.state.bodies.len() >= MAX_BODIES
+            {
+                break;
+            }
+            let off = copy_angle_offset(node, k);
+            let copy_stroke = rotate_stroke(
+                self.state.w,
+                self.state.h,
+                origin_px,
+                eff_range,
+                stroke,
+                off,
+            );
+            let planned = plan_stroke(
+                self.state.w,
+                self.state.h,
+                origin_px,
+                eff_range,
+                eff_ink,
+                &copy_stroke,
+            );
+            let Some(&first) = planned.pixels.first() else {
+                continue;
+            };
+            let last = *planned.pixels.last().unwrap_or(&first);
+            let mut b = self.new_body(
+                &o,
+                stage,
+                node,
+                (i32::from(planned.end_dir.0), i32::from(planned.end_dir.1)),
+                100,
+            );
+            b.x = (i32::from(first.0) << 8) | 0x80;
+            b.y = (i32::from(first.1) << 8) | 0x80;
+            b.vx = 0;
+            b.vy = 0;
+            b.dx = planned.end_dir.0;
+            b.dy = planned.end_dir.1;
+            b.mode = Mode::Pen { cursor: 0, radius };
+            if self.push_body(b, out) {
+                let id = self.state.bodies.last().map_or(0, |pushed| pushed.id);
+                self.state.strokes.push(LiveStroke {
+                    id,
+                    pts: planned.pixels,
+                });
+                out.push(SimEvent::Stamp {
+                    kind: StampKind::Fill,
+                    at: Px {
+                        x: i32::from(first.0),
+                        y: i32::from(first.1),
+                    },
+                    to: Px {
+                        x: i32::from(last.0),
+                        y: i32::from(last.1),
+                    },
+                    size: u16::from(radius),
+                    mat,
+                });
             }
         }
     }
@@ -1272,13 +1416,20 @@ impl Sim {
                 Mode::Stuck => self.step_mine(&mut b, out),
                 Mode::Brush { left } => self.step_brush(&mut b, left, out),
                 Mode::Pillar { .. } => self.step_pillar(&mut b, out),
+                Mode::Pen { .. } => self.step_pen(&mut b, out),
                 Mode::Marker => {
                     b.age = b.age.saturating_add(1);
                     match b.node.trigger {
                         Some(TriggerKind::Timer { ticks }) if b.age < ticks => true,
                         _ => {
                             let (x, y) = b.px();
-                            self.fire_child(&b, x, y, (0, Q14), out);
+                            let dir =
+                                if b.node.kind == DeliveryKind::Paint && (b.dx != 0 || b.dy != 0) {
+                                    (i32::from(b.dx), i32::from(b.dy))
+                                } else {
+                                    (0, Q14)
+                                };
+                            self.fire_child(&b, x, y, dir, out);
                             false
                         }
                     }
@@ -2070,6 +2221,103 @@ impl Sim {
         }
     }
 
+    /// Frees a stroke from the side table when its `Mode::Pen` body finishes.
+    fn free_stroke(&mut self, id: u32) {
+        if let Some(pos) = self.state.strokes.iter().position(|s| s.id == id) {
+            self.state.strokes.remove(pos);
+        }
+    }
+
+    /// Advances one tick of a `Mode::Pen` body (`terrain-flux-spec.md` §5.3): walks `speed` px
+    /// (up to 12 px/tick) along the planned Bresenham path, stamping hole-free `Fill` discs of
+    /// `radius` (with unified INV-6 + rival `keep_out` guard). At the end point, applies `cryo`
+    /// once and fires any trigger along the last segment (or parks as `Mode::Marker` for a
+    /// `Timer` fuse).
+    fn step_pen(&mut self, b: &mut Body, out: &mut Vec<SimEvent>) -> bool {
+        let Mode::Pen { cursor, radius } = b.mode else {
+            return false;
+        };
+        let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
+            self.free_stroke(b.id);
+            return false;
+        };
+        let Some(sidx) = self.state.strokes.iter().position(|s| s.id == b.id) else {
+            return false;
+        };
+        b.age = b.age.saturating_add(1);
+        let speed_px = usize::try_from((b.node.speed >> 8).clamp(1, 12)).unwrap_or(12);
+        let start = usize::from(cursor);
+        let total = self.state.strokes[sidx].pts.len();
+        let end = (start + speed_px).min(total);
+
+        let mut batch = [(0u16, 0u16); 12];
+        let mut count = 0usize;
+        if start < end {
+            for &pt in &self.state.strokes[sidx].pts[start..end] {
+                batch[count] = pt;
+                count += 1;
+            }
+        }
+
+        let caster_team = self.caster_team(b.owner);
+        let rule = StampRule::Fill { mat, caster_team };
+        let key = tick_key(
+            self.state.seed,
+            self.state.tick,
+            SALT_SPELL ^ u64::from(b.id) ^ 0x504E,
+        );
+        for &(px, py) in &batch[..count] {
+            self.stamp(
+                StampShape::Disc {
+                    cx: i32::from(px),
+                    cy: i32::from(py),
+                    r: u16::from(radius),
+                },
+                rule,
+                key,
+            );
+        }
+        if count > 0 {
+            let last = batch[count - 1];
+            b.x = (i32::from(last.0) << 8) | 0x80;
+            b.y = (i32::from(last.1) << 8) | 0x80;
+        }
+
+        if end < total {
+            b.mode = Mode::Pen {
+                cursor: end as u16, // <= STROKE_MAX_INK + 1 (601)
+                radius,
+            };
+            return true;
+        }
+
+        self.free_stroke(b.id);
+        let (end_x, end_y) = b.px();
+        if b.node.cryo {
+            self.freeze(end_x, end_y, CRYO_RADIUS, out);
+        }
+        match b.node.trigger {
+            Some(TriggerKind::Timer { ticks }) if b.age < ticks => {
+                b.mode = Mode::Marker;
+                true
+            }
+            Some(TriggerKind::Apex) => {
+                self.fire_child(b, end_x, end_y, (0, Q14), out);
+                false
+            }
+            Some(_) => {
+                let dir = if b.dx != 0 || b.dy != 0 {
+                    (i32::from(b.dx), i32::from(b.dy))
+                } else {
+                    (Q14, 0)
+                };
+                self.fire_child(b, end_x, end_y, dir, out);
+                false
+            }
+            None => false,
+        }
+    }
+
     // -------------------------------------------------------------------- cell writes
 
     /// Puts one cell of `mat` at `(x, y)` or the nearest open cell around it (Chebyshev rings,
@@ -2726,7 +2974,7 @@ impl Sim {
         let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
         let c = w.centre();
         let aim_d = aim_dir(aim);
-        let (ox, oy) = if node.phase_step > 0 {
+        let (ox, oy) = if node.phase_step > 0 && node.kind != DeliveryKind::Paint {
             self.phase_step_origin((c.x, c.y), aim_d, node.phase_step)
         } else {
             (c.x, c.y)
@@ -2819,6 +3067,26 @@ impl Sim {
                     hit,
                 });
                 return (true, impact);
+            }
+            DeliveryKind::Paint => {
+                let stroke = self.straight_stroke_for_cast((o.x, o.y), 0, node, dir, power);
+                let eff_range = node.range.saturating_add(node.phase_step);
+                let eff_ink = node.cells.min(STROKE_MAX_INK);
+                let planned = plan_stroke(
+                    self.state.w,
+                    self.state.h,
+                    Px { x: o.x, y: o.y },
+                    eff_range,
+                    eff_ink,
+                    &stroke,
+                );
+                for (px, py) in planned.pixels {
+                    path.push(Px {
+                        x: i32::from(px),
+                        y: i32::from(py),
+                    });
+                }
+                return (true, None);
             }
             _ => {}
         }

@@ -551,6 +551,7 @@ pub enum DeliveryKind {
     Transmute,
     Construct(ConstructShape),
     Fault,
+    Paint,
 }
 
 /// Closed set of trigger kinds (tech §3.4).

@@ -11,6 +11,7 @@ pub mod fixture;
 mod spell;
 mod stamp;
 mod status;
+mod stroke;
 mod swift;
 mod turn;
 
@@ -27,10 +28,12 @@ use crate::{
 };
 
 pub use spell::spell_blast_radius;
+pub use stroke::{PlannedStroke, plan_stroke};
 
 use actors::{Artificer, NO_SEAT};
 use ca::{Effect, MatInfo, Span};
 use spell::Body;
+use stroke::LiveStroke;
 use turn::{NONE, TurnState};
 
 /// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
@@ -100,6 +103,8 @@ struct State {
     artificers: Vec<Artificer>,
     /// Ascending id.
     bodies: Vec<Body>,
+    /// Active painted strokes (`Mode::Pen` side table, INV-8: at most 32; `terrain-flux-spec.md` §5.3).
+    strokes: Vec<LiveStroke>,
     next_body: u32,
     turn: TurnState,
 }
@@ -209,6 +214,7 @@ impl Sim {
             books: Vec::new(),
             artificers: Vec::new(),
             bodies: Vec::new(),
+            strokes: Vec::new(),
             next_body: 0,
             turn: TurnState::sandbox(),
         };
@@ -323,6 +329,7 @@ impl Sim {
         let rest = postcard::to_allocvec(&(
             &s.awake,
             &s.bodies,
+            &s.strokes,
             s.next_body,
             &s.artificers,
             &s.effects,
@@ -369,6 +376,11 @@ impl Sim {
             || s.awake.len() != usize::from(s.w.div_ceil(CHUNK)) * usize::from(s.h.div_ceil(CHUNK))
             || s.artificers.len() > 16
             || s.bodies.len() > actors::MAX_BODIES
+            || s.strokes.len() > crate::MAX_LIVE_STROKES
+            || s.strokes.iter().any(|st| {
+                st.pts.len() > usize::from(crate::STROKE_MAX_INK) + 1
+                    || st.pts.iter().any(|&(x, y)| x >= s.w || y >= s.h)
+            })
             || usize::from(s.seats) > MAX_SEATS
         {
             return Err(RestoreError::Malformed);
@@ -535,6 +547,9 @@ impl Sim {
         }
         if self.state.bodies.len() > actors::MAX_BODIES {
             return Err("too many bodies");
+        }
+        if self.state.strokes.len() > crate::MAX_LIVE_STROKES {
+            return Err("INV-8: too many live strokes");
         }
         if self.state.turn.phase == TurnPhase::Action
             && let Some(w) = self

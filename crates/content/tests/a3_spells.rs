@@ -970,12 +970,28 @@ fn preview_matches_real_flight_for_every_shipped_spell() {
                     );
                     lab.run(1);
                 }
-                // At the preview's end the body is gone, or resting where the preview stopped.
+                // At the preview's end the body is gone, resting where the preview stopped, or (for
+                // `Construct(Pillar)`) rising vertically from the impact column.
                 if !sibling_altered_world && let Some(imp) = p.impact {
                     lab.run(1);
                     let now = pos(&lab);
+                    let is_pillar = b.slot(wand).is_some_and(|(s, _)| {
+                        s.0.iter().any(|r| {
+                            t.modules.get(usize::from(r.module)).is_some_and(|m| {
+                                m.kind
+                                    == sim::tables::ModuleKind::Delivery(
+                                        sim::tables::DeliveryKind::Construct(
+                                            sim::tables::ConstructShape::Pillar,
+                                        ),
+                                    )
+                            })
+                        })
+                    });
                     assert!(
-                        now.is_none() || now == Some(imp.at),
+                        now.is_none()
+                            || now == Some(imp.at)
+                            || (is_pillar
+                                && now.is_some_and(|n| n.x == imp.at.x && n.y <= imp.at.y)),
                         "book {} wand {wand} trial {trial}: impact {imp:?}, body at {now:?}",
                         b.name
                     );

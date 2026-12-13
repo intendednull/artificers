@@ -202,8 +202,8 @@ fn controllers_run_movement_and_casts() {
 fn illegal_casts_are_reported_not_sent() {
     let (mut sim, info) = duel("gallows_bridges", 7, sim::WindPreset::Calm);
     let me = sim.turn().active_artificer.expect("w");
-    // Q4-1: Brimstone Mortar (spell 3, 9 pts -> 3 CD) starts on cd 1 on turn 1; advance one round
-    // so it is ready to test the self-blast guard and its full 3-turn post-cast cooldown.
+    // Q4-1: Brimstone Mortar (Ignis 5+2 spell 5, 9 pts -> 3 CD) starts on cd 1 on turn 1; advance
+    // one round so it is ready to test the self-blast guard and its full 3-turn post-cast cooldown.
     for _ in 0..2 {
         run_plan(
             &mut sim,
@@ -216,12 +216,12 @@ fn illegal_casts_are_reported_not_sent() {
     }
     assert_eq!(sim.turn().active_artificer, Some(me));
     let mortar = TurnPlan::from_json(
-        r#"[{"cast": {"wand": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
+        r#"[{"cast": {"wand": 5, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     // Without the flag the self-blast guard refuses it: a lob straight up comes back down.
     let guarded = TurnPlan::from_json(
-        r#"[{"cast": {"wand": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
+        r#"[{"cast": {"wand": 5, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
     )
     .expect("parses");
     let seat0 = sim.turn().active_seat.expect("seat");
@@ -255,7 +255,7 @@ fn illegal_casts_are_reported_not_sent() {
     }
     assert_eq!(sim.turn().active_artificer, Some(me));
     let e = mortar.check(&sim, &info, me).expect_err("on cooldown");
-    assert!(e.message.contains("wand 3 is on cooldown for"), "{e}");
+    assert!(e.message.contains("wand 5 is on cooldown for"), "{e}");
     // Run anyway (bypassing check): reported, not sent; then the plan passes.
     let seat = sim.turn().active_seat.expect("seat");
     let mut ctl = Controller::new(seat);
@@ -328,11 +328,11 @@ fn retreats_never_ring_out_their_own_artificer() {
                     .expect("me")
                     .pos
                     .x;
-                // Shoot straight up and weakly, away from both edges' concerns.
+                // Shoot straight up into the sky so the shot cannot hit the caster during retreat.
                 for p in policies {
                     let mut sim = base.clone();
                     let plan = TurnPlan::from_json(&format!(
-                        r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "retreat": "{p}"}}}}]"#
+                        r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 1.0, "retreat": "{p}"}}}}]"#
                     ))
                     .expect("parses");
                     run_plan(&mut sim, &info, &plan);
@@ -629,11 +629,11 @@ fn danger_flags_hot_terrain_within_eight_px() {
 }
 
 /// QA3 R4: observation's `blast_radius` matches the real detonation radius from the sim
-/// (`heavy_mortar` + `lobbed_bomb` = 14, not the unscaled 11).
+/// (`heavy_mortar` + `lobbed_bomb` = 25 under Juice-2: r17 * 150%, not the unscaled 17).
 #[test]
 fn spell_blast_radius_matches_sim_explosion_radius() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
-    // Q4-1: advance one round so the 3-CD Brimstone Mortar is off its turn-1 cooldown.
+    // Q4-1: advance one round so the 3-CD Brimstone Mortar (Ignis 5+2 slot 5) is off cooldown.
     for _ in 0..2 {
         run_plan(
             &mut sim,
@@ -646,16 +646,16 @@ fn spell_blast_radius_matches_sim_explosion_radius() {
     }
     let seat = sim.turn().active_seat.expect("seat");
     let obs = observe(&sim, &info, seat, Detail::Brief, &[]);
-    let spell3 = obs.spells.iter().find(|w| w.slot == 3).expect("wand 3");
+    let spell5 = obs.spells.iter().find(|w| w.slot == 5).expect("wand 5");
     assert_eq!(
-        spell3.blast_radius,
-        Some(14),
-        "heavy_mortar + lobbed_bomb scales r11 * 135% -> r14"
+        spell5.blast_radius,
+        Some(25),
+        "heavy_mortar + lobbed_bomb scales r17 * 150% -> r25"
     );
-    // Fire spell 3 and confirm the sim emits Explosion { radius: 14 }.
+    // Fire spell 5 and confirm the sim emits Explosion { radius: 25 }.
     let mut ctl = Controller::new(seat);
     let plan = TurnPlan::from_json(
-        r#"[{"cast": {"wand": 3, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
+        r#"[{"cast": {"wand": 5, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     ctl.set_plan(&sim, &plan);
@@ -680,7 +680,7 @@ fn spell_blast_radius_matches_sim_explosion_radius() {
             break;
         }
     }
-    assert_eq!(explosion_r, spell3.blast_radius);
+    assert_eq!(explosion_r, spell5.blast_radius);
 }
 
 /// QA3 R3: `retreat {"to": [x, y]}` targeting a coordinate inside solid ground searches up to

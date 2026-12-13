@@ -808,20 +808,22 @@ impl Ctx {
             use sim::tables::DeliveryKind as D;
             let needs_material = matches!(
                 m.kind,
-                ModuleKind::Delivery(D::Flask | D::Brush | D::Transmute | D::Construct(_))
+                ModuleKind::Delivery(
+                    D::Flask | D::Brush | D::Transmute | D::Construct(_) | D::Paint
+                )
             ) || behaviours.contains(&sim::tables::Behaviour::Trail);
             if needs_material && materials.is_empty() {
                 self.invalid(
                     F,
                     item,
-                    "Flask, Brush, Transmute, Construct and Trail modules need a Material([...]) param",
+                    "Flask, Brush, Transmute, Construct, Paint and Trail modules need a Material([...]) param",
                 );
             }
             if !needs_material && m.param.is_some() {
                 self.invalid(
                     F,
                     item,
-                    "only Flask, Brush, Transmute, Construct and Trail modules take a material",
+                    "only Flask, Brush, Transmute, Construct, Paint and Trail modules take a material",
                 );
             }
             if !matches!(m.kind, ModuleKind::Delivery(_)) && m.stats.is_some() {

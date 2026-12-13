@@ -200,8 +200,13 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let set = shipped();
     let t = compile(&set).unwrap();
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
-    // `artificer-spec.md` §3: (book, standard total pts, [(pts, cooldown); 7]).
+    // `artificer-spec.md` §3 & `terrain-flux-spec.md` §6: (book, standard total pts, [(pts, cooldown); 7]).
     let expected = [
+        (
+            "Geoclast",
+            21,
+            [(3, 0), (3, 0), (3, 0), (5, 1), (7, 2), (9, 3), (12, 4)],
+        ),
         (
             "Ignis",
             28,
@@ -249,7 +254,10 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
         );
     }
     assert_eq!(t.default_spellbook.name, "Ignis");
-    assert_eq!(t.default_spellbook, books[0]);
+    assert_eq!(
+        &t.default_spellbook,
+        books.iter().find(|b| b.name == "Ignis").unwrap()
+    );
 }
 
 #[test]
@@ -258,8 +266,8 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let t = compile(&set).unwrap();
     assert_eq!(
         t.modules.len(),
-        52,
-        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 + 14 TF-1 Terrain-Flux Runes"
+        54,
+        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 + 14 TF-1 + 2 TF-2 Paint Runes"
     );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(
@@ -525,7 +533,12 @@ fn material_ids_must_be_dense_and_unique() {
 fn invalid_spellbooks_are_rejected_with_their_name() {
     // Over budget: five lightning arcs (15 pts).
     let mut set = shipped();
-    set.spellbooks[1].spells[0].slots = vec![crate::schema::Slot::Plain("lightning_arc".into()); 5];
+    set.spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Vial")
+        .unwrap()
+        .spells[0]
+        .slots = vec![crate::schema::Slot::Plain("lightning_arc".into()); 5];
     let e = errors_of(&set);
     assert!(has(&e, |e| matches!(e,
         ContentError::Invalid { file, message, .. }
@@ -533,19 +546,31 @@ fn invalid_spellbooks_are_rejected_with_their_name() {
 
     // A material the module does not allow.
     let mut set = shipped();
-    set.spellbooks[0].spells[0].slots[0] =
-        crate::schema::Slot::Bound("material_trail".into(), Name("Lava".into()));
+    set.spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Ignis")
+        .unwrap()
+        .spells[0]
+        .slots[0] = crate::schema::Slot::Bound("material_trail".into(), Name("Lava".into()));
     assert!(has(&errors_of(&set), |e| matches!(e,
         ContentError::Invalid { file, message, .. }
             if file == "spellbooks/Ignis" && message.contains("BadMaterial"))));
 
     // No default, or two.
     let mut set = shipped();
-    set.spellbooks[0].default = false;
+    set.spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Ignis")
+        .unwrap()
+        .default = false;
     assert!(has(&errors_of(&set), |e| matches!(e,
         ContentError::Invalid { item, .. } if item == "default")));
     let mut set = shipped();
-    set.spellbooks[1].default = true;
+    set.spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Vial")
+        .unwrap()
+        .default = true;
     assert!(has(&errors_of(&set), |e| matches!(e,
         ContentError::Invalid { item, .. } if item == "default")));
 }

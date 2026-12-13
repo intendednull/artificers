@@ -411,8 +411,12 @@ impl Sim {
     #[inline]
     pub(super) fn wake(&mut self, x: u16, y: u16) {
         let (lx, ly) = (x % CHUNK, y % CHUNK);
-        if (1..CHUNK - 1).contains(&lx) && (1..CHUNK - 1).contains(&ly) {
-            // Interior of one chunk (and so of the grid): one rectangle, no clipping.
+        if (1..CHUNK - 1).contains(&lx)
+            && (1..CHUNK - 1).contains(&ly)
+            && x + 1 < self.state.w
+            && y + 1 < self.state.h
+        {
+            // Interior of one chunk and of the grid: one rectangle, no clipping.
             let ci = self.chunk_of(x, y);
             let (lx, ly) = (lx as u8, ly as u8);
             self.state.awake[ci].include(lx - 1, ly - 1, lx + 1, ly + 1);

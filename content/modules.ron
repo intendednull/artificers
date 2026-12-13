@@ -124,4 +124,12 @@
   Module(id: "petrify_wave", kind: Delivery(Transmute), pts: 2,
          param: Material([Stone, Metal, Ice, Crystal, Wood, Dirt, BouncyShroom]),
          stats: (damage: 4, speed: 8.0, gravity_pct: 85, wind_pct: 60, range: 24)),
+
+  // --- H. Terrain-Flux Paint Runes (indices 52..=53; `terrain-flux-spec.md` §5, §6) ---
+  Module(id: "runic_painter", kind: Delivery(Paint), pts: 3,
+         param: Material([Stone, Dirt, Wood, Ice, Crystal, BouncyShroom, Sand, Snow, Gunpowder, Brimstone, Water, Oil]),
+         stats: (speed: 12.0, cells: 160, range: 150, width: 5)),
+  Module(id: "world_brush", kind: Delivery(Paint), pts: 5, ultimate_only: true,
+         param: Material([Stone, Metal, Dirt, Wood, Ice, Crystal, BouncyShroom, Sand, Snow, Gunpowder, Brimstone, Water, Oil, Acid, Lava]),
+         stats: (speed: 12.0, cells: 440, range: 340, width: 11)),
 ]

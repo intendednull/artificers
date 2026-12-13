@@ -11,7 +11,7 @@ use agent::BotKind::{Easy, Tactical};
 use harness::play::{MatchSpec, SeatKind, run};
 use sim::{DamageKind, Outcome, SimEvent};
 
-const BOOKS: [&str; 3] = ["Ignis", "Volta", "Vial"];
+const BOOKS: [&str; 4] = ["Ignis", "Volta", "Vial", "Geoclast"];
 
 #[derive(Debug)]
 struct BigBlastTurn {
