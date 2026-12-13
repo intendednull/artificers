@@ -173,15 +173,20 @@ fn world_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
     images.add(img)
 }
 
+/// A 2×2 four-colour swatch (red, green / blue, yellow). Healthy UVs show four crisp quadrants;
+/// broken UVs (the Adreno 650 P0) collapse to one flat colour. A standing real-device smoke check.
 fn probe_swatch_image(images: &mut Assets<Image>) -> Handle<Image> {
     let mut img = Image::new(
         Extent3d {
-            width: 4,
-            height: 4,
+            width: 2,
+            height: 2,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        vec![255; 4 * 4 * 4],
+        vec![
+            255, 40, 40, 255, 40, 220, 60, 255, //
+            50, 90, 255, 255, 255, 230, 40, 255,
+        ],
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -271,7 +276,7 @@ fn spawn_cameras(
         commands.spawn((
             Sprite {
                 image: img_lone,
-                color: Color::srgb(1.0, 0.2, 0.55),
+                color: Color::WHITE,
                 custom_size: sw,
                 ..default()
             },
@@ -282,7 +287,7 @@ fn spawn_cameras(
         commands.spawn((
             Sprite {
                 image: img_pair.clone(),
-                color: Color::srgb(0.1, 0.95, 1.0),
+                color: Color::WHITE,
                 custom_size: sw,
                 ..default()
             },
@@ -293,7 +298,7 @@ fn spawn_cameras(
         commands.spawn((
             Sprite {
                 image: img_pair,
-                color: Color::srgb(0.95, 0.95, 0.15),
+                color: Color::WHITE,
                 custom_size: sw,
                 ..default()
             },
