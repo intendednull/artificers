@@ -38,6 +38,9 @@ pub enum Hit {
     Segment { slider: QaId, option: String },
     /// A modal backdrop: swallows pointer input.
     Scrim,
+    /// Disabled HUD button or HUD chrome container: consumes touch/mouse so input never leaks
+    /// through to `canvas.hud.world` behind it.
+    Blocker,
 }
 
 /// Draw layer for hit-testing: higher wins.
@@ -727,6 +730,14 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut e = s.spawn(rnode);
             if scrollable {
                 e.insert(ScrollClip);
+            }
+            // HUD chrome containers in `screen.match_hud` swallow stray taps (e.g. the gap between
+            // `Pass` and `Swift`, or around the spell dock) so touches never leak to `canvas.hud.world`.
+            if is_match
+                && live
+                && matches!(r.name, "actions" | "dock" | "pad" | "sandbox" | "pause")
+            {
+                e.insert((Hit::Blocker, LAYER_SCREEN));
             }
             if r.panel {
                 e.insert((
@@ -1952,6 +1963,8 @@ fn spawn_forge_top_compact(
                 e.insert((QaTag((*id).clone()), layer));
                 if n.enabled {
                     e.insert(Hit::Node((*id).clone()));
+                } else {
+                    e.insert(Hit::Blocker);
                 }
             }
             e.with_children(|b| {
@@ -2688,6 +2701,8 @@ fn spawn_forge_right_compact(
                 e.insert((QaTag((*id).clone()), layer));
                 if n.enabled {
                     e.insert(Hit::Node((*id).clone()));
+                } else {
+                    e.insert(Hit::Blocker);
                 }
             }
             e.with_children(|b| {
@@ -3018,6 +3033,8 @@ fn spawn_hud_dock_compact(
                 e.insert((QaTag((*id).clone()), layer));
                 if n.enabled {
                     e.insert(Hit::Node((*id).clone()));
+                } else {
+                    e.insert(Hit::Blocker);
                 }
             }
             let raw_name = strip_key_prefix(&n.label);
@@ -3127,6 +3144,8 @@ fn spawn_hud_actions_compact(
             e.insert((QaTag(id.clone()), layer));
             if n.enabled {
                 e.insert(Hit::Node(id.clone()));
+            } else {
+                e.insert(Hit::Blocker);
             }
         }
         e.with_children(|b| {
@@ -3176,6 +3195,8 @@ fn spawn_hud_actions_compact(
             e.insert((QaTag(id.clone()), layer));
             if n.enabled {
                 e.insert(Hit::Node(id.clone()));
+            } else {
+                e.insert(Hit::Blocker);
             }
         }
         let short = truncate_chars(strip_key_prefix(&n.label), 9);
@@ -5420,6 +5441,8 @@ fn widget_styled(
         e.insert((QaTag(id.clone()), layer));
         if actionable && n.enabled {
             e.insert(Hit::Node(id.clone()));
+        } else if actionable {
+            e.insert(Hit::Blocker);
         }
     }
     let _ = t;

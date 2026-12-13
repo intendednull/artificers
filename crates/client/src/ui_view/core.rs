@@ -330,8 +330,10 @@ impl Core {
 
     /// Time passes.
     pub fn tick(&mut self, dt_ms: u32) {
-        // A local match holds still while the pause menu (or a modal over it) is open.
-        let paused = !self.shell.model.view().open_modals.is_empty();
+        // A local match or Trial Lab holds still while the pause menu (or any modal, or
+        // Spellcraft opened from Trial Lab) is open.
+        let paused = !self.shell.model.view().open_modals.is_empty()
+            || !matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
         crate::play::with_net(|n| n.paused = paused);
         self.shell.sim.modal_paused = paused;
         self.shell.sim.is_mobile = self.shell.model.layout() == ui::LayoutMode::CompactTouch;

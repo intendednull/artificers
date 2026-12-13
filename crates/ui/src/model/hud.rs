@@ -37,6 +37,7 @@ impl HudState {
         *self = HudState {
             active: true,
             sandbox,
+            no_cooldowns: sandbox,
             net: self.net,
             paint_mat: 2,
             ..HudState::default()
@@ -62,7 +63,7 @@ fn phase_name(p: Option<TurnPhase>) -> &'static str {
 }
 
 impl UiModel {
-    pub(super) fn start_sandbox(&mut self) -> Vec<UiEffect> {
+    fn sandbox_start_effects(&self, book: sim::Spellbook, no_cooldowns: bool) -> Vec<UiEffect> {
         let Some((_, arena)) = self.cat.arenas.first() else {
             return Vec::new();
         };
@@ -77,17 +78,42 @@ impl UiModel {
             seats: vec![SeatStart {
                 team: TeamId(0),
                 artificers: 1,
-                spellbook: self.books[0].clone(),
+                spellbook: book,
                 tombstone: self.skin.tombstone_mask(),
                 skin: None,
             }],
         };
+        vec![
+            UiEffect::StartLocal {
+                start: Box::new(start),
+                blobs: vec![blob],
+            },
+            UiEffect::Sandbox(SandboxOp::NoCooldowns(no_cooldowns)),
+        ]
+    }
+
+    pub(super) fn start_sandbox(&mut self) -> Vec<UiEffect> {
+        let book = self.active_book();
+        let effects = self.sandbox_start_effects(book, true);
+        if effects.is_empty() {
+            return effects;
+        }
         self.screen = Screen::Match { sandbox: true };
         self.hud.begin(true);
-        vec![UiEffect::StartLocal {
-            start: Box::new(start),
-            blobs: vec![blob],
-        }]
+        effects
+    }
+
+    /// Re-syncs the running Trial Lab sim after saving edits in Spellcraft while preserving
+    /// the current `no_cooldowns` setting.
+    pub(super) fn refresh_sandbox_book(&mut self, book: sim::Spellbook) -> Vec<UiEffect> {
+        self.hud.warn = None;
+        self.sandbox_start_effects(book, self.hud.no_cooldowns)
+    }
+
+    /// Sets the HUD's selected spell slot (`0..=6`), keeping client input and HUD dock in lockstep.
+    pub fn set_selected_spell(&mut self, slot: u8) {
+        self.hud.selected_spell = slot.min((sim::SLOTS - 1) as u8);
+        self.hud.warn = None;
     }
 
     /// The seat the HUD speaks for: the active seat when it is a human seat this client owns
@@ -104,7 +130,9 @@ impl UiModel {
         Some(active.unwrap_or(me))
     }
 
-    fn hud_book(&self) -> sim::Spellbook {
+    /// Active spellbook shown by the match HUD (the owned seat's lobby book in matches, or the
+    /// currently active/edited Spellcraft book in Trial Lab).
+    pub fn hud_book(&self) -> sim::Spellbook {
         self.room
             .as_ref()
             .and_then(|r| {
@@ -112,7 +140,7 @@ impl UiModel {
                     .and_then(|s| r.lobby.seats.get(usize::from(s.0)))
             })
             .and_then(|s| s.spellbook.clone())
-            .unwrap_or_else(|| self.books[0].clone())
+            .unwrap_or_else(|| self.active_book())
     }
 
     /// Display name of spell `w` in the HUD seat's spellbook: its first delivery module (else its
@@ -662,6 +690,7 @@ impl UiModel {
             v.fam(ids::BTN_HUD_SPELL, usize::from(w), spell_node);
         }
         let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
+        let swift_used = f.swift_used && !h.sandbox;
         let swift_hint = self.keybinds.hint(KeyAction::Swift);
         let mut swift_node = UiNode::new(
             Role::Button,
@@ -670,15 +699,15 @@ impl UiModel {
                 self.swift_name().unwrap_or_else(|| "Swift".into())
             ),
         )
-        .on(act && !f.swift_used && swift_cd == 0)
-        .val(if f.swift_used {
+        .on(act && !swift_used && swift_cd == 0)
+        .val(if swift_used {
             "USED".to_owned()
         } else if swift_cd > 0 {
             format!("CD: {swift_cd}")
         } else {
             "ready".to_owned()
         });
-        swift_node.tooltip = Some(self.swift_tooltip(swift_cd, f.swift_used));
+        swift_node.tooltip = Some(self.swift_tooltip(swift_cd, swift_used));
         v.put(ids::BTN_HUD_UTILITY, swift_node);
         v.put(
             ids::HUD_BAR_HOVER,
@@ -854,7 +883,7 @@ impl UiModel {
             );
             v.put(
                 ids::BTN_SANDBOX_RESET,
-                UiNode::new(Role::Button, "Reset Arena"),
+                UiNode::new(Role::Button, "Reset Terrain"),
             );
             v.put(
                 ids::BTN_SANDBOX_CRAFT,
@@ -1312,5 +1341,74 @@ mod tests {
         assert!(!s.nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
         m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+    }
+
+    #[test]
+    fn trial_lab_defaults_no_cooldowns_on_and_tracks_active_spellbook() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+
+        // Edit Spellcraft: swap Spell 1 (slot 0) with ★ Ult 1 (slot 5), save, and start Trial Lab.
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        let before_slot0 = m.hud_book().spells[0].clone();
+        let before_ult0 = m.hud_book().ultimates[0].clone();
+        m.update(UiAction::Click(ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(5).unwrap()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+
+        let effects = m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
+        let start = effects.iter().find_map(|e| match e {
+            crate::UiEffect::StartLocal { start, .. } => Some(start),
+            _ => None,
+        });
+        let start = start.expect("StartLocal effect");
+        assert_eq!(start.config.mode, sim::MatchMode::Sandbox);
+        assert_eq!(start.seats[0].spellbook.spells[0], before_ult0);
+        assert_eq!(start.seats[0].spellbook.ultimates[0], before_slot0);
+        assert!(
+            effects.iter().any(|e| matches!(
+                e,
+                crate::UiEffect::Sandbox(crate::SandboxOp::NoCooldowns(true))
+            )),
+            "Trial Lab must emit SandboxOp::NoCooldowns(true) on start: {effects:?}"
+        );
+
+        let snap = m.view();
+        assert!(
+            snap.nodes[&ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id()].selected,
+            "No Cooldowns must default ON in Trial Lab"
+        );
+        // Toggle OFF -> emits NoCooldowns(false), then toggle back ON.
+        let off = m.update(UiAction::Click(ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id()));
+        assert_eq!(
+            off,
+            vec![crate::UiEffect::Sandbox(crate::SandboxOp::NoCooldowns(
+                false
+            ))]
+        );
+        assert!(!m.view().nodes[&ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id()].selected);
+
+        // Open Spellcraft from Trial Lab, swap back, and Save & Back refreshes Trial Lab book.
+        m.update(UiAction::Click(ids::BTN_SANDBOX_CRAFT.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(5).unwrap()));
+        let back_effects = m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        assert_eq!(m.view().active_screen, ids::SCREEN_MATCH_HUD.id());
+        let refreshed = back_effects.iter().find_map(|e| match e {
+            crate::UiEffect::StartLocal { start, .. } => Some(start),
+            _ => None,
+        });
+        let refreshed = refreshed.expect("returning from Spellcraft must refresh Trial Lab");
+        assert_eq!(refreshed.seats[0].spellbook.spells[0], before_slot0);
+        assert!(
+            back_effects.iter().any(|e| matches!(
+                e,
+                crate::UiEffect::Sandbox(crate::SandboxOp::NoCooldowns(false))
+            )),
+            "refresh must preserve current no_cooldowns toggle"
+        );
     }
 }

@@ -65,6 +65,14 @@ pub trait Storage {
 pub trait SimService {
     fn start_match(&mut self, lobby: &LobbyState, local: Option<SeatId>);
     fn start_sandbox(&mut self);
+    /// Starts a local sandbox with the full resolved [`sim::MatchStart`] (active spellbook, arena).
+    fn start_sandbox_local(&mut self, _start: &sim::MatchStart, _blobs: &[Vec<u8>]) {
+        self.start_sandbox();
+    }
+    /// Applies a Trial Lab sandbox control (no cooldowns, paint material, spawn dummy, reset).
+    fn sandbox_op(&mut self, _op: crate::SandboxOp) {}
+    /// Paints live cells onto the Trial Lab arena canvas.
+    fn paint_world(&mut self, _cells: &[crate::PaintedCell]) {}
     fn act(&mut self, act: Act);
     fn concede(&mut self) -> Vec<UiAction>;
     fn testbox(&mut self, op: &TestboxOp) -> Vec<UiAction>;
@@ -1057,11 +1065,19 @@ impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
                 self.sim.act(act);
                 q.extend(self.sim.tick(0));
             }
-            UiEffect::StartLocal { .. } => {
-                self.sim.start_sandbox();
+            UiEffect::StartLocal { start, blobs } => {
+                self.sim.start_sandbox_local(&start, &blobs);
                 q.extend(self.sim.tick(0));
             }
-            UiEffect::Sandbox(_) | UiEffect::Painted { .. } => {}
+            UiEffect::Sandbox(op) => {
+                self.sim.sandbox_op(op);
+                q.extend(self.sim.tick(0));
+            }
+            UiEffect::Painted { canvas, cells } => {
+                if canvas == ids::CANVAS_HUD_WORLD.id() {
+                    self.sim.paint_world(&cells);
+                }
+            }
             UiEffect::Testbox(op) => q.extend(self.sim.testbox(&op)),
             UiEffect::LevelPhysics { running } => self.sim.level_physics(running),
             UiEffect::Storage(op) => match op {
