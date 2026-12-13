@@ -369,6 +369,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Sim restore: a body's `Node` is trusted after range checks only** (Fable, Live-1 + Lab-1 review M3, 2026-12-13): a
+  snapshot donor can inject bodies no spellbook could make (256 bodies of 4,096 cells, or 4,096 queued maximum stamps),
+  costing a joiner ~52 ms ticks at worst. Fix: compare each body's node against the one compiled from
+  `(book, slot, stage)`.
 - **Relay hardening (Fable's Party-1 security review, 2026-12-13; lead ticket):** `/internal/owns` and `/internal/adopt`
   have no authentication (shared by rooms and parties; needs a Fly secret through the Concierge). Live-check that Fly's
   proxy overwrites a client-sent `Fly-Client-IP` and strips `fly-replay-src`. Room hello deadline: any frame, even a
