@@ -366,6 +366,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Flaky under load:** `client` `relay_e2e::two_clients_play_a_relay_match_with_a_reconnect` once ended at
+  `Some("Syncing...")` during a loaded CI run (Nat-2, 2026-12-12); an immediate re-run passed. Widen its timeout or
+  wait on a condition instead of a fixed budget.
+
 - **Community music packs (operator, 2026-12-12; later):** players make, share and use music packs that replace or
   add tracks for `menu`, `match`, `sudden_death` and the stings (`victory`/`defeat`), shared like builds and maps and
   possibly in the Community Gallery later. Needs when picked up: a pack format, licensing and attribution fields,
