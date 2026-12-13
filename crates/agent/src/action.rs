@@ -207,7 +207,8 @@ enum StepJson {
         allow_self_blast: bool,
     },
     CastStroke {
-        wand: i64,
+        #[serde(alias = "wand")]
+        slot: i64,
         points: Vec<[i64; 2]>,
         #[serde(default)]
         retreat: Retreat,
@@ -342,15 +343,15 @@ impl TurnPlan {
                     }
                 }
                 StepJson::CastStroke {
-                    wand,
+                    slot,
                     points,
                     retreat,
                     only_if_arrived,
                 } => {
-                    if !(1..=sim::SLOTS as i64).contains(&wand) {
+                    if !(1..=sim::SLOTS as i64).contains(&slot) {
                         return Err(err(
                             Some(i),
-                            format!("wand must be 1..={}, got {wand}", sim::SLOTS),
+                            format!("slot must be 1..={}, got {slot}", sim::SLOTS),
                         ));
                     }
                     if points.is_empty() || points.len() > sim::STROKE_MAX_PTS {
@@ -380,7 +381,7 @@ impl TurnPlan {
                         *dst = (ux, uy);
                     }
                     Step::CastStroke {
-                        slot: (wand - 1) as u8, // checked above
+                        slot: (slot - 1) as u8, // checked above
                         stroke: sim::Stroke {
                             n: points.len() as u8, // checked 1..=16 above
                             pts,
@@ -449,7 +450,7 @@ impl TurnPlan {
                 } => {
                     let count = usize::from(stroke.n).min(sim::STROKE_MAX_PTS);
                     StepJson::CastStroke {
-                        wand: i64::from(slot) + 1,
+                        slot: i64::from(slot) + 1,
                         points: stroke.pts[..count]
                             .iter()
                             .map(|&(x, y)| [i64::from(x), i64::from(y)])

@@ -18,14 +18,16 @@
 In most artillery games, terrain is static wallpaper you punch circles out of. In **Runebreak**, **the world is a volatile, every-pixel elemental sandbox.** Every pixel you paint in the editor or spray mid-battle has mass, state, conductivity, flammability, and chemical reactions. You don't just shoot a rival — you melt the ice bridge beneath them into a conductive puddle, splash oil through the crack in their ruin ceiling, zap the copper girder they're hugging, or hex them into a grumpy swamp toad and launch them into a vat of virulent acid.
 
 ### Core Design Principles (`AGENTS.md` Rules 11 & 12)
+0. **Core Identity (Terrain Manipulation First):** *"Runebreak is first and foremost a terrain-manipulation game, and its chain reactions emerge from that manipulation. Direct damage is secondary."* Every starter spellbook and core loop centers on sculpting, fortifying, digging, shattering, flooding, and painting the physical pixel canvas; chain reactions and KOs flow out of how Artificers reshape the world rather than trading raw projectile hit-scan numbers.
 1. **Wildly OP, Chaotic Party-Game Balance — "Big & Overpowered" (Rule 12):** Tune for spectacle, big swings, absurd chain reactions, and hilarious outcomes over tight competitive symmetry. **Default to the BIG end of every dial** — blast radius, terrain destruction, knockback/yeet, particle volume, screen impact, chain-reaction spread, and Legendary/Ultimate power; **when unsure, go bigger.** Keep reduced-motion (`shake`) and `reduced_flash` accessibility toggles strictly respected, but make the default experience loud and punchy. A dramatic one-turn KO or a runaway chain reaction is a feature — not a bug to nerf — as long as matches stay fun and readable. Playtest and soak rubrics judge crashes, softlocks, readability, and fun, never punishing burst KOs or seat skew as competitive-balance bugs.
 2. **The Living, Churning Map — Equal-Footed Creation, Destruction & Material Toughness:** The battlefield is in **constant flux**: players continuously add, reshape, fortify, and demolish terrain every turn, and chain reactions fall out naturally from that churning terrain rather than from scripted combos alone. **Creation and defense are first-class playstyles** on the same "big and overpowered" footing as destruction — players can paint new terrain mid-match, erect fortresses, walls, overhangs, bridges, traps, shields, and reinforced/hardened cover that genuinely hold out against demolishers. **Material durability tiers & distinct failure modes** reward clever construction and weapon choice: loose sand/soil crumbles at a touch, brittle rock/wood/ice shatters into falling rubble, burns, or melts, sturdy stone/metal absorbs sustained punishment, and bedrock/runestone anchors hold the line. Building is juiced as deeply as blowing things up.
-3. **Features First, Intuitive & Optional Depth (Rule 11):** Build full features first, then simplify presentation without cutting depth. A new player picks up a starter 5+2 Spellbook and has a blast on Turn 1; a tinkerer can go deep into Runic Spellcraft, 16×16 painted Crafted Items, World Canvas arenas, Pixel Wardrobe, and custom rules. Lore is felt through palette, rune glyphs, framing, and music — never wordy lore dumps.
+3. **"Generated Volume Is a BIG Dial":** Every element-spawning and terrain-shaping spell must deposit generous, immediately readable pixel mass — thick blob trails instead of 1-pixel specks, torrential flasks (`220` cells), brushes (`260`–`420` cells), and deluges (`640` cells), generous bridges (`56×7` swift, `120×10` runic), domes (`r=38`), boulders (`r=24`), monoliths (`40×176`), and deep live-paint ink (`220` / `560 px`) — so every cast visibly transforms the arena and feeds emergent physics reactions within the deterministic perf budget.
+4. **Features First, Intuitive & Optional Depth (Rule 11):** Build full features first, then simplify presentation without cutting depth. A new player picks up a starter 5+2 Spellbook and has a blast on Turn 1; a tinkerer can go deep into Runic Spellcraft, 16×16 painted Crafted Items, World Canvas arenas, Pixel Wardrobe, and custom rules. Lore is felt through palette, rune glyphs, framing, and music — never wordy lore dumps.
 
 ### The Five Core Pillars
 1. **Every Pixel Is a Weapon (and a Trap):** No decorative terrain. Wood burns and collapses into falling embers; metal chains lightning (`120 px` conduct radius); acid chews through bunkers and vents explosive toxic gas; water quenches lava into emergency stone bridges.
 2. **Tactical Intent, Chaotic Consequence:** Movement, hovering, and aiming are crisp, deterministic, and skill-rewarding — *until* your spell hits the canvas, where cascading physics reactions turn smart plays (and tragic backfires) into unforgettable stories.
-3. **30-Second Mastery, 300-Hour Artifice:** Jump in immediately with iconic pre-built **5+2 Spellbooks** (`Ignis`, `Volta`, `Vial`) that feel explosive on Turn 1, then open **Spellcraft** to snap together ancient **Runes** (stored internally as `Module` in RON/Rust) and forge custom **Crafted Items** with zero mana bookkeeping.
+3. **30-Second Mastery, 300-Hour Artifice:** Jump in immediately with iconic pre-built **5+2 Terrain-Churn Spellbooks** (`Ignis`, `Volta`, `Vial`, `Geoclast`) that reshape the arena on Turn 1, then open **Spellcraft** to snap together ancient **Runes** (stored internally as `Module` in RON/Rust) and forge custom **Crafted Items** with zero mana bookkeeping.
 4. **Snappy Pacing, Big Spectacle:** Tight turns with a heart-pounding 3-second **Retreat Window**, **4 Lives + Pick-Anywhere Respawn** so one wild early KO fuels a comeback instead of ending the fun, plus **Live Trial** (real-time) and **Simultaneous (`WeGo`)** modes for larger lobbies.
 5. **Paint Your Arena, Paint Your Gear, Share Anywhere:** Browser and desktop pixel painting with automatic indie-pixel-art shading, shareable `rbb2.` / `rbs2.` / `rbl1.` codes, portable `.runebreak` profiles, `.rbreplay` match archives, and strict silhouette readability guardrails.
 
@@ -315,43 +317,54 @@ Unlocked exclusively in **Ultimate slots `6–7`** (`artificer-spec.md` §3):
   - **`Vortex`** (Modifier, `ultimate_only`, `4 pts`): Pulls Artificers and other bodies within radius each tick from a single snapshot in ID order (pairs cleanly with `timed_fuse`; cells not pulled in v1).
   - **`OnBounce`** (Trigger, `2 pts`): Fires payload along the surface normal on each of the body's first `3` bounces (capped per body; never-bounced fires once on final impact; Drill/Arc/Brush act as `on_impact`). Also adds sky-exit culling for zero-G shots and two-prong aim preview for even fans.
 
-### 3.4 Neon's Locked `5+2` Starter Spellbooks (`Ignis`, `Volta`, `Vial`)
-Every starter book satisfies `artificer-spec.md` §2–§3 (`5` Standard `≤ 35` pts total, `≥ 1` at `0 CD`; `2` Ultimates `≤ 20` pts each, opening on `cd: 1` outside Sandbox):
+### 3.4 Neon's Locked Terrain-Churn `5+2` Starter Spellbooks (`Ignis`, `Volta`, `Vial`, `Geoclast`)
+Every starter book mixes terrain creation, reshaping, destruction, and elemental chain reactions while strictly satisfying `artificer-spec.md` §2–§3 (`5` Standard `≤ 35` pts total, `≥ 1` at `0 CD`; `2` Ultimates `≤ 20` pts each, opening on `cd: 1` outside Sandbox):
 
-#### 1. **Ignis** *(Pyro Artificer — Swift: **Gust Wave** · Standard `28/35` pts)*
+#### 1. **Ignis** *(Pyro Artificer — Swift: **Gust Wave** · Standard `25/35` pts)*
 | Slot | Spell Name | Rune Chain | Pts → CD | Role |
 | :-: | :--- | :--- | :-: | :--- |
-| **1** | **Ember Dart** | `material_trail[Fire]`, `spark_bolt` | `3 → 0` | Spammable igniter leaving a trail of live flames. |
-| **2** | **Oil Pitcher** | `bouncy`, `flask[Oil]` | `3 → 0` | Bank-shot oil slick setup around cover. |
-| **3** | **Powder Brush** | `triple_cast`, `material_brush[Gunpowder]`, `timed_fuse`, `spark_bolt` | `7 → 2` | Sprays a 3-way Gunpowder fan, then lights all three streams `1.5 s` later! *(Renamed from Napalm Brush.)* |
-| **4** | **Cinder Mine** | `bouncy`, `rune_mine`, `on_impact`, `spark_bolt` | `6 → 1` | Bouncing proximity mine that sparks flammables when triggered. |
-| **5** | **Brimstone Mortar** | `heavy_mortar`, `lobbed_bomb`, `on_impact`, `flask[Brimstone]` | `9 → 3` *(starts `cd: 1`)* | Heavy crater blast showering burning sulfur & Toxic Gas. |
-| **U1** | **Hellfire Deluge** | `cataclysm_charge`, `meteor_orb`, `on_impact`, `alchemical_deluge[Lava]` | `14 → 4` | Colossal meteor impact flooding the crater with `240` cells of molten Lava! |
-| **U2** | **Powder Keg Barrage** | `cluster_nova`, `flask[Gunpowder]`, `on_impact`, `lobbed_bomb` | `11 → 4` | 5-way Gunpowder flask barrage triggering chained bombs on impact! |
+| **1** | **Ember Dart** | `material_trail[Fire]`, `spark_bolt` | `3 → 0` | Spammable igniter dropping thick live-flame blobs across its flight arc. |
+| **2** | **Slag Bastion** | `bastion_dome[Stone]` | `3 → 0` | Instant protective Stone dome shell (`r=38`, `11 px` thick) for on-demand cover. |
+| **3** | **Powder Meteor** | `boulder_drop[Gunpowder]`, `timed_fuse`, `spark_bolt` | `5 → 1` | Drops a massive `r=24` Gunpowder boulder that self-ignites `1.5 s` later! |
+| **4** | **Magma Lance** | `knockback_surge`, `carving_lance` | `5 → 1` | Long ember-trailing bore carving straight through Stone with massive knockback. |
+| **5** | **Brimstone Mortar** | `heavy_mortar`, `lobbed_bomb`, `on_impact`, `flask[Oil]` | `9 → 3` *(starts `cd: 1`)* | Heavy `r=25` crater blast flooding the scorched pit with `220` cells of burning Oil. |
+| **U1** | **Hellfire Deluge** | `cataclysm_charge`, `meteor_orb`, `on_impact`, `alchemical_deluge[Lava]` | `14 → 4` | Colossal meteor impact flooding the crater with `640` cells of molten Lava! |
+| **U2** | **Volcanic Monolith** | `cataclysm_charge`, `worldforge_monolith[Gunpowder]`, `timed_fuse`, `lobbed_bomb` | `12 → 4` | Erupts a `40×176` Gunpowder tower that catapults riders before detonating in a chain apocalypse! |
 
-#### 2. **Volta** *(Storm Artificer — Swift: **Blink Step** · Standard `27/35` pts)*
+#### 2. **Volta** *(Storm Artificer — Swift: **Blink Step** · Standard `29/35` pts)*
 | Slot | Spell Name | Rune Chain | Pts → CD | Role |
 | :-: | :--- | :--- | :-: | :--- |
-| **1** | **Frost Prism** | `cryo`, `spark_bolt` | `3 → 0` | Fast cryo bolt chilling rivals and freezing pools into slippery Ice. |
-| **2** | **Rainmaker** | `triple_cast`, `flask[Water]` | `5 → 1` | 3-way Water drench prepping whole platforms for conduction. |
-| **3** | **Chain Bolt** | `knockback_surge`, `lightning_arc` | `5 → 1` | High-impulse conductive shock arc built for cliff Ring-Outs. |
-| **4** | **Gale Saw** | `homing_drift`, `ricochet_saw` | `4 → 0` | Spammable curving ricochet sawblade hunting targets around stone corners. |
-| **5** | **Thunderhead** | `spark_bolt`, `airburst`, `flask[Water]`, `on_impact`, `lightning_arc` | `10 → 3` *(starts `cd: 1`)* | Arcs over cover, bursts into Water at apex, and immediately shocks the puddle! |
-| **U1** | **Tempest Apocalypse** | `cataclysm_charge`, `alchemical_deluge[Water]`, `on_impact`, `cluster_nova`, `lightning_arc` | `17 → 5` | Tidal Water deluge instantly struck by a 5-way Lightning Nova! |
-| **U2** | **Maelstrom Sawstorm** | `cluster_nova`, `abyssal_homing`, `ricochet_saw`, `on_impact`, `lightning_arc` | `14 → 4` | Five long-range homing ricochet sawblades discharging Lightning on impact! |
+| **1** | **Cryo Bridge** | `cryo`, `runic_bridge[Crystal]` | `4 → 0` | Spammable `120×10` reflective Crystal span that chills and freezes nearby pools. |
+| **2** | **Storm Pillar** | `earth_pillar[Ice]` | `3 → 0` | Rising `22×92` Ice column launching Artificers skyward (`impulse 8.5`) and melting into conductive Water. |
+| **3** | **Gale Saw** | `homing_drift`, `ricochet_saw` | `4 → 0` | Spammable curving ricochet sawblade hunting targets around stone corners. |
+| **4** | **Thunder Cleaver** | `fault_cleaver`, `on_impact`, `lightning_arc` | `8 → 2` | Splits terrain straight down in a `140×14` shatter fissure and discharges conductive Lightning! |
+| **5** | **Thunderhead** | `spark_bolt`, `airburst`, `flask[Water]`, `on_impact`, `lightning_arc` | `10 → 3` *(starts `cd: 1`)* | Arcs over cover, bursts `220` Water cells at apex, and immediately shocks the puddle! |
+| **U1** | **Tempest Apocalypse** | `cataclysm_charge`, `alchemical_deluge[Water]`, `on_impact`, `cluster_nova`, `lightning_arc` | `17 → 5` | Tidal `640`-cell Water deluge instantly struck by a 5-way Lightning Nova! |
+| **U2** | **Stormbreaker Beam** | `obliteration_beam`, `on_impact`, `cluster_nova`, `lightning_arc` | `14 → 4` | Metal-breaching `28×380` beam unleashing a 5-way Lightning Nova at the far end! |
 
-#### 3. **Vial** *(Alkahest Artificer — Swift: **Cleanse Splash** · Standard `24/35` pts)*
+#### 3. **Vial** *(Alkahest Artificer — Swift: **Cleanse Splash** · Standard `26/35` pts)*
 | Slot | Spell Name | Rune Chain | Pts → CD | Role |
 | :-: | :--- | :--- | :-: | :--- |
-| **1** | **Floor-Eater** | `flask[Acid]` | `2 → 0` | Spammable acid bottle chewing bunkers into the abyss. |
-| **2** | **Pilot Light** | `bouncy`, `spark_bolt` | `2 → 0` | Bank-shot igniter for gas clouds and oil traps. |
-| **3** | **Miasma Canister** | `bouncy`, `canister`, `timed_fuse`, `material_brush[ToxicGas]` | `5 → 1` | Bouncing delayed canister flooding rooms with explosive Toxic Gas. |
-| **4** | **Volatile Gel** | `flask[Slime]`, `on_impact`, `flask[ArcaneFlux]` | `6 → 1` | Instant Slime + ArcaneFlux alchemical shockwave detonation! |
-| **5** | **Burrow Acid** | `digging_aura`, `lobbed_bomb`, `on_impact`, `flask[Acid]` | `9 → 3` *(starts `cd: 1`)* | Tunnels through soft cover to blast and flood hidden bunkers with Acid! |
-| **U1** | **Acid Monsoon** | `cluster_nova`, `alchemical_deluge[Acid]`, `on_impact`, `material_brush[ToxicGas]` | `12 → 4` | 5-way Acid flood venting clouds of explosive Toxic Gas on impact! |
-| **U2** | **Hex Cataclysm** | `cataclysm_charge`, `meteor_orb`, `on_impact`, `alchemical_deluge[HexOoze]` | `14 → 4` | Massive meteor blast drenching survivors in Cursed Toad HexOoze! |
+| **1** | **Spore Dome** | `bastion_dome[BouncyShroom]` | `3 → 0` | Spammable elastic BouncyShroom dome (`r=38`) for chaotic ricochet bunkers! |
+| **2** | **Acid Geyser** | `acid_geyser[Acid]` | `3 → 0` | High-volume `420`-cell Acid hose devouring floors and venting Toxic Gas off Metal! |
+| **3** | **Shroom Trampoline** | `knockback_surge`, `boulder_drop[BouncyShroom]` | `5 → 1` | Launches rivals with mega knockback while stamping an `r=24` BouncyShroom bounce pad! |
+| **4** | **Volatile Gel** | `flask[Slime]`, `on_impact`, `flask[ArcaneFlux]` | `6 → 1` | Instant `220`-cell Slime + `220`-cell ArcaneFlux violet alchemical shockwave detonation! |
+| **5** | **Mole Acid** | `burrow_mole`, `lobbed_bomb`, `on_impact`, `flask[Acid]` | `9 → 3` *(starts `cd: 1`)* | Burrows straight through Stone cover to detonate and flood hidden bunkers with `220` Acid! |
+| **U1** | **Acid Monsoon** | `cluster_nova`, `alchemical_deluge[Acid]`, `on_impact`, `material_brush[ToxicGas]` | `12 → 4` | 5-way Acid flood venting massive `260`-cell clouds of explosive Toxic Gas on impact! |
+| **U2** | **Alchemical Singularity** | `cataclysm_charge`, `singularity_collapse`, `short_fuse`, `alchemical_deluge[HexOoze]` | `14 → 4` | Metal-breaching vortex crater that pulls rivals in and douses survivors in `640` HexOoze! |
 
-*(Planned future additional preset archetypes — **Terra** [Geomancer / Painter's Bridge], **Jinx** [Chaos Trickster / Vine Grapple], and **Glacier** [Cryo-Sniper / Blink Step] — will follow the exact same 5+2 pure-cooldown structure.)*
+#### 4. **Geoclast** *(Runic Shaper — Swift: **Vine Grapple** · Standard `23/35` pts)*
+| Slot | Spell Name | Rune Chain | Pts → CD | Role |
+| :-: | :--- | :--- | :-: | :--- |
+| **1** | **Runic Painter** | `runic_painter[Stone]` | `3 → 0` | Live-drawn Stone strokes (`180 px` reach, `220 px` ink, `r=6`) for walls, bridges, and roofs! |
+| **2** | **Bastion Dome** | `bastion_dome[Stone]` | `3 → 0` | Instant protective Stone fortress shell (`r=38`, `11 px` thick). |
+| **3** | **Avalanche Drop** | `heavy_mortar`, `boulder_drop[Sand]` | `5 → 1` | Heavy mortar lob burying foes under an `r=36` cascading Sand landslide! |
+| **4** | **Mole Shatter** | `burrow_mole`, `crumble_wave` | `5 → 1` | Burrows deep under fortifications and shatters Stone into falling Sand rubble! |
+| **5** | **Forge Lance** | `carving_lance`, `on_impact`, `petrify_wave[Metal]` | `7 → 2` | Carves a `14×210` corridor and petrifies the far end (`r=30`) into armoured Metal! |
+| **U1** | **Worldforge Citadel** | `cataclysm_charge`, `world_brush[Metal]` | `9 → 3` | Massive armoured Metal freehand painting (`380 px` reach, `560 px` ink, `r=16` cap; `18 px` enemy keep-out)! |
+| **U2** | **Tectonic Obliteration** | `obliteration_beam`, `on_impact`, `tectonic_quake` | `12 → 4` | Cuts straight through Metal (`28×380`) and unleashes an `r=64` Metal-shattering earthquake! |
+
+*(Planned future additional preset archetypes — **Jinx** [Chaos Trickster] and **Glacier** [Cryo-Sniper] — will follow the exact same terrain-churn 5+2 pure-cooldown structure.)*
 
 ### 3.5 7 Paintable Crafted Items (5 Regular + 2 Legendary, Anvil & Magic Hammer)
 *(Full contract: [`docs/handoff/items-spec.md`](./handoff/items-spec.md))*

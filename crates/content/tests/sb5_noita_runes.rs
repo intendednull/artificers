@@ -218,7 +218,7 @@ fn tier2_indices_definitions_and_ultimate_rules_match_spec() {
     );
     assert_eq!(t.modules[35].pts, 4);
     assert!(t.modules[35].ultimate_only);
-    assert_eq!(t.modules[35].stats.range, 20);
+    assert_eq!(t.modules[35].stats.range, 28);
     for name in [
         "Gunpowder",
         "Oil",

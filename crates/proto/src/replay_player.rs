@@ -1166,6 +1166,7 @@ mod tests {
             debris: None,
             ignite_pct: 0,
             halo_spawn: None,
+            shatter: false,
         });
         let air = tables.materials[0].clone();
         tables.materials.push(MatProps {
@@ -1195,6 +1196,7 @@ mod tests {
                 bounces: 0,
                 cells: 0,
                 range: 0,
+                ..ModuleStats::default()
             },
             mods: Vec::new(),
             behaviours: Vec::new(),

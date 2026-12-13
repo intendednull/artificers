@@ -75,7 +75,7 @@ fn agent_obs_v4_paint_metadata_and_json_cast_stroke_controller() {
             p0.ink_px,
             p0.brush_radius
         ),
-        ("Stone", 150, 160, 5)
+        ("Stone", 180, 220, 6)
     );
     let p5 = obs.spells[5].paint.as_ref().unwrap();
     assert_eq!(
@@ -85,7 +85,7 @@ fn agent_obs_v4_paint_metadata_and_json_cast_stroke_controller() {
             p5.ink_px,
             p5.brush_radius
         ),
-        ("Metal", 340, 440, 16)
+        ("Metal", 380, 560, 16)
     );
 
     // Execute a JSON `cast_stroke` plan through `agent::Controller`.
@@ -95,7 +95,7 @@ fn agent_obs_v4_paint_metadata_and_json_cast_stroke_controller() {
         .find(|w| w.id == sim.turn().active_artificer.unwrap())
         .unwrap();
     let json = format!(
-        r#"{{"steps": [{{"cast_stroke": {{"wand": 1, "points": [[{}, {}], [{}, {}]], "retreat": "stay"}}}}]}}"#,
+        r#"{{"steps": [{{"cast_stroke": {{"slot": 1, "points": [[{}, {}], [{}, {}]], "retreat": "stay"}}}}]}}"#,
         me.pos.x + 24,
         me.pos.y + 6,
         me.pos.x + 24,
@@ -168,7 +168,7 @@ fn tactical_geoclast_bots_use_paint_dome_world_brush_beam_and_quake() {
 
     eprintln!(
         "GEOCLAST_TACTICAL_SLOTS ({total_matches} matches): \
-         slot0(runic_painter)={}, slot1(bastion_dome)={}, slot2(earth_pillar)={}, \
+         slot0(runic_painter)={}, slot1(bastion_dome)={}, slot2(avalanche_drop)={}, \
          slot3(crumble_wave)={}, slot4(carving_lance)={}, \
          slot5(world_brush)={}, slot6(obliteration_beam+tectonic_quake)={}",
         slot_casts[0],

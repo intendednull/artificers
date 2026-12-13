@@ -136,13 +136,27 @@ impl Bot {
                     return plan;
                 }
                 // QA2 N6: no shot from here does better than passing (it parked in a pocket
-                // and fired into its own cover every turn): move somewhere with a real shot.
+                // and fired into its own cover every turn): move somewhere with a real shot,
+                // or carve out of a close enclosure (e.g. enemy Bastion Dome) with a Drill spell.
                 // The estimate here was wrong if the replay hurt no one: count it as nothing.
                 let here = 0;
-                if best.is_none_or(|(_, hurt)| hurt <= 0)
-                    && let Some(p) = reposition(sim, info, self.seat, &me, here, max_slots)
-                {
-                    return p;
+                if best.is_none_or(|(_, hurt)| hurt <= 0) {
+                    if let Some(p) = reposition(sim, info, self.seat, &me, here, max_slots) {
+                        if !matches!(p.steps.last(), Some(Step::EndTurn)) {
+                            return p;
+                        }
+                        if let Some(escape) =
+                            tactical_drill_escape(sim, info, self.seat, &me, max_slots)
+                        {
+                            return escape;
+                        }
+                        return p;
+                    }
+                    if let Some(escape) =
+                        tactical_drill_escape(sim, info, self.seat, &me, max_slots)
+                    {
+                        return escape;
+                    }
                 }
                 // Nowhere better to go: the best shot unless passing beats it.
                 match best {
@@ -771,6 +785,71 @@ fn tactical_paint_or_defense(
             {
                 return Some(plan);
             }
+        }
+    }
+    None
+}
+
+/// When boxed in by close terrain (e.g., sealed inside an enemy `Bastion Dome` or cave pocket)
+/// with no damaging shot, carve a walkable exit toward the nearest enemy with a ready `Drill`
+/// spell (`tunnel_drill`, `carving_lance`, `abyssal_drill`, `obliteration_beam`).
+fn tactical_drill_escape(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    me: &ArtificerView,
+    max_slots: u8,
+) -> Option<TurnPlan> {
+    let foe = enemies(sim, me)
+        .into_iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
+    let blocked_close = line_of_sight(sim, me.pos, foe.pos)
+        .is_some_and(|(at, _)| dist(at.x - me.pos.x, at.y - me.pos.y) <= 48);
+    let boxed_in = walk_room(sim, me, -1, 24) + walk_room(sim, me, 1, 24) < 16;
+    if !blocked_close && !boxed_in {
+        return None;
+    }
+    let book = me
+        .seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&sim.tables().default_spellbook);
+    let mut drill_slot = None;
+    for slot in 0..max_slots.min(sim::SLOTS as u8) {
+        if check_cast(sim, info, me.id, slot).is_err() {
+            continue;
+        }
+        let Some((spell, _)) = book.slot(slot) else {
+            continue;
+        };
+        let Some(shot) = ShotParams::of_spell(sim.tables(), &spell.0) else {
+            continue;
+        };
+        if shot.kind == DeliveryKind::Drill {
+            drill_slot = Some(slot);
+            break;
+        }
+    }
+    let slot = drill_slot?;
+    let (baseline, _) = verify(sim, info, seat, None);
+    // Try angled escape corridors toward the enemy first, then steep/skylight angles to punch out
+    // of a dome roof without igniting the floor underneath us; flee clear of any carved embers.
+    let aims = if foe.pos.x >= me.pos.x {
+        [350, 500, 150, 750, 1050, 1250]
+    } else {
+        [1450, 1300, 1650, 1050, 750, 550]
+    };
+    for aim in aims {
+        let step = Step::Cast {
+            slot,
+            aim,
+            power: 100,
+            retreat: Retreat::Flee,
+            only_if_arrived: false,
+            allow_self_blast: true,
+        };
+        let (v, _, safe) = verify_step(sim, info, seat, step);
+        if safe && v >= baseline {
+            return Some(TurnPlan { steps: vec![step] });
         }
     }
     None

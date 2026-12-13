@@ -48,6 +48,12 @@ fn c4_100_match_bot_soak() {
     let mut instant_kill_kegs: Vec<BigBlastTurn> = Vec::new();
     let mut full_hp_one_turn_kos = 0u32;
 
+    // Per-book telemetry (Ignis, Volta, Vial, Geoclast): matches, wins, draws, casts per slot 0..7.
+    let mut book_matches = [0u32; 4];
+    let mut book_wins = [0u32; 4];
+    let mut book_draws = [0u32; 4];
+    let mut book_slot_casts = [[0u32; sim::SLOTS]; 4];
+
     for (mi, &map) in maps.iter().enumerate() {
         for k in 0..50u64 {
             let seed = 1000 + (mi as u64) * 100 + k;
@@ -56,8 +62,13 @@ fn c4_100_match_bot_soak() {
             } else {
                 (SeatKind::Bot(Tactical), SeatKind::Bot(Easy))
             };
-            let b1 = BOOKS[(k as usize) % BOOKS.len()];
-            let b2 = BOOKS[((k as usize) + 1 + (k as usize / 3)) % BOOKS.len()];
+            let b1_idx = (k as usize) % BOOKS.len();
+            let b2_idx = ((k as usize) + 1 + (k as usize / 3)) % BOOKS.len();
+            let b1 = BOOKS[b1_idx];
+            let b2 = BOOKS[b2_idx];
+            let seat_books = [b1_idx, b2_idx];
+            book_matches[b1_idx] += 1;
+            book_matches[b2_idx] += 1;
             let mut spec = MatchSpec::duel(map, seed, p1, p2);
             spec.books = vec![Some(b1.into()), Some(b2.into())];
 
@@ -160,6 +171,14 @@ fn c4_100_match_bot_soak() {
                 }
                 for e in ev {
                     match *e {
+                        SimEvent::Cast {
+                            artificer, slot, ..
+                        } => {
+                            let wi = usize::from(artificer.0);
+                            if wi < 2 && usize::from(slot) < sim::SLOTS {
+                                book_slot_casts[seat_books[wi]][usize::from(slot)] += 1;
+                            }
+                        }
                         SimEvent::Explosion { .. } => {
                             turn_explosions += 1;
                             total_explosions += 1;
@@ -226,12 +245,18 @@ fn c4_100_match_bot_soak() {
             map_turns[mi].push(r.turns);
             match outcome {
                 Outcome::Win(team) => {
-                    wins[usize::from(team.0)] += 1;
-                    map_wins[mi][usize::from(team.0)] += 1;
+                    let ti = usize::from(team.0);
+                    wins[ti] += 1;
+                    map_wins[mi][ti] += 1;
+                    if ti < 2 {
+                        book_wins[seat_books[ti]] += 1;
+                    }
                 }
                 Outcome::Draw => {
                     draws += 1;
                     map_draws[mi] += 1;
+                    book_draws[b1_idx] += 1;
+                    book_draws[b2_idx] += 1;
                 }
             }
         }
@@ -296,6 +321,51 @@ fn c4_100_match_bot_soak() {
             b.blast_dmg,
             b.total_dmg,
             b.ko
+        );
+    }
+    eprintln!("per-book win rates & slot casts (S1..S5, U1, U2):");
+    for (bi, &name) in BOOKS.iter().enumerate() {
+        let played = book_matches[bi];
+        let w = book_wins[bi];
+        let d = book_draws[bi];
+        let wr = if played > 0 {
+            100.0 * f64::from(w) / f64::from(played)
+        } else {
+            0.0
+        };
+        let sc = book_slot_casts[bi];
+        let total_casts: u32 = sc.iter().sum();
+        // Terrain-create slots per TF-Sim-v15 starter book:
+        // Ignis: S2(Slag Bastion), S3(Powder Meteor), U1(Lava Deluge), U2(Volcanic Monolith)
+        // Volta: S1(Cryo Bridge), S2(Storm Pillar), U1(Water Deluge)
+        // Vial:  S1(Spore Dome), S3(Shroom Trampoline), U1(Acid Monsoon)
+        // Geoclast: S1(Runic Painter), S2(Bastion Dome), S3(Avalanche Drop), U1(Worldforge Citadel)
+        let create_casts = match bi {
+            0 => sc[1] + sc[2] + sc[5] + sc[6],
+            1 => sc[0] + sc[1] + sc[5],
+            2 => sc[0] + sc[2] + sc[5],
+            3 => sc[0] + sc[1] + sc[2] + sc[5],
+            _ => 0,
+        };
+        // Terrain-remove / carve / shatter / melt slots per TF-Sim-v15 starter book:
+        // Ignis: S3(Powder Meteor), S4(Magma Lance), S5(Brimstone Mortar), U1(Hellfire Deluge), U2(Volcanic Monolith)
+        // Volta: S4(Thunder Cleaver), U2(Stormbreaker Beam)
+        // Vial:  S2(Acid Geyser), S5(Mole Acid), U1(Acid Monsoon), U2(Alchemical Singularity)
+        // Geoclast: S4(Mole Shatter), S5(Forge Lance), U2(Tectonic Obliteration)
+        let remove_casts = match bi {
+            0 => sc[2] + sc[3] + sc[4] + sc[5] + sc[6],
+            1 => sc[3] + sc[6],
+            2 => sc[1] + sc[4] + sc[5] + sc[6],
+            3 => sc[3] + sc[4] + sc[6],
+            _ => 0,
+        };
+        eprintln!(
+            "  BOOK {name:<8}: played={played:2}, wins={w:2} ({wr:4.1}%), draws={d:2}, \
+             casts={total_casts:3} (create={create_casts:3}, remove={remove_casts:3}) slots={sc:?}"
+        );
+        assert!(
+            create_casts > 0 && remove_casts > 0,
+            "{name} must actively cast both terrain-create ({create_casts}) and terrain-remove ({remove_casts}) spells: {sc:?}"
         );
     }
     assert_eq!(total_matches, 100);

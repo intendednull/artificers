@@ -25,8 +25,8 @@ const GUST_PUSHES: u32 = 600;
 const GUST_SHOVE: i32 = 3;
 /// Vine Grapple reel-in cap, ticks.
 const REEL_TICKS: u8 = 60;
-/// Painter's Bridge thickness, px (CD: 38 × 5).
-const BRIDGE_THICK: i32 = 5;
+/// Painter's Bridge thickness, px (TF-Sim-v15: 56 × 7).
+const BRIDGE_THICK: i32 = 7;
 /// Cleanse Splash leaves this much Wet ("briefly").
 const CLEANSE_WET: u8 = 60;
 const SALT_SWIFT: u64 = 0x5357_4946_5400_0000;
@@ -305,16 +305,7 @@ impl Sim {
         if let Some(water) = water {
             let c = w.centre();
             let key = tick_key(self.state.seed, self.state.tick, SALT_SWIFT ^ 2);
-            for i in 0..cells {
-                let r = cell_rng(key, i, 0);
-                self.place_near(
-                    water,
-                    c.x - W / 2 + i32::from(i % 8),
-                    c.y - H / 2 - 2,
-                    false,
-                    r,
-                );
-            }
+            self.release(water, c.x, c.y - H / 2 - 2, cells, key);
         }
     }
 }

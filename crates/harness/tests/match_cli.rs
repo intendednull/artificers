@@ -488,11 +488,11 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Cast slot 3 (Powder Brush: 3-way Gunpowder brush + timed spark_bolt) upward at 60°/30% and
-    // stay put so W1 catches Burning on solid footing before the turn settles (without blasting
-    // straight through the wooden deck into the water basin below), then observe start-of-turn
-    // Burn ordering on round 2.
-    let ignite = r#"{"steps":[{"cast":{"slot":3,"aim_deg":60,"power":0.3,"retreat":"stay","allow_self_blast":true}}]}"#;
+    // Cast slot 1 (Ember Dart: material_trail[Fire] + spark_bolt) across the deck ahead of W1
+    // (15°/40%) and step onto [152, 121] during retreat so W1 catches Burning from the thick
+    // Fire trail cleanly without lethal self-blast damage, then observe start-of-turn Burn
+    // ordering on round 2.
+    let ignite = r#"{"steps":[{"cast":{"slot":1,"aim_deg":15,"power":0.40,"retreat":{"to":[152,121]},"allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", ignite]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
@@ -587,7 +587,8 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 
-    // Volta lightning_arc aimed straight up into the sky: never prints "on Air".
+    // Volta Thunder Cleaver (slot 4: fault_cleaver + on_impact + lightning_arc) aimed into the
+    // deck discharges lightning_arc upward into open sky: never prints "on Air".
     let dir2 = tmp("r6-arc");
     let d2 = dir2.to_str().unwrap();
     assert_eq!(
@@ -607,12 +608,12 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
         .0,
         0
     );
-    let plan = r#"{"steps":[{"cast":{"slot":3,"aim_deg":90,"power":1.0,"retreat":"stay"}}]}"#;
+    let plan = r#"{"steps":[{"cast":{"slot":4,"aim_deg":315,"power":0.5,"retreat":"stay","allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d2, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("ray left the map") || out.contains("ray ended"),
-        "expected ray miss line:\n{out}"
+        out.contains("ray left the map") || out.contains("ray ended") || out.contains("impact ["),
+        "expected clean ray/impact line:\n{out}"
     );
     assert!(!out.contains("on Air"), "must not say 'on Air':\n{out}");
     let _ = std::fs::remove_dir_all(&dir2);
@@ -851,8 +852,9 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
         "volta,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // On turn 1, Volta's 3-CD spell 4 starts on cd 1 (Q4-1); use swift blink_step + cast spell 2
-    // (1 CD) so on turn 3 both swift (cd 2) and spell 2 (cd 1) are on cooldown!
+    // On turn 1, Volta's 3-CD slot 5 (Thunderhead) starts on cd 1 (Q4-1); use swift blink_step +
+    // cast slot 4 (Thunder Cleaver, 2 CD) so on turn 3 both swift (cd 2) and slot 4 (cd 2) are on
+    // cooldown!
     let (code, obs1) = sp(&["match", "observe", d, "--detail", "brief"]);
     assert_eq!(code, 0, "{obs1}");
     let opts1 = obs1.split("YOUR OPTIONS").nth(1).expect("options block");
@@ -873,7 +875,7 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
         "brief obs exceeded 800 tokens: {}",
         obs1.chars().count() / 4
     );
-    let plan = r#"{"steps":[{"swift":{"aim_deg":45,"power":0.5}},{"cast":{"slot":2,"aim_deg":30,"power":0.5,"retreat":"stay"}}]}"#;
+    let plan = r#"{"steps":[{"swift":{"aim_deg":45,"power":0.5}},{"cast":{"slot":4,"aim_deg":30,"power":0.5,"retreat":"stay"}}]}"#;
     assert_eq!(sp(&["match", "act", d, "--plan", plan]).0, 0);
     let (code, obs2) = sp(&["match", "observe", d, "--detail", "brief"]);
     assert_eq!(code, 0, "{obs2}");
@@ -883,8 +885,8 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
         "swift cooldown should be unambiguous:\n{opts2}"
     );
     assert!(
-        opts2.contains("cooldown 1 · 1 turn left"),
-        "slot 2 cooldown should be unambiguous:\n{opts2}"
+        opts2.contains("cooldown 2 · 2 turns left"),
+        "slot 4 cooldown should be unambiguous:\n{opts2}"
     );
     assert!(
         !opts2.contains(", cd ") && !opts2.contains("cd 2 left"),

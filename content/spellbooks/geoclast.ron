@@ -1,17 +1,17 @@
-// Geoclast, the Runic Shaper (`terrain-flux-spec.md` §6, Neon's 4th 5+2 starter book).
-// Standard total: 21/35 pts (ladder 0/0/0/1/2); Ultimates: 9 (3 CD), 12 (4 CD).
+// Geoclast, the Runic Shaper (TF-Sim-v15 terrain-churn 5+2 starter book).
+// Standard total: 23/35 pts (ladder 0/0/1/1/2); Ultimates: 9 (3 CD), 12 (4 CD).
 Spellbook(
   name: "Geoclast",
   spells: [
-    Spell(name: "Stone Brush",   slots: [Bound("runic_painter", Stone)]),                                            // 3 pt / 0 CD
-    Spell(name: "Bastion Dome",  slots: [Bound("bastion_dome", Stone)]),                                             // 3 pt / 0 CD
-    Spell(name: "Shroom Pillar", slots: [Bound("earth_pillar", BouncyShroom)]),                                      // 3 pt / 0 CD
-    Spell(name: "Mole Tremor",   slots: [Plain("burrow_mole"), Plain("crumble_wave")]),                              // 5 pt / 1 CD
-    Spell(name: "Iron Lance",    slots: [Plain("carving_lance"), Plain("on_impact"), Bound("petrify_wave", Metal)]), // 7 pt / 2 CD
+    Spell(name: "Runic Painter",  slots: [Bound("runic_painter", Stone)]),                                            // 3 pt / 0 CD
+    Spell(name: "Bastion Dome",   slots: [Bound("bastion_dome", Stone)]),                                             // 3 pt / 0 CD
+    Spell(name: "Avalanche Drop", slots: [Plain("heavy_mortar"), Bound("boulder_drop", Sand)]),                       // 5 pt / 1 CD
+    Spell(name: "Mole Shatter",   slots: [Plain("burrow_mole"), Plain("crumble_wave")]),                              // 5 pt / 1 CD
+    Spell(name: "Forge Lance",    slots: [Plain("carving_lance"), Plain("on_impact"), Bound("petrify_wave", Metal)]), // 7 pt / 2 CD
   ],
   ultimates: [
-    Spell(name: "Worldforge",   slots: [Plain("cataclysm_charge"), Bound("world_brush", Metal)]),                    // 9 pt / 3 CD
-    Spell(name: "Worldbreaker", slots: [Plain("obliteration_beam"), Plain("on_impact"), Plain("tectonic_quake")]),   // 12 pt / 4 CD
+    Spell(name: "Worldforge Citadel",  slots: [Plain("cataclysm_charge"), Bound("world_brush", Metal)]),              // 9 pt / 3 CD
+    Spell(name: "Tectonic Obliteration", slots: [Plain("obliteration_beam"), Plain("on_impact"), Plain("tectonic_quake")]), // 12 pt / 4 CD
   ],
-  swift: "gust_wave",
+  swift: "vine_grapple",
 )

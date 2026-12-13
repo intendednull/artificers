@@ -200,27 +200,27 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let set = shipped();
     let t = compile(&set).unwrap();
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
-    // `artificer-spec.md` §3 & `terrain-flux-spec.md` §6: (book, standard total pts, [(pts, cooldown); 7]).
+    // TF-Sim-v15 terrain-churn 5+2 starter books: (book, standard total pts, [(pts, cooldown); 7]).
     let expected = [
         (
             "Geoclast",
-            21,
-            [(3, 0), (3, 0), (3, 0), (5, 1), (7, 2), (9, 3), (12, 4)],
+            23,
+            [(3, 0), (3, 0), (5, 1), (5, 1), (7, 2), (9, 3), (12, 4)],
         ),
         (
             "Ignis",
-            28,
-            [(3, 0), (3, 0), (7, 2), (6, 1), (9, 3), (14, 4), (11, 4)],
+            25,
+            [(3, 0), (3, 0), (5, 1), (5, 1), (9, 3), (14, 4), (12, 4)],
         ),
         (
             "Vial",
-            24,
-            [(2, 0), (2, 0), (5, 1), (6, 1), (9, 3), (12, 4), (14, 4)],
+            26,
+            [(3, 0), (3, 0), (5, 1), (6, 1), (9, 3), (12, 4), (14, 4)],
         ),
         (
             "Volta",
-            27,
-            [(3, 0), (5, 1), (5, 1), (4, 0), (10, 3), (17, 5), (14, 4)],
+            29,
+            [(4, 0), (3, 0), (4, 0), (8, 2), (10, 3), (17, 5), (14, 4)],
         ),
     ];
     assert_eq!(books.len(), expected.len());

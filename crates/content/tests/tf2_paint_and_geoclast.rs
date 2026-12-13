@@ -226,9 +226,9 @@ fn tf2_runes_52_53_and_geoclast_validation() {
     assert_eq!(painter.kind, ModuleKind::Delivery(DeliveryKind::Paint));
     assert_eq!(painter.pts, 3);
     assert!(!painter.ultimate_only);
-    assert_eq!(painter.stats.range, 150);
-    assert_eq!(painter.stats.cells, 160);
-    assert_eq!(painter.stats.width, 5);
+    assert_eq!(painter.stats.range, 180);
+    assert_eq!(painter.stats.cells, 220);
+    assert_eq!(painter.stats.width, 6);
     assert_eq!(painter.stats.speed, 12 * 256);
 
     let brush = &t.modules[53];
@@ -236,9 +236,9 @@ fn tf2_runes_52_53_and_geoclast_validation() {
     assert_eq!(brush.kind, ModuleKind::Delivery(DeliveryKind::Paint));
     assert_eq!(brush.pts, 5);
     assert!(brush.ultimate_only);
-    assert_eq!(brush.stats.range, 340);
-    assert_eq!(brush.stats.cells, 440);
-    assert_eq!(brush.stats.width, 11);
+    assert_eq!(brush.stats.range, 380);
+    assert_eq!(brush.stats.cells, 560);
+    assert_eq!(brush.stats.width, 13);
     assert_eq!(brush.stats.speed, 12 * 256);
 
     // Metal restriction (§3.3): NO Metal on runic_painter; Metal allowed on world_brush.
@@ -302,16 +302,19 @@ fn tf2_runes_52_53_and_geoclast_validation() {
         .expect("Geoclast");
     let costs = validate_spellbook(&t, geo).unwrap();
     let std_pts: u16 = costs[..sim::STANDARD_SLOTS].iter().map(|c| c.pts).sum();
-    assert_eq!(std_pts, 21, "Geoclast standard total must be 21/35");
-    assert_eq!(costs[5].pts, 9, "Worldforge Ultimate must be 9 pts");
-    assert_eq!(costs[6].pts, 12, "Worldbreaker Ultimate must be 12 pts");
+    assert_eq!(std_pts, 23, "Geoclast standard total must be 23/35");
+    assert_eq!(costs[5].pts, 9, "Worldforge Citadel Ultimate must be 9 pts");
+    assert_eq!(
+        costs[6].pts, 12,
+        "Tectonic Obliteration Ultimate must be 12 pts"
+    );
     assert_eq!(
         costs[..sim::STANDARD_SLOTS]
             .iter()
             .filter(|c| sim::spell_cooldown(c.pts, false) == 0)
             .count(),
-        3,
-        "Geoclast must have 3 zero-CD standard spells"
+        2,
+        "Geoclast must have 2 zero-CD standard spells"
     );
 }
 
@@ -448,14 +451,14 @@ fn plan_stroke_clamping_2_3_ink_and_malformed_rejection() {
         }
     )));
 
-    // `phase_step` adds +48 to reach (150 -> 198) in Sim::plan_stroke!
+    // `phase_step` adds +48 to reach (180 -> 228) in Sim::plan_stroke!
     let me = lab.sim.artificers()[0];
-    let far_pt = ((me.pos.x + 190) as u16, me.pos.y as u16);
+    let far_pt = ((me.pos.x + 220) as u16, me.pos.y as u16);
     let far_s = Stroke::from_slice(&[far_pt]).unwrap();
     let plan_base = lab.sim.plan_stroke(me.id, 0, &far_s).unwrap();
     let plan_phase = lab.sim.plan_stroke(me.id, 2, &far_s).unwrap();
-    assert_eq!(plan_base.pixels[0].0, (me.pos.x + 150) as u16);
-    assert_eq!(plan_phase.pixels[0].0, (me.pos.x + 190) as u16);
+    assert_eq!(plan_base.pixels[0].0, (me.pos.x + 180) as u16);
+    assert_eq!(plan_phase.pixels[0].0, (me.pos.x + 220) as u16);
 
     // INV-9 fuzz: 120 arbitrary strokes (random n 0..=255, extreme u16 coords) never panic.
     let mut state = 0xCAFE_BABEu64;
@@ -529,12 +532,12 @@ fn runic_painter_tick_paced_plan_matches_drawn_and_inv6_guard() {
     let stone_before = lab.count("Stone");
     lab.cast_stroke(0, &pts);
 
-    // Stamp event emitted once at launch.
+    // Stamp event emitted once at launch (TF-Sim-v15: runic_painter brush r = 6).
     assert!(lab.ev.iter().any(|e| matches!(
         e,
         SimEvent::Stamp {
             kind: StampKind::Fill,
-            size: 5,
+            size: 6,
             ..
         }
     )));
@@ -646,8 +649,8 @@ fn paint_combos_triggers_modifiers_and_cast_fallback() {
     let mut lv = flat_level(&t, W, H, vec![(120, 260)]);
     fill_rect(&t, &mut lv, 80, 261, 350, 286, "Stone");
     let mut lab = Lab::new(&t, book_gp, lv, 33);
-    // Draw a Gunpowder fuse snake along the stone floor!
-    lab.cast_stroke(0, &[(145, 255), (185, 255), (225, 255), (255, 255)]);
+    // Draw a Gunpowder fuse snake along the stone floor ending down into the settled pile!
+    lab.cast_stroke(0, &[(145, 255), (185, 255), (225, 255), (255, 260)]);
     // Pen takes ~10 ticks, timed_fuse fires at age=90 ticks -> spark_bolt ignites Gunpowder!
     lab.ticks(150);
     let explosions = lab
@@ -911,12 +914,12 @@ fn geoclast_all_7_slots_cast_cleanly() {
     lab.ticks(20);
     lab.cast(1, 10_000, 85); // 1: bastion_dome[Stone] arcing over the painted bar
     lab.ticks(70);
-    lab.cast(2, 34_800, 100); // 2: earth_pillar[BouncyShroom] into open floor to the left
-    lab.ticks(45);
-    let shroom = lab.count("BouncyShroom");
+    lab.cast(2, 10_000, 75); // 2: Avalanche Drop (heavy_mortar + boulder_drop[Sand])
+    lab.ticks(75);
+    let sand_boulder = lab.count("Sand");
     assert!(
-        shroom > 100,
-        "earth_pillar[BouncyShroom] painted ({shroom})"
+        sand_boulder > 300,
+        "Avalanche Drop (boulder_drop[Sand]) deposited Sand ({sand_boulder})"
     );
     lab.cast(3, 2_000, 85); // 3: burrow_mole + crumble_wave
     lab.ticks(80);
@@ -932,8 +935,8 @@ fn geoclast_all_7_slots_cast_cleanly() {
         "world_brush[Metal] & petrify_wave[Metal] painted"
     );
     assert!(
-        lab.count("Sand") > 200,
-        "crumble_wave / tectonic_quake shattered Stone to Sand"
+        lab.count("Sand") > 400,
+        "Avalanche Drop / crumble_wave / tectonic_quake deposited & shattered Stone to Sand"
     );
 }
 
@@ -957,15 +960,15 @@ fn tf2_perf_gate_sand_world_brush_l_map() {
     );
     let (lw, lh) = (1024u16, 576u16);
     let mut lv = flat_level(&t, lw, lh, vec![(512, 220)]);
-    // Solid L-map basin below so all ~13k falling Sand cells cascade, bounce and settle!
+    // Solid L-map basin below so all ~18k falling Sand cells cascade, bounce and settle!
     fill_rect(&t, &mut lv, 490, 221, 534, 228, "Bedrock");
     fill_rect(&t, &mut lv, 120, 440, 900, 560, "Stone");
     fill_rect(&t, &mut lv, 260, 340, 420, 355, "Stone");
     fill_rect(&t, &mut lv, 600, 340, 760, 355, "Stone");
 
     let mut lab = Lab::new(&t, book, lv, 2002);
-    // Full 440 px ink zig-zag sweep at r=16 (cataclysm_charge + world_brush[Sand]) high above the basin!
-    lab.cast_stroke(5, &[(260, 120), (420, 120), (580, 120), (740, 120)]);
+    // Full 560 px ink sweep at r=16 (cataclysm_charge + world_brush[Sand], reach=380) high above the basin!
+    lab.cast_stroke(5, &[(220, 120), (512, 120), (804, 120)]);
 
     let mut times_us: Vec<u128> = Vec::with_capacity(140);
     for _ in 0..140 {
@@ -975,8 +978,8 @@ fn tf2_perf_gate_sand_world_brush_l_map() {
     }
     let sand = lab.count("Sand");
     assert!(
-        sand > 10_000,
-        "full-ink cataclysm world_brush[Sand] must deposit >10k Sand cells ({sand})"
+        sand > 14_000,
+        "full-ink cataclysm world_brush[Sand] (560px ink) must deposit >14k Sand cells ({sand})"
     );
 
     times_us.sort_unstable();
@@ -985,7 +988,7 @@ fn tf2_perf_gate_sand_world_brush_l_map() {
     let p99_ms = (times_us[(times_us.len() * 99) / 100] as f64) / 1000.0;
     let max_ms = (*times_us.last().unwrap() as f64) / 1000.0;
     eprintln!(
-        "TF2_PERF_GATE [cataclysm world_brush[Sand] r=16 440px ink on 1024x576 L map]: \
+        "TF2_PERF_GATE [cataclysm world_brush[Sand] r=16 560px ink on 1024x576 L map]: \
          sand={sand}, ticks={}, mean={mean_ms:.3} ms, p99={p99_ms:.3} ms, max={max_ms:.3} ms",
         times_us.len()
     );
@@ -1174,4 +1177,116 @@ fn inv2_tf2_geoclast_multistroke_combo_hash_trail() {
         println!("INV2_TF2_TRAIL tick={tick} hash={h:016x}");
     }
     println!("INV2_TF2_FINAL hash={h_before:016x}");
+}
+
+// -----------------------------------------------------------------------------
+// 9. TF-Sim-v15 Generated Volume Overdrive: thick blob trails, caps & swift volume
+
+#[test]
+fn tf15_thick_trail_blobs_and_overdrive_caps() {
+    let t = tables();
+
+    // 1. Standard `material_trail` (5-cell blobs every 2 ticks) vs Ultimate `brimstone_wake`
+    //    (13-cell blobs every 2 ticks): both deposit thick blobs, with Ultimate >= 2x denser.
+    let book = make_book(
+        &t,
+        [
+            spell(
+                &t,
+                &[("material_trail", Some("Water")), ("spark_bolt", None)],
+            ),
+            spell(
+                &t,
+                &[("heavy_mortar", None), ("boulder_drop", Some("Brimstone"))],
+            ),
+            spell(
+                &t,
+                &[("heavy_mortar", None), ("petrify_wave", Some("Stone"))],
+            ),
+            bolt(&t),
+            bolt(&t),
+        ],
+        [
+            spell(&t, &[("brimstone_wake", Some("Oil")), ("spark_bolt", None)]),
+            spell(
+                &t,
+                &[
+                    ("cataclysm_charge", None),
+                    ("transmute_orb", Some("Gunpowder")),
+                ],
+            ),
+        ],
+        UtilityId(1), // bridge_wood 56x7
+    );
+
+    // Measure standard material_trail[Water] after 10 ticks of clear horizontal flight.
+    let lv1 = flat_level(&t, W, H, vec![(60, 200)]);
+    let mut lab1 = Lab::new(&t, book.clone(), lv1, 901);
+    lab1.cast(0, RIGHT, 100);
+    lab1.ticks(10);
+    let std_water = lab1.count("Water");
+    assert!(
+        std_water >= 15,
+        "material_trail thick r=2 (5-cell) blobs every 2 ticks should deposit >= 15 Water cells in 10 ticks, got {std_water}"
+    );
+
+    // Measure Ultimate brimstone_wake[Oil] over the exact same 10 ticks of flight.
+    let lv2 = flat_level(&t, W, H, vec![(60, 200)]);
+    let mut lab2 = Lab::new(&t, book.clone(), lv2, 901);
+    lab2.cast(5, RIGHT, 100);
+    lab2.ticks(10);
+    let ult_oil = lab2.count("Oil");
+    assert!(
+        ult_oil >= std_water * 2,
+        "brimstone_wake thick r=3 (13-cell) blobs ({ult_oil}) must be >= 2x material_trail ({std_water})"
+    );
+
+    // 2. Overdrive caps: boulder_drop r24 * 150% = 36 (cap 36), petrify_wave r30 * 150% = 45 -> cap 42,
+    //    transmute_orb r28 * 200% = 56 -> cap 40.
+    let lv3 = flat_level(&t, W, H, vec![(60, 240)]);
+    let mut lab3 = Lab::new(&t, book.clone(), lv3, 902);
+    lab3.cast(1, 5_500, 80); // heavy_mortar + boulder_drop[Brimstone] (r=36) onto flat floor
+    lab3.ticks(90);
+    let brim = lab3.count("Brimstone");
+    // Half-disc of r=36 above flat floor is ~2035 cells (vs old cap 32's ~1600).
+    assert!(
+        brim > 1_800,
+        "boulder_drop r=24 * 150% -> cap 36 should stamp large Brimstone disc ({brim})"
+    );
+
+    let mut lv4 = flat_level(&t, W, H, vec![(60, 220)]);
+    fill_rect(&t, &mut lv4, 180, 120, 340, 286, "Dirt");
+    let mut lab4 = Lab::new(&t, book.clone(), lv4, 903);
+    lab4.cast(2, 1_500, 100); // heavy_mortar + petrify_wave[Stone] -> cap 42
+    lab4.ticks(60);
+    let petrified = lab4.count("Stone");
+    assert!(
+        petrified > 2_000,
+        "petrify_wave cap 42 should transmute > 2000 Dirt cells into Stone ({petrified})"
+    );
+
+    let mut lv5 = flat_level(&t, W, H, vec![(60, 220)]);
+    fill_rect(&t, &mut lv5, 180, 120, 340, 286, "Stone");
+    let mut lab5 = Lab::new(&t, book.clone(), lv5, 904);
+    lab5.cast(6, 1_500, 100); // cataclysm_charge + transmute_orb[Gunpowder] -> cap 40
+    lab5.ticks(60);
+    let trans_gp = lab5.count("Gunpowder");
+    assert!(
+        trans_gp > 1_800,
+        "transmute_orb cap 40 should transmute > 1800 Stone cells into Gunpowder ({trans_gp})"
+    );
+
+    // 3. Swift bridge_wood 56x7 (>= 350 Wood cells).
+    let lv6 = flat_level(&t, W, H, vec![(100, 200)]);
+    let mut lab6 = Lab::new(&t, book, lv6, 905);
+    lab6.step(TickInput {
+        aim: RIGHT,
+        act: Some(Act::Swift { power: 100 }),
+        ..TickInput::default()
+    });
+    let wood = lab6.count("Wood");
+    assert!(
+        wood >= 350,
+        "swift bridge_wood 56x7 must stamp >= 350 Wood cells ({wood})"
+    );
 }

@@ -70,9 +70,9 @@ const ARC_CHAIN_HOPS: usize = 2;
 const HOMING_ACCEL: Fx = 64;
 /// Cells a spark bolt may set alight in flight, and around its impact (Juice-2: 3 → 6).
 const SPARKS: u8 = 6;
-/// Material Trail: cells per tick and per body.
-const TRAIL_PER_TICK: usize = 4;
-const TRAIL_MAX: u16 = 160;
+/// Material Trail: thick blob droplets every `TRAIL_CADENCE` ticks, bounded to `TRAIL_MAX` blobs.
+const TRAIL_CADENCE: u16 = 2;
+const TRAIL_MAX: u16 = 48;
 /// Spawn grace: no Material Trail cell, and no spark-bolt impact sparks, within this many px
 /// (Chebyshev) of the caster's hitbox, so fire, acid or ice laid at launch cannot spread or fall
 /// back into the caster.
@@ -87,8 +87,8 @@ const DRILL_POWER: u8 = 130;
 const DRILL_WIDTH_CAP: u16 = 36;
 /// Construct(Bridge) root cast start offset clear of caster hitbox (px).
 const BRIDGE_START: i32 = 8;
-/// Construct caps & Pillar growth tuning (`terrain-flux-spec.md` §4.1).
-const BOULDER_RADIUS_CAP: u16 = 32;
+/// Construct caps & Pillar growth tuning (`terrain-flux-spec.md` §4.1; TF-Sim-v15 overdrive).
+const BOULDER_RADIUS_CAP: u16 = 36;
 const DOME_RADIUS_CAP: u16 = 48;
 const PILLAR_WIDTH_CAP: u16 = 48;
 const PILLAR_HEIGHT_CAP: u16 = 180;
@@ -105,17 +105,19 @@ const FAULT_WIDTH_CAP: u16 = 36;
 const MINE_ARM_TICKS: u16 = 60;
 /// Cryo freezes and chills within this radius, or the blast's crater if larger.
 const CRYO_RADIUS: u16 = 10;
-/// Flask and brush cells spread at most this far from their point (Chebyshev rings; Juice-2: 16 → 22 for 360-cell deluges).
-const RELEASE_RADIUS: i32 = 22;
+/// Flask and brush cells spread at most this far from their point (Chebyshev rings; TF-Sim-v15: 22 → 28 for 640-cell deluges).
+const RELEASE_RADIUS: i32 = 28;
 /// OnBounce fires the payload on at most this many bounces per body (`artificer-spec.md` §14.2).
 const ON_BOUNCE_MAX: u8 = 3;
 /// Maximum PhaseStep shift distance in px (caps stacked PhaseStep modifiers).
 const PHASE_STEP_MAX: u16 = 128;
 /// Boomerang constant pull back along the launch direction, Fx/tick².
 const BOOMERANG_ACCEL: Fx = 64;
-/// Default and maximum disc radius for `DeliveryKind::Transmute`, in cells.
-const TRANSMUTE_RADIUS_DEFAULT: u16 = 20;
-const TRANSMUTE_RADIUS_CAP: u16 = 32;
+/// Default and maximum disc radii for `DeliveryKind::Transmute`, in cells
+/// (`transmute_orb` Ultimate capped at 40; standard `petrify_wave` capped at 42).
+const TRANSMUTE_RADIUS_DEFAULT: u16 = 28;
+const TRANSMUTE_RADIUS_CAP: u16 = 42;
+const TRANSMUTE_ULT_RADIUS_CAP: u16 = 40;
 /// ShedEcho drop cadence in ticks and maximum echoes dropped per middle-copy body.
 const SHED_INTERVAL: u16 = 15;
 const SHED_ECHO_MAX: u8 = 3;
@@ -155,6 +157,8 @@ pub(super) struct Node {
     pub impulse: Fx,
     pub edge_spawn: Option<(MatId, u8)>,
     pub trail: Option<MatId>,
+    /// Trail blob disc radius (`1` = 5-cell blob for `material_trail`; `2` = 13-cell blob for `brimstone_wake`).
+    pub trail_radius: u8,
     pub cryo: bool,
     pub dig: bool,
     /// Homing Drift radius in px; 0 = none.
@@ -185,7 +189,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
     let (mut dmg, mut imp, mut grav, mut crater, mut cells) =
         (100u32, 100u32, 100u32, 100u32, 100u32);
     let (mut bounces, mut copies, mut spread) = (0u8, 1u8, 0u16);
-    let (mut trail, mut cryo, mut dig, mut homing) = (None, false, false, 0u16);
+    let (mut trail, mut trail_radius, mut cryo, mut dig, mut homing) =
+        (None, 0u8, false, false, 0u16);
     let (mut phase_step, mut boomerang, mut shed_echo, mut vortex_radius, mut vortex_strength) =
         (0u16, false, false, 0u16, 0u16);
     let (mut burrow_distance, mut burrow_width, mut burrow_power) = (0u16, 0u16, 0u8);
@@ -213,7 +218,10 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 }
                 for b in &m.behaviours {
                     match *b {
-                        Behaviour::Trail => trail = mref.material,
+                        Behaviour::Trail => {
+                            trail = mref.material;
+                            trail_radius = trail_radius.max(if m.ultimate_only { 2 } else { 1 });
+                        }
                         Behaviour::Cryo => cryo = true,
                         Behaviour::Dig => dig = true,
                         Behaviour::Homing { radius } => homing = radius,
@@ -246,7 +254,10 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 // innate `Vortex`, terrain-flux-spec §4.5).
                 for b in &m.behaviours {
                     match *b {
-                        Behaviour::Trail => trail = mref.material,
+                        Behaviour::Trail => {
+                            trail = mref.material;
+                            trail_radius = trail_radius.max(if m.ultimate_only { 2 } else { 1 });
+                        }
                         Behaviour::Cryo => cryo = true,
                         Behaviour::Dig => dig = true,
                         Behaviour::Homing { radius } => homing = homing.max(radius),
@@ -309,6 +320,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     impulse: s.impulse,
                     edge_spawn: s.edge_spawn,
                     trail,
+                    trail_radius,
                     cryo,
                     dig,
                     homing,
@@ -328,7 +340,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 nodes.last_mut()?.trigger = Some(k);
                 (dmg, imp, grav, crater, cells) = (100, 100, 100, 100, 100);
                 (bounces, copies, spread) = (0, 1, 0);
-                (trail, cryo, dig, homing) = (None, false, false, 0);
+                (trail, trail_radius, cryo, dig, homing) = (None, 0, false, false, 0);
                 (
                     phase_step,
                     boomerang,
@@ -973,7 +985,7 @@ impl Sim {
         let (dx, dy) = ((nx >> 8) - x0, (ny >> 8) - y0);
         let steps = dx.abs().max(dy.abs());
         let (mut lx, mut ly) = (x0, y0);
-        let mut trail_budget = TRAIL_PER_TICK.min(usize::from(b.trail_left));
+        let mut trail_budget = usize::from(b.trail_left > 0 && b.age.is_multiple_of(TRAIL_CADENCE));
         for k in 1..=steps {
             let (cx, cy) = (x0 + dx * k / steps, y0 + dy * k / steps);
             if cx < 0
@@ -1021,6 +1033,15 @@ impl Sim {
                 let soft = self.info_tags(mat).contains(MatTags::SOFT);
                 if soft && (n.dig || n.kind == DeliveryKind::Saw) {
                     wr.dig.push((cx, cy));
+                    if trail_budget > 0
+                        && b.armed
+                        && (lx, ly) != (x0, y0)
+                        && self.clear_of_owner(b.owner, lx, ly, TRAIL_GRACE_PX)
+                    {
+                        trail_budget -= 1;
+                        b.trail_left -= 1;
+                        wr.trail.push((lx, ly));
+                    }
                     (lx, ly) = (cx, cy);
                     continue;
                 }
@@ -1472,10 +1493,22 @@ impl Sim {
         if let Some(m) = b.node.trail
             && self.tables.mat(m).is_some()
         {
-            for &(x, y) in &wr.trail {
-                if self.cell_mat(x, y) == Some(MatId::AIR) {
-                    let c = self.new_cell(m, cell_rng(key ^ 2, x as u16, y as u16));
-                    self.put(x as u16, y as u16, c);
+            let r = i32::from(b.node.trail_radius.clamp(1, 2));
+            let r2 = r * r;
+            for &(cx, cy) in &wr.trail {
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        if dx * dx + dy * dy > r2 {
+                            continue;
+                        }
+                        let (xx, yy) = (cx + dx, cy + dy);
+                        if self.cell_mat(xx, yy) == Some(MatId::AIR)
+                            && self.clear_of_owner(b.owner, xx, yy, TRAIL_GRACE_PX)
+                        {
+                            let c = self.new_cell(m, cell_rng(key ^ 2, xx as u16, yy as u16));
+                            self.put(xx as u16, yy as u16, c);
+                        }
+                    }
                 }
             }
         }
@@ -1707,7 +1740,17 @@ impl Sim {
             } else {
                 TRANSMUTE_RADIUS_DEFAULT
             };
-            let r = scaled_radius(base_r, n.crater_pct).min(TRANSMUTE_RADIUS_CAP);
+            let cap = if self
+                .tables
+                .modules
+                .get(usize::from(n.module))
+                .is_some_and(|m| m.ultimate_only)
+            {
+                TRANSMUTE_ULT_RADIUS_CAP
+            } else {
+                TRANSMUTE_RADIUS_CAP
+            };
+            let r = scaled_radius(base_r, n.crater_pct).min(cap);
             let shape = StampShape::Disc { cx: x, cy: y, r };
             let rule = StampRule::Transmute { mat: m };
             self.stamp(shape, rule, key);
@@ -2357,7 +2400,7 @@ impl Sim {
     }
 
     /// Releases up to `n` cells of `mat` round `(x, y)` (a shattered flask), nearest first.
-    fn release(&mut self, mat: MatId, x: i32, y: i32, n: u16, key: u64) {
+    pub(super) fn release(&mut self, mat: MatId, x: i32, y: i32, n: u16, key: u64) {
         if self.tables.mat(mat).is_none() {
             return;
         }
@@ -2394,7 +2437,7 @@ impl Sim {
         if self.info(m).burn.is_some() {
             self.apply_flag(&t, &mut c, FlagOp::Set(CellFlags::BURNING), r);
             self.put(xx, yy, c);
-        } else if (m == MatId::AIR || self.info(m).phase == Phase::Gas)
+        } else if (m == MatId::AIR || self.info(m).phase == Phase::Gas || self.info(m).explosive)
             && t.flags.burning_as != MatId::AIR
         {
             let fire = self.new_cell(t.flags.burning_as, r);
@@ -2421,10 +2464,11 @@ impl Sim {
                         let Some(m) = self.cell_mat(xx, yy) else {
                             continue;
                         };
-                        let burns = self.info(m).burn.is_some()
+                        let burns = (self.info(m).burn.is_some()
                             && !self.state.cells[self.idx(xx as u16, yy as u16)]
                                 .flags
-                                .contains(CellFlags::BURNING);
+                                .contains(CellFlags::BURNING))
+                            || self.info(m).explosive;
                         let fits = if pass == 0 {
                             burns
                         } else {
