@@ -369,6 +369,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Party: never auto-announce a room joined from outside** (Fable Party-2 review low; lead ruling 2026-12-13). Today
+  joining any relay room while holding launch rights announces it to the party, so a third party's room code is shared
+  without asking. Auto-announce only rooms the launcher created through the party flow.
 - **Web caching (QA-Perf-Wasm, 2026-12-13):** the relay serves trunk's content-hashed `.wasm`/`.js` with
   `Cache-Control: public, max-age=300`; hashed assets should get `max-age=31536000, immutable` (keep `index.html`,
   `version.json` and `music/manifest.json` short or no-cache). `/favicon.ico` returns 404. The live 10-cycle leak soak
