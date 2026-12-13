@@ -88,7 +88,7 @@ Commands (append JSON lines to <dir>/commands.jsonl):
   {"op":"look"}
   {"op":"click","id":"btn.title.create_room"}
   {"op":"click_at","x":760,"y":280,"hold_ms":600}
-  {"op":"hover","id":"card.forge.module.0"}
+  {"op":"hover","id":"card.craft.rune.0"}
   {"op":"drag","from":[480,170],"to":[400,200],"steps":8}
   {"op":"select","id":"select.lobby.turn_timer","option":"Unlimited"}
   {"op":"key","key":"KeyD","hold_ms":400}
