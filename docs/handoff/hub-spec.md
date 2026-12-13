@@ -1,0 +1,341 @@
+# Artificer Lab hub, parties and drop-in Practice: contract spec
+
+Authors: Neon (creative lead, `ae3cb452`): research, layout, stations, UX and copy. Fable
+(technical designer, `b08eb958`): party layer, netcode, sim and units. 2026-12-13. Status:
+**approved by the operator and the lead; nothing built.**
+
+## 0. Decisions
+
+| Decision | By |
+| :--- | :--- |
+| The main menu becomes a walkable 2D **Artificer Lab** with in-world stations; existing screens stay as the panels the stations open; no forced walking | operator |
+| **Practice is a mode inside the Simulator station**, real-time, and players in a party come and go as they please | operator |
+| **The party is a global layer**, not tied to a room or match; it needs no account | operator |
+| **The Lab is shared and walkable for a party in v1.** A solo player still boots into a local Lab with no server round trip | operator |
+| The shared Lab and shared Practice run on **one engine**: an open-session live Sandbox room with snapshot join and dynamic seats (§5) | operator, Fable |
+| A party socket is dropped after about 5 minutes with the tab hidden and rejoined silently on return; no storage of parties across days | operator |
+| `Party-1` gets the critical security review; `Sim::restore` gets full validation and a mutation fuzzer | lead |
+| Party cap 8; Practice on S (default) or M with 6 seats until `Seats-1`; crafting in Practice steps the Artificer out | Neon |
+| The room lobby controls move into the Simulator's Match Setup tab unchanged | Neon |
+| Rooms do not know about parties; the party only announces room codes (§4.4) | Fable |
+
+## 1. Reference: the *Deadlock* Hideout (Neon)
+
+Valve replaced a flat dashboard with a walkable hub where solo players and parties hang out
+while changing builds, warming up on dummies and queuing. Players spawn beside the Play
+terminal, and `Esc` still opens a flat overlay. The lesson taken: walking with friends is the
+appeal, and forcing a repeat player to walk to Play or Settings is friction. Our Lab is one
+512 × 288 screen, so every station is visible from the first frame and reachable in one click.
+
+Sources consulted: Valve's forums and patch notes, and public write-ups of the Hideout terminals
+(mobalytics, lockbuilds, IGN, Steam Community and Reddit discussions).
+
+## 2. The Lab (Neon)
+
+### 2.1 Layout and stations (`screen.hub`, replacing `screen.title`)
+
+Look: `docs/handoff/world-direction.md` (basalt arches, twilight sky, salvaged bronze, rune
+cyan `#3EEAD8`). One screen, floor along the bottom, the Artificer spawns beside the Simulator.
+
+```text
+ [title, fades as you move]                      [Party pill · Settings · Mute · Quit (native)]
+ ┌──────────────────────────────────────────────────────────────────────────────────────────┐
+ │  ARCANE MIRROR    RUNIC ANVIL     ╔ RUNIC SIMULATOR ╗    WORLD TABLE      DUMMY CORNER   │
+ │  customise        crafting        ║ play · practice ║    maps, library,   target and     │
+ │  x ≈ 64           x ≈ 140         ╚═══ x ≈ 256 ═════╝    replays x ≈ 372  sand basin     │
+ │ ═══════════════════════════════════ ▲ spawn x ≈ 232 ═══════════════════════════════════ │
+ └──────────────────────────────────────────────────────────────────────────────────────────┘
+                [dock:  ▶ Play   Crafting   Customize   Worlds]     (mobile: thumb pad)
+```
+
+| Station | Id | Opens |
+| :--- | :--- | :--- |
+| Runic Simulator | `station.hub.simulator` | `modal.hub_simulator`: `btn.sim.quick_duel`, `btn.sim.practice`, `btn.sim.create_room`, `btn.sim.join_room`, and the Match Setup tab (§2.4) |
+| Runic Anvil | `station.hub.crafting` | `screen.spellcraft` |
+| Arcane Mirror | `station.hub.customize` | `screen.pixel_wardrobe`, profile and Runic Feats |
+| World Table | `station.hub.worlds` | `screen.world_canvas`, the library browser, the Community Gallery, replays |
+
+Settings, mute, the Party pill and Quit (native only) are flat UI in the top-right bar and are
+never walked to. On first launch the Simulator shows `▶ Enter Simulator [E]`.
+
+### 2.2 Three ways to every station
+
+1. **Walk and interact:** within 32 px a station lights up with an `[E] <station>` prompt.
+2. **Click or tap the station** anywhere on screen; no walk.
+3. **The quick-jump dock** (`dock.hub.quick`, targets at least 44 px tall) and **`Esc`**, a flat
+   overlay listing every station, Settings and Quit.
+
+Mobile (`CompactTouch`, 844 × 390): the whole Lab fits; station hit areas at least 56 × 56 px;
+the dock becomes pills; an optional thumb pad. `panel.mobile.editor_gate` still guards the World
+Canvas and Wardrobe on a phone.
+
+### 2.3 Audio
+
+The Lab plays `menu`; opening Crafting, Customize or Worlds crossfades (1.2 s) to `crafting`;
+entering Practice crossfades to `exploration`; a match plays `match`, `sudden_death`, then
+`victory` or `defeat`.
+
+### 2.4 The lobby moves into the Simulator
+
+Every existing lobby control (map, size, mode, lives, rules, bots, ready, seat colours) is shown
+in the Simulator's **Match Setup** tab. The Lab replaces the static waiting room. The room lobby
+state machine and its protocol do not change (§4.4).
+
+## 3. The Lab, technically
+
+- **Solo: a local Sandbox `Sim` on a bundled 512 × 288 map**, drawn by the existing world
+  renderer. No session, no relay, nothing fetched before the first frame. The client already
+  runs a sim behind the title (the attract scene), so start-up cost does not grow. A quiet tick
+  measured 0.12 ms on desktop wasm; phones are unmeasured.
+- **Stations are rectangles in the Lab level's metadata** and exist only in the client.
+  Interacting dispatches the same `UiAction` as the dock button. The `ui` model gains
+  `screen.hub` and never learns positions, so the headless model and the walk suites stay
+  deterministic. The sim knows nothing about stations; plinths are indestructible terrain.
+- **The dock and the `Esc` overlay are ordinary UI and must work when the world does not
+  render.** The Lab makes the world renderer the front door, and on the device of the
+  2026-12-12 rendering fault the UI pipeline was the part that still worked.
+- **In a party the Lab is shared** (§5.5): the same map as an open-session room. Members who are
+  elsewhere are drawn as holograms at the Simulator portal from party presence (client only).
+- Casting is allowed in the Lab (the dummy corner). `Reset Lab` restarts it.
+
+## 4. The party layer (`Party-1`, `Party-2`)
+
+### 4.1 Shape
+
+- **`PartyCore`**: a pure state machine in `proto`, beside `RoomCore`, hosted by the relay under
+  a **party code**. It reuses the room machinery unchanged: Crockford codes, owner discovery
+  (`/internal/owns`), `fly-replay` to the owning Machine, export and import on drain
+  (`/internal/adopt`), 16-byte tokens from the host's entropy, the 100 ms pump.
+- **A second WebSocket.** The party socket opens on `/ws` with `PartyHello` instead of `Hello`
+  and stays open across the Lab, crafting, Practice and matches. The room socket is as today.
+  The two may land on different Machines.
+- **No account.** A member is a token and a display name. The client keeps the party code, its
+  token and the party secret (§4.5) in device-local storage; they are never part of the profile
+  file or a share bundle.
+
+```rust
+pub struct PartyState {
+    pub code: String,                    // 10 Crockford characters
+    pub leader: MemberId,
+    pub members: Vec<Member>,            // at most 8
+    pub open: bool,                      // false: only token holders may come back
+    pub lab: Option<RoomCode>,           // the shared Lab session, if one is running
+    pub practice: Option<RoomCode>,      // the shared Practice session
+    pub game: Option<RoomCode>,          // a match room being set up or played
+}
+pub struct Member { pub id: MemberId, pub name: String, pub presence: Presence, pub online: bool }
+pub enum Presence { InLab, AtStation(u8), InPractice, InMatch, Away }
+```
+
+Working names; the PM lands the types.
+
+### 4.2 Rules
+
+- **Join:** `PartyHello { code, token, name }`. A known token takes its member slot back. An
+  unknown or absent token joins as a new member when the party is `open` and has room.
+- **Presence** is reported by the client and fanned out; `online` and `Away` come from the
+  connection. It is cosmetic: at most 2 updates a second per member.
+- **Leader:** the creator. When the leader has been gone for the leave grace, leadership moves
+  to the longest-present online member, as room admin does today. The leader may kick, close
+  the party to new members and allow or forbid members launching matches.
+- **Kick** removes the member, invalidates the token and **rotates the code and secret**; the
+  new ones go to the remaining members only. Without rotation a kicked member rejoins by link.
+- **Lifetime:** a party lives while a member is connected, then for the room idle time (150 s).
+  A member whose tab is hidden for about 5 minutes is disconnected and shown `Away`; the client
+  rejoins silently when the tab is visible.
+- Every message fits `MAX_MSG` (4 KiB). Names use the existing display-name limits.
+
+### 4.3 Invites
+
+`https://<origin>/#p=<code>` and the typed code. The link opens the Lab and joins the party.
+
+### 4.4 Activities: the party announces rooms, it does not own them
+
+- A member creates a room the ordinary way and tells the party: `Announce { kind, room }` with
+  `kind` one of `Lab`, `Practice`, `Game`. `PartyCore` stores the first announcement of each
+  kind and fans it out; a later one of the same kind is answered with the stored code, and that
+  client abandons its own room and joins the stored one.
+- **Lab and Practice** are entered by whoever wants to, when they want to. A client that finds
+  the stored room gone creates a new one and announces it.
+- **A match:** opening Match Setup creates the game room and announces it. Online members'
+  clients join its lobby in the background and mark themselves ready; the Lab stays on screen.
+  A member may sit out. When the admin starts the match, each seated client shows
+  `3-2-1 Entering Match…`, leaves Practice or the Lab, and plays. After Post-Match everyone
+  returns to the Lab; the party socket was never closed.
+- A member who misses the start can spectate; a turn-based match has no mid-match seat join.
+- Rooms, their lobby, their protocol and their tokens are untouched. A room can still be joined
+  by code from outside any party.
+
+### 4.5 A party that outlives its connections
+
+There is no storage. If every member disconnects for longer than the idle time, or the Machine
+stops, the state is gone. The first member back **revives** the party under the same code, so
+old links and the other members' auto-rejoin still meet.
+
+- **Proof of membership:** the code is derived from a 16-byte party secret by a cryptographic
+  hash. A relay with no memory of the party can check that a reviver holds the secret. A revived
+  party has fresh tokens; members holding the secret are admitted as returning members.
+- **Two Machines reviving at once:** each probes its siblings before creating. If two copies
+  still exist, the Machine with the higher id closes its copy and its members reconnect.
+- Needs a hash crate in `proto` (a dependency decision for the PM) and a spike on Fly.
+
+### 4.6 `Share-2` on the party
+
+The Party shelf (profiles-spec §10.4) moves from `RoomCore` to `PartyCore`: the same frames,
+caps, validators and "Save to Mine" rule. The shelf is then available in the Lab and while
+crafting, where it is wanted. "Lobby only, inert in a match" no longer applies, because the
+shelf does not share the match socket; its rate and size caps stay. profiles-spec §10.4 and
+review item 31 are rewritten when `Share-2` is scheduled.
+
+### 4.7 Security review (critical, before `Party-1` ships)
+
+Tokens and the secret: generated from host entropy, compared in constant time, never logged,
+sent only to their member, present in an export only on the private network. Code rotation on
+kick. The revival proof. Limits on members, message size and message rate. Name handling. No
+PII: a party holds display names and nothing else. Party codes cannot be enumerated at a useful
+rate (rate limit on `PartyHello` failures).
+
+## 5. Open sessions: the shared Lab and shared Practice (`Lab-1`, `Lab-2`)
+
+### 5.1 What an open session is
+
+A live Sandbox room on the Live sequencer (live-and-wego-spec §2.1): the sequencer owns a 60 Hz
+clock, closes a bundle every 2 ticks, never waits for anyone and never simulates. An open
+session has **no lobby and no ready check**; its `Start` entry is logged when the room is
+created. Friendly fire is on, nothing is scored, a knocked-out Artificer respawns at once.
+
+Solo Practice and the solo Lab run the same room core in-process (`net::Loopback`) once `Lab-2`
+lands, so there is one engine and no network.
+
+### 5.2 Joining a running session
+
+1. The joiner sends `Hello` and is a spectator. If the log is short (under 1 800 ticks) it gets
+   the whole log and fast-forwards, which is today's late-join path.
+2. Otherwise the sequencer picks the next hash tick `T` (hashes are every 120 ticks) and sends
+   `SnapshotWanted { tick: T }` to a donor: the admin first.
+3. The donor clones its sim at `T`, then serialises (`Sim::snapshot`) and compresses the clone
+   off the hot path and uploads it in 64 KiB chunks on the blob channel. The relay forwards the
+   chunks without storing them. Joiners arriving within 5 s share one snapshot.
+4. The joiner inflates (bounded), restores, and checks `state_hash` against the room's hash for
+   `T`. It then applies the bundles after `T` and catches up.
+5. Only then it sends `EnterSeat { start, at }`. The sequencer logs
+   **`Ctl::SeatJoined { seat, start, at }`** and every client adds the seat on the same tick.
+
+- **Nobody waits.** The session runs throughout; the joiner has no body in the world until it
+  is caught up.
+- **Fallbacks:** a donor that has not begun in 3 s or finished in 15 s is replaced by the next
+  client. If none can serve (every tab hidden), the room starts a new epoch: `Start` again with
+  the current seats. `Reset Arena` and `Reset Lab` are the same epoch restart.
+- **Hash:** with two or more clients the hash for `T` is the agreed one. With a single donor the
+  joiner trusts it. Nothing of value is at stake in a session; the threat is a crash, which
+  §5.4 covers.
+
+### 5.3 Leaving, and changing a book
+
+- **Leave:** `LeaveSeat`, or a closed connection, logs `Ctl::SeatLeft(seat)` at the next bundle.
+  No grace. The seat's bodies are removed with it and the slot is free for the next joiner. A
+  tab hidden for 30 s leaves its seat. The session lives while anyone is in it and survives the
+  admin leaving.
+- **There is no spellbook-swap primitive.** A join carries the book and the skin, so:
+  - *Crafting in Practice:* opening Spellcraft steps the Artificer out; closing it re-enters at
+    the same spot (`at`). The client keeps simulating, so the return is immediate. A client-only
+    "Crafting…" sigil marks the spot.
+  - *Crafting in the Lab:* the Artificer stays at the station; on closing the panel with a
+    changed book or skin, the client sends `LeaveSeat` and `EnterSeat` together.
+- `at` is a request. The sim uses the lives-spec placement validator and its fallback; `Lab-1`
+  brings that function if the lives track has not landed.
+- Sandbox tools work per seat. `Control` is refused in an open session. An epoch restart is
+  limited to one per 10 s.
+
+### 5.4 Sim (`Lab-1`)
+
+- **Dynamic seats.** Seats are fixed at `MatchInit` today (at most 6; removed seats are a `u8`
+  mask). The Sandbox live machine gains `add_seat(seat, start, at)` and immediate removal, with
+  slot reuse. Six seats until `Seats-1`.
+- It runs on `tick_multi` (`Live-1`), with the live cell budget and projectile share rule.
+- **`Sim::restore` on bytes from another player.** Today it checks sizes, counts and cells. It
+  must validate every field: Artificers (bounds, HP, ids, seats), bodies (position, the book,
+  slot and stage they refer to), the effect queue (length, each effect's indices and
+  coordinates), books through `validate_spellbook`, the turn and mode machines, and any later
+  state such as painted strokes. Rule: a restored sim passes INV-4, INV-5 and INV-8, or restore
+  fails. **Mutation fuzzer:** restore never panics, and a sim that restores runs 600 ticks of
+  random input without panicking. Every later sim unit extends both.
+
+### 5.5 Sizes and limits
+
+| Map | Raw snapshot | Use |
+| :--- | :--- | :--- |
+| S 512 × 288 | 0.6 MB | the Lab; Practice default |
+| M 768 × 432 | 1.3 MB | Practice |
+| L 1024 × 576 | 2.4 MB | not offered for sessions |
+
+- Compressed size and serialise time are unmeasured; measuring them is the first task of
+  `Lab-2`. The inflate is bounded by the largest raw snapshot. Compression lives in `content`
+  (it has `miniz_oxide`); the relay forwards opaque bytes.
+- The relay holds only in-flight chunks and a **log ring of 10 800 ticks** (3 minutes) per
+  session. A client reconnecting from further back takes the snapshot path.
+- **One live sim per client.** Entering Practice or a match leaves the Lab session; returning
+  joins it again.
+- **Party hand-off.** A solo player's Lab is local. On creating, joining or rejoining a party
+  the client joins the party's Lab session in the background while the local Lab stays
+  playable, then enters at the Artificer's current position. Leaving the party returns to a
+  local Lab.
+- P2P: the host is sequencer and donor and cannot migrate. Party sessions are relay only.
+- Cost: a party with someone in the Lab holds one live room and its party sockets, which keeps
+  a Machine running. The hidden-tab rules above bound it.
+
+## 6. Practice (Neon)
+
+`btn.sim.practice` warps only the player who pressed it, at once, with no ready check. Real-time
+movement, recharging hover, instant casting, and the Trial Lab toggles: `No Cooldowns`, `Live
+Paint Material`, `Spawn Dummy`, `Reset Arena`. A party member who presses it later drops into
+the same arena through a teleport beam. `btn.practice.return_lab` (or `Esc`) returns to the Lab.
+Leaving never ends or resets Practice for those still inside.
+
+## 7. Units, order and tests
+
+| Unit | Content | Needs | Versions | Rough size |
+| :--- | :--- | :--- | :--- | :--- |
+| **`Party-1`** | `PartyCore`, party socket, tokens, presence, leader, kick and rotation, announcements, handoff, revival | nothing | `PROTO_VERSION` +1 | 2 weeks, then the critical review |
+| **`Party-2`** | Party pill and panel, `#p=` links, auto-rejoin, hidden-tab rule, match launch and countdown | `Party-1` | | 1 week |
+| **`Hub-1`** | `screen.hub`, the solo Lab on today's Sandbox, stations, dock, `Esc` overlay, Match Setup tab, solo Practice entry; walk suites updated | rendering fixes (P0) | none | 2 weeks |
+| **`Lab-1`** | sim: Sandbox live machine, dynamic seats, instant respawn, restore validation and fuzzer | `Live-1` | `SIM_VERSION` +1 | 2 weeks |
+| **`Lab-2`** | open-session rooms, `SeatJoined`, snapshot join, fallbacks, log ring, loopback | `Live-2`, `Lab-1` | `PROTO_VERSION` +1 | 2 weeks |
+| **`Hub-2`** | party hand-off into the shared Lab, shared Practice, crafting step-out, holograms; solo moves onto the loopback session | `Lab-2`, `Party-2`, `Hub-1` | | 1–2 weeks |
+| **`Share-2`** | the shelf on the party | `Party-1`, `Prof-1` | per profiles-spec | as planned |
+
+**Order:**
+
+1. Rendering fixes first. Then in parallel: `Party-1`; `Live-1` then `Lab-1`; `Hub-1`.
+2. `Live-2` then `Lab-2`; `Party-2`.
+3. `Hub-2`, which joins the three tracks; then `Share-2`.
+
+- Until `Hub-2`, the solo Lab and solo Practice apply a changed book by restarting the local
+  sim. No interim swap primitive is built.
+- Terrain-Flux (`TF-1`, `TF-2`) is independent, except that it adds sim state the restore
+  checks must cover. Version numbers are assigned by the PM when each unit lands.
+- `Hub-1` supersedes the title half of `UX-3` (Neon).
+
+**Tests (done when these run):**
+
+- `Party-1`: a headless suite over `PartyCore` (join, rejoin by token, leader migration, kick
+  with rotation, announcement races, limits); two relay processes for owner discovery, drain
+  handoff and revival; a fuzz of party frames.
+- `Hub-1`: walk suites A–F with the new ids, headless and in the browser; every station
+  reachable by dock, click and walk; the dock works with the world pass disabled.
+- `Lab-1`: add and remove seats at arbitrary ticks keep INV-1 and INV-2; the restore fuzzer.
+- `Lab-2`: a join by log and a join by snapshot end on the same hash as the room; donor
+  timeout, donor loss and the epoch fallback; leave under load never delays a bundle; the log
+  ring; a reconnect older than the ring.
+- `Hub-2`: a browser run with three clients: solo boot, party hand-off, a member entering and
+  leaving Practice twice, a book change in each place, a match launched from the Lab and the
+  return.
+
+## 8. Unverified
+
+- Compressed snapshot size, serialise time and join time on any device.
+- Tick cost of a shared Lab or Practice on phones.
+- Fly behaviour for revival (two Machines) and for a party socket and room on different
+  Machines.
+- Whether one client can hold a party socket and a room socket comfortably on mobile networks.
+- All sizes are rough estimates.
