@@ -38,7 +38,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         model: ui::UiModel::new(cat, 1234),
         rooms,
         storage,
-        sim: ClientSim::default(),
+        sim: ClientSim::new(mode),
         effects: Vec::new(),
         clipboard: None,
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
@@ -122,6 +122,8 @@ pub struct Core {
     pub joystick_state: Option<crate::pointer::JoystickState>,
     /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key across rebuilds.
     pub scroll_offsets: BTreeMap<&'static str, f32>,
+    /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
+    pub active_tooltip: Option<String>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -171,6 +173,7 @@ impl Core {
             inspected_module: None,
             joystick_state: None,
             scroll_offsets: BTreeMap::new(),
+            active_tooltip: None,
         }
     }
 
@@ -342,8 +345,10 @@ impl Core {
 
     /// Time passes.
     pub fn tick(&mut self, dt_ms: u32) {
-        // A local match holds still while the pause menu (or a modal over it) is open.
-        let paused = !self.shell.model.view().open_modals.is_empty();
+        // A local match or Trial Lab holds still while the pause menu (or any modal, or
+        // Spellcraft opened from Trial Lab) is open.
+        let paused = !self.shell.model.view().open_modals.is_empty()
+            || !matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
         crate::play::with_net(|n| n.paused = paused);
         self.shell.tick(dt_ms);
         self.flush_effects();
@@ -397,6 +402,7 @@ impl Core {
         self.inspected_module = None;
         self.joystick_state = None;
         self.scroll_offsets.clear();
+        self.active_tooltip = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
     }
@@ -517,6 +523,7 @@ impl Core {
             "focus": self.focus.as_ref().map(QaId::as_str),
             "canvas_sizes": sizes,
             "clipboard": self.shell.clipboard,
+            "tooltip": self.active_tooltip,
         })
     }
 

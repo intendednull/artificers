@@ -2266,6 +2266,7 @@ fn simulate(
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
     mut roots: Query<(&mut Transform, &mut Visibility), (Without<Sprite>, Without<Text2d>)>,
     mut texts: TextQuery,
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let fx = cfg.fx;
     let j = &mut *sim_fx.juice;
@@ -2908,12 +2909,35 @@ fn push_lights(
     let (tr, ts) = l.wand_tip;
     let (er, es) = l.eyes;
     let mut eyes = Vec::new();
+    let live_human_turn = if actors.match_generation > 0 {
+        crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
+    } else {
+        true
+    };
+    let local_human_turn = crate::sprites::is_local_human_turn(actors, live_human_turn);
     for wz in actors.artificers.iter().filter(|w| w.alive) {
         if active == Some(wz.id) {
-            let charge = input.charge().unwrap_or(0.0);
-            let c = actors.spell_element(wz, input.wand, tables).tip_color();
+            let is_local_active = local_human_turn;
+            let charge = if is_local_active {
+                input.charge().unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let wand_slot = if is_local_active {
+                input.wand
+            } else {
+                actors.cast_spell[usize::from(wz.id.0 % 64)]
+            };
+            let tip_dir = if is_local_active {
+                input.aim_dir
+            } else if wz.facing == sim::Facing::Left {
+                Vec2::from_angle((-145.0f32).to_radians())
+            } else {
+                Vec2::from_angle((-35.0f32).to_radians())
+            };
+            let c = actors.spell_element(wz, wand_slot, tables).tip_color();
             lights.0.push(Light {
-                cell: focus_tip(wz, input.aim_dir),
+                cell: focus_tip(wz, tip_dir),
                 color: linear(c) * ts * 1.6 * (1.0 + charge),
                 radius: f32::from(tr),
             });
@@ -2973,9 +2997,9 @@ fn aim_arc(
         && !actors.stand_in
         && !deadzone_cancel
         && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false))
-        && actors
-            .turn
-            .is_some_and(|t| t.phase == TurnPhase::Action && !t.cast_this_turn);
+        && actors.turn.is_some_and(|t| {
+            t.phase == TurnPhase::Sandbox || (t.phase == TurnPhase::Action && !t.cast_this_turn)
+        });
     let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView| {
         let power = input
             .charge()

@@ -332,9 +332,9 @@ impl Pointer {
     /// Records that touch input was seen on this frame, guarding against synthetic mouse events.
     pub fn note_touch_activity(&mut self) {
         self.had_touch_this_frame = true;
-        // Guard for ~20 frames (~330 ms at 60 fps) so browser compatibility mouse events after
-        // `touchend` never double-click buttons or fire desktop casts.
-        self.touch_mouse_guard = 20;
+        // Guard for ~40 frames (~660 ms at 60 fps) so delayed browser compatibility mouse events
+        // after `touchend` never double-click buttons or leak into desktop mouse aim.
+        self.touch_mouse_guard = 40;
     }
 
     /// True while any touch finger is active or within the post-touch compatibility mouse guard.

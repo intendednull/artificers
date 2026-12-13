@@ -16,6 +16,7 @@ pub mod input;
 pub mod joystick;
 pub mod layout;
 pub mod theme;
+pub mod tooltip;
 pub mod view;
 
 use std::collections::BTreeMap;
@@ -43,12 +44,14 @@ impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HitList>()
             .init_resource::<ScrollList>()
+            .init_resource::<tooltip::TooltipTargets>()
+            .init_resource::<tooltip::TooltipState>()
             .init_resource::<SafeAreaInsets>()
             .insert_resource(crate::juice::HudOwnsCallouts)
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
             .init_resource::<Synced>()
-            .add_systems(Startup, (setup, joystick::setup))
+            .add_systems(Startup, (setup, joystick::setup, tooltip::setup))
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
             .add_systems(
                 Update,
@@ -57,6 +60,7 @@ impl Plugin for UiViewPlugin {
                     drain_clipboard,
                     clock,
                     sync,
+                    tooltip::update,
                     joystick::update,
                     audio_out,
                 )
@@ -148,6 +152,21 @@ pub fn world_click(x: i32, y: i32) {
             id: ui::ids::CANVAS_HUD_WORLD.id(),
             op: ui::CanvasOp::ClickAt { x, y },
         })
+    });
+}
+
+/// Keeps `UiModel`'s selected spell in sync with an explicit slot request (e.g. scripted cast).
+pub fn select_spell(slot: u8) {
+    core::with(|c| {
+        c.shell.model.set_selected_spell(slot);
+        c.synced = false;
+    });
+}
+
+/// Triggers the HUD's Swift utility button (`btn.hud.utility`) through `UiModel`.
+pub fn trigger_swift() {
+    core::with(|c| {
+        c.act(UiAction::Click(ui::ids::BTN_HUD_UTILITY.id()));
     });
 }
 
@@ -278,13 +297,9 @@ fn sync(
             .room()
             .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
             .max(1);
-        let hud_book = model
-            .room()
-            .and_then(|r| local_seat.and_then(|s| r.lobby.seats.get(usize::from(s.0))))
-            .and_then(|s| s.spellbook.as_ref())
-            .unwrap_or(&model.custom_books()[0]);
+        let hud_book = model.hud_book();
         let spell_tips: [[u8; 3]; sim::SLOTS] = std::array::from_fn(|i| {
-            crate::elements::spell_element(&model.catalog().tables, hud_book, i as u8).tip
+            crate::elements::spell_element(&model.catalog().tables, &hud_book, i as u8).tip
         });
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let key = view::structure_key(
@@ -412,19 +427,26 @@ fn to_qa_rect(r: Rect) -> ui::Rect {
     }
 }
 
+type MeasureTagsQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static QaTag,
+        &'static ComputedNode,
+        &'static UiGlobalTransform,
+        &'static InheritedVisibility,
+        Option<&'static Layer>,
+    ),
+>;
+
 /// After layout: node bounds (viewport px), canvas sizes, and hit list.
 /// `crate::shell::ShellPlugin` reads `c.bounds` in `Last` to publish visible `Role::TextInput`
 /// rects to `#runebreak-kb-bar`.
 #[allow(clippy::too_many_arguments)]
 fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
-    tags: Query<(
-        Entity,
-        &QaTag,
-        &ComputedNode,
-        &UiGlobalTransform,
-        &InheritedVisibility,
-    )>,
+    tags: MeasureTagsQuery,
     hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&Layer>)>,
     clips: Query<(
         Entity,
@@ -437,6 +459,7 @@ fn measure(
     stack: Res<bevy::ui::UiStack>,
     mut hit_list: ResMut<HitList>,
     mut scroll_list: ResMut<ScrollList>,
+    mut tooltip_targets: ResMut<tooltip::TooltipTargets>,
 ) {
     let sf = window.scale_factor();
     let logical = |r: Rect| Rect::from_corners(r.min / sf, r.max / sf);
@@ -483,7 +506,7 @@ fn measure(
         let snap = c.shell.snapshot();
         let mut bounds = BTreeMap::new();
         let mut sizes = BTreeMap::new();
-        for (entity, tag, node, xf, vis) in &tags {
+        for (entity, tag, node, xf, vis, _) in &tags {
             if !vis.get() || node.size.x <= 0.0 {
                 continue;
             }
@@ -499,10 +522,21 @@ fn measure(
                 sizes.insert(tag.0.clone(), core::canvas_size(&tag.0, &n.label));
             }
         }
-        // Hit list in paint order (UiStack), so later entries are on top.
+        // Hit list & tooltip targets in paint order (UiStack), so later entries are on top.
         let mut list = Vec::new();
+        let mut tip_list = Vec::new();
         let mut opts: BTreeMap<QaId, Vec<core::OptionRect>> = BTreeMap::new();
         for &e in &stack.uinodes {
+            if let Ok((_, tag, node, xf, vis, layer)) = tags.get(e)
+                && vis.get()
+                && node.size.x > 0.0
+                && snap.nodes.get(&tag.0).is_some_and(|n| n.tooltip.is_some())
+            {
+                let r = logical(rect_of(node, xf));
+                if !clipped_out(e, r) {
+                    tip_list.push((r, layer.map_or(1, |l| l.0), tag.0.clone()));
+                }
+            }
             let Ok((hit, node, xf, layer)) = hits.get(e) else {
                 continue;
             };
@@ -538,6 +572,7 @@ fn measure(
             list.push((r, layer.map_or(1, |l| l.0), hit.clone()));
         }
         hit_list.0 = list;
+        tooltip_targets.0 = tip_list;
         c.bounds = bounds;
         c.canvas_sizes = sizes;
         c.options = opts;
@@ -557,7 +592,7 @@ fn hover_style(
         .cursor_position()
         .and_then(|p| hit_list.at(p).map(|(_, h)| h.clone()));
     for (hit, base, mut border) in &mut q {
-        let hovered = Some(hit) == under.as_ref() && !matches!(hit, Hit::Scrim);
+        let hovered = Some(hit) == under.as_ref() && !matches!(hit, Hit::Scrim | Hit::Blocker);
         let want = if hovered {
             theme.brass_bright
         } else {
