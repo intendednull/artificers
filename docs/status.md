@@ -369,6 +369,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Sim: `drill()` and swift-bridge loops skip cells at oblique angles** (Fable, terrain-flux-spec §1): mirrored
+  arithmetic on a 14 × 210 corridor misses 0 cells at 0°, 169/1,856 at 22°, 331/1,898 (17 %) at 45°. Fixed by TF-1's
+  stamp helper; a standalone fix would need its own `SIM_VERSION` bump. Not yet reproduced in the sim.
+- **Perf: all-awake ticks at 18 ms p99 on wasm vs the 6 ms INV-10 limit** (Fable); Terrain-Flux adds an INV-10 scenario
+  (`tectonic_quake` + Sand `world_brush`, solid L map, spec §7) that makes large awake regions routine.
 - **Flaky under load:** `client` `relay_e2e::two_clients_play_a_relay_match_with_a_reconnect` once ended at
   `Some("Syncing...")` during a loaded CI run (Nat-2, 2026-12-12); an immediate re-run passed. Widen its timeout or
   wait on a condition instead of a fixed budget.
