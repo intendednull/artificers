@@ -503,14 +503,20 @@ impl UiModel {
                 return vec![UiEffect::Concede];
             }
             "btn.post.rematch" => {
-                self.modals.clear();
-                self.hud = HudState {
-                    net: self.hud.net,
-                    ..HudState::default()
-                };
-                self.screen = Screen::LobbyRoom;
-                if let Some(r) = &mut self.room {
-                    r.lobby.started = false;
+                if self
+                    .room
+                    .as_ref()
+                    .is_some_and(|r| r.kind == super::lobby::RoomKind::Local)
+                {
+                    self.modals.clear();
+                    self.hud = HudState {
+                        net: self.hud.net,
+                        ..HudState::default()
+                    };
+                    self.screen = Screen::LobbyRoom;
+                    if let Some(r) = &mut self.room {
+                        r.lobby.started = false;
+                    }
                 }
             }
             "btn.post.main_menu" => return self.go_title(),
@@ -1009,10 +1015,21 @@ impl UiModel {
                 if let Some(hl) = post.and_then(|p| p.highlight.clone()) {
                     v.put(ids::BADGE_POST_HIGHLIGHT, UiNode::new(Role::Badge, hl));
                 }
-                v.put(
-                    ids::BTN_POST_REMATCH,
-                    UiNode::new(Role::Button, "Rematch").on(self.room.is_some()),
-                );
+                let rematch = match self.room.as_ref().map(|r| r.kind) {
+                    Some(super::lobby::RoomKind::Local) => {
+                        UiNode::new(Role::Button, "Rematch").on(true)
+                    }
+                    Some(super::lobby::RoomKind::P2pHost | super::lobby::RoomKind::P2pGuest) => {
+                        UiNode::new(Role::Button, "Rematch")
+                            .on(false)
+                            .tip("Rematch isn't available for P2P yet — start a new P2P room")
+                    }
+                    Some(super::lobby::RoomKind::Relay) => UiNode::new(Role::Button, "Rematch")
+                        .on(false)
+                        .tip("Rematch isn't available online yet — return to Main Menu"),
+                    None => UiNode::new(Role::Button, "Rematch").on(false),
+                };
+                v.put(ids::BTN_POST_REMATCH, rematch);
                 v.put(
                     ids::BTN_POST_MAIN_MENU,
                     UiNode::new(Role::Button, "Main Menu"),
@@ -1410,5 +1427,101 @@ mod tests {
             )),
             "refresh must preserve current no_cooldowns toggle"
         );
+    }
+
+    #[test]
+    fn p2p_and_relay_post_match_disable_rematch_while_local_allows_it() {
+        let cat = Arc::new(Catalog::stub());
+        let facts = || {
+            Box::new(crate::PostMatchFacts {
+                outcome: Some(sim::Outcome::Win(TeamId(0))),
+                rows: vec![crate::PostMatchRow {
+                    name: "Morgana".into(),
+                    team: TeamId(0),
+                    survived_ticks: 600,
+                    damage_dealt: 120,
+                    env_damage: 0,
+                    self_damage: 0,
+                    kos: 1,
+                }],
+                highlight: Some("Clean KO".into()),
+            })
+        };
+
+        // 1. P2P Host: rematch disabled with clear P2P tooltip, clicking is ignored, Main Menu works.
+        let mut host = UiModel::new(cat.clone(), 1);
+        host.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+        host.update(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
+        host.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        host.update(UiAction::MatchOver(facts()));
+        let hs = host.view();
+        assert_eq!(hs.open_modals, vec![ids::MODAL_POST_MATCH.id()]);
+        let rematch = &hs.nodes[&ids::BTN_POST_REMATCH.id()];
+        assert!(!rematch.enabled, "P2P host must not enable zombie rematch");
+        assert!(
+            rematch
+                .tooltip
+                .as_ref()
+                .is_some_and(|t| t.summary.contains("P2P")),
+            "P2P rematch tooltip should explain P2P limitation: {:?}",
+            rematch.tooltip
+        );
+        assert!(hs.nodes[&ids::BTN_POST_MAIN_MENU.id()].enabled);
+        host.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        assert_eq!(host.view().open_modals, vec![ids::MODAL_POST_MATCH.id()]);
+        host.update(UiAction::Click(ids::BTN_POST_MAIN_MENU.id()));
+        assert_eq!(host.view().active_screen, ids::SCREEN_TITLE.id());
+        assert!(host.leaks().is_empty());
+
+        // 2. P2P Guest: rematch disabled with clear P2P tooltip, Main Menu works.
+        let mut guest = UiModel::new(cat.clone(), 2);
+        guest.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
+        guest.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
+        guest.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(1)),
+        });
+        guest.update(UiAction::MatchOver(facts()));
+        let gs = guest.view();
+        let rematch = &gs.nodes[&ids::BTN_POST_REMATCH.id()];
+        assert!(!rematch.enabled, "P2P guest must not enable zombie rematch");
+        assert!(
+            rematch
+                .tooltip
+                .as_ref()
+                .is_some_and(|t| t.summary.contains("P2P")),
+            "P2P guest rematch tooltip: {:?}",
+            rematch.tooltip
+        );
+        guest.update(UiAction::Click(ids::BTN_POST_MAIN_MENU.id()));
+        assert_eq!(guest.view().active_screen, ids::SCREEN_TITLE.id());
+
+        // 3. Relay room: rematch disabled cleanly.
+        let mut relay = UiModel::new(cat.clone(), 3);
+        relay.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        relay.update(UiAction::MatchOver(facts()));
+        assert!(
+            !relay.view().nodes[&ids::BTN_POST_REMATCH.id()].enabled,
+            "Relay must not enable zombie rematch"
+        );
+
+        // 4. Local room (Quick Duel): rematch stays enabled and returns to LobbyRoom.
+        let mut local = UiModel::new(cat, 4);
+        local.update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        local.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        local.update(UiAction::MatchOver(facts()));
+        assert!(local.view().nodes[&ids::BTN_POST_REMATCH.id()].enabled);
+        local.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        assert_eq!(local.view().active_screen, ids::SCREEN_LOBBY_ROOM.id());
+        assert!(local.view().open_modals.is_empty());
     }
 }

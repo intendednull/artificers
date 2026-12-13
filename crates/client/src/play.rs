@@ -2455,7 +2455,7 @@ impl RoomService for ClientRooms {
             return self.stub.lobby(op);
         }
         if let Some(r) = &mut self.online {
-            if r.phase == OnlinePhase::InRoom {
+            if !r.over && r.phase == OnlinePhase::InRoom {
                 with_net(|n| n.op(op));
                 r.waiting_since = Some(wall_ms());
             }
@@ -2802,8 +2802,11 @@ impl SimService for ClientSim {
                 if let Some(p) = n.post_match() {
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
-                // The rematch screen's lobby, before any click can reach the finished room.
-                if let Some(l) = n.lobby_for_model() {
+                // The rematch screen's lobby, before any click can reach the finished room (local
+                // rooms only; online/P2P rooms do not support rematch yet).
+                if n.transport_kind == TransportKind::Local
+                    && let Some(l) = n.lobby_for_model()
+                {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
                 if let Some(m) = &mut n.m {
@@ -2822,7 +2825,9 @@ impl SimService for ClientSim {
                     }
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
-                if let Some(l) = n.lobby_for_model() {
+                if n.transport_kind == TransportKind::Local
+                    && let Some(l) = n.lobby_for_model()
+                {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
                 if let Some(m) = &mut n.m {
@@ -3266,6 +3271,13 @@ mod tests {
         assert_eq!(
             val(&c, "badge.lobby.room_code").as_deref(),
             Some("P2P GUEST")
+        );
+        assert!(
+            !c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&QaId::parse("btn.lobby.copy_link").unwrap()),
+            "P2P guest lobby must omit permanently disabled Copy Link"
         );
         assert!(
             val(&c, "badge.lobby.transport").is_some_and(|v| v.contains("P2P Fallback")),

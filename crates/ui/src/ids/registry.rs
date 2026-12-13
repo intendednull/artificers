@@ -53,6 +53,7 @@ pub const BTN_P2P_GENERATE_INVITE: FixedId = FixedId("btn.p2p.generate_invite");
 pub const READOUT_P2P_INVITE_LINK: FixedId = FixedId("readout.p2p.invite_link");
 pub const BTN_P2P_COPY_INVITE: FixedId = FixedId("btn.p2p.copy_invite");
 pub const TOAST_P2P_INVITE_COPIED: FixedId = FixedId("toast.p2p.invite_copied");
+pub const TOAST_P2P_GUEST_CONNECTED: FixedId = FixedId("toast.p2p.guest_connected");
 pub const INPUT_P2P_ANSWER_CODE: FixedId = FixedId("input.p2p.answer_code");
 pub const BTN_P2P_PASTE_ANSWER: FixedId = FixedId("btn.p2p.paste_answer");
 pub const ERR_P2P_INVALID_ANSWER: FixedId = FixedId("err.p2p.invalid_answer");
@@ -450,6 +451,7 @@ pub const FIXED: &[FixedId] = &[
     READOUT_P2P_INVITE_LINK,
     BTN_P2P_COPY_INVITE,
     TOAST_P2P_INVITE_COPIED,
+    TOAST_P2P_GUEST_CONNECTED,
     INPUT_P2P_ANSWER_CODE,
     BTN_P2P_PASTE_ANSWER,
     ERR_P2P_INVALID_ANSWER,

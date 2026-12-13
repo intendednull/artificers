@@ -6579,6 +6579,11 @@ fn toast<'a>(
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
+    let (border, fg) = if id.as_str() == "toast.p2p.guest_connected" {
+        (t.acid, t.acid)
+    } else {
+        (t.brass, t.brass_bright)
+    };
     let mut e = p.spawn((
         Node {
             padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
@@ -6586,13 +6591,13 @@ fn toast<'a>(
             ..default()
         },
         BackgroundColor(t.slate_panel),
-        BorderColor::all(t.brass),
+        BorderColor::all(border),
     ));
     e.with_children(|c| {
         c.spawn((
             Text::new(value_text(id, n)),
             t.body_font(1.0),
-            TextColor(t.brass_bright),
+            TextColor(fg),
             Bind {
                 id: id.clone(),
                 part: Part::Value,

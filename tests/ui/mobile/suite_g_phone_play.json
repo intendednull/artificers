@@ -364,8 +364,8 @@
     {"expect": {"node": "err.p2p.ice_failed"}},
     {"do": "type", "id": "input.p2p.answer_code", "text": "rbp1-answer-7"},
     {"do": "click", "id": "btn.p2p.accept_answer"},
+    {"expect": {"modals": [], "node": "toast.p2p.guest_connected", "label_contains": "connected!"}},
     {"wait": {"settled": true}},
-    {"do": "click", "id": "btn.p2p.close"},
     {"do": "click", "id": "btn.lobby.copy_link"},
     {"do": "click", "id": "btn.p2p.close"},
 
@@ -413,6 +413,7 @@
     {"do": "click", "id": "btn.pause.forfeit"},
     {"do": "click", "id": "btn.forfeit.confirm"},
     {"wait": {"settled": true}},
+    {"expect": {"modals": ["modal.post_match"], "node": "btn.post.rematch", "enabled": false}},
     {"do": "click", "id": "btn.post.main_menu"},
     {"expect": {"screen": "screen.title", "no_leaks": true}},
 
@@ -435,7 +436,7 @@
     {"do": "click", "id": "btn.p2p.generate_answer"},
     {"do": "click", "id": "btn.p2p.copy_answer"},
     {"wait": {"settled": true}},
-    {"expect": {"screen": "screen.lobby_room"}},
+    {"expect": {"screen": "screen.lobby_room", "absent": ["btn.lobby.copy_link"]}},
     {"do": "click", "id": "btn.lobby.leave"},
     {"expect": {"screen": "screen.title", "no_leaks": true}},
 
