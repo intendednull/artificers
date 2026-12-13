@@ -1017,6 +1017,84 @@ struct ArtSyncRes<'w> {
     images: ResMut<'w, Assets<Image>>,
 }
 
+/// Returns `true` only when the active Artificer belongs to a locally controlled human seat in
+/// an interactive aiming phase (`Action` or `Sandbox`), never on bot, LLM, or remote turns.
+pub(crate) fn is_local_human_turn(actors: &Actors, live_human_turn: bool) -> bool {
+    let Some(t) = actors.turn else {
+        return actors.stand_in;
+    };
+    if !matches!(t.phase, sim::TurnPhase::Action | sim::TurnPhase::Sandbox) {
+        return false;
+    }
+    if actors.match_generation > 0 {
+        if !live_human_turn {
+            return false;
+        }
+        match (actors.local_seat, t.active_seat) {
+            (Some(local), Some(active)) => local == active,
+            (Some(_), None) => t.phase == sim::TurnPhase::Sandbox,
+            (None, _) => false,
+        }
+    } else {
+        true
+    }
+}
+
+/// Pure presentation resolver for one Artificer's facing, staff angle, charge, and spell slot.
+/// Local mouse/charge/wand state ONLY affects the active Artificer when `is_local_active == true`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ArtificerAimView {
+    pub facing_left: bool,
+    pub staff_angle: f32,
+    pub charge: Option<f32>,
+    pub spell_slot: u8,
+}
+
+pub(crate) fn resolve_artificer_aim(
+    is_local_active: bool,
+    sim_facing: Facing,
+    cast_t: f32,
+    cast_dir: Vec2,
+    last_cast_slot: u8,
+    input: &LocalInput,
+) -> ArtificerAimView {
+    let facing_left = if is_local_active {
+        input.aim_dir.x < 0.0
+    } else {
+        sim_facing == Facing::Left
+    };
+    let charge = if is_local_active {
+        input.charge()
+    } else {
+        None
+    };
+    let spell_slot = if is_local_active {
+        input.wand
+    } else {
+        last_cast_slot
+    };
+    let staff_angle = if is_local_active {
+        input.aim_dir.to_angle()
+    } else if cast_t > 0.0 && cast_dir.length_squared() > 0.01 {
+        cast_dir.to_angle()
+    } else if facing_left {
+        (-145.0f32).to_radians()
+    } else {
+        (-35.0f32).to_radians()
+    };
+    ArtificerAimView {
+        facing_left,
+        staff_angle,
+        charge,
+        spell_slot,
+    }
+}
+
+fn angle_to_world_dir(aim: sim::Angle) -> Vec2 {
+    let rad = f32::from(aim) * std::f32::consts::TAU / 65536.0;
+    Vec2::new(rad.cos(), rad.sin())
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_artificers(
     mut commands: Commands,
@@ -1089,6 +1167,8 @@ fn sync_artificers(
         ),
     >,
     staff_children: Query<&Children, With<StaffPivot>>,
+    // Reads `crate::play`'s thread-local turn ownership & publishes rendered wand snapshots.
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let Some(art) = res.art.as_deref_mut() else {
         return;
@@ -1195,18 +1275,21 @@ fn sync_artificers(
             });
     }
 
-    // Collect cast & hurt triggers from this frame's sim events.
-    let mut cast_ids: Vec<(ArtificerId, bool)> = Vec::new();
+    // Collect cast & hurt triggers from this frame's sim events (preserving synced cast aim).
+    let mut cast_ids: Vec<(ArtificerId, bool, Option<Vec2>)> = Vec::new();
     let mut hurt_ids: Vec<ArtificerId> = Vec::new();
     for e in &clock.frame_events {
         match *e {
             SimEvent::Cast {
-                artificer, slot, ..
+                artificer,
+                slot,
+                aim,
+                ..
             } => {
-                cast_ids.push((artificer, slot >= 5));
+                cast_ids.push((artificer, slot >= 5, Some(angle_to_world_dir(aim))));
             }
             SimEvent::SwiftCast { artificer, .. } => {
-                cast_ids.push((artificer, false));
+                cast_ids.push((artificer, false, None));
             }
             SimEvent::Damage {
                 artificer, amount, ..
@@ -1216,6 +1299,14 @@ fn sync_artificers(
             _ => {}
         }
     }
+
+    let live_human_turn = if actors.match_generation > 0 {
+        crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
+    } else {
+        true
+    };
+    let local_human_turn = is_local_human_turn(&actors, live_human_turn);
+    let mut rendered_wands: Vec<crate::play::RenderedWand> = Vec::new();
 
     for (entity, ws, mut anim, mut tf, mut sprite, mut vis, kids) in &mut artificers {
         let Some(w) = actors.artificers.iter().find(|w| w.id == ws.0) else {
@@ -1231,11 +1322,7 @@ fn sync_artificers(
             continue;
         }
         let is_active = active == Some(w.id);
-        let facing_left = if is_active {
-            input.aim_dir.x < 0.0
-        } else {
-            w.facing == Facing::Left
-        };
+        let is_local_active = is_active && local_human_turn;
 
         // Update animation timers.
         anim.clock += dt;
@@ -1244,17 +1331,28 @@ fn sync_artificers(
             anim.cast_ultimate = false;
         }
         anim.hurt_t = (anim.hurt_t - dt).max(0.0);
-        if let Some(&(_, is_ult)) = cast_ids.iter().find(|(id, _)| *id == w.id) {
+        if let Some(&(_, is_ult, ev_dir)) = cast_ids.iter().find(|(id, _, _)| *id == w.id) {
             anim.cast_t = CAST_TOTAL_S;
             anim.cast_ultimate = is_ult;
-            anim.cast_dir = if is_active {
+            anim.cast_dir = if is_local_active {
                 input.aim_dir.normalize_or_zero()
-            } else if facing_left {
+            } else if let Some(d) = ev_dir {
+                d.normalize_or_zero()
+            } else if w.facing == Facing::Left {
                 Vec2::new(-0.85, 0.52)
             } else {
                 Vec2::new(0.85, 0.52)
             };
         }
+        let aim_view = resolve_artificer_aim(
+            is_local_active,
+            w.facing,
+            anim.cast_t,
+            anim.cast_dir,
+            actors.cast_spell[usize::from(w.id.0 % 64)],
+            &input,
+        );
+        let facing_left = aim_view.facing_left;
         if hurt_ids.contains(&w.id) {
             anim.hurt_t = HURT_TOTAL_S;
         }
@@ -1274,13 +1372,16 @@ fn sync_artificers(
         };
         sprite.flip_x = facing_left;
 
-        let charge = if is_active { input.charge() } else { None };
-        let spell_slot = if is_active {
-            input.wand
-        } else {
-            actors.cast_spell[usize::from(w.id.0 % 64)]
-        };
+        let charge = aim_view.charge;
+        let spell_slot = aim_view.spell_slot;
         let element = actors.spell_element(w, spell_slot, &data.tables);
+        rendered_wands.push(crate::play::RenderedWand {
+            id: w.id,
+            seat: w.seat,
+            facing_left,
+            staff_angle_deg: aim_view.staff_angle.to_degrees(),
+            local_controlled: is_local_active,
+        });
 
         // Select pose and hurt flash tint.
         let (pose, body_tint) = if anim.hurt_t > 0.0 {
@@ -1431,13 +1532,7 @@ fn sync_artificers(
                 } else {
                     Vec2::ZERO
                 };
-                let angle = if is_active {
-                    input.aim_dir.to_angle()
-                } else if facing_left {
-                    (-145.0f32).to_radians()
-                } else {
-                    (-35.0f32).to_radians()
-                };
+                let angle = aim_view.staff_angle;
                 let pos = base_offset + punch + jitter;
                 stf.translation = Vec3::new(pos.x, pos.y, 0.05);
                 stf.rotation = Quat::from_rotation_z(angle);
@@ -1457,7 +1552,7 @@ fn sync_artificers(
                                     base.mix(&flare, (0.55 + 0.45 * cast_k).clamp(0.0, 1.0));
                                 let max_scale = if anim.cast_ultimate { 4.2 } else { 3.0 };
                                 tip_tf.scale = Vec3::splat(1.0 + (max_scale - 1.0) * cast_k);
-                            } else if is_active {
+                            } else if is_local_active {
                                 let pulse = 0.5 + 0.5 * (anim.clock * 14.0).sin();
                                 tip.color = base
                                     .mix(&Color::WHITE, (ch * 0.65 + pulse * 0.15).clamp(0.0, 1.0));
@@ -1473,6 +1568,7 @@ fn sync_artificers(
             }
         }
     }
+    crate::play::set_rendered_wands(rendered_wands);
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1710,5 +1806,70 @@ mod tests {
                 .count()
         };
         assert!(count_rim(&img2) > count_rim(&img1));
+    }
+
+    #[test]
+    fn opponent_wand_does_not_track_local_mouse() {
+        let mut actors = Actors::default();
+        actors.match_generation = 1;
+        actors.local_seat = Some(sim::SeatId(0));
+        actors.turn = Some(sim::TurnView {
+            phase: sim::TurnPhase::Action,
+            turn: 2,
+            round: 1,
+            ticks_left: Some(600),
+            ticks_in_phase: 0,
+            wind: 0,
+            active_seat: Some(sim::SeatId(1)), // Bot / remote seat
+            active_artificer: Some(ArtificerId(1)),
+            swift_used: false,
+            cast_this_turn: false,
+            sudden_death: false,
+            outcome: None,
+        });
+
+        // Bot / remote seat turn: `is_local_human_turn` MUST be false even if live_human_turn is
+        // false OR mistakenly true, because `active_seat != local_seat`.
+        assert!(!is_local_human_turn(&actors, false));
+        assert!(!is_local_human_turn(&actors, true));
+
+        let mut input = LocalInput::default();
+        input.aim_dir = Vec2::new(-0.9, 0.4359).normalize(); // mouse pointing up-left
+        input.wand = 5;
+        input.charging = Some(0.8);
+
+        // Bot facing right, not currently casting: ignores local mouse, charge, and wand slot!
+        let bot_left_mouse =
+            resolve_artificer_aim(false, Facing::Right, 0.0, Vec2::ZERO, 2, &input);
+        assert!(!bot_left_mouse.facing_left);
+        assert!((bot_left_mouse.staff_angle - (-35.0f32).to_radians()).abs() < 1e-4);
+        assert_eq!(bot_left_mouse.charge, None);
+        assert_eq!(bot_left_mouse.spell_slot, 2);
+
+        // Sweep mouse to far right: bot facing & staff angle stay completely invariant!
+        input.aim_dir = Vec2::new(0.95, 0.3122).normalize();
+        let bot_right_mouse =
+            resolve_artificer_aim(false, Facing::Right, 0.0, Vec2::ZERO, 2, &input);
+        assert_eq!(bot_left_mouse, bot_right_mouse);
+
+        // Bot actively casting along a synced sim cast direction aims along cast_dir, NOT mouse.
+        let bot_cast_dir = Vec2::new(-0.7, 0.714).normalize();
+        let bot_casting = resolve_artificer_aim(false, Facing::Left, 0.12, bot_cast_dir, 3, &input);
+        assert!(bot_casting.facing_left);
+        assert!((bot_casting.staff_angle - bot_cast_dir.to_angle()).abs() < 1e-4);
+        assert_eq!(bot_casting.charge, None);
+        assert_eq!(bot_casting.spell_slot, 3);
+
+        // Local human turn: `is_local_human_turn` is true and local artificer tracks mouse & charge.
+        actors.turn.as_mut().unwrap().active_seat = Some(sim::SeatId(0));
+        assert!(is_local_human_turn(&actors, true));
+        assert!(!is_local_human_turn(&actors, false)); // LLM driving seat 0 -> false
+
+        input.aim_dir = Vec2::new(-0.8, 0.6).normalize();
+        let local_view = resolve_artificer_aim(true, Facing::Right, 0.0, Vec2::ZERO, 0, &input);
+        assert!(local_view.facing_left);
+        assert!((local_view.staff_angle - input.aim_dir.to_angle()).abs() < 1e-4);
+        assert!(local_view.charge.is_some());
+        assert_eq!(local_view.spell_slot, 5);
     }
 }

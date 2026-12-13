@@ -254,10 +254,17 @@ lands, so there is one engine and no network.
   is caught up.
 - **Fallbacks:** a donor that has not begun in 3 s or finished in 15 s is replaced by the next
   client. If none can serve (every tab hidden), the room starts a new epoch: `Start` again with
-  the current seats. `Reset Arena` and `Reset Lab` are the same epoch restart.
+  the current seats. `Reset Arena` and `Reset Lab` are the same epoch restart. A joiner that
+  rejects every donor is closed; its rejects never restart the epoch. Every epoch restart,
+  automatic or requested, obeys the limit of one per 10 s (§5.3); a joiner that would need one
+  sooner is closed and retries.
 - **Hash:** with two or more clients the hash for `T` is the agreed one. With a single donor the
   joiner trusts it. Nothing of value is at stake in a session; the threat is a crash, which
   §5.4 covers.
+- **Hash split:** a client that disagrees with the majority is ejected, as in a match. If the
+  seated clients split with no majority (two disagree), an open session does not end as
+  `Desynced`: it restarts the epoch, under the same limit. Only seated clients create hash
+  votes; anyone else is only checked against the agreed hash.
 
 ### 5.3 Leaving, and changing a book
 

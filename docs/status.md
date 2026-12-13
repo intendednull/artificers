@@ -369,12 +369,29 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Party: never auto-announce a room joined from outside** (Fable Party-2 review low; lead ruling 2026-12-13). Today
+  joining any relay room while holding launch rights announces it to the party, so a third party's room code is shared
+  without asking. Auto-announce only rooms the launcher created through the party flow.
+- **Web caching (QA-Perf-Wasm, 2026-12-13):** the relay serves trunk's content-hashed `.wasm`/`.js` with
+  `Cache-Control: public, max-age=300`; hashed assets should get `max-age=31536000, immutable` (keep `index.html`,
+  `version.json` and `music/manifest.json` short or no-cache). `/favicon.ico` returns 404. The live 10-cycle leak soak
+  passed with 0 errors and 0 leaks.
+- **Live-2 + Lab-2 review lows (Fable, 2026-12-13, on `1e49d3a`):** a bad snapshot donor is not remembered between
+  transfers; the relay accepts `SnapshotBegin` for a tick it has not emitted yet and the client never checks
+  `Bundle.first_tick` against its sim tick; transfer ids restart at 1 after a handoff (a stale donor capture can collide);
+  a hidden tab keeps its room socket forever as a spectator, so the room never retires; unseated player connections can
+  fill all 14 slots (same per-address cap as relay hardening R2). Hub-2: the real `MatchFactory::{encode_snapshot,
+  restore_snapshot}` needs its own review; use zlib level 1 (a snapshot can be provoked every 2 s).
 - **Softlock: an Artificer encased with no free spot rises to `py = 0` and stays pinned** (Fable, Live-1 + Lab-1
   re-review R2, 2026-12-13; `crates/sim/src/sim/actors.rs` ~462). Restore no longer rejects the state, but the player
   (or dummy) stays stuck. Proposed for Neon: in an open session, respawn a seated Artificer pinned for 30 ticks and
   remove a pinned dummy. Gameplay change, `SIM_VERSION` bump.
 - **Hub-2: trim dummies to 10 when promoting a solo Sandbox to an open session** (a solo Sandbox may hold 15, which
-  leaves no room for six seats).
+  leaves no room for six seats). Remove the trimmed dummies' bodies too (Fable, Live-1 + Lab-1 final re-check).
+- **Sim fuzzing: Fable's structure-aware restore fuzzer** (decode a snapshot, mutate fields within the ranges the
+  validator accepts, play on with random inputs and seat churn) is not in the repo; it needs private sim types, so it
+  would live in `crates/sim` as an `#[ignore]` test. Fable can describe it. Also: keep the every-module restore
+  round-trip test green whenever a module or modifier is added (`validate_node` pins several fields to module stats).
 - **Sim restore: a body's `Node` is trusted after range checks only** (Fable, Live-1 + Lab-1 review M3, 2026-12-13): a
   snapshot donor can inject bodies no spellbook could make (256 bodies of 4,096 cells, or 4,096 queued maximum stamps),
   costing a joiner ~52 ms ticks at worst. The Live-1 + Lab-1 fix pass caps node fields at real content maximums; the

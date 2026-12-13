@@ -427,6 +427,7 @@ fn drive_camera(
     mut rig: ResMut<CameraRig>,
     mut kick: ResMut<CameraKick>,
     screen: Query<&Camera, With<ScreenCamera>>,
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let Some(view) = screen.single().ok().and_then(Camera::logical_viewport_size) else {
         return;
@@ -516,7 +517,16 @@ fn drive_camera(
             }
             sum / n
         } else if let Some(w) = active {
-            wpos(w.pos) + input.aim_dir * LOOK_AHEAD / rig.zoom
+            let live_human = if actors.match_generation > 0 {
+                crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
+            } else {
+                true
+            };
+            if crate::sprites::is_local_human_turn(&actors, live_human) {
+                wpos(w.pos) + input.aim_dir * LOOK_AHEAD / rig.zoom
+            } else {
+                wpos(w.pos)
+            }
         } else {
             Vec2::ZERO
         };

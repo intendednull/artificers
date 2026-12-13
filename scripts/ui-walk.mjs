@@ -309,8 +309,8 @@ async function touchPath(points) {
   await synced();
 }
 async function waitMouseReady() {
-  // Pointer::touch_mouse_guard suppresses compatibility mouse events for 20 frames after touch.
-  const target = (await ui('view')).frame + 22;
+  // Pointer::touch_mouse_guard suppresses compatibility mouse events for 40 frames after touch.
+  const target = (await ui('view')).frame + 42;
   const t0 = Date.now();
   while ((await ui('view')).frame < target) {
     if (Date.now() - t0 > STEP_TIMEOUT) throw new Error('mouse guard never cleared');
@@ -934,6 +934,223 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
   results.push({ suite: 'keys1_real_rebind_match', pass: !keysFailure, failure: keysFailure });
 }
 const cov = await ui('coverage');
+if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
+  const t0 = Date.now();
+  let p0bFailure = null;
+  try {
+    await evaluate(`localStorage.removeItem('runebreak.keys.v1')`);
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: false });
+    await synced();
+
+    const waitLive = async (pred, msg, timeoutMs = 45000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const snap = await ui('snapshot');
+        if (pred(snap)) return snap;
+        await sleep(32);
+      }
+      throw new Error(`timed out waiting for ${msg}`);
+    };
+    const waitGame = async (pred, msg, timeoutMs = 15000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const st = await evaluate(`window.__runebreak_game.state()`);
+        if (pred(st)) return st;
+        await sleep(32);
+      }
+      throw new Error(`timed out waiting for ${msg}`);
+    };
+    const arenaPt = { x: Math.round(W * 0.72), y: Math.round(H * 0.26) };
+    const chargedCastClick = async (pt) => {
+      await waitMouseReady();
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      await sleep(200);
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      await synced();
+    };
+    const castAndExpectSlot = async (expectedSlot) => {
+      await waitGame((s) => s.player_alive === true, `Trial Lab player alive before slot ${expectedSlot}`, 4000);
+      const before = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+      await chargedCastClick(arenaPt);
+      const st = await waitGame(
+        (s) => (s.cast_seq ?? 0) > before,
+        `SimEvent::Cast for slot ${expectedSlot}`,
+        6000,
+      );
+      const last = st.recent_casts.at(-1);
+      if (!last || last.kind !== 'cast' || last.slot !== expectedSlot) {
+        throw new Error(`expected cast slot ${expectedSlot}, got ${JSON.stringify(last)}`);
+      }
+    };
+
+    // 1. Real-time Trial Lab: no_cooldowns defaults ON, cast all 7 slots (0..=6) + Swift (Q) in order.
+    await mouseClick(center((await node('btn.title.sandbox')).bounds));
+    const labSnap = await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',
+      'Trial Lab sandbox HUD',
+      10000,
+    );
+    checkLayout(labSnap);
+    if (!labSnap.nodes['toggle.sandbox.no_cooldowns']?.selected) {
+      throw new Error('Trial Lab toggle.sandbox.no_cooldowns did not default to selected=true');
+    }
+    const labState = await evaluate(`window.__runebreak_game.state()`);
+    if (!labState.sandbox || labState.no_cooldowns !== true) {
+      throw new Error(`expected real sandbox with no_cooldowns=true, got ${JSON.stringify(labState)}`);
+    }
+
+    const slotKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyE', 'KeyR'];
+    for (let slot = 0; slot < 7; slot++) {
+      if (slot % 2 === 0) {
+        await mouseClick(center((await node(`btn.hud.spell.${slot}`)).bounds));
+      } else {
+        await press(slotKeys[slot]);
+      }
+      const sel = (await ui('snapshot')).nodes['hud.selected_spell']?.value;
+      if (sel !== String(slot + 1)) {
+        throw new Error(`selecting slot ${slot} left hud.selected_spell=${JSON.stringify(sel)}`);
+      }
+      await castAndExpectSlot(slot);
+    }
+    for (let repeat = 0; repeat < 2; repeat++) {
+      await waitGame((s) => s.player_alive === true, `Trial Lab player alive before Swift #${repeat + 1}`, 4000);
+      const beforeSwift = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+      await press('KeyQ');
+      const afterSwift = await waitGame(
+        (s) => (s.cast_seq ?? 0) > beforeSwift,
+        `Trial Lab Swift (KeyQ) cast #${repeat + 1}`,
+        6000,
+      );
+      const swiftEv = afterSwift.recent_casts.at(-1);
+      if (!swiftEv || swiftEv.kind !== 'swift') {
+        throw new Error(`expected swift cast event #${repeat + 1}, got ${JSON.stringify(swiftEv)}`);
+      }
+      const utilSnap = (await ui('snapshot')).nodes['btn.hud.utility'];
+      if (!utilSnap?.enabled || utilSnap.value !== 'ready') {
+        throw new Error(`Trial Lab Swift locked after cast #${repeat + 1}: ${JSON.stringify(utilSnap)}`);
+      }
+    }
+
+    // 2. Pause freezes Trial Lab clock; rebind Spell 3 -> KeyF via Keys-1; swap slot 0 <-> slot 5
+    //    via ★ Make Legendary in Spellcraft; return to Trial Lab and verify slot IDs still match 100%.
+    await mouseClick(center((await node('btn.hud.pause')).bounds));
+    const tickAtPause = (await evaluate(`window.__runebreak_game.state()`)).tick;
+    await sleep(160);
+    const tickStillPaused = (await evaluate(`window.__runebreak_game.state()`)).tick;
+    if (tickStillPaused !== tickAtPause) {
+      throw new Error(`Trial Lab ticked while paused (${tickAtPause} -> ${tickStillPaused})`);
+    }
+    await mouseClick(center((await node('btn.pause.settings')).bounds));
+    await mouseClick(center((await node('tab.settings.controls')).bounds));
+    await mouseClick(center((await node('btn.controls.bind.match.slot.3.0')).bounds));
+    await press('KeyF');
+    await mouseClick(center((await node('btn.settings.close')).bounds));
+    await mouseClick(center((await node('btn.pause.resume')).bounds));
+
+    const label0Before = (await node('btn.hud.spell.0')).label;
+    const label6Before = (await node('btn.hud.spell.6')).label;
+    await mouseClick(center((await node('btn.sandbox.craft')).bounds));
+    await waitLive((s) => s.active_screen === 'screen.spellcraft', 'Spellcraft from Trial Lab', 8000);
+    await mouseClick(center((await node('tab.craft.spell.0')).bounds));
+    await mouseClick(center((await node('btn.craft.toggle_legendary')).bounds));
+    await mouseClick(center((await node('tab.craft.spell.6')).bounds));
+    await mouseClick(center((await node('tab.craft.spell.0')).bounds));
+    if ((await ui('snapshot')).nodes['btn.craft.strip_apex']?.bounds) {
+      await mouseClick(center((await node('btn.craft.strip_apex')).bounds));
+    }
+    await mouseClick(center((await node('btn.craft.save_back')).bounds));
+    await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',
+      'return from Spellcraft to Trial Lab',
+      8000,
+    );
+    const label0After = (await node('btn.hud.spell.0')).label;
+    const label6After = (await node('btn.hud.spell.6')).label;
+    if (label0After === label0Before && label6After === label6Before) {
+      throw new Error(`Make Legendary swap did not refresh Trial Lab HUD labels (${label0Before} / ${label6Before})`);
+    }
+
+    // Rebound KeyF selects slot 2 (Spell 3), casts slot 2; then slot 0 & slot 6 cast exact swapped slots.
+    await press('KeyF');
+    if ((await ui('snapshot')).nodes['hud.selected_spell']?.value !== '3') {
+      throw new Error('rebound KeyF did not select Spell 3 in Trial Lab');
+    }
+    await castAndExpectSlot(2);
+    await press('Digit1');
+    await castAndExpectSlot(0);
+    await press('KeyR');
+    await castAndExpectSlot(6);
+
+    // Reset Terrain + Reset Keybinds + Exit Trial Lab cleanly stops sim.
+    await mouseClick(center((await node('btn.sandbox.reset')).bounds));
+    await synced();
+    await mouseClick(center((await node('btn.hud.pause')).bounds));
+    await mouseClick(center((await node('btn.pause.settings')).bounds));
+    await mouseClick(center((await node('tab.settings.controls')).bounds));
+    await mouseClick(center((await node('btn.controls.reset_defaults')).bounds));
+    await mouseClick(center((await node('btn.settings.close')).bounds));
+    await mouseClick(center((await node('btn.pause.forfeit')).bounds));
+    await mouseClick(center((await node('btn.forfeit.confirm')).bounds));
+    await waitLive((s) => s.active_screen === 'screen.title', 'title after Exit Trial Lab', 8000);
+    const afterExit = await evaluate(`window.__runebreak_game.state()`);
+    if (afterExit.running) {
+      throw new Error(`Trial Lab sim kept running after exit: ${JSON.stringify(afterExit)}`);
+    }
+
+    // 3. Quick Duel opponent wand isolation: on Easy Bot's turn, sweeping mouse left <-> right
+    //    must NEVER cause the bot's wand/facing to be locally controlled or track the cursor.
+    await mouseClick(center((await node('btn.title.quick_duel')).bounds));
+    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
+    await mouseClick(center((await node('btn.lobby.toggle_ready')).bounds));
+    await mouseClick(center((await node('btn.lobby.start_match')).bounds));
+    const duelSnap = await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action',
+      'Quick Duel action phase',
+      20000,
+    );
+    if (duelSnap.nodes['hud.banner.turn']?.value === 'Your Turn') {
+      await press('Enter');
+    }
+    await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && (s.nodes['hud.banner.turn']?.value ?? '').includes('Easy Bot'),
+      'Easy Bot turn',
+      25000,
+    );
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 40, y: Math.round(H * 0.45) });
+    await synced();
+    const botStateL = await evaluate(`window.__runebreak_game.state()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: W - 40, y: Math.round(H * 0.45) });
+    await synced();
+    const botStateR = await evaluate(`window.__runebreak_game.state()`);
+    const botL = (botStateL.rendered_wands ?? []).find((w) => w.seat === 1);
+    const botR = (botStateR.rendered_wands ?? []).find((w) => w.seat === 1);
+    if (!botL || !botR) {
+      throw new Error(`missing rendered_wands for Easy Bot: L=${JSON.stringify(botStateL.rendered_wands)} R=${JSON.stringify(botStateR.rendered_wands)}`);
+    }
+    if (botL.local_controlled || botR.local_controlled) {
+      throw new Error(`Easy Bot was marked local_controlled on bot turn: L=${JSON.stringify(botL)} R=${JSON.stringify(botR)}`);
+    }
+    // Resting wand angle must be -35 deg (right) or -145 deg (left), never pointing at local cursor.
+    const isResting = (a) => Math.abs(a - -35) < 1.5 || Math.abs(a - -145) < 1.5;
+    if (botStateL.phase === 'Action' && botStateR.phase === 'Action' && (!isResting(botL.staff_angle_deg) || !isResting(botR.staff_angle_deg))) {
+      throw new Error(`Easy Bot staff tracked local mouse instead of resting: L=${JSON.stringify(botL)} R=${JSON.stringify(botR)}`);
+    }
+
+    await ui('cmd', { manual_clock: true });
+  } catch (e) {
+    p0bFailure = e.message;
+  }
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (p0bFailure) {
+    failed++;
+    console.log(`FAIL P0B Trial Lab 7-Slot + Keys-1 + Make Legendary + Bot Wand Isolation (${secs}s): ${p0bFailure}`);
+  } else {
+    console.log(`pass P0B Trial Lab 7-Slot + Keys-1 + Make Legendary + Bot Wand Isolation (${secs}s)`);
+  }
+  results.push({ suite: 'p0b_trial_lab_and_wand_isolation', pass: !p0bFailure, failure: p0bFailure });
+}
 if (mobile) {
   const t0 = Date.now();
   let mobFailure = null;
@@ -1189,6 +1406,95 @@ if (mobile) {
     await synced();
     await touchDispatch('touchEnd', [{ id: castId, x: anchor.x - 72, y: anchor.y + 28 }]);
     await waitLive((s) => s.nodes['hud.phase']?.value !== 'action', 'slingshot release cast (phase leaving action)', 5000);
+
+    // 4. Mobile Pass 2-tap isolation (P0B): tapping Pass arms Pass? without leaking aim to canvas,
+    //    and tapping Pass? passes the turn cleanly!
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
+    await ui('cmd', { manual_clock: false });
+    await synced();
+    await touchTap(center((await node('btn.title.quick_duel')).bounds));
+    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby (Pass check)', 10000);
+    await touchTap(center((await node('btn.lobby.toggle_ready')).bounds));
+    await touchTap(center((await node('btn.lobby.start_match')).bounds));
+    const passReadySnap = await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
+      'live Quick Duel Your Turn for Pass check',
+    );
+    const angleBeforePass = passReadySnap.nodes['hud.aim.angle']?.value;
+    await touchTap(center((await node('btn.hud.touch.pass')).bounds));
+    const passArmedSnap = await ui('snapshot');
+    if (!passArmedSnap.nodes['btn.hud.touch.pass']?.selected || !passArmedSnap.nodes['btn.hud.touch.pass']?.label.includes('Pass?')) {
+      throw new Error(`first Pass tap did not arm Pass? (${JSON.stringify(passArmedSnap.nodes['btn.hud.touch.pass'])})`);
+    }
+    if (passArmedSnap.nodes['hud.aim.angle']?.value !== angleBeforePass) {
+      throw new Error(`tapping Pass leaked touch to canvas aim (${angleBeforePass} -> ${passArmedSnap.nodes['hud.aim.angle']?.value})`);
+    }
+    await touchTap(center((await node('btn.hud.touch.pass')).bounds));
+    await waitLive((s) => s.nodes['hud.phase']?.value !== 'action', 'second Pass tap ending turn', 5000);
+
+    // 5. Mobile Trial Lab real-time slingshot & Swift cast check.
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
+    await ui('cmd', { manual_clock: false });
+    await synced();
+    await touchTap(center((await node('btn.title.sandbox')).bounds));
+    const mobLabSnap = await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',
+      'mobile Trial Lab sandbox HUD',
+      10000,
+    );
+    checkLayout(mobLabSnap);
+    if (!mobLabSnap.nodes['toggle.sandbox.no_cooldowns']?.selected) {
+      throw new Error('mobile Trial Lab toggle.sandbox.no_cooldowns did not default ON');
+    }
+    const waitMobAlive = async (label) => {
+      const t = Date.now();
+      while (Date.now() - t < 4000) {
+        const st = await evaluate(`window.__runebreak_game.state()`);
+        if (st.player_alive === true) return;
+        await sleep(32);
+      }
+      throw new Error(`mobile Trial Lab player stayed dead before ${label}`);
+    };
+    const labCastCheck = async (slot) => {
+      await waitMobAlive(`slot ${slot}`);
+      await touchTap(center((await node(`btn.hud.spell.${slot}`)).bounds));
+      const before = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+      const sid = nextTouchId++;
+      await touchDispatch('touchStart', [{ id: sid, x: anchor.x, y: anchor.y }]);
+      await synced();
+      await touchDispatch('touchMove', [{ id: sid, x: anchor.x - 64, y: anchor.y + 24 }]);
+      await synced();
+      await touchDispatch('touchEnd', [{ id: sid, x: anchor.x - 64, y: anchor.y + 24 }]);
+      const start = Date.now();
+      while (Date.now() - start < 6000) {
+        const st = await evaluate(`window.__runebreak_game.state()`);
+        if ((st.cast_seq ?? 0) > before) {
+          const last = st.recent_casts.at(-1);
+          if (last.kind !== 'cast' || last.slot !== slot) {
+            throw new Error(`mobile Trial Lab expected cast slot ${slot}, got ${JSON.stringify(last)}`);
+          }
+          return;
+        }
+        await sleep(32);
+      }
+      throw new Error(`mobile Trial Lab slot ${slot} cast timed out`);
+    };
+    await labCastCheck(2);
+    await labCastCheck(5);
+    await waitMobAlive('Swift');
+    const beforeMobSwift = (await evaluate(`window.__runebreak_game.state()`)).cast_seq ?? 0;
+    await touchTap(center((await node('btn.hud.utility')).bounds));
+    const swT0 = Date.now();
+    let swOk = false;
+    while (Date.now() - swT0 < 6000) {
+      const st = await evaluate(`window.__runebreak_game.state()`);
+      if ((st.cast_seq ?? 0) > beforeMobSwift && st.recent_casts.at(-1).kind === 'swift') {
+        swOk = true;
+        break;
+      }
+      await sleep(32);
+    }
+    if (!swOk) throw new Error('mobile Trial Lab Swift tap did not emit SwiftCast');
     await ui('cmd', { manual_clock: true });
   } catch (e) {
     mobFailure = e.message;

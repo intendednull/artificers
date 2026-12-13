@@ -155,6 +155,21 @@ pub fn world_click(x: i32, y: i32) {
     });
 }
 
+/// Keeps `UiModel`'s selected spell in sync with an explicit slot request (e.g. scripted cast).
+pub fn select_spell(slot: u8) {
+    core::with(|c| {
+        c.shell.model.set_selected_spell(slot);
+        c.synced = false;
+    });
+}
+
+/// Triggers the HUD's Swift utility button (`btn.hud.utility`) through `UiModel`.
+pub fn trigger_swift() {
+    core::with(|c| {
+        c.act(UiAction::Click(ui::ids::BTN_HUD_UTILITY.id()));
+    });
+}
+
 /// Syncs `UiScale`, native `LayoutMode` fallback, `SafeAreaInsets`, and cancel-cast.
 /// Desktop uses quarter-step scaling from 1280×720; `CompactTouch` uses `UiScale(1.0)` against
 /// the real viewport CSS px (mobile spec §1.3, §7.1). On wasm32, `crate::shell::ShellPlugin` is
@@ -282,13 +297,9 @@ fn sync(
             .room()
             .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
             .max(1);
-        let hud_book = model
-            .room()
-            .and_then(|r| local_seat.and_then(|s| r.lobby.seats.get(usize::from(s.0))))
-            .and_then(|s| s.spellbook.as_ref())
-            .unwrap_or(&model.custom_books()[0]);
+        let hud_book = model.hud_book();
         let spell_tips: [[u8; 3]; sim::SLOTS] = std::array::from_fn(|i| {
-            crate::elements::spell_element(&model.catalog().tables, hud_book, i as u8).tip
+            crate::elements::spell_element(&model.catalog().tables, &hud_book, i as u8).tip
         });
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let key = view::structure_key(
@@ -667,7 +678,8 @@ fn hover_style(
         let focused = focused_id
             .as_ref()
             .is_some_and(|fid| tag.is_some_and(|t| &t.0 == fid));
-        let hovered = hit.is_some_and(|h| Some(h) == under.as_ref() && !matches!(h, Hit::Scrim));
+        let hovered = hit
+            .is_some_and(|h| Some(h) == under.as_ref() && !matches!(h, Hit::Scrim | Hit::Blocker));
         if focused {
             let want_outline = Outline::new(Val::Px(2.0), Val::Px(2.0), theme.cyan);
             if let Some(mut out) = outline {
