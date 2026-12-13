@@ -253,7 +253,7 @@ EOF
 The following bundled assets are original first-party works authored for Runebreak and covered by
 the project license (\`MIT OR Apache-2.0\`):
 
-- \`content/levels/drowned_apothecary.png\` and \`content/levels/gallows_bridges.png\` — starter arena material-palette maps.
+- \`content/levels/*.png\` — first-party arena material-palette maps (starter and terrain arenas).
 - Procedural pixel bitmaps (UI glyphs, icons, artificer/wizard sprites) generated at runtime in \`crates/client\`.
 - Procedural audio synthesis patches (\`content/audio.ron\`, \`crates/audio\`, \`crates/client/src/audio.js\`).
 - Shaders (\`crates/client/src/{blur,light,post,world}.wesl\`).
@@ -444,13 +444,13 @@ run_hygiene() {
 
   # 2. Strict: Zero tracked PNGs outside intentional first-party starter maps.
   local bad_pngs
-  bad_pngs=$(git ls-files '*.png' '*.PNG' | grep -vxE 'content/levels/(drowned_apothecary|gallows_bridges)\.png' || true)
+  bad_pngs=$(git ls-files '*.png' '*.PNG' | grep -vxE 'content/levels/[a-z0-9_]+\.png' || true)
   if [[ -n "$bad_pngs" ]]; then
-    echo "license-audit: FAIL (Rule 10): unexpected tracked PNG file(s) outside intentional starter maps:" >&2
+    echo "license-audit: FAIL (Rule 10): unexpected tracked PNG file(s) outside content/levels/ arena maps:" >&2
     printf '  %s\n' "$bad_pngs" >&2
     fail=1
   elif [[ "$verbose" -eq 1 ]]; then
-    echo "[OK] Tracked PNGs outside intentional starter maps: 0 hits (2 intentional in content/levels/)"
+    echo "[OK] Tracked PNGs outside content/levels/ arena maps: 0 hits"
   fi
 
   # 3. Strict: Zero private LAN / RFC 1918 / Tailscale CGNAT IPs.

@@ -67,7 +67,7 @@ not the project code license above.
 The following bundled assets are original first-party works authored for Runebreak and covered by
 the project license (`MIT OR Apache-2.0`):
 
-- `content/levels/drowned_apothecary.png` and `content/levels/gallows_bridges.png` — starter arena material-palette maps.
+- `content/levels/*.png` — first-party arena material-palette maps (starter and terrain arenas).
 - Procedural pixel bitmaps (UI glyphs, icons, artificer/wizard sprites) generated at runtime in `crates/client`.
 - Procedural audio synthesis patches (`content/audio.ron`, `crates/audio`, `crates/client/src/audio.js`).
 - Shaders (`crates/client/src/{blur,light,post,world}.wesl`).
