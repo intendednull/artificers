@@ -97,6 +97,10 @@ state machine and its protocol do not change (§4.4).
 - **In a party the Lab is shared** (§5.5): the same map as an open-session room. Members who are
   elsewhere are drawn as holograms at the Simulator portal from party presence (client only).
 - Casting is allowed in the Lab (the dummy corner). `Reset Lab` restarts it.
+- **Friendly fire stays on in the shared Lab** (Neon, rule 12). Three guardrails keep it
+  harmless: an Artificer knocked out in the Lab respawns at once; the floor and the station
+  plinths are indestructible; and an open panel (Spellcraft, Wardrobe, World Table, Match
+  Setup) is never closed or interrupted by anything that happens to the player's Artificer.
 
 ## 4. The party layer (`Party-1`, `Party-2`)
 
