@@ -10,14 +10,20 @@
 //!   non-reversible 8-hex-char BLAKE3 fingerprint (`party_code_log_id`).
 //! - Party code verification against `PartySecret` uses `proto::verify_party_secret` (BLAKE3 +
 //!   `subtle::ConstantTimeEq`).
-//! - Per-IP rate limiters bucket IPv4 by `/32` and IPv6 by `/64`, never clear the table when full
-//!   (evict oldest non-blocked entry or fail-closed), and allow valid-token reconnects through
-//!   shared NAT without creating an enumeration oracle.
+//! - Per-IP rate limiters and concurrent caps canonicalize IPv4-mapped IPv6 (`::ffff:a.b.c.d`)
+//!   into IPv4 `/32`, bucket IPv6 by `/64` with an aggregate `/56` ceiling (R2), never clear the
+//!   table when full (evict oldest non-blocked entry or fail-closed), and allow valid-token
+//!   reconnects through shared NAT without creating an enumeration oracle.
 //! - Retired codes (up to 8 per party) remain registered as aliases in [`Parties`] so offline
 //!   non-kicked members reclaim their slot and receive rotated credentials, while kicked members
 //!   cannot hijack or revive the old code while the party is alive.
-//! - Unjoined parties expire after 30 s (`UNJOINED_PARTY_TTL_MS`), and un-welcomed sockets time
-//!   out after 10 s (`FIRST_MESSAGE_TIMEOUT`) with Ping/Pong NOT resetting the hello deadline.
+//! - Two-Machine tie-breaks rank `RetiredAlias` > `Existing` > `EstablishedRevival` >
+//!   `FreshRevival` before comparing `machine_id`, so an existing party or retired alias always
+//!   beats a revival on a lower Machine ID (R3).
+//! - Unjoined parties expire after 30 s (`UNJOINED_PARTY_TTL_MS`) with a hard retirement bound
+//!   (`ttl + hello_timeout`) so chained un-welcomed WebSockets cannot keep a party alive forever.
+//!   Un-welcomed sockets time out after 10 s (`FIRST_MESSAGE_TIMEOUT`), Ping/Pong do NOT reset
+//!   the hello deadline, and pre-hello control frames are capped at `MAX_PRE_HELLO_CONTROL_FRAMES`.
 //! - Private `/internal/owns?party=` and `/internal/adopt?party=` live ONLY on the private 6PN
 //!   listener (`fly-local-6pn`).
 
@@ -28,6 +34,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
+use axum::http::HeaderMap;
 use net::{CloseReason, PartyHost, PartyHostEvent, SendError, Transport, TransportEvent};
 use proto::{
     PARTY_MAX_MSG, PARTY_PROTO_VERSION, PartyClientMsg, PartyCode, PartyConfig, PartyCore,
@@ -70,21 +77,69 @@ pub const MAX_REVIVE_BODY: usize = 1024;
 pub const MAX_PARTY_ADOPT_BODY: usize = 64 * 1024;
 /// Default soft cap on parties per Machine.
 pub const DEFAULT_MAX_PARTIES: usize = 300;
-/// Max tracked IP keys per rate limiter (bounds memory under prefix floods).
+/// Max tracked IP keys per rate limiter / concurrent tracker (bounds memory under prefix floods).
 pub const MAX_RATE_IPS: usize = 4096;
+/// Max WebSocket Ping/Pong control frames tolerated before the first data frame arrives.
+/// Stops pre-hello Ping floods from spinning CPU until `FIRST_MESSAGE_TIMEOUT`.
+pub const MAX_PRE_HELLO_CONTROL_FRAMES: u32 = 32;
+/// Private internal HTTP header carrying [`OwnerState`] on `GET /internal/owns?party=<code>`.
+pub const PARTY_OWNER_STATE_HEADER: &str = "x-party-owner-state";
 
 // ---------------------------------------------------------------------------------------------
-// Per-IP rate limiting (IPv4 /32, IPv6 /64, evict-oldest / fail-closed)
+// Client IP extraction & canonicalization (IPv4-mapped IPv6, Fly-Client-IP)
 
-/// Rate-limit key: IPv4 `/32` or IPv6 `/64` prefix (H2).
+/// Canonicalizes IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) to plain IPv4 so dual-stack
+/// sockets never collapse distinct IPv4 peers into one `::/64` IPv6 prefix bucket.
+pub fn canonical_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+    }
+}
+
+/// Extracts the canonical client IP for per-address rate limits and concurrent caps.
+///
+/// - Never trusts `X-Forwarded-For` (client-spoofable).
+/// - Trusts `Fly-Client-IP` ONLY when `trust_fly_client_ip` is `true` (`FLY_APP_NAME` set).
+/// - Reads the **rightmost** `Fly-Client-IP` header so a client-prepended spoof header cannot
+///   override a proxy-appended value; malformed values fall back to `peer.ip()`.
+pub fn extract_client_ip(
+    trust_fly_client_ip: bool,
+    headers: &HeaderMap,
+    peer: SocketAddr,
+) -> IpAddr {
+    if trust_fly_client_ip
+        && let Some(raw) = headers
+            .get_all("fly-client-ip")
+            .iter()
+            .next_back()
+            .and_then(|v| v.to_str().ok())
+        && let Ok(ip) = raw.trim().parse::<IpAddr>()
+    {
+        return canonical_ip(ip);
+    }
+    canonical_ip(peer.ip())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Per-IP rate limiting & concurrent caps (IPv4 /32, IPv6 /64 + /56, evict-oldest / fail-closed)
+
+/// Rate-limit / concurrent-cap key: IPv4 `/32` or IPv6 `/64` prefix (H2, R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum IpKey {
     V4([u8; 4]),
     V6Prefix([u8; 8]),
 }
 
+/// Aggregate IPv6 `/56` prefix key (stops a residential `/56` from multiplying limits by 256x, R2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct V6Prefix56([u8; 7]);
+
 fn ip_key(ip: IpAddr) -> IpKey {
-    match ip {
+    match canonical_ip(ip) {
         IpAddr::V4(v4) => IpKey::V4(v4.octets()),
         IpAddr::V6(v6) => {
             let octets = v6.octets();
@@ -95,7 +150,20 @@ fn ip_key(ip: IpAddr) -> IpKey {
     }
 }
 
+fn ip_v6_56_key(ip: IpAddr) -> Option<V6Prefix56> {
+    match canonical_ip(ip) {
+        IpAddr::V4(_) => None,
+        IpAddr::V6(v6) => {
+            let octets = v6.octets();
+            let mut prefix = [0u8; 7];
+            prefix.copy_from_slice(&octets[..7]);
+            Some(V6Prefix56(prefix))
+        }
+    }
+}
+
 /// Configurable per-IP fixed-window limits for party endpoints.
+/// For IPv6 addresses, an aggregate `/56` ceiling of `2x` each limit is also enforced (R2).
 #[derive(Clone, Copy, Debug)]
 pub struct PartyRateLimits {
     pub window: Duration,
@@ -118,139 +186,407 @@ impl Default for PartyRateLimits {
     }
 }
 
+/// Configurable per-address concurrent resource caps for party endpoints (R2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartyConcurrentLimits {
+    /// Max concurrent live parties created/revived by one IPv4 `/32` or IPv6 `/64`.
+    pub parties_per_ip: u32,
+    /// Max concurrent live parties created/revived across one IPv6 `/56`.
+    pub parties_per_v6_56: u32,
+    /// Max concurrent open party WebSockets from one IPv4 `/32` or IPv6 `/64`.
+    pub sockets_per_ip: u32,
+    /// Max concurrent open party WebSockets across one IPv6 `/56`.
+    pub sockets_per_v6_56: u32,
+}
+
+impl Default for PartyConcurrentLimits {
+    fn default() -> PartyConcurrentLimits {
+        PartyConcurrentLimits {
+            parties_per_ip: 8,
+            parties_per_v6_56: 16,
+            sockets_per_ip: 32,
+            sockets_per_v6_56: 64,
+        }
+    }
+}
+
 struct WindowEntry {
     count: u32,
     started: Instant,
 }
 
+struct WindowTables {
+    by_ip: BTreeMap<IpKey, WindowEntry>,
+    by_v6_56: BTreeMap<V6Prefix56, WindowEntry>,
+}
+
+fn table_is_blocked<K: Ord>(
+    map: &BTreeMap<K, WindowEntry>,
+    key: &K,
+    limit: u32,
+    window: Duration,
+    max_entries: usize,
+) -> bool {
+    if limit == 0 {
+        return true;
+    }
+    if let Some(e) = map.get(key) {
+        return e.started.elapsed() < window && e.count >= limit;
+    }
+    // Fail-closed if the table is completely saturated with active blocked attackers (H2).
+    if map.len() >= max_entries
+        && map
+            .values()
+            .all(|e| e.started.elapsed() < window && e.count >= limit)
+    {
+        return true;
+    }
+    false
+}
+
+/// Checks whether `map` can admit one more event for `key` (after sweeping expired entries) without
+/// mutating counts yet, returning an optional eviction victim key if the table is full.
+fn table_can_admit<K: Ord + Copy>(
+    map: &mut BTreeMap<K, WindowEntry>,
+    key: K,
+    limit: u32,
+    window: Duration,
+    max_entries: usize,
+    now: Instant,
+) -> Result<Option<K>, ()> {
+    if limit == 0 {
+        return Err(());
+    }
+    if let Some(e) = map.get(&key) {
+        if now.duration_since(e.started) < window && e.count >= limit {
+            return Err(());
+        }
+        return Ok(None);
+    }
+    if map.len() >= max_entries {
+        map.retain(|_, e| now.duration_since(e.started) < window);
+        if map.len() >= max_entries {
+            let evict = map
+                .iter()
+                .filter(|(_, e)| e.count < limit)
+                .min_by_key(|(_, e)| e.started)
+                .map(|(k, _)| *k);
+            return match evict {
+                Some(old) => Ok(Some(old)),
+                // All slots actively rate-limited: fail-closed so attackers cannot wipe blocks.
+                None => Err(()),
+            };
+        }
+    }
+    Ok(None)
+}
+
+fn table_commit_admit<K: Ord + Copy>(
+    map: &mut BTreeMap<K, WindowEntry>,
+    key: K,
+    evict: Option<K>,
+    window: Duration,
+    now: Instant,
+) {
+    if let Some(old) = evict {
+        map.remove(&old);
+    }
+    let entry = map.entry(key).or_insert(WindowEntry {
+        count: 0,
+        started: now,
+    });
+    if now.duration_since(entry.started) >= window {
+        entry.count = 0;
+        entry.started = now;
+    }
+    entry.count = entry.count.saturating_add(1);
+}
+
+fn table_record_failure<K: Ord + Copy>(
+    map: &mut BTreeMap<K, WindowEntry>,
+    key: K,
+    limit: u32,
+    window: Duration,
+    max_entries: usize,
+    now: Instant,
+) {
+    if !map.contains_key(&key) && map.len() >= max_entries {
+        map.retain(|_, e| now.duration_since(e.started) < window);
+        if map.len() >= max_entries {
+            let evict = map
+                .iter()
+                .filter(|(_, e)| e.count < limit)
+                .min_by_key(|(_, e)| e.started)
+                .map(|(k, _)| *k);
+            match evict {
+                Some(old) => {
+                    map.remove(&old);
+                }
+                // Table is 100% actively blocked entries: keep them all (fail-closed).
+                None => return,
+            }
+        }
+    }
+    let entry = map.entry(key).or_insert(WindowEntry {
+        count: 0,
+        started: now,
+    });
+    if now.duration_since(entry.started) >= window {
+        entry.count = 0;
+        entry.started = now;
+    }
+    entry.count = entry.count.saturating_add(1);
+}
+
 struct IpWindowLimiter {
     max_entries: usize,
-    entries: Mutex<BTreeMap<IpKey, WindowEntry>>,
+    tables: Mutex<WindowTables>,
 }
 
 impl IpWindowLimiter {
     fn new(max_entries: usize) -> IpWindowLimiter {
         IpWindowLimiter {
             max_entries: max_entries.max(1),
-            entries: Mutex::new(BTreeMap::new()),
+            tables: Mutex::new(WindowTables {
+                by_ip: BTreeMap::new(),
+                by_v6_56: BTreeMap::new(),
+            }),
         }
     }
 
-    fn is_blocked(&self, ip: IpAddr, limit: u32, window: Duration) -> bool {
-        if limit == 0 {
+    fn is_blocked(&self, ip: IpAddr, limit: u32, v6_56_limit: u32, window: Duration) -> bool {
+        let key = ip_key(ip);
+        let p56 = ip_v6_56_key(ip);
+        let tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
+        if table_is_blocked(&tables.by_ip, &key, limit, window, self.max_entries) {
             return true;
         }
-        let key = ip_key(ip);
-        let map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(e) = map.get(&key) {
-            return e.started.elapsed() < window && e.count >= limit;
-        }
-        // Fail-closed if the table is completely saturated with active blocked attackers (H2).
-        if map.len() >= self.max_entries {
-            let all_active_blocked = map
-                .values()
-                .all(|e| e.started.elapsed() < window && e.count >= limit);
-            if all_active_blocked {
-                return true;
-            }
+        if let Some(p56) = p56
+            && table_is_blocked(
+                &tables.by_v6_56,
+                &p56,
+                v6_56_limit,
+                window,
+                self.max_entries,
+            )
+        {
+            return true;
         }
         false
     }
 
-    /// Increments `ip`'s counter in the current window. Returns `true` if allowed (`<= limit`).
+    /// Atomically checks and increments `ip`'s `/32` or `/64` counter AND (for IPv6) its `/56`
+    /// aggregate counter. Returns `true` if allowed; if either tier refuses, neither is incremented.
     /// Never clears the whole table when full: sweeps expired entries, then evicts only the
-    /// oldest non-blocked entry, or fails closed if every slot is actively saturated (H2).
-    fn check_and_record(&self, ip: IpAddr, limit: u32, window: Duration) -> bool {
-        if limit == 0 {
-            return false;
-        }
+    /// oldest non-blocked entry, or fails closed if every slot is actively saturated (H2, R2).
+    fn check_and_record(&self, ip: IpAddr, limit: u32, v6_56_limit: u32, window: Duration) -> bool {
         let key = ip_key(ip);
-        let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let p56 = ip_v6_56_key(ip);
+        let mut tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if !map.contains_key(&key) && map.len() >= self.max_entries {
-            map.retain(|_, e| now.duration_since(e.started) < window);
-            if map.len() >= self.max_entries {
-                let evict = map
-                    .iter()
-                    .filter(|(_, e)| e.count < limit)
-                    .min_by_key(|(_, e)| e.started)
-                    .map(|(k, _)| *k);
-                match evict {
-                    Some(old) => {
-                        map.remove(&old);
-                    }
-                    // All slots actively rate-limited: fail-closed so attackers cannot wipe blocks.
-                    None => return false,
-                }
-            }
-        }
-        let entry = map.entry(key).or_insert(WindowEntry {
-            count: 0,
-            started: now,
-        });
-        if now.duration_since(entry.started) >= window {
-            entry.count = 0;
-            entry.started = now;
-        }
-        if entry.count >= limit {
+        let Ok(evict_ip) =
+            table_can_admit(&mut tables.by_ip, key, limit, window, self.max_entries, now)
+        else {
             return false;
+        };
+        let evict_56 = if let Some(p56) = p56 {
+            match table_can_admit(
+                &mut tables.by_v6_56,
+                p56,
+                v6_56_limit,
+                window,
+                self.max_entries,
+                now,
+            ) {
+                Ok(ev) => ev,
+                Err(()) => return false,
+            }
+        } else {
+            None
+        };
+        table_commit_admit(&mut tables.by_ip, key, evict_ip, window, now);
+        if let Some(p56) = p56 {
+            table_commit_admit(&mut tables.by_v6_56, p56, evict_56, window, now);
         }
-        entry.count += 1;
         true
     }
 
-    fn record_failure(&self, ip: IpAddr, limit: u32, window: Duration) {
+    fn record_failure(&self, ip: IpAddr, limit: u32, v6_56_limit: u32, window: Duration) {
         let key = ip_key(ip);
-        let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let p56 = ip_v6_56_key(ip);
+        let mut tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if !map.contains_key(&key) && map.len() >= self.max_entries {
-            map.retain(|_, e| now.duration_since(e.started) < window);
-            if map.len() >= self.max_entries {
-                let evict = map
-                    .iter()
-                    .filter(|(_, e)| e.count < limit)
-                    .min_by_key(|(_, e)| e.started)
-                    .map(|(k, _)| *k);
-                match evict {
-                    Some(old) => {
-                        map.remove(&old);
-                    }
-                    // Table is 100% actively blocked entries: keep them all (fail-closed).
-                    None => return,
-                }
-            }
+        table_record_failure(&mut tables.by_ip, key, limit, window, self.max_entries, now);
+        if let Some(p56) = p56 {
+            table_record_failure(
+                &mut tables.by_v6_56,
+                p56,
+                v6_56_limit,
+                window,
+                self.max_entries,
+                now,
+            );
         }
-        let entry = map.entry(key).or_insert(WindowEntry {
-            count: 0,
-            started: now,
-        });
-        if now.duration_since(entry.started) >= window {
-            entry.count = 0;
-            entry.started = now;
-        }
-        entry.count = entry.count.saturating_add(1);
     }
 }
 
-/// Combined per-IP rate limiters for all party endpoints.
+struct ConcurrentTables {
+    by_ip: BTreeMap<IpKey, u32>,
+    by_v6_56: BTreeMap<V6Prefix56, u32>,
+    total: u32,
+}
+
+/// Bounded per-address concurrent resource tracker (IPv4 `/32`, IPv6 `/64` + `/56`) with RAII
+/// release guards (`SlotGuard`). Reusable for both parties and rooms (R2).
+pub struct IpConcurrentCap {
+    max_entries: usize,
+    tables: Mutex<ConcurrentTables>,
+}
+
+/// Leak-proof RAII lease holding one concurrent slot in an [`IpConcurrentCap`].
+/// Automatically decrements counters and removes zero-count entries on `Drop`.
+pub struct SlotGuard {
+    cap: Arc<IpConcurrentCap>,
+    key: IpKey,
+    v6_56: Option<V6Prefix56>,
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        let mut tables = self.cap.tables.lock().unwrap_or_else(|e| e.into_inner());
+        tables.total = tables.total.saturating_sub(1);
+        if let Some(c) = tables.by_ip.get_mut(&self.key) {
+            *c = c.saturating_sub(1);
+            if *c == 0 {
+                tables.by_ip.remove(&self.key);
+            }
+        }
+        if let Some(p56) = self.v6_56
+            && let Some(c) = tables.by_v6_56.get_mut(&p56)
+        {
+            *c = c.saturating_sub(1);
+            if *c == 0 {
+                tables.by_v6_56.remove(&p56);
+            }
+        }
+    }
+}
+
+impl IpConcurrentCap {
+    pub fn new(max_entries: usize) -> Arc<IpConcurrentCap> {
+        Arc::new(IpConcurrentCap {
+            max_entries: max_entries.max(1),
+            tables: Mutex::new(ConcurrentTables {
+                by_ip: BTreeMap::new(),
+                by_v6_56: BTreeMap::new(),
+                total: 0,
+            }),
+        })
+    }
+
+    /// Atomically acquires one concurrent slot for `ip` if under both `per_ip_limit` and (for
+    /// IPv6) `per_v6_56_limit`, failing closed if the active-IP table is full.
+    pub fn acquire(
+        self: &Arc<Self>,
+        ip: IpAddr,
+        per_ip_limit: u32,
+        per_v6_56_limit: u32,
+    ) -> Option<SlotGuard> {
+        if per_ip_limit == 0 {
+            return None;
+        }
+        let key = ip_key(ip);
+        let v6_56 = ip_v6_56_key(ip);
+        if v6_56.is_some() && per_v6_56_limit == 0 {
+            return None;
+        }
+        let mut tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
+        let cur_ip = tables.by_ip.get(&key).copied().unwrap_or(0);
+        if cur_ip >= per_ip_limit {
+            return None;
+        }
+        if cur_ip == 0 && tables.by_ip.len() >= self.max_entries {
+            return None;
+        }
+        if let Some(p56) = v6_56 {
+            let cur_56 = tables.by_v6_56.get(&p56).copied().unwrap_or(0);
+            if cur_56 >= per_v6_56_limit {
+                return None;
+            }
+            if cur_56 == 0 && tables.by_v6_56.len() >= self.max_entries {
+                return None;
+            }
+        }
+        *tables.by_ip.entry(key).or_insert(0) += 1;
+        if let Some(p56) = v6_56 {
+            *tables.by_v6_56.entry(p56).or_insert(0) += 1;
+        }
+        tables.total = tables.total.saturating_add(1);
+        Some(SlotGuard {
+            cap: Arc::clone(self),
+            key,
+            v6_56,
+        })
+    }
+
+    pub fn active_for(&self, ip: IpAddr) -> u32 {
+        let key = ip_key(ip);
+        self.tables
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .by_ip
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn active_v6_56_for(&self, ip: IpAddr) -> u32 {
+        let Some(p56) = ip_v6_56_key(ip) else {
+            return 0;
+        };
+        self.tables
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .by_v6_56
+            .get(&p56)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn total_active(&self) -> u32 {
+        self.tables.lock().unwrap_or_else(|e| e.into_inner()).total
+    }
+}
+
+/// Combined per-IP rate limiters and concurrent resource caps for all party endpoints.
 pub struct PartyLimiter {
     limits: Mutex<PartyRateLimits>,
+    concurrent_limits: Mutex<PartyConcurrentLimits>,
     creates: IpWindowLimiter,
     connects: IpWindowLimiter,
     auth_failures: IpWindowLimiter,
+    concurrent_parties: Arc<IpConcurrentCap>,
+    concurrent_sockets: Arc<IpConcurrentCap>,
 }
 
 impl PartyLimiter {
     pub fn new(limits: PartyRateLimits) -> PartyLimiter {
-        PartyLimiter::with_capacity(limits, MAX_RATE_IPS)
+        PartyLimiter::with_capacity(limits, PartyConcurrentLimits::default(), MAX_RATE_IPS)
     }
 
-    fn with_capacity(limits: PartyRateLimits, max_entries: usize) -> PartyLimiter {
+    fn with_capacity(
+        limits: PartyRateLimits,
+        concurrent_limits: PartyConcurrentLimits,
+        max_entries: usize,
+    ) -> PartyLimiter {
         PartyLimiter {
             limits: Mutex::new(limits),
+            concurrent_limits: Mutex::new(concurrent_limits),
             creates: IpWindowLimiter::new(max_entries),
             connects: IpWindowLimiter::new(max_entries),
             auth_failures: IpWindowLimiter::new(max_entries),
+            concurrent_parties: IpConcurrentCap::new(max_entries),
+            concurrent_sockets: IpConcurrentCap::new(max_entries),
         }
     }
 
@@ -258,36 +594,96 @@ impl PartyLimiter {
         *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = limits;
     }
 
+    pub fn set_concurrent_limits(&self, limits: PartyConcurrentLimits) {
+        *self
+            .concurrent_limits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = limits;
+    }
+
     fn limits(&self) -> PartyRateLimits {
         *self.limits.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn allow_create(&self, ip: IpAddr) -> bool {
-        let l = self.limits();
-        self.creates
-            .check_and_record(ip, l.create_per_window, l.window)
+    fn concurrent_limits(&self) -> PartyConcurrentLimits {
+        *self
+            .concurrent_limits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Bounds raw WebSocket connection rate per IP/64. Intentionally does NOT block on
-    /// `auth_failures` so legitimate users on a shared NAT can always reconnect with a valid
-    /// `MemberToken`; unauthenticated/failed attempts are throttled post-upgrade with zero
+    pub fn allow_create(&self, ip: IpAddr) -> bool {
+        let l = self.limits();
+        self.creates.check_and_record(
+            ip,
+            l.create_per_window,
+            l.create_per_window.saturating_mul(2),
+            l.window,
+        )
+    }
+
+    /// Bounds raw WebSocket connection rate per IP/64 (and IPv6 `/56`). Intentionally does NOT
+    /// block on `auth_failures` so legitimate users on a shared NAT can always reconnect with a
+    /// valid `MemberToken`; unauthenticated/failed attempts are throttled post-upgrade with zero
     /// existence oracle (L3).
     pub fn allow_connect(&self, ip: IpAddr) -> bool {
         let l = self.limits();
-        self.connects
-            .check_and_record(ip, l.connect_per_window, l.window)
+        self.connects.check_and_record(
+            ip,
+            l.connect_per_window,
+            l.connect_per_window.saturating_mul(2),
+            l.window,
+        )
     }
 
     pub fn is_auth_blocked(&self, ip: IpAddr) -> bool {
         let l = self.limits();
-        self.auth_failures
-            .is_blocked(ip, l.auth_failures_per_window, l.window)
+        self.auth_failures.is_blocked(
+            ip,
+            l.auth_failures_per_window,
+            l.auth_failures_per_window.saturating_mul(2),
+            l.window,
+        )
     }
 
     pub fn record_auth_failure(&self, ip: IpAddr) {
         let l = self.limits();
-        self.auth_failures
-            .record_failure(ip, l.auth_failures_per_window, l.window);
+        self.auth_failures.record_failure(
+            ip,
+            l.auth_failures_per_window,
+            l.auth_failures_per_window.saturating_mul(2),
+            l.window,
+        );
+    }
+
+    /// Acquires a concurrent live-party slot for `ip` (R2). Released automatically on `Drop`.
+    pub fn acquire_party_slot(&self, ip: IpAddr) -> Option<SlotGuard> {
+        let c = self.concurrent_limits();
+        self.concurrent_parties
+            .acquire(ip, c.parties_per_ip, c.parties_per_v6_56)
+    }
+
+    /// Acquires a concurrent party WebSocket slot for `ip` (R2). Released automatically on `Drop`.
+    pub fn acquire_socket_slot(&self, ip: IpAddr) -> Option<SlotGuard> {
+        let c = self.concurrent_limits();
+        self.concurrent_sockets
+            .acquire(ip, c.sockets_per_ip, c.sockets_per_v6_56)
+    }
+
+    pub fn active_parties_for(&self, ip: IpAddr) -> u32 {
+        self.concurrent_parties.active_for(ip)
+    }
+
+    pub fn active_sockets_for(&self, ip: IpAddr) -> u32 {
+        self.concurrent_sockets.active_for(ip)
+    }
+
+    pub fn total_active_parties(&self) -> u32 {
+        self.concurrent_parties.total_active()
+    }
+
+    pub fn total_active_sockets(&self) -> u32 {
+        self.concurrent_sockets.total_active()
     }
 }
 
@@ -448,6 +844,7 @@ impl PartySocketEnds {
             }
         }
         let mut logged = false;
+        let mut pre_hello_controls: u32 = 0;
         let hello_deadline = tokio::time::Instant::now() + self.hello_timeout;
         loop {
             tokio::select! {
@@ -460,6 +857,18 @@ impl PartySocketEnds {
                 m = ws.recv() => {
                     if matches!(m, Some(Ok(Message::Binary(_) | Message::Text(_)))) {
                         heard = true;
+                    } else if !heard
+                        && matches!(m, Some(Ok(Message::Ping(_) | Message::Pong(_))))
+                    {
+                        pre_hello_controls = pre_hello_controls.saturating_add(1);
+                        if pre_hello_controls > MAX_PRE_HELLO_CONTROL_FRAMES {
+                            close_gracefully(ws).await;
+                            self.deliver(TransportEvent::Closed(CloseReason::Error(
+                                "pre-hello ping flood".into(),
+                            )))
+                            .await;
+                            return;
+                        }
                     }
                     if !self.on_recv(m).await {
                         return;
@@ -524,15 +933,22 @@ impl PartySocketEnds {
     }
 }
 
-/// Reads the first data frame on a WebSocket within `timeout`, ignoring Ping/Pong frames (H3).
+/// Reads the first data frame on a WebSocket within `timeout`, ignoring up to
+/// [`MAX_PRE_HELLO_CONTROL_FRAMES`] Ping/Pong frames (H3; bounds pre-hello Ping floods).
 pub async fn read_first_data_frame(
     ws: &mut WebSocket,
     timeout: Duration,
 ) -> Option<Result<Vec<u8>, PartyErrorCode>> {
     let recv = tokio::time::timeout(timeout, async {
+        let mut control_frames: u32 = 0;
         loop {
             match ws.recv().await {
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
+                    control_frames = control_frames.saturating_add(1);
+                    if control_frames > MAX_PRE_HELLO_CONTROL_FRAMES {
+                        return None;
+                    }
+                }
                 other => return other,
             }
         }
@@ -712,13 +1128,111 @@ async fn read_http_status(s: &mut TcpStream, deadline: tokio::time::Instant) -> 
     }
 }
 
+/// Precedence tier of a Machine's ownership claim for a party code (R3).
+/// Lower discriminant = higher precedence (`RetiredAlias < Existing < EstablishedRevival < FreshRevival`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OwnerState {
+    /// Live party kicked a member and rotated away from this code; beats any revival attempt.
+    RetiredAlias = 0,
+    /// Originally created or drain-adopted party; beats any revival attempt.
+    Existing = 1,
+    /// Revived party that has already hosted members past the initial settling window.
+    EstablishedRevival = 2,
+    /// Brand-new revival still in its initial tie-break window.
+    FreshRevival = 3,
+}
+
+impl OwnerState {
+    pub fn as_header_value(self) -> &'static str {
+        match self {
+            OwnerState::RetiredAlias => "retired",
+            OwnerState::Existing => "existing",
+            OwnerState::EstablishedRevival => "established",
+            OwnerState::FreshRevival => "revival",
+        }
+    }
+
+    /// Parses the `x-party-owner-state` header from `/internal/owns?party=`.
+    /// Defaults to [`OwnerState::Existing`] when absent (rolling-deploy safety with older Machines).
+    pub fn from_header(val: &str) -> OwnerState {
+        match val.trim().to_ascii_lowercase().as_str() {
+            "retired" => OwnerState::RetiredAlias,
+            "existing" => OwnerState::Existing,
+            "established" => OwnerState::EstablishedRevival,
+            "revival" => OwnerState::FreshRevival,
+            _ => OwnerState::Existing,
+        }
+    }
+}
+
+/// Discovered sibling owner of a party code, including its tie-break precedence [`OwnerState`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartyOwner {
+    pub id: String,
+    pub addr: SocketAddr,
+    pub state: OwnerState,
+}
+
+impl PartyOwner {
+    /// Returns `true` if `self` wins tie-break over a local party on `local_id` with `local_state`.
+    /// An existing party or retired alias ALWAYS beats a revival regardless of Machine ID; equal
+    /// states tie-break by lower `machine_id` (R3 + hub-spec §4.5).
+    pub fn beats(&self, local_state: OwnerState, local_id: &str) -> bool {
+        if self.id == local_id {
+            return false;
+        }
+        (self.state, self.id.as_str()) < (local_state, local_id)
+    }
+}
+
+/// Minimal internal HTTP `GET /internal/owns?party=<code>` parser returning `(id, addr, state)`.
+async fn get_party_owner(addr: SocketAddr, code: &str) -> Option<PartyOwner> {
+    let mut s = TcpStream::connect(addr).await.ok()?;
+    let path = format!("/internal/owns?party={code}");
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    s.write_all(req.as_bytes()).await.ok()?;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let n = s.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.len() > MAX_INTERNAL_RESPONSE {
+            return None;
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let status: u16 = head.split_whitespace().nth(1)?.parse().ok()?;
+    if status != 200 {
+        return None;
+    }
+    let id = body.trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let mut state = OwnerState::Existing;
+    for line in head.split("\r\n").skip(1) {
+        if let Some((name, val)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case(PARTY_OWNER_STATE_HEADER)
+        {
+            state = OwnerState::from_header(val);
+            break;
+        }
+    }
+    Some(PartyOwner { id, addr, state })
+}
+
 struct CachedOwner {
     id: String,
     addr: SocketAddr,
+    state: OwnerState,
     at: Instant,
 }
 
-/// Sibling party ownership lookup with confirmed cache and full-scan tie-breaking.
+/// Sibling party ownership lookup with confirmed cache and precedence-aware tie-breaking (R3).
 pub struct PartyOwners {
     siblings: Siblings,
     cache: Mutex<BTreeMap<String, CachedOwner>>,
@@ -732,15 +1246,20 @@ impl PartyOwners {
         }
     }
 
-    fn cached(&self, code: &str) -> Option<(String, SocketAddr)> {
+    fn cached(&self, code: &str) -> Option<(String, SocketAddr, OwnerState)> {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache
             .get(code)
             .filter(|c| c.at.elapsed() < CACHE_TTL)
-            .map(|c| (c.id.clone(), c.addr))
+            .map(|c| (c.id.clone(), c.addr, c.state))
     }
 
-    fn remember(&self, code: &str, id: &str, addr: SocketAddr) {
+    fn remember(&self, code: &str, owner: &PartyOwner) {
+        // Never cache `FreshRevival` so a transient losing revival cannot mask a concurrent
+        // `Existing` or `RetiredAlias` owner on another sibling (R3).
+        if owner.state == OwnerState::FreshRevival {
+            return;
+        }
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.len() >= CACHE_MAX {
             cache.retain(|_, c| c.at.elapsed() < CACHE_TTL);
@@ -756,8 +1275,9 @@ impl PartyOwners {
         cache.insert(
             code.to_string(),
             CachedOwner {
-                id: id.to_string(),
-                addr,
+                id: owner.id.clone(),
+                addr: owner.addr,
+                state: owner.state,
                 at: Instant::now(),
             },
         );
@@ -771,61 +1291,64 @@ impl PartyOwners {
     }
 
     /// Queries every sibling for `/internal/owns?party=<code>` (no cache) and returns every
-    /// owning machine id sorted ascending (lowest machine id first, hub-spec §4.5 tie-break).
-    pub async fn find_all(&self, code: &str) -> Vec<(String, SocketAddr)> {
+    /// owning machine sorted by precedence `(state, machine_id)` ascending (R3 + hub-spec §4.5).
+    pub async fn find_all(&self, code: &str) -> Vec<PartyOwner> {
         if matches!(self.siblings, Siblings::None) {
             return Vec::new();
         }
         let addrs = sibling_addrs(&self.siblings).await;
         let mut asks = JoinSet::new();
         for addr in addrs {
-            let path = format!("/internal/owns?party={code}");
+            let code_owned = code.to_string();
             asks.spawn(async move {
-                match tokio::time::timeout(ASK_TIMEOUT, crate::siblings::get(addr, &path)).await {
-                    Ok(Some((200, body))) => {
-                        let id = body.trim().to_string();
-                        (!id.is_empty()).then_some((id, addr))
-                    }
-                    _ => None,
-                }
+                tokio::time::timeout(ASK_TIMEOUT, get_party_owner(addr, &code_owned))
+                    .await
+                    .ok()
+                    .flatten()
             });
         }
         let mut owners = Vec::new();
         while let Some(res) = asks.join_next().await {
-            if let Ok(Some(pair)) = res {
-                owners.push(pair);
+            if let Ok(Some(owner)) = res {
+                owners.push(owner);
             }
         }
-        owners.sort_by(|a, b| a.0.cmp(&b.0));
+        owners.sort_by(|a, b| (a.state, a.id.as_str()).cmp(&(b.state, b.id.as_str())));
         owners
     }
 
-    /// Finds an owning sibling for `code` (confirming any cached entry with one targeted probe,
-    /// and choosing the lowest machine id if multiple copies temporarily exist).
-    pub async fn find(&self, code: &str) -> Option<String> {
+    /// Finds the highest-precedence sibling owner for `code` excluding `self_machine_id` (confirming
+    /// any cached non-revival entry with one targeted probe, and falling back to a full scan).
+    pub async fn find_other(&self, code: &str, self_machine_id: &str) -> Option<PartyOwner> {
         if matches!(self.siblings, Siblings::None) {
             return None;
         }
-        if let Some((_, addr)) = self.cached(code) {
-            let path = format!("/internal/owns?party={code}");
-            if let Ok(Some((200, body))) =
-                tokio::time::timeout(ASK_TIMEOUT, crate::siblings::get(addr, &path)).await
+        if let Some((cached_id, addr, cached_state)) = self.cached(code)
+            && cached_id != self_machine_id
+            && cached_state != OwnerState::FreshRevival
+        {
+            if let Ok(Some(owner)) =
+                tokio::time::timeout(ASK_TIMEOUT, get_party_owner(addr, code)).await
+                && owner.id != self_machine_id
+                && owner.state != OwnerState::FreshRevival
             {
-                let id = body.trim().to_string();
-                if !id.is_empty() {
-                    self.remember(code, &id, addr);
-                    return Some(id);
-                }
+                self.remember(code, &owner);
+                return Some(owner);
             }
             self.forget(code);
         }
         let owners = self.find_all(code).await;
-        if let Some((id, addr)) = owners.into_iter().next() {
-            self.remember(code, &id, addr);
-            Some(id)
+        if let Some(winner) = owners.into_iter().find(|o| o.id != self_machine_id) {
+            self.remember(code, &winner);
+            Some(winner)
         } else {
             None
         }
+    }
+
+    /// Finds the highest-precedence sibling owner machine id for `code`.
+    pub async fn find(&self, code: &str) -> Option<String> {
+        self.find_other(code, "").await.map(|o| o.id)
     }
 }
 
@@ -834,10 +1357,13 @@ impl PartyOwners {
 
 #[derive(Clone)]
 struct Handle {
+    instance_id: u64,
     joins: mpsc::UnboundedSender<PartyChanTransport>,
     wake: Arc<Notify>,
     handoff_pending: Arc<AtomicBool>,
     evicted: Arc<AtomicBool>,
+    revived: bool,
+    established: Arc<AtomicBool>,
 }
 
 struct Entry {
@@ -847,20 +1373,39 @@ struct Entry {
     is_alias: bool,
 }
 
+impl Entry {
+    fn owner_state(&self) -> OwnerState {
+        if self.is_alias {
+            OwnerState::RetiredAlias
+        } else if !self.handle.revived {
+            OwnerState::Existing
+        } else if self.handle.established.load(Ordering::Acquire) {
+            OwnerState::EstablishedRevival
+        } else {
+            OwnerState::FreshRevival
+        }
+    }
+}
+
 struct Spawn {
+    instance_id: u64,
     code: String,
     party: PartyCore,
     revived: bool,
+    established: Arc<AtomicBool>,
     joins: mpsc::UnboundedReceiver<PartyChanTransport>,
     wake: Arc<Notify>,
     handoff_pending: Arc<AtomicBool>,
     evicted: Arc<AtomicBool>,
+    /// RAII concurrent-party slot guard (held for the full lifetime of `party_task`, R2).
+    _slot_guard: Option<SlotGuard>,
 }
 
 /// Every active party on this Machine.
 pub struct Parties {
     map: Mutex<BTreeMap<String, Entry>>,
     spawn: mpsc::UnboundedSender<Spawn>,
+    next_instance_id: AtomicU64,
     draining: AtomicBool,
     siblings: Siblings,
     party_owners: Arc<PartyOwners>,
@@ -869,6 +1414,8 @@ pub struct Parties {
     unjoined_ttl_ms: AtomicU64,
     hello_timeout_ms: AtomicU64,
     adopt_timeout_ms: AtomicU64,
+    revival_first_recheck_ms: AtomicU64,
+    established_after_ms: AtomicU64,
     pub entropy: Entropy,
     pub clock: Clock,
 }
@@ -885,6 +1432,7 @@ impl Parties {
         let parties = Arc::new(Parties {
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
+            next_instance_id: AtomicU64::new(1),
             draining: AtomicBool::new(false),
             siblings,
             party_owners,
@@ -893,6 +1441,8 @@ impl Parties {
             unjoined_ttl_ms: AtomicU64::new(UNJOINED_PARTY_TTL_MS),
             hello_timeout_ms: AtomicU64::new(FIRST_MESSAGE_TIMEOUT.as_millis() as u64),
             adopt_timeout_ms: AtomicU64::new(ADOPT_TIMEOUT.as_millis() as u64),
+            revival_first_recheck_ms: AtomicU64::new(REVIVAL_FIRST_RECHECK_MS),
+            established_after_ms: AtomicU64::new(REVIVAL_FAST_WINDOW_MS),
             entropy,
             clock,
         });
@@ -936,6 +1486,15 @@ impl Parties {
         self.adopt_timeout_ms.store(ms, Ordering::Relaxed);
     }
 
+    pub fn set_revival_recheck_ms(&self, ms: u64) {
+        self.revival_first_recheck_ms
+            .store(ms.max(10), Ordering::Relaxed);
+    }
+
+    pub fn set_established_after_ms(&self, ms: u64) {
+        self.established_after_ms.store(ms, Ordering::Relaxed);
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Entry>> {
         self.map.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -948,6 +1507,11 @@ impl Parties {
     /// `true` for both active party codes and retained retired-code aliases (H1).
     pub fn owns(&self, code: &str) -> bool {
         self.lock().contains_key(code)
+    }
+
+    /// Returns this Machine's tie-break [`OwnerState`] for `code`, or `None` if not hosted here.
+    pub fn owns_state(&self, code: &str) -> Option<OwnerState> {
+        self.lock().get(code).map(Entry::owner_state)
     }
 
     /// `true` when `code` is a retired kick-rotated alias (cannot be revived via HTTP).
@@ -981,56 +1545,69 @@ impl Parties {
     }
 
     /// Creates a new party for `(code, secret)` unless already owned or draining.
+    /// On success returns `(code, instance_id)`; on failure returns the unused `slot_guard`.
     pub fn create(
         &self,
         secret: PartySecret,
         revived: bool,
         max_parties: usize,
-    ) -> Option<PartyCode> {
+        slot_guard: Option<SlotGuard>,
+    ) -> Result<(PartyCode, u64), Option<SlotGuard>> {
         let code = derive_party_code(&secret);
         let mut map = self.lock();
         let active = map.values().filter(|e| !e.is_alias).count();
         if self.draining() || active >= max_parties || map.contains_key(&code.0) {
-            return None;
+            return Err(slot_guard);
         }
+        let instance_id = self.next_instance_id.fetch_add(1, Ordering::Relaxed);
         let party = PartyCore::new(PartyConfig::new(code.clone(), secret));
         let (joins_tx, joins_rx) = mpsc::unbounded_channel();
         let wake = Arc::new(Notify::new());
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let evicted = Arc::new(AtomicBool::new(false));
+        let established = Arc::new(AtomicBool::new(!revived));
         let spawn = Spawn {
+            instance_id,
             code: code.0.clone(),
             party,
             revived,
+            established: Arc::clone(&established),
             joins: joins_rx,
             wake: Arc::clone(&wake),
             handoff_pending: Arc::clone(&handoff_pending),
             evicted: Arc::clone(&evicted),
+            _slot_guard: slot_guard,
         };
-        if self.spawn.send(spawn).is_err() {
-            return None;
+        if let Err(send_err) = self.spawn.send(spawn) {
+            return Err(send_err.0._slot_guard);
         }
         map.insert(
             code.0.clone(),
             Entry {
                 handle: Handle {
+                    instance_id,
                     joins: joins_tx,
                     wake,
                     handoff_pending,
                     evicted,
+                    revived,
+                    established,
                 },
                 is_alias: false,
             },
         );
-        Some(code)
+        Ok((code, instance_id))
     }
 
     /// Revives (if absent) and joins a socket atomically under the map lock.
+    /// Returns `(code, ends, Some(instance_id))` when a new revived party was created, or
+    /// `(code, ends, None)` if it attached to an existing entry (dropping the unused `slot_guard`).
     pub fn revive_and_join(
         &self,
         secret: PartySecret,
         max_parties: usize,
-    ) -> Option<(PartyCode, PartySocketEnds, bool)> {
+        slot_guard: SlotGuard,
+    ) -> Option<(PartyCode, PartySocketEnds, Option<u64>)> {
         let code = derive_party_code(&secret);
         let hello_timeout = self.hello_timeout();
         let mut map = self.lock();
@@ -1038,27 +1615,33 @@ impl Parties {
             let (t, ends) = party_channel(Arc::clone(&e.handle.wake), hello_timeout);
             e.handle.joins.send(t).ok()?;
             e.handle.wake.notify_one();
-            return Some((code, ends, false));
+            drop(slot_guard);
+            return Some((code, ends, None));
         }
         let active = map.values().filter(|e| !e.is_alias).count();
         if self.draining() || active >= max_parties {
             return None;
         }
+        let instance_id = self.next_instance_id.fetch_add(1, Ordering::Relaxed);
         let party = PartyCore::new(PartyConfig::new(code.clone(), secret));
         let (joins_tx, joins_rx) = mpsc::unbounded_channel();
         let wake = Arc::new(Notify::new());
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let evicted = Arc::new(AtomicBool::new(false));
+        let established = Arc::new(AtomicBool::new(false));
         let (t, ends) = party_channel(Arc::clone(&wake), hello_timeout);
         joins_tx.send(t).ok()?;
         let spawn = Spawn {
+            instance_id,
             code: code.0.clone(),
             party,
             revived: true,
+            established: Arc::clone(&established),
             joins: joins_rx,
             wake: Arc::clone(&wake),
             handoff_pending: Arc::clone(&handoff_pending),
             evicted: Arc::clone(&evicted),
+            _slot_guard: Some(slot_guard),
         };
         if self.spawn.send(spawn).is_err() {
             return None;
@@ -1068,19 +1651,23 @@ impl Parties {
             code.0.clone(),
             Entry {
                 handle: Handle {
+                    instance_id,
                     joins: joins_tx,
                     wake,
                     handoff_pending,
                     evicted,
+                    revived: true,
+                    established,
                 },
                 is_alias: false,
             },
         );
-        Some((code, ends, true))
+        Some((code, ends, Some(instance_id)))
     }
 
     /// Registers an adopted party (and all of its retired-code aliases, H1) atomically before
-    /// answering `200`.
+    /// answering `200`. If a retired alias collides with a stale local revival duplicate (R3),
+    /// evicts the duplicate and installs the adopted party's alias cleanly.
     pub fn adopt(
         &self,
         code: &str,
@@ -1098,28 +1685,36 @@ impl Parties {
         if map.contains_key(code) {
             return Err(AdoptRefuse::AlreadyOwned);
         }
+        let instance_id = self.next_instance_id.fetch_add(1, Ordering::Relaxed);
         let retired: Vec<String> = party.retired_codes().iter().map(|c| c.0.clone()).collect();
         let (joins_tx, joins_rx) = mpsc::unbounded_channel();
         let wake = Arc::new(Notify::new());
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let evicted = Arc::new(AtomicBool::new(false));
+        let established = Arc::new(AtomicBool::new(true));
         let spawn = Spawn {
+            instance_id,
             code: code.to_string(),
             party,
             revived: false,
+            established: Arc::clone(&established),
             joins: joins_rx,
             wake: Arc::clone(&wake),
             handoff_pending: Arc::clone(&handoff_pending),
             evicted: Arc::clone(&evicted),
+            _slot_guard: None,
         };
         if self.spawn.send(spawn).is_err() {
             return Err(AdoptRefuse::Stopped);
         }
         let handle = Handle {
+            instance_id,
             joins: joins_tx,
             wake,
             handoff_pending,
             evicted,
+            revived: false,
+            established,
         };
         map.insert(
             code.to_string(),
@@ -1129,6 +1724,13 @@ impl Parties {
             },
         );
         for old in retired {
+            let replace_stale_revival = map
+                .get(&old)
+                .is_some_and(|e| !e.is_alias && e.handle.revived);
+            if replace_stale_revival && let Some(stale) = map.remove(&old) {
+                stale.handle.evicted.store(true, Ordering::SeqCst);
+                stale.handle.wake.notify_one();
+            }
             map.entry(old).or_insert_with(|| Entry {
                 handle: handle.clone(),
                 is_alias: true,
@@ -1148,26 +1750,40 @@ impl Parties {
         Some(ends)
     }
 
-    /// Evicts a duplicate revived party (when a sibling with a lower machine id won the tie-break).
-    pub fn evict_duplicate(&self, code: &str) {
+    /// Evicts a specific duplicate revived party instance (when a higher-precedence or lower-id
+    /// sibling won the tie-break). Verifies `instance_id` so it can never evict another party.
+    pub fn evict_duplicate(&self, code: &str, instance_id: u64) {
         let mut map = self.lock();
-        if let Some(e) = map.remove(code) {
+        let matches = map.get(code).is_some_and(|e| {
+            e.handle.instance_id == instance_id && !e.is_alias && e.handle.revived
+        });
+        if matches && let Some(e) = map.remove(code) {
             e.handle.evicted.store(true, Ordering::SeqCst);
             e.handle.wake.notify_one();
         }
     }
 
     /// Keeps `old_code` as a retired alias (`is_alias = true`), registers `new_code` as primary,
-    /// and removes `evicted_code` if the retired-code ring overflowed (H1).
-    fn rotate_code(&self, old_code: &str, new_code: &str, evicted_code: Option<&str>) {
+    /// and removes `evicted_code` if owned by `instance_id` (H1).
+    fn rotate_code(
+        &self,
+        instance_id: u64,
+        old_code: &str,
+        new_code: &str,
+        evicted_code: Option<&str>,
+    ) {
         let mut map = self.lock();
         if let Some(ev) = evicted_code {
-            map.remove(ev);
+            remove_if_owned(&mut map, ev, instance_id);
         }
-        let Some(handle) = map.get_mut(old_code).map(|e| {
-            e.is_alias = true;
-            e.handle.clone()
-        }) else {
+        let Some(handle) = map
+            .get_mut(old_code)
+            .filter(|e| e.handle.instance_id == instance_id)
+            .map(|e| {
+                e.is_alias = true;
+                e.handle.clone()
+            })
+        else {
             return;
         };
         map.insert(
@@ -1179,16 +1795,17 @@ impl Parties {
         );
     }
 
-    fn remove_all(&self, code: &str, retired: &[PartyCode]) {
+    fn remove_all(&self, instance_id: u64, code: &str, retired: &[PartyCode]) {
         let mut map = self.lock();
-        map.remove(code);
+        remove_if_owned(&mut map, code, instance_id);
         for rc in retired {
-            map.remove(&rc.0);
+            remove_if_owned(&mut map, &rc.0, instance_id);
         }
     }
 
     fn retire(
         &self,
+        instance_id: u64,
         code: &str,
         retired: &[PartyCode],
         joins: &mut mpsc::UnboundedReceiver<PartyChanTransport>,
@@ -1197,16 +1814,26 @@ impl Parties {
         if let Ok(t) = joins.try_recv() {
             return Some(t);
         }
-        map.remove(code);
+        remove_if_owned(&mut map, code, instance_id);
         for rc in retired {
-            map.remove(&rc.0);
+            remove_if_owned(&mut map, &rc.0, instance_id);
         }
         None
     }
 }
 
+fn remove_if_owned(map: &mut BTreeMap<String, Entry>, key: &str, instance_id: u64) {
+    if map
+        .get(key)
+        .is_some_and(|e| e.handle.instance_id == instance_id)
+    {
+        map.remove(key);
+    }
+}
+
 async fn try_party_handoff(
     parties: &Parties,
+    instance_id: u64,
     code: &str,
     host: &mut PartyHost<PartyChanTransport>,
     joins: &mut mpsc::UnboundedReceiver<PartyChanTransport>,
@@ -1228,7 +1855,7 @@ async fn try_party_handoff(
                 parties.machine_id
             );
             let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
-            parties.remove_all(code, &retired);
+            parties.remove_all(instance_id, code, &retired);
             host.close_all();
             while let Ok(mut t) = joins.try_recv() {
                 t.close();
@@ -1247,13 +1874,16 @@ async fn try_party_handoff(
 
 async fn party_task(parties: Arc<Parties>, s: Spawn) {
     let Spawn {
+        instance_id,
         mut code,
         party,
         revived,
+        established,
         mut joins,
         wake,
         handoff_pending,
         evicted,
+        _slot_guard,
     } = s;
     let entropy_parties = Arc::clone(&parties);
     let entropy = Box::new(move || entropy_parties.entropy.bytes16());
@@ -1264,10 +1894,12 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
     let mut ever_joined = host.party().member_count() > 0;
     let mut drain_fallback = false;
     let has_siblings = !matches!(parties.siblings, Siblings::None);
-    // M4: Periodic sibling tie-break checks for revived parties (250 ms, then 3 s up to 30 s,
-    // then every 15 s) so late lower-id Machine revivals always converge cleanly.
+    // M4 + R3: Periodic sibling tie-break checks for revived parties (default 250 ms, then 3 s up
+    // to 30 s, then every 15 s) so an existing party, retired alias, or lower-id revival always
+    // wins cleanly.
+    let first_recheck_ms = parties.revival_first_recheck_ms.load(Ordering::Relaxed);
     let mut next_tiebreak_at: Option<u64> =
-        (revived && has_siblings).then_some(started_at.saturating_add(REVIVAL_FIRST_RECHECK_MS));
+        (revived && has_siblings).then_some(started_at.saturating_add(first_recheck_ms));
 
     loop {
         tokio::select! {
@@ -1280,8 +1912,9 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
             _ = tokio::time::sleep(TICK) => {}
         }
         if evicted.load(Ordering::SeqCst) {
+            handoff_pending.store(false, Ordering::SeqCst);
             let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
-            parties.remove_all(&code, &retired);
+            parties.remove_all(instance_id, &code, &retired);
             host.close_all();
             while let Ok(mut t) = joins.try_recv() {
                 t.close();
@@ -1293,29 +1926,48 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         }
         let now = parties.clock.now();
 
+        if revived
+            && ever_joined
+            && !established.load(Ordering::Acquire)
+            && now.saturating_sub(started_at)
+                >= parties.established_after_ms.load(Ordering::Relaxed)
+        {
+            established.store(true, Ordering::Release);
+        }
+
         if let Some(check_at) = next_tiebreak_at
             && now >= check_at
         {
+            let local_state = if established.load(Ordering::Acquire) {
+                OwnerState::EstablishedRevival
+            } else {
+                OwnerState::FreshRevival
+            };
             let siblings = parties.party_owners.find_all(&code).await;
             if siblings
                 .iter()
-                .any(|(other_id, _)| other_id.as_str() < parties.machine_id.as_str())
+                .any(|other| other.beats(local_state, &parties.machine_id))
             {
                 println!(
-                    "relay: party_revive machine={} party={} outcome=yielded_to_lower_machine",
+                    "relay: party_revive machine={} party={} outcome=yielded_to_higher_priority_owner",
                     parties.machine_id,
                     party_code_log_id(&code)
                 );
+                handoff_pending.store(false, Ordering::SeqCst);
                 let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
-                parties.remove_all(&code, &retired);
+                parties.remove_all(instance_id, &code, &retired);
                 host.close_all();
                 while let Ok(mut t) = joins.try_recv() {
                     t.close();
                 }
                 return;
             }
+            let fast_step = parties
+                .revival_first_recheck_ms
+                .load(Ordering::Relaxed)
+                .min(REVIVAL_FAST_RECHECK_MS);
             let step = if now.saturating_sub(started_at) < REVIVAL_FAST_WINDOW_MS {
-                REVIVAL_FAST_RECHECK_MS
+                REVIVAL_FAST_RECHECK_MS.min(fast_step.saturating_mul(12).max(fast_step))
             } else {
                 REVIVAL_STEADY_RECHECK_MS
             };
@@ -1333,10 +1985,14 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
                     evicted_code,
                 } => {
                     parties.rotate_code(
+                        instance_id,
                         &old_code.0,
                         &new_code.0,
                         evicted_code.as_ref().map(|c| c.0.as_str()),
                     );
+                    established.store(true, Ordering::Release);
+                    // Newly generated CSPRNG code cannot collide with an old revival.
+                    next_tiebreak_at = None;
                     println!(
                         "relay: party machine={} old={} new={} rotated",
                         parties.machine_id,
@@ -1354,7 +2010,10 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         if parties.draining() && !drain_fallback {
             if host.connections() == 0 && host.party().member_count() == 0 {
                 handoff_pending.store(false, Ordering::SeqCst);
-            } else if try_party_handoff(&parties, &code, &mut host, &mut joins, now).await {
+            } else if try_party_handoff(&parties, instance_id, &code, &mut host, &mut joins, now)
+                .await
+            {
+                handoff_pending.store(false, Ordering::SeqCst);
                 return;
             } else {
                 drain_fallback = true;
@@ -1366,25 +2025,42 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
             empty_since = now;
             continue;
         }
-        // Only count as truly empty once un-welcomed sockets are also gone (they time out in 10 s).
-        if host.connections() > 0 {
-            continue;
-        }
         let idle = now.saturating_sub(empty_since);
         let ttl = if ever_joined {
             parties.idle_ttl_ms.load(Ordering::Relaxed)
         } else {
             parties.unjoined_ttl_ms.load(Ordering::Relaxed)
         };
+        let hello_grace = parties.hello_timeout_ms.load(Ordering::Relaxed);
+        let hard_ttl = ttl.saturating_add(hello_grace);
         let can_retire_draining = parties.draining() && !handoff_pending.load(Ordering::SeqCst);
+
+        // Hard retirement bound: un-welcomed sockets get at most one `hello_timeout` grace beyond
+        // `ttl` so chaining silent WebSockets can never hold an unjoined or empty party alive.
+        if host.connections() > 0 {
+            if idle >= hard_ttl || can_retire_draining {
+                handoff_pending.store(false, Ordering::SeqCst);
+                let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
+                parties.remove_all(instance_id, &code, &retired);
+                host.close_all();
+                while let Ok(mut t) = joins.try_recv() {
+                    t.close();
+                }
+                return;
+            }
+            continue;
+        }
         if idle >= ttl || can_retire_draining {
             let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
-            match parties.retire(&code, &retired, &mut joins) {
+            match parties.retire(instance_id, &code, &retired, &mut joins) {
                 Some(t) => {
+                    // Do NOT reset `empty_since`: this late socket must welcome before `hard_ttl`.
                     let _ = host.accept(t);
-                    empty_since = now;
                 }
-                None => return,
+                None => {
+                    handoff_pending.store(false, Ordering::SeqCst);
+                    return;
+                }
             }
         }
     }
@@ -1438,6 +2114,7 @@ mod tests {
                 connect_per_window: 5,
                 auth_failures_per_window: 2,
             },
+            PartyConcurrentLimits::default(),
             3, // small cap to test overflow behavior deterministically
         );
 
@@ -1450,7 +2127,16 @@ mod tests {
         assert!(lim.allow_create(v6_a));
         assert!(lim.allow_create(v6_b));
         assert!(!lim.allow_create(v6_b)); // /64 bucket exhausted!
-        assert!(lim.allow_create(v6_other)); // different /64 allowed
+        assert!(lim.allow_create(v6_other)); // different /64 allowed (within /56 limit of 4)
+
+        // R2: Exhausting the aggregate /56 ceiling (2 * 2 = 4) blocks further /64s in that /56,
+        // while a different /56 is still allowed!
+        let v6_same56_c = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1234, 0x567a, 0, 0, 0, 1));
+        let v6_same56_d = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1234, 0x567b, 0, 0, 0, 1));
+        let v6_diff56 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1234, 0x5700, 0, 0, 0, 1));
+        assert!(lim.allow_create(v6_same56_c)); // 4/4 in /56
+        assert!(!lim.allow_create(v6_same56_d)); // blocked by /56 ceiling!
+        assert!(lim.allow_create(v6_diff56)); // different /56 allowed
 
         // H2: Fill auth_failures capacity (3 entries) with blocked IPs; flooding more IPs MUST NOT
         // clear existing blocks (and fails closed when all 3 slots are actively blocked)!
@@ -1483,6 +2169,7 @@ mod tests {
                 connect_per_window: 5,
                 auth_failures_per_window: 2,
             },
+            PartyConcurrentLimits::default(),
             2,
         );
         let blocked = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
@@ -1498,5 +2185,147 @@ mod tests {
         // Fresh IP evicts `non_blocked` (count < limit), preserving `blocked`!
         assert!(lim.allow_create(fresh));
         assert!(!lim.allow_create(blocked));
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_canonicalizes_and_extract_client_ip_hardens_headers() {
+        use axum::http::HeaderValue;
+
+        let v4 = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10));
+        let v4_mapped = IpAddr::V6(Ipv4Addr::new(203, 0, 113, 10).to_ipv6_mapped());
+        let v4_mapped_other = IpAddr::V6(Ipv4Addr::new(203, 0, 113, 11).to_ipv6_mapped());
+        assert_eq!(canonical_ip(v4_mapped), v4);
+        assert_eq!(ip_key(v4_mapped), ip_key(v4));
+        assert_ne!(ip_key(v4_mapped), ip_key(v4_mapped_other));
+        assert_eq!(ip_v6_56_key(v4_mapped), None);
+
+        let peer = SocketAddr::new(v4_mapped, 12345);
+        let mut h = HeaderMap::new();
+        h.append("x-forwarded-for", HeaderValue::from_static("198.51.100.1"));
+        // X-Forwarded-For is never trusted regardless of `trust_fly_client_ip`.
+        assert_eq!(extract_client_ip(false, &h, peer), v4);
+        assert_eq!(extract_client_ip(true, &h, peer), v4);
+
+        // Multiple Fly-Client-IP headers: rightmost wins when trusted; ignored when untrusted.
+        h.append("fly-client-ip", HeaderValue::from_static("198.51.100.99"));
+        h.append(
+            "fly-client-ip",
+            HeaderValue::from_static("::ffff:192.0.2.77"),
+        );
+        assert_eq!(extract_client_ip(false, &h, peer), v4);
+        assert_eq!(
+            extract_client_ip(true, &h, peer),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 77))
+        );
+
+        // Malformed rightmost Fly-Client-IP falls back safely to canonical peer IP.
+        h.append("fly-client-ip", HeaderValue::from_static("not-an-ip"));
+        assert_eq!(extract_client_ip(true, &h, peer), v4);
+    }
+
+    #[test]
+    fn concurrent_cap_enforces_ipv4_ipv6_64_and_56_and_releases_on_drop() {
+        let lim = PartyLimiter::with_capacity(
+            PartyRateLimits::default(),
+            PartyConcurrentLimits {
+                parties_per_ip: 2,
+                parties_per_v6_56: 3,
+                sockets_per_ip: 2,
+                sockets_per_v6_56: 3,
+            },
+            2, // small max_entries to test fail-closed saturation
+        );
+        let ip1 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let ip1_mapped = IpAddr::V6(Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped());
+        let ip2 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+        let ip3 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 3));
+
+        // IPv4 and IPv4-mapped IPv6 share one concurrent bucket.
+        let g1 = lim.acquire_party_slot(ip1).unwrap();
+        let g2 = lim.acquire_party_slot(ip1_mapped).unwrap();
+        assert!(lim.acquire_party_slot(ip1).is_none());
+        assert_eq!(lim.active_parties_for(ip1), 2);
+
+        // Fill max_entries=2 with ip2; ip3 fails closed until a slot drops!
+        let g3 = lim.acquire_party_slot(ip2).unwrap();
+        assert!(lim.acquire_party_slot(ip3).is_none());
+        drop(g3);
+        let g4 = lim.acquire_party_slot(ip3).unwrap();
+        drop(g1);
+        drop(g2);
+        drop(g4);
+        assert_eq!(lim.total_active_parties(), 0);
+
+        // IPv6 /64 + /56 concurrent cap: 2 per /64, 3 per /56.
+        let v6_a = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0101, 0, 0, 0, 1));
+        let v6_b = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0102, 0, 0, 0, 1));
+        let v6_c = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0103, 0, 0, 0, 1));
+        let lim2 = PartyLimiter::with_capacity(
+            PartyRateLimits::default(),
+            PartyConcurrentLimits {
+                parties_per_ip: 2,
+                parties_per_v6_56: 3,
+                sockets_per_ip: 2,
+                sockets_per_v6_56: 3,
+            },
+            16,
+        );
+        let s1 = lim2.acquire_socket_slot(v6_a).unwrap();
+        let s2 = lim2.acquire_socket_slot(v6_a).unwrap();
+        assert!(lim2.acquire_socket_slot(v6_a).is_none()); // /64 full (2/2)
+        let s3 = lim2.acquire_socket_slot(v6_b).unwrap(); // /56 now 3/3
+        assert!(lim2.acquire_socket_slot(v6_c).is_none()); // /56 full!
+        drop(s1);
+        let s4 = lim2.acquire_socket_slot(v6_c).unwrap(); // slot freed!
+        drop(s2);
+        drop(s3);
+        drop(s4);
+        assert_eq!(lim2.total_active_sockets(), 0);
+    }
+
+    #[test]
+    fn owner_state_precedence_ranks_retired_and_existing_above_lower_id_revival() {
+        let dummy: SocketAddr = "127.0.0.1:8081".parse().unwrap();
+        let retired_hi = PartyOwner {
+            id: "m-z".into(),
+            addr: dummy,
+            state: OwnerState::RetiredAlias,
+        };
+        let existing_hi = PartyOwner {
+            id: "m-z".into(),
+            addr: dummy,
+            state: OwnerState::Existing,
+        };
+        let established_hi = PartyOwner {
+            id: "m-z".into(),
+            addr: dummy,
+            state: OwnerState::EstablishedRevival,
+        };
+        let fresh_lo = PartyOwner {
+            id: "m-a".into(),
+            addr: dummy,
+            state: OwnerState::FreshRevival,
+        };
+        let fresh_hi = PartyOwner {
+            id: "m-z".into(),
+            addr: dummy,
+            state: OwnerState::FreshRevival,
+        };
+
+        // R3: Retired alias, Existing, and EstablishedRevival on higher ID ALL beat FreshRevival on lower ID!
+        assert!(retired_hi.beats(OwnerState::FreshRevival, "m-a"));
+        assert!(existing_hi.beats(OwnerState::FreshRevival, "m-a"));
+        assert!(established_hi.beats(OwnerState::FreshRevival, "m-a"));
+        assert!(retired_hi.beats(OwnerState::Existing, "m-a"));
+
+        // Reverse: FreshRevival on lower ID NEVER beats Existing or RetiredAlias on higher ID!
+        assert!(!fresh_lo.beats(OwnerState::RetiredAlias, "m-z"));
+        assert!(!fresh_lo.beats(OwnerState::Existing, "m-z"));
+        assert!(!fresh_lo.beats(OwnerState::EstablishedRevival, "m-z"));
+
+        // Equal states tie-break by lower machine_id; self never beats self.
+        assert!(fresh_lo.beats(OwnerState::FreshRevival, "m-z"));
+        assert!(!fresh_hi.beats(OwnerState::FreshRevival, "m-a"));
+        assert!(!fresh_lo.beats(OwnerState::FreshRevival, "m-a"));
     }
 }
