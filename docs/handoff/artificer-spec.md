@@ -140,9 +140,20 @@ standard spells go into `docs/creative-design.md`; the Ultimates are:
 
 | Book | Standard | U1 | U2 |
 | :--- | :--- | :--- | :--- |
-| Ignis (`gust_wave`) | 28: Ember Dart 3, Oil Pitcher 3, Napalm Brush 7, Cinder Mine 6, Brimstone Mortar 9 | **Hellfire Deluge** 14 → 4: `cataclysm_charge, meteor_orb, on_impact, alchemical_deluge[Lava]` | **Powder Keg Barrage** 11 → 4: `cluster_nova, flask[Gunpowder], on_impact, lobbed_bomb` |
+| Ignis (`gust_wave`) | 28: Ember Dart 3, Oil Pitcher 3, Powder Brush 7, Cinder Mine 6, Brimstone Mortar 9 | **Hellfire Deluge** 14 → 4: `cataclysm_charge, meteor_orb, on_impact, alchemical_deluge[Lava]` | **Powder Keg Barrage** 11 → 4: `cluster_nova, flask[Gunpowder], on_impact, lobbed_bomb` |
 | Volta (`blink_step`) | 27: Frost Prism 3, Rainmaker 5, Chain Bolt 5, Gale Saw 4, Thunderhead 10 | **Tempest Apocalypse** 17 → 5: `cataclysm_charge, alchemical_deluge[Water], on_impact, cluster_nova, lightning_arc` | **Maelstrom Sawstorm** 14 → 4: `cluster_nova, abyssal_homing, ricochet_saw, on_impact, lightning_arc` |
 | Vial (`cleanse_splash`) | 24: Floor-Eater 2, Pilot Light 2, Miasma Canister 5, Volatile Gel 6, Burrow Acid 9 | **Acid Monsoon** 12 → 4: `cluster_nova, alchemical_deluge[Acid], on_impact, material_brush[ToxicGas]` | **Hex Cataclysm** 14 → 4: `cataclysm_charge, meteor_orb, on_impact, alchemical_deluge[HexOoze]` |
+
+Slot order is the order in the table. Existing standard spells keep their chains from
+`content/spellbooks/*.ron`. The Ignis 7-point spell is renamed **Powder Brush** (it has painted
+Gunpowder since Q4F; chain unchanged: `triple_cast, material_brush[Gunpowder], timed_fuse,
+spark_bolt`). The three new standard spells (Neon):
+
+| Spell | Book | Chain | Pts → cooldown |
+| :--- | :--- | :--- | :--- |
+| Cinder Mine | Ignis | `bouncy, rune_mine, on_impact, spark_bolt` | 6 → 1 |
+| Gale Saw | Volta | `homing_drift, ricochet_saw` | 4 → 0 |
+| Burrow Acid | Vial | `digging_aura, lobbed_bomb, on_impact, flask[Acid]` | 9 → 3 |
 
 **Append-only ids are intact.** `ultimate_only` is a property, not an index. New modules and
 utilities are added at the end of their RON file whatever section they belong to.
