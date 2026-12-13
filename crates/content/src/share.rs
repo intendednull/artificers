@@ -1,9 +1,10 @@
-//! Share codes and the byte-level helpers every UGC codec uses (tech §3.6).
+//! Share codes and the byte-level helpers UGC codecs use (`artificer-spec.md` §4 & §12,
+//! `items-spec.md` §1).
 //!
-//! A share code is `base64url(deflate(canonical form))`, unpadded, for skins and spellbooks; a
-//! level's code is `base64url(LevelBlob)` (the blob is already deflated). Decoders are bounded:
-//! input length, inflated length and postcard trailing bytes are all checked, so no input can
-//! make them allocate without limit or panic.
+//! Spellbooks have one canonical byte form: `[SPELLBOOK_FORMAT] ++ postcard(Spellbook)`, shared by
+//! share codes (`rbb2.<lowercase hex>`), profile items, and share bundles. Decoders are bounded:
+//! input length, byte length, format byte, and postcard trailing bytes are all checked, so no
+//! input can allocate without limit or panic.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -12,11 +13,15 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::{SpellbookError, Tables, validate_spellbook};
 use sim::Spellbook;
 
-/// Format byte leading a spellbook share code's inflated bytes.
+/// Format byte leading canonical spellbook bytes (`artificer-spec.md` §4).
 pub const SPELLBOOK_FORMAT: u8 = 2;
-/// Longest accepted spellbook share code, in characters (real ones are ~60).
-pub const SPELLBOOK_CODE_MAX: usize = 512;
-/// Longest spellbook display name, in chars (UA `input.forge.book_name`).
+/// Share code prefix for format-2 spellbooks (`artificer-spec.md` §4 & §12).
+pub const SPELLBOOK_PREFIX: &str = "rbb2";
+/// Maximum accepted spellbook byte payload (4 KiB, `items-spec.md` §2).
+pub const SPELLBOOK_BYTES_MAX: usize = 4096;
+/// Maximum accepted spellbook share-code text length (8 KiB, checked before hex-decoding).
+pub const SPELLBOOK_CODE_MAX: usize = 8192;
+/// Longest spellbook display name, in chars (1–20 chars).
 pub const BOOK_NAME_MAX: usize = 20;
 
 /// Deflate at the fixed level every encoder uses (canonical bytes depend on it).
@@ -56,47 +61,125 @@ pub(crate) fn from_postcard_exact<T: DeserializeOwned>(bytes: &[u8]) -> Option<T
     }
 }
 
-/// Why a spellbook share code was refused. Both map to `err.import.invalid_spellbook`.
+/// Why a spellbook byte payload or share code was refused (`artificer-spec.md` §4 & §7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpellbookCodeError {
-    /// Not base64url, not deflate, wrong format byte, not a spellbook, or a bad name.
+    /// Legacy Brimstroke spellbook share code (`bsb<digits>.`); refused without conversion.
+    OldFormat,
+    /// Wrong prefix, bad hex, over size cap, unknown format byte, bad postcard, trailing bytes,
+    /// or invalid name (not 1–20 chars).
     Malformed,
-    /// Decodes, but breaks the budget or grammar rules (tech §3.4).
+    /// Decodes, but breaks the spellbook budget, grammar, or slot rules (`artificer-spec.md` §2).
     Invalid(Vec<SpellbookError>),
 }
 
 impl SpellbookCodeError {
-    /// The UI error id (UA §3.5 `btn.forge.import`).
+    /// The UI error id (`artificer-spec.md` §4 & §7).
     pub const fn ui_id(&self) -> &'static str {
-        "err.import.invalid_spellbook"
+        match self {
+            SpellbookCodeError::OldFormat => "err.import.old_spellbook",
+            SpellbookCodeError::Malformed | SpellbookCodeError::Invalid(_) => {
+                "err.import.invalid_spellbook"
+            }
+        }
     }
 }
 
-/// Encodes a spellbook as a share code. The book is not validated here; export validates first.
-pub fn spellbook_code(book: &Spellbook) -> String {
-    let mut bytes = vec![SPELLBOOK_FORMAT];
-    bytes.extend(to_postcard(book));
-    b64_encode(&deflate(&bytes))
+/// Canonical spellbook bytes: `[SPELLBOOK_FORMAT] ++ postcard(Spellbook)`.
+pub fn spellbook_bytes(book: &Spellbook) -> Vec<u8> {
+    let body = to_postcard(book);
+    let mut bytes = Vec::with_capacity(1 + body.len());
+    bytes.push(SPELLBOOK_FORMAT);
+    bytes.extend_from_slice(&body);
+    bytes
 }
 
-/// Decodes a spellbook share code and validates it against `tables`.
-pub fn decode_spellbook_code(code: &str, tables: &Tables) -> Result<Spellbook, SpellbookCodeError> {
-    let book = decode_spellbook_bytes(code).ok_or(SpellbookCodeError::Malformed)?;
+/// Decodes canonical spellbook bytes and validates against `tables`: bounded length, exact
+/// postcard (no trailing bytes), name 1–20 chars, then `validate_spellbook`.
+///
+/// Format-byte dispatch lives in [`decode_format_body`] so future spellbook formats can accept
+/// earlier formats that up-convert without loss (`items-spec.md` §1).
+pub fn spellbook_from_bytes(
+    bytes: &[u8],
+    tables: &Tables,
+) -> Result<Spellbook, SpellbookCodeError> {
+    if bytes.is_empty() || bytes.len() > SPELLBOOK_BYTES_MAX {
+        return Err(SpellbookCodeError::Malformed);
+    }
+    let (&format, body) = bytes.split_first().ok_or(SpellbookCodeError::Malformed)?;
+    let book = decode_format_body(format, body).ok_or(SpellbookCodeError::Malformed)?;
+    let n = book.name.chars().count();
+    if n == 0 || n > BOOK_NAME_MAX {
+        return Err(SpellbookCodeError::Malformed);
+    }
     validate_spellbook(tables, &book).map_err(SpellbookCodeError::Invalid)?;
     Ok(book)
 }
 
-fn decode_spellbook_bytes(code: &str) -> Option<Spellbook> {
-    let packed = b64_decode(code, SPELLBOOK_CODE_MAX)?;
-    let bytes = inflate(&packed, 4096)?;
-    let (&format, body) = bytes.split_first()?;
-    if format != SPELLBOOK_FORMAT {
+/// Single format-byte dispatch point (`items-spec.md` §1): every earlier format that can
+/// up-convert losslessly gets a match arm here. Currently only format 2 exists.
+fn decode_format_body(format: u8, body: &[u8]) -> Option<Spellbook> {
+    match format {
+        SPELLBOOK_FORMAT => from_postcard_exact::<Spellbook>(body),
+        _ => None,
+    }
+}
+
+/// Encodes a spellbook as a `rbb2.<lowercase hex>` share code. The book is not validated here;
+/// export validates first.
+pub fn spellbook_code(book: &Spellbook) -> String {
+    let bytes = spellbook_bytes(book);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(SPELLBOOK_PREFIX.len() + 1 + bytes.len() * 2);
+    s.push_str(SPELLBOOK_PREFIX);
+    s.push('.');
+    for b in bytes {
+        s.push(char::from(HEX[usize::from(b >> 4)]));
+        s.push(char::from(HEX[usize::from(b & 0x0F)]));
+    }
+    s
+}
+
+/// Decodes a `rbb2.<hex>` spellbook share code (whitespace ignored, hex and prefix
+/// case-insensitive) and validates it against `tables`. Any `bsb<digits>.` prefix is refused with
+/// [`SpellbookCodeError::OldFormat`].
+pub fn decode_spellbook_code(code: &str, tables: &Tables) -> Result<Spellbook, SpellbookCodeError> {
+    if code.len() > SPELLBOOK_CODE_MAX {
+        return Err(SpellbookCodeError::Malformed);
+    }
+    let cleaned: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    let Some((prefix, hex)) = cleaned.split_once('.') else {
+        return Err(SpellbookCodeError::Malformed);
+    };
+    if is_old_spellbook_prefix(prefix) {
+        return Err(SpellbookCodeError::OldFormat);
+    }
+    if !prefix.eq_ignore_ascii_case(SPELLBOOK_PREFIX) {
+        return Err(SpellbookCodeError::Malformed);
+    }
+    let bytes = decode_hex(hex).ok_or(SpellbookCodeError::Malformed)?;
+    spellbook_from_bytes(&bytes, tables)
+}
+
+fn is_old_spellbook_prefix(prefix: &str) -> bool {
+    let b = prefix.as_bytes();
+    b.len() >= 4 && b[..3].eq_ignore_ascii_case(b"bsb") && b[3..].iter().all(u8::is_ascii_digit)
+}
+
+fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+    let raw = hex.as_bytes();
+    if raw.is_empty() || !raw.len().is_multiple_of(2) || raw.len() / 2 > SPELLBOOK_BYTES_MAX {
         return None;
     }
-    let book: Spellbook = from_postcard_exact(body)?;
-    let n = book.name.chars().count();
-    if n == 0 || n > BOOK_NAME_MAX {
-        return None;
+    let nib = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(raw.len() / 2);
+    for pair in raw.chunks_exact(2) {
+        out.push((nib(pair[0])? << 4) | nib(pair[1])?);
     }
-    Some(book)
+    Some(out)
 }

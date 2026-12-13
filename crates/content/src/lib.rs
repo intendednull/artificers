@@ -40,7 +40,10 @@ pub use compile::{compile, spellbooks};
 pub use level::{LevelData, LevelMeta, LevelReport, LevelRule, level_palette};
 pub use load::{Files, PRESENTATION_FILES, SIM_FILES, SPELLBOOK_DIR, load, load_presentation};
 pub use resolve::{Blobs, LocalSeat, LocalStartError, ResolveError, local_start, resolve};
-pub use share::{SpellbookCodeError, decode_spellbook_code, spellbook_code};
+pub use share::{
+    SPELLBOOK_FORMAT, SPELLBOOK_PREFIX, SpellbookCodeError, decode_spellbook_code, spellbook_bytes,
+    spellbook_code, spellbook_from_bytes,
+};
 pub use sim::tables::{self, Tables};
 pub use sim::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SLOTS, SPELL_MAX_MODULES, SPELL_MAX_PTS,

@@ -15,8 +15,7 @@ pub const SPELL_MAX_PTS: u16 = 10;
 /// Complexity points per Ultimate spell (`slot 5..=6`).
 pub const ULTIMATE_MAX_PTS: u16 = 20;
 /// Shared complexity points across the five standard spells (Ultimates are not counted).
-/// Kept at 28 in SB-0; SB-1 sets Neon's final budget (35).
-pub const BOOK_MAX_PTS: u16 = 28;
+pub const BOOK_MAX_PTS: u16 = 35;
 /// Maximum cooldown in turns across standard and Ultimate spells (INV-5).
 pub const MAX_COOLDOWN: u8 = 5;
 /// Trigger links per spell, so a cast tree has depth ≤ 3. Not a separate validation rule: the
@@ -373,17 +372,33 @@ mod tests {
         );
     }
 
-    /// Standard spells totaling 29 exceed BOOK_MAX_PTS (28); Ultimates are not counted.
+    /// Standard spells totaling 36 exceed BOOK_MAX_PTS (35); Ultimates (up to 20 each) are not
+    /// counted, so 35 + 20 + 20 = 75 passes.
     #[test]
     fn rejects_book_over_budget() {
+        let ten = spell(&[BIG, MODIFIER, MODIFIER, MODIFIER, DELIVERY]);
         let nine = spell(&[BIG, MODIFIER, MODIFIER, DELIVERY]);
-        let b = book(
-            [nine.clone(), nine.clone(), nine, bolt(), bolt()],
-            [spell(&[BIG, BIG, DELIVERY]), bolt()],
+        let eight = spell(&[BIG, MODIFIER, DELIVERY]);
+        let five = spell(&[MODIFIER, MODIFIER, MODIFIER, MODIFIER, DELIVERY]);
+        let twenty = spell(&[BIG, BIG, BIG, MODIFIER, DELIVERY]);
+        // 10 + 10 + 10 + 4 + 1 = 35 standard + 20 + 20 Ultimate = 75 total -> legal.
+        let four = spell(&[MODIFIER, MODIFIER, MODIFIER, DELIVERY]);
+        let at_cap = book(
+            [ten.clone(), ten.clone(), ten.clone(), four, bolt()],
+            [twenty.clone(), twenty.clone()],
         );
+        let costs = validate_spellbook(&tables(), &at_cap).unwrap();
         assert_eq!(
-            validate_spellbook(&tables(), &b).unwrap_err(),
-            vec![SpellbookError::BookOverBudget { pts: 29 }]
+            costs[..STANDARD_SLOTS].iter().map(|c| c.pts).sum::<u16>(),
+            BOOK_MAX_PTS
+        );
+        assert_eq!(costs[5].pts, ULTIMATE_MAX_PTS);
+        assert_eq!(costs[6].pts, ULTIMATE_MAX_PTS);
+        // 10 + 10 + 9 + 5 + 2 (via 8+8+10+9+1 = 36) -> over budget by 1.
+        let over = book([ten, nine, eight.clone(), eight, bolt()], [twenty, five]);
+        assert_eq!(
+            validate_spellbook(&tables(), &over).unwrap_err(),
+            vec![SpellbookError::BookOverBudget { pts: 36 }]
         );
     }
 
