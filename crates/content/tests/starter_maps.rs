@@ -1066,13 +1066,415 @@ fn frozen_reliquary() -> LevelData {
     )
 }
 
+/// *The Acid Catacombs* (Maps-Terrain-3): vaulted gothic catacombs suspending glass-lined,
+/// Crystal-plugged Acid vats high above destructible Stone-and-Wood bridges and sealed Oil &
+/// Gunpowder crypt chambers, all draining into an open central Acid/Water sump (`y = 272..288`
+/// visible for Lava Tide Step 1). Shattering a Crystal plug rains corrosive Acid through the
+/// catacomb bridges into the volatile crypt vaults below, while a single spark turns the sealed
+/// Oil & Gunpowder crypts into a floor-shattering subterranean inferno.
+fn acid_catacombs() -> LevelData {
+    let mut c = Canvas::new();
+
+    // Vaulted catacomb roof (y = 0..15) with gothic stone ceiling ribs.
+    c.rect(0, 0, 256, 3, BEDROCK);
+    c.rect(0, 3, 256, 11, STONE);
+    for x in 0..256 {
+        let rib = if x < 72 {
+            4 + (72 - x) / 9 + noise(x / 5, 0, 71, 3)
+        } else if x > 212 {
+            3 + (x - 212) / 9 + noise(x / 4, 0, 72, 2)
+        } else {
+            1 + noise(x / 7, 0, 73, 3)
+        };
+        c.rect(x, 11, x + 1, 11 + rib, STONE);
+    }
+
+    // Outer catacomb retaining wall (x = 0..16) + outer Bedrock footing + thin 4 px sump Bedrock.
+    c.rect(0, 11, 16, 274, STONE);
+    c.rect(0, 274, 56, H, BEDROCK);
+    c.rect(56, 284, 256, H, BEDROCK);
+
+    // Lower Crypt Alcove (Spawn 1: [36, 217]) anchored cleanly to the outer wall and bedrock.
+    c.rect(16, 222, 62, 284, STONE);
+    c.rect(16, 218, 62, 222, DIRT);
+    c.rect(16, 204, 21, 218, STONE);
+    // Decorative gothic wall buttress stepping down the outer catacomb wall.
+    for y in 126..182 {
+        let w = 16 + (182 - y) / 9;
+        c.rect(16, y, w.min(24), y + 1, STONE);
+    }
+
+    // Upper Ossuary Gallery (Spawn 2: [36, 83]) on solid Stone with gothic corbel & parapet.
+    c.rect(16, 88, 60, 100, STONE);
+    c.rect(16, 84, 60, 88, DIRT);
+    c.rect(16, 70, 21, 84, STONE);
+    for y in 100..126 {
+        let w = 16 + (126 - y) / 2;
+        c.rect(16, y, w.min(38), y + 1, STONE);
+    }
+
+    // Destructible Lower Crypt Floor Slab (x = 62..194, y = 228..244) spanning over the open
+    // under-crypt drainage channel (y = 244..284 -> Air + shallow Water).
+    c.rect(62, 232, 194, 244, STONE);
+    c.rect(62, 228, 194, 232, DIRT);
+
+    // Mid-Tier Catacomb Duel Pier (Spawn 0: [116, 139], mirrors to [396, 139] -> 280 px span).
+    // Vaulted Stone arch underneath (y = 198..228) lets lower-floor Artificers move freely!
+    c.rect(98, 144, 136, 154, STONE);
+    c.rect(98, 140, 136, 144, DIRT);
+    c.rect(104, 154, 130, 198, STONE);
+    c.rect(104, 198, 111, 228, STONE);
+    c.rect(123, 198, 130, 228, STONE);
+    // Small Gunpowder keg tucked under the vaulted catacomb arch (clear of all spawns!).
+    c.keg(117, 227);
+
+    // Outer Destructible Wood-and-Stone Catacomb Bridge (x = 60..98, y = 144..152).
+    // Hung from the Upper Ossuary Gallery inner lip by a Wood support strut so Spawn 1's alcove
+    // stays completely open above!
+    c.fill_air(60, 100, 63, 144, WOOD);
+    c.rect(60, 144, 98, 148, WOOD);
+    c.rect(60, 148, 98, 152, STONE);
+
+    // Inner Grand Destructible Stone-and-Wood Catacomb Bridge (x = 136..226, y = 142..150).
+    // Wood timber roadway over destructible Stone arch blocks + central Wood support stilt.
+    c.plank(136, 142, 226, 142, 4, 4, WOOD);
+    c.plank(136, 146, 226, 146, 4, 4, STONE);
+    c.rect(178, 150, 182, 200, WOOD);
+
+    // Central Ossuary Arch Bridge (x = 226..256 mirrored -> 226..286, y = 140..150).
+    // Destructible Wood roadway over Stone ribs spanning cleanly above the central Acid/Water pit!
+    c.rect(226, 140, 256, 144, WOOD);
+    c.rect(226, 144, 256, 150, STONE);
+    c.rect(224, 144, 230, 156, STONE);
+
+    // Sealed Outer Oil Sarcophagus Pool (x = 72..102, y = 226..240) recessed in the outer floor.
+    // 36+ px right of Spawn 1 ([36, 217]) -> safely clear of CT-9.
+    c.rect(70, 226, 104, 244, STONE);
+    c.rect(74, 228, 100, 238, OIL);
+
+    // Sealed Twin Oil & Gunpowder Crypt Chambers (x = 134..196, y = 200..232) right below the
+    // Inner Catacomb Bridge! Separated by a thin burnable Wood door with fragile Crystal skylights.
+    // Left crypt: Oil Chamber (x = 138..164, y = 206..228).
+    c.rect(134, 200, 196, 232, STONE);
+    c.rect(138, 204, 164, 228, AIR);
+    c.rect(142, 200, 160, 204, CRYSTAL);
+    c.rect(138, 208, 164, 228, OIL);
+    // Burnable Wood partition door linking the Oil crypt straight into the Gunpowder crypt!
+    c.rect(164, 206, 168, 226, WOOD);
+    // Right crypt: Gunpowder Vault (x = 168..192, y = 206..228).
+    c.rect(168, 204, 192, 228, AIR);
+    c.rect(172, 200, 188, 204, CRYSTAL);
+    c.rect(168, 208, 192, 228, GUNPOWDER);
+
+    // Overhead Crystal-Plugged Acid Vats (2 px Crystal inner liner on sides & floor -> 0 Acid
+    // contact with Stone/Wood/Metal even diagonally -> 0 idle cell changes over 600 ticks!).
+    // Vat A (Outer Acid Vat above Outer Catacomb Bridge, x = 64..96, y = 46..74):
+    c.fill_air(66, 11, 68, 46, WOOD);
+    c.fill_air(92, 11, 94, 46, WOOD);
+    c.rect(64, 46, 68, 74, STONE);
+    c.rect(92, 46, 96, 74, STONE);
+    c.rect(64, 70, 96, 74, STONE);
+    c.rect(68, 50, 70, 70, CRYSTAL);
+    c.rect(90, 50, 92, 70, CRYSTAL);
+    c.rect(68, 68, 92, 70, CRYSTAL);
+    c.rect(72, 70, 88, 74, CRYSTAL);
+    c.rect(70, 52, 90, 68, ACID);
+
+    // Vat B (Mid-Field Acid Vat suspended directly over the Inner Bridge & Crypts, x = 162..202, y = 40..70):
+    c.fill_air(165, 11, 167, 40, WOOD);
+    c.fill_air(197, 11, 199, 40, WOOD);
+    c.rect(162, 40, 168, 70, STONE);
+    c.rect(196, 40, 202, 70, STONE);
+    c.rect(162, 66, 202, 70, STONE);
+    c.rect(168, 46, 170, 66, CRYSTAL);
+    c.rect(194, 46, 196, 66, CRYSTAL);
+    c.rect(168, 64, 196, 66, CRYSTAL);
+    c.rect(172, 66, 192, 70, CRYSTAL);
+    c.rect(162, 52, 168, 60, CRYSTAL);
+    c.rect(196, 52, 202, 60, CRYSTAL);
+    c.rect(170, 48, 194, 64, ACID);
+
+    // Vat C (Central Grand Acid Vat at ceiling keystone, x = 230..256 mirrored -> 230..282, y = 26..56):
+    c.fill_air(233, 11, 235, 26, WOOD);
+    c.rect(230, 26, 236, 56, STONE);
+    c.rect(230, 52, 240, 56, STONE);
+    c.rect(236, 32, 238, 52, CRYSTAL);
+    c.rect(236, 50, 256, 52, CRYSTAL);
+    c.rect(240, 52, 256, 56, CRYSTAL);
+    c.rect(238, 34, 256, 50, ACID);
+
+    // Outer Under-Crypt Water Drainage Channel (x = 56..194, y = 266..284) + Open Central
+    // Crystal-Lined Acid/Water Drainage Pit (x = 200..256 mirrored -> 200..312, y = 250..284).
+    // Stone weir (x = 194..198) + 2 px Crystal liner (x = 198..200) keeps Acid 100 % inert on
+    // Bedrock (y = 284..288), with lighter Water (density 100) floating calmly on Acid (120)!
+    c.rect(194, 246, 198, 284, STONE);
+    c.rect(198, 246, 200, 284, CRYSTAL);
+    c.fill_air(56, 268, 194, 284, WATER);
+    c.fill_air(200, 268, 256, 284, ACID);
+    c.fill_air(200, 252, 256, 268, WATER);
+
+    c.mirror();
+    terrain_level(
+        "The Acid Catacombs",
+        LevelTheme::ObsidianReliquary,
+        100,
+        WindProfile::Calm,
+        c,
+        mirrored_spawns(&[[116, 139], [36, 217], [36, 83]]),
+    )
+}
+
+/// *Skyforge Aqueducts* (Maps-Terrain-3): twin cantilevered Sand-and-Stone sky aqueducts brimming
+/// with Water and Oil sealed behind breakable Dirt/Crystal sluice gates, poised directly above
+/// suspended Wood & Gunpowder trestles, sealed Brimstone pilings, and a deep central open trough
+/// (`y = 272..288` for immediate Lava Tide Step 1 visibility & ring-out peril). Gusty wind bends
+/// lobs across the open skyline while breaching either sluice gate unleashes cascading Water or
+/// flaming Oil torrents across the trestles and Brimstone pilings below.
+fn skyforge_aqueducts() -> LevelData {
+    let mut c = Canvas::new();
+
+    // Open windswept Skyforge skyline with tall bronze-and-stone outer aqueduct pylons (x = 0..16).
+    c.rect(0, 22, 16, 274, STONE);
+    c.rect(0, 22, 20, 28, METAL);
+    c.rect(0, 128, 18, 134, METAL);
+    c.rect(0, 274, 52, H, BEDROCK);
+
+    // Lower Foundry Dock Bastion (Spawn 1: [36, 203]) anchored to the outer pylon & Bedrock.
+    c.rect(16, 208, 62, 284, STONE);
+    c.rect(16, 204, 62, 208, DIRT);
+    c.rect(16, 190, 21, 204, STONE);
+    // Thin 4 px Bedrock floor under the outer quench canal (x = 52..194); center x = 194..318
+    // (124 px wide) stays a completely open ring-out trough all the way to y = 288!
+    c.rect(52, 284, 194, H, BEDROCK);
+    c.rect(188, 262, 194, 284, STONE);
+    c.fill_air(62, 266, 188, 284, WATER);
+
+    // High Aqueduct Bastion (Spawn 2: [36, 65]) overlooking the twin high aqueduct channels!
+    c.rect(16, 70, 62, 82, STONE);
+    c.rect(16, 66, 62, 70, DIRT);
+    c.rect(16, 52, 21, 66, STONE);
+    for y in 82..116 {
+        let w = 16 + (116 - y) / 2;
+        c.rect(16, y, w.min(44), y + 1, STONE);
+    }
+
+    // Mid-Tier Aqueduct Duel Pier (Spawn 0: [108, 145], mirrors to [404, 145] -> 296 px span).
+    // Twin arched Stone-and-Metal legs stand over the outer dock & canal, leaving an open archway!
+    c.rect(88, 150, 128, 160, STONE);
+    c.rect(88, 146, 128, 150, DIRT);
+    c.rect(86, 150, 90, 158, METAL);
+    c.rect(126, 150, 130, 158, METAL);
+    c.rect(92, 160, 100, 284, STONE);
+    c.rect(116, 160, 124, 224, STONE);
+    c.rect(92, 160, 124, 172, STONE);
+    // Diagonal Metal/Stone aqueduct arch tying the inner leg cleanly back into the main pier!
+    c.plank(98, 238, 120, 218, 0, 4, STONE);
+    c.plank(98, 242, 122, 222, 0, 2, METAL);
+    // Outer Wood walkway linking the pylon bracket to Spawn 0 pier.
+    c.rect(16, 150, 44, 156, STONE);
+    c.plank(44, 152, 88, 150, 3, 3, WOOD);
+
+    // Twin High Sand-and-Stone Aqueduct Channels (x = 62..188, y = 44..74).
+    // Cantilevered outward from the High Aqueduct Bastion with riveted Metal suspension braces
+    // angled cleanly behind Spawn 0 so the entire mid-field & Turn-1 duel arc remain unobstructed!
+    c.plank(24, 108, 82, 74, 0, 3, METAL);
+    c.plank(16, 36, 126, 52, 0, 2, METAL);
+    c.plank(16, 26, 186, 48, 0, 2, METAL);
+    // Outer Channel: Water Aqueduct over Sand silt bed (x = 62..124, y = 48..74).
+    c.rect(62, 48, 66, 74, STONE);
+    c.rect(62, 68, 124, 74, STONE);
+    // Breakable Crystal bottom floodgate in the Water Aqueduct floor!
+    c.rect(84, 68, 100, 74, CRYSTAL);
+    c.rect(66, 64, 120, 68, SAND);
+    c.rect(66, 52, 120, 64, WATER);
+    // Breakable Dirt + Crystal inter-channel sluice gate (x = 120..126, y = 48..68).
+    c.rect(120, 48, 126, 58, DIRT);
+    c.rect(120, 58, 126, 68, CRYSTAL);
+    // Inner Channel: Oil Aqueduct over Sand silt bed (x = 126..188, y = 44..74).
+    c.rect(124, 68, 188, 74, STONE);
+    // Breakable Crystal bottom floodgate poised straight over the Gunpowder trestle below!
+    c.rect(152, 68, 170, 74, CRYSTAL);
+    c.rect(126, 64, 182, 68, SAND);
+    c.rect(126, 50, 182, 64, OIL);
+    // Breakable Dirt + Crystal outlet sluice gate facing the central canyon (x = 182..188).
+    c.rect(182, 46, 188, 57, DIRT);
+    c.rect(182, 57, 188, 68, CRYSTAL);
+
+    // Upper Suspended Wood & Gunpowder Trestle Bridge (x = 128..232, y = 148..156).
+    // Spans from Spawn 0 pier to the Central Brimstone Spire right under the Oil aqueduct!
+    c.plank(128, 150, 232, 152, 5, 4, WOOD);
+    // Elevated Gunpowder Trestle Magazine (x = 152..176, y = 136..154; 44+ px from Spawn 0!).
+    c.rect(152, 136, 176, 154, WOOD);
+    c.rect(154, 138, 174, 152, GUNPOWDER);
+
+    // Lower Suspended Wood & Gunpowder Trestle (x = 124..200, y = 208..214) over the open trough.
+    c.plank(124, 210, 200, 208, 3, 4, WOOD);
+    c.keg(150, 208);
+    c.keg(180, 208);
+
+    // Mid-Field Brimstone Piling (x = 198..224, y = 154..226) hung beneath the upper trestle!
+    // Stone frame with fragile Crystal flood-windows so Water from the aqueduct triggers Steam +
+    // ToxicGas while flaming Oil or Gunpowder ignites a roaring Brimstone blaze!
+    c.rect(198, 154, 224, 226, STONE);
+    c.rect(203, 160, 219, 220, BRIMSTONE);
+    c.rect(198, 176, 203, 204, CRYSTAL);
+    c.rect(219, 176, 224, 204, CRYSTAL);
+    c.rect(206, 154, 216, 160, CRYSTAL);
+
+    // Central Skyforge Brimstone Piling & Bridge Deck (x = 232..256 mirrored -> 232..280).
+    // Perched directly above the 124 px wide open central ring-out trough (y = 228..288 is AIR!).
+    c.rect(232, 152, 256, 164, STONE);
+    c.rect(240, 152, 256, 160, BRIMSTONE);
+    c.rect(236, 164, 256, 226, STONE);
+    c.rect(242, 172, 256, 218, BRIMSTONE);
+    c.rect(236, 184, 242, 206, CRYSTAL);
+    c.rect(246, 218, 256, 226, CRYSTAL);
+
+    c.mirror();
+    terrain_level(
+        "Skyforge Aqueducts",
+        LevelTheme::CopperFoundry,
+        100,
+        WindProfile::Gusty,
+        c,
+        mirrored_spawns(&[[108, 145], [36, 203], [36, 65]]),
+    )
+}
+
+/// *Obsidian Spire* (Maps-Terrain-3): vertical mirrored Low-G (`65%`, `Gusty`) twin obsidian
+/// fortress towers equipped with BouncyShroom launch pads, hanging Crystal & Oil lanterns, and
+/// breakable Wood/Crystal bridge floors, framing a dramatic central molten Lava forge shaft
+/// flanked by deep open ring-out trenches (`y = 272..288` wide open for CT-5 Lava Tide Step 1).
+fn obsidian_spire() -> LevelData {
+    let mut c = Canvas::new();
+
+    // Gothic vaulted obsidian fortress roof cap (x = 0..124) + tall outer fortress wall
+    // (x = 0..20, y = 14..274) + heavy Bedrock tower foundation (x = 0..118, y = 274..288),
+    // leaving x = 118..212 as a 94 px wide OPEN RING-OUT TRENCH flanking the central molten
+    // Lava forge shaft on each side!
+    c.rect(0, 0, 120, 3, BEDROCK);
+    c.rect(0, 3, 124, 18, STONE);
+    for x in 0..124 {
+        let drop = if x < 48 {
+            6 + noise(x / 4, 0, 81, 3)
+        } else {
+            2 + noise(x / 5, 0, 82, 3)
+        };
+        c.rect(x, 18, x + 1, 18 + drop, STONE);
+    }
+    c.rect(0, 18, 20, 274, STONE);
+    c.rect(0, 274, 118, H, BEDROCK);
+
+    // Tier 1: Lower Fortress Courtyard (Spawn 1: [44, 221], massive obsidian bastion masonry
+    // with gothic vaulted foundation chamber underneath!).
+    c.rect(20, 222, 122, 274, STONE);
+    c.rect(52, 248, 88, 274, AIR);
+    c.rect(58, 242, 82, 248, AIR);
+    c.rect(20, 208, 25, 222, STONE);
+    // Outer fortress stepped buttresses climbing the wall between tiers.
+    for y in 154..206 {
+        let w = 20 + (206 - y) / 10;
+        c.rect(20, y, w.min(28), y + 1, STONE);
+    }
+    // Courtyard BouncyShroom Launch Pad (x = 74..108, y = 216..222; 30+ px right of Spawn 1!)
+    // catapults Artificers & bouncing spells sky-high in 65% Low-G!
+    c.rect(74, 216, 108, 222, BOUNCY_SHROOM);
+
+    // Tier 2: Mid Fortress Battlement (Spawn 0 Duel: [102, 139], mirrors to [410, 139] -> 308 px).
+    // Solid Stone battlement deck (x = 74..126, y = 140..152) + gothic inner tower pillar.
+    c.rect(74, 140, 126, 152, STONE);
+    c.rect(112, 152, 122, 222, STONE);
+    c.rect(114, 152, 120, 222, METAL);
+    // Gothic stone corbel supporting the battlement lip over the open trench.
+    for dy in 0..16 {
+        c.rect(122, 152 + dy, (128 - dy / 3).max(122), 153 + dy, STONE);
+    }
+    // Breakable Wood & Crystal interior tower floor (x = 20..74, y = 142..148) over the Courtyard!
+    c.rect(20, 142, 44, 148, WOOD);
+    c.rect(44, 142, 74, 148, CRYSTAL);
+
+    // Tier 3: Upper Spire Crown (Spawn 2: [50, 65], solid Stone turret deck + crenellation).
+    c.rect(20, 66, 84, 80, STONE);
+    c.rect(20, 52, 26, 66, STONE);
+    for y in 80..112 {
+        let w = 20 + (112 - y) / 2;
+        c.rect(20, y, w.min(40), y + 1, STONE);
+    }
+    // Breakable upper spire cantilever floor (x = 84..122, y = 68..74) of Wood & Crystal!
+    c.rect(84, 68, 104, 74, WOOD);
+    c.rect(104, 68, 122, 74, CRYSTAL);
+    // Soaring obsidian flying-buttress arch arm extending from the fortress roof out above the
+    // chasm and molten forge shaft to anchor Lantern 1 and Lantern 4 cleanly!
+    c.plank(118, 16, 166, 44, -4, 6, STONE);
+    c.plank(118, 10, 220, 28, -5, 6, STONE);
+
+    // Chasm Breakable Bridge Floor (x = 126..214, y = 144..150) spanning over the open ring-out
+    // trench directly to the Central Molten Lava Forge Shaft!
+    c.plank(126, 145, 156, 147, 1, 4, WOOD);
+    c.plank(156, 147, 186, 147, 2, 4, CRYSTAL);
+    c.plank(186, 147, 214, 145, 1, 4, WOOD);
+
+    // Trench-Edge BouncyShroom Trampoline Island (x = 144..182, y = 202..220) floating over the
+    // open ring-out trench (y = 220..288 stays 100 % open AIR!).
+    c.rect(144, 202, 182, 210, BOUNCY_SHROOM);
+    c.rect(148, 210, 178, 218, STONE);
+    c.rect(154, 218, 172, 222, STONE);
+
+    // Upper Chasm BouncyShroom Deflector Pad (x = 132..150, y = 104..116) for Low-G trickshots!
+    c.rect(132, 104, 150, 110, BOUNCY_SHROOM);
+    c.rect(134, 110, 148, 116, STONE);
+
+    // Vertical BouncyShroom Shaft Bumpers hugging the outer face of the central Lava forge shaft!
+    c.rect(204, 158, 212, 192, BOUNCY_SHROOM);
+
+    // Hanging Crystal & Oil Lanterns (all >= 32 px clear of every spawn for CT-9!).
+    // Lantern 1: High Chasm Lantern suspended from the flying-buttress arch above the Crystal bridge!
+    c.fill_air(159, 44, 161, 68, METAL);
+    c.flask(160, 78, OIL);
+    // Lantern 2: Under-Bridge Lantern dangling directly above the Trench Trampoline!
+    c.fill_air(173, 151, 175, 164, METAL);
+    c.flask(174, 174, OIL);
+    // Lantern 3: Lower Courtyard Lantern hung under the breakable mid-tower floor!
+    c.fill_air(83, 152, 85, 164, METAL);
+    c.flask(84, 174, OIL);
+    // Lantern 4: High Forge Shaft Lantern suspended from the upper flying buttress over the Lava shaft!
+    c.fill_air(214, 30, 216, 52, METAL);
+    c.flask(215, 62, OIL);
+
+    // Dramatic Central Molten Lava Forge Shaft (x = 212..256 mirrored -> 212..300).
+    // Thick riveted Stone+Metal forge shaft walls flanking a deep molten Lava hearth (y = 248..284)
+    // over thin 4 px Bedrock (y = 284..288), topped by a mid-shaft suspended Lava Crucible and a
+    // fragile Crystal skylight walkway spanning the forge mouth at y = 144..148!
+    c.rect(212, 142, 222, 284, STONE);
+    c.rect(222, 142, 226, 284, METAL);
+    c.rect(212, 284, 256, H, BEDROCK);
+    // Lower Molten Lava Forge Sump (y = 248..284 -> visible in CT-5 band y = 272..284!).
+    c.rect(226, 248, 256, 284, LAVA);
+    // Mid-Shaft Suspended Molten Lava Crucible (y = 180..210) with shatterable Crystal bottom lens!
+    c.rect(226, 204, 242, 210, STONE);
+    c.rect(242, 204, 256, 210, CRYSTAL);
+    c.rect(226, 186, 256, 204, LAVA);
+    // Breakable Crystal Skylight Bridge spanning directly across the central Lava forge mouth!
+    c.rect(226, 144, 256, 148, CRYSTAL);
+
+    c.mirror();
+    terrain_level(
+        "Obsidian Spire",
+        LevelTheme::ObsidianReliquary,
+        65,
+        WindProfile::Gusty,
+        c,
+        mirrored_spawns(&[[102, 139], [44, 221], [50, 65]]),
+    )
+}
+
 fn tables_and_palette() -> (Tables, Vec<[u8; 3]>) {
     let set = content::load(&content::builtin::files()).unwrap();
     let tables = content::compile(&set).unwrap();
     (tables, level_palette(&set))
 }
 
-fn maps() -> [(&'static str, LevelData); 7] {
+fn maps() -> [(&'static str, LevelData); 10] {
     [
         ("drowned_apothecary", drowned_apothecary()),
         ("gallows_bridges", gallows_bridges()),
@@ -1081,6 +1483,9 @@ fn maps() -> [(&'static str, LevelData); 7] {
         ("alchemists_cistern", alchemists_cistern()),
         ("volcanic_forge", volcanic_forge()),
         ("frozen_reliquary", frozen_reliquary()),
+        ("acid_catacombs", acid_catacombs()),
+        ("skyforge_aqueducts", skyforge_aqueducts()),
+        ("obsidian_spire", obsidian_spire()),
     ]
 }
 
@@ -1144,6 +1549,9 @@ fn maps_are_mirror_fair() {
                 | "alchemists_cistern"
                 | "volcanic_forge"
                 | "frozen_reliquary"
+                | "acid_catacombs"
+                | "skyforge_aqueducts"
+                | "obsidian_spire"
         ) {
             assert_eq!(n, 6, "{id}: expected 6 spawns");
         }
@@ -1271,7 +1679,7 @@ fn maps_are_stable_for_ten_seconds() {
             moved_last_second < 300,
             "{id}: still churning ({moved_last_second})"
         );
-        // Maps-Terrain-1 & Maps-Terrain-2 arenas must settle with literally 0 idle cell changes
+        // Maps-Terrain-1..3 arenas must settle with literally 0 idle cell changes
         // over 600 ticks (no leaking basins, no cascading powders, no accidental reactions).
         if matches!(
             id,
@@ -1280,6 +1688,9 @@ fn maps_are_stable_for_ten_seconds() {
                 | "alchemists_cistern"
                 | "volcanic_forge"
                 | "frozen_reliquary"
+                | "acid_catacombs"
+                | "skyforge_aqueducts"
+                | "obsidian_spire"
         ) {
             assert_eq!(
                 changed_over_600, 0,
@@ -1413,7 +1824,7 @@ fn gallows_outer_spires_leave_no_edge_pocket() {
     }
 }
 
-/// Maps-Terrain-1 & Maps-Terrain-2: the 5 terrain-first arenas (`2..=6`) each ship 6
+/// Maps-Terrain-1..3: the 8 terrain-first arenas (`2..=9`) each ship 6
 /// solid-footing spawns, balanced density (25–55 %), open bottom bands so Lava Tide step 1 is
 /// immediately visible (CT-5), safe hazard separation around every spawn pedestal (CT-9), and
 /// 6-seat FFA grounded spawn settle stability.
@@ -1427,6 +1838,9 @@ fn terrain_arenas_meet_playability_and_ct_invariants() {
         ("alchemists_cistern", alchemists_cistern()),
         ("volcanic_forge", volcanic_forge()),
         ("frozen_reliquary", frozen_reliquary()),
+        ("acid_catacombs", acid_catacombs()),
+        ("skyforge_aqueducts", skyforge_aqueducts()),
+        ("obsidian_spire", obsidian_spire()),
     ];
     for (id, level) in new_maps {
         let report = level.validate(&tables);
