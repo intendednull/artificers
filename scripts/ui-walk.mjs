@@ -933,6 +933,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
   }
   results.push({ suite: 'keys1_real_rebind_match', pass: !keysFailure, failure: keysFailure });
 }
+const cov = await ui('coverage');
 if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
   const t0 = Date.now();
   let p0bFailure = null;
@@ -1043,7 +1044,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     }
     await mouseClick(center((await node('btn.pause.settings')).bounds));
     await mouseClick(center((await node('tab.settings.controls')).bounds));
-    await mouseClick(center((await node('btn.controls.bind.match.spell_3.0')).bounds));
+    await mouseClick(center((await node('btn.controls.bind.match.slot.3.0')).bounds));
     await press('KeyF');
     await mouseClick(center((await node('btn.settings.close')).bounds));
     await mouseClick(center((await node('btn.pause.resume')).bounds));
@@ -1150,7 +1151,6 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
   }
   results.push({ suite: 'p0b_trial_lab_and_wand_isolation', pass: !p0bFailure, failure: p0bFailure });
 }
-const cov = await ui('coverage');
 if (mobile) {
   const t0 = Date.now();
   let mobFailure = null;
