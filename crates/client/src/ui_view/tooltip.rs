@@ -29,9 +29,19 @@ pub const MOBILE_DISMISS_MS: f32 = 4000.0;
 /// Maximum finger movement before a mobile touch is treated as a drag instead of a long-press.
 const MOBILE_MOVE_SLOP_PX: f32 = 14.0;
 
-const CARD_MAX_W: f32 = 320.0;
+const CARD_MAX_W: f32 = 324.0;
 const EDGE_MARGIN: f32 = 8.0;
 const ANCHOR_GAP: f32 = 8.0;
+
+/// Keeps text rendered in Bevy's built-in `FiraMono-subset.ttf` strictly inside ASCII glyphs
+/// so typographic separators never draw missing-glyph tofu boxes.
+fn mono_ascii(s: &str) -> String {
+    s.replace('·', "|")
+        .replace(['—', '–'], "-")
+        .replace('…', "...")
+        .replace('→', "->")
+        .replace('×', "x")
+}
 
 /// Visible `QaTag` nodes carrying a `Tooltip`, in paint order (topmost last), window logical px.
 /// Includes disabled buttons/cards and `Role::Hud` pills so players can inspect locked spells,
@@ -91,10 +101,13 @@ pub fn setup(mut commands: Commands) {
             position_type: PositionType::Absolute,
             left: Val::Px(EDGE_MARGIN),
             top: Val::Px(EDGE_MARGIN),
+            width: Val::Px(CARD_MAX_W),
             max_width: Val::Px(CARD_MAX_W),
+            height: Val::Auto,
             flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
             row_gap: Val::Px(5.0),
-            padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
@@ -276,15 +289,18 @@ pub fn update(
         state.shown_key = Some(key);
         *bg = BackgroundColor(theme.void.mix(&theme.slate_bg, 0.85).with_alpha(0.97));
         *border = BorderColor::all(theme.brass);
-        node.max_width = Val::Px(if compact {
+        let card_w = if compact {
             (ui_vp.x - safe_area.left - safe_area.right - 24.0).clamp(240.0, 560.0)
         } else {
             CARD_MAX_W
-        });
+        };
+        node.width = Val::Px(card_w);
+        node.max_width = Val::Px(card_w);
+        node.height = Val::Auto;
         node.padding = if compact {
-            UiRect::axes(Val::Px(10.0), Val::Px(6.0))
+            UiRect::axes(Val::Px(10.0), Val::Px(7.0))
         } else {
-            UiRect::axes(Val::Px(12.0), Val::Px(9.0))
+            UiRect::axes(Val::Px(12.0), Val::Px(10.0))
         };
         node.row_gap = Val::Px(if compact { 3.0 } else { 5.0 });
         commands.entity(root_entity).despawn_children();
@@ -410,6 +426,11 @@ fn build_tooltip_contents(
 ) {
     // Tier 1: Title + 1-line plain-English summary.
     card.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
         Text::new(tip.title.clone()),
         t.body_font_px(if compact { 13.0 } else { 14.0 }),
         TextColor(t.brass_bright),
@@ -417,7 +438,12 @@ fn build_tooltip_contents(
     ));
     if !tip.summary.is_empty() {
         card.spawn((
-            Text::new(tip.summary.clone()),
+            Node {
+                width: Val::Percent(100.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            Text::new(mono_ascii(&tip.summary)),
             t.mono_font(if compact { 11.0 } else { 12.0 }),
             TextColor(t.parchment),
             Pickable::IGNORE,
@@ -428,8 +454,10 @@ fn build_tooltip_contents(
     if !tip.chips.is_empty() {
         card.spawn((
             Node {
+                width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Row,
                 flex_wrap: FlexWrap::Wrap,
+                flex_shrink: 0.0,
                 column_gap: Val::Px(5.0),
                 row_gap: Val::Px(4.0),
                 margin: UiRect::top(Val::Px(1.0)),
@@ -444,6 +472,7 @@ fn build_tooltip_contents(
                     Node {
                         padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                         border: UiRect::all(Val::Px(1.0)),
+                        flex_shrink: 0.0,
                         ..default()
                     },
                     BackgroundColor(t.slate_panel),
@@ -452,7 +481,7 @@ fn build_tooltip_contents(
                 ))
                 .with_children(|pill| {
                     pill.spawn((
-                        Text::new(chip.clone()),
+                        Text::new(mono_ascii(chip)),
                         t.mono_font(if compact { 9.5 } else { 10.5 }),
                         TextColor(col),
                         Pickable::IGNORE,
@@ -472,7 +501,10 @@ fn build_tooltip_contents(
     if !expanded.is_empty() {
         card.spawn((
             Node {
+                width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Stretch,
+                flex_shrink: 0.0,
                 row_gap: Val::Px(3.0),
                 margin: UiRect::top(Val::Px(2.0)),
                 padding: UiRect::top(Val::Px(5.0)),
@@ -485,7 +517,12 @@ fn build_tooltip_contents(
         .with_children(|kw_box| {
             for (k, def) in expanded {
                 kw_box.spawn((
-                    Text::new(format!("{k}: {def}")),
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    Text::new(mono_ascii(&format!("{k}: {def}"))),
                     t.mono_font(if compact { 9.5 } else { 10.5 }),
                     TextColor(t.ash),
                     Pickable::IGNORE,

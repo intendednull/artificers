@@ -5861,8 +5861,8 @@ fn labelled<'a>(p: &'a mut ChildSpawnerCommands, ctx: &BuildCtx, n: &UiNode) -> 
     e
 }
 
-/// Nodes whose value/input text is a room code, share code, token, or hex string rendered in
-/// crisp monospace (`Theme::mono_font`) so `2/Z`, `0/O`, and `1/I/L` are unmistakable.
+/// Nodes whose value/input text is a room code, share code, or hex string rendered in crisp
+/// monospace (`Theme::mono_font`) so `2/Z`, `0/O`, and `1/I/L` are unmistakable.
 fn is_code_node(s: &str) -> bool {
     matches!(
         s,
@@ -5875,7 +5875,7 @@ fn is_code_node(s: &str) -> bool {
             | "input.p2p.invite_code"
             | "input.p2p.answer_code"
             | "input.wardrobe.hex"
-    ) || s.starts_with("readout.lobby.llm_token.")
+    )
 }
 
 fn text_input<'a>(
