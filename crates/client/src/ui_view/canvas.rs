@@ -15,8 +15,8 @@ pub struct CanvasImages {
     level: Option<Handle<Image>>,
     skin: Option<Handle<Image>>,
     testbox: Option<Handle<Image>>,
-    /// Fingerprints of what each image shows.
-    level_key: Option<(usize, u64, usize)>,
+    /// Fingerprints of what each image shows: `(live_physics, cells_ptr, hash_or_gen, spawns)`.
+    level_key: Option<(bool, usize, u64, usize)>,
     skin_key: Option<(usize, Vec<u8>, [u8; 4], bool)>,
 }
 
@@ -35,6 +35,7 @@ impl CanvasImages {
     pub fn update(
         &mut self,
         model: &UiModel,
+        sim: &crate::play::ClientSim,
         snap: &UiSnapshot,
         theme: &Theme,
         images: &mut Assets<Image>,
@@ -43,16 +44,22 @@ impl CanvasImages {
         let has = |id: &str| snap.nodes.keys().any(|k| k.as_str() == id);
         if has("canvas.canvas.level") {
             let doc = model.level_doc();
-            let key = (
-                std::sync::Arc::as_ptr(&doc.cells) as usize,
-                fnv(&doc.cells),
-                doc.spawns.len() * 65536
-                    + doc
-                        .spawns
-                        .iter()
-                        .map(|s| usize::from(s.0) + usize::from(s.1) * 512)
-                        .sum::<usize>(),
-            );
+            let spawns_key = doc.spawns.len() * 65536
+                + doc
+                    .spawns
+                    .iter()
+                    .map(|s| usize::from(s.0) + usize::from(s.1) * 512)
+                    .sum::<usize>();
+            let live_gen = sim.with_level_physics(|generation, _, _| generation);
+            let key = match live_gen {
+                Some(generation) => (true, 0, generation, spawns_key),
+                None => (
+                    false,
+                    std::sync::Arc::as_ptr(&doc.cells) as usize,
+                    fnv(&doc.cells),
+                    spawns_key,
+                ),
+            };
             if self.level_key != Some(key) {
                 self.level_key = Some(key);
                 let names: Vec<String> = model
@@ -73,22 +80,18 @@ impl CanvasImages {
                         }
                     })
                     .collect();
-                let (w, h) = (u32::from(doc.w), u32::from(doc.h));
-                let mut px = Vec::with_capacity((w * h * 4) as usize);
-                for (i, &c) in doc.cells.iter().enumerate() {
-                    let mut col = lut
-                        .get(usize::from(c))
-                        .copied()
-                        .unwrap_or([255, 0, 255, 255]);
-                    if c == 0 {
-                        // A faint 16-px drafting grid on empty air.
-                        let (x, y) = (i as u32 % w, i as u32 / w);
-                        if x % 16 == 0 || y % 16 == 0 {
-                            col = rgba(theme.slate_bg, 1.0);
-                        }
-                    }
-                    px.extend_from_slice(&col);
-                }
+                let (w, h, mut px) = sim
+                    .with_level_physics(|_, (sw, sh), cells| {
+                        let (w, h) = (u32::from(sw), u32::from(sh));
+                        let px =
+                            render_level_cells(w, h, cells.iter().map(|c| c.mat.0), &lut, theme);
+                        (w, h, px)
+                    })
+                    .unwrap_or_else(|| {
+                        let (w, h) = (u32::from(doc.w), u32::from(doc.h));
+                        let px = render_level_cells(w, h, doc.cells.iter().copied(), &lut, theme);
+                        (w, h, px)
+                    });
                 let brass = rgba(theme.brass_bright, 1.0);
                 for &(sx, sy) in &doc.spawns {
                     for dx in -2i32..=2 {
@@ -206,6 +209,32 @@ fn put(
     img.sampler = ImageSampler::nearest();
     *slot = Some(images.add(img));
     true
+}
+
+fn render_level_cells(
+    w: u32,
+    h: u32,
+    cells: impl Iterator<Item = u8>,
+    lut: &[[u8; 4]],
+    theme: &Theme,
+) -> Vec<u8> {
+    let grid_col = rgba(theme.slate_bg, 1.0);
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for (i, c) in cells.enumerate() {
+        let mut col = lut
+            .get(usize::from(c))
+            .copied()
+            .unwrap_or([255, 0, 255, 255]);
+        if c == 0 {
+            // A faint 16-px drafting grid on empty air.
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            if x % 16 == 0 || y % 16 == 0 {
+                col = grid_col;
+            }
+        }
+        px.extend_from_slice(&col);
+    }
+    px
 }
 
 fn rgba(c: Color, alpha: f32) -> [u8; 4] {

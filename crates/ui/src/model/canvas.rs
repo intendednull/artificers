@@ -41,7 +41,7 @@ pub struct CanvasState {
     redo: Vec<LevelDoc>,
     pub physics: bool,
     /// The authored blueprint from before the physics test, while one ran.
-    pre_test: Option<LevelDoc>,
+    pub(super) pre_test: Option<LevelDoc>,
     /// The validator breakdown is expanded (after a blocked save).
     expanded: bool,
     dirty: bool,
@@ -209,8 +209,15 @@ impl UiModel {
             }
             "btn.canvas.test_physics" => {
                 c.physics = !c.physics;
-                if c.physics && c.pre_test.is_none() {
-                    c.pre_test = Some(c.doc.clone());
+                if c.physics {
+                    if c.pre_test.is_none() {
+                        c.pre_test = Some(c.doc.clone());
+                    }
+                } else {
+                    if let Some(doc) = c.pre_test.take() {
+                        c.doc = doc;
+                    }
+                    c.readout = None;
                 }
                 return vec![UiEffect::LevelPhysics { running: c.physics }];
             }
@@ -307,6 +314,11 @@ impl UiModel {
             return false;
         };
         let c = &mut self.canvas;
+        if let Some(orig) = c.pre_test.take() {
+            c.doc = orig;
+        }
+        c.physics = false;
+        c.readout = None;
         c.undo.push(std::mem::replace(&mut c.doc, doc));
         c.redo.clear();
         c.dirty = true;
@@ -422,13 +434,15 @@ impl UiModel {
             return Vec::new();
         }
         let c = &mut self.canvas;
-        c.undo.push(before);
-        if c.undo.len() > HISTORY {
-            c.undo.remove(0);
+        if !c.physics {
+            c.undo.push(before);
+            if c.undo.len() > HISTORY {
+                c.undo.remove(0);
+            }
+            c.redo.clear();
+            c.dirty = true;
+            c.readout = None;
         }
-        c.redo.clear();
-        c.dirty = true;
-        c.readout = None;
         vec![UiEffect::Painted {
             canvas: ids::CANVAS_CANVAS_LEVEL.id(),
             cells: changed,
@@ -607,30 +621,186 @@ fn flood(doc: &mut LevelDoc, x: i32, y: i32, v: u8, changed: &mut Vec<PaintedCel
     }
 }
 
-/// Prefab shapes as `(dx, dy, material name)`.
-fn stamp_shape(i: u8) -> Vec<(i32, i32, &'static str)> {
-    let rect = |w: i32, h: i32, fill: &'static str, rim: &'static str| {
-        let mut v = Vec::new();
-        for dy in 0..h {
-            for dx in 0..w {
-                let edge = dx == 0 || dy == 0 || dx == w - 1 || dy == h - 1;
-                v.push((dx - w / 2, dy - h + 1, if edge { rim } else { fill }));
+/// Parses an ASCII prefab grid into `(dx, dy, material name)` offsets.
+/// `bottom_aligned` places the bottom row at `dy = 0` (floor props); otherwise vertically centred.
+fn parse_stamp(
+    rows: &[&str],
+    bottom_aligned: bool,
+    mat_of: impl Fn(u8) -> Option<&'static str>,
+) -> Vec<(i32, i32, &'static str)> {
+    let h = rows.len() as i32;
+    let w = rows.first().map_or(0, |r| r.len()) as i32;
+    let ox = w / 2;
+    let oy = if bottom_aligned { h - 1 } else { h / 2 };
+    let mut out = Vec::new();
+    for (dy, row) in rows.iter().enumerate() {
+        for (dx, ch) in row.bytes().enumerate() {
+            if let Some(mat) = mat_of(ch) {
+                out.push((dx as i32 - ox, dy as i32 - oy, mat));
             }
         }
-        v
-    };
+    }
+    out
+}
+
+/// Prefab shapes as `(dx, dy, material name)` (MM-5: full-scale reactive structures with accurate
+/// materials and physics-stable casings until breached or ignited).
+pub fn stamp_shape(i: u8) -> Vec<(i32, i32, &'static str)> {
     match i {
-        0 => rect(6, 6, "Gunpowder", "Wood"),
-        1 => rect(3, 5, "Oil", "Metal"),
-        2 => rect(10, 6, "Acid", "Metal"),
-        3 => rect(9, 4, "Ice", "Ice"),
-        _ => rect(5, 3, "Slime", "Slime"),
+        // 0: Gunpowder Keg (16×16) — iron-hooped Wood barrel packed with Gunpowder.
+        0 => parse_stamp(
+            &[
+                "..WWWWWWWWWWWW..",
+                ".WWWWWWWWWWWWWW.",
+                ".WWGGGGGGGGGGWW.",
+                "MMMMMMMMMMMMMMMM",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "MMMMMMMMMMMMMMMM",
+                ".WWGGGGGGGGGGWW.",
+                ".WWWWWWWWWWWWWW.",
+                "..WWWWWWWWWWWW..",
+            ],
+            true,
+            |b| match b {
+                b'W' => Some("Wood"),
+                b'M' => Some("Metal"),
+                b'G' => Some("Gunpowder"),
+                _ => None,
+            },
+        ),
+        // 1: Oil Lantern (14×20) — hanging Metal frame with fragile Crystal globe filled with Oil.
+        1 => parse_stamp(
+            &[
+                "......MM......",
+                ".....M..M.....",
+                "......MM......",
+                ".....MMMM.....",
+                "...MMMMMMMM...",
+                "..MMMMMMMMMM..",
+                ".CCCCCCCCCCCC.",
+                ".CCOOOOOOOOCC.",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                ".CCOOOOOOOOCC.",
+                ".CCCCCCCCCCCC.",
+                "..MMMMMMMMMM..",
+                "...MMMMMMMM...",
+                ".....MMMM.....",
+            ],
+            false,
+            |b| match b {
+                b'M' => Some("Metal"),
+                b'C' => Some("Crystal"),
+                b'O' => Some("Oil"),
+                _ => None,
+            },
+        ),
+        // 2: Acid Vat (22×16) — Metal-framed tank with an acid-proof Crystal liner holding Acid.
+        // Crystal separates Acid from Metal by 3 cells so it stays stable until shattered, then
+        // spilling Acid reacts with the outer Metal ribs into ToxicGas!
+        2 => parse_stamp(
+            &[
+                "..MM..............MM..",
+                ".MMCCCCCCCCCCCCCCCCMM.",
+                "..CCCCCCCCCCCCCCCCCC..",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                "MMCCCAAAAAAAAAAAAACCMM",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                "MMCCCAAAAAAAAAAAAACCMM",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                "..CCCCCCCCCCCCCCCCCC..",
+                ".MMCCCCCCCCCCCCCCCCMM.",
+                ".MM................MM.",
+                "MMM................MMM",
+            ],
+            true,
+            |b| match b {
+                b'M' => Some("Metal"),
+                b'C' => Some("Crystal"),
+                b'A' => Some("Acid"),
+                _ => None,
+            },
+        ),
+        // 3: Crystal Chandelier (22×18) — Metal chain/crossbar with tiered purple Crystal prisms.
+        3 => parse_stamp(
+            &[
+                "..........MM..........",
+                "..........MM..........",
+                "..........MM..........",
+                ".........MMMM.........",
+                "........CCCCCC........",
+                "......CC..MM..CC......",
+                "....CC...MMMM...CC....",
+                "..CC..CCCCCCCCCC..CC..",
+                ".MMMMMMMMMMMMMMMMMMMM.",
+                "CCCCCCCCCCCCCCCCCCCCCC",
+                ".CC..CCC..CC..CCC..CC.",
+                ".CC..CCC..CC..CCC..CC.",
+                "..C...CC..CC..CC...C..",
+                "......CC..CC..CC......",
+                ".......C..CC..C.......",
+                "..........CC..........",
+                "..........CC..........",
+                "..........C...........",
+            ],
+            false,
+            |b| match b {
+                b'M' => Some("Metal"),
+                b'C' => Some("Crystal"),
+                _ => None,
+            },
+        ),
+        // 4: Shroom Cluster (20×14) — triple BouncyShroom fungal domes on Wood stalks & Dirt base.
+        _ => parse_stamp(
+            &[
+                ".......BBBBBB.......",
+                ".....BBBBBBBBBB.....",
+                "....BBBBBBBBBBBB....",
+                "....BBBBBBBBBBBB....",
+                ".BBBB..WWWWWW..BBBB.",
+                "BBBBBB..WWWW..BBBBBB",
+                "BBBBBB..WWWW..BBBBBB",
+                ".BBBB...WWWW...BBBB.",
+                "..WW....WWWW....WW..",
+                "..WW....WWWW....WW..",
+                "..WW...WWWWWW...WW..",
+                ".DDDD..WWWWWW..DDDD.",
+                "DDDDDDDDDDDDDDDDDDDD",
+                ".DDDDDDDDDDDDDDDDDD.",
+            ],
+            true,
+            |b| match b {
+                b'B' => Some("BouncyShroom"),
+                b'W' => Some("Wood"),
+                b'D' => Some("Dirt"),
+                _ => None,
+            },
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::line;
+    use super::*;
+    use crate::catalog::Catalog;
+    use crate::{CanvasOp, UiAction};
+    use std::sync::Arc;
 
     #[test]
     fn bresenham_endpoints() {
@@ -639,5 +809,119 @@ mod tests {
         assert_eq!(l.last(), Some(&(5, 2)));
         assert_eq!(l.len(), 6);
         assert_eq!(line((3, 3), (3, 3)), vec![(3, 3)]);
+    }
+
+    fn bbox(cells: &[(i32, i32, &str)]) -> (i32, i32) {
+        let min_x = cells.iter().map(|c| c.0).min().unwrap();
+        let max_x = cells.iter().map(|c| c.0).max().unwrap();
+        let min_y = cells.iter().map(|c| c.1).min().unwrap();
+        let max_y = cells.iter().map(|c| c.1).max().unwrap();
+        (max_x - min_x + 1, max_y - min_y + 1)
+    }
+
+    #[test]
+    fn prefab_stamps_have_impactful_scale_and_accurate_materials() {
+        let expected: &[(u8, &str, i32, i32, &str, usize)] = &[
+            (0, "gunpowder_keg", 16, 16, "Gunpowder", 80),
+            (1, "oil_lantern", 14, 20, "Oil", 60),
+            (2, "acid_vat", 22, 16, "Acid", 80),
+            (3, "crystal_chandelier", 22, 18, "Crystal", 60),
+            (4, "shroom_cluster", 20, 14, "BouncyShroom", 50),
+        ];
+        for &(idx, name, want_w, want_h, sig_mat, min_sig) in expected {
+            let cells = stamp_shape(idx);
+            let (w, h) = bbox(&cells);
+            assert_eq!((w, h), (want_w, want_h), "{name} bounding box");
+            let sig_count = cells.iter().filter(|c| c.2 == sig_mat).count();
+            assert!(
+                sig_count >= min_sig,
+                "{name} should contain >= {min_sig} {sig_mat} cells, got {sig_count}"
+            );
+        }
+
+        // MM-5: Crystal Chandelier must NEVER paint Ice!
+        let chandelier = stamp_shape(3);
+        assert!(
+            chandelier.iter().all(|c| c.2 != "Ice"),
+            "crystal_chandelier must use Crystal, never Ice"
+        );
+        assert!(
+            chandelier.iter().any(|c| c.2 == "Crystal"),
+            "crystal_chandelier must contain Crystal"
+        );
+
+        // MM-5: Shroom Cluster must use BouncyShroom, not Slime!
+        let shrooms = stamp_shape(4);
+        assert!(
+            shrooms.iter().all(|c| c.2 != "Slime"),
+            "shroom_cluster must use BouncyShroom, not Slime"
+        );
+
+        // Acid Vat stability invariant: Acid must never be 8-adjacent to Metal (Acid corrodes
+        // Metal into ToxicGas), separated by an acid-proof Crystal liner.
+        let vat = stamp_shape(2);
+        let acid: Vec<(i32, i32)> = vat
+            .iter()
+            .filter(|c| c.2 == "Acid")
+            .map(|c| (c.0, c.1))
+            .collect();
+        let metal: Vec<(i32, i32)> = vat
+            .iter()
+            .filter(|c| c.2 == "Metal")
+            .map(|c| (c.0, c.1))
+            .collect();
+        for &(ax, ay) in &acid {
+            for &(mx, my) in &metal {
+                assert!(
+                    (ax - mx).abs().max((ay - my).abs()) > 1,
+                    "acid at ({ax},{ay}) must not touch metal at ({mx},{my})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_physics_toggle_off_and_reset_restore_blueprint_byte_for_byte() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::Paint { x: 100, y: 80 },
+        });
+        let snapshot = m.level_doc().to_bytes();
+
+        // Toggle Live Physics ON, paint an ephemeral stroke, then toggle Live Physics OFF.
+        let eff_on = m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(m.level_physics_running());
+        assert!(eff_on.contains(&UiEffect::LevelPhysics { running: true }));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::Paint { x: 200, y: 120 },
+        });
+        assert_ne!(m.level_doc().to_bytes(), snapshot);
+
+        let eff_off = m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(!m.level_physics_running());
+        assert!(eff_off.contains(&UiEffect::LevelPhysics { running: false }));
+        assert_eq!(
+            m.level_doc().to_bytes(),
+            snapshot,
+            "toggling Live Physics OFF must restore exact pre-physics blueprint"
+        );
+
+        // Toggle ON again, paint ephemeral stroke, then click Reset Blueprint.
+        m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::Paint { x: 220, y: 120 },
+        });
+        let eff_reset = m.update(UiAction::Click(ids::BTN_CANVAS_RESET_BLUEPRINT.id()));
+        assert!(!m.level_physics_running());
+        assert!(eff_reset.contains(&UiEffect::LevelPhysics { running: false }));
+        assert_eq!(
+            m.level_doc().to_bytes(),
+            snapshot,
+            "Reset Blueprint must restore exact pre-physics blueprint"
+        );
     }
 }

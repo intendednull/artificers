@@ -180,6 +180,55 @@ impl Sim {
         Ok(sim)
     }
 
+    /// Builds a deterministic falling-sand preview over a raw material grid with no artificers
+    /// (World Canvas live physics, MM-3). Validates dimensions and material ids; never panics.
+    pub fn preview_grid(
+        tables: Arc<Tables>,
+        seed: u64,
+        w: u16,
+        h: u16,
+        mats: &[crate::MatId],
+        gravity: crate::GravityPreset,
+        wind: crate::WindPreset,
+    ) -> Result<Sim, InitError> {
+        let n_cells = usize::from(w) * usize::from(h);
+        if w == 0 || h == 0 || w > MAX_W || h > MAX_H || mats.len() != n_cells {
+            return Err(InitError::BadLevelSize {
+                w,
+                h,
+                cells: u32::try_from(mats.len()).unwrap_or(u32::MAX),
+            });
+        }
+        if let Some(&mat) = mats.iter().find(|m| tables.mat(**m).is_none()) {
+            return Err(InitError::UnknownMaterial { mat });
+        }
+        let mut sim = Sim::from_grid(tables, seed, w, h, mats, 1);
+        sim.set_preview_env(gravity, wind);
+        Ok(sim)
+    }
+
+    /// Updates gravity and wind presets for a running preview grid (`Sim::preview_grid`).
+    pub fn set_preview_env(&mut self, gravity: crate::GravityPreset, wind: crate::WindPreset) {
+        self.state.config.gravity = gravity;
+        self.state.config.wind = wind;
+        self.state.wind = match wind {
+            crate::WindPreset::Calm => 0,
+            crate::WindPreset::Gusty => 25,
+            crate::WindPreset::Gale => 70,
+        };
+    }
+
+    /// Paints a single cell between ticks (ephemeral World Canvas strokes while live physics runs).
+    /// Out-of-bounds coordinates or unknown materials are ignored; never panics.
+    pub fn paint_cell(&mut self, x: u16, y: u16, mat: crate::MatId) {
+        if x >= self.state.w || y >= self.state.h || self.tables.mat(mat).is_none() {
+            return;
+        }
+        let key = ca::tick_key(self.state.seed, self.state.tick, 0x0050_4149_4E54);
+        let fresh = self.new_cell(mat, ca::cell_rng(key, x, y));
+        self.put(x, y, fresh);
+    }
+
     /// A fresh state over a validated grid of materials: every cell initialised by its material
     /// (`aux` by role, shade by rng), every chunk awake.
     fn from_grid(
@@ -856,6 +905,61 @@ mod tests {
             sim.artificers()[0].pos.y > 12,
             "artificer escaped below the top-edge Stone bar: {:?}",
             sim.artificers()[0].pos
+        );
+    }
+
+    #[test]
+    fn preview_grid_runs_ca_and_paint_cell_preserves_inv4() {
+        let tables = Arc::new(Tables::phase1_stub());
+        let powder = crate::MatId(
+            tables
+                .materials
+                .iter()
+                .position(|m| m.name == "Gunpowder")
+                .unwrap() as u8,
+        );
+        let (w, h) = (32u16, 32u16);
+        let mut mats = vec![crate::MatId::AIR; usize::from(w) * usize::from(h)];
+        mats[usize::from(4u16) * usize::from(w) + 16] = powder;
+
+        let mut sim = Sim::preview_grid(
+            tables.clone(),
+            42,
+            w,
+            h,
+            &mats,
+            crate::GravityPreset::Low,
+            crate::WindPreset::Gale,
+        )
+        .unwrap();
+        assert_eq!(sim.turn().wind, 70);
+        let mut ev = Vec::new();
+        for _ in 0..20 {
+            ev.clear();
+            sim.tick(TickInput::default(), &mut ev);
+        }
+        sim.check_cells().expect("INV-4 after preview ticks");
+        // Powder fell down from y=4.
+        assert_eq!(
+            sim.cells()[usize::from(4u16) * usize::from(w) + 16].mat,
+            crate::MatId::AIR
+        );
+        assert!(
+            (5..h).any(|y| sim.cells()[usize::from(y) * usize::from(w) + 16].mat == powder),
+            "powder should fall downward under preview_grid CA"
+        );
+        // Live painting between ticks wakes the neighbourhood and keeps INV-4 intact.
+        sim.paint_cell(10, 2, powder);
+        sim.check_cells().expect("INV-4 after paint_cell");
+        sim.tick(TickInput::default(), &mut ev);
+        sim.check_cells().expect("INV-4 after tick post-paint");
+        assert_eq!(
+            sim.cells()[usize::from(2u16) * usize::from(w) + 10].mat,
+            crate::MatId::AIR
+        );
+        assert_eq!(
+            sim.cells()[usize::from(3u16) * usize::from(w) + 10].mat,
+            powder
         );
     }
 }

@@ -316,6 +316,9 @@ impl UiModel {
     pub fn level_doc(&self) -> &docs::LevelDoc {
         &self.canvas.doc
     }
+    pub fn level_physics_running(&self) -> bool {
+        self.canvas.physics
+    }
     pub fn skin_doc(&self) -> &SkinDoc {
         &self.wardrobe.doc
     }
@@ -668,6 +671,10 @@ impl UiModel {
         }
         if self.canvas.physics {
             self.canvas.physics = false;
+            if let Some(doc) = self.canvas.pre_test.take() {
+                self.canvas.doc = doc;
+            }
+            self.canvas.readout = None;
             out.push(UiEffect::LevelPhysics { running: false });
         }
         self.modals.clear();
@@ -1172,6 +1179,7 @@ impl UiModel {
             }
             "btn.import.confirm" => {
                 let text = self.import.1.clone();
+                let was_physics = self.import.0 == DocKind::Level && self.canvas.physics;
                 let res: Result<(), (FixedId, &'static str)> = match self.import.0 {
                     DocKind::Spellbook => self.forge_import(&text).map_err(|e| match e {
                         docs::BookCodeError::OldFormat => (
@@ -1196,6 +1204,9 @@ impl UiModel {
                     Ok(()) => {
                         self.close(Modal::ImportCode);
                         self.clear_import_errs();
+                        if was_physics {
+                            return vec![UiEffect::LevelPhysics { running: false }];
+                        }
                     }
                     Err((err, msg)) => {
                         self.clear_import_errs();

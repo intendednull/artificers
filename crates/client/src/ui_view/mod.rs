@@ -267,7 +267,7 @@ fn sync(
         } else {
             synced.behind.as_ref()
         };
-        let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images);
+        let new_image = canvases.update(&c.shell.model, &c.shell.sim, &snap, &theme, &mut images);
         let model = &c.shell.model;
         let hud = model.hud_facts();
         let my_turn = model.my_turn();
