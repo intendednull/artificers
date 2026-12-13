@@ -2,7 +2,7 @@
 
 Living document (AGENTS rule 13). Each QA cycle widens it: move rows from **uncovered** to
 **covered**, and record which playtest findings became permanent automated regression tests.
-Owner: PM; every QA unit updates it in its report commit. State as of main `a670a86` + QA-Driver
+Owner: PM; every QA unit updates it in its report commit. State as of main `34a84e4` + QA5
 (2026-12-12), SIM_VERSION 12, PROTO_VERSION 3.
 
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
@@ -28,21 +28,19 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `a670
 | QA1–QA2 | `sp match` CLI, LLM seats (Haiku, Sonnet, Neon) vs bots | Both starter maps, 1v1 |
 | QA3 | `sp match` CLI, Neon vs tactical bot; one online relay match | Both maps; relay host = joiner byte-identical |
 | QA4 | `sp match` CLI, Neon vs tactical bot (incl. seat 2); one online match **on the live deploy** | Pure cooldowns, chain reactions, Volta order |
+| QA5 | `scripts/qa-seat.mjs` live rendered Chromium (`--mute-audio`), real CDP mouse/key/touch + `screen.png` vision (`docs/playtest/qa-report-5.md`) | Desktop `1280×720` (**4-player** Relay FFA on `Gallows Bridges` with custom Spellforge book `ChaosPyre`, to Round 18 Rising Lava Tide); Mobile `844×390` touch Relay duel on `Drowned Apothecary`; Spellforge (desktop + mobile), World Canvas (desktop + mobile gate), Pixel Wardrobe (desktop + mobile gate); `Mesh2d` default world blit verified; 0 console errors |
 
 ## 3. Uncovered (widen next)
 
-- **Rendered visual playtests (live QA5+ rounds)**: the browser QA-Driver harness (`scripts/qa-seat.mjs` +
-  `scripts/qa-seat-smoke.mjs`) is now built and verified at 1280×720 and 844×390 touch; live agent playtest
-  rounds (Visual Auditor, Mechanic/Chaos Auditor, firewalled Naive First-Timer, and creative-UI tasks below)
-  are now unblocked for QA5+ (`docs/playtest/qa-seat.md`).
+- **Rendered visual playtests (remaining archetypes)**: QA5 completed the Visual, Mobile Touch, and Creative-UI audit (`1280×720` + `844×390`, `docs/playtest/qa-report-5.md`); a **firewalled Naive First-Timer** seat (no specs / no known-issues) and `800×360` live playtest remain for QA6+.
 - **Real-device mobile smoke checks**: emulated 844×390 and 800×360 touch are covered by `ui-walk.mjs --mobile`
-  and `qa-seat.mjs`; physical iOS Safari / Android Chrome smoke checks remain uncovered.
-- **Player counts** above 2 in live play (only one 3-player golden replay); 4-player rooms never played.
-- **Map sizes** S/M/L and custom sizes (Map-0); only the two starter maps today.
-- **5+2 Artificer spellbooks** (after the refactor); custom Spellforge books in live play.
+  and `qa-seat.mjs` (live-playtested at 844×390 in QA5); physical iOS Safari / Android Chrome smoke checks remain uncovered.
+- **Player counts** above 4 in live play (4-player Relay FFA covered in QA5; 5–6 player rooms and 2v2 teams not yet live-played).
+- **Map sizes** S/M/L and custom sizes (Map-0); only the two starter maps (plus a custom map saved in World Canvas in QA5, not yet played in a match).
+- **5+2 Artificer spellbooks** (after the refactor); 4-wand custom Spellforge book live-played in QA5 (`ChaosPyre`).
 - **Firefox and Safari** for P2P and the client; only Chromium is exercised.
 - **Long sessions**: rematches, many rooms per Machine, relay memory over hours.
-- **Sudden death / Lava Tide** reached deliberately (QA matches end in 5–7 turns).
+- **Other Sudden Death modes** (Rising Lava Tide reached at Round 18 in QA5; Alchemical Storm / Ceiling Collapse / Arcane Meltdown not yet live-played).
 
 ## 3a. Customization and sharing flows (operator addendum to rule 13, 2026-12-12)
 
@@ -52,9 +50,9 @@ flow end to end.
 
 | Flow | Automated today | Agent-playtested | Example creative task for a seat |
 | :--- | :--- | :--- | :--- |
-| Spellforge / Spellcraft (4 wands now; 5+2 with Ultimates after SB) | Suite C (headless + browser) | no | "Craft a chaotic Ultimate and win a duel with it" |
-| World Canvas (S/M/L + custom sizes after Map-0/2) | Suite D | no | "Paint a map with a chain-reaction trap and play it" |
-| Pixel Wardrobe / Artificer look | Suite E | no | "Make an Artificer look and share it with a friend" |
+| Spellforge / Spellcraft (4 wands now; 5+2 with Ultimates after SB) | Suite C (headless + browser) | **yes (QA5)** — desktop + mobile `844×390`; crafted `ChaosPyre` & played in 4p Relay (`Q5-3`, `Q5-8`) | "Craft a chaotic Ultimate and win a duel with it" |
+| World Canvas (S/M/L + custom sizes after Map-0/2) | Suite D | **yes (QA5)** — desktop paint/stamp/spawn/save + mobile Play-First gate (`Q5-4`, `Q5-9`) | "Paint a map with a chain-reaction trap and play it" |
+| Pixel Wardrobe / Artificer look | Suite E | **yes (QA5)** — desktop preset/paint/epitaph/save + mobile Play-First gate (`Q5-5`, `Q5-13`) | "Make an Artificer look and share it with a friend" |
 | Profiles: export / import / merge / sync (Prof-1/2) | not built | no | "Import a friend's profile without losing your own" |
 | Unified Library Browser, search and filters | not built | no | "Find a Medium map someone shared in your party" |
 | 1-click Share, Party Auto-Share | not built (share codes: Suite C/D/E export) | no | "Share your spellbook link; the friend equips it" |
