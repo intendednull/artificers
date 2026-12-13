@@ -13,6 +13,7 @@
 pub mod canvas;
 pub mod core;
 pub mod input;
+pub mod joystick;
 pub mod layout;
 pub mod theme;
 pub mod view;
@@ -46,11 +47,18 @@ impl Plugin for UiViewPlugin {
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
             .init_resource::<Synced>()
-            .add_systems(Startup, setup)
+            .add_systems(Startup, (setup, joystick::setup))
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
             .add_systems(
                 Update,
-                (scale_to_window, drain_clipboard, clock, sync, audio_out)
+                (
+                    scale_to_window,
+                    drain_clipboard,
+                    clock,
+                    sync,
+                    joystick::update,
+                    audio_out,
+                )
                     .chain()
                     .after(crate::play::ForwardInput)
                     .before(crate::game::GameSet::Tick),

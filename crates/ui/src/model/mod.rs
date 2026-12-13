@@ -35,6 +35,8 @@ pub use wardrobe::WardrobeState;
 /// Storage keys (tech §10.1 persistence).
 pub mod keys {
     pub const SETTINGS: &str = "settings";
+    /// Device-local mobile touch control preference (`Joystick` | `Buttons`); never synced in profiles.
+    pub const TOUCH_CONTROLS: &str = "touch_controls";
     /// `book.0` … `book.2`: custom spellbook slots.
     pub const BOOK_PREFIX: &str = "book.";
     /// `map.0` …: saved World Canvas maps.
@@ -154,7 +156,9 @@ pub(super) enum ClipboardOp {
 #[derive(Clone, Debug)]
 pub struct UiModel {
     layout: crate::LayoutMode,
-    /// `sim::buttons` bits currently held via `Role::Hold` touch pads (`CompactTouch` only).
+    /// Device-local touch movement mode in `CompactTouch` (`Joystick` default, or classic `Buttons`).
+    touch_controls: crate::TouchControlMode,
+    /// `sim::buttons` bits currently held via `Role::Hold` touch pads (`CompactTouch` `Buttons` mode).
     holds: u8,
     cat: Arc<Catalog>,
     screen: Screen,
@@ -207,6 +211,7 @@ impl UiModel {
             .unwrap_or_else(|| SkinDoc::preset(0));
         UiModel {
             layout: crate::LayoutMode::Desktop,
+            touch_controls: crate::TouchControlMode::default(),
             holds: 0,
             screen: Screen::Title,
             modals: Vec::new(),
@@ -238,7 +243,11 @@ impl UiModel {
 
     /// Effects to run once at startup: load persisted settings and documents.
     pub fn boot(&self) -> Vec<UiEffect> {
-        let mut keys = vec![keys::SETTINGS.to_owned(), keys::SKIN.to_owned()];
+        let mut keys = vec![
+            keys::SETTINGS.to_owned(),
+            keys::TOUCH_CONTROLS.to_owned(),
+            keys::SKIN.to_owned(),
+        ];
         keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
         keys.extend((0..8).map(|i| format!("{}{i}", keys::MAP_PREFIX)));
         keys.into_iter()
@@ -461,9 +470,10 @@ impl UiModel {
                 Vec::new()
             }
         };
-        // Holds release on screen change, modal open, layout change, or when the pad is disabled.
+        // Holds release on screen change, modal open, layout change, Joystick mode, or when the pad is disabled.
         if self.screen != screen_before
             || self.layout != crate::LayoutMode::CompactTouch
+            || self.touch_controls != crate::TouchControlMode::Buttons
             || !matches!(self.screen, Screen::Match { .. })
             || !self.modals.is_empty()
             || !self.can_move()
@@ -834,6 +844,17 @@ impl UiModel {
             if let Some(s) = Settings::from_bytes(bytes) {
                 self.settings = s;
             }
+        } else if key == keys::TOUCH_CONTROLS {
+            match bytes {
+                b"buttons" => {
+                    self.touch_controls = crate::TouchControlMode::Buttons;
+                }
+                b"joystick" => {
+                    self.touch_controls = crate::TouchControlMode::Joystick;
+                    self.holds = 0;
+                }
+                _ => {}
+            }
         } else if key == keys::SKIN {
             if let Some(s) = SkinDoc::from_bytes(bytes) {
                 self.skin = s.clone();
@@ -882,6 +903,23 @@ impl UiModel {
             }
             "toggle.settings.film_grain" => s.film_grain = !s.film_grain,
             "toggle.settings.reduced_flash" => s.reduced_flash = !s.reduced_flash,
+            "btn.settings.touch_controls" => {
+                self.touch_controls = match self.touch_controls {
+                    crate::TouchControlMode::Joystick => crate::TouchControlMode::Buttons,
+                    crate::TouchControlMode::Buttons => crate::TouchControlMode::Joystick,
+                };
+                if self.touch_controls != crate::TouchControlMode::Buttons {
+                    self.holds = 0;
+                }
+                let bytes = match self.touch_controls {
+                    crate::TouchControlMode::Joystick => b"joystick".to_vec(),
+                    crate::TouchControlMode::Buttons => b"buttons".to_vec(),
+                };
+                return vec![UiEffect::Storage(crate::StorageOp::Save {
+                    key: keys::TOUCH_CONTROLS.into(),
+                    bytes,
+                })];
+            }
             "btn.settings.close" => {
                 self.close(Modal::Settings);
                 return vec![
@@ -1083,6 +1121,19 @@ impl UiModel {
         self.layout
     }
 
+    /// Current device-local touch movement mode (`Joystick` default, or classic `Buttons`).
+    pub fn touch_controls(&self) -> crate::TouchControlMode {
+        self.touch_controls
+    }
+
+    /// Sets the device-local touch movement mode (host-side load from `localStorage` or tests).
+    pub fn set_touch_controls(&mut self, mode: crate::TouchControlMode) {
+        self.touch_controls = mode;
+        if mode != crate::TouchControlMode::Buttons {
+            self.holds = 0;
+        }
+    }
+
     /// Releases every active `Role::Hold` touch control (e.g. on window blur).
     pub fn release_holds(&mut self) {
         self.holds = 0;
@@ -1222,8 +1273,21 @@ impl UiModel {
                     toggle("Reduced Flash", s.reduced_flash),
                 );
             }
-            // Controls: read-only key list in v1 (rebinding is backlog).
-            _ => {}
+            // Controls: touch movement mode on CompactTouch (keyboard rebinding UI is Keys-1).
+            _ => {
+                if self.layout == crate::LayoutMode::CompactTouch {
+                    let mode = self.touch_controls;
+                    v.put(
+                        ids::BTN_SETTINGS_TOUCH_CONTROLS,
+                        UiNode::new(Role::Toggle, "Touch Controls")
+                            .sel(mode == crate::TouchControlMode::Joystick)
+                            .val(match mode {
+                                crate::TouchControlMode::Joystick => "Joystick",
+                                crate::TouchControlMode::Buttons => "Buttons",
+                            }),
+                    );
+                }
+            }
         }
         v.put(ids::BTN_SETTINGS_CLOSE, UiNode::new(Role::Button, "Close"));
     }
@@ -1452,5 +1516,47 @@ mod tests {
             cat.tables.default_spellbook.ultimates
         );
         assert!(sim::validate_spellbook(&cat.tables, &model.custom_books()[0]).is_ok());
+    }
+
+    #[test]
+    fn touch_controls_defaults_to_joystick_and_toggles_buttons() {
+        let cat = Arc::new(Catalog::stub());
+        let mut model = UiModel::new(cat, 42);
+        model.set_layout(crate::LayoutMode::CompactTouch);
+        assert_eq!(model.touch_controls(), crate::TouchControlMode::Joystick);
+
+        // Open Settings -> Controls tab: toggle is visible and shows "Joystick".
+        model.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        model.update(UiAction::Click(ids::TAB_SETTINGS_CONTROLS.id()));
+        let snap = model.view();
+        let node = snap
+            .nodes
+            .get(&ids::BTN_SETTINGS_TOUCH_CONTROLS.id())
+            .expect("btn.settings.touch_controls visible in CompactTouch Controls tab");
+        assert_eq!(node.value.as_deref(), Some("Joystick"));
+        assert!(node.selected);
+
+        // Clicking toggles to Buttons and emits device-local StorageOp::Save.
+        let effs = model.update(UiAction::Click(ids::BTN_SETTINGS_TOUCH_CONTROLS.id()));
+        assert_eq!(model.touch_controls(), crate::TouchControlMode::Buttons);
+        assert!(effs.iter().any(|e| matches!(
+            e,
+            UiEffect::Storage(crate::StorageOp::Save { key, bytes })
+                if key == keys::TOUCH_CONTROLS && bytes == b"buttons"
+        )));
+        let snap = model.view();
+        let node = snap
+            .nodes
+            .get(&ids::BTN_SETTINGS_TOUCH_CONTROLS.id())
+            .unwrap();
+        assert_eq!(node.value.as_deref(), Some("Buttons"));
+        assert!(!node.selected);
+
+        // Loaded from storage restores Joystick cleanly.
+        model.update(UiAction::Loaded {
+            key: keys::TOUCH_CONTROLS.into(),
+            bytes: Some(b"joystick".to_vec()),
+        });
+        assert_eq!(model.touch_controls(), crate::TouchControlMode::Joystick);
     }
 }

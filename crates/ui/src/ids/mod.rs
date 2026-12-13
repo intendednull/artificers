@@ -313,6 +313,7 @@ mod tests {
             BTN_HUD_TOUCH_PASS,
             BTN_HUD_TOUCH_CANCEL_CAST,
             PANEL_MOBILE_EDITOR_GATE,
+            BTN_SETTINGS_TOUCH_CONTROLS,
         ] {
             assert_eq!(id.scope(), Scope::CompactTouch, "{}", id.0);
             assert!(id.scope().includes(LayoutMode::CompactTouch));
