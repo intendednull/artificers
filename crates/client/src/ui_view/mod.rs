@@ -10,6 +10,7 @@
 //! sync the entity tree to the snapshot → `PostUpdate` (after layout) measure rects into the
 //! core for `bounds`, hit-testing and the bridge.
 
+pub mod anvil;
 pub mod canvas;
 pub mod core;
 pub mod input;
@@ -49,6 +50,7 @@ impl Plugin for UiViewPlugin {
             .insert_resource(crate::juice::HudOwnsCallouts)
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
+            .init_resource::<crate::anvil::AnvilTextures>()
             .init_resource::<Synced>()
             .add_systems(Startup, (setup, joystick::setup, tooltip::setup))
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
@@ -267,6 +269,7 @@ fn sync(
     theme: Res<Theme>,
     mut synced: ResMut<Synced>,
     mut canvases: ResMut<CanvasImages>,
+    mut anvil_textures: ResMut<crate::anvil::AnvilTextures>,
     mut images: ResMut<Assets<Image>>,
     roots: Query<Entity, With<UiRoot>>,
     tags: Query<(&QaTag, &ComputedNode, &UiGlobalTransform)>,
@@ -291,7 +294,8 @@ fn sync(
         } else {
             synced.behind.as_ref()
         };
-        let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images);
+        let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images)
+            | anvil_textures.update(&c.shell.model, &snap, &mut images);
         let model = &c.shell.model;
         let hud = model.hud_facts();
         let my_turn = model.my_turn();
@@ -351,6 +355,7 @@ fn sync(
             open_select: c.open_select.as_ref(),
             ui_rects: &ui_rects,
             canvases: &canvases,
+            anvil_textures: &anvil_textures,
             options: &options,
             hud,
             max_hp,

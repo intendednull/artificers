@@ -99,6 +99,7 @@ pub struct BuildCtx<'a> {
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
     pub canvases: &'a CanvasImages,
+    pub anvil_textures: &'a crate::anvil::AnvilTextures,
     pub options: &'a dyn Fn(&QaId) -> Vec<(String, bool)>,
     pub hud: &'a ui::HudFacts,
     pub max_hp: u16,
@@ -227,7 +228,11 @@ pub fn structure_key(
             let _ = write!(k, "=rdy:{}", u8::from(n.value.as_deref() == Some("ready")));
         } else if id.as_str() == "btn.hud.touch.pass" {
             let _ = write!(k, "={}", n.label);
-        } else if id.as_str().starts_with("btn.controls.bind.") {
+        } else if id.as_str().starts_with("btn.controls.bind.")
+            || id.as_str().starts_with("palette.anvil.custom.")
+            || id.as_str() == "btn.anvil.undo"
+            || id.as_str() == "btn.anvil.redo"
+        {
             let _ = write!(k, "={:?}", n.value);
         }
     }
@@ -376,6 +381,14 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         "hud.banner.turn" | "hud.toast.callout" => display_case(&v),
         // The snapshot keeps the whole claim token for walkers; the screen shows `a1b2…9f0e`.
         s if s.starts_with("readout.lobby.llm_token.") => mask_token(&v),
+        // Bound long share codes visually so `modal.share_code` never overflows off-screen;
+        // snapshot and clipboard still carry the full code.
+        "readout.share.code" if v.chars().count() > 240 => {
+            let chars: Vec<char> = v.chars().collect();
+            let head: String = chars[..144].iter().collect();
+            let tail: String = chars[chars.len() - 32..].iter().collect();
+            format!("{head}…{tail} ({} chars)", chars.len())
+        }
         _ => v,
     }
 }
@@ -4667,7 +4680,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                             && items
                                 .iter()
                                 .any(|(_, id, _)| id.as_str() == "slider.settings.master");
-                        if name == "body" && is_controls_desktop {
+                        if name == "body" && modal.as_str() == "modal.anvil" {
+                            super::anvil::spawn_anvil_body(b, ctx, snap);
+                        } else if name == "body" && is_controls_desktop {
                             spawn_controls_body(b, ctx, snap);
                         } else if is_compact_audio {
                             for pair in items.chunks(2) {
@@ -5969,6 +5984,7 @@ fn is_code_node(s: &str) -> bool {
             | "input.p2p.invite_code"
             | "input.p2p.answer_code"
             | "input.wardrobe.hex"
+            | "input.anvil.hex"
     )
 }
 
