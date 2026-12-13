@@ -2377,6 +2377,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sim",
+ "xxhash-rust",
 ]
 
 [[package]]
