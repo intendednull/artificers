@@ -38,7 +38,7 @@ Specs: `docs/handoff/items-spec.md` (§0–§5), `docs/handoff/items1-codec.md`,
      - `anvil_modal_workflow_persists_looks_and_round_trips_spellbook_v3`
    - `crates/client/src/anvil.rs` unit test:
      - `rasterizer_maps_transparent_curated_and_custom_pixels`
-   - New Desktop UI walk suite `tests/ui/suite_h_anvil.json` covering 100% of Anvil QA IDs (visible + activated) for UI-2, plus 4-seed headless Desktop & Mobile random crawlers (UI-3/4/5).
+   - New Desktop UI walk suite `tests/ui/suite_k_anvil.json` covering 100% of Anvil QA IDs (visible + activated) for UI-2, plus 4-seed headless Desktop & Mobile random crawlers (UI-3/4/5).
 
 ## Verification
 

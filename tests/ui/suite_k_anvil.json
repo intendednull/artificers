@@ -1,5 +1,5 @@
 {
-  "name": "Suite H — 16×16 Anvil Item Painter & rbi1 Share Code",
+  "name": "Suite K — 16×16 Anvil Item Painter & rbi1 Share Code",
   "description": "Items-2: open 16×16 Anvil painter from Spellcraft, test Clear + too-transparent rejection, all 5 starter presets, built-in template select, 24 curated + 7 custom palette swatches + custom hex, Pencil/Eraser/Fill/Mirror X/Undo/Redo, rbi1 export + legacy/corrupt rejection + import round-trip, save persistence and cancel.",
   "steps": [
     {"do": "click", "id": "btn.title.spellcraft"},
