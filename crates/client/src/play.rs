@@ -3642,6 +3642,13 @@ mod tests {
         click(&mut c, "tab.craft.spell.6");
         click(&mut c, "tab.craft.spell.0");
         click(&mut c, "btn.craft.strip_apex");
+        // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes (worldforge_monolith,
+        // meteor_orb), so stripping leaves a trigger with no delivery; lead with a standard
+        // delivery so the demoted spell is valid (spark_bolt, timed_fuse, lobbed_bomb).
+        c.act(UiAction::Drag {
+            from: QaId::parse("card.craft.rune.spark_bolt").unwrap(),
+            to: QaId::parse("slot.craft.rune.0").unwrap(),
+        });
         click(&mut c, "btn.craft.save_back");
         assert_eq!(screen(&c), "screen.title");
 
