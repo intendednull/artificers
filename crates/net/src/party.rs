@@ -128,14 +128,17 @@ impl<T: Transport> PartyHost<T> {
         self.conns.clear();
     }
 
-    /// Adopts a new transport connection. Refuses (closing `transport` and returning `None`) once
-    /// [`MAX_UNWELCOMED_CONNS`] un-welcomed connections are already pending (H3). Wraps and
-    /// recycles unused [`ConnId`]s cleanly across `u16` wraparound (L4).
-    pub fn accept(&mut self, mut transport: T) -> Option<ConnId> {
+    /// Adopts a new transport connection. At [`MAX_UNWELCOMED_CONNS`] pending un-welcomed
+    /// connections, evicts and closes the **oldest** un-welcomed connection before accepting the
+    /// incoming one so squatters cannot hold all pending slots and block real members (H3/R1).
+    /// Wraps and recycles unused [`ConnId`]s cleanly across `u16` wraparound (L4).
+    pub fn accept(&mut self, transport: T) -> Option<ConnId> {
         let unwelcomed = self.conns.iter().filter(|c| !c.welcomed).count();
-        if unwelcomed >= MAX_UNWELCOMED_CONNS {
-            transport.close();
-            return None;
+        if unwelcomed >= MAX_UNWELCOMED_CONNS
+            && let Some(idx) = self.conns.iter().position(|c| !c.welcomed)
+        {
+            let mut oldest = self.conns.remove(idx);
+            oldest.t.close();
         }
         let id = self.next_unused_conn_id()?;
         self.conns.push(HostConn {
@@ -1138,23 +1141,28 @@ mod tests {
         let cfg = PartyConfig::from_secret(PartySecret([11u8; 16]));
         let mut host = PartyHost::<Loopback>::new(cfg, entropy_gen(1));
 
-        // H3: Accept 16 silent un-welcomed connections; the 17th is refused and closed!
+        // H3 + R1: Accept 16 silent un-welcomed connections; the 17th evicts/closes the OLDEST
+        // un-welcomed connection and is accepted so squatters cannot block real members!
         let mut clients = Vec::new();
         for _ in 0..MAX_UNWELCOMED_CONNS {
             let (c, s) = Loopback::pair();
             assert!(host.accept(s).is_some());
             clients.push(c);
         }
-        let (mut extra_c, extra_s) = Loopback::pair();
-        assert!(host.accept(extra_s).is_none());
-        // Extra client receives Closed immediately.
-        let mut closed = false;
-        while let Some(ev) = extra_c.poll() {
+        let (mut seventeenth_c, seventeenth_s) = Loopback::pair();
+        assert!(host.accept(seventeenth_s).is_some());
+        // Oldest un-welcomed client (clients[0]) receives Closed immediately; 17th stays open!
+        let mut oldest_closed = false;
+        while let Some(ev) = clients[0].poll() {
             if matches!(ev, TransportEvent::Closed(_)) {
-                closed = true;
+                oldest_closed = true;
             }
         }
-        assert!(closed);
+        assert!(oldest_closed);
+        assert!(!matches!(
+            seventeenth_c.poll(),
+            Some(TransportEvent::Closed(_))
+        ));
         assert_eq!(host.connections(), MAX_UNWELCOMED_CONNS);
 
         // Stamp accepted_at at t=100; at t=10_099 still open; at t=10_100 all 16 time out & close!

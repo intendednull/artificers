@@ -1308,20 +1308,28 @@ fn ping_only_ws_closes_at_hello_deadline_and_unwelcomed_cap_enforced() {
     // Give party_task one tick to accept all 16 sockets.
     std::thread::sleep(Duration::from_millis(120));
 
-    // 17th un-welcomed socket is closed immediately by PartyHost's MAX_UNWELCOMED_CONNS cap!
-    let mut seventeenth = WsNative::connect(&url);
-    let d17 = Instant::now() + Duration::from_secs(3);
-    let mut seventeenth_closed = false;
-    while Instant::now() < d17 {
-        if let Some(net::TransportEvent::Closed(_)) = seventeenth.poll() {
-            seventeenth_closed = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(
-        seventeenth_closed,
-        "17th simultaneous un-welcomed socket was not refused/closed"
+    // R1: A 17th incoming connection (a real member joining!) evicts the oldest un-welcomed socket
+    // and succeeds cleanly so squatters cannot lock out real members!
+    let t0 = Instant::now();
+    let mut real_member = ws_session(
+        relay_cap.addr,
+        "/ws/party?party=",
+        PartySessionConfig::new(cap_code, "RealMember"),
+    );
+    let mut evicted_count = 0usize;
+    pump_until(
+        &mut [&mut real_member],
+        t0,
+        5,
+        "17th real member evicts oldest un-welcomed socket and connects",
+        |s| {
+            for ws in &mut idle {
+                if let Some(net::TransportEvent::Closed(_)) = ws.poll() {
+                    evicted_count += 1;
+                }
+            }
+            s[0].state() == &PartySessionState::Connected && evicted_count >= 1
+        },
     );
     drop(idle);
 }
