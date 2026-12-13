@@ -596,13 +596,18 @@ if (mobile) {
   const v = await synced();
   if (v.safe_area) reportedSafeArea = v.safe_area;
 }
-// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #brimstroke-kb-bar).
-if (!mobile) {
-  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
-  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
-}
 let failed = 0;
 const results = [];
+const SUPPRESSED_AUDIO_BEDS = new Set([
+  'rain',
+  'cellar_wind',
+  'drone_menu',
+  'match_pulse',
+  'sd_bed',
+  'chord_swell',
+  'sting_victory',
+  'sting_defeat',
+]);
 const musicObs = {
   title: null,
   lobby: null,
@@ -615,15 +620,67 @@ const musicObs = {
   decoded: 0,
   track: null,
   fallback: null,
+  bootResumeAttempted: false,
+  bootDecoded: 0,
+  bootPreloadedSlot: null,
+  bootPreloadedTrack: null,
+  bootCtx: null,
+  immediateStarts: 0,
+  suppressedViolations: new Set(),
+  creditsRendered: false,
+  creditsBounds: null,
 };
+// Before ANY user gesture: verify AudioContext.resume() was attempted at boot and the first
+// menu track preloads + decodes without waiting for a click/tap (Audio-Polish).
+{
+  const t0 = Date.now();
+  while (Date.now() - t0 < 5000) {
+    const raw = await evaluate(`window.__brimstroke_audio?.snapshot?.()`).catch(() => null);
+    if (raw) {
+      const a = JSON.parse(raw);
+      musicObs.bootResumeAttempted = !!a.resumeAttempted;
+      musicObs.bootDecoded = Math.max(musicObs.bootDecoded, a.musicDecoded ?? 0);
+      musicObs.bootPreloadedSlot = a.preloadedSlot ?? musicObs.bootPreloadedSlot;
+      musicObs.bootPreloadedTrack = a.preloadedTrack ?? musicObs.bootPreloadedTrack;
+      musicObs.bootCtx = a.ctx ?? musicObs.bootCtx;
+      musicObs.manifest = a.musicManifest ?? musicObs.manifest;
+      musicObs.fallback = a.musicFallback ?? musicObs.fallback;
+      for (const p of a.suppressedActive ?? []) musicObs.suppressedViolations.add(`boot:${p}`);
+      if ((a.suppressedStarted ?? 0) > 0) musicObs.suppressedViolations.add(`boot:started=${a.suppressedStarted}`);
+      if (a.musicManifest === 'ready' && (a.musicDecoded ?? 0) >= 1) break;
+      if (a.musicManifest === 'failed') break;
+    }
+    await sleep(50);
+  }
+}
+// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #brimstroke-kb-bar).
+if (!mobile) {
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
+}
 async function sampleAudio(snap, isReal) {
+  const cred = snap.nodes['readout.settings.credits'];
+  if (cred && (cred.value ?? '').includes('ACE Music (acemusic.ai)') && cred.bounds && cred.bounds.w > 0 && cred.bounds.h > 0) {
+    musicObs.creditsRendered = true;
+    musicObs.creditsBounds = cred.bounds;
+  }
   const raw = await evaluate(`window.__brimstroke_audio?.snapshot?.()`).catch(() => null);
   if (!raw) return;
   const a = JSON.parse(raw);
   musicObs.manifest = a.musicManifest ?? musicObs.manifest;
   musicObs.decoded = Math.max(musicObs.decoded, a.musicDecoded ?? 0);
+  musicObs.immediateStarts = Math.max(musicObs.immediateStarts, a.immediateStarts ?? 0);
   if (a.musicTrack) musicObs.track = a.musicTrack;
   musicObs.fallback = a.musicFallback ?? musicObs.fallback;
+  if (!a.musicFallback) {
+    for (const p of a.suppressedActive ?? []) musicObs.suppressedViolations.add(`active:${p}`);
+    for (const p of a.live ?? []) {
+      if (SUPPRESSED_AUDIO_BEDS.has(p)) musicObs.suppressedViolations.add(`live:${p}`);
+    }
+    if ((a.suppressedStarted ?? 0) > 0) {
+      musicObs.suppressedViolations.add(`started=${a.suppressedStarted}`);
+    }
+  }
   const hasPost = snap.open_modals.includes('modal.post_match');
   if (snap.active_screen === 'screen.title' && snap.open_modals.length === 0) {
     musicObs.title = a.musicSlot;
@@ -639,7 +696,7 @@ async function sampleAudio(snap, isReal) {
     musicObs.match = a.musicSlot;
   }
 }
-// Wait briefly after the first gesture for manifest + first track decode when running desktop walk.
+// Wait briefly after the first gesture for immediate menu playback when running desktop walk.
 if (!mobile) {
   const t0 = Date.now();
   while (Date.now() - t0 < 5000) {
@@ -689,32 +746,54 @@ for (const f of files) {
   } else console.log(`pass ${suite.name} (${suite.steps.length} steps, ${secs}s)`);
   results.push({ suite: tag, pass: !failure, failure });
 }
-if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
+const checkAudioPolish =
+  files.some((f) => ['suite_a_title_settings.json', 'suite_f_real_match.json', 'suite_g_phone_play.json'].includes(basename(f)));
+if (checkAudioPolish) {
   const errs = [];
   if (musicObs.manifest !== 'ready') errs.push(`manifest=${musicObs.manifest} (want ready)`);
-  if (musicObs.decoded < 1 || !musicObs.track) errs.push(`decoded=${musicObs.decoded} track=${musicObs.track} (want >=1 decoded track)`);
+  if (!musicObs.bootResumeAttempted) errs.push(`bootResumeAttempted=false (want true at startup)`);
+  if (musicObs.bootDecoded < 1) errs.push(`bootDecoded=${musicObs.bootDecoded} (want >=1 menu track pre-decoded before first gesture)`);
+  if (musicObs.decoded < 1 || !musicObs.track) errs.push(`decoded=${musicObs.decoded} track=${musicObs.track} (want >=1 decoded track playing)`);
+  if (musicObs.immediateStarts < 1) errs.push(`immediateStarts=${musicObs.immediateStarts} (want >=1 zero-fade immediate start)`);
   if (musicObs.fallback) errs.push(`fallback=${musicObs.fallback} (want false)`);
-  if (musicObs.title !== 'menu') errs.push(`title slot=${musicObs.title} (want menu)`);
-  if (musicObs.lobby !== 'menu') errs.push(`lobby slot=${musicObs.lobby} (want menu)`);
-  if (files.some((f) => /suite_[bcde]_/.test(basename(f))) && musicObs.crafting !== 'crafting') {
-    errs.push(`crafting slot=${musicObs.crafting} (want crafting)`);
+  if (musicObs.suppressedViolations.size > 0) {
+    errs.push(`suppressed ambience/score beds played: ${[...musicObs.suppressedViolations].join(', ')}`);
   }
-  if (musicObs.match !== 'match') errs.push(`match slot=${musicObs.match} (want match)`);
-  if (musicObs.postMatch !== 'victory' && musicObs.postMatch !== 'defeat') {
-    errs.push(`post_match slot=${musicObs.postMatch} (want victory or defeat)`);
+  if (files.some((f) => ['suite_a_title_settings.json', 'suite_g_phone_play.json'].includes(basename(f))) && !musicObs.creditsRendered) {
+    errs.push('readout.settings.credits missing or zero-sized in modal.settings');
+  }
+  if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
+    if (musicObs.title !== 'menu') errs.push(`title slot=${musicObs.title} (want menu)`);
+    if (musicObs.lobby !== 'menu') errs.push(`lobby slot=${musicObs.lobby} (want menu)`);
+    if (files.some((f) => /suite_[bcde]_/.test(basename(f))) && musicObs.crafting !== 'crafting') {
+      errs.push(`crafting slot=${musicObs.crafting} (want crafting)`);
+    }
+    if (musicObs.match !== 'match') errs.push(`match slot=${musicObs.match} (want match)`);
+    if (musicObs.postMatch !== 'victory' && musicObs.postMatch !== 'defeat') {
+      errs.push(`post_match slot=${musicObs.postMatch} (want victory or defeat)`);
+    }
   }
   if (errs.length > 0) {
     failed++;
-    console.log(`FAIL Music-1 streamed soundtrack: ${errs.join('; ')}`);
+    console.log(`FAIL Music-1 / Audio-Polish soundtrack: ${errs.join('; ')}`);
   } else {
     console.log(
-      `pass Music-1 streamed soundtrack (manifest=${musicObs.manifest}, decoded=${musicObs.decoded}, ` +
+      `pass Music-1 / Audio-Polish soundtrack (manifest=${musicObs.manifest}, bootResume=${musicObs.bootResumeAttempted}, ` +
+      `bootDecoded=${musicObs.bootDecoded}, decoded=${musicObs.decoded}, immediateStarts=${musicObs.immediateStarts}, ` +
+      `suppressedBeds=0, credits=${musicObs.creditsRendered ? `${musicObs.creditsBounds.w}x${musicObs.creditsBounds.h}` : 'n/a'}, ` +
       `slots=title:${musicObs.title} -> lobby:${musicObs.lobby}` +
-      `${musicObs.crafting ? ` -> crafting:${musicObs.crafting}` : ''} -> match:${musicObs.match} -> post_match:${musicObs.postMatch}, ` +
+      `${musicObs.crafting ? ` -> crafting:${musicObs.crafting}` : ''}` +
+      `${musicObs.match ? ` -> match:${musicObs.match}` : ''}` +
+      `${musicObs.postMatch ? ` -> post_match:${musicObs.postMatch}` : ''}, ` +
       `lastTrack=${musicObs.track})`,
     );
   }
-  results.push({ suite: 'music_soundtrack', pass: errs.length === 0, failure: errs.length ? errs.join('; ') : null, musicObs });
+  results.push({
+    suite: 'music_soundtrack',
+    pass: errs.length === 0,
+    failure: errs.length ? errs.join('; ') : null,
+    musicObs: { ...musicObs, suppressedViolations: [...musicObs.suppressedViolations] },
+  });
 }
 const cov = await ui('coverage');
 if (mobile) {
