@@ -1,13 +1,14 @@
 // Browser Party-2 runtime bridge (hub-spec §4, Fable security requirements):
-// - Early & dynamic URL invite extraction (`?party=<code>&secret=<hex>`, `#p=<code>`) with
-//   immediate `history.replaceState` scrubbing so secrets never linger in URL/history/screenshots.
+// - Early & dynamic URL invite extraction (`#p=<code>`, `?party=<code>`) with immediate
+//   `history.replaceState` scrubbing (absolute same-origin `url.href`), defensively stripping any
+//   stray `secret` parameter without ever accepting it from links.
 // - Device-local `sessionStorage` (`runebreak.party.v1`) persistence (tab-scoped; survives reloads,
 //   never persists across days, never logs tokens or secrets).
 // - `POST /api/parties` fetch with 8 s AbortController timeout (never logs response body).
-// - Mandatory 5-minute hidden-tab idle disconnect driven by `visibilitychange` + wall-clock
-//   `Date.now()` + inline Blob Web Worker heartbeat (with `setInterval` fallback) so hidden tabs
-//   reliably disconnect even when browsers pause `requestAnimationFrame` / Bevy `Update`, and
-//   silently auto-rejoin on visibility return.
+// - Mandatory 5-minute hidden-tab idle disconnect driven by `visibilitychange` + `pageshow`
+//   (bfcache) + wall-clock `Date.now()` + inline Blob Web Worker heartbeat (with `setInterval`
+//   fallback) so hidden tabs reliably disconnect even when browsers pause `requestAnimationFrame`
+//   / Bevy `Update`, and silently auto-rejoin on visibility return.
 
 const STORAGE_KEY = 'runebreak.party.v1';
 const MAX_IDLE_MS = 5 * 60 * 1000; // 5 minutes (hard ceiling; never extendable)
@@ -165,6 +166,17 @@ export function party_init(onHidden, onVisible, onTimerTick, onPageHide) {
       if (onPageHideFn) onPageHideFn(Date.now());
     } catch {}
   });
+
+  window.addEventListener('pageshow', (e) => {
+    if (e && e.persisted) {
+      dbg.visibility = document.visibilityState;
+      dbg.hidden_since_ms = null;
+      stopHiddenHeartbeat();
+      try {
+        if (onVisibleFn) onVisibleFn(Date.now());
+      } catch {}
+    }
+  });
 }
 
 export function party_set_worker_active(active) {
@@ -207,6 +219,8 @@ export function party_origin() {
 }
 
 // Consumes any staged invite from `web/index.html` or reads & immediately scrubs the current URL.
+// Invite links carry `#p=<code>` (or `?party=<code>`) only (hub-spec §4.3); any stray `secret`
+// query/fragment parameter is defensively scrubbed from the URL bar and never accepted.
 export function party_take_url_invite() {
   try {
     if (typeof window.__runebreak_take_party_invite === 'function') {
@@ -217,7 +231,6 @@ export function party_take_url_invite() {
     const sp = url.searchParams;
     const hp = new URLSearchParams((url.hash || '').replace(/^#/, ''));
     const code = sp.get('party') || sp.get('p') || hp.get('party') || hp.get('p') || '';
-    const secret = sp.get('secret') || hp.get('secret') || '';
     let touched = false;
     for (const k of ['party', 'p', 'secret']) {
       if (sp.has(k)) {
@@ -232,14 +245,12 @@ export function party_take_url_invite() {
     if (touched && window.history && typeof window.history.replaceState === 'function') {
       const nextSearch = sp.toString();
       const nextHash = hp.toString();
-      const clean =
-        url.pathname +
-        (nextSearch ? `?${nextSearch}` : '') +
-        (nextHash ? `#${nextHash}` : '');
-      window.history.replaceState(null, '', clean);
+      url.search = nextSearch ? `?${nextSearch}` : '';
+      url.hash = nextHash ? `#${nextHash}` : '';
+      window.history.replaceState(null, '', url.href);
     }
     if (!code) return '';
-    return JSON.stringify({ party: code, secret });
+    return JSON.stringify({ party: code });
   } catch {
     return '';
   }

@@ -2,8 +2,9 @@
 //!
 //! - Drives [`net::PartySession`] on a second WebSocket (`/ws/party?party=<code>`) via
 //!   `POST /api/parties`, independent of room/match WebSockets.
-//! - Parses and immediately scrubs party invite links (`?party=<code>&secret=<hex>`, `?party=<code>`,
-//!   `#p=<code>`) via `history.replaceState` so secrets never linger in browser history or screenshots.
+//! - Parses and immediately scrubs party invite links (`#p=<code>`, `?party=<code>`) via
+//!   `history.replaceState` using an absolute same-origin URL, defensively stripping any stray
+//!   `secret` parameter without ever accepting it from a link.
 //! - Persists reconnect credentials (`{code, token, secret, origin, saved_at_ms}`) in tab-scoped
 //!   `sessionStorage` (`runebreak.party.v1`) with origin check, constant-time `verify_party_secret`,
 //!   and 12-hour TTL; cleared on explicit Leave, Kick, or fatal auth refusal. Never logs tokens or
@@ -117,25 +118,18 @@ pub fn parse_party_record(raw: &str, expected_origin: &str, now_ms: u64) -> Part
     })
 }
 
-/// Parses the JSON returned by `party_take_url_invite()` (`{"party":"...","secret":"..."}`).
-/// Verifies `secret` against `code` in constant time; drops mismatched secrets cleanly.
+/// Parses the JSON returned by `party_take_url_invite()` (`{"party":"..."}`).
+/// Invite links never carry or grant `PartySecret` (`hub-spec.md` §4.3); any stray `secret`
+/// field is ignored.
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
-pub fn parse_boot_invite_json(raw: &str) -> Option<(PartyCode, Option<PartySecret>)> {
+pub fn parse_boot_invite_json(raw: &str) -> Option<PartyCode> {
     if raw.is_empty() {
         return None;
     }
     let v: Value = serde_json::from_str(raw).ok()?;
-    let code = v
-        .get("party")
+    v.get("party")
         .and_then(Value::as_str)
-        .and_then(normalize_party_code)?;
-    let secret = v
-        .get("secret")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .and_then(PartySecret::from_hex)
-        .filter(|sec| verify_party_secret(&code, sec));
-    Some((code, secret))
+        .and_then(normalize_party_code)
 }
 
 /// Parses `POST /api/parties` `201` body (`{"party":"<13-char>","secret":"<32-hex>"}`), verifying
@@ -436,14 +430,16 @@ impl PartyRuntime {
     fn send_op(&mut self, op: &PartyOp, raw_now: u64) {
         match op {
             PartyOp::Create { name } => self.start_create(name.clone()),
-            PartyOp::Join { code, name, secret } => {
-                // If we already hold stored sessionStorage creds for this exact code, reuse the
-                // token & secret so clicking/pasting our own invite link reclaims our slot cleanly.
+            PartyOp::Join {
+                code,
+                name,
+                secret: _,
+            } => {
+                // Invite links/inputs never supply a PartySecret (hub-spec §4.3). Only reuse our
+                // own device-local sessionStorage creds if we already belonged to this exact code.
                 let (tok, sec) = match web::storage_load(raw_now) {
-                    Some(creds) if creds.code == *code => {
-                        (Some(creds.token), secret.clone().or(Some(creds.secret)))
-                    }
-                    _ => (None, secret.clone()),
+                    Some(creds) if creds.code == *code => (Some(creds.token), Some(creds.secret)),
+                    _ => (None, None),
                 };
                 self.start_session(code.clone(), name.clone(), tok, sec, raw_now);
             }
@@ -639,6 +635,11 @@ impl PartyRuntime {
                                 "Lost connection to party relay".into(),
                             ));
                         }
+                        PartyFailure::ReplacedByAnotherTab => {
+                            self.push_event(PartyUiEvent::Failed(
+                                "Party is open in another tab".into(),
+                            ));
+                        }
                     }
                 }
                 PartyEvent::ActivityResolved { .. } | PartyEvent::Draining => {}
@@ -723,8 +724,9 @@ impl PartyService for ClientParty {
 }
 
 /// Called once at browser startup (after `UiViewPlugin` creates `Core`):
-/// 1. Consumes any `?party=<code>&secret=<hex>` or `#p=<code>` URL invite (already scrubbed from
-///    the URL bar via `history.replaceState`) and auto-joins that party.
+/// 1. Consumes any `#p=<code>` (or `?party=<code>`) URL invite (already scrubbed from the URL bar
+///    via `history.replaceState`; any stray `secret` param is scrubbed and never accepted) and
+///    auto-joins that party.
 /// 2. Otherwise checks `sessionStorage` (`runebreak.party.v1`) and silently auto-rejoins with the
 ///    persisted `(code, token, secret)`.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -736,10 +738,10 @@ pub fn boot_auto_join(default_name: &str) {
         "Artificer".to_owned()
     };
 
-    if let Some((code, secret)) = web::take_url_invite() {
+    if let Some(code) = web::take_url_invite() {
         let (tok, sec) = match web::storage_load(now) {
-            Some(creds) if creds.code == code => (Some(creds.token), secret.or(Some(creds.secret))),
-            _ => (None, secret),
+            Some(creds) if creds.code == code => (Some(creds.token), Some(creds.secret)),
+            _ => (None, None),
         };
         PARTY.with(|p| p.borrow_mut().start_session(code, name, tok, sec, now));
         return;
@@ -798,7 +800,7 @@ fn pump_party_into_ui(
     }
     if !boot.done {
         boot.frames = boot.frames.saturating_add(1);
-        if boot.frames >= 2 {
+        if boot.frames >= 5 {
             boot.done = true;
             #[cfg(target_arch = "wasm32")]
             {
@@ -844,7 +846,7 @@ fn pump_party_into_ui(
 #[cfg(target_arch = "wasm32")]
 mod web {
     use net::{DEFAULT_HIDDEN_IDLE_MS, PartyCredentials};
-    use proto::{PartyCode, PartySecret};
+    use proto::PartyCode;
     use wasm_bindgen::prelude::*;
 
     use super::{
@@ -940,7 +942,7 @@ mod web {
         party_origin()
     }
 
-    pub fn take_url_invite() -> Option<(PartyCode, Option<PartySecret>)> {
+    pub fn take_url_invite() -> Option<PartyCode> {
         parse_boot_invite_json(&party_take_url_invite())
     }
 
@@ -1003,7 +1005,7 @@ mod web {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use net::PartyCredentials;
-    use proto::{PartyCode, PartySecret};
+    use proto::PartyCode;
 
     pub fn init() {}
 
@@ -1014,7 +1016,7 @@ mod web {
     }
 
     #[allow(dead_code)]
-    pub fn take_url_invite() -> Option<(PartyCode, Option<PartySecret>)> {
+    pub fn take_url_invite() -> Option<PartyCode> {
         None
     }
 
@@ -1106,27 +1108,14 @@ mod tests {
     }
 
     #[test]
-    fn boot_invite_json_parses_and_verifies_secret() {
+    fn boot_invite_json_parses_code_and_ignores_secret() {
         let secret = PartySecret([0x77; 16]);
         let code = derive_party_code(&secret);
-        let ok_json = json!({ "party": code.0, "secret": secret.to_hex() }).to_string();
-        assert_eq!(
-            parse_boot_invite_json(&ok_json),
-            Some((code.clone(), Some(secret)))
-        );
+        let with_sec = json!({ "party": code.0, "secret": secret.to_hex() }).to_string();
+        assert_eq!(parse_boot_invite_json(&with_sec), Some(code.clone()));
 
-        let wrong_sec = json!({
-            "party": code.0,
-            "secret": PartySecret([0x88; 16]).to_hex()
-        })
-        .to_string();
-        assert_eq!(
-            parse_boot_invite_json(&wrong_sec),
-            Some((code.clone(), None))
-        );
-
-        let code_only = json!({ "party": code.0.to_lowercase(), "secret": "" }).to_string();
-        assert_eq!(parse_boot_invite_json(&code_only), Some((code, None)));
+        let code_only = json!({ "party": code.0.to_lowercase() }).to_string();
+        assert_eq!(parse_boot_invite_json(&code_only), Some(code));
 
         assert_eq!(parse_boot_invite_json(r#"{"party":"SHORT"}"#), None);
         assert_eq!(parse_boot_invite_json(""), None);

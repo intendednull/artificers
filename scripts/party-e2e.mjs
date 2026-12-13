@@ -5,9 +5,10 @@
 //  1. Seat 1 creates a party (`POST /api/parties` + `/ws/party?party=...`), verifies
 //     `sessionStorage['runebreak.party.v1']` credentials persisted (and NEVER logged to console).
 //  2. Seat 1 copies invite link (`#p=<13-char-code>`, no secret leaked in share link!).
-//  3. Seat 2 navigates to `?party=<13-char-code>&secret=<32-hex>&party_idle_ms=1500` -> verifies
-//     `history.replaceState` IMMEDIATELY strips `party` & `secret` from `window.location` before
-//     screenshots, and Seat 2 auto-joins Seat 1's party!
+//  3. Seat 2 navigates to `?party_idle_ms=1500&secret=<stray-hex>#p=<13-char-code>` -> verifies
+//     `history.replaceState` IMMEDIATELY strips `#p=` & any stray `secret` from `window.location`
+//     before screenshots (defensive scrub, never accepting secrets from links), and Seat 2
+//     auto-joins Seat 1's party via `#p=<code>`!
 //  4. Presence sync: Seat 2 enters Spellcraft -> Seat 1 sees `Crafting`; returns -> `In Hub`.
 //  5. Mandatory hidden-tab idle disconnect (Fable security requirement): Seat 2 dispatches
 //     `visibilitychange -> hidden` while rAF is paused/hidden -> Web Worker heartbeat fires at
@@ -154,7 +155,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await seat1.shot('02-party-panel-invite');
 
     // Read Seat 1's stored credentials from sessionStorage strictly inside the test harness to
-    // construct a `?party=<code>&secret=<hex>` invite URL for Seat 2 AND assert zero leakage later.
+    // verify storage hygiene AND assert zero leakage into URL/console/telemetry later.
     const stored1 = await seat1.eval(`(() => {
       const raw = window.sessionStorage.getItem('runebreak.party.v1');
       if (!raw) return null;
@@ -174,20 +175,27 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await seat1.click('btn.party.close');
     await until(seat1, 'seat1 banner visible', 5, (s) => s.open_modals.length === 0 && s.nodes['badge.party.code']?.value === partyCode);
 
-    // 2. Seat 2 navigates to `?party=<code>&secret=<hex>&party_idle_ms=1500`!
-    const inviteUrl = `${pageUrl}?party=${partyCode}&secret=${secretHex}&party_idle_ms=1500`;
+    // 2. Seat 2 navigates via `#p=<code>` (hub-spec §4.3) with a stray `?secret=` to verify
+    // defensive URL scrubbing strips `secret` and `#p=` without consuming `secret`!
+    const straySecret = 'deadbeefdeadbeefdeadbeefdeadbeef';
+    const inviteUrl = `${pageUrl}?party_idle_ms=1500&secret=${straySecret}#p=${partyCode}`;
     const seat2 = await openPage('seat2', inviteUrl, false);
-    log('seat2 loaded via ?party=&secret= invite link');
+    log('seat2 loaded via #p=<code> invite link (with stray ?secret= for defensive scrub check)');
 
-    // Verify URL-bar secret scrubbing via history.replaceState!
+    // Verify URL-bar scrubbing via history.replaceState (both `#p=` and stray `secret`)!
     const loc2 = await seat2.eval('({ href: window.location.href, search: window.location.search, hash: window.location.hash })');
-    if (loc2.href.includes(secretHex) || loc2.search.includes('secret') || loc2.search.includes('party=')) {
+    if (
+      loc2.href.includes(straySecret) ||
+      loc2.search.includes('secret') ||
+      loc2.search.includes('party=') ||
+      loc2.hash.includes('p=')
+    ) {
       throw new Error(`SECURITY FAILURE: party invite/secret lingered in URL bar: ${loc2.href}`);
     }
     if (!loc2.search.includes('party_idle_ms=1500')) {
       throw new Error(`URL scrubber dropped unrelated query param: ${loc2.search}`);
     }
-    log(`seat2: URL secret scrubbed cleanly via history.replaceState (${loc2.search})`);
+    log(`seat2: URL invite & stray secret scrubbed cleanly via history.replaceState (${loc2.search})`);
 
     // Wait for Seat 2 to auto-join and BOTH seats to see 2/8 members!
     await until(seat2, 'seat2 auto-joined party', 15, (s) => s.nodes['badge.party.code']?.value === partyCode);

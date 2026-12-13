@@ -8,16 +8,15 @@
     <meta name="theme-color" content="#121114" />
     <title>Runebreak</title>
     <script>
-      // Early Party-2 invite scrubber: read `?party=<code>&secret=<hex>` or `#p=<code>` before
-      // WASM loads and strip sensitive params from the URL bar immediately via history.replaceState
-      // so secrets never linger in browser history, Referer headers, or early screenshots.
+      // Early Party-2 invite scrubber: read `#p=<code>` (or `?party=<code>`) before WASM loads
+      // and strip invite params (plus any stray `secret` param defensively, never accepting it)
+      // from the URL bar immediately via history.replaceState with an absolute same-origin URL.
       (function () {
         try {
           var url = new URL(window.location.href);
           var sp = url.searchParams;
           var hp = new URLSearchParams((url.hash || '').replace(/^#/, ''));
           var code = sp.get('party') || sp.get('p') || hp.get('party') || hp.get('p') || '';
-          var secret = sp.get('secret') || hp.get('secret') || '';
           var touched = false;
           for (var k of ['party', 'p', 'secret']) {
             if (sp.has(k)) { sp.delete(k); touched = true; }
@@ -26,12 +25,13 @@
           if (touched && window.history && typeof window.history.replaceState === 'function') {
             var nextSearch = sp.toString();
             var nextHash = hp.toString();
-            var clean = url.pathname + (nextSearch ? '?' + nextSearch : '') + (nextHash ? '#' + nextHash : '');
-            window.history.replaceState(null, '', clean);
+            url.search = nextSearch ? '?' + nextSearch : '';
+            url.hash = nextHash ? '#' + nextHash : '';
+            window.history.replaceState(null, '', url.href);
           }
           if (code) {
             // One-shot closure: deleted from JS heap the instant WASM consumes it; never logged.
-            var staged = { party: code, secret: secret };
+            var staged = { party: code };
             window.__runebreak_take_party_invite = function () {
               var out = staged;
               staged = null;

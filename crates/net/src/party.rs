@@ -31,9 +31,9 @@ pub const UNWELCOMED_TIMEOUT_MS: u64 = 10_000;
 /// Default hidden-tab idle duration before dropping the party socket (5 minutes; hub-spec §4.2).
 pub const DEFAULT_HIDDEN_IDLE_MS: u64 = 5 * 60 * 1_000;
 /// Initial join retry budget before the first `Welcome`.
-const INITIAL_JOIN_GIVE_UP_MS: u64 = 4_000;
+const INITIAL_JOIN_GIVE_UP_MS: u64 = 10_000;
 /// Per-attempt handshake timeout before the first `Welcome`.
-const INITIAL_CONNECT_DEAD_MS: u64 = 4_000;
+const INITIAL_CONNECT_DEAD_MS: u64 = 8_000;
 
 // ---------------------------------------------------------------------------------------------
 // PartyHost (server / relay / loopback test host)
@@ -329,12 +329,22 @@ impl PartySessionConfig {
     }
 }
 
+/// Minimum duration (ms) a connection must stay welcomed before reconnect backoff and rapid-drop
+/// counters reset (prevents duplicate-tab `reclaim_member` reconnect storms).
+const STABLE_WELCOME_MS: u64 = 3_000;
+/// Number of rapid post-welcome drops (`< STABLE_WELCOME_MS`, non-draining) before treating the
+/// session as superseded by another tab and stopping auto-reconnect.
+const MAX_RAPID_WELCOME_DROPS: u8 = 3;
+
 /// Why a [`PartySession`] stopped permanently.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PartyFailure {
     /// Refused by the party or relay (`VersionMismatch`, `PartyNotFound`, `PartyFull`,
     /// `PartyClosed`, `BadToken`, `BadRevivalProof`).
     Refused(PartyErrorCode),
+    /// Repeatedly closed immediately after `Welcome` (duplicate tab presenting the same
+    /// `MemberToken`); stops reconnecting so tabs never fight in a storm.
+    ReplacedByAnotherTab,
     /// Could not reconnect within `give_up_ms`.
     GaveUp,
 }
@@ -404,6 +414,8 @@ pub struct PartySession<T> {
     hello_sent: bool,
     send_failed: bool,
     welcomed: bool,
+    welcomed_at: Option<u64>,
+    rapid_welcome_drops: u8,
     ever_welcomed: bool,
     draining: bool,
     connected_at: u64,
@@ -445,6 +457,8 @@ impl<T: Transport> PartySession<T> {
             hello_sent: false,
             send_failed: false,
             welcomed: false,
+            welcomed_at: None,
+            rapid_welcome_drops: 0,
             ever_welcomed: false,
             draining: false,
             connected_at: 0,
@@ -580,6 +594,8 @@ impl<T: Transport> PartySession<T> {
             t.close();
         }
         self.welcomed = false;
+        self.welcomed_at = None;
+        self.rapid_welcome_drops = 0;
         self.hello_sent = false;
         self.hidden_since = None;
         self.token = None;
@@ -614,6 +630,7 @@ impl<T: Transport> PartySession<T> {
         match self.state {
             PartySessionState::IdleHidden => {
                 self.attempts = 0;
+                self.rapid_welcome_drops = 0;
                 self.lost_at = Some(now);
                 self.retry_at = now;
                 self.state = PartySessionState::Reconnecting;
@@ -665,6 +682,7 @@ impl<T: Transport> PartySession<T> {
                 t.close();
             }
             self.welcomed = false;
+            self.welcomed_at = None;
             self.hello_sent = false;
             self.send_failed = false;
             self.lost_at = None;
@@ -706,6 +724,15 @@ impl<T: Transport> PartySession<T> {
             self.drop_transport(now);
         }
         if self.t.is_some() {
+            if self.welcomed
+                && self
+                    .welcomed_at
+                    .is_some_and(|at| now.saturating_sub(at) >= STABLE_WELCOME_MS)
+            {
+                self.attempts = 0;
+                self.lost_at = None;
+                self.rapid_welcome_drops = 0;
+            }
             let since = if self.welcomed {
                 self.last_heard
             } else {
@@ -770,6 +797,7 @@ impl<T: Transport> PartySession<T> {
         self.hello_sent = false;
         self.send_failed = false;
         self.welcomed = false;
+        self.welcomed_at = None;
         self.connected_at = now;
         self.last_heard = now;
         self.last_sent = now;
@@ -816,10 +844,9 @@ impl<T: Transport> PartySession<T> {
                 self.code = state.code.clone();
                 self.party = Some(state.clone());
                 self.welcomed = true;
+                self.welcomed_at = Some(now);
                 self.ever_welcomed = true;
                 self.draining = false;
-                self.lost_at = None;
-                self.attempts = 0;
                 self.state = PartySessionState::Connected;
                 if code_changed {
                     self.events.push(PartyEvent::CodeRotated {
@@ -860,6 +887,8 @@ impl<T: Transport> PartySession<T> {
                     t.close();
                 }
                 self.welcomed = false;
+                self.welcomed_at = None;
+                self.rapid_welcome_drops = 0;
                 self.hello_sent = false;
                 self.token = None;
                 self.secret = None;
@@ -892,13 +921,26 @@ impl<T: Transport> PartySession<T> {
     }
 
     fn lost(&mut self, now: u64) {
+        let short_lived_welcome = self.welcomed
+            && !self.draining
+            && self
+                .welcomed_at
+                .is_some_and(|at| now.saturating_sub(at) < STABLE_WELCOME_MS);
         self.welcomed = false;
+        self.welcomed_at = None;
         self.hello_sent = false;
+        self.draining = false;
         if self.is_final() || self.state == PartySessionState::IdleHidden {
             return;
         }
         if let Some(code) = self.fatal {
             return self.fail(PartyFailure::Refused(code));
+        }
+        if short_lived_welcome {
+            self.rapid_welcome_drops = self.rapid_welcome_drops.saturating_add(1);
+            if self.rapid_welcome_drops >= MAX_RAPID_WELCOME_DROPS {
+                return self.fail(PartyFailure::ReplacedByAnotherTab);
+            }
         }
         let initial = !self.ever_welcomed;
         let give_up = if initial {
