@@ -1,0 +1,579 @@
+//! Universal lightweight tooltip & mobile inspect-strip renderer (`UX-0`).
+//!
+//! - **Desktop (`LayoutMode::Desktop`):** hovering any `UiNode` with `tooltip: Some(...)` opens a
+//!   crisp floating Runic Artifice card (`GlobalZIndex(25)`, `Pickable::IGNORE`) after `<= 60 ms`
+//!   hover (instant while warm-scrubbing), clamped inside the viewport so it never overflows.
+//! - **Mobile (`LayoutMode::CompactTouch`):** long-pressing (`>= 350 ms`) any tooltip-bearing node
+//!   shows a compact non-blocking top/bottom inspect strip (`Pickable::IGNORE`) that auto-dismisses
+//!   on the next tap or after 4 s.
+//! - **Zero UI tree rebuilds on hover:** one persistent [`TooltipRoot`] entity lives outside
+//!   `UiRoot` and updates in place.
+
+use bevy::picking::Pickable;
+use bevy::prelude::*;
+use bevy::ui::{ComputedNode, UiScale};
+use bevy::window::PrimaryWindow;
+use ui::{LayoutMode, QaId, Tooltip};
+
+use super::core::{self, SafeAreaInsets};
+use super::theme::Theme;
+
+/// Desktop hover delay before opening a cold tooltip (must stay `<= 60 ms`).
+pub const DESKTOP_HOVER_DELAY_MS: f32 = 55.0;
+/// Grace window where moving to another tooltipped widget keeps tooltips instant.
+pub const DESKTOP_WARM_MS: f32 = 180.0;
+/// Mobile long-press duration to open the inspect strip (`>= 350 ms`).
+pub const MOBILE_LONG_PRESS_MS: f32 = 350.0;
+/// Auto-dismiss timer for the mobile inspect strip (`4.0 s`).
+pub const MOBILE_DISMISS_MS: f32 = 4000.0;
+/// Maximum finger movement before a mobile touch is treated as a drag instead of a long-press.
+const MOBILE_MOVE_SLOP_PX: f32 = 14.0;
+
+const CARD_MAX_W: f32 = 324.0;
+const EDGE_MARGIN: f32 = 8.0;
+const ANCHOR_GAP: f32 = 8.0;
+
+/// Keeps text rendered in Bevy's built-in `FiraMono-subset.ttf` strictly inside ASCII glyphs
+/// so typographic separators never draw missing-glyph tofu boxes.
+fn mono_ascii(s: &str) -> String {
+    s.replace('·', "|")
+        .replace(['—', '–'], "-")
+        .replace('…', "...")
+        .replace('→', "->")
+        .replace('×', "x")
+}
+
+/// Visible `QaTag` nodes carrying a `Tooltip`, in paint order (topmost last), window logical px.
+/// Includes disabled buttons/cards and `Role::Hud` pills so players can inspect locked spells,
+/// Apex runes, stains, and danger indicators without making them clickable.
+#[derive(Resource, Default)]
+pub struct TooltipTargets(pub Vec<(Rect, u8, QaId)>);
+
+impl TooltipTargets {
+    pub fn at(&self, p: Vec2) -> Option<(Rect, QaId)> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter(|(_, (r, _, _))| r.contains(p))
+            .max_by_key(|(i, (_, layer, _))| (*layer, *i))
+            .map(|(_, (r, _, id))| (*r, id.clone()))
+    }
+}
+
+/// Persistent root entity for the floating tooltip card / mobile inspect strip.
+#[derive(Component)]
+pub struct TooltipRoot;
+
+#[derive(Clone, Debug)]
+struct TouchHold {
+    finger: u64,
+    id: QaId,
+    rect: Rect,
+    start: Vec2,
+    elapsed_ms: f32,
+    triggered: bool,
+}
+
+#[derive(Clone, Debug)]
+struct MobileInspect {
+    id: QaId,
+    tooltip: Tooltip,
+    rect: Rect,
+    remaining_ms: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct TooltipState {
+    hover_id: Option<QaId>,
+    hover_rect: Rect,
+    hover_ms: f32,
+    warm_ms: f32,
+    touch_hold: Option<TouchHold>,
+    mobile_active: Option<MobileInspect>,
+    shown_key: Option<(QaId, Tooltip, LayoutMode)>,
+}
+
+/// Spawns the single persistent `TooltipRoot` entity once at startup.
+pub fn setup(mut commands: Commands) {
+    commands.spawn((
+        TooltipRoot,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(EDGE_MARGIN),
+            top: Val::Px(EDGE_MARGIN),
+            width: Val::Px(CARD_MAX_W),
+            max_width: Val::Px(CARD_MAX_W),
+            height: Val::Auto,
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            row_gap: Val::Px(5.0),
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba_u8(12, 15, 21, 248)),
+        BorderColor::all(Color::srgb_u8(0xC4, 0x9A, 0x54)),
+        GlobalZIndex(25),
+        Pickable::IGNORE,
+        Visibility::Hidden,
+    ));
+}
+
+type TooltipRootQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Node,
+        &'static mut Visibility,
+        &'static mut BackgroundColor,
+        &'static mut BorderColor,
+        &'static ComputedNode,
+    ),
+    With<TooltipRoot>,
+>;
+
+/// Updates the persistent tooltip card / mobile inspect strip in place (zero `UiRoot` rebuilds).
+#[allow(clippy::too_many_arguments)]
+pub fn update(
+    mut commands: Commands,
+    time: Res<Time>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    scale: Res<UiScale>,
+    theme: Res<Theme>,
+    targets: Res<TooltipTargets>,
+    mut state: ResMut<TooltipState>,
+    mut root_q: TooltipRootQuery,
+) {
+    let Ok((root_entity, mut node, mut vis, mut bg, mut border, computed)) = root_q.single_mut()
+    else {
+        return;
+    };
+
+    let dt_ms = (time.delta_secs() * 1000.0).clamp(0.0, 100.0);
+    let win_vp = Vec2::new(window.width(), window.height());
+    let ui_scale = scale.0.max(0.01);
+    let ui_vp = win_vp / ui_scale;
+
+    let (layout, safe_area, open_select, desired) = core::with(|c| {
+        let snap = c.shell.snapshot();
+        let layout = snap.layout;
+        let safe_area = c.safe_area;
+        let open_select = c.open_select.is_some();
+
+        let desired: Option<(QaId, Tooltip, Rect)> = match layout {
+            LayoutMode::Desktop => {
+                state.touch_hold = None;
+                state.mobile_active = None;
+                if open_select || mouse.pressed(MouseButton::Left) {
+                    state.hover_id = None;
+                    state.hover_ms = 0.0;
+                    None
+                } else if let Some(cursor) = window.cursor_position()
+                    && let Some((rect, id)) = targets.at(cursor)
+                    && let Some(tip) = snap.nodes.get(&id).and_then(|n| n.tooltip.clone())
+                {
+                    if state.hover_id.as_ref() == Some(&id) {
+                        state.hover_ms += dt_ms;
+                        state.hover_rect = rect;
+                    } else {
+                        state.hover_id = Some(id.clone());
+                        state.hover_rect = rect;
+                        // Warm scrubbing across adjacent swatches/runes opens immediately.
+                        state.hover_ms = if state.warm_ms > 0.0 {
+                            DESKTOP_HOVER_DELAY_MS
+                        } else {
+                            0.0
+                        };
+                    }
+                    if state.hover_ms >= DESKTOP_HOVER_DELAY_MS {
+                        state.warm_ms = DESKTOP_WARM_MS;
+                        Some((id, tip, rect))
+                    } else {
+                        None
+                    }
+                } else {
+                    state.hover_id = None;
+                    state.hover_ms = 0.0;
+                    state.warm_ms = (state.warm_ms - dt_ms).max(0.0);
+                    None
+                }
+            }
+            LayoutMode::CompactTouch => {
+                state.hover_id = None;
+                state.hover_ms = 0.0;
+                state.warm_ms = 0.0;
+
+                // Any new tap dismisses an active inspect strip immediately.
+                if touches.any_just_pressed() {
+                    state.mobile_active = None;
+                    if let Some(t) = touches.iter_just_pressed().next() {
+                        let pos = t.position();
+                        if let Some((rect, id)) = targets.at(pos)
+                            && snap.nodes.get(&id).is_some_and(|n| n.tooltip.is_some())
+                        {
+                            state.touch_hold = Some(TouchHold {
+                                finger: t.id(),
+                                id,
+                                rect,
+                                start: pos,
+                                elapsed_ms: 0.0,
+                                triggered: false,
+                            });
+                        } else {
+                            state.touch_hold = None;
+                        }
+                    }
+                }
+
+                // Advance long-press timer while the same finger stays still.
+                if let Some(hold) = &mut state.touch_hold {
+                    if let Some(t) = touches.get_pressed(hold.finger) {
+                        if t.position().distance(hold.start) > MOBILE_MOVE_SLOP_PX {
+                            state.touch_hold = None;
+                        } else {
+                            hold.elapsed_ms += dt_ms;
+                            if !hold.triggered
+                                && hold.elapsed_ms >= MOBILE_LONG_PRESS_MS
+                                && let Some(tip) =
+                                    snap.nodes.get(&hold.id).and_then(|n| n.tooltip.clone())
+                            {
+                                hold.triggered = true;
+                                state.mobile_active = Some(MobileInspect {
+                                    id: hold.id.clone(),
+                                    tooltip: tip,
+                                    rect: hold.rect,
+                                    remaining_ms: MOBILE_DISMISS_MS,
+                                });
+                            }
+                        }
+                    } else {
+                        state.touch_hold = None;
+                    }
+                }
+
+                if let Some(active) = &mut state.mobile_active {
+                    active.remaining_ms = (active.remaining_ms - dt_ms).max(0.0);
+                    if active.remaining_ms <= 0.0 || !snap.nodes.contains_key(&active.id) {
+                        state.mobile_active = None;
+                    }
+                }
+
+                state
+                    .mobile_active
+                    .as_ref()
+                    .map(|m| (m.id.clone(), m.tooltip.clone(), m.rect))
+            }
+        };
+
+        c.active_tooltip = desired
+            .as_ref()
+            .map(|(id, tip, _)| format!("{id}: {}", tip.title));
+        (layout, safe_area, open_select, desired)
+    });
+
+    let _ = open_select;
+    let Some((id, tip, anchor_win)) = desired else {
+        if *vis != Visibility::Hidden {
+            *vis = Visibility::Hidden;
+        }
+        return;
+    };
+
+    let compact = layout == LayoutMode::CompactTouch;
+    let key = (id, tip.clone(), layout);
+    let content_changed = state.shown_key.as_ref() != Some(&key);
+    if content_changed {
+        state.shown_key = Some(key);
+        *bg = BackgroundColor(theme.void.mix(&theme.slate_bg, 0.85).with_alpha(0.97));
+        *border = BorderColor::all(theme.brass);
+        let card_w = if compact {
+            (ui_vp.x - safe_area.left - safe_area.right - 24.0).clamp(240.0, 560.0)
+        } else {
+            CARD_MAX_W
+        };
+        node.width = Val::Px(card_w);
+        node.max_width = Val::Px(card_w);
+        node.height = Val::Auto;
+        node.padding = if compact {
+            UiRect::axes(Val::Px(10.0), Val::Px(7.0))
+        } else {
+            UiRect::axes(Val::Px(12.0), Val::Px(10.0))
+        };
+        node.row_gap = Val::Px(if compact { 3.0 } else { 5.0 });
+        commands.entity(root_entity).despawn_children();
+        commands.entity(root_entity).with_children(|card| {
+            build_tooltip_contents(card, &theme, &tip, compact);
+        });
+    }
+
+    // Convert anchor rect from window logical px to UI logical px.
+    let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
+    let measured = if !content_changed && computed.size.x > 1.0 && computed.size.y > 1.0 {
+        computed.size * computed.inverse_scale_factor
+    } else {
+        estimate_card_size(&tip, compact, ui_vp.x)
+    };
+    let pos = if compact {
+        clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area)
+    } else {
+        clamp_desktop_pos(anchor_ui, measured, ui_vp)
+    };
+    node.left = Val::Px(pos.x.round());
+    node.top = Val::Px(pos.y.round());
+    if *vis != Visibility::Visible {
+        *vis = Visibility::Visible;
+    }
+}
+
+/// Conservative size estimate used on the single frame before Bevy measures the new tooltip.
+fn estimate_card_size(tip: &Tooltip, compact: bool, viewport_w: f32) -> Vec2 {
+    let max_w = if compact {
+        (viewport_w - 24.0).clamp(240.0, 520.0)
+    } else {
+        CARD_MAX_W
+    };
+    let summary_lines = (tip.summary.chars().count() as f32 / if compact { 58.0 } else { 38.0 })
+        .ceil()
+        .max(1.0);
+    let chip_h = if tip.chips.is_empty() { 0.0 } else { 24.0 };
+    let kw_lines = tip
+        .keywords
+        .iter()
+        .filter(|k| ui::keywords::lookup(k).is_some())
+        .count()
+        .min(if compact { 1 } else { 4 }) as f32;
+    let kw_h = if kw_lines > 0.0 {
+        8.0 + kw_lines * 28.0
+    } else {
+        0.0
+    };
+    let h = 24.0 + summary_lines * 16.0 + chip_h + kw_h + 22.0;
+    Vec2::new(max_w.min(310.0), h)
+}
+
+/// Computes a clamped top-left position for a Desktop hover tooltip card (`UI-8` safe).
+pub fn clamp_desktop_pos(anchor: Rect, card_size: Vec2, viewport: Vec2) -> Vec2 {
+    let max_x = (viewport.x - card_size.x - EDGE_MARGIN).max(EDGE_MARGIN);
+    let max_y = (viewport.y - card_size.y - EDGE_MARGIN).max(EDGE_MARGIN);
+
+    let above_y = anchor.min.y - card_size.y - ANCHOR_GAP;
+    let y = if above_y >= EDGE_MARGIN {
+        above_y
+    } else {
+        let below_y = anchor.max.y + ANCHOR_GAP;
+        if below_y + card_size.y + EDGE_MARGIN <= viewport.y {
+            below_y
+        } else {
+            above_y.clamp(EDGE_MARGIN, max_y)
+        }
+    };
+
+    let x = anchor.min.x.clamp(EDGE_MARGIN, max_x);
+    Vec2::new(x, y.clamp(EDGE_MARGIN, max_y))
+}
+
+/// Computes a clamped top-left position for a CompactTouch inspect strip away from the pressed target.
+pub fn clamp_mobile_strip_pos(
+    anchor: Rect,
+    card_size: Vec2,
+    viewport: Vec2,
+    safe: SafeAreaInsets,
+) -> Vec2 {
+    let min_x = safe.left + EDGE_MARGIN;
+    let max_x = (viewport.x - safe.right - card_size.x - EDGE_MARGIN).max(min_x);
+    let min_y = safe.top + EDGE_MARGIN;
+    let max_y = (viewport.y - safe.bottom - card_size.y - EDGE_MARGIN).max(min_y);
+
+    let usable_w = (viewport.x - safe.left - safe.right).max(1.0);
+    let x = (safe.left + (usable_w - card_size.x) * 0.5).clamp(min_x, max_x);
+    let y = if anchor.center().y > viewport.y * 0.5 {
+        min_y
+    } else {
+        max_y
+    };
+    Vec2::new(x, y.clamp(min_y, max_y))
+}
+
+fn chip_color(t: &Theme, chip: &str) -> Color {
+    let up = chip.to_ascii_uppercase();
+    if up.contains("APEX") || up.contains("LEGENDARY") || up.contains("ULT") {
+        t.brass_bright
+    } else if up.contains("HAZARD")
+        || up.contains("DANGER")
+        || up.contains("LOCKED")
+        || up.contains("OVER")
+        || up.contains("EXPLOSIVE")
+        || up.contains("CORROSIVE")
+    {
+        t.amber
+    } else if up.contains("DELIVERY") || up.contains("SWIFT") || up.contains("CONDUCTIVE") {
+        t.cyan
+    } else if up.contains("TRIGGER") {
+        t.amber
+    } else {
+        t.parchment
+    }
+}
+
+fn build_tooltip_contents(
+    card: &mut ChildSpawnerCommands,
+    t: &Theme,
+    tip: &Tooltip,
+    compact: bool,
+) {
+    // Tier 1: Title + 1-line plain-English summary.
+    card.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        Text::new(tip.title.clone()),
+        t.body_font_px(if compact { 13.0 } else { 14.0 }),
+        TextColor(t.brass_bright),
+        Pickable::IGNORE,
+    ));
+    if !tip.summary.is_empty() {
+        card.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            Text::new(mono_ascii(&tip.summary)),
+            t.mono_font(if compact { 11.0 } else { 12.0 }),
+            TextColor(t.parchment),
+            Pickable::IGNORE,
+        ));
+    }
+
+    // Tier 2: Compact mechanical stat / role / cost / hazard chips.
+    if !tip.chips.is_empty() {
+        card.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                flex_shrink: 0.0,
+                column_gap: Val::Px(5.0),
+                row_gap: Val::Px(4.0),
+                margin: UiRect::top(Val::Px(1.0)),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|row| {
+            for chip in &tip.chips {
+                let col = chip_color(t, chip);
+                row.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(t.slate_panel),
+                    BorderColor::all(col.with_alpha(0.55)),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|pill| {
+                    pill.spawn((
+                        Text::new(mono_ascii(chip)),
+                        t.mono_font(if compact { 9.5 } else { 10.5 }),
+                        TextColor(col),
+                        Pickable::IGNORE,
+                    ));
+                });
+            }
+        });
+    }
+
+    // Keyword glossary 1-liners.
+    let expanded: Vec<(&str, &'static str)> = tip
+        .keywords
+        .iter()
+        .filter_map(|k| ui::keywords::lookup(k).map(|d| (k.as_str(), d)))
+        .take(if compact { 1 } else { 4 })
+        .collect();
+    if !expanded.is_empty() {
+        card.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Stretch,
+                flex_shrink: 0.0,
+                row_gap: Val::Px(3.0),
+                margin: UiRect::top(Val::Px(2.0)),
+                padding: UiRect::top(Val::Px(5.0)),
+                border: UiRect::top(Val::Px(1.0)),
+                ..default()
+            },
+            BorderColor::all(t.ink_border),
+            Pickable::IGNORE,
+        ))
+        .with_children(|kw_box| {
+            for (k, def) in expanded {
+                kw_box.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    Text::new(mono_ascii(&format!("{k}: {def}"))),
+                    t.mono_font(if compact { 9.5 } else { 10.5 }),
+                    TextColor(t.ash),
+                    Pickable::IGNORE,
+                ));
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_tooltip_clamps_inside_viewport_on_all_edges() {
+        let vp = Vec2::new(1280.0, 720.0);
+        let card = Vec2::new(300.0, 120.0);
+
+        // Top-left corner: flips below anchor and stays >= EDGE_MARGIN.
+        let top_left = Rect::from_corners(Vec2::new(4.0, 4.0), Vec2::new(60.0, 32.0));
+        let p = clamp_desktop_pos(top_left, card, vp);
+        assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
+        assert!(p.y >= top_left.max.y);
+        assert!(p.y + card.y <= vp.y - EDGE_MARGIN);
+
+        // Bottom-right corner: stays above anchor and clamped left of right edge.
+        let bot_right = Rect::from_corners(Vec2::new(1220.0, 680.0), Vec2::new(1276.0, 716.0));
+        let p = clamp_desktop_pos(bot_right, card, vp);
+        assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
+        assert!(p.y >= EDGE_MARGIN && p.y + card.y <= bot_right.min.y);
+    }
+
+    #[test]
+    fn mobile_strip_avoids_pressed_half_and_respects_safe_area() {
+        let vp = Vec2::new(844.0, 390.0);
+        let card = Vec2::new(400.0, 80.0);
+        let safe = SafeAreaInsets {
+            top: 10.0,
+            right: 34.0,
+            bottom: 20.0,
+            left: 34.0,
+        };
+        let low_target = Rect::from_corners(Vec2::new(100.0, 310.0), Vec2::new(180.0, 360.0));
+        let p = clamp_mobile_strip_pos(low_target, card, vp, safe);
+        assert_eq!(p.y, safe.top + EDGE_MARGIN);
+        assert!(p.x >= safe.left + EDGE_MARGIN);
+        assert!(p.x + card.x <= vp.x - safe.right - EDGE_MARGIN);
+
+        let high_target = Rect::from_corners(Vec2::new(100.0, 20.0), Vec2::new(180.0, 60.0));
+        let p = clamp_mobile_strip_pos(high_target, card, vp, safe);
+        assert!(p.y + card.y <= vp.y - safe.bottom - EDGE_MARGIN);
+        assert!(p.y > 200.0);
+    }
+}
