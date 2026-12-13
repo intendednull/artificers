@@ -44,6 +44,8 @@ pub struct DirectorConfig {
 pub struct Music {
     #[serde(default)]
     pub menu: Vec<String>,
+    #[serde(default)]
+    pub crafting: Vec<String>,
     #[serde(rename = "match", default)]
     pub in_match: Vec<String>,
     #[serde(default)]
@@ -319,6 +321,7 @@ pub(crate) struct Compiled {
 #[derive(Clone, Debug)]
 pub(crate) struct CMusic {
     pub menu: Vec<PatchIx>,
+    pub crafting: Vec<PatchIx>,
     pub in_match: Vec<PatchIx>,
     pub sudden_death: Vec<PatchIx>,
     pub victory: Option<PatchIx>,
@@ -578,6 +581,7 @@ impl DirectorConfig {
                 };
                 Some(CMusic {
                     menu: list(&m.menu, "music.menu")?,
+                    crafting: list(&m.crafting, "music.crafting")?,
                     in_match: list(&m.in_match, "music.match")?,
                     sudden_death: list(&m.sudden_death, "music.sudden_death")?,
                     victory: one(&m.victory, "music.victory")?,
