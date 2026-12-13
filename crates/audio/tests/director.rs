@@ -1028,8 +1028,8 @@ fn streamed_music_suppresses_ambience_beds_and_procedural_score() {
         &[
             phase(TurnPhase::TurnIntro, 1),
             SimEvent::Cast {
-                wizard: WizardId(0),
-                wand: 0,
+                artificer: ArtificerId(0),
+                slot: 0,
                 aim: 0,
                 power: 80,
             },
