@@ -55,6 +55,9 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         if let Some(raw) = crate::shell::load_audio_json() {
             s.model.load_audio_json(&raw);
         }
+        if let Some(raw) = crate::shell::load_visuals_json() {
+            s.model.load_visuals_json(&raw);
+        }
     }
     s
 }
@@ -80,6 +83,34 @@ pub struct OptionRect {
     pub rect: Option<Rect>,
 }
 
+/// Live renderer visual/a11y state mirrored from `crate::config::Config` for bridge inspection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RuntimeVisuals {
+    pub bloom: bool,
+    pub rain: bool,
+    pub shake: f32,
+    pub film_grain: bool,
+    pub int_scale: bool,
+    pub colorblind: u8,
+    pub outline_width: u8,
+    pub reduced_flash: bool,
+}
+
+impl Default for RuntimeVisuals {
+    fn default() -> Self {
+        Self {
+            bloom: true,
+            rain: true,
+            shake: 1.0,
+            film_grain: true,
+            int_scale: true,
+            colorblind: 0,
+            outline_width: 1,
+            reduced_flash: false,
+        }
+    }
+}
+
 pub struct Core {
     pub shell: Shell,
     /// Real services or the stubs (walker `cmd({reset: {real}})`).
@@ -99,7 +130,9 @@ pub struct Core {
     pub synced: bool,
     /// The select whose dropdown is open, if any (view state, exposed for walkers).
     pub open_select: Option<QaId>,
-    /// The text input with keyboard focus, if any.
+    /// Highlighted option index inside `open_select` during keyboard navigation.
+    pub open_select_idx: Option<usize>,
+    /// The widget (text input or keyboard-navigated control) with keyboard focus, if any.
     pub focus: Option<QaId>,
     /// True after Ctrl/Cmd+A on the focused text input: next edit or paste replaces the text.
     pub select_all: bool,
@@ -122,6 +155,8 @@ pub struct Core {
     pub joystick_state: Option<crate::pointer::JoystickState>,
     /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
     pub active_tooltip: Option<String>,
+    /// Live renderer visuals & accessibility config mirrored each frame.
+    pub runtime_visuals: RuntimeVisuals,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -160,6 +195,7 @@ impl Core {
             canvas_sizes: BTreeMap::new(),
             synced: false,
             open_select: None,
+            open_select_idx: None,
             focus: None,
             select_all: false,
             effects_seen,
@@ -171,6 +207,7 @@ impl Core {
             inspected_module: None,
             joystick_state: None,
             active_tooltip: None,
+            runtime_visuals: RuntimeVisuals::default(),
         }
     }
 
@@ -264,6 +301,13 @@ impl Core {
                     {
                         if let Ok(raw) = std::str::from_utf8(bytes) {
                             crate::shell::save_audio_json(raw);
+                        }
+                    }
+                    ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes })
+                        if self.mode == Mode::Real && key == ui::model::keys::VISUALS =>
+                    {
+                        if let Ok(raw) = std::str::from_utf8(bytes) {
+                            crate::shell::save_visuals_json(raw);
                         }
                     }
                     _ => {}
@@ -378,6 +422,7 @@ impl Core {
     fn after_swap(&mut self) {
         self.generation += 1;
         self.open_select = None;
+        self.open_select_idx = None;
         self.focus = None;
         self.select_all = false;
         self.cancel_cast_pending = false;
@@ -505,6 +550,16 @@ impl Core {
             "canvas_sizes": sizes,
             "clipboard": self.shell.clipboard,
             "tooltip": self.active_tooltip,
+            "visuals": {
+                "bloom": self.runtime_visuals.bloom,
+                "rain": self.runtime_visuals.rain,
+                "shake": self.runtime_visuals.shake,
+                "film_grain": self.runtime_visuals.film_grain,
+                "int_scale": self.runtime_visuals.int_scale,
+                "colorblind": self.runtime_visuals.colorblind,
+                "outline_width": self.runtime_visuals.outline_width,
+                "reduced_flash": self.runtime_visuals.reduced_flash,
+            },
         })
     }
 

@@ -43,6 +43,8 @@ pub mod keys {
     pub const KEYBINDS: &str = "keybinds";
     /// Device-local audio mixer preferences (`runebreak.audio.v1`); never synced in profiles.
     pub const AUDIO: &str = "audio";
+    /// Device-local visuals & accessibility preferences (`runebreak.visuals.v1`); never synced in profiles.
+    pub const VISUALS: &str = "visuals";
     /// `book.0` … `book.2`: custom spellbook slots.
     pub const BOOK_PREFIX: &str = "book.";
     /// `map.0` …: saved World Canvas maps.
@@ -255,6 +257,7 @@ impl UiModel {
         let mut keys = vec![
             keys::SETTINGS.to_owned(),
             keys::AUDIO.to_owned(),
+            keys::VISUALS.to_owned(),
             keys::TOUCH_CONTROLS.to_owned(),
             keys::KEYBINDS.to_owned(),
             keys::SKIN.to_owned(),
@@ -306,6 +309,10 @@ impl UiModel {
     /// Tolerantly loads persisted `runebreak.audio.v1` JSON into the active audio settings.
     pub fn load_audio_json(&mut self, raw: &str) {
         self.settings.apply_audio_json(raw);
+    }
+    /// Tolerantly loads persisted `runebreak.visuals.v1` JSON into the active visuals/a11y settings.
+    pub fn load_visuals_json(&mut self, raw: &str) {
+        self.settings.apply_visuals_json(raw);
     }
     pub fn room(&self) -> Option<&RoomState> {
         self.room.as_ref()
@@ -785,6 +792,7 @@ impl UiModel {
         let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0) as u8;
         let num = option.parse::<u8>().unwrap_or(0);
         let mut audio_changed = false;
+        let mut visuals_changed = false;
         match id.as_str() {
             "slider.settings.master" => {
                 self.settings.master = num.min(100);
@@ -806,10 +814,17 @@ impl UiModel {
                 self.settings.ui = num.min(100);
                 audio_changed = true;
             }
-            "slider.settings.outline_width" => self.settings.outline = num.clamp(1, 2),
-            "select.settings.scale" => self.settings.scale = pos(docs::SCALE_OPTIONS),
+            "slider.settings.outline_width" => {
+                self.settings.outline = num.clamp(1, 2);
+                visuals_changed = true;
+            }
+            "select.settings.scale" => {
+                self.settings.scale = pos(docs::SCALE_OPTIONS);
+                visuals_changed = true;
+            }
             "select.settings.colorblind" => {
-                self.settings.colorblind = pos(docs::COLORBLIND_OPTIONS)
+                self.settings.colorblind = pos(docs::COLORBLIND_OPTIONS);
+                visuals_changed = true;
             }
             s if s.starts_with("select.create.") || s.starts_with("select.lobby.") => {
                 return self.lobby_select(id, option);
@@ -826,6 +841,12 @@ impl UiModel {
             out.push(UiEffect::Storage(crate::StorageOp::Save {
                 key: keys::AUDIO.into(),
                 bytes: self.settings.audio_to_json().into_bytes(),
+            }));
+        }
+        if visuals_changed {
+            out.push(UiEffect::Storage(crate::StorageOp::Save {
+                key: keys::VISUALS.into(),
+                bytes: self.settings.visuals_to_json().into_bytes(),
             }));
         }
         out
@@ -928,6 +949,10 @@ impl UiModel {
             if let Ok(raw) = core::str::from_utf8(bytes) {
                 self.load_audio_json(raw);
             }
+        } else if key == keys::VISUALS {
+            if let Ok(raw) = core::str::from_utf8(bytes) {
+                self.load_visuals_json(raw);
+            }
         } else if key == keys::TOUCH_CONTROLS {
             match bytes {
                 b"buttons" => {
@@ -999,17 +1024,31 @@ impl UiModel {
             self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
             return Vec::new();
         }
+        let prev = self.keybinds.slots(action)[usize::from(slot)].map(str::to_owned);
         match self
             .keybinds
             .rebind(action, usize::from(slot), input.clone())
         {
             Ok(Some(displaced)) => {
-                let msg = format!(
-                    "{} moved from {} to {}",
-                    short_input_label(&input),
-                    displaced.spec().label,
-                    action.spec().label,
-                );
+                let swapped_prev = prev
+                    .as_deref()
+                    .filter(|p| self.keybinds.matches_input(displaced, p));
+                let msg = if let Some(prev_key) = swapped_prev {
+                    format!(
+                        "Swapped {} ({}) with {} ({})",
+                        short_input_label(&input),
+                        action.spec().label,
+                        short_input_label(prev_key),
+                        displaced.spec().label,
+                    )
+                } else {
+                    format!(
+                        "{} moved from {} to {}",
+                        short_input_label(&input),
+                        displaced.spec().label,
+                        action.spec().label,
+                    )
+                };
                 self.errs.insert(ids::ERR_CONTROLS_CONFLICT.id(), msg);
                 vec![self.save_keybinds_effect()]
             }
@@ -1106,25 +1145,43 @@ impl UiModel {
                         key: keys::AUDIO.into(),
                         bytes: self.settings.audio_to_json().into_bytes(),
                     }),
+                    UiEffect::Storage(crate::StorageOp::Save {
+                        key: keys::VISUALS.into(),
+                        bytes: self.settings.visuals_to_json().into_bytes(),
+                    }),
                     UiEffect::ApplySettings,
                 ];
             }
             _ => {}
         }
         let mut audio_changed = false;
+        let mut visuals_changed = false;
         let s = &mut self.settings;
         match id.as_str() {
             "toggle.settings.mute" => {
                 s.muted = !s.muted;
                 audio_changed = true;
             }
-            "toggle.settings.bloom" => s.bloom = !s.bloom,
-            "toggle.settings.rain" => s.rain = !s.rain,
-            "toggle.settings.screen_shake" => {
-                s.shake = (s.shake + 1) % docs::SHAKE_STEPS.len() as u8
+            "toggle.settings.bloom" => {
+                s.bloom = !s.bloom;
+                visuals_changed = true;
             }
-            "toggle.settings.film_grain" => s.film_grain = !s.film_grain,
-            "toggle.settings.reduced_flash" => s.reduced_flash = !s.reduced_flash,
+            "toggle.settings.rain" => {
+                s.rain = !s.rain;
+                visuals_changed = true;
+            }
+            "toggle.settings.screen_shake" => {
+                s.shake = (s.shake + 1) % docs::SHAKE_STEPS.len() as u8;
+                visuals_changed = true;
+            }
+            "toggle.settings.film_grain" => {
+                s.film_grain = !s.film_grain;
+                visuals_changed = true;
+            }
+            "toggle.settings.reduced_flash" => {
+                s.reduced_flash = !s.reduced_flash;
+                visuals_changed = true;
+            }
             _ => return Vec::new(),
         }
         let mut out = vec![UiEffect::ApplySettings];
@@ -1132,6 +1189,12 @@ impl UiModel {
             out.push(UiEffect::Storage(crate::StorageOp::Save {
                 key: keys::AUDIO.into(),
                 bytes: self.settings.audio_to_json().into_bytes(),
+            }));
+        }
+        if visuals_changed {
+            out.push(UiEffect::Storage(crate::StorageOp::Save {
+                key: keys::VISUALS.into(),
+                bytes: self.settings.visuals_to_json().into_bytes(),
             }));
         }
         out
@@ -1844,16 +1907,17 @@ mod tests {
                     && core::str::from_utf8(bytes).unwrap_or("").contains(r#""match.swift":["key:KeyV",null]"#)
         )));
 
-        // 2. Bind an already-used key (KeyE from Ultimate1) -> swaps away and shows err.controls.conflict.
+        // 2. Bind an already-used key (KeyE from Ultimate1) -> two-way swaps KeyV into Ultimate1 Alt and shows info notice on err.controls.conflict.
         model.update(UiAction::Click(swift0.clone()));
         model.update(UiAction::CaptureInput("key:KeyE".into()));
         assert!(model.keybinds().matches_key(KeyAction::Swift, "KeyE"));
         assert!(!model.keybinds().matches_key(KeyAction::Ultimate1, "KeyE"));
+        assert!(model.keybinds().matches_key(KeyAction::Ultimate1, "KeyV"));
         let snap = model.view();
         assert_eq!(snap.nodes.get(&swift0).unwrap().value.as_deref(), Some("E"));
         assert_eq!(
             snap.nodes.get(&ult1_alt).unwrap().value.as_deref(),
-            Some("—")
+            Some("V")
         );
         let err = snap
             .nodes
@@ -1865,6 +1929,7 @@ mod tests {
                 .unwrap_or("")
                 .contains("Ultimate 1")
         );
+        assert!(err.error_text.as_deref().unwrap_or("").contains("Swapped"));
 
         // 3. Escape cancels capture without modifying bindings or closing modal.settings.
         model.update(UiAction::Click(swift0.clone()));

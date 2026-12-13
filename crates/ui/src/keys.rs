@@ -664,8 +664,9 @@ impl KeyBinds {
     }
 
     /// Rebinds `action` slot `slot` (`0` or `1`) to `input`. If another action in a conflicting
-    /// context already holds `input`, that conflicting slot is unbound and the displaced action is
-    /// returned so the UI can show a notice (`err.controls.conflict`).
+    /// context already holds `input`, performs a true two-way swap (placing the edited slot's
+    /// previous binding into the displaced slot when conflict-free, otherwise clearing it) and
+    /// returns the displaced action so the UI can show an info notice (`err.controls.conflict`).
     pub fn rebind(
         &mut self,
         action: KeyAction,
@@ -685,7 +686,23 @@ impl KeyBinds {
         if is_reserved_input(&input) {
             return Err(BindError::ReservedInput);
         }
-        let mut displaced = None;
+        let prev = self.binds.get(&action).and_then(|arr| arr[slot].clone());
+        if prev.as_deref() == Some(input.as_str()) {
+            return Ok(None);
+        }
+        let other_slot = 1 - slot;
+        if self
+            .binds
+            .get(&action)
+            .and_then(|arr| arr[other_slot].as_deref())
+            == Some(input.as_str())
+        {
+            let entry = self.binds.entry(action).or_insert([None, None]);
+            entry[other_slot] = prev;
+            entry[slot] = Some(input);
+            return Ok(None);
+        }
+        let mut displaced: Option<(KeyAction, usize)> = None;
         for other in ACTION_REGISTRY {
             if !spec.context.conflicts_with(other.context) {
                 continue;
@@ -697,8 +714,8 @@ impl KeyBinds {
                     }
                     if existing.as_deref() == Some(input.as_str()) {
                         *existing = None;
-                        if other.action != action {
-                            displaced = Some(other.action);
+                        if other.action != action && displaced.is_none() {
+                            displaced = Some((other.action, i));
                         }
                     }
                 }
@@ -706,7 +723,24 @@ impl KeyBinds {
         }
         let entry = self.binds.entry(action).or_insert([None, None]);
         entry[slot] = Some(input);
-        Ok(displaced)
+
+        if let (Some((other_action, other_idx)), Some(prev_key)) = (displaced, prev)
+            && other_action.spec().rebindable
+        {
+            let other_ctx = other_action.spec().context;
+            let prev_conflicts = ACTION_REGISTRY.iter().any(|s| {
+                (s.action == other_action || other_ctx.conflicts_with(s.context))
+                    && self
+                        .binds
+                        .get(&s.action)
+                        .is_some_and(|arr| arr.iter().any(|k| k.as_deref() == Some(&prev_key)))
+            });
+            if !prev_conflicts {
+                let other_entry = self.binds.entry(other_action).or_insert([None, None]);
+                other_entry[other_idx] = Some(prev_key);
+            }
+        }
+        Ok(displaced.map(|(a, _)| a))
     }
 
     /// Clears `action` slot `slot` (`0` or `1`).
@@ -1029,21 +1063,24 @@ mod tests {
             binds.rebind(KeyAction::Swift, 1, "key:ShiftLeft".into()),
             Ok(None)
         );
-        // Rebinding Swift to KeyE steals it from Ultimate1 (same Match context).
+        // Rebinding Swift (KeyQ) to KeyE performs a true two-way swap with Ultimate1 (KeyE -> KeyQ).
         assert_eq!(
             binds.rebind(KeyAction::Swift, 0, "key:KeyE".into()),
             Ok(Some(KeyAction::Ultimate1))
         );
         assert!(binds.matches_key(KeyAction::Swift, "KeyE"));
         assert!(!binds.matches_key(KeyAction::Ultimate1, "KeyE"));
+        assert!(binds.matches_key(KeyAction::Ultimate1, "KeyQ"));
         assert!(binds.matches_key(KeyAction::Ultimate1, "Digit6"));
 
-        // Rebinding Match action to KeyF steals from CameraUi CenterCamera (active together).
+        // Rebinding Match action (KeyE) to KeyF performs a two-way swap with single-slot CenterCamera (KeyF -> KeyE).
         assert_eq!(
             binds.rebind(KeyAction::Swift, 0, "key:KeyF".into()),
             Ok(Some(KeyAction::CenterCamera))
         );
+        assert!(binds.matches_key(KeyAction::Swift, "KeyF"));
         assert!(!binds.matches_key(KeyAction::CenterCamera, "KeyF"));
+        assert!(binds.matches_key(KeyAction::CenterCamera, "KeyE"));
 
         // Round-trip overrides only.
         let json = binds.to_json_overrides();
@@ -1053,6 +1090,25 @@ mod tests {
 
         binds.reset();
         assert_eq!(binds, KeyBinds::defaults());
+    }
+
+    #[test]
+    fn two_way_swap_preserves_single_slot_actions_and_handles_unbound_source() {
+        let mut binds = KeyBinds::defaults();
+        // MoveRight (D) -> L (CastLog's sole slot): CastLog receives D instead of becoming unbound.
+        assert_eq!(
+            binds.rebind(KeyAction::MoveRight, 0, "key:KeyL".into()),
+            Ok(Some(KeyAction::CastLog))
+        );
+        assert!(binds.matches_key(KeyAction::MoveRight, "KeyL"));
+        assert!(binds.matches_key(KeyAction::CastLog, "KeyD"));
+        // Unbound source slot (Swift slot 1 = None) binding to PinInspect (I) cleanly moves without error.
+        assert_eq!(
+            binds.rebind(KeyAction::Swift, 1, "key:KeyI".into()),
+            Ok(Some(KeyAction::PinInspect))
+        );
+        assert!(binds.matches_key(KeyAction::Swift, "KeyI"));
+        assert_eq!(binds.slots(KeyAction::PinInspect), [None, None]);
     }
 
     #[test]

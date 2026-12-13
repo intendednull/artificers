@@ -376,6 +376,11 @@ pub const AUDIO_STORAGE_KEY: &str = "runebreak.audio.v1";
 /// Maximum accepted payload size for `runebreak.audio.v1`.
 pub const MAX_AUDIO_STORAGE_BYTES: usize = 2048;
 
+/// Device-local `localStorage` key for persisted visuals & accessibility preferences.
+pub const VISUALS_STORAGE_KEY: &str = "runebreak.visuals.v1";
+/// Maximum accepted payload size for `runebreak.visuals.v1`.
+pub const MAX_VISUALS_STORAGE_BYTES: usize = 2048;
+
 /// Persisted settings (`modal.settings`). Volumes `0..=100`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -469,6 +474,63 @@ impl Settings {
         self.muted = parsed.muted;
         true
     }
+    /// Normalized screen-shake scale (`0.0`, `0.5`, or `1.0`).
+    pub fn shake_scale(&self) -> f32 {
+        f32::from(*SHAKE_STEPS.get(usize::from(self.shake)).unwrap_or(&100)) / 100.0
+    }
+
+    /// True when Pixel Scale is set to `"Integer Crisp"` (`scale == 0`).
+    pub fn int_scale(&self) -> bool {
+        self.scale == 0
+    }
+
+    /// Serializes the device-local visuals & accessibility settings to `runebreak.visuals.v1` JSON
+    /// without requiring `serde_json` in `crates/ui`.
+    pub fn visuals_to_json(&self) -> String {
+        format!(
+            "{{\"version\":1,\"bloom\":{},\"rain\":{},\"shake\":{},\"film_grain\":{},\"scale\":{},\"colorblind\":{},\"outline\":{},\"reduced_flash\":{}}}",
+            self.bloom,
+            self.rain,
+            usize::from(self.shake).min(SHAKE_STEPS.len() - 1),
+            self.film_grain,
+            usize::from(self.scale).min(SCALE_OPTIONS.len() - 1),
+            usize::from(self.colorblind).min(COLORBLIND_OPTIONS.len() - 1),
+            self.outline.clamp(1, 2),
+            self.reduced_flash,
+        )
+    }
+
+    /// Tolerantly applies a `runebreak.visuals.v1` JSON object onto this `Settings` struct.
+    /// Clamps out-of-range values, fills missing fields from [`Settings::default`], and ignores
+    /// corrupt or oversized payloads cleanly.
+    pub fn apply_visuals_json(&mut self, raw: &str) -> bool {
+        if raw.len() > MAX_VISUALS_STORAGE_BYTES {
+            return false;
+        }
+        let Some(parsed) = parse_visuals_prefs_json(raw) else {
+            return false;
+        };
+        self.bloom = parsed.bloom;
+        self.rain = parsed.rain;
+        self.shake = parsed.shake;
+        self.film_grain = parsed.film_grain;
+        self.scale = parsed.scale;
+        self.colorblind = parsed.colorblind;
+        self.outline = parsed.outline;
+        self.reduced_flash = parsed.reduced_flash;
+        true
+    }
+}
+
+struct ParsedVisualsPrefs {
+    bloom: bool,
+    rain: bool,
+    shake: u8,
+    film_grain: bool,
+    scale: u8,
+    colorblind: u8,
+    outline: u8,
+    reduced_flash: bool,
 }
 
 struct ParsedAudioPrefs {
@@ -608,6 +670,159 @@ fn parse_audio_prefs_json(raw: &str) -> Option<ParsedAudioPrefs> {
                 "sfx" => out.sfx = j.u32_tok()?.min(100) as u8,
                 "ui" => out.ui = j.u32_tok()?.min(100) as u8,
                 "muted" => out.muted = j.bool_tok()?,
+                _ => j.skip_value()?,
+            }
+            if j.eat(b',') {
+                continue;
+            }
+            if j.eat(b'}') {
+                break;
+            }
+            return None;
+        }
+    }
+    j.ws();
+    j.0.is_empty().then_some(out)
+}
+
+/// Minimal tolerant flat-object JSON parser for `runebreak.visuals.v1` (avoids `serde_json` dep in `ui`).
+fn parse_visuals_prefs_json(raw: &str) -> Option<ParsedVisualsPrefs> {
+    struct Json<'a>(&'a [u8]);
+    impl<'a> Json<'a> {
+        fn ws(&mut self) {
+            while let Some(&b) = self.0.first() {
+                if b.is_ascii_whitespace() {
+                    self.0 = &self.0[1..];
+                } else {
+                    break;
+                }
+            }
+        }
+        fn eat(&mut self, ch: u8) -> bool {
+            self.ws();
+            if self.0.first() == Some(&ch) {
+                self.0 = &self.0[1..];
+                true
+            } else {
+                false
+            }
+        }
+        fn str_tok(&mut self) -> Option<&'a str> {
+            if !self.eat(b'"') {
+                return None;
+            }
+            let start = self.0;
+            let mut i = 0;
+            while i < start.len() {
+                match start[i] {
+                    b'"' => {
+                        let s = core::str::from_utf8(&start[..i]).ok()?;
+                        self.0 = &start[i + 1..];
+                        return Some(s);
+                    }
+                    b'\\' => i += 2,
+                    _ => i += 1,
+                }
+            }
+            None
+        }
+        fn u32_tok(&mut self) -> Option<u32> {
+            self.ws();
+            let mut n = 0usize;
+            while n < self.0.len() && self.0[n].is_ascii_digit() {
+                n += 1;
+            }
+            if n == 0 {
+                return None;
+            }
+            let val = core::str::from_utf8(&self.0[..n])
+                .ok()?
+                .parse::<u32>()
+                .ok()?;
+            self.0 = &self.0[n..];
+            Some(val)
+        }
+        fn bool_tok(&mut self) -> Option<bool> {
+            self.ws();
+            if self.0.starts_with(b"true") {
+                self.0 = &self.0[4..];
+                Some(true)
+            } else if self.0.starts_with(b"false") {
+                self.0 = &self.0[5..];
+                Some(false)
+            } else {
+                None
+            }
+        }
+        fn skip_value(&mut self) -> Option<()> {
+            self.ws();
+            match *self.0.first()? {
+                b'"' => {
+                    self.str_tok()?;
+                    Some(())
+                }
+                b't' | b'f' => {
+                    self.bool_tok()?;
+                    Some(())
+                }
+                b'n' if self.0.starts_with(b"null") => {
+                    self.0 = &self.0[4..];
+                    Some(())
+                }
+                b'-' | b'0'..=b'9' => {
+                    if self.0.first() == Some(&b'-') {
+                        self.0 = &self.0[1..];
+                    }
+                    while let Some(&b) = self.0.first() {
+                        if b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-') {
+                            self.0 = &self.0[1..];
+                        } else {
+                            break;
+                        }
+                    }
+                    Some(())
+                }
+                _ => None,
+            }
+        }
+    }
+
+    let d = Settings::default();
+    let mut out = ParsedVisualsPrefs {
+        bloom: d.bloom,
+        rain: d.rain,
+        shake: d.shake,
+        film_grain: d.film_grain,
+        scale: d.scale,
+        colorblind: d.colorblind,
+        outline: d.outline,
+        reduced_flash: d.reduced_flash,
+    };
+    let mut j = Json(raw.as_bytes());
+    if !j.eat(b'{') {
+        return None;
+    }
+    if !j.eat(b'}') {
+        loop {
+            let key = j.str_tok()?;
+            if !j.eat(b':') {
+                return None;
+            }
+            match key {
+                "bloom" => out.bloom = j.bool_tok()?,
+                "rain" => out.rain = j.bool_tok()?,
+                "shake" => {
+                    out.shake = j.u32_tok()?.min((SHAKE_STEPS.len() - 1) as u32) as u8;
+                }
+                "film_grain" => out.film_grain = j.bool_tok()?,
+                "scale" => {
+                    out.scale = j.u32_tok()?.min((SCALE_OPTIONS.len() - 1) as u32) as u8;
+                }
+                "colorblind" => {
+                    out.colorblind = j.u32_tok()?.min((COLORBLIND_OPTIONS.len() - 1) as u32) as u8;
+                }
+                "outline" => out.outline = j.u32_tok()?.clamp(1, 2) as u8,
+                "reduced_flash" => out.reduced_flash = j.bool_tok()?,
                 _ => j.skip_value()?,
             }
             if j.eat(b',') {
@@ -796,6 +1011,55 @@ mod tests {
         let before = partial.clone();
         assert!(!partial.apply_audio_json("not json"));
         assert!(!partial.apply_audio_json(&" ".repeat(MAX_AUDIO_STORAGE_BYTES + 1)));
+        assert_eq!(partial, before);
+    }
+
+    #[test]
+    fn visuals_prefs_json_round_trips_and_loads_tolerantly() {
+        assert_eq!(VISUALS_STORAGE_KEY, "runebreak.visuals.v1");
+        let s = Settings {
+            bloom: false,
+            rain: false,
+            shake: 0,
+            film_grain: false,
+            scale: 1,
+            colorblind: 2,
+            outline: 2,
+            reduced_flash: true,
+            ..Settings::default()
+        };
+        assert_eq!(s.shake_scale(), 0.0);
+        assert!(!s.int_scale());
+        let raw = s.visuals_to_json();
+        let mut loaded = Settings::default();
+        assert!(loaded.apply_visuals_json(&raw));
+        assert_eq!(
+            (
+                loaded.bloom,
+                loaded.rain,
+                loaded.shake,
+                loaded.film_grain,
+                loaded.scale,
+                loaded.colorblind,
+                loaded.outline,
+                loaded.reduced_flash,
+            ),
+            (false, false, 0, false, 1, 2, 2, true)
+        );
+        // Partial + out-of-range JSON clamps cleanly and fills missing fields from defaults.
+        let mut partial = Settings::default();
+        assert!(
+            partial.apply_visuals_json(r#"{"shake":99,"outline":9,"colorblind":7,"bloom":false}"#)
+        );
+        assert_eq!(partial.shake, 2);
+        assert_eq!(partial.outline, 2);
+        assert_eq!(partial.colorblind, 3);
+        assert!(!partial.bloom);
+        assert!(partial.rain);
+        // Corrupt or oversized JSON is safely ignored.
+        let before = partial.clone();
+        assert!(!partial.apply_visuals_json("{broken"));
+        assert!(!partial.apply_visuals_json(&" ".repeat(MAX_VISUALS_STORAGE_BYTES + 1)));
         assert_eq!(partial, before);
     }
 }
