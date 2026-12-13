@@ -430,15 +430,45 @@ fn level_rules_map_to_canvas_error_ids() {
 fn shipped_levels_decode_and_validate() {
     let t = tables();
     let levels = builtin::levels().unwrap();
-    assert_eq!(levels.len(), 2);
-    for (id, l) in levels {
+    assert_eq!(levels.len(), 5);
+    // Indices 0 and 1 must stay frozen so golden replays and UI suites never shift.
+    assert_eq!(levels[0].0, "drowned_apothecary");
+    assert_eq!(levels[1].0, "gallows_bridges");
+    assert_eq!(levels[2].0, "powder_mill");
+    assert_eq!(levels[3].0, "crystal_conduit");
+    assert_eq!(levels[4].0, "alchemists_cistern");
+
+    let palette = crate::level_palette(&crate::load(&builtin::files()).unwrap());
+    for (idx, (id, l)) in levels.iter().enumerate() {
         assert_eq!((l.w, l.h), (512, 288), "{id}");
         assert!(l.validate(&t).ok(), "{id}");
-        assert!((2..=4).contains(&l.meta.spawns.len()), "{id}");
+        if idx >= 2 {
+            assert_eq!(
+                l.meta.spawns.len(),
+                6,
+                "{id}: expected 6 solid-footing spawns"
+            );
+        } else {
+            assert!((2..=4).contains(&l.meta.spawns.len()), "{id}");
+        }
         assert!(l.cells.iter().all(|m| t.mat(*m).is_some()), "{id}");
+        let blob1 = l.to_blob().unwrap();
+        let blob2 = l.to_blob().unwrap();
+        assert_eq!(blob1, blob2, "{id}: to_blob must be deterministic");
         assert!(
-            l.to_blob().unwrap().len() < 20 * 1024,
+            blob1.len() < 20 * 1024,
             "{id}: blob within the 2–20 KB budget"
+        );
+        assert_eq!(
+            l.blob_hash().unwrap(),
+            LevelData::from_blob(&blob1).unwrap().blob_hash().unwrap(),
+            "{id}: blob_hash round-trip determinism"
+        );
+        let png = l.to_png(&palette).unwrap();
+        assert_eq!(
+            LevelData::from_png(&png).unwrap(),
+            *l,
+            "{id}: PNG round-trip determinism"
         );
     }
 }
