@@ -27,12 +27,12 @@ pub mod testkit;
 
 pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};
 pub use party::{
-    ActivityKind, MAX_PARTY_MEMBERS, MemberId, MemberToken, PARTY_CODE_LEN, PARTY_HANDOFF_VERSION,
-    PARTY_LEAVE_GRACE_MS, PARTY_MAX_MSG, PARTY_PROTO_VERSION, PartyClientMsg, PartyCode,
-    PartyConfig, PartyCore, PartyErrorCode, PartyHandoff, PartyMember, PartyOut, PartySecret,
-    PartyServerMsg, PartyState, Presence, RevivalProof, compute_revival_proof, decode_party_client,
-    decode_party_server, derive_party_code, normalize_activity_room_code, normalize_party_code,
-    valid_party_name, verify_party_secret, verify_revival_proof,
+    ActivityKind, MAX_PARTY_MEMBERS, MAX_RETIRED_CODES, MemberId, MemberToken, PARTY_CODE_LEN,
+    PARTY_HANDOFF_VERSION, PARTY_LEADER_GRACE_MS, PARTY_LEAVE_GRACE_MS, PARTY_MAX_MSG,
+    PARTY_PROTO_VERSION, PartyClientMsg, PartyCode, PartyConfig, PartyCore, PartyErrorCode,
+    PartyHandoff, PartyMember, PartyOut, PartySecret, PartyServerMsg, PartyState, Presence,
+    decode_party_client, decode_party_server, derive_party_code, normalize_activity_room_code,
+    normalize_party_code, party_code_log_id, valid_party_name, verify_party_secret,
 };
 pub use room::{
     HANDOFF_VERSION, ImportError, Out, RateLimit, RoomConfig, RoomCore, RoomKind, RoomPhase,

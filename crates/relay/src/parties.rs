@@ -6,12 +6,18 @@
 //!
 //! # Security notes (hub-spec §4.7)
 //!
-//! - Secrets and member tokens are NEVER logged (not in HTTP handlers, WS hooks, handoff, or
-//!   revival logs).
+//! - Secrets, member tokens, and clear invite codes are NEVER logged: logs print only a
+//!   non-reversible 8-hex-char BLAKE3 fingerprint (`party_code_log_id`).
 //! - Party code verification against `PartySecret` uses `proto::verify_party_secret` (BLAKE3 +
 //!   `subtle::ConstantTimeEq`).
-//! - Per-IP rate limiters bound party creation, WebSocket connections, and `PartyHello`/revival
-//!   authentication failures (anti-enumeration) in bounded `BTreeMap` state.
+//! - Per-IP rate limiters bucket IPv4 by `/32` and IPv6 by `/64`, never clear the table when full
+//!   (evict oldest non-blocked entry or fail-closed), and allow valid-token reconnects through
+//!   shared NAT without creating an enumeration oracle.
+//! - Retired codes (up to 8 per party) remain registered as aliases in [`Parties`] so offline
+//!   non-kicked members reclaim their slot and receive rotated credentials, while kicked members
+//!   cannot hijack or revive the old code while the party is alive.
+//! - Unjoined parties expire after 30 s (`UNJOINED_PARTY_TTL_MS`), and un-welcomed sockets time
+//!   out after 10 s (`FIRST_MESSAGE_TIMEOUT`) with Ping/Pong NOT resetting the hello deadline.
 //! - Private `/internal/owns?party=` and `/internal/adopt?party=` live ONLY on the private 6PN
 //!   listener (`fly-local-6pn`).
 
@@ -26,7 +32,7 @@ use net::{CloseReason, PartyHost, PartyHostEvent, SendError, Transport, Transpor
 use proto::{
     PARTY_MAX_MSG, PARTY_PROTO_VERSION, PartyClientMsg, PartyCode, PartyConfig, PartyCore,
     PartyErrorCode, PartySecret, PartyServerMsg, decode_party_client, decode_party_server,
-    derive_party_code, encode, normalize_party_code, verify_party_secret,
+    derive_party_code, encode, normalize_party_code, party_code_log_id, verify_party_secret,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -37,9 +43,11 @@ use crate::chan::{FIRST_MESSAGE_TIMEOUT, close_gracefully};
 use crate::rooms::{AdoptRefuse, Clock, Entropy, ROOM_IDLE_TTL_MS};
 use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 
-/// Idle TTL for a party with zero connected members (hub-spec §4.2: matches `ROOM_IDLE_TTL_MS`).
+/// Idle TTL for a party that had members and is now empty (hub-spec §4.2: 150 s).
 pub const PARTY_IDLE_TTL_MS: u64 = ROOM_IDLE_TTL_MS;
-/// Party tasks pump at least this often (leave grace, leader migration, idle expiry).
+/// Short TTL for a created/revived party that nobody ever joined (H2: 30 s).
+pub const UNJOINED_PARTY_TTL_MS: u64 = 30_000;
+/// Party tasks pump at least this often (leave/leader grace, idle expiry, tie-break).
 const TICK: Duration = Duration::from_millis(100);
 /// Per-sibling internal probe timeout (matches `siblings.rs`).
 const ASK_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -50,29 +58,52 @@ const CACHE_MAX: usize = 4096;
 const MAX_INTERNAL_RESPONSE: usize = 4096;
 /// Bounded per-direction frame queue for one party WebSocket.
 const WS_QUEUE: usize = 128;
-/// Delayed post-revival sibling tie-break check (ms) to catch exact simultaneous revivals.
-const REVIVAL_RECHECK_MS: u64 = 250;
+/// Periodic post-revival sibling tie-break cadence (M4): first check at 250 ms, then every 3 s
+/// during the first 30 s, and every 15 s thereafter.
+const REVIVAL_FIRST_RECHECK_MS: u64 = 250;
+const REVIVAL_FAST_RECHECK_MS: u64 = 3_000;
+const REVIVAL_FAST_WINDOW_MS: u64 = 30_000;
+const REVIVAL_STEADY_RECHECK_MS: u64 = 15_000;
 /// Largest accepted `POST /api/parties/revive` JSON request body.
 pub const MAX_REVIVE_BODY: usize = 1024;
 /// Largest accepted `POST /internal/adopt?party=` handoff payload.
 pub const MAX_PARTY_ADOPT_BODY: usize = 64 * 1024;
 /// Default soft cap on parties per Machine.
 pub const DEFAULT_MAX_PARTIES: usize = 300;
-/// Max tracked IPs per rate limiter (bounds memory under IP-flood).
-const MAX_RATE_IPS: usize = 4096;
+/// Max tracked IP keys per rate limiter (bounds memory under prefix floods).
+pub const MAX_RATE_IPS: usize = 4096;
 
 // ---------------------------------------------------------------------------------------------
-// Per-IP rate limiting (anti-enumeration & flood protection)
+// Per-IP rate limiting (IPv4 /32, IPv6 /64, evict-oldest / fail-closed)
 
-/// Configurable per-IP sliding/fixed-window limits for party endpoints.
+/// Rate-limit key: IPv4 `/32` or IPv6 `/64` prefix (H2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum IpKey {
+    V4([u8; 4]),
+    V6Prefix([u8; 8]),
+}
+
+fn ip_key(ip: IpAddr) -> IpKey {
+    match ip {
+        IpAddr::V4(v4) => IpKey::V4(v4.octets()),
+        IpAddr::V6(v6) => {
+            let octets = v6.octets();
+            let mut prefix = [0u8; 8];
+            prefix.copy_from_slice(&octets[..8]);
+            IpKey::V6Prefix(prefix)
+        }
+    }
+}
+
+/// Configurable per-IP fixed-window limits for party endpoints.
 #[derive(Clone, Copy, Debug)]
 pub struct PartyRateLimits {
     pub window: Duration,
-    /// `POST /api/parties` per IP per window.
+    /// `POST /api/parties` + WS cold revivals per IP/64 per window.
     pub create_per_window: u32,
-    /// `GET /ws/party` upgrades per IP per window.
+    /// `GET /ws/party` upgrades per IP/64 per window.
     pub connect_per_window: u32,
-    /// Failed `PartyHello` / `POST /api/parties/revive` auth attempts per IP per window.
+    /// Failed `PartyHello` / `POST /api/parties/revive` auth attempts per IP/64 per window.
     pub auth_failures_per_window: u32,
 }
 
@@ -93,12 +124,14 @@ struct WindowEntry {
 }
 
 struct IpWindowLimiter {
-    entries: Mutex<BTreeMap<IpAddr, WindowEntry>>,
+    max_entries: usize,
+    entries: Mutex<BTreeMap<IpKey, WindowEntry>>,
 }
 
 impl IpWindowLimiter {
-    fn new() -> IpWindowLimiter {
+    fn new(max_entries: usize) -> IpWindowLimiter {
         IpWindowLimiter {
+            max_entries: max_entries.max(1),
             entries: Mutex::new(BTreeMap::new()),
         }
     }
@@ -107,25 +140,51 @@ impl IpWindowLimiter {
         if limit == 0 {
             return true;
         }
+        let key = ip_key(ip);
         let map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        map.get(&ip)
-            .is_some_and(|e| e.started.elapsed() < window && e.count >= limit)
+        if let Some(e) = map.get(&key) {
+            return e.started.elapsed() < window && e.count >= limit;
+        }
+        // Fail-closed if the table is completely saturated with active blocked attackers (H2).
+        if map.len() >= self.max_entries {
+            let all_active_blocked = map
+                .values()
+                .all(|e| e.started.elapsed() < window && e.count >= limit);
+            if all_active_blocked {
+                return true;
+            }
+        }
+        false
     }
 
     /// Increments `ip`'s counter in the current window. Returns `true` if allowed (`<= limit`).
+    /// Never clears the whole table when full: sweeps expired entries, then evicts only the
+    /// oldest non-blocked entry, or fails closed if every slot is actively saturated (H2).
     fn check_and_record(&self, ip: IpAddr, limit: u32, window: Duration) -> bool {
         if limit == 0 {
             return false;
         }
+        let key = ip_key(ip);
         let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if map.len() >= MAX_RATE_IPS && !map.contains_key(&ip) {
+        if !map.contains_key(&key) && map.len() >= self.max_entries {
             map.retain(|_, e| now.duration_since(e.started) < window);
-            if map.len() >= MAX_RATE_IPS {
-                map.clear();
+            if map.len() >= self.max_entries {
+                let evict = map
+                    .iter()
+                    .filter(|(_, e)| e.count < limit)
+                    .min_by_key(|(_, e)| e.started)
+                    .map(|(k, _)| *k);
+                match evict {
+                    Some(old) => {
+                        map.remove(&old);
+                    }
+                    // All slots actively rate-limited: fail-closed so attackers cannot wipe blocks.
+                    None => return false,
+                }
             }
         }
-        let entry = map.entry(ip).or_insert(WindowEntry {
+        let entry = map.entry(key).or_insert(WindowEntry {
             count: 0,
             started: now,
         });
@@ -140,16 +199,28 @@ impl IpWindowLimiter {
         true
     }
 
-    fn record_failure(&self, ip: IpAddr, window: Duration) {
+    fn record_failure(&self, ip: IpAddr, limit: u32, window: Duration) {
+        let key = ip_key(ip);
         let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if map.len() >= MAX_RATE_IPS && !map.contains_key(&ip) {
+        if !map.contains_key(&key) && map.len() >= self.max_entries {
             map.retain(|_, e| now.duration_since(e.started) < window);
-            if map.len() >= MAX_RATE_IPS {
-                map.clear();
+            if map.len() >= self.max_entries {
+                let evict = map
+                    .iter()
+                    .filter(|(_, e)| e.count < limit)
+                    .min_by_key(|(_, e)| e.started)
+                    .map(|(k, _)| *k);
+                match evict {
+                    Some(old) => {
+                        map.remove(&old);
+                    }
+                    // Table is 100% actively blocked entries: keep them all (fail-closed).
+                    None => return,
+                }
             }
         }
-        let entry = map.entry(ip).or_insert(WindowEntry {
+        let entry = map.entry(key).or_insert(WindowEntry {
             count: 0,
             started: now,
         });
@@ -171,11 +242,15 @@ pub struct PartyLimiter {
 
 impl PartyLimiter {
     pub fn new(limits: PartyRateLimits) -> PartyLimiter {
+        PartyLimiter::with_capacity(limits, MAX_RATE_IPS)
+    }
+
+    fn with_capacity(limits: PartyRateLimits, max_entries: usize) -> PartyLimiter {
         PartyLimiter {
             limits: Mutex::new(limits),
-            creates: IpWindowLimiter::new(),
-            connects: IpWindowLimiter::new(),
-            auth_failures: IpWindowLimiter::new(),
+            creates: IpWindowLimiter::new(max_entries),
+            connects: IpWindowLimiter::new(max_entries),
+            auth_failures: IpWindowLimiter::new(max_entries),
         }
     }
 
@@ -193,14 +268,12 @@ impl PartyLimiter {
             .check_and_record(ip, l.create_per_window, l.window)
     }
 
+    /// Bounds raw WebSocket connection rate per IP/64. Intentionally does NOT block on
+    /// `auth_failures` so legitimate users on a shared NAT can always reconnect with a valid
+    /// `MemberToken`; unauthenticated/failed attempts are throttled post-upgrade with zero
+    /// existence oracle (L3).
     pub fn allow_connect(&self, ip: IpAddr) -> bool {
         let l = self.limits();
-        if self
-            .auth_failures
-            .is_blocked(ip, l.auth_failures_per_window, l.window)
-        {
-            return false;
-        }
         self.connects
             .check_and_record(ip, l.connect_per_window, l.window)
     }
@@ -213,14 +286,15 @@ impl PartyLimiter {
 
     pub fn record_auth_failure(&self, ip: IpAddr) {
         let l = self.limits();
-        self.auth_failures.record_failure(ip, l.window);
+        self.auth_failures
+            .record_failure(ip, l.auth_failures_per_window, l.window);
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Minimal zero-dependency JSON parser for `POST /api/parties/revive`
 
-/// Parses a flat JSON object `{"party":"<10-char>","secret":"<32-hex>"}`.
+/// Parses a flat JSON object `{"party":"<13-char>","secret":"<32-hex>"}`.
 /// Rejects unknown/escaped/oversized payloads without adding any crate dependency to `relay`.
 pub fn parse_revive_json(body: &[u8]) -> Option<(PartyCode, PartySecret)> {
     if body.len() > MAX_REVIVE_BODY {
@@ -255,7 +329,6 @@ pub fn parse_revive_json(body: &[u8]) -> Option<(PartyCode, PartySecret)> {
 
 fn parse_plain_json_string(s: &str) -> Option<&str> {
     let inner = s.strip_prefix('"')?.strip_suffix('"')?;
-    // Codes and hex secrets are pure ASCII alphanumeric; reject quotes, backslashes, or control chars.
     if inner
         .bytes()
         .any(|b| b == b'"' || b == b'\\' || b < 0x20 || b == 0x7f)
@@ -266,7 +339,7 @@ fn parse_plain_json_string(s: &str) -> Option<&str> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// PartyChanTransport / PartySocketEnds (isolated from `chan.rs`)
+// PartyChanTransport / PartySocketEnds
 
 pub struct PartyChanTransport {
     inbound: mpsc::Receiver<TransportEvent>,
@@ -279,9 +352,13 @@ pub struct PartySocketEnds {
     inbound: mpsc::Sender<TransportEvent>,
     outbound: mpsc::Receiver<Vec<u8>>,
     wake: Arc<Notify>,
+    hello_timeout: Duration,
 }
 
-fn party_channel(wake: Arc<Notify>) -> (PartyChanTransport, PartySocketEnds) {
+fn party_channel(
+    wake: Arc<Notify>,
+    hello_timeout: Duration,
+) -> (PartyChanTransport, PartySocketEnds) {
     let (in_tx, in_rx) = mpsc::channel(WS_QUEUE);
     let (out_tx, out_rx) = mpsc::channel(WS_QUEUE);
     (
@@ -295,6 +372,7 @@ fn party_channel(wake: Arc<Notify>) -> (PartyChanTransport, PartySocketEnds) {
             inbound: in_tx,
             outbound: out_rx,
             wake,
+            hello_timeout,
         },
     )
 }
@@ -345,13 +423,18 @@ impl PartySocketEnds {
         ok
     }
 
-    /// Pumps a party WebSocket, optionally injecting an already-read first binary frame (used
-    /// when a direct WS connection revives an expired party on the spot). Calls `on_first_outcome`
-    /// once on the first `Welcome` or `Error` (never exposing secrets, tokens, or names).
+    /// Pumps a party WebSocket, optionally injecting an already-read first binary frame.
+    ///
+    /// - **H3:** `heard` is set ONLY when a Binary or Text data frame arrives (NOT on Ping/Pong!),
+    ///   so an idle connection spamming Ping frames is closed at `hello_timeout`.
+    /// - **L3:** When `mask_auth_errors` is `true` (IP is auth-throttled on a shared NAT and only
+    ///   allowed through to try a valid-token reconnect), any auth/existence refusal from
+    ///   `PartyCore` is rewritten to `PartyErrorCode::RateLimited` so attackers get zero oracle.
     pub async fn run_with_hook(
         mut self,
         mut ws: WebSocket,
         initial_frame: Option<Vec<u8>>,
+        mask_auth_errors: bool,
         mut on_first_outcome: impl FnMut(&PartyServerMsg),
     ) {
         if !self.deliver(TransportEvent::Open).await {
@@ -365,7 +448,7 @@ impl PartySocketEnds {
             }
         }
         let mut logged = false;
-        let hello_deadline = tokio::time::Instant::now() + FIRST_MESSAGE_TIMEOUT;
+        let hello_deadline = tokio::time::Instant::now() + self.hello_timeout;
         loop {
             tokio::select! {
                 () = tokio::time::sleep_until(hello_deadline), if !heard => {
@@ -375,19 +458,37 @@ impl PartySocketEnds {
                     return;
                 }
                 m = ws.recv() => {
-                    heard = true;
+                    if matches!(m, Some(Ok(Message::Binary(_) | Message::Text(_)))) {
+                        heard = true;
+                    }
                     if !self.on_recv(m).await {
                         return;
                     }
                 }
                 out = self.outbound.recv() => match out {
-                    Some(bytes) => {
+                    Some(mut bytes) => {
                         if !logged
                             && let Ok(msg) = decode_party_server(&bytes)
                             && matches!(msg, PartyServerMsg::Welcome { .. } | PartyServerMsg::Error { .. })
                         {
                             logged = true;
                             on_first_outcome(&msg);
+                            if mask_auth_errors
+                                && matches!(
+                                    msg,
+                                    PartyServerMsg::Error {
+                                        code: PartyErrorCode::PartyNotFound
+                                            | PartyErrorCode::BadToken
+                                            | PartyErrorCode::BadRevivalProof
+                                            | PartyErrorCode::PartyClosed
+                                            | PartyErrorCode::PartyFull,
+                                    }
+                                )
+                            {
+                                bytes = encode(&PartyServerMsg::Error {
+                                    code: PartyErrorCode::RateLimited,
+                                });
+                            }
                         }
                         if let Err(e) = ws.send(Message::Binary(bytes.into())).await {
                             self.deliver(TransportEvent::Closed(CloseReason::Error(e.to_string())))
@@ -423,8 +524,34 @@ impl PartySocketEnds {
     }
 }
 
-/// Reads the first frame of a WebSocket connecting to a party not currently in memory, checking
-/// whether it is a valid revival `PartyClientMsg::Hello` carrying the matching [`PartySecret`].
+/// Reads the first data frame on a WebSocket within `timeout`, ignoring Ping/Pong frames (H3).
+pub async fn read_first_data_frame(
+    ws: &mut WebSocket,
+    timeout: Duration,
+) -> Option<Result<Vec<u8>, PartyErrorCode>> {
+    let recv = tokio::time::timeout(timeout, async {
+        loop {
+            match ws.recv().await {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                other => return other,
+            }
+        }
+    })
+    .await;
+    match recv {
+        Ok(Some(Ok(Message::Binary(b)))) => {
+            if b.len() > PARTY_MAX_MSG as usize {
+                Some(Err(PartyErrorCode::TooLarge))
+            } else {
+                Some(Ok(b.to_vec()))
+            }
+        }
+        Ok(Some(Ok(Message::Text(_)))) => Some(Err(PartyErrorCode::Malformed)),
+        _ => None,
+    }
+}
+
+/// Result of inspecting the first frame of a WebSocket connecting to a party not currently in memory.
 pub enum FirstWsFrame {
     Revive {
         code: PartyCode,
@@ -438,24 +565,13 @@ pub enum FirstWsFrame {
 pub async fn read_first_revive_frame(
     ws: &mut WebSocket,
     expected_code: Option<&PartyCode>,
+    timeout: Duration,
 ) -> FirstWsFrame {
-    let recv = tokio::time::timeout(FIRST_MESSAGE_TIMEOUT, async {
-        loop {
-            match ws.recv().await {
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                other => return other,
-            }
-        }
-    })
-    .await;
-    let raw = match recv {
-        Ok(Some(Ok(Message::Binary(b)))) => b.to_vec(),
-        Ok(Some(Ok(Message::Text(_)))) => return FirstWsFrame::Error(PartyErrorCode::Malformed),
-        _ => return FirstWsFrame::Closed,
+    let raw = match read_first_data_frame(ws, timeout).await {
+        Some(Ok(b)) => b,
+        Some(Err(e)) => return FirstWsFrame::Error(e),
+        None => return FirstWsFrame::Closed,
     };
-    if raw.len() > PARTY_MAX_MSG as usize {
-        return FirstWsFrame::Error(PartyErrorCode::TooLarge);
-    }
     let msg = match decode_party_client(&raw) {
         Ok(m) => m,
         Err(e) => return FirstWsFrame::Error(e),
@@ -628,8 +744,13 @@ impl PartyOwners {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.len() >= CACHE_MAX {
             cache.retain(|_, c| c.at.elapsed() < CACHE_TTL);
-            if cache.len() >= CACHE_MAX {
-                cache.clear();
+            if cache.len() >= CACHE_MAX
+                && let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, c)| c.at)
+                    .map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest);
             }
         }
         cache.insert(
@@ -711,11 +832,19 @@ impl PartyOwners {
 // ---------------------------------------------------------------------------------------------
 // Parties registry & dedicated task thread
 
+#[derive(Clone)]
 struct Handle {
     joins: mpsc::UnboundedSender<PartyChanTransport>,
     wake: Arc<Notify>,
     handoff_pending: Arc<AtomicBool>,
     evicted: Arc<AtomicBool>,
+}
+
+struct Entry {
+    handle: Handle,
+    /// `true` for retired kick-rotated code aliases (H1); aliases route to the live party and
+    /// answer `/internal/owns` so old codes cannot be revived, without inflating `count()`.
+    is_alias: bool,
 }
 
 struct Spawn {
@@ -730,13 +859,15 @@ struct Spawn {
 
 /// Every active party on this Machine.
 pub struct Parties {
-    map: Mutex<BTreeMap<String, Handle>>,
+    map: Mutex<BTreeMap<String, Entry>>,
     spawn: mpsc::UnboundedSender<Spawn>,
     draining: AtomicBool,
     siblings: Siblings,
     party_owners: Arc<PartyOwners>,
     machine_id: String,
     idle_ttl_ms: AtomicU64,
+    unjoined_ttl_ms: AtomicU64,
+    hello_timeout_ms: AtomicU64,
     adopt_timeout_ms: AtomicU64,
     pub entropy: Entropy,
     pub clock: Clock,
@@ -759,6 +890,8 @@ impl Parties {
             party_owners,
             machine_id,
             idle_ttl_ms: AtomicU64::new(PARTY_IDLE_TTL_MS),
+            unjoined_ttl_ms: AtomicU64::new(UNJOINED_PARTY_TTL_MS),
+            hello_timeout_ms: AtomicU64::new(FIRST_MESSAGE_TIMEOUT.as_millis() as u64),
             adopt_timeout_ms: AtomicU64::new(ADOPT_TIMEOUT.as_millis() as u64),
             entropy,
             clock,
@@ -787,26 +920,45 @@ impl Parties {
         self.idle_ttl_ms.store(ms, Ordering::Relaxed);
     }
 
+    pub fn set_unjoined_ttl_ms(&self, ms: u64) {
+        self.unjoined_ttl_ms.store(ms, Ordering::Relaxed);
+    }
+
+    pub fn set_hello_timeout_ms(&self, ms: u64) {
+        self.hello_timeout_ms.store(ms, Ordering::Relaxed);
+    }
+
+    pub fn hello_timeout(&self) -> Duration {
+        Duration::from_millis(self.hello_timeout_ms.load(Ordering::Relaxed))
+    }
+
     pub fn set_adopt_timeout_ms(&self, ms: u64) {
         self.adopt_timeout_ms.store(ms, Ordering::Relaxed);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Handle>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Entry>> {
         self.map.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Number of distinct live parties (excluding retired code aliases).
     pub fn count(&self) -> usize {
-        self.lock().len()
+        self.lock().values().filter(|e| !e.is_alias).count()
     }
 
+    /// `true` for both active party codes and retained retired-code aliases (H1).
     pub fn owns(&self, code: &str) -> bool {
         self.lock().contains_key(code)
+    }
+
+    /// `true` when `code` is a retired kick-rotated alias (cannot be revived via HTTP).
+    pub fn is_retired_alias(&self, code: &str) -> bool {
+        self.lock().get(code).is_some_and(|e| e.is_alias)
     }
 
     pub fn handoffs_pending(&self) -> usize {
         self.lock()
             .values()
-            .filter(|h| h.handoff_pending.load(Ordering::SeqCst))
+            .filter(|e| !e.is_alias && e.handle.handoff_pending.load(Ordering::SeqCst))
             .count()
     }
 
@@ -820,9 +972,11 @@ impl Parties {
         if self.draining.swap(true, Ordering::SeqCst) {
             return;
         }
-        for h in map.values() {
-            h.handoff_pending.store(true, Ordering::SeqCst);
-            h.wake.notify_one();
+        for e in map.values() {
+            if !e.is_alias {
+                e.handle.handoff_pending.store(true, Ordering::SeqCst);
+                e.handle.wake.notify_one();
+            }
         }
     }
 
@@ -835,7 +989,8 @@ impl Parties {
     ) -> Option<PartyCode> {
         let code = derive_party_code(&secret);
         let mut map = self.lock();
-        if self.draining() || map.len() >= max_parties || map.contains_key(&code.0) {
+        let active = map.values().filter(|e| !e.is_alias).count();
+        if self.draining() || active >= max_parties || map.contains_key(&code.0) {
             return None;
         }
         let party = PartyCore::new(PartyConfig::new(code.clone(), secret));
@@ -857,11 +1012,14 @@ impl Parties {
         }
         map.insert(
             code.0.clone(),
-            Handle {
-                joins: joins_tx,
-                wake,
-                handoff_pending,
-                evicted,
+            Entry {
+                handle: Handle {
+                    joins: joins_tx,
+                    wake,
+                    handoff_pending,
+                    evicted,
+                },
+                is_alias: false,
             },
         );
         Some(code)
@@ -874,14 +1032,16 @@ impl Parties {
         max_parties: usize,
     ) -> Option<(PartyCode, PartySocketEnds, bool)> {
         let code = derive_party_code(&secret);
+        let hello_timeout = self.hello_timeout();
         let mut map = self.lock();
-        if let Some(h) = map.get(&code.0) {
-            let (t, ends) = party_channel(Arc::clone(&h.wake));
-            h.joins.send(t).ok()?;
-            h.wake.notify_one();
+        if let Some(e) = map.get(&code.0) {
+            let (t, ends) = party_channel(Arc::clone(&e.handle.wake), hello_timeout);
+            e.handle.joins.send(t).ok()?;
+            e.handle.wake.notify_one();
             return Some((code, ends, false));
         }
-        if self.draining() || map.len() >= max_parties {
+        let active = map.values().filter(|e| !e.is_alias).count();
+        if self.draining() || active >= max_parties {
             return None;
         }
         let party = PartyCore::new(PartyConfig::new(code.clone(), secret));
@@ -889,7 +1049,7 @@ impl Parties {
         let wake = Arc::new(Notify::new());
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let evicted = Arc::new(AtomicBool::new(false));
-        let (t, ends) = party_channel(Arc::clone(&wake));
+        let (t, ends) = party_channel(Arc::clone(&wake), hello_timeout);
         joins_tx.send(t).ok()?;
         let spawn = Spawn {
             code: code.0.clone(),
@@ -906,17 +1066,21 @@ impl Parties {
         wake.notify_one();
         map.insert(
             code.0.clone(),
-            Handle {
-                joins: joins_tx,
-                wake,
-                handoff_pending,
-                evicted,
+            Entry {
+                handle: Handle {
+                    joins: joins_tx,
+                    wake,
+                    handoff_pending,
+                    evicted,
+                },
+                is_alias: false,
             },
         );
         Some((code, ends, true))
     }
 
-    /// Registers an adopted party (from `POST /internal/adopt?party=`) before answering `200`.
+    /// Registers an adopted party (and all of its retired-code aliases, H1) atomically before
+    /// answering `200`.
     pub fn adopt(
         &self,
         code: &str,
@@ -927,12 +1091,14 @@ impl Parties {
         if self.draining() {
             return Err(AdoptRefuse::Draining);
         }
-        if map.len() >= max_parties {
+        let active = map.values().filter(|e| !e.is_alias).count();
+        if active >= max_parties {
             return Err(AdoptRefuse::AtCapacity);
         }
         if map.contains_key(code) {
             return Err(AdoptRefuse::AlreadyOwned);
         }
+        let retired: Vec<String> = party.retired_codes().iter().map(|c| c.0.clone()).collect();
         let (joins_tx, joins_rx) = mpsc::unbounded_channel();
         let wake = Arc::new(Notify::new());
         let handoff_pending = Arc::new(AtomicBool::new(false));
@@ -949,51 +1115,82 @@ impl Parties {
         if self.spawn.send(spawn).is_err() {
             return Err(AdoptRefuse::Stopped);
         }
+        let handle = Handle {
+            joins: joins_tx,
+            wake,
+            handoff_pending,
+            evicted,
+        };
         map.insert(
             code.to_string(),
-            Handle {
-                joins: joins_tx,
-                wake,
-                handoff_pending,
-                evicted,
+            Entry {
+                handle: handle.clone(),
+                is_alias: false,
             },
         );
+        for old in retired {
+            map.entry(old).or_insert_with(|| Entry {
+                handle: handle.clone(),
+                is_alias: true,
+            });
+        }
         Ok(())
     }
 
-    /// Hands a new socket to party `code`, or `None` if not hosted here.
+    /// Hands a new socket to party `code` (active code or retired alias), or `None` if not here.
     pub fn join(&self, code: &str) -> Option<PartySocketEnds> {
+        let hello_timeout = self.hello_timeout();
         let map = self.lock();
-        let h = map.get(code)?;
-        let (t, ends) = party_channel(Arc::clone(&h.wake));
-        h.joins.send(t).ok()?;
-        h.wake.notify_one();
+        let e = map.get(code)?;
+        let (t, ends) = party_channel(Arc::clone(&e.handle.wake), hello_timeout);
+        e.handle.joins.send(t).ok()?;
+        e.handle.wake.notify_one();
         Some(ends)
     }
 
     /// Evicts a duplicate revived party (when a sibling with a lower machine id won the tie-break).
     pub fn evict_duplicate(&self, code: &str) {
         let mut map = self.lock();
-        if let Some(h) = map.remove(code) {
-            h.evicted.store(true, Ordering::SeqCst);
-            h.wake.notify_one();
+        if let Some(e) = map.remove(code) {
+            e.handle.evicted.store(true, Ordering::SeqCst);
+            e.handle.wake.notify_one();
         }
     }
 
-    fn rotate_code(&self, old_code: &str, new_code: &str) {
+    /// Keeps `old_code` as a retired alias (`is_alias = true`), registers `new_code` as primary,
+    /// and removes `evicted_code` if the retired-code ring overflowed (H1).
+    fn rotate_code(&self, old_code: &str, new_code: &str, evicted_code: Option<&str>) {
         let mut map = self.lock();
-        if let Some(h) = map.remove(old_code) {
-            map.insert(new_code.to_string(), h);
+        if let Some(ev) = evicted_code {
+            map.remove(ev);
         }
+        let Some(handle) = map.get_mut(old_code).map(|e| {
+            e.is_alias = true;
+            e.handle.clone()
+        }) else {
+            return;
+        };
+        map.insert(
+            new_code.to_string(),
+            Entry {
+                handle,
+                is_alias: false,
+            },
+        );
     }
 
-    fn remove(&self, code: &str) {
-        self.lock().remove(code);
+    fn remove_all(&self, code: &str, retired: &[PartyCode]) {
+        let mut map = self.lock();
+        map.remove(code);
+        for rc in retired {
+            map.remove(&rc.0);
+        }
     }
 
     fn retire(
         &self,
         code: &str,
+        retired: &[PartyCode],
         joins: &mut mpsc::UnboundedReceiver<PartyChanTransport>,
     ) -> Option<PartyChanTransport> {
         let mut map = self.lock();
@@ -1001,6 +1198,9 @@ impl Parties {
             return Some(t);
         }
         map.remove(code);
+        for rc in retired {
+            map.remove(&rc.0);
+        }
         None
     }
 }
@@ -1015,6 +1215,7 @@ async fn try_party_handoff(
     let bytes = host.party().export(now);
     let timeout = Duration::from_millis(parties.adopt_timeout_ms.load(Ordering::Relaxed));
     let outcome = adopt_party_with_timeout(&parties.siblings, code, &bytes, timeout).await;
+    let log_id = party_code_log_id(code);
     match outcome {
         AdoptOutcome::Adopted | AdoptOutcome::Ambiguous => {
             let label = match outcome {
@@ -1023,10 +1224,11 @@ async fn try_party_handoff(
                 AdoptOutcome::Refused => unreachable!(),
             };
             println!(
-                "relay: party_handoff machine={} party={code} outcome={label}",
+                "relay: party_handoff machine={} party={log_id} outcome={label}",
                 parties.machine_id
             );
-            parties.remove(code);
+            let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
+            parties.remove_all(code, &retired);
             host.close_all();
             while let Ok(mut t) = joins.try_recv() {
                 t.close();
@@ -1035,7 +1237,7 @@ async fn try_party_handoff(
         }
         AdoptOutcome::Refused => {
             println!(
-                "relay: party_handoff machine={} party={code} outcome=refused(fallback)",
+                "relay: party_handoff machine={} party={log_id} outcome=refused(fallback)",
                 parties.machine_id
             );
             false
@@ -1056,22 +1258,30 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
     let entropy_parties = Arc::clone(&parties);
     let entropy = Box::new(move || entropy_parties.entropy.bytes16());
     let mut host = PartyHost::from_party(party, entropy);
+    host.set_unwelcomed_timeout_ms(parties.hello_timeout_ms.load(Ordering::Relaxed));
     let started_at = parties.clock.now();
     let mut empty_since = started_at;
+    let mut ever_joined = host.party().member_count() > 0;
     let mut drain_fallback = false;
-    let mut revival_rechecked = !revived;
+    let has_siblings = !matches!(parties.siblings, Siblings::None);
+    // M4: Periodic sibling tie-break checks for revived parties (250 ms, then 3 s up to 30 s,
+    // then every 15 s) so late lower-id Machine revivals always converge cleanly.
+    let mut next_tiebreak_at: Option<u64> =
+        (revived && has_siblings).then_some(started_at.saturating_add(REVIVAL_FIRST_RECHECK_MS));
 
     loop {
         tokio::select! {
             j = joins.recv() => {
                 if let Some(t) = j {
-                    host.accept(t);
+                    let _ = host.accept(t);
                 }
             }
             _ = wake.notified() => {}
             _ = tokio::time::sleep(TICK) => {}
         }
         if evicted.load(Ordering::SeqCst) {
+            let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
+            parties.remove_all(&code, &retired);
             host.close_all();
             while let Ok(mut t) = joins.try_recv() {
                 t.close();
@@ -1079,30 +1289,37 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
             return;
         }
         while let Ok(t) = joins.try_recv() {
-            host.accept(t);
+            let _ = host.accept(t);
         }
         let now = parties.clock.now();
 
-        // Delayed sibling conflict check after revival: if a lower machine id also revived the
-        // same party concurrently, close our duplicate so clients converge on the lower id.
-        if !revival_rechecked && now.saturating_sub(started_at) >= REVIVAL_RECHECK_MS {
-            revival_rechecked = true;
+        if let Some(check_at) = next_tiebreak_at
+            && now >= check_at
+        {
             let siblings = parties.party_owners.find_all(&code).await;
             if siblings
                 .iter()
                 .any(|(other_id, _)| other_id.as_str() < parties.machine_id.as_str())
             {
                 println!(
-                    "relay: party_revive machine={} party={code} outcome=yielded_to_lower_machine",
-                    parties.machine_id
+                    "relay: party_revive machine={} party={} outcome=yielded_to_lower_machine",
+                    parties.machine_id,
+                    party_code_log_id(&code)
                 );
-                parties.remove(&code);
+                let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
+                parties.remove_all(&code, &retired);
                 host.close_all();
                 while let Ok(mut t) = joins.try_recv() {
                     t.close();
                 }
                 return;
             }
+            let step = if now.saturating_sub(started_at) < REVIVAL_FAST_WINDOW_MS {
+                REVIVAL_FAST_RECHECK_MS
+            } else {
+                REVIVAL_STEADY_RECHECK_MS
+            };
+            next_tiebreak_at = Some(now.saturating_add(step));
         }
 
         if parties.draining() {
@@ -1110,15 +1327,28 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         }
         for ev in host.pump(now) {
             match ev {
-                PartyHostEvent::CodeRotated { old_code, new_code } => {
-                    parties.rotate_code(&old_code.0, &new_code.0);
+                PartyHostEvent::CodeRotated {
+                    old_code,
+                    new_code,
+                    evicted_code,
+                } => {
+                    parties.rotate_code(
+                        &old_code.0,
+                        &new_code.0,
+                        evicted_code.as_ref().map(|c| c.0.as_str()),
+                    );
                     println!(
                         "relay: party machine={} old={} new={} rotated",
-                        parties.machine_id, old_code.0, new_code.0
+                        parties.machine_id,
+                        party_code_log_id(&old_code.0),
+                        party_code_log_id(&new_code.0),
                     );
                     code = new_code.0;
                 }
             }
+        }
+        if host.party().member_count() > 0 {
+            ever_joined = true;
         }
 
         if parties.draining() && !drain_fallback {
@@ -1132,17 +1362,26 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
             }
         }
 
-        if host.connections() > 0 {
+        if host.welcomed_connections() > 0 {
             empty_since = now;
             continue;
         }
+        // Only count as truly empty once un-welcomed sockets are also gone (they time out in 10 s).
+        if host.connections() > 0 {
+            continue;
+        }
         let idle = now.saturating_sub(empty_since);
-        let idle_ttl = parties.idle_ttl_ms.load(Ordering::Relaxed);
+        let ttl = if ever_joined {
+            parties.idle_ttl_ms.load(Ordering::Relaxed)
+        } else {
+            parties.unjoined_ttl_ms.load(Ordering::Relaxed)
+        };
         let can_retire_draining = parties.draining() && !handoff_pending.load(Ordering::SeqCst);
-        if idle >= idle_ttl || can_retire_draining {
-            match parties.retire(&code, &mut joins) {
+        if idle >= ttl || can_retire_draining {
+            let retired: Vec<PartyCode> = host.party().retired_codes().to_vec();
+            match parties.retire(&code, &retired, &mut joins) {
                 Some(t) => {
-                    host.accept(t);
+                    let _ = host.accept(t);
                     empty_since = now;
                 }
                 None => return,
@@ -1154,19 +1393,19 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     #[test]
-    fn parse_revive_json_accepts_valid_and_rejects_junk() {
+    fn parse_revive_json_accepts_valid_13char_and_rejects_junk() {
         let sec = PartySecret([0xab; 16]);
         let code = derive_party_code(&sec);
+        assert_eq!(code.0.len(), 13);
         let json = format!(r#"{{"party":"{}","secret":"{}"}}"#, code.0, sec.to_hex());
         assert_eq!(
             parse_revive_json(json.as_bytes()),
             Some((code.clone(), sec.clone()))
         );
 
-        // Order swapped + whitespace OK.
         let json2 = format!(
             r#" {{ "secret" : "{}" , "party" : "{}" }} "#,
             sec.to_hex(),
@@ -1177,7 +1416,6 @@ mod tests {
             Some((code.clone(), sec.clone()))
         );
 
-        // Extra unknown field, duplicate field, bad hex, or escaped chars rejected.
         let extra = format!(
             r#"{{"party":"{}","secret":"{}","x":"y"}}"#,
             code.0,
@@ -1192,27 +1430,73 @@ mod tests {
     }
 
     #[test]
-    fn ip_rate_limiter_enforces_create_connect_and_auth_failure_caps() {
-        let lim = PartyLimiter::new(PartyRateLimits {
-            window: Duration::from_secs(60),
-            create_per_window: 2,
-            connect_per_window: 5,
-            auth_failures_per_window: 2,
-        });
-        let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
-        let other = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11));
+    fn ip_rate_limiter_buckets_ipv6_by_64_and_never_clears_active_blocks_on_overflow() {
+        let lim = PartyLimiter::with_capacity(
+            PartyRateLimits {
+                window: Duration::from_secs(60),
+                create_per_window: 2,
+                connect_per_window: 5,
+                auth_failures_per_window: 2,
+            },
+            3, // small cap to test overflow behavior deterministically
+        );
 
-        assert!(lim.allow_create(ip));
-        assert!(lim.allow_create(ip));
-        assert!(!lim.allow_create(ip));
-        assert!(lim.allow_create(other));
+        // H2: Two different IPv6 addresses in the SAME /64 share one bucket!
+        let v6_a = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1234, 0x5678, 0, 0, 0, 1));
+        let v6_b = IpAddr::V6(Ipv6Addr::new(
+            0x2001, 0xdb8, 0x1234, 0x5678, 0xffff, 1, 2, 3,
+        ));
+        let v6_other = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1234, 0x5679, 0, 0, 0, 1));
+        assert!(lim.allow_create(v6_a));
+        assert!(lim.allow_create(v6_b));
+        assert!(!lim.allow_create(v6_b)); // /64 bucket exhausted!
+        assert!(lim.allow_create(v6_other)); // different /64 allowed
 
-        assert!(lim.allow_connect(ip));
-        lim.record_auth_failure(ip);
-        assert!(!lim.is_auth_blocked(ip));
-        lim.record_auth_failure(ip);
-        assert!(lim.is_auth_blocked(ip));
-        assert!(!lim.allow_connect(ip));
-        assert!(lim.allow_connect(other));
+        // H2: Fill auth_failures capacity (3 entries) with blocked IPs; flooding more IPs MUST NOT
+        // clear existing blocks (and fails closed when all 3 slots are actively blocked)!
+        let a1 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let a2 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+        let a3 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 3));
+        let a4 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 4));
+        for ip in [a1, a2, a3] {
+            lim.record_auth_failure(ip);
+            lim.record_auth_failure(ip);
+            assert!(lim.is_auth_blocked(ip));
+        }
+        // Flood from a4 cannot reset a1..a3, and fails closed!
+        lim.record_auth_failure(a4);
+        assert!(lim.is_auth_blocked(a1));
+        assert!(lim.is_auth_blocked(a2));
+        assert!(lim.is_auth_blocked(a3));
+        assert!(lim.is_auth_blocked(a4));
+
+        // L3: `allow_connect` is NOT locked out by `auth_failures` (shared NAT can reconnect).
+        assert!(lim.allow_connect(a1));
+    }
+
+    #[test]
+    fn ip_rate_limiter_evicts_oldest_non_blocked_entry_before_failing_closed() {
+        let lim = PartyLimiter::with_capacity(
+            PartyRateLimits {
+                window: Duration::from_secs(60),
+                create_per_window: 2,
+                connect_per_window: 5,
+                auth_failures_per_window: 2,
+            },
+            2,
+        );
+        let blocked = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
+        let non_blocked = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11));
+        let fresh = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 12));
+
+        // Slot 1: blocked (2/2 creates). Slot 2: non-blocked (1/2 creates).
+        assert!(lim.allow_create(blocked));
+        assert!(lim.allow_create(blocked));
+        assert!(!lim.allow_create(blocked));
+        assert!(lim.allow_create(non_blocked));
+
+        // Fresh IP evicts `non_blocked` (count < limit), preserving `blocked`!
+        assert!(lim.allow_create(fresh));
+        assert!(!lim.allow_create(blocked));
     }
 }

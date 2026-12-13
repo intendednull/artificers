@@ -28,9 +28,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use proto::{
-    ErrorCode, ImportError, PARTY_MAX_MSG, PartyConfig, PartyCore, PartyErrorCode, PartySecret,
-    PartyServerMsg, RoomCode, RoomConfig, RoomCore, RoomKind, ServerMsg, derive_party_code, encode,
-    normalize_party_code, verify_party_secret,
+    ErrorCode, ImportError, PARTY_MAX_MSG, PartyClientMsg, PartyConfig, PartyCore, PartyErrorCode,
+    PartySecret, PartyServerMsg, RoomCode, RoomConfig, RoomCore, RoomKind, ServerMsg,
+    decode_party_client, derive_party_code, encode, normalize_party_code, party_code_log_id,
+    verify_party_secret,
 };
 use tokio::net::TcpListener;
 
@@ -43,7 +44,8 @@ pub mod statics;
 
 use parties::{
     FirstWsFrame, MAX_PARTY_ADOPT_BODY, MAX_REVIVE_BODY, Parties, PartyLimiter, PartyOwners,
-    PartyRateLimits, parse_revive_json, read_first_revive_frame, send_party_error_and_close,
+    PartyRateLimits, parse_revive_json, read_first_data_frame, read_first_revive_frame,
+    send_party_error_and_close,
 };
 use rooms::{AdoptRefuse, Clock, Entropy, Rooms, normalize_code};
 use siblings::{Owners, Siblings};
@@ -231,6 +233,16 @@ impl Relay {
     /// Overrides the empty-party idle TTL (default 150 s, hub-spec §4.2). For tests.
     pub fn set_party_idle_ttl_ms(&self, ms: u64) {
         self.parties.set_idle_ttl_ms(ms);
+    }
+
+    /// Overrides the unjoined-party TTL (default 30 s, H2). For tests.
+    pub fn set_party_unjoined_ttl_ms(&self, ms: u64) {
+        self.parties.set_unjoined_ttl_ms(ms);
+    }
+
+    /// Overrides the un-welcomed party WS hello deadline (default 10 s, H3). For tests.
+    pub fn set_party_hello_timeout_ms(&self, ms: u64) {
+        self.parties.set_hello_timeout_ms(ms);
     }
 
     /// Overrides per-IP party rate limits. For tests.
@@ -457,7 +469,9 @@ fn format_party_join_log(
     via_replay: bool,
     target: Option<&str>,
 ) -> String {
-    let party = party.unwrap_or("-");
+    // L2: Never log clear invite codes; emit a non-reversible 8-hex BLAKE3 fingerprint.
+    let party_id = party.map(party_code_log_id);
+    let party = party_id.as_deref().unwrap_or("-");
     match target {
         Some(t) => format!(
             "relay: party_join machine={machine} party={party} outcome={outcome} target={t} (fly-replay)"
@@ -470,8 +484,8 @@ fn format_party_join_log(
 }
 
 /// `POST /api/parties`: creates a new party on this Machine.
-/// Returns `201 {"party":"<10-char>","secret":"<32-hex>"}` with `Cache-Control: no-store`.
-/// Never logs `secret`.
+/// Returns `201 {"party":"<13-char>","secret":"<32-hex>"}` with `Cache-Control: no-store`.
+/// Never logs `secret` or the clear invite code.
 async fn create_party(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -500,7 +514,8 @@ async fn create_party(
         if let Some(created) = app.parties.create(secret.clone(), false, app.max_rooms) {
             println!(
                 "relay: party machine={} party={} created",
-                app.machine_id, created.0
+                app.machine_id,
+                party_code_log_id(&created.0)
             );
             let body = format!(
                 "{{\"party\":\"{}\",\"secret\":\"{}\"}}",
@@ -526,7 +541,7 @@ async fn create_party(
 
 /// `POST /api/parties/revive`: revives an expired party after verifying `secret` derives `party`
 /// in constant time (`blake3` + `subtle`). Probes siblings first and resolves simultaneous
-/// revivals in favor of the lower Machine id (hub-spec §4.5). Never logs `secret`.
+/// revivals in favor of the lower Machine id (hub-spec §4.5). Never logs `secret` or clear code.
 async fn revive_party(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -542,6 +557,11 @@ async fn revive_party(
         return (StatusCode::BAD_REQUEST, "malformed revive request").into_response();
     };
     if !verify_party_secret(&code, &secret) {
+        app.party_limiter.record_auth_failure(ip);
+        return (StatusCode::FORBIDDEN, "invalid revival proof").into_response();
+    }
+    // H1: Retired alias cannot be revived by a kicked member holding the old secret.
+    if app.parties.is_retired_alias(&code.0) {
         app.party_limiter.record_auth_failure(ip);
         return (StatusCode::FORBIDDEN, "invalid revival proof").into_response();
     }
@@ -580,6 +600,10 @@ async fn revive_party(
         return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
     }
     if app.parties.create(secret, true, app.max_rooms).is_none() {
+        if app.parties.is_retired_alias(&code.0) {
+            app.party_limiter.record_auth_failure(ip);
+            return (StatusCode::FORBIDDEN, "invalid revival proof").into_response();
+        }
         if app.parties.owns(&code.0) {
             let mut res = (
                 StatusCode::OK,
@@ -609,7 +633,8 @@ async fn revive_party(
     }
     println!(
         "relay: party machine={} party={} revived",
-        app.machine_id, code.0
+        app.machine_id,
+        party_code_log_id(&code.0)
     );
     let mut res = (
         StatusCode::CREATED,
@@ -624,7 +649,8 @@ async fn revive_party(
 }
 
 /// `GET /ws/party?party=<code>` (and `/ws?party=<code>`): party WebSocket with sibling
-/// `fly-replay` affinity, per-IP rate limiting, and direct WS revival via `PartySecret`.
+/// `fly-replay` affinity, per-IP rate limiting, shared-NAT-safe auth throttling, and direct WS
+/// revival via `PartySecret`.
 async fn ws_party(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -670,10 +696,38 @@ async fn ws_party(
     let app_bg = Arc::clone(&app);
     upgrade.on_upgrade(move |mut socket| async move {
         let code_str = code.as_ref().map(|c| c.0.as_str());
+        let auth_blocked = app_bg.party_limiter.is_auth_blocked(ip);
+        let hello_timeout = app_bg.parties.hello_timeout();
+
         if let Some(ends) = code_str.and_then(|c| app_bg.parties.join(c)) {
+            // L3: If this IP/64 hit the auth-failure throttle, only allow valid-token reconnects
+            // through (so shared NAT members are never locked out), and mask any failure as
+            // `RateLimited` so attackers get zero existence oracle.
+            let initial_frame = if auth_blocked {
+                match read_first_data_frame(&mut socket, hello_timeout).await {
+                    Some(Ok(raw)) => match decode_party_client(&raw) {
+                        Ok(PartyClientMsg::Hello { token: Some(_), .. }) => Some(raw),
+                        _ => {
+                            send_party_error_and_close(socket, PartyErrorCode::RateLimited).await;
+                            return;
+                        }
+                    },
+                    Some(Err(e)) => {
+                        send_party_error_and_close(socket, e).await;
+                        return;
+                    }
+                    None => {
+                        chan::close_gracefully(socket).await;
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+
             let machine_id = app_bg.machine_id.clone();
             let limiter = Arc::clone(&app_bg.party_limiter);
-            ends.run_with_hook(socket, None, |msg| match msg {
+            ends.run_with_hook(socket, initial_frame, auth_blocked, |msg| match msg {
                 PartyServerMsg::Welcome { .. } => {
                     println!(
                         "{}",
@@ -701,9 +755,16 @@ async fn ws_party(
             return;
         }
 
-        // Not currently hosted locally: read the first frame to see if the client is silently
+        // L3: Unknown party + auth-throttled IP -> immediately return `RateLimited` (identical to
+        // failed/tokenless probes on live parties: zero enumeration oracle).
+        if auth_blocked {
+            send_party_error_and_close(socket, PartyErrorCode::RateLimited).await;
+            return;
+        }
+
+        // Not currently hosted locally: read the first data frame to see if the client is silently
         // reviving an expired party using its `PartySecret` (hub-spec §4.5).
-        match read_first_revive_frame(&mut socket, code.as_ref()).await {
+        match read_first_revive_frame(&mut socket, code.as_ref(), hello_timeout).await {
             FirstWsFrame::Revive {
                 code: norm_code,
                 secret,
@@ -714,6 +775,11 @@ async fn ws_party(
                     && owner != app_bg.machine_id
                 {
                     chan::close_gracefully(socket).await;
+                    return;
+                }
+                // H2: Charge per-IP creation budget when WS revival creates a new party!
+                if !app_bg.parties.owns(&norm_code.0) && !app_bg.party_limiter.allow_create(ip) {
+                    send_party_error_and_close(socket, PartyErrorCode::RateLimited).await;
                     return;
                 }
                 let Some((_, ends, created)) =
@@ -734,12 +800,13 @@ async fn ws_party(
                     }
                     println!(
                         "relay: party machine={} party={} revived_via_ws",
-                        app_bg.machine_id, norm_code.0
+                        app_bg.machine_id,
+                        party_code_log_id(&norm_code.0)
                     );
                 }
                 let machine_id = app_bg.machine_id.clone();
                 let limiter = Arc::clone(&app_bg.party_limiter);
-                ends.run_with_hook(socket, Some(raw), |msg| match msg {
+                ends.run_with_hook(socket, Some(raw), false, |msg| match msg {
                     PartyServerMsg::Welcome { .. } => {
                         println!(
                             "{}",
@@ -903,25 +970,26 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
 }
 
 /// Adopts an exported party from a draining sibling (`POST /internal/adopt?party=<code>`,
-/// private 6PN listener ONLY). Never logs `body` (contains member tokens and party secret).
+/// private 6PN listener ONLY). Never logs `body` or clear party codes.
 fn adopt_party(app: Arc<App>, uri: Uri, body: Bytes) -> Response {
     let Some(code) = query_param(uri.query(), "party").and_then(normalize_party_code) else {
         return (StatusCode::BAD_REQUEST, "bad party code").into_response();
     };
+    let log_id = party_code_log_id(&code.0);
     if body.len() > MAX_PARTY_ADOPT_BODY {
         return (StatusCode::PAYLOAD_TOO_LARGE, "party handoff too large").into_response();
     }
     if app.parties.draining() {
         println!(
-            "relay: party_handoff machine={} party={} outcome=refused(draining)",
-            app.machine_id, code.0
+            "relay: party_handoff machine={} party={log_id} outcome=refused(draining)",
+            app.machine_id
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response();
     }
     if app.parties.count() >= app.max_rooms {
         println!(
-            "relay: party_handoff machine={} party={} outcome=refused(capacity)",
-            app.machine_id, code.0
+            "relay: party_handoff machine={} party={log_id} outcome=refused(capacity)",
+            app.machine_id
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
     }
@@ -931,15 +999,15 @@ fn adopt_party(app: Arc<App>, uri: Uri, body: Bytes) -> Response {
         Ok(p) => p,
         Err(ImportError::VersionMismatch) => {
             println!(
-                "relay: party_handoff machine={} party={} outcome=refused(version)",
-                app.machine_id, code.0
+                "relay: party_handoff machine={} party={log_id} outcome=refused(version)",
+                app.machine_id
             );
             return (StatusCode::UNPROCESSABLE_ENTITY, "version mismatch").into_response();
         }
         Err(ImportError::Malformed) => {
             println!(
-                "relay: party_handoff machine={} party={} outcome=refused(malformed)",
-                app.machine_id, code.0
+                "relay: party_handoff machine={} party={log_id} outcome=refused(malformed)",
+                app.machine_id
             );
             return (StatusCode::BAD_REQUEST, "malformed").into_response();
         }
@@ -947,29 +1015,29 @@ fn adopt_party(app: Arc<App>, uri: Uri, body: Bytes) -> Response {
     match app.parties.adopt(&code.0, party, app.max_rooms) {
         Ok(()) => {
             println!(
-                "relay: party_handoff machine={} party={} outcome=adopted",
-                app.machine_id, code.0
+                "relay: party_handoff machine={} party={log_id} outcome=adopted",
+                app.machine_id
             );
             (StatusCode::OK, app.machine_id.clone()).into_response()
         }
         Err(AdoptRefuse::Draining) => {
             println!(
-                "relay: party_handoff machine={} party={} outcome=refused(draining)",
-                app.machine_id, code.0
+                "relay: party_handoff machine={} party={log_id} outcome=refused(draining)",
+                app.machine_id
             );
             (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response()
         }
         Err(AdoptRefuse::AtCapacity) => {
             println!(
-                "relay: party_handoff machine={} party={} outcome=refused(capacity)",
-                app.machine_id, code.0
+                "relay: party_handoff machine={} party={log_id} outcome=refused(capacity)",
+                app.machine_id
             );
             (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response()
         }
         Err(AdoptRefuse::AlreadyOwned) => {
             println!(
-                "relay: party_handoff machine={} party={} outcome=refused(already_owned)",
-                app.machine_id, code.0
+                "relay: party_handoff machine={} party={log_id} outcome=refused(already_owned)",
+                app.machine_id
             );
             (StatusCode::CONFLICT, "already owned").into_response()
         }
@@ -1006,14 +1074,22 @@ mod tests {
     }
 
     #[test]
-    fn party_join_log_lines_contain_only_machine_party_and_outcome() {
+    fn party_join_log_lines_hash_party_code_and_never_log_clear_code() {
+        let clear = "ABC23456789AB";
+        let hash = party_code_log_id(clear);
+        let direct = format_party_join_log("m-a", Some(clear), "welcomed", false, None);
         assert_eq!(
-            format_party_join_log("m-a", Some("ABC2345678"), "welcomed", false, None),
-            "relay: party_join machine=m-a party=ABC2345678 outcome=welcomed via=direct"
+            direct,
+            format!("relay: party_join machine=m-a party={hash} outcome=welcomed via=direct")
         );
+        assert!(!direct.contains(clear));
+        let replayed = format_party_join_log("m-b", Some(clear), "replayed", false, Some("m-a"));
         assert_eq!(
-            format_party_join_log("m-b", Some("ABC2345678"), "replayed", false, Some("m-a")),
-            "relay: party_join machine=m-b party=ABC2345678 outcome=replayed target=m-a (fly-replay)"
+            replayed,
+            format!(
+                "relay: party_join machine=m-b party={hash} outcome=replayed target=m-a (fly-replay)"
+            )
         );
+        assert!(!replayed.contains(clear));
     }
 }

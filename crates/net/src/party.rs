@@ -22,6 +22,12 @@ use crate::{NotConnected, Transport, TransportEvent};
 /// Messages read per connection per [`PartyHost::pump`], bounding work per tick.
 const READS_PER_PUMP: usize = 128;
 
+/// Maximum simultaneous un-welcomed connections accepted by one [`PartyHost`] (H3).
+pub const MAX_UNWELCOMED_CONNS: usize = 16;
+/// Default deadline (ms) for an accepted connection to complete `Hello -> Welcome` before
+/// [`PartyHost`] closes it (H3).
+pub const UNWELCOMED_TIMEOUT_MS: u64 = 10_000;
+
 /// Default hidden-tab idle duration before dropping the party socket (5 minutes; hub-spec §4.2).
 pub const DEFAULT_HIDDEN_IDLE_MS: u64 = 5 * 60 * 1_000;
 /// Initial join retry budget before the first `Welcome`.
@@ -35,19 +41,29 @@ const INITIAL_CONNECT_DEAD_MS: u64 = 4_000;
 /// Host-level events emitted by [`PartyHost::pump`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PartyHostEvent {
-    /// A `Kick` rotated the party code; the host must update its routing map atomically.
+    /// A `Kick` rotated the party code; the host must register `new_code` as primary, keep
+    /// `old_code` as a retired alias pointing to this party, and remove `evicted_code` if set.
     CodeRotated {
         old_code: PartyCode,
         new_code: PartyCode,
+        evicted_code: Option<PartyCode>,
     },
+}
+
+struct HostConn<T> {
+    id: ConnId,
+    t: T,
+    accepted_at: Option<u64>,
+    welcomed: bool,
 }
 
 /// Serves one [`PartyCore`] over any set of [`Transport`]s (mirrors [`crate::RoomHost`]).
 pub struct PartyHost<T> {
     party: PartyCore,
     entropy: Box<dyn FnMut() -> [u8; 16]>,
-    conns: Vec<(ConnId, T)>,
+    conns: Vec<HostConn<T>>,
     next_id: u16,
+    unwelcomed_timeout_ms: u64,
     draining: bool,
 }
 
@@ -62,8 +78,13 @@ impl<T: Transport> PartyHost<T> {
             entropy,
             conns: Vec::new(),
             next_id: 1,
+            unwelcomed_timeout_ms: UNWELCOMED_TIMEOUT_MS,
             draining: false,
         }
+    }
+
+    pub fn set_unwelcomed_timeout_ms(&mut self, ms: u64) {
+        self.unwelcomed_timeout_ms = ms;
     }
 
     pub fn party(&self) -> &PartyCore {
@@ -74,11 +95,15 @@ impl<T: Transport> PartyHost<T> {
         self.conns.len()
     }
 
+    pub fn welcomed_connections(&self) -> usize {
+        self.conns.iter().filter(|c| c.welcomed).count()
+    }
+
     pub fn draining(&self) -> bool {
         self.draining
     }
 
-    /// Announces `PartyServerMsg::Draining` to every connected member. Idempotent.
+    /// Announces `PartyServerMsg::Draining` to every welcomed connection. Idempotent.
     pub fn set_draining(&mut self, now: u64) -> Vec<PartyHostEvent> {
         if self.draining {
             return Vec::new();
@@ -87,7 +112,8 @@ impl<T: Transport> PartyHost<T> {
         let outs = self
             .conns
             .iter()
-            .map(|(id, _)| PartyOut::Send(*id, PartyServerMsg::Draining))
+            .filter(|c| c.welcomed)
+            .map(|c| PartyOut::Send(c.id, PartyServerMsg::Draining))
             .collect();
         let mut events = Vec::new();
         self.deliver(now, outs, &mut events);
@@ -96,46 +122,95 @@ impl<T: Transport> PartyHost<T> {
 
     /// Closes every connection immediately (after handoff or duplicate revival shutdown).
     pub fn close_all(&mut self) {
-        for (_, t) in &mut self.conns {
-            t.close();
+        for c in &mut self.conns {
+            c.t.close();
         }
         self.conns.clear();
     }
 
-    /// Adopts a new transport connection. Returns `None` if connection ids are exhausted.
-    pub fn accept(&mut self, transport: T) -> Option<ConnId> {
-        let id = ConnId(self.next_id);
-        self.next_id = self.next_id.checked_add(1)?;
-        self.conns.push((id, transport));
+    /// Adopts a new transport connection. Refuses (closing `transport` and returning `None`) once
+    /// [`MAX_UNWELCOMED_CONNS`] un-welcomed connections are already pending (H3). Wraps and
+    /// recycles unused [`ConnId`]s cleanly across `u16` wraparound (L4).
+    pub fn accept(&mut self, mut transport: T) -> Option<ConnId> {
+        let unwelcomed = self.conns.iter().filter(|c| !c.welcomed).count();
+        if unwelcomed >= MAX_UNWELCOMED_CONNS {
+            transport.close();
+            return None;
+        }
+        let id = self.next_unused_conn_id()?;
+        self.conns.push(HostConn {
+            id,
+            t: transport,
+            accepted_at: None,
+            welcomed: false,
+        });
         Some(id)
     }
 
-    /// Reads inbound frames, feeds [`PartyCore`], ticks grace timers, and delivers outputs.
+    fn next_unused_conn_id(&mut self) -> Option<ConnId> {
+        let mut candidate = self.next_id;
+        for _ in 0..u16::MAX {
+            if candidate == 0 {
+                candidate = 1;
+            }
+            let id = ConnId(candidate);
+            candidate = candidate.wrapping_add(1);
+            if candidate == 0 {
+                candidate = 1;
+            }
+            if !self.conns.iter().any(|c| c.id == id) {
+                self.next_id = candidate;
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    /// Reads inbound frames, enforces the un-welcomed handshake deadline (H3), feeds
+    /// [`PartyCore`], ticks grace timers, and delivers outputs.
     pub fn pump(&mut self, now: u64) -> Vec<PartyHostEvent> {
         let mut outs = Vec::new();
         let mut closed = Vec::new();
-        for (id, t) in &mut self.conns {
+        for c in &mut self.conns {
+            c.accepted_at.get_or_insert(now);
             for _ in 0..READS_PER_PUMP {
-                match t.poll() {
+                match c.t.poll() {
                     None => break,
                     Some(TransportEvent::Open) => {}
                     Some(TransportEvent::Message(bytes)) => {
-                        outs.extend(self.party.handle_bytes(now, *id, &bytes, (self.entropy)()));
+                        outs.extend(self.party.handle_bytes(now, c.id, &bytes, (self.entropy)()));
                     }
                     Some(TransportEvent::Closed(_)) => {
-                        closed.push(*id);
+                        closed.push(c.id);
                         break;
                     }
                 }
             }
         }
         for id in closed {
-            self.conns.retain(|(c, _)| *c != id);
+            self.conns.retain(|c| c.id != id);
             outs.extend(self.party.closed(now, id));
         }
         outs.extend(self.party.tick(now));
         let mut events = Vec::new();
         self.deliver(now, outs, &mut events);
+
+        // H3: Close any connection that has still not completed Welcome past the handshake timeout.
+        let mut timed_out = Vec::new();
+        for c in &self.conns {
+            if !c.welcomed
+                && c.accepted_at
+                    .is_some_and(|t| now.saturating_sub(t) >= self.unwelcomed_timeout_ms)
+            {
+                timed_out.push(c.id);
+            }
+        }
+        for id in timed_out {
+            if let Some(i) = self.conns.iter().position(|c| c.id == id) {
+                let mut conn = self.conns.remove(i);
+                conn.t.close();
+            }
+        }
         events
     }
 
@@ -145,10 +220,13 @@ impl<T: Transport> PartyHost<T> {
             match o {
                 PartyOut::Send(to, msg) => {
                     let welcome = matches!(msg, PartyServerMsg::Welcome { .. });
-                    if let Some((_, t)) = self.conns.iter_mut().find(|(c, _)| *c == to) {
-                        let mut ok = t.send(&encode(&msg)).is_ok();
+                    if let Some(c) = self.conns.iter_mut().find(|c| c.id == to) {
+                        if welcome {
+                            c.welcomed = true;
+                        }
+                        let mut ok = c.t.send(&encode(&msg)).is_ok();
                         if ok && welcome && self.draining {
-                            ok = t.send(&encode(&PartyServerMsg::Draining)).is_ok();
+                            ok = c.t.send(&encode(&PartyServerMsg::Draining)).is_ok();
                         }
                         if !ok {
                             failed.push(to);
@@ -156,22 +234,30 @@ impl<T: Transport> PartyHost<T> {
                     }
                 }
                 PartyOut::Close(to) => {
-                    if let Some(i) = self.conns.iter().position(|(c, _)| *c == to) {
-                        let (_, mut t) = self.conns.remove(i);
-                        t.close();
+                    if let Some(i) = self.conns.iter().position(|c| c.id == to) {
+                        let mut c = self.conns.remove(i);
+                        c.t.close();
                     }
                 }
-                PartyOut::CodeRotated { old_code, new_code } => {
-                    events.push(PartyHostEvent::CodeRotated { old_code, new_code });
+                PartyOut::CodeRotated {
+                    old_code,
+                    new_code,
+                    evicted_code,
+                } => {
+                    events.push(PartyHostEvent::CodeRotated {
+                        old_code,
+                        new_code,
+                        evicted_code,
+                    });
                 }
             }
         }
         failed.sort();
         failed.dedup();
         for id in failed {
-            if let Some(i) = self.conns.iter().position(|(c, _)| *c == id) {
-                let (_, mut t) = self.conns.remove(i);
-                t.close();
+            if let Some(i) = self.conns.iter().position(|c| c.id == id) {
+                let mut c = self.conns.remove(i);
+                c.t.close();
                 let more = self.party.closed(now, id);
                 self.deliver(now, more, events);
             }
@@ -719,6 +805,7 @@ impl<T: Transport> PartySession<T> {
                 state,
             } => {
                 let reconnected = self.ever_welcomed;
+                let code_changed = self.code != state.code;
                 self.conn = Some(conn);
                 self.member_id = Some(member_id);
                 self.token = Some(token);
@@ -731,6 +818,11 @@ impl<T: Transport> PartySession<T> {
                 self.lost_at = None;
                 self.attempts = 0;
                 self.state = PartySessionState::Connected;
+                if code_changed {
+                    self.events.push(PartyEvent::CodeRotated {
+                        code: state.code.clone(),
+                    });
+                }
                 if reconnected {
                     self.events.push(PartyEvent::Reconnected);
                 }
@@ -1020,6 +1112,7 @@ mod tests {
         assert!(host_events.contains(&PartyHostEvent::CodeRotated {
             old_code: initial_code,
             new_code: new_code.clone(),
+            evicted_code: None,
         }));
         assert_eq!(friend.code(), &new_code);
         assert!(friend.drain_events().contains(&PartyEvent::CodeRotated {
@@ -1038,5 +1131,44 @@ mod tests {
         }
         assert_eq!(*friend_dialed.borrow(), new_code);
         assert_eq!(friend.state(), &PartySessionState::Connected);
+    }
+
+    #[test]
+    fn unwelcomed_connections_timeout_at_10s_cap_at_16_and_conn_id_wraps() {
+        let cfg = PartyConfig::from_secret(PartySecret([11u8; 16]));
+        let mut host = PartyHost::<Loopback>::new(cfg, entropy_gen(1));
+
+        // H3: Accept 16 silent un-welcomed connections; the 17th is refused and closed!
+        let mut clients = Vec::new();
+        for _ in 0..MAX_UNWELCOMED_CONNS {
+            let (c, s) = Loopback::pair();
+            assert!(host.accept(s).is_some());
+            clients.push(c);
+        }
+        let (mut extra_c, extra_s) = Loopback::pair();
+        assert!(host.accept(extra_s).is_none());
+        // Extra client receives Closed immediately.
+        let mut closed = false;
+        while let Some(ev) = extra_c.poll() {
+            if matches!(ev, TransportEvent::Closed(_)) {
+                closed = true;
+            }
+        }
+        assert!(closed);
+        assert_eq!(host.connections(), MAX_UNWELCOMED_CONNS);
+
+        // Stamp accepted_at at t=100; at t=10_099 still open; at t=10_100 all 16 time out & close!
+        host.pump(100);
+        host.pump(10_099);
+        assert_eq!(host.connections(), MAX_UNWELCOMED_CONNS);
+        host.pump(10_100);
+        assert_eq!(host.connections(), 0);
+
+        // L4: Force next_id to u16::MAX and verify wraparound assigns u16::MAX then 1 (skipping 0).
+        host.next_id = u16::MAX;
+        let (_c1, s1) = Loopback::pair();
+        let (_c2, s2) = Loopback::pair();
+        assert_eq!(host.accept(s1), Some(ConnId(u16::MAX)));
+        assert_eq!(host.accept(s2), Some(ConnId(1)));
     }
 }

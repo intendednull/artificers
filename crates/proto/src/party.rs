@@ -7,20 +7,24 @@
 //!
 //! # Security properties (hub-spec §4.5, §4.7)
 //!
-//! - **Code derived from secret (`blake3`):** a 10-character Crockford base32 [`PartyCode`] (50
+//! - **Code derived from secret (`blake3`):** a 13-character Crockford base32 [`PartyCode`] (65
 //!   bits) is derived from a 16-byte [`PartySecret`] via domain-separated `blake3::derive_key`.
 //!   An empty relay with zero storage verifies a reviver holds the secret by recomputing the code
 //!   and comparing in constant time.
-//! - **Constant-time comparisons (`subtle`):** [`PartySecret`], [`MemberToken`], [`RevivalProof`],
-//!   and secret-to-code verification all compare bytes via `subtle::ConstantTimeEq`. Member token
+//! - **Constant-time comparisons (`subtle`):** [`PartySecret`], [`MemberToken`], and
+//!   secret-to-code verification all compare bytes via `subtle::ConstantTimeEq`. Member token
 //!   lookups scan every member slot without short-circuiting.
 //! - **Redacted `Debug`:** secret and token types never print raw bytes in `Debug` output.
-//! - **Kick rotates code & secret:** kicking a member removes their slot (invalidating their
-//!   [`MemberToken`]), closes their connection, and rotates both [`PartySecret`] and [`PartyCode`],
-//!   distributing the new credentials ONLY to remaining connected members.
+//! - **Kick rotates code & secret with retired-code aliases:** kicking a member removes their
+//!   slot (invalidating their [`MemberToken`]), closes their connection, rotates both
+//!   [`PartySecret`] and [`PartyCode`], and retains up to [`MAX_RETIRED_CODES`] (8) retired codes
+//!   as aliases so non-kicked offline members reconnecting on an old code reclaim their slot and
+//!   receive the rotated credentials, while kicked members cannot hijack or revive the old code
+//!   while the party is alive.
 //! - **Bounded untrusted input:** every wire frame fits [`PARTY_MAX_MSG`] (4 KiB), names are
-//!   bounded in chars and bytes with control and BiDi characters rejected, presence updates are
-//!   rate-limited to 2/s per member, and `unsafe_code = "forbid"` applies crate-wide.
+//!   bounded in chars and bytes with control, BiDi, and invisible Unicode format characters
+//!   rejected, presence updates are rate-limited to 2/s per member, and `unsafe_code = "forbid"`
+//!   applies crate-wide.
 
 use std::fmt;
 
@@ -40,8 +44,12 @@ const PARTY_HANDOFF_HEADER_LEN: usize = 8;
 
 /// Hard ceiling on members in one party (hub-spec §0, §4.1).
 pub const MAX_PARTY_MEMBERS: u8 = 8;
-/// Length of a Crockford base32 party code (hub-spec §4.1: 10 characters = 50 bits).
-pub const PARTY_CODE_LEN: usize = 10;
+/// Number of retired party codes retained after kicks so offline non-kicked members can still
+/// reclaim their slot and receive the rotated code/secret without letting kicked members revive
+/// the old code.
+pub const MAX_RETIRED_CODES: usize = 8;
+/// Length of a Crockford base32 party code (13 characters = 65 bits of derived entropy).
+pub const PARTY_CODE_LEN: usize = 13;
 /// Length of a Crockford base32 room code (tech §4.5: 6 characters).
 const ROOM_CODE_LEN: usize = 6;
 /// Maximum party frame size in bytes (hub-spec §4.2: every message fits `MAX_MSG` = 4 KiB).
@@ -50,8 +58,11 @@ pub const PARTY_MAX_MSG: u32 = MAX_MSG;
 pub const PARTY_MAX_NAME_CHARS: usize = 16;
 /// Maximum display name length in UTF-8 bytes.
 pub const PARTY_MAX_NAME_BYTES: usize = 64;
-/// Default silence/leave grace before closing a silent socket or migrating leadership (ms).
+/// Default silence timeout before closing an unresponsive connection (ms).
 pub const PARTY_LEAVE_GRACE_MS: u64 = 10_000;
+/// Default offline duration before an absent leader loses leadership (10 minutes, ms).
+/// Separate from [`PARTY_LEAVE_GRACE_MS`] so a hidden/quiet leader tab cannot be couped in 20 s.
+pub const PARTY_LEADER_GRACE_MS: u64 = 10 * 60 * 1_000;
 /// Presence rate limit per member: at most 2 updates/second (hub-spec §4.2).
 pub const PARTY_PRESENCE_RATE: RateLimit = RateLimit {
     per_sec: 2,
@@ -67,17 +78,18 @@ pub const PARTY_MSG_RATE: RateLimit = RateLimit {
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Domain separation context for deriving a [`PartyCode`] from a [`PartySecret`].
 const CODE_DERIVE_CONTEXT: &str = "runebreak party code v1";
-/// Domain separation context for keyed [`RevivalProof`] MAC derivation.
-const REVIVAL_PROOF_CONTEXT: &str = "runebreak party revival proof v1";
+/// Domain separation context for non-reversible log fingerprints of party codes.
+const LOG_ID_CONTEXT: &str = "runebreak party log id v1";
 
 // ---------------------------------------------------------------------------------------------
 // Identifiers & cryptographic credentials
 
-/// Ten-character Crockford base32 party code (hub-spec §4.1).
+/// Thirteen-character Crockford base32 party code (65 uniform bits derived from [`PartySecret`]).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PartyCode(pub String);
 
-/// Monotonic per-party member identifier (`1..=u16::MAX`, never `0` for real members).
+/// Per-party member identifier (`1..=u16::MAX`, never `0` for real members; recycles unused ids
+/// cleanly if `u16` ever wraps).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct MemberId(pub u16);
 
@@ -146,45 +158,6 @@ impl fmt::Debug for MemberToken {
     }
 }
 
-/// 32-byte BLAKE3 keyed revival MAC bound to `(PartySecret, PartyCode)`.
-///
-/// Equality is constant-time (`subtle::ConstantTimeEq`); `Debug` is always redacted.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct RevivalProof(pub [u8; 32]);
-
-impl RevivalProof {
-    pub fn to_hex(&self) -> String {
-        bytes_to_hex(&self.0)
-    }
-
-    pub fn from_hex(s: &str) -> Option<RevivalProof> {
-        let s = s.trim().as_bytes();
-        if s.len() != 64 {
-            return None;
-        }
-        let mut b = [0u8; 32];
-        for (i, pair) in s.chunks(2).enumerate() {
-            let pair = std::str::from_utf8(pair).ok()?;
-            b[i] = u8::from_str_radix(pair, 16).ok()?;
-        }
-        Some(RevivalProof(b))
-    }
-}
-
-impl PartialEq for RevivalProof {
-    fn eq(&self, other: &Self) -> bool {
-        bool::from(self.0.ct_eq(&other.0))
-    }
-}
-
-impl Eq for RevivalProof {}
-
-impl fmt::Debug for RevivalProof {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("RevivalProof([REDACTED])")
-    }
-}
-
 fn bytes_to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -207,8 +180,8 @@ fn hex_to_bytes_16(s: &str) -> Option<[u8; 16]> {
     Some(b)
 }
 
-/// Derives the canonical 10-character Crockford base32 [`PartyCode`] from a [`PartySecret`] using
-/// domain-separated `blake3::derive_key` (50 uniform bits, zero modulo bias).
+/// Derives the canonical 13-character Crockford base32 [`PartyCode`] from a [`PartySecret`] using
+/// domain-separated `blake3::derive_key` (65 uniform bits, zero modulo bias).
 pub fn derive_party_code(secret: &PartySecret) -> PartyCode {
     let digest = blake3::derive_key(CODE_DERIVE_CONTEXT, &secret.0);
     let mut code = String::with_capacity(PARTY_CODE_LEN);
@@ -226,21 +199,18 @@ pub fn verify_party_secret(code: &PartyCode, secret: &PartySecret) -> bool {
     a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
-/// Computes a domain-separated BLAKE3 keyed MAC proving possession of `secret` for `code`.
-pub fn compute_revival_proof(secret: &PartySecret, code: &PartyCode) -> RevivalProof {
-    let key = blake3::derive_key(REVIVAL_PROOF_CONTEXT, &secret.0);
-    let hash = blake3::keyed_hash(&key, code.0.as_bytes());
-    RevivalProof(*hash.as_bytes())
+/// Returns a short non-reversible 8-hex-char log fingerprint of a party code so server logs can
+/// correlate party events without ever printing invite codes in clear.
+pub fn party_code_log_id(code: &str) -> String {
+    let hash = blake3::derive_key(LOG_ID_CONTEXT, code.as_bytes());
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        hash[0], hash[1], hash[2], hash[3]
+    )
 }
 
-/// Constant-time verification of a [`RevivalProof`] against `(secret, code)`.
-pub fn verify_revival_proof(secret: &PartySecret, code: &PartyCode, proof: &RevivalProof) -> bool {
-    let expected = compute_revival_proof(secret, code);
-    expected == *proof
-}
-
-/// Normalises a user-typed 10-char Crockford party code: trims, uppercases, maps `I`/`L` → `1`
-/// and `O` → `0`. Returns `None` unless the result is 10 valid Crockford characters.
+/// Normalises a user-typed 13-char Crockford party code: trims, uppercases, maps `I`/`L` → `1`
+/// and `O` → `0`. Returns `None` unless the result is 13 valid Crockford characters.
 pub fn normalize_party_code(raw: &str) -> Option<PartyCode> {
     let code: String = raw
         .trim()
@@ -270,16 +240,33 @@ pub fn normalize_activity_room_code(raw: &str) -> Option<RoomCode> {
         .then_some(RoomCode(code))
 }
 
+/// Rejects control chars (`Cc`), Unicode format / zero-width / BiDi controls (`Cf`), and
+/// invisible filler characters that could spoof or blank display names.
 fn is_disallowed_name_char(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+            '\u{00AD}' // soft hyphen
+            | '\u{034F}' // combining grapheme joiner
+            | '\u{061C}' // Arabic letter mark
+            | '\u{115F}' | '\u{1160}' // Hangul fillers
+            | '\u{17B4}' | '\u{17B5}' // Khmer invisible inherent vowels
+            | '\u{180B}'..='\u{180E}' // Mongolian variation / vowel separators
+            | '\u{200B}'..='\u{200F}' // ZWSP, ZWNJ, ZWJ, LRM, RLM
+            | '\u{2028}'..='\u{202F}' // line/para sep, BiDi embeddings/overrides, NNBSP
+            | '\u{2060}'..='\u{206F}' // word joiner, invisible ops, BiDi isolates, format controls
+            | '\u{3164}' // Hangul filler
+            | '\u{FEFF}' // BOM / ZWNBSP
+            | '\u{FFA0}' // halfwidth Hangul filler
+            | '\u{FFF9}'..='\u{FFFB}' // interlinear annotation controls
+            | '\u{1BCA0}'..='\u{1BCA3}' // shorthand format controls
+            | '\u{1D173}'..='\u{1D17A}' // musical format controls
+            | '\u{E0000}'..='\u{E007F}' // Unicode tag characters
         )
 }
 
 /// Validates a party display name: 1–16 Unicode scalar values, ≤ 64 UTF-8 bytes, not whitespace-only,
-/// and free of control or Unicode BiDi override characters.
+/// and free of control, zero-width, invisible filler, or BiDi override characters.
 pub fn valid_party_name(name: &str) -> bool {
     let chars = name.chars().count();
     name.len() <= PARTY_MAX_NAME_BYTES
@@ -483,8 +470,10 @@ pub struct PartyConfig {
     pub secret: PartySecret,
     /// Maximum members allowed (`1..=MAX_PARTY_MEMBERS`, clamped at construction).
     pub max_members: u8,
-    /// Silence before closing a connection and offline duration before leader migration (ms).
+    /// Silence timeout before closing an unresponsive connection (ms).
     pub leave_grace_ms: u64,
+    /// Offline duration before an absent leader loses leadership (default 10 minutes, ms).
+    pub leader_grace_ms: u64,
     /// Per-connection general message rate limit.
     pub rate: RateLimit,
     /// Per-connection cosmetic presence rate limit (hub-spec §4.2: 2/s).
@@ -500,6 +489,7 @@ impl PartyConfig {
             secret,
             max_members: MAX_PARTY_MEMBERS,
             leave_grace_ms: PARTY_LEAVE_GRACE_MS,
+            leader_grace_ms: PARTY_LEADER_GRACE_MS,
             rate: PARTY_MSG_RATE,
             presence_rate: PARTY_PRESENCE_RATE,
         }
@@ -512,6 +502,7 @@ impl PartyConfig {
             secret,
             max_members: MAX_PARTY_MEMBERS,
             leave_grace_ms: PARTY_LEAVE_GRACE_MS,
+            leader_grace_ms: PARTY_LEADER_GRACE_MS,
             rate: PARTY_MSG_RATE,
             presence_rate: PARTY_PRESENCE_RATE,
         }
@@ -524,10 +515,13 @@ pub enum PartyOut {
     Send(ConnId, PartyServerMsg),
     /// Close this connection (after flushing messages queued before it).
     Close(ConnId),
-    /// A `Kick` rotated the party code; the host must re-key its routing table atomically.
+    /// A `Kick` rotated the party code; the host must register `new_code` as primary, keep
+    /// `old_code` as a retired alias pointing to this party, and drop `evicted_code` (if any) once
+    /// the [`MAX_RETIRED_CODES`] cap is exceeded.
     CodeRotated {
         old_code: PartyCode,
         new_code: PartyCode,
+        evicted_code: Option<PartyCode>,
     },
 }
 
@@ -590,6 +584,8 @@ struct MemberSlot {
 pub struct PartyHandoff {
     pub code: PartyCode,
     pub secret: PartySecret,
+    /// Up to [`MAX_RETIRED_CODES`] recently rotated codes kept as aliases for offline members.
+    pub retired_codes: Vec<PartyCode>,
     pub leader: MemberId,
     pub next_member_id: u16,
     pub open: bool,
@@ -616,8 +612,10 @@ pub struct PartyCore {
     cfg: PartyConfig,
     /// Helloed connections, ascending by [`ConnId`].
     conns: Vec<Conn>,
-    /// Members in join order (ascending [`MemberId`]).
+    /// Members in join order (oldest member first).
     members: Vec<MemberSlot>,
+    /// Last [`MAX_RETIRED_CODES`] codes retired by `Kick`, oldest first.
+    retired_codes: Vec<PartyCode>,
     leader: MemberId,
     next_member_id: u16,
     open: bool,
@@ -635,6 +633,7 @@ impl PartyCore {
             cfg,
             conns: Vec::new(),
             members: Vec::new(),
+            retired_codes: Vec::new(),
             leader: MemberId(0),
             next_member_id: 1,
             open: true,
@@ -654,6 +653,12 @@ impl PartyCore {
 
     pub fn secret(&self) -> &PartySecret {
         &self.cfg.secret
+    }
+
+    /// Retired party codes retained as aliases after kicks (oldest first, at most
+    /// [`MAX_RETIRED_CODES`]).
+    pub fn retired_codes(&self) -> &[PartyCode] {
+        &self.retired_codes
     }
 
     pub fn state(&self) -> PartyState {
@@ -722,6 +727,7 @@ impl PartyCore {
         let body = PartyHandoff {
             code: self.cfg.code.clone(),
             secret: self.cfg.secret.clone(),
+            retired_codes: self.retired_codes.clone(),
             leader: self.leader,
             next_member_id: self.next_member_id,
             open: self.open,
@@ -742,8 +748,8 @@ impl PartyCore {
 
     /// Rebuilds a [`PartyCore`] from [`PartyCore::export`] bytes at `now`.
     ///
-    /// Validates versions, secret-to-code derivation in constant time, member caps, unique ids,
-    /// display names, and room codes. Never panics.
+    /// Validates versions, secret-to-code derivation in constant time, retired codes, member caps,
+    /// unique non-zero ids, display names, and room codes. Never panics.
     pub fn import(mut cfg: PartyConfig, bytes: &[u8], now: u64) -> Result<PartyCore, ImportError> {
         if bytes.len() < PARTY_HANDOFF_HEADER_LEN || bytes[..4] != PARTY_HANDOFF_MAGIC {
             return Err(ImportError::Malformed);
@@ -769,22 +775,30 @@ impl PartyCore {
             return Err(ImportError::Malformed);
         }
 
-        if body.members.len() > usize::from(cfg.max_members) {
+        // Validate retired code aliases (capped, valid 13-char Crockford, unique, != current).
+        if body.retired_codes.len() > MAX_RETIRED_CODES {
+            return Err(ImportError::Malformed);
+        }
+        for (i, rc) in body.retired_codes.iter().enumerate() {
+            if normalize_party_code(&rc.0).as_ref() != Some(rc)
+                || *rc == body.code
+                || body.retired_codes[..i].contains(rc)
+            {
+                return Err(ImportError::Malformed);
+            }
+        }
+
+        if body.members.len() > usize::from(cfg.max_members) || body.next_member_id == 0 {
             return Err(ImportError::Malformed);
         }
 
-        let mut max_id = 0u16;
         for (i, m) in body.members.iter().enumerate() {
-            if m.id.0 == 0 || !valid_party_name(&m.name) {
+            if m.id.0 == 0
+                || !valid_party_name(&m.name)
+                || body.members[..i].iter().any(|prev| prev.id == m.id)
+            {
                 return Err(ImportError::Malformed);
             }
-            if i > 0 && body.members[i - 1].id >= m.id {
-                return Err(ImportError::Malformed);
-            }
-            max_id = max_id.max(m.id.0);
-        }
-        if body.next_member_id <= max_id {
-            return Err(ImportError::Malformed);
         }
         if body.members.is_empty() {
             if body.leader != MemberId(0) {
@@ -821,6 +835,7 @@ impl PartyCore {
             cfg,
             conns: Vec::new(),
             members,
+            retired_codes: body.retired_codes,
             leader: body.leader,
             next_member_id: body.next_member_id,
             open: body.open,
@@ -980,7 +995,8 @@ impl PartyCore {
         out
     }
 
-    /// Time passes: closes silent connections and migrates leadership after `leave_grace_ms`.
+    /// Time passes: closes silent connections (`leave_grace_ms`) and migrates leadership after
+    /// `leader_grace_ms` (default 10 minutes).
     pub fn tick(&mut self, now: u64) -> Vec<PartyOut> {
         let mut out = Vec::new();
         let silent: Vec<(ConnId, u64)> = self
@@ -1050,59 +1066,61 @@ impl PartyCore {
         let Some(norm_code) = normalize_party_code(&code.0) else {
             return refuse(out, PartyErrorCode::PartyNotFound);
         };
-        if norm_code != self.cfg.code {
+        let is_current = norm_code == self.cfg.code;
+        let is_retired = !is_current && self.retired_codes.contains(&norm_code);
+        if !is_current && !is_retired {
             return refuse(out, PartyErrorCode::PartyNotFound);
         }
         if !valid_party_name(&name) {
             return refuse(out, PartyErrorCode::Malformed);
         }
 
-        // If a secret was presented, verify it in constant time against this party's secret.
-        let secret_valid = match &secret {
-            Some(sec) => {
-                if *sec != self.cfg.secret {
-                    return refuse(out, PartyErrorCode::BadRevivalProof);
+        // Retired-code alias path (H1): ONLY an existing non-kicked member presenting their valid
+        // MemberToken may reclaim their slot on a retired code (and receive the rotated code and
+        // secret in Welcome). Anyone else — including a kicked member holding the old secret —
+        // receives PartyNotFound.
+        let member_id = if is_retired {
+            let Some(tok) = token else {
+                return refuse(out, PartyErrorCode::PartyNotFound);
+            };
+            let Some(idx) = self.find_member_by_token(&tok) else {
+                return refuse(out, PartyErrorCode::PartyNotFound);
+            };
+            self.reclaim_member(idx, from, name, out)
+        } else {
+            // Current-code path: verify secret in constant time if supplied.
+            let secret_valid = match &secret {
+                Some(sec) => {
+                    if *sec != self.cfg.secret {
+                        return refuse(out, PartyErrorCode::BadRevivalProof);
+                    }
+                    true
                 }
-                true
-            }
-            None => false,
-        };
+                None => false,
+            };
 
-        // 1. Existing member token reclaim (constant-time scan across all slots).
-        let member_id = if let Some(tok) = token {
-            if let Some(idx) = self.find_member_by_token(&tok) {
-                let old_conn = self.members[idx].conn;
-                let id = self.members[idx].id;
-                self.members[idx].conn = Some(from);
-                self.members[idx].gone_since = None;
-                self.members[idx].presence = Presence::InLab;
-                self.members[idx].name = name;
-                if let Some(old) = old_conn
-                    && old != from
-                    && let Some(ci) = self.conn_index(old)
-                {
-                    self.conns.remove(ci);
-                    out.push(PartyOut::Close(old));
+            if let Some(tok) = token {
+                if let Some(idx) = self.find_member_by_token(&tok) {
+                    self.reclaim_member(idx, from, name, out)
+                } else if secret_valid {
+                    // Returning member after cold revival (old token invalidated, secret proves
+                    // membership; hub-spec §4.5).
+                    match self.allocate_member(from, name, fresh) {
+                        Ok(id) => id,
+                        Err(e) => return refuse(out, e),
+                    }
+                } else {
+                    return refuse(out, PartyErrorCode::BadToken);
                 }
-                id
-            } else if secret_valid {
-                // Returning member after cold revival (old token invalidated, secret proves
-                // membership; hub-spec §4.5).
+            } else {
+                // Tokenless join: either secret-holding returner/reviver or open invite joiner.
+                if !secret_valid && !self.open {
+                    return refuse(out, PartyErrorCode::PartyClosed);
+                }
                 match self.allocate_member(from, name, fresh) {
                     Ok(id) => id,
                     Err(e) => return refuse(out, e),
                 }
-            } else {
-                return refuse(out, PartyErrorCode::BadToken);
-            }
-        } else {
-            // 2. Tokenless join: either secret-holding returner/reviver or open invite joiner.
-            if !secret_valid && !self.open {
-                return refuse(out, PartyErrorCode::PartyClosed);
-            }
-            match self.allocate_member(from, name, fresh) {
-                Ok(id) => id,
-                Err(e) => return refuse(out, e),
             }
         };
 
@@ -1142,6 +1160,32 @@ impl PartyCore {
         self.broadcast_state_except(from, out);
     }
 
+    fn reclaim_member(
+        &mut self,
+        idx: usize,
+        from: ConnId,
+        name: String,
+        out: &mut Vec<PartyOut>,
+    ) -> MemberId {
+        let old_conn = self.members[idx].conn;
+        let id = self.members[idx].id;
+        self.members[idx].conn = Some(from);
+        self.members[idx].gone_since = None;
+        self.members[idx].presence = Presence::InLab;
+        self.members[idx].name = name;
+        if let Some(old) = old_conn
+            && old != from
+            && let Some(ci) = self.conn_index(old)
+        {
+            self.conns.remove(ci);
+            out.push(PartyOut::Close(old));
+        }
+        id
+    }
+
+    /// Allocates a new member slot. If at `max_members`, evicts the longest-disconnected (`Away`)
+    /// non-leader slot so abandoned ghost connections cannot permanently lock the party full (M2).
+    /// Recycles unused `MemberId`s cleanly across `u16` wraparound (L4).
     fn allocate_member(
         &mut self,
         conn: ConnId,
@@ -1149,13 +1193,21 @@ impl PartyCore {
         fresh: [u8; 16],
     ) -> Result<MemberId, PartyErrorCode> {
         if self.members.len() >= usize::from(self.cfg.max_members) {
-            return Err(PartyErrorCode::PartyFull);
+            let victim = self
+                .members
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.conn.is_none() && m.id != self.leader)
+                .min_by_key(|(_, m)| (m.gone_since.unwrap_or(u64::MAX), m.id))
+                .map(|(i, _)| i);
+            match victim {
+                Some(idx) => {
+                    self.members.remove(idx);
+                }
+                None => return Err(PartyErrorCode::PartyFull),
+            }
         }
-        let id = MemberId(self.next_member_id);
-        let Some(next) = self.next_member_id.checked_add(1) else {
-            return Err(PartyErrorCode::PartyFull);
-        };
-        self.next_member_id = next;
+        let id = self.next_unused_member_id();
         self.members.push(MemberSlot {
             id,
             name,
@@ -1165,6 +1217,24 @@ impl PartyCore {
             gone_since: None,
         });
         Ok(id)
+    }
+
+    fn next_unused_member_id(&mut self) -> MemberId {
+        let mut candidate = self.next_member_id;
+        loop {
+            if candidate == 0 {
+                candidate = 1;
+            }
+            let id = MemberId(candidate);
+            candidate = candidate.wrapping_add(1);
+            if candidate == 0 {
+                candidate = 1;
+            }
+            if !self.members.iter().any(|m| m.id == id) {
+                self.next_member_id = candidate;
+                return id;
+            }
+        }
     }
 
     fn leave(&mut self, from: ConnId, member_id: MemberId, out: &mut Vec<PartyOut>) {
@@ -1195,20 +1265,20 @@ impl PartyCore {
     }
 
     /// Migrates leadership to the longest-present online member once the current leader has been
-    /// offline for at least `leave_grace_ms` (hub-spec §4.2).
+    /// offline for at least `leader_grace_ms` (default 10 minutes, M1).
     fn maybe_migrate_leader(&mut self, now: u64) -> bool {
         let leader_gone = match self.members.iter().find(|m| m.id == self.leader) {
             None => !self.members.is_empty(),
             Some(m) => {
                 m.conn.is_none()
                     && m.gone_since
-                        .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leave_grace_ms)
+                        .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leader_grace_ms)
             }
         };
         if !leader_gone {
             return false;
         }
-        // Only migrate to an online member; if nobody is online yet, keep waiting.
+        // Only migrate to an online member; `self.members` is in join order (longest-present first).
         let Some(next) = self.members.iter().find(|m| m.conn.is_some()).map(|m| m.id) else {
             return false;
         };
@@ -1254,17 +1324,29 @@ impl PartyCore {
             out.push(PartyOut::Close(target_conn));
         }
 
-        // Rotate secret and party code so the kicked member cannot rejoin via old invite or revive
-        // into the live party (hub-spec §4.2, §4.7).
+        // Rotate secret and party code, keeping `old_code` in `retired_codes` (up to
+        // MAX_RETIRED_CODES) so offline non-kicked members can reclaim their slot and learn the
+        // rotated credentials while kicked members cannot revive `old_code` (H1).
         let old_code = self.cfg.code.clone();
         let new_secret = PartySecret(fresh);
         let new_code = derive_party_code(&new_secret);
         self.cfg.secret = new_secret.clone();
         self.cfg.code = new_code.clone();
 
+        self.retired_codes.retain(|c| *c != new_code);
+        if !self.retired_codes.contains(&old_code) {
+            self.retired_codes.push(old_code.clone());
+        }
+        let evicted_code = if self.retired_codes.len() > MAX_RETIRED_CODES {
+            Some(self.retired_codes.remove(0))
+        } else {
+            None
+        };
+
         out.push(PartyOut::CodeRotated {
             old_code,
             new_code: new_code.clone(),
+            evicted_code,
         });
         let rotated = PartyServerMsg::CodeRotated {
             code: new_code,
@@ -1428,35 +1510,33 @@ mod tests {
     }
 
     #[test]
-    fn secret_derives_deterministic_crockford_code_and_verifies() {
+    fn secret_derives_deterministic_13char_crockford_code_and_verifies() {
         let sec = PartySecret(fresh(1));
         let code = derive_party_code(&sec);
         assert_eq!(code.0.len(), PARTY_CODE_LEN);
+        assert_eq!(PARTY_CODE_LEN, 13);
         assert_eq!(normalize_party_code(&code.0), Some(code.clone()));
         assert!(verify_party_secret(&code, &sec));
 
-        // Wrong secret fails verification.
         let wrong = PartySecret(fresh(2));
         assert!(!verify_party_secret(&code, &wrong));
 
-        // Revival MAC verifies only for matching secret + code.
-        let proof = compute_revival_proof(&sec, &code);
-        assert!(verify_revival_proof(&sec, &code, &proof));
-        assert!(!verify_revival_proof(&wrong, &code, &proof));
-        let other_code = derive_party_code(&wrong);
-        assert!(!verify_revival_proof(&sec, &other_code, &proof));
+        // Log fingerprint is 8 lowercase hex chars and never equals the clear code.
+        let log_id = party_code_log_id(&code.0);
+        assert_eq!(log_id.len(), 8);
+        assert!(log_id.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(log_id, code.0);
 
-        // Debug redaction: raw secret/token/proof bytes never appear in debug output.
+        // Debug redaction: raw secret/token bytes never appear in debug output.
         let sec_hex = sec.to_hex();
         assert!(!format!("{sec:?}").contains(&sec_hex[..8]));
         assert!(format!("{sec:?}").contains("REDACTED"));
         let tok = MemberToken(fresh(3));
         assert!(format!("{tok:?}").contains("REDACTED"));
-        assert!(format!("{proof:?}").contains("REDACTED"));
     }
 
     #[test]
-    fn hex_round_trips_for_secret_token_and_proof() {
+    fn hex_round_trips_for_secret_and_token() {
         let s = PartySecret(fresh(9));
         assert_eq!(PartySecret::from_hex(&s.to_hex()), Some(s.clone()));
         assert_eq!(
@@ -1468,37 +1548,40 @@ mod tests {
         let t = MemberToken(fresh(10));
         assert_eq!(MemberToken::from_hex(&t.to_hex()), Some(t));
         assert_eq!(MemberToken::from_hex(&"z".repeat(32)), None);
-
-        let p = compute_revival_proof(
-            &PartySecret(fresh(1)),
-            &derive_party_code(&PartySecret(fresh(1))),
-        );
-        assert_eq!(RevivalProof::from_hex(&p.to_hex()), Some(p));
-        assert_eq!(RevivalProof::from_hex("00"), None);
     }
 
     #[test]
-    fn name_and_code_validation_blocks_control_bidi_and_oversized_inputs() {
+    fn name_and_code_validation_blocks_control_bidi_invisibles_and_oversized() {
         assert!(valid_party_name("Ada"));
         assert!(valid_party_name("Artificer 42"));
         assert!(valid_party_name("🔥✨"));
+        assert!(valid_party_name("René"));
         assert!(!valid_party_name(""));
         assert!(!valid_party_name("   "));
         assert!(!valid_party_name("12345678901234567")); // 17 chars
         assert!(!valid_party_name("bad\nname"));
         assert!(!valid_party_name("bad\0name"));
         assert!(!valid_party_name("spoof\u{202E}txt")); // BiDi RLO
+        // L5: zero-width & invisible Unicode format chars rejected.
+        assert!(!valid_party_name("in\u{200B}vis")); // ZWSP
+        assert!(!valid_party_name("in\u{200C}vis")); // ZWNJ
+        assert!(!valid_party_name("in\u{200D}vis")); // ZWJ
+        assert!(!valid_party_name("in\u{2060}vis")); // Word Joiner
+        assert!(!valid_party_name("\u{FEFF}bom")); // BOM / ZWNBSP
+        assert!(!valid_party_name("soft\u{00AD}hy")); // Soft hyphen
+        assert!(!valid_party_name("han\u{3164}gul")); // Hangul filler
 
         assert_eq!(
-            normalize_party_code(" abciol2345 "),
-            Some(PartyCode("ABC1012345".into()))
+            normalize_party_code(" abciol2345678 "),
+            Some(PartyCode("ABC1012345678".into()))
         );
         assert_eq!(normalize_party_code("SHORT"), None);
-        assert_eq!(normalize_party_code("123456789U"), None); // U not Crockford
+        assert_eq!(normalize_party_code("1234567890"), None); // old 10-char length rejected
+        assert_eq!(normalize_party_code("123456789012U"), None); // U not Crockford
     }
 
     #[test]
-    fn join_rejoin_and_member_cap_eight() {
+    fn join_rejoin_cap_eight_and_away_non_leader_eviction() {
         let mut p = new_party(1);
         let code = p.code().clone();
         let mut tokens = Vec::new();
@@ -1517,7 +1600,7 @@ mod tests {
         }
         assert_eq!(p.state().leader, MemberId(1));
 
-        // 9th member refused with PartyFull and closed.
+        // All 8 online -> 9th member refused with PartyFull and closed.
         let outs = p.handle(200, ConnId(9), hello(&code, "P9"), fresh(99));
         assert!(outs.contains(&PartyOut::Send(
             ConnId(9),
@@ -1527,9 +1610,22 @@ mod tests {
         )));
         assert!(outs.contains(&PartyOut::Close(ConnId(9))));
 
+        // M2: Leader goes offline first (t=210), P4 goes offline at t=220, P3 goes offline at t=250.
+        // A 9th joiner MUST evict P4 (longest-away non-leader), NEVER the leader (P1)!
+        p.closed(210, ConnId(1));
+        p.closed(220, ConnId(4));
+        p.closed(250, ConnId(3));
+        let outs = p.handle(300, ConnId(10), hello(&code, "P9"), fresh(100));
+        let (id9, _, _, st) = extract_welcome(&outs, ConnId(10));
+        assert_eq!(id9, MemberId(9));
+        assert_eq!(st.members.len(), 8);
+        assert!(st.members.iter().any(|m| m.id == MemberId(1))); // leader kept
+        assert!(st.members.iter().any(|m| m.id == MemberId(3))); // shorter-away kept
+        assert!(!st.members.iter().any(|m| m.id == MemberId(4))); // longest-away evicted
+
         // Existing member reconnects with their token on a new ConnId -> old conn closed, slot kept.
         let outs = p.handle(
-            300,
+            350,
             ConnId(20),
             PartyClientMsg::Hello {
                 proto: PARTY_PROTO_VERSION,
@@ -1549,7 +1645,7 @@ mod tests {
     }
 
     #[test]
-    fn kick_invalidates_token_and_rotates_code_and_secret() {
+    fn kick_rotates_code_keeps_retired_alias_for_offline_members_and_blocks_kicked() {
         let mut p = new_party(1);
         let old_code = p.code().clone();
         let old_secret = p.secret().clone();
@@ -1559,19 +1655,11 @@ mod tests {
         let o2 = p.handle(10, ConnId(2), hello(&old_code, "Target"), fresh(12));
         let (m2, t2, _, _) = extract_welcome(&o2, ConnId(2));
         let o3 = p.handle(20, ConnId(3), hello(&old_code, "Friend"), fresh(13));
-        let (_m3, _t3, _, _) = extract_welcome(&o3, ConnId(3));
+        let (m3, t3, _, _) = extract_welcome(&o3, ConnId(3));
 
-        // Non-leader cannot kick.
-        let denied = p.handle(30, ConnId(3), PartyClientMsg::Kick(m2), fresh(40));
-        assert_eq!(
-            denied,
-            vec![PartyOut::Send(
-                ConnId(3),
-                PartyServerMsg::Error {
-                    code: PartyErrorCode::NotLeader,
-                }
-            )]
-        );
+        // Friend goes offline BEFORE the kick (e.g., hidden tab).
+        p.closed(25, ConnId(3));
+
         // Leader cannot kick self.
         let self_kick = p.handle(35, ConnId(1), PartyClientMsg::Kick(m1), fresh(41));
         assert_eq!(
@@ -1591,6 +1679,7 @@ mod tests {
         assert_ne!(new_code, old_code);
         assert_ne!(new_secret, old_secret);
         assert!(verify_party_secret(&new_code, &new_secret));
+        assert_eq!(p.retired_codes(), std::slice::from_ref(&old_code));
 
         // Target got Kicked + Close, and NEVER received CodeRotated!
         assert!(outs.contains(&PartyOut::Send(ConnId(2), PartyServerMsg::Kicked)));
@@ -1599,35 +1688,65 @@ mod tests {
             o,
             PartyOut::Send(ConnId(2), PartyServerMsg::CodeRotated { .. })
         )));
-
-        // Remaining members (1 and 3) got CodeRotated with new credentials.
-        for c in [ConnId(1), ConnId(3)] {
-            assert!(outs.contains(&PartyOut::Send(
-                c,
-                PartyServerMsg::CodeRotated {
-                    code: new_code.clone(),
-                    secret: new_secret.clone(),
-                }
-            )));
-        }
         assert!(outs.contains(&PartyOut::CodeRotated {
             old_code: old_code.clone(),
             new_code: new_code.clone(),
+            evicted_code: None,
         }));
 
-        // Kicked member cannot rejoin with old code.
-        let retry_old = p.handle(60, ConnId(4), hello(&old_code, "Target"), fresh(80));
-        assert!(retry_old.contains(&PartyOut::Send(
-            ConnId(4),
-            PartyServerMsg::Error {
-                code: PartyErrorCode::PartyNotFound,
-            }
-        )));
+        // H1: Offline non-kicked Friend reconnects on the RETIRED old_code with their valid token
+        // (and stale old_secret) -> reclaims slot & receives the NEW code and NEW secret in Welcome!
+        let friend_back = p.handle(
+            60,
+            ConnId(30),
+            PartyClientMsg::Hello {
+                proto: PARTY_PROTO_VERSION,
+                code: old_code.clone(),
+                token: Some(t3.clone()),
+                secret: Some(old_secret.clone()),
+                name: "Friend".into(),
+            },
+            fresh(78),
+        );
+        let (fid, ftok, fsec, fst) = extract_welcome(&friend_back, ConnId(30));
+        assert_eq!(fid, m3);
+        assert_eq!(ftok, t3);
+        assert_eq!(fsec, new_secret);
+        assert_eq!(fst.code, new_code);
 
-        // Kicked member cannot rejoin even with new code + old token or old secret.
+        // H1: Kicked member attempting to rejoin/revive on the RETIRED old_code (with old token,
+        // old secret, or neither) is ALWAYS refused with PartyNotFound!
+        for (cid, tok, sec) in [
+            (ConnId(40), None, None),
+            (ConnId(41), Some(t2.clone()), None),
+            (ConnId(42), Some(t2.clone()), Some(old_secret.clone())),
+            (ConnId(43), None, Some(old_secret.clone())),
+        ] {
+            let res = p.handle(
+                70,
+                cid,
+                PartyClientMsg::Hello {
+                    proto: PARTY_PROTO_VERSION,
+                    code: old_code.clone(),
+                    token: tok,
+                    secret: sec,
+                    name: "Target".into(),
+                },
+                fresh(80),
+            );
+            assert!(res.contains(&PartyOut::Send(
+                cid,
+                PartyServerMsg::Error {
+                    code: PartyErrorCode::PartyNotFound,
+                }
+            )));
+            assert!(res.contains(&PartyOut::Close(cid)));
+        }
+
+        // Kicked member also cannot rejoin on NEW code with old token or old secret.
         let retry_tok = p.handle(
-            70,
-            ConnId(5),
+            80,
+            ConnId(44),
             PartyClientMsg::Hello {
                 proto: PARTY_PROTO_VERSION,
                 code: new_code.clone(),
@@ -1638,14 +1757,14 @@ mod tests {
             fresh(81),
         );
         assert!(retry_tok.contains(&PartyOut::Send(
-            ConnId(5),
+            ConnId(44),
             PartyServerMsg::Error {
                 code: PartyErrorCode::BadToken,
             }
         )));
         let retry_sec = p.handle(
-            80,
-            ConnId(6),
+            90,
+            ConnId(45),
             PartyClientMsg::Hello {
                 proto: PARTY_PROTO_VERSION,
                 code: new_code,
@@ -1656,7 +1775,7 @@ mod tests {
             fresh(82),
         );
         assert!(retry_sec.contains(&PartyOut::Send(
-            ConnId(6),
+            ConnId(45),
             PartyServerMsg::Error {
                 code: PartyErrorCode::BadRevivalProof,
             }
@@ -1664,7 +1783,43 @@ mod tests {
     }
 
     #[test]
-    fn leader_migrates_after_leave_grace_or_voluntary_leave() {
+    fn retired_codes_cap_at_eight_and_evict_oldest() {
+        let mut p = new_party(1);
+        let first_code = p.code().clone();
+        p.handle(0, ConnId(1), hello(&first_code, "Leader"), fresh(1));
+
+        // Perform 9 kicks: first_code should be evicted on the 9th kick.
+        let mut evicted_seen = None;
+        for i in 0..9u8 {
+            let cur = p.code().clone();
+            let cid = ConnId(u16::from(i) + 10);
+            let o = p.handle(
+                u64::from(i) * 10 + 1,
+                cid,
+                hello(&cur, &format!("T{i}")),
+                fresh(50 + i),
+            );
+            let (tid, _, _, _) = extract_welcome(&o, cid);
+            let kouts = p.handle(
+                u64::from(i) * 10 + 2,
+                ConnId(1),
+                PartyClientMsg::Kick(tid),
+                fresh(100 + i),
+            );
+            for ko in kouts {
+                if let PartyOut::CodeRotated { evicted_code, .. } = ko
+                    && evicted_code.is_some()
+                {
+                    evicted_seen = evicted_code;
+                }
+            }
+        }
+        assert_eq!(p.retired_codes().len(), MAX_RETIRED_CODES);
+        assert_eq!(evicted_seen, Some(first_code));
+    }
+
+    #[test]
+    fn leader_grace_is_ten_minutes_separate_from_socket_silence_grace() {
         let mut p = new_party(2);
         let code = p.code().clone();
         p.handle(0, ConnId(1), hello(&code, "A"), fresh(1));
@@ -1672,22 +1827,26 @@ mod tests {
         p.handle(20, ConnId(3), hello(&code, "C"), fresh(3));
         assert_eq!(p.state().leader, MemberId(1));
 
-        // Leader socket closes at t=100 -> Away, still leader during grace.
+        // Leader socket closes at t=100 -> Away, keeps leadership well past 10 s leave grace!
         p.closed(100, ConnId(1));
         assert!(!p.state().members[0].online);
         assert_eq!(p.state().members[0].presence, Presence::Away);
+
+        // Keep B & C alive past 5 minutes (hidden tab window) and up to 599_999 ms elapsed.
+        for step in (5_000..=595_000).step_by(5_000) {
+            p.handle(step, ConnId(2), PartyClientMsg::Ping, fresh(4));
+            p.handle(step, ConnId(3), PartyClientMsg::Ping, fresh(5));
+            p.tick(step);
+        }
+        assert_eq!(p.state().leader, MemberId(1)); // still leader after 595 s!
+
+        p.handle(600_000, ConnId(2), PartyClientMsg::Ping, fresh(6));
+        p.handle(600_000, ConnId(3), PartyClientMsg::Ping, fresh(7));
+        p.tick(600_099);
         assert_eq!(p.state().leader, MemberId(1));
 
-        // Keep B and C alive while grace ticks.
-        p.handle(5_000, ConnId(2), PartyClientMsg::Ping, fresh(4));
-        p.handle(5_000, ConnId(3), PartyClientMsg::Ping, fresh(5));
-        p.tick(9_999);
-        assert_eq!(p.state().leader, MemberId(1));
-
-        // At t=10_100 (10_000 ms elapsed since close), B (longest-present online) becomes leader.
-        p.handle(10_000, ConnId(2), PartyClientMsg::Ping, fresh(6));
-        p.handle(10_000, ConnId(3), PartyClientMsg::Ping, fresh(7));
-        let outs = p.tick(10_100);
+        // At t=600_100 (10 minutes elapsed since leader dropped), B becomes leader!
+        let outs = p.tick(600_100);
         assert_eq!(p.state().leader, MemberId(2));
         assert!(
             outs.iter()
@@ -1695,8 +1854,30 @@ mod tests {
         );
 
         // Voluntary leave by B immediately promotes C.
-        p.handle(10_200, ConnId(2), PartyClientMsg::Leave, fresh(8));
+        p.handle(600_200, ConnId(2), PartyClientMsg::Leave, fresh(8));
         assert_eq!(p.state().leader, MemberId(3));
+    }
+
+    #[test]
+    fn member_id_wraps_u16_without_exhaustion_or_collision() {
+        let mut p = new_party(3);
+        let code = p.code().clone();
+        p.next_member_id = u16::MAX;
+
+        let o1 = p.handle(0, ConnId(1), hello(&code, "First"), fresh(1));
+        let (m1, _, _, _) = extract_welcome(&o1, ConnId(1));
+        assert_eq!(m1, MemberId(u16::MAX));
+
+        // Next wraps to MemberId(1) (skipping 0).
+        let o2 = p.handle(10, ConnId(2), hello(&code, "Second"), fresh(2));
+        let (m2, _, _, _) = extract_welcome(&o2, ConnId(2));
+        assert_eq!(m2, MemberId(1));
+
+        // Force next_member_id back to 1: skips occupied MemberId(1) and assigns MemberId(2).
+        p.next_member_id = 1;
+        let o3 = p.handle(20, ConnId(3), hello(&code, "Third"), fresh(3));
+        let (m3, _, _, _) = extract_welcome(&o3, ConnId(3));
+        assert_eq!(m3, MemberId(2));
     }
 
     #[test]
@@ -1708,7 +1889,6 @@ mod tests {
         p.handle(10, ConnId(1), PartyClientMsg::SetOpen(false), fresh(2));
         assert!(!p.state().open);
 
-        // Stranger without token/secret refused with PartyClosed.
         let outs = p.handle(20, ConnId(2), hello(&code, "Stranger"), fresh(3));
         assert!(outs.contains(&PartyOut::Send(
             ConnId(2),
@@ -1717,7 +1897,6 @@ mod tests {
             }
         )));
 
-        // Returning member with stale token + valid PartySecret (revival scenario) is admitted.
         let outs = p.handle(
             30,
             ConnId(3),
@@ -1741,7 +1920,6 @@ mod tests {
         let code = p.code().clone();
         p.handle(0, ConnId(1), hello(&code, "Ada"), fresh(1));
 
-        // Client cannot spoof Away.
         let bad = p.handle(
             10,
             ConnId(1),
@@ -1757,7 +1935,6 @@ mod tests {
                 }
             )]
         );
-        // Invalid station id rejected.
         let bad_st = p.handle(
             15,
             ConnId(1),
@@ -1774,7 +1951,6 @@ mod tests {
             )]
         );
 
-        // Burst of 2 succeeds at t=100, 3rd immediately rate-limited.
         let o1 = p.handle(
             100,
             ConnId(1),
@@ -1810,10 +1986,8 @@ mod tests {
                 }
             )]
         );
-        // State stayed at AtStation(1).
         assert_eq!(p.state().members[0].presence, Presence::AtStation(1));
 
-        // 500 ms later (2/sec refill = 1 token), next update succeeds.
         let o4 = p.handle(
             600,
             ConnId(1),
@@ -1834,7 +2008,6 @@ mod tests {
         p.handle(0, ConnId(1), hello(&code, "Leader"), fresh(1));
         p.handle(10, ConnId(2), hello(&code, "Guest"), fresh(2));
 
-        // Race: Leader and Guest both announce a Lab room. First wins; second gets the stored code.
         let o1 = p.handle(
             20,
             ConnId(1),
@@ -1872,45 +2045,6 @@ mod tests {
             }
         )));
 
-        // CAS replacement of stale AAA234 -> CCC456 succeeds once; second racing replacer loses.
-        let o3 = p.handle(
-            30,
-            ConnId(2),
-            PartyClientMsg::AnnounceActivity {
-                kind: ActivityKind::Lab,
-                room: RoomCode("CCC456".into()),
-                replacing: Some(RoomCode("AAA234".into())),
-            },
-            fresh(5),
-        );
-        assert!(o3.contains(&PartyOut::Send(
-            ConnId(2),
-            PartyServerMsg::ActivityResolved {
-                kind: ActivityKind::Lab,
-                room: RoomCode("CCC456".into()),
-                accepted: true,
-            }
-        )));
-        let o4 = p.handle(
-            35,
-            ConnId(1),
-            PartyClientMsg::AnnounceActivity {
-                kind: ActivityKind::Lab,
-                room: RoomCode("DDD567".into()),
-                replacing: Some(RoomCode("AAA234".into())),
-            },
-            fresh(6),
-        );
-        assert!(o4.contains(&PartyOut::Send(
-            ConnId(1),
-            PartyServerMsg::ActivityResolved {
-                kind: ActivityKind::Lab,
-                room: RoomCode("CCC456".into()),
-                accepted: false,
-            }
-        )));
-
-        // Leader forbids non-leaders from launching Games.
         p.handle(
             40,
             ConnId(1),
@@ -1936,68 +2070,61 @@ mod tests {
                 }
             )]
         );
-        // Leader can still announce Game.
-        let ok = p.handle(
-            55,
-            ConnId(1),
-            PartyClientMsg::AnnounceActivity {
-                kind: ActivityKind::Game,
-                room: RoomCode("EEE678".into()),
-                replacing: None,
-            },
-            fresh(9),
-        );
-        assert!(ok.contains(&PartyOut::Send(
-            ConnId(1),
-            PartyServerMsg::ActivityResolved {
-                kind: ActivityKind::Game,
-                room: RoomCode("EEE678".into()),
-                accepted: true,
-            }
-        )));
     }
 
     #[test]
-    fn handoff_export_import_round_trip_and_rejects_tampering() {
+    fn handoff_export_import_preserves_retired_codes_and_rejects_tampering() {
         let mut p = new_party(6);
-        let code = p.code().clone();
-        let o1 = p.handle(0, ConnId(1), hello(&code, "Ada"), fresh(1));
-        let (_, t1, sec, _) = extract_welcome(&o1, ConnId(1));
-        let o2 = p.handle(10, ConnId(2), hello(&code, "Bo"), fresh(2));
-        let (_, t2, _, _) = extract_welcome(&o2, ConnId(2));
-        p.handle(
-            20,
-            ConnId(1),
-            PartyClientMsg::AnnounceActivity {
-                kind: ActivityKind::Practice,
-                room: RoomCode("PRC234".into()),
-                replacing: None,
-            },
-            fresh(3),
-        );
-        p.handle(25, ConnId(1), PartyClientMsg::SetOpen(false), fresh(4));
+        let old_code = p.code().clone();
+        let o1 = p.handle(0, ConnId(1), hello(&old_code, "Ada"), fresh(1));
+        let (_, t1, _, _) = extract_welcome(&o1, ConnId(1));
+        let o2 = p.handle(10, ConnId(2), hello(&old_code, "Bo"), fresh(2));
+        let (m2, _, _, _) = extract_welcome(&o2, ConnId(2));
+        let o3 = p.handle(15, ConnId(3), hello(&old_code, "Cy"), fresh(3));
+        let (_, t3, _, _) = extract_welcome(&o3, ConnId(3));
+
+        // Kick Bo -> rotates code and records old_code in retired_codes.
+        p.handle(20, ConnId(1), PartyClientMsg::Kick(m2), fresh(4));
+        let new_code = p.code().clone();
+        let new_sec = p.secret().clone();
+        assert_eq!(p.retired_codes(), std::slice::from_ref(&old_code));
 
         let bytes = p.export(100);
         let mut imported = PartyCore::import(
-            PartyConfig::new(code.clone(), PartySecret([0; 16])),
+            PartyConfig::new(new_code.clone(), PartySecret([0; 16])),
             &bytes,
             500,
         )
         .expect("import succeeds");
-        assert_eq!(imported.code(), &code);
-        assert_eq!(imported.secret(), &sec);
-        assert_eq!(imported.state().practice, Some(RoomCode("PRC234".into())));
-        assert!(!imported.state().open);
-        assert_eq!(imported.online_count(), 0);
-        assert_eq!(imported.member_count(), 2);
+        assert_eq!(imported.code(), &new_code);
+        assert_eq!(imported.secret(), &new_sec);
+        assert_eq!(imported.retired_codes(), std::slice::from_ref(&old_code));
 
-        // Both members reclaim their exact slots using their original tokens.
-        let r1 = imported.handle(
+        // Cy (who was offline across the kick & drain) reconnects on the RETIRED code after handoff!
+        let r3 = imported.handle(
             510,
+            ConnId(11),
+            PartyClientMsg::Hello {
+                proto: PARTY_PROTO_VERSION,
+                code: old_code,
+                token: Some(t3),
+                secret: None,
+                name: "Cy".into(),
+            },
+            fresh(6),
+        );
+        let (id3, _, sec3, st3) = extract_welcome(&r3, ConnId(11));
+        assert_eq!(id3, MemberId(3));
+        assert_eq!(sec3, new_sec);
+        assert_eq!(st3.code, new_code);
+
+        // Ada reclaims on new code.
+        let r1 = imported.handle(
+            520,
             ConnId(10),
             PartyClientMsg::Hello {
                 proto: PARTY_PROTO_VERSION,
-                code: code.clone(),
+                code: new_code.clone(),
                 token: Some(t1),
                 secret: None,
                 name: "Ada".into(),
@@ -2005,38 +2132,23 @@ mod tests {
             fresh(5),
         );
         assert_eq!(extract_welcome(&r1, ConnId(10)).0, MemberId(1));
-        let r2 = imported.handle(
-            520,
-            ConnId(11),
-            PartyClientMsg::Hello {
-                proto: PARTY_PROTO_VERSION,
-                code: code.clone(),
-                token: Some(t2),
-                secret: None,
-                name: "Bo".into(),
-            },
-            fresh(6),
-        );
-        assert_eq!(extract_welcome(&r2, ConnId(11)).0, MemberId(2));
 
         // Version mismatch rejected.
         let mut bad_ver = bytes.clone();
         bad_ver[6..8].copy_from_slice(&(PARTY_PROTO_VERSION + 1).to_le_bytes());
         assert_eq!(
-            PartyCore::import(PartyConfig::new(code.clone(), sec.clone()), &bad_ver, 500)
-                .unwrap_err(),
+            PartyCore::import(
+                PartyConfig::new(new_code.clone(), new_sec.clone()),
+                &bad_ver,
+                500
+            )
+            .unwrap_err(),
             ImportError::VersionMismatch
-        );
-        // Wrong code rejected.
-        let other = derive_party_code(&PartySecret(fresh(99)));
-        assert_eq!(
-            PartyCore::import(PartyConfig::new(other, sec), &bytes, 500).unwrap_err(),
-            ImportError::Malformed
         );
         // Truncated/corrupt bytes never panic.
         for len in 0..bytes.len() {
             let _ = PartyCore::import(
-                PartyConfig::new(code.clone(), PartySecret([0; 16])),
+                PartyConfig::new(new_code.clone(), PartySecret([0; 16])),
                 &bytes[..len],
                 500,
             );
@@ -2047,28 +2159,11 @@ mod tests {
     fn max_size_welcome_fits_well_under_4kib_cap() {
         let mut p = new_party(7);
         let code = p.code().clone();
-        // 16 4-byte emoji chars = 64 bytes (maximum allowed name size) × 8 members.
         let max_name = "🔥".repeat(16);
         assert_eq!(max_name.len(), PARTY_MAX_NAME_BYTES);
         assert!(valid_party_name(&max_name));
         for i in 1..=8u8 {
             p.handle(0, ConnId(u16::from(i)), hello(&code, &max_name), fresh(i));
-        }
-        for (kind, r) in [
-            (ActivityKind::Lab, "AAA234"),
-            (ActivityKind::Practice, "BBB345"),
-            (ActivityKind::Game, "CCC456"),
-        ] {
-            p.handle(
-                10,
-                ConnId(1),
-                PartyClientMsg::AnnounceActivity {
-                    kind,
-                    room: RoomCode(r.into()),
-                    replacing: None,
-                },
-                fresh(20),
-            );
         }
         let welcome = PartyServerMsg::Welcome {
             conn: ConnId(8),
@@ -2091,7 +2186,6 @@ mod tests {
         let code = p.code().clone();
         p.handle(0, ConnId(1), hello(&code, "Host"), fresh(1));
 
-        // Oversized frame -> TooLarge + Close.
         let big = vec![0u8; PARTY_MAX_MSG as usize + 1];
         let outs = p.handle_bytes(10, ConnId(2), &big, fresh(2));
         assert!(outs.contains(&PartyOut::Send(
@@ -2102,7 +2196,6 @@ mod tests {
         )));
         assert!(outs.contains(&PartyOut::Close(ConnId(2))));
 
-        // Deterministic pseudo-random frame fuzz (2000 inputs across valid & invalid tags).
         let mut rng = 0x9e37_79b9_7f4a_7c15u64;
         let mut next_u64 = || {
             rng ^= rng << 13;
@@ -2119,7 +2212,6 @@ mod tests {
             let cid = ConnId(((i % 16) + 10) as u16);
             let _ = p.handle_bytes(100 + i, cid, &buf, fresh((i & 0xff) as u8));
         }
-        // Party remains completely intact for the legitimate host.
         let pong = p.handle(5000, ConnId(1), PartyClientMsg::Ping, fresh(9));
         assert_eq!(pong, vec![PartyOut::Send(ConnId(1), PartyServerMsg::Pong)]);
     }

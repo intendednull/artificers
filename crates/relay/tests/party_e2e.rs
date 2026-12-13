@@ -14,7 +14,8 @@ use net::{
 };
 use proto::{
     ActivityKind, MemberToken, PARTY_MAX_MSG, PARTY_PROTO_VERSION, PartyClientMsg, PartyCode,
-    PartyErrorCode, PartySecret, Presence, RoomCode, derive_party_code, encode,
+    PartyErrorCode, PartySecret, PartyServerMsg, Presence, RoomCode, decode_party_server,
+    derive_party_code, encode,
 };
 use relay::devproxy::DevProxy;
 use relay::parties::PartyRateLimits;
@@ -936,10 +937,20 @@ fn party_cap_eight_malformed_frames_and_per_ip_rate_limits() {
         connect_per_window: 20,
         auth_failures_per_window: 2,
     });
-    assert_eq!(
-        http_req(relay_rl.addr, "POST", "/api/parties", "", b"").0,
-        201
-    );
+    let (rl_code, _) = create_party(relay_rl.addr);
+    let mut legit_cfg = PartySessionConfig::new(rl_code.clone(), "Legit");
+    legit_cfg.hidden_idle_ms = 80;
+    let mut legit = ws_session(relay_rl.addr, "/ws/party?party=", legit_cfg);
+    pump_until(&mut [&mut legit], t0, 5, "legit member joins", |s| {
+        s[0].state() == &PartySessionState::Connected
+    });
+    // Hide Legit so it will need to reconnect with its valid token after auth-blocking fires.
+    let now_h = t0.elapsed().as_millis() as u64;
+    legit.on_hidden(now_h);
+    pump_until(&mut [&mut legit], t0, 5, "legit hidden", |s| {
+        s[0].state() == &PartySessionState::IdleHidden
+    });
+
     assert_eq!(
         http_req(relay_rl.addr, "POST", "/api/parties", "", b"").0,
         201
@@ -970,8 +981,11 @@ fn party_cap_eight_malformed_frames_and_per_ip_rate_limits() {
         201
     );
 
-    // Per-IP auth-failure anti-enumeration throttling: 2 bad guesses block subsequent connects with 429.
-    let bogus = PartyCode("ZZZZZ23456".into());
+    // L3: Per-IP auth-failure anti-enumeration throttling: 2 bad guesses trigger throttling,
+    // returning `RateLimited` identically for unknown codes AND tokenless/bad-token probes on
+    // live codes (zero oracle), HTTP `/api/parties/revive` returns 429, YET a legitimate member
+    // on the same shared NAT with a valid `MemberToken` STILL reconnects cleanly!
+    let bogus = PartyCode("ZZZZZ23456789".into());
     for attempt in 0..2 {
         let mut ws = WsNative::connect(&format!(
             "ws://{}/ws/party?party={}",
@@ -995,13 +1009,319 @@ fn party_cap_eight_malformed_frames_and_per_ip_rate_limits() {
             }
         }
     }
-    // 3rd attempt from the same IP is blocked at HTTP upgrade time with 429 Too Many Requests!
-    let (status, _, _) = http_req(
-        relay_rl.addr,
-        "GET",
-        &format!("/ws/party?party={}", bogus.0),
-        "Connection: close, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n",
-        b"",
+
+    // 3rd attempt on unknown code -> PartyErrorCode::RateLimited.
+    let recv_first_err = |target_code: &PartyCode, token: Option<MemberToken>| -> PartyErrorCode {
+        let mut ws = WsNative::connect(&format!(
+            "ws://{}/ws/party?party={}",
+            relay_rl.addr, target_code.0
+        ));
+        let hello = encode(&PartyClientMsg::Hello {
+            proto: PARTY_PROTO_VERSION,
+            code: target_code.clone(),
+            token,
+            secret: None,
+            name: "Probe".into(),
+        });
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut sent = false;
+        while Instant::now() < end {
+            match ws.poll() {
+                Some(net::TransportEvent::Open) if !sent => {
+                    sent = true;
+                    let _ = ws.send(&hello);
+                }
+                Some(net::TransportEvent::Message(b)) => {
+                    if let Ok(PartyServerMsg::Error { code }) = decode_party_server(&b) {
+                        return code;
+                    }
+                }
+                Some(net::TransportEvent::Closed(_)) => break,
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        panic!("expected Error frame");
+    };
+    assert_eq!(recv_first_err(&bogus, None), PartyErrorCode::RateLimited);
+    // Tokenless probe AND bad-token probe on LIVE party ALSO return RateLimited (zero oracle!).
+    assert_eq!(recv_first_err(&rl_code, None), PartyErrorCode::RateLimited);
+    assert_eq!(
+        recv_first_err(&rl_code, Some(MemberToken([0xee; 16]))),
+        PartyErrorCode::RateLimited
     );
-    assert_eq!(status, 429);
+    // HTTP `/api/parties/revive` from the blocked IP returns 429.
+    assert_eq!(
+        http_req(relay_rl.addr, "POST", "/api/parties/revive", "", b"{}").0,
+        429
+    );
+    // Legitimate shared-NAT member with valid MemberToken STILL reconnects cleanly!
+    let now_v = t0.elapsed().as_millis() as u64;
+    legit.on_visible(now_v);
+    pump_until(
+        &mut [&mut legit],
+        t0,
+        5,
+        "valid-token member reconnects through shared-NAT throttle",
+        |s| s[0].state() == &PartySessionState::Connected,
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// 7. H1 regression: retired-code alias lets offline friend reclaim & blocks kicked hijack
+
+#[test]
+fn retired_code_alias_lets_offline_friend_rejoin_and_blocks_kicked_hijack() {
+    let rt = runtime();
+    let relay = start_relay(&rt, "m-h1", Siblings::None);
+    let (old_code, old_secret) = create_party(relay.addr);
+    let t0 = Instant::now();
+
+    let mut leader = ws_session(
+        relay.addr,
+        "/ws/party?party=",
+        PartySessionConfig::new(old_code.clone(), "Leader"),
+    );
+    pump_until(&mut [&mut leader], t0, 5, "leader joins", |s| {
+        s[0].state() == &PartySessionState::Connected && s[0].is_leader()
+    });
+
+    let mut target = ws_session(
+        relay.addr,
+        "/ws/party?party=",
+        PartySessionConfig::new(old_code.clone(), "Target"),
+    );
+    let mut friend_cfg = PartySessionConfig::new(old_code.clone(), "Friend");
+    friend_cfg.hidden_idle_ms = 80;
+    let mut friend = ws_session(relay.addr, "/ws/party?party=", friend_cfg);
+    pump_until(
+        &mut [&mut leader, &mut target, &mut friend],
+        t0,
+        10,
+        "all 3 connected",
+        |s| {
+            s.iter().all(|c| {
+                c.state() == &PartySessionState::Connected
+                    && c.party().is_some_and(|p| p.members.len() == 3)
+            })
+        },
+    );
+    let target_id = target.member_id().unwrap();
+    let target_old_token = target.token().cloned().unwrap();
+
+    // Friend goes offline BEFORE the kick so Friend still holds only `(old_code, old_secret, token)`.
+    let now_h = t0.elapsed().as_millis() as u64;
+    friend.on_hidden(now_h);
+    pump_until(
+        &mut [&mut leader, &mut friend],
+        t0,
+        5,
+        "friend offline before kick",
+        |s| s[1].state() == &PartySessionState::IdleHidden,
+    );
+    let _ = friend.drain_events();
+
+    // Leader kicks Target -> rotates code, keeps old_code as a retired alias.
+    leader.kick(target_id).unwrap();
+    pump_until(
+        &mut [&mut leader, &mut target],
+        t0,
+        5,
+        "target kicked",
+        |s| s[1].state() == &PartySessionState::Kicked && s[0].code() != &old_code,
+    );
+    let new_code = leader.code().clone();
+    let new_secret = leader.secret().cloned().unwrap();
+    assert_eq!(relay.parties(), 1); // alias does NOT double-count party!
+
+    // Kicked member tries HTTP `/api/parties/revive` on old_code with old_secret -> 403 Forbidden!
+    let hijack_body = format!(
+        "{{\"party\":\"{}\",\"secret\":\"{}\"}}",
+        old_code.0,
+        old_secret.to_hex()
+    );
+    assert_eq!(
+        http_req(
+            relay.addr,
+            "POST",
+            "/api/parties/revive",
+            "Content-Type: application/json\r\n",
+            hijack_body.as_bytes()
+        )
+        .0,
+        403
+    );
+
+    // Kicked member tries direct WS revival on old_code with old_secret -> PartyNotFound!
+    let mut cfg_kicked = PartySessionConfig::new(old_code.clone(), "Target");
+    cfg_kicked.token = Some(target_old_token);
+    cfg_kicked.secret = Some(old_secret);
+    let mut kicked_retry = ws_session(relay.addr, "/ws/party?party=", cfg_kicked);
+    pump_until(
+        &mut [&mut kicked_retry],
+        t0,
+        5,
+        "kicked member refused on retired code",
+        |s| matches!(s[0].state(), PartySessionState::Failed(_)),
+    );
+    assert_eq!(
+        kicked_retry.state(),
+        &PartySessionState::Failed(PartyFailure::Refused(PartyErrorCode::PartyNotFound))
+    );
+
+    // Offline non-kicked Friend returns -> dials old_code with valid MemberToken + stale old_secret
+    // -> reclaims slot, automatically adopts rotated new_code + new_secret, and emits CodeRotated!
+    let now_v = t0.elapsed().as_millis() as u64;
+    friend.on_visible(now_v);
+    let mut friend_evs = Vec::new();
+    pump_until(
+        &mut [&mut leader, &mut friend],
+        t0,
+        5,
+        "offline friend reclaimed via retired code",
+        |s| {
+            friend_evs.extend(s[1].drain_events());
+            s[1].state() == &PartySessionState::Connected && s[1].code() == &new_code
+        },
+    );
+    assert_eq!(friend.secret(), Some(&new_secret));
+    assert!(friend_evs.contains(&PartyEvent::CodeRotated { code: new_code }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// 8. H2 regression: 30s unjoined expiry + WS cold revival charges per-IP create budget
+
+#[test]
+fn unjoined_party_expires_fast_and_ws_revival_charges_create_budget() {
+    let rt = runtime();
+    let relay = start_relay(&rt, "m-h2", Siblings::None);
+    relay.set_trust_fly_client_ip(false);
+    relay.set_party_idle_ttl_ms(60_000);
+    relay.set_party_unjoined_ttl_ms(120);
+    relay.set_party_rate_limits(PartyRateLimits {
+        window: Duration::from_secs(60),
+        create_per_window: 1,
+        connect_per_window: 20,
+        auth_failures_per_window: 10,
+    });
+
+    // HTTP-created party nobody joins expires in unjoined_ttl_ms (120 ms), NOT idle_ttl_ms (60 s)!
+    let (code, secret) = create_party(relay.addr);
+    assert_eq!(relay.parties(), 1);
+    wait_until(3, "unjoined party expired quickly", || relay.parties() == 0);
+
+    // Create budget (1/window) is already spent; attempting direct WS revival from the same IP is
+    // refused with RateLimited (H2: WS revival charges allow_create!).
+    let t0 = Instant::now();
+    let mut cfg = PartySessionConfig::new(code, "Reviver");
+    cfg.secret = Some(secret);
+    let mut s = ws_session(relay.addr, "/ws/party?party=", cfg);
+    let mut evs = Vec::new();
+    pump_until(&mut [&mut s], t0, 5, "WS revival rate-limited", |sess| {
+        evs.extend(sess[0].drain_events());
+        evs.contains(&PartyEvent::Error(PartyErrorCode::RateLimited))
+    });
+    assert_eq!(relay.parties(), 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// 9. H3 regression: Ping-only WS closes at hello deadline & >16 un-welcomed conns capped
+
+#[test]
+fn ping_only_ws_closes_at_hello_deadline_and_unwelcomed_cap_enforced() {
+    let rt = runtime();
+    let relay = start_relay(&rt, "m-h3", Siblings::None);
+    relay.set_party_hello_timeout_ms(200);
+    let (code, _) = create_party(relay.addr);
+
+    // Open a raw RFC 6455 WebSocket to `/ws/party?party=<code>`, spam Ping frames every 30 ms
+    // without ever sending `Hello`, and assert the relay still closes it after the 200 ms deadline!
+    let mut tcp = TcpStream::connect(relay.addr).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let upgrade_req = format!(
+        "GET /ws/party?party={} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        code.0, relay.addr
+    );
+    tcp.write_all(upgrade_req.as_bytes()).unwrap();
+    let mut head = Vec::new();
+    let mut b = [0u8; 256];
+    let head_deadline = Instant::now() + Duration::from_secs(2);
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        assert!(Instant::now() < head_deadline, "upgrade response timed out");
+        if let Ok(n) = tcp.read(&mut b)
+            && n > 0
+        {
+            head.extend_from_slice(&b[..n]);
+        }
+    }
+    assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 101"));
+
+    // RFC 6455 masked empty Ping frame: FIN|Ping (0x89), MASK|len=0 (0x80), 4-byte mask.
+    let ping_frame = [0x89u8, 0x80, 0x12, 0x34, 0x56, 0x78];
+    let start = Instant::now();
+    let mut saw_close = false;
+    while start.elapsed() < Duration::from_secs(2) {
+        if tcp.write_all(&ping_frame).is_err() {
+            saw_close = true;
+            break;
+        }
+        match tcp.read(&mut b) {
+            Ok(0) => {
+                saw_close = true;
+                break;
+            }
+            Ok(n) => {
+                // Server close frame opcode is 0x88.
+                if b[..n].contains(&0x88) {
+                    saw_close = true;
+                    break;
+                }
+            }
+            Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(
+        saw_close,
+        "relay failed to close ping-only un-welcomed socket past 200 ms hello deadline"
+    );
+
+    // Now test the 16-unwelcomed-connections cap on a fresh relay with a longer hello timeout.
+    let relay_cap = start_relay(&rt, "m-h3-cap", Siblings::None);
+    relay_cap.set_party_hello_timeout_ms(10_000);
+    let (cap_code, _) = create_party(relay_cap.addr);
+    let url = format!("ws://{}/ws/party?party={}", relay_cap.addr, cap_code.0);
+
+    // Open 16 un-welcomed sockets and wait until all 16 are Open.
+    let mut idle: Vec<WsNative> = (0..16).map(|_| WsNative::connect(&url)).collect();
+    let mut open_flags = [false; 16];
+    let d = Instant::now() + Duration::from_secs(5);
+    while !open_flags.iter().all(|&x| x) {
+        assert!(Instant::now() < d, "timed out opening 16 sockets");
+        for (i, ws) in idle.iter_mut().enumerate() {
+            if let Some(net::TransportEvent::Open) = ws.poll() {
+                open_flags[i] = true;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Give party_task one tick to accept all 16 sockets.
+    std::thread::sleep(Duration::from_millis(120));
+
+    // 17th un-welcomed socket is closed immediately by PartyHost's MAX_UNWELCOMED_CONNS cap!
+    let mut seventeenth = WsNative::connect(&url);
+    let d17 = Instant::now() + Duration::from_secs(3);
+    let mut seventeenth_closed = false;
+    while Instant::now() < d17 {
+        if let Some(net::TransportEvent::Closed(_)) = seventeenth.poll() {
+            seventeenth_closed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        seventeenth_closed,
+        "17th simultaneous un-welcomed socket was not refused/closed"
+    );
+    drop(idle);
 }
