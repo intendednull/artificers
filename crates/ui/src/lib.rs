@@ -17,6 +17,7 @@ pub mod catalog;
 pub mod docs;
 pub mod ids;
 pub mod keys;
+pub mod keywords;
 pub mod model;
 pub mod shell;
 pub mod walk;
@@ -102,6 +103,47 @@ impl Scope {
 /// Minimum size of an actionable node in compact touch layout, CSS px (mobile spec §2.1; UI-8).
 pub const MIN_TOUCH_TARGET: u32 = 44;
 
+/// Formats a complexity point count with proper singular/plural (`"1 pt"`, `"3 pts"`).
+pub fn fmt_pts(n: u16) -> String {
+    if n == 1 {
+        "1 pt".to_owned()
+    } else {
+        format!("{n} pts")
+    }
+}
+
+/// Formats a `snake_case` content identifier into human title case (`"gust_wave"` → `"Gust Wave"`,
+/// `"painters_bridge"` → `"Painter's Bridge"`).
+pub fn human_id(id: &str) -> String {
+    if id == "painters_bridge" {
+        return "Painter's Bridge".to_owned();
+    }
+    id.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map_or_else(String::new, |f| {
+                f.to_uppercase().collect::<String>() + c.as_str()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Lightweight two-tier tooltip / inspect payload carried on any [`UiNode`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tooltip {
+    pub title: String,
+    /// Tier 1: 1-line plain-English intent.
+    pub summary: String,
+    /// Tier 2: compact mechanical stats / role / cost / hazard chips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chips: Vec<String>,
+    /// Keyword keys expanded from [`crate::keywords`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+}
+
 /// One visible node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiNode {
@@ -116,6 +158,9 @@ pub struct UiNode {
     pub error_text: Option<String>,
     /// Filled in by the Bevy view; `None` in headless. Ignored by UI-7's snapshot comparison.
     pub bounds: Option<Rect>,
+    /// Optional two-tier tooltip / inspect payload (desktop hover card & mobile inspect strip).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<Tooltip>,
 }
 
 impl UiNode {
@@ -129,7 +174,36 @@ impl UiNode {
             value: None,
             error_text: None,
             bounds: None,
+            tooltip: None,
         }
+    }
+
+    /// Attaches a Tier-1 tooltip whose title defaults to this node's label.
+    pub fn tip(mut self, summary: impl Into<String>) -> Self {
+        self.tooltip = Some(Tooltip {
+            title: self.label.clone(),
+            summary: summary.into(),
+            chips: Vec::new(),
+            keywords: Vec::new(),
+        });
+        self
+    }
+
+    /// Attaches a full two-tier tooltip with optional mechanical chips and keyword keys.
+    pub fn tip_full(
+        mut self,
+        title: impl Into<String>,
+        summary: impl Into<String>,
+        chips: impl IntoIterator<Item = impl Into<String>>,
+        keywords: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.tooltip = Some(Tooltip {
+            title: title.into(),
+            summary: summary.into(),
+            chips: chips.into_iter().map(Into::into).collect(),
+            keywords: keywords.into_iter().map(Into::into).collect(),
+        });
+        self
     }
 }
 
@@ -533,6 +607,48 @@ mod tests {
             "{json}"
         );
         assert!(json.contains("\"btn.title.quick_duel\":{"), "{json}");
+        assert!(
+            !json.contains("\"tooltip\""),
+            "empty tooltip should be omitted from JSON: {json}"
+        );
         assert_eq!(serde_json::from_str::<UiSnapshot>(&json).unwrap(), snap);
+    }
+
+    #[test]
+    fn tooltip_round_trips_and_builders_work() {
+        let simple = UiNode::new(Role::Button, "Mute").tip("Mute or unmute game audio");
+        assert_eq!(
+            simple.tooltip,
+            Some(Tooltip {
+                title: "Mute".into(),
+                summary: "Mute or unmute game audio".into(),
+                chips: vec![],
+                keywords: vec![],
+            })
+        );
+        let rich = UiNode::new(Role::Card, "spark_bolt").tip_full(
+            "Spark Bolt",
+            "Fast low-gravity bolt.",
+            ["DELIVERY", "1 pt"],
+            ["Delivery", "Burning"],
+        );
+        let json = serde_json::to_string(&rich).unwrap();
+        assert!(json.contains("\"tooltip\":{"), "{json}");
+        assert_eq!(serde_json::from_str::<UiNode>(&json).unwrap(), rich);
+        // Back-compat: JSON without `tooltip` field deserializes cleanly to `None`.
+        let legacy = r#"{"role":"Button","label":"Ok","enabled":true,"selected":false,"value":null,"error_text":null,"bounds":null}"#;
+        let parsed: UiNode = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.tooltip, None);
+    }
+
+    #[test]
+    fn fmt_pts_and_human_id_format_cleanly() {
+        assert_eq!(fmt_pts(0), "0 pts");
+        assert_eq!(fmt_pts(1), "1 pt");
+        assert_eq!(fmt_pts(2), "2 pts");
+        assert_eq!(fmt_pts(12), "12 pts");
+        assert_eq!(human_id("gust_wave"), "Gust Wave");
+        assert_eq!(human_id("painters_bridge"), "Painter's Bridge");
+        assert_eq!(human_id("spark_bolt"), "Spark Bolt");
     }
 }

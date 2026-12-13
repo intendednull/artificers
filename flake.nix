@@ -43,6 +43,15 @@
             packages = common;
             RUNEBREAK_NO_AUDIO = "1";
           };
+          # Browser-only shell: QA seats and walks against a deployed or prebuilt site
+          # (`scripts/qa-seat.mjs`, `ui-walk.mjs` with an existing dist/). No Rust toolchain, so it
+          # boots fast on small hosts. Test browsers are always launched with --mute-audio.
+          browser = pkgs.mkShell {
+            packages = with pkgs; [ nodejs playwright-driver.browsers jq ];
+            PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
+            PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+            RUNEBREAK_NO_AUDIO = "1";
+          };
         });
     };
 }

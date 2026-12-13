@@ -6,7 +6,18 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::text::{FontSmoothing, FontSource};
+use bevy::text::{FontFeatureTag, FontFeatures, FontSmoothing, FontSource};
+
+/// Disables OpenType ligatures (`liga`, `clig`, `dlig`, `calt`) so `PixelifySans` never
+/// collapses `fi`/`ff`/`fl` into broken glyphs (e.g. `Artificer`, `Confirm`, `Effects`).
+fn no_ligatures() -> FontFeatures {
+    FontFeatures::builder()
+        .set(FontFeatureTag::STANDARD_LIGATURES, 0)
+        .set(FontFeatureTag::CONTEXTUAL_LIGATURES, 0)
+        .set(FontFeatureTag::DISCRETIONARY_LIGATURES, 0)
+        .set(FontFeatureTag::CONTEXTUAL_ALTERNATES, 0)
+        .build()
+}
 
 /// Header sizes (px) at which Jacquard 12 is pixel-crisp.
 pub const HEADER_SIZES: [f32; 3] = [24.0, 36.0, 48.0];
@@ -34,6 +45,9 @@ pub struct Theme {
     pub amber: Color,
     pub header: Handle<Font>,
     pub body: Handle<Font>,
+    /// Crisp monospace font (Bevy's built-in FiraMono) for Room Codes, Share Codes,
+    /// and small tooltip body copy where `0/O`, `1/I/L`, and `2/Z` must be unmistakable.
+    pub mono: Handle<Font>,
     /// Base body size in logical px (`theme.ron` `fonts.size` × 2: the file's size is the pixel
     /// grid, the view draws at 2× so it reads at 1280×720).
     pub body_px: f32,
@@ -328,6 +342,7 @@ impl Theme {
             amber: tok("noir.amber_warn", "#F5AD3B"),
             header: fonts.head.clone(),
             body: fonts.body.clone(),
+            mono: Handle::default(),
             body_px: f32::from(size) * 2.0,
             materials,
             player_colors,
@@ -387,6 +402,7 @@ impl Theme {
             font: FontSource::Handle(self.body.clone()),
             font_size: px.into(),
             font_smoothing: FontSmoothing::None,
+            font_features: no_ligatures(),
             ..default()
         }
     }
@@ -398,6 +414,19 @@ impl Theme {
             font: FontSource::Handle(self.body.clone()),
             font_size: px.into(),
             font_smoothing: FontSmoothing::None,
+            font_features: no_ligatures(),
+            ..default()
+        }
+    }
+
+    /// Clean monospace font (Bevy's built-in FiraMono) for Room Codes, Share Codes,
+    /// and small tooltip body copy where every character must be unmistakable.
+    pub fn mono_font(&self, px: f32) -> TextFont {
+        TextFont {
+            font: FontSource::Handle(self.mono.clone()),
+            font_size: px.into(),
+            font_smoothing: FontSmoothing::AntiAliased,
+            font_features: no_ligatures(),
             ..default()
         }
     }
@@ -420,6 +449,7 @@ impl Theme {
             font: FontSource::Handle(self.header.clone()),
             font_size: px.into(),
             font_smoothing: FontSmoothing::None,
+            font_features: no_ligatures(),
             ..default()
         }
     }
@@ -462,5 +492,8 @@ mod tests {
         assert_eq!(t.header_font(33.0).font_size, 36.0.into());
         assert_eq!(t.body_font(0.75).font_size, 12.0.into());
         assert_eq!(t.body_font(1.25).font_size, 16.0.into());
+        assert_eq!(t.body_font(1.0).font_features, no_ligatures());
+        assert_eq!(t.mono_font(13.0).font_size, 13.0.into());
+        assert_eq!(t.mono_font(13.0).font_features, no_ligatures());
     }
 }
