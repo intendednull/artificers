@@ -20,16 +20,20 @@ use serde::{Deserialize, Serialize};
 
 use super::Sim;
 use super::actors::{Artificer, GRAVITY, MAX_BODIES, MAX_SPEED, NO_SEAT, clamp_speed};
-use super::ca::{Effect, cell_rng, scaled_radius, tick_key};
+use super::ca::{Effect, cell_rng, scaled_blast_radius, scaled_radius, tick_key};
+use super::stamp::{StampRule, StampShape, corridor_contains};
 use super::status;
+use super::stroke::{LiveStroke, plan_stroke, rotate_stroke};
 use crate::tables::{
-    Behaviour, DeliveryKind, FlagOp, MatTags, ModuleKind, StatMod, StatusKind, TriggerKind,
+    Behaviour, ConstructShape, DeliveryKind, FlagOp, MatTags, ModuleKind, StatMod, StatusKind,
+    TriggerKind,
 };
 use crate::trig::{Q14, cos, isqrt, sin};
 use crate::{ARTIFICER_H, ARTIFICER_W};
 use crate::{
-    Angle, ArtificerId, BodyId, CellFlags, DamageCause, DamageKind, Fx, MatId, ModuleRef, Phase,
-    PreviewHit, PreviewImpact, Px, RejectReason, ShotPreview, SimEvent, Spellbook, Tables,
+    Angle, ArtificerId, BodyId, CellFlags, DamageCause, DamageKind, Fx, MAX_LIVE_STROKES, MatId,
+    ModuleRef, Phase, PreviewHit, PreviewImpact, Px, RejectReason, STROKE_MAX_INK, STROKE_MAX_PTS,
+    STROKE_MAX_RADIUS, ShotPreview, SimEvent, Spellbook, StampKind, Stroke, Tables,
 };
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
@@ -51,6 +55,10 @@ const WIND_ACCEL: i32 = 8;
 /// Fallback launch speeds when a module's `speed` is 0, Fx/tick.
 const BOLT_SPEED: Fx = 9 * 256;
 const LOB_SPEED: Fx = 6 * 256;
+/// Fallback pen drawing speed when a Paint module's `speed` is 0 (`terrain-flux-spec.md` §5.3).
+const PEN_SPEED: Fx = 12 * 256;
+/// Plain `Act::Cast` straight-stroke start offset clear of caster hitbox (px).
+const PAINT_CAST_START: i32 = 12;
 /// Direct-hit knockback for projectiles without a blast, Fx/tick (Juice-2: 1.0 → 3.0 px/tick).
 const HIT_IMPULSE: Fx = 3 * 256;
 /// Lightning Arc knockback, Fx/tick ("high shock knockback"; Juice-2: 3.0 → 6.0 [2x]); Wet 3/2.
@@ -62,9 +70,9 @@ const ARC_CHAIN_HOPS: usize = 2;
 const HOMING_ACCEL: Fx = 64;
 /// Cells a spark bolt may set alight in flight, and around its impact (Juice-2: 3 → 6).
 const SPARKS: u8 = 6;
-/// Material Trail: cells per tick and per body.
-const TRAIL_PER_TICK: usize = 4;
-const TRAIL_MAX: u16 = 160;
+/// Material Trail: thick blob droplets every `TRAIL_CADENCE` ticks, bounded to `TRAIL_MAX` blobs.
+const TRAIL_CADENCE: u16 = 2;
+const TRAIL_MAX: u16 = 48;
 /// Spawn grace: no Material Trail cell, and no spark-bolt impact sparks, within this many px
 /// (Chebyshev) of the caster's hitbox, so fire, acid or ice laid at launch cannot spread or fall
 /// back into the caster.
@@ -73,24 +81,43 @@ const TRAIL_GRACE_PX: i32 = 14;
 /// centre in px. The stream is two cells thick, so its line is `cells / 2` px long.
 const BRUSH_TICKS: u8 = 42;
 const BRUSH_START: i32 = 22;
-/// Tunnel Drill: tunnel width in px (CD §3.3) and the hardest material it bores.
-const DRILL_WIDTH: i32 = 14;
-const DRILL_POWER: u8 = 120;
+/// Tunnel Drill fallbacks when module stats omit `width` / `power`, and max scaled width (§4.2).
+const DRILL_WIDTH: u16 = 14;
+const DRILL_POWER: u8 = 130;
+const DRILL_WIDTH_CAP: u16 = 36;
+/// Construct(Bridge) root cast start offset clear of caster hitbox (px).
+const BRIDGE_START: i32 = 8;
+/// Construct caps & Pillar growth tuning (`terrain-flux-spec.md` §4.1; TF-Sim-v15 overdrive).
+const BOULDER_RADIUS_CAP: u16 = 36;
+const DOME_RADIUS_CAP: u16 = 48;
+const PILLAR_WIDTH_CAP: u16 = 48;
+const PILLAR_HEIGHT_CAP: u16 = 180;
+const PILLAR_ROOT_PX: i32 = 16;
+const PILLAR_RISE_PX: i32 = 6;
+/// `Behaviour::Burrow` straight tunnel speed (4 px/tick) and caps (`terrain-flux-spec.md` §4.3).
+const BURROW_SPEED: Fx = 4 * 256;
+const BURROW_DIST_CAP: u16 = 260;
+const BURROW_WIDTH_CAP: u16 = 24;
+/// `DeliveryKind::Fault` fissure caps (`terrain-flux-spec.md` §4.4).
+const FAULT_RANGE_CAP: u16 = 200;
+const FAULT_WIDTH_CAP: u16 = 36;
 /// Rune Mine: in Sandbox (no turns) a stuck mine arms after this many ticks.
 const MINE_ARM_TICKS: u16 = 60;
 /// Cryo freezes and chills within this radius, or the blast's crater if larger.
 const CRYO_RADIUS: u16 = 10;
-/// Flask and brush cells spread at most this far from their point (Chebyshev rings; Juice-2: 16 → 22 for 360-cell deluges).
-const RELEASE_RADIUS: i32 = 22;
+/// Flask and brush cells spread at most this far from their point (Chebyshev rings; TF-Sim-v15: 22 → 28 for 640-cell deluges).
+const RELEASE_RADIUS: i32 = 28;
 /// OnBounce fires the payload on at most this many bounces per body (`artificer-spec.md` §14.2).
 const ON_BOUNCE_MAX: u8 = 3;
 /// Maximum PhaseStep shift distance in px (caps stacked PhaseStep modifiers).
 const PHASE_STEP_MAX: u16 = 128;
 /// Boomerang constant pull back along the launch direction, Fx/tick².
 const BOOMERANG_ACCEL: Fx = 64;
-/// Default and maximum disc radius for `DeliveryKind::Transmute`, in cells.
-const TRANSMUTE_RADIUS_DEFAULT: u16 = 20;
-const TRANSMUTE_RADIUS_CAP: u16 = 32;
+/// Default and maximum disc radii for `DeliveryKind::Transmute`, in cells
+/// (`transmute_orb` Ultimate capped at 40; standard `petrify_wave` capped at 42).
+const TRANSMUTE_RADIUS_DEFAULT: u16 = 28;
+const TRANSMUTE_RADIUS_CAP: u16 = 42;
+const TRANSMUTE_ULT_RADIUS_CAP: u16 = 40;
 /// ShedEcho drop cadence in ticks and maximum echoes dropped per middle-copy body.
 const SHED_INTERVAL: u16 = 15;
 const SHED_ECHO_MAX: u8 = 3;
@@ -125,7 +152,13 @@ pub(super) struct Node {
     pub spread: Angle,
     pub cells: u16,
     pub range: u16,
+    pub width: u16,
+    pub power: u8,
+    pub impulse: Fx,
+    pub edge_spawn: Option<(MatId, u8)>,
     pub trail: Option<MatId>,
+    /// Trail blob disc radius (`1` = 5-cell blob for `material_trail`; `2` = 13-cell blob for `brimstone_wake`).
+    pub trail_radius: u8,
     pub cryo: bool,
     pub dig: bool,
     /// Homing Drift radius in px; 0 = none.
@@ -139,6 +172,10 @@ pub(super) struct Node {
     /// Vortex pull radius in px (0 = none) and strength in Fx/tick².
     pub vortex_radius: u16,
     pub vortex_strength: u16,
+    /// Burrow tunnel distance in px (0 = none), bore diameter in px, and hardness power (§4.3).
+    pub burrow_distance: u16,
+    pub burrow_width: u16,
+    pub burrow_power: u8,
     /// The trigger after this delivery; it fires the next node.
     pub trigger: Option<TriggerKind>,
 }
@@ -152,9 +189,11 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
     let (mut dmg, mut imp, mut grav, mut crater, mut cells) =
         (100u32, 100u32, 100u32, 100u32, 100u32);
     let (mut bounces, mut copies, mut spread) = (0u8, 1u8, 0u16);
-    let (mut trail, mut cryo, mut dig, mut homing) = (None, false, false, 0u16);
+    let (mut trail, mut trail_radius, mut cryo, mut dig, mut homing) =
+        (None, 0u8, false, false, 0u16);
     let (mut phase_step, mut boomerang, mut shed_echo, mut vortex_radius, mut vortex_strength) =
         (0u16, false, false, 0u16, 0u16);
+    let (mut burrow_distance, mut burrow_width, mut burrow_power) = (0u16, 0u16, 0u8);
     let direct_cap = if ultimate {
         ULTIMATE_DIRECT_CAP
     } else {
@@ -179,7 +218,10 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 }
                 for b in &m.behaviours {
                     match *b {
-                        Behaviour::Trail => trail = mref.material,
+                        Behaviour::Trail => {
+                            trail = mref.material;
+                            trail_radius = trail_radius.max(if m.ultimate_only { 2 } else { 1 });
+                        }
                         Behaviour::Cryo => cryo = true,
                         Behaviour::Dig => dig = true,
                         Behaviour::Homing { radius } => homing = radius,
@@ -193,16 +235,67 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                             vortex_strength =
                                 vortex_strength.max(strength).min(VORTEX_MAX_STRENGTH);
                         }
+                        Behaviour::Burrow {
+                            distance,
+                            width,
+                            power,
+                        } => {
+                            burrow_distance = burrow_distance
+                                .saturating_add(distance)
+                                .min(BURROW_DIST_CAP);
+                            burrow_width = burrow_width.max(width).min(BURROW_WIDTH_CAP);
+                            burrow_power = burrow_power.max(power);
+                        }
                     }
                 }
             }
             (ModuleKind::Delivery(kind), true) => {
+                // Apply innate behaviours carried by the delivery itself (e.g. `singularity_collapse`
+                // innate `Vortex`, terrain-flux-spec §4.5).
+                for b in &m.behaviours {
+                    match *b {
+                        Behaviour::Trail => {
+                            trail = mref.material;
+                            trail_radius = trail_radius.max(if m.ultimate_only { 2 } else { 1 });
+                        }
+                        Behaviour::Cryo => cryo = true,
+                        Behaviour::Dig => dig = true,
+                        Behaviour::Homing { radius } => homing = homing.max(radius),
+                        Behaviour::PhaseStep { distance } => {
+                            phase_step = phase_step.saturating_add(distance).min(PHASE_STEP_MAX);
+                        }
+                        Behaviour::Boomerang => boomerang = true,
+                        Behaviour::ShedEcho => shed_echo = true,
+                        Behaviour::Vortex { radius, strength } => {
+                            vortex_radius = vortex_radius.max(radius).min(VORTEX_MAX_RADIUS);
+                            vortex_strength =
+                                vortex_strength.max(strength).min(VORTEX_MAX_STRENGTH);
+                        }
+                        Behaviour::Burrow {
+                            distance,
+                            width,
+                            power,
+                        } => {
+                            burrow_distance = burrow_distance
+                                .saturating_add(distance)
+                                .min(BURROW_DIST_CAP);
+                            burrow_width = burrow_width.max(width).min(BURROW_WIDTH_CAP);
+                            burrow_power = burrow_power.max(power);
+                        }
+                    }
+                }
                 let s = m.stats;
                 let pct =
                     |v: u32, p: u32| u16::try_from(v.saturating_mul(p) / 100).unwrap_or(u16::MAX);
                 let speed = match (s.speed, kind) {
                     (v, _) if v > 0 => v,
-                    (_, DeliveryKind::Bolt) => BOLT_SPEED,
+                    (_, DeliveryKind::Paint) => PEN_SPEED,
+                    (
+                        _,
+                        DeliveryKind::Bolt
+                        | DeliveryKind::Fault
+                        | DeliveryKind::Construct(ConstructShape::Pillar),
+                    ) => BOLT_SPEED,
                     _ => LOB_SPEED,
                 };
                 let cap = direct_cap / u16::from(copies);
@@ -222,7 +315,12 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     spread,
                     cells: pct(u32::from(s.cells), cells),
                     range: s.range,
+                    width: s.width,
+                    power: s.power,
+                    impulse: s.impulse,
+                    edge_spawn: s.edge_spawn,
                     trail,
+                    trail_radius,
                     cryo,
                     dig,
                     homing,
@@ -231,6 +329,9 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     shed_echo,
                     vortex_radius,
                     vortex_strength,
+                    burrow_distance,
+                    burrow_width,
+                    burrow_power,
                     trigger: None,
                 });
                 open = false;
@@ -239,7 +340,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                 nodes.last_mut()?.trigger = Some(k);
                 (dmg, imp, grav, crater, cells) = (100, 100, 100, 100, 100);
                 (bounces, copies, spread) = (0, 1, 0);
-                (trail, cryo, dig, homing) = (None, false, false, 0);
+                (trail, trail_radius, cryo, dig, homing) = (None, 0, false, false, 0);
                 (
                     phase_step,
                     boomerang,
@@ -247,6 +348,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     vortex_radius,
                     vortex_strength,
                 ) = (0, false, false, 0, 0);
+                (burrow_distance, burrow_width, burrow_power) = (0, 0, 0);
                 open = true;
             }
             _ => return None,
@@ -261,14 +363,14 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
 /// The largest blast radius a spell can detonate with (after `CraterPct` modifiers and the sim's
 /// crater cap, across all compiled cast stages), or `None` when no stage has a blast.
 ///
-/// Shares [`compile`] and [`scaled_radius`] with the runtime so observations, guards and bots
-/// report the exact radius that `SimEvent::Explosion` emits.
+/// Shares [`compile`] and [`scaled_blast_radius`] with the runtime so observations, guards and
+/// bots report the exact radius that `SimEvent::Explosion` emits.
 pub fn spell_blast_radius(t: &Tables, wand: &[ModuleRef]) -> Option<u16> {
     compile(t, wand, false)?
         .into_iter()
         .filter_map(|n| {
             let b = t.blasts.get(usize::from(n.blast?))?;
-            Some(scaled_radius(b.radius, n.crater_pct))
+            Some(scaled_blast_radius(b, n.crater_pct))
         })
         .max()
 }
@@ -286,6 +388,35 @@ pub(super) enum Mode {
     Brush { left: u8 },
     /// A waiting point for a Timed Fuse after an instant delivery or a brush stream.
     Marker,
+    /// A rising `Construct(Pillar)` column (`terrain-flux-spec.md` §4.1), growing 6 px/tick.
+    Pillar {
+        x0: i16,
+        width: u8,
+        cur_y: i16,
+        target_y: i16,
+        blocked: u64,
+        rooted: bool,
+        damaged: u16,
+    },
+    /// A tick-paced painting pen (`DeliveryKind::Paint`, `terrain-flux-spec.md` §5.3):
+    /// walks `State::strokes` matching `Body::id` at `node.speed` px/tick, stamping `Fill` discs.
+    Pen { cursor: u16, radius: u8 },
+}
+
+/// Whether a delivery kind supports `Behaviour::Burrow` (`terrain-flux-spec.md` §4.3).
+const fn can_burrow(kind: DeliveryKind) -> bool {
+    matches!(
+        kind,
+        DeliveryKind::Bolt
+            | DeliveryKind::Lob
+            | DeliveryKind::Flask
+            | DeliveryKind::Mine
+            | DeliveryKind::Transmute
+            | DeliveryKind::Construct(
+                ConstructShape::Pillar | ConstructShape::Boulder | ConstructShape::Dome
+            )
+            | DeliveryKind::Fault
+    )
 }
 
 /// A spell body (state).
@@ -322,6 +453,11 @@ pub(super) struct Body {
     pub trail_left: u16,
     /// Direct damage dealt (resting fuse bodies, brushes hit once).
     pub hit: bool,
+    /// `Behaviour::Burrow` state (§4.3): currently tunnelling, distance left (px), and whether
+    /// this body already entered terrain once.
+    pub burrowing: bool,
+    pub burrow_left: u16,
+    pub burrow_used: bool,
     /// Brush: origin (child streams; a root stream follows its caster) and direction (Q14),
     /// line length so far in px and cells placed.
     pub ox: i16,
@@ -380,6 +516,8 @@ pub(super) struct Writes {
     pub dig: Vec<(i32, i32)>,
     pub ignite: Vec<(i32, i32)>,
     pub trail: Vec<(i32, i32)>,
+    pub burrow_half: Vec<(i32, i32)>,
+    pub burrow_end: Option<(i32, i32)>,
 }
 
 impl Writes {
@@ -387,6 +525,8 @@ impl Writes {
         self.dig.clear();
         self.ignite.clear();
         self.trail.clear();
+        self.burrow_half.clear();
+        self.burrow_end = None;
     }
 }
 
@@ -412,14 +552,19 @@ fn normalise((x, y): (i32, i32)) -> (i32, i32) {
     }
 }
 
-/// Direction of copy `k` of `n` across `spread`.
-fn copy_dir(dir: (i32, i32), node: &Node, k: u8) -> (i32, i32) {
+/// Fan angle offset for copy `k` of `n` across `spread`.
+fn copy_angle_offset(node: &Node, k: u8) -> i32 {
     let n = node.copies.max(1);
     if n == 1 {
-        return dir;
+        return 0;
     }
-    let off = i32::from(node.spread) * i32::from(k) / i32::from(n - 1) - i32::from(node.spread) / 2;
-    rotate(dir, off)
+    i32::from(node.spread) * i32::from(k) / i32::from(n - 1) - i32::from(node.spread) / 2
+}
+
+/// Direction of copy `k` of `n` across `spread`.
+fn copy_dir(dir: (i32, i32), node: &Node, k: u8) -> (i32, i32) {
+    let off = copy_angle_offset(node, k);
+    if off == 0 { dir } else { rotate(dir, off) }
 }
 
 /// The copy whose path the preview follows: the centre one.
@@ -508,6 +653,13 @@ impl Sim {
             },
             trail_left: if node.trail.is_some() { TRAIL_MAX } else { 0 },
             hit: false,
+            burrowing: false,
+            burrow_left: if can_burrow(node.kind) {
+                node.burrow_distance
+            } else {
+                0
+            },
+            burrow_used: false,
             ox: i16::try_from(o.x).unwrap_or(0),
             oy: i16::try_from(o.y).unwrap_or(0),
             dx,
@@ -575,6 +727,11 @@ impl Sim {
         power: u8,
         out: &mut Vec<SimEvent>,
     ) {
+        if node.kind == DeliveryKind::Paint {
+            let stroke = self.straight_stroke_for_cast((o.x, o.y), stage, node, dir, power);
+            self.launch_paint(o, stage, node, &stroke, out);
+            return;
+        }
         let mut o = o;
         if node.phase_step > 0 {
             let (nx, ny) = self.phase_step_origin((o.x, o.y), dir, node.phase_step);
@@ -587,6 +744,9 @@ impl Sim {
             match node.kind {
                 DeliveryKind::Arc => self.arc(&o, stage, node, d, out),
                 DeliveryKind::Drill => self.drill(&o, stage, node, d, out),
+                DeliveryKind::Construct(ConstructShape::Bridge) => {
+                    self.construct_bridge(&o, stage, node, d, out)
+                }
                 DeliveryKind::Brush => {
                     let mut b = self.new_body(&o, stage, node, d, power);
                     b.mode = Mode::Brush { left: BRUSH_TICKS };
@@ -601,6 +761,131 @@ impl Sim {
                     }
                     self.push_body(b, out);
                 }
+            }
+        }
+    }
+
+    /// Plain `Act::Cast` (and trigger payload) fallback for `DeliveryKind::Paint`
+    /// (`terrain-flux-spec.md` §5.1): builds a straight 2-point stroke along `dir` of `power`%
+    /// of `min(effective_ink, effective_range)`.
+    fn straight_stroke_for_cast(
+        &self,
+        origin: (i32, i32),
+        stage: u8,
+        node: &Node,
+        dir: (i32, i32),
+        power: u8,
+    ) -> Stroke {
+        let eff_range = node.range.saturating_add(node.phase_step);
+        let eff_ink = node.cells.min(STROKE_MAX_INK);
+        let max_len = i32::from(eff_range.min(eff_ink));
+        let len =
+            (max_len * i32::from(power.clamp(1, 100)) / 100).max(if max_len > 0 { 1 } else { 0 });
+        let start = if stage == 0 {
+            PAINT_CAST_START.min(i32::from(eff_range))
+        } else {
+            0
+        };
+        let end = (start + len).min(i32::from(eff_range));
+        let max_x = i32::from(self.state.w.saturating_sub(1));
+        let max_y = i32::from(self.state.h.saturating_sub(1));
+        let p0 = (
+            (origin.0 + dir.0 * start / Q14).clamp(0, max_x) as u16,
+            (origin.1 + dir.1 * start / Q14).clamp(0, max_y) as u16,
+        );
+        let p1 = (
+            (origin.0 + dir.0 * end / Q14).clamp(0, max_x) as u16,
+            (origin.1 + dir.1 * end / Q14).clamp(0, max_y) as u16,
+        );
+        let mut pts = [(0u16, 0u16); STROKE_MAX_PTS];
+        pts[0] = p0;
+        pts[1] = p1;
+        Stroke { n: 2, pts }
+    }
+
+    /// Spawns tick-paced `Mode::Pen` bodies for a `DeliveryKind::Paint` cast (`Act::CastStroke` or
+    /// straight-stroke `Act::Cast` fallback, `terrain-flux-spec.md` §5.3–§5.4).
+    /// - `phase_step` adds its distance to `range`.
+    /// - `copies` (`twin_fork`, `triple_cast`, `starburst_ring`, `cluster_nova`) rotate the stroke
+    ///   about the caster by the fan angles.
+    /// - `crater_pct` scales brush radius (capped at `STROKE_MAX_RADIUS = 16`).
+    /// - Copies beyond `MAX_LIVE_STROKES` (32) or `MAX_BODIES` (256) are dropped.
+    pub(super) fn launch_paint(
+        &mut self,
+        o: Origin,
+        stage: u8,
+        node: &Node,
+        stroke: &Stroke,
+        out: &mut Vec<SimEvent>,
+    ) {
+        let Some(mat) = node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
+            return;
+        };
+        let eff_range = node.range.saturating_add(node.phase_step);
+        let eff_ink = node.cells.min(STROKE_MAX_INK);
+        let radius =
+            scaled_radius(node.width.max(1), node.crater_pct).clamp(1, STROKE_MAX_RADIUS) as u8;
+        let origin_px = Px { x: o.x, y: o.y };
+
+        for k in 0..node.copies.max(1) {
+            if self.state.strokes.len() >= MAX_LIVE_STROKES || self.state.bodies.len() >= MAX_BODIES
+            {
+                break;
+            }
+            let off = copy_angle_offset(node, k);
+            let copy_stroke = rotate_stroke(
+                self.state.w,
+                self.state.h,
+                origin_px,
+                eff_range,
+                stroke,
+                off,
+            );
+            let planned = plan_stroke(
+                self.state.w,
+                self.state.h,
+                origin_px,
+                eff_range,
+                eff_ink,
+                &copy_stroke,
+            );
+            let Some(&first) = planned.pixels.first() else {
+                continue;
+            };
+            let last = *planned.pixels.last().unwrap_or(&first);
+            let mut b = self.new_body(
+                &o,
+                stage,
+                node,
+                (i32::from(planned.end_dir.0), i32::from(planned.end_dir.1)),
+                100,
+            );
+            b.x = (i32::from(first.0) << 8) | 0x80;
+            b.y = (i32::from(first.1) << 8) | 0x80;
+            b.vx = 0;
+            b.vy = 0;
+            b.dx = planned.end_dir.0;
+            b.dy = planned.end_dir.1;
+            b.mode = Mode::Pen { cursor: 0, radius };
+            if self.push_body(b, out) {
+                let id = self.state.bodies.last().map_or(0, |pushed| pushed.id);
+                self.state.strokes.push(LiveStroke {
+                    id,
+                    pts: planned.pixels,
+                });
+                out.push(SimEvent::Stamp {
+                    kind: StampKind::Fill,
+                    at: Px {
+                        x: i32::from(first.0),
+                        y: i32::from(first.1),
+                    },
+                    to: Px {
+                        x: i32::from(last.0),
+                        y: i32::from(last.1),
+                    },
+                    size: u16::from(radius),
+                    mat,
+                });
             }
         }
     }
@@ -632,6 +917,9 @@ impl Sim {
     pub(super) fn advance(&self, b: &mut Body, wr: &mut Writes) -> Step {
         let n = &b.node;
         b.age = b.age.saturating_add(1);
+        if b.burrowing {
+            return self.advance_burrow(b, wr);
+        }
         // Homing Drift: steer toward the nearest artificer in reach (the caster too, once clear).
         if n.homing > 0 {
             let (bx, by) = b.px();
@@ -697,7 +985,7 @@ impl Sim {
         let (dx, dy) = ((nx >> 8) - x0, (ny >> 8) - y0);
         let steps = dx.abs().max(dy.abs());
         let (mut lx, mut ly) = (x0, y0);
-        let mut trail_budget = TRAIL_PER_TICK.min(usize::from(b.trail_left));
+        let mut trail_budget = usize::from(b.trail_left > 0 && b.age.is_multiple_of(TRAIL_CADENCE));
         for k in 1..=steps {
             let (cx, cy) = (x0 + dx * k / steps, y0 + dy * k / steps);
             if cx < 0
@@ -745,8 +1033,42 @@ impl Sim {
                 let soft = self.info_tags(mat).contains(MatTags::SOFT);
                 if soft && (n.dig || n.kind == DeliveryKind::Saw) {
                     wr.dig.push((cx, cy));
+                    if trail_budget > 0
+                        && b.armed
+                        && (lx, ly) != (x0, y0)
+                        && self.clear_of_owner(b.owner, lx, ly, TRAIL_GRACE_PX)
+                    {
+                        trail_budget -= 1;
+                        b.trail_left -= 1;
+                        wr.trail.push((lx, ly));
+                    }
                     (lx, ly) = (cx, cy);
                     continue;
+                }
+                // `Behaviour::Burrow` (§4.3): postpones terrain impact (ignoring `bouncy`) when
+                // touching terrain with `hardness <= burrow_power` and `< 255`.
+                if !b.burrow_used
+                    && b.burrow_left > 0
+                    && can_burrow(n.kind)
+                    && self.info(mat).hardness < u8::MAX
+                    && self.info(mat).hardness <= n.burrow_power
+                {
+                    let (ux, uy) = normalise((b.vx, b.vy));
+                    b.dx = i16::try_from(ux).unwrap_or(0);
+                    b.dy = i16::try_from(uy).unwrap_or(0);
+                    b.vx = BURROW_SPEED * ux / Q14;
+                    b.vy = BURROW_SPEED * uy / Q14;
+                    b.x = (cx << 8) | 0x80;
+                    b.y = (cy << 8) | 0x80;
+                    b.burrowing = true;
+                    b.burrow_used = true;
+                    b.burrow_left = b.burrow_left.saturating_sub(1);
+                    wr.burrow_half.push((cx, cy));
+                    if b.burrow_left == 0 {
+                        b.burrowing = false;
+                        return self.finish_burrow(b, (cx, cy), (cx, cy), None, wr);
+                    }
+                    return Step::Flying;
                 }
                 let surface = self
                     .tables
@@ -825,6 +1147,120 @@ impl Sim {
         b.x = nx;
         b.y = ny;
         Step::Flying
+    }
+
+    /// One tick of straight-line burrowing (`Behaviour::Burrow`, §4.3): constant 4 px/tick along
+    /// `(b.dx, b.dy)`, no gravity/wind/homing/boomerang, carving trailing half-discs so future
+    /// centre-line probes match between live sim and `preview_shot`.
+    fn advance_burrow(&self, b: &mut Body, wr: &mut Writes) -> Step {
+        let n = &b.node;
+        if let Some(TriggerKind::Timer { ticks }) = n.trigger
+            && b.age >= ticks
+        {
+            b.burrowing = false;
+            return Step::Fuse;
+        }
+        if b.age >= BODY_LIFETIME {
+            b.burrowing = false;
+            return Step::Expired;
+        }
+        b.vx = BURROW_SPEED * i32::from(b.dx) / Q14;
+        b.vy = BURROW_SPEED * i32::from(b.dy) / Q14;
+        let (x0, y0) = b.px();
+        let (nx, ny) = (b.x + b.vx, b.y + b.vy);
+        let (dx, dy) = ((nx >> 8) - x0, (ny >> 8) - y0);
+        let steps = dx.abs().max(dy.abs());
+        let (mut lx, mut ly) = (x0, y0);
+        for k in 1..=steps {
+            let (cx, cy) = (x0 + dx * k / steps, y0 + dy * k / steps);
+            if !self.on_grid(cx, cy) {
+                b.burrowing = false;
+                return self.finish_burrow(b, (lx, ly), (lx, ly), None, wr);
+            }
+            if n.kind != DeliveryKind::Mine && !b.hit {
+                let can_hit_owner = b.armed;
+                let hit = self.state.artificers.iter().position(|w| {
+                    w.alive && (can_hit_owner || w.id != b.owner) && w.contains(cx, cy)
+                });
+                if let Some(wi) = hit {
+                    b.burrowing = false;
+                    return self.finish_burrow(b, (cx, cy), (lx, ly), Some(wi), wr);
+                }
+            }
+            if !b.armed
+                && let Some(o) = self.state.artificers.iter().find(|w| w.id == b.owner)
+                && !o.contains(cx, cy)
+            {
+                b.armed = true;
+            }
+            if !self.blocks(cx, cy) {
+                // Emerged into open cell!
+                b.burrowing = false;
+                let free = if n.kind == DeliveryKind::Mine {
+                    (lx, ly)
+                } else {
+                    (cx, cy)
+                };
+                return self.finish_burrow(b, (cx, cy), free, None, wr);
+            }
+            let mat = self.cell_mat(cx, cy).unwrap_or(MatId::AIR);
+            let h = self.info(mat).hardness;
+            if h == u8::MAX || h > n.burrow_power {
+                // Stopped by harder material (e.g. Metal or Bedrock)!
+                b.burrowing = false;
+                return self.finish_burrow(b, (cx, cy), (lx, ly), None, wr);
+            }
+            wr.burrow_half.push((cx, cy));
+            b.burrow_left = b.burrow_left.saturating_sub(1);
+            (lx, ly) = (cx, cy);
+            if b.burrow_left == 0 {
+                b.burrowing = false;
+                return self.finish_burrow(b, (cx, cy), (cx, cy), None, wr);
+            }
+        }
+        b.x = nx;
+        b.y = ny;
+        Step::Flying
+    }
+
+    fn finish_burrow(
+        &self,
+        b: &mut Body,
+        at: (i32, i32),
+        free: (i32, i32),
+        artificer: Option<usize>,
+        wr: &mut Writes,
+    ) -> Step {
+        let waits = matches!(b.node.trigger, Some(TriggerKind::Timer { .. }));
+        if b.node.kind == DeliveryKind::Mine && artificer.is_none() {
+            // Keep the stone/metal face ahead intact so `step_mine` sees a solid neighbour.
+            b.x = (free.0 << 8) | 0x80;
+            b.y = (free.1 << 8) | 0x80;
+            b.vx = 0;
+            b.vy = 0;
+            return Step::Stuck;
+        }
+        wr.burrow_end = Some(free);
+        b.x = (free.0 << 8) | 0x80;
+        b.y = (free.1 << 8) | 0x80;
+        if waits {
+            b.vx = 0;
+            b.vy = 0;
+            return Step::Settled { artificer };
+        }
+        Step::Impact {
+            at,
+            free,
+            artificer,
+        }
+    }
+
+    fn caster_team(&self, owner: u8) -> Option<u8> {
+        self.state
+            .artificers
+            .iter()
+            .find(|w| w.id == owner)
+            .map(|w| w.team)
     }
 
     /// `(x, y)` is at least `grace` px (Chebyshev) outside the owner's hitbox, or the owner is
@@ -1000,13 +1436,21 @@ impl Sim {
                 }
                 Mode::Stuck => self.step_mine(&mut b, out),
                 Mode::Brush { left } => self.step_brush(&mut b, left, out),
+                Mode::Pillar { .. } => self.step_pillar(&mut b, out),
+                Mode::Pen { .. } => self.step_pen(&mut b, out),
                 Mode::Marker => {
                     b.age = b.age.saturating_add(1);
                     match b.node.trigger {
                         Some(TriggerKind::Timer { ticks }) if b.age < ticks => true,
                         _ => {
                             let (x, y) = b.px();
-                            self.fire_child(&b, x, y, (0, Q14), out);
+                            let dir =
+                                if b.node.kind == DeliveryKind::Paint && (b.dx != 0 || b.dy != 0) {
+                                    (i32::from(b.dx), i32::from(b.dy))
+                                } else {
+                                    (0, Q14)
+                                };
+                            self.fire_child(&b, x, y, dir, out);
                             false
                         }
                     }
@@ -1049,11 +1493,36 @@ impl Sim {
         if let Some(m) = b.node.trail
             && self.tables.mat(m).is_some()
         {
-            for &(x, y) in &wr.trail {
-                if self.cell_mat(x, y) == Some(MatId::AIR) {
-                    let c = self.new_cell(m, cell_rng(key ^ 2, x as u16, y as u16));
-                    self.put(x as u16, y as u16, c);
+            let r = i32::from(b.node.trail_radius.clamp(1, 2));
+            let r2 = r * r;
+            for &(cx, cy) in &wr.trail {
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        if dx * dx + dy * dy > r2 {
+                            continue;
+                        }
+                        let (xx, yy) = (cx + dx, cy + dy);
+                        if self.cell_mat(xx, yy) == Some(MatId::AIR)
+                            && self.clear_of_owner(b.owner, xx, yy, TRAIL_GRACE_PX)
+                        {
+                            let c = self.new_cell(m, cell_rng(key ^ 2, xx as u16, yy as u16));
+                            self.put(xx as u16, yy as u16, c);
+                        }
+                    }
                 }
+            }
+        }
+        if !wr.burrow_half.is_empty() || wr.burrow_end.is_some() {
+            let r = (b.node.burrow_width / 2).max(1);
+            let rule = StampRule::Erase {
+                power: b.node.burrow_power,
+            };
+            let (dx, dy) = (i32::from(b.dx), i32::from(b.dy));
+            for &(cx, cy) in &wr.burrow_half {
+                self.stamp(StampShape::HalfDisc { cx, cy, dx, dy, r }, rule, key ^ 0xB0);
+            }
+            if let Some((cx, cy)) = wr.burrow_end {
+                self.stamp(StampShape::Disc { cx, cy, r }, rule, key ^ 0xB1);
             }
         }
     }
@@ -1074,6 +1543,7 @@ impl Sim {
         echo_node.boomerang = false;
         echo_node.vortex_radius = 0;
         echo_node.vortex_strength = 0;
+        echo_node.burrow_distance = 0;
         if echo_node.damage > 0 {
             echo_node.damage = (echo_node.damage / 2).max(1);
         }
@@ -1158,8 +1628,17 @@ impl Sim {
                     at: Px { x: at.0, y: at.1 },
                     mat: self.cell_mat(at.0, at.1).unwrap_or(MatId::AIR),
                 });
+                let mut hit_mask = 0u16;
                 if let Some(wi) = artificer {
+                    let wid = self.state.artificers[wi].id;
+                    if wid < 16 {
+                        hit_mask |= 1u16 << wid;
+                    }
                     self.direct_hit(b, wi, out);
+                }
+                if b.node.kind == DeliveryKind::Construct(ConstructShape::Pillar) {
+                    let anchor = if artificer.is_some() { at } else { free };
+                    return self.start_pillar(b, anchor, hit_mask, out);
                 }
                 self.detonate(b, free, artificer.is_none(), out);
                 let fire = !matches!(b.node.trigger, Some(TriggerKind::OnBounce))
@@ -1176,12 +1655,18 @@ impl Sim {
             }
             Step::Apex => {
                 let p = b.px();
+                if b.node.kind == DeliveryKind::Construct(ConstructShape::Pillar) {
+                    return self.start_pillar(b, p, 0, out);
+                }
                 self.detonate(b, p, false, out);
                 self.fire_child(b, p.0, p.1, (0, Q14), out);
                 false
             }
             Step::Fuse | Step::Expired => {
                 let p = b.px();
+                if b.node.kind == DeliveryKind::Construct(ConstructShape::Pillar) {
+                    return self.start_pillar(b, p, 0, out);
+                }
                 self.detonate(b, p, false, out);
                 let fire = !matches!(b.node.trigger, Some(TriggerKind::OnBounce))
                     || b.bounce_triggers == 0;
@@ -1213,7 +1698,8 @@ impl Sim {
             by,
             out,
         );
-        if b.node.blast.is_none() {
+        if b.node.blast.is_none() && b.node.kind != DeliveryKind::Construct(ConstructShape::Pillar)
+        {
             let imp = (i64::from(HIT_IMPULSE).saturating_mul(i64::from(b.node.impulse_pct)) / 100)
                 .min(i64::from(MAX_SPEED) * 4);
             let (ux, uy) = normalise((b.vx, b.vy));
@@ -1233,7 +1719,7 @@ impl Sim {
         self.state.artificers[wi] = w;
     }
 
-    /// A body's own payload where it ends: flask cells, blast, sparks, frost.
+    /// A body's own payload where it ends: flask cells, blast, queued terrain stamps, sparks, frost.
     fn detonate(&mut self, b: &Body, (x, y): (i32, i32), terrain: bool, out: &mut Vec<SimEvent>) {
         let n = b.node;
         let key = tick_key(
@@ -1254,8 +1740,21 @@ impl Sim {
             } else {
                 TRANSMUTE_RADIUS_DEFAULT
             };
-            let r = scaled_radius(base_r, n.crater_pct).min(TRANSMUTE_RADIUS_CAP);
-            self.transmute(m, x, y, r, key);
+            let cap = if self
+                .tables
+                .modules
+                .get(usize::from(n.module))
+                .is_some_and(|m| m.ultimate_only)
+            {
+                TRANSMUTE_ULT_RADIUS_CAP
+            } else {
+                TRANSMUTE_RADIUS_CAP
+            };
+            let r = scaled_radius(base_r, n.crater_pct).min(cap);
+            let shape = StampShape::Disc { cx: x, cy: y, r };
+            let rule = StampRule::Transmute { mat: m };
+            self.stamp(shape, rule, key);
+            self.emit_stamp_event(shape, rule, out);
         }
         // A point-blank cast spark bolt fizzles at its caster's feet (no self-immolation). A
         // trigger payload (Napalm Brush's fuse) still lights where it is set.
@@ -1266,6 +1765,8 @@ impl Sim {
         {
             self.spark_burst(x, y, key);
         }
+        // Queue impact blast BEFORE queued terrain stamps so Boulder's knockback resolves before
+        // its Fill disc is written (`terrain-flux-spec.md` §4.1).
         if let Some(blast) = n.blast {
             self.enqueue(Effect::Explode {
                 x: x.clamp(0, i32::from(self.state.w) - 1) as u16, // clamped to the grid
@@ -1276,15 +1777,340 @@ impl Sim {
                 by: self.seat_byte(b.owner),
             });
         }
+        match n.kind {
+            DeliveryKind::Construct(ConstructShape::Boulder) => {
+                if let Some(mat) = n.mat.filter(|m| self.tables.mat(*m).is_some()) {
+                    let r = scaled_radius(n.range.max(1), n.crater_pct).min(BOULDER_RADIUS_CAP);
+                    let caster_team = self.caster_team(b.owner);
+                    self.enqueue(Effect::Stamp {
+                        shape: StampShape::Disc { cx: x, cy: y, r },
+                        rule: StampRule::Fill { mat, caster_team },
+                        salt: b.id,
+                    });
+                }
+            }
+            DeliveryKind::Construct(ConstructShape::Dome) => {
+                if let Some(mat) = n.mat.filter(|m| self.tables.mat(*m).is_some()) {
+                    let r_outer = n.range.clamp(1, DOME_RADIUS_CAP);
+                    let thickness = n.width.max(1).min(r_outer);
+                    let caster_team = self.caster_team(b.owner);
+                    self.enqueue(Effect::Stamp {
+                        shape: StampShape::Ring {
+                            cx: x,
+                            cy: y,
+                            r_outer,
+                            thickness,
+                        },
+                        rule: StampRule::Fill { mat, caster_team },
+                        salt: b.id,
+                    });
+                }
+            }
+            DeliveryKind::Fault => {
+                let len = n.range.clamp(1, FAULT_RANGE_CAP);
+                let width = n.width.clamp(1, FAULT_WIDTH_CAP);
+                self.enqueue(Effect::Stamp {
+                    shape: StampShape::FaultColumn {
+                        cx: x,
+                        y_top: y,
+                        len,
+                        width,
+                    },
+                    rule: StampRule::Shatter { power: n.power },
+                    salt: b.id,
+                });
+            }
+            _ => {}
+        }
         if n.cryo {
             let r = n
                 .blast
                 .and_then(|bl| self.tables.blasts.get(usize::from(bl)))
                 .map_or(CRYO_RADIUS, |bp| {
-                    scaled_radius(bp.radius, n.crater_pct).max(CRYO_RADIUS)
+                    scaled_blast_radius(bp, n.crater_pct).max(CRYO_RADIUS)
                 });
             self.freeze(x, y, r.min(16), out);
         }
+    }
+
+    /// Converts an arrived `Construct(Pillar)` body into a growing `Mode::Pillar` column
+    /// (`terrain-flux-spec.md` §4.1): roots down ≤ 16 px to the floor and rises 6 px/tick.
+    fn start_pillar(
+        &mut self,
+        b: &mut Body,
+        (ax, ay): (i32, i32),
+        damaged: u16,
+        out: &mut Vec<SimEvent>,
+    ) -> bool {
+        let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
+            return false;
+        };
+        let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
+        let width = b.node.width.clamp(1, PILLAR_WIDTH_CAP) as u8;
+        let height = b.node.range.clamp(1, PILLAR_HEIGHT_CAP);
+        let x0 = (ax - i32::from(width) / 2).clamp(0, (gw - i32::from(width)).max(0));
+        let ay_clamped = ay.clamp(0, gh - 1);
+        // Find floor row at the impact centre (rooting down at most PILLAR_ROOT_PX = 16 px).
+        let find_floor = |col_x: i32| -> Option<i32> {
+            for dy in 0..=PILLAR_ROOT_PX {
+                let y = ay_clamped + dy;
+                if y >= gh {
+                    return Some(gh - 1);
+                }
+                if let Some(cur) = self.cell_mat(col_x, y)
+                    && !self.fill_cell_open(mat, cur)
+                {
+                    return Some((y - 1).max(0));
+                }
+            }
+            None
+        };
+        let start_y = find_floor(ax.clamp(0, gw - 1))
+            .or_else(|| {
+                (0..i32::from(width))
+                    .filter_map(|c| find_floor(x0 + c))
+                    .min()
+            })
+            .unwrap_or(ay_clamped);
+        let target_y = (start_y - i32::from(height) + 1).max(0);
+        if b.node.cryo {
+            self.freeze(ax, start_y, CRYO_RADIUS, out);
+        }
+        out.push(SimEvent::Stamp {
+            kind: StampKind::Fill,
+            at: Px { x: ax, y: start_y },
+            to: Px { x: ax, y: target_y },
+            size: u16::from(width),
+            mat,
+        });
+        b.mode = Mode::Pillar {
+            x0: x0 as i16,
+            width,
+            cur_y: start_y as i16,
+            target_y: target_y as i16,
+            blocked: 0,
+            rooted: false,
+            damaged,
+        };
+        b.x = (ax << 8) | 0x80;
+        b.y = (start_y << 8) | 0x80;
+        b.vx = 0;
+        b.vy = 0;
+        true
+    }
+
+    /// Advances one tick of a growing `Mode::Pillar` column (`PILLAR_RISE_PX = 6` px/tick):
+    /// carries riders upward, stops cleanly on ceiling contact, roots each column down ≤ 16 px on
+    /// tick 1, stops individual x-columns at Solid terrain, and catapults riders with upward
+    /// `impulse` when growth finishes (§4.1).
+    fn step_pillar(&mut self, b: &mut Body, out: &mut Vec<SimEvent>) -> bool {
+        let Mode::Pillar {
+            x0,
+            width,
+            cur_y,
+            target_y,
+            mut blocked,
+            mut rooted,
+            mut damaged,
+        } = b.mode
+        else {
+            return false;
+        };
+        let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
+            return false;
+        };
+        b.age = b.age.saturating_add(1);
+        let x0_i = i32::from(x0);
+        let w_i = i32::from(width);
+        let cur_y_i = i32::from(cur_y);
+        let target_y_i = i32::from(target_y);
+        let desired_top = (cur_y_i - PILLAR_RISE_PX + 1).max(target_y_i);
+        let caster_team = self.caster_team(b.owner);
+        let mat_keep_out = self.info(mat).keep_out;
+        let w_px = i32::from(ARTIFICER_W);
+        let h_px = i32::from(ARTIFICER_H);
+
+        // 1. Identify riders standing in the pillar's footprint and lift them 1 px at a time
+        //    BEFORE stamping so no solid cell ever traps them (INV-6).
+        let mut actual_top = desired_top;
+        let mut hit_ceiling = false;
+        let mut rider_mask = 0u16;
+        let mut riders: Vec<usize> = Vec::new();
+        for i in 0..self.state.artificers.len() {
+            let w = self.state.artificers[i];
+            if !w.alive {
+                continue;
+            }
+            let is_rival = caster_team.is_none_or(|t| w.team != t);
+            if mat_keep_out > 0 && is_rival {
+                continue;
+            }
+            let (px, py) = w.px();
+            let horiz = px + w_px > x0_i && px < x0_i + w_i;
+            let feet = py + h_px;
+            // Feet resting on or near the rising front of the pillar.
+            let vert =
+                feet >= desired_top && py <= cur_y_i + 2 && feet <= cur_y_i + PILLAR_ROOT_PX + 2;
+            if horiz && vert {
+                riders.push(i);
+                if w.id < 16 {
+                    rider_mask |= 1u16 << w.id;
+                }
+            }
+        }
+        for &i in &riders {
+            let mut w = self.state.artificers[i];
+            let (px, mut py) = w.px();
+            let want_py = desired_top - h_px;
+            while py > want_py {
+                if self.free(px, py - 1) {
+                    py -= 1;
+                } else {
+                    hit_ceiling = true;
+                    actual_top = actual_top.max(py + h_px);
+                    break;
+                }
+            }
+            w.y = py << 8;
+            w.vy = 0;
+            w.fall_top = py;
+            w.grounded = true;
+            w.stuck = 0;
+            self.state.artificers[i] = w;
+        }
+        // If one rider hit a lower ceiling, clamp every other rider to the same actual_top? No,
+        // each rider already stands free at `py <= actual_top - h_px`; clamping `actual_top` only
+        // ensures no solid cell is stamped above the lowest ceiling-stopped rider's feet.
+
+        let key = tick_key(
+            self.state.seed,
+            self.state.tick,
+            SALT_SPELL ^ u64::from(b.id) ^ 0x50,
+        );
+        let rule = StampRule::Fill { mat, caster_team };
+
+        // 2. Tick 1: root each x-column down at most 16 px to the first closed cell.
+        if !rooted {
+            let gh = i32::from(self.state.h);
+            for c in 0..w_i {
+                let x = x0_i + c;
+                if x < 0 || x >= i32::from(self.state.w) {
+                    continue;
+                }
+                for dy in 1..=PILLAR_ROOT_PX {
+                    let y = cur_y_i + dy;
+                    if y >= gh {
+                        break;
+                    }
+                    let cur = self.state.cells[self.idx(x as u16, y as u16)].mat;
+                    if !self.fill_cell_open(mat, cur) {
+                        break;
+                    }
+                    self.apply_stamp_cell(x as u16, y as u16, rule, rider_mask, key);
+                }
+            }
+            rooted = true;
+        }
+
+        // 3. Grow bottom-up from `cur_y_i` to `actual_top`, stopping each x-column on Solid.
+        if actual_top <= cur_y_i {
+            for c in 0..w_i {
+                let bit = 1u64 << (c as u32);
+                if (blocked & bit) != 0 {
+                    continue;
+                }
+                let x = x0_i + c;
+                if x < 0 || x >= i32::from(self.state.w) {
+                    blocked |= bit;
+                    continue;
+                }
+                for y in (actual_top..=cur_y_i).rev() {
+                    if y < 0 || y >= i32::from(self.state.h) {
+                        blocked |= bit;
+                        break;
+                    }
+                    let cur = self.state.cells[self.idx(x as u16, y as u16)].mat;
+                    if self.info(cur).phase == Phase::Solid {
+                        blocked |= bit;
+                        break;
+                    }
+                    self.apply_stamp_cell(x as u16, y as u16, rule, rider_mask, key);
+                }
+            }
+        }
+
+        let all_mask = if width >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << u32::from(width)) - 1
+        };
+        let done = hit_ceiling || actual_top <= target_y_i || (blocked & all_mask) == all_mask;
+        let next_cur_y = actual_top - 1;
+        b.x = ((x0_i + w_i / 2) << 8) | 0x80;
+        b.y = (actual_top.max(0) << 8) | 0x80;
+
+        if done {
+            // Apply upward launch impulse (and pillar damage to enemies not already hit directly).
+            let t = self.tables.clone();
+            let by = super::actors::seat(self.seat_byte(b.owner));
+            let imp = (i64::from(b.node.impulse).saturating_mul(i64::from(b.node.impulse_pct))
+                / 100)
+                .min(i64::from(MAX_SPEED)) as i32;
+            for i in 0..self.state.artificers.len() {
+                let mut w = self.state.artificers[i];
+                if !w.alive {
+                    continue;
+                }
+                let (px, py) = w.px();
+                let in_mask = w.id < 16 && (rider_mask & (1u16 << w.id)) != 0;
+                let on_top = px + w_px > x0_i
+                    && px < x0_i + w_i
+                    && py + h_px >= actual_top - 3
+                    && py + h_px <= actual_top + 4;
+                if in_mask || on_top {
+                    if imp > 0 {
+                        w.vy = clamp_speed(w.vy.min(0) - imp);
+                        w.grounded = false;
+                        w.reel = 0;
+                    }
+                    if b.node.damage > 0
+                        && w.id != b.owner
+                        && (w.id >= 16 || (damaged & (1u16 << w.id)) == 0)
+                    {
+                        if w.id < 16 {
+                            damaged |= 1u16 << w.id;
+                        }
+                        status::hurt(
+                            &t,
+                            &mut w,
+                            b.node.damage,
+                            DamageKind::Impact,
+                            DamageCause::Hit,
+                            by,
+                            out,
+                        );
+                    }
+                    self.state.artificers[i] = w;
+                }
+            }
+            let fire =
+                !matches!(b.node.trigger, Some(TriggerKind::OnBounce)) || b.bounce_triggers == 0;
+            if fire {
+                self.fire_child(b, x0_i + w_i / 2, (actual_top - 1).max(0), (0, -Q14), out);
+            }
+            return false;
+        }
+
+        b.mode = Mode::Pillar {
+            x0,
+            width,
+            cur_y: next_cur_y as i16,
+            target_y,
+            blocked,
+            rooted,
+            damaged,
+        };
+        true
     }
 
     /// The direction away from terrain around `(x, y)`: minus the sum of offsets to blocking
@@ -1438,6 +2264,103 @@ impl Sim {
         }
     }
 
+    /// Frees a stroke from the side table when its `Mode::Pen` body finishes.
+    fn free_stroke(&mut self, id: u32) {
+        if let Some(pos) = self.state.strokes.iter().position(|s| s.id == id) {
+            self.state.strokes.remove(pos);
+        }
+    }
+
+    /// Advances one tick of a `Mode::Pen` body (`terrain-flux-spec.md` §5.3): walks `speed` px
+    /// (up to 12 px/tick) along the planned Bresenham path, stamping hole-free `Fill` discs of
+    /// `radius` (with unified INV-6 + rival `keep_out` guard). At the end point, applies `cryo`
+    /// once and fires any trigger along the last segment (or parks as `Mode::Marker` for a
+    /// `Timer` fuse).
+    fn step_pen(&mut self, b: &mut Body, out: &mut Vec<SimEvent>) -> bool {
+        let Mode::Pen { cursor, radius } = b.mode else {
+            return false;
+        };
+        let Some(mat) = b.node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
+            self.free_stroke(b.id);
+            return false;
+        };
+        let Some(sidx) = self.state.strokes.iter().position(|s| s.id == b.id) else {
+            return false;
+        };
+        b.age = b.age.saturating_add(1);
+        let speed_px = usize::try_from((b.node.speed >> 8).clamp(1, 12)).unwrap_or(12);
+        let start = usize::from(cursor);
+        let total = self.state.strokes[sidx].pts.len();
+        let end = (start + speed_px).min(total);
+
+        let mut batch = [(0u16, 0u16); 12];
+        let mut count = 0usize;
+        if start < end {
+            for &pt in &self.state.strokes[sidx].pts[start..end] {
+                batch[count] = pt;
+                count += 1;
+            }
+        }
+
+        let caster_team = self.caster_team(b.owner);
+        let rule = StampRule::Fill { mat, caster_team };
+        let key = tick_key(
+            self.state.seed,
+            self.state.tick,
+            SALT_SPELL ^ u64::from(b.id) ^ 0x504E,
+        );
+        for &(px, py) in &batch[..count] {
+            self.stamp(
+                StampShape::Disc {
+                    cx: i32::from(px),
+                    cy: i32::from(py),
+                    r: u16::from(radius),
+                },
+                rule,
+                key,
+            );
+        }
+        if count > 0 {
+            let last = batch[count - 1];
+            b.x = (i32::from(last.0) << 8) | 0x80;
+            b.y = (i32::from(last.1) << 8) | 0x80;
+        }
+
+        if end < total {
+            b.mode = Mode::Pen {
+                cursor: end as u16, // <= STROKE_MAX_INK + 1 (601)
+                radius,
+            };
+            return true;
+        }
+
+        self.free_stroke(b.id);
+        let (end_x, end_y) = b.px();
+        if b.node.cryo {
+            self.freeze(end_x, end_y, CRYO_RADIUS, out);
+        }
+        match b.node.trigger {
+            Some(TriggerKind::Timer { ticks }) if b.age < ticks => {
+                b.mode = Mode::Marker;
+                true
+            }
+            Some(TriggerKind::Apex) => {
+                self.fire_child(b, end_x, end_y, (0, Q14), out);
+                false
+            }
+            Some(_) => {
+                let dir = if b.dx != 0 || b.dy != 0 {
+                    (i32::from(b.dx), i32::from(b.dy))
+                } else {
+                    (Q14, 0)
+                };
+                self.fire_child(b, end_x, end_y, dir, out);
+                false
+            }
+            None => false,
+        }
+    }
+
     // -------------------------------------------------------------------- cell writes
 
     /// Puts one cell of `mat` at `(x, y)` or the nearest open cell around it (Chebyshev rings,
@@ -1476,57 +2399,8 @@ impl Sim {
                 .any(|w| w.alive && w.contains(x, y)))
     }
 
-    /// `DeliveryKind::Transmute` (`artificer-spec.md` §14.2): one bounded pass over a disc of
-    /// radius `r` converts every non-indestructible `Solid | Powder | Liquid` cell (never `Air`)
-    /// into `mat`, waking each modified cell's 3×3 neighbourhood via `Sim::put` so liquids,
-    /// powders, and reactions immediately cascade.
-    fn transmute(&mut self, mat: MatId, x: i32, y: i32, r: u16, key: u64) {
-        if self.tables.mat(mat).is_none() {
-            return;
-        }
-        let target_solid = self.info(mat).phase == Phase::Solid;
-        let r = i32::from(r.min(TRANSMUTE_RADIUS_CAP));
-        let r2 = r * r;
-        let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
-        let (y0, y1) = ((y - r).max(0), (y + r).min(gh - 1));
-        let (x0, x1) = ((x - r).max(0), (x + r).min(gw - 1));
-        for yy in y0..=y1 {
-            let dy = yy - y;
-            for xx in x0..=x1 {
-                let dx = xx - x;
-                if dx * dx + dy * dy > r2 {
-                    continue;
-                }
-                let (ux, uy) = (xx as u16, yy as u16); // clamped to grid bounds above
-                let cur = self.state.cells[self.idx(ux, uy)].mat;
-                if cur == MatId::AIR || cur == mat {
-                    continue;
-                }
-                let info = self.info(cur);
-                if info.hardness == u8::MAX
-                    || !matches!(info.phase, Phase::Solid | Phase::Powder | Phase::Liquid)
-                {
-                    continue;
-                }
-                // Avoid solidifying non-solid cells directly inside a living artificer (INV-6).
-                if target_solid
-                    && info.phase != Phase::Solid
-                    && self
-                        .state
-                        .artificers
-                        .iter()
-                        .any(|w| w.alive && w.contains(xx, yy))
-                {
-                    continue;
-                }
-                let fresh = self.new_cell(mat, cell_rng(key, ux, uy));
-                self.put(ux, uy, fresh);
-            }
-        }
-    }
-
     /// Releases up to `n` cells of `mat` round `(x, y)` (a shattered flask), nearest first.
-    fn release(&mut self, mat: MatId, x: i32, y: i32, n: u16, key: u64) {
+    pub(super) fn release(&mut self, mat: MatId, x: i32, y: i32, n: u16, key: u64) {
         if self.tables.mat(mat).is_none() {
             return;
         }
@@ -1563,7 +2437,7 @@ impl Sim {
         if self.info(m).burn.is_some() {
             self.apply_flag(&t, &mut c, FlagOp::Set(CellFlags::BURNING), r);
             self.put(xx, yy, c);
-        } else if (m == MatId::AIR || self.info(m).phase == Phase::Gas)
+        } else if (m == MatId::AIR || self.info(m).phase == Phase::Gas || self.info(m).explosive)
             && t.flags.burning_as != MatId::AIR
         {
             let fire = self.new_cell(t.flags.burning_as, r);
@@ -1590,10 +2464,11 @@ impl Sim {
                         let Some(m) = self.cell_mat(xx, yy) else {
                             continue;
                         };
-                        let burns = self.info(m).burn.is_some()
+                        let burns = (self.info(m).burn.is_some()
                             && !self.state.cells[self.idx(xx as u16, yy as u16)]
                                 .flags
-                                .contains(CellFlags::BURNING);
+                                .contains(CellFlags::BURNING))
+                            || self.info(m).explosive;
                         let fits = if pass == 0 {
                             burns
                         } else {
@@ -1855,8 +2730,65 @@ impl Sim {
                 .contains(CellFlags::CHARGED)
     }
 
-    /// Tunnel Drill (CD §3.3): bores a `DRILL_WIDTH` tunnel `range` px long through anything
-    /// up to Stone hardness, stopping at harder cells; hurts other artificers in the bore.
+    /// Instant `Construct(Bridge)` (`terrain-flux-spec.md` §4.1): stamps a hole-free `range × width`
+    /// `Fill` corridor along `dir`, starting clear of the caster on root casts (and at `(o.x, o.y)`
+    /// along the surface normal when fired as a trigger payload).
+    fn construct_bridge(
+        &mut self,
+        o: &Origin,
+        stage: u8,
+        node: &Node,
+        dir: (i32, i32),
+        out: &mut Vec<SimEvent>,
+    ) {
+        let Some(mat) = node.mat.filter(|m| self.tables.mat(*m).is_some()) else {
+            return;
+        };
+        let id = self.flash_id();
+        let start = if stage == 0 && node.phase_step == 0 {
+            BRIDGE_START
+        } else {
+            0
+        };
+        let ox = o.x + dir.0 * start / Q14;
+        let oy = o.y + dir.1 * start / Q14;
+        out.push(SimEvent::BodySpawned {
+            body: BodyId(id),
+            at: Px { x: ox, y: oy },
+        });
+        let width = node.width.clamp(1, DRILL_WIDTH_CAP);
+        let len = node.range;
+        let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
+        let shape = StampShape::Corridor {
+            ox,
+            oy,
+            dx: dir.0,
+            dy: dir.1,
+            len,
+            width,
+        };
+        let rule = StampRule::Fill {
+            mat,
+            caster_team: self.caster_team(o.owner),
+        };
+        self.stamp(shape, rule, key);
+        self.emit_stamp_event(shape, rule, out);
+        let end = (
+            ox + dir.0 * i32::from(len) / Q14,
+            oy + dir.1 * i32::from(len) / Q14,
+        );
+        out.push(SimEvent::Impact {
+            body: BodyId(id),
+            at: Px { x: end.0, y: end.1 },
+            mat,
+        });
+        self.instant_child(o, stage, node, end, dir, out);
+    }
+
+    /// Tunnel Drill & Carving/Obliteration Beams (`terrain-flux-spec.md` §4.2): bores a hole-free
+    /// `width × len` corridor through cells with `hardness <= power` (stopping at the first
+    /// centre-line cell harder than `power`), spawns optional edge embers, hurts & pushes other
+    /// Artificers in the corridor, and fires any trigger at the far end.
     fn drill(
         &mut self,
         o: &Origin,
@@ -1872,31 +2804,92 @@ impl Sim {
             body: BodyId(id),
             at: Px { x: o.x, y: o.y },
         });
-        let len = self.drill_len((o.x, o.y), dir, node.range);
+        let base_w = if node.width > 0 {
+            node.width
+        } else {
+            DRILL_WIDTH
+        };
+        let width =
+            u16::try_from(u32::from(base_w).saturating_mul(u32::from(node.crater_pct)) / 100)
+                .unwrap_or(u16::MAX)
+                .clamp(1, DRILL_WIDTH_CAP);
+        let power = if node.power > 0 {
+            node.power
+        } else {
+            DRILL_POWER
+        };
+        let len = self.drill_len((o.x, o.y), dir, node.range, power);
+        let len_u16 = u16::try_from(len.max(0)).unwrap_or(0);
         let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
-        let half = DRILL_WIDTH / 2;
-        for k in 0..=len {
-            for s in -half..half {
-                let px = o.x + (dir.0 * k - dir.1 * s) / Q14;
-                let py = o.y + (dir.1 * k + dir.0 * s) / Q14;
-                if self.borable(px, py) {
-                    let air = self.new_cell(MatId::AIR, cell_rng(key, px as u16, py as u16));
-                    self.put(px as u16, py as u16, air); // on the grid (borable)
+        let shape = StampShape::Corridor {
+            ox: o.x,
+            oy: o.y,
+            dx: dir.0,
+            dy: dir.1,
+            len: len_u16,
+            width,
+        };
+        let rule = StampRule::Erase { power };
+        self.stamp(shape, rule, key);
+        self.emit_stamp_event(shape, rule, out);
+
+        // Optional edge sparks (e.g. Embers in 1 of N Air cells within 2 px of the corridor, §4.2).
+        if let Some((spark_mat, one_in)) = node.edge_spawn
+            && one_in >= 1
+            && self.info(spark_mat).valid
+        {
+            let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
+            let end_x = o.x + dir.0 * len / Q14;
+            let end_y = o.y + dir.1 * len / Q14;
+            let pad = i32::from(width) / 2 + 4;
+            let (x0, x1) = (
+                (o.x.min(end_x) - pad).max(0),
+                (o.x.max(end_x) + pad).min(gw - 1),
+            );
+            let (y0, y1) = (
+                (o.y.min(end_y) - pad).max(0),
+                (o.y.max(end_y) + pad).min(gh - 1),
+            );
+            let q = i64::from(Q14);
+            let outer_half = (i64::from(width) * q) / 2 + 2 * q;
+            let max_dot = i64::from(len) * q;
+            let min_dot = 10 * q; // keep caster clear of self-ignition at point-blank origin
+            let spark_key = key ^ 0x454D_4245_5200;
+            for y in y0..=y1 {
+                let ry = i64::from(y - o.y);
+                for x in x0..=x1 {
+                    let rx = i64::from(x - o.x);
+                    let dot = rx * i64::from(dir.0) + ry * i64::from(dir.1);
+                    if dot < min_dot || dot > max_dot {
+                        continue;
+                    }
+                    let cross = (rx * i64::from(dir.1) - ry * i64::from(dir.0)).abs();
+                    if cross > outer_half {
+                        continue;
+                    }
+                    let (ux, uy) = (x as u16, y as u16);
+                    if self.state.cells[self.idx(ux, uy)].mat == MatId::AIR {
+                        let rr = cell_rng(spark_key, ux, uy);
+                        if rr.is_multiple_of(u64::from(one_in)) {
+                            let fresh = self.new_cell(spark_mat, rr);
+                            self.put(ux, uy, fresh);
+                        }
+                    }
                 }
             }
         }
+
         let end = (o.x + dir.0 * len / Q14, o.y + dir.1 * len / Q14);
+        let hit_width = width.saturating_add(ARTIFICER_W);
+        let imp = (i64::from(node.impulse).saturating_mul(i64::from(node.impulse_pct)) / 100)
+            .min(i64::from(MAX_SPEED) * 4);
         for i in 0..self.state.artificers.len() {
             let mut w = self.state.artificers[i];
             if !w.alive || w.id == o.owner {
                 continue;
             }
             let c = w.centre();
-            let inside = (0..=len).step_by(2).any(|k| {
-                let p = (o.x + dir.0 * k / Q14, o.y + dir.1 * k / Q14);
-                (c.x - p.0).pow(2) + (c.y - p.1).pow(2) <= (half + 2).pow(2)
-            });
-            if inside {
+            if corridor_contains((o.x, o.y), dir, len_u16, hit_width, (c.x, c.y)) {
                 status::hurt(
                     &t,
                     &mut w,
@@ -1906,6 +2899,20 @@ impl Sim {
                     by,
                     out,
                 );
+                if imp > 0 {
+                    let dvx = imp * i64::from(dir.0) / i64::from(Q14);
+                    let dvy = imp * i64::from(dir.1) / i64::from(Q14) - imp / 3;
+                    w.vx = clamp_speed(
+                        (i64::from(w.vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED))
+                            as i32,
+                    );
+                    w.vy = clamp_speed(
+                        (i64::from(w.vy) + dvy).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED))
+                            as i32,
+                    );
+                    w.grounded = false;
+                    w.reel = 0;
+                }
                 self.state.artificers[i] = w;
             }
         }
@@ -1917,28 +2924,28 @@ impl Sim {
         self.instant_child(o, stage, node, end, dir, out);
     }
 
-    /// The drill's bore length: `range`, or up to the first cell on its centre line too hard
-    /// to bore. Pure.
-    fn drill_len(&self, (x, y): (i32, i32), dir: (i32, i32), range: u16) -> i32 {
+    /// The drill's bore length: `range`, or up to the first cell on its centre line harder than
+    /// `power` (or indestructible). Pure.
+    fn drill_len(&self, (x, y): (i32, i32), dir: (i32, i32), range: u16, power: u8) -> i32 {
         for k in 1..=i32::from(range) {
             let p = (x + dir.0 * k / Q14, y + dir.1 * k / Q14);
             if !self.on_grid(p.0, p.1) {
                 return k - 1;
             }
-            if self.blocks(p.0, p.1) && !self.borable(p.0, p.1) {
+            if self.blocks(p.0, p.1) && !self.borable(p.0, p.1, power) {
                 return k - 1;
             }
         }
         i32::from(range)
     }
 
-    fn borable(&self, x: i32, y: i32) -> bool {
+    fn borable(&self, x: i32, y: i32, power: u8) -> bool {
         self.cell_mat(x, y).is_some_and(|m| {
             let i = self.info(m);
             m != MatId::AIR
                 && matches!(i.phase, Phase::Solid | Phase::Powder)
                 && i.hardness < u8::MAX
-                && i.hardness <= DRILL_POWER
+                && i.hardness <= power
         })
     }
 
@@ -2011,7 +3018,7 @@ impl Sim {
         let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
         let c = w.centre();
         let aim_d = aim_dir(aim);
-        let (ox, oy) = if node.phase_step > 0 {
+        let (ox, oy) = if node.phase_step > 0 && node.kind != DeliveryKind::Paint {
             self.phase_step_origin((c.x, c.y), aim_d, node.phase_step)
         } else {
             (c.x, c.y)
@@ -2063,12 +3070,34 @@ impl Sim {
                 return (true, impact);
             }
             DeliveryKind::Drill => {
-                let len = self.drill_len((o.x, o.y), dir, node.range);
+                let power = if node.power > 0 {
+                    node.power
+                } else {
+                    DRILL_POWER
+                };
+                let len = self.drill_len((o.x, o.y), dir, node.range, power);
                 for k in 1..=len {
                     path.push(Px {
                         x: o.x + dir.0 * k / Q14,
                         y: o.y + dir.1 * k / Q14,
                     });
+                }
+                return (true, None);
+            }
+            DeliveryKind::Construct(ConstructShape::Bridge) => {
+                let start = if node.phase_step == 0 {
+                    BRIDGE_START
+                } else {
+                    0
+                };
+                for k in 0..=i32::from(node.range) {
+                    let d = start + k;
+                    let px = o.x + dir.0 * d / Q14;
+                    let py = o.y + dir.1 * d / Q14;
+                    if !self.on_grid(px, py) {
+                        break;
+                    }
+                    path.push(Px { x: px, y: py });
                 }
                 return (true, None);
             }
@@ -2082,6 +3111,26 @@ impl Sim {
                     hit,
                 });
                 return (true, impact);
+            }
+            DeliveryKind::Paint => {
+                let stroke = self.straight_stroke_for_cast((o.x, o.y), 0, node, dir, power);
+                let eff_range = node.range.saturating_add(node.phase_step);
+                let eff_ink = node.cells.min(STROKE_MAX_INK);
+                let planned = plan_stroke(
+                    self.state.w,
+                    self.state.h,
+                    Px { x: o.x, y: o.y },
+                    eff_range,
+                    eff_ink,
+                    &stroke,
+                );
+                for (px, py) in planned.pixels {
+                    path.push(Px {
+                        x: i32::from(px),
+                        y: i32::from(py),
+                    });
+                }
+                return (true, None);
             }
             _ => {}
         }
@@ -2356,6 +3405,7 @@ mod tests {
             debris: None,
             ignite_pct: 0,
             halo_spawn: None,
+            shatter: false,
         });
         let bomb_mod = t.modules.len() as u8;
         t.modules.push(ModuleProps {

@@ -91,6 +91,15 @@ pub enum RejectReason {
     BadTarget,
 }
 
+/// What cell rule a [`SimEvent::Stamp`] applied (terrain-flux-spec §2, §8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum StampKind {
+    Fill,
+    Erase,
+    Shatter,
+    Transmute,
+}
+
 /// A discrete happening, for particles, audio one-shots, camera, banners, the LLM event log and
 /// QA anomaly detectors (tech §2.6). Continuous activity goes to [`TickStats`] instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +188,15 @@ pub enum SimEvent {
         mat: MatId,
         at: Px,
         speed: u16,
+    },
+    /// A terrain stamp began (terrain-flux-spec §8). `to` is the far end of a corridor or
+    /// column, or equals `at` for a disc or ring; `size` is width or radius in px.
+    Stamp {
+        kind: StampKind,
+        at: Px,
+        to: Px,
+        size: u16,
+        mat: MatId,
     },
     MatchEnded {
         outcome: Outcome,

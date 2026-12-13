@@ -1,0 +1,198 @@
+//! TF-2 Agent, Proto & Headless Tactical Bot verification for `Act::CastStroke`, `OBS_VERSION = 4`,
+//! `PROTO_VERSION = 5`, and the `Geoclast` 4th starter book.
+
+use std::sync::Arc;
+
+use agent::BotKind::Tactical;
+use harness::play::{MatchSpec, SeatKind, run};
+use sim::{
+    Act, Level, MatchConfig, MatchInit, Needs, SeatInit, Sim, SimEvent, TeamId, TickInput,
+    TombstoneMask,
+};
+
+#[test]
+fn agent_obs_v4_paint_metadata_and_json_cast_stroke_controller() {
+    assert_eq!(proto::PROTO_VERSION, 5);
+    assert_eq!(agent::obs::OBS_VERSION, 4);
+
+    let set = content::load(&content::builtin::files()).expect("content loads");
+    let t = Arc::new(content::compile(&set).expect("content compiles"));
+    let geo = content::spellbooks(&set, &t)
+        .expect("spellbooks compile")
+        .into_iter()
+        .find(|b| b.name == "Geoclast")
+        .expect("Geoclast");
+
+    let mut lv = Level::flat(512, 288);
+    let bedrock = sim::MatId(
+        t.materials
+            .iter()
+            .position(|m| m.name == "Bedrock")
+            .unwrap() as u8,
+    );
+    for c in &mut lv.cells[287 * 512..] {
+        *c = bedrock;
+    }
+    lv.spawns = vec![(140, 240), (360, 240)];
+
+    let init = MatchInit {
+        seed: 56,
+        config: MatchConfig::duel(),
+        level: lv,
+        seats: vec![
+            SeatInit {
+                team: TeamId(0),
+                artificers: 1,
+                spellbook: geo.clone(),
+                tombstone: TombstoneMask::SOLID,
+            },
+            SeatInit {
+                team: TeamId(1),
+                artificers: 1,
+                spellbook: geo,
+                tombstone: TombstoneMask::SOLID,
+            },
+        ],
+    };
+    let info = agent::MatchInfo::from_init(&init);
+    let mut sim = Sim::new(t, &init).expect("duel init");
+    let mut ev = Vec::new();
+    while !matches!(sim.needs(), Needs::Input(_)) {
+        sim.tick(TickInput::default(), &mut ev);
+        ev.clear();
+    }
+    let seat = sim.turn().active_seat.unwrap();
+    let obs = agent::obs::observe(&sim, &info, seat, agent::Detail::Brief, &[]);
+    assert_eq!(obs.v, 4);
+    assert!(obs.spells[0].paint.is_some());
+    assert!(obs.spells[5].paint.is_some());
+    assert!(obs.spells[1].paint.is_none());
+    let p0 = obs.spells[0].paint.as_ref().unwrap();
+    assert_eq!(
+        (
+            p0.material.as_str(),
+            p0.reach_px,
+            p0.ink_px,
+            p0.brush_radius
+        ),
+        ("Stone", 180, 220, 6)
+    );
+    let p5 = obs.spells[5].paint.as_ref().unwrap();
+    assert_eq!(
+        (
+            p5.material.as_str(),
+            p5.reach_px,
+            p5.ink_px,
+            p5.brush_radius
+        ),
+        ("Metal", 380, 560, 16)
+    );
+
+    // Execute a JSON `cast_stroke` plan through `agent::Controller`.
+    let me = sim
+        .artificers()
+        .into_iter()
+        .find(|w| w.id == sim.turn().active_artificer.unwrap())
+        .unwrap();
+    let json = format!(
+        r#"{{"steps": [{{"cast_stroke": {{"slot": 1, "points": [[{}, {}], [{}, {}]], "retreat": "stay"}}}}]}}"#,
+        me.pos.x + 24,
+        me.pos.y + 6,
+        me.pos.x + 24,
+        me.pos.y - 24
+    );
+    let plan = agent::TurnPlan::from_json(&json).expect("valid cast_stroke JSON");
+    plan.check(&sim, &info, me.id).expect("plan checks cleanly");
+    let mut ctl = agent::Controller::new(seat);
+    ctl.set_plan(&sim, &plan);
+    let mut saw_cast_stroke = false;
+    for _ in 0..40 {
+        if let Needs::Input(s) = sim.needs()
+            && s == seat
+        {
+            let inp = ctl.input(&sim, &info);
+            if matches!(inp.act, Some(Act::CastStroke { slot: 0, .. })) {
+                saw_cast_stroke = true;
+            }
+            sim.tick(inp, &mut ev);
+            ctl.observe(&ev);
+            assert!(
+                !ev.iter()
+                    .any(|e| matches!(e, SimEvent::InputRejected { .. })),
+                "cast_stroke rejected: {ev:?}"
+            );
+            ev.clear();
+        } else {
+            sim.tick(TickInput::default(), &mut ev);
+            ev.clear();
+        }
+    }
+    assert!(saw_cast_stroke, "Controller must emit Act::CastStroke");
+    assert!(ctl.reports().iter().all(|r| r.ok));
+}
+
+#[test]
+fn tactical_geoclast_bots_use_paint_dome_world_brush_beam_and_quake() {
+    let mut slot_casts = [0u32; sim::SLOTS];
+    let mut total_matches = 0u32;
+
+    for (map, seed) in [
+        ("drowned_apothecary", 701u64),
+        ("drowned_apothecary", 702),
+        ("gallows_bridges", 703),
+        ("gallows_bridges", 704),
+        ("drowned_apothecary", 705),
+        ("gallows_bridges", 706),
+    ] {
+        let mut spec = MatchSpec::duel(map, seed, SeatKind::Bot(Tactical), SeatKind::Bot(Tactical));
+        spec.books = vec![Some("Geoclast".into()), Some("Geoclast".into())];
+        let r = run(&spec, |sim, ev, _| {
+            sim.check_actors().expect("INV-5/6/8");
+            for e in ev {
+                if let SimEvent::Cast { slot, .. } = *e {
+                    slot_casts[usize::from(slot)] += 1;
+                }
+            }
+            true
+        })
+        .unwrap_or_else(|e| panic!("{map} seed {seed}: {e}"));
+
+        assert!(r.outcome.is_some(), "{map} seed {seed}: match must finish");
+        assert!(r.replay_matches, "{map} seed {seed}: INV-1 replay");
+        for (i, s) in r.seats.iter().enumerate() {
+            assert_eq!(s.rejected_inputs, 0, "{map} seed {seed} seat {i}: {s:?}");
+            assert_eq!(s.failed_steps, 0, "{map} seed {seed} seat {i}: {s:?}");
+        }
+        total_matches += 1;
+    }
+
+    eprintln!(
+        "GEOCLAST_TACTICAL_SLOTS ({total_matches} matches): \
+         slot0(runic_painter)={}, slot1(bastion_dome)={}, slot2(avalanche_drop)={}, \
+         slot3(crumble_wave)={}, slot4(carving_lance)={}, \
+         slot5(world_brush)={}, slot6(obliteration_beam+tectonic_quake)={}",
+        slot_casts[0],
+        slot_casts[1],
+        slot_casts[2],
+        slot_casts[3],
+        slot_casts[4],
+        slot_casts[5],
+        slot_casts[6],
+    );
+    assert!(
+        slot_casts[0] > 0,
+        "Tactical Geoclast must cast runic_painter (slot 0)"
+    );
+    assert!(
+        slot_casts[1] > 0,
+        "Tactical Geoclast must cast bastion_dome (slot 1)"
+    );
+    assert!(
+        slot_casts[5] > 0,
+        "Tactical Geoclast must cast world_brush (slot 5)"
+    );
+    assert!(
+        slot_casts[6] > 0,
+        "Tactical Geoclast must cast obliteration_beam + tectonic_quake (slot 6)"
+    );
+}

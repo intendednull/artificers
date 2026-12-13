@@ -39,15 +39,20 @@ pub use config::{
 };
 pub use event::{
     DamageCause, DamageKind, InitError, Needs, Outcome, RejectReason, RestoreError, SfxClass,
-    SfxStat, SimEvent, TickStats, TurnPhase,
+    SfxStat, SimEvent, StampKind, TickStats, TurnPhase,
 };
 pub use fixed::{Angle, FX_ONE, Fx, Px};
 pub use init::{
     Level, MatchInit, ModuleRef, SLOTS, STANDARD_SLOTS, SeatInit, SpellRef, Spellbook,
     TombstoneMask, ULTIMATE_SLOTS, UtilityId,
 };
-pub use input::{Act, SandboxOp, TickInput, buttons};
-pub use sim::{CellViolation, DirtyRect, Sim, fixture, spell_blast_radius};
+pub use input::{
+    Act, MAX_LIVE_STROKES, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS, SandboxOp, Stroke,
+    TickInput, buttons,
+};
+pub use sim::{
+    CellViolation, DirtyRect, PlannedStroke, Sim, fixture, plan_stroke, spell_blast_radius,
+};
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost,
     SpellbookError, ULTIMATE_MAX_PTS, spell_cooldown, validate_spellbook,
@@ -64,7 +69,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 14;
+pub const SIM_VERSION: u32 = 15;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

@@ -35,6 +35,7 @@ fn tables() -> Arc<Tables> {
         debris: None,
         ignite_pct: 0,
         halo_spawn: None,
+        shatter: false,
     });
     t.modules.push(ModuleProps {
         id: "lobbed_bomb".into(),
