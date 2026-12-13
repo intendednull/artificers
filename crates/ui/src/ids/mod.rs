@@ -397,6 +397,55 @@ mod tests {
         const SPEC: &str = include_str!("../../../../docs/ui-and-audio-spec.md");
         /// Prose examples in UA §3.1, not real ids.
         const ALLOW: &[&str] = &["hud.badge.stain", "slot.forge.wand.0", "slot.craft.spell.0"];
+        /// Ids the UA spec already names for specified units that have not landed yet (Docs-Align
+        /// wrote them into Part III). The unit that builds a screen registers its ids and deletes
+        /// its entries here, so this list only ever shrinks.
+        const PLANNED: &[&str] = &[
+            // Prof-2 (profiles, cloud sync)
+            "btn.profile.export",
+            "btn.profile.open_data_folder",
+            "input.profile.display_name",
+            "list.profile.feats",
+            "modal.profile_delete_cloud",
+            "modal.profile_import",
+            "modal.profile_sign_out",
+            "modal.profile_sync_conflict",
+            "modal.profile_sync_link",
+            "panel.profile.sync_card",
+            "readout.profile.summary",
+            "select.profile.title",
+            "tab.settings.profile",
+            // Lives-1
+            "hud.artificer.<idx>.lives",
+            "select.lobby.lives",
+            "btn.hud.respawn.confirm",
+            // Live and WeGo
+            "select.lobby.play_style",
+            "btn.hud.plan.lock",
+            "btn.hud.plan.reset",
+            // Keys-1 (rebinding)
+            "btn.controls.bind.<action>.<0|1>",
+            "btn.controls.reset_defaults",
+            "err.controls.conflict",
+            // Native client (Nat-3/Nat-4)
+            "badge.lobby.native_online_note",
+            "btn.mismatch.open_releases",
+            "btn.pause.quit_desktop",
+            "btn.title.quit",
+            "err.join.p2p_browser_only",
+            "modal.version_mismatch",
+            "select.settings.window_mode",
+            "toggle.settings.mute_unfocused",
+            "toggle.settings.vsync",
+            // Replays and Inspect
+            "btn.inspect.save_book",
+            "btn.inspect.save_skin",
+            "panel.hud.inspect",
+            "panel.post.cast_log",
+            // Items (item painting) and lobby guidance
+            "btn.craft.paint_item",
+            "badge.lobby.guidance",
+        ];
         const ROLES: &[&str] = &[
             "screen", "modal", "btn", "badge", "input", "select", "err", "toast", "list", "tab",
             "slot", "filter", "card", "meter", "readout", "canvas", "tool", "slider", "toggle",
@@ -418,6 +467,9 @@ mod tests {
             checked += 1;
             let norm = normalize_pass_b(tok);
             let tok = norm.as_str();
+            if PLANNED.contains(&tok) {
+                continue;
+            }
             let ok = if let Some(at) = tok.find(".<") {
                 // Family pattern: `prefix.<slot>` or `prefix.<slot>.suffix`.
                 let prefix = &tok[..at];
