@@ -33,7 +33,7 @@
 //! | `perf` | `1`: on-screen perf readout (fps, frame CPU ms, max tick ms, wasm memory) | `0` |
 //! | `debug` | `gpu`: on-screen WebGL2 / render-pipeline diagnostics overlay with Copy button | off |
 //! | `show` | `out`, `world`, `light`: texture drawn by the final on-screen blit | `out` |
-//! | `blit` | `sprite`, `split`, `mesh`: how `WorldBlit` draws the world/post texture | `sprite` |
+//! | `blit` | `sprite`, `split`, `mesh`: how `WorldBlit` draws the world/post texture | `mesh` |
 //! | `probe` | `sprites`: bright top-left 1-instance vs 2-instance `Sprite` batch probe | off |
 //! | `dpr` | explicit backing-store scale factor (`0.5`–`4.0`; overrides phone 2× cap) | auto |
 
@@ -76,12 +76,12 @@ impl ShowStage {
 /// How `WorldBlit` draws the cell-resolution world/post texture to the screen (`?blit=`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BlitMode {
-    /// Default single `Sprite`.
-    #[default]
+    /// Single `Sprite` (the old default; black world on an Adreno 650 phone, P0 2026-12-12).
     Sprite,
     /// Two half-image `Sprite`s of the same texture at adjacent depth (one 2-instance batch).
     Split,
-    /// Textured `Mesh2d` quad with `ColorMaterial` (non-instanced mesh path).
+    /// Textured `Mesh2d` quad with `ColorMaterial` (non-instanced mesh path). Default since the P0 fix.
+    #[default]
     Mesh,
 }
 
@@ -206,7 +206,7 @@ impl Config {
             perf: false,
             debug_gpu: false,
             show: ShowStage::Out,
-            blit: BlitMode::Sprite,
+            blit: BlitMode::Mesh,
             probe_sprites: false,
             dpr: None,
             fx_override: false,
