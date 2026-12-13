@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+xxhash-rust.workspace = true
 sim.workspace = true
 serde.workspace = true
 # Canonical UGC forms: LevelBlob, skin, spellbook share codes (tech §3.6).

@@ -9,7 +9,7 @@ use crate::level::{
     LEVEL_FORMAT, LevelData, LevelMeta, LevelTheme, SuddenDeathDefault, WindProfile,
 };
 use crate::share::{deflate, to_postcard};
-use crate::skin::{PALETTE_LEN, Skin};
+use crate::skin::{CUSTOM_SLOTS, Skin};
 use crate::{builtin, compile, load, spellbooks};
 
 use super::codec::encode_inline_share;
@@ -33,11 +33,11 @@ fn valid_spellbook_bytes(tables: &Tables, name: &str) -> Vec<u8> {
 }
 
 fn valid_skin(epitaph: &str) -> Skin {
-    let mut palette = [[0u8; 3]; PALETTE_LEN];
-    for (i, c) in palette.iter_mut().enumerate() {
+    let mut custom = [[0u8; 3]; CUSTOM_SLOTS];
+    for (i, c) in custom.iter_mut().enumerate() {
         *c = [(i * 15) as u8, (i * 11) as u8, (i * 7) as u8];
     }
-    let mut s = Skin::blank(palette);
+    let mut s = Skin::with_custom(custom);
     s.robe.fill(1);
     s.hat.fill(2);
     s.tombstone.fill(3);
@@ -931,7 +931,7 @@ fn per_entry_skip_reasons_provenance_clearing_stamp_mismatch_and_clock_clamp() {
     let bad_rules_book_bytes = spellbook_item_bytes(&bad_rules_book);
 
     // An invalid transparent skin (fails `Skin::validate()`).
-    let blank_skin_bytes = Skin::blank([[0; 3]; PALETTE_LEN]).to_canonical().unwrap();
+    let blank_skin_bytes = Skin::blank().to_canonical().unwrap();
 
     let raw_profile = Profile {
         profile_id: [9; 16],
