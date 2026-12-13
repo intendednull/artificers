@@ -335,18 +335,52 @@ fn retreats_never_ring_out_their_own_artificer() {
                         r#"[{{"cast": {{"slot": 1, "aim_deg": 90, "power": 0.15, "retreat": "{p}"}}}}]"#
                     ))
                     .expect("parses");
-                    run_plan(&mut sim, &info, &plan);
+                    let seat = sim.turn().active_seat.expect("seat");
+                    plan.check(&sim, &info, me).expect("plan is legal");
+                    let mut ctl = Controller::new(seat);
+                    ctl.set_plan(&sim, &plan);
+                    let turn = sim.turn().turn;
+                    let mut ev = Vec::new();
+                    let mut retreat_x = None;
+                    let mut was_retreat = false;
+                    for _ in 0..10_000 {
+                        let phase = sim.turn().phase;
+                        if was_retreat && phase != TurnPhase::Retreat && retreat_x.is_none() {
+                            retreat_x = sim
+                                .artificers()
+                                .into_iter()
+                                .find(|w| w.id == me)
+                                .map(|w| w.pos.x);
+                        }
+                        was_retreat = phase == TurnPhase::Retreat;
+                        if sim.turn().turn != turn || phase == TurnPhase::TurnResolve {
+                            break;
+                        }
+                        ev.clear();
+                        let input = match sim.needs() {
+                            Needs::Input(s) if s == seat => ctl.input(&sim, &info),
+                            _ => TickInput::default(),
+                        };
+                        sim.tick(input, &mut ev);
+                        ctl.observe(&ev);
+                        assert!(
+                            !ev.iter()
+                                .any(|e| matches!(e, sim::SimEvent::InputRejected { .. })),
+                            "controller input rejected: {ev:?}"
+                        );
+                    }
                     let w = sim
                         .artificers()
                         .into_iter()
                         .find(|w| w.id == me)
                         .expect("me");
+                    let rx = retreat_x.unwrap_or(w.pos.x);
                     let (gw, _) = sim.size();
-                    // QA2 N1: a retreat is a short hop, not a trip across the map.
+                    // QA2 N1: the retreat phase itself is a short hop, not a trip across the map
+                    // (post-retreat Chaos chain blasts may still knock the artificer further).
                     assert!(
-                        (w.pos.x - x).abs() <= agent::control::RETREAT_MAX_PX + 8,
-                        "{map} seed {seed} {me:?} retreat {p}: x {x} -> {}",
-                        w.pos.x
+                        (rx - x).abs() <= agent::control::RETREAT_MAX_PX + 8,
+                        "{map} seed {seed} {me:?} retreat {p}: retreat x {x} -> {rx}"
                     );
                     assert!(
                         w.alive && w.pos.x >= 4 && w.pos.x < i32::from(gw) - 4,
@@ -629,7 +663,7 @@ fn danger_flags_hot_terrain_within_eight_px() {
 }
 
 /// QA3 R4: observation's `blast_radius` matches the real detonation radius from the sim
-/// (`heavy_mortar` + `lobbed_bomb` = 14, not the unscaled 11).
+/// (`heavy_mortar` + `lobbed_bomb` = 25, not the unscaled 17).
 #[test]
 fn spell_blast_radius_matches_sim_explosion_radius() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
@@ -649,10 +683,10 @@ fn spell_blast_radius_matches_sim_explosion_radius() {
     let mortar = obs.spells.iter().find(|w| w.slot == 5).expect("slot 5");
     assert_eq!(
         mortar.blast_radius,
-        Some(14),
-        "heavy_mortar + lobbed_bomb scales r11 * 135% -> r14"
+        Some(25),
+        "heavy_mortar + lobbed_bomb scales r17 * 150% -> r25"
     );
-    // Fire slot 5 (Brimstone Mortar) and confirm the sim emits Explosion { radius: 14 }.
+    // Fire slot 5 (Brimstone Mortar) and confirm the sim emits Explosion { radius: 25 }.
     let mut ctl = Controller::new(seat);
     let plan = TurnPlan::from_json(
         r#"[{"cast": {"slot": 5, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,

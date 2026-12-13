@@ -7,21 +7,21 @@
 [
   // --- A. Deliveries ---
   Module(id: "spark_bolt", kind: Delivery(Bolt), pts: 1,
-         stats: (damage: 12, speed: 9.0, gravity_pct: 20, wind_pct: 0)),          // "fast, low-gravity"
+         stats: (damage: 12, speed: 10.2, gravity_pct: 20, wind_pct: 0)),         // Juice-2: laser-crisp bolt (9.0 → 10.2)
   Module(id: "canister", kind: Delivery(Lob), pts: 1,
          stats: (damage: 0, speed: 5.5, gravity_pct: 100, wind_pct: 100)),        // inert carrier, no blast (tech N2)
   Module(id: "lobbed_bomb", kind: Delivery(Lob), pts: 3,
-         stats: (damage: 24, speed: 7.6, gravity_pct: 100, wind_pct: 100, blast: "bomb", bounces: 0)), // speed TUNE(neon): full-power lob spans ~300 px (P2b, was 5.5)
+         stats: (damage: 28, speed: 8.2, gravity_pct: 112, wind_pct: 100, blast: "bomb", bounces: 0)), // Juice-2: punchier & less floaty (~315 px flat span)
   Module(id: "flask", kind: Delivery(Flask), pts: 2,
          param: Material([Water, Oil, Acid, Slime, ArcaneFlux, HexOoze, Gunpowder, Brimstone]),
-         stats: (damage: 6, speed: 7.25, gravity_pct: 100, wind_pct: 100, cells: 115)), // C4: 90 → 115
+         stats: (damage: 8, speed: 7.8, gravity_pct: 110, wind_pct: 100, cells: 115)), // Juice-2: snappier arc (~295 px flat span)
   Module(id: "material_brush", kind: Delivery(Brush), pts: 2,
          param: Material([Wood, Ice, Crystal, Oil, Water, Gunpowder, Snow, ToxicGas]),
          stats: (damage: 4, speed: 4.0, gravity_pct: 40, wind_pct: 50, cells: 130)),  // C4: 110 → 130; 0.7 s stream: duration is code. TUNE(neon)
   Module(id: "lightning_arc", kind: Delivery(Arc), pts: 3,
          stats: (damage: 20, range: 140)),
   Module(id: "ricochet_saw", kind: Delivery(Saw), pts: 2,
-         stats: (damage: 22, speed: 7.0, gravity_pct: 30, wind_pct: 0, bounces: 3)),
+         stats: (damage: 28, speed: 8.0, gravity_pct: 28, wind_pct: 0, bounces: 3)),  // Juice-2: faster, deadlier sawblade
   Module(id: "tunnel_drill", kind: Delivery(Drill), pts: 1,
          stats: (damage: 8, range: 55)),                                          // 14 px tunnel width is code
   Module(id: "rune_mine", kind: Delivery(Mine), pts: 2,
@@ -37,8 +37,8 @@
          mods: [Copies(3), SpreadDeg(18), DamagePct(50), CellsPct(60)]),
   Module(id: "bouncy", kind: Modifier, pts: 1, mods: [Bounces(3)]),
   Module(id: "heavy_mortar", kind: Modifier, pts: 2,
-         mods: [GravityPct(125), CraterPct(135), ImpulsePct(135)]),             // GravityPct TUNE(neon) "steeper arc" (P2b: 150 -> 125, range)
-  Module(id: "knockback_surge", kind: Modifier, pts: 2, mods: [DamagePct(70), ImpulsePct(185)]),
+         mods: [GravityPct(125), CraterPct(150), ImpulsePct(175)]),             // Juice-2: CraterPct 135→150, ImpulsePct 135→175
+  Module(id: "knockback_surge", kind: Modifier, pts: 2, mods: [DamagePct(70), ImpulsePct(260)]), // Juice-2: ImpulsePct 185→260 mega-yeet
   Module(id: "material_trail", kind: Modifier, pts: 2,
          param: Material([Oil, Fire, Gunpowder, Water, Acid]), behaviours: [Trail]),
   Module(id: "cryo", kind: Modifier, pts: 2, behaviours: [Cryo]),
@@ -47,16 +47,43 @@
 
   // --- D. Apex Runes (ultimate_only, indices 20..=25; `artificer-spec.md` §3) ---
   Module(id: "cluster_nova", kind: Modifier, pts: 4, ultimate_only: true,
-         mods: [Copies(5), SpreadDeg(36), DamagePct(55), CellsPct(65)]),
+         mods: [Copies(5), SpreadDeg(36), DamagePct(75), CellsPct(85)]),        // Juice-2: screen-filling 5-way barrage
   Module(id: "cataclysm_charge", kind: Modifier, pts: 4, ultimate_only: true,
-         mods: [CraterPct(175), ImpulsePct(185), DamagePct(130)]),
+         mods: [CraterPct(200), ImpulsePct(260), DamagePct(150)]),              // Juice-2: 2x crater, 2.6x yeet, 1.5x dmg
   Module(id: "abyssal_homing", kind: Modifier, pts: 3, ultimate_only: true,
-         mods: [Bounces(5), DamagePct(115)], behaviours: [Homing(radius: 170)]),
+         mods: [Bounces(5), DamagePct(130)], behaviours: [Homing(radius: 190)]),
   Module(id: "brimstone_wake", kind: Modifier, pts: 3, ultimate_only: true,
          param: Material([Lava, Acid, Gunpowder, Oil, Fire]), behaviours: [Trail, Dig]),
   Module(id: "meteor_orb", kind: Delivery(Lob), pts: 4, ultimate_only: true,
-         stats: (damage: 30, speed: 7.0, gravity_pct: 110, wind_pct: 40, blast: "meteor", bounces: 0)),
+         stats: (damage: 40, speed: 7.5, gravity_pct: 115, wind_pct: 40, blast: "meteor", bounces: 0)), // Juice-2: apocalyptic meteor
   Module(id: "alchemical_deluge", kind: Delivery(Flask), pts: 4, ultimate_only: true,
          param: Material([Water, Oil, Acid, Lava, Brimstone, Gunpowder, ArcaneFlux, HexOoze]),
-         stats: (damage: 10, speed: 6.5, gravity_pct: 110, wind_pct: 80, cells: 240)),
+         stats: (damage: 16, speed: 7.8, gravity_pct: 120, wind_pct: 80, cells: 360)), // Juice-2: biblical 360-cell flood
+
+  // --- E. Tier 1 Noita Runes (indices 26..=31; `artificer-spec.md` §14.1) ---
+  Module(id: "short_fuse", kind: Trigger(Timer(ticks: 30)), pts: 1),
+  Module(id: "rail_lens", kind: Modifier, pts: 2,
+         mods: [GravityPct(10), DamagePct(120)]),
+  Module(id: "twin_fork", kind: Modifier, pts: 2,
+         mods: [Copies(2), SpreadDeg(44), DamagePct(75), CellsPct(75)]),
+  Module(id: "float_rune", kind: Modifier, pts: 1,
+         mods: [GravityPct(0), Bounces(2)]),
+  Module(id: "abyssal_drill", kind: Delivery(Drill), pts: 4, ultimate_only: true,
+         stats: (damage: 14, range: 150)),
+  Module(id: "starburst_ring", kind: Modifier, pts: 4, ultimate_only: true,
+         mods: [Copies(5), SpreadDeg(288), DamagePct(60), CellsPct(70)]),
+
+  // --- F. Tier 2 Noita Runes (indices 32..=37; `artificer-spec.md` §14.2) ---
+  Module(id: "on_bounce", kind: Trigger(OnBounce), pts: 2),
+  Module(id: "phase_step", kind: Modifier, pts: 2,
+         behaviours: [PhaseStep(distance: 48)]),
+  Module(id: "boomerang", kind: Modifier, pts: 2,
+         behaviours: [Boomerang]),
+  Module(id: "transmute_orb", kind: Delivery(Transmute), pts: 4, ultimate_only: true,
+         param: Material([Gunpowder, Oil, Acid, Lava, Water, Ice, Slime, HexOoze, Brimstone]),
+         stats: (damage: 8, speed: 7.0, gravity_pct: 90, wind_pct: 60, range: 20)),
+  Module(id: "vortex_core", kind: Modifier, pts: 4, ultimate_only: true,
+         behaviours: [Vortex(radius: 88, strength: 96)]),
+  Module(id: "shed_echo", kind: Modifier, pts: 4, ultimate_only: true,
+         behaviours: [ShedEcho]),
 ]
