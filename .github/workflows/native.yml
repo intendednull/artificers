@@ -14,14 +14,44 @@ env:
   RUNEBREAK_NO_AUDIO: '1'
 
 jobs:
+  license-audit:
+    name: License Audit & Rule 10 Hygiene
+    # ubuntu-24.04 ships jq 1.7.1 (needed by scripts/license-audit.sh SPDX parser; ubuntu-22.04 has jq 1.6).
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: |
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+
+      - name: Run full license audit & THIRD_PARTY_NOTICES.md drift check
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/license-audit.sh --check
+
   build:
     name: Build (${{ matrix.artifact_os }})
     runs-on: ${{ matrix.os }}
+    env:
+      # Override .cargo/config.toml's local Nix clang+mold settings on Ubuntu 22.04.
+      # Cargo merges target.<triple>.rustflags arrays across config layers (so an empty
+      # CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS still passes `-fuse-ld=mold`),
+      # whereas CARGO_ENCODED_RUSTFLAGS takes top precedence and replaces it completely,
+      # allowing `cc` to link with rustc's bundled `lld`.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+      CARGO_ENCODED_RUSTFLAGS: ''
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
+            # Ubuntu 22.04 keeps portable glibc 2.35 reach on Linux.
             os: ubuntu-22.04
             artifact_os: linux-x86_64
             archive_ext: tar.gz
@@ -32,7 +62,8 @@ jobs:
             archive_ext: zip
             bin_ext: '.exe'
           - target: aarch64-apple-darwin
-            os: macos-14
+            # macos-15 is GitHub Actions' standard Apple Silicon (arm64) runner (macos-14 retired 2026-11-02).
+            os: macos-15
             artifact_os: macos-arm64
             archive_ext: zip
             bin_ext: ''
@@ -44,7 +75,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -64,8 +95,12 @@ jobs:
 
       - name: Set up Rust toolchain from rust-toolchain.toml
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
+          set -euo pipefail
           rustup show active-toolchain
+          rustup target add "$TARGET"
           rustc --version
           cargo --version
 
@@ -77,14 +112,12 @@ jobs:
       - name: Determinism gate (golden replays & INV-2 hash trails)
         shell: bash
         env:
-          # Override .cargo/config.toml's local clang+mold setting on Ubuntu 22.04.
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ''
           TARGET: ${{ matrix.target }}
           ARTIFACT_OS: ${{ matrix.artifact_os }}
           BIN_EXT: ${{ matrix.bin_ext }}
         run: |
           set -euo pipefail
+          export LC_ALL=C
           cargo build --locked --profile dist -p harness --bin sp --target "$TARGET"
           sp="target/${TARGET}/dist/sp${BIN_EXT}"
           "$sp" version
@@ -105,8 +138,6 @@ jobs:
       - name: Verify net/wss (aws-lc-rs) builds on target
         shell: bash
         env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ''
           TARGET: ${{ matrix.target }}
         run: |
           cargo check --locked -p net --features wss --target "$TARGET"
@@ -114,8 +145,6 @@ jobs:
       - name: Build native client (dist profile)
         shell: bash
         env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: ''
           TARGET: ${{ matrix.target }}
         run: |
           cargo build --locked --profile dist -p client --target "$TARGET"
@@ -135,7 +164,7 @@ jobs:
             tag="dryrun-${GITHUB_SHA::7}"
           fi
           bin="target/${TARGET}/dist/client${BIN_EXT}"
-          bin_size=$(wc -c < "$bin")
+          bin_size=$(wc -c < "$bin" | tr -d ' ')
           echo "Binary size (${ARTIFACT_OS}): ${bin_size} bytes"
 
           stage="dist-stage/runebreak-${tag}-${ARTIFACT_OS}"
@@ -143,13 +172,20 @@ jobs:
           mkdir -p "$stage" dist-out
 
           cp LICENSE-MIT LICENSE-APACHE "$stage/"
-          bash scripts/third-party-notices.sh "$stage/THIRD-PARTY-NOTICES.txt"
+          bash scripts/third-party-notices.sh "$stage/THIRD_PARTY_NOTICES.md"
+
+          # Verify generated notices match the audited repository THIRD_PARTY_NOTICES.md (0 drift).
+          norm_ref=$(mktemp)
+          trap 'rm -f "$norm_ref"' EXIT
+          tr -d '\r' < THIRD_PARTY_NOTICES.md > "$norm_ref"
+          diff -u "$norm_ref" "$stage/THIRD_PARTY_NOTICES.md"
 
           archive="dist-out/runebreak-${tag}-${ARTIFACT_OS}.${ARCHIVE_EXT}"
           if [[ "$ARTIFACT_OS" == linux-* ]]; then
             cp "$bin" "$stage/runebreak"
             chmod +x "$stage/runebreak"
             tar -C dist-stage -czf "$archive" "runebreak-${tag}-${ARTIFACT_OS}"
+            tar -tzf "$archive"
           elif [[ "$ARTIFACT_OS" == windows-* ]]; then
             cp "$bin" "$stage/runebreak.exe"
             powershell -NoProfile -Command "Compress-Archive -Path '$stage' -DestinationPath '$archive' -Force"
@@ -182,11 +218,13 @@ jobs:
           </dict>
           </plist>
           EOF
+            plutil -lint "$app/Contents/Info.plist"
             codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
             ditto -c -k --sequesterRsrc --keepParent "$stage" "$archive"
           fi
 
-          archive_size=$(wc -c < "$archive")
+          archive_size=$(wc -c < "$archive" | tr -d ' ')
           echo "Archive size (${ARTIFACT_OS}): ${archive_size} bytes"
           {
             echo "### ${ARTIFACT_OS} (\`${TARGET}\`)"
@@ -195,7 +233,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-${{ matrix.artifact_os }}
           path: dist-out/*
@@ -203,11 +241,11 @@ jobs:
 
   verify-and-checksum:
     name: Verify INV-2 & Checksums
-    needs: build
-    runs-on: ubuntu-22.04
+    needs: [license-audit, build]
+    runs-on: ubuntu-24.04
     steps:
       - name: Download all build artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: build-*
           merge-multiple: true
@@ -241,7 +279,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle
           path: release-files/*
@@ -251,12 +289,12 @@ jobs:
     name: Publish GitHub Release
     needs: verify-and-checksum
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - name: Download release bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-bundle
           path: release-files
