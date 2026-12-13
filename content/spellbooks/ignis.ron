@@ -6,7 +6,7 @@ Spellbook(
   spells: [
     Spell(name: "Ember Dart",       slots: [Bound("material_trail", Fire), Plain("spark_bolt")]),                                         // 3 pt / 0 CD
     Spell(name: "Slag Bastion",     slots: [Bound("bastion_dome", Stone)]),                                                               // 3 pt / 0 CD
-    Spell(name: "Powder Meteor",    slots: [Bound("boulder_drop", Gunpowder), Plain("timed_fuse"), Plain("spark_bolt")]),                 // 5 pt / 1 CD
+    Spell(name: "Brimstone Boulder", slots: [Bound("boulder_drop", Brimstone), Plain("timed_fuse"), Plain("spark_bolt")]),                // 5 pt / 1 CD
     Spell(name: "Magma Lance",      slots: [Plain("knockback_surge"), Plain("carving_lance")]),                                           // 5 pt / 1 CD
     Spell(name: "Brimstone Mortar", slots: [Plain("heavy_mortar"), Plain("lobbed_bomb"), Plain("on_impact"), Bound("flask", Oil)]),       // 9 pt / 3 CD
   ],

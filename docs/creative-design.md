@@ -320,12 +320,14 @@ Unlocked exclusively in **Ultimate slots `6–7`** (`artificer-spec.md` §3):
 ### 3.4 Neon's Locked Terrain-Churn `5+2` Starter Spellbooks (`Ignis`, `Volta`, `Vial`, `Geoclast`)
 Every starter book mixes terrain creation, reshaping, destruction, and elemental chain reactions while strictly satisfying `artificer-spec.md` §2–§3 (`5` Standard `≤ 35` pts total, `≥ 1` at `0 CD`; `2` Ultimates `≤ 20` pts each, opening on `cd: 1` outside Sandbox):
 
+> **Starter Maintenance Habit:** After rune batches, review the 4 starter spellbooks (adopt a new rune only if it genuinely improves the build; "no change" is fine). Target well-rounded, big/OP, relatively easy-to-use spells (readable beats fiddly combos), verified with bot sanity matches and a Trial Lab check.
+
 #### 1. **Ignis** *(Pyro Artificer — Swift: **Gust Wave** · Standard `25/35` pts)*
 | Slot | Spell Name | Rune Chain | Pts → CD | Role |
 | :-: | :--- | :--- | :-: | :--- |
 | **1** | **Ember Dart** | `material_trail[Fire]`, `spark_bolt` | `3 → 0` | Spammable igniter dropping thick live-flame blobs across its flight arc. |
 | **2** | **Slag Bastion** | `bastion_dome[Stone]` | `3 → 0` | Instant protective Stone dome shell (`r=38`, `11 px` thick) for on-demand cover. |
-| **3** | **Powder Meteor** | `boulder_drop[Gunpowder]`, `timed_fuse`, `spark_bolt` | `5 → 1` | Drops a massive `r=24` Gunpowder boulder that self-ignites `1.5 s` later! |
+| **3** | **Brimstone Boulder** | `boulder_drop[Brimstone]`, `timed_fuse`, `spark_bolt` | `5 → 1` | Drops a massive `r=24` slow-burning Brimstone boulder that self-ignites `1.5 s` later into a raging inferno! |
 | **4** | **Magma Lance** | `knockback_surge`, `carving_lance` | `5 → 1` | Long ember-trailing bore carving straight through Stone with massive knockback. |
 | **5** | **Brimstone Mortar** | `heavy_mortar`, `lobbed_bomb`, `on_impact`, `flask[Oil]` | `9 → 3` *(starts `cd: 1`)* | Heavy `r=25` crater blast flooding the scorched pit with `220` cells of burning Oil. |
 | **U1** | **Hellfire Deluge** | `cataclysm_charge`, `meteor_orb`, `on_impact`, `alchemical_deluge[Lava]` | `14 → 4` | Colossal meteor impact flooding the crater with `640` cells of molten Lava! |

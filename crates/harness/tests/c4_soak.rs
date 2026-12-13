@@ -336,7 +336,7 @@ fn c4_100_match_bot_soak() {
         let sc = book_slot_casts[bi];
         let total_casts: u32 = sc.iter().sum();
         // Terrain-create slots per TF-Sim-v15 starter book:
-        // Ignis: S2(Slag Bastion), S3(Powder Meteor), U1(Lava Deluge), U2(Volcanic Monolith)
+        // Ignis: S2(Slag Bastion), S3(Brimstone Boulder), U1(Lava Deluge), U2(Volcanic Monolith)
         // Volta: S1(Cryo Bridge), S2(Storm Pillar), U1(Water Deluge)
         // Vial:  S1(Spore Dome), S3(Shroom Trampoline), U1(Acid Monsoon)
         // Geoclast: S1(Runic Painter), S2(Bastion Dome), S3(Avalanche Drop), U1(Worldforge Citadel)
@@ -348,7 +348,7 @@ fn c4_100_match_bot_soak() {
             _ => 0,
         };
         // Terrain-remove / carve / shatter / melt slots per TF-Sim-v15 starter book:
-        // Ignis: S3(Powder Meteor), S4(Magma Lance), S5(Brimstone Mortar), U1(Hellfire Deluge), U2(Volcanic Monolith)
+        // Ignis: S3(Brimstone Boulder), S4(Magma Lance), S5(Brimstone Mortar), U1(Hellfire Deluge), U2(Volcanic Monolith)
         // Volta: S4(Thunder Cleaver), U2(Stormbreaker Beam)
         // Vial:  S2(Acid Geyser), S5(Mole Acid), U1(Acid Monsoon), U2(Alchemical Singularity)
         // Geoclast: S4(Mole Shatter), S5(Forge Lance), U2(Tectonic Obliteration)

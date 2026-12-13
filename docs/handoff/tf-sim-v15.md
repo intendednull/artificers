@@ -27,8 +27,8 @@ All builds, tests, release benchmarks, 100-match soak, replay recording, and INV
 | Perf gate 1 (`--release`) | `cargo test --release -p content --test tf2_paint_and_geoclast tf2_perf_gate_sand_world_brush_l_map -- --nocapture` | **pass** — `cataclysm world_brush[Sand]` (`r=16`, `560 px` ink) on `1024×576` L map (`19,277` live sand cells, `140` ticks): **mean `2.109 ms`**, **p99 `3.069 ms`**, **max `3.347 ms`** (`< 6 ms` budget, incl. full-grid INV-4/5/6/8 checks every tick) |
 | Perf gate 2 (`--release`) | `cargo test --release -p content --test juice2_overdrive worst_case_64x64_gunpowder_block_tick_budget_under_cataclysm -- --nocapture` | **pass** — `64×64` Gunpowder cataclysm (`1,575` explosions, `max_queue = 1,380`, `99` ticks to drain): **mean `0.356 ms`**, **p95 `0.441 ms`**, **p99 `0.611 ms`**, **max `0.611 ms`** |
 | Perf gate 3 (`--release`) | `cargo run --release -p harness --bin sp -- bench --scene flood` | **pass** — `600` ticks (`Flood`, seed `1`): **mean `2.685 ms`**, **p50 `2.098 ms`**, **p95 `5.166 ms`**, **p99 `5.785 ms`**, **max `6.521 ms`** (`6.2×` real-time at mean) |
-| 100-match 4-book soak (`--release`) | `cargo test --release -p harness --test c4_soak -- --ignored --nocapture` | **100/100 passed** (`113.4 s` wall, `149,247` ticks, **0 panics, 0 softlocks, 0 INV-1/4/5/6/7/8 violations**) |
-| Golden replays | `cargo run -p harness --bin sp -- replay record-corpus tests/replays && cargo run -p harness --bin sp -- replay verify tests/replays/*.json` | **3/3 pass** (`SIM_VERSION = 15`, `PROTO_VERSION = 5`) |
+| 100-match 4-book soak (`--release`) | `cargo test --release -p harness --test c4_soak -- --ignored --nocapture` | **100/100 passed** (`133.0 s` wall, `156,210` ticks, **0 panics, 0 softlocks, 0 INV-1/4/5/6/7/8 violations**) |
+| Golden replays | `cargo run -p harness --bin sp -- replay record-corpus tests/replays && cargo run -p harness --bin sp -- replay verify tests/replays/*.json` | **3/3 pass** (`SIM_VERSION = 15`, `PROTO_VERSION = 5`; `75 / 54 / 100` samples) |
 | INV-2 (`native` vs `wasm32-wasip1`) | `sp hash-trail` (seeds 1/7/42), `sp replay trail` (3/3), `tf2_paint_and_geoclast::inv2_tf2_geoclast_multistroke_combo_hash_trail` | **100% bit-identical** across all seeds, all 3 replays, and all 10/10 Geoclast multi-stroke combo samples + mid-stroke INV-3 snapshot round-trip |
 
 ## Summary of Changes
@@ -51,30 +51,31 @@ All builds, tests, release benchmarks, 100-match soak, replay recording, and INV
   - **Blast halo note (`content/blasts.ron`):** `main`'s `Juice-2` (`8af3c94`) already upgraded `bomb` and `meteor` `halo_spawn` from `(Ember, 6)` to `(Ember, 3)` (`1-in-3`, denser than `(Ember, 4)`), so `(Ember, 3)` was preserved.
 
 ### 3. All 4 Terrain-Churn Default Starter Spellbooks (`content/spellbooks/*.ron`)
-- **`ignis.ron`** (`default: true`, Swift `gust_wave`): `Ember Dart`, `Slag Bastion`, `Powder Meteor`, `Magma Lance`, `Brimstone Mortar` + Ults `Hellfire Deluge`, `Volcanic Monolith`.
-- **`volta.ron`** (Swift `blink_step`): `Cryo Bridge`, `Storm Pillar`, `Gale Saw`, `Thunder Cleaver`, `Thunderhead` + Ults `Tempest Apocalypse`, `Stormbreaker Beam`.
-- **`vial.ron`** (Swift `cleanse_splash`): `Spore Dome`, `Acid Geyser`, `Shroom Trampoline`, `Volatile Gel`, `Mole Acid` + Ults `Acid Monsoon`, `Alchemical Singularity`.
-- **`geoclast.ron`** (Swift `vine_grapple`): `Runic Painter`, `Bastion Dome`, `Avalanche Drop`, `Mole Shatter`, `Forge Lance` + Ults `Worldforge Citadel`, `Tectonic Obliteration`.
+Per-book changelog (what changed and why):
+- **`Ignis`** (`default: true`, Swift `gust_wave`): Replaced older single-element lob/mine slots with `Slag Bastion` (`bastion_dome[Stone]`), `Brimstone Boulder` (`boulder_drop[Brimstone] + timed_fuse + spark_bolt` — swapped from `Gunpowder` after initial soak caught 26/26 Turn-1 Gunpowder boulder map-wipes while keeping `boulder_drop[Gunpowder]` unlocked for Spellcraft and `Volcanic Monolith` U2 as the Turn-1-locked Gunpowder mega-nuke), `Magma Lance` (`knockback_surge + carving_lance`), and `Volcanic Monolith` (`worldforge_monolith[Gunpowder]`) so Ignis builds, carves, and ignites massive terrain chains across every slot.
+- **`Volta`** (Swift `blink_step`): Replaced passive bolt/mine fillers with `Cryo Bridge` (`cryo + runic_bridge[Crystal]`), `Storm Pillar` (`earth_pillar[Ice]`), `Thunder Cleaver` (`fault_cleaver + on_impact + lightning_arc`), and `Stormbreaker Beam` (`obliteration_beam + cluster_nova + lightning_arc`) so Volta bridges, launches, cleaves, and floods arenas with conductive Storm terrain.
+- **`Vial`** (Swift `cleanse_splash`): Replaced low-churn filler with `Spore Dome` (`bastion_dome[BouncyShroom]`), `Acid Geyser` (`acid_geyser[Acid]`), `Shroom Trampoline` (`knockback_surge + boulder_drop[BouncyShroom]`), `Mole Acid` (`burrow_mole + lobbed_bomb + flask[Acid]`), and `Alchemical Singularity` (`singularity_collapse + alchemical_deluge[HexOoze]`) to pair elastic bounce-pad creation with corrosive tunneling and massive gas/ooze floods.
+- **`Geoclast`** (Swift `vine_grapple`): Upgraded S3 to `Avalanche Drop` (`heavy_mortar + boulder_drop[Sand]`, `r=36` cascading landslide) and switched Swift to `vine_grapple` alongside `Runic Painter`, `Bastion Dome`, `Mole Shatter`, `Forge Lance`, `Worldforge Citadel`, and `Tectonic Obliteration` for maximum vertical mobility and live terrain sculpting.
 
 ### 4. Design Pillars & Agent/Harness Updates
-- **`docs/creative-design.md`:** Added **Core Identity** (*"Runebreak is first and foremost a terrain-manipulation game, and its chain reactions emerge from that manipulation. Direct damage is secondary."*) and **"Generated Volume Is a BIG Dial"** to the standing Design Pillars, and updated §3.4 to all 4 Terrain-Churn 5+2 starter spellbooks.
+- **`docs/creative-design.md`:** Added **Core Identity** (*"Runebreak is first and foremost a terrain-manipulation game, and its chain reactions emerge from that manipulation. Direct damage is secondary."*), **"Generated Volume Is a BIG Dial"** to the standing Design Pillars, the operator's **Starter Maintenance Habit** beside §3.4, and updated §3.4 to all 4 Terrain-Churn 5+2 starter spellbooks (including `Brimstone Boulder`).
 - **`crates/agent/src/{action,bot}.rs`:** Aligned `StepJson::CastStroke` field `slot` (with `#[serde(alias = "wand")]`), threaded `max_slots` through `tactical_offensive_paint` and `tactical_paint_or_defense`, and added `tactical_drill_escape` so Tactical bots boxed inside an enemy `Bastion Dome` carve a safe exit/skylight with a ready `Drill` spell instead of pacing without casting.
 - **`crates/harness/tests/c4_soak.rs`:** Added per-book win-rate and terrain create/remove cast telemetry and assertions across all 4 starter books (`Ignis`, `Volta`, `Vial`, `Geoclast`).
 
 ## 100-Match 4-Book Bot Soak Telemetry (`--release`)
 
-- **Matches:** `100/100` passed (`113.4 s` wall, `149,247` ticks, **0 panics, 0 softlocks, 0 INV-1/4/5/6/7/8 violations**)
-- **Maps:** `drowned_apothecary` (50): wins `[37, 13]`, draws `0`, mean turns `3.46`; `gallows_bridges` (50): wins `[36, 14]`, draws `0`, mean turns `4.80`
-- **Turns & chaos:** min `1`, p50 `1`, mean `4.13`, max `31`; `24,592` total explosions (`86` multi-explosion turns, max `812` explosions in 1 turn, max single-turn blast dmg `572`), `55` full-HP one-turn KOs (`55` instant-kill kegs), `60` high chain-blast turns
+- **Matches:** `100/100` passed (`133.0 s` wall, `156,210` ticks, **0 panics, 0 softlocks, 0 INV-1/4/5/6/7/8 violations**)
+- **Maps:** `drowned_apothecary` (50): wins `[36, 14]`, draws `0`, mean turns `3.60`; `gallows_bridges` (50): wins `[35, 15]`, draws `0`, mean turns `5.02`
+- **Turns & chaos:** min `1`, p50 `2`, mean `4.31`, max `31`; `9,138` total explosions (`91` multi-explosion turns, max `285` explosions in 1 turn, max single-turn blast dmg `225`), `50` full-HP one-turn KOs (`50` instant-kill kegs), `61` high chain-blast turns
 
 | Book | Played | Wins | Win Rate | Draws | Total Casts | Terrain Create Casts | Terrain Remove Casts | Slot Cast Breakdown `[S1, S2, S3, S4, S5, U1, U2]` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Ignis** | 26 | 26 | 100.0% | 0 | 26 | 26 | 26 | `[0, 0, 26, 0, 0, 0, 0]` |
-| **Volta** | 60 | 22 | 36.7% | 0 | 121 | 21 | 51 | `[0, 12, 41, 20, 8, 9, 31]` |
-| **Vial** | 58 | 34 | 58.6% | 0 | 69 | 16 | 15 | `[8, 3, 7, 39, 7, 1, 4]` |
-| **Geoclast** | 56 | 18 | 32.1% | 0 | 142 | 55 | 87 | `[21, 10, 13, 36, 21, 11, 30]` |
+| **Ignis** | 26 | 24 | 92.3% | 0 | 33 | 29 | 32 | `[1, 0, 26, 2, 1, 2, 1]` |
+| **Volta** | 60 | 23 | 38.3% | 0 | 127 | 21 | 52 | `[0, 12, 46, 21, 8, 9, 31]` |
+| **Vial** | 58 | 35 | 60.3% | 0 | 71 | 17 | 15 | `[8, 3, 8, 40, 7, 1, 4]` |
+| **Geoclast** | 56 | 18 | 32.1% | 0 | 144 | 56 | 88 | `[21, 11, 13, 36, 22, 11, 30]` |
 
-> **Tuning note (Rule 12):** Every starter book actively uses both terrain-creating and terrain-removing spells. Under the `boulder_drop` `r = 24` overdrive, `Ignis` S3 (`Powder Meteor`: `boulder_drop[Gunpowder] + timed_fuse + spark_bolt`) drops an ~1,800-cell Gunpowder boulder that reliably produces 200–800 chain explosions and a Turn-1 KO (`26/26` wins in Tactical vs Easy). Per Rule 12 ("Wildly OP, chaotic party-game balance"), we kept Neon's locked `r = 24` verbatim without nerfing; if Neon ever wants `Ignis` bots/matches to show off S1/S2/S4/S5/Ults before Turn-1 KO, `Powder Meteor` is the obvious single dial to inspect.
+> **Soak result:** Swapping `Ignis` S3 from `Gunpowder` (`Powder Meteor`) to `Brimstone` (`Brimstone Boulder`) eliminated the 100% Turn-1 single-slot wipe: median match length rose from `1` to `2` turns, max single-turn explosions dropped from `812` to `285`, `Ignis` now casts 6 distinct slots (`S1, S3, S4, S5, U1, U2`) including both Ultimates, and all 4 books actively exercise both terrain creation and terrain removal with zero crashes or softlocks.
 
 ## INV-2 Cross-Target Hashes (`rustc 1.97.1 (8bab26f4f 2026-07-14)`)
 
@@ -85,9 +86,9 @@ All native vs `wasm32-wasip1` (`wasmtime`) trails are **100% bit-identical**:
   - `seed 7`: `1200 478ed4a140e03142` (20/20 samples)
   - `seed 42`: `1200 c01f7d89e7f92f8d` (20/20 samples)
 - Re-recorded golden corpus (`SIM_VERSION = 15`, `PROTO_VERSION = 5`):
-  - `tests/replays/ignis_v_volta_apothecary.json`: `4500 99d1c996e3b2f3bb` (75/75 samples)
-  - `tests/replays/vial_v_ignis_gallows.json`: `1920 61db69b270be6789` (32/32 samples)
-  - `tests/replays/volta_v_vial_v_ignis_apothecary.json`: `6000 644142afbe441908` (100/100 samples)
+  - `tests/replays/ignis_v_volta_apothecary.json`: `4500 ccafd14325e132f0` (75/75 samples)
+  - `tests/replays/vial_v_ignis_gallows.json`: `3240 4e1ed84e6e363ab7` (54/54 samples)
+  - `tests/replays/volta_v_vial_v_ignis_apothecary.json`: `6000 c11cb762f08b1b70` (100/100 samples)
 - `tf2_paint_and_geoclast::inv2_tf2_geoclast_multistroke_combo_hash_trail` (10/10 samples + mid-stroke INV-3 snapshot round-trip):
   - `tick=30`: `3166f94e3aae95cf`
   - `tick=60`: `1ebd6a73752a19ba`
