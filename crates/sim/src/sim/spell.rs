@@ -51,17 +51,17 @@ const WIND_ACCEL: i32 = 8;
 /// Fallback launch speeds when a module's `speed` is 0, Fx/tick.
 const BOLT_SPEED: Fx = 9 * 256;
 const LOB_SPEED: Fx = 6 * 256;
-/// Direct-hit knockback for projectiles without a blast, Fx/tick.
-const HIT_IMPULSE: Fx = 256;
-/// Lightning Arc knockback, Fx/tick ("high shock knockback"); Wet targets take 3/2.
-const ARC_IMPULSE: Fx = 3 * 256;
+/// Direct-hit knockback for projectiles without a blast, Fx/tick (Juice-2: 1.0 → 3.0 px/tick).
+const HIT_IMPULSE: Fx = 3 * 256;
+/// Lightning Arc knockback, Fx/tick ("high shock knockback"; Juice-2: 3.0 → 6.0 [2x]); Wet 3/2.
+const ARC_IMPULSE: Fx = 6 * 256;
 /// Wet chaining: an arc that hits a Wet artificer jumps to the nearest other artificer this close.
 const ARC_CHAIN_PX: i32 = 60;
 const ARC_CHAIN_HOPS: usize = 2;
-/// Homing Drift steering, Fx/tick² ("gently curves").
-const HOMING_ACCEL: Fx = 40;
-/// Cells a spark bolt may set alight in flight, and around its impact.
-const SPARKS: u8 = 3;
+/// Homing Drift steering, Fx/tick² ("gently curves"; Juice-2: 40 → 64 for snappier projectiles).
+const HOMING_ACCEL: Fx = 64;
+/// Cells a spark bolt may set alight in flight, and around its impact (Juice-2: 3 → 6).
+const SPARKS: u8 = 6;
 /// Material Trail: cells per tick and per body.
 const TRAIL_PER_TICK: usize = 4;
 const TRAIL_MAX: u16 = 160;
@@ -80,8 +80,8 @@ const DRILL_POWER: u8 = 120;
 const MINE_ARM_TICKS: u16 = 60;
 /// Cryo freezes and chills within this radius, or the blast's crater if larger.
 const CRYO_RADIUS: u16 = 10;
-/// Flask and brush cells spread at most this far from their point (Chebyshev rings).
-const RELEASE_RADIUS: i32 = 16;
+/// Flask and brush cells spread at most this far from their point (Chebyshev rings; Juice-2: 16 → 22 for 360-cell deluges).
+const RELEASE_RADIUS: i32 = 22;
 /// OnBounce fires the payload on at most this many bounces per body (`artificer-spec.md` §14.2).
 const ON_BOUNCE_MAX: u8 = 3;
 /// Maximum PhaseStep shift distance in px (caps stacked PhaseStep modifiers).
@@ -1214,16 +1214,18 @@ impl Sim {
             out,
         );
         if b.node.blast.is_none() {
-            let imp = i64::from(HIT_IMPULSE) * i64::from(b.node.impulse_pct) / 100;
+            let imp = (i64::from(HIT_IMPULSE).saturating_mul(i64::from(b.node.impulse_pct)) / 100)
+                .min(i64::from(MAX_SPEED) * 4);
             let (ux, uy) = normalise((b.vx, b.vy));
             let dvx = imp * i64::from(ux) / i64::from(Q14);
-            let dvy = imp * i64::from(uy) / i64::from(Q14);
+            let dvy = imp * i64::from(uy) / i64::from(Q14) - imp / 3;
             w.vx = clamp_speed(
                 (i64::from(w.vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
             );
             w.vy = clamp_speed(
                 (i64::from(w.vy) + dvy).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
             );
+            w.grounded = false;
         }
         if b.node.kind == DeliveryKind::Bolt && !b.node.cryo {
             status::ignite(&t, &mut w, out);
@@ -1800,12 +1802,14 @@ impl Sim {
             );
             let c = w.centre();
             let (ux, uy) = normalise((c.x - from.0, c.y - from.1));
-            let mut imp = i64::from(ARC_IMPULSE) * i64::from(node.impulse_pct) / 100;
+            let mut imp = (i64::from(ARC_IMPULSE).saturating_mul(i64::from(node.impulse_pct))
+                / 100)
+                .min(i64::from(MAX_SPEED) * 4);
             if wet {
-                imp = imp * 3 / 2;
+                imp = (imp * 3 / 2).min(i64::from(MAX_SPEED) * 4);
             }
             let dvx = imp * i64::from(ux) / i64::from(Q14);
-            let dvy = imp * i64::from(uy) / i64::from(Q14) - imp / 3;
+            let dvy = imp * i64::from(uy) / i64::from(Q14) - imp / 2;
             w.vx = clamp_speed(
                 (i64::from(w.vx) + dvx).clamp(i64::from(-MAX_SPEED), i64::from(MAX_SPEED)) as i32,
             );

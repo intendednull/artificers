@@ -3,16 +3,16 @@
 // module's `damage` is the direct hit on top).
 // impulse: knockback px/tick at centre. debris: powder left on crater rims.
 [
-  // CD §3.3 Lobbed Bomb (C4: radius 9 → 11, impulse 4.0 → 4.8, halo ignite + Embers). TUNE(neon)
-  Blast(name: "bomb", radius: 11, power: 120, damage: 12, impulse: 4.8, debris: Sand, ignite_pct: 60, halo_spawn: (Ember, 6)),
-  // Rune Mine detonation (22 px trigger radius is the module's `range`). TUNE(neon)
-  Blast(name: "mine", radius: 8, power: 100, damage: 10, impulse: 4.0, ignite_pct: 60, halo_spawn: (Ember, 6)),
-  // One gunpowder cell; chains carve the trench (C4: r 4→6, pow 60→80, dmg 6→8, imp 2.0→2.8). TUNE(neon)
-  Blast(name: "gunpowder_cell", radius: 6, power: 80, damage: 8, impulse: 2.8, ignite_pct: 60, halo_spawn: (Ember, 6)),
-  // Fuel-air flash across a connected cloud (C4: r 4→7, pow 20→45, dmg 10→14, imp 2.5→4.0). TUNE(neon)
-  Blast(name: "gas_flash", radius: 7, power: 45, damage: 14, impulse: 4.0, ignite_pct: 60, halo_spawn: (Ember, 6)),
-  // Slime + Flux/Electricity "violet detonation (high knockback + crater)". TUNE(neon)
-  Blast(name: "slime_flux", radius: 8, power: 90, damage: 14, impulse: 6.0),
-  // Ultimate Meteor Orb impact blast (`artificer-spec.md` §3).
-  Blast(name: "meteor", radius: 15, power: 95, damage: 28, impulse: 6.0),
+  // CD §3.3 Lobbed Bomb (Juice-2: r 11→17 [1.55x], pow 125 breaks Stone, dmg 18, imp 4.8→9.5 [1.98x]). TUNE(neon)
+  Blast(name: "bomb", radius: 17, power: 125, damage: 18, impulse: 9.5, debris: Sand, ignite_pct: 85, halo_spawn: (Ember, 3)),
+  // Rune Mine detonation (Juice-2: r 8→13 [1.63x], pow 100 spares Stone/Metal, dmg 16, imp 4.0→8.0 [2.0x]). TUNE(neon)
+  Blast(name: "mine", radius: 13, power: 100, damage: 16, impulse: 8.0, ignite_pct: 80, halo_spawn: (Ember, 3)),
+  // One gunpowder cell; chains tear open soft terrain (Juice-2: r 6→10 [1.67x], pow 85 spares Stone, dmg 12, imp 2.8→5.5 [1.96x]). TUNE(neon)
+  Blast(name: "gunpowder_cell", radius: 10, power: 85, damage: 12, impulse: 5.5, ignite_pct: 85, halo_spawn: (Ember, 3)),
+  // Fuel-air flash across a connected cloud (Juice-2: r 7→12 [1.71x], pow 50 shatters brittle, dmg 20, imp 4.0→8.0 [2.0x]). TUNE(neon)
+  Blast(name: "gas_flash", radius: 12, power: 50, damage: 20, impulse: 8.0, ignite_pct: 90, halo_spawn: (Ember, 3)),
+  // Slime + Flux/Electricity "violet detonation (high knockback + crater)" (Juice-2: r 8→13 [1.63x], pow 95 spares Stone, imp 6.0→11.5 [1.92x]). TUNE(neon)
+  Blast(name: "slime_flux", radius: 13, power: 95, damage: 20, impulse: 11.5, ignite_pct: 45, halo_spawn: (Ember, 4)),
+  // Ultimate Meteor Orb impact blast — screen-defining! (Juice-2: r 15→28 [1.87x], pow 210 breaks Stone+Metal, dmg 38, imp 6.0→12.0 [2.0x]). TUNE(neon)
+  Blast(name: "meteor", radius: 28, power: 210, damage: 38, impulse: 12.0, debris: Sand, ignite_pct: 95, halo_spawn: (Ember, 3)),
 ]

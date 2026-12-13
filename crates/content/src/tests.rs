@@ -289,7 +289,7 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
         .expect("meteor blast row");
     assert_eq!(
         (meteor.radius, meteor.power, meteor.damage, meteor.impulse),
-        (15, 95, 28, 6 * sim::FX_ONE)
+        (28, 210, 38, 12 * sim::FX_ONE)
     );
 }
 

@@ -64,7 +64,8 @@ fn tick(sim: &mut Sim, input: TickInput, all: &mut Vec<SimEvent>) {
 #[test]
 fn ignis_mortar_kills_and_wins() {
     let t = tables();
-    let mut sim = duel(&t, level(&t, vec![(100, 286), (130, 286)]), 20);
+    // Spawns 45 px apart so the caster clears Brimstone Mortar's Juice-2 blast radius (25 px + 12 px reach).
+    let mut sim = duel(&t, level(&t, vec![(100, 286), (145, 286)]), 20);
     let mut ev = Vec::new();
     while sim.turn().phase != TurnPhase::Action {
         tick(&mut sim, TickInput::default(), &mut ev);
