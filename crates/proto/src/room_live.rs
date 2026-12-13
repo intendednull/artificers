@@ -11,10 +11,10 @@ use sim::{MatchMode, SeatId, SeatStart, TeamId, TickInput};
 
 use crate::room::{Conn, Out, Phase, RoomCore, Seat, empty_spellbook, err, new_seat, send_blob};
 use crate::{
-    BUNDLE_TICKS, BlobHash, ConnId, Ctl, ErrorCode, Frames, LIVE_HASH_INTERVAL_TICKS, LevelAck,
-    LiveHash, LogEntry, MAX_SEAT_QUEUE_TICKS, MAX_SEATS, MAX_SNAPSHOT_COMPRESSED_BYTES,
-    MAX_SNAPSHOT_REJECTS_PER_CONN, MatchStart, REPEAT_HOLD_TICKS, Role, SNAPSHOT_CHUNK_BYTES,
-    SeatKind, SeatToken, Seq, ServerMsg,
+    BUNDLE_TICKS, BlobHash, ConnId, Ctl, ErrorCode, Frames, LIVE_HASH_INTERVAL_TICKS,
+    LIVE_REPLAY_PAGE_ENTRIES, LevelAck, LiveHash, LogEntry, MAX_SEAT_QUEUE_TICKS, MAX_SEATS,
+    MAX_SNAPSHOT_COMPRESSED_BYTES, MAX_SNAPSHOT_REJECTS_PER_CONN, MAX_SPECTATORS, MatchStart,
+    REPEAT_HOLD_TICKS, Role, SNAPSHOT_CHUNK_BYTES, SeatKind, SeatToken, Seq, ServerMsg, Spellbook,
 };
 
 /// Maximum bundles emitted in a single `RoomCore::tick(now)` call (bounds work on OS stalls:
@@ -22,11 +22,18 @@ use crate::{
 const MAX_BUNDLES_PER_TICK: usize = 60;
 /// Number of recent 120-tick hash buckets kept for quorum and late-dissenter checking.
 const LIVE_HASH_BUCKETS_KEPT: usize = 8;
-/// Maximum `Ctl` entries carried by one `LogEntry::Bundle` (bounds bundle frame size).
-const MAX_CTL_PER_BUNDLE: usize = MAX_SEATS as usize * 2;
+/// Maximum `Ctl::SeatJoined` entries carried by one `LogEntry::Bundle` (`SeatLeft` is never
+/// dropped, keeping worst-case bundle frames well below `MAX_MSG`).
+const MAX_JOINS_PER_BUNDLE: usize = MAX_SEATS as usize;
+/// Upper bound on `pending_ctl` length accepted in a drain handoff (max 6 joins + 12 leaves).
+const MAX_PENDING_CTL_HANDOFF: usize = MAX_SEATS as usize * 3;
+/// Hard cap on simultaneous connections in any Live / Open-Session room.
+const MAX_ROOM_CONNS: usize = MAX_SEATS as usize + MAX_SPECTATORS as usize;
+/// Wakeup cadence (ms) while any connection has paged live-log catch-up pending.
+const LIVE_REPLAY_WAKE_MS: u64 = 10;
 /// How long a completed snapshot record is kept so a post-assembly `SnapshotReject` can fail over.
 const COMPLETED_SNAPSHOT_KEEP_MS: u64 = 10_000;
-/// Maximum spellbook name bytes accepted in `EnterSeat`.
+/// Maximum spellbook name bytes accepted in `EnterSeat` and lobby `SetSpellbook`.
 const MAX_ENTER_BOOK_NAME_BYTES: usize = 64;
 
 /// Per-seat input queue in Live / Open-Session mode (`live-and-wego-spec.md` §2.1).
@@ -117,6 +124,9 @@ pub(crate) struct ActiveSnapshot {
     pub tail_from_seq: Seq,
     pub recipients: Vec<ConnId>,
     pub failed_donors: Vec<ConnId>,
+    /// `true` when this transfer was triggered by a joiner's `SnapshotReject` (exhausting donors
+    /// then closes the joiner instead of restarting the epoch, `hub-spec.md` §5.2).
+    pub from_reject: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +171,9 @@ pub(crate) struct LivePlay {
     pub last_snapshot_req_ms: Option<u64>,
     /// Timestamp of the last epoch restart (`EPOCH_RESTART_COOLDOWN_MS = 10 s`).
     pub last_epoch_restart_ms: Option<u64>,
+    /// Set when an open-session hash split occurs inside the 10 s restart cooldown so the epoch
+    /// restarts automatically once the cooldown elapses (`hub-spec.md` §5.2).
+    pub pending_split_restart: bool,
     /// Current epoch's initial `MatchStart` template (used when restarting epochs).
     pub epoch_seed: u64,
 }
@@ -206,6 +219,7 @@ impl LivePlay {
             waiting_snapshot: Vec::new(),
             last_snapshot_req_ms: None,
             last_epoch_restart_ms: None,
+            pending_split_restart: false,
             epoch_seed,
         }
     }
@@ -227,7 +241,7 @@ impl LivePlay {
 
     pub(crate) fn from_handoff(h: HandoffLive, now: u64, ring_ticks: u32) -> Option<LivePlay> {
         if h.queues.len() != usize::from(MAX_SEATS)
-            || h.pending_ctl.len() > MAX_CTL_PER_BUNDLE
+            || h.pending_ctl.len() > MAX_PENDING_CTL_HANDOFF
             || h.canon_hashes.len() > LIVE_HASH_BUCKETS_KEPT
         {
             return None;
@@ -262,6 +276,7 @@ impl LivePlay {
             waiting_snapshot: Vec::new(),
             last_snapshot_req_ms: None,
             last_epoch_restart_ms: None,
+            pending_split_restart: false,
             epoch_seed: h.epoch_seed,
         })
     }
@@ -336,7 +351,7 @@ impl RoomCore {
             room.seats.push(Seat {
                 s: ls,
                 token: None,
-                gone_since: None,
+                gone_since: Some(now),
                 out: false,
             });
         }
@@ -381,7 +396,12 @@ impl RoomCore {
         let target_ms = l
             .start_ms
             .saturating_add((target_ticks.saturating_mul(1000)).div_ceil(60));
-        Some(target_ms.saturating_sub(now))
+        let bundle_wake = target_ms.saturating_sub(now);
+        if self.conns.iter().any(|c| c.replay_next_seq.is_some()) {
+            Some(bundle_wake.min(LIVE_REPLAY_WAKE_MS))
+        } else {
+            Some(bundle_wake)
+        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -525,8 +545,12 @@ impl RoomCore {
             refilled: now,
             limited: false,
             syncing_snapshot: false,
+            replay_next_seq: None,
             hidden_since: None,
             snapshot_rejects: 0,
+            ejected: false,
+            bad_donor: false,
+            rejected_donors: Vec::new(),
         };
 
         match role {
@@ -536,7 +560,7 @@ impl RoomCore {
                     .iter()
                     .filter(|c| c.role == Role::Spectator)
                     .count();
-                if spectators >= usize::from(crate::MAX_SPECTATORS) {
+                if spectators >= usize::from(MAX_SPECTATORS) || self.conns.len() >= MAX_ROOM_CONNS {
                     return refuse(out, ErrorCode::RoomFull);
                 }
             }
@@ -544,12 +568,23 @@ impl RoomCore {
                 if let Some(tok) = token {
                     let known = self.seats.iter().any(|s| s.token.as_ref() == Some(&tok));
                     if known {
-                        let old: Vec<ConnId> = self
-                            .seats
+                        // Close ALL existing connections holding this token (even if their seat
+                        // already left in Live Trial) before admitting the new connection.
+                        let mut old: Vec<ConnId> = self
+                            .conns
                             .iter()
-                            .filter(|s| s.token.as_ref() == Some(&tok))
-                            .filter_map(|s| s.s.owner)
+                            .filter(|c| c.id != from && c.token.as_ref() == Some(&tok))
+                            .map(|c| c.id)
                             .collect();
+                        for s in &self.seats {
+                            if s.token.as_ref() == Some(&tok)
+                                && let Some(owner) = s.s.owner
+                                && owner != from
+                                && !old.contains(&owner)
+                            {
+                                old.push(owner);
+                            }
+                        }
                         for s in &mut self.seats {
                             if s.token.as_ref() == Some(&tok) && !s.out {
                                 s.s.owner = Some(from);
@@ -557,19 +592,19 @@ impl RoomCore {
                             }
                         }
                         for id in old {
-                            if id != from
-                                && let Some(i) = self.conn_index(id)
-                            {
+                            if let Some(i) = self.conn_index(id) {
                                 self.conns.remove(i);
+                                self.cleanup_conn_snapshot_state(now, id, out);
                                 out.push(Out::Close(id));
                             }
+                        }
+                        if self.conns.len() >= MAX_ROOM_CONNS {
+                            return refuse(out, ErrorCode::RoomFull);
                         }
                         conn.token = Some(tok);
                     } else if open_session {
                         // Unknown/old token in an open session joins freshly as unseated player.
-                        if self.conns.len()
-                            >= usize::from(MAX_SEATS) + usize::from(crate::MAX_SPECTATORS)
-                        {
+                        if self.conns.len() >= MAX_ROOM_CONNS {
                             return refuse(out, ErrorCode::RoomFull);
                         }
                         conn.token = Some(SeatToken(fresh));
@@ -579,9 +614,7 @@ impl RoomCore {
                 } else if open_session {
                     // Open-session joiners start unseated (spectating until caught up), then
                     // request a seat with `ClientMsg::EnterSeat` (`hub-spec.md` §5.2).
-                    if self.conns.len()
-                        >= usize::from(MAX_SEATS) + usize::from(crate::MAX_SPECTATORS)
-                    {
+                    if self.conns.len() >= MAX_ROOM_CONNS {
                         return refuse(out, ErrorCode::RoomFull);
                     }
                     conn.token = Some(SeatToken(fresh));
@@ -606,6 +639,7 @@ impl RoomCore {
 
         self.cfg.sim_id.get_or_insert(sim_id);
         conn.syncing_snapshot = needs_snapshot;
+        conn.replay_next_seq = (!needs_snapshot && want_from < next_seq).then_some(want_from);
         let pos = self.conns.partition_point(|c| c.id < from);
         self.conns.insert(pos, conn);
         self.fix_admin();
@@ -623,34 +657,86 @@ impl RoomCore {
                 log_from,
             },
         ));
+        let mut blob_frames = 0usize;
         if resume_seq.is_none() || needs_snapshot {
+            let before = out.len();
             for (hash, bytes) in &self.blobs {
                 send_blob(out, from, *hash, bytes);
             }
+            blob_frames = out.len().saturating_sub(before);
         }
         if needs_snapshot {
-            self.enqueue_snapshot_joiner(now, from, Vec::new(), out);
-        } else if let Phase::Live(l) = &self.phase {
-            for item in &l.ring {
-                if item.seq >= want_from {
-                    out.push(Out::Send(
-                        from,
-                        ServerMsg::Log {
-                            seq: item.seq,
-                            entry: item.entry.clone(),
-                        },
-                    ));
-                }
-            }
+            self.enqueue_snapshot_joiner(now, from, Vec::new(), false, out);
+        } else if want_from < next_seq {
+            // Page the initial catch-up burst so Hello never overflows the relay's 256-frame
+            // per-socket queue. Remaining entries stream in `tick_live`.
+            let init_budget = LIVE_REPLAY_PAGE_ENTRIES.saturating_sub(blob_frames).max(1);
+            self.pump_replay_for_conn(now, from, init_budget, out);
         }
         self.broadcast_lobby_except(from, out);
+    }
+
+    /// Emits up to `budget` queued live-log replay entries for `conn` in strict `Seq` order.
+    /// If the ring evicted `conn`'s cursor while it was catching up, transitions `conn` cleanly
+    /// onto the Donor Snapshot Join path.
+    fn pump_replay_for_conn(&mut self, now: u64, conn: ConnId, budget: usize, out: &mut Vec<Out>) {
+        if budget == 0 {
+            return;
+        }
+        let Some(ci) = self.conn_index(conn) else {
+            return;
+        };
+        let Some(cursor) = self.conns[ci].replay_next_seq else {
+            return;
+        };
+        let (items, new_cursor, evicted) = match &self.phase {
+            Phase::Live(l) => {
+                if cursor >= l.next_seq {
+                    (Vec::new(), None, false)
+                } else if l.ring_first_seq().is_none_or(|first| cursor < first) {
+                    (Vec::new(), None, true)
+                } else {
+                    let mut batch = Vec::with_capacity(budget.min(l.ring.len()));
+                    let mut next = cursor;
+                    for item in &l.ring {
+                        if item.seq < next {
+                            continue;
+                        }
+                        if batch.len() >= budget {
+                            break;
+                        }
+                        batch.push((item.seq, item.entry.clone()));
+                        next = item.seq.saturating_add(1);
+                    }
+                    let remaining = (next < l.next_seq).then_some(next);
+                    (batch, remaining, false)
+                }
+            }
+            _ => return,
+        };
+        if evicted {
+            self.conns[ci].replay_next_seq = None;
+            self.conns[ci].syncing_snapshot = true;
+            self.enqueue_snapshot_joiner(now, conn, Vec::new(), false, out);
+            return;
+        }
+        self.conns[ci].replay_next_seq = new_cursor;
+        for (seq, entry) in items {
+            out.push(Out::Send(conn, ServerMsg::Log { seq, entry }));
+        }
     }
 
     // -----------------------------------------------------------------------------------------
     // Live tick: 60 Hz clock, BUNDLE_TICKS=2 bundler, hidden-tab 30s leave, donor timeouts
 
-    pub(crate) fn tick_live(&mut self, now: u64, out: &mut Vec<Out>) {
-        // 1. Open-session 30 s hidden-tab seat leave (`hub-spec.md` §5.3).
+    pub(crate) fn tick_live(
+        &mut self,
+        now: u64,
+        replay_budget: &mut impl FnMut(ConnId) -> usize,
+        out: &mut Vec<Out>,
+    ) {
+        // 1. Seat departures: hidden-tab leave (open session) and away-grace leave (both Live
+        //    Trial and unowned open-session seats from drain handoff or `new_open_session`).
         if self.is_open_session() {
             let hidden_limit = self.cfg.hidden_tab_leave_ms;
             let hidden_conns: Vec<ConnId> = self
@@ -668,8 +754,26 @@ impl RoomCore {
                     self.leave_open_seat(now, s, out);
                 }
             }
+            // Enforce away-grace for unowned open-session seats (e.g., after a drain handoff or
+            // `new_open_session`) so un-reconnected owners never leave ghost bodies holding slots.
+            let away_seats: Vec<SeatId> = self
+                .seats
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    !s.out
+                        && s.s.owner.is_none()
+                        && s.gone_since
+                            .is_some_and(|t| now.saturating_sub(t) >= self.cfg.away_grace_ms)
+                })
+                .map(|(i, _)| SeatId(i as u8))
+                .collect();
+            for s in away_seats {
+                self.leave_open_seat(now, s, out);
+            }
         } else {
             // Live Trial away-grace seat removal (same 120 s / 10 s rule as Turn-Based).
+            // `SeatLeft` is NEVER dropped.
             let mut left = Vec::new();
             for i in 0..self.seats.len() {
                 let s = &self.seats[i];
@@ -687,11 +791,27 @@ impl RoomCore {
             {
                 for seat in left {
                     l.queues[usize::from(seat.0)].reset();
-                    if l.pending_ctl.len() < MAX_CTL_PER_BUNDLE {
-                        l.pending_ctl.push(Ctl::SeatLeft(seat));
-                    }
+                    l.pending_ctl.push(Ctl::SeatLeft(seat));
                 }
             }
+        }
+
+        // 1.5 Deferred open-session hash-split epoch restart once the 10 s cooldown expires.
+        let deferred_split = match &self.phase {
+            Phase::Live(l)
+                if l.open_session
+                    && l.pending_split_restart
+                    && l.last_epoch_restart_ms.is_none_or(|t| {
+                        now.saturating_sub(t) >= self.cfg.epoch_restart_cooldown_ms
+                    }) =>
+            {
+                Some((l.epoch, l.epoch_seed))
+            }
+            _ => None,
+        };
+        if let Some((epoch, epoch_seed)) = deferred_split {
+            let next_seed = mix64(epoch_seed ^ now ^ u64::from(epoch));
+            self.restart_epoch(now, next_seed, out);
         }
 
         // 2. Advance the 60 Hz bundler (BUNDLE_TICKS = 2).
@@ -711,10 +831,24 @@ impl RoomCore {
             self.close_live_bundle(now, out);
         }
 
-        // 3. Snapshot donor timeouts & coalesced queue pump.
+        // 3. Page live-log catch-up for replaying connections within transport headroom.
+        let replaying: Vec<ConnId> = self
+            .conns
+            .iter()
+            .filter(|c| c.replay_next_seq.is_some())
+            .map(|c| c.id)
+            .collect();
+        for cid in replaying {
+            let budget = replay_budget(cid);
+            if budget > 0 {
+                self.pump_replay_for_conn(now, cid, budget, out);
+            }
+        }
+
+        // 4. Snapshot donor timeouts & coalesced queue pump.
         self.tick_snapshot_transfers(now, out);
 
-        // 4. Prune expired completed-snapshot record.
+        // 5. Prune expired completed-snapshot record.
         if let Phase::Live(l) = &mut self.phase
             && l.last_completed_snapshot
                 .as_ref()
@@ -786,7 +920,7 @@ impl RoomCore {
         };
         let msg = ServerMsg::Log { seq, entry };
         for c in &self.conns {
-            if !c.syncing_snapshot {
+            if !c.syncing_snapshot && c.replay_next_seq.is_none() {
                 out.push(Out::Send(c.id, msg.clone()));
             }
         }
@@ -826,14 +960,22 @@ impl RoomCore {
     }
 
     pub(crate) fn live_hash(&mut self, now: u64, from: ConnId, lh: LiveHash, out: &mut Vec<Out>) {
-        let voter = self.voter(from);
+        let Some(ci) = self.conn_index(from) else {
+            return;
+        };
+        let voter = (!self.conns[ci].syncing_snapshot && self.conns[ci].replay_next_seq.is_none())
+            .then(|| self.voter(from))
+            .flatten();
         let Phase::Live(l) = &mut self.phase else {
             return;
         };
-        // Accept 120-tick checkpoints or an `ended` report within a bounded window.
+        // Clients run without speculation in Live mode and can never report ticks past
+        // `next_bundle_tick`. Off-checkpoint `ended` reports are accepted ONLY from a seated voter
+        // in Live Trial (`!open_session`), never from spectators or in open sessions.
+        let is_checkpoint = lh.tick.is_multiple_of(LIVE_HASH_INTERVAL_TICKS);
         let valid_tick = lh.tick > 0
-            && (lh.tick.is_multiple_of(LIVE_HASH_INTERVAL_TICKS) || lh.ended)
-            && lh.tick <= l.next_bundle_tick.saturating_add(LIVE_HASH_INTERVAL_TICKS);
+            && lh.tick <= l.next_bundle_tick
+            && (is_checkpoint || (lh.ended && !l.open_session && voter.is_some()));
         if !valid_tick {
             return;
         }
@@ -843,23 +985,59 @@ impl RoomCore {
             }
             return;
         }
-        let bucket = l.hash_buckets.entry(lh.tick).or_default();
         match voter {
+            None => {
+                // Non-voters NEVER create hash buckets (`hub-spec.md` §5.2): they are only
+                // checked against an existing voter bucket or `canon_hashes`.
+                if let Some(bucket) = l.hash_buckets.get_mut(&lh.tick)
+                    && !bucket.checks.iter().any(|(c, _, _)| *c == from)
+                {
+                    bucket.checks.push((from, lh.hash, lh.ended));
+                }
+                return;
+            }
             Some(v) => {
+                // Each voter may hold at most one pending off-checkpoint `ended` vote in Live Trial.
+                if !is_checkpoint
+                    && l.hash_buckets.iter().any(|(&tk, b)| {
+                        tk != lh.tick
+                            && !tk.is_multiple_of(LIVE_HASH_INTERVAL_TICKS)
+                            && b.votes.iter().any(|(tok, _, _)| *tok == v)
+                    })
+                {
+                    return;
+                }
+                if !l.hash_buckets.contains_key(&lh.tick)
+                    && l.hash_buckets.len() >= LIVE_HASH_BUCKETS_KEPT
+                {
+                    // Evict so a single-vote minority cannot displace a multi-vote or newer
+                    // pending checkpoint: evict fewest-votes first, non-checkpoints before
+                    // checkpoints, oldest tick first. Never evict a multi-vote bucket unless
+                    // inserting a strictly newer regular checkpoint.
+                    let victim = l
+                        .hash_buckets
+                        .iter()
+                        .min_by_key(|&(&tk, b)| {
+                            (
+                                b.votes.len(),
+                                tk.is_multiple_of(LIVE_HASH_INTERVAL_TICKS),
+                                tk,
+                            )
+                        })
+                        .map(|(&tk, b)| (tk, b.votes.len()));
+                    match victim {
+                        Some((vk, vlen)) if vlen <= 1 || (is_checkpoint && vk < lh.tick) => {
+                            l.hash_buckets.remove(&vk);
+                        }
+                        _ => return,
+                    }
+                }
+                let bucket = l.hash_buckets.entry(lh.tick).or_default();
                 if bucket.votes.iter().any(|(tok, _, _)| *tok == v) {
                     return;
                 }
                 bucket.votes.push((v, lh.hash, lh.ended));
             }
-            None => {
-                if bucket.checks.iter().any(|(c, _, _)| *c == from) {
-                    return;
-                }
-                bucket.checks.push((from, lh.hash, lh.ended));
-            }
-        }
-        while l.hash_buckets.len() > LIVE_HASH_BUCKETS_KEPT {
-            l.hash_buckets.pop_first();
         }
         self.check_live_quorum(now, lh.tick, out);
     }
@@ -875,7 +1053,7 @@ impl RoomCore {
         let mut seated: Vec<SeatToken> = self
             .conns
             .iter()
-            .filter(|c| !c.syncing_snapshot)
+            .filter(|c| !c.syncing_snapshot && c.replay_next_seq.is_none())
             .filter_map(|c| self.voter(c.id))
             .collect();
         seated.sort_by_key(|t| t.0);
@@ -911,9 +1089,32 @@ impl RoomCore {
                         }
                     }
                 }
-                self.phase = Phase::Desynced(tick);
-                self.broadcast(&ServerMsg::Desync { turn: tick }, out);
-                self.broadcast_lobby(out);
+                if open_session {
+                    // `hub-spec.md` §5.2: an open session never wedges in permanent `Desynced`;
+                    // a hash split restarts the epoch under the 10 s cooldown.
+                    let (cooldown_ok, epoch, epoch_seed) = match &self.phase {
+                        Phase::Live(l) => (
+                            l.last_epoch_restart_ms.is_none_or(|t| {
+                                now.saturating_sub(t) >= self.cfg.epoch_restart_cooldown_ms
+                            }),
+                            l.epoch,
+                            l.epoch_seed,
+                        ),
+                        _ => return,
+                    };
+                    if cooldown_ok {
+                        let next_seed =
+                            mix64(epoch_seed ^ now ^ u64::from(epoch) ^ u64::from(tick));
+                        self.restart_epoch(now, next_seed, out);
+                    } else if let Phase::Live(l) = &mut self.phase {
+                        l.hash_buckets.remove(&tick);
+                        l.pending_split_restart = true;
+                    }
+                } else {
+                    self.phase = Phase::Desynced(tick);
+                    self.broadcast(&ServerMsg::Desync { turn: tick }, out);
+                    self.broadcast_lobby(out);
+                }
             }
             return;
         }
@@ -921,6 +1122,7 @@ impl RoomCore {
         // Strict majority reached: record canonical hash and eject dissenters.
         let (canon_hash, ended) = best;
         let active_donor_for_tick = if let Phase::Live(l) = &mut self.phase {
+            l.pending_split_restart = false;
             l.hash_buckets.remove(&tick);
             l.canon_hashes.insert(tick, canon_hash);
             while l.canon_hashes.len() > LIVE_HASH_BUCKETS_KEPT {
@@ -962,7 +1164,7 @@ impl RoomCore {
             self.eject_live(now, cid, tick, out);
         }
         if abort_bad_donor {
-            self.failover_active_snapshot(now, out);
+            self.failover_active_snapshot(now, true, false, out);
         }
         if ended && !open_session {
             self.phase = Phase::Over;
@@ -979,8 +1181,16 @@ impl RoomCore {
         if self.conns[ci].role == Role::Spectator {
             out.push(Out::Close(conn));
             self.conns.remove(ci);
+            self.cleanup_conn_snapshot_state(now, conn, out);
             return;
         }
+        // Ejected (desynced) connections are never eligible as snapshot donors.
+        self.conns[ci].ejected = true;
+        self.conns[ci].bad_donor = true;
+        let is_active_donor = matches!(
+            &self.phase,
+            Phase::Live(l) if l.active_snapshot.as_ref().is_some_and(|a| a.donor == conn)
+        );
         let owned: Vec<SeatId> = self.owned(conn).collect();
         if self.is_open_session() {
             for s in owned {
@@ -993,12 +1203,13 @@ impl RoomCore {
                     self.seats[idx].out = true;
                     if let Phase::Live(l) = &mut self.phase {
                         l.queues[idx].reset();
-                        if l.pending_ctl.len() < MAX_CTL_PER_BUNDLE {
-                            l.pending_ctl.push(Ctl::SeatLeft(s));
-                        }
+                        l.pending_ctl.push(Ctl::SeatLeft(s));
                     }
                 }
             }
+        }
+        if is_active_donor {
+            self.failover_active_snapshot(now, true, false, out);
         }
     }
 
@@ -1015,7 +1226,10 @@ impl RoomCore {
         let Some(ci) = self.conn_index(from) else {
             return;
         };
-        if self.conns[ci].syncing_snapshot || self.conns[ci].role != Role::Player {
+        if self.conns[ci].syncing_snapshot
+            || self.conns[ci].replay_next_seq.is_some()
+            || self.conns[ci].role != Role::Player
+        {
             return err(out, from, ErrorCode::CannotStart);
         }
         // Prevent single-connection seat hoarding: at most 1 active seat per connection in an open
@@ -1035,8 +1249,13 @@ impl RoomCore {
         let Some(slot) = free_slot else {
             return err(out, from, ErrorCode::RoomFull);
         };
+        // Cap ONLY `SeatJoined` joins per bundle (`SeatLeft` is never dropped).
         if let Phase::Live(l) = &self.phase
-            && l.pending_ctl.len() >= MAX_CTL_PER_BUNDLE
+            && l.pending_ctl
+                .iter()
+                .filter(|c| matches!(c, Ctl::SeatJoined { .. }))
+                .count()
+                >= MAX_JOINS_PER_BUNDLE
         {
             return err(out, from, ErrorCode::RateLimited);
         }
@@ -1119,9 +1338,8 @@ impl RoomCore {
         self.seats[idx].gone_since = None;
         if let Phase::Live(l) = &mut self.phase {
             l.queues[idx].reset();
-            if l.pending_ctl.len() < MAX_CTL_PER_BUNDLE {
-                l.pending_ctl.push(Ctl::SeatLeft(seat));
-            }
+            // `SeatLeft` is NEVER dropped so relay slots and client sims never diverge.
+            l.pending_ctl.push(Ctl::SeatLeft(seat));
         }
         if self.cfg.kind == crate::RoomKind::Relay {
             let before = self.admin_conn();
@@ -1137,13 +1355,13 @@ impl RoomCore {
         };
         self.conns[ci].hidden_since = hidden.then_some(now);
         // If this connection is currently a snapshot donor and has not started streaming, fail
-        // over promptly to a visible tab.
+        // over promptly to a visible tab (without marking it permanently bad).
         let is_pending_donor = matches!(
             &self.phase,
             Phase::Live(l) if l.active_snapshot.as_ref().is_some_and(|a| a.donor == from && a.begun_at.is_none())
         );
         if hidden && is_pending_donor {
-            self.failover_active_snapshot(now, out);
+            self.failover_active_snapshot(now, false, false, out);
         }
     }
 
@@ -1158,7 +1376,9 @@ impl RoomCore {
             return err(out, from, ErrorCode::InProgress);
         }
         let can_reset = self.conn_index(from).is_some_and(|ci| {
-            self.conns[ci].role == Role::Player && !self.conns[ci].syncing_snapshot
+            self.conns[ci].role == Role::Player
+                && !self.conns[ci].syncing_snapshot
+                && self.conns[ci].replay_next_seq.is_none()
         });
         if !can_reset {
             return err(out, from, ErrorCode::NotAdmin);
@@ -1217,9 +1437,13 @@ impl RoomCore {
             .collect();
         self.seats.append(&mut active_seats);
         self.fix_admin();
-        // Every connected client enters the new epoch directly from tick 0 (no snapshot needed).
+        // Every connected client enters the new epoch directly from tick 0 (fresh sim state).
         for c in &mut self.conns {
             c.syncing_snapshot = false;
+            c.replay_next_seq = None;
+            c.ejected = false;
+            c.bad_donor = false;
+            c.rejected_donors.clear();
         }
         let new_epoch = {
             let Phase::Live(l) = &mut self.phase else {
@@ -1238,6 +1462,7 @@ impl RoomCore {
             l.last_completed_snapshot = None;
             l.waiting_snapshot.clear();
             l.last_epoch_restart_ms = Some(now);
+            l.pending_split_restart = false;
             l.epoch_seed = seed;
             l.epoch
         };
@@ -1263,6 +1488,7 @@ impl RoomCore {
 
     pub(crate) fn on_drop_conn_live(&mut self, now: u64, id: ConnId, out: &mut Vec<Out>) {
         // In Open Session, disconnecting leaves the seat immediately (no grace, `hub-spec.md` §5.3).
+        // `SeatLeft` is NEVER dropped.
         if self.is_open_session() {
             let owned: Vec<SeatId> = self
                 .seats
@@ -1280,13 +1506,16 @@ impl RoomCore {
                 self.seats[idx].gone_since = None;
                 if let Phase::Live(l) = &mut self.phase {
                     l.queues[idx].reset();
-                    if l.pending_ctl.len() < MAX_CTL_PER_BUNDLE {
-                        l.pending_ctl.push(Ctl::SeatLeft(s));
-                    }
+                    l.pending_ctl.push(Ctl::SeatLeft(s));
                 }
             }
         }
-        // Clean up snapshot waiting/recipient lists or trigger failover if the donor dropped.
+        self.cleanup_conn_snapshot_state(now, id, out);
+    }
+
+    /// Removes `id` from snapshot waiting/recipient lists and triggers failover if `id` was the
+    /// active donor. Safe to call both on disconnect and when closing a superseded token conn.
+    fn cleanup_conn_snapshot_state(&mut self, now: u64, id: ConnId, out: &mut Vec<Out>) {
         let donor_dropped = if let Phase::Live(l) = &mut self.phase {
             l.waiting_snapshot.retain(|c| *c != id);
             if let Some(comp) = &mut l.last_completed_snapshot {
@@ -1316,7 +1545,7 @@ impl RoomCore {
             false
         };
         if donor_dropped {
-            self.failover_active_snapshot(now, out);
+            self.failover_active_snapshot(now, false, false, out);
         }
     }
 
@@ -1326,7 +1555,10 @@ impl RoomCore {
     fn pick_donor(&self, exclude: &[ConnId], failed: &[ConnId]) -> Option<ConnId> {
         let eligible = |c: &Conn| {
             !c.syncing_snapshot
+                && c.replay_next_seq.is_none()
                 && c.hidden_since.is_none()
+                && !c.ejected
+                && !c.bad_donor
                 && !exclude.contains(&c.id)
                 && !failed.contains(&c.id)
         };
@@ -1353,15 +1585,24 @@ impl RoomCore {
         &mut self,
         now: u64,
         conn: ConnId,
-        failed_donors: Vec<ConnId>,
+        mut failed_donors: Vec<ConnId>,
+        from_reject: bool,
         out: &mut Vec<Out>,
     ) {
+        if let Some(ci) = self.conn_index(conn) {
+            for &rd in &self.conns[ci].rejected_donors {
+                if !failed_donors.contains(&rd) {
+                    failed_donors.push(rd);
+                }
+            }
+        }
         let (epoch, coalesce, waiting_tick) = match &mut self.phase {
             Phase::Live(l) => {
                 if let Some(act) = &mut l.active_snapshot {
                     let can_coalesce = act.begun_at.is_none()
                         && now.saturating_sub(act.requested_at) <= self.cfg.snapshot_coalesce_ms
-                        && !failed_donors.contains(&act.donor);
+                        && !failed_donors.contains(&act.donor)
+                        && (!from_reject || act.from_reject);
                     if can_coalesce {
                         if !act.recipients.contains(&conn) {
                             act.recipients.push(conn);
@@ -1403,16 +1644,24 @@ impl RoomCore {
             ));
             return;
         }
-        let is_failover = !failed_donors.is_empty();
-        self.start_snapshot_transfer(now, vec![conn], failed_donors, is_failover, out);
+        let is_failover = !failed_donors.is_empty() || from_reject;
+        self.start_snapshot_transfer(
+            now,
+            vec![conn],
+            failed_donors,
+            is_failover,
+            from_reject,
+            out,
+        );
     }
 
     fn start_snapshot_transfer(
         &mut self,
         now: u64,
         recipients: Vec<ConnId>,
-        failed_donors: Vec<ConnId>,
+        mut failed_donors: Vec<ConnId>,
         is_failover: bool,
+        mut from_reject: bool,
         out: &mut Vec<Out>,
     ) {
         let recipients: Vec<ConnId> = recipients
@@ -1422,21 +1671,41 @@ impl RoomCore {
         if recipients.is_empty() {
             return;
         }
-        let (open_session, epoch, target_tick, cooldown_blocked, epoch_seed) = match &self.phase {
-            Phase::Live(l) => {
-                let blocked = !is_failover
-                    && l.last_snapshot_req_ms
-                        .is_some_and(|t| now.saturating_sub(t) < self.cfg.snapshot_req_cooldown_ms);
-                (
-                    l.open_session,
-                    l.epoch,
-                    l.next_hash_tick(),
-                    blocked,
-                    l.epoch_seed,
-                )
+        // Merge any per-recipient rejected donors so a joiner never loops back onto a donor it
+        // already rejected.
+        for &r in &recipients {
+            if let Some(ci) = self.conn_index(r)
+                && !self.conns[ci].rejected_donors.is_empty()
+            {
+                from_reject = true;
+                for &rd in &self.conns[ci].rejected_donors {
+                    if !failed_donors.contains(&rd) {
+                        failed_donors.push(rd);
+                    }
+                }
             }
-            _ => return,
-        };
+        }
+        let (open_session, epoch, target_tick, cooldown_blocked, epoch_cooldown_ok, epoch_seed) =
+            match &self.phase {
+                Phase::Live(l) => {
+                    let blocked = !is_failover
+                        && l.last_snapshot_req_ms.is_some_and(|t| {
+                            now.saturating_sub(t) < self.cfg.snapshot_req_cooldown_ms
+                        });
+                    let epoch_ok = l.last_epoch_restart_ms.is_none_or(|t| {
+                        now.saturating_sub(t) >= self.cfg.epoch_restart_cooldown_ms
+                    });
+                    (
+                        l.open_session,
+                        l.epoch,
+                        l.next_hash_tick(),
+                        blocked,
+                        epoch_ok,
+                        l.epoch_seed,
+                    )
+                }
+                _ => return,
+            };
         if cooldown_blocked {
             if let Phase::Live(l) = &mut self.phase {
                 for r in &recipients {
@@ -1453,13 +1722,28 @@ impl RoomCore {
         }
 
         let Some(donor) = self.pick_donor(&recipients, &failed_donors) else {
-            // No donor can serve (all failed/disconnected/hidden): epoch restart in Open Session.
-            if open_session {
-                let next_seed = crate::testkit::mix(epoch_seed ^ now ^ u64::from(epoch));
-                self.restart_epoch(now, next_seed, out);
-            } else {
+            // `hub-spec.md` §5.2:
+            // - A joiner that rejects every donor is closed; its rejects NEVER restart the epoch.
+            // - Automatic epoch restart applies ONLY in an Open Session when no caught-up visible
+            //   client can serve, and obeys the same 10 s restart cooldown (otherwise close and
+            //   let the joiner retry).
+            if from_reject {
                 for r in recipients {
                     err(out, r, ErrorCode::InProgress);
+                    out.push(Out::Close(r));
+                    self.drop_conn(now, now, r, out);
+                }
+            } else if open_session && epoch_cooldown_ok {
+                let next_seed = mix64(epoch_seed ^ now ^ u64::from(epoch));
+                self.restart_epoch(now, next_seed, out);
+            } else {
+                let code = if open_session {
+                    ErrorCode::RateLimited
+                } else {
+                    ErrorCode::InProgress
+                };
+                for r in recipients {
+                    err(out, r, code);
                     out.push(Out::Close(r));
                     self.drop_conn(now, now, r, out);
                 }
@@ -1488,6 +1772,7 @@ impl RoomCore {
                 tail_from_seq: l.next_seq,
                 recipients: recipients.clone(),
                 failed_donors,
+                from_reject,
             });
             tid
         };
@@ -1507,14 +1792,23 @@ impl RoomCore {
         }
     }
 
-    fn failover_active_snapshot(&mut self, now: u64, out: &mut Vec<Out>) {
+    fn failover_active_snapshot(
+        &mut self,
+        now: u64,
+        mark_bad_donor: bool,
+        from_reject: bool,
+        out: &mut Vec<Out>,
+    ) {
         let Some(act) = (match &mut self.phase {
             Phase::Live(l) => l.active_snapshot.take(),
             _ => None,
         }) else {
             return;
         };
-        if self.conn_index(act.donor).is_some() {
+        if let Some(ci) = self.conn_index(act.donor) {
+            if mark_bad_donor {
+                self.conns[ci].bad_donor = true;
+            }
             out.push(Out::Send(
                 act.donor,
                 ServerMsg::SnapshotAbort {
@@ -1544,7 +1838,14 @@ impl RoomCore {
                 }
             }
         }
-        self.start_snapshot_transfer(now, recipients, failed, true, out);
+        self.start_snapshot_transfer(
+            now,
+            recipients,
+            failed,
+            true,
+            from_reject || act.from_reject,
+            out,
+        );
     }
 
     fn tick_snapshot_transfers(&mut self, now: u64, out: &mut Vec<Out>) {
@@ -1565,7 +1866,7 @@ impl RoomCore {
             _ => false,
         };
         if timed_out {
-            self.failover_active_snapshot(now, out);
+            self.failover_active_snapshot(now, true, false, out);
             return;
         }
         let ready_waiting = match &mut self.phase {
@@ -1581,7 +1882,7 @@ impl RoomCore {
             _ => None,
         };
         if let Some(recipients) = ready_waiting {
-            self.start_snapshot_transfer(now, recipients, Vec::new(), false, out);
+            self.start_snapshot_transfer(now, recipients, Vec::new(), false, false, out);
         }
     }
 
@@ -1605,7 +1906,7 @@ impl RoomCore {
         }
         if total_len == 0 || total_len as usize > MAX_SNAPSHOT_COMPRESSED_BYTES {
             err(out, from, ErrorCode::TooLarge);
-            self.failover_active_snapshot(now, out);
+            self.failover_active_snapshot(now, true, false, out);
             return;
         }
         let header = {
@@ -1633,7 +1934,7 @@ impl RoomCore {
         };
         let Some((epoch, tail_from_seq, state_hash, recipients)) = header else {
             err(out, from, ErrorCode::Malformed);
-            self.failover_active_snapshot(now, out);
+            self.failover_active_snapshot(now, true, false, out);
             return;
         };
         let msg = ServerMsg::SnapshotBegin {
@@ -1693,7 +1994,7 @@ impl RoomCore {
         };
         let Some((recipients, done)) = step else {
             err(out, from, ErrorCode::Malformed);
-            self.failover_active_snapshot(now, out);
+            self.failover_active_snapshot(now, true, false, out);
             return;
         };
         // Forward chunk directly without storing snapshot bytes in relay memory.
@@ -1708,19 +2009,14 @@ impl RoomCore {
             }
         }
         if done {
-            let (completed, tail_entries) = {
+            let (completed, tail_from_seq) = {
                 let Phase::Live(l) = &mut self.phase else {
                     return;
                 };
                 let Some(act) = l.active_snapshot.take() else {
                     return;
                 };
-                let tail: Vec<(Seq, LogEntry)> = l
-                    .ring
-                    .iter()
-                    .filter(|item| item.seq >= act.tail_from_seq)
-                    .map(|item| (item.seq, item.entry.clone()))
-                    .collect();
+                let tail_from = act.tail_from_seq;
                 let comp = CompletedSnapshot {
                     transfer_id: act.transfer_id,
                     donor: act.donor,
@@ -1729,20 +2025,13 @@ impl RoomCore {
                     failed_donors: act.failed_donors,
                 };
                 l.last_completed_snapshot = Some(comp.clone());
-                (comp, tail)
+                (comp, tail_from)
             };
             for r in completed.recipients {
                 if let Some(ci) = self.conn_index(r) {
                     self.conns[ci].syncing_snapshot = false;
-                    for (seq, entry) in &tail_entries {
-                        out.push(Out::Send(
-                            r,
-                            ServerMsg::Log {
-                                seq: *seq,
-                                entry: entry.clone(),
-                            },
-                        ));
-                    }
+                    self.conns[ci].replay_next_seq = Some(tail_from_seq);
+                    self.pump_replay_for_conn(now, r, LIVE_REPLAY_PAGE_ENTRIES, out);
                 }
             }
             // Kick off next coalesced batch if any joiners queued while chunks were streaming.
@@ -1769,13 +2058,48 @@ impl RoomCore {
         }
 
         // Case 1: Active transfer (joiner rejected header/chunk mid-stream).
-        let is_active_rcpt = matches!(
-            &self.phase,
-            Phase::Live(l) if l.active_snapshot.as_ref().is_some_and(|a| a.transfer_id == transfer_id && a.recipients.contains(&from))
-        );
-        if is_active_rcpt {
-            self.failover_active_snapshot(now, out);
-            return;
+        enum ActiveReject {
+            SoleRecipient(ConnId),
+            Detached(ConnId),
+            NotRecipient,
+        }
+        let active_reject = match &mut self.phase {
+            Phase::Live(l) => match &mut l.active_snapshot {
+                Some(act) if act.transfer_id == transfer_id && act.recipients.contains(&from) => {
+                    if act.recipients.len() == 1 {
+                        ActiveReject::SoleRecipient(act.donor)
+                    } else {
+                        act.recipients.retain(|c| *c != from);
+                        ActiveReject::Detached(act.donor)
+                    }
+                }
+                _ => ActiveReject::NotRecipient,
+            },
+            _ => ActiveReject::NotRecipient,
+        };
+        match active_reject {
+            ActiveReject::SoleRecipient(donor) => {
+                if let Some(ci) = self.conn_index(from)
+                    && !self.conns[ci].rejected_donors.contains(&donor)
+                {
+                    self.conns[ci].rejected_donors.push(donor);
+                }
+                self.failover_active_snapshot(now, false, true, out);
+                return;
+            }
+            ActiveReject::Detached(donor) => {
+                if let Some(ci) = self.conn_index(from) {
+                    if !self.conns[ci].rejected_donors.contains(&donor) {
+                        self.conns[ci].rejected_donors.push(donor);
+                    }
+                    self.conns[ci].syncing_snapshot = true;
+                    self.conns[ci].replay_next_seq = None;
+                }
+                out.push(Out::Send(from, ServerMsg::SnapshotAbort { transfer_id }));
+                self.enqueue_snapshot_joiner(now, from, vec![donor], true, out);
+                return;
+            }
+            ActiveReject::NotRecipient => {}
         }
 
         // Case 2: Recently completed transfer (joiner rejected after checksum/inflate/restore/hash).
@@ -1792,23 +2116,28 @@ impl RoomCore {
                 if !failed.contains(&comp.donor) {
                     failed.push(comp.donor);
                 }
-                Some(failed)
+                Some((comp.donor, failed))
             } else {
                 None
             }
         };
-        let Some(failed_donors) = completed_failover else {
+        let Some((donor, failed_donors)) = completed_failover else {
             return err(out, from, ErrorCode::Malformed);
         };
         if let Some(ci) = self.conn_index(from) {
+            if !self.conns[ci].rejected_donors.contains(&donor) {
+                self.conns[ci].rejected_donors.push(donor);
+            }
             self.conns[ci].syncing_snapshot = true;
+            self.conns[ci].replay_next_seq = None;
         }
-        self.enqueue_snapshot_joiner(now, from, failed_donors, out);
+        self.enqueue_snapshot_joiner(now, from, failed_donors, true, out);
     }
 }
 
-fn valid_enter_start(start: &SeatStart) -> bool {
-    let book = &start.spellbook;
+/// Validates a wire-supplied [`Spellbook`] (used by both lobby `SetSpellbook` and open-session
+/// `EnterSeat`) so `Start`/`OpenStart`/`Bundle` frames stay well within [`crate::MAX_MSG`].
+pub(crate) fn valid_spellbook_wire(book: &Spellbook) -> bool {
     if book.name.len() > MAX_ENTER_BOOK_NAME_BYTES || book.name.chars().any(char::is_control) {
         return false;
     }
@@ -1817,4 +2146,17 @@ fn valid_enter_start(start: &SeatStart) -> bool {
         .iter()
         .chain(book.ultimates.iter())
         .any(|sp| sp.0.len() > sim::SPELL_MAX_MODULES)
+}
+
+fn valid_enter_start(start: &SeatStart) -> bool {
+    valid_spellbook_wire(&start.spellbook)
+}
+
+/// Deterministic 64-bit SplitMix64 finalizer used to derive fresh epoch seeds without touching
+/// testkit helpers.
+fn mix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
 }

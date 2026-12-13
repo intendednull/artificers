@@ -81,6 +81,9 @@ pub const SNAPSHOT_REQ_COOLDOWN_MS: u64 = 2_000;
 pub const MAX_CONCURRENT_SNAPSHOTS: usize = 1;
 /// Maximum `SnapshotReject` notifications accepted from one connection before closing it.
 pub const MAX_SNAPSHOT_REJECTS_PER_CONN: u8 = 3;
+/// Maximum live-log catch-up entries sent to one connection per pump (keeps join/resume bursts
+/// comfortably below the relay's 256-frame per-socket channel cap).
+pub const LIVE_REPLAY_PAGE_ENTRIES: usize = 64;
 /// Default think allowance of `LLM Harness Slot` seats, seconds (tech §4.3,
 /// [`LobbyState::llm_think_s`]).
 pub const DEFAULT_LLM_THINK_S: u16 = 120;

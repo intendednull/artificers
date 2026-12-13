@@ -65,12 +65,14 @@ Branch: `live2-lab2` (branched off Fable-approved `live1-lab1` `2885ba3`).
 | Untrusted snapshot state corruption | Full Fable-approved `Sim::restore` structural/bounds/INV-4/5/8 validation + exact `sim.tick_count() == tick` + canonical `state_hash()` verification | `crates/sim` (`Sim::restore`), `session.rs` (`on_snapshot_chunk`) |
 | Relay RAM exhaustion from snapshots | Zero snapshot buffering in relay (forwards chunks directly in O(1) RAM, tracking only `offset`/`total_len`); bounded `10,800`-tick ring (`<= 5,400` bundles) | `room_live.rs` (`snapshot_chunk`, `append_live`) |
 | Donor-request amplification DoS | `MAX_CONCURRENT_SNAPSHOTS = 1` per room; joiners within `SNAPSHOT_COALESCE_MS = 5 s` share one transfer; `SNAPSHOT_REQ_COOLDOWN_MS = 2 s` between distinct non-failover transfers; `MAX_SPECTATORS = 8` + per-conn token bucket (`60/s`, burst `120`) | `room_live.rs` (`enqueue_snapshot_joiner`, `start_snapshot_transfer`) |
-| Forged `SnapshotReject` DoS | Accepted ONLY from a `ConnId` that was an actual recipient of `transfer_id` (removed once rejected); per-connection cap `MAX_SNAPSHOT_REJECTS_PER_CONN = 3` closes abusive joiner | `room_live.rs` (`snapshot_reject`) |
-| Rogue / unsolicited donor chunks | Only assigned `active_snapshot.donor` with matching `transfer_id`, `tick`, sequential `offset`, and `offset + len <= total_len` accepted; donor violations abort & immediately fail over; non-donors refused with `Malformed` | `room_live.rs` (`snapshot_begin`, `snapshot_chunk`) |
-| Stalled / hidden-tab donor DoS | Hidden tabs (`TabHidden(true)`) skipped as donors; `DONOR_BEGIN_TIMEOUT_MS = 3 s` (measured after `target_tick` emitted) and `DONOR_FINISH_TIMEOUT_MS = 15 s` fail over automatically; all-donors-failed triggers Epoch Restart | `room_live.rs` (`pick_donor`, `tick_snapshot_transfers`, `failover_active_snapshot`) |
-| Epoch restart spam | `ClientMsg::ResetEpoch` rate-limited to 1 per `EPOCH_RESTART_COOLDOWN_MS = 10 s` (player connections only, not syncing spectators) | `room_live.rs` (`reset_epoch`) |
-| Open-session seat hoarding & oversized `EnterSeat` | Max 1 active seat per connection in Open Session; `spellbook.name <= 64` B (no control chars), `<= SPELL_MAX_MODULES` per spell, `team < MAX_SEATS`, `artificers = 1`, `<= 12` `Ctl` per bundle | `room_live.rs` (`enter_seat`, `valid_enter_start`) |
-| Live input / hash bucket flooding | `LiveInput` rejects empty/zero-run/`> 30` ticks; queue capped at 30 ticks; `LiveHash` only accepted for valid 120-tick checkpoints within window; `hash_buckets` & `canon_hashes` capped at 8 entries | `room_live.rs` (`live_input`, `live_hash`) |
+| Forged `SnapshotReject` DoS | Accepted ONLY from a `ConnId` that was an actual recipient of `transfer_id` (removed once rejected); per-connection cap `MAX_SNAPSHOT_REJECTS_PER_CONN = 3` closes abusive joiner; exhausting donors via `SnapshotReject` closes the joiner and **never** restarts the epoch (`hub-spec.md` §5.2); coalesced transfers detach only the rejecting joiner | `room_live.rs` (`snapshot_reject`, `start_snapshot_transfer`) |
+| Rogue / unsolicited donor chunks | Only assigned `active_snapshot.donor` with matching `transfer_id`, `tick`, sequential `offset`, and `offset + len <= total_len` accepted; donor violations mark `bad_donor` for the epoch, abort & immediately fail over; non-donors refused with `Malformed` | `room_live.rs` (`snapshot_begin`, `snapshot_chunk`) |
+| Stalled / hidden-tab / ejected donor DoS | Hidden tabs (`TabHidden(true)`), replaying clients, ejected (desynced) connections (`ejected`), and relay-verified bad/timed-out donors (`bad_donor`) are ineligible as donors; `DONOR_BEGIN_TIMEOUT_MS = 3 s` (after `target_tick` emitted) and `DONOR_FINISH_TIMEOUT_MS = 15 s` fail over automatically; all-donors-unavailable triggers automatic Epoch Restart only under the 10 s cooldown (otherwise closes joiner with `RateLimited`) | `room_live.rs` (`pick_donor`, `tick_snapshot_transfers`, `failover_active_snapshot`, `eject_live`) |
+| Epoch restart spam & open-session hash split | `ClientMsg::ResetEpoch`, automatic no-donor restarts, and open-session hash-split restarts all obey `EPOCH_RESTART_COOLDOWN_MS = 10 s` (`hub-spec.md` §5.2–§5.3); open-session hash splits inside cooldown defer via `pending_split_restart` instead of wedging in `Desynced` | `room_live.rs` (`reset_epoch`, `check_live_quorum`, `start_snapshot_transfer`) |
+| Open-session seat hoarding, `SeatLeft` integrity & book sizing | Max 1 active seat per connection in Open Session; `valid_spellbook_wire` (`name <= 64` B, no control chars, `<= SPELL_MAX_MODULES`) applied to BOTH `EnterSeat` and lobby `SetSpellbook` (and `RoomCore::import`) so `Start`/`OpenStart`/`Bundle` always fit `<= MAX_MSG` (`4 KiB`); joins capped at `MAX_JOINS_PER_BUNDLE = 6`, while `Ctl::SeatLeft` is **never** dropped; away-grace evicts unowned seats after drain handoff and `new_open_session` | `room_live.rs` (`enter_seat`, `leave_open_seat`, `on_drop_conn_live`, `tick_live`), `room.rs` (`SetSpellbook`, `import`) |
+| Connection cap & departed-token reuse | Hard cap `MAX_ROOM_CONNS = MAX_SEATS + MAX_SPECTATORS` (`14`) enforced on every `hello_live` path; reconnecting with any known token closes all older connections holding that token (even if its Live Trial seat already left) | `room_live.rs` (`hello_live`) |
+| Live input / hash bucket flooding | `LiveInput` rejects empty/zero-run/`> 30` ticks; queue capped at 30 ticks; `LiveHash` rejects ticks `> next_bundle_tick`; non-voters **never** create hash buckets; off-checkpoint `ended: true` accepted only in Live Trial from a voter (max 1 per voter); eviction prefers lowest vote count and non-checkpoints so minorities cannot displace pending checkpoints | `room_live.rs` (`live_input`, `live_hash`) |
+| Catch-up burst socket-queue overflow | Live join, resume, and post-snapshot tail replay are paged to `<= LIVE_REPLAY_PAGE_ENTRIES` (`64`) entries per connection per pump (`RoomCore::tick_with_replay_budget` + `Transport::send_spare_capacity` in `ChanTransport`/`RoomHost` keeping `>= 64` headroom slots in the 256-frame channel) | `room_live.rs` (`pump_replay_for_conn`), `crates/net/src/room_host.rs`, `crates/relay/src/chan.rs` |
 | Fly Machine scale-to-zero | `HIDDEN_TAB_LEAVE_MS = 30 s` frees idle seated tabs; empty open sessions auto-close after `OPEN_SESSION_EMPTY_TTL_MS = 5 s` | `room_live.rs`, `crates/relay/src/rooms.rs` |
 
 ---
@@ -79,34 +81,41 @@ Branch: `live2-lab2` (branched off Fable-approved `live1-lab1` `2885ba3`).
 
 Executed on a Fly Sprite (`--backend sprite --needs nix`, torn down immediately after completion and verified `hosts_up: 0`):
 
-- **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `nix develop .#headless`).
+- **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `nix develop path:.#headless`).
 - **Command:**
   ```bash
-  nix develop .#headless --command bash -c 'set -euo pipefail; rustc --version; cargo fmt --all --check; scripts/check-deps.sh; cargo clippy --locked -p proto -p net -p relay -p harness --all-targets -- -D warnings; cargo nextest run --locked -p proto -p net -p relay -p harness; cargo test --locked -p net --features wss'
+  nix develop path:.#headless --command bash -c 'set -euo pipefail; rustc --version; cargo fmt --all --check; scripts/check-deps.sh; cargo clippy --locked -p sim -p content -p proto -p net -p agent -p ui -p relay -p harness --all-targets -- -D warnings; cargo nextest run --locked -p proto -p net -p relay -p harness; cargo test --locked -p net --features wss'
   ```
 - **Results (exit code `0`):**
   - `cargo fmt --all --check`: **PASS** (0 formatting diffs).
   - `scripts/check-deps.sh`: **PASS** (`check-deps: ok (10 crates)`).
-  - `cargo clippy --locked -p proto -p net -p relay -p harness --all-targets -- -D warnings`: **PASS** (0 warnings across `proto`, `net`, `relay`, `harness`, `agent`, `ui`).
-  - `cargo nextest run --locked -p proto -p net -p relay -p harness`: **PASS** (`151 tests run: 151 passed (1 slow), 2 skipped` in `61.794s`).
+  - `cargo clippy --locked -p sim -p content -p proto -p net -p agent -p ui -p relay -p harness --all-targets -- -D warnings`: **PASS** (0 warnings across all 8 headless crates).
+  - `cargo nextest run --locked -p proto -p net -p relay -p harness`: **PASS** (`161 tests run: 161 passed (1 slow), 4 skipped` in `61.846s`).
+  - `cargo nextest run --locked -p relay --test live2_lab2_e2e --run-ignored ignored-only`: **PASS** (`2 tests run: 2 passed, 7 skipped` in `14.072s` — verifying both 2-worker 12 s and 1-worker 3 s burst variants alongside default 1-worker 12 s).
   - `cargo test --locked -p net --features wss`: **PASS** (`23 passed, 1 ignored` unit + `1 passed` `hot_seat` + `13 passed` `session` + `0` doc-tests = `37 passed, 0 failed, 1 ignored`).
 
-### Key Live-2 + Lab-2 Test Coverage Added
+### Key Live-2 + Lab-2 Test Coverage
 
-1. **`crates/proto/tests/live2_lab2.rs`** (6 unit & adversarial security tests):
-   - `live_sequencer_bundles_at_30hz_holds_15_ticks_and_drops_non_action_first`
-   - `bounded_10800_tick_log_ring_evicts_old_entries_and_triggers_snapshot_on_old_reconnect`
-   - `live_hash_quorum_ejects_dissenter_and_refuses_llm_seat_in_live_trial`
-   - `open_session_dynamic_seats_slot_reuse_book_swap_and_hidden_tab_leave`
-   - `donor_coalescing_timeouts_adversarial_bounds_epoch_fallback_and_handoff`
-   - `lockstep_from_snapshot_and_chunk_size_constants_stay_within_wire_caps`
-2. **`crates/relay/tests/live2_lab2_e2e.rs`** (6 real-socket WebSocket E2E tests against real `Relay`):
+1. **`crates/proto/tests/live2_lab2.rs`** (15 unit, adversarial & Fable security-review regression tests):
+   - Core sequencer & open-session tests (6): 30 Hz `BUNDLE_TICKS=2` / 15-tick hold / non-action overflow drop, 10,800-tick ring eviction & old-reconnect snapshot trigger, 120-tick `LiveHash` quorum / dissenter ejection / Live Trial end & LLM refusal, dynamic seat reuse / atomic book swap / 30 s hidden-tab leave / 10 s `ResetEpoch` cooldown, donor coalescing / oversized header / timeout failover / reject-flood close / live handoff export+import, `Lockstep` snapshot clone & wire caps.
+   - Security review regressions (9 — B1–B5, M1–M3, ejected donor):
+     - `spectator_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_requires_live_trial_voter` (B1)
+     - `spectator_snapshot_reject_never_restarts_epoch_and_automatic_restart_obeys_10s_cooldown` (B2)
+     - `seat_left_is_never_dropped_under_enter_leave_churn` (B3)
+     - `live_trial_departed_token_closes_older_conns_and_enforces_conn_cap` (B4)
+     - `live_hello_and_resume_bursts_are_paged_within_socket_queue_cap` (B5)
+     - `open_session_away_grace_evicts_unowned_seats_after_handoff_and_new_open_session` (M1)
+     - `open_session_hash_split_restarts_epoch_under_10s_cooldown` (M2)
+     - `lobby_set_spellbook_rejects_oversized_book_and_worst_bundle_fits_max_msg` (M3)
+     - `ejected_desynced_conn_is_never_picked_as_snapshot_donor` (Quick Low)
+2. **`crates/relay/tests/live2_lab2_e2e.rs`** (7 default + 2 `#[ignore]` real-socket WebSocket E2E tests against real `Relay`):
    - `open_session_three_players_mutate_and_seat4_snapshot_join_converges` (`4.067s`)
    - `open_session_seat2_leaves_and_rejoins_with_different_spellbook_bit_identical` (`4.069s`)
-   - `corrupt_zip_bomb_and_oversized_donor_rejected_and_fails_over_to_honest_donor` (`12.099s`)
-   - `oversized_donor_snapshot_header_rejected_at_relay_and_fails_over` (`6.066s`)
-   - `donor_timeout_failover_works_cleanly_over_real_sockets` (`6.070s`)
-   - `hidden_tab_seat_leave_and_empty_open_session_auto_close` (`0.876s`)
+   - `corrupt_zip_bomb_and_oversized_donor_rejected_and_fails_over_to_honest_donor` (`12.077s`)
+   - `oversized_donor_snapshot_header_rejected_at_relay_and_fails_over` (`6.064s`)
+   - `donor_timeout_failover_works_cleanly_over_real_sockets` (`6.067s`)
+   - `hidden_tab_seat_leave_and_empty_open_session_auto_close` (`0.849s`)
+   - `late_join_burst_one_worker_12s_catches_up_without_reconnects` (`16.066s`, B5 real-socket 1-worker 12 s > 360 bundles, 0 reconnects; plus `#[ignore]` 2-worker 12 s & 1-worker 3 s both verified green)
 3. **`crates/harness/tests/live2_lab2_real_sim_e2e.rs`** (2 real `sim::Sim` + real `content::Tables` + real `miniz_oxide` E2E tests):
-   - `real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge_bit_for_bit` (`0.321s`): proves 3 players mutating real falling-sand terrain + spawning real dummies, an 8 MiB real-deflate zip-bomb from a malicious donor rejected via `content::pixel::decode_inflate` (`MAX_SNAPSHOT_RAW_BYTES` cap) and failing over to an honest donor, real `Sim::snapshot()` -> `encode_deflate` -> `decode_inflate` -> `Sim::restore()` + tail replay converging to identical `Sim::state_hash()` across all 4 seats, and Seat 2 leaving + rejoining with a different spellbook staying bit-identical.
-   - `real_sim_live_trial_two_players_converge_with_periodic_live_hashes` (`0.016s`): proves 2-player Live Trial (`BUNDLE_TICKS = 2`) with real `Sim` converging at periodic 120-tick `LiveHash` checkpoints.
+   - `real_sim_open_session_donor_snapshot_zip_bomb_failover_and_book_swap_converge_bit_for_bit`
+   - `real_sim_live_trial_two_players_converge_with_periodic_live_hashes`

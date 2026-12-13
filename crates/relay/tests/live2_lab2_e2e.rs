@@ -756,3 +756,68 @@ fn hidden_tab_seat_leave_and_empty_open_session_auto_close() {
     }
     assert_eq!(relay.rooms(), (0, 0));
 }
+
+/// Regression helper (B5): Real-socket late join past the 256-frame channel cap catches up via
+/// paged replay with ZERO channel overflows / `SessionEvent::Reconnecting` drops and converges
+/// bit-for-bit.
+fn assert_late_join_burst(workers: usize, wait_s: u64) {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()
+        .unwrap();
+    let relay = start_relay(&rt, &format!("burst-w{workers}-{wait_s}s"));
+    let addr = relay.addr;
+    let code = create_room(addr);
+
+    let mut t = LiveTable::new();
+    t.start_open_session_with_three_players(addr, &code);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(wait_s) {
+        t.step();
+    }
+    let room_tick = t.clients[0].s.lockstep().unwrap().sim().tick_count();
+    if wait_s >= 10 {
+        assert!(
+            room_tick >= 600,
+            "expected >= 300 bundles (>256 channel cap), got tick {room_tick}"
+        );
+    }
+
+    let j = t.join(addr, &code, "LateBurst");
+    t.until(15, "late joiner catches up past room_tick", |t| {
+        t.clients[j]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.sim().tick_count() >= room_tick)
+    });
+    let reconnects = t.clients[j]
+        .events
+        .iter()
+        .filter(|e| matches!(e, SessionEvent::Reconnecting))
+        .count();
+    assert_eq!(
+        reconnects, 0,
+        "workers={workers} wait={wait_s}s: joiner must never drop/reconnect on burst (events: {:?})",
+        t.clients[j].events
+    );
+    assert_eq!(t.clients[j].s.state(), &SessionState::Playing);
+    t.assert_exact_hash_convergence(&[0, 1, 2, j], room_tick + 120);
+}
+
+#[test]
+fn late_join_burst_one_worker_12s_catches_up_without_reconnects() {
+    assert_late_join_burst(1, 12);
+}
+
+#[test]
+#[ignore = "extra multi-worker timing variant; 1-worker 12 s runs in default CI"]
+fn late_join_burst_two_workers_12s_catches_up_without_reconnects() {
+    assert_late_join_burst(2, 12);
+}
+
+#[test]
+#[ignore = "short baseline timing variant; 1-worker 12 s runs in default CI"]
+fn late_join_burst_one_worker_3s_catches_up_without_reconnects() {
+    assert_late_join_burst(1, 3);
+}

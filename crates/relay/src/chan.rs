@@ -88,6 +88,10 @@ impl Transport for ChanTransport {
             self.closing = true;
         }
     }
+
+    fn send_spare_capacity(&self) -> usize {
+        self.outbound.as_ref().map_or(0, mpsc::Sender::capacity)
+    }
 }
 
 impl SocketEnds {
@@ -114,6 +118,7 @@ impl SocketEnds {
         }
         let mut heard = false;
         let mut logged = false;
+        let mut burst_draining = false;
         let hello_deadline = tokio::time::Instant::now() + FIRST_MESSAGE_TIMEOUT;
         loop {
             tokio::select! {
@@ -131,6 +136,9 @@ impl SocketEnds {
                 }
                 out = self.outbound.recv() => match out {
                     Some(bytes) => {
+                        if self.outbound.len() >= QUEUE / 4 {
+                            burst_draining = true;
+                        }
                         if !logged
                             && let Ok(msg) = proto::decode_server(&bytes)
                             && matches!(msg, proto::ServerMsg::Welcome { .. } | proto::ServerMsg::Error { .. })
@@ -142,6 +150,12 @@ impl SocketEnds {
                             self.deliver(TransportEvent::Closed(CloseReason::Error(e.to_string())))
                                 .await;
                             return;
+                        }
+                        // Wake the room task once a queued replay burst drains below the low
+                        // watermark so the next page streams without waiting for the timer.
+                        if burst_draining && self.outbound.len() <= QUEUE / 4 {
+                            burst_draining = false;
+                            self.wake.notify_one();
                         }
                     }
                     None => return close_gracefully(ws).await,

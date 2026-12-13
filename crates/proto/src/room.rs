@@ -190,10 +190,18 @@ pub(crate) struct Conn {
     pub(crate) limited: bool,
     /// `true` while waiting for a donor snapshot (live bundles are held back until snapshot completes).
     pub(crate) syncing_snapshot: bool,
+    /// Next live-log `Seq` waiting to be paged to this connection (`None` when caught up).
+    pub(crate) replay_next_seq: Option<Seq>,
     /// When the client reported its tab hidden (`None` while visible).
     pub(crate) hidden_since: Option<u64>,
     /// Number of `SnapshotReject`s received from this connection (anti-DoS cap).
     pub(crate) snapshot_rejects: u8,
+    /// `true` once ejected for hash desync; never eligible as a snapshot donor until epoch reset.
+    pub(crate) ejected: bool,
+    /// `true` once caught violating relay snapshot bounds or timing out as a donor this epoch.
+    pub(crate) bad_donor: bool,
+    /// Donors this joiner has already rejected via `SnapshotReject` (bounded by reject cap).
+    pub(crate) rejected_donors: Vec<ConnId>,
 }
 
 #[derive(Clone, Debug)]
@@ -416,7 +424,14 @@ impl RoomCore {
             return Err(ImportError::Malformed);
         }
         for seat in &body.seats {
-            if !valid_name(&seat.s.name) || seat.s.team.0 >= MAX_SEATS {
+            if !valid_name(&seat.s.name)
+                || seat.s.team.0 >= MAX_SEATS
+                || seat
+                    .s
+                    .spellbook
+                    .as_ref()
+                    .is_some_and(|b| !crate::room_live::valid_spellbook_wire(b))
+            {
                 return Err(ImportError::Malformed);
             }
         }
@@ -639,8 +654,19 @@ impl RoomCore {
         out
     }
 
-    /// Time passes: silence, leave grace, deadlines.
+    /// Time passes: silence, leave grace, deadlines, and paged live-log catch-up (using the
+    /// default [`crate::LIVE_REPLAY_PAGE_ENTRIES`] per connection per tick).
     pub fn tick(&mut self, now: u64) -> Vec<Out> {
+        self.tick_with_replay_budget(now, |_| crate::LIVE_REPLAY_PAGE_ENTRIES)
+    }
+
+    /// Time passes, using `replay_budget(conn)` to bound how many queued live-log catch-up
+    /// entries are emitted to each replaying connection in this pump.
+    pub fn tick_with_replay_budget(
+        &mut self,
+        now: u64,
+        mut replay_budget: impl FnMut(ConnId) -> usize,
+    ) -> Vec<Out> {
         let mut out = Vec::new();
         // Silent connections are closed and treated as dropped.
         let silent: Vec<(ConnId, u64)> = self
@@ -727,7 +753,7 @@ impl RoomCore {
             // Fewer seated connections may complete a quorum.
             self.check_quorum(now, &mut out);
         } else if matches!(self.phase, Phase::Live(_)) {
-            self.tick_live(now, &mut out);
+            self.tick_live(now, &mut replay_budget, &mut out);
         }
         out
     }
@@ -818,8 +844,12 @@ impl RoomCore {
             refilled: now,
             limited: false,
             syncing_snapshot: false,
+            replay_next_seq: None,
             hidden_since: None,
             snapshot_rejects: 0,
+            ejected: false,
+            bad_donor: false,
+            rejected_donors: Vec::new(),
         };
         match role {
             Role::Spectator => {
@@ -1157,6 +1187,9 @@ impl RoomCore {
             LobbyOp::SetSpellbook { seat, spellbook } => {
                 if !self.owns(from, seat) {
                     return err(out, from, ErrorCode::NotAdmin);
+                }
+                if !crate::room_live::valid_spellbook_wire(&spellbook) {
+                    return err(out, from, ErrorCode::Malformed);
                 }
                 self.seats[usize::from(seat.0)].s.spellbook = Some(spellbook);
             }
