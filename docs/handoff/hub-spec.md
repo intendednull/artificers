@@ -110,9 +110,14 @@ state machine and its protocol do not change (§4.4).
   a **party code**. It reuses the room machinery unchanged: Crockford codes, owner discovery
   (`/internal/owns`), `fly-replay` to the owning Machine, export and import on drain
   (`/internal/adopt`), 16-byte tokens from the host's entropy, the 100 ms pump.
-- **A second WebSocket.** The party socket opens on `/ws` with `PartyHello` instead of `Hello`
+- **A second WebSocket.** The party socket opens on `/ws/party?party=<code>` with `PartyHello`
   and stays open across the Lab, crafting, Practice and matches. The room socket is as today.
-  The two may land on different Machines.
+  The two may land on different Machines. A party is created with `POST /api/parties` and
+  revived with `POST /api/parties/revive` or by the first `PartyHello` that carries the secret.
+- **Its own wire version.** Party frames carry `PARTY_PROTO_VERSION` (and the drain export
+  `PARTY_HANDOFF_VERSION`), checked in `PartyHello`. The room `PROTO_VERSION` does not move for
+  party changes: the room wire is untouched, so room clients are unaffected and party units do
+  not collide with other units' protocol bumps.
 - **No account.** A member is a token and a display name. The client keeps the party code, its
   token and the party secret (§4.5) in device-local storage; they are never part of the profile
   file or a share bundle.
@@ -320,7 +325,7 @@ Leaving never ends or resets Practice for those still inside.
 
 | Unit | Content | Needs | Versions | Rough size |
 | :--- | :--- | :--- | :--- | :--- |
-| **`Party-1`** | `PartyCore`, party socket, tokens, presence, leader, kick and rotation, announcements, handoff, revival | nothing | `PROTO_VERSION` +1 | 2 weeks, then the critical review |
+| **`Party-1`** | `PartyCore`, party socket, tokens, presence, leader, kick and rotation, announcements, handoff, revival | nothing | `PARTY_PROTO_VERSION` 1 (its own; room `PROTO_VERSION` unchanged) | 2 weeks, then the critical review |
 | **`Party-2`** | Party pill and panel, `#p=` links, auto-rejoin, hidden-tab rule, match launch and countdown | `Party-1` | | 1 week |
 | **`Hub-1`** | `screen.hub`, the solo Lab on today's Sandbox, stations, dock, `Esc` overlay, Match Setup tab, solo Practice entry; walk suites updated | rendering fixes (P0) | none | 2 weeks |
 | **`Lab-1`** | sim: Sandbox live machine, dynamic seats, instant respawn, restore validation and fuzzer | `Live-1` | `SIM_VERSION` +1 | 2 weeks |
