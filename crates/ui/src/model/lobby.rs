@@ -975,17 +975,24 @@ impl UiModel {
                     .on(admin)
                     .val(opt(RETREAT_TIMERS, pos_r as u8)),
             );
+            let sd_val = opt(SUDDEN_DEATH, pos_sd as u8);
+            let (sd_summary, sd_chip) = match c.sudden_death.calamity {
+                Some(Calamity::LavaTide) => (
+                    "Rising Lava Tide floods the arena from below after the chosen round. Other calamity modes are Coming Soon.",
+                    "Rising Lava Tide · Active".to_owned(),
+                ),
+                None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
+                Some(_) => (
+                    "Coming Soon — not yet active in matches. Select Rising Lava Tide for an active Sudden Death calamity.",
+                    format!("{sd_val} (Coming Soon)"),
+                ),
+            };
             v.put(
                 ids::SELECT_LOBBY_SUDDEN_DEATH,
                 UiNode::new(Role::Select, "Sudden Death")
                     .on(admin)
-                    .val(opt(SUDDEN_DEATH, pos_sd as u8))
-                    .tip_full(
-                        "Sudden Death",
-                        "Calamity that escalates the match after the chosen round.",
-                        [opt(SUDDEN_DEATH, pos_sd as u8)],
-                        ["Lava Tide"],
-                    ),
+                    .val(sd_val)
+                    .tip_full("Sudden Death", sd_summary, [sd_chip], ["Lava Tide"]),
             );
             v.put(
                 ids::SELECT_LOBBY_SD_ROUND,
@@ -1429,5 +1436,49 @@ mod tests {
             s.nodes
                 .contains_key(&crate::ids::SELECT_LOBBY_SD_ROUND.id())
         );
+    }
+
+    #[test]
+    fn sudden_death_tooltip_marks_coming_soon_honestly() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let mut lobby = LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats: vec![LobbySeat {
+                name: "Morgana".into(),
+                kind: SeatKind::Human,
+                team: sim::TeamId(0),
+                ready: false,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(ConnId(1)),
+                level_ack: LevelAck::Ok,
+            }],
+            started: false,
+        };
+        let mut m = UiModel::new(cat, 1);
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby.clone()),
+            seat: Some(SeatId(0)),
+        });
+        let _ = m.update(UiAction::Click(crate::ids::BTN_LOBBY_TOGGLE_RULES.id()));
+        let tip = m.view().nodes[&crate::ids::SELECT_LOBBY_SUDDEN_DEATH.id()]
+            .tooltip
+            .clone()
+            .expect("sudden death tooltip");
+        assert!(tip.summary.contains("Coming Soon"));
+
+        lobby.config.sudden_death.calamity = Some(sim::Calamity::ArcaneMeltdown);
+        let _ = m.update(UiAction::LobbyChanged(Box::new(lobby)));
+        let tip = m.view().nodes[&crate::ids::SELECT_LOBBY_SUDDEN_DEATH.id()]
+            .tooltip
+            .clone()
+            .expect("coming soon tooltip");
+        assert!(tip.summary.contains("Coming Soon"));
+        assert!(tip.chips.iter().any(|c| c.contains("Coming Soon")));
     }
 }

@@ -526,6 +526,8 @@ impl UiModel {
         if self.pending() == Some(Pending::Concede) {
             self.pending = None;
         }
+        self.hud.facts.ticks_left = None;
+        self.hud.facts.aim = None;
         self.hud.post = Some(facts);
         self.hud.active = false;
         self.modals = vec![Modal::PostMatch];
@@ -621,10 +623,32 @@ impl UiModel {
             ids::HUD_BANNER_TURN,
             UiNode::new(Role::Hud, "Turn").val(self.turn_banner(phase, mine)),
         );
-        let secs = f.ticks_left.map(|t| t.div_ceil(sim::TICKS_PER_SECOND));
+        let unlimited_turn = self
+            .room
+            .as_ref()
+            .is_some_and(|r| r.lobby.config.phase_ticks.action.is_none());
+        let match_over = !h.active || h.post.is_some();
+        let timer_val = if match_over {
+            if unlimited_turn {
+                "∞".to_owned()
+            } else {
+                "—".to_owned()
+            }
+        } else if unlimited_turn
+            && matches!(
+                phase,
+                Some(TurnPhase::Action | TurnPhase::TurnIntro | TurnPhase::TurnResolve)
+            )
+        {
+            "∞".to_owned()
+        } else {
+            f.ticks_left
+                .map(|t| t.div_ceil(sim::TICKS_PER_SECOND))
+                .map_or("∞".to_owned(), |s| s.to_string())
+        };
         v.put(
             ids::HUD_TIMER_TURN,
-            UiNode::new(Role::Hud, "Timer").val(secs.map_or("∞".to_owned(), |s| s.to_string())),
+            UiNode::new(Role::Hud, "Timer").val(timer_val),
         );
         let wind = i32::from(f.wind_pct);
         v.put(
@@ -1410,5 +1434,74 @@ mod tests {
             )),
             "refresh must preserve current no_cooldowns toggle"
         );
+    }
+
+    #[test]
+    fn unlimited_and_match_over_timer_and_backdrop_hp_flush() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        let mut lobby = two_player_lobby();
+        lobby.config.phase_ticks.action = None; // Unlimited
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+
+        // During TurnResolve on an Unlimited match, sim reports 60 ticks (1s) left in resolve,
+        // but HUD timer must render ∞ (never 1s).
+        let _ = m.update(UiAction::HudFacts(Box::new(HudFacts {
+            phase: Some(TurnPhase::TurnResolve),
+            round: 2,
+            ticks_left: Some(60),
+            active_seat: Some(SeatId(0)),
+            active_artificer: Some(ArtificerId(0)),
+            artificers: vec![
+                HudArtificer {
+                    id: ArtificerId(0),
+                    team: TeamId(0),
+                    hp: 120,
+                    hover: 100,
+                    stain: None,
+                    danger: false,
+                    name: "Morgana".into(),
+                    seat: Some(SeatId(0)),
+                    is_local: true,
+                    is_active: true,
+                },
+                HudArtificer {
+                    id: ArtificerId(1),
+                    team: TeamId(1),
+                    hp: 0,
+                    hover: 0,
+                    stain: None,
+                    danger: false,
+                    name: "Hecate".into(),
+                    seat: Some(SeatId(1)),
+                    is_local: false,
+                    is_active: false,
+                },
+            ],
+            ..HudFacts::default()
+        })));
+        let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(TeamId(0))),
+            rows: Vec::new(),
+            highlight: Some("Heaviest Hand: Morgana · 120 damage".into()),
+        })));
+
+        let backdrop = m.view_screen();
+        assert_eq!(
+            backdrop.nodes[&ids::HUD_ARTIFICER_HP.at(1).unwrap()]
+                .value
+                .as_deref(),
+            Some("0"),
+            "backdrop behind modal.post_match must flush 0 HP on KO"
+        );
+        assert_eq!(
+            backdrop.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
+            Some("∞"),
+            "Unlimited match behind modal.post_match must render ∞"
+        );
+        assert_eq!(m.hud_facts().ticks_left, None);
     }
 }

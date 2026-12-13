@@ -81,8 +81,6 @@ const UI_ONLY_LAYER: usize = 26;
 #[derive(Resource, Default)]
 struct Synced {
     key: String,
-    /// The last modal-free snapshot of the current screen, drawn dimmed behind modals.
-    behind: Option<ui::UiSnapshot>,
     /// Real milliseconds not yet ticked.
     carry_ms: f32,
 }
@@ -272,20 +270,14 @@ fn sync(
     let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
         let snap = c.shell.snapshot();
-        if snap.open_modals.is_empty() {
-            synced.behind = Some(snap.clone());
-        } else if synced
-            .behind
-            .as_ref()
-            .is_some_and(|b| b.active_screen != snap.active_screen)
-        {
-            synced.behind = None;
-        }
-        let behind = if snap.open_modals.is_empty() {
-            None
-        } else {
-            synced.behind.as_ref()
-        };
+        // Always derive the dimmed backdrop directly from the latest model state so match-ending
+        // HP (`0 HP` on KO) and post-match timer state never freeze on a stale pre-modal frame.
+        let behind = (!snap.open_modals.is_empty()).then(|| c.shell.model.view_screen());
+        let match_over = snap
+            .open_modals
+            .iter()
+            .any(|m| m.as_str() == "modal.post_match");
+        let sudden_death = crate::play::sudden_death_active();
         let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images);
         let model = &c.shell.model;
         let hud = model.hud_facts();
@@ -303,7 +295,7 @@ fn sync(
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let key = view::structure_key(
             &snap,
-            behind,
+            behind.as_ref(),
             c.focus.as_ref(),
             c.open_select.as_ref(),
             c.generation,
@@ -315,6 +307,8 @@ fn sync(
             viewport,
             c.safe_area,
             c.inspected_module.as_ref(),
+            match_over,
+            sudden_death,
         );
         if key == synced.key && !new_image && !roots.is_empty() {
             view::refresh(
@@ -356,8 +350,10 @@ fn sync(
             viewport,
             safe_area: c.safe_area,
             inspected_module: c.inspected_module.as_ref(),
+            match_over,
+            sudden_death,
         };
-        view::build(&mut commands, &ctx, &snap, behind.cloned().as_ref());
+        view::build(&mut commands, &ctx, &snap, behind.as_ref());
         // The dropdown anchors on last frame's rect; rebuild once more after layout if it was
         // missing.
         let anchored = c
