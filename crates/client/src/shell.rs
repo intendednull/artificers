@@ -138,6 +138,58 @@ pub fn kb_bar_active() -> bool {
     }
 }
 
+/// Device-local `localStorage` key for mobile touch movement mode (`joystick` | `buttons`).
+/// Never synced in profiles or wire protocol (Mob-Joystick).
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub const TOUCH_CONTROLS_STORAGE_KEY: &str = "runebreak.touch_controls.v1";
+
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn format_touch_controls(mode: ui::TouchControlMode) -> &'static str {
+    match mode {
+        ui::TouchControlMode::Joystick => "joystick",
+        ui::TouchControlMode::Buttons => "buttons",
+    }
+}
+
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn parse_touch_controls(raw: &str) -> Option<ui::TouchControlMode> {
+    match raw.trim() {
+        "joystick" => Some(ui::TouchControlMode::Joystick),
+        "buttons" => Some(ui::TouchControlMode::Buttons),
+        _ => None,
+    }
+}
+
+/// Loads device-local touch control preference from `localStorage` (`runebreak.touch_controls.v1`).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn load_touch_controls() -> Option<ui::TouchControlMode> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let storage = web_sys::window()?.local_storage().ok()??;
+        let raw = storage.get_item(TOUCH_CONTROLS_STORAGE_KEY).ok()??;
+        parse_touch_controls(&raw)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+/// Saves device-local touch control preference to `localStorage` (`runebreak.touch_controls.v1`).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn save_touch_controls(mode: ui::TouchControlMode) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            let _ = storage.set_item(TOUCH_CONTROLS_STORAGE_KEY, format_touch_controls(mode));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = mode;
+    }
+}
+
 /// Invokes Web Share (`navigator.share`) for a relay room link, falling back to writing the full
 /// `{origin}/?room={code}` URL to the browser clipboard.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -387,6 +439,8 @@ mod web {
                     }
                     "window_blur" => {
                         pointer.abort_slingshot();
+                        pointer.release_joystick();
+                        c.joystick_state = None;
                         for id in pointer.release_all_holds() {
                             c.act(UiAction::Hold { id, down: false });
                         }
@@ -549,5 +603,19 @@ mod tests {
         assert!(is_code_input("input.p2p.answer_code"));
         assert!(!is_code_input("input.join.name"));
         assert!(!is_code_input("input.craft.book_name"));
+    }
+
+    #[test]
+    fn touch_controls_storage_round_trips() {
+        assert_eq!(TOUCH_CONTROLS_STORAGE_KEY, "runebreak.touch_controls.v1");
+        assert_eq!(
+            parse_touch_controls(format_touch_controls(ui::TouchControlMode::Joystick)),
+            Some(ui::TouchControlMode::Joystick)
+        );
+        assert_eq!(
+            parse_touch_controls(format_touch_controls(ui::TouchControlMode::Buttons)),
+            Some(ui::TouchControlMode::Buttons)
+        );
+        assert_eq!(parse_touch_controls("invalid"), None);
     }
 }

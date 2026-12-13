@@ -5475,6 +5475,8 @@ fn button_like<'a>(
             if !shown_val.is_empty() {
                 let mut val_color = if ready_lobby {
                     if n.selected { t.acid } else { t.parchment }
+                } else if s == "btn.settings.touch_controls" {
+                    if n.selected { t.cyan } else { t.brass_bright }
                 } else {
                     seat_color.unwrap_or(t.ash)
                 };

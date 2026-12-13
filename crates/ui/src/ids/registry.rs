@@ -217,13 +217,14 @@ pub const BTN_DISCARD_CONFIRM: FixedId = FixedId("btn.discard.confirm");
 pub const BTN_DISCARD_CANCEL: FixedId = FixedId("btn.discard.cancel");
 pub const ERR_CRAFT_BAD_ORDER: FixedId = FixedId("err.craft.bad_order");
 
-// --- Mobile landscape (`CompactTouch`, mobile spec §3.7, §7.1).
+// --- Mobile landscape (`CompactTouch`, mobile spec §3.7, §7.1, Mob-Joystick).
 pub const HOLD_HUD_TOUCH_LEFT: FixedId = FixedId("hold.hud.touch.left");
 pub const HOLD_HUD_TOUCH_RIGHT: FixedId = FixedId("hold.hud.touch.right");
 pub const HOLD_HUD_TOUCH_HOVER: FixedId = FixedId("hold.hud.touch.hover");
 pub const BTN_HUD_TOUCH_PASS: FixedId = FixedId("btn.hud.touch.pass");
 pub const BTN_HUD_TOUCH_CANCEL_CAST: FixedId = FixedId("btn.hud.touch.cancel_cast");
 pub const PANEL_MOBILE_EDITOR_GATE: FixedId = FixedId("panel.mobile.editor_gate");
+pub const BTN_SETTINGS_TOUCH_CONTROLS: FixedId = FixedId("btn.settings.touch_controls");
 
 /// Team colour of seat `<idx>`.
 pub const BTN_LOBBY_TEAM: FamilyId = FamilyId {
@@ -597,6 +598,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_HUD_TOUCH_PASS,
     BTN_HUD_TOUCH_CANCEL_CAST,
     PANEL_MOBILE_EDITOR_GATE,
+    BTN_SETTINGS_TOUCH_CONTROLS,
 ];
 
 /// Every id family, for coverage (UI-2) and lookup.
@@ -640,6 +642,7 @@ pub fn scope(id: &str) -> crate::Scope {
             | "btn.hud.touch.pass"
             | "btn.hud.touch.cancel_cast"
             | "panel.mobile.editor_gate"
+            | "btn.settings.touch_controls"
     ) {
         return crate::Scope::CompactTouch;
     }

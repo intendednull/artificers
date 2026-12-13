@@ -44,6 +44,12 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
     };
     s.boot();
+    #[cfg(target_arch = "wasm32")]
+    if mode == Mode::Real
+        && let Some(tc) = crate::shell::load_touch_controls()
+    {
+        s.model.set_touch_controls(tc);
+    }
     s
 }
 use ui::walk::{self, Coverage, Expect};
@@ -106,6 +112,8 @@ pub struct Core {
     pub cancel_cast_pending: bool,
     /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar (§2.5).
     pub inspected_module: Option<QaId>,
+    /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
+    pub joystick_state: Option<crate::pointer::JoystickState>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -153,6 +161,7 @@ impl Core {
             safe_area: SafeAreaInsets::default(),
             cancel_cast_pending: false,
             inspected_module: None,
+            joystick_state: None,
         }
     }
 
@@ -204,12 +213,23 @@ impl Core {
             self.effects_seen = 0;
         }
         #[cfg(target_arch = "wasm32")]
-        if self.shell.external_clipboard {
+        {
             for eff in &self.shell.effects[self.effects_seen..] {
                 match eff {
-                    ui::UiEffect::CopyToClipboard(text) => crate::clipboard::write_text(text),
-                    ui::UiEffect::PasteFromClipboard(id) => {
+                    ui::UiEffect::CopyToClipboard(text) if self.shell.external_clipboard => {
+                        crate::clipboard::write_text(text);
+                    }
+                    ui::UiEffect::PasteFromClipboard(id) if self.shell.external_clipboard => {
                         crate::clipboard::read_text_into(id.clone());
+                    }
+                    ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes })
+                        if self.mode == Mode::Real && key == ui::model::keys::TOUCH_CONTROLS =>
+                    {
+                        if let Ok(raw) = std::str::from_utf8(bytes)
+                            && let Some(mode) = crate::shell::parse_touch_controls(raw)
+                        {
+                            crate::shell::save_touch_controls(mode);
+                        }
                     }
                     _ => {}
                 }
@@ -327,6 +347,7 @@ impl Core {
         self.select_all = false;
         self.cancel_cast_pending = false;
         self.inspected_module = None;
+        self.joystick_state = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
     }
@@ -419,12 +440,22 @@ impl Core {
             .iter()
             .map(|(k, v)| (k.as_str(), *v))
             .collect();
+        let joystick = self.joystick_state.map(|j| {
+            json!({
+                "anchor": [j.anchor.x, j.anchor.y],
+                "nub": [j.nub.x, j.nub.y],
+                "axis": [j.axis.x, j.axis.y],
+                "buttons": j.buttons,
+            })
+        });
         json!({
             "frame": self.frame,
             "synced": self.synced,
             "settled": self.shell.settled(),
             "manual_clock": self.manual_clock,
             "layout": self.shell.model.layout(),
+            "touch_controls": self.shell.model.touch_controls(),
+            "joystick": joystick,
             "safe_area": self.safe_area.to_json(),
             "held": self.shell.held(),
             "open_select": self.open_select.as_ref().map(QaId::as_str),

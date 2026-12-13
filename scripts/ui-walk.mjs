@@ -868,8 +868,9 @@ if (mobile) {
     }
 
     // 3. Real multi-touch gameplay on the live lockstep sim (Quick Duel vs Easy Bot):
-    //    real hold pad moves artificer, slingshot pull + Cancel aborts cast, 2-finger pinch does not cast,
-    //    slingshot pull + release casts a real spell.
+    //    default floating virtual joystick (diagonal move + hover simultaneously), clean release,
+    //    Settings toggle Joystick <-> Buttons (+ localStorage persistence & classic hold pad),
+    //    right-side slingshot pull + Cancel, 2-finger pinch, and real slingshot cast.
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
@@ -890,30 +891,120 @@ if (mobile) {
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
       'live Quick Duel Your Turn action phase',
     );
+    const initView = await ui('view');
+    const initSnap = await ui('snapshot');
+    if (initView.touch_controls !== 'joystick') {
+      throw new Error(`expected default touch_controls='joystick', got ${JSON.stringify(initView.touch_controls)}`);
+    }
+    if (initSnap.nodes['hold.hud.touch.left'] || initSnap.nodes['hold.hud.touch.right'] || initSnap.nodes['hold.hud.touch.hover']) {
+      throw new Error('classic hold.hud.touch.* buttons must be hidden in Joystick mode');
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `14-hud-joystick-rest-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+
+    // 3a. Floating joystick spawn on left-zone touch & diagonal drag -> BOTH move + hover simultaneously!
     const obsBefore = await evaluate(`window.__runebreak_game.observe('brief')`);
     const meBefore = (obsBefore?.artificers ?? obsBefore?.wizards)?.find((w) => w.you);
     if (!meBefore?.pos) throw new Error(`observe() missing artificer position: ${JSON.stringify(obsBefore)}`);
-    const padId = (meBefore.walk_room?.right ?? 0) >= (meBefore.walk_room?.left ?? 0)
-      ? 'hold.hud.touch.right'
-      : 'hold.hud.touch.left';
+    const hoverBefore = meBefore.hover ?? 100;
+    const goRight = (meBefore.walk_room?.right ?? 0) >= (meBefore.walk_room?.left ?? 0);
+    const dirX = goRight ? 1 : -1;
+    const wantMoveBit = goRight ? 2 : 1; // sim::buttons::RIGHT (2) | LEFT (1)
+    const HOVER_BIT = 4; // sim::buttons::HOVER
+    const joyAnchor = { x: Math.round(W * 0.16), y: Math.round(H * 0.64) };
+    const joyDiag = { x: joyAnchor.x + dirX * 36, y: joyAnchor.y - 36 };
+    const joyId = nextTouchId++;
+    await touchDispatch('touchStart', [{ id: joyId, x: joyAnchor.x, y: joyAnchor.y }]);
+    await synced();
+    await touchDispatch('touchMove', [{ id: joyId, x: joyDiag.x, y: joyDiag.y }]);
+    await sleep(450);
+    const joyView = await ui('view');
+    if (!joyView.joystick) {
+      throw new Error(`floating joystick did not engage on left-zone touch at ${JSON.stringify(joyAnchor)}`);
+    }
+    const wantBits = wantMoveBit | HOVER_BIT;
+    if ((joyView.joystick.buttons & wantBits) !== wantBits) {
+      throw new Error(`diagonal joystick drag expected bits ${wantBits} (move+hover), got ${joyView.joystick.buttons} (${JSON.stringify(joyView.joystick)})`);
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `15-hud-joystick-active-diag-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchDispatch('touchEnd', [{ id: joyId, x: joyDiag.x, y: joyDiag.y }]);
+    await synced();
+    const afterJoyView = await ui('view');
+    if (afterJoyView.joystick !== null) {
+      throw new Error(`floating joystick did not clear on touchEnd: ${JSON.stringify(afterJoyView.joystick)}`);
+    }
+    const obsAfterJoy = await evaluate(`window.__runebreak_game.observe('brief')`);
+    const meAfterJoy = (obsAfterJoy?.artificers ?? obsAfterJoy?.wizards)?.find((w) => w.you);
+    const joyDx = Math.abs((meAfterJoy?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
+    const joyDy = Math.abs((meAfterJoy?.pos?.[1] ?? meBefore.pos[1]) - meBefore.pos[1]);
+    const hoverAfter = meAfterJoy?.hover ?? hoverBefore;
+    if (joyDx < 2) {
+      throw new Error(`diagonal joystick drag did not move artificer horizontally (before=${meBefore.pos}, after=${meAfterJoy?.pos})`);
+    }
+    if (hoverAfter >= hoverBefore && joyDy < 4) {
+      throw new Error(`diagonal joystick drag did not engage hover jetpack (hover ${hoverBefore} -> ${hoverAfter}, dy=${joyDy})`);
+    }
+
+    // 3b. Settings toggle Joystick <-> Buttons (+ localStorage persistence + classic buttons hold check).
+    await touchTap(center((await node('btn.hud.pause')).bounds));
+    await touchTap(center((await node('btn.pause.settings')).bounds));
+    await touchTap(center((await node('tab.settings.controls')).bounds));
+    const tcBtnBefore = await node('btn.settings.touch_controls');
+    if (tcBtnBefore.value !== 'Joystick') {
+      throw new Error(`expected btn.settings.touch_controls='Joystick', got ${JSON.stringify(tcBtnBefore.value)}`);
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `16-settings-touch-controls-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchTap(center(tcBtnBefore.bounds));
+    const tcBtnAfter = await node('btn.settings.touch_controls');
+    if (tcBtnAfter.value !== 'Buttons') {
+      throw new Error(`tapping btn.settings.touch_controls did not switch to 'Buttons' (got ${JSON.stringify(tcBtnAfter.value)})`);
+    }
+    const storedButtons = await evaluate(`localStorage.getItem('runebreak.touch_controls.v1')`);
+    if (storedButtons !== 'buttons') {
+      throw new Error(`expected localStorage['runebreak.touch_controls.v1']='buttons', got ${JSON.stringify(storedButtons)}`);
+    }
+    await touchTap(center((await node('btn.settings.close')).bounds));
+    await touchTap(center((await node('btn.pause.resume')).bounds));
+    const padId = goRight ? 'hold.hud.touch.right' : 'hold.hud.touch.left';
     const padCenter = center((await node(padId)).bounds);
     const holdPt = { id: nextTouchId++, x: padCenter.x, y: padCenter.y };
     await touchDispatch('touchStart', [holdPt]);
-    await sleep(450);
+    await sleep(220);
     const heldSnap = await ui('snapshot');
     const heldView = await ui('view');
     if (!heldSnap.nodes[padId]?.selected || !heldView.held) {
-      throw new Error(`real touch hold on ${padId} did not engage (selected=${heldSnap.nodes[padId]?.selected}, held=${heldView.held})`);
+      throw new Error(`Buttons fallback hold on ${padId} did not engage (selected=${heldSnap.nodes[padId]?.selected}, held=${heldView.held})`);
     }
     await touchDispatch('touchEnd', [holdPt]);
     await synced();
-    const afterSnap = await ui('snapshot');
-    if (afterSnap.nodes[padId]?.selected) throw new Error(`${padId} stayed selected after touchEnd`);
-    const obsAfter = await evaluate(`window.__runebreak_game.observe('brief')`);
-    const meAfter = (obsAfter?.artificers ?? obsAfter?.wizards)?.find((w) => w.you);
-    const dx = Math.abs((meAfter?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
-    const dy = Math.abs((meAfter?.pos?.[1] ?? meBefore.pos[1]) - meBefore.pos[1]);
-    if (dx < 2 && dy < 8) throw new Error(`real touch hold on ${padId} did not move artificer (before=${meBefore.pos}, after=${meAfter?.pos})`);
+    if ((await ui('snapshot')).nodes[padId]?.selected) {
+      throw new Error(`${padId} stayed selected after touchEnd`);
+    }
+    // Switch back to default Joystick mode and confirm classic buttons hide again.
+    await touchTap(center((await node('btn.hud.pause')).bounds));
+    await touchTap(center((await node('btn.pause.settings')).bounds));
+    await touchTap(center((await node('tab.settings.controls')).bounds));
+    await touchTap(center((await node('btn.settings.touch_controls')).bounds));
+    const storedJoystick = await evaluate(`localStorage.getItem('runebreak.touch_controls.v1')`);
+    if (storedJoystick !== 'joystick') {
+      throw new Error(`expected localStorage['runebreak.touch_controls.v1']='joystick', got ${JSON.stringify(storedJoystick)}`);
+    }
+    await touchTap(center((await node('btn.settings.close')).bounds));
+    await touchTap(center((await node('btn.pause.resume')).bounds));
+    if ((await ui('snapshot')).nodes[padId]) {
+      throw new Error(`${padId} stayed visible after switching back to Joystick`);
+    }
 
     // Slingshot pull (> 16 px deadzone) -> btn.hud.touch.cancel_cast appears -> second finger taps Cancel -> no cast.
     const anchor = { x: Math.round(W * 0.58), y: Math.round(H * 0.44) };
@@ -971,7 +1062,7 @@ if (mobile) {
     failed++;
     console.log(`FAIL Mobile DOM & Multi-Touch Real Checks (${secs}s): ${mobFailure}`);
   } else {
-    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #runebreak-kb-bar, real hold move, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
+    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #runebreak-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
   }
   results.push({ suite: 'mobile_real_dom_touch', pass: !mobFailure, failure: mobFailure });
 }
