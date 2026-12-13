@@ -19,7 +19,6 @@ use bevy::prelude::*;
 use sim::Phase;
 
 use crate::camera::CameraRig;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::config::Config;
 use crate::game::{GameSet, SimClock, world_to_cell};
 use crate::scene::{GameData, WorldSource};
@@ -135,8 +134,22 @@ impl Plugin for AudioPlugin {
     }
 }
 
+/// Returns `true` only when the player is actively in an unpaused match or Trial Lab
+/// (`Screen::Match { .. }`, no modal open such as Pause/Settings/Post-Match, and a live
+/// `WorldSource::Match` is active). Keeps the Title screen's live attract arena, menus,
+/// editors, Post-Match screen, and background/paused Trial Lab completely silent of sim SFX.
+fn sim_audio_active_for(
+    screen: ui::model::Screen,
+    modals: &[ui::model::Modal],
+    is_match_world: bool,
+) -> bool {
+    matches!(screen, ui::model::Screen::Match { .. }) && modals.is_empty() && is_match_world
+}
+
+#[allow(clippy::too_many_arguments)]
 fn drive(
     mut dir: ResMut<Director>,
+    cfg: Option<Res<Config>>,
     clock: Res<SimClock>,
     source: Res<WorldSource>,
     rig: Option<Res<CameraRig>>,
@@ -174,11 +187,24 @@ fn drive(
         dir.applied = Some(settings.0);
         dir.director.set_settings(settings.0);
     }
-    for (stats, events) in &clock.frame_ticks {
-        dir.director.sim_tick(stats, events);
-    }
+    let sim_active = if cfg.as_deref().is_some_and(|c| c.headless || c.bench) {
+        true
+    } else {
+        let is_match_world = matches!(&*source, WorldSource::Match(_));
+        crate::ui_view::core::with(|c| {
+            sim_audio_active_for(
+                c.shell.model.screen(),
+                c.shell.model.modals(),
+                is_match_world,
+            )
+        })
+    };
+    dir.director.set_sim_active(sim_active);
     for cue in &frame_cues {
         dir.director.cue(cue);
+    }
+    for (stats, events) in &clock.frame_ticks {
+        dir.director.sim_tick(stats, events);
     }
 
     let size = source.size();
@@ -190,7 +216,9 @@ fn drive(
             }
             View {
                 x: c.x as i32,
+                y: c.y as i32,
                 width: (rig.view.x / rig.ppc).clamp(0.0, f32::from(u16::MAX)) as u16,
+                height: (rig.view.y / rig.ppc).clamp(0.0, f32::from(u16::MAX)) as u16,
                 underground: dir.underground,
             }
         }
@@ -645,5 +673,63 @@ mod tests {
             samples.iter().any(|s| s.abs() > 1e-3),
             "queued patch should render audible samples"
         );
+    }
+
+    #[test]
+    fn sim_audio_gating_silences_menus_title_backdrop_modals_and_post_match() {
+        use ui::model::{Modal, Screen};
+
+        // Active match & active Trial Lab with a live match world and no modal -> active.
+        assert!(sim_audio_active_for(
+            Screen::Match { sandbox: false },
+            &[],
+            true
+        ));
+        assert!(sim_audio_active_for(
+            Screen::Match { sandbox: true },
+            &[],
+            true
+        ));
+
+        // Title backdrop, lobby, and all editors -> strictly silent even if a sim runs.
+        for screen in [
+            Screen::Title,
+            Screen::LobbyRoom,
+            Screen::Spellcraft,
+            Screen::WorldCanvas,
+            Screen::PixelWardrobe,
+        ] {
+            assert!(!sim_audio_active_for(screen, &[], true), "{screen:?}");
+            assert!(!sim_audio_active_for(screen, &[], false), "{screen:?}");
+        }
+
+        // Stub/attract world behind Match HUD -> silent.
+        assert!(!sim_audio_active_for(
+            Screen::Match { sandbox: false },
+            &[],
+            false
+        ));
+        assert!(!sim_audio_active_for(
+            Screen::Match { sandbox: true },
+            &[],
+            false
+        ));
+
+        // Any modal over Match or Trial Lab (PostMatch, Pause, Settings, ConfirmForfeit) -> silent.
+        for modal in [
+            Modal::PostMatch,
+            Modal::Pause,
+            Modal::Settings,
+            Modal::ConfirmForfeit,
+        ] {
+            assert!(
+                !sim_audio_active_for(Screen::Match { sandbox: false }, &[modal], true),
+                "{modal:?}"
+            );
+            assert!(
+                !sim_audio_active_for(Screen::Match { sandbox: true }, &[modal], true),
+                "{modal:?}"
+            );
+        }
     }
 }
