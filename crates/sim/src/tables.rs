@@ -520,6 +520,7 @@ pub enum DeliveryKind {
     Saw,
     Drill,
     Mine,
+    Transmute,
 }
 
 /// Closed set of trigger kinds (tech §3.4).
@@ -528,6 +529,7 @@ pub enum TriggerKind {
     OnImpact,
     Timer { ticks: u16 },
     Apex,
+    OnBounce,
 }
 
 /// Delivery stats. Fields a kind does not use are 0 / `None`.
@@ -568,6 +570,10 @@ pub enum Behaviour {
     Cryo,
     Dig,
     Homing { radius: u16 },
+    PhaseStep { distance: u16 },
+    Boomerang,
+    ShedEcho,
+    Vortex { radius: u16, strength: u16 },
 }
 
 /// One swift utility, compiled (CD §3.3 D).

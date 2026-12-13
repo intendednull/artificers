@@ -72,4 +72,18 @@
          stats: (damage: 14, range: 150)),
   Module(id: "starburst_ring", kind: Modifier, pts: 4, ultimate_only: true,
          mods: [Copies(5), SpreadDeg(288), DamagePct(60), CellsPct(70)]),
+
+  // --- F. Tier 2 Noita Runes (indices 32..=37; `artificer-spec.md` §14.2) ---
+  Module(id: "on_bounce", kind: Trigger(OnBounce), pts: 2),
+  Module(id: "phase_step", kind: Modifier, pts: 2,
+         behaviours: [PhaseStep(distance: 48)]),
+  Module(id: "boomerang", kind: Modifier, pts: 2,
+         behaviours: [Boomerang]),
+  Module(id: "transmute_orb", kind: Delivery(Transmute), pts: 4, ultimate_only: true,
+         param: Material([Gunpowder, Oil, Acid, Lava, Water, Ice, Slime, HexOoze, Brimstone]),
+         stats: (damage: 8, speed: 7.0, gravity_pct: 90, wind_pct: 60, range: 20)),
+  Module(id: "vortex_core", kind: Modifier, pts: 4, ultimate_only: true,
+         behaviours: [Vortex(radius: 88, strength: 96)]),
+  Module(id: "shed_echo", kind: Modifier, pts: 4, ultimate_only: true,
+         behaviours: [ShedEcho]),
 ]

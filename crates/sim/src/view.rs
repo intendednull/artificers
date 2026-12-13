@@ -113,6 +113,10 @@ pub struct ShotPreview {
     /// one entry per pixel step, not one per tick.
     pub instant: bool,
     pub impact: Option<PreviewImpact>,
+    /// Companion trajectory paths for even-copy fans (e.g. the second prong of `twin_fork`).
+    /// Empty for single-copy and odd-copy casts where `path` is the centre copy.
+    #[serde(default)]
+    pub extra_paths: Vec<Vec<Px>>,
 }
 
 /// Where and when the previewed projectile first stops.

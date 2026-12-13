@@ -568,6 +568,7 @@ fn instant_note(sim: &Sim, wand: &[sim::ModuleRef], kind: DeliveryKind) -> Optio
                 TriggerKind::Timer { ticks } => format!("{:.1} s later", f64::from(ticks) / 60.0),
                 TriggerKind::OnImpact => "on impact".into(),
                 TriggerKind::Apex => "at its apex".into(),
+                TriggerKind::OnBounce => "on bounce".into(),
             },
             p.id
         ),

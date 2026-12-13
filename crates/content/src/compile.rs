@@ -755,23 +755,33 @@ impl Ctx {
                     Behaviour::Cryo => sim::tables::Behaviour::Cryo,
                     Behaviour::Dig => sim::tables::Behaviour::Dig,
                     Behaviour::Homing { radius } => sim::tables::Behaviour::Homing { radius },
+                    Behaviour::PhaseStep { distance } => {
+                        sim::tables::Behaviour::PhaseStep { distance }
+                    }
+                    Behaviour::Boomerang => sim::tables::Behaviour::Boomerang,
+                    Behaviour::ShedEcho => sim::tables::Behaviour::ShedEcho,
+                    Behaviour::Vortex { radius, strength } => {
+                        sim::tables::Behaviour::Vortex { radius, strength }
+                    }
                 })
                 .collect();
             use sim::tables::DeliveryKind as D;
-            let needs_material = matches!(m.kind, ModuleKind::Delivery(D::Flask | D::Brush))
-                || behaviours.contains(&sim::tables::Behaviour::Trail);
+            let needs_material = matches!(
+                m.kind,
+                ModuleKind::Delivery(D::Flask | D::Brush | D::Transmute)
+            ) || behaviours.contains(&sim::tables::Behaviour::Trail);
             if needs_material && materials.is_empty() {
                 self.invalid(
                     F,
                     item,
-                    "Flask, Brush and Trail modules need a Material([...]) param",
+                    "Flask, Brush, Transmute and Trail modules need a Material([...]) param",
                 );
             }
             if !needs_material && m.param.is_some() {
                 self.invalid(
                     F,
                     item,
-                    "only Flask, Brush and Trail modules take a material",
+                    "only Flask, Brush, Transmute and Trail modules take a material",
                 );
             }
             if !matches!(m.kind, ModuleKind::Delivery(_)) && m.stats.is_some() {
