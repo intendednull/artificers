@@ -20,6 +20,7 @@ mod http_native;
 mod loopback;
 #[cfg(target_arch = "wasm32")]
 mod p2p_host;
+pub mod replay;
 mod room_host;
 #[cfg(target_arch = "wasm32")]
 mod rtc_web;
