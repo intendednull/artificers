@@ -16,6 +16,7 @@
 //! | `bench` | `1`: cycle the benchmark scenarios, one `BENCH` line each | off |
 //! | `secs` | measured seconds per scenario or report (after 1 s warm-up) | `3` |
 //! | `headless` | native only: no window, render offscreen, wait for the GPU each frame | off |
+//! | `no-audio` | native only: silent mode — do not add the audio output plugin or open a device | off |
 //! | `screenshot` | native headless only: PNG path | none |
 //! | `shot_at` | seconds before the screenshot | `2` |
 //! | `cast_at` | seconds: queue a full-ish cast of spell 1 for the active seat (headless shots) | none |
@@ -117,6 +118,8 @@ pub struct Config {
     pub bench: bool,
     pub secs: f32,
     pub headless: bool,
+    /// Native silent mode (`--no-audio`): do not add the audio output plugin (native-spec §3.1).
+    pub no_audio: bool,
     pub screenshot: Option<String>,
     pub shot_at: f32,
     pub cast_at: Option<f32>,
@@ -184,8 +187,8 @@ impl Fx {
 }
 
 impl Config {
-    pub fn load() -> Config {
-        let mut c = Config {
+    pub(crate) fn defaults() -> Config {
+        Config {
             scene: Scene::Starter(0),
             seed: 1,
             upload: UploadMode::Auto,
@@ -197,6 +200,7 @@ impl Config {
             bench: false,
             secs: 3.0,
             headless: false,
+            no_audio: false,
             screenshot: None,
             shot_at: 2.0,
             cast_at: None,
@@ -211,7 +215,11 @@ impl Config {
             dpr: None,
             fx_override: false,
             light_override: false,
-        };
+        }
+    }
+
+    pub fn load() -> Config {
+        let mut c = Config::defaults();
         let on = |v: &str| v != "0";
         for (k, v) in options() {
             match k.as_str() {
@@ -226,6 +234,7 @@ impl Config {
                 "bench" => c.bench = on(&v),
                 "secs" => c.secs = v.parse().unwrap_or(c.secs),
                 "headless" => c.headless = on(&v),
+                "no-audio" => c.no_audio = on(&v),
                 "screenshot" => c.screenshot = Some(v),
                 "shot_at" => c.shot_at = v.parse().unwrap_or(c.shot_at),
                 "cast_at" => c.cast_at = v.parse().ok(),

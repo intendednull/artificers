@@ -54,8 +54,8 @@ Dependency layers, lowest first. A crate may depend only on crates in lower laye
 
 ```
 layer 0   sim
-layer 1   content        proto (sim's input and hash types only)   audio
-layer 2   agent          net
+layer 1   content        proto (sim's input and hash types only)
+layer 2   agent          net            audio
 layer 3   ui             relay
 layer 4   harness        client
 ```
@@ -67,7 +67,7 @@ layer 4   harness        client
 | `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
 | `net` | `proto`; native: `tokio`, `tokio-tungstenite`; behind the optional `wss` feature (TLS for native clients such as `sp join`): `rustls` with the `aws-lc-rs` provider chosen explicitly, `webpki-roots`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim`, OpenSSL |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
-| `audio` | `sim` (event and stats types), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
+| `audio` | `sim` (event and stats types), `content` (synth patch definitions, `native-spec` §3.2), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
 | `ui` | `sim`, `content`, `proto` (lobby types), `agent`, `serde` | Bevy, sockets, storage, clocks |
 | `harness` | `sim`, `content`, `proto`, `agent`, `ui`, `audio`, `serde_json` (UI suite files, JSON-RPC); `net` behind the `online` feature; `tokio`, `reqwest` behind the `llm` feature | Bevy |
 | `relay` | `proto`, `net` (`Transport`, `RoomHost`; without `wss`, since Fly's proxy terminates TLS), `tokio`, `axum` | `sim` logic, `content`, Bevy, any TLS crate |

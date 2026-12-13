@@ -119,18 +119,18 @@ impl CameraRig {
 /// Window and runner plugins: a real window, or (native `--headless`) none plus a loop runner.
 pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
     if cfg.headless {
-        app.add_plugins((
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: None,
-                    exit_condition: ExitCondition::DontExit,
-                    ..default()
-                })
-                .disable::<WinitPlugin>(),
-            ScheduleRunnerPlugin::run_loop(Duration::ZERO),
-        ));
+        let plugins = DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: None,
+                exit_condition: ExitCondition::DontExit,
+                ..default()
+            })
+            .disable::<WinitPlugin>();
+        #[cfg(not(target_arch = "wasm32"))]
+        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+        app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(Duration::ZERO)));
     } else {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        let plugins = DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Brimstroke".into(),
                 // web/index.html provides this canvas; ignored natively.
@@ -139,7 +139,12 @@ pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
                 ..default()
             }),
             ..default()
-        }));
+        });
+        // Speaker safety (native-spec §3.1): `DefaultPlugins` must never open an audio device
+        // implicitly; `audio::AudioPlugin` adds `bevy::audio::AudioPlugin` only outside silent mode.
+        #[cfg(not(target_arch = "wasm32"))]
+        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+        app.add_plugins(plugins);
     }
 }
 

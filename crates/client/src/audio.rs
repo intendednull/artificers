@@ -1,6 +1,7 @@
-//! Audio (tech §11.2, UA Part II): the `audio` crate's director, fed from the sim clock, the
-//! camera and UI cues, driving a procedural WebAudio backend on the web. The native client stays
-//! silent (commands are counted and dropped).
+//! Audio (tech §11.2, UA Part II, native-spec §3): the `audio` crate's director, fed from the
+//! sim clock, the camera and UI cues, driving WebAudio (`audio.js`) on the web and `audio::synth`
+//! through `bevy_audio` on native builds (or staying silent with no audio output plugin added in
+//! silent mode).
 //!
 //! Each frame, after the camera settles: every sim tick applied this frame goes to
 //! [`AudioDirector::sim_tick`], queued [`AudioCue`]s to [`AudioDirector::cue`], settings changes
@@ -18,6 +19,8 @@ use bevy::prelude::*;
 use sim::Phase;
 
 use crate::camera::CameraRig;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::config::Config;
 use crate::game::{GameSet, SimClock, world_to_cell};
 use crate::scene::{GameData, WorldSource};
 
@@ -46,6 +49,44 @@ struct Director {
 /// Camera centre this many cells below the surface counts as "deep underground" (UA §2.4).
 const UNDERGROUND_CELLS: f32 = 48.0; // TUNE(neon)
 
+/// Environment switch that forces native silent mode when set to anything non-empty and not `"0"`.
+#[cfg(not(target_arch = "wasm32"))]
+pub const NO_AUDIO_ENV: &str = "RUNEBREAK_NO_AUDIO";
+
+/// Pure predicate for native silent mode (native-spec §3.1): `--no-audio`, `RUNEBREAK_NO_AUDIO`
+/// (non-empty and not `"0"`), `--headless`, `--bench`, or a test build.
+#[cfg(not(target_arch = "wasm32"))]
+fn silent_mode_with(cfg: &Config, env_no_audio: Option<&std::ffi::OsStr>, is_test: bool) -> bool {
+    is_test
+        || cfg.no_audio
+        || cfg.headless
+        || cfg.bench
+        || env_no_audio.is_some_and(|v| !v.is_empty() && v != std::ffi::OsStr::new("0"))
+}
+
+/// Returns `true` when the native client must stay silent and not add the audio output plugin
+/// (native-spec §3.1, AGENTS rule 4).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn silent_mode(cfg: &Config) -> bool {
+    let env = std::env::var_os(NO_AUDIO_ENV);
+    silent_mode_with(cfg, env.as_deref(), cfg!(test))
+}
+
+/// Native audio output plugin (native-spec §3.1, §3.2). Never added in silent mode so no OS audio
+/// device is opened.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct AudioOutputPlugin;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Plugin for AudioOutputPlugin {
+    fn build(&self, app: &mut App) {
+        use bevy::audio::AddAudioSource;
+        app.add_plugins(bevy::audio::AudioPlugin::default())
+            .add_audio_source::<backend::SynthStream>()
+            .add_systems(Startup, backend::start_stream);
+    }
+}
+
 pub struct AudioPlugin;
 
 impl Plugin for AudioPlugin {
@@ -58,7 +99,26 @@ impl Plugin for AudioPlugin {
             .unwrap_or_else(|e| panic!("built-in audio.ron is broken: {e}"));
         let director = AudioDirector::new(&config, &data.tables.sfx_classes)
             .unwrap_or_else(|e| panic!("built-in audio.ron is broken: {e}"));
-        backend::init(&data.present.audio, &footstep_tones(&data.tables));
+        let tones = footstep_tones(&data.tables);
+
+        #[cfg(target_arch = "wasm32")]
+        let audio_backend = {
+            backend::init(&data.present.audio, &tones);
+            backend::Backend::default()
+        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let audio_backend = {
+            let silent = app.world().get_resource::<Config>().is_none_or(silent_mode);
+            if silent {
+                backend::Backend::null()
+            } else {
+                let (audio_backend, pending) = backend::init_live(&data.present.audio, &tones);
+                app.insert_resource(pending).add_plugins(AudioOutputPlugin);
+                audio_backend
+            }
+        };
+
         app.add_message::<AudioCue>()
             .init_resource::<AudioSettings>()
             .insert_resource(Director {
@@ -69,7 +129,7 @@ impl Plugin for AudioPlugin {
                 frames: 0,
                 pending: 0.0,
                 batch: Vec::new(),
-                backend: backend::Backend::default(),
+                backend: audio_backend,
             })
             .add_systems(Update, drive.after(GameSet::Camera));
     }
@@ -233,19 +293,185 @@ mod backend {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod backend {
+    use std::num::NonZero;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
     use audio::AudioCommand;
+    use audio::synth::{
+        CommandReceiver, CommandSender, DEFAULT_QUEUE_CAPACITY, PatchTable, Synth, command_queue,
+    };
+    use bevy::audio::{ChannelCount, Decodable, Sample, SampleRate, Source};
+    use bevy::prelude::*;
 
-    /// The native client is silent (tech §11.2): commands are counted and dropped.
-    pub fn init(_: &content::present::AudioPatches, _: &[(f32, f32)]) {}
+    pub const NATIVE_SAMPLE_RATE: u32 = 48_000;
+    /// Interleaved stereo render chunk (256 frames = 5.3 ms at 48 kHz).
+    const BLOCK_FRAMES: usize = 256;
 
-    #[derive(Default)]
-    pub struct Backend {
-        pub commands: u64,
+    /// Custom Bevy audio asset wrapping the single synth stream.
+    #[derive(Asset, TypePath)]
+    pub struct SynthStream {
+        decoder: Mutex<Option<SynthDecoder>>,
+    }
+
+    #[cfg(test)]
+    impl SynthStream {
+        pub fn from_pending_for_test(pending: &PendingSynth) -> Self {
+            Self {
+                decoder: Mutex::new(pending.0.lock().ok().and_then(|mut g| g.take())),
+            }
+        }
+    }
+
+    impl Decodable for SynthStream {
+        type Decoder = SynthDecoder;
+
+        fn decoder(&self) -> Self::Decoder {
+            self.decoder
+                .lock()
+                .ok()
+                .and_then(|mut g| g.take())
+                .unwrap_or_else(SynthDecoder::empty)
+        }
+    }
+
+    struct DecoderInner {
+        synth: Synth,
+        rx: CommandReceiver,
+        buf: [f32; BLOCK_FRAMES * 2],
+        pos: usize,
+    }
+
+    /// Audio-thread sample iterator. Never locks, allocates, or panics inside [`Iterator::next`].
+    pub struct SynthDecoder {
+        inner: Option<Box<DecoderInner>>,
+    }
+
+    impl SynthDecoder {
+        pub fn new(synth: Synth, rx: CommandReceiver) -> Self {
+            Self {
+                inner: Some(Box::new(DecoderInner {
+                    synth,
+                    rx,
+                    buf: [0.0; BLOCK_FRAMES * 2],
+                    pos: BLOCK_FRAMES * 2,
+                })),
+            }
+        }
+
+        fn empty() -> Self {
+            Self { inner: None }
+        }
+    }
+
+    impl Iterator for SynthDecoder {
+        type Item = Sample;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            let inner = self.inner.as_mut()?;
+            if inner.pos >= inner.buf.len() {
+                while let Some(cmd) = inner.rx.pop() {
+                    inner.synth.apply(&cmd);
+                }
+                inner.synth.render(&mut inner.buf);
+                inner.pos = 0;
+            }
+            let sample = inner.buf[inner.pos];
+            inner.pos += 1;
+            Some(sample)
+        }
+    }
+
+    impl Source for SynthDecoder {
+        fn current_span_len(&self) -> Option<usize> {
+            None
+        }
+
+        fn channels(&self) -> ChannelCount {
+            NonZero::new(2).expect("stereo channel count is non-zero")
+        }
+
+        fn sample_rate(&self) -> SampleRate {
+            NonZero::new(NATIVE_SAMPLE_RATE).expect("sample rate is non-zero")
+        }
+
+        fn total_duration(&self) -> Option<Duration> {
+            None
+        }
+    }
+
+    /// Transfers the newly built [`SynthDecoder`] into the `Assets<SynthStream>` store at Startup.
+    #[derive(Resource)]
+    pub struct PendingSynth(Mutex<Option<SynthDecoder>>);
+
+    pub fn start_stream(
+        mut commands: Commands,
+        mut streams: ResMut<Assets<SynthStream>>,
+        pending: Option<Res<PendingSynth>>,
+    ) {
+        let Some(pending) = pending else {
+            return;
+        };
+        let Some(decoder) = pending.0.lock().ok().and_then(|mut g| g.take()) else {
+            return;
+        };
+        let handle = streams.add(SynthStream {
+            decoder: Mutex::new(Some(decoder)),
+        });
+        commands.spawn((AudioPlayer(handle), PlaybackSettings::ONCE));
+    }
+
+    pub fn init_live(
+        patches: &content::present::AudioPatches,
+        tones: &[(f32, f32)],
+    ) -> (Backend, PendingSynth) {
+        let table = PatchTable::from_patches(patches);
+        let (tx, rx) = command_queue(DEFAULT_QUEUE_CAPACITY);
+        let synth = Synth::new(patches, tones, NATIVE_SAMPLE_RATE);
+        (
+            Backend::Live {
+                table,
+                tx,
+                commands: 0,
+            },
+            PendingSynth(Mutex::new(Some(SynthDecoder::new(synth, rx)))),
+        )
+    }
+
+    pub enum Backend {
+        /// Silent mode (native-spec §3.1): commands are counted and dropped; no device opened.
+        Null { commands: u64 },
+        /// Live native synth: patch names resolved on the main thread, pushed over bounded queue.
+        Live {
+            table: PatchTable,
+            tx: CommandSender,
+            commands: u64,
+        },
     }
 
     impl Backend {
+        pub fn null() -> Self {
+            Self::Null { commands: 0 }
+        }
+
         pub fn apply_batch(&mut self, batch: &[AudioCommand]) {
-            self.commands += batch.len() as u64;
+            match self {
+                Self::Null { commands } => {
+                    *commands += batch.len() as u64;
+                }
+                Self::Live {
+                    table,
+                    tx,
+                    commands,
+                } => {
+                    *commands += batch.len() as u64;
+                    for cmd in batch {
+                        if let Some(resolved) = table.translate(cmd) {
+                            let _ = tx.push(resolved);
+                        }
+                    }
+                }
+            }
         }
 
         pub fn stat(&mut self, _rust_us: u32) {}
@@ -276,5 +502,124 @@ mod tests {
             "hollow wood is lower than stone"
         );
         assert!(tones.iter().all(|&(hz, g)| hz >= 0.0 && g >= 0.0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn silent_mode_triggers_on_all_safety_switches() {
+        use std::ffi::OsStr;
+
+        let base = Config::defaults();
+        assert!(!silent_mode_with(&base, None, false));
+        assert!(!silent_mode_with(&base, Some(OsStr::new("")), false));
+        assert!(!silent_mode_with(&base, Some(OsStr::new("0")), false));
+
+        // Env switch: any non-empty value other than "0".
+        assert!(silent_mode_with(&base, Some(OsStr::new("1")), false));
+        assert!(silent_mode_with(&base, Some(OsStr::new("true")), false));
+        assert!(silent_mode_with(&base, Some(OsStr::new("yes")), false));
+
+        // --no-audio, --headless, --bench, and test build.
+        assert!(silent_mode_with(
+            &Config {
+                no_audio: true,
+                ..base.clone()
+            },
+            None,
+            false
+        ));
+        assert!(silent_mode_with(
+            &Config {
+                headless: true,
+                ..base.clone()
+            },
+            None,
+            false
+        ));
+        assert!(silent_mode_with(
+            &Config {
+                bench: true,
+                ..base.clone()
+            },
+            None,
+            false
+        ));
+        assert!(silent_mode_with(&base, None, true));
+
+        // In a test build, `silent_mode` is always true regardless of flags or env.
+        assert!(silent_mode(&base));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn silent_mode_adds_no_audio_output_plugin() {
+        for cfg in [
+            Config::defaults(),
+            Config {
+                no_audio: true,
+                ..Config::defaults()
+            },
+            Config {
+                headless: true,
+                ..Config::defaults()
+            },
+            Config {
+                bench: true,
+                ..Config::defaults()
+            },
+        ] {
+            let mut app = App::new();
+            app.insert_resource(cfg)
+                .insert_resource(GameData::load().unwrap())
+                .add_plugins(AudioPlugin);
+            assert!(
+                !app.is_plugin_added::<AudioOutputPlugin>(),
+                "silent mode must not add AudioOutputPlugin"
+            );
+            assert!(
+                !app.is_plugin_added::<bevy::audio::AudioPlugin>(),
+                "silent mode must not add bevy::audio::AudioPlugin"
+            );
+            assert!(
+                app.world().contains_resource::<Director>(),
+                "director still runs in silent mode"
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_synth_decoder_streams_queued_commands_without_device() {
+        use bevy::audio::Source;
+
+        let data = GameData::load().unwrap();
+        let tones = footstep_tones(&data.tables);
+        let (mut audio_backend, pending) = backend::init_live(&data.present.audio, &tones);
+        let mut decoder = {
+            // Take the decoder directly without touching any OS audio device.
+            let stream = backend::SynthStream::from_pending_for_test(&pending);
+            bevy::audio::Decodable::decoder(&stream)
+        };
+        assert_eq!(decoder.channels().get(), 2);
+        assert_eq!(decoder.sample_rate().get(), backend::NATIVE_SAMPLE_RATE);
+
+        audio_backend.apply_batch(&[AudioCommand::Play {
+            voice: audio::VoiceId(1),
+            patch: "ui_click".into(),
+            bus: audio::Bus::Sfx,
+            gain: 1000,
+            pan: 0,
+            looping: false,
+            variant: None,
+            semitones: 0,
+        }]);
+
+        let samples: Vec<f32> = decoder.by_ref().take(4096).collect();
+        assert_eq!(samples.len(), 4096);
+        assert!(samples.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        assert!(
+            samples.iter().any(|s| s.abs() > 1e-3),
+            "queued patch should render audible samples"
+        );
     }
 }
