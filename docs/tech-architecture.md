@@ -63,7 +63,7 @@ layer 4   harness        client
 | Crate | May depend on | Must not depend on |
 | :--- | :--- | :--- |
 | `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
-| `content` | `sim`, `serde`, `postcard` (canonical UGC forms, §3.6), `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64` | Bevy, I/O beyond bytes in/out |
+| `content` | `sim`, `serde`, `postcard` (canonical UGC forms, §3.6), `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64`, `xxhash-rust` (the profile container checksum, `profiles-spec` §2.1; the same crate `sim` uses, so there is one XXH3 implementation) | Bevy, I/O beyond bytes in/out |
 | `proto` | `sim` (types), `serde`, `postcard` | sockets, async runtimes, Bevy |
 | `net` | `proto`; native: `tokio`, `tokio-tungstenite`; behind the optional `wss` feature (TLS for native clients such as `sp join`): `rustls` with the `aws-lc-rs` provider chosen explicitly, `webpki-roots`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim`, OpenSSL |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
