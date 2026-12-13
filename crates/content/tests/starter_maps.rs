@@ -600,7 +600,7 @@ fn turn_one(tables: &Arc<Tables>, level: &LevelData) -> (Sim, ArtificerId, sim::
 }
 
 /// Neon's N7 ruling (P3b): from an Apothecary duel spawn, a full-power Brimstone Mortar
-/// (spell 3) at about 45° clears the central vault and lands on the opponent (within 16 px).
+/// (spell 5, slot 4) at about 45° clears the central vault and lands on the opponent (within 16 px).
 #[test]
 fn apothecary_mortar_reaches_the_opponent_on_turn_one() {
     let (tables, _) = tables_and_palette();
@@ -613,7 +613,7 @@ fn apothecary_mortar_reaches_the_opponent_on_turn_one() {
     for up in 40..=50i32 {
         let deg = if right { up } else { 180 - up };
         let aim = (deg * 65_536 / 360) as u16;
-        sim.preview_shot(me, 2, aim, 100, 900, &mut p).unwrap();
+        sim.preview_shot(me, 4, aim, 100, 900, &mut p).unwrap();
         let Some(i) = p.impact else { continue };
         let d = match i.hit {
             PreviewHit::Artificer(w) if w == foe.id => 0,

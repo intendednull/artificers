@@ -69,12 +69,23 @@ fn ignis_mortar_kills_and_wins() {
     while sim.turn().phase != TurnPhase::Action {
         tick(&mut sim, TickInput::default(), &mut ev);
     }
-    // Ignis spell 3, "Brimstone Mortar" (9 pts -> 3-turn cooldown) starts on cd 1 on Turn 1
-    // (Q4-1); pass round 1 for both seats so it is ready on round 2.
+    // Ignis spell 5 (slot 4), "Brimstone Mortar" (9 pts -> 3-turn cooldown), and both Ultimates
+    // (slots 5..=6) start on cd 1 on Turn 1 (Q4-1, `artificer-spec.md` §2); pass round 1 for both
+    // seats so they are ready on round 2.
     assert_eq!(
-        sim.artificers()[0].cooldowns[2],
+        sim.artificers()[0].cooldowns[4],
         1,
-        "Q4-1: 3-CD wand starts on cd 1"
+        "Q4-1: 3-CD standard spell starts on cd 1"
+    );
+    assert_eq!(
+        sim.artificers()[0].cooldowns[5],
+        1,
+        "Ultimate U1 starts on cd 1"
+    );
+    assert_eq!(
+        sim.artificers()[0].cooldowns[6],
+        1,
+        "Ultimate U2 starts on cd 1"
     );
     for _ in 0..2 {
         tick(
@@ -89,18 +100,28 @@ fn ignis_mortar_kills_and_wins() {
             tick(&mut sim, TickInput::default(), &mut ev);
         }
     }
-    assert_eq!(sim.artificers()[0].cooldowns[2], 0, "ready on second turn");
+    assert_eq!(sim.artificers()[0].cooldowns[4], 0, "ready on second turn");
+    assert_eq!(
+        sim.artificers()[0].cooldowns[5],
+        0,
+        "U1 ready on second turn"
+    );
+    assert_eq!(
+        sim.artificers()[0].cooldowns[6],
+        0,
+        "U2 ready on second turn"
+    );
     let cast = TickInput {
         buttons: 0,
         aim: 0,
         act: Some(Act::Cast {
-            slot: 2,
+            slot: 4,
             power: 100,
         }),
     };
     tick(&mut sim, cast, &mut ev);
     let w = sim.artificers()[0];
-    assert_eq!(w.cooldowns[2], 3, "9–10 pts: 3 turns");
+    assert_eq!(w.cooldowns[4], 3, "9–10 pts: 3 turns");
     for _ in 0..3000 {
         if matches!(sim.needs(), Needs::Finished(_)) {
             break;

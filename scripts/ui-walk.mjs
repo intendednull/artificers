@@ -889,8 +889,8 @@ if (mobile) {
       'live Quick Duel Your Turn action phase',
     );
     const obsBefore = await evaluate(`window.__brimstroke_game.observe('brief')`);
-    const meBefore = obsBefore?.wizards?.find((w) => w.you);
-    if (!meBefore?.pos) throw new Error(`observe() missing wizard position: ${JSON.stringify(obsBefore)}`);
+    const meBefore = obsBefore?.artificers?.find((w) => w.you);
+    if (!meBefore?.pos) throw new Error(`observe() missing artificer position: ${JSON.stringify(obsBefore)}`);
     const padId = (meBefore.walk_room?.right ?? 0) >= (meBefore.walk_room?.left ?? 0)
       ? 'hold.hud.touch.right'
       : 'hold.hud.touch.left';
@@ -908,9 +908,9 @@ if (mobile) {
     const afterSnap = await ui('snapshot');
     if (afterSnap.nodes[padId]?.selected) throw new Error(`${padId} stayed selected after touchEnd`);
     const obsAfter = await evaluate(`window.__brimstroke_game.observe('brief')`);
-    const meAfter = obsAfter?.wizards?.find((w) => w.you);
+    const meAfter = obsAfter?.artificers?.find((w) => w.you);
     const dx = Math.abs((meAfter?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
-    if (dx < 2) throw new Error(`real touch hold on ${padId} did not move wizard (before=${meBefore.pos}, after=${meAfter?.pos})`);
+    if (dx < 2) throw new Error(`real touch hold on ${padId} did not move artificer (before=${meBefore.pos}, after=${meAfter?.pos})`);
 
     // Slingshot pull (> 16 px deadzone) -> btn.hud.touch.cancel_cast appears -> second finger taps Cancel -> no cast.
     const anchor = { x: Math.round(W * 0.58), y: Math.round(H * 0.44) };
