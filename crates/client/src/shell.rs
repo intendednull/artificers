@@ -2,7 +2,7 @@
 //! - Layout detection (`?layout=compact_touch|desktop`, bridge `cmd({"layout": ...})`,
 //!   `(pointer: coarse) && min(vw, vh) <= 520` or `vw <= 960 && vh <= 480`) → `UiModel::set_layout`.
 //! - Safe-area insets (`SafeAreaInsets`, clamped to `0..=64` CSS px from `env(safe-area-inset-*)`).
-//! - DOM `#brimstroke-kb-bar` virtual keyboard proxy: publishes visible `Role::TextInput` rects
+//! - DOM `#runebreak-kb-bar` virtual keyboard proxy: publishes visible `Role::TextInput` rects
 //!   each frame so `shell.js` focuses synchronously inside touch `pointerup` in either layout;
 //!   drains queued text/key/blur events into `UiAction`s each frame (CLIP's queue pattern).
 //! - `?room=CODE` deep-link auto-fill on boot and Web Share (`navigator.share`) shim with
@@ -119,13 +119,13 @@ pub fn detect_layout(
     LayoutMode::Desktop
 }
 
-/// Returns `true` if `id` is a code-entry text input (uppercase + inline Paste button on `#brimstroke-kb-bar`).
+/// Returns `true` if `id` is a code-entry text input (uppercase + inline Paste button on `#runebreak-kb-bar`).
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn is_code_input(id: &str) -> bool {
     id == "input.join.room_code" || id == "input.import.code" || id.starts_with("input.p2p.")
 }
 
-/// True while the DOM virtual keyboard bar `#brimstroke-kb-bar` is open (so `ui_view/input.rs`
+/// True while the DOM virtual keyboard bar `#runebreak-kb-bar` is open (so `ui_view/input.rs`
 /// avoids double-processing keys from Bevy's `KeyboardInput`).
 pub fn kb_bar_active() -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -548,6 +548,6 @@ mod tests {
         assert!(is_code_input("input.p2p.invite_code"));
         assert!(is_code_input("input.p2p.answer_code"));
         assert!(!is_code_input("input.join.name"));
-        assert!(!is_code_input("input.forge.book_name"));
+        assert!(!is_code_input("input.craft.book_name"));
     }
 }

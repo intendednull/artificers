@@ -1,5 +1,6 @@
-//! The occult-noir theme (UA Part I §1.2 A, tech §11.1): `theme.ron` colour tokens and frames
-//! resolved to Bevy colours, the embedded OFL fonts, and type sizes.
+//! The Runic Artifice theme (UA Part I §1.2 A, tech §11.1, `world-direction.md` §1.1):
+//! `theme.ron` colour tokens and frames resolved to Bevy colours, the embedded OFL fonts,
+//! cached 1-bit pixel icons & carved rune glyphs, and type sizes.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -13,7 +14,7 @@ pub const HEADER_SIZES: [f32; 3] = [24.0, 36.0, 48.0];
 pub const CAPTION_PX: f32 = 12.0;
 
 const FALLBACK_PLAYER_COLORS: [&str; 6] = [
-    "#46E0D8", "#F0A53A", "#E85D75", "#A6E854", "#C084FC", "#F8FAFC",
+    "#3EEAD8", "#F5AD3B", "#E85D75", "#8CE854", "#C084FC", "#F8FAFC",
 ];
 
 /// Colour tokens by role, resolved from `theme.ron`.
@@ -54,6 +55,14 @@ pub struct Theme {
     pub touch_right: Handle<Image>,
     /// Crisp 9×7 procedural up arrow (`▲`) for the compact touch hover pad.
     pub touch_up: Handle<Image>,
+    /// Carved 7×7 Delivery rune glyph (directional diamond-bolt, tinted `#3EEAD8`).
+    pub rune_delivery: Handle<Image>,
+    /// Carved 7×7 Trigger rune glyph (burst hourglass, tinted `#F5AD3B`).
+    pub rune_trigger: Handle<Image>,
+    /// Carved 7×7 Modifier rune glyph (tri-prong fork, tinted `#F2D086`).
+    pub rune_modifier: Handle<Image>,
+    /// Carved 7×7 Apex / Ultimate rune glyph (crown starburst, tinted `#FFD059`).
+    pub rune_apex: Handle<Image>,
 }
 
 /// Builds a crisp nearest-sampled white 1-bit pixel icon image, tinted via `ImageNode::with_color`.
@@ -184,6 +193,66 @@ fn touch_up_image() -> Image {
     pixel_icon(rows)
 }
 
+/// Carved 7×7 Delivery rune glyph (angular vessel/arrow sigil).
+fn rune_delivery_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 7] = [
+        [0, 0, 0, 1, 0, 0, 0],
+        [0, 0, 1, 0, 1, 0, 0],
+        [0, 1, 0, 1, 0, 1, 0],
+        [1, 0, 1, 1, 1, 0, 1],
+        [0, 1, 0, 1, 0, 1, 0],
+        [0, 0, 1, 0, 1, 0, 0],
+        [0, 0, 0, 1, 0, 0, 0],
+    ];
+    pixel_icon(rows)
+}
+
+/// Carved 7×7 Trigger rune glyph (hourglass chevron sigil).
+fn rune_trigger_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 7] = [
+        [1, 1, 1, 1, 1, 1, 1],
+        [0, 1, 0, 0, 0, 1, 0],
+        [0, 0, 1, 0, 1, 0, 0],
+        [0, 0, 0, 1, 0, 0, 0],
+        [0, 0, 1, 0, 1, 0, 0],
+        [0, 1, 0, 0, 0, 1, 0],
+        [1, 1, 1, 1, 1, 1, 1],
+    ];
+    pixel_icon(rows)
+}
+
+/// Carved 7×7 Modifier rune glyph (ancient tri-prong tuning fork).
+fn rune_modifier_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 7] = [
+        [1, 0, 0, 1, 0, 0, 1],
+        [1, 0, 0, 1, 0, 0, 1],
+        [1, 1, 1, 1, 1, 1, 1],
+        [0, 0, 0, 1, 0, 0, 0],
+        [0, 0, 1, 1, 1, 0, 0],
+        [0, 0, 0, 1, 0, 0, 0],
+        [0, 0, 0, 1, 0, 0, 0],
+    ];
+    pixel_icon(rows)
+}
+
+/// Carved 7×7 Apex / Ultimate rune glyph (5-point solar starburst).
+fn rune_apex_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 7] = [
+        [1, 0, 0, 1, 0, 0, 1],
+        [0, 1, 0, 1, 0, 1, 0],
+        [0, 0, 1, 1, 1, 0, 0],
+        [1, 1, 1, 0, 1, 1, 1],
+        [0, 0, 1, 1, 1, 0, 0],
+        [0, 1, 0, 1, 0, 1, 0],
+        [1, 0, 0, 1, 0, 0, 1],
+    ];
+    pixel_icon(rows)
+}
+
 /// Parses `#RRGGBB`.
 pub fn hex(s: &str) -> Option<Color> {
     let s = s.strip_prefix('#')?;
@@ -245,18 +314,18 @@ impl Theme {
             });
         let size = t.map_or(8, |t| t.fonts.size);
         Theme {
-            void: tok("noir.void", "#090A0F"),
-            slate_bg: tok("noir.slate_bg", "#12151E"),
-            slate_panel: tok("noir.slate_panel", "#1A1E2B"),
-            ink_border: tok("noir.ink_border", "#2B3042"),
-            brass: tok("noir.brass", "#B89352"),
-            brass_bright: tok("noir.brass_bright", "#E4C07A"),
-            parchment: tok("noir.parchment", "#E6DEC8"),
-            ash: tok("noir.ash_text", "#9CA3B8"),
-            crimson: tok("noir.crimson_wax", "#C93636"),
-            cyan: tok("noir.sigil_cyan", "#46E0D8"),
-            acid: tok("noir.acid_ok", "#84E84B"),
-            amber: tok("noir.amber_warn", "#F0A53A"),
+            void: tok("noir.void", "#0A0C10"),
+            slate_bg: tok("noir.slate_bg", "#14181F"),
+            slate_panel: tok("noir.slate_panel", "#1C232C"),
+            ink_border: tok("noir.ink_border", "#303C47"),
+            brass: tok("noir.brass", "#C49A54"),
+            brass_bright: tok("noir.brass_bright", "#F2D086"),
+            parchment: tok("noir.parchment", "#EDE5D2"),
+            ash: tok("noir.ash_text", "#95A6B3"),
+            crimson: tok("noir.crimson_wax", "#D9483B"),
+            cyan: tok("noir.sigil_cyan", "#3EEAD8"),
+            acid: tok("noir.acid_ok", "#8CE854"),
+            amber: tok("noir.amber_warn", "#F5AD3B"),
             header: fonts.head.clone(),
             body: fonts.body.clone(),
             body_px: f32::from(size) * 2.0,
@@ -269,6 +338,10 @@ impl Theme {
             touch_left: images.add(touch_left_image()),
             touch_right: images.add(touch_right_image()),
             touch_up: images.add(touch_up_image()),
+            rune_delivery: images.add(rune_delivery_image()),
+            rune_trigger: images.add(rune_trigger_image()),
+            rune_modifier: images.add(rune_modifier_image()),
+            rune_apex: images.add(rune_apex_image()),
         }
     }
 
@@ -380,9 +453,9 @@ mod tests {
         let mut fonts = Assets::<Font>::default();
         let mut images = Assets::<Image>::default();
         let t = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
-        assert_eq!(t.brass, Color::srgb_u8(0xB8, 0x93, 0x52));
-        assert_eq!(t.player_color(0), Color::srgb_u8(0x46, 0xE0, 0xD8));
-        assert_eq!(t.player_color(1), Color::srgb_u8(0xF0, 0xA5, 0x3A));
+        assert_eq!(t.brass, Color::srgb_u8(0xC4, 0x9A, 0x54));
+        assert_eq!(t.player_color(0), Color::srgb_u8(0x3E, 0xEA, 0xD8));
+        assert_eq!(t.player_color(1), Color::srgb_u8(0xF5, 0xAD, 0x3B));
         assert!(t.materials.iter().any(|(n, _)| n == "Stone"));
         assert_eq!(t.body_px, 16.0);
         assert_eq!(t.header_font(96.0).font_size, 48.0.into());

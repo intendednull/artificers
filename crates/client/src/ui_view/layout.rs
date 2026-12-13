@@ -105,7 +105,7 @@ const TITLE: ScreenLayout = ScreenLayout {
         p("btn.title.quick_duel", "rail"),
         p("btn.title.create_room", "rail"),
         p("btn.title.join_room", "rail"),
-        p("btn.title.spellforge", "rail"),
+        p("btn.title.spellcraft", "rail"),
         p("btn.title.world_canvas", "rail"),
         p("btn.title.wardrobe", "rail"),
         p("btn.title.sandbox", "rail"),
@@ -147,7 +147,7 @@ const LOBBY: ScreenLayout = ScreenLayout {
         p("select.lobby.retreat_timer", "settings"),
         p("select.lobby.sudden_death", "settings"),
         p("select.lobby.sd_round", "settings"),
-        p("btn.lobby.open_forge", "bottom"),
+        p("btn.lobby.open_craft", "bottom"),
         p("btn.lobby.open_wardrobe", "bottom"),
         p("btn.lobby.toggle_ready", "bottom"),
         p("btn.lobby.start_match", "bottom"),
@@ -162,33 +162,35 @@ const FORGE: ScreenLayout = ScreenLayout {
     regions: &[
         r("top", [1.5, 1.5, 97.0, -1.0], Flow::Row, true),
         r("books", [1.5, 13.0, 15.0, -1.0], Flow::Column, true),
-        r("wands", [18.0, 13.0, 55.0, -1.0], Flow::Row, false),
-        r("rail", [18.0, 21.0, 55.0, -1.0], Flow::Wrap, true),
-        r("forge_extra", [18.0, 35.0, 55.0, -1.0], Flow::Wrap, false),
-        r("filters", [18.0, 50.0, 55.0, -1.0], Flow::Row, false),
-        r("library", [18.0, 57.0, 55.0, -1.0], Flow::Wrap, true),
+        r("spells", [18.0, 13.0, 55.0, -1.0], Flow::Row, false),
+        r("rail", [18.0, 19.5, 55.0, -1.0], Flow::Wrap, true),
+        r("forge_extra", [18.0, 35.5, 55.0, -1.0], Flow::Wrap, false),
+        r("filters", [18.0, 47.0, 55.0, -1.0], Flow::Row, false),
+        r("library", [18.0, 53.5, 55.0, 44.5], Flow::Wrap, true),
         r("testbox", [74.5, 13.0, 24.0, -1.0], Flow::Column, true),
     ],
     rules: &[
-        p("input.forge.book_name", "top"),
-        p("btn.forge.export", "top"),
-        p("btn.forge.import", "top"),
-        p("btn.forge.save_back", "top"),
-        p("tab.forge.preset.", "books"),
-        p("tab.forge.custom.", "books"),
-        p("tab.forge.wand.", "wands"),
-        p("tab.forge.utility", "wands"),
-        p("slot.forge.module.", "rail"),
-        p("btn.forge.util.", "rail"),
-        p("select.forge.mat_param", "forge_extra"),
-        p("err.forge.", "forge_extra"),
+        p("input.craft.book_name", "top"),
+        p("btn.craft.export", "top"),
+        p("btn.craft.import", "top"),
+        p("btn.craft.save_back", "top"),
+        p("tab.craft.preset.", "books"),
+        p("tab.craft.custom.", "books"),
+        p("tab.craft.spell.", "spells"),
+        p("tab.craft.utility", "spells"),
+        p("slot.craft.rune.", "rail"),
+        p("btn.craft.util.", "rail"),
+        p("btn.craft.toggle_legendary", "forge_extra"),
+        p("btn.craft.strip_apex", "forge_extra"),
+        p("select.craft.mat_param", "forge_extra"),
+        p("err.craft.", "forge_extra"),
         p("err.import.", "forge_extra"),
-        p("filter.forge.category.", "filters"),
-        p("card.forge.module.", "library"),
-        p("canvas.forge.testbox", "testbox"),
-        p("btn.forge.testbox_reset", "testbox"),
-        p("meter.forge.", "testbox"),
-        p("readout.forge.", "testbox"),
+        p("filter.craft.category.", "filters"),
+        p("card.craft.rune.", "library"),
+        p("canvas.craft.testbox", "testbox"),
+        p("btn.craft.testbox_reset", "testbox"),
+        p("meter.craft.", "testbox"),
+        p("readout.craft.", "testbox"),
     ],
     header: Some(("top", 36.0)),
     backdrop: Backdrop::Slate,
@@ -254,15 +256,15 @@ const WARDROBE: ScreenLayout = ScreenLayout {
 
 /// Nodes kept in the QA snapshot for agents and walk suites but not drawn: players read the
 /// same fact from a friendlier widget (`hud.retreat.remaining_ms` → the "Retreat 2.8s" bar,
-/// `hud.world.aim_arc` / `hud.aim.*` → the world-space aim arc, `hud.selected_wand` → the
-/// brass-highlighted spell button in the dock, `hud.dock.wands` → the spell cards themselves).
+/// `hud.world.aim_arc` / `hud.aim.*` → the world-space aim arc, `hud.selected_spell` → the
+/// bronze-highlighted spell button in the dock, `hud.dock.spells` → the spell cards themselves).
 pub const QA_ONLY: &[&str] = &[
-    "hud.dock.wands",
+    "hud.dock.spells",
     "hud.retreat.remaining_ms",
     "hud.world.aim_arc",
     "hud.aim.angle",
     "hud.aim.power",
-    "hud.selected_wand",
+    "hud.selected_spell",
 ];
 
 const HUD: ScreenLayout = ScreenLayout {
@@ -273,7 +275,7 @@ const HUD: ScreenLayout = ScreenLayout {
         r("wizards", [1.0, 1.0, 20.0, -1.0], Flow::Column, true),
         rc("alerts", [30.0, 10.5, 40.0, -1.0], Flow::Column, false),
         rc("bars", [20.0, 84.5, 60.0, -1.0], Flow::Row, false),
-        rc("dock", [4.0, 89.5, 92.0, -1.0], Flow::Row, false),
+        rc("dock", [1.0, 89.5, 98.0, -1.0], Flow::Row, false),
         r("sandbox", [82.0, 11.0, 17.0, -1.0], Flow::Column, true),
     ],
     rules: &[
@@ -286,14 +288,14 @@ const HUD: ScreenLayout = ScreenLayout {
         p("hud.wind.vane", "top"),
         p("hud.net.transport", "pause"),
         p("btn.hud.pause", "pause"),
-        g("hud.wizard.", "wizards"),
+        g("hud.artificer.", "wizards"),
         p("badge.hud.", "alerts"),
         p("hud.toast.callout", "alerts"),
         p("hud.world.aim_arc", "alerts"),
-        p("hud.dock.wands", "dock"),
-        p("btn.hud.wand.", "dock"),
+        p("hud.dock.spells", "dock"),
+        p("btn.hud.spell.", "dock"),
         p("btn.hud.utility", "dock"),
-        p("hud.selected_wand", "dock"),
+        p("hud.selected_spell", "dock"),
         p("hud.bar.", "bars"),
         p("hud.retreat.", "bars"),
         p("hud.aim.", "bars"),
@@ -320,7 +322,7 @@ const TITLE_COMPACT: ScreenLayout = ScreenLayout {
         p("btn.title.quick_duel", "rail"),
         p("btn.title.create_room", "rail"),
         p("btn.title.join_room", "rail"),
-        p("btn.title.spellforge", "rail"),
+        p("btn.title.spellcraft", "rail"),
         p("btn.title.sandbox", "rail"),
         p("btn.title.world_canvas", "rail"),
         p("btn.title.wardrobe", "rail"),
@@ -361,7 +363,7 @@ const LOBBY_COMPACT: ScreenLayout = ScreenLayout {
         p("select.lobby.retreat_timer", "settings"),
         p("select.lobby.sudden_death", "settings"),
         p("select.lobby.sd_round", "settings"),
-        p("btn.lobby.open_forge", "bottom"),
+        p("btn.lobby.open_craft", "bottom"),
         p("btn.lobby.open_wardrobe", "bottom"),
         p("btn.lobby.toggle_ready", "bottom"),
         p("btn.lobby.start_match", "bottom"),
@@ -374,29 +376,31 @@ const LOBBY_COMPACT: ScreenLayout = ScreenLayout {
 const FORGE_COMPACT: ScreenLayout = ScreenLayout {
     regions: &[
         r("top", [1.0, 1.0, 98.0, -1.0], Flow::Row, true),
-        r("left", [1.0, 15.0, 47.0, 83.5], Flow::Column, true),
-        r("right", [49.0, 15.0, 50.0, 83.5], Flow::Column, true),
+        r("left", [1.0, 15.0, 48.0, 83.5], Flow::Column, true),
+        r("right", [50.0, 15.0, 49.0, 83.5], Flow::Column, true),
     ],
     rules: &[
-        p("input.forge.book_name", "top"),
-        p("btn.forge.testbox_reset", "top"),
-        p("btn.forge.export", "top"),
-        p("btn.forge.import", "top"),
-        p("btn.forge.save_back", "top"),
-        p("tab.forge.wand.", "left"),
-        p("tab.forge.utility", "left"),
-        p("slot.forge.module.", "left"),
-        p("btn.forge.util.", "left"),
-        p("meter.forge.", "left"),
-        p("readout.forge.", "left"),
-        p("err.forge.", "left"),
+        p("input.craft.book_name", "top"),
+        p("tab.craft.utility", "top"),
+        p("btn.craft.toggle_legendary", "top"),
+        p("btn.craft.strip_apex", "top"),
+        p("btn.craft.testbox_reset", "top"),
+        p("btn.craft.export", "top"),
+        p("btn.craft.import", "top"),
+        p("btn.craft.save_back", "top"),
+        p("tab.craft.spell.", "left"),
+        p("slot.craft.rune.", "left"),
+        p("btn.craft.util.", "left"),
+        p("meter.craft.", "left"),
+        p("readout.craft.", "left"),
+        p("err.craft.", "left"),
         p("err.import.", "left"),
-        p("tab.forge.preset.", "left"),
-        p("tab.forge.custom.", "left"),
-        p("canvas.forge.testbox", "left"),
-        p("select.forge.mat_param", "left"),
-        p("filter.forge.category.", "right"),
-        p("card.forge.module.", "right"),
+        p("tab.craft.preset.", "left"),
+        p("tab.craft.custom.", "left"),
+        p("canvas.craft.testbox", "left"),
+        p("select.craft.mat_param", "left"),
+        p("filter.craft.category.", "right"),
+        p("card.craft.rune.", "right"),
     ],
     header: None,
     backdrop: Backdrop::Slate,
@@ -436,7 +440,7 @@ const HUD_COMPACT: ScreenLayout = ScreenLayout {
         p("hud.wind.vane", "top"),
         p("hud.net.transport", "pause"),
         p("btn.hud.pause", "pause"),
-        g("hud.wizard.", "wizards"),
+        g("hud.artificer.", "wizards"),
         p("btn.hud.touch.cancel_cast", "alerts"),
         p("badge.hud.", "alerts"),
         p("hud.toast.callout", "alerts"),
@@ -444,9 +448,9 @@ const HUD_COMPACT: ScreenLayout = ScreenLayout {
         p("hold.hud.touch.hover", "pad"),
         p("hold.hud.touch.left", "pad"),
         p("hold.hud.touch.right", "pad"),
-        p("hud.dock.wands", "dock"),
-        p("btn.hud.wand.", "dock"),
-        p("hud.selected_wand", "dock"),
+        p("hud.dock.spells", "dock"),
+        p("btn.hud.spell.", "dock"),
+        p("hud.selected_spell", "dock"),
         p("btn.hud.touch.pass", "actions"),
         p("btn.hud.utility", "actions"),
         p("hud.bar.", "bars"),
@@ -477,14 +481,14 @@ const FOOTER: &[&str] = &[
 pub fn screen_layout_for(screen: &str, mode: LayoutMode) -> &'static ScreenLayout {
     match (mode, screen) {
         (LayoutMode::CompactTouch, "screen.lobby_room") => &LOBBY_COMPACT,
-        (LayoutMode::CompactTouch, "screen.spellforge") => &FORGE_COMPACT,
+        (LayoutMode::CompactTouch, "screen.spellcraft") => &FORGE_COMPACT,
         (LayoutMode::CompactTouch, "screen.world_canvas" | "screen.pixel_wardrobe") => {
             &EDITOR_GATE_COMPACT
         }
         (LayoutMode::CompactTouch, "screen.match_hud") => &HUD_COMPACT,
         (LayoutMode::CompactTouch, _) => &TITLE_COMPACT,
         (LayoutMode::Desktop, "screen.lobby_room") => &LOBBY,
-        (LayoutMode::Desktop, "screen.spellforge") => &FORGE,
+        (LayoutMode::Desktop, "screen.spellcraft") => &FORGE,
         (LayoutMode::Desktop, "screen.world_canvas") => &CANVAS,
         (LayoutMode::Desktop, "screen.pixel_wardrobe") => &WARDROBE,
         (LayoutMode::Desktop, "screen.match_hud") => &HUD,
@@ -525,7 +529,7 @@ fn matches(pattern: &str, id: &str) -> bool {
     pattern == "*" || pattern == id || (pattern.ends_with('.') && id.starts_with(pattern))
 }
 
-/// The trailing index of a family member (`btn.lobby.team.3` → 3, `hud.wizard.1.hp` → 1).
+/// The trailing index of a family member (`btn.lobby.team.3` → 3, `hud.artificer.1.hp` → 1).
 fn family_index(id: &str) -> Option<u16> {
     id.split('.').find_map(|s| s.parse().ok())
 }
@@ -645,7 +649,7 @@ mod tests {
             for screen in [
                 "screen.title",
                 "screen.lobby_room",
-                "screen.spellforge",
+                "screen.spellcraft",
                 "screen.world_canvas",
                 "screen.pixel_wardrobe",
                 "screen.match_hud",
@@ -720,14 +724,14 @@ mod tests {
         let id = QaId::parse("btn.lobby.team.3").unwrap();
         let pl = place_screen(&LOBBY, &id);
         assert_eq!((pl.region, pl.row), ("players", Some(3)));
-        let hp = QaId::parse("hud.wizard.1.hp").unwrap();
+        let hp = QaId::parse("hud.artificer.1.hp").unwrap();
         assert_eq!(place_screen(&HUD, &hp).row, Some(1));
         let c = QaId::parse("btn.create.confirm").unwrap();
         assert_eq!(place_modal(&c).region, "footer");
         let g = QaId::parse("btn.p2p.generate_invite").unwrap();
         assert_eq!(place_modal(&g).region, "body");
         assert_eq!(
-            id_order("tab.forge.wand.10", "tab.forge.wand.9"),
+            id_order("tab.craft.spell.10", "tab.craft.spell.9"),
             core::cmp::Ordering::Greater
         );
         // UA order, not alphabetical: Audio before Accessibility, Master before Ambience.

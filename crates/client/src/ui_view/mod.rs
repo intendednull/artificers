@@ -1,7 +1,7 @@
 //! The `bevy_ui` view of the `ui` model (tech §10, track D2).
 //!
 //! - [`core`]: the `ui` shell (stub services for now), what walkers can see, and the
-//!   `window.__brimstroke_ui` bridge's JSON surface.
+//!   `window.__runebreak_ui` bridge's JSON surface.
 //! - [`layout`]: per-screen regions and id rules (data); [`view`]: the generic by-role renderer;
 //!   [`input`]: pointer and keyboard → `UiAction`; [`canvas`]: editor canvas images;
 //!   [`theme`]: `theme.ron` tokens and the OFL fonts.
@@ -118,12 +118,12 @@ fn setup(
     core::with(|c| c.synced = false);
 }
 
-/// The match HUD's selected spell (`btn.hud.wand.N` with `selected`), if a match is shown.
+/// The match HUD's selected spell (`btn.hud.spell.N` with `selected`), if a match is shown.
 pub fn selected_spell() -> Option<u8> {
     core::with(|c| {
         let snap = c.shell.snapshot();
-        (0..4u8).find(|&i| {
-            ui::ids::BTN_HUD_WAND
+        (0..sim::SLOTS as u8).find(|&i| {
+            ui::ids::BTN_HUD_SPELL
                 .at(u16::from(i))
                 .and_then(|id| snap.nodes.get(&id))
                 .is_some_and(|n| n.selected)
@@ -396,7 +396,7 @@ fn to_qa_rect(r: Rect) -> ui::Rect {
 
 /// After layout: node bounds (viewport px), canvas sizes, and hit list.
 /// `crate::shell::ShellPlugin` reads `c.bounds` in `Last` to publish visible `Role::TextInput`
-/// rects to `#brimstroke-kb-bar`.
+/// rects to `#runebreak-kb-bar`.
 #[allow(clippy::too_many_arguments)]
 fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
@@ -555,7 +555,7 @@ export function install(name, call) {
         fn install(name: &str, call: &Closure<dyn FnMut(String, String) -> String>);
     }
 
-    /// Installs `window.__brimstroke_ui` (tech §5.6, §10.2).
+    /// Installs `window.__runebreak_ui` (tech §5.6, §10.2).
     pub fn install_bridge() {
         let call = Closure::<dyn FnMut(String, String) -> String>::new(|m: String, a: String| {
             super::core::with(|c| c.call(&m, &a))

@@ -1,19 +1,19 @@
-// UI theme tokens (UA §1.2 A, tech §11.1). The ui model never names a colour; the bevy_ui view
-// reads these.
+// UI theme tokens (UA §1.2 A, tech §11.1, world-direction.md §1.1 Runic Artifice palette).
+// The ui model never names a colour; the bevy_ui view reads these.
 Theme(
   colors: [
-    ("noir.void",         "#090A0F"),
-    ("noir.slate_bg",     "#12151E"),
-    ("noir.slate_panel",  "#1A1E2B"),
-    ("noir.ink_border",   "#2B3042"),
-    ("noir.brass",        "#B89352"),
-    ("noir.brass_bright", "#E4C07A"),
-    ("noir.parchment",    "#E6DEC8"),
-    ("noir.ash_text",     "#9CA3B8"),
-    ("noir.crimson_wax",  "#C93636"),
-    ("noir.sigil_cyan",   "#46E0D8"),
-    ("noir.acid_ok",      "#84E84B"),
-    ("noir.amber_warn",   "#F0A53A"),
+    ("noir.void",         "#0A0C10"),
+    ("noir.slate_bg",     "#14181F"),
+    ("noir.slate_panel",  "#1C232C"),
+    ("noir.ink_border",   "#303C47"),
+    ("noir.brass",        "#C49A54"),
+    ("noir.brass_bright", "#F2D086"),
+    ("noir.parchment",    "#EDE5D2"),
+    ("noir.ash_text",     "#95A6B3"),
+    ("noir.crimson_wax",  "#D9483B"),
+    ("noir.sigil_cyan",   "#3EEAD8"),
+    ("noir.acid_ok",      "#8CE854"),
+    ("noir.amber_warn",   "#F5AD3B"),
   ],
   fonts: (
     header: "fonts/Jacquard12-Regular.ttf",  // TUNE(neon) OFL pixel blackletter (D2 pick)

@@ -1,6 +1,6 @@
 //! The UI core shared by the Bevy view and the browser bridge: the `ui` crate's shell (stub
 //! services for now, tech §10.1), what the walkers need to see (bounds, option rects, canvas
-//! sizes, coverage) and the bridge's JSON surface (`window.__brimstroke_ui`, tech §5.6, §10.2).
+//! sizes, coverage) and the bridge's JSON surface (`window.__runebreak_ui`, tech §5.6, §10.2).
 //!
 //! It lives behind a process-wide mutex rather than in a Bevy resource because the bridge is
 //! called synchronously from JavaScript, outside any system. On wasm there is one thread; natively
@@ -51,7 +51,7 @@ use ui::{QaId, Rect, UiAction, UiSnapshot};
 
 /// The JS global the bridge installs (tech §5.6: one constant, so a retitle is one line).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const BRIDGE_GLOBAL: &str = "__brimstroke_ui";
+pub const BRIDGE_GLOBAL: &str = "__runebreak_ui";
 
 /// UI sound patches in `content/audio.ron` (G2 handoff).
 pub const CUE_CLICK: &str = "ui_click";
@@ -175,7 +175,7 @@ impl Core {
         let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
             && activated.is_some();
         if let UiAction::Click(id) | UiAction::Hover(id) = &action
-            && id.as_str().starts_with("card.forge.module.")
+            && id.as_str().starts_with("card.craft.rune.")
         {
             self.inspected_module = Some(id.clone());
         }
@@ -477,7 +477,7 @@ pub fn label_dims(label: &str) -> Option<(i32, i32)> {
 /// The coordinate space of a canvas node.
 pub fn canvas_size(id: &QaId, label: &str) -> (i32, i32) {
     label_dims(label).unwrap_or(match id.as_str() {
-        "canvas.forge.testbox" => (160, 120),
+        "canvas.craft.testbox" => (160, 120),
         _ => (i32::from(ui::docs::LEVEL_W), i32::from(ui::docs::LEVEL_H)),
     })
 }
@@ -517,9 +517,9 @@ mod tests {
         assert_eq!(c.generation, 1);
         // Clicks, rejections and page changes queue cues for the audio director.
         c.cues.clear();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_SPELLFORGE.id()));
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
         assert_eq!(c.cues, vec![CUE_PAGE]);
-        c.act(UiAction::Click(ui::ids::BTN_FORGE_SAVE_BACK.id()));
+        c.act(UiAction::Click(ui::ids::BTN_CRAFT_SAVE_BACK.id()));
         c.cues.clear();
         c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
         c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));

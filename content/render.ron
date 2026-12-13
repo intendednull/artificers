@@ -14,13 +14,13 @@ Render(
   flicker_hz: (6.0, 12.0),
   vignette_pct: 18,
   grain_pct: 6,                 // TUNE(neon) when the Settings toggle is on
-  player_colors: ["#46E0D8", "#F0A53A", "#E85D75", "#A6E854", "#C084FC", "#F8FAFC"],
+  player_colors: ["#3EEAD8", "#F5AD3B", "#E85D75", "#8CE854", "#C084FC", "#F8FAFC"],
   outline_px: 1,
   rain: (
-    density: 40,                // TUNE(neon) drops per 100 columns per second
+    density: 28,                // TUNE(neon) calm ruined-world mist drops per 100 columns per second
     speed: 220.0,               // TUNE(neon) px/s
-    angle_deg: 12.0,            // TUNE(neon) "diagonal rain"
-    color: "#8F95A8",           // TUNE(neon) (noir.ash_text)
+    angle_deg: 12.0,            // TUNE(neon) "diagonal mist"
+    color: "#88A0AD",           // TUNE(neon) Runic Artifice atmospheric mist
     alpha_pct: 35,              // TUNE(neon) single-layer fallback
     wind_deg: 10.0,             // Neon C3: up to +-10 deg from wind
     layers: [(len: (6, 10), alpha_pct: 28), (len: (4, 6), alpha_pct: 14)],  // fg, bg
@@ -29,9 +29,9 @@ Render(
   // Neon's C1 review (2026-12-10):
   occlusion_steps: [(2, 12), (5, 24), (10, 35)],  // depth to nearest exposed cell: 2-4 px -12 %, 5-9 -24 %, >=10 -35 %
   under_shadow_2_pct: 12,       // optional second under-shadow row
-  warm_rim: Some((pct: 12, tint: "#E4C07A", tint_pct: 15, with: [Wood, Dirt])),
+  warm_rim: Some((pct: 12, tint: "#F2D086", tint_pct: 15, with: [Wood, Dirt])),
   wet_sheen_tints: [(Oil, "#38284D")],             // faint violet next to Oil
-  backdrop: Some((zenith: "#0A0C12", mid: "#141824", horizon: "#1B2030")),  // 8-18 % luminance, never > 20 %
+  backdrop: Some((zenith: "#0B0F17", mid: "#151E28", horizon: "#222E38")),  // post-civilization twilight ruins, 8-19 % luminance
   // Neon's C3 list (2026-12-10):
   lighting: Some((
     gain: 2.2,                  // TUNE(neon) light on albedo
@@ -62,15 +62,15 @@ Render(
     number_ms: 900,
     number_batch_ms: 250,
     number_colors: [
-      ("Impact", "#E6DEC8"), ("Blast", "#E6DEC8"), ("Burn", "#FF8C24"), ("Corrode", "#80FF33"),
-      ("Shock", "#7DF2FF"), ("Choke", "#5EDB4F"), ("Fall", "#F0A53A"), ("Self", "#C93636"),
+      ("Impact", "#EDE5D2"), ("Blast", "#EDE5D2"), ("Burn", "#FF8C24"), ("Corrode", "#80FF33"),
+      ("Shock", "#7DF2FF"), ("Choke", "#5EDB4F"), ("Fall", "#F5AD3B"), ("Self", "#D9483B"),
     ],
     callout_px: 36,
     callout_ms: 1800,
-    callout_colors: ("#E4C07A", "#C93636"),
+    callout_colors: ("#F2D086", "#D9483B"),
     masterpiece_dmg: 45,
     arc_ms: 600,
     arc_every: 4,
-    arc_color: "#E4C07A",
+    arc_color: "#F2D086",
   )),
 )
