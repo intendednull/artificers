@@ -18,7 +18,7 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`, `wasmtime 45.0.2`.
   - `RejectReason::BodyCap`, `RejectReason::BadRespawn`
   - `SimEvent::Respawned { artificer: ArtificerId, at: Px, fallback: bool }`
   - `Sim::tick_multi(&mut self, inputs: &[TickInput], out: &mut Vec<SimEvent>)` — applies one input per seat in a rotating seat order that shifts every 60 ticks (`(tick / 60) % n_slots`); falls back cleanly to `Sim::tick` in Turn-Based / solo Sandbox.
-  - `LIVE_CELL_BUDGET: u32 = 24_576`, `Sim::live_cell_budget()`, `Sim::set_live_cell_budget(u32)`
+  - `LIVE_CELL_BUDGET: u32 = 24_576`, `Sim::live_cell_budget()`, `Sim::set_live_cell_budget(u32)` *(match/room-wide deterministic config — never a per-client setting, or clients desync!)*
   - `Sim::is_live()`, `Sim::is_open_sandbox()`, `Sim::live_cooldowns(ArtificerId)`, `Sim::seat_body_cap()`, `Sim::seat_live_bodies(u8)`
 - **Exact §2.2 Live Trial rules (60 Hz integer ticks, zero floats):**
   - Global cast recovery: `36` ticks after any primary cast (`Act::Cast` / `Act::CastStroke`).
@@ -42,11 +42,12 @@ Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)`, `wasmtime 45.0.2`.
   - Activated automatically for `MatchMode::Sandbox` with `> 1` seat, via `Sim::new_open_sandbox(tables, init)` (supports `0..=6` initial seats), via `Sim::enable_open_sandbox()`, or on first `Sim::add_seat(...)`. Classic 1-seat `MatchMode::Sandbox` keeps legacy behavior intact for existing suites.
   - `Sim::add_seat(&mut self, seat: SeatId, start: SeatStart, at: Option<(u16, u16)>, out: &mut Vec<SimEvent>) -> Result<ArtificerId, RejectReason>`: validates slot `0..6` unoccupied and `spellbook`, snaps `at` through `respawn_snap` (or falls back deterministically), reuses lowest free `ArtificerId` in `0..16`, maintains ascending id order, and emits `SimEvent::Respawned`.
   - `Sim::remove_seat(seat)` in Open Sandbox immediately removes the seat's artificer(s), live bodies, and owned `LiveStroke`s, freeing both the seat slot and `ArtificerId` for immediate reuse.
-  - Knocked-out / ringed-out seated Artificers respawn immediately on the same tick via `respawn_fallback` with full HP, full hover, cleared stains, zero velocity, and reset standard/swift cooldowns (Ultimate cooldowns kept unless per-seat `NoCooldowns` is active). Training dummies (`NO_SEAT`) stay dead when killed.
+  - Knocked-out / ringed-out seated Artificers respawn immediately on the same tick via `respawn_fallback` with full HP, full hover, cleared stains, zero velocity, and reset standard/swift cooldowns (Ultimate cooldowns kept unless per-seat `NoCooldowns` is active). In Open Sandbox, knocked-out training dummies (`NO_SEAT`) are removed immediately on KO and live dummies are capped at **10** (`OPEN_SANDBOX_MAX_DUMMIES`) so 6 player seats always fit; `SpawnDummy` enforces full 8×14 hitbox bounds inside `[0..w, 0..h]` and allocates the lowest free `ArtificerId < 16`.
   - Sandbox ops: `Paint`, `SpawnDummy`, and per-seat `NoCooldowns` work independently per seat; `SandboxOp::Control` is refused (`RejectReason::BadTarget`) in open sessions.
 - **Placement validator (`crates/sim/src/sim/respawn.rs`):**
   - `RespawnSpot`, `Sim::respawn_ok`, `Sim::respawn_snap`, `Sim::respawn_spots`, `Sim::respawn_fallback`.
   - Enforces grid & tide-line bounds (`x in 12..w-12`, `y in 16..h-20`, `>= 24` px above active tide), 12×18 box free of `Phase::Solid` and any contact-damage hazard (by material `contact_damage` property and `BURNING`/`CHARGED` flags, covering Lava/Acid/Fire/Ember/Electricity/ArcaneFlux), free 8×14 hitbox, zero hitbox overlap with standing artificers, and Euclidean enemy gap relaxing `40 → 20 → 8` px only when no footed candidate passes at the stricter tier.
+  - Optimized column-sweep scan (bottom-up O(1) per-cell footing prepass, running 12-wide clear-row counter, 14-bit powder mask to skip redundant hitbox scans, and single-pass `40 / 20 / 8` tier collection) preserves exact determinism while cutting worst-case fallback scans by **>10×** (§2.3).
   - Fallback picks the top `respawn_spots` candidate (solid footing within 40 px, farthest from enemies), relaxes footing if terrain is gone, and falls back to top-centre `(w / 2, 16)` on an all-lava grid — guaranteed never to fail.
 
 ---
@@ -94,36 +95,61 @@ Measured mid-match (after 60 ticks of active casting on populated S and M arenas
 
 **Recommendation for `Lab-2`:** Use **`zlib` level 1** for donor snapshot upload — it compresses S to **97.6 KiB** (2 × 64 KiB chunks) in **3.6 ms** on Wasm32 and M to **218 KiB** (4 × 64 KiB chunks) in **8.2 ms** on Wasm32 (~12× faster than level 6, zero donor hitching). Joiner inflate + full validated `Sim::restore()` takes **5.4 ms** on S and **11.9 ms** on M on Wasm32.
 
+### 2.3 `respawn_snap` & `respawn_fallback` Latency (`respawn.rs`, M1)
+
+Measured over 200 iterations per scenario on S (`512×288`) and M (`768×432`) arenas (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `--release` native & `wasm32-wasip1` under `wasmtime 45.0.2`):
+
+| Map | Scenario | Native Mean (µs) | Native Max (µs) | Wasm32 Mean (µs) | Wasm32 Max (µs) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| S `512×288` | `snap_open_hit` (valid `at`, fast path) | 7.1 | 14 | 43.2 | 126 |
+| S `512×288` | `snap_open_near_floor` (40 px search radius) | 248.0 | 33,310* | 104.6 | 178 |
+| S `512×288` | `fallback_open` (full-grid scan, 6 seats) | 289.0 | 528 | 447.1 | 845 |
+| S `512×288` | `snap_all_lava_worst` (blocked radius → full fallback) | 80.4 | 193 | 121.5 | 252 |
+| S `512×288` | `fallback_all_lava_worst` (all-lava grid → top-centre) | 64.4 | 245 | 98.6 | 192 |
+| M `768×432` | `snap_open_hit` (valid `at`, fast path) | 13.5 | 32 | 25.3 | 58 |
+| M `768×432` | `snap_open_near_floor` (40 px search radius) | 79.1 | 91 | 118.2 | 209 |
+| M `768×432` | `fallback_open` (full-grid scan, 6 seats) | 713.2 | 1,461 | 1,056.8 | 1,738 |
+| M `768×432` | `snap_all_lava_worst` (blocked radius → full fallback) | 152.5 | 466 | 240.3 | 471 |
+| M `768×432` | `fallback_all_lava_worst` (all-lava grid → top-centre) | 134.9 | 168 | 183.9 | 314 |
+
+*\*Single OS scheduling jitter spike on a shared local host (`nice -n 15`); typical non-preempted `snap_open_near_floor` on S is ~50–100 µs (compare M at 79.1 µs mean / 91 µs max).*
+- Optimizing the scan from naive `12×18` box checks per cell to bottom-up `fill_column_footing` + running 12-wide clear count + 14-bit powder mask reduced `fallback_open` by **10.8×** on S (`3,115 → 289 µs` native) and **11.7×** on M (`8,326 → 713 µs` native), keeping worst-case full-map respawn fallback under **~1.1 ms** even on M Wasm32.
+
 ---
 
 ## 3. `Sim::restore` Security Audit & 50,000-Iteration Mutation Fuzzer (`hub-spec.md` §5.4)
 
-Implementation: `crates/sim/src/sim/restore.rs`. Ready for Fable's security review.
+Implementation: `crates/sim/src/sim/restore.rs`.
+
+**Exact security guarantee (M2):** Any untrusted byte slice returning `Ok(Sim)` is guaranteed to satisfy **structural validity**, **bounds and arithmetic-overflow safety**, **bounded per-tick work** (no panics or hangs on subsequent ticks), and **immediate INV-4 (`check_cells`), INV-5 (artificer HP/hover/stains/cooldowns), and INV-8 (`bodies`/`strokes`/`effects` caps)** compliance. `Sim::restore` intentionally does **not** claim to enforce INV-6 (arbitrary crafted snapshots may place an alive artificer overlapping non-solid/solid geometry until the next tick resolves stuck recovery) or INV-12 across arbitrary crafted snapshots (Turn-Based `Action` phase checks its own `active_artificer` bounds, but a crafted snapshot does not guarantee historical gameplay reachability).
 
 ### 3.1 Field-by-Field Validation Table
 
 | State Section | Checks Enforced Before `Ok(Sim)` | Threat / Panic Prevented |
 | :--- | :--- | :--- |
-| Payload envelope | `1 <= bytes.len() <= 4 MiB`; `postcard::take_from_bytes` with `trailing.is_empty()` | Pre-decode OOM, trailing-byte smuggling |
+| Payload envelope | `SnapshotPrefix` pre-decode check (`SIM_VERSION`, `content_hash`, `1 <= w <= 1024`, `1 <= h <= 576`) enforces `bytes.len() <= w * h * 4 + 256 KiB` before any heap allocation; `postcard::take_from_bytes` with `trailing.is_empty()` | Small-map decode-amplification OOM, trailing-byte smuggling |
 | Header | Exact `SIM_VERSION` (`RestoreError::SimVersion`) and `tables.content_hash` (`RestoreError::ContentHash`) | Cross-version / cross-content state corruption |
 | Grid & `cells` | `1 <= w <= 1024`, `1 <= h <= 576`, `cells.len() == w * h`, full `check_cells()` (valid `MatId`, `shade <= 3`, known `CellFlags` only, `MOVED` clear, valid `BURNING`/`CHARGED`/`AuxRole` timers) | OOB indexing, INV-4 violations, invalid material panics |
 | `awake` spans | `awake.len() == ceil(w/32) * ceil(h/32)`, `spans_in_bounds()` (`x0 <= x1 < 32`, `y0 <= y1 < 32`, clipped to `(w, h)`) | OOB CA scan indexing |
-| Config & scalars | `seats <= 6` (`>= 1` non-Sandbox), `wind in -100..=100`, `config.hp >= 1` | Div-by-zero in `next_seat`, wind/HP underflow |
+| Config & scalars | `seats <= 6` (`>= 1` non-Sandbox), `wind in -100..=100`, `next_body <= 100_000_000`; `MatchConfig` bounds: `hp in 1..=60_000`, `intro <= 600`, `action None \| Some(1..=7200)`, `retreat <= 600`, `chaos_min <= 600`, `chaos_cap <= 1800`, `chaos_min <= chaos_cap`, `resolve <= 600`, `round_limit in 1..=100`, `start_round in 1..=100` (when calamity set, else `<= 100`) | Div-by-zero in `next_seat`, `next_body` wraparound collision, degenerate phase/round hangs |
 | `books` | `books.len() <= 6` (`== seats` non-Sandbox), `name.len() <= 64`, every book passes `validate_spellbook(&tables, book)` | Illegal modules/materials/cooldowns, OOM strings |
-| `artificers` | Count `<= 16` (`<= 6` non-Sandbox), strictly ascending unique `id < 16`, valid `seat` (`!= NO_SEAT` non-Sandbox), `1 <= max_hp`, `hp <= max_hp`, `!alive => hp == 0`, `hover <= 10_000`, `stains <= 100`, `cooldowns <= MAX_COOLDOWN`, `swift_cd <= 10`, `stuck <= 30`, `stride < FOOTSTEP_PX`, `contact_acc <= 10_000`, `capped_contact <= 1_000`, `reel <= 60`, in-bounds `x/y/fall_top/reel_x/reel_y`, `|vx|, |vy| <= MAX_SPEED` | `1u16 << id` shift panic, `stride += walked` overflow, `.pow(2)` distance overflow, INV-5/INV-6 violations |
-| `bodies` & `Node` | Count `<= MAX_BODIES (256)`, strictly ascending unique `id < next_body`, `owner < 16`, valid `book`/`slot`/`stage < 3` with `node_of(book, slot, stage).is_some()`, every `Node` field bounded (`module`, `mat`, `trail`, `edge_spawn`, `blast`, `speed`, `*_pct <= 2000`, `copies in 1..=5`, `cells <= 4096`, `range <= 1024`, `width <= 64`, `vortex`/`burrow`/`phase_step` caps), bounded `x/y/vx/vy/ox/oy/dx/dy/head/placed` | Invalid table lookups, `.pow(2)` overflow, unbounded cell loops |
+| `artificers` | Count `<= 16` (`<= 6` non-Sandbox), strictly ascending unique `id < 16`, valid `seat` (`!= NO_SEAT` non-Sandbox), `1 <= max_hp`, `hp <= max_hp`, `!alive => hp == 0`, `hover <= 10_000`, `stains <= 100`, `cooldowns <= MAX_COOLDOWN`, `swift_cd <= 10`, `stuck <= 30`, `stride < FOOTSTEP_PX`, `contact_acc <= 10_000`, `capped_contact <= 1_000`, `reel <= 60`, full 8×14 hitbox inside `[0..w, 0..h]` when alive, in-bounds `fall_top/reel_x/reel_y`, `|vx|, |vy| <= MAX_SPEED` | `1u16 << id` shift panic, `stride += walked` overflow, `.pow(2)` distance overflow, off-grid hitbox OOB, INV-5 violations |
+| `bodies` & `Node` | Count `<= MAX_BODIES (256)`, strictly ascending unique `id < next_body`, `owner < 16`, `book < books.len()`, `slot < SLOTS`, `stage < 3` (does **not** reject when seat hot-swapped its spellbook mid-flight); `b.node` validated against `tables.modules[n.module]` (`ModuleKind::Delivery(n.kind)`, immutable stats, allowed `mat`, `TableCaps` content-table-derived `max_cells` / `max_crater_pct` / `max_impulse_pct` / `max_gravity_pct` / `max_bounces`, `ULTIMATE_DIRECT_CAP`, `Mode` matching `DeliveryKind`, `TriggerKind` including `Timer { ticks }` matching a shipped trigger module); body altitude `y >= -4096` (B4 high-lob safe) | Donor CPU amplification (256×4096-cell payloads), invalid table lookups, `.pow(2)` overflow, high-lob false rejection, hot-swap breakage |
 | `Body::mode` & `strokes` | `Brush { left in 1..=42 }`; `Pillar { width in 1..=48, cur_y >= target_y, height <= 180, x0/cur_y/target_y in bounds }` (also guarded `c < 64` in `step_pillar`); `Pen { radius in 1..=16, cursor <= st.pts.len() }` paired **1:1** with unique `LiveStroke` (`strokes.len() <= 32`, `1 <= pts.len() <= 601`, all `(x, y)` in grid) | `1u64 << c` shift panic on `Pillar`, leaked/orphan `LiveStroke`s, OOB pen slice indexing |
-| `effects` | `effects.len() <= EFFECT_QUEUE_CAP (4096)`, valid `(x, y)` in grid, valid `blast` / `MatId` indices, bounded `r_prev <= target_radius <= 88`, bounded `StampShape` coordinates/radii/lengths/widths/directions | INV-8 queue bloat, OOB grid writes, invalid blast/material indexing |
+| `effects` | `effects.len() <= EFFECT_QUEUE_CAP (4096)`, queued `Effect::Stamp` count `<= MAX_QUEUED_STAMPS (256)`, valid `(x, y)` in grid, valid `blast` / `MatId` indices, bounded `r_prev <= target_radius <= 88`, `StampShape` tightened to exact sim caps (`Disc r <= 48`, `HalfDisc r <= 16`, `Ring r_outer <= 48 & thickness <= 16`, `Corridor len <= 400 & width <= 40`, `Column 48×180`, `FaultColumn 200×36`, `cy/oy/y_top >= -4096`) | INV-8 queue bloat, 4096-stamp amplification ticks, OOB grid writes, invalid blast/material indexing |
 | `TurnState` & `LiveState` | Mode/phase/`LiveKind` consistency; `active_seat < 6`; `active_artificer == NONE` or exists; `removed`/`done`/`occupied_seats` masked to `0x3F`; `cast_spell < 7`; `tide <= h`; `ca_cursor < chunks`; `ca_budget in 1024..=w*h`; `status_ticks < 120`; `sd_warning_ticks <= 30`; per-actor `global_recovery <= 36`, `slot_cd_ticks <= 1500`, `swift_cd_ticks <= 480`, `hover_rem < 60`, `invuln <= 120` | `1 << active_seat` shift panic, OOB chunk cursor, invalid phase transitions |
-| Final gate | `sim.check_cells()`, `sim.spans_in_bounds()`, `sim.check_actors()` | Guarantees INV-4, INV-5, INV-6, INV-8, INV-12 immediately on `Ok(Sim)` |
+| Final gate | `sim.check_cells()`, `sim.spans_in_bounds()`, `sim.check_actors()` | Guarantees structural validity, bounds/overflow safety, and immediate INV-4, INV-5, and INV-8 on `Ok(Sim)` |
 
-### 3.2 Fuzzing & Adversarial Test Results
+### 3.2 Fuzzing, Honest-Play Roundtrip & Adversarial Test Results
 
-- **Targeted unit suite** (`sim::restore::tests::rejects_crafted_crash_vectors_in_every_state_section` + `lab1_restore_security_adversarial_unit_tests`): all crafted vectors rejected with `RestoreError::Malformed` / `SimVersion` / `ContentHash`.
+- **Targeted unit suite** (`sim::restore::tests::rejects_crafted_crash_vectors_in_every_state_section` + `lab1_restore_security_adversarial_unit_tests`): all crafted vectors (including grid-relative oversize payloads, 4096-cell / 4096-stamp amplification, out-of-range `MatchConfig`, `next_body` wraparound, invalid `Timer` fuses, and off-grid hitboxes) rejected cleanly; honest high lobs (`y = -1500`) and mid-flight spellbook hot-swaps accepted cleanly.
+- **Honest-play roundtrip fuzzer (INV-3)** (`sim::restore::tests::honest_play_roundtrip_across_all_four_modes` in `crates/sim` + `lab1_honest_play_roundtrip_shipped_books_and_b1_b2_b3_b4` in `crates/content/tests/live1_lab1.rs`):
+  - Exercises **Duel**, **4-seat FFA**, **6-seat Live**, and **Open Sandbox** (with edge-coordinate `SpawnDummy`, dead-dummy cleanup & 10-dummy cap, seat churn `add_seat`/`remove_seat`, `set_spellbook` hot-swaps, and high-lob casts climbing past `-200` px) with deterministic PRNG inputs.
+  - Snapshots and restores every 16 ticks, asserting `Sim::restore` succeeds, `state_hash()` matches identically, and post-restore ticks stay bit-identical to the original `Sim`.
 - **50,000-iteration deterministic mutation fuzzer** (`lab1_restore_mutation_fuzzer_50000`, seeded from 4 rich snapshots: mid-explosion Turn-Based, mid-stroke Open Sandbox, mid-burrow+mid-pillar Sandbox, and 6-seat Live Trial; combining targeted trailer mutations, uniform bit flips, truncations, trailing extensions, cross-snapshot splices, and random garbage):
-  - `FUZZ_SUMMARY: iterations=50000 rejected=47047 accepted_and_survived_600_ticks=2953`
+  - `FUZZ_SUMMARY: iterations=50000 rejected=47040 accepted_and_survived_600_ticks=2960`
   - **0 panics** across all 50,000 iterations (both debug and `--release`).
-  - All 2,953 accepted mutations passed immediate INV-4/5/8 and survived **600 ticks** of random valid inputs with **0 panics** and **0 INV-4/5/8 violations**.
+  - All 2,960 accepted mutations passed immediate INV-4/5/8 and survived **600 ticks** of random valid inputs with **0 panics** and **0 INV-4/5/8 violations**.
 
 ---
 

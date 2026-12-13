@@ -1,19 +1,20 @@
 //! Untrusted snapshot validation for [`Sim::restore`] (`hub-spec.md` §5.4).
 //!
-//! Every field decoded from untrusted bytes is checked before returning `Ok(Sim)`:
-//! - Payload size cap and exact consumption (no trailing bytes)
-//! - Version and content-table hash
-//! - Grid dimensions, cell validity (INV-4), and awake-span bounds
-//! - Every spellbook via `validate_spellbook`
-//! - Every Artificer (unique ascending ids `< 16`, seat, HP, hover, stains, cooldowns, bounds,
-//!   velocities, INV-6 stuck cap, stride, grapple anchor)
-//! - Every Body and its `Node`, `Mode`, and `(book, slot, stage)` reference
-//! - Every active `LiveStroke` (1:1 paired with `Mode::Pen` bodies, bounds, ink cap)
-//! - Every queued `Effect` (length `<= EFFECT_QUEUE_CAP`, valid blast/mat indices and bounds)
-//! - TurnState & LiveState mode/phase/seat/timer consistency
-//! - Final INV-4 (`check_cells`) and INV-5/6/8/12 (`check_actors`) gates.
+//! Guarantees for any snapshot returning `Ok(Sim)`:
+//! - Payload fits `w * h * 4 + MAX_NON_GRID_BYTES` (checked via header prefix before full decode)
+//!   with exact byte consumption (no trailing bytes), matching `SIM_VERSION` and `content_hash`.
+//! - Structural validity, bounds & overflow safety, and bounded per-tick work (zero panics or
+//!   hangs across subsequent ticks).
+//! - Content-table-derived upper bounds on every `Body::node`, `Effect::Stamp`, `Effect::Explode`,
+//!   `MatchConfig`, `next_body`, and `TriggerKind::Timer` without rejecting honest spellbook
+//!   hot-swaps while projectiles are in flight.
+//! - Immediate INV-4 (`check_cells`), INV-5 (HP/hover/stains/cooldowns), and INV-8
+//!   (`bodies`/`strokes`/`effects` caps) compliance (plus current `w.stuck <= 30` and Turn-Based
+//!   `Action` INV-12 check).
 
 use std::sync::Arc;
+
+use serde::Deserialize;
 
 use super::actors::{HOVER_FULL, MAX_BODIES, MAX_SPEED, NO_SEAT};
 use super::ca::{EFFECT_QUEUE_CAP, Effect, SHATTER_RADIUS_CAP};
@@ -22,29 +23,120 @@ use super::live::{
     MAX_SLOT_CD_TICKS, MAX_SWIFT_CD_TICKS, SD_WARNING_TICKS, STATUS_PERIOD_TICKS,
 };
 use super::spell::{
-    BRUSH_TICKS, BURROW_DIST_CAP, BURROW_WIDTH_CAP, Body, MAX_COPIES, Mode, Node, ON_BOUNCE_MAX,
-    PHASE_STEP_MAX, PILLAR_HEIGHT_CAP, PILLAR_WIDTH_CAP, SHED_ECHO_MAX, SKY_CULL_Y, SPARKS,
-    TRAIL_MAX, VORTEX_MAX_RADIUS, VORTEX_MAX_STRENGTH,
+    BOULDER_RADIUS_CAP, BRUSH_TICKS, BURROW_DIST_CAP, BURROW_WIDTH_CAP, Body, DOME_RADIUS_CAP,
+    DRILL_WIDTH_CAP, FAULT_RANGE_CAP, FAULT_WIDTH_CAP, MAX_COPIES, Mode, Node, ON_BOUNCE_MAX,
+    PHASE_STEP_MAX, PILLAR_HEIGHT_CAP, PILLAR_WIDTH_CAP, SHED_ECHO_MAX, SPARKS, TRAIL_MAX,
+    TRANSMUTE_RADIUS_CAP, ULTIMATE_DIRECT_CAP, VORTEX_MAX_RADIUS, VORTEX_MAX_STRENGTH,
 };
 use super::stamp::{StampRule, StampShape};
 use super::turn::{NONE, SANDBOX_MAX_ARTIFICERS};
 use super::{CHUNK, MAX_H, MAX_SEATS, MAX_W, Sim, Snapshot, State};
-use crate::spellbook::validate_spellbook;
+use crate::spellbook::{SPELL_MAX_MODULES, validate_spellbook};
+use crate::tables::{ConstructShape, DeliveryKind, ModuleKind, StatMod, TriggerKind};
 use crate::trig::Q14;
 use crate::{
-    ARTIFICER_W, FOOTSTEP_PX, MAX_COOLDOWN, MAX_LIVE_STROKES, MatchMode, RestoreError, SIM_VERSION,
-    SLOTS, STROKE_MAX_INK, STROKE_MAX_RADIUS, Tables, TurnPhase,
+    ARTIFICER_H, ARTIFICER_W, FOOTSTEP_PX, MAX_COOLDOWN, MAX_LIVE_STROKES, MatchConfig, MatchMode,
+    RestoreError, SIM_VERSION, SLOTS, STROKE_MAX_INK, STROKE_MAX_RADIUS, Tables, TurnPhase,
 };
 
-/// Hard ceiling on raw snapshot payload size (4 MiB; max 1024×576 state is ~2.7 MiB).
-pub(super) const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
+/// Bounded non-grid overhead above `w * h * 4` raw cell bytes (covers max awake spans, effects,
+/// bodies, strokes, books, artificers, turn and live state).
+pub(super) const MAX_NON_GRID_BYTES: usize = 256 * 1024;
+/// Hard ceiling on raw snapshot payload size (max `1024×576×4 + 256 KiB` ≈ 2.62 MiB).
+pub(super) const MAX_SNAPSHOT_BYTES: usize =
+    (MAX_W as usize) * (MAX_H as usize) * 4 + MAX_NON_GRID_BYTES;
 const MAX_BOOK_NAME_BYTES: usize = 64;
 const SEAT_MASK_ALL: u8 = (1u8 << MAX_SEATS) - 1; // 0x3F for 6 seats
+/// Overflow-safe upper altitude for high-lob projectiles and high-altitude triggers (B4).
+const MIN_BODY_Y: i32 = -4096;
+/// Maximum `next_body` accepted from untrusted snapshots so `wrapping_add(1)` cannot collide.
+const MAX_NEXT_BODY: u32 = 100_000_000;
+/// Maximum queued `Effect::Stamp` entries (at most one per live body; bounds per-tick stamp work).
+const MAX_QUEUED_STAMPS: usize = MAX_BODIES;
+/// Maximum Corridor length / width achievable by shipped beams & bridges (`obliteration_beam`).
+const MAX_CORRIDOR_LEN: u16 = 400;
+const MAX_CORRIDOR_WIDTH: u16 = DRILL_WIDTH_CAP + 4; // 40
+
+// MatchConfig validation bounds (M4; aligned with lobby + test ranges).
+const CONFIG_HP_MAX: u16 = 60_000;
+const CONFIG_INTRO_MAX: u32 = 600;
+const CONFIG_ACTION_MAX: u32 = 7_200;
+const CONFIG_RETREAT_MAX: u32 = 600;
+const CONFIG_CHAOS_MIN_MAX: u32 = 600;
+const CONFIG_CHAOS_CAP_MAX: u32 = 1_800;
+const CONFIG_RESOLVE_MAX: u32 = 600;
+const CONFIG_ROUND_LIMIT_MAX: u16 = 100;
+const CONFIG_SD_ROUND_MAX: u16 = 100;
+
+/// Leading fixed-order fields of [`Snapshot`] decoded before the cell vector so oversized or
+/// mismatched payloads are rejected with zero heap allocation.
+#[derive(Deserialize)]
+struct SnapshotPrefix {
+    sim_version: u32,
+    content_hash: u64,
+    _tick: u32,
+    _seed: u64,
+    w: u16,
+    h: u16,
+}
+
+/// Content-table-derived upper bounds on modifier stacking (M3).
+struct TableCaps {
+    max_cells_pct: u32,
+    max_crater_pct: u16,
+    max_impulse_pct: u16,
+    max_gravity_pct: u16,
+    max_mod_bounces: u8,
+}
+
+impl TableCaps {
+    fn from_tables(tables: &Tables) -> TableCaps {
+        let mut cells_m = 100u32;
+        let mut crater_m = 100u32;
+        let mut impulse_m = 100u32;
+        let mut gravity_m = 100u32;
+        let mut bounce_m = 0u16;
+        for m in &tables.modules {
+            for md in &m.mods {
+                match *md {
+                    StatMod::CellsPct(p) => cells_m = cells_m.max(u32::from(p)),
+                    StatMod::CraterPct(p) => crater_m = crater_m.max(u32::from(p)),
+                    StatMod::ImpulsePct(p) => impulse_m = impulse_m.max(u32::from(p)),
+                    StatMod::GravityPct(p) => gravity_m = gravity_m.max(u32::from(p)),
+                    StatMod::Bounces(n) => bounce_m = bounce_m.max(u16::from(n)),
+                    _ => {}
+                }
+            }
+        }
+        let stack = |base: u32, step: u32| -> u32 {
+            let mut v = base;
+            for _ in 0..SPELL_MAX_MODULES.saturating_sub(1) {
+                v = v.saturating_mul(step) / 100;
+            }
+            v
+        };
+        let max_base_grav = tables
+            .modules
+            .iter()
+            .map(|m| u32::from(m.stats.gravity_pct))
+            .max()
+            .unwrap_or(100)
+            .max(100);
+        TableCaps {
+            max_cells_pct: stack(100, cells_m),
+            max_crater_pct: u16::try_from(stack(100, crater_m)).unwrap_or(u16::MAX),
+            max_impulse_pct: u16::try_from(stack(100, impulse_m)).unwrap_or(u16::MAX),
+            max_gravity_pct: u16::try_from(stack(max_base_grav, gravity_m)).unwrap_or(u16::MAX),
+            max_mod_bounces: u8::try_from(bounce_m.saturating_mul((SPELL_MAX_MODULES - 1) as u16))
+                .unwrap_or(u8::MAX),
+        }
+    }
+}
 
 impl Sim {
     /// Inverse of [`Sim::snapshot`]: validates every field of untrusted `bytes` against `tables`
-    /// so any `Ok(Sim)` satisfies INV-4, INV-5, INV-6, INV-8, and INV-12 immediately and cannot
-    /// panic on subsequent ticks (`hub-spec.md` §5.4).
+    /// so any `Ok(Sim)` satisfies INV-4, INV-5, and INV-8 immediately and cannot panic or hang on
+    /// subsequent ticks (`hub-spec.md` §5.4).
     pub(super) fn restore_validated(
         tables: Arc<Tables>,
         bytes: &[u8],
@@ -52,6 +144,28 @@ impl Sim {
         if bytes.is_empty() || bytes.len() > MAX_SNAPSHOT_BYTES {
             return Err(RestoreError::Malformed);
         }
+        // Pre-check header + grid dimensions with zero heap allocation so oversized payloads
+        // targeting small maps are rejected before `postcard` decodes `cells` / `effects`.
+        let (prefix, _): (SnapshotPrefix, &[u8]) =
+            postcard::take_from_bytes(bytes).map_err(|_| RestoreError::Malformed)?;
+        if prefix.sim_version != SIM_VERSION {
+            return Err(RestoreError::SimVersion {
+                found: prefix.sim_version,
+            });
+        }
+        if prefix.content_hash != tables.content_hash {
+            return Err(RestoreError::ContentHash {
+                found: prefix.content_hash,
+            });
+        }
+        if prefix.w == 0 || prefix.h == 0 || prefix.w > MAX_W || prefix.h > MAX_H {
+            return Err(RestoreError::Malformed);
+        }
+        let max_for_grid = usize::from(prefix.w) * usize::from(prefix.h) * 4 + MAX_NON_GRID_BYTES;
+        if bytes.len() > max_for_grid {
+            return Err(RestoreError::Malformed);
+        }
+
         let (snap, trailing): (Snapshot, &[u8]) =
             postcard::take_from_bytes(bytes).map_err(|_| RestoreError::Malformed)?;
         if !trailing.is_empty() {
@@ -73,17 +187,34 @@ impl Sim {
         if sim.check_cells().is_err() || !sim.spans_in_bounds() || sim.check_actors().is_err() {
             return Err(RestoreError::Malformed);
         }
-        // Validate every body's `(book, slot, stage)` compiles to a live stage in its spellbook.
-        for b in &sim.state.bodies {
-            if sim.node_of(b.book, b.slot, b.stage).is_none() {
-                return Err(RestoreError::Malformed);
-            }
-        }
         Ok(sim)
     }
 }
 
+fn validate_config(cfg: &MatchConfig) -> Result<(), RestoreError> {
+    let pt = cfg.phase_ticks;
+    if cfg.hp == 0
+        || cfg.hp > CONFIG_HP_MAX
+        || pt.intro > CONFIG_INTRO_MAX
+        || pt.action.is_some_and(|a| a == 0 || a > CONFIG_ACTION_MAX)
+        || pt.retreat > CONFIG_RETREAT_MAX
+        || pt.chaos_min > CONFIG_CHAOS_MIN_MAX
+        || pt.chaos_cap > CONFIG_CHAOS_CAP_MAX
+        || pt.chaos_min > pt.chaos_cap
+        || pt.resolve > CONFIG_RESOLVE_MAX
+        || cfg.round_limit == 0
+        || cfg.round_limit > CONFIG_ROUND_LIMIT_MAX
+        || cfg.sudden_death.start_round > CONFIG_SD_ROUND_MAX
+        || (cfg.sudden_death.calamity.is_some() && cfg.sudden_death.start_round == 0)
+    {
+        return Err(RestoreError::Malformed);
+    }
+    Ok(())
+}
+
 fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
+    let caps = TableCaps::from_tables(tables);
+
     // 1. Grid & awake array dimensions.
     if s.w == 0 || s.h == 0 || s.w > MAX_W || s.h > MAX_H {
         return Err(RestoreError::Malformed);
@@ -94,11 +225,12 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
         return Err(RestoreError::Malformed);
     }
 
-    // 2. Global scalars & config.
+    // 2. Global scalars & MatchConfig (M4).
+    validate_config(&s.config)?;
     if usize::from(s.seats) > MAX_SEATS
         || !(-100..=100).contains(&s.wind)
-        || s.config.hp == 0
         || s.books.len() > MAX_SEATS
+        || s.next_body > MAX_NEXT_BODY
     {
         return Err(RestoreError::Malformed);
     }
@@ -194,6 +326,7 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
         }
 
         if w.max_hp == 0
+            || w.max_hp > CONFIG_HP_MAX
             || w.hp > w.max_hp
             || (!w.alive && w.hp > 0)
             || w.hover > HOVER_FULL
@@ -211,10 +344,12 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
 
         let (px, py) = w.px();
         if w.alive {
+            // Note: living artificers may briefly have feet below `h` only before `off_grid`
+            // kills them at `py >= h`; between ticks `0 <= px`, `px + W <= w`, `0 <= py < h`.
             if px < 0 || px + i32::from(ARTIFICER_W) > gw || py < 0 || py >= gh {
                 return Err(RestoreError::Malformed);
             }
-        } else if px < -64 || px > gw + 64 || py < -64 || py > gh + 64 {
+        } else if px < -64 || px > gw + 64 || py < -64 || py > gh + i32::from(ARTIFICER_H) + 64 {
             return Err(RestoreError::Malformed);
         }
         if w.vx.abs() > MAX_SPEED
@@ -244,7 +379,7 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
         }
     }
 
-    // 9. Bodies (unique ascending ids < next_body, valid Node, Mode, and Pen<->Stroke pairing).
+    // 9. Bodies (unique ascending ids < next_body, table-bounded Node, Mode, and Pen<->Stroke).
     if s.bodies.len() > MAX_BODIES {
         return Err(RestoreError::Malformed);
     }
@@ -255,7 +390,7 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             return Err(RestoreError::Malformed);
         }
         prev_body_id = Some(b.id);
-        validate_body(tables, s, b)?;
+        validate_body(tables, &caps, s, b)?;
         if matches!(b.mode, Mode::Pen { .. }) {
             matched_strokes += 1;
         }
@@ -265,12 +400,19 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
         return Err(RestoreError::Malformed);
     }
 
-    // 10. Pending effect queue.
+    // 10. Pending effect queue (bounded total length and bounded Stamp count).
     if s.effects.len() > EFFECT_QUEUE_CAP {
         return Err(RestoreError::Malformed);
     }
+    let mut stamp_count = 0usize;
     for eff in &s.effects {
-        validate_effect(tables, s.w, s.h, eff)?;
+        if matches!(eff, Effect::Stamp { .. }) {
+            stamp_count += 1;
+            if stamp_count > MAX_QUEUED_STAMPS {
+                return Err(RestoreError::Malformed);
+            }
+        }
+        validate_effect(tables, &caps, s.w, s.h, eff)?;
     }
 
     Ok(())
@@ -305,7 +447,12 @@ fn validate_live_state(live: &LiveState, s: &State, chunks: usize) -> Result<(),
     Ok(())
 }
 
-fn validate_body(tables: &Tables, s: &State, b: &Body) -> Result<(), RestoreError> {
+fn validate_body(
+    tables: &Tables,
+    caps: &TableCaps,
+    s: &State,
+    b: &Body,
+) -> Result<(), RestoreError> {
     if usize::from(b.owner) >= MAX_LIVE_ACTORS
         || (b.book != NO_SEAT && usize::from(b.book) >= s.books.len())
         || usize::from(b.slot) >= SLOTS
@@ -313,18 +460,18 @@ fn validate_body(tables: &Tables, s: &State, b: &Body) -> Result<(), RestoreErro
     {
         return Err(RestoreError::Malformed);
     }
-    validate_node(tables, &b.node)?;
+    validate_node(tables, caps, &b.node)?;
 
     let gw = i32::from(s.w);
     let gh = i32::from(s.h);
     let (bx, by) = (b.x >> 8, b.y >> 8);
     if bx < -64
         || bx > gw + 64
-        || by < SKY_CULL_Y - 64
+        || by < MIN_BODY_Y
         || by > gh + 64
         || b.vx.abs() > MAX_SPEED
         || b.vy.abs() > MAX_SPEED
-        || b.bounces > 20
+        || b.bounces > b.node.bounces
         || b.bounce_triggers > ON_BOUNCE_MAX
         || b.shed_left > SHED_ECHO_MAX
         || b.sparks > SPARKS
@@ -332,20 +479,25 @@ fn validate_body(tables: &Tables, s: &State, b: &Body) -> Result<(), RestoreErro
         || b.burrow_left > BURROW_DIST_CAP
         || i32::from(b.ox) < -256
         || i32::from(b.ox) > gw + 256
-        || i32::from(b.oy) < -256
+        || i32::from(b.oy) < MIN_BODY_Y
         || i32::from(b.oy) > gh + 256
         || i32::from(b.dx).abs() > Q14
         || i32::from(b.dy).abs() > Q14
         || b.head > 2048
-        || b.placed > 2048
+        || b.placed > b.node.cells.saturating_add(16)
     {
         return Err(RestoreError::Malformed);
     }
 
     match b.mode {
-        Mode::Fly | Mode::Stuck | Mode::Marker => {}
+        Mode::Fly | Mode::Marker => {}
+        Mode::Stuck => {
+            if b.node.kind != DeliveryKind::Mine {
+                return Err(RestoreError::Malformed);
+            }
+        }
         Mode::Brush { left } => {
-            if left == 0 || left > BRUSH_TICKS {
+            if b.node.kind != DeliveryKind::Brush || left == 0 || left > BRUSH_TICKS {
                 return Err(RestoreError::Malformed);
             }
         }
@@ -356,7 +508,8 @@ fn validate_body(tables: &Tables, s: &State, b: &Body) -> Result<(), RestoreErro
             target_y,
             ..
         } => {
-            if width == 0
+            if b.node.kind != DeliveryKind::Construct(ConstructShape::Pillar)
+                || width == 0
                 || u16::from(width) > PILLAR_WIDTH_CAP
                 || i32::from(x0) < -i32::from(PILLAR_WIDTH_CAP)
                 || i32::from(x0) > gw
@@ -371,7 +524,10 @@ fn validate_body(tables: &Tables, s: &State, b: &Body) -> Result<(), RestoreErro
             }
         }
         Mode::Pen { cursor, radius } => {
-            if radius == 0 || u16::from(radius) > STROKE_MAX_RADIUS {
+            if b.node.kind != DeliveryKind::Paint
+                || radius == 0
+                || u16::from(radius) > STROKE_MAX_RADIUS
+            {
                 return Err(RestoreError::Malformed);
             }
             let Some(st) = s.strokes.iter().find(|st| st.id == b.id) else {
@@ -385,29 +541,74 @@ fn validate_body(tables: &Tables, s: &State, b: &Body) -> Result<(), RestoreErro
     Ok(())
 }
 
-fn validate_node(tables: &Tables, n: &Node) -> Result<(), RestoreError> {
-    if usize::from(n.module) >= tables.modules.len()
-        || n.mat.is_some_and(|m| tables.mat(m).is_none())
-        || n.trail.is_some_and(|m| tables.mat(m).is_none())
-        || n.edge_spawn
-            .is_some_and(|(m, count)| tables.mat(m).is_none() || count == 0)
+/// Validates every field of a compiled `Node` directly against `tables.modules[n.module]` and
+/// content-table modifier caps (M3, M4). Never reads the seat's current spellbook, so an honest
+/// mid-flight spellbook hot-swap still restores cleanly.
+fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), RestoreError> {
+    let Some(m) = tables.modules.get(usize::from(n.module)) else {
+        return Err(RestoreError::Malformed);
+    };
+    if m.kind != ModuleKind::Delivery(n.kind) {
+        return Err(RestoreError::Malformed);
+    }
+    let mat_ok = match n.mat {
+        None => m.materials.is_empty(),
+        Some(mat) => tables.mat(mat).is_some() && m.materials.contains(&mat),
+    };
+    if !mat_ok {
+        return Err(RestoreError::Malformed);
+    }
+    // Immutable delivery stats inherited verbatim from `ModuleProps::stats` (with `ShedEcho`
+    // optionally shrinking `range` on `Transmute`).
+    let max_range = if n.kind == DeliveryKind::Transmute {
+        m.stats.range.max(TRANSMUTE_RADIUS_CAP)
+    } else {
+        m.stats.range
+    };
+    let max_cells =
+        u16::try_from(u32::from(m.stats.cells).saturating_mul(caps.max_cells_pct) / 100)
+            .unwrap_or(u16::MAX);
+    let max_bounces = m.stats.bounces.saturating_add(caps.max_mod_bounces);
+
+    // Every trigger on a live node (including `Timer { ticks }`) must exist in `tables.modules`.
+    if let Some(trig) = n.trigger {
+        if let TriggerKind::Timer { ticks } = trig
+            && (ticks == 0 || ticks > 600)
+        {
+            return Err(RestoreError::Malformed);
+        }
+        let exists = tables
+            .modules
+            .iter()
+            .any(|tm| tm.kind == ModuleKind::Trigger(trig));
+        if !exists {
+            return Err(RestoreError::Malformed);
+        }
+    }
+
+    if n.blast != m.stats.blast
         || n.blast
             .is_some_and(|bi| usize::from(bi) >= tables.blasts.len())
+        || n.wind_pct != m.stats.wind_pct
+        || n.range > max_range
+        || n.width != m.stats.width
+        || n.power != m.stats.power
+        || n.impulse != m.stats.impulse
+        || n.edge_spawn != m.stats.edge_spawn
+        || n.edge_spawn
+            .is_some_and(|(mat, count)| tables.mat(mat).is_none() || count == 0)
+        || n.trail.is_some_and(|mat| tables.mat(mat).is_none())
         || n.speed < 0
         || n.speed > MAX_SPEED
-        || n.gravity_pct > 2000
-        || n.wind_pct > 2000
-        || n.damage > 200
-        || n.impulse_pct > 2000
-        || n.crater_pct > 2000
-        || n.bounces > 20
+        || n.gravity_pct > caps.max_gravity_pct
+        || n.damage > ULTIMATE_DIRECT_CAP
+        || n.impulse_pct > caps.max_impulse_pct
+        || n.crater_pct > caps.max_crater_pct
+        || n.bounces > max_bounces
         || n.copies == 0
         || n.copies > MAX_COPIES
-        || n.cells > 4096
-        || n.range > 1024
-        || n.width > 64
-        || n.impulse.abs() > MAX_SPEED * 4
-        || n.trail_radius > 4
+        || n.cells > max_cells
+        || n.trail_radius > 2
         || n.homing > 512
         || n.phase_step > PHASE_STEP_MAX
         || n.vortex_radius > VORTEX_MAX_RADIUS
@@ -420,9 +621,17 @@ fn validate_node(tables: &Tables, n: &Node) -> Result<(), RestoreError> {
     Ok(())
 }
 
-fn validate_effect(tables: &Tables, w: u16, h: u16, eff: &Effect) -> Result<(), RestoreError> {
+fn validate_effect(
+    tables: &Tables,
+    caps: &TableCaps,
+    w: u16,
+    h: u16,
+    eff: &Effect,
+) -> Result<(), RestoreError> {
     let gw = i32::from(w);
     let gh = i32::from(h);
+    let max_disc_r = BOULDER_RADIUS_CAP.max(TRANSMUTE_RADIUS_CAP).max(48);
+    let max_half_r = (BURROW_WIDTH_CAP / 2).max(16);
     match *eff {
         Effect::Explode {
             x,
@@ -435,8 +644,8 @@ fn validate_effect(tables: &Tables, w: u16, h: u16, eff: &Effect) -> Result<(), 
             if x >= w
                 || y >= h
                 || usize::from(blast) >= tables.blasts.len()
-                || impulse_pct > 2000
-                || crater_pct > 2000
+                || impulse_pct > caps.max_impulse_pct
+                || crater_pct > caps.max_crater_pct
                 || (by != NO_SEAT && usize::from(by) >= MAX_SEATS)
             {
                 return Err(RestoreError::Malformed);
@@ -462,15 +671,20 @@ fn validate_effect(tables: &Tables, w: u16, h: u16, eff: &Effect) -> Result<(), 
         Effect::Stamp { shape, rule, .. } => {
             match shape {
                 StampShape::Disc { cx, cy, r } => {
-                    if r > 128 || cx < -128 || cx > gw + 128 || cy < -128 || cy > gh + 128 {
+                    if r > max_disc_r
+                        || cx < -128
+                        || cx > gw + 128
+                        || cy < MIN_BODY_Y
+                        || cy > gh + 128
+                    {
                         return Err(RestoreError::Malformed);
                     }
                 }
                 StampShape::HalfDisc { cx, cy, dx, dy, r } => {
-                    if r > 128
+                    if r > max_half_r
                         || cx < -128
                         || cx > gw + 128
-                        || cy < -128
+                        || cy < MIN_BODY_Y
                         || cy > gh + 128
                         || dx.abs() > Q14
                         || dy.abs() > Q14
@@ -484,11 +698,12 @@ fn validate_effect(tables: &Tables, w: u16, h: u16, eff: &Effect) -> Result<(), 
                     r_outer,
                     thickness,
                 } => {
-                    if r_outer > 128
+                    if r_outer > DOME_RADIUS_CAP
+                        || thickness > 16
                         || thickness > r_outer
                         || cx < -128
                         || cx > gw + 128
-                        || cy < -128
+                        || cy < MIN_BODY_Y
                         || cy > gh + 128
                     {
                         return Err(RestoreError::Malformed);
@@ -504,12 +719,12 @@ fn validate_effect(tables: &Tables, w: u16, h: u16, eff: &Effect) -> Result<(), 
                 } => {
                     if ox < -256
                         || ox > gw + 256
-                        || oy < -256
+                        || oy < MIN_BODY_Y
                         || oy > gh + 256
                         || dx.abs() > Q14
                         || dy.abs() > Q14
-                        || len > 512
-                        || width > 64
+                        || len > MAX_CORRIDOR_LEN
+                        || width > MAX_CORRIDOR_WIDTH
                     {
                         return Err(RestoreError::Malformed);
                     }
@@ -522,9 +737,11 @@ fn validate_effect(tables: &Tables, w: u16, h: u16, eff: &Effect) -> Result<(), 
                 } => {
                     if x0 > x1
                         || y_top > y_bot
+                        || x1 - x0 > i32::from(PILLAR_WIDTH_CAP)
+                        || y_bot - y_top > i32::from(PILLAR_HEIGHT_CAP)
                         || x0 < -64
                         || x1 > gw + 64
-                        || y_top < -64
+                        || y_top < MIN_BODY_Y
                         || y_bot > gh + 64
                     {
                         return Err(RestoreError::Malformed);
@@ -538,10 +755,10 @@ fn validate_effect(tables: &Tables, w: u16, h: u16, eff: &Effect) -> Result<(), 
                 } => {
                     if cx < -64
                         || cx > gw + 64
-                        || y_top < -64
+                        || y_top < MIN_BODY_Y
                         || y_top > gh + 64
-                        || len > 512
-                        || width > 64
+                        || len > FAULT_RANGE_CAP
+                        || width > FAULT_WIDTH_CAP
                     {
                         return Err(RestoreError::Malformed);
                     }
@@ -572,7 +789,10 @@ mod tests {
     use crate::sim::spell::{Body, Mode, Node};
     use crate::sim::stroke::LiveStroke;
     use crate::tables::DeliveryKind;
-    use crate::{CellFlags, MatId, MatchConfig, MatchInit, MatchMode};
+    use crate::{
+        Act, CellFlags, Level, MatId, MatchConfig, MatchInit, MatchMode, Needs, SandboxOp, SeatId,
+        SeatInit, SeatStart, TeamId, TickInput, TombstoneMask, buttons,
+    };
 
     fn round_trip_mutated(
         tables: &Arc<Tables>,
@@ -696,8 +916,8 @@ mod tests {
             );
         }
 
-        // 5. Invalid Body stage/slot/book/Node fields.
-        for case in 0..5 {
+        // 5. Invalid Body stage/slot/book/Node/Timer fields (M3/M4).
+        for case in 0..8 {
             assert_eq!(
                 round_trip_mutated(&tables, &duel, |s| {
                     let mut b = valid_body(&duel);
@@ -706,13 +926,16 @@ mod tests {
                         1 => b.slot = 9,
                         2 => b.book = 5,
                         3 => b.node.copies = 0,
-                        _ => {
+                        4 => {
                             b.node = Node {
                                 kind: DeliveryKind::Bolt,
                                 blast: Some(250),
                                 ..b.node
                             }
                         }
+                        5 => b.node.cells = 4096, // exceeds table cap for spark_bolt (0)
+                        6 => b.node.trigger = Some(TriggerKind::Timer { ticks: 5000 }),
+                        _ => b.mode = Mode::Brush { left: 10 }, // mode/kind mismatch
                     }
                     s.state.bodies.push(b);
                     s.state.next_body = 1;
@@ -722,6 +945,30 @@ mod tests {
                 "body case {case}"
             );
         }
+
+        // B4: High-lob body at y = -1500 is accepted!
+        assert!(
+            round_trip_mutated(&tables, &duel, |s| {
+                let mut b = valid_body(&duel);
+                b.y = -1500 << 8;
+                b.oy = -1500;
+                s.state.bodies.push(b);
+                s.state.next_body = 1;
+            })
+            .is_ok(),
+            "B4: high-altitude lob body must restore cleanly"
+        );
+        // Below -4096 is still rejected!
+        assert_eq!(
+            round_trip_mutated(&tables, &duel, |s| {
+                let mut b = valid_body(&duel);
+                b.y = -5000 << 8;
+                s.state.bodies.push(b);
+                s.state.next_body = 1;
+            })
+            .unwrap_err(),
+            RestoreError::Malformed
+        );
 
         // 6. Orphan LiveStroke & invalid Mode::Pen cursor.
         assert_eq!(
@@ -752,7 +999,7 @@ mod tests {
             RestoreError::Malformed
         );
 
-        // 7. Invalid Effect (OOB, bad blast, over EFFECT_QUEUE_CAP).
+        // 7. Invalid Effect (OOB, bad blast, oversized Stamp, > 256 Stamps).
         assert_eq!(
             round_trip_mutated(&tables, &duel, |s| {
                 s.state.effects.push_back(Effect::Conduct { x: 9999, y: 0 });
@@ -770,6 +1017,38 @@ mod tests {
                     crater_pct: 100,
                     by: 0,
                 });
+            })
+            .unwrap_err(),
+            RestoreError::Malformed
+        );
+        assert_eq!(
+            round_trip_mutated(&tables, &duel, |s| {
+                s.state.effects.push_back(Effect::Stamp {
+                    shape: StampShape::Disc {
+                        cx: 50,
+                        cy: 50,
+                        r: 120,
+                    },
+                    rule: StampRule::Erase { power: 100 },
+                    salt: 0,
+                });
+            })
+            .unwrap_err(),
+            RestoreError::Malformed
+        );
+        assert_eq!(
+            round_trip_mutated(&tables, &duel, |s| {
+                for i in 0..=MAX_QUEUED_STAMPS {
+                    s.state.effects.push_back(Effect::Stamp {
+                        shape: StampShape::Disc {
+                            cx: 50,
+                            cy: 50,
+                            r: 8,
+                        },
+                        rule: StampRule::Erase { power: 100 },
+                        salt: i as u32,
+                    });
+                }
             })
             .unwrap_err(),
             RestoreError::Malformed
@@ -807,7 +1086,7 @@ mod tests {
             RestoreError::Malformed
         );
 
-        // 10. Mode / LiveState mismatches & LiveState timer bounds.
+        // 10. Mode / LiveState mismatches, LiveState timers, MatchConfig & next_body (M4).
         assert_eq!(
             round_trip_mutated(&tables, &live, |s| {
                 s.state.config = MatchConfig::duel();
@@ -822,21 +1101,256 @@ mod tests {
             .unwrap_err(),
             RestoreError::Malformed
         );
-        for case in 0..4 {
+        for case in 0..9 {
             assert_eq!(
                 round_trip_mutated(&tables, &live, |s| {
-                    let l = s.state.live.as_mut().unwrap();
                     match case {
-                        0 => l.ca_cursor = 9999,
-                        1 => l.status_ticks = 120,
-                        2 => l.actors[0].global_recovery = 99,
-                        _ => l.actors[0].slot_cd_ticks[0] = 9999,
+                        0 => s.state.live.as_mut().unwrap().ca_cursor = 9999,
+                        1 => s.state.live.as_mut().unwrap().status_ticks = 120,
+                        2 => s.state.live.as_mut().unwrap().actors[0].global_recovery = 99,
+                        3 => s.state.live.as_mut().unwrap().actors[0].slot_cd_ticks[0] = 9999,
+                        4 => s.state.next_body = u32::MAX,
+                        5 => s.state.config.round_limit = 0,
+                        6 => s.state.config.phase_ticks.intro = 9999,
+                        7 => s.state.config.phase_ticks.chaos_min = 999,
+                        _ => s.state.config.sudden_death.start_round = 999,
                     }
                 })
                 .unwrap_err(),
                 RestoreError::Malformed,
-                "live case {case}"
+                "live/config case {case}"
             );
+        }
+
+        // Low: oversized payload relative to small map rejected pre-decode.
+        let mut small_init = MatchInit::duel(1, &tables);
+        small_init.level = Level::flat(64, 64);
+        let small = Sim::new(tables.clone(), &small_init).expect("small");
+        let mut bloated = small.snapshot();
+        bloated.resize(64 * 64 * 4 + MAX_NON_GRID_BYTES + 64, 0);
+        assert_eq!(
+            Sim::restore(tables, &bloated).unwrap_err(),
+            RestoreError::Malformed
+        );
+    }
+
+    struct TestRng(u64);
+    impl TestRng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn range(&mut self, n: usize) -> usize {
+            (self.next() as usize) % n.max(1)
+        }
+    }
+
+    fn random_input(rng: &mut TestRng, w: u16, h: u16, sandbox: bool) -> TickInput {
+        let buttons = (rng.next() as u8) & (buttons::LEFT | buttons::RIGHT | buttons::HOVER);
+        let aim = (rng.next() & 0xFFFF) as u16;
+        let act = match rng.range(18) {
+            0..=2 => Some(Act::Cast {
+                slot: rng.range(SLOTS) as u8,
+                power: (rng.range(100) + 1) as u8,
+            }),
+            3 => Some(Act::Swift {
+                power: (rng.range(100) + 1) as u8,
+            }),
+            4 => Some(Act::EndTurn),
+            5 if sandbox => {
+                // Intentionally exercise edge coordinates (B1): 0, 3, 4, w-4, w-1, y=0, 12, 13, h-1.
+                let xs = [0, 3, 4, w / 2, w.saturating_sub(4), w.saturating_sub(1)];
+                let ys = [0, 12, 13, h / 2, h.saturating_sub(2), h.saturating_sub(1)];
+                Some(Act::Sandbox(SandboxOp::SpawnDummy {
+                    x: xs[rng.range(xs.len())],
+                    y: ys[rng.range(ys.len())],
+                }))
+            }
+            6 if sandbox => Some(Act::Sandbox(SandboxOp::Paint {
+                x: rng.range(usize::from(w)) as u16,
+                y: rng.range(usize::from(h)) as u16,
+                mat: MatId((rng.next() % 2) as u8),
+                radius: (rng.next() % 5) as u8,
+            })),
+            7 if sandbox => Some(Act::Sandbox(SandboxOp::NoCooldowns(rng.range(2) == 0))),
+            _ => None,
+        };
+        TickInput { buttons, aim, act }
+    }
+
+    /// Honest-play INV-3 roundtrip fuzzer across all 4 modes: Duel, 4-seat FFA, 6-seat Live, and
+    /// Open Sandbox (with edge-coord `SpawnDummy`, dead-dummy cleanup, seat churn `add_seat` /
+    /// `remove_seat`, and high-angle lobs). Asserts `Sim::restore(sim.snapshot())` succeeds with
+    /// identical `state_hash()` every 16 ticks and continues identically after restore.
+    #[test]
+    fn honest_play_roundtrip_across_all_four_modes() {
+        let tables = Arc::new(Tables::minimal());
+        let mut rng = TestRng(0xA0B1_C2D3_E4F5_6789);
+        let seat_init = |team: u8| SeatInit {
+            team: TeamId(team),
+            artificers: 1,
+            spellbook: tables.default_spellbook.clone(),
+            tombstone: TombstoneMask::SOLID,
+        };
+        let seat_start = |team: u8| SeatStart {
+            team: TeamId(team),
+            artificers: 1,
+            spellbook: tables.default_spellbook.clone(),
+            tombstone: TombstoneMask::SOLID,
+            skin: None,
+        };
+        let arena = |w: u16, h: u16, spawns: Vec<(u16, u16)>| {
+            let mut lv = Level::flat(w, h);
+            lv.spawns = spawns;
+            lv
+        };
+
+        // 1. Duel (2 seats), 2. 4-seat FFA, 3. 6-seat Live, 4. Open Sandbox with seat churn.
+        let mut sims: Vec<(&'static str, Sim)> = vec![
+            (
+                "duel",
+                Sim::new(tables.clone(), &MatchInit::duel(11, &tables)).unwrap(),
+            ),
+            (
+                "ffa4",
+                Sim::new(
+                    tables.clone(),
+                    &MatchInit {
+                        seed: 22,
+                        config: MatchConfig {
+                            mode: MatchMode::FreeForAll,
+                            ..MatchConfig::duel()
+                        },
+                        level: arena(256, 160, vec![(40, 150), (96, 150), (160, 150), (216, 150)]),
+                        seats: (0..4).map(seat_init).collect(),
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "live6",
+                Sim::new(
+                    tables.clone(),
+                    &MatchInit {
+                        seed: 33,
+                        config: MatchConfig {
+                            mode: MatchMode::Live,
+                            ..MatchConfig::duel()
+                        },
+                        level: arena(
+                            256,
+                            160,
+                            vec![
+                                (24, 150),
+                                (64, 150),
+                                (104, 150),
+                                (144, 150),
+                                (184, 150),
+                                (224, 150),
+                            ],
+                        ),
+                        seats: (0..6).map(seat_init).collect(),
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "open_sandbox",
+                Sim::new_open_sandbox(
+                    tables.clone(),
+                    &MatchInit {
+                        seed: 44,
+                        config: MatchConfig {
+                            mode: MatchMode::Sandbox,
+                            hp: 50,
+                            ..MatchConfig::duel()
+                        },
+                        level: arena(256, 160, vec![(60, 150), (190, 150)]),
+                        seats: vec![seat_init(0), seat_init(1)],
+                    },
+                )
+                .unwrap(),
+            ),
+        ];
+
+        let mut ev = Vec::new();
+        for (name, sim) in &mut sims {
+            let (w, h) = sim.size();
+            let sandbox = sim.is_open_sandbox();
+            for tk in 0..320u32 {
+                // Seat churn + edge-coord SpawnDummy + dummy cap exercise in Open Sandbox.
+                if sandbox && tk % 19 == 7 {
+                    let s = SeatId((rng.next() % 6) as u8);
+                    if rng.range(2) == 0 {
+                        let _ = sim.add_seat(s, seat_start(s.0), None, &mut ev);
+                    } else {
+                        sim.remove_seat(s);
+                    }
+                }
+                ev.clear();
+                if sim.is_live() {
+                    let ins = [
+                        random_input(&mut rng, w, h, sandbox),
+                        random_input(&mut rng, w, h, sandbox),
+                        random_input(&mut rng, w, h, sandbox),
+                        random_input(&mut rng, w, h, sandbox),
+                        random_input(&mut rng, w, h, sandbox),
+                        random_input(&mut rng, w, h, sandbox),
+                    ];
+                    sim.tick_multi(&ins, &mut ev);
+                } else {
+                    let inp = match sim.needs() {
+                        Needs::Input(_) => random_input(&mut rng, w, h, false),
+                        _ => TickInput::default(),
+                    };
+                    sim.tick(inp, &mut ev);
+                }
+
+                if tk % 16 == 15 {
+                    let snap = sim.snapshot();
+                    let mut back = Sim::restore(tables.clone(), &snap).unwrap_or_else(|e| {
+                        panic!("{name} tick {tk}: honest snapshot rejected: {e:?}")
+                    });
+                    assert_eq!(
+                        back.state_hash(),
+                        sim.state_hash(),
+                        "{name} tick {tk}: INV-3 hash mismatch"
+                    );
+                    // Continue 4 ticks identically on both original and restored!
+                    for _ in 0..4 {
+                        ev.clear();
+                        let mut ev2 = Vec::new();
+                        if sim.is_live() {
+                            let ins = [
+                                random_input(&mut rng, w, h, sandbox),
+                                random_input(&mut rng, w, h, sandbox),
+                                random_input(&mut rng, w, h, sandbox),
+                                random_input(&mut rng, w, h, sandbox),
+                                random_input(&mut rng, w, h, sandbox),
+                                random_input(&mut rng, w, h, sandbox),
+                            ];
+                            sim.tick_multi(&ins, &mut ev);
+                            back.tick_multi(&ins, &mut ev2);
+                        } else {
+                            let inp = match sim.needs() {
+                                Needs::Input(_) => random_input(&mut rng, w, h, false),
+                                _ => TickInput::default(),
+                            };
+                            sim.tick(inp, &mut ev);
+                            back.tick(inp, &mut ev2);
+                        }
+                    }
+                    assert_eq!(
+                        back.state_hash(),
+                        sim.state_hash(),
+                        "{name} tick {tk}: post-restore divergence"
+                    );
+                }
+            }
         }
     }
 }

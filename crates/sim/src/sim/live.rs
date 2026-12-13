@@ -181,11 +181,23 @@ impl Sim {
     }
 
     /// Overrides the per-tick awake cell budget for Live / open Sandbox (clamped to `1024..=w*h`).
-    /// Intended for calibration and benchmarks; has no effect in Turn-Based mode.
+    ///
+    /// **Determinism warning:** This is match/room-wide deterministic configuration and must be
+    /// identical on every peer — **never** expose it as a per-client setting, or clients will
+    /// desync. Has no effect in Turn-Based mode.
     pub fn set_live_cell_budget(&mut self, budget: u32) {
         let max_cells = u32::from(MAX_W) * u32::from(MAX_H);
         if let Some(live) = &mut self.state.live {
             live.ca_budget = budget.clamp(1024, max_cells);
+        }
+    }
+
+    /// Resets per-actor live timers when an id slot is freshly allocated (e.g. `SpawnDummy`).
+    pub(super) fn reset_live_actor(&mut self, id: u8) {
+        if let Some(live) = &mut self.state.live
+            && usize::from(id) < MAX_LIVE_ACTORS
+        {
+            live.actors[usize::from(id)] = LiveActor::default();
         }
     }
 
@@ -1001,16 +1013,23 @@ impl Sim {
     }
 
     fn step_open_sandbox_respawns(&mut self, out: &mut Vec<SimEvent>) {
-        // Dummies (NO_SEAT) die normally; seated Artificers respawn immediately (`hub-spec.md` §5.1).
-        let mut to_respawn: Vec<(usize, u8, u8)> = Vec::new();
-        for (i, w) in self.state.artificers.iter_mut().enumerate() {
+        // Dummies (NO_SEAT) are removed when knocked out so they never fill the 16-Artificer cap;
+        // seated Artificers respawn immediately (`hub-spec.md` §5.1).
+        let mut dead_dummy_ids = 0u16;
+        let mut to_respawn: Vec<(u8, u8)> = Vec::new();
+        for w in &mut self.state.artificers {
             if w.seat == NO_SEAT {
-                if w.alive && w.hp == 0 {
-                    w.alive = false;
-                    out.push(SimEvent::Knockout {
-                        artificer: ArtificerId(w.id),
-                        at: w.centre(),
-                    });
+                if !w.alive || w.hp == 0 {
+                    if w.alive && w.hp == 0 {
+                        w.alive = false;
+                        out.push(SimEvent::Knockout {
+                            artificer: ArtificerId(w.id),
+                            at: w.centre(),
+                        });
+                    }
+                    if usize::from(w.id) < MAX_LIVE_ACTORS {
+                        dead_dummy_ids |= 1u16 << w.id;
+                    }
                 }
                 continue;
             }
@@ -1022,10 +1041,35 @@ impl Sim {
                         at: w.centre(),
                     });
                 }
-                to_respawn.push((i, w.id, w.team));
+                to_respawn.push((w.id, w.team));
             }
         }
-        for (i, id, team) in to_respawn {
+        if dead_dummy_ids != 0 {
+            self.state.artificers.retain(|w| {
+                !(w.seat == NO_SEAT
+                    && usize::from(w.id) < MAX_LIVE_ACTORS
+                    && (dead_dummy_ids & (1u16 << w.id)) != 0)
+            });
+            if let Some(live) = &mut self.state.live {
+                for id in 0..MAX_LIVE_ACTORS {
+                    if (dead_dummy_ids & (1u16 << id)) != 0 {
+                        live.actors[id] = LiveActor::default();
+                    }
+                }
+            }
+            if self.state.turn.active_artificer != NONE
+                && self
+                    .artificer_index(self.state.turn.active_artificer)
+                    .is_none()
+            {
+                self.state.turn.active_artificer =
+                    self.state.artificers.first().map_or(NONE, |w| w.id);
+            }
+        }
+        for (id, team) in to_respawn {
+            let Some(i) = self.artificer_index(id) else {
+                continue;
+            };
             let feet = self.respawn_fallback_for(team, Some(id));
             let px = i32::from(feet.0) - W_PX / 2;
             let py = i32::from(feet.1) - (H_PX - 1);

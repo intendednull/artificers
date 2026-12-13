@@ -2,17 +2,20 @@
 //! (`lives-spec.md` §3, `hub-spec.md` §5.3–§5.4).
 //!
 //! All coordinates `(x, y)` are Artificer feet positions in grid cells. Integer-only, bounded,
-//! pure, never panics.
+//! pure, never panics. Column sweeps maintain a running clear-row height (`12`-wide row test)
+//! so candidate and fallback scans touch each column cell at most once across all gap tiers.
 
 use serde::{Deserialize, Serialize};
 
-use super::Sim;
 use super::actors::Artificer;
+use super::{MAX_H, Sim};
 use crate::trig::isqrt;
 use crate::{ARTIFICER_H, ARTIFICER_W, ArtificerId, CellFlags, Phase};
 
 const W: i32 = ARTIFICER_W as i32;
 const H: i32 = ARTIFICER_H as i32;
+const BOX_H: u16 = ARTIFICER_H + 4; // 18 rows: py-2 .. py+H+2
+const HITBOX_POWDER_MASK: u32 = (1u32 << ARTIFICER_H) - 1; // 14 bits for rows y-13..=y
 
 /// Minimum distance tiers from standing enemies, relaxed only when no candidate passes
 /// (`lives-spec.md` §3).
@@ -87,6 +90,10 @@ impl Sim {
         y: u16,
     ) -> Option<(u16, u16)> {
         let gap = self.active_gap_tier(team, ignore_id);
+        // Fast path: if the requested point itself is valid, d² == 0 is strictly optimal.
+        if self.respawn_point_ok(team, ignore_id, x, y, gap) {
+            return Some((x, y));
+        }
         let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
         let (ix, iy) = (i32::from(x), i32::from(y));
         let r2 = SNAP_RADIUS * SNAP_RADIUS;
@@ -98,7 +105,7 @@ impl Sim {
             }
             for dx in -SNAP_RADIUS..=SNAP_RADIUS {
                 let d2 = dx * dx + dy * dy;
-                if d2 > r2 {
+                if d2 == 0 || d2 > r2 {
                     continue;
                 }
                 let cx = ix + dx;
@@ -106,11 +113,12 @@ impl Sim {
                     continue;
                 }
                 let (ux, uy) = (cx as u16, cy as u16);
+                let cand = (d2, uy, ux);
+                if best.is_some_and(|b| cand >= b) {
+                    continue;
+                }
                 if self.respawn_point_ok(team, ignore_id, ux, uy, gap) {
-                    let cand = (d2, uy, ux);
-                    if best.is_none_or(|b| cand < b) {
-                        best = Some(cand);
-                    }
+                    best = Some(cand);
                 }
             }
         }
@@ -124,41 +132,31 @@ impl Sim {
         out: &mut Vec<RespawnSpot>,
     ) {
         out.clear();
-        for gap in GAP_TIERS {
-            self.scan_spots_at_gap(team, ignore_id, gap, out);
-            if !out.is_empty() {
+        let (mut tier_spots, _) = self.scan_all_tiers(team, ignore_id, false);
+        for spots in &mut tier_spots {
+            if !spots.is_empty() {
+                spots.sort_by(|a, b| b.enemy_dist.cmp(&a.enemy_dist).then_with(|| a.x.cmp(&b.x)));
+                spots.truncate(MAX_SPOTS);
+                for s in spots.iter_mut() {
+                    s.sightline = self.has_enemy_sightline(team, ignore_id, s.x, s.y);
+                }
+                out.extend_from_slice(spots);
                 return;
             }
         }
     }
 
     pub(super) fn respawn_fallback_for(&self, team: u8, ignore_id: Option<u8>) -> (u16, u16) {
-        let mut spots = Vec::new();
-        self.respawn_spots_for(team, ignore_id, &mut spots);
-        if let Some(first) = spots.first() {
-            return (first.x, first.y);
-        }
-        // No footed spot at any gap tier: try topmost safe mid-air point (Rules 1 + 2 + no overlap).
-        let (x_lo, x_hi, y_lo, y_hi) = self.respawn_bounds();
-        let mut best: Option<(u16, u16, u16)> = None; // (enemy_dist, x, y)
-        let mut x = x_lo;
-        while x < x_hi {
-            for y in y_lo..y_hi {
-                if self.respawn_point_ok(team, ignore_id, x, y, 0) {
-                    let ed = self.nearest_enemy_dist(team, ignore_id, x, y);
-                    let better = match best {
-                        None => true,
-                        Some((bd, bx, _)) => ed > bd || (ed == bd && x < bx),
-                    };
-                    if better {
-                        best = Some((ed, x, y));
-                    }
-                    break;
-                }
+        let (tier_spots, midair_best) = self.scan_all_tiers(team, ignore_id, true);
+        for spots in &tier_spots {
+            if let Some(best) = spots
+                .iter()
+                .min_by(|a, b| b.enemy_dist.cmp(&a.enemy_dist).then_with(|| a.x.cmp(&b.x)))
+            {
+                return (best.x, best.y);
             }
-            x = x.saturating_add(SCAN_STRIDE);
         }
-        if let Some((_, bx, by)) = best {
+        if let Some((_, bx, by)) = midair_best {
             return (bx, by);
         }
         // Final guaranteed fallback: top centre of the map (`lives-spec.md` §3).
@@ -181,71 +179,249 @@ impl Sim {
         (x_lo, x_hi, y_lo, y_hi)
     }
 
+    /// Computes the active enemy-gap tier (`40 → 20 → 8`) in a single column-sweep pass,
+    /// returning `40` immediately on the first footed spot found at tier `40`.
     fn active_gap_tier(&self, team: u8, ignore_id: Option<u8>) -> i32 {
-        for gap in GAP_TIERS {
-            if self.has_any_spot_at_gap(team, ignore_id, gap) {
-                return gap;
-            }
-        }
-        GAP_TIERS[GAP_TIERS.len() - 1]
-    }
-
-    fn has_any_spot_at_gap(&self, team: u8, ignore_id: Option<u8>, gap: i32) -> bool {
         let (x_lo, x_hi, y_lo, y_hi) = self.respawn_bounds();
+        let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
+        let y_min = y_lo.max((H - 1 + 2) as u16); // py - 2 >= 0 => y >= 15
+        let y_max = y_hi.min(self.state.h.saturating_sub(2)); // py + H + 2 <= h => y + 3 <= h
+        if y_min >= y_max {
+            return GAP_TIERS[GAP_TIERS.len() - 1];
+        }
+        let mut found_20 = false;
+        let mut footing = [false; MAX_H as usize];
         let mut x = x_lo;
         while x < x_hi {
-            for y in y_lo..y_hi {
-                if self.respawn_point_ok(team, ignore_id, x, y, gap) && self.has_footing(x, y) {
-                    return true;
+            let px = i32::from(x) - W / 2;
+            if px - 2 >= 0 && px + W + 2 <= gw {
+                self.fill_column_footing(x, &mut footing);
+                let mut clear_run = 0u16;
+                let mut powder_mask = 0u32;
+                let r_start = y_min - (H - 1 + 2) as u16;
+                let r_end = (y_max - 1) + 2;
+                for r in r_start..=r_end {
+                    if i32::from(r) >= gh {
+                        break;
+                    }
+                    let (clear12, no_powder8) = self.row_12_scan(px, r);
+                    powder_mask = (powder_mask << 1) | u32::from(!no_powder8);
+                    if clear12 {
+                        clear_run = clear_run.saturating_add(1);
+                    } else {
+                        clear_run = 0;
+                    }
+                    if r >= y_min + 2 && clear_run >= BOX_H {
+                        let y = r - 2;
+                        if !footing[usize::from(y)] {
+                            continue;
+                        }
+                        let py = i32::from(y) - (H - 1);
+                        let min_gap = if found_20 { GAP_TIERS[0] } else { GAP_TIERS[1] };
+                        if self.actors_ok(team, ignore_id, px, py, min_gap)
+                            && (((powder_mask >> 2) & HITBOX_POWDER_MASK) == 0 || self.free(px, py))
+                        {
+                            if self.actors_ok(team, ignore_id, px, py, GAP_TIERS[0]) {
+                                return GAP_TIERS[0];
+                            }
+                            found_20 = true;
+                        }
+                    }
                 }
             }
             x = x.saturating_add(SCAN_STRIDE);
         }
-        false
+        if found_20 { GAP_TIERS[1] } else { GAP_TIERS[2] }
     }
 
-    fn scan_spots_at_gap(
+    /// Single-pass column sweep across all gap tiers (`40`, `20`, `8`) and optional mid-air
+    /// fallback (`gap = 0`, no footing), touching each cell in each scanned column at most once.
+    #[allow(clippy::type_complexity)]
+    fn scan_all_tiers(
         &self,
         team: u8,
         ignore_id: Option<u8>,
-        gap: i32,
-        out: &mut Vec<RespawnSpot>,
-    ) {
-        out.clear();
+        want_midair: bool,
+    ) -> ([Vec<RespawnSpot>; 3], Option<(u16, u16, u16)>) {
+        let mut tiers: [Vec<RespawnSpot>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut midair_best: Option<(u16, u16, u16)> = None;
         let (x_lo, x_hi, y_lo, y_hi) = self.respawn_bounds();
+        let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
+        let y_min = y_lo.max((H - 1 + 2) as u16);
+        let y_max = y_hi.min(self.state.h.saturating_sub(2));
+        if y_min >= y_max {
+            return (tiers, midair_best);
+        }
+
+        let mut footing = [false; MAX_H as usize];
         let mut x = x_lo;
         while x < x_hi {
-            for y in y_lo..y_hi {
-                if self.respawn_point_ok(team, ignore_id, x, y, gap) && self.has_footing(x, y) {
-                    let enemy_dist = self.nearest_enemy_dist(team, ignore_id, x, y);
-                    let sightline = self.has_enemy_sightline(team, ignore_id, x, y);
-                    out.push(RespawnSpot {
-                        x,
-                        y,
-                        enemy_dist,
-                        sightline,
-                    });
-                    break;
+            let px = i32::from(x) - W / 2;
+            if px - 2 >= 0 && px + W + 2 <= gw {
+                self.fill_column_footing(x, &mut footing);
+                let mut col_found = [false; 3];
+                let mut col_midair = false;
+                let mut clear_run = 0u16;
+                let mut powder_mask = 0u32;
+                let r_start = y_min - (H - 1 + 2) as u16;
+                let r_end = (y_max - 1) + 2;
+                for r in r_start..=r_end {
+                    if i32::from(r) >= gh {
+                        break;
+                    }
+                    let (clear12, no_powder8) = self.row_12_scan(px, r);
+                    powder_mask = (powder_mask << 1) | u32::from(!no_powder8);
+                    if clear12 {
+                        clear_run = clear_run.saturating_add(1);
+                    } else {
+                        clear_run = 0;
+                    }
+                    if r < y_min + 2 || clear_run < BOX_H {
+                        continue;
+                    }
+                    let y = r - 2;
+                    let py = i32::from(y) - (H - 1);
+                    let need_any_footed = !col_found[0]
+                        || (!col_found[1] && tiers[0].is_empty())
+                        || (!col_found[2] && tiers[0].is_empty() && tiers[1].is_empty());
+                    let need_mid = want_midair
+                        && !col_midair
+                        && tiers[0].is_empty()
+                        && tiers[1].is_empty()
+                        && tiers[2].is_empty();
+                    if !need_any_footed && !need_mid {
+                        break;
+                    }
+                    let footed = footing[usize::from(y)];
+                    if !footed && !need_mid {
+                        continue;
+                    }
+                    if !self.actors_ok(team, ignore_id, px, py, 0) {
+                        continue;
+                    }
+                    if ((powder_mask >> 2) & HITBOX_POWDER_MASK) != 0 && !self.free(px, py) {
+                        continue;
+                    }
+                    let ed = self.nearest_enemy_dist(team, ignore_id, x, y);
+                    if need_mid {
+                        col_midair = true;
+                        let better = match midair_best {
+                            None => true,
+                            Some((bd, bx, _)) => ed > bd || (ed == bd && x < bx),
+                        };
+                        if better {
+                            midair_best = Some((ed, x, y));
+                        }
+                    }
+                    if need_any_footed && footed {
+                        for ti in 0..3 {
+                            if !col_found[ti] && i32::from(ed) >= GAP_TIERS[ti] {
+                                col_found[ti] = true;
+                                tiers[ti].push(RespawnSpot {
+                                    x,
+                                    y,
+                                    enemy_dist: ed,
+                                    sightline: false,
+                                });
+                            }
+                        }
+                        if col_found[0] {
+                            break;
+                        }
+                    }
                 }
             }
             x = x.saturating_add(SCAN_STRIDE);
         }
-        out.sort_by(|a, b| b.enemy_dist.cmp(&a.enemy_dist).then_with(|| a.x.cmp(&b.x)));
-        out.truncate(MAX_SPOTS);
+        (tiers, midair_best)
     }
 
-    fn cell_is_hazard(&self, x: i32, y: i32) -> bool {
-        let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
-        if x < 0 || y < 0 || x >= gw || y >= gh {
-            return false;
+    /// Precomputes `has_footing(x, y)` for every row `y` in column `x` in one bottom-up pass.
+    #[inline]
+    fn fill_column_footing(&self, x: u16, out: &mut [bool; MAX_H as usize]) {
+        let h = self.state.h;
+        let w = usize::from(self.state.w);
+        let ix = usize::from(x);
+        let mut dist: u16 = u16::MAX;
+        for y in (0..h).rev() {
+            out[usize::from(y)] = dist <= FOOTING_DEPTH as u16;
+            let c = self.state.cells[usize::from(y) * w + ix];
+            let hazard = c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
+                || self
+                    .tables
+                    .mat(c.mat)
+                    .is_some_and(|p| p.contact_damage.is_some());
+            if hazard {
+                dist = u16::MAX;
+            } else if matches!(self.info(c.mat).phase, Phase::Solid | Phase::Powder) {
+                dist = 1;
+            } else {
+                dist = dist.saturating_add(1);
+            }
         }
-        let c = self.state.cells[self.idx(x as u16, y as u16)];
-        if c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED) {
-            return true;
+    }
+
+    /// Scans the 12-wide row `(px-2..px+W+2, r)`:
+    /// - `clear12`: no `Phase::Solid` and no contact-damage hazard in all 12 cells.
+    /// - `no_powder8`: no `Phase::Powder` in the inner 8 hitbox columns `(px..px+W)`.
+    #[inline]
+    fn row_12_scan(&self, px: i32, r: u16) -> (bool, bool) {
+        let row = usize::from(r) * usize::from(self.state.w);
+        let x0 = (px - 2) as usize;
+        let x1 = (px + W + 2) as usize;
+        let mut no_powder8 = true;
+        for (i, c) in self.state.cells[row + x0..row + x1].iter().enumerate() {
+            let phase = self.info(c.mat).phase;
+            if phase == Phase::Solid {
+                return (false, false);
+            }
+            if c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
+                || self
+                    .tables
+                    .mat(c.mat)
+                    .is_some_and(|p| p.contact_damage.is_some())
+            {
+                return (false, false);
+            }
+            if phase == Phase::Powder && (2..2 + ARTIFICER_W as usize).contains(&i) {
+                no_powder8 = false;
+            }
         }
-        self.tables
-            .mat(c.mat)
-            .is_some_and(|p| p.contact_damage.is_some())
+        (true, no_powder8)
+    }
+
+    /// True when all 12 cells `(px-2..px+W+2, r)` have no `Phase::Solid` and no contact-damage
+    /// hazard (`BURNING`, `CHARGED`, or `contact_damage.is_some()`).
+    #[inline]
+    fn row_12_clear(&self, px: i32, r: u16) -> bool {
+        self.row_12_scan(px, r).0
+    }
+
+    /// Rule 3: no hitbox overlap with any standing Artificer, and Euclidean distance `>= gap`
+    /// from every standing enemy.
+    #[inline]
+    fn actors_ok(&self, team: u8, ignore_id: Option<u8>, px: i32, py: i32, gap: i32) -> bool {
+        let cx = px + W / 2;
+        let cy = py + H / 2;
+        let gap2 = i64::from(gap) * i64::from(gap);
+        for other in &self.state.artificers {
+            if !other.standing() || ignore_id == Some(other.id) {
+                continue;
+            }
+            let (ox, oy) = other.px();
+            if px < ox + W && px + W > ox && py < oy + H && py + H > oy {
+                return false;
+            }
+            if gap > 0 && is_enemy(team, other) {
+                let oc = other.centre();
+                let dx = i64::from(cx - oc.x);
+                let dy = i64::from(cy - oc.y);
+                if dx * dx + dy * dy < gap2 {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     fn respawn_point_ok(&self, team: u8, ignore_id: Option<u8>, x: u16, y: u16, gap: i32) -> bool {
@@ -261,68 +437,18 @@ impl Sim {
             return false;
         }
 
-        // Rule 2: 12×18 box holds no Solid and no contact-damage hazard; 8×14 hitbox is free.
-        for cy in (py - 2)..(py + H + 2) {
-            for cx in (px - 2)..(px + W + 2) {
-                let c = self.state.cells[self.idx(cx as u16, cy as u16)];
-                if self.info(c.mat).phase == Phase::Solid {
-                    return false;
-                }
-                if c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
-                    || self
-                        .tables
-                        .mat(c.mat)
-                        .is_some_and(|p| p.contact_damage.is_some())
-                {
-                    return false;
-                }
-            }
-        }
-        if !self.free(px, py) {
+        // Rule 3 before Rule 2 (cheap actor check avoids 216 cell reads when too close to enemies).
+        if !self.actors_ok(team, ignore_id, px, py, gap) {
             return false;
         }
 
-        // Rule 3: no hitbox overlap with any standing Artificer, and >= gap from standing enemies.
-        let cx = px + W / 2;
-        let cy = py + H / 2;
-        let gap2 = i64::from(gap) * i64::from(gap);
-        for other in &self.state.artificers {
-            if !other.standing() || ignore_id == Some(other.id) {
-                continue;
-            }
-            let (ox, oy) = other.px();
-            if px < ox + W && px + W > ox && py < oy + H && py + H > oy {
+        // Rule 2: 12×18 box holds no Solid and no contact-damage hazard; 8×14 hitbox is free.
+        for cy in (py - 2)..(py + H + 2) {
+            if !self.row_12_clear(px, cy as u16) {
                 return false;
-            }
-            if is_enemy(team, other) {
-                let oc = other.centre();
-                let dx = i64::from(cx - oc.x);
-                let dy = i64::from(cy - oc.y);
-                if dx * dx + dy * dy < gap2 {
-                    return false;
-                }
             }
         }
-        true
-    }
-
-    fn has_footing(&self, x: u16, y: u16) -> bool {
-        let gh = i32::from(self.state.h);
-        let ix = i32::from(x);
-        let iy = i32::from(y);
-        for dy in 1..=FOOTING_DEPTH {
-            let cy = iy + dy;
-            if cy >= gh {
-                return false;
-            }
-            if self.cell_is_hazard(ix, cy) {
-                return false;
-            }
-            if self.blocks(ix, cy) {
-                return true;
-            }
-        }
-        false
+        self.free(px, py)
     }
 
     fn nearest_enemy_dist(&self, team: u8, ignore_id: Option<u8>, x: u16, y: u16) -> u16 {

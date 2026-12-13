@@ -1360,6 +1360,367 @@ fn lab1_respawn_validator_snap_gap_relaxation_and_all_lava_fallback() {
     assert_eq!(fb, (64, 16), "all-lava guaranteed top-centre fallback");
 }
 
+#[test]
+fn lab1_honest_play_roundtrip_shipped_books_and_b1_b2_b3_b4() {
+    let t = tables();
+    let books = shipped_books(&t);
+    let mut rng = FuzzRng(0xB1B2_B3B4_CAFE_BABEu64);
+    let mut ev = Vec::new();
+
+    // B1 + B2 + B3 explicit assertions in Open Sandbox:
+    // - Off-grid SpawnDummy (x < 4, x > w - 4, y < 13) rejected cleanly
+    // - Live dummies capped at 10 so all 6 player seats always fit
+    // - Knocked-out dummies are removed and free their ids (< 16)
+    {
+        let mut lv = flat_arena(&t, 256, 160, vec![]);
+        // Abyss pit on the right so dummies spawned over it ring out and are removed!
+        for y in 130usize..160 {
+            for x in 190usize..240 {
+                lv.cells[y * 256 + x] = MatId::AIR;
+            }
+        }
+        let mut sim = Sim::new_open_sandbox(
+            t.clone(),
+            &MatchInit {
+                seed: 505,
+                config: MatchConfig {
+                    mode: MatchMode::Sandbox,
+                    hp: 100,
+                    ..MatchConfig::duel()
+                },
+                level: lv,
+                seats: vec![],
+            },
+        )
+        .unwrap();
+        let _ = sim
+            .add_seat(
+                SeatId(0),
+                seat_start(0, books[0].clone()),
+                Some((60, 125)),
+                &mut ev,
+            )
+            .unwrap();
+
+        // B1: edge coordinates rejected with BadTarget.
+        for &(bx, by) in &[
+            (0, 100),
+            (3, 100),
+            (253, 100),
+            (255, 100),
+            (100, 0),
+            (100, 12),
+        ] {
+            ev.clear();
+            sim.tick_multi(
+                &[TickInput {
+                    act: Some(Act::Sandbox(SandboxOp::SpawnDummy { x: bx, y: by })),
+                    ..TickInput::default()
+                }],
+                &mut ev,
+            );
+            assert!(
+                ev.iter().any(|e| matches!(
+                    e,
+                    SimEvent::InputRejected {
+                        seat: SeatId(0),
+                        reason: RejectReason::BadTarget
+                    }
+                )),
+                "B1: SpawnDummy({bx}, {by}) must be rejected"
+            );
+        }
+
+        // B3: spawn 10 dummies -> 11th rejected, AND all 5 remaining player seats (1..6) still fit!
+        for k in 0..10u16 {
+            ev.clear();
+            sim.tick_multi(
+                &[TickInput {
+                    act: Some(Act::Sandbox(SandboxOp::SpawnDummy {
+                        x: 20 + k * 14,
+                        y: 120,
+                    })),
+                    ..TickInput::default()
+                }],
+                &mut ev,
+            );
+            assert!(
+                !ev.iter()
+                    .any(|e| matches!(e, SimEvent::InputRejected { .. })),
+                "dummy {k} accepted"
+            );
+        }
+        // 11th dummy refused.
+        ev.clear();
+        sim.tick_multi(
+            &[TickInput {
+                act: Some(Act::Sandbox(SandboxOp::SpawnDummy { x: 100, y: 120 })),
+                ..TickInput::default()
+            }],
+            &mut ev,
+        );
+        assert!(ev.iter().any(|e| matches!(
+            e,
+            SimEvent::InputRejected {
+                seat: SeatId(0),
+                reason: RejectReason::BadTarget
+            }
+        )));
+        // All 5 remaining seats (1..6) still join cleanly!
+        for s in 1..6u8 {
+            sim.add_seat(
+                SeatId(s),
+                seat_start(s, books[usize::from(s) % books.len()].clone()),
+                None,
+                &mut ev,
+            )
+            .unwrap_or_else(|e| panic!("B3: seat {s} must fit with 10 dummies: {e:?}"));
+        }
+        assert_eq!(sim.artificers().len(), 16);
+        assert!(Sim::restore(t.clone(), &sim.snapshot()).is_ok());
+
+        // B2 + B3: remove seat 5, spawn a dummy over the abyss pit, watch it ring out & get removed!
+        sim.remove_seat(SeatId(5));
+        sim.remove_seat(SeatId(4));
+        // Kill one of the 10 dummies by removing seat 0..3 and spawning a dummy at pit x=215 after freeing a dummy?
+        // Actually drop dummy count by spawning over pit on a fresh open sandbox to test removal + id reuse!
+        let mut pit_lv = flat_arena(&t, 256, 160, vec![]);
+        for y in 130usize..160 {
+            for x in 190usize..240 {
+                pit_lv.cells[y * 256 + x] = MatId::AIR;
+            }
+        }
+        let mut pit_sim = Sim::new_open_sandbox(
+            t.clone(),
+            &MatchInit {
+                seed: 506,
+                config: MatchConfig {
+                    mode: MatchMode::Sandbox,
+                    hp: 100,
+                    ..MatchConfig::duel()
+                },
+                level: pit_lv,
+                seats: vec![],
+            },
+        )
+        .unwrap();
+        let _ = pit_sim
+            .add_seat(
+                SeatId(0),
+                seat_start(0, books[0].clone()),
+                Some((60, 125)),
+                &mut ev,
+            )
+            .unwrap();
+        for _ in 0..20 {
+            // Repeatedly spawn dummy over abyss pit -> if ids ever reached 16 or dead dummies
+            // stayed, restore or spawn would fail!
+            pit_sim.tick_multi(
+                &[TickInput {
+                    act: Some(Act::Sandbox(SandboxOp::SpawnDummy { x: 215, y: 150 })),
+                    ..TickInput::default()
+                }],
+                &mut ev,
+            );
+            for _ in 0..20 {
+                pit_sim.tick_multi(&[TickInput::default()], &mut ev);
+            }
+            let snap = pit_sim.snapshot();
+            let mut back = Sim::restore(t.clone(), &snap).expect("B2+B3 restore after dummy churn");
+            assert_eq!(back.state_hash(), pit_sim.state_hash());
+        }
+        assert_eq!(
+            pit_sim.artificers().len(),
+            1,
+            "all ringed-out dummies removed cleanly"
+        );
+    }
+
+    // B4 + full shipped-books honest-play INV-3 roundtrip across Duel, 4-seat FFA, 6-seat Live,
+    // and Open Sandbox (including straight-up Low-gravity high-lob Boulder/Flask from high ledge!).
+    let mut high_lob_lv = flat_arena(
+        &t,
+        512,
+        288,
+        vec![
+            (64, 40),
+            (144, 40),
+            (224, 40),
+            (304, 40),
+            (384, 40),
+            (448, 40),
+        ],
+    );
+    let stone = mat(&t, "Stone");
+    for &(sx, sy) in &high_lob_lv.spawns {
+        for x in (sx - 8)..=(sx + 8) {
+            high_lob_lv.cells[usize::from(sy + 1) * 512 + usize::from(x)] = stone;
+        }
+    }
+    let mut high_lob_init = MatchInit {
+        seed: 888,
+        config: MatchConfig {
+            mode: MatchMode::Live,
+            hp: 400,
+            gravity: sim::GravityPreset::Low,
+            wind: WindPreset::Calm,
+            ..MatchConfig::duel()
+        },
+        level: high_lob_lv,
+        seats: (0..6)
+            .map(|i| seat_init(&t, i, books[usize::from(i) % books.len()].clone()))
+            .collect(),
+    };
+    // Cast every spell straight up (aim = 16384 = 90° up) at 100% power under Low gravity so
+    // high lobs climb far above y = -200, restoring every 4 ticks!
+    let mut lob_sim = Sim::new(t.clone(), &high_lob_init).unwrap();
+    let mut min_body_y = 0i32;
+    for tk in 0..160u32 {
+        let mut ins = [TickInput::default(); 6];
+        for (s, inp) in ins.iter_mut().enumerate() {
+            inp.aim = 16_384; // straight up!
+            if tk % 40 == s as u32 * 5 {
+                inp.act = Some(Act::Cast {
+                    slot: ((tk / 40 + s as u32) % 5) as u8,
+                    power: 100,
+                });
+            }
+        }
+        lob_sim.tick_multi(&ins, &mut ev);
+        ev.clear();
+        for b in lob_sim.bodies() {
+            min_body_y = min_body_y.min(b.pos.y);
+        }
+        if tk % 4 == 3 {
+            let snap = lob_sim.snapshot();
+            let mut back = Sim::restore(t.clone(), &snap).unwrap_or_else(|e| {
+                panic!("B4 high-lob tick {tk} (min_y={min_body_y}) rejected: {e:?}")
+            });
+            assert_eq!(back.state_hash(), lob_sim.state_hash());
+        }
+    }
+    assert!(
+        min_body_y < -200,
+        "high lobs actually climbed past -200 px (min_body_y={min_body_y})"
+    );
+
+    // Full 4-mode shipped-book random-input roundtrip (every 16 ticks).
+    high_lob_init.config.gravity = sim::GravityPreset::Normal;
+    let modes: Vec<(&str, Sim)> = vec![
+        (
+            "duel_shipped",
+            Sim::new(
+                t.clone(),
+                &MatchInit {
+                    seed: 1001,
+                    config: MatchConfig::duel(),
+                    level: flat_arena(&t, 256, 160, vec![(60, 124), (196, 124)]),
+                    seats: vec![
+                        seat_init(&t, 0, books[0].clone()),
+                        seat_init(&t, 1, books[1 % books.len()].clone()),
+                    ],
+                },
+            )
+            .unwrap(),
+        ),
+        (
+            "ffa4_shipped",
+            Sim::new(
+                t.clone(),
+                &MatchInit {
+                    seed: 1002,
+                    config: MatchConfig {
+                        mode: MatchMode::FreeForAll,
+                        ..MatchConfig::duel()
+                    },
+                    level: flat_arena(
+                        &t,
+                        256,
+                        160,
+                        vec![(40, 124), (96, 124), (160, 124), (216, 124)],
+                    ),
+                    seats: (0..4)
+                        .map(|i| seat_init(&t, i, books[usize::from(i) % books.len()].clone()))
+                        .collect(),
+                },
+            )
+            .unwrap(),
+        ),
+        (
+            "live6_shipped",
+            Sim::new(t.clone(), &high_lob_init).unwrap(),
+        ),
+        (
+            "open_sandbox_shipped",
+            Sim::new_open_sandbox(
+                t.clone(),
+                &MatchInit {
+                    seed: 1004,
+                    config: MatchConfig {
+                        mode: MatchMode::Sandbox,
+                        hp: 150,
+                        ..MatchConfig::duel()
+                    },
+                    level: flat_arena(&t, 256, 160, vec![(60, 124), (196, 124)]),
+                    seats: vec![
+                        seat_init(&t, 0, books[0].clone()),
+                        seat_init(&t, 1, books[1 % books.len()].clone()),
+                    ],
+                },
+            )
+            .unwrap(),
+        ),
+    ];
+
+    for (name, mut sim) in modes {
+        let (w, h) = sim.size();
+        let sb = sim.is_open_sandbox();
+        for tk in 0..192u32 {
+            if sb && tk % 23 == 11 {
+                let s = SeatId((rng.next() % 6) as u8);
+                if rng.range(2) == 0 {
+                    let _ = sim.add_seat(
+                        s,
+                        seat_start(s.0, books[usize::from(s.0) % books.len()].clone()),
+                        None,
+                        &mut ev,
+                    );
+                } else {
+                    sim.remove_seat(s);
+                }
+            }
+            ev.clear();
+            if sim.is_live() {
+                let ins = [
+                    random_valid_input(&mut rng, w, h, sb),
+                    random_valid_input(&mut rng, w, h, sb),
+                    random_valid_input(&mut rng, w, h, sb),
+                    random_valid_input(&mut rng, w, h, sb),
+                    random_valid_input(&mut rng, w, h, sb),
+                    random_valid_input(&mut rng, w, h, sb),
+                ];
+                sim.tick_multi(&ins, &mut ev);
+            } else {
+                let inp = match sim.needs() {
+                    Needs::Input(_) => random_valid_input(&mut rng, w, h, false),
+                    _ => TickInput::default(),
+                };
+                sim.tick(inp, &mut ev);
+            }
+            if tk % 16 == 15 {
+                let snap = sim.snapshot();
+                let mut back = Sim::restore(t.clone(), &snap)
+                    .unwrap_or_else(|e| panic!("{name} tick {tk}: restore failed: {e:?}"));
+                assert_eq!(
+                    back.state_hash(),
+                    sim.state_hash(),
+                    "{name} tick {tk} INV-3"
+                );
+            }
+        }
+    }
+}
+
 // ========================================================================= Sim::restore Security & 50,000-Iteration Mutation Fuzzer
 
 fn build_rich_seed_snapshots(t: &Arc<Tables>) -> Vec<(&'static str, Vec<u8>)> {
@@ -2242,5 +2603,79 @@ fn live1_lab1_benchmarks_and_snapshot_sizes() {
             z1.len(),
             z6.len(),
         );
+    }
+
+    eprintln!("=== M1 RESPAWN_SNAP & RESPAWN_FALLBACK LATENCY (S & M MAPS) ===");
+    eprintln!("map,scenario,iters,mean_us,max_us");
+    let lava = mat(&t, "Lava");
+    for &(map_name, w, h) in &[("S_512x288", 512u16, 288u16), ("M_768x432", 768u16, 432u16)] {
+        // 1. Typical populated arena (open + enemies).
+        let lv_open = flat_arena(&t, w, h, vec![(80, h - 40), (w - 80, h - 40)]);
+        let sim_open = Sim::new(
+            t.clone(),
+            &MatchInit {
+                seed: 70,
+                config: MatchConfig {
+                    mode: MatchMode::Live,
+                    hp: 200,
+                    ..MatchConfig::duel()
+                },
+                level: lv_open,
+                seats: vec![
+                    seat_init(&t, 0, books[0].clone()),
+                    seat_init(&t, 1, books[1 % books.len()].clone()),
+                ],
+            },
+        )
+        .unwrap();
+
+        // 2. Worst-case all-lava arena (forces full scan across every column & all 3 gap tiers!).
+        let mut lv_lava = Level::flat(w, h);
+        for c in &mut lv_lava.cells {
+            *c = lava;
+        }
+        lv_lava.spawns = vec![(80, 40), (w - 80, 40)];
+        let sim_lava = Sim::new(
+            t.clone(),
+            &MatchInit {
+                seed: 71,
+                config: MatchConfig {
+                    mode: MatchMode::Live,
+                    hp: 200,
+                    ..MatchConfig::duel()
+                },
+                level: lv_lava,
+                seats: vec![
+                    seat_init(&t, 0, books[0].clone()),
+                    seat_init(&t, 1, books[1 % books.len()].clone()),
+                ],
+            },
+        )
+        .unwrap();
+
+        const ITERS: u32 = 200;
+        for (label, sim_ref, is_fallback, pt) in [
+            ("snap_open_hit", &sim_open, false, (w / 2, h - 45)),
+            ("snap_open_near_floor", &sim_open, false, (w / 2, h - 25)),
+            ("fallback_open", &sim_open, true, (0, 0)),
+            ("snap_all_lava_worst", &sim_lava, false, (w / 2, h / 2)),
+            ("fallback_all_lava_worst", &sim_lava, true, (0, 0)),
+        ] {
+            let mut sum_us = 0u128;
+            let mut max_us = 0u128;
+            for _ in 0..ITERS {
+                let t0 = Instant::now();
+                if is_fallback {
+                    let _ = sim_ref.respawn_fallback(ArtificerId(0));
+                } else {
+                    let _ = sim_ref.respawn_snap(ArtificerId(0), pt.0, pt.1);
+                }
+                let dt = t0.elapsed().as_micros();
+                sum_us += dt;
+                max_us = max_us.max(dt);
+            }
+            let mean_us = (sum_us as f64) / f64::from(ITERS);
+            eprintln!("{map_name},{label},{ITERS},{mean_us:.1},{max_us}");
+        }
     }
 }

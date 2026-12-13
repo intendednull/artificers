@@ -41,7 +41,7 @@ use crate::{
 /// Direct-hit soft cap per cast for standard slots (`0..=4`), split across copies.
 const DIRECT_CAP: u16 = 45;
 /// Direct-hit soft cap per cast for Ultimate slots (`5..=6`), split across copies (`artificer-spec.md` §2).
-const ULTIMATE_DIRECT_CAP: u16 = 65;
+pub(super) const ULTIMATE_DIRECT_CAP: u16 = 65;
 /// Maximum copies per cast (`artificer-spec.md` §2).
 pub(super) const MAX_COPIES: u8 = 5;
 /// Launch power of a cast fired by a trigger, percent of its module speed.
@@ -84,12 +84,12 @@ const BRUSH_START: i32 = 22;
 /// Tunnel Drill fallbacks when module stats omit `width` / `power`, and max scaled width (§4.2).
 const DRILL_WIDTH: u16 = 14;
 const DRILL_POWER: u8 = 130;
-const DRILL_WIDTH_CAP: u16 = 36;
+pub(super) const DRILL_WIDTH_CAP: u16 = 36;
 /// Construct(Bridge) root cast start offset clear of caster hitbox (px).
 const BRIDGE_START: i32 = 8;
 /// Construct caps & Pillar growth tuning (`terrain-flux-spec.md` §4.1; TF-Sim-v15 overdrive).
-const BOULDER_RADIUS_CAP: u16 = 36;
-const DOME_RADIUS_CAP: u16 = 48;
+pub(super) const BOULDER_RADIUS_CAP: u16 = 36;
+pub(super) const DOME_RADIUS_CAP: u16 = 48;
 pub(super) const PILLAR_WIDTH_CAP: u16 = 48;
 pub(super) const PILLAR_HEIGHT_CAP: u16 = 180;
 const PILLAR_ROOT_PX: i32 = 16;
@@ -99,8 +99,8 @@ const BURROW_SPEED: Fx = 4 * 256;
 pub(super) const BURROW_DIST_CAP: u16 = 260;
 pub(super) const BURROW_WIDTH_CAP: u16 = 24;
 /// `DeliveryKind::Fault` fissure caps (`terrain-flux-spec.md` §4.4).
-const FAULT_RANGE_CAP: u16 = 200;
-const FAULT_WIDTH_CAP: u16 = 36;
+pub(super) const FAULT_RANGE_CAP: u16 = 200;
+pub(super) const FAULT_WIDTH_CAP: u16 = 36;
 /// Rune Mine: in Sandbox (no turns) a stuck mine arms after this many ticks.
 const MINE_ARM_TICKS: u16 = 60;
 /// Cryo freezes and chills within this radius, or the blast's crater if larger.
@@ -116,7 +116,7 @@ const BOOMERANG_ACCEL: Fx = 64;
 /// Default and maximum disc radii for `DeliveryKind::Transmute`, in cells
 /// (`transmute_orb` Ultimate capped at 40; standard `petrify_wave` capped at 42).
 const TRANSMUTE_RADIUS_DEFAULT: u16 = 28;
-const TRANSMUTE_RADIUS_CAP: u16 = 42;
+pub(super) const TRANSMUTE_RADIUS_CAP: u16 = 42;
 const TRANSMUTE_ULT_RADIUS_CAP: u16 = 40;
 /// ShedEcho drop cadence in ticks and maximum echoes dropped per middle-copy body.
 const SHED_INTERVAL: u16 = 15;
