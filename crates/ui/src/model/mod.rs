@@ -212,6 +212,11 @@ pub struct UiModel {
     preset_looks: [content::items::ItemLooks; 6],
     /// Saved World Canvas maps (persisted).
     maps: Vec<docs::LevelDoc>,
+    /// Index into `self.maps` of the most recently saved/selected custom map, auto-equipped when
+    /// creating a new room.
+    preferred_map: Option<usize>,
+    /// Decoded titles of remote custom levels received over the wire (guest lobby display).
+    remote_level_names: BTreeMap<sim::BlobHash, String>,
     /// The saved skin (persisted).
     skin: SkinDoc,
     /// Last clipboard operation, for honest `ClipboardFailed` feedback.
@@ -262,6 +267,8 @@ impl UiModel {
             item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             preset_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             maps: Vec::new(),
+            preferred_map: None,
+            remote_level_names: BTreeMap::new(),
             skin,
             last_clipboard: None,
             cat,
@@ -343,6 +350,15 @@ impl UiModel {
     }
     pub fn saved_maps(&self) -> &[docs::LevelDoc] {
         &self.maps
+    }
+    /// Looks up a starter arena or saved custom map by its `LevelDoc::to_bytes()` hash.
+    pub fn level_doc_by_hash(&self, hash: sim::BlobHash) -> Option<&docs::LevelDoc> {
+        self.cat
+            .arenas
+            .iter()
+            .map(|(_, d)| d)
+            .chain(self.maps.iter())
+            .find(|d| sim::BlobHash::of(&d.to_bytes()) == hash)
     }
     pub fn pending(&self) -> Option<Pending> {
         self.pending.map(|p| p.0)
@@ -505,6 +521,10 @@ impl UiModel {
                 if let Some(r) = &mut self.room {
                     r.claim_tokens = t;
                 }
+                Vec::new()
+            }
+            UiAction::LevelName { hash, name } => {
+                self.level_name_received(hash, name);
                 Vec::new()
             }
             UiAction::P2p(ev) => self.p2p_event(ev),

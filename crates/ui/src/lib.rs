@@ -331,6 +331,11 @@ pub enum UiAction {
     /// (Admin) the claim token of each LLM Harness Slot seat, display form (32 hex digits,
     /// `SeatToken::to_hex`): `readout.lobby.llm_token.<idx>` while the slot is unclaimed.
     ClaimTokens(Vec<(sim::SeatId, String)>),
+    /// Decoded title of a room's custom level blob once it has arrived over the wire.
+    LevelName {
+        hash: sim::BlobHash,
+        name: String,
+    },
     Saved {
         key: String,
     },

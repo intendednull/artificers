@@ -41,6 +41,9 @@ pub trait RoomService {
     fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction>;
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction>;
     fn lobby(&mut self, op: &LobbyOp) -> Vec<UiAction>;
+    /// Supplies the canonical `LevelBlob` bytes for a custom level identified by `doc_hash`
+    /// before `lobby(&LobbyOp::SetLevel(doc_hash))` runs.
+    fn register_level(&mut self, _doc_hash: sim::BlobHash, _blob: Vec<u8>) {}
     fn leave(&mut self);
     fn p2p(&mut self, op: &P2pOp) -> Vec<UiAction>;
     /// Time passing (peer acks, scripted handshakes).
@@ -875,7 +878,15 @@ impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
                 transport,
             } => q.extend(self.rooms.create(&name, mode, transport)),
             UiEffect::JoinRoom { code, name } => q.extend(self.rooms.join(&code, &name)),
-            UiEffect::Lobby(op) => q.extend(self.rooms.lobby(&op)),
+            UiEffect::Lobby(op) => {
+                if let LobbyOp::SetLevel(doc_hash) = &op
+                    && let Some(doc) = self.model.level_doc_by_hash(*doc_hash)
+                    && let Some(blob) = doc.to_level_blob()
+                {
+                    self.rooms.register_level(*doc_hash, blob);
+                }
+                q.extend(self.rooms.lobby(&op));
+            }
             UiEffect::LeaveRoom => {
                 self.rooms.leave();
                 self.sim.stop();
