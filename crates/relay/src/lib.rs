@@ -29,9 +29,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use proto::{
     ErrorCode, ImportError, PARTY_MAX_MSG, PartyClientMsg, PartyConfig, PartyCore, PartyErrorCode,
-    PartySecret, PartyServerMsg, RoomCode, RoomConfig, RoomCore, RoomKind, ServerMsg,
-    decode_party_client, derive_party_code, encode, normalize_party_code, party_code_log_id,
-    verify_party_secret,
+    PartySecret, PartyServerMsg, RoomCore, ServerMsg, decode_party_client, derive_party_code,
+    encode, normalize_party_code, party_code_log_id, verify_party_secret,
 };
 use tokio::net::TcpListener;
 
