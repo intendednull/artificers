@@ -223,12 +223,14 @@ Audio(
     ]),
 
     // ---------------------------------------------------------------- §2.4 soundscape and music
+    // Fallback ambience beds (suppressed while streamed ACE Music is enabled; kept whisper-soft
+    // for offline fallback so there is never harsh rushing-water noise).
     Patch(name: "rain", looped: true, layers: [
-      Layer(source: Noise(Pink), filter: Some((kind: Highpass, hz: (points: [1500.0]))), env: (attack_ms: 1500, decay_ms: 0, sustain: 1.0, release_ms: 1500), gain_db: -22.0),
-      Layer(source: Clicks(rate: (30.0, 60.0)), filter: Some((kind: Bandpass, hz: (points: [3500.0]), q: 2.0)), env: (decay_ms: 0, sustain: 1.0, release_ms: 1500), gain_db: -26.0),
+      Layer(source: Noise(Brown), filter: Some((kind: Bandpass, hz: (points: [650.0]), q: 1.2)), env: (attack_ms: 1500, decay_ms: 0, sustain: 1.0, release_ms: 1500), gain_db: -38.0),
+      Layer(source: Clicks(rate: (6.0, 14.0)), filter: Some((kind: Bandpass, hz: (points: [2200.0]), q: 2.5)), env: (decay_ms: 0, sustain: 1.0, release_ms: 1500), gain_db: -34.0),
     ]),
     Patch(name: "cellar_wind", looped: true, layers: [
-      Layer(source: Noise(Brown), filter: Some((kind: Bandpass, hz: (points: [250.0, 400.0, 250.0], ms: 8000), q: 1.0)), env: (attack_ms: 2000, decay_ms: 0, sustain: 1.0, release_ms: 2000), gain_db: -26.0),
+      Layer(source: Noise(Brown), filter: Some((kind: Bandpass, hz: (points: [180.0, 260.0, 180.0], ms: 8000), q: 1.5)), env: (attack_ms: 2000, decay_ms: 0, sustain: 1.0, release_ms: 2000), gain_db: -36.0),
     ]),
     Patch(name: "drone_menu", looped: true, layers: [   // D-Dorian upright bass drone
       Layer(source: Osc(wave: Triangle, hz: (points: [73.4])), filter: Some((kind: Lowpass, hz: (points: [500.0]))), env: (attack_ms: 3000, decay_ms: 0, sustain: 1.0, release_ms: 3000), gain_db: -18.0),

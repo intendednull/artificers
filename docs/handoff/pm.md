@@ -192,20 +192,19 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~19:50 local)
-- **Live on runebreak.fly.dev:** `a5fcce7` (music1 = P0 fix + Music-1).
-- **main** = int-content (`330f64b`: Codec-1 + Prof-1-pure) + int-music (`4152059`: Music-1) + Q5-1 (`1dd9e82`: relay
-  admin/bot migration, proto/net/relay only). **Combined gate GREEN** (ci.sh 391+35+3+70, walk A-F 337/337 + Music-1
-  check, mobile Suite G 255/255, 0 layout, 0 console errors) and pushed. Gate script: `~/.cache/spellpaint-pm/gate.sh
-  <tree> <log>` (waits for load < 12).
-- **Merge queue:** SB-1+SB-2 combined (lead) → SB-4 `152b267` → Docs-Align `138f37c` → Items-1-codec `c98d133` →
-  Replay-1-core `c33dc72` (swap XXH3 to `xxhash-rust`, check-deps `proto`/`net`, Fable tech §1) → SB-3 (`863a238`,
-  lead is merging main into it) → SB-5 `0f63e80` with a SIM_VERSION bump → Q5-1 client wire (q5-1.md §4, ~20 lines
-  `play.rs`) → deploy + release tag if `sim_id`/PROTO changed.
-- **Audio-Polish** `7b1b8eff` (branch `audio-polish` off `a5fcce7`): deploy straight from its branch when green, then merge
-  to main; on main, native builds start menu music at launch (speaker safety intact).
-- **Mob-Joystick** (`../spellpaint-mob-joystick` off `863a238`): after SB-3.
+## Resume point (2026-12-12 ~21:00 local)
+- **Live on runebreak.fly.dev:** `be71225` (audio-polish branch = P0 fix + Music-1 + Audio-Polish), deployed ~20:40.
+- **main** has everything gated so far: int-content (Codec-1 + Prof-1-pure), int-music (Music-1), Q5-1 (proto/net/relay),
+  int-ir (Items-1-codec + Replay-1-core, XXH3 via `xxhash-rust`, tech §1 `224af47`), int-audio (Audio-Polish + Nat-2
+  native: native `streamed_music_active() = false`, procedural menu score on frame 1, silent mode intact). Each gate
+  green on the merged tree (`~/.cache/spellpaint-pm/gate.sh <tree> <log>`, waits for load < 12).
+- **Merge queue (lead hands over):** SB-1+SB-2 combined → SB-4 `152b267` → Docs-Align **`3d798a1`** → SB-3 **`537ffd8`**
+  (`sb3-ui-client`; keep Audio-Polish's `readout.settings.credits`; JS global may be renamed `__runebreak_*`) →
+  Mob-Joystick → Juice-1 (`juice1-client`, client only) → **Juice-2** (`juice2-sim` = noita-runes SB-5 `0f63e80` +
+  Juice-2, carries the **single SIM 13→14 bump**; do not bump SB-5 separately) → Q5-1 client wire (q5-1.md §4) → deploy
+  + release tag (sim_id changes).
+- Branches built on music1 or before SB-0 need the SimEvent renames (`wizard`/`wand` → `artificer`/`slot`).
 - **Other open items:** Nat-0 GitHub dry run failed on Linux; flaky `relay_e2e` reconnect under load; SFX rework held for
-  research `ad65cd10`. Worktrees to remove after landing: `-music`, `-int`, `-int2`, `-codec1`, `-prof1-pure`, `-q5-1`,
-  then the SB/Items/Docs/Replay ones as they land.
+  research `ad65cd10`. Worktrees to remove: `-music`, `-int`, `-int2`, `-codec1`, `-prof1-pure`, `-q5-1`, `-items1`,
+  `-replay1`, `-audio-polish`, then the rest as they land.
 - Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.

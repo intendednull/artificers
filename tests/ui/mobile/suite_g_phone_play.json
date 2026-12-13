@@ -18,6 +18,7 @@
     {"expect": {"node": "btn.global.mute", "selected": true, "value": "muted"}},
     {"do": "click", "id": "btn.title.settings"},
     {"expect": {"modals": ["modal.settings"]}},
+    {"expect": {"node": "readout.settings.credits", "value_contains": "ACE Music (acemusic.ai)"}},
     {"do": "select", "id": "slider.settings.master", "option": "50"},
     {"do": "select", "id": "slider.settings.sfx", "option": "70"},
     {"do": "select", "id": "slider.settings.ambience", "option": "30"},

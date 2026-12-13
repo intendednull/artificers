@@ -1225,6 +1225,11 @@ impl UiModel {
             // Controls: read-only key list in v1 (rebinding is backlog).
             _ => {}
         }
+        v.put(
+            ids::READOUT_SETTINGS_CREDITS,
+            UiNode::new(Role::Readout, "Credits")
+                .val("Soundtrack generated with ACE Music (acemusic.ai)"),
+        );
         v.put(ids::BTN_SETTINGS_CLOSE, UiNode::new(Role::Button, "Close"));
     }
 
