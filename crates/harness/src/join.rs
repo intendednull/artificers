@@ -993,8 +993,8 @@ mod tests {
                 "ws://127.0.0.1:8080/ws?room=ABC123",
             ),
             (
-                "https://brimstroke.fly.dev",
-                "wss://brimstroke.fly.dev/ws?room=ABC123",
+                "https://runebreak.fly.dev",
+                "wss://runebreak.fly.dev/ws?room=ABC123",
             ),
             ("wss://x.fly.dev/ws", "wss://x.fly.dev/ws?room=ABC123"),
             ("ws://h:1/ws?room=ZZZ999", "ws://h:1/ws?room=ZZZ999"),
@@ -1009,17 +1009,17 @@ mod tests {
             ("http://127.0.0.1:8080", "http://127.0.0.1:8080/api/rooms"),
             ("http://127.0.0.1:8080/", "http://127.0.0.1:8080/api/rooms"),
             (
-                "https://brimstroke.fly.dev",
-                "https://brimstroke.fly.dev/api/rooms",
+                "https://runebreak.fly.dev",
+                "https://runebreak.fly.dev/api/rooms",
             ),
             (
-                "https://brimstroke.fly.dev/",
-                "https://brimstroke.fly.dev/api/rooms",
+                "https://runebreak.fly.dev/",
+                "https://runebreak.fly.dev/api/rooms",
             ),
             ("ws://127.0.0.1:8080/ws", "http://127.0.0.1:8080/api/rooms"),
             (
-                "wss://brimstroke.fly.dev/ws?room=ABC123",
-                "https://brimstroke.fly.dev/api/rooms",
+                "wss://runebreak.fly.dev/ws?room=ABC123",
+                "https://runebreak.fly.dev/api/rooms",
             ),
         ] {
             assert_eq!(rooms_url(base).as_deref(), Ok(want), "{base}");

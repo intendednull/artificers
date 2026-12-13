@@ -54,7 +54,7 @@ impl Shots {
         for e in ev {
             if let sim::SimEvent::Cast {
                 artificer,
-                slot: wand,
+                slot,
                 aim,
                 power,
                 ..
@@ -65,7 +65,7 @@ impl Shots {
                     .into_iter()
                     .find(|w| w.id == artificer)
                     .map_or([0, 0], |w| [w.pos.x, w.pos.y]);
-                self.open = Some((artificer, (wand, aim, power, pos), false));
+                self.open = Some((artificer, (slot, aim, power, pos), false));
             }
         }
         out
@@ -220,4 +220,63 @@ fn matches_are_reproducible() {
     assert_eq!(a.events.since(0), b.events.since(0));
     let other = run(&MatchSpec { seed: 10, ..spec }, |_, _, _| true).expect("runs");
     assert_ne!(a.trail, other.trail);
+}
+
+/// SB-2: Tactical vs Tactical across starter book pairs completes cleanly with 0 invariant
+/// violations, 0 rejected inputs, and casts Ultimate slots (`5..=6` / 1-based `6..=7`).
+#[test]
+fn tactical_plays_all_7_slots_and_uses_ultimates() {
+    let pairs = [("Ignis", "Volta"), ("Volta", "Vial"), ("Vial", "Ignis")];
+    let mut total_ult_casts = 0u32;
+    for (b1, b2) in pairs {
+        let mut spec = MatchSpec::duel(
+            "drowned_apothecary",
+            17,
+            SeatKind::Bot(Tactical),
+            SeatKind::Bot(Tactical),
+        );
+        spec.books = vec![Some(b1.into()), Some(b2.into())];
+        let mut ult_casts = [0u32; 2];
+        let mut slot_casts = [0u32; sim::SLOTS];
+        let r = run(&spec, |sim, ev, _| {
+            if let Err(e) = sim.check_actors() {
+                panic!("{b1} vs {b2} tick {}: {e}", sim.tick_count());
+            }
+            for e in ev {
+                if let sim::SimEvent::Cast {
+                    artificer, slot, ..
+                } = *e
+                {
+                    let s = usize::from(slot);
+                    if s < sim::SLOTS {
+                        slot_casts[s] += 1;
+                    }
+                    if s >= sim::STANDARD_SLOTS {
+                        ult_casts[usize::from(artificer.0).min(1)] += 1;
+                    }
+                }
+            }
+            true
+        })
+        .unwrap_or_else(|e| panic!("{b1} vs {b2}: {e}"));
+        assert!(r.outcome.is_some(), "{b1} vs {b2}: no outcome");
+        assert!(r.replay_matches, "{b1} vs {b2}: replay diverged");
+        for (i, s) in r.seats.iter().enumerate() {
+            assert_eq!(s.rejected_inputs, 0, "{b1} vs {b2} seat {i}: {s:?}");
+            assert_eq!(s.failed_steps, 0, "{b1} vs {b2} seat {i}: {s:?}");
+        }
+        total_ult_casts += ult_casts[0] + ult_casts[1];
+        eprintln!(
+            "SB-2 5+2 {b1} vs {b2}: outcome {:?}, turns {}, slot_casts {:?}, ult_casts {:?}",
+            r.outcome, r.turns, slot_casts, ult_casts
+        );
+        assert!(
+            ult_casts[0] >= 1 && ult_casts[1] >= 1,
+            "{b1} vs {b2}: each seat must cast at least one Ultimate (got {ult_casts:?})"
+        );
+    }
+    assert!(
+        total_ult_casts >= 6,
+        "Tactical must cast Ultimate spells across starter book matches"
+    );
 }

@@ -33,8 +33,8 @@ fn state(dir: &Path) -> (String, String) {
 fn play_scripted(dir: &Path, seat: Option<&str>, max_turns: usize) -> (usize, usize) {
     let d = dir.to_str().unwrap();
     let plans = [
-        r#"{"steps":[{"cast":{"wand":3,"aim_deg":40,"power":0.9,"retreat":"flee"}}]}"#,
-        r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":15,"power":1.0}}]}"#,
+        r#"{"steps":[{"cast":{"slot":3,"aim_deg":40,"power":0.9,"retreat":"flee"}}]}"#,
+        r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"slot":1,"aim_deg":15,"power":1.0}}]}"#,
         r#"["end_turn"]"#,
     ];
     let (mut turns, mut rejected) = (0, 0);
@@ -152,7 +152,7 @@ fn bad_plans_are_rejected_without_touching_the_match() {
     };
     let other = if first == "1" { "2" } else { "1" };
     let before = state(&dir);
-    let ok = r#"{"steps":[{"cast":{"wand":1,"aim_deg":45,"power":0.5}}]}"#;
+    let ok = r#"{"steps":[{"cast":{"slot":1,"aim_deg":45,"power":0.5}}]}"#;
     for (args, why) in [
         (vec!["--seat", other, "--plan", ok], "turn"),
         (vec!["--plan", ok], "--seat"),
@@ -184,9 +184,18 @@ fn bad_plans_are_rejected_without_touching_the_match() {
                 "--seat",
                 first,
                 "--plan",
-                r#"[{"cast":{"wand":7,"aim_deg":0,"power":1}}]"#,
+                r#"[{"cast":{"slot":7,"aim_deg":0,"power":1}}]"#,
             ],
-            "wand",
+            "slot 7 is on cooldown",
+        ),
+        (
+            vec![
+                "--seat",
+                first,
+                "--plan",
+                r#"[{"cast":{"slot":8,"aim_deg":0,"power":1}}]"#,
+            ],
+            "slot must be 1..=7",
         ),
     ] {
         let mut a = vec!["match", "act", d];
@@ -272,13 +281,18 @@ fn preview_and_act_report_where_you_really_end_up() {
         "llm,pass",
     ]);
     assert_eq!(code, 0, "{out}");
-    let plan = r#"{"steps":[{"hover":{"dir":"up","ticks":20}},{"cast":{"wand":1,"aim_deg":30,"power":0.8,"allow_self_blast":true}}]}"#;
+    let plan = r#"{"steps":[{"hover":{"dir":"up","ticks":20}},{"cast":{"slot":1,"aim_deg":30,"power":0.8,"allow_self_blast":true}}]}"#;
     let (code, pv) = sp(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
     assert_eq!(code, 0, "{pv}");
     assert!(pv.contains("your moves (rehearsed on a copy"), "{pv}");
     assert!(pv.contains("1. hover"), "{pv}");
+    let (code, pv_ult) = sp(&[
+        "match", "preview", d, "--slot", "6", "--aim", "30", "--power", "0.8",
+    ]);
+    assert_eq!(code, 0, "{pv_ult}");
+    assert!(pv_ult.contains("preview slot 6 [ULT]"), "{pv_ult}");
     let (code, pv) = sp(&[
-        "match", "preview", d, "--wand", "1", "--aim", "30", "--power", "0.8", "--ticks", "181",
+        "match", "preview", d, "--slot", "1", "--aim", "30", "--power", "0.8", "--ticks", "181",
     ]);
     assert_eq!(code, 2, "{pv}");
     let (code, obs) = sp(&["match", "observe", d, "--driver", "file"]);
@@ -330,16 +344,16 @@ fn event_lines_are_causal_and_complete() {
         "act",
         d,
         "--plan",
-        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"wand":1,"aim_deg":170,"power":1.0,"retreat":"right"}}]"#,
+        r#"[{"walk":{"dir":"right","px":10}},{"cast":{"slot":1,"aim_deg":170,"power":1.0,"retreat":"right"}}]"#,
     ]);
     assert_eq!(code, 0, "{out}");
     let at = |needle: &str| {
         out.find(needle)
             .unwrap_or_else(|| panic!("no {needle:?} in:\n{out}"))
     };
-    assert!(at("W1 moved [") < at("W1 cast wand 1"), "{out}");
+    assert!(at("W1 moved [") < at("W1 cast spell 1"), "{out}");
     assert!(
-        at("W1 cast wand 1") < at("W1's shot left the map at ["),
+        at("W1 cast spell 1") < at("W1's shot left the map at ["),
         "{out}"
     );
     assert!(at("left the map") < at("W1 retreated ["), "{out}");
@@ -377,7 +391,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
         "llm,pass",
     ]);
     assert_eq!(code, 0, "{out}");
-    let plan = r#"{"steps":[{"move_to":{"max_ticks":240,"x":240,"y":160}},{"cast":{"aim_deg":55.0,"power":0.78,"retreat":"right","wand":2}}]}"#;
+    let plan = r#"{"steps":[{"move_to":{"max_ticks":240,"x":240,"y":160}},{"cast":{"aim_deg":55.0,"power":0.78,"retreat":"right","slot":2}}]}"#;
     let (code, pv) = sp(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
     assert_eq!(code, 0, "{pv}");
     assert!(pv.contains("1. move_to ok"), "{pv}");
@@ -427,7 +441,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
         .0,
         0
     );
-    let high_drop = r#"{"steps":[{"hover":{"dir":"up","ticks":65}},{"wait":{"ticks":30}},{"cast":{"wand":1,"aim_deg":10,"power":0.5,"retreat":"stay","allow_self_blast":true}}]}"#;
+    let high_drop = r#"{"steps":[{"hover":{"dir":"up","ticks":65}},{"wait":{"ticks":30}},{"cast":{"slot":1,"aim_deg":10,"power":0.5,"retreat":"stay","allow_self_blast":true}}]}"#;
     let (code, pv2) = sp(&["match", "preview", d2, "--plan", high_drop]);
     assert_eq!(code, 0, "{pv2}");
     assert!(
@@ -476,7 +490,7 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
     // Cast spell 4 (Napalm Brush: 3-way Oil brush + timed spark_bolt) across our deck and stay put
     // so W1 catches Burning before the turn settles, then observe start-of-turn Burn ordering on
     // round 2. (With Q4-5 BRUSH_START = 18 px, aiming 270° shoots below the thin wood deck.)
-    let ignite = r#"{"steps":[{"cast":{"wand":4,"aim_deg":15,"power":1.0,"retreat":"stay","allow_self_blast":true}}]}"#;
+    let ignite = r#"{"steps":[{"cast":{"slot":4,"aim_deg":15,"power":1.0,"retreat":"stay","allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", ignite]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
@@ -526,7 +540,7 @@ fn r3_m1_t4_buried_retreat_target_snaps_up() {
     ]);
     assert_eq!(code, 0, "{out}");
     // W1 stands at [123, 121] on solid terrain starting at y=128; [133, 132] is buried inside it.
-    let plan = r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"aim_deg":12.0,"power":0.5,"retreat":{"to":[133,132]},"wand":1}}]}"#;
+    let plan = r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"aim_deg":12.0,"power":0.5,"retreat":{"to":[133,132]},"slot":1}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(
@@ -560,7 +574,7 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
     );
     for aim in [60.0, 85.0] {
         let plan = format!(
-            r#"{{"steps":[{{"cast":{{"wand":1,"aim_deg":{aim},"power":1.0,"retreat":"stay","allow_self_blast":true}}}}]}}"#
+            r#"{{"steps":[{{"cast":{{"slot":1,"aim_deg":{aim},"power":1.0,"retreat":"stay","allow_self_blast":true}}}}]}}"#
         );
         let (code, out) = sp(&["match", "act", d, "--plan", &plan]);
         assert_eq!(code, 0, "aim {aim}:\n{out}");
@@ -591,7 +605,7 @@ fn r6_high_sky_shots_and_lightning_arc_emit_clean_events() {
         .0,
         0
     );
-    let plan = r#"{"steps":[{"cast":{"wand":3,"aim_deg":90,"power":1.0,"retreat":"stay"}}]}"#;
+    let plan = r#"{"steps":[{"cast":{"slot":3,"aim_deg":90,"power":1.0,"retreat":"stay"}}]}"#;
     let (code, out) = sp(&["match", "act", d2, "--plan", plan]);
     assert_eq!(code, 0, "{out}");
     assert!(
@@ -714,7 +728,7 @@ fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
     ]);
     assert_eq!(code, 0, "{out}");
     // 1. Blink straight up 75 px: destination is airborne > 60 px up (9 HP fall damage).
-    let up_plan = r#"{"steps":[{"swift":{"aim_deg":90.0,"power":1.0}},{"cast":{"wand":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
+    let up_plan = r#"{"steps":[{"swift":{"aim_deg":90.0,"power":1.0}},{"cast":{"slot":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
     let (code, pv) = sp(&["match", "preview", d, "--plan", up_plan]);
     assert_eq!(code, 0, "{pv}");
     let swift_line = pv
@@ -732,7 +746,7 @@ fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
     );
 
     // 2. Blink into solid ground straight down (270°): bonks and notes blocked.
-    let blocked_plan = r#"{"steps":[{"swift":{"aim_deg":270.0,"power":1.0}},{"cast":{"wand":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
+    let blocked_plan = r#"{"steps":[{"swift":{"aim_deg":270.0,"power":1.0}},{"cast":{"slot":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
     let (code, pv_blocked) = sp(&["match", "preview", d, "--plan", blocked_plan]);
     assert_eq!(code, 0, "{pv_blocked}");
     assert!(
@@ -742,7 +756,7 @@ fn q4_2_blink_step_reports_destination_and_airborne_fall_warning() {
 
     // 3. Execute a diagonal blink (45° power 80%) in `act`: `ended at` matches cast origin and
     //    `moved` is non-zero.
-    let act_plan = r#"{"steps":[{"swift":{"aim_deg":45.0,"power":0.8}},{"cast":{"wand":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
+    let act_plan = r#"{"steps":[{"swift":{"aim_deg":45.0,"power":0.8}},{"cast":{"slot":1,"aim_deg":10.0,"power":0.5,"retreat":"stay"}}]}"#;
     let (code, act_out) = sp(&["match", "act", d, "--plan", act_plan]);
     assert_eq!(code, 0, "{act_out}");
     let swift_act = act_out
@@ -801,7 +815,7 @@ fn q4_3_preview_reports_airburst_at_apex() {
     // Volta spell 4 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
     // aimed gently upward (8° power 50%) reaches apex in ~16 ticks well inside --ticks 120.
     let (code, pv) = sp(&[
-        "match", "preview", d, "--wand", "4", "--aim", "8", "--power", "0.5", "--ticks", "120",
+        "match", "preview", d, "--slot", "4", "--aim", "8", "--power", "0.5", "--ticks", "120",
     ]);
     assert_eq!(code, 0, "{pv}");
     assert!(
@@ -842,7 +856,11 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
     let opts1 = obs1.split("YOUR OPTIONS").nth(1).expect("options block");
     assert!(
         opts1.contains("cooldown 3 · 1 turn left"),
-        "turn-1 heavy wand should print unambiguous cooldown:\n{opts1}"
+        "turn-1 heavy spell should print unambiguous cooldown:\n{opts1}"
+    );
+    assert!(
+        opts1.contains("slot 6 [ULT]") && opts1.contains("slot 7 [ULT]"),
+        "brief options should tag Ultimate slots:\n{opts1}"
     );
     assert!(
         !opts1.contains(", cd "),
@@ -853,7 +871,7 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
         "brief obs exceeded 800 tokens: {}",
         obs1.chars().count() / 4
     );
-    let plan = r#"{"steps":[{"swift":{"aim_deg":45,"power":0.5}},{"cast":{"wand":2,"aim_deg":30,"power":0.5,"retreat":"stay"}}]}"#;
+    let plan = r#"{"steps":[{"swift":{"aim_deg":45,"power":0.5}},{"cast":{"slot":2,"aim_deg":30,"power":0.5,"retreat":"stay"}}]}"#;
     assert_eq!(sp(&["match", "act", d, "--plan", plan]).0, 0);
     let (code, obs2) = sp(&["match", "observe", d, "--detail", "brief"]);
     assert_eq!(code, 0, "{obs2}");
@@ -864,7 +882,7 @@ fn q4_4_brief_options_cooldown_unambiguous_and_within_budget() {
     );
     assert!(
         opts2.contains("cooldown 1 · 1 turn left"),
-        "wand 2 cooldown should be unambiguous:\n{opts2}"
+        "slot 2 cooldown should be unambiguous:\n{opts2}"
     );
     assert!(
         !opts2.contains(", cd ") && !opts2.contains("cd 2 left"),
@@ -905,7 +923,7 @@ fn q4_7_crater_gunpowder_secondaries_group_consistently() {
         0
     );
     // Lob Brimstone Mortar right next to the wooden gunpowder crate at [168, 124].
-    let lob = r#"{"steps":[{"cast":{"wand":3,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
+    let lob = r#"{"steps":[{"cast":{"slot":3,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", lob]);
     assert_eq!(code, 0, "{out}");
     assert!(

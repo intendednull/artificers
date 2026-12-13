@@ -174,7 +174,7 @@ fn controllers_run_movement_and_casts() {
         r#"[{{"move_to": {{"x": {target}, "y": {}, "max_ticks": 200}}}},
             {{"hover": {{"ticks": 10}}}},
             {{"wait": {{"ticks": 30}}}},
-            {{"cast": {{"wand": 1, "aim_deg": 45, "power": 0.5, "retreat": "stay"}}}}]"#,
+            {{"cast": {{"slot": 1, "aim_deg": 45, "power": 0.5, "retreat": "stay"}}}}]"#,
         start.pos.y
     ))
     .expect("parses");
@@ -216,12 +216,12 @@ fn illegal_casts_are_reported_not_sent() {
     }
     assert_eq!(sim.turn().active_artificer, Some(me));
     let mortar = TurnPlan::from_json(
-        r#"[{"cast": {"wand": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
+        r#"[{"cast": {"slot": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     // Without the flag the self-blast guard refuses it: a lob straight up comes back down.
     let guarded = TurnPlan::from_json(
-        r#"[{"cast": {"wand": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
+        r#"[{"cast": {"slot": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
     )
     .expect("parses");
     let seat0 = sim.turn().active_seat.expect("seat");
@@ -255,7 +255,7 @@ fn illegal_casts_are_reported_not_sent() {
     }
     assert_eq!(sim.turn().active_artificer, Some(me));
     let e = mortar.check(&sim, &info, me).expect_err("on cooldown");
-    assert!(e.message.contains("wand 3 is on cooldown for"), "{e}");
+    assert!(e.message.contains("slot 3 is on cooldown for"), "{e}");
     // Run anyway (bypassing check): reported, not sent; then the plan passes.
     let seat = sim.turn().active_seat.expect("seat");
     let mut ctl = Controller::new(seat);
@@ -280,18 +280,18 @@ fn hud_arc_is_the_sims_preview_capped_at_0_6_s() {
     let me = sim.turn().active_artificer.expect("w");
     let mut out = sim::ShotPreview::default();
     let mut long = sim::ShotPreview::default();
-    for wand in 0..4u8 {
+    for slot in 0..sim::SLOTS as u8 {
         let aim = angle_from_decideg(450);
-        agent::aim::hud_arc(&sim, me, wand, aim, 70, &mut out).expect("previews");
-        sim.preview_shot(me, wand, aim, 70, 600, &mut long)
+        agent::aim::hud_arc(&sim, me, slot, aim, 70, &mut out).expect("previews");
+        sim.preview_shot(me, slot, aim, 70, 600, &mut long)
             .expect("previews");
         if !out.instant {
-            assert!(out.path.len() <= usize::from(HUD_TICKS), "wand {wand}");
-            assert_eq!(out.path[..], long.path[..out.path.len()], "wand {wand}");
+            assert!(out.path.len() <= usize::from(HUD_TICKS), "slot {slot}");
+            assert_eq!(out.path[..], long.path[..out.path.len()], "slot {slot}");
         }
     }
     use sim::RejectReason::{BadPower, BadSpell, BadTarget};
-    let mut call = |w, wand, power| agent::aim::hud_arc(&sim, w, wand, 0, power, &mut out);
+    let mut call = |w, slot, power| agent::aim::hud_arc(&sim, w, slot, 0, power, &mut out);
     assert_eq!(call(sim::ArtificerId(9), 0, 50), Err(BadTarget));
     assert_eq!(call(me, 7, 50), Err(BadSpell));
     assert_eq!(call(me, 0, 0), Err(BadPower));
@@ -332,7 +332,7 @@ fn retreats_never_ring_out_their_own_artificer() {
                 for p in policies {
                     let mut sim = base.clone();
                     let plan = TurnPlan::from_json(&format!(
-                        r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "retreat": "{p}"}}}}]"#
+                        r#"[{{"cast": {{"slot": 1, "aim_deg": 90, "power": 0.15, "retreat": "{p}"}}}}]"#
                     ))
                     .expect("parses");
                     run_plan(&mut sim, &info, &plan);
@@ -381,7 +381,7 @@ fn casts_wait_for_arrival_unless_told_otherwise() {
         };
         let plan = TurnPlan::from_json(&format!(
             r#"[{{"move_to": {{"x": {x}, "y": {}, "max_ticks": 1}}}},
-                {{"cast": {{"wand": 1, "aim_deg": 45, "power": 0.6, "allow_self_blast": true{flag}}}}}]"#,
+                {{"cast": {{"slot": 1, "aim_deg": 45, "power": 0.6, "allow_self_blast": true{flag}}}}}]"#,
             w.pos.y
         ))
         .expect("parses");
@@ -434,7 +434,7 @@ fn rehearsal_matches_the_real_movement() {
     let seat = sim.turn().active_seat.expect("seat");
     let me = sim.turn().active_artificer.expect("w");
     let plan = TurnPlan::from_json(
-        r#"[{"hover": {"dir": "up", "ticks": 20}}, {"wait": {"ticks": 40}}, {"cast": {"wand": 1, "aim_deg": 45, "power": 0.6, "allow_self_blast": true}}]"#,
+        r#"[{"hover": {"dir": "up", "ticks": 20}}, {"wait": {"ticks": 40}}, {"cast": {"slot": 1, "aim_deg": 45, "power": 0.6, "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     let r = agent::rehearse(&sim, &info, seat, &plan.steps).expect("our action phase");
@@ -490,7 +490,7 @@ fn rehearsed_cast_position_is_the_real_one() {
                         .replace("DX60", &(w0.pos.x + 60).to_string())
                         .replace("Y", &w0.pos.y.to_string());
                     let text = format!(
-                        r#"{},{{"cast": {{"wand": 1, "aim_deg": 60, "power": 0.6, "only_if_arrived": false, "allow_self_blast": true}}}}]"#,
+                        r#"{},{{"cast": {{"slot": 1, "aim_deg": 60, "power": 0.6, "only_if_arrived": false, "allow_self_blast": true}}}}]"#,
                         moves.trim_end_matches(']')
                     );
                     let plan = TurnPlan::from_json(&text).expect("parses");
@@ -541,7 +541,7 @@ fn retreat_to_holds_its_target() {
         };
         let (tx, ty) = (w.pos.x + inward * dx, w.pos.y + dy);
         let plan = TurnPlan::from_json(&format!(
-            r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "allow_self_blast": true, "retreat": {{"to": [{tx}, {ty}]}}}}}}]"#
+            r#"[{{"cast": {{"slot": 1, "aim_deg": 90, "power": 0.15, "allow_self_blast": true, "retreat": {{"to": [{tx}, {ty}]}}}}}}]"#
         ))
         .expect("parses");
         let ctl = run_plan(&mut sim, &info, &plan);
@@ -646,7 +646,7 @@ fn spell_blast_radius_matches_sim_explosion_radius() {
     }
     let seat = sim.turn().active_seat.expect("seat");
     let obs = observe(&sim, &info, seat, Detail::Brief, &[]);
-    let spell3 = obs.spells.iter().find(|w| w.slot == 3).expect("wand 3");
+    let spell3 = obs.spells.iter().find(|w| w.slot == 3).expect("slot 3");
     assert_eq!(
         spell3.blast_radius,
         Some(14),
@@ -655,7 +655,7 @@ fn spell_blast_radius_matches_sim_explosion_radius() {
     // Fire spell 3 and confirm the sim emits Explosion { radius: 14 }.
     let mut ctl = Controller::new(seat);
     let plan = TurnPlan::from_json(
-        r#"[{"cast": {"wand": 3, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
+        r#"[{"cast": {"slot": 3, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     ctl.set_plan(&sim, &plan);
@@ -698,7 +698,7 @@ fn retreat_to_inside_solid_terrain_snaps_up_to_surface() {
     // 6 px down from standing centre puts the hitbox inside the solid floor under the deck.
     let (tx, ty) = (w.pos.x, w.pos.y + 6);
     let plan = TurnPlan::from_json(&format!(
-        r#"[{{"cast": {{"wand": 1, "aim_deg": 90, "power": 0.15, "allow_self_blast": true, "retreat": {{"to": [{tx}, {ty}]}}}}}}]"#
+        r#"[{{"cast": {{"slot": 1, "aim_deg": 90, "power": 0.15, "allow_self_blast": true, "retreat": {{"to": [{tx}, {ty}]}}}}}}]"#
     ))
     .expect("parses");
     let ctl = run_plan(&mut sim, &info, &plan);
@@ -749,7 +749,7 @@ fn move_to_across_gap_lands_grounded_and_safe() {
         .hp;
     let plan = TurnPlan::from_json(
         r#"[{"move_to": {"x": 240, "y": 160, "max_ticks": 240}},
-            {"cast": {"wand": 1, "aim_deg": 45, "power": 0.5, "retreat": "stay", "allow_self_blast": true}}]"#,
+            {"cast": {"slot": 1, "aim_deg": 45, "power": 0.5, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     let r = agent::rehearse(&sim, &info, sim.turn().active_seat.unwrap(), &plan.steps)
@@ -798,4 +798,371 @@ fn move_to_honours_vertical_tolerance_and_returns_partial_on_roof() {
         let w = sim.artificers().into_iter().find(|w| w.id == me).unwrap();
         assert!(r.ok && w.grounded, "{r:?}");
     }
+}
+
+/// SB-2: Observation v3 wire JSON uses `artificers`, `spells`, 7 flat 1-based slots (`1..=7`),
+/// `"ult": true` on Ultimate slots `6..=7`, and elides not-ready spells at `Detail::Brief` to
+/// `{slot, delivery, cd}` only (`artificer-spec.md` §6).
+#[test]
+fn observation_v3_schema_and_brief_elision() {
+    let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
+    let seat = sim.turn().active_seat.expect("seat");
+
+    // Turn 1: 3-CD standard spells and both Ultimates (slots 6 & 7) open on cd = 1.
+    let std_json: serde_json::Value =
+        serde_json::from_str(&observe(&sim, &info, seat, Detail::Standard, &[]).to_json())
+            .expect("json");
+    assert_eq!(std_json["v"], 3);
+    assert!(std_json.get("artificers").is_some());
+    assert!(std_json.get("spells").is_some());
+    assert!(std_json.get("wizards").is_none(), "no legacy wizards key");
+    assert!(std_json.get("wands").is_none(), "no legacy wands key");
+    let std_spells = std_json["spells"].as_array().expect("spells array");
+    assert_eq!(std_spells.len(), sim::SLOTS);
+    for (i, row) in std_spells.iter().enumerate() {
+        assert_eq!(row["slot"], (i + 1) as u64);
+        assert!(row.get("modules").is_some(), "standard keeps full row");
+        if i >= sim::STANDARD_SLOTS {
+            assert_eq!(
+                row.get("ult"),
+                Some(&serde_json::json!(true)),
+                "slot {}",
+                i + 1
+            );
+        } else {
+            assert!(
+                row.get("ult").is_none(),
+                "standard slot {} omits ult",
+                i + 1
+            );
+        }
+    }
+
+    // Brief on turn 1: not-ready spells (cd > 0) serialize as `{slot, delivery, cd}` only;
+    // ready spells serialize full rows.
+    let brief_t1: serde_json::Value =
+        serde_json::from_str(&observe(&sim, &info, seat, Detail::Brief, &[]).to_json())
+            .expect("json");
+    let brief_spells = brief_t1["spells"].as_array().expect("spells array");
+    assert_eq!(brief_spells.len(), sim::SLOTS);
+    let mut saw_elided = 0;
+    let mut saw_full = 0;
+    for row in brief_spells {
+        let obj = row.as_object().expect("spell object");
+        let cd = obj["cd"].as_u64().expect("cd");
+        if cd > 0 {
+            saw_elided += 1;
+            assert_eq!(
+                obj.len(),
+                3,
+                "not-ready brief spell must serialize only {{slot, delivery, cd}}: {obj:?}"
+            );
+            assert!(
+                obj.contains_key("slot") && obj.contains_key("delivery") && obj.contains_key("cd")
+            );
+        } else {
+            saw_full += 1;
+            assert!(obj.contains_key("modules") && obj.contains_key("ready"));
+        }
+    }
+    assert!(
+        saw_elided >= 2,
+        "turn 1 has at least 2 Ultimates on opening lockout"
+    );
+    assert!(saw_full >= 1, "at least one 0-CD spell is ready");
+
+    // Advance one round so all 7 slots (including Ultimates 6 & 7) are ready: brief emits full
+    // rows including `"ult": true` on slots 6 and 7.
+    for _ in 0..2 {
+        run_plan(
+            &mut sim,
+            &info,
+            &TurnPlan {
+                steps: vec![Step::EndTurn],
+            },
+        );
+        to_action(&mut sim);
+    }
+    let seat = sim.turn().active_seat.expect("seat");
+    let brief_t2: serde_json::Value =
+        serde_json::from_str(&observe(&sim, &info, seat, Detail::Brief, &[]).to_json())
+            .expect("json");
+    for (i, row) in brief_t2["spells"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["cd"], 0, "round 2 all slots ready");
+        assert_eq!(row["ready"], true);
+        assert!(row.get("modules").is_some());
+        if i >= sim::STANDARD_SLOTS {
+            assert_eq!(row.get("ult"), Some(&serde_json::json!(true)));
+        } else {
+            assert!(row.get("ult").is_none());
+        }
+    }
+}
+
+/// SB-2: `Detail::Brief` stays within the 800-token budget:
+/// 1. Duels stay at level 0 (byte-identical to uncompacted brief: all Artificers full, all 12
+///    events and all hazards preserved) and <= 800 tokens with all 7 spells ready.
+/// 2. Worst case (`artificer-spec.md` §6): 6 living Artificers with blocked LOS, 12 events,
+///    5 hazards, and a synthetic heavy 5+2 book (all 7 ready, up to 5 modules per slot) stays
+///    <= 800 tokens via the levels 1..=5 compaction cascade.
+#[test]
+fn brief_observation_budget_on_5_plus_2_and_worst_case() {
+    let events: Vec<String> = (1..=12)
+        .map(|k| format!("T{k} W1 cast spell 1 at 45.0° power 70%"))
+        .collect();
+
+    // 1. 5+2 duel on both shipped maps after round 1 (all 7 spells ready), 12 events:
+    //    must stay at level 0 (no compaction) and <= 800 tokens.
+    for map in ["drowned_apothecary", "gallows_bridges"] {
+        let (mut sim, info) = duel(map, 7, sim::WindPreset::Gusty);
+        for _ in 0..2 {
+            run_plan(
+                &mut sim,
+                &info,
+                &TurnPlan {
+                    steps: vec![Step::EndTurn],
+                },
+            );
+            to_action(&mut sim);
+        }
+        let seat = sim.turn().active_seat.expect("seat");
+        let obs = observe(&sim, &info, seat, Detail::Brief, &events);
+        assert!(obs.spells.iter().all(|s| s.ready), "all 7 spells ready");
+        assert_eq!(
+            obs.events.len(),
+            12,
+            "duel must stay at level 0 (all 12 events)"
+        );
+        let json: serde_json::Value = serde_json::from_str(&obs.to_json()).expect("json");
+        for a in json["artificers"].as_array().unwrap() {
+            assert!(
+                a.get("grounded").is_some(),
+                "duel must keep full artificer rows (level 0): {a}"
+            );
+        }
+        let tokens = obs.approx_tokens();
+        eprintln!(
+            "brief 5+2 duel {map} (level 0, 7 ready, 12 events, {} hazards): {tokens} tokens",
+            obs.hazards.len()
+        );
+        assert!(
+            tokens <= Detail::Brief.token_target(),
+            "{map} 5+2 duel brief: {tokens} tokens > {}",
+            Detail::Brief.token_target()
+        );
+    }
+
+    // 2. Worst case (`artificer-spec.md` §6): 6 Artificers with blocked LOS, 12 events, 5 hazards,
+    //    and a synthetic legal 5+2 book with maximal module chains (all 7 spells ready).
+    let t = tables();
+    let mod_id = |name: &str| {
+        t.modules
+            .iter()
+            .position(|m| m.id == name)
+            .unwrap_or_else(|| panic!("module {name}")) as u8
+    };
+    let mat_id = |name: &str| {
+        sim::MatId(
+            t.materials
+                .iter()
+                .position(|m| m.name == name)
+                .unwrap_or_else(|| panic!("mat {name}")) as u8,
+        )
+    };
+    let plain = |name: &str| sim::ModuleRef {
+        module: mod_id(name),
+        material: None,
+    };
+    let bound = |name: &str, mat: &str| sim::ModuleRef {
+        module: mod_id(name),
+        material: Some(mat_id(mat)),
+    };
+    // Legal under both SB-0 (BOOK_MAX_PTS = 28) and SB-1 (35): 4-module 0-CD slot + six 5-module
+    // long-named slots (28 standard pts; 12 + 11 Ultimate pts).
+    let heavy_book = sim::Spellbook {
+        name: "Heavy5Plus2".into(),
+        spells: [
+            sim::SpellRef(vec![
+                plain("canister"),
+                plain("timed_fuse"),
+                plain("bouncy"),
+                plain("spark_bolt"),
+            ]),
+            sim::SpellRef(vec![
+                plain("bouncy"),
+                plain("canister"),
+                plain("timed_fuse"),
+                plain("bouncy"),
+                plain("spark_bolt"),
+            ]),
+            sim::SpellRef(vec![
+                bound("material_trail", "Gunpowder"),
+                plain("canister"),
+                plain("timed_fuse"),
+                plain("bouncy"),
+                plain("spark_bolt"),
+            ]),
+            sim::SpellRef(vec![
+                plain("knockback_surge"),
+                plain("canister"),
+                plain("timed_fuse"),
+                plain("bouncy"),
+                plain("spark_bolt"),
+            ]),
+            sim::SpellRef(vec![
+                plain("heavy_mortar"),
+                bound("flask", "Brimstone"),
+                plain("timed_fuse"),
+                plain("bouncy"),
+                plain("spark_bolt"),
+            ]),
+        ],
+        ultimates: [
+            sim::SpellRef(vec![
+                plain("triple_cast"),
+                plain("heavy_mortar"),
+                plain("lobbed_bomb"),
+                plain("on_impact"),
+                bound("flask", "Brimstone"),
+            ]),
+            sim::SpellRef(vec![
+                bound("material_trail", "Gunpowder"),
+                plain("knockback_surge"),
+                bound("material_brush", "ToxicGas"),
+                plain("on_impact"),
+                plain("lightning_arc"),
+            ]),
+        ],
+        swift: t.default_spellbook.swift,
+    };
+    sim::validate_spellbook(&t, &heavy_book).expect("synthetic heavy 5+2 book validates");
+
+    let stone = mat_id("Stone");
+    let lava = mat_id("Lava");
+    let mut init = sim::MatchInit::duel(7, &t);
+    init.config.mode = sim::MatchMode::FreeForAll;
+    // Flat stone deck at y=220 with 6 spawns, stone LOS pillars between each pair, and 5 Lava
+    // hazard pools below.
+    for x in 16..496usize {
+        for y in 220..228usize {
+            init.level.cells[y * 512 + x] = stone;
+        }
+    }
+    init.level.spawns = (0..6u16).map(|k| (60 + k * 75, 219)).collect();
+    for k in 0..5usize {
+        let px = 97 + k * 75;
+        for y in 195..220usize {
+            for dx in 0..4usize {
+                init.level.cells[y * 512 + px + dx] = stone;
+            }
+        }
+    }
+    for k in 0..5usize {
+        let bx = 50 + k * 90;
+        let by = 244;
+        for dy in 0..4 {
+            for dx in 0..4 {
+                init.level.cells[(by + dy) * 512 + (bx + dx)] = lava;
+            }
+        }
+    }
+    let tomb = init.seats[0].tombstone;
+    init.seats = (0..sim::Sim::MAX_ARTIFICERS as u8)
+        .map(|i| sim::SeatInit {
+            team: TeamId(i),
+            artificers: 1,
+            spellbook: heavy_book.clone(),
+            tombstone: tomb,
+        })
+        .collect();
+    let mut sim = Sim::new(t, &init).expect("sim");
+    let info = MatchInfo::from_init(&init);
+    to_action(&mut sim);
+    // Advance one full round (6 turns) so all 7 spells (including Ultimates) are ready.
+    for _ in 0..usize::from(sim::Sim::MAX_ARTIFICERS) {
+        run_plan(
+            &mut sim,
+            &info,
+            &TurnPlan {
+                steps: vec![Step::EndTurn],
+            },
+        );
+        to_action(&mut sim);
+    }
+    let seat = sim.turn().active_seat.expect("seat");
+    let obs = observe(&sim, &info, seat, Detail::Brief, &events);
+    assert_eq!(obs.artificers.len(), usize::from(sim::Sim::MAX_ARTIFICERS));
+    assert_eq!(obs.spells.len(), sim::SLOTS);
+    assert!(obs.spells.iter().all(|s| s.ready));
+    // Verify blocked LOS is present on non-`you` artificers.
+    assert!(
+        obs.artificers
+            .iter()
+            .filter(|w| !w.you)
+            .all(|w| w.los.as_ref().is_some_and(|l| !l.clear)),
+        "all other artificers should have blocked LOS"
+    );
+    let tokens = obs.approx_tokens();
+    let json = obs.to_json();
+    eprintln!(
+        "brief worst case (6 artificers blocked LOS, heavy 5+2 7 ready spells, events={}, hazards={}): \
+         {tokens} tokens ({} bytes)",
+        obs.events.len(),
+        obs.hazards.len(),
+        json.len()
+    );
+    assert!(
+        tokens <= Detail::Brief.token_target(),
+        "worst-case brief: {tokens} tokens > {} (events={}, hazards={}, json={json})",
+        Detail::Brief.token_target(),
+        obs.events.len(),
+        obs.hazards.len()
+    );
+
+    // 3. Stress all cascade levels (1..=5) with 12 long event lines so levels 3..=5 also trigger,
+    //    verifying `you` + nearest other keep full rows while distant others compact to
+    //    `{id, team, pos, hp}` and the result still stays <= 800 tokens.
+    let long_events: Vec<String> = (1..=12)
+        .map(|k| {
+            format!(
+                "T{k} 8 chain explosions r6-14 between [120, 140] and [210, 180] \
+                 (explosive material set off by fire, sparks or a blast)"
+            )
+        })
+        .collect();
+    let stress = observe(&sim, &info, seat, Detail::Brief, &long_events);
+    let stress_tokens = stress.approx_tokens();
+    let stress_json: serde_json::Value =
+        serde_json::from_str(&stress.to_json()).expect("stress json");
+    let arts = stress_json["artificers"].as_array().unwrap();
+    let compact_count = arts
+        .iter()
+        .filter(|a| {
+            let o = a.as_object().unwrap();
+            o.len() == 4
+                && o.contains_key("id")
+                && o.contains_key("team")
+                && o.contains_key("pos")
+                && o.contains_key("hp")
+        })
+        .count();
+    assert!(
+        compact_count >= 3,
+        "distant artificers should compact to {{id, team, pos, hp}}: {arts:?}"
+    );
+    assert!(
+        arts.iter()
+            .any(|a| a.get("you") == Some(&serde_json::json!(true)) && a.get("walk_room").is_some()),
+        "`you` must always keep its full row"
+    );
+    eprintln!(
+        "brief cascade stress (12 long events, 6 artificers, heavy 5+2 7 ready): \
+         {stress_tokens} tokens, compact_artificers={compact_count}, events={}, hazards={}",
+        stress.events.len(),
+        stress.hazards.len()
+    );
+    assert!(
+        stress_tokens <= Detail::Brief.token_target(),
+        "stress brief exceeded 800 tokens: {stress_tokens}"
+    );
 }
