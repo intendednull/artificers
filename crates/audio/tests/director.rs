@@ -976,3 +976,112 @@ fn music_states_play_their_loops_and_stings() {
     assert_eq!(plays(&end, "sting_victory").len(), 1);
     assert_eq!(r.b.live_loops(), vec!["rain"]);
 }
+
+/// Audio-Polish: when streamed ACE Music is active, synthesized ambience beds and procedural
+/// score loops/swells/stings must all stay silent (0 Play commands, 0 live loops), while
+/// `AudioCommand::Music` state transitions and combat/UI SFX continue unchanged.
+#[test]
+fn streamed_music_suppresses_ambience_beds_and_procedural_score() {
+    let mut cfg = music_config();
+    let mut wind = cfg.patches[0].clone();
+    wind.name = "cellar_wind".into();
+    wind.bus = Bus::Ambience;
+    cfg.patches.push(wind);
+    cfg.ambience
+        .as_mut()
+        .unwrap()
+        .beds
+        .push("cellar_wind".into());
+
+    let suppressed = [
+        "rain",
+        "cellar_wind",
+        "drone_menu",
+        "match_pulse",
+        "sd_bed",
+        "chord_swell",
+        "sting_victory",
+        "sting_defeat",
+    ];
+
+    let mut r = Rig::new();
+    r.d = AudioDirector::new(&cfg, &CLASSES).unwrap();
+    r.d.set_streamed_music(true);
+    assert!(r.d.streamed_music());
+
+    // Menu + 1000 idle frames: Music(Menu) fires, no beds/drone/swells.
+    r.cue(Cue::Menu);
+    assert_eq!(r.b.music(), Some((MusicState::Menu, 0)));
+    for _ in 0..1000 {
+        r.idle();
+    }
+    // Crafting + Match + Sudden Death (with transpose) + Victory + Defeat.
+    r.cue(Cue::Crafting);
+    assert_eq!(r.b.music(), Some((MusicState::Crafting, 0)));
+    r.cue(Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+    });
+    assert_eq!(r.b.music(), Some((MusicState::Match, 0)));
+    r.tick(
+        &TickStats::default(),
+        &[
+            phase(TurnPhase::TurnIntro, 1),
+            SimEvent::Cast {
+                wizard: WizardId(0),
+                wand: 0,
+                aim: 0,
+                power: 80,
+            },
+            explosion(256),
+        ],
+    );
+    r.cue(Cue::Ui("ui_click".into()));
+    r.tick(&TickStats::default(), &[SimEvent::SuddenDeath { round: 8 }]);
+    r.tick(&TickStats::default(), &[phase(TurnPhase::TurnIntro, 10)]);
+    assert_eq!(r.b.music(), Some((MusicState::SuddenDeath, 1)));
+    r.tick(
+        &TickStats::default(),
+        &[SimEvent::MatchEnded {
+            outcome: Outcome::Win(TeamId(0)),
+        }],
+    );
+    assert_eq!(r.b.music(), Some((MusicState::Victory, 0)));
+    r.cue(Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+    });
+    r.tick(
+        &TickStats::default(),
+        &[SimEvent::MatchEnded {
+            outcome: Outcome::Draw,
+        }],
+    );
+    assert_eq!(r.b.music(), Some((MusicState::Defeat, 0)));
+
+    for patch in suppressed {
+        assert_eq!(
+            r.b.count(patch),
+            0,
+            "patch `{patch}` must never play while streamed_music is enabled"
+        );
+    }
+    assert!(r.b.live_loops().is_empty(), "{:?}", r.b.live_loops());
+    // Combat and UI SFX still work normally.
+    assert_eq!(r.b.count("cast"), 1);
+    assert_eq!(r.b.count("gunpowder"), 1);
+    assert_eq!(r.b.count("ui_click"), 1);
+    assert_eq!(r.b.count("sting_turn_intro"), 2);
+    assert_eq!(r.b.count("sudden_death"), 1);
+
+    // Fallback: turning streamed_music off restores procedural beds & current state loops.
+    r.cue(Cue::Menu);
+    r.d.set_streamed_music(false);
+    r.idle();
+    assert_eq!(r.b.live_loops(), vec!["drone_menu", "rain", "cellar_wind"]);
+
+    // Enabling streamed_music again immediately stops all running procedural beds & loops.
+    r.d.set_streamed_music(true);
+    r.flush();
+    assert!(r.b.live_loops().is_empty(), "{:?}", r.b.live_loops());
+}

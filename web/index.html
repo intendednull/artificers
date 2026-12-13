@@ -58,6 +58,33 @@
           data-wasm-opt="s"
           data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
     <link data-trunk rel="copy-dir" href="music" />
+    <script>
+      // Prefetch music/manifest.json and the first menu track in parallel with WASM download
+      // so menu music starts immediately on boot without waiting on a post-WASM fetch
+      // (Audio-Polish).
+      (function () {
+        try {
+          var manifestUrl = new URL('music/manifest.json', document.baseURI);
+          var manifestP = fetch(manifestUrl.href)
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .catch(function () { return null; });
+          var trackP = manifestP.then(function (data) {
+            var tracks = data && data.slots && data.slots.menu;
+            if (!Array.isArray(tracks) || tracks.length === 0) return null;
+            var keepers = tracks.filter(function (t) { return !!t.saved; });
+            var pool = keepers.length > 0 ? keepers : tracks;
+            var track = pool[Math.floor(Math.random() * pool.length)];
+            if (!track || !track.audio) return null;
+            var audioUrl = new URL(track.audio, manifestUrl).href;
+            return fetch(audioUrl)
+              .then(function (r) { return r.ok ? r.arrayBuffer() : null; })
+              .then(function (ab) { return ab ? { slot: 'menu', track: track, ab: ab } : null; })
+              .catch(function () { return null; });
+          }).catch(function () { return null; });
+          window.__brimstroke_music_preload = { manifest: manifestP, menuTrack: trackP };
+        } catch (_) {}
+      })();
+    </script>
     <style>
       :root {
         --sat: env(safe-area-inset-top, 0px);
