@@ -192,19 +192,21 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~21:00 local)
-- **Live on runebreak.fly.dev:** `be71225` (audio-polish branch = P0 fix + Music-1 + Audio-Polish), deployed ~20:40.
-- **main** has everything gated so far: int-content (Codec-1 + Prof-1-pure), int-music (Music-1), Q5-1 (proto/net/relay),
-  int-ir (Items-1-codec + Replay-1-core, XXH3 via `xxhash-rust`, tech §1 `224af47`), int-audio (Audio-Polish + Nat-2
-  native: native `streamed_music_active() = false`, procedural menu score on frame 1, silent mode intact). Each gate
-  green on the merged tree (`~/.cache/spellpaint-pm/gate.sh <tree> <log>`, waits for load < 12).
-- **Merge queue (lead hands over):** SB-1+SB-2 combined → SB-4 `152b267` → Docs-Align **`3d798a1`** → SB-3 **`537ffd8`**
-  (`sb3-ui-client`; keep Audio-Polish's `readout.settings.credits`; JS global may be renamed `__runebreak_*`) →
-  Mob-Joystick → Juice-1 (`juice1-client`, client only) → **Juice-2** (`juice2-sim` = noita-runes SB-5 `0f63e80` +
-  Juice-2, carries the **single SIM 13→14 bump**; do not bump SB-5 separately) → Q5-1 client wire (q5-1.md §4) → deploy
-  + release tag (sim_id changes).
-- Branches built on music1 or before SB-0 need the SimEvent renames (`wizard`/`wand` → `artificer`/`slot`).
-- **Other open items:** Nat-0 GitHub dry run failed on Linux; flaky `relay_e2e` reconnect under load; SFX rework held for
-  research `ad65cd10`. Worktrees to remove: `-music`, `-int`, `-int2`, `-codec1`, `-prof1-pure`, `-q5-1`, `-items1`,
-  `-replay1`, `-audio-polish`, then the rest as they land.
+## Resume point (2026-12-12 ~22:15 local)
+- **Live on runebreak.fly.dev:** `be71225` (audio-polish branch = P0 fix + Music-1 + Audio-Polish).
+- **main** `f9add78` (pushed): everything through int-sb = SB-1+SB-2, Docs-Align, SB-3 (Runic Artifice, 5+2 HUD /
+  Spellcraft, Keys-0), Mob-Joystick, on top of int-content, int-music, Q5-1, int-ir, int-audio. SIM 13 / PROTO 4.
+  PM fixes in int-sb: walk-suite conflict, tactical timing test min-of-5, UA-spec id test `PLANNED` list (shrink-only:
+  each UI unit deletes its entries when it registers them).
+- **Next batch `int-juice`** (`../spellpaint-int2`): Juice-2 `8af3c94` (includes SB-4 + SB-5, **SIM 14**) merges cleanly
+  but 6 agent/harness tests fail (blast radius literal 14→25, retreat ring-out, Ultimates unused in Volta vs Vial,
+  q4_3 airburst, q4_7 crater, r2 burn). Handed back to the lead: Juice-2 merges main f9add78 and fixes them. Then add
+  Juice-1 (`juice1-client`, uncommitted when last checked) → gate → push → **deploy + release tag** (sim_id changes).
+- **After that:** Q5-1 client wire (q5-1.md §4), TF-1 (`tf1-sim` on Juice-2, SIM 15), TF-2 (SIM/PROTO/OBS +1).
+  lives-spec header needs renumbering (it planned SIM 14).
+- **Other open items:** `scripts/qa-seat.mjs:91` doc example still says `card.forge.module.0`; Nat-0 GitHub dry run failed
+  on Linux; flaky `relay_e2e` reconnect under load; SFX rework held for research `ad65cd10`. Worktrees to remove:
+  `-music`, `-codec1`, `-prof1-pure`, `-q5-1`, `-items1`, `-replay1`, `-audio-polish`, `-sb1`, `-sb2`, `-sb3`,
+  `-docs-align`, `-mob-joystick`, `-noita-runes` (check each is merged first).
+- Gate: `~/.cache/spellpaint-pm/gate.sh <tree> <log>` (waits for load < 12; full ci.sh + walk A-F + --mobile).
 - Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.
