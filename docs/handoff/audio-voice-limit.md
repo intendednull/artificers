@@ -82,4 +82,33 @@ Resolves both operator P0 audio reports in one cohesive pass:
 
 ## Verification
 
-(Will be updated with exact CI, UI walk, and test metrics before committing.)
+Toolchain: `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from `flake.nix`).
+All checks executed with `RUNEBREAK_NO_AUDIO=1` and `--mute-audio` on commit `56740fe` (this doc-only commit updates the Verification section below):
+
+1. **Full CI (`scripts/ci.sh`):**
+   - `cargo fmt --all --check`, `check-deps: ok (10 crates)`, `check-wasm-bindgen: ok`
+   - `cargo clippy --workspace --all-targets -- -D warnings`, `clippy -p harness -p net --all-features`, `clippy -p net --target wasm32-unknown-unknown`
+   - All 451 headless `nextest` tests + all doctests + `net --features wss` + `harness::join_e2e`
+   - Native `client` `nextest` (including new `sim_audio_gating_silences_menus_title_backdrop_modals_and_post_match` and `AUDIO_STORAGE_KEY` checks)
+   - `trunk build` (wasm32), `scripts/p2p-proof.sh` (two-tab WebRTC lockstep match), INV-2 native vs `wasm32-wasip1` (`wasmtime`) + golden replay corpus → **`=== ci: all green`**
+
+2. **Permanent Audio Voice-Limit & Bus-Isolation CI Suite (`cargo nextest run -p audio --nocapture`):**
+   - **45/45 passed, 0 failed, 0 skipped (1.86 s):**
+     - `chain_739_explosion_storm_stays_under_voice_caps`: `max_oneshots=6` (`<= 12`), `max_sfx=8`, `peak_starts_per_sec=6` (`<= 16/s`), `gunpowder_plays=1` (739 blasts aggregated into `sustained_rumble`), `max_eff_gain=2199/2200`, fade-out `39 frames` (`0.65 s <= 1.0 s`).
+     - `long_burn_and_sizzle_crossfade_to_sustained_bed_and_fade_out`: 1 voice each for `sustained_fire` (`peak_gain=631`) and `sustained_sizzle` (`peak_gain=562`), base `fire`/`acid` loops crossfaded out, `0` `quench` one-shots after 1 s, fade-out `33 frames` (`0.55 s <= 1.0 s`).
+     - `match_end_and_screen_change_silence_all_sfx_within_one_second`: `0` active SFX voices & `0` live loops immediately on `MatchEnded` (`MusicState::Victory` preserved), `Cue::Menu`, `Cue::Crafting`, and `set_sim_active(false)`, and `0` commands emitted from background sim ticks while inactive.
+     - `offscreen_micro_reactions_culled`: far-offscreen `quench`/`impact`/`footstep`/`fire` culled completely; offscreen explosions attenuated (`355` vs `1000` solo).
+     - `sustained_flow_engages_on_liquid_churn_and_fades_out`: `sustained_flow` engages cleanly and fades out in `<= 1.0 s`.
+     - `native_synth_sfx_limiter_bounds_stacked_explosions`: 8 simultaneous full-gain `gunpowder` + `sustained_rumble` voices bounded within `[-1.0, 1.0]` with zero NaN/clipping.
+     - `five_buses_isolate_music_ambience_sfx_and_ui`: `ambience = 0` leaves `Bus::Music` level unchanged (and vice versa), verified in both `AudioDirector` and native `Synth` DSP rendering.
+
+3. **Desktop Browser Walk (`node scripts/ui-walk.mjs`, `1280×720`):**
+   - Suites A–F + Suite F (real lockstep match) + Keys-1 all **PASS**
+   - `Music-1 / Audio-Polish soundtrack`: **PASS** (`manifest=ready, bootResume=true, bootDecoded=1, decoded=20, immediateStarts=1, suppressedBeds=0, credits=565x31, slots=title:menu -> lobby:menu -> crafting:crafting -> match:match -> post_match:defeat`)
+   - **UI-2 coverage:** `393/393` registered IDs (`100%`), `288/288` actionable (`100%`)
+   - **UI-8 layout findings:** `0` | **UI-10 console errors:** `0`
+
+4. **Mobile Browser Walks (`node scripts/ui-walk.mjs --mobile tests/ui/mobile/suite_g_phone_play.json`):**
+   - **`844×390` (`CompactTouch`):** Suite G (455 steps) + Audio-Polish (`suppressedBeds=0`, `credits=497x26`) + Mobile DOM & Multi-Touch Real Checks all **PASS** — **UI-2:** `272/272` (`100%`), `174/174` actionable (`100%`), **UI-8 layout findings:** `0`, **UI-10 console errors:** `0`.
+   - **`800×360` (`CompactTouch`):** Suite G (455 steps) + Audio-Polish (`suppressedBeds=0`, `credits=497x26`) + Mobile DOM & Multi-Touch Real Checks all **PASS** — **UI-2:** `272/272` (`100%`), `174/174` actionable (`100%`), **UI-8 layout findings:** `0`, **UI-10 console errors:** `0`.
+
