@@ -210,6 +210,21 @@ pub enum UiAction {
         id: QaId,
         down: bool,
     },
+    /// Begin capturing a new keybind for `action` slot `slot` (`0` or `1`; seats-and-keys-spec §2.2).
+    Rebind {
+        action: KeyAction,
+        slot: u8,
+    },
+    /// Deliver a captured input string (`"key:KeyQ"`, `"mouse:0"`, `"key:Escape"`, …) while
+    /// capturing a keybind (seats-and-keys-spec §2.2).
+    CaptureInput(String),
+    /// Clear `action` slot `slot` (`0` or `1`; seats-and-keys-spec §2.2).
+    Unbind {
+        action: KeyAction,
+        slot: u8,
+    },
+    /// Reset all keybinds back to registry defaults (seats-and-keys-spec §2.2).
+    ResetBinds,
 
     // --- Time.
     /// Milliseconds since the last tick. The model never reads a clock.

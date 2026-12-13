@@ -157,6 +157,7 @@ pub fn pointer_and_keys(
     let cursor = pointer.mouse.pos;
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
     let meta = keys.pressed(KeyCode::SuperLeft) || keys.pressed(KeyCode::SuperRight);
     let mod_cmd = ctrl || meta;
     let under = cursor.and_then(|c| hits.at(c).map(|(r, h)| (*r, h.clone())));
@@ -457,7 +458,60 @@ pub fn pointer_and_keys(
                 *hovered = now;
             }
 
-            if pointer.mouse.left_just_pressed
+            // Right-click / auxiliary mouse buttons: capture during keybind capture, right-click
+            // unbind on a Controls bind slot, or mouse-rebound HUD actions during a match.
+            let mut left_captured = false;
+            if let Some((cap_action, cap_slot)) = c.shell.model.capturing() {
+                for btn in [
+                    MouseButton::Right,
+                    MouseButton::Middle,
+                    MouseButton::Back,
+                    MouseButton::Forward,
+                ] {
+                    if mouse.just_pressed(btn)
+                        && let Some(inp) = crate::input::mouse_to_input(btn)
+                    {
+                        c.act(UiAction::CaptureInput(inp));
+                        break;
+                    }
+                }
+                if c.shell.model.capturing().is_some() && pointer.mouse.left_just_pressed {
+                    let same_slot = matches!(
+                        &under,
+                        Some((_, Hit::Node(id)))
+                            if ui::keys::parse_bind_qa_id(id.as_str())
+                                == Some((cap_action, cap_slot))
+                    );
+                    let neutral = matches!(&under, None | Some((_, Hit::Scrim)));
+                    if same_slot || neutral {
+                        c.act(UiAction::CaptureInput("mouse:0".into()));
+                        press.hit = None;
+                        left_captured = true;
+                    }
+                }
+            } else {
+                if mouse.just_pressed(MouseButton::Right)
+                    && let Some((_, Hit::Node(id))) = &under
+                    && let Some((action, slot)) = ui::keys::parse_bind_qa_id(id.as_str())
+                {
+                    c.act(UiAction::Unbind { action, slot });
+                } else if in_match && !modal {
+                    for (btn, idx) in [
+                        (MouseButton::Middle, 1u8),
+                        (MouseButton::Back, 3u8),
+                        (MouseButton::Forward, 4u8),
+                    ] {
+                        if mouse.just_pressed(btn)
+                            && let Some(hud_id) = c.shell.model.hud_mouse(idx)
+                        {
+                            c.act(UiAction::Click(hud_id));
+                        }
+                    }
+                }
+            }
+
+            if !left_captured
+                && pointer.mouse.left_just_pressed
                 && let Some(p) = cursor
             {
                 *press = Press {
@@ -623,6 +677,46 @@ pub fn pointer_and_keys(
                 c.synced = false;
                 continue;
             }
+            if c.shell.model.capturing().is_some() {
+                let is_reserved_mod = matches!(
+                    ev.key_code,
+                    KeyCode::ControlLeft
+                        | KeyCode::ControlRight
+                        | KeyCode::AltLeft
+                        | KeyCode::AltRight
+                        | KeyCode::SuperLeft
+                        | KeyCode::SuperRight
+                );
+                let captured = if is_reserved_mod {
+                    crate::input::keycode_to_input(ev.key_code)
+                } else if ctrl || alt || meta {
+                    crate::input::keycode_to_input(ev.key_code)
+                        .map(|base| format!("key:Mod+{}", base.trim_start_matches("key:")))
+                } else {
+                    crate::input::keycode_to_input(ev.key_code)
+                };
+                if let Some(inp) = captured {
+                    c.act(UiAction::CaptureInput(inp));
+                }
+                continue;
+            }
+            if matches!(ev.key_code, KeyCode::ShiftLeft | KeyCode::ShiftRight)
+                && !ctrl
+                && !alt
+                && !meta
+                && in_match
+                && !modal
+            {
+                let shift_code = if ev.key_code == KeyCode::ShiftLeft {
+                    "ShiftLeft"
+                } else {
+                    "ShiftRight"
+                };
+                if c.shell.model.key_target(shift_code).is_some() {
+                    c.act(UiAction::Key(shift_code.to_owned()));
+                }
+                continue;
+            }
             let Some(name) = code_name(ev.key_code) else {
                 continue;
             };
@@ -644,7 +738,11 @@ pub fn pointer_and_keys(
         // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
         // Outside the match screen the world takes no input at all.
         gate.pointer_captured = !in_match || modal || (under.is_some() && !world);
-        gate.keys_captured = !in_match || modal || c.focus.is_some() || kb_bar_open;
+        gate.keys_captured = !in_match
+            || modal
+            || c.focus.is_some()
+            || kb_bar_open
+            || c.shell.model.capturing().is_some();
     });
 }
 

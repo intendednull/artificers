@@ -49,7 +49,7 @@ pub struct Setup {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
-    /// `click`, `hover`, `type`, `select`, `key`, `drag`, `canvas`, `hold`, `tick`, `reload`.
+    /// `click`, `hover`, `type`, `select`, `key`, `capture`, `unbind`, `drag`, `canvas`, `hold`, `tick`, `reload`.
     #[serde(rename = "do", default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,6 +60,9 @@ pub struct Step {
     pub option: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// `capture`: canonical input string (`"key:KeyV"`, `"mouse:0"`, `"key:Escape"`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<QaId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -570,6 +573,19 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
             }
             UiAction::Key(key)
         }
+        "capture" => {
+            let input = need(&step.input, "input")?;
+            UiAction::CaptureInput(input)
+        }
+        "unbind" => {
+            let id = need(&step.id, "id")?;
+            usable(shell, &id)?;
+            let Some((action, slot)) = crate::keys::parse_bind_qa_id(id.as_str()) else {
+                return Err(format!("{id} is not a keybind slot"));
+            };
+            cov.activated.insert(id);
+            UiAction::Unbind { action, slot }
+        }
         "drag" => {
             let from = need(&step.from, "from")?;
             let to = need(&step.to, "to")?;
@@ -994,7 +1010,9 @@ pub fn crawl_layout(seed: u64, steps: u32, layout: crate::LayoutMode) -> CrawlRe
         if let UiAction::Click(id) = &action
             && !before.nodes.get(id).is_some_and(|n| n.selected)
         {
-            let changed = after != before || shell.effects.len() != n_effects;
+            let changed = after != before
+                || shell.effects.len() != n_effects
+                || shell.model.last_rejection().is_some();
             let e = effect.entry(id.clone()).or_default();
             e.0 += 1;
             e.1 += u32::from(changed);

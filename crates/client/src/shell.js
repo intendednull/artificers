@@ -426,6 +426,14 @@ export function shell_init(globalName, layoutCb) {
     { capture: true },
   );
 
+  // Prevent browser Tab focus traversal away from the game canvas so Tab is cleanly bindable
+  // (seats-and-keys-spec §2.2), while leaving DOM overlays (`#runebreak-kb-bar`) untouched.
+  window.addEventListener('keydown', (ev) => {
+    if (ev.code === 'Tab' && !inShellOverlay(ev.target)) {
+      ev.preventDefault();
+    }
+  });
+
   // Release held touch controls and cancel slingshot when tab blurs or hides (§7.1).
   window.addEventListener('blur', () => pushEvent({ kind: 'window_blur' }));
   document.addEventListener('visibilitychange', () => {

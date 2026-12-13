@@ -224,6 +224,8 @@ pub fn structure_key(
             let _ = write!(k, "=rdy:{}", u8::from(n.value.as_deref() == Some("ready")));
         } else if id.as_str() == "btn.hud.touch.pass" {
             let _ = write!(k, "={}", n.label);
+        } else if id.as_str().starts_with("btn.controls.bind.") {
+            let _ = write!(k, "={:?}", n.value);
         }
     }
     k
@@ -4455,7 +4457,17 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     .then_with(|| layout::id_order(a.1.as_str(), b.1.as_str()))
             });
         }
-        let panel_w = layout::modal_width_for(modal.as_str(), ctx.layout, usable.x);
+        let is_controls_desktop = !compact
+            && modal.as_str() == "modal.settings"
+            && snap
+                .nodes
+                .keys()
+                .any(|k| k.as_str().starts_with("btn.controls.bind."));
+        let panel_w = if is_controls_desktop {
+            840.0
+        } else {
+            layout::modal_width_for(modal.as_str(), ctx.layout, usable.x)
+        };
         let panel_max_h = if compact {
             Val::Px((usable.y - 8.0).max(200.0))
         } else {
@@ -4470,11 +4482,19 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     flex_direction: FlexDirection::Column,
                     padding: if compact {
                         UiRect::axes(Val::Px(10.0), Val::Px(6.0))
+                    } else if is_controls_desktop {
+                        UiRect::axes(Val::Px(16.0), Val::Px(12.0))
                     } else {
                         UiRect::all(Val::Px(18.0))
                     },
                     border: UiRect::all(Val::Px(2.0)),
-                    row_gap: Val::Px(if compact { 4.0 } else { 10.0 }),
+                    row_gap: Val::Px(if compact {
+                        4.0
+                    } else if is_controls_desktop {
+                        8.0
+                    } else {
+                        10.0
+                    }),
                     ..default()
                 },
                 BackgroundColor(t.slate_bg),
@@ -4620,7 +4640,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         sec.insert(ScrollClip);
                     }
                     sec.with_children(|b| {
-                        if name == "body" {
+                        if name == "body" && is_controls_desktop {
+                            spawn_controls_body(b, ctx, snap);
+                        } else if name == "body" {
                             let paired_btns: Vec<&str> = items
                                 .iter()
                                 .flat_map(|(_, id, _)| {
@@ -4724,6 +4746,292 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 }
             });
     });
+}
+
+/// Renders the grouped Settings → Controls keybind table on Desktop (`Keys-1`,
+/// `seats-and-keys-spec.md` §2): 2-column matrix grouped by `KeyContext` (`Match`, `Camera & UI`,
+/// `Editors`), primary/secondary capture slots, inline conflict notice, and Reset to Defaults.
+fn spawn_controls_body(body: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
+    let t = ctx.theme;
+    // Top bar: concise usage hint on the left, Reset to Defaults on the right.
+    body.spawn(Node {
+        width: Val::Percent(100.0),
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(12.0),
+        flex_shrink: 0.0,
+        ..default()
+    })
+    .with_children(|bar| {
+        bar.spawn((
+            Text::new("Click a slot to rebind · Right-click to unbind · Esc cancels"),
+            t.body_font_px(11.5),
+            TextColor(t.ash),
+        ));
+        let reset_id = ui::ids::BTN_CONTROLS_RESET_DEFAULTS.id();
+        if let Some(rn) = snap.nodes.get(&reset_id) {
+            let mut btn = bar.spawn((
+                Node {
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(t.slate_panel),
+                BorderColor::all(t.brass),
+                BaseBorder::all(t.brass),
+                QaTag(reset_id.clone()),
+                LAYER_MODAL,
+            ));
+            if rn.enabled {
+                btn.insert(Hit::Node(reset_id.clone()));
+            }
+            btn.with_children(|c| {
+                c.spawn((
+                    Text::new(rn.label.clone()),
+                    t.body_font_px(12.0),
+                    TextColor(t.parchment),
+                    Bind {
+                        id: reset_id,
+                        part: Part::Label,
+                    },
+                ));
+            });
+        }
+    });
+
+    // Inline conflict / reserved-input notice (`err.controls.conflict`).
+    let err_id = ui::ids::ERR_CONTROLS_CONFLICT.id();
+    if let Some(en) = snap.nodes.get(&err_id) {
+        widget(body, ctx, &err_id, en, Some(LAYER_MODAL));
+    }
+
+    // Grouped context sections (`Match`, `Camera & UI`, `Editors`).
+    for ctx_kind in [
+        ui::KeyContext::Match,
+        ui::KeyContext::CameraUi,
+        ui::KeyContext::Editors,
+    ] {
+        let specs: Vec<&ui::keys::ActionSpec> = ui::keys::ACTION_REGISTRY
+            .iter()
+            .filter(|s| s.context == ctx_kind)
+            .collect();
+        if !specs.iter().any(|s| s.rebindable) {
+            continue;
+        }
+        body.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            margin: UiRect::top(Val::Px(2.0)),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|section| {
+            // Section header with Primary / Alt column labels over both halves.
+            section
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(14.0),
+                        padding: UiRect::bottom(Val::Px(2.0)),
+                        border: UiRect::bottom(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BorderColor::all(t.ink_border),
+                ))
+                .with_children(|hdr| {
+                    for col_idx in 0..2 {
+                        hdr.spawn(Node {
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::SpaceBetween,
+                            column_gap: Val::Px(6.0),
+                            padding: UiRect::horizontal(Val::Px(4.0)),
+                            ..default()
+                        })
+                        .with_children(|half| {
+                            half.spawn((
+                                Text::new(if col_idx == 0 {
+                                    ctx_kind.label().to_uppercase()
+                                } else {
+                                    String::new()
+                                }),
+                                t.body_font_px(11.0),
+                                TextColor(t.brass),
+                                Node {
+                                    flex_grow: 1.0,
+                                    ..default()
+                                },
+                            ));
+                            for col_label in ["PRIMARY", "ALT"] {
+                                half.spawn(Node {
+                                    width: Val::Px(92.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                })
+                                .with_children(|lbl| {
+                                    lbl.spawn((
+                                        Text::new(col_label),
+                                        t.body_font_px(10.0),
+                                        TextColor(t.ash),
+                                    ));
+                                });
+                            }
+                        });
+                    }
+                });
+
+            // 2-column action rows.
+            for pair in specs.chunks(2) {
+                section
+                    .spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(14.0),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for spec in pair {
+                            let short_label = match spec.label {
+                                "Cancel Cast / Pan Camera" => "Cancel / Pan",
+                                other => other,
+                            };
+                            row.spawn((
+                                Node {
+                                    flex_grow: 1.0,
+                                    flex_basis: Val::Px(0.0),
+                                    min_width: Val::Px(0.0),
+                                    height: Val::Px(26.0),
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    column_gap: Val::Px(6.0),
+                                    padding: UiRect::horizontal(Val::Px(4.0)),
+                                    border: UiRect::bottom(Val::Px(1.0)),
+                                    ..default()
+                                },
+                                BorderColor::all(t.ink_border.with_alpha(0.35)),
+                            ))
+                            .with_children(|cell| {
+                                cell.spawn((
+                                    Text::new(short_label),
+                                    t.body_font_px(12.0),
+                                    TextColor(if spec.rebindable { t.parchment } else { t.ash }),
+                                    Node {
+                                        flex_grow: 1.0,
+                                        flex_shrink: 1.0,
+                                        min_width: Val::Px(0.0),
+                                        ..default()
+                                    },
+                                ));
+                                if spec.rebindable {
+                                    for fam in
+                                        [ui::ids::BTN_CONTROLS_BIND_0, ui::ids::BTN_CONTROLS_BIND_1]
+                                    {
+                                        let Some(bind_id) = fam.named(spec.id) else {
+                                            continue;
+                                        };
+                                        let Some(bn) = snap.nodes.get(&bind_id) else {
+                                            continue;
+                                        };
+                                        let val = bn.value.as_deref().unwrap_or("—");
+                                        let capturing = bn.selected;
+                                        let unbound = !capturing && val == "—";
+                                        let (fill, border, fg, bw, font_px) = if capturing {
+                                            (
+                                                t.amber.with_alpha(0.22),
+                                                t.brass_bright,
+                                                t.brass_bright,
+                                                2.0,
+                                                10.5,
+                                            )
+                                        } else if unbound {
+                                            (
+                                                t.void.with_alpha(0.55),
+                                                t.ink_border.with_alpha(0.65),
+                                                t.ash.with_alpha(0.70),
+                                                1.0,
+                                                11.5,
+                                            )
+                                        } else {
+                                            (t.slate_panel, t.ink_border, t.parchment, 1.0, 11.5)
+                                        };
+                                        let mut btn = cell.spawn((
+                                            Node {
+                                                width: Val::Px(92.0),
+                                                height: Val::Px(22.0),
+                                                justify_content: JustifyContent::Center,
+                                                align_items: AlignItems::Center,
+                                                border: UiRect::all(Val::Px(bw)),
+                                                flex_shrink: 0.0,
+                                                ..default()
+                                            },
+                                            BackgroundColor(fill),
+                                            BorderColor::all(border),
+                                            BaseBorder::all(border),
+                                            QaTag(bind_id.clone()),
+                                            LAYER_MODAL,
+                                        ));
+                                        if bn.enabled {
+                                            btn.insert(Hit::Node(bind_id.clone()));
+                                        }
+                                        btn.with_children(|bc| {
+                                            bc.spawn((
+                                                Text::new(val.to_owned()),
+                                                t.body_font_px(font_px),
+                                                TextColor(fg),
+                                                Bind {
+                                                    id: bind_id,
+                                                    part: Part::Value,
+                                                },
+                                            ));
+                                        });
+                                    }
+                                } else {
+                                    cell.spawn((
+                                        Node {
+                                            width: Val::Px(190.0),
+                                            height: Val::Px(22.0),
+                                            justify_content: JustifyContent::Center,
+                                            align_items: AlignItems::Center,
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            flex_shrink: 0.0,
+                                            ..default()
+                                        },
+                                        BackgroundColor(t.void.with_alpha(0.35)),
+                                        BorderColor::all(t.ink_border.with_alpha(0.45)),
+                                    ))
+                                    .with_children(|locked| {
+                                        locked.spawn((
+                                            Text::new("Esc · Reserved"),
+                                            t.body_font_px(11.0),
+                                            TextColor(t.ash),
+                                        ));
+                                    });
+                                }
+                            });
+                        }
+                        if pair.len() == 1 {
+                            row.spawn(Node {
+                                flex_grow: 1.0,
+                                flex_basis: Val::Px(0.0),
+                                ..default()
+                            });
+                        }
+                    });
+            }
+        });
+    }
 }
 
 fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: Option<&UiNode>) {

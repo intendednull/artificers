@@ -190,6 +190,44 @@ pub fn save_touch_controls(mode: ui::TouchControlMode) {
     }
 }
 
+/// Device-local `localStorage` key for user keybind overrides (seats-and-keys-spec §2.1).
+/// Never synced in profiles or wire protocol.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub const KEYS_STORAGE_KEY: &str = ui::keys::STORAGE_KEY;
+
+/// Loads device-local keybind overrides JSON from `localStorage` (`runebreak.keys.v1`).
+/// Enforces the 8 KiB cap and never fails.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn load_keybinds_json() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let storage = web_sys::window()?.local_storage().ok()??;
+        let raw = storage.get_item(KEYS_STORAGE_KEY).ok()??;
+        (raw.len() <= ui::keys::MAX_STORAGE_BYTES).then_some(raw)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+/// Saves device-local keybind overrides JSON to `localStorage` (`runebreak.keys.v1`, <= 8 KiB).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn save_keybinds_json(raw: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if raw.len() <= ui::keys::MAX_STORAGE_BYTES
+            && let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+        {
+            let _ = storage.set_item(KEYS_STORAGE_KEY, raw);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = raw;
+    }
+}
+
 /// Invokes Web Share (`navigator.share`) for a relay room link, falling back to writing the full
 /// `{origin}/?room={code}` URL to the browser clipboard.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -617,5 +655,19 @@ mod tests {
             Some(ui::TouchControlMode::Buttons)
         );
         assert_eq!(parse_touch_controls("invalid"), None);
+    }
+
+    #[test]
+    fn keybinds_storage_key_matches_spec() {
+        assert_eq!(KEYS_STORAGE_KEY, "runebreak.keys.v1");
+        let mut binds = ui::KeyBinds::defaults();
+        binds
+            .rebind(ui::KeyAction::Swift, 0, "key:KeyV".into())
+            .unwrap();
+        let json = binds.to_json_overrides();
+        assert!(json.len() <= ui::keys::MAX_STORAGE_BYTES);
+        let (reloaded, notices) = ui::KeyBinds::from_json_overrides(&json);
+        assert!(notices.is_empty());
+        assert_eq!(reloaded, binds);
     }
 }

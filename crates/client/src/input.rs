@@ -33,8 +33,13 @@ use crate::camera::CameraRig;
 use crate::game::{Actors, cell_to_world};
 use crate::pointer::Pointer;
 
-/// Maps a DOM `KeyboardEvent.code` string from [`KeyBinds`] to a Bevy [`KeyCode`].
+/// Maps a canonical binding string (`"key:KeyQ"`) or bare DOM `KeyboardEvent.code` (`"KeyQ"`)
+/// from [`KeyBinds`] to a Bevy [`KeyCode`].
 pub fn input_code_to_keycode(code: &str) -> Option<KeyCode> {
+    if code.starts_with("mouse:") || code.starts_with("pad:") || code.starts_with("axis:") {
+        return None;
+    }
+    let code = code.strip_prefix("key:").unwrap_or(code);
     Some(match code {
         "KeyA" => KeyCode::KeyA,
         "KeyB" => KeyCode::KeyB,
@@ -72,6 +77,22 @@ pub fn input_code_to_keycode(code: &str) -> Option<KeyCode> {
         "Digit7" => KeyCode::Digit7,
         "Digit8" => KeyCode::Digit8,
         "Digit9" => KeyCode::Digit9,
+        "Numpad0" => KeyCode::Numpad0,
+        "Numpad1" => KeyCode::Numpad1,
+        "Numpad2" => KeyCode::Numpad2,
+        "Numpad3" => KeyCode::Numpad3,
+        "Numpad4" => KeyCode::Numpad4,
+        "Numpad5" => KeyCode::Numpad5,
+        "Numpad6" => KeyCode::Numpad6,
+        "Numpad7" => KeyCode::Numpad7,
+        "Numpad8" => KeyCode::Numpad8,
+        "Numpad9" => KeyCode::Numpad9,
+        "NumpadAdd" => KeyCode::NumpadAdd,
+        "NumpadSubtract" => KeyCode::NumpadSubtract,
+        "NumpadMultiply" => KeyCode::NumpadMultiply,
+        "NumpadDivide" => KeyCode::NumpadDivide,
+        "NumpadDecimal" => KeyCode::NumpadDecimal,
+        "NumpadEnter" => KeyCode::NumpadEnter,
         "ArrowLeft" => KeyCode::ArrowLeft,
         "ArrowRight" => KeyCode::ArrowRight,
         "ArrowUp" => KeyCode::ArrowUp,
@@ -81,6 +102,12 @@ pub fn input_code_to_keycode(code: &str) -> Option<KeyCode> {
         "Tab" => KeyCode::Tab,
         "Escape" => KeyCode::Escape,
         "Backspace" => KeyCode::Backspace,
+        "Delete" => KeyCode::Delete,
+        "Insert" => KeyCode::Insert,
+        "Home" => KeyCode::Home,
+        "End" => KeyCode::End,
+        "PageUp" => KeyCode::PageUp,
+        "PageDown" => KeyCode::PageDown,
         "Minus" => KeyCode::Minus,
         "Equal" => KeyCode::Equal,
         "BracketLeft" => KeyCode::BracketLeft,
@@ -91,13 +118,17 @@ pub fn input_code_to_keycode(code: &str) -> Option<KeyCode> {
         "Period" => KeyCode::Period,
         "Slash" => KeyCode::Slash,
         "Backslash" => KeyCode::Backslash,
+        "IntlBackslash" => KeyCode::IntlBackslash,
         "Backquote" => KeyCode::Backquote,
         "ShiftLeft" => KeyCode::ShiftLeft,
         "ShiftRight" => KeyCode::ShiftRight,
+        "CapsLock" => KeyCode::CapsLock,
         "ControlLeft" => KeyCode::ControlLeft,
         "ControlRight" => KeyCode::ControlRight,
         "AltLeft" => KeyCode::AltLeft,
         "AltRight" => KeyCode::AltRight,
+        "MetaLeft" | "SuperLeft" => KeyCode::SuperLeft,
+        "MetaRight" | "SuperRight" => KeyCode::SuperRight,
         "F1" => KeyCode::F1,
         "F2" => KeyCode::F2,
         "F3" => KeyCode::F3,
@@ -114,16 +145,40 @@ pub fn input_code_to_keycode(code: &str) -> Option<KeyCode> {
     })
 }
 
-/// Maps a canonical mouse input code (`"MouseLeft"`..`"Mouse5"`) to a Bevy [`MouseButton`].
+/// Maps a Bevy [`KeyCode`] to its canonical `KeyBinds` input string (`"key:KeyQ"`,
+/// `"key:ShiftLeft"`, `"key:Escape"`, `"key:MetaLeft"`, …) for rebind capture.
+pub fn keycode_to_input(k: KeyCode) -> Option<String> {
+    let code = match k {
+        KeyCode::SuperLeft => "MetaLeft".to_owned(),
+        KeyCode::SuperRight => "MetaRight".to_owned(),
+        other => format!("{other:?}"),
+    };
+    ui::keys::is_known_key_code(&code).then(|| format!("key:{code}"))
+}
+
+/// Maps a canonical mouse binding string (`"mouse:0"`..`"mouse:4"`) to a Bevy [`MouseButton`].
 pub fn input_code_to_mouse(code: &str) -> Option<MouseButton> {
     Some(match code {
-        "MouseLeft" => MouseButton::Left,
-        "MouseRight" => MouseButton::Right,
-        "MouseMiddle" => MouseButton::Middle,
-        "Mouse4" => MouseButton::Back,
-        "Mouse5" => MouseButton::Forward,
+        "mouse:0" | "MouseLeft" => MouseButton::Left,
+        "mouse:1" | "MouseMiddle" => MouseButton::Middle,
+        "mouse:2" | "MouseRight" => MouseButton::Right,
+        "mouse:3" | "Mouse4" => MouseButton::Back,
+        "mouse:4" | "Mouse5" => MouseButton::Forward,
         _ => return None,
     })
+}
+
+/// Maps a Bevy [`MouseButton`] to its canonical `KeyBinds` input string (`"mouse:0"`..`"mouse:4"`).
+pub fn mouse_to_input(btn: MouseButton) -> Option<String> {
+    let idx = match btn {
+        MouseButton::Left => "0",
+        MouseButton::Middle => "1",
+        MouseButton::Right => "2",
+        MouseButton::Back => "3",
+        MouseButton::Forward => "4",
+        MouseButton::Other(_) => return None,
+    };
+    Some(format!("mouse:{idx}"))
 }
 
 /// Zero-allocation borrow of the active [`KeyBinds`] table (from the UI model when present, else
@@ -357,8 +412,36 @@ fn read_input(
                 }
             }
 
-            let start = !gate.pointer_captured && pointer.mouse.left_just_pressed;
-            if start {
+            let (cast_start, cast_held) = with_keybinds(ui_present, |binds| {
+                let mut just = false;
+                let mut held = false;
+                for code in binds.slots(KeyAction::Cast).into_iter().flatten() {
+                    if code == "mouse:0" {
+                        if !gate.pointer_captured && pointer.mouse.left_just_pressed {
+                            just = true;
+                        }
+                        if pointer.mouse.left_pressed && !pointer.mouse.left_just_released {
+                            held = true;
+                        }
+                    } else if let Some(mb) = input_code_to_mouse(code) {
+                        if !gate.pointer_captured && mouse.just_pressed(mb) {
+                            just = true;
+                        }
+                        if mouse.pressed(mb) && !mouse.just_released(mb) {
+                            held = true;
+                        }
+                    } else if let Some(kc) = input_code_to_keycode(code) {
+                        if !gate.keys_captured && keys.just_pressed(kc) {
+                            just = true;
+                        }
+                        if keys.pressed(kc) && !keys.just_released(kc) {
+                            held = true;
+                        }
+                    }
+                }
+                (just, held)
+            });
+            if cast_start {
                 input.charging = Some(0.0);
             }
             if cancel_pressed && input.charging.is_some() {
@@ -367,7 +450,7 @@ fn read_input(
             } else if let Some(s) = input.charging.as_mut() {
                 *s += time.delta_secs();
                 b |= buttons::CHARGE;
-                if pointer.mouse.left_just_released || !pointer.mouse.left_pressed {
+                if !cast_held {
                     let power = ((*s / FULL_CHARGE_SECS).min(1.0) * 100.0).round().max(1.0) as u8;
                     input.pending = Some(Act::Cast {
                         slot: input.wand,
@@ -551,5 +634,51 @@ mod tests {
             "diagonal up-right must engage hover jetpack (hover={})",
             end.hover
         );
+    }
+
+    #[test]
+    fn keybinds_translate_prefixed_key_and_mouse_codes() {
+        let mut binds = KeyBinds::defaults();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let mut mouse = ButtonInput::<MouseButton>::default();
+
+        // Default MoveLeft ("key:KeyA") and CancelOrPan ("mouse:2").
+        keys.press(KeyCode::KeyA);
+        mouse.press(MouseButton::Right);
+        assert!(action_pressed(&binds, KeyAction::MoveLeft, &keys, &mouse));
+        assert!(action_just_pressed(
+            &binds,
+            KeyAction::MoveLeft,
+            &keys,
+            &mouse
+        ));
+        assert!(action_pressed(
+            &binds,
+            KeyAction::CancelOrPan,
+            &keys,
+            &mouse
+        ));
+
+        // Rebind Swift to ShiftLeft and verify live translation.
+        binds
+            .rebind(KeyAction::Swift, 0, "key:ShiftLeft".into())
+            .unwrap();
+        keys.press(KeyCode::ShiftLeft);
+        assert!(action_just_pressed(&binds, KeyAction::Swift, &keys, &mouse));
+        assert_eq!(
+            keycode_to_input(KeyCode::ShiftLeft).as_deref(),
+            Some("key:ShiftLeft")
+        );
+        assert_eq!(
+            keycode_to_input(KeyCode::SuperLeft).as_deref(),
+            Some("key:MetaLeft")
+        );
+        assert_eq!(
+            mouse_to_input(MouseButton::Right).as_deref(),
+            Some("mouse:2")
+        );
+        assert_eq!(input_code_to_mouse("mouse:0"), Some(MouseButton::Left));
+        assert_eq!(input_code_to_keycode("key:Tab"), Some(KeyCode::Tab));
+        assert_eq!(input_code_to_keycode("mouse:0"), None);
     }
 }

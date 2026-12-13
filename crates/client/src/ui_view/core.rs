@@ -45,10 +45,13 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
     };
     s.boot();
     #[cfg(target_arch = "wasm32")]
-    if mode == Mode::Real
-        && let Some(tc) = crate::shell::load_touch_controls()
-    {
-        s.model.set_touch_controls(tc);
+    if mode == Mode::Real {
+        if let Some(tc) = crate::shell::load_touch_controls() {
+            s.model.set_touch_controls(tc);
+        }
+        if let Some(raw) = crate::shell::load_keybinds_json() {
+            s.model.load_keybinds_json(&raw);
+        }
     }
     s
 }
@@ -177,6 +180,18 @@ impl Core {
             UiAction::Hold { id, down: true } => usable(id).then(|| id.clone()),
             UiAction::Canvas { id, .. } => usable(id).then(|| id.clone()),
             UiAction::Drag { from, .. } => usable(from).then(|| from.clone()),
+            UiAction::Unbind { action, slot } => {
+                let fam = if *slot == 0 {
+                    ui::ids::BTN_CONTROLS_BIND_0
+                } else {
+                    ui::ids::BTN_CONTROLS_BIND_1
+                };
+                fam.named(action.id()).filter(|id| usable(id))
+            }
+            UiAction::ResetBinds => {
+                let id = ui::ids::BTN_CONTROLS_RESET_DEFAULTS.id();
+                usable(&id).then_some(id)
+            }
             UiAction::Key(k) => self.shell.model.key_target(k).filter(|id| usable(id)),
             _ => None,
         };
@@ -229,6 +244,13 @@ impl Core {
                             && let Some(mode) = crate::shell::parse_touch_controls(raw)
                         {
                             crate::shell::save_touch_controls(mode);
+                        }
+                    }
+                    ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes })
+                        if self.mode == Mode::Real && key == ui::model::keys::KEYBINDS =>
+                    {
+                        if let Ok(raw) = std::str::from_utf8(bytes) {
+                            crate::shell::save_keybinds_json(raw);
                         }
                     }
                     _ => {}
@@ -448,6 +470,11 @@ impl Core {
                 "buttons": j.buttons,
             })
         });
+        let capturing = self
+            .shell
+            .model
+            .capturing()
+            .map(|(act, slot)| json!({ "action": act.id(), "slot": slot }));
         json!({
             "frame": self.frame,
             "synced": self.synced,
@@ -455,6 +482,7 @@ impl Core {
             "manual_clock": self.manual_clock,
             "layout": self.shell.model.layout(),
             "touch_controls": self.shell.model.touch_controls(),
+            "capturing": capturing,
             "joystick": joystick,
             "safe_area": self.safe_area.to_json(),
             "held": self.shell.held(),

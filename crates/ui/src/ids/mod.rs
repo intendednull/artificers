@@ -278,6 +278,10 @@ mod tests {
             "btn.craft.strip_apex",
             "err.craft.ultimate_only",
             "err.import.old_spellbook",
+            "btn.controls.bind.match.swift.0",
+            "btn.controls.bind.match.slot.6.1",
+            "btn.controls.reset_defaults",
+            "err.controls.conflict",
         ] {
             assert!(QaId::parse(ok).is_some(), "{ok}");
         }
@@ -291,6 +295,8 @@ mod tests {
             "hud.artificer.x.hp",
             "card.craft.rune.",
             "card.craft.rune.Bad",
+            "btn.controls.bind.ui.pause.0",
+            "btn.controls.bind.match.swift.2",
         ] {
             assert!(QaId::parse(bad).is_none(), "{bad}");
         }
@@ -336,6 +342,10 @@ mod tests {
             "tab.wardrobe.slot.focus",
             "list.wardrobe.preset.lamplighter",
             "palette.wardrobe.color.0",
+            "btn.controls.bind.match.swift.0",
+            "btn.controls.bind.match.swift.1",
+            "btn.controls.reset_defaults",
+            "err.controls.conflict",
         ] {
             let qa = QaId::parse(id).expect(id);
             assert_eq!(qa.scope(), Scope::Desktop, "{id}");
@@ -423,10 +433,6 @@ mod tests {
             "select.lobby.play_style",
             "btn.hud.plan.lock",
             "btn.hud.plan.reset",
-            // Keys-1 (rebinding)
-            "btn.controls.bind.<action>.<0|1>",
-            "btn.controls.reset_defaults",
-            "err.controls.conflict",
             // Native client (Nat-3/Nat-4)
             "badge.lobby.native_online_note",
             "btn.mismatch.open_releases",
@@ -471,12 +477,18 @@ mod tests {
                 continue;
             }
             let ok = if let Some(at) = tok.find(".<") {
-                // Family pattern: `prefix.<slot>` or `prefix.<slot>.suffix`.
+                // Family pattern: `prefix.<slot>`, `prefix.<slot>.suffix`, or `prefix.<slot>.<a|b>`.
                 let prefix = &tok[..at];
                 let suffix = tok[at..].split_once(">.").map_or("", |(_, s)| s);
-                FAMILIES
-                    .iter()
-                    .any(|f| f.prefix == prefix && f.suffix == suffix)
+                if let Some(variants) = suffix.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+                    variants
+                        .split('|')
+                        .all(|v| FAMILIES.iter().any(|f| f.prefix == prefix && f.suffix == v))
+                } else {
+                    FAMILIES
+                        .iter()
+                        .any(|f| f.prefix == prefix && f.suffix == suffix)
+                }
             } else if let Some((left, _)) = tok.split_once("..") {
                 // Range shorthand: `btn.hud.spell.0..6`.
                 let prefix = left.rsplit_once('.').map_or("", |(p, _)| p);
