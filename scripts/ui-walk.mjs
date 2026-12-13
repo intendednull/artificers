@@ -1064,6 +1064,8 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     // a trigger with no delivery: lead with a standard delivery (real drag) so Save is accepted.
     if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
       await mouseClick(center((await node('filter.craft.category.delivery')).bounds));
+      // The filtered card grid is rebuilt and laid out on a later frame.
+      await waitLive((s) => s.nodes['card.craft.rune.spark_bolt']?.bounds, 'spark_bolt card drawn', 8000);
       await runStep({ do: 'drag', from: 'card.craft.rune.spark_bolt', to: 'slot.craft.rune.0' });
       if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
         throw new Error('demoted Ultimate still has no delivery after adding spark_bolt');
