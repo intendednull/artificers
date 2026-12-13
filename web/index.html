@@ -7,6 +7,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#121114" />
     <title>Runebreak</title>
+    <link rel="icon" type="image/x-icon" href="favicon.ico" sizes="any" />
+    <link data-trunk rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link data-trunk rel="copy-file" href="favicon.ico" />
     <script>
       // Early console capture for `?debug=gpu` so WebGL2/wgpu/shader errors from page start are kept.
       (function () {
@@ -73,12 +76,33 @@
             if (!Array.isArray(tracks) || tracks.length === 0) return null;
             var keepers = tracks.filter(function (t) { return !!t.saved; });
             var pool = keepers.length > 0 ? keepers : tracks;
-            var track = pool[Math.floor(Math.random() * pool.length)];
+            // Cached-first / deterministic boot pick so warm reloads hit the immutable HTTP cache
+            // instead of fetching a different 2+ MiB .m4a on every reload (QA-Perf-Wasm P1-3).
+            var BOOT_KEY = 'runebreak.boot_menu_track.v1';
+            var track = null;
+            try {
+              var cachedId =
+                (window.sessionStorage && window.sessionStorage.getItem(BOOT_KEY)) ||
+                (window.localStorage && window.localStorage.getItem(BOOT_KEY));
+              if (cachedId) {
+                for (var i = 0; i < tracks.length; i++) {
+                  if (tracks[i] && tracks[i].clip_id === cachedId) {
+                    track = tracks[i];
+                    break;
+                  }
+                }
+              }
+            } catch (_) {}
+            if (!track) track = pool[0];
             if (!track || !track.audio) return null;
+            try {
+              if (window.sessionStorage) window.sessionStorage.setItem(BOOT_KEY, track.clip_id);
+              if (window.localStorage) window.localStorage.setItem(BOOT_KEY, track.clip_id);
+            } catch (_) {}
             var audioUrl = new URL(track.audio, manifestUrl).href;
             return fetch(audioUrl)
               .then(function (r) { return r.ok ? r.arrayBuffer() : null; })
-              .then(function (ab) { return ab ? { slot: 'menu', track: track, ab: ab } : null; })
+              .then(function (ab) { return ab ? { slot: 'menu', track: track, url: audioUrl, ab: ab } : null; })
               .catch(function () { return null; });
           }).catch(function () { return null; });
           window.__brimstroke_music_preload = { manifest: manifestP, menuTrack: trackP };

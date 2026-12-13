@@ -90,13 +90,18 @@ wasm=$(basename "$(ls "$stage"/dist/*.wasm | head -1)")
 w=$(head_of -H 'Accept-Encoding: gzip, br' "$base/$wasm")
 check "GET /$wasm content-type" application/wasm "$(hdr content-type <<<"$w")"
 check "GET /$wasm content-encoding" br "$(hdr content-encoding <<<"$w")"
-echo "smoke: GET /$wasm cache-control: $(hdr cache-control <<<"$w")"
+check "GET /$wasm cache-control" "public, max-age=31536000, immutable" "$(hdr cache-control <<<"$w")"
 check "GET /$wasm bytes (br)" "$(stat -c %s "$stage/dist/$wasm.br")" \
   "$(curl -s -H 'Accept-Encoding: br' "$base/$wasm" | wc -c)"
 check "GET /$wasm bytes (identity)" "$(stat -c %s "$stage/dist/$wasm")" \
   "$(curl -s "$base/$wasm" | wc -c)"
 js=$(basename "$(ls "$stage"/dist/*.js | head -1)")
-echo "smoke: GET /$js content-type: $(head_of "$base/$js" | hdr content-type)"
+j=$(head_of "$base/$js")
+check "GET /$js content-type" "text/javascript; charset=utf-8" "$(hdr content-type <<<"$j")"
+check "GET /$js cache-control" "public, max-age=31536000, immutable" "$(hdr cache-control <<<"$j")"
+fav=$(head_of "$base/favicon.ico")
+check "GET /favicon.ico status" 200 "$(head -1 <<<"$fav" | cut -d' ' -f2)"
+check "GET /favicon.ico content-type" "image/x-icon" "$(hdr content-type <<<"$fav")"
 if [[ -f "$stage/dist/music/manifest.json" ]]; then
   mm=$(head_of -H 'Accept-Encoding: br' "$base/music/manifest.json")
   check "GET /music/manifest.json status" 200 "$(head -1 <<<"$mm" | cut -d' ' -f2)"
@@ -106,7 +111,7 @@ if [[ -f "$stage/dist/music/manifest.json" ]]; then
   mt=$(head_of "$base/music/$track")
   check "GET /music/$track status" 200 "$(head -1 <<<"$mt" | cut -d' ' -f2)"
   check "GET /music/$track content-type" "audio/mp4" "$(hdr content-type <<<"$mt")"
-  check "GET /music/$track cache-control" "public, max-age=86400" "$(hdr cache-control <<<"$mt")"
+  check "GET /music/$track cache-control" "public, max-age=31536000, immutable" "$(hdr cache-control <<<"$mt")"
 fi
 
 echo "smoke: two WsNative clients (FakeSim) play a match through the container"

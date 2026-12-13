@@ -86,6 +86,8 @@ const mime = {
   '.css': 'text/css',
   '.json': 'application/json',
   '.m4a': 'audio/mp4',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
 };
 const server = createServer(async (req, res) => {
   const path = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -669,6 +671,10 @@ const musicObs = {
   lobbyTrack: null,
   manifest: null,
   decoded: 0,
+  cacheSize: 0,
+  cacheMax: 0,
+  cacheHits: 0,
+  audioErrors: 0,
   track: null,
   fallback: null,
   bootResumeAttempted: false,
@@ -720,6 +726,10 @@ async function sampleAudio(snap, isReal) {
   const a = JSON.parse(raw);
   musicObs.manifest = a.musicManifest ?? musicObs.manifest;
   musicObs.decoded = Math.max(musicObs.decoded, a.musicDecoded ?? 0);
+  musicObs.cacheSize = a.musicCacheSize ?? musicObs.cacheSize;
+  musicObs.cacheMax = a.musicCacheMax ?? musicObs.cacheMax;
+  musicObs.cacheHits = Math.max(musicObs.cacheHits, a.musicCacheHits ?? 0);
+  musicObs.audioErrors = Math.max(musicObs.audioErrors, a.errors ?? 0);
   musicObs.immediateStarts = Math.max(musicObs.immediateStarts, a.immediateStarts ?? 0);
   if (a.musicTrack) musicObs.track = a.musicTrack;
   musicObs.fallback = a.musicFallback ?? musicObs.fallback;
@@ -823,6 +833,20 @@ if (checkAudioPolish) {
     if (musicObs.postMatch !== 'victory' && musicObs.postMatch !== 'defeat') {
       errs.push(`post_match slot=${musicObs.postMatch} (want victory or defeat)`);
     }
+    if (musicObs.cacheMax > 0 && musicObs.cacheSize > musicObs.cacheMax) {
+      errs.push(`musicCacheSize=${musicObs.cacheSize} exceeded cap ${musicObs.cacheMax}`);
+    }
+    if (files.some((f) => /suite_[bcde]_/.test(basename(f))) && musicObs.cacheHits < 1) {
+      errs.push(`musicCacheHits=${musicObs.cacheHits} (want >=1 LRU cache hit across Menu<->Crafting<->Match transitions)`);
+    }
+    if (musicObs.audioErrors > 0) {
+      errs.push(`audioErrors=${musicObs.audioErrors} (want 0)`);
+    }
+    const favUrl = new URL('favicon.ico', pageUrl).href;
+    const favRes = await fetch(favUrl).catch(() => null);
+    if (!favRes || favRes.status !== 200) {
+      errs.push(`GET /favicon.ico returned ${favRes ? favRes.status : 'network error'} (want 200)`);
+    }
   }
   if (errs.length > 0) {
     failed++;
@@ -830,7 +854,7 @@ if (checkAudioPolish) {
   } else {
     console.log(
       `pass Music-1 / Audio-Polish soundtrack (manifest=${musicObs.manifest}, bootResume=${musicObs.bootResumeAttempted}, ` +
-      `bootDecoded=${musicObs.bootDecoded}, decoded=${musicObs.decoded}, immediateStarts=${musicObs.immediateStarts}, ` +
+      `bootDecoded=${musicObs.bootDecoded}, decoded=${musicObs.decoded}, cache=${musicObs.cacheSize}/${musicObs.cacheMax} hits=${musicObs.cacheHits}, immediateStarts=${musicObs.immediateStarts}, ` +
       `suppressedBeds=0, credits=${musicObs.creditsRendered ? `${musicObs.creditsBounds.w}x${musicObs.creditsBounds.h}` : 'n/a'}, ` +
       `slots=title:${musicObs.title} -> lobby:${musicObs.lobby}` +
       `${musicObs.crafting ? ` -> crafting:${musicObs.crafting}` : ''}` +
