@@ -4,13 +4,25 @@ PM-maintained. Newest state at the top of each section.
 
 ## Now (2026-12-10)
 
+- **Operator on phone (2026-12-12): "I like how snappy the game UI feels, good work."** Keep UI snappiness a quality
+  bar as Wave 2 adds UI (input-to-response latency, no heavy work on the UI frame).
+- **Now (2026-12-12 evening):** P0 fixed and live (`sprite_fix.rs`; no upstream Bevy issue, operator ruling).
+  **SB-0 landed 31456af** (SIM 13 / PROTO 4; not deployed alone: placeholder books until SB-1). **PM drives:** Music-1 `dc67dead`, Nat-2 `6e4c6d55`, every merge
+  and deploy. **Lead drives the Neon fan-out** and hands finished branches to the PM: SB-1 `64e87ad6`, SB-2
+  `544bf0a3`, SB-3 `25138866`, Codec-1 `ff2a82f1` (done, `ff10d2b`), Prof-1-pure `51dfd5ff`, QA5 `eaf0012c`
+  (docs only). **Merge order:** Music-1 and QA5 any time; after SB-0 lands: Nat-2, SB-1, SB-2, Codec-1 (its
+  `ui::docs` switch rides PROTO 4 if merged before v4 ships, else 4 → 5), SB-3, Prof-1-pure.
 - **Locked execution sequence (operator + lead, 2026-12-12; supersedes the order below where they differ):**
   1. **Now:** ~~Q4F~~ + ~~Mob-1~~ **merged 9f16044 (SIM_VERSION 12)**, gated on a remote fdx host (CI, walk A–F
      337/337, relay, e2e with reload, real-clipboard P2P all green); **Mob-3 merged 173f878** (gated on the merged
      tree: incl. 60 s away + context-loss rejoin e2e); **Mob-2 merged 1a77c67** (integrated with Mob-1/Mob-3 by
      Mob-2b `8a9a021a` after the 04:05 reboot; local gate: CI, A–F 337/337, `--mobile` 844×390 + 800×360 with real
      portrait gate / keyboard bar / hold / slingshot / pinch, relay, e2e, P2P all green). **Mobile Landscape is on
-     main.** → first runebreak.fly.dev deploy and verification (in progress) (retire `brimstroke`, no redirector) → QA-Driver.
+     main.** → **runebreak.fly.dev live and verified** (a753451/1f9a83e; brimstroke retirement handed to the Concierge)
+     → **Running (lead GO, 2026-12-12 05:17, all Gemini Neon, local):** SB-0 `c4feea84` (`../spellpaint-sb0`),
+     QA-Driver `958366e2-3864-4e40-9779-5a5ca93cf5ef` (`../spellpaint-qadriver`), Nat-0 `6ca5ed16-2595-4ff6-9f66-3728391f1db4`
+     (`../spellpaint-nat0`; the PM pushes and triggers its workflow), Nat-2 `6e4c6d55-c56a-4c82-b314-f2710714a287`
+     (`../spellpaint-nat2`; speaker safety first, deps as a contract commit). SB-1..3 + Codec-1 after SB-0 merges. (retire `brimstroke`, no redirector) → QA-Driver.
   2. **SB-0 hold released (lead, 2026-12-12).** Crafted items (5 paintable jewelry/armor items with socketed runes,
      anvil + hammer animation, rune-driven item VFX) land as an additive **Items-1** unit (`ItemLooks`, Ultimates
      swap into a Legendary slot): no change to SB-0 or Prof-1. Spec → `docs/handoff/items-spec.md` (Fable).
@@ -353,6 +365,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   pass on the prototype (Neon's recommendation, accepted by PM).
 
 ## Backlog
+
+- **Flaky under load:** `client` `relay_e2e::two_clients_play_a_relay_match_with_a_reconnect` once ended at
+  `Some("Syncing...")` during a loaded CI run (Nat-2, 2026-12-12); an immediate re-run passed. Widen its timeout or
+  wait on a condition instead of a fixed budget.
 
 - **Community music packs (operator, 2026-12-12; later):** players make, share and use music packs that replace or
   add tracks for `menu`, `match`, `sudden_death` and the stings (`victory`/`defeat`), shared like builds and maps and

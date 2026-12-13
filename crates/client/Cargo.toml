@@ -22,8 +22,9 @@ audio.workspace = true
 # JSON for the `window.__brimstroke_ui` bridge (tech §5.6, §10.2).
 serde_json.workspace = true
 # Minimal 2D set (tech §6): app, 2D sprites, bevy_ui + text + picking, PNG, WebGL2, a native
-# window for dev. No Bevy audio: the shipped backend is WebAudio via web-sys and the native client
-# stays silent (tech §11.2). No 3D, gltf, gamepad, scenes.
+# window for dev. WebAudio is handled via web-sys on wasm32; native audio (`bevy_audio` +
+# `vorbis`) is enabled under the native-only target table below so the wasm build does not grow.
+# No 3D, gltf, gamepad, scenes.
 bevy = { workspace = true, features = [
     "std",
     "default_app",
@@ -38,6 +39,10 @@ bevy = { workspace = true, features = [
     "x11",
     "wayland",
 ] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Native audio output (rodio on cpal) + OGG Vorbis (lewton) for native builds only (native-spec §3.2, §3.3).
+bevy = { workspace = true, features = ["bevy_audio", "vorbis"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Pinned with `=` to match the wasm-bindgen-cli attribute in flake.nix (scripts/check-wasm-bindgen.sh).

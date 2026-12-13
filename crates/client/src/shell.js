@@ -157,7 +157,11 @@ function closeKbBar(emitBlur) {
 
 function inShellOverlay(node) {
   if (!node || typeof node.closest !== 'function') return false;
-  return !!(node.closest('#brimstroke-kb-bar') || node.closest('#brimstroke-portrait-gate'));
+  return !!(
+    node.closest('#brimstroke-kb-bar') ||
+    node.closest('#brimstroke-portrait-gate') ||
+    node.closest('[data-qa="overlay.shell.gpu_debug"]')
+  );
 }
 
 function canvasPoint(clientX, clientY) {

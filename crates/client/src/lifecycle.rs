@@ -20,7 +20,8 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::config::Config;
+use crate::camera::CameraRig;
+use crate::config::{Config, ShowStage};
 use crate::game::{Actors, SimClock};
 use crate::world_render::Probe;
 
@@ -183,7 +184,7 @@ impl Plugin for LifecyclePlugin {
 }
 
 fn setup(cfg: Res<Config>) {
-    web::init(cfg.perf);
+    web::init(cfg.perf, cfg.debug_gpu);
 }
 
 fn handle_visibility(_main: bevy::ecs::system::NonSendMarker) {
@@ -237,6 +238,7 @@ fn update_perf_and_quality(
     actors: Res<Actors>,
     clock: Res<SimClock>,
     probe: Res<Probe>,
+    rig: Res<CameraRig>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut tracker: ResMut<PerfTracker>,
     mut auto_q: ResMut<AutoQuality>,
@@ -256,7 +258,11 @@ fn update_perf_and_quality(
     } else {
         0
     };
-    let overridden = cfg.fx_override || cfg.light_override || cfg.bench || cfg.headless;
+    let overridden = cfg.fx_override
+        || cfg.light_override
+        || cfg.show == ShowStage::Light
+        || cfg.bench
+        || cfg.headless;
     if let Some(avg_ms) = auto_q.observe(match_gen, dt_s, cfg.fx.light, overridden) {
         cfg.fx.light = false;
         web::quality_save(false);
@@ -326,6 +332,20 @@ fn update_perf_and_quality(
         cw,
         ch,
     );
+    if cfg.debug_gpu {
+        web::update_gpu_debug(
+            dpr,
+            cw,
+            ch,
+            rig.target_size.x,
+            rig.target_size.y,
+            rig.ppc,
+            cfg.fx,
+            cfg.show.name(),
+            cfg.blit.name(),
+            quality_src,
+        );
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -339,8 +359,10 @@ mod web {
     extern "C" {
         fn lifecycle_init(
             perf_enabled: bool,
+            gpu_debug_enabled: bool,
             on_visible: &Closure<dyn FnMut()>,
             on_context_lost: &Closure<dyn FnMut()>,
+            on_copy: &Closure<dyn FnMut(String)>,
         );
         fn lifecycle_set_state(wake_lock: bool, overlay_mode: u8);
         #[allow(clippy::too_many_arguments)]
@@ -357,6 +379,24 @@ mod web {
             canvas_w: u32,
             canvas_h: u32,
         );
+        #[allow(clippy::too_many_arguments)]
+        fn lifecycle_update_gpu_debug(
+            native_dpr: f32,
+            applied_dpr: f32,
+            canvas_w: u32,
+            canvas_h: u32,
+            world_rt_w: u32,
+            world_rt_h: u32,
+            ppc: f32,
+            fx_post: bool,
+            fx_light: bool,
+            fx_rain: bool,
+            fx_vignette: bool,
+            fx_grain: bool,
+            show_stage: &str,
+            blit_mode: &str,
+            quality_tier: &str,
+        );
         fn lifecycle_quality_load() -> i32;
         fn lifecycle_quality_save(light_on: bool);
         fn lifecycle_native_dpr() -> f32;
@@ -371,16 +411,26 @@ mod web {
         static CONTEXT_LOST: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub fn init(perf_enabled: bool) {
+    pub fn init(perf_enabled: bool, gpu_debug_enabled: bool) {
         let on_visible = Closure::<dyn FnMut()>::new(|| {
             BECAME_VISIBLE.with(|f| f.set(true));
         });
         let on_lost = Closure::<dyn FnMut()>::new(|| {
             CONTEXT_LOST.with(|f| f.set(true));
         });
-        lifecycle_init(perf_enabled, &on_visible, &on_lost);
+        let on_copy = Closure::<dyn FnMut(String)>::new(|text: String| {
+            crate::clipboard::write_text(&text);
+        });
+        lifecycle_init(
+            perf_enabled,
+            gpu_debug_enabled,
+            &on_visible,
+            &on_lost,
+            &on_copy,
+        );
         on_visible.forget();
         on_lost.forget();
+        on_copy.forget();
     }
 
     pub fn take_became_visible() -> bool {
@@ -457,11 +507,50 @@ mod web {
             h,
         );
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_gpu_debug(
+        applied_dpr: f32,
+        fallback_w: u32,
+        fallback_h: u32,
+        world_rt_w: u32,
+        world_rt_h: u32,
+        ppc: f32,
+        fx: crate::config::Fx,
+        show_stage: &str,
+        blit_mode: &str,
+        quality_tier: &str,
+    ) {
+        let cw = lifecycle_canvas_w();
+        let ch = lifecycle_canvas_h();
+        let (w, h) = if cw > 0 && ch > 0 {
+            (cw, ch)
+        } else {
+            (fallback_w, fallback_h)
+        };
+        lifecycle_update_gpu_debug(
+            lifecycle_native_dpr(),
+            applied_dpr,
+            w,
+            h,
+            world_rt_w,
+            world_rt_h,
+            ppc,
+            fx.post(),
+            fx.light,
+            fx.rain,
+            fx.vignette,
+            fx.grain,
+            show_stage,
+            blit_mode,
+            quality_tier,
+        );
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 mod web {
-    pub fn init(_perf_enabled: bool) {}
+    pub fn init(_perf_enabled: bool, _gpu_debug_enabled: bool) {}
     pub fn take_became_visible() -> bool {
         false
     }
@@ -489,6 +578,20 @@ mod web {
         _dpr: f32,
         _fallback_w: u32,
         _fallback_h: u32,
+    ) {
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_gpu_debug(
+        _applied_dpr: f32,
+        _fallback_w: u32,
+        _fallback_h: u32,
+        _world_rt_w: u32,
+        _world_rt_h: u32,
+        _ppc: f32,
+        _fx: crate::config::Fx,
+        _show_stage: &str,
+        _blit_mode: &str,
+        _quality_tier: &str,
     ) {
     }
 }

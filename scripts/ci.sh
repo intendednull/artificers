@@ -26,6 +26,8 @@ fi
 export CARGO_BUILD_JOBS=${CI_JOBS:-8}
 # No network update check from trunk; the toolchain is pinned by the flake.
 export TRUNK_SKIP_VERSION_CHECK=true
+# Speaker safety (AGENTS rule 4, native-spec §3.1): CI never opens an audio device.
+export RUNEBREAK_NO_AUDIO=1
 HEADLESS=(-p sim -p content -p proto -p net -p agent -p ui -p harness -p relay -p audio)
 
 step() { printf '\n=== %s\n' "$*"; }

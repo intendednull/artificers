@@ -20,18 +20,21 @@
 use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ClearColorConfig, RenderTarget, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::image::ImageSampler;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::sprite::Anchor;
 use bevy::window::ExitCondition;
 use bevy::winit::WinitPlugin;
 use sim::TurnPhase;
 
-use crate::config::Config;
+use crate::config::{BlitMode, Config};
+use crate::fonts::Fonts;
 use crate::game::{Actors, GameSet, cell_to_world, world_to_cell};
 use crate::input::{InputGate, LocalInput};
 use crate::pointer::Pointer;
@@ -53,9 +56,27 @@ pub struct WorldCamera;
 #[derive(Component)]
 pub struct ScreenCamera;
 
-/// The blit sprite (hidden when C3's post composite draws the world instead).
+/// The blit sprite (or mesh, under `?blit=mesh`).
 #[derive(Component)]
 pub struct WorldBlit;
+
+/// Half-index (`0` = left, `1` = right) on the two `WorldBlit` sprites under `?blit=split`.
+#[derive(Component, Clone, Copy)]
+pub struct WorldBlitHalf(pub u8);
+
+/// Root entity of the `?probe=sprites` 1-instance vs 2-instance batch probe on `SCREEN_LAYER`.
+#[derive(Component)]
+struct SpriteProbeRoot;
+
+/// Texel rectangle for one half of a `?blit=split` image.
+pub fn half_rect(half: u8, size: UVec2) -> Rect {
+    let (w, h) = (size.x as f32, size.y as f32);
+    if half == 0 {
+        Rect::new(0.0, 0.0, w * 0.5, h)
+    } else {
+        Rect::new(w * 0.5, 0.0, w, h)
+    }
+}
 
 /// The offscreen target in native headless mode (screenshots read it).
 #[derive(Resource)]
@@ -76,7 +97,7 @@ pub struct CameraRig {
     /// Logical viewport size in screen pixels.
     pub view: Vec2,
     /// Current world target size in cells.
-    target_size: UVec2,
+    pub target_size: UVec2,
 }
 
 impl CameraRig {
@@ -98,18 +119,18 @@ impl CameraRig {
 /// Window and runner plugins: a real window, or (native `--headless`) none plus a loop runner.
 pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
     if cfg.headless {
-        app.add_plugins((
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: None,
-                    exit_condition: ExitCondition::DontExit,
-                    ..default()
-                })
-                .disable::<WinitPlugin>(),
-            ScheduleRunnerPlugin::run_loop(Duration::ZERO),
-        ));
+        let plugins = DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: None,
+                exit_condition: ExitCondition::DontExit,
+                ..default()
+            })
+            .disable::<WinitPlugin>();
+        #[cfg(not(target_arch = "wasm32"))]
+        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+        app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(Duration::ZERO)));
     } else {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        let plugins = DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Brimstroke".into(),
                 // web/index.html provides this canvas; ignored natively.
@@ -118,7 +139,12 @@ pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
                 ..default()
             }),
             ..default()
-        }));
+        });
+        // Speaker safety (native-spec §3.1): `DefaultPlugins` must never open an audio device
+        // implicitly; `audio::AudioPlugin` adds `bevy::audio::AudioPlugin` only outside silent mode.
+        #[cfg(not(target_arch = "wasm32"))]
+        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+        app.add_plugins(plugins);
     }
 }
 
@@ -152,7 +178,35 @@ fn world_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
     images.add(img)
 }
 
-fn spawn_cameras(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<Assets<Image>>) {
+/// A 2×2 four-colour swatch (red, green / blue, yellow). Healthy UVs show four crisp quadrants;
+/// broken UVs (the Adreno 650 P0) collapse to one flat colour. A standing real-device smoke check.
+fn probe_swatch_image(images: &mut Assets<Image>) -> Handle<Image> {
+    let mut img = Image::new(
+        Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![
+            255, 40, 40, 255, 40, 220, 60, 255, //
+            50, 90, 255, 255, 255, 230, 40, 255,
+        ],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    images.add(img)
+}
+
+fn spawn_cameras(
+    mut commands: Commands,
+    cfg: Res<Config>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut color_mats: ResMut<Assets<ColorMaterial>>,
+    fonts: Option<Res<Fonts>>,
+) {
     let world_rt = world_target(&mut images, UVec2::new(2, 2));
     commands.spawn((
         Camera2d,
@@ -170,12 +224,105 @@ fn spawn_cameras(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<As
         Tonemapping::None,
         Msaa::Off,
     ));
-    commands.spawn((
-        WorldBlit,
-        Sprite::from_image(world_rt),
-        Transform::default(),
-        RenderLayers::layer(SCREEN_LAYER),
-    ));
+    match cfg.blit {
+        BlitMode::Sprite => {
+            commands.spawn((
+                WorldBlit,
+                Sprite::from_image(world_rt),
+                Transform::default(),
+                RenderLayers::layer(SCREEN_LAYER),
+            ));
+        }
+        BlitMode::Split => {
+            for half in [0u8, 1] {
+                commands.spawn((
+                    WorldBlit,
+                    WorldBlitHalf(half),
+                    Sprite::from_image(world_rt.clone()),
+                    Transform::from_xyz(0.0, 0.0, if half == 0 { 0.0 } else { 0.001 }),
+                    RenderLayers::layer(SCREEN_LAYER),
+                ));
+            }
+        }
+        BlitMode::Mesh => {
+            let mesh = meshes.add(Rectangle::new(1.0, 1.0));
+            let mat = color_mats.add(ColorMaterial {
+                color: Color::WHITE,
+                texture: Some(world_rt),
+                ..default()
+            });
+            commands.spawn((
+                WorldBlit,
+                Mesh2d(mesh),
+                MeshMaterial2d(mat),
+                Transform::default(),
+                RenderLayers::layer(SCREEN_LAYER),
+            ));
+        }
+    }
+    if cfg.probe_sprites {
+        // Two distinct images: one lone sprite (1-instance batch) beside two sprites sharing one
+        // image (2-instance batch) at adjacent Z above `juice::Z_TEXT` (50.0).
+        let img_lone = probe_swatch_image(&mut images);
+        let img_pair = probe_swatch_image(&mut images);
+        let text_font = match fonts {
+            Some(f) => TextFont::from_font_size(12.0).with_font(f.body.clone()),
+            None => TextFont::from_font_size(12.0),
+        };
+        let root = commands
+            .spawn((
+                SpriteProbeRoot,
+                Transform::default(),
+                Visibility::Visible,
+                RenderLayers::layer(SCREEN_LAYER),
+            ))
+            .id();
+        let sw = Some(Vec2::splat(28.0));
+        commands.spawn((
+            Sprite {
+                image: img_lone,
+                color: Color::WHITE,
+                custom_size: sw,
+                ..default()
+            },
+            Transform::from_xyz(20.0, -20.0, 80.0),
+            RenderLayers::layer(SCREEN_LAYER),
+            ChildOf(root),
+        ));
+        commands.spawn((
+            Sprite {
+                image: img_pair.clone(),
+                color: Color::WHITE,
+                custom_size: sw,
+                ..default()
+            },
+            Transform::from_xyz(72.0, -20.0, 80.1),
+            RenderLayers::layer(SCREEN_LAYER),
+            ChildOf(root),
+        ));
+        commands.spawn((
+            Sprite {
+                image: img_pair,
+                color: Color::WHITE,
+                custom_size: sw,
+                ..default()
+            },
+            Transform::from_xyz(106.0, -20.0, 80.2),
+            RenderLayers::layer(SCREEN_LAYER),
+            ChildOf(root),
+        ));
+        for (label, x) in [("1x", 20.0), ("2x PAIR", 89.0)] {
+            commands.spawn((
+                Text2d::new(label),
+                text_font.clone(),
+                TextColor(Color::WHITE),
+                Anchor::CENTER,
+                Transform::from_xyz(x, -42.0, 81.0),
+                RenderLayers::layer(SCREEN_LAYER),
+                ChildOf(root),
+            ));
+        }
+    }
     let mut screen = commands.spawn((
         Camera2d,
         Camera {
@@ -326,32 +473,85 @@ fn apply_pinch_to_rig(rig: &mut CameraRig, pinch: crate::pointer::PinchDelta) {
 
 /// Sizes the cell-res target to the view (+2 cells of margin, even), puts the world camera on
 /// whole cells and offsets the blit by the sub-cell remainder.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn place_world(
     mut rig: ResMut<CameraRig>,
     mut images: ResMut<Assets<Image>>,
+    mut color_mats: ResMut<Assets<ColorMaterial>>,
     mut world_cam: Query<(&mut Transform, &mut RenderTarget), With<WorldCamera>>,
-    mut blit: Query<(&mut Transform, &mut Sprite), (With<WorldBlit>, Without<WorldCamera>)>,
+    mut blit_sprites: Query<
+        (&mut Transform, &mut Sprite, Option<&WorldBlitHalf>),
+        (
+            With<WorldBlit>,
+            Without<WorldCamera>,
+            Without<SpriteProbeRoot>,
+        ),
+    >,
+    mut blit_meshes: Query<
+        (&mut Transform, &MeshMaterial2d<ColorMaterial>),
+        (
+            With<WorldBlit>,
+            Without<Sprite>,
+            Without<WorldCamera>,
+            Without<SpriteProbeRoot>,
+        ),
+    >,
+    mut probe_root: Query<
+        &mut Transform,
+        (
+            With<SpriteProbeRoot>,
+            Without<WorldCamera>,
+            Without<WorldBlit>,
+        ),
+    >,
 ) {
-    let (Ok((mut cam_tf, mut target)), Ok((mut blit_tf, mut sprite))) =
-        (world_cam.single_mut(), blit.single_mut())
-    else {
+    let Ok((mut cam_tf, mut target)) = world_cam.single_mut() else {
         return;
     };
     let ppc = rig.ppc.max(0.01);
     let even = |v: f32| ((v.ceil() as u32 + 2).div_ceil(2) * 2).max(2);
     let size = UVec2::new(even(rig.view.x / ppc), even(rig.view.y / ppc));
+    let mut new_rt = None;
     if size != rig.target_size {
         rig.target_size = size;
         let rt = world_target(&mut images, size);
         *target = RenderTarget::Image(rt.clone().into());
-        sprite.image = rt;
+        new_rt = Some(rt);
     }
     let whole = rig.center.floor();
     cam_tf.translation = whole.extend(cam_tf.translation.z);
     let frac = rig.center - whole;
-    sprite.custom_size = Some(size.as_vec2() * ppc);
-    blit_tf.translation = (-frac * ppc).extend(0.0);
+    let total = size.as_vec2() * ppc;
+    let offset = -frac * ppc;
+
+    for (mut blit_tf, mut sprite, half) in &mut blit_sprites {
+        if let Some(rt) = &new_rt {
+            sprite.image = rt.clone();
+        }
+        if let Some(half) = half {
+            let img_size = images.get(&sprite.image).map_or(size, Image::size);
+            sprite.rect = Some(half_rect(half.0, img_size));
+            sprite.custom_size = Some(Vec2::new(total.x * 0.5, total.y));
+            let sign = if half.0 == 0 { -0.25 } else { 0.25 };
+            let z = if half.0 == 0 { 0.0 } else { 0.001 };
+            blit_tf.translation = Vec3::new(offset.x + total.x * sign, offset.y, z);
+        } else {
+            sprite.custom_size = Some(total);
+            blit_tf.translation = offset.extend(0.0);
+        }
+    }
+    for (mut blit_tf, mat_h) in &mut blit_meshes {
+        if let Some(rt) = &new_rt
+            && let Some(mut mat) = color_mats.get_mut(&mat_h.0)
+        {
+            mat.texture = Some(rt.clone());
+        }
+        blit_tf.scale = total.extend(1.0);
+        blit_tf.translation = offset.extend(0.0);
+    }
+    if let Ok(mut root_tf) = probe_root.single_mut() {
+        root_tf.translation = Vec3::new(-rig.view.x * 0.5 + 16.0, rig.view.y * 0.5 - 8.0, 0.0);
+    }
 }
 
 #[cfg(test)]
