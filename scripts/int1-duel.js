@@ -25,9 +25,9 @@
     if (!s.running || s.driver !== 'human' || s.phase !== 'Action' || planned === s.turn) return false;
     planned = s.turn;
     const obs = g.observe('brief');
-    const enemy = (obs.wizards ?? []).find((w) => w.rel);
+    const enemy = (obs.artificers ?? []).find((w) => w.rel);
     const bearing = enemy ? enemy.rel.bearing_deg : 0;
-    const r = g.act({ steps: [{ cast: { wand: 1, aim_deg: bearing + 8, power: 0.8, retreat: 'flee' } }] });
+    const r = g.act({ steps: [{ cast: { slot: 1, aim_deg: bearing + 8, power: 0.8, retreat: 'flee' } }] });
     if (r.error) console.log(`INT1 plan refused at turn ${s.turn}: ${r.error}`);
     else casts++;
     return !r.error;

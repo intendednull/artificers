@@ -449,6 +449,19 @@ pub fn observe_text(live: &Live, seat: SeatId, detail: Detail, file_driver: bool
             "not your turn"
         }
     );
+    let opts = options(live, seat, &obs, detail, file_driver);
+    if detail == Detail::Brief {
+        // The CLI wrapper adds a header and `YOUR OPTIONS` around the JSON; if the combined text
+        // exceeds the 800-token brief cap, trim oldest events in the JSON so the whole printout
+        // stays within budget.
+        let cap_chars = Detail::Brief.token_target() * 4;
+        while !facts.events.is_empty()
+            && s.chars().count() + facts.to_json().chars().count() + 1 + opts.chars().count()
+                > cap_chars
+        {
+            facts.events.remove(0);
+        }
+    }
     s.push_str(&facts.to_json());
     s.push('\n');
     for (k, m) in maps {
@@ -474,7 +487,7 @@ pub fn observe_text(live: &Live, seat: SeatId, detail: Detail, file_driver: bool
             }
         }
     }
-    s.push_str(&options(live, seat, &obs, detail, file_driver));
+    s.push_str(&opts);
     s
 }
 
@@ -507,17 +520,17 @@ fn options(
         }
     };
     if matches!(detail, Detail::Brief) {
-        // Brief: ballistics are in the JSON above; pack ready spells onto one line and keep full
-        // unambiguous cooldown phrasing for spells on cooldown so 7 slots stay under 800 tokens.
+        // Brief: full spell details are in the JSON above; pack ready slot numbers onto one line
+        // and keep full unambiguous cooldown phrasing for spells on cooldown.
         let ready: Vec<String> = obs
             .spells
             .iter()
             .filter(|w| w.ready)
             .map(|w| {
                 if w.ult {
-                    format!("{} [ULT] {}", w.slot, w.delivery)
+                    format!("{} [ULT]", w.slot)
                 } else {
-                    format!("{} {}", w.slot, w.delivery)
+                    format!("{}", w.slot)
                 }
             })
             .collect();

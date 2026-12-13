@@ -202,8 +202,8 @@ fn controllers_run_movement_and_casts() {
 fn illegal_casts_are_reported_not_sent() {
     let (mut sim, info) = duel("gallows_bridges", 7, sim::WindPreset::Calm);
     let me = sim.turn().active_artificer.expect("w");
-    // Q4-1: Brimstone Mortar (spell 3, 9 pts -> 3 CD) starts on cd 1 on turn 1; advance one round
-    // so it is ready to test the self-blast guard and its full 3-turn post-cast cooldown.
+    // Q4-1: Brimstone Mortar (Ignis slot 5, 9 pts -> 3 CD) starts on cd 1 on turn 1; advance one
+    // round so it is ready to test the self-blast guard and its full 3-turn post-cast cooldown.
     for _ in 0..2 {
         run_plan(
             &mut sim,
@@ -216,12 +216,12 @@ fn illegal_casts_are_reported_not_sent() {
     }
     assert_eq!(sim.turn().active_artificer, Some(me));
     let mortar = TurnPlan::from_json(
-        r#"[{"cast": {"slot": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
+        r#"[{"cast": {"slot": 5, "aim_deg": 90, "power": 0.3, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     // Without the flag the self-blast guard refuses it: a lob straight up comes back down.
     let guarded = TurnPlan::from_json(
-        r#"[{"cast": {"slot": 3, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
+        r#"[{"cast": {"slot": 5, "aim_deg": 90, "power": 0.3, "retreat": "stay"}}]"#,
     )
     .expect("parses");
     let seat0 = sim.turn().active_seat.expect("seat");
@@ -255,7 +255,7 @@ fn illegal_casts_are_reported_not_sent() {
     }
     assert_eq!(sim.turn().active_artificer, Some(me));
     let e = mortar.check(&sim, &info, me).expect_err("on cooldown");
-    assert!(e.message.contains("slot 3 is on cooldown for"), "{e}");
+    assert!(e.message.contains("slot 5 is on cooldown for"), "{e}");
     // Run anyway (bypassing check): reported, not sent; then the plan passes.
     let seat = sim.turn().active_seat.expect("seat");
     let mut ctl = Controller::new(seat);
@@ -646,16 +646,16 @@ fn spell_blast_radius_matches_sim_explosion_radius() {
     }
     let seat = sim.turn().active_seat.expect("seat");
     let obs = observe(&sim, &info, seat, Detail::Brief, &[]);
-    let spell3 = obs.spells.iter().find(|w| w.slot == 3).expect("slot 3");
+    let mortar = obs.spells.iter().find(|w| w.slot == 5).expect("slot 5");
     assert_eq!(
-        spell3.blast_radius,
+        mortar.blast_radius,
         Some(14),
         "heavy_mortar + lobbed_bomb scales r11 * 135% -> r14"
     );
-    // Fire spell 3 and confirm the sim emits Explosion { radius: 14 }.
+    // Fire slot 5 (Brimstone Mortar) and confirm the sim emits Explosion { radius: 14 }.
     let mut ctl = Controller::new(seat);
     let plan = TurnPlan::from_json(
-        r#"[{"cast": {"slot": 3, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
+        r#"[{"cast": {"slot": 5, "aim_deg": 45, "power": 0.6, "retreat": "stay", "allow_self_blast": true}}]"#,
     )
     .expect("parses");
     ctl.set_plan(&sim, &plan);
@@ -680,7 +680,7 @@ fn spell_blast_radius_matches_sim_explosion_radius() {
             break;
         }
     }
-    assert_eq!(explosion_r, spell3.blast_radius);
+    assert_eq!(explosion_r, mortar.blast_radius);
 }
 
 /// QA3 R3: `retreat {"to": [x, y]}` targeting a coordinate inside solid ground searches up to

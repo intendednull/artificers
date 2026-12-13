@@ -487,10 +487,10 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Cast spell 4 (Napalm Brush: 3-way Oil brush + timed spark_bolt) across our deck and stay put
-    // so W1 catches Burning before the turn settles, then observe start-of-turn Burn ordering on
-    // round 2. (With Q4-5 BRUSH_START = 18 px, aiming 270° shoots below the thin wood deck.)
-    let ignite = r#"{"steps":[{"cast":{"slot":4,"aim_deg":15,"power":1.0,"retreat":"stay","allow_self_blast":true}}]}"#;
+    // Cast slot 3 (Powder Brush: 3-way Gunpowder brush + timed spark_bolt) across our deck and
+    // stay put so W1 catches Burning before the turn settles, then observe start-of-turn Burn
+    // ordering on round 2. (With Q4-5 BRUSH_START = 18 px, aiming 270° shoots below the thin wood deck.)
+    let ignite = r#"{"steps":[{"cast":{"slot":3,"aim_deg":15,"power":1.0,"retreat":"stay","allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", ignite]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
@@ -812,10 +812,10 @@ fn q4_3_preview_reports_airburst_at_apex() {
         "volta,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Volta spell 4 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
+    // Volta slot 5 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
     // aimed gently upward (8° power 50%) reaches apex in ~16 ticks well inside --ticks 120.
     let (code, pv) = sp(&[
-        "match", "preview", d, "--slot", "4", "--aim", "8", "--power", "0.5", "--ticks", "120",
+        "match", "preview", d, "--slot", "5", "--aim", "8", "--power", "0.5", "--ticks", "120",
     ]);
     assert_eq!(code, 0, "{pv}");
     assert!(
@@ -917,13 +917,13 @@ fn q4_7_crater_gunpowder_secondaries_group_consistently() {
         "ignis,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Pass turn 1 so Ignis spell 3 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
+    // Pass turn 1 so Ignis slot 5 (Brimstone Mortar, 3 CD -> starts at cd 1) is ready on round 2.
     assert_eq!(
         sp(&["match", "act", d, "--plan", r#"{"steps":["end_turn"]}"#]).0,
         0
     );
     // Lob Brimstone Mortar right next to the wooden gunpowder crate at [168, 124].
-    let lob = r#"{"steps":[{"cast":{"slot":3,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
+    let lob = r#"{"steps":[{"cast":{"slot":5,"aim_deg":15,"power":0.22,"retreat":"flee","allow_self_blast":true}}]}"#;
     let (code, out) = sp(&["match", "act", d, "--plan", lob]);
     assert_eq!(code, 0, "{out}");
     assert!(
