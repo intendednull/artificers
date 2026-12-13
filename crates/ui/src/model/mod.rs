@@ -23,6 +23,9 @@ use std::sync::Arc;
 use crate::catalog::Catalog;
 use crate::docs::{self, Settings, SkinDoc};
 use crate::ids::{self, FamilyId, FixedId, QaId};
+use crate::keys::{
+    ACTION_REGISTRY, BindError, KeyAction, KeyBinds, parse_bind_qa_id, short_input_label,
+};
 use crate::{Role, UiAction, UiEffect, UiNode, UiSnapshot};
 
 pub use canvas::{CanvasState, CanvasTool};
@@ -34,6 +37,10 @@ pub use wardrobe::WardrobeState;
 /// Storage keys (tech §10.1 persistence).
 pub mod keys {
     pub const SETTINGS: &str = "settings";
+    /// Device-local mobile touch control preference (`Joystick` | `Buttons`); never synced in profiles.
+    pub const TOUCH_CONTROLS: &str = "touch_controls";
+    /// Device-local keybind overrides (`runebreak.keys.v1`); never synced in profiles.
+    pub const KEYBINDS: &str = "keybinds";
     /// `book.0` … `book.2`: custom spellbook slots.
     pub const BOOK_PREFIX: &str = "book.";
     /// `map.0` …: saved World Canvas maps.
@@ -51,7 +58,7 @@ pub const PENDING_TIMEOUT_MS: u32 = 10_000;
 pub enum Screen {
     Title,
     LobbyRoom,
-    Spellforge,
+    Spellcraft,
     WorldCanvas,
     PixelWardrobe,
     Match { sandbox: bool },
@@ -62,7 +69,7 @@ impl Screen {
         match self {
             Screen::Title => ids::SCREEN_TITLE,
             Screen::LobbyRoom => ids::SCREEN_LOBBY_ROOM,
-            Screen::Spellforge => ids::SCREEN_SPELLFORGE,
+            Screen::Spellcraft => ids::SCREEN_SPELLCRAFT,
             Screen::WorldCanvas => ids::SCREEN_WORLD_CANVAS,
             Screen::PixelWardrobe => ids::SCREEN_PIXEL_WARDROBE,
             Screen::Match { .. } => ids::SCREEN_MATCH_HUD,
@@ -153,12 +160,17 @@ pub(super) enum ClipboardOp {
 #[derive(Clone, Debug)]
 pub struct UiModel {
     layout: crate::LayoutMode,
-    /// `sim::buttons` bits currently held via `Role::Hold` touch pads (`CompactTouch` only).
+    /// Device-local touch movement mode in `CompactTouch` (`Joystick` default, or classic `Buttons`).
+    touch_controls: crate::TouchControlMode,
+    /// `sim::buttons` bits currently held via `Role::Hold` touch pads (`CompactTouch` `Buttons` mode).
     holds: u8,
     cat: Arc<Catalog>,
     screen: Screen,
     modals: Vec<Modal>,
     settings: Settings,
+    keybinds: KeyBinds,
+    /// Active keybind capture slot (`(action, 0 | 1)`) while waiting for the next input.
+    capturing: Option<(KeyAction, u8)>,
     settings_tab: u8,
     profile_name: String,
     toasts: Vec<(QaId, String, u32)>,
@@ -191,11 +203,11 @@ pub struct UiModel {
 
 impl UiModel {
     /// A fresh model on the title screen. `profile_seed` picks the default display name
-    /// (`Occultist-XXXX`); the shell passes something stable per install.
+    /// (`Artificer-XXXX`); the shell passes something stable per install.
     pub fn new(cat: Arc<Catalog>, profile_seed: u32) -> UiModel {
         let books = core::array::from_fn(|i| {
             let mut b = cat.tables.default_spellbook.clone();
-            b.name = format!("Grimoire {}", i + 1);
+            b.name = format!("Codex {}", i + 1);
             b
         });
         let skin = cat
@@ -205,12 +217,15 @@ impl UiModel {
             .unwrap_or_else(|| SkinDoc::preset(0));
         UiModel {
             layout: crate::LayoutMode::Desktop,
+            touch_controls: crate::TouchControlMode::default(),
             holds: 0,
             screen: Screen::Title,
             modals: Vec::new(),
             settings: Settings::default(),
+            keybinds: KeyBinds::defaults(),
+            capturing: None,
             settings_tab: 0,
-            profile_name: format!("Occultist-{:04}", profile_seed % 10_000),
+            profile_name: format!("Artificer-{:04}", profile_seed % 10_000),
             toasts: Vec::new(),
             pending: None,
             errs: BTreeMap::new(),
@@ -235,7 +250,12 @@ impl UiModel {
 
     /// Effects to run once at startup: load persisted settings and documents.
     pub fn boot(&self) -> Vec<UiEffect> {
-        let mut keys = vec![keys::SETTINGS.to_owned(), keys::SKIN.to_owned()];
+        let mut keys = vec![
+            keys::SETTINGS.to_owned(),
+            keys::TOUCH_CONTROLS.to_owned(),
+            keys::KEYBINDS.to_owned(),
+            keys::SKIN.to_owned(),
+        ];
         keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
         keys.extend((0..8).map(|i| format!("{}{i}", keys::MAP_PREFIX)));
         keys.into_iter()
@@ -256,6 +276,29 @@ impl UiModel {
     }
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+    pub fn keybinds(&self) -> &KeyBinds {
+        &self.keybinds
+    }
+    pub fn keybinds_mut(&mut self) -> &mut KeyBinds {
+        &mut self.keybinds
+    }
+    /// The `(action, slot)` currently awaiting a key/mouse press in Settings → Controls, if any.
+    pub fn capturing(&self) -> Option<(KeyAction, u8)> {
+        self.capturing
+    }
+    /// Loads persisted `runebreak.keys.v1` overrides JSON into the active binding table. Never
+    /// fails; conflict notices are surfaced on `err.controls.conflict`.
+    pub fn load_keybinds_json(&mut self, raw: &str) {
+        let (binds, notices) = KeyBinds::from_json_overrides(raw);
+        self.keybinds = binds;
+        self.capturing = None;
+        if notices.is_empty() {
+            self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
+        } else {
+            self.errs
+                .insert(ids::ERR_CONTROLS_CONFLICT.id(), notices.join("; "));
+        }
     }
     pub fn room(&self) -> Option<&RoomState> {
         self.room.as_ref()
@@ -309,6 +352,9 @@ impl UiModel {
         }
         if self.holds != 0 {
             out.push(format!("held touch buttons {:#x}", self.holds));
+        }
+        if let Some((act, slot)) = self.capturing {
+            out.push(format!("active keybind capture {act:?}[{slot}]"));
         }
         out
     }
@@ -365,6 +411,13 @@ impl UiModel {
                 }
                 Vec::new()
             }
+            UiAction::Rebind { action, slot } => {
+                self.start_rebind(action, slot);
+                Vec::new()
+            }
+            UiAction::CaptureInput(input) => self.capture_input(input),
+            UiAction::Unbind { action, slot } => self.unbind_key(action, slot),
+            UiAction::ResetBinds => self.reset_keybinds(),
             UiAction::Hover(id) => {
                 if self.visible_node(&id).is_some() {
                     self.hovered = Some(id);
@@ -442,7 +495,7 @@ impl UiModel {
             }
             UiAction::MatchOver(facts) => self.match_over(*facts),
             UiAction::CanvasReadout { id, value } => {
-                if id == ids::CANVAS_FORGE_TESTBOX.id() {
+                if id == ids::CANVAS_CRAFT_TESTBOX.id() {
                     self.forge.testbox_readout = Some(value);
                 } else if id == ids::CANVAS_CANVAS_LEVEL.id() {
                     self.canvas.readout = Some(value);
@@ -452,9 +505,10 @@ impl UiModel {
                 Vec::new()
             }
         };
-        // Holds release on screen change, modal open, layout change, or when the pad is disabled.
+        // Holds release on screen change, modal open, layout change, Joystick mode, or when the pad is disabled.
         if self.screen != screen_before
             || self.layout != crate::LayoutMode::CompactTouch
+            || self.touch_controls != crate::TouchControlMode::Buttons
             || !matches!(self.screen, Screen::Match { .. })
             || !self.modals.is_empty()
             || !self.can_move()
@@ -609,6 +663,7 @@ impl UiModel {
         }
         self.modals.clear();
         self.errs.clear();
+        self.capturing = None;
         self.pending = None;
         self.hud = HudState::default();
         self.screen = Screen::Title;
@@ -645,7 +700,7 @@ impl UiModel {
         match self.screen {
             Screen::Title => self.title_click(s),
             Screen::LobbyRoom => self.lobby_click(id),
-            Screen::Spellforge => self.forge_click(id),
+            Screen::Spellcraft => self.forge_click(id),
             Screen::WorldCanvas => self.canvas_click(id),
             Screen::PixelWardrobe => self.wardrobe_click(id),
             Screen::Match { .. } => self.hud_click(id),
@@ -676,7 +731,7 @@ impl UiModel {
                 self.open(Modal::LobbyJoin);
                 Vec::new()
             }
-            "btn.title.spellforge" => self.open_forge(Screen::Title),
+            "btn.title.spellcraft" => self.open_forge(Screen::Title),
             "btn.title.world_canvas" => {
                 self.screen = Screen::WorldCanvas;
                 Vec::new()
@@ -707,7 +762,7 @@ impl UiModel {
             {
                 self.lobby_type(id, text)
             }
-            "input.forge.book_name" => self.forge_rename(text),
+            "input.craft.book_name" => self.forge_rename(text),
             "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),
             _ => {}
         }
@@ -728,7 +783,7 @@ impl UiModel {
             s if s.starts_with("select.create.") || s.starts_with("select.lobby.") => {
                 return self.lobby_select(id, option);
             }
-            s if s.starts_with("select.forge.") => return self.forge_select(option),
+            s if s.starts_with("select.craft.") => return self.forge_select(option),
             s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {
                 return self.canvas_select(id, option);
             }
@@ -739,6 +794,9 @@ impl UiModel {
     }
 
     fn key(&mut self, key: &str) -> Vec<UiEffect> {
+        if self.capturing.is_some() {
+            return self.capture_input(format!("key:{key}"));
+        }
         if self.modals.is_empty()
             && self.screen == Screen::WorldCanvas
             && matches!(key, "BracketLeft" | "BracketRight")
@@ -754,6 +812,9 @@ impl UiModel {
 
     /// The node a keyboard shortcut activates here, if any (walkers count it as activated).
     pub fn key_target(&self, key: &str) -> Option<QaId> {
+        if self.capturing.is_some() {
+            return None;
+        }
         if key == "Escape" {
             return Some(
                 match self.modals.last() {
@@ -761,7 +822,7 @@ impl UiModel {
                     None => match self.screen {
                         Screen::Title => return None,
                         Screen::LobbyRoom => ids::BTN_LOBBY_LEAVE,
-                        Screen::Spellforge => ids::BTN_FORGE_SAVE_BACK,
+                        Screen::Spellcraft => ids::BTN_CRAFT_SAVE_BACK,
                         Screen::WorldCanvas => ids::BTN_CANVAS_EXIT,
                         Screen::PixelWardrobe => ids::BTN_WARDROBE_SAVE_BACK,
                         Screen::Match { .. } => ids::BTN_HUD_PAUSE,
@@ -770,7 +831,7 @@ impl UiModel {
                 .id(),
             );
         }
-        if key == "KeyM" {
+        if key == "KeyM" && self.screen == Screen::Title && self.modals.is_empty() {
             return Some(ids::BTN_GLOBAL_MUTE.id());
         }
         if !self.modals.is_empty() {
@@ -785,7 +846,7 @@ impl UiModel {
                 "Enter" => Some(ids::BTN_TITLE_QUICK_DUEL),
                 "KeyC" => Some(ids::BTN_TITLE_CREATE_ROOM),
                 "KeyJ" => Some(ids::BTN_TITLE_JOIN_ROOM),
-                "KeyF" => Some(ids::BTN_TITLE_SPELLFORGE),
+                "KeyF" => Some(ids::BTN_TITLE_SPELLCRAFT),
                 "KeyW" => Some(ids::BTN_TITLE_WORLD_CANVAS),
                 "KeyP" => Some(ids::BTN_TITLE_WARDROBE),
                 "KeyL" => Some(ids::BTN_TITLE_SANDBOX),
@@ -794,7 +855,7 @@ impl UiModel {
             }
             .map(FixedId::id),
             Screen::LobbyRoom => (key == "KeyR").then(|| ids::BTN_LOBBY_TOGGLE_READY.id()),
-            Screen::Spellforge => self.forge_key(key),
+            Screen::Spellcraft => self.forge_key(key),
             Screen::WorldCanvas => self.canvas_key(key),
             Screen::PixelWardrobe => None,
             Screen::Match { .. } => self.hud_key(key),
@@ -802,7 +863,7 @@ impl UiModel {
     }
 
     fn drag(&mut self, from: &QaId, to: &QaId) -> Vec<UiEffect> {
-        if self.screen == Screen::Spellforge && self.modals.is_empty() {
+        if self.screen == Screen::Spellcraft && self.modals.is_empty() {
             self.forge_drag(from, to)
         } else {
             Vec::new()
@@ -811,7 +872,7 @@ impl UiModel {
 
     fn canvas_op(&mut self, id: &QaId, op: crate::CanvasOp) -> Vec<UiEffect> {
         match id.as_str() {
-            "canvas.forge.testbox" => self.testbox_op(op),
+            "canvas.craft.testbox" => self.testbox_op(op),
             "canvas.canvas.level" => self.level_op(op),
             "canvas.wardrobe.grid" => self.wardrobe_op(op),
             "canvas.hud.world" => self.world_op(op),
@@ -824,6 +885,21 @@ impl UiModel {
         if key == keys::SETTINGS {
             if let Some(s) = Settings::from_bytes(bytes) {
                 self.settings = s;
+            }
+        } else if key == keys::TOUCH_CONTROLS {
+            match bytes {
+                b"buttons" => {
+                    self.touch_controls = crate::TouchControlMode::Buttons;
+                }
+                b"joystick" => {
+                    self.touch_controls = crate::TouchControlMode::Joystick;
+                    self.holds = 0;
+                }
+                _ => {}
+            }
+        } else if key == keys::KEYBINDS {
+            if let Ok(raw) = core::str::from_utf8(bytes) {
+                self.load_keybinds_json(raw);
             }
         } else if key == keys::SKIN {
             if let Some(s) = SkinDoc::from_bytes(bytes) {
@@ -838,7 +914,7 @@ impl UiModel {
                     *slot = b;
                 } else {
                     let mut fallback = self.cat.tables.default_spellbook.clone();
-                    fallback.name = format!("Grimoire {}", i + 1);
+                    fallback.name = format!("Codex {}", i + 1);
                     *slot = fallback;
                 }
             }
@@ -856,24 +932,128 @@ impl UiModel {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Settings, share, import, discard modals
+    // Settings, keybinds, share, import, discard modals
+
+    fn save_keybinds_effect(&self) -> UiEffect {
+        UiEffect::Storage(crate::StorageOp::Save {
+            key: keys::KEYBINDS.into(),
+            bytes: self.keybinds.to_json_overrides().into_bytes(),
+        })
+    }
+
+    fn start_rebind(&mut self, action: KeyAction, slot: u8) {
+        if action.spec().rebindable && slot < 2 {
+            self.capturing = Some((action, slot));
+            self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
+        }
+    }
+
+    fn capture_input(&mut self, input: String) -> Vec<UiEffect> {
+        let Some((action, slot)) = self.capturing.take() else {
+            return Vec::new();
+        };
+        // Escape always cancels capture without modifying bindings (seats-and-keys-spec §2.2).
+        if input == "key:Escape" || input == "Escape" {
+            self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
+            return Vec::new();
+        }
+        match self
+            .keybinds
+            .rebind(action, usize::from(slot), input.clone())
+        {
+            Ok(Some(displaced)) => {
+                let msg = format!(
+                    "{} moved from {} to {}",
+                    short_input_label(&input),
+                    displaced.spec().label,
+                    action.spec().label,
+                );
+                self.errs.insert(ids::ERR_CONTROLS_CONFLICT.id(), msg);
+                vec![self.save_keybinds_effect()]
+            }
+            Ok(None) => {
+                self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
+                vec![self.save_keybinds_effect()]
+            }
+            Err(BindError::ReservedInput) => {
+                let msg = format!(
+                    "{} is reserved and cannot be bound",
+                    short_input_label(&input)
+                );
+                self.reject(ids::ERR_CONTROLS_CONFLICT, msg);
+                Vec::new()
+            }
+            Err(BindError::InvalidInput | BindError::NotRebindable | BindError::BadSlot) => {
+                self.reject(ids::ERR_CONTROLS_CONFLICT, "That input cannot be bound");
+                Vec::new()
+            }
+        }
+    }
+
+    fn unbind_key(&mut self, action: KeyAction, slot: u8) -> Vec<UiEffect> {
+        self.capturing = None;
+        if self.keybinds.unbind(action, usize::from(slot)).is_ok() {
+            self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
+            vec![self.save_keybinds_effect()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn reset_keybinds(&mut self) -> Vec<UiEffect> {
+        self.capturing = None;
+        self.keybinds.reset();
+        self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
+        vec![self.save_keybinds_effect()]
+    }
 
     fn settings_click(&mut self, id: &QaId) -> Vec<UiEffect> {
-        let s = &mut self.settings;
+        if let Some((action, slot)) = parse_bind_qa_id(id.as_str()) {
+            self.start_rebind(action, slot);
+            return Vec::new();
+        }
         match id.as_str() {
-            "tab.settings.audio" => self.settings_tab = 0,
-            "tab.settings.video" => self.settings_tab = 1,
-            "tab.settings.a11y" => self.settings_tab = 2,
-            "tab.settings.controls" => self.settings_tab = 3,
-            "toggle.settings.mute" => s.muted = !s.muted,
-            "toggle.settings.bloom" => s.bloom = !s.bloom,
-            "toggle.settings.rain" => s.rain = !s.rain,
-            "toggle.settings.screen_shake" => {
-                s.shake = (s.shake + 1) % docs::SHAKE_STEPS.len() as u8
+            "tab.settings.audio" => {
+                self.capturing = None;
+                self.settings_tab = 0;
+                return Vec::new();
             }
-            "toggle.settings.film_grain" => s.film_grain = !s.film_grain,
-            "toggle.settings.reduced_flash" => s.reduced_flash = !s.reduced_flash,
+            "tab.settings.video" => {
+                self.capturing = None;
+                self.settings_tab = 1;
+                return Vec::new();
+            }
+            "tab.settings.a11y" => {
+                self.capturing = None;
+                self.settings_tab = 2;
+                return Vec::new();
+            }
+            "tab.settings.controls" => {
+                self.capturing = None;
+                self.settings_tab = 3;
+                return Vec::new();
+            }
+            "btn.controls.reset_defaults" => return self.reset_keybinds(),
+            "btn.settings.touch_controls" => {
+                self.touch_controls = match self.touch_controls {
+                    crate::TouchControlMode::Joystick => crate::TouchControlMode::Buttons,
+                    crate::TouchControlMode::Buttons => crate::TouchControlMode::Joystick,
+                };
+                if self.touch_controls != crate::TouchControlMode::Buttons {
+                    self.holds = 0;
+                }
+                let bytes = match self.touch_controls {
+                    crate::TouchControlMode::Joystick => b"joystick".to_vec(),
+                    crate::TouchControlMode::Buttons => b"buttons".to_vec(),
+                };
+                return vec![UiEffect::Storage(crate::StorageOp::Save {
+                    key: keys::TOUCH_CONTROLS.into(),
+                    bytes,
+                })];
+            }
             "btn.settings.close" => {
+                self.capturing = None;
+                self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
                 self.close(Modal::Settings);
                 return vec![
                     UiEffect::Storage(crate::StorageOp::Save {
@@ -883,6 +1063,18 @@ impl UiModel {
                     UiEffect::ApplySettings,
                 ];
             }
+            _ => {}
+        }
+        let s = &mut self.settings;
+        match id.as_str() {
+            "toggle.settings.mute" => s.muted = !s.muted,
+            "toggle.settings.bloom" => s.bloom = !s.bloom,
+            "toggle.settings.rain" => s.rain = !s.rain,
+            "toggle.settings.screen_shake" => {
+                s.shake = (s.shake + 1) % docs::SHAKE_STEPS.len() as u8
+            }
+            "toggle.settings.film_grain" => s.film_grain = !s.film_grain,
+            "toggle.settings.reduced_flash" => s.reduced_flash = !s.reduced_flash,
             _ => return Vec::new(),
         }
         vec![UiEffect::ApplySettings]
@@ -923,30 +1115,35 @@ impl UiModel {
             }
             "btn.import.confirm" => {
                 let text = self.import.1.clone();
-                let ok = match self.import.0 {
-                    DocKind::Spellbook => self.forge_import(&text),
-                    DocKind::Level => self.canvas_import(&text),
-                    DocKind::Skin => self.wardrobe_import(&text),
-                };
-                if ok {
-                    self.close(Modal::ImportCode);
-                    self.clear_import_errs();
-                } else {
-                    let (err, msg) = match self.import.0 {
-                        DocKind::Spellbook => (
+                let res: Result<(), (FixedId, &'static str)> = match self.import.0 {
+                    DocKind::Spellbook => self.forge_import(&text).map_err(|e| match e {
+                        docs::BookCodeError::OldFormat => (
+                            ids::ERR_IMPORT_OLD_SPELLBOOK,
+                            "This code is from an older 4-spell format — rebuild it in Spellcraft (rbb2)",
+                        ),
+                        docs::BookCodeError::Invalid => (
                             ids::ERR_IMPORT_INVALID_SPELLBOOK,
                             "Not a valid spellbook code (malformed or over budget)",
                         ),
-                        DocKind::Level => (
-                            ids::ERR_CANVAS_IMPORT_FAILED,
-                            "Not a valid map code (corrupt payload)",
-                        ),
-                        DocKind::Skin => (
-                            ids::ERR_WARDROBE_IMPORT_FAILED,
-                            "Not a valid skin code (corrupt payload)",
-                        ),
-                    };
-                    self.reject(err, msg);
+                    }),
+                    DocKind::Level => self.canvas_import(&text).then_some(()).ok_or((
+                        ids::ERR_CANVAS_IMPORT_FAILED,
+                        "Not a valid map code (corrupt payload)",
+                    )),
+                    DocKind::Skin => self.wardrobe_import(&text).then_some(()).ok_or((
+                        ids::ERR_WARDROBE_IMPORT_FAILED,
+                        "Not a valid skin code (corrupt payload)",
+                    )),
+                };
+                match res {
+                    Ok(()) => {
+                        self.close(Modal::ImportCode);
+                        self.clear_import_errs();
+                    }
+                    Err((err, msg)) => {
+                        self.clear_import_errs();
+                        self.reject(err, msg);
+                    }
                 }
                 Vec::new()
             }
@@ -970,7 +1167,7 @@ impl UiModel {
                 self.close(Modal::ConfirmDiscard);
                 let mut out = Vec::new();
                 match self.screen {
-                    Screen::Spellforge => self.forge_discard(),
+                    Screen::Spellcraft => self.forge_discard(),
                     Screen::WorldCanvas => out = self.canvas_discard(),
                     Screen::PixelWardrobe => self.wardrobe.doc = self.skin.clone(),
                     _ => {}
@@ -1015,7 +1212,7 @@ impl UiModel {
             None => match self.screen {
                 Screen::Title => self.view_title(&mut v),
                 Screen::LobbyRoom => self.view_lobby(&mut v),
-                Screen::Spellforge => self.view_forge(&mut v),
+                Screen::Spellcraft => self.view_forge(&mut v),
                 Screen::WorldCanvas => self.view_canvas(&mut v),
                 Screen::PixelWardrobe => self.view_wardrobe(&mut v),
                 Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
@@ -1069,6 +1266,19 @@ impl UiModel {
         self.layout
     }
 
+    /// Current device-local touch movement mode (`Joystick` default, or classic `Buttons`).
+    pub fn touch_controls(&self) -> crate::TouchControlMode {
+        self.touch_controls
+    }
+
+    /// Sets the device-local touch movement mode (host-side load from `localStorage` or tests).
+    pub fn set_touch_controls(&mut self, mode: crate::TouchControlMode) {
+        self.touch_controls = mode;
+        if mode != crate::TouchControlMode::Buttons {
+            self.holds = 0;
+        }
+    }
+
     /// Releases every active `Role::Hold` touch control (e.g. on window blur).
     pub fn release_holds(&mut self) {
         self.holds = 0;
@@ -1094,7 +1304,12 @@ impl UiModel {
             "canvas" => ids::SCREEN_WORLD_CANVAS,
             "wardrobe" if id.as_str() == "err.wardrobe.import_failed" => ids::MODAL_IMPORT_CODE,
             "wardrobe" => ids::SCREEN_PIXEL_WARDROBE,
-            "forge" => ids::SCREEN_SPELLFORGE,
+            "craft" => ids::SCREEN_SPELLCRAFT,
+            "controls" => {
+                return self.settings_tab == 3
+                    && self.layout == crate::LayoutMode::Desktop
+                    && v.nodes.contains_key(&ids::MODAL_SETTINGS.id());
+            }
             _ => return false,
         };
         // Screen-owned errors only show when no modal covers the screen.
@@ -1110,10 +1325,10 @@ impl UiModel {
             (ids::BTN_TITLE_QUICK_DUEL, "Quick Duel"),
             (ids::BTN_TITLE_CREATE_ROOM, "Create Room"),
             (ids::BTN_TITLE_JOIN_ROOM, "Join Room"),
-            (ids::BTN_TITLE_SPELLFORGE, "Spellforge"),
+            (ids::BTN_TITLE_SPELLCRAFT, "Spellcraft"),
             (ids::BTN_TITLE_WORLD_CANVAS, "World Canvas"),
             (ids::BTN_TITLE_WARDROBE, "Pixel Wardrobe"),
-            (ids::BTN_TITLE_SANDBOX, "Alchemy Lab"),
+            (ids::BTN_TITLE_SANDBOX, "Trial Lab"),
             (ids::BTN_TITLE_SETTINGS, "Settings"),
         ] {
             v.put(id, UiNode::new(Role::Button, label));
@@ -1171,7 +1386,10 @@ impl UiModel {
             }
             1 => {
                 v.put(ids::TOGGLE_SETTINGS_BLOOM, toggle("Emissive Glow", s.bloom));
-                v.put(ids::TOGGLE_SETTINGS_RAIN, toggle("Noir Rain", s.rain));
+                v.put(
+                    ids::TOGGLE_SETTINGS_RAIN,
+                    toggle("Atmospheric Mist", s.rain),
+                );
                 v.put(
                     ids::TOGGLE_SETTINGS_SCREEN_SHAKE,
                     UiNode::new(Role::Toggle, "Screen Shake")
@@ -1205,9 +1423,55 @@ impl UiModel {
                     toggle("Reduced Flash", s.reduced_flash),
                 );
             }
-            // Controls: read-only key list in v1 (rebinding is backlog).
-            _ => {}
+            // Controls: keyboard/mouse rebinding on Desktop (Keys-1); touch movement mode on CompactTouch.
+            _ => {
+                if self.layout == crate::LayoutMode::CompactTouch {
+                    let mode = self.touch_controls;
+                    v.put(
+                        ids::BTN_SETTINGS_TOUCH_CONTROLS,
+                        UiNode::new(Role::Toggle, "Touch Controls")
+                            .sel(mode == crate::TouchControlMode::Joystick)
+                            .val(match mode {
+                                crate::TouchControlMode::Joystick => "Joystick",
+                                crate::TouchControlMode::Buttons => "Buttons",
+                            }),
+                    );
+                } else {
+                    for spec in ACTION_REGISTRY.iter().filter(|s| s.rebindable) {
+                        let slots = self.keybinds.slots(spec.action);
+                        for (slot_idx, fam) in [
+                            (0u8, ids::BTN_CONTROLS_BIND_0),
+                            (1u8, ids::BTN_CONTROLS_BIND_1),
+                        ] {
+                            let is_capturing = self.capturing == Some((spec.action, slot_idx));
+                            let val = if is_capturing {
+                                "Press a key…".to_owned()
+                            } else {
+                                slots[usize::from(slot_idx)]
+                                    .map(short_input_label)
+                                    .unwrap_or_else(|| "—".to_owned())
+                            };
+                            v.named(
+                                fam,
+                                spec.id,
+                                UiNode::new(Role::Button, spec.label)
+                                    .sel(is_capturing)
+                                    .val(val),
+                            );
+                        }
+                    }
+                    v.put(
+                        ids::BTN_CONTROLS_RESET_DEFAULTS,
+                        UiNode::new(Role::Button, "Reset to Defaults"),
+                    );
+                }
+            }
         }
+        v.put(
+            ids::READOUT_SETTINGS_CREDITS,
+            UiNode::new(Role::Readout, "Credits")
+                .val("Soundtrack generated with ACE Music (acemusic.ai)"),
+        );
         v.put(ids::BTN_SETTINGS_CLOSE, UiNode::new(Role::Button, "Close"));
     }
 
@@ -1244,7 +1508,7 @@ impl UiModel {
         );
         // The reason the editor could not save stays visible behind the choice.
         match self.screen {
-            Screen::Spellforge => self.forge_errors(v),
+            Screen::Spellcraft => self.forge_errors(v),
             Screen::WorldCanvas => self.canvas_errors(v),
             _ => {}
         }
@@ -1262,12 +1526,12 @@ fn hold_bit(id: &QaId) -> Option<u8> {
 
 fn screen_label(s: Screen) -> &'static str {
     match s {
-        Screen::Title => "Brimstroke",
+        Screen::Title => "Runebreak",
         Screen::LobbyRoom => "Lobby",
-        Screen::Spellforge => "Spellforge",
+        Screen::Spellcraft => "Spellcraft",
         Screen::WorldCanvas => "World Canvas",
         Screen::PixelWardrobe => "Pixel Wardrobe",
-        Screen::Match { sandbox: true } => "Alchemy Lab",
+        Screen::Match { sandbox: true } => "Trial Lab",
         Screen::Match { sandbox: false } => "Match",
     }
 }
@@ -1435,5 +1699,204 @@ mod tests {
             cat.tables.default_spellbook.ultimates
         );
         assert!(sim::validate_spellbook(&cat.tables, &model.custom_books()[0]).is_ok());
+    }
+
+    #[test]
+    fn touch_controls_defaults_to_joystick_and_toggles_buttons() {
+        let cat = Arc::new(Catalog::stub());
+        let mut model = UiModel::new(cat, 42);
+        model.set_layout(crate::LayoutMode::CompactTouch);
+        assert_eq!(model.touch_controls(), crate::TouchControlMode::Joystick);
+
+        // Open Settings -> Controls tab: toggle is visible and shows "Joystick".
+        model.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        model.update(UiAction::Click(ids::TAB_SETTINGS_CONTROLS.id()));
+        let snap = model.view();
+        let node = snap
+            .nodes
+            .get(&ids::BTN_SETTINGS_TOUCH_CONTROLS.id())
+            .expect("btn.settings.touch_controls visible in CompactTouch Controls tab");
+        assert_eq!(node.value.as_deref(), Some("Joystick"));
+        assert!(node.selected);
+
+        // Clicking toggles to Buttons and emits device-local StorageOp::Save.
+        let effs = model.update(UiAction::Click(ids::BTN_SETTINGS_TOUCH_CONTROLS.id()));
+        assert_eq!(model.touch_controls(), crate::TouchControlMode::Buttons);
+        assert!(effs.iter().any(|e| matches!(
+            e,
+            UiEffect::Storage(crate::StorageOp::Save { key, bytes })
+                if key == keys::TOUCH_CONTROLS && bytes == b"buttons"
+        )));
+        let snap = model.view();
+        let node = snap
+            .nodes
+            .get(&ids::BTN_SETTINGS_TOUCH_CONTROLS.id())
+            .unwrap();
+        assert_eq!(node.value.as_deref(), Some("Buttons"));
+        assert!(!node.selected);
+
+        // Loaded from storage restores Joystick cleanly.
+        model.update(UiAction::Loaded {
+            key: keys::TOUCH_CONTROLS.into(),
+            bytes: Some(b"joystick".to_vec()),
+        });
+        assert_eq!(model.touch_controls(), crate::TouchControlMode::Joystick);
+    }
+
+    #[test]
+    fn keybinds_rebind_conflict_swap_escape_unbind_reset_and_corrupt_load() {
+        let cat = Arc::new(Catalog::stub());
+        let mut model = UiModel::new(cat, 42);
+        // Open Settings -> Controls on Desktop.
+        model.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        model.update(UiAction::Click(ids::TAB_SETTINGS_CONTROLS.id()));
+
+        let swift0 = ids::BTN_CONTROLS_BIND_0.named("match.swift").unwrap();
+        let ult1_alt = ids::BTN_CONTROLS_BIND_1.named("match.slot.6").unwrap();
+        let snap = model.view();
+        assert_eq!(snap.nodes.get(&swift0).unwrap().value.as_deref(), Some("Q"));
+        assert_eq!(
+            snap.nodes.get(&ult1_alt).unwrap().value.as_deref(),
+            Some("E")
+        );
+        assert!(
+            snap.nodes
+                .contains_key(&ids::BTN_CONTROLS_RESET_DEFAULTS.id())
+        );
+
+        // 1. Rebind Swift to KeyV via UiAction::Rebind + CaptureInput and read the table.
+        model.update(UiAction::Rebind {
+            action: KeyAction::Swift,
+            slot: 0,
+        });
+        assert_eq!(model.capturing(), Some((KeyAction::Swift, 0)));
+        assert_eq!(
+            model.view().nodes.get(&swift0).unwrap().value.as_deref(),
+            Some("Press a key…")
+        );
+        let effs = model.update(UiAction::CaptureInput("key:KeyV".into()));
+        assert_eq!(model.capturing(), None);
+        assert!(model.keybinds().matches_key(KeyAction::Swift, "KeyV"));
+        assert!(effs.iter().any(|e| matches!(
+            e,
+            UiEffect::Storage(crate::StorageOp::Save { key, bytes })
+                if key == keys::KEYBINDS
+                    && core::str::from_utf8(bytes).unwrap_or("").contains(r#""match.swift":["key:KeyV",null]"#)
+        )));
+
+        // 2. Bind an already-used key (KeyE from Ultimate1) -> swaps away and shows err.controls.conflict.
+        model.update(UiAction::Click(swift0.clone()));
+        model.update(UiAction::CaptureInput("key:KeyE".into()));
+        assert!(model.keybinds().matches_key(KeyAction::Swift, "KeyE"));
+        assert!(!model.keybinds().matches_key(KeyAction::Ultimate1, "KeyE"));
+        let snap = model.view();
+        assert_eq!(snap.nodes.get(&swift0).unwrap().value.as_deref(), Some("E"));
+        assert_eq!(
+            snap.nodes.get(&ult1_alt).unwrap().value.as_deref(),
+            Some("—")
+        );
+        let err = snap
+            .nodes
+            .get(&ids::ERR_CONTROLS_CONFLICT.id())
+            .expect("conflict notice must be visible");
+        assert!(
+            err.error_text
+                .as_deref()
+                .unwrap_or("")
+                .contains("Ultimate 1")
+        );
+
+        // 3. Escape cancels capture without modifying bindings or closing modal.settings.
+        model.update(UiAction::Click(swift0.clone()));
+        assert_eq!(model.capturing(), Some((KeyAction::Swift, 0)));
+        model.update(UiAction::CaptureInput("key:Escape".into()));
+        assert_eq!(model.capturing(), None);
+        assert_eq!(model.modals(), &[Modal::Settings]);
+        assert!(model.keybinds().matches_key(KeyAction::Swift, "KeyE"));
+
+        // 4. Reserved key (F5, Ctrl, chord) is refused with err.controls.conflict.
+        model.update(UiAction::Click(swift0.clone()));
+        model.update(UiAction::CaptureInput("key:F5".into()));
+        assert_eq!(model.capturing(), None);
+        assert!(model.keybinds().matches_key(KeyAction::Swift, "KeyE"));
+        assert_eq!(
+            model.last_rejection(),
+            Some(&ids::ERR_CONTROLS_CONFLICT.id())
+        );
+        assert!(
+            model
+                .view()
+                .nodes
+                .contains_key(&ids::ERR_CONTROLS_CONFLICT.id())
+        );
+
+        // 5. Shift alone and Tab are bindable.
+        model.update(UiAction::Rebind {
+            action: KeyAction::Swift,
+            slot: 1,
+        });
+        model.update(UiAction::CaptureInput("key:ShiftLeft".into()));
+        assert!(model.keybinds().matches_key(KeyAction::Swift, "ShiftLeft"));
+
+        model.update(UiAction::Rebind {
+            action: KeyAction::Swift,
+            slot: 1,
+        });
+        model.update(UiAction::CaptureInput("key:Tab".into()));
+        assert!(model.keybinds().matches_key(KeyAction::Swift, "Tab"));
+        assert!(!model.keybinds().matches_key(KeyAction::Overview, "Tab"));
+
+        // 6. Unbind clears the slot and persists.
+        let effs = model.update(UiAction::Unbind {
+            action: KeyAction::Swift,
+            slot: 1,
+        });
+        assert!(!model.keybinds().matches_key(KeyAction::Swift, "Tab"));
+        assert!(effs.iter().any(|e| matches!(
+            e,
+            UiEffect::Storage(crate::StorageOp::Save { key, .. }) if key == keys::KEYBINDS
+        )));
+
+        // 7. Reset restores all defaults and clears conflict notice.
+        model.update(UiAction::ResetBinds);
+        assert_eq!(model.keybinds(), &KeyBinds::defaults());
+        assert!(
+            !model
+                .view()
+                .nodes
+                .contains_key(&ids::ERR_CONTROLS_CONFLICT.id())
+        );
+
+        // 8. Loading JSON with unknown action, unknown key, and conflict yields cleaned table + notice.
+        let dirty = br#"{
+            "v": 1,
+            "binds": {
+                "bogus.action": ["key:KeyZ", null],
+                "match.swift": ["key:NotARealKey", "key:KeyA"]
+            }
+        }"#;
+        model.update(UiAction::Loaded {
+            key: keys::KEYBINDS.into(),
+            bytes: Some(dirty.to_vec()),
+        });
+        // Unknown key fell back to default Q; conflict with MoveLeft's KeyA unbound slot 1 + notice.
+        assert_eq!(
+            model.keybinds().slots(KeyAction::Swift),
+            [Some("key:KeyQ"), None]
+        );
+        assert!(model.keybinds().matches_key(KeyAction::MoveLeft, "KeyA"));
+        assert!(
+            model
+                .view()
+                .nodes
+                .contains_key(&ids::ERR_CONTROLS_CONFLICT.id())
+        );
+
+        // 9. Corrupt JSON / bad version never fails and restores defaults cleanly.
+        model.update(UiAction::Loaded {
+            key: keys::KEYBINDS.into(),
+            bytes: Some(b"{broken json".to_vec()),
+        });
+        assert_eq!(model.keybinds(), &KeyBinds::defaults());
     }
 }

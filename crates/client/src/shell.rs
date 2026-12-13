@@ -2,7 +2,7 @@
 //! - Layout detection (`?layout=compact_touch|desktop`, bridge `cmd({"layout": ...})`,
 //!   `(pointer: coarse) && min(vw, vh) <= 520` or `vw <= 960 && vh <= 480`) → `UiModel::set_layout`.
 //! - Safe-area insets (`SafeAreaInsets`, clamped to `0..=64` CSS px from `env(safe-area-inset-*)`).
-//! - DOM `#brimstroke-kb-bar` virtual keyboard proxy: publishes visible `Role::TextInput` rects
+//! - DOM `#runebreak-kb-bar` virtual keyboard proxy: publishes visible `Role::TextInput` rects
 //!   each frame so `shell.js` focuses synchronously inside touch `pointerup` in either layout;
 //!   drains queued text/key/blur events into `UiAction`s each frame (CLIP's queue pattern).
 //! - `?room=CODE` deep-link auto-fill on boot and Web Share (`navigator.share`) shim with
@@ -119,13 +119,13 @@ pub fn detect_layout(
     LayoutMode::Desktop
 }
 
-/// Returns `true` if `id` is a code-entry text input (uppercase + inline Paste button on `#brimstroke-kb-bar`).
+/// Returns `true` if `id` is a code-entry text input (uppercase + inline Paste button on `#runebreak-kb-bar`).
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn is_code_input(id: &str) -> bool {
     id == "input.join.room_code" || id == "input.import.code" || id.starts_with("input.p2p.")
 }
 
-/// True while the DOM virtual keyboard bar `#brimstroke-kb-bar` is open (so `ui_view/input.rs`
+/// True while the DOM virtual keyboard bar `#runebreak-kb-bar` is open (so `ui_view/input.rs`
 /// avoids double-processing keys from Bevy's `KeyboardInput`).
 pub fn kb_bar_active() -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -135,6 +135,96 @@ pub fn kb_bar_active() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         false
+    }
+}
+
+/// Device-local `localStorage` key for mobile touch movement mode (`joystick` | `buttons`).
+/// Never synced in profiles or wire protocol (Mob-Joystick).
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub const TOUCH_CONTROLS_STORAGE_KEY: &str = "runebreak.touch_controls.v1";
+
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn format_touch_controls(mode: ui::TouchControlMode) -> &'static str {
+    match mode {
+        ui::TouchControlMode::Joystick => "joystick",
+        ui::TouchControlMode::Buttons => "buttons",
+    }
+}
+
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub fn parse_touch_controls(raw: &str) -> Option<ui::TouchControlMode> {
+    match raw.trim() {
+        "joystick" => Some(ui::TouchControlMode::Joystick),
+        "buttons" => Some(ui::TouchControlMode::Buttons),
+        _ => None,
+    }
+}
+
+/// Loads device-local touch control preference from `localStorage` (`runebreak.touch_controls.v1`).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn load_touch_controls() -> Option<ui::TouchControlMode> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let storage = web_sys::window()?.local_storage().ok()??;
+        let raw = storage.get_item(TOUCH_CONTROLS_STORAGE_KEY).ok()??;
+        parse_touch_controls(&raw)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+/// Saves device-local touch control preference to `localStorage` (`runebreak.touch_controls.v1`).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn save_touch_controls(mode: ui::TouchControlMode) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            let _ = storage.set_item(TOUCH_CONTROLS_STORAGE_KEY, format_touch_controls(mode));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = mode;
+    }
+}
+
+/// Device-local `localStorage` key for user keybind overrides (seats-and-keys-spec §2.1).
+/// Never synced in profiles or wire protocol.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub const KEYS_STORAGE_KEY: &str = ui::keys::STORAGE_KEY;
+
+/// Loads device-local keybind overrides JSON from `localStorage` (`runebreak.keys.v1`).
+/// Enforces the 8 KiB cap and never fails.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn load_keybinds_json() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let storage = web_sys::window()?.local_storage().ok()??;
+        let raw = storage.get_item(KEYS_STORAGE_KEY).ok()??;
+        (raw.len() <= ui::keys::MAX_STORAGE_BYTES).then_some(raw)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+/// Saves device-local keybind overrides JSON to `localStorage` (`runebreak.keys.v1`, <= 8 KiB).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn save_keybinds_json(raw: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if raw.len() <= ui::keys::MAX_STORAGE_BYTES
+            && let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+        {
+            let _ = storage.set_item(KEYS_STORAGE_KEY, raw);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = raw;
     }
 }
 
@@ -387,6 +477,8 @@ mod web {
                     }
                     "window_blur" => {
                         pointer.abort_slingshot();
+                        pointer.release_joystick();
+                        c.joystick_state = None;
                         for id in pointer.release_all_holds() {
                             c.act(UiAction::Hold { id, down: false });
                         }
@@ -548,6 +640,34 @@ mod tests {
         assert!(is_code_input("input.p2p.invite_code"));
         assert!(is_code_input("input.p2p.answer_code"));
         assert!(!is_code_input("input.join.name"));
-        assert!(!is_code_input("input.forge.book_name"));
+        assert!(!is_code_input("input.craft.book_name"));
+    }
+
+    #[test]
+    fn touch_controls_storage_round_trips() {
+        assert_eq!(TOUCH_CONTROLS_STORAGE_KEY, "runebreak.touch_controls.v1");
+        assert_eq!(
+            parse_touch_controls(format_touch_controls(ui::TouchControlMode::Joystick)),
+            Some(ui::TouchControlMode::Joystick)
+        );
+        assert_eq!(
+            parse_touch_controls(format_touch_controls(ui::TouchControlMode::Buttons)),
+            Some(ui::TouchControlMode::Buttons)
+        );
+        assert_eq!(parse_touch_controls("invalid"), None);
+    }
+
+    #[test]
+    fn keybinds_storage_key_matches_spec() {
+        assert_eq!(KEYS_STORAGE_KEY, "runebreak.keys.v1");
+        let mut binds = ui::KeyBinds::defaults();
+        binds
+            .rebind(ui::KeyAction::Swift, 0, "key:KeyV".into())
+            .unwrap();
+        let json = binds.to_json_overrides();
+        assert!(json.len() <= ui::keys::MAX_STORAGE_BYTES);
+        let (reloaded, notices) = ui::KeyBinds::from_json_overrides(&json);
+        assert!(notices.is_empty());
+        assert_eq!(reloaded, binds);
     }
 }

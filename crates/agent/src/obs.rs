@@ -75,9 +75,7 @@ pub struct Observation {
     /// `power` px/tick.
     pub g_px_per_tick2: f64,
     pub sudden_death: SuddenDeathObs,
-    #[serde(rename = "wizards")]
     pub artificers: Vec<ArtificerObs>,
-    #[serde(rename = "wands")]
     pub spells: Vec<SpellObs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub swift: Option<SwiftObs>,
@@ -102,42 +100,104 @@ pub struct SuddenDeathObs {
     pub active: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ArtificerObs {
     pub id: String,
     pub team: String,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub you: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ally: bool,
     pub pos: [i32; 2],
     pub hp: u16,
     pub hover: u8,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knocked_out: bool,
     pub grounded: bool,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub stains: BTreeMap<String, u8>,
     /// Active statuses (A3: a stain at or above its status threshold), e.g. `Burning`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub status: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub standing_on: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub walk_room: Option<WalkRoom>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub below: Option<String>,
     /// Relative to you (others only).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub rel: Option<Rel>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub los: Option<Los>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub near: Vec<String>,
     /// In danger (the HUD's red pip): hot terrain within 8 px (`"burning Wood 0 px"`,
     /// `"Fire 5 px"`) or `"low hp"` (≤ 25 %). Absent when safe or knocked out.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub danger: Option<String>,
+    /// At `Detail::Brief` budget cascade levels 1/4, distant non-`you` artificers serialise as
+    /// `{id, team, pos, hp}` only (`artificer-spec.md` §6).
+    brief_compact: bool,
+}
+
+impl Serialize for ArtificerObs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        if self.brief_compact {
+            let mut st = serializer.serialize_struct("ArtificerObs", 4)?;
+            st.serialize_field("id", &self.id)?;
+            st.serialize_field("team", &self.team)?;
+            st.serialize_field("pos", &self.pos)?;
+            st.serialize_field("hp", &self.hp)?;
+            return st.end();
+        }
+        let fields = 6
+            + usize::from(self.you)
+            + usize::from(self.ally)
+            + usize::from(self.knocked_out)
+            + usize::from(!self.stains.is_empty())
+            + usize::from(!self.status.is_empty())
+            + usize::from(self.standing_on.is_some())
+            + usize::from(self.walk_room.is_some())
+            + usize::from(self.below.is_some())
+            + usize::from(self.rel.is_some())
+            + usize::from(self.los.is_some())
+            + usize::from(!self.near.is_empty())
+            + usize::from(self.danger.is_some());
+        let mut st = serializer.serialize_struct("ArtificerObs", fields)?;
+        st.serialize_field("id", &self.id)?;
+        st.serialize_field("team", &self.team)?;
+        if self.you {
+            st.serialize_field("you", &self.you)?;
+        }
+        if self.ally {
+            st.serialize_field("ally", &self.ally)?;
+        }
+        st.serialize_field("pos", &self.pos)?;
+        st.serialize_field("hp", &self.hp)?;
+        st.serialize_field("hover", &self.hover)?;
+        if self.knocked_out {
+            st.serialize_field("knocked_out", &self.knocked_out)?;
+        }
+        st.serialize_field("grounded", &self.grounded)?;
+        if !self.stains.is_empty() {
+            st.serialize_field("stains", &self.stains)?;
+        }
+        if !self.status.is_empty() {
+            st.serialize_field("status", &self.status)?;
+        }
+        if let Some(standing_on) = &self.standing_on {
+            st.serialize_field("standing_on", standing_on)?;
+        }
+        if let Some(walk_room) = &self.walk_room {
+            st.serialize_field("walk_room", walk_room)?;
+        }
+        if let Some(below) = &self.below {
+            st.serialize_field("below", below)?;
+        }
+        if let Some(rel) = &self.rel {
+            st.serialize_field("rel", rel)?;
+        }
+        if let Some(los) = &self.los {
+            st.serialize_field("los", los)?;
+        }
+        if !self.near.is_empty() {
+            st.serialize_field("near", &self.near)?;
+        }
+        if let Some(danger) = &self.danger {
+            st.serialize_field("danger", danger)?;
+        }
+        st.end()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -164,9 +224,11 @@ pub struct Los {
     pub at: Option<[i32; 2]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpellObs {
     pub slot: u8,
+    /// True for Ultimate slots (`6..=7` in 1-based JSON; `5..=6` in 0-based sim).
+    pub ult: bool,
     pub modules: Vec<String>,
     pub delivery: String,
     /// Turns this spell rests after a cast (derived from complexity points).
@@ -176,22 +238,19 @@ pub struct SpellObs {
     pub ready: bool,
     /// What an instant delivery (brush, ray, drill) does instead of flying; it then has no
     /// ballistics (QA2 N12: a brush listed projectile stats it never uses).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub instant: Option<String>,
     /// Full-power launch speed, px/tick, and gravity percent: enough to reason about arcs.
     /// `None` for instant deliveries.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub gravity_pct: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub wind_pct: Option<u16>,
     pub damage: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub blast_radius: Option<u16>,
     /// Paint stroke metadata when this slot's root delivery is `Paint` (`cast_stroke` or `cast`).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub paint: Option<PaintObs>,
+    /// At `Detail::Brief`, a spell that is not ready this turn serialises as `{slot, delivery, cd}`
+    /// only (`artificer-spec.md` §6), while keeping the full Rust fields for CLI options formatting.
+    brief_elided: bool,
 }
 
 /// Parameters for a `DeliveryKind::Paint` spell slot (`OBS_VERSION >= 4`).
@@ -202,6 +261,57 @@ pub struct PaintObs {
     pub ink_px: u16,
     pub brush_radius: u16,
     pub max_points: u8,
+}
+
+impl Serialize for SpellObs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        if self.brief_elided {
+            let mut st = serializer.serialize_struct("SpellObs", 3)?;
+            st.serialize_field("slot", &self.slot)?;
+            st.serialize_field("delivery", &self.delivery)?;
+            st.serialize_field("cd", &self.cd)?;
+            return st.end();
+        }
+        let fields = 7
+            + usize::from(self.ult)
+            + usize::from(self.instant.is_some())
+            + usize::from(self.speed.is_some())
+            + usize::from(self.gravity_pct.is_some())
+            + usize::from(self.wind_pct.is_some())
+            + usize::from(self.blast_radius.is_some())
+            + usize::from(self.paint.is_some());
+        let mut st = serializer.serialize_struct("SpellObs", fields)?;
+        st.serialize_field("slot", &self.slot)?;
+        if self.ult {
+            st.serialize_field("ult", &self.ult)?;
+        }
+        st.serialize_field("modules", &self.modules)?;
+        st.serialize_field("delivery", &self.delivery)?;
+        st.serialize_field("cooldown", &self.cooldown)?;
+        st.serialize_field("cd", &self.cd)?;
+        st.serialize_field("ready", &self.ready)?;
+        if let Some(instant) = &self.instant {
+            st.serialize_field("instant", instant)?;
+        }
+        if let Some(speed) = &self.speed {
+            st.serialize_field("speed", speed)?;
+        }
+        if let Some(gravity_pct) = &self.gravity_pct {
+            st.serialize_field("gravity_pct", gravity_pct)?;
+        }
+        if let Some(wind_pct) = &self.wind_pct {
+            st.serialize_field("wind_pct", wind_pct)?;
+        }
+        st.serialize_field("damage", &self.damage)?;
+        if let Some(blast_radius) = &self.blast_radius {
+            st.serialize_field("blast_radius", blast_radius)?;
+        }
+        if let Some(paint) = &self.paint {
+            st.serialize_field("paint", paint)?;
+        }
+        st.end()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -265,7 +375,7 @@ pub fn observe(
         .collect();
 
     let (spells, swift) = match me {
-        Some(me) => loadout(sim, info, &me),
+        Some(me) => loadout(sim, info, &me, detail),
         None => (Vec::new(), None),
     };
     let max_hazards = if detail == Detail::Brief { 5 } else { 10 };
@@ -293,7 +403,7 @@ pub fn observe(
     } else {
         (None, None, None, None)
     };
-    Observation {
+    let mut obs = Observation {
         v: OBS_VERSION,
         turn: t.turn + 1,
         round: t.round,
@@ -323,6 +433,89 @@ pub fn observe(
             sim::Outcome::Win(team) => format!("team {} wins", team_label(team)),
             sim::Outcome::Draw => "draw".into(),
         }),
+    };
+    if detail == Detail::Brief {
+        compact_brief(&mut obs, me.map(|w| w.pos));
+    }
+    obs
+}
+
+/// Applies the `Detail::Brief` budget cascade (levels 1..=5, `artificer-spec.md` §6) only while
+/// the serialised observation exceeds 800 tokens (chars/4). Duels stay at level 0 untouched.
+fn compact_brief(obs: &mut Observation, me_pos: Option<Px>) {
+    let cap = Detail::Brief.token_target();
+    if obs.approx_tokens() <= cap {
+        return;
+    }
+    let compact_others = |artificers: &mut [ArtificerObs], keep_full_others: usize| {
+        let mut others: Vec<(i32, usize)> = artificers
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !w.you && !w.knocked_out)
+            .map(|(idx, w)| (w.rel.map_or(i32::MAX, |r| r.dist), idx))
+            .collect();
+        others.sort_by(|&(da, ia), &(db, ib)| {
+            da.cmp(&db)
+                .then_with(|| artificers[ia].id.cmp(&artificers[ib].id))
+        });
+        for (rank, &(_, idx)) in others.iter().enumerate() {
+            artificers[idx].brief_compact = rank >= keep_full_others;
+        }
+    };
+    // Level 1: `you` and the 2 nearest living others keep full rows; others -> `{id, team, pos, hp}`.
+    compact_others(&mut obs.artificers, 2);
+    if obs.approx_tokens() <= cap {
+        return;
+    }
+    // Level 2: events -> last 6.
+    if obs.events.len() > 6 {
+        let cut = obs.events.len() - 6;
+        obs.events.drain(..cut);
+    }
+    if obs.approx_tokens() <= cap {
+        return;
+    }
+    // Level 3: hazards -> nearest 3.
+    if obs.hazards.len() > 3 {
+        if let Some(p) = me_pos {
+            let hdist = |b: [i32; 4]| {
+                let dx = if p.x < b[0] {
+                    b[0] - p.x
+                } else if p.x > b[2] {
+                    p.x - b[2]
+                } else {
+                    0
+                };
+                let dy = if p.y < b[1] {
+                    b[1] - p.y
+                } else if p.y > b[3] {
+                    p.y - b[3]
+                } else {
+                    0
+                };
+                dist(dx, dy)
+            };
+            obs.hazards.sort_by(|a, b| {
+                hdist(a.bbox)
+                    .cmp(&hdist(b.bbox))
+                    .then(b.cells.cmp(&a.cells))
+                    .then(a.bbox.cmp(&b.bbox))
+            });
+        }
+        obs.hazards.truncate(3);
+    }
+    if obs.approx_tokens() <= cap {
+        return;
+    }
+    // Level 4: only the 1 nearest living other keeps a full row.
+    compact_others(&mut obs.artificers, 1);
+    if obs.approx_tokens() <= cap {
+        return;
+    }
+    // Level 5: events -> last 3.
+    if obs.events.len() > 3 {
+        let cut = obs.events.len() - 3;
+        obs.events.drain(..cut);
     }
 }
 
@@ -431,6 +624,7 @@ fn artificer_obs(
             ),
             crate::world::Danger::LowHp => "low hp".into(),
         }),
+        brief_compact: false,
     }
 }
 
@@ -549,12 +743,12 @@ fn direction(dx: i32, dy: i32) -> &'static str {
 /// deliveries.
 fn instant_note(
     sim: &Sim,
-    wand: &[sim::ModuleRef],
+    spell: &[sim::ModuleRef],
     shot: &crate::aim::ShotParams,
 ) -> Option<String> {
     let t = sim.tables();
     let props = |r: &sim::ModuleRef| t.modules.get(usize::from(r.module));
-    let root = wand
+    let root = spell
         .iter()
         .find(|r| props(r).is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_))))?;
     let m = props(root)?;
@@ -585,7 +779,7 @@ fn instant_note(
         _ => return None,
     };
     // A trigger and a later delivery: the payload goes off from where the stream/ray ends.
-    let mut after = wand.iter().skip_while(|r| !std::ptr::eq(*r, root)).skip(1);
+    let mut after = spell.iter().skip_while(|r| !std::ptr::eq(*r, root)).skip(1);
     let trig = after.find_map(|r| match props(r)?.kind {
         ModuleKind::Trigger(k) => Some(k),
         _ => None,
@@ -608,7 +802,12 @@ fn instant_note(
     })
 }
 
-fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, Option<SwiftObs>) {
+fn loadout(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    detail: Detail,
+) -> (Vec<SpellObs>, Option<SwiftObs>) {
     let t = sim.tables();
     let book = me
         .seat
@@ -650,6 +849,7 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, O
         let castable = costs.is_some() && shot.is_some() && cd == 0;
         spells.push(SpellObs {
             slot: (i + 1) as u8, // 1..=7
+            ult: ultimate,
             delivery: shot
                 .and_then(|s| t.modules.get(usize::from(s.module)))
                 .map_or("none".into(), |m| m.id.clone()),
@@ -664,6 +864,7 @@ fn loadout(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> (Vec<SpellObs>, O
             damage: shot.map_or(0, |s| s.damage),
             blast_radius: shot.and_then(|s| s.blast_radius),
             paint,
+            brief_elided: detail == Detail::Brief && !castable,
         });
     }
     let swift = t

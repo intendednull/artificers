@@ -23,10 +23,13 @@
 
 pub mod builtin;
 mod compile;
+pub mod items;
 pub mod level;
 mod load;
+pub mod pixel;
 mod pngx;
 pub mod present;
+pub mod profile;
 mod resolve;
 pub mod schema;
 pub mod share;
@@ -37,8 +40,20 @@ mod tests;
 mod ugc_tests;
 
 pub use compile::{compile, spellbooks};
+pub use items::{
+    ITEM_HEIGHT, ITEM_KIND_COUNT, ITEM_MIN_OPAQUE, ITEM_WIDTH, ItemCodecError, ItemKind, ItemLook,
+    ItemLooks, ItemLooksError, LOOKS_BLOB_MAX, LOOKS_FORMAT, SPELLBOOK_DOC_MAX,
+    SPELLBOOK_FORMAT_ITEMS, SpellbookDoc, SpellbookImportReport, decode_looks_blob,
+    decode_spellbook_doc, decode_spellbook_doc_code, decode_spellbook_doc_code_lenient,
+    decode_spellbook_doc_lenient, encode_looks_blob, encode_spellbook_doc,
+    encode_spellbook_doc_code, validate_item_looks,
+};
 pub use level::{LevelData, LevelMeta, LevelReport, LevelRule, level_palette};
 pub use load::{Files, PRESENTATION_FILES, SIM_FILES, SPELLBOOK_DIR, load, load_presentation};
+pub use pixel::{
+    CURATED_PALETTE, CURATED_PALETTE_LEN, CUSTOM_SLOT_START, CUSTOM_SLOTS, CustomPalette,
+    MAX_PIXEL_INDEX, PALETTE_TOTAL, PixelError, PixelGrid, TRANSPARENT, resolve_pixel,
+};
 pub use resolve::{Blobs, LocalSeat, LocalStartError, ResolveError, local_start, resolve};
 pub use share::{
     SPELLBOOK_FORMAT, SPELLBOOK_PREFIX, SpellbookCodeError, decode_spellbook_code, spellbook_bytes,

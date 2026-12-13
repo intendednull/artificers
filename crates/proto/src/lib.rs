@@ -19,6 +19,8 @@
 use serde::{Deserialize, Serialize};
 
 pub mod lockstep;
+pub mod replay_file;
+pub mod replay_player;
 pub mod room;
 pub mod testkit;
 

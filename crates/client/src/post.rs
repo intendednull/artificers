@@ -35,8 +35,8 @@ use content::present::{Lighting, RenderConsts};
 use content::schema::ContentSet;
 use sim::Phase;
 
-use crate::camera::{WorldBlit, WorldCamera};
-use crate::config::Config;
+use crate::camera::{WorldBlit, WorldBlitHalf, WorldCamera, half_rect};
+use crate::config::{Config, ShowStage};
 use crate::game::{Actors, GameSet};
 use crate::palette::hex_linear;
 use crate::scene::{GameData, WorldSource};
@@ -45,7 +45,7 @@ use crate::world_render::CellTexture;
 /// Extra cells of light buffer around the world target on each side.
 pub const MARGIN: u32 = 32;
 /// Max cosmetic point lights per frame (uniform array size).
-pub const MAX_LIGHTS: usize = 32;
+pub const MAX_LIGHTS: usize = 48;
 
 const COMPOSITE_LAYER: usize = 27;
 const EMIT_LAYER: usize = 28;
@@ -65,6 +65,17 @@ pub struct Light {
 /// Lights queued this frame (cleared by the post pass after upload).
 #[derive(Resource, Default, Debug)]
 pub struct Lights(pub Vec<Light>);
+
+/// Transient full-screen impact flash & dynamic bloom/exposure spike driven by `juice.rs`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
+pub struct PostImpact {
+    /// Linear RGB full-screen flash tint (pre-scaled by intensity).
+    pub flash_rgb: Vec3,
+    /// Extra additive bloom strength boost during detonations and Ultimate casts.
+    pub bloom_boost: f32,
+    /// Extra exposure / incandescent core boost during detonations and Ultimate casts.
+    pub exposure_boost: f32,
+}
 
 #[derive(Clone, Copy, Debug, ShaderType)]
 pub struct EmitParams {
@@ -133,6 +144,8 @@ pub struct PostParams {
     pub rain_bg: Vec4,
     /// x/y vignette ramp start/end (fraction of the half-diagonal).
     pub vignette: Vec4,
+    /// rgb linear full-screen impact flash tint, w dynamic exposure/core boost.
+    pub impact_flash: Vec4,
 }
 
 impl PostParams {
@@ -214,6 +227,8 @@ struct Post {
     skyline: Vec<u16>,
     /// Light buffer size in texels.
     lsize: UVec2,
+    /// Final blurred light buffer (`BLUR_V` target), for `?show=light`.
+    light_out: Handle<Image>,
     world_rt: Option<Handle<Image>>,
     /// The composited cell-res picture C2's blit shows, and its size.
     out: Handle<Image>,
@@ -231,7 +246,7 @@ impl Plugin for PostPlugin {
         embedded_asset!(app, "light.wesl");
         embedded_asset!(app, "blur.wesl");
         embedded_asset!(app, "post.wesl");
-        app.init_resource::<Lights>();
+        app.init_resource::<Lights>().init_resource::<PostImpact>();
         if !app.world().resource::<Config>().fx.post() {
             return;
         }
@@ -410,10 +425,12 @@ fn setup(
                 0.0,
                 0.0,
             ),
+            impact_flash: Vec4::ZERO,
         },
     });
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    let light_out = c.clone();
     if fx.light {
         quad_camera(&mut commands, -6, EMIT_LAYER, a);
         quad_camera(&mut commands, -5, BLUR_H_LAYER, b);
@@ -452,6 +469,7 @@ fn setup(
         blocks: rain_blockers(&data.set),
         skyline: Vec::new(),
         lsize,
+        light_out,
         world_rt: None,
         out,
         out_size: UVec2::splat(2),
@@ -466,20 +484,21 @@ fn update(
     data: Res<GameData>,
     actors: Res<Actors>,
     source: Res<WorldSource>,
+    impact: Option<Res<PostImpact>>,
     mut lights: ResMut<Lights>,
     mut images: ResMut<Assets<Image>>,
     mut emits: ResMut<Assets<EmitMaterial>>,
     mut blurs: ResMut<Assets<BlurMaterial>>,
     mut posts: ResMut<Assets<PostMaterial>>,
+    mut color_mats: ResMut<Assets<ColorMaterial>>,
     world_cam: Query<(&Transform, &RenderTarget), With<WorldCamera>>,
-    mut blit: Query<&mut Sprite, With<WorldBlit>>,
+    mut blit_sprites: Query<(&mut Sprite, Option<&WorldBlitHalf>), With<WorldBlit>>,
+    blit_meshes: Query<&MeshMaterial2d<ColorMaterial>, With<WorldBlit>>,
     mut pass_cams: Query<(&PassCamera, &mut RenderTarget, &mut Camera), Without<WorldCamera>>,
 ) {
     let post = &mut *post;
     post.frame = post.frame.wrapping_add(1);
-    let (Ok((cam_tf, RenderTarget::Image(world_rt))), Ok(mut sprite)) =
-        (world_cam.single(), blit.single_mut())
-    else {
+    let Ok((cam_tf, RenderTarget::Image(world_rt))) = world_cam.single() else {
         lights.0.clear();
         return;
     };
@@ -488,7 +507,7 @@ fn update(
         return;
     };
     let (gw, gh) = actors.size;
-    // The composite output tracks the world target's size; the blit shows it.
+    // The composite output tracks the world target's size; the blit selects `?show=`.
     if size != post.out_size {
         post.out_size = size;
         post.out = cell_target(&mut images, size);
@@ -497,9 +516,6 @@ fn update(
                 *target = RenderTarget::Image(post.out.clone().into());
             }
         }
-    }
-    if sprite.image != post.out {
-        sprite.image = post.out.clone();
     }
     // Toggle the three offscreen light cameras at runtime (auto quality tier may switch `light=0`).
     for (pc, _, mut cam) in &mut pass_cams {
@@ -568,6 +584,9 @@ fn update(
             {
                 m.src = h.clone();
             }
+            if let Some(h) = &fresh[2] {
+                post.light_out = h.clone();
+            }
         }
 
         if let Some(mut m) = emits.get_mut(&post.emit) {
@@ -581,6 +600,31 @@ fn update(
         }
     }
     lights.0.clear();
+
+    let blit_img = match cfg.show {
+        ShowStage::Out => &post.out,
+        ShowStage::World => &world_rt.handle,
+        ShowStage::Light => &post.light_out,
+    };
+    let blit_size = images.get(blit_img).map(Image::size);
+    for (mut sprite, half) in &mut blit_sprites {
+        if sprite.image != *blit_img {
+            sprite.image = blit_img.clone();
+        }
+        if let (Some(half), Some(img_size)) = (half, blit_size) {
+            let r = half_rect(half.0, img_size);
+            if sprite.rect != Some(r) {
+                sprite.rect = Some(r);
+            }
+        }
+    }
+    for mat_h in &blit_meshes {
+        if let Some(mut mat) = color_mats.get_mut(&mat_h.0)
+            && mat.texture.as_ref() != Some(blit_img)
+        {
+            mat.texture = Some(blit_img.clone());
+        }
+    }
 
     if let Some(mut m) = posts.get_mut(&post.post) {
         if post.world_rt.as_ref() != Some(&world_rt.handle) {
@@ -605,8 +649,18 @@ fn update(
         m.params.target = Vec4::new(size.x as f32, size.y as f32, origin.x, origin.y);
         m.params.light.z = lsize.x as f32;
         m.params.light.w = lsize.y as f32;
+        // Dynamic bloom & full-screen impact flash spike from juice.
+        let imp = impact.as_deref().copied().unwrap_or_default();
+        let r = &data.present.render;
+        let base_gain = lighting(r).gain;
+        m.params.shade.x = base_gain + imp.exposure_boost.max(0.0) * 1.4;
+        m.params.shade.y = r.bloom_strength + imp.bloom_boost.max(0.0);
+        m.params.impact_flash = imp
+            .flash_rgb
+            .max(Vec3::ZERO)
+            .extend(imp.exposure_boost.max(0.0));
         // Wind leans the rain up to ±wind_deg.
-        let rain = &data.present.render.rain;
+        let rain = &r.rain;
         let wind = f32::from(actors.turn.map_or(0, |t| t.wind)) / 100.0;
         m.params.rain.z = (rain.angle_deg + wind * rain.wind_deg).to_radians().tan();
     }

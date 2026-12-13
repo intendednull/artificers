@@ -12,8 +12,8 @@ use bevy::window::PrimaryWindow;
 use ui::{CanvasOp, QaId, Role, UiAction};
 
 use crate::pointer::{
-    Pointer, SlingshotRelease, TouchRole, eval_pinch, eval_slingshot, resolve_hold_pads,
-    slingshot_power_u8,
+    Pointer, SlingshotRelease, TouchRole, clamp_joystick_anchor, eval_pinch, eval_slingshot,
+    joystick_zone, resolve_hold_pads, slingshot_power_u8,
 };
 
 use super::core;
@@ -65,7 +65,7 @@ fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
             };
             if let Some(el) = win
                 .document()
-                .and_then(|d| d.get_element_by_id("brimstroke"))
+                .and_then(|d| d.get_element_by_id("runebreak"))
             {
                 let rect = el.get_bounding_client_rect();
                 let rw = rect.width() as f32;
@@ -157,6 +157,7 @@ pub fn pointer_and_keys(
     let cursor = pointer.mouse.pos;
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
     let meta = keys.pressed(KeyCode::SuperLeft) || keys.pressed(KeyCode::SuperRight);
     let mod_cmd = ctrl || meta;
     let under = cursor.and_then(|c| hits.at(c).map(|(r, h)| (*r, h.clone())));
@@ -166,6 +167,13 @@ pub fn pointer_and_keys(
         let snap = c.shell.snapshot();
         let modal = !snap.open_modals.is_empty();
         let in_match = snap.active_screen.as_str() == "screen.match_hud";
+        let viewport = Vec2::new(window.width(), window.height());
+        let joystick_enabled = snap.layout == ui::LayoutMode::CompactTouch
+            && c.shell.model.touch_controls() == ui::TouchControlMode::Joystick
+            && in_match
+            && !modal
+            && c.shell.model.can_move();
+        let joy_zone = joystick_zone(viewport, c.safe_area);
         let can_slingshot = in_match
             && !modal
             && c.shell.model.my_turn()
@@ -196,9 +204,12 @@ pub fn pointer_and_keys(
         if !in_match || modal {
             pointer.release_all_holds();
             pointer.abort_slingshot();
+            pointer.release_joystick();
             if let Some(id) = mouse_hold.take() {
                 c.act(UiAction::Hold { id, down: false });
             }
+        } else if !joystick_enabled {
+            pointer.release_joystick();
         }
 
         // --- Multi-touch (independent per-finger roles: HoldPad, Slingshot, PinchPan, UiWidget).
@@ -227,6 +238,20 @@ pub fn pointer_and_keys(
                     && in_match
                     && !modal
                 {
+                    // Floating left-thumb virtual joystick captures touches landing in the left
+                    // thumb zone without interfering with right-side slingshot or pinch-zoom.
+                    if joystick_enabled && !pointer.has_joystick_finger() && joy_zone.contains(pos)
+                    {
+                        let anchor = clamp_joystick_anchor(pos, viewport, c.safe_area);
+                        pointer.touches.insert(
+                            tid,
+                            TouchRole::Joystick {
+                                anchor,
+                                current: pos,
+                            },
+                        );
+                        continue;
+                    }
                     match pointer.arena_finger_count() {
                         0 => {
                             let role = if can_slingshot {
@@ -301,6 +326,13 @@ pub fn pointer_and_keys(
                 match role {
                     TouchRole::HoldPad { active } => {
                         *active = resolve_hold_pads(pos, &hold_pads);
+                    }
+                    TouchRole::Joystick { current, .. } => {
+                        if !joystick_enabled {
+                            *role = TouchRole::Cancelled;
+                        } else {
+                            *current = pos;
+                        }
                     }
                     TouchRole::Slingshot { current, .. } => {
                         if !can_slingshot {
@@ -407,7 +439,9 @@ pub fn pointer_and_keys(
                 down: true,
             });
         }
+        pointer.refresh_joystick();
         pointer.refresh_slingshot();
+        c.joystick_state = pointer.joystick;
 
         // --- Desktop Mouse (routed through `Pointer::mouse`; suppressed during touch activity).
         if !pointer.touch_active() {
@@ -424,7 +458,60 @@ pub fn pointer_and_keys(
                 *hovered = now;
             }
 
-            if pointer.mouse.left_just_pressed
+            // Right-click / auxiliary mouse buttons: capture during keybind capture, right-click
+            // unbind on a Controls bind slot, or mouse-rebound HUD actions during a match.
+            let mut left_captured = false;
+            if let Some((cap_action, cap_slot)) = c.shell.model.capturing() {
+                for btn in [
+                    MouseButton::Right,
+                    MouseButton::Middle,
+                    MouseButton::Back,
+                    MouseButton::Forward,
+                ] {
+                    if mouse.just_pressed(btn)
+                        && let Some(inp) = crate::input::mouse_to_input(btn)
+                    {
+                        c.act(UiAction::CaptureInput(inp));
+                        break;
+                    }
+                }
+                if c.shell.model.capturing().is_some() && pointer.mouse.left_just_pressed {
+                    let same_slot = matches!(
+                        &under,
+                        Some((_, Hit::Node(id)))
+                            if ui::keys::parse_bind_qa_id(id.as_str())
+                                == Some((cap_action, cap_slot))
+                    );
+                    let neutral = matches!(&under, None | Some((_, Hit::Scrim)));
+                    if same_slot || neutral {
+                        c.act(UiAction::CaptureInput("mouse:0".into()));
+                        press.hit = None;
+                        left_captured = true;
+                    }
+                }
+            } else {
+                if mouse.just_pressed(MouseButton::Right)
+                    && let Some((_, Hit::Node(id))) = &under
+                    && let Some((action, slot)) = ui::keys::parse_bind_qa_id(id.as_str())
+                {
+                    c.act(UiAction::Unbind { action, slot });
+                } else if in_match && !modal {
+                    for (btn, idx) in [
+                        (MouseButton::Middle, 1u8),
+                        (MouseButton::Back, 3u8),
+                        (MouseButton::Forward, 4u8),
+                    ] {
+                        if mouse.just_pressed(btn)
+                            && let Some(hud_id) = c.shell.model.hud_mouse(idx)
+                        {
+                            c.act(UiAction::Click(hud_id));
+                        }
+                    }
+                }
+            }
+
+            if !left_captured
+                && pointer.mouse.left_just_pressed
                 && let Some(p) = cursor
             {
                 *press = Press {
@@ -590,6 +677,46 @@ pub fn pointer_and_keys(
                 c.synced = false;
                 continue;
             }
+            if c.shell.model.capturing().is_some() {
+                let is_reserved_mod = matches!(
+                    ev.key_code,
+                    KeyCode::ControlLeft
+                        | KeyCode::ControlRight
+                        | KeyCode::AltLeft
+                        | KeyCode::AltRight
+                        | KeyCode::SuperLeft
+                        | KeyCode::SuperRight
+                );
+                let captured = if is_reserved_mod {
+                    crate::input::keycode_to_input(ev.key_code)
+                } else if ctrl || alt || meta {
+                    crate::input::keycode_to_input(ev.key_code)
+                        .map(|base| format!("key:Mod+{}", base.trim_start_matches("key:")))
+                } else {
+                    crate::input::keycode_to_input(ev.key_code)
+                };
+                if let Some(inp) = captured {
+                    c.act(UiAction::CaptureInput(inp));
+                }
+                continue;
+            }
+            if matches!(ev.key_code, KeyCode::ShiftLeft | KeyCode::ShiftRight)
+                && !ctrl
+                && !alt
+                && !meta
+                && in_match
+                && !modal
+            {
+                let shift_code = if ev.key_code == KeyCode::ShiftLeft {
+                    "ShiftLeft"
+                } else {
+                    "ShiftRight"
+                };
+                if c.shell.model.key_target(shift_code).is_some() {
+                    c.act(UiAction::Key(shift_code.to_owned()));
+                }
+                continue;
+            }
             let Some(name) = code_name(ev.key_code) else {
                 continue;
             };
@@ -611,7 +738,11 @@ pub fn pointer_and_keys(
         // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
         // Outside the match screen the world takes no input at all.
         gate.pointer_captured = !in_match || modal || (under.is_some() && !world);
-        gate.keys_captured = !in_match || modal || c.focus.is_some() || kb_bar_open;
+        gate.keys_captured = !in_match
+            || modal
+            || c.focus.is_some()
+            || kb_bar_open
+            || c.shell.model.capturing().is_some();
     });
 }
 

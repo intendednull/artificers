@@ -360,8 +360,8 @@
   {
    "expect": {
     "nodes": [
-     "hud.wizard.0.hp",
-     "hud.wizard.1.hp"
+     "hud.artificer.0.hp",
+     "hud.artificer.1.hp"
     ]
    }
   },

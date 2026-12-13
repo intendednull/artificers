@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Browser UI walker (tech §10.2): runs tests/ui/suite_*.json against the trunk build in headless
 // Chromium, acting through REAL pointer and keyboard events at each node's on-screen rect (read
-// from window.__brimstroke_ui), and checking expectations with the same Rust `walk::check` the
+// from window.__runebreak_ui), and checking expectations with the same Rust `walk::check` the
 // headless walker uses. No npm packages: Chrome DevTools Protocol over the built-in WebSocket.
 //
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
@@ -79,7 +79,14 @@ if (files.length === 0 && mobile) {
 
 // --- Static server for dist/.
 const root = join(repo, 'dist');
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css' };
+const mime = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.wasm': 'application/wasm',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.m4a': 'audio/mp4',
+};
 const server = createServer(async (req, res) => {
   const path = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
   try {
@@ -190,7 +197,7 @@ const evaluate = async (expr, sid = session) => {
   return r.result.value;
 };
 const ui = (method, arg) =>
-  evaluate(`window.__brimstroke_ui.${method}(${arg === undefined ? '' : JSON.stringify(arg)})`);
+  evaluate(`window.__runebreak_ui.${method}(${arg === undefined ? '' : JSON.stringify(arg)})`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (e2e) {
@@ -223,7 +230,7 @@ if (p2p) {
 // Wait for the bridge and the first laid-out frame.
 {
   const t0 = Date.now();
-  while (!(await evaluate('!!window.__brimstroke_ui').catch(() => false))) {
+  while (!(await evaluate('!!window.__runebreak_ui').catch(() => false))) {
     if (Date.now() - t0 > 180_000) throw new Error('bridge never appeared');
     await sleep(250);
   }
@@ -337,9 +344,19 @@ async function path(points) {
 }
 const KEYS = {
   Escape: ['Escape', 27], Enter: ['Enter', 13], Space: [' ', 32], Comma: [',', 188], Period: ['.', 190],
-  BracketLeft: ['[', 219], BracketRight: [']', 221], Backspace: ['Backspace', 8], Tab: ['Tab', 9],
-  ShiftLeft: ['Shift', 16], ControlLeft: ['Control', 17],
+  BracketLeft: ['[', 219], BracketRight: [']', 221], Backspace: ['Backspace', 8], Delete: ['Delete', 46],
+  Tab: ['Tab', 9],
+  ArrowLeft: ['ArrowLeft', 37], ArrowUp: ['ArrowUp', 38], ArrowRight: ['ArrowRight', 39], ArrowDown: ['ArrowDown', 40],
+  ShiftLeft: ['Shift', 16], ShiftRight: ['Shift', 16],
+  ControlLeft: ['Control', 17], ControlRight: ['Control', 17],
+  AltLeft: ['Alt', 18], AltRight: ['Alt', 18],
+  MetaLeft: ['Meta', 91], MetaRight: ['Meta', 92],
+  F1: ['F1', 112], F2: ['F2', 113], F3: ['F3', 114], F4: ['F4', 115], F5: ['F5', 116], F6: ['F6', 117],
+  F7: ['F7', 118], F8: ['F8', 119], F9: ['F9', 120], F10: ['F10', 121], F11: ['F11', 122], F12: ['F12', 123],
 };
+const LONE_MODIFIERS = new Set([
+  'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight',
+]);
 function keyInfo(code) {
   if (KEYS[code]) return { key: KEYS[code][0], vk: KEYS[code][1] };
   let m;
@@ -425,18 +442,20 @@ async function runStep(step) {
       const n = await node(step.id);
       await click(center(n.bounds));
       if (mobile) {
-        const kbOpen = await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`);
-        if (!kbOpen) throw new Error(`tapping ${step.id} did not open #brimstroke-kb-bar`);
+        const kbOpen = await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`);
+        if (!kbOpen) throw new Error(`tapping ${step.id} did not open #runebreak-kb-bar`);
         const activeId = await evaluate(`document.activeElement?.id ?? ''`);
-        if (activeId !== 'brimstroke-kb-input') throw new Error(`#brimstroke-kb-input not focused (active=${activeId})`);
-        for (let i = 0; i < [...(n.value ?? '')].length; i++) await keyEvent('keyDown', 'Backspace');
+        if (activeId !== 'runebreak-kb-input') throw new Error(`#runebreak-kb-input not focused (active=${activeId})`);
+        await evaluate(`(() => { const el = document.getElementById('runebreak-kb-input'); if (el) el.setSelectionRange(0, el.value.length); })()`);
+        await keyEvent('keyDown', 'Backspace');
+        await keyEvent('keyUp', 'Backspace');
         for (const ch of step.text) await typeChar(ch);
         await synced();
-        const doneRect = await evaluate(`(() => { const r = document.getElementById('brimstroke-kb-done').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        const doneRect = await evaluate(`(() => { const r = document.getElementById('runebreak-kb-done').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
         await touchTap(doneRect);
-        const stillOpen = await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`);
+        const stillOpen = await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`);
         if (stillOpen) {
-          await evaluate(`document.getElementById('brimstroke-kb-done').click()`);
+          await evaluate(`document.getElementById('runebreak-kb-done').click()`);
           await synced();
         }
         return;
@@ -466,6 +485,45 @@ async function runStep(step) {
     }
     case 'key':
       return press(step.key);
+    case 'capture': {
+      const inp = step.input ?? '';
+      if (inp.startsWith('key:')) {
+        const code = inp.slice(4);
+        if (LONE_MODIFIERS.has(code)) {
+          await keyEvent('rawKeyDown', code);
+          await keyEvent('keyUp', code);
+          return synced();
+        }
+        return press(code);
+      }
+      if (inp.startsWith('mouse:')) {
+        const idx = Number(inp.slice(6));
+        const btnName = ['left', 'middle', 'right', 'back', 'forward'][idx] ?? 'left';
+        const btnMask = [1, 4, 2, 8, 16][idx] ?? 1;
+        let pt = { x: W / 2, y: H / 2 };
+        if (btnName === 'left') {
+          const snap = await ui('snapshot');
+          const cap = Object.entries(snap.nodes).find(([k, n]) => k.startsWith('btn.controls.bind.') && n.selected && n.bounds);
+          if (cap) pt = center(cap[1].bounds);
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y, modifiers: mods });
+        await synced();
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: btnName, buttons: btnMask, clickCount: 1, modifiers: mods });
+        await synced();
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: btnName, buttons: 0, clickCount: 1, modifiers: mods });
+        return synced();
+      }
+      throw new Error(`unsupported capture input ${JSON.stringify(inp)}`);
+    }
+    case 'unbind': {
+      const p = center((await node(step.id)).bounds);
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, modifiers: mods });
+      await synced();
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'right', buttons: 2, clickCount: 1, modifiers: mods });
+      await synced();
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'right', buttons: 0, clickCount: 1, modifiers: mods });
+      return synced();
+    }
     case 'drag': {
       const a = center((await node(step.from)).bounds);
       const b = center((await node(step.to, { enabled: false })).bounds);
@@ -589,13 +647,120 @@ if (mobile) {
   const v = await synced();
   if (v.safe_area) reportedSafeArea = v.safe_area;
 }
-// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #brimstroke-kb-bar).
+let failed = 0;
+const results = [];
+const SUPPRESSED_AUDIO_BEDS = new Set([
+  'rain',
+  'cellar_wind',
+  'drone_menu',
+  'match_pulse',
+  'sd_bed',
+  'chord_swell',
+  'sting_victory',
+  'sting_defeat',
+]);
+const musicObs = {
+  title: null,
+  lobby: null,
+  crafting: null,
+  match: null,
+  postMatch: null,
+  titleTrack: null,
+  lobbyTrack: null,
+  manifest: null,
+  decoded: 0,
+  track: null,
+  fallback: null,
+  bootResumeAttempted: false,
+  bootDecoded: 0,
+  bootPreloadedSlot: null,
+  bootPreloadedTrack: null,
+  bootCtx: null,
+  immediateStarts: 0,
+  suppressedViolations: new Set(),
+  creditsRendered: false,
+  creditsBounds: null,
+};
+// Before ANY user gesture: verify AudioContext.resume() was attempted at boot and the first
+// menu track preloads + decodes without waiting for a click/tap (Audio-Polish).
+{
+  const t0 = Date.now();
+  while (Date.now() - t0 < 5000) {
+    const raw = await evaluate(`window.__brimstroke_audio?.snapshot?.()`).catch(() => null);
+    if (raw) {
+      const a = JSON.parse(raw);
+      musicObs.bootResumeAttempted = !!a.resumeAttempted;
+      musicObs.bootDecoded = Math.max(musicObs.bootDecoded, a.musicDecoded ?? 0);
+      musicObs.bootPreloadedSlot = a.preloadedSlot ?? musicObs.bootPreloadedSlot;
+      musicObs.bootPreloadedTrack = a.preloadedTrack ?? musicObs.bootPreloadedTrack;
+      musicObs.bootCtx = a.ctx ?? musicObs.bootCtx;
+      musicObs.manifest = a.musicManifest ?? musicObs.manifest;
+      musicObs.fallback = a.musicFallback ?? musicObs.fallback;
+      for (const p of a.suppressedActive ?? []) musicObs.suppressedViolations.add(`boot:${p}`);
+      if ((a.suppressedStarted ?? 0) > 0) musicObs.suppressedViolations.add(`boot:started=${a.suppressedStarted}`);
+      if (a.musicManifest === 'ready' && (a.musicDecoded ?? 0) >= 1) break;
+      if (a.musicManifest === 'failed') break;
+    }
+    await sleep(50);
+  }
+}
+// Give the canvas keyboard focus (mouse on desktop only; mobile uses touch + #runebreak-kb-bar).
 if (!mobile) {
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1, y: 1, button: 'left', clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
 }
-let failed = 0;
-const results = [];
+async function sampleAudio(snap, isReal) {
+  const cred = snap.nodes['readout.settings.credits'];
+  if (cred && (cred.value ?? '').includes('ACE Music (acemusic.ai)') && cred.bounds && cred.bounds.w > 0 && cred.bounds.h > 0) {
+    musicObs.creditsRendered = true;
+    musicObs.creditsBounds = cred.bounds;
+  }
+  const raw = await evaluate(`window.__brimstroke_audio?.snapshot?.()`).catch(() => null);
+  if (!raw) return;
+  const a = JSON.parse(raw);
+  musicObs.manifest = a.musicManifest ?? musicObs.manifest;
+  musicObs.decoded = Math.max(musicObs.decoded, a.musicDecoded ?? 0);
+  musicObs.immediateStarts = Math.max(musicObs.immediateStarts, a.immediateStarts ?? 0);
+  if (a.musicTrack) musicObs.track = a.musicTrack;
+  musicObs.fallback = a.musicFallback ?? musicObs.fallback;
+  if (!a.musicFallback) {
+    for (const p of a.suppressedActive ?? []) musicObs.suppressedViolations.add(`active:${p}`);
+    for (const p of a.live ?? []) {
+      if (SUPPRESSED_AUDIO_BEDS.has(p)) musicObs.suppressedViolations.add(`live:${p}`);
+    }
+    if ((a.suppressedStarted ?? 0) > 0) {
+      musicObs.suppressedViolations.add(`started=${a.suppressedStarted}`);
+    }
+  }
+  const hasPost = snap.open_modals.includes('modal.post_match');
+  if (snap.active_screen === 'screen.title' && snap.open_modals.length === 0) {
+    musicObs.title = a.musicSlot;
+    if (a.musicTrack) musicObs.titleTrack = a.musicTrack;
+  } else if (snap.active_screen === 'screen.lobby_room' && snap.open_modals.length === 0) {
+    musicObs.lobby = a.musicSlot;
+    if (a.musicTrack) musicObs.lobbyTrack = a.musicTrack;
+  } else if (['screen.spellcraft', 'screen.world_canvas', 'screen.pixel_wardrobe'].includes(snap.active_screen)) {
+    musicObs.crafting = a.musicSlot;
+  } else if (isReal && snap.active_screen === 'screen.match_hud' && hasPost) {
+    musicObs.postMatch = a.musicSlot;
+  } else if (isReal && snap.active_screen === 'screen.match_hud' && snap.open_modals.length === 0) {
+    musicObs.match = a.musicSlot;
+  }
+}
+// Wait briefly after the first gesture for immediate menu playback when running desktop walk.
+if (!mobile) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 5000) {
+    const raw = await evaluate(`window.__brimstroke_audio?.snapshot?.()`).catch(() => null);
+    if (raw) {
+      const a = JSON.parse(raw);
+      if (a.musicManifest === 'ready' && (a.musicDecoded ?? 0) >= 1 && a.musicTrack) break;
+      if (a.musicManifest === 'failed') break;
+    }
+    await sleep(50);
+  }
+  await sampleAudio(await ui('snapshot'), false);
+}
 for (const f of files) {
   const suite = JSON.parse(await readFile(f, 'utf8'));
   // Suites under tests/ui/real/ run on the real local services; the others on D1's stubs.
@@ -604,6 +769,7 @@ for (const f of files) {
   await releaseAllTouches();
   await ui('cmd', { reset: { relay_down: !!suite.setup?.relay_down, real, layout } });
   await synced();
+  await sampleAudio(await ui('snapshot'), real);
   const tag = basename(f, '.json');
   let failure = null;
   const t0 = Date.now();
@@ -613,6 +779,7 @@ for (const f of files) {
       const snap = await ui('snapshot');
       if (mobile) await releaseStaleTouches(snap);
       await maybeShot(snap, tag, i);
+      await sampleAudio(snap, real);
     } catch (e) {
       failure = { step: i, msg: e.message, def: suite.steps[i] };
       if (shotDir) {
@@ -630,18 +797,154 @@ for (const f of files) {
   } else console.log(`pass ${suite.name} (${suite.steps.length} steps, ${secs}s)`);
   results.push({ suite: tag, pass: !failure, failure });
 }
+const checkAudioPolish =
+  files.some((f) => ['suite_a_title_settings.json', 'suite_f_real_match.json', 'suite_g_phone_play.json'].includes(basename(f)));
+if (checkAudioPolish) {
+  const errs = [];
+  if (musicObs.manifest !== 'ready') errs.push(`manifest=${musicObs.manifest} (want ready)`);
+  if (!musicObs.bootResumeAttempted) errs.push(`bootResumeAttempted=false (want true at startup)`);
+  if (musicObs.bootDecoded < 1) errs.push(`bootDecoded=${musicObs.bootDecoded} (want >=1 menu track pre-decoded before first gesture)`);
+  if (musicObs.decoded < 1 || !musicObs.track) errs.push(`decoded=${musicObs.decoded} track=${musicObs.track} (want >=1 decoded track playing)`);
+  if (musicObs.immediateStarts < 1) errs.push(`immediateStarts=${musicObs.immediateStarts} (want >=1 zero-fade immediate start)`);
+  if (musicObs.fallback) errs.push(`fallback=${musicObs.fallback} (want false)`);
+  if (musicObs.suppressedViolations.size > 0) {
+    errs.push(`suppressed ambience/score beds played: ${[...musicObs.suppressedViolations].join(', ')}`);
+  }
+  if (files.some((f) => ['suite_a_title_settings.json', 'suite_g_phone_play.json'].includes(basename(f))) && !musicObs.creditsRendered) {
+    errs.push('readout.settings.credits missing or zero-sized in modal.settings');
+  }
+  if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
+    if (musicObs.title !== 'menu') errs.push(`title slot=${musicObs.title} (want menu)`);
+    if (musicObs.lobby !== 'menu') errs.push(`lobby slot=${musicObs.lobby} (want menu)`);
+    if (files.some((f) => /suite_[bcde]_/.test(basename(f))) && musicObs.crafting !== 'crafting') {
+      errs.push(`crafting slot=${musicObs.crafting} (want crafting)`);
+    }
+    if (musicObs.match !== 'match') errs.push(`match slot=${musicObs.match} (want match)`);
+    if (musicObs.postMatch !== 'victory' && musicObs.postMatch !== 'defeat') {
+      errs.push(`post_match slot=${musicObs.postMatch} (want victory or defeat)`);
+    }
+  }
+  if (errs.length > 0) {
+    failed++;
+    console.log(`FAIL Music-1 / Audio-Polish soundtrack: ${errs.join('; ')}`);
+  } else {
+    console.log(
+      `pass Music-1 / Audio-Polish soundtrack (manifest=${musicObs.manifest}, bootResume=${musicObs.bootResumeAttempted}, ` +
+      `bootDecoded=${musicObs.bootDecoded}, decoded=${musicObs.decoded}, immediateStarts=${musicObs.immediateStarts}, ` +
+      `suppressedBeds=0, credits=${musicObs.creditsRendered ? `${musicObs.creditsBounds.w}x${musicObs.creditsBounds.h}` : 'n/a'}, ` +
+      `slots=title:${musicObs.title} -> lobby:${musicObs.lobby}` +
+      `${musicObs.crafting ? ` -> crafting:${musicObs.crafting}` : ''}` +
+      `${musicObs.match ? ` -> match:${musicObs.match}` : ''}` +
+      `${musicObs.postMatch ? ` -> post_match:${musicObs.postMatch}` : ''}, ` +
+      `lastTrack=${musicObs.track})`,
+    );
+  }
+  results.push({
+    suite: 'music_soundtrack',
+    pass: errs.length === 0,
+    failure: errs.length ? errs.join('; ') : null,
+    musicObs: { ...musicObs, suppressedViolations: [...musicObs.suppressedViolations] },
+  });
+}
+if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
+  const t0 = Date.now();
+  let keysFailure = null;
+  try {
+    await evaluate(`localStorage.removeItem('runebreak.keys.v1')`);
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: false });
+    await synced();
+
+    // 1. Open Settings -> Controls and rebind Swift from Q to V via real mouse + keyboard.
+    await mouseClick(center((await node('btn.title.settings')).bounds));
+    await mouseClick(center((await node('tab.settings.controls')).bounds));
+    checkLayout(await ui('snapshot'));
+    await mouseClick(center((await node('btn.controls.bind.match.swift.0')).bounds));
+    await press('KeyV');
+    const swiftNode = await node('btn.controls.bind.match.swift.0');
+    if (swiftNode.value !== 'V') {
+      throw new Error(`expected btn.controls.bind.match.swift.0='V', got ${JSON.stringify(swiftNode.value)}`);
+    }
+    const rawStored = await evaluate(`localStorage.getItem('runebreak.keys.v1')`);
+    const parsedStored = rawStored ? JSON.parse(rawStored) : null;
+    if (!parsedStored || parsedStored.v !== 1 || JSON.stringify(parsedStored.binds?.['match.swift']) !== '["key:KeyV",null]') {
+      throw new Error(`unexpected localStorage['runebreak.keys.v1']: ${JSON.stringify(rawStored)}`);
+    }
+
+    // 2. Reload and confirm persistence from runebreak.keys.v1.
+    await ui('cmd', { reload: true });
+    await synced();
+    await mouseClick(center((await node('btn.title.settings')).bounds));
+    await mouseClick(center((await node('tab.settings.controls')).bounds));
+    const reloadedSwift = await node('btn.controls.bind.match.swift.0');
+    if (reloadedSwift.value !== 'V') {
+      throw new Error(`rebound Swift did not survive reload (got ${JSON.stringify(reloadedSwift.value)})`);
+    }
+    await mouseClick(center((await node('btn.settings.close')).bounds));
+
+    // 3. Start a real Quick Duel, verify HUD shows [V] on Swift, press KeyV, and confirm Swift cast!
+    const waitLive = async (pred, msg, timeoutMs = 45000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const snap = await ui('snapshot');
+        if (pred(snap)) return snap;
+        await sleep(32);
+      }
+      throw new Error(`timed out waiting for ${msg}`);
+    };
+    await mouseClick(center((await node('btn.title.quick_duel')).bounds));
+    await waitLive((s) => s.active_screen === 'screen.lobby_room' && !!s.nodes['btn.lobby.toggle_ready']?.bounds, 'Quick Duel lobby', 10000);
+    await mouseClick(center((await node('btn.lobby.toggle_ready')).bounds));
+    await mouseClick(center((await node('btn.lobby.start_match')).bounds));
+    const turnSnap = await waitLive(
+      (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
+      'live Quick Duel Your Turn action phase',
+    );
+    const utilBefore = turnSnap.nodes['btn.hud.utility'];
+    if (!utilBefore || !utilBefore.label.includes('[V]')) {
+      throw new Error(`HUD utility did not reflect rebound [V] key (got ${JSON.stringify(utilBefore)})`);
+    }
+    await press('KeyV');
+    await waitLive(
+      (s) => s.nodes['btn.hud.utility']?.value === 'USED',
+      'rebound KeyV firing Swift utility in live match',
+      5000,
+    );
+
+    // 4. Reset to defaults via Pause -> Settings -> Controls and verify localStorage clears overrides.
+    await mouseClick(center((await node('btn.hud.pause')).bounds));
+    await mouseClick(center((await node('btn.pause.settings')).bounds));
+    await mouseClick(center((await node('tab.settings.controls')).bounds));
+    await mouseClick(center((await node('btn.controls.reset_defaults')).bounds));
+    const resetStored = await evaluate(`localStorage.getItem('runebreak.keys.v1')`);
+    if (resetStored !== '{"v":1,"binds":{}}') {
+      throw new Error(`reset_defaults expected '{"v":1,"binds":{}}', got ${JSON.stringify(resetStored)}`);
+    }
+    await ui('cmd', { manual_clock: true });
+  } catch (e) {
+    keysFailure = e.message;
+  }
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (keysFailure) {
+    failed++;
+    console.log(`FAIL Keys-1 Real Rebind + Persistence + Live Match Cast (${secs}s): ${keysFailure}`);
+  } else {
+    console.log(`pass Keys-1 Real Rebind + Persistence + Live Match Cast (Swift Q->V, runebreak.keys.v1 reload, live KeyV cast, reset defaults, ${secs}s)`);
+  }
+  results.push({ suite: 'keys1_real_rebind_match', pass: !keysFailure, failure: keysFailure });
+}
 const cov = await ui('coverage');
 if (mobile) {
   const t0 = Date.now();
   let mobFailure = null;
   try {
     await releaseAllTouches();
-    // 1. Portrait gate (#brimstroke-portrait-gate): CSS-only overlay, never tears down WebGL/WASM.
+    // 1. Portrait gate (#runebreak-portrait-gate): CSS-only overlay, never tears down WebGL/WASM.
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await sleep(120);
     const gateShow = await evaluate(`(() => {
-      const g = document.getElementById('brimstroke-portrait-gate');
-      const c = document.getElementById('brimstroke');
+      const g = document.getElementById('runebreak-portrait-gate');
+      const c = document.getElementById('runebreak');
       const r = c ? c.getBoundingClientRect() : null;
       return { display: g ? getComputedStyle(g).display : '', cw: r ? r.width : 0, ch: r ? r.height : 0 };
     })()`);
@@ -655,10 +958,10 @@ if (mobile) {
     await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
     await sleep(120);
     await synced();
-    const gateHide = await evaluate(`getComputedStyle(document.getElementById('brimstroke-portrait-gate')).display`);
+    const gateHide = await evaluate(`getComputedStyle(document.getElementById('runebreak-portrait-gate')).display`);
     if (gateHide !== 'none') throw new Error(`portrait gate stayed visible in landscape ${W}x${H} (display=${gateHide})`);
 
-    // 2. Host-P2P mobile caveat in Create Room + #brimstroke-kb-bar DOM keyboard proxy on code input.
+    // 2. Host-P2P mobile caveat in Create Room + #runebreak-kb-bar DOM keyboard proxy on code input.
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
     await synced();
     await touchTap(center((await node('btn.title.create_room')).bounds));
@@ -672,9 +975,9 @@ if (mobile) {
     await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('input.join.room_code')).bounds));
     const kbState = await evaluate(`(() => {
-      const bar = document.getElementById('brimstroke-kb-bar');
-      const inp = document.getElementById('brimstroke-kb-input');
-      const paste = document.getElementById('brimstroke-kb-paste');
+      const bar = document.getElementById('runebreak-kb-bar');
+      const inp = document.getElementById('runebreak-kb-input');
+      const paste = document.getElementById('runebreak-kb-paste');
       return {
         open: bar?.dataset.open === '1',
         focused: document.activeElement === inp,
@@ -683,26 +986,27 @@ if (mobile) {
       };
     })()`);
     if (!kbState.open || !kbState.focused || kbState.autocap !== 'characters' || !kbState.pasteVisible) {
-      throw new Error(`#brimstroke-kb-bar bad state on code input: ${JSON.stringify(kbState)}`);
+      throw new Error(`#runebreak-kb-bar bad state on code input: ${JSON.stringify(kbState)}`);
     }
     for (const ch of 'ABCD12') await typeChar(ch);
     await synced();
     const joinedVal = (await ui('snapshot')).nodes['input.join.room_code']?.value;
-    if (joinedVal !== 'ABCD12') throw new Error(`#brimstroke-kb-bar did not sync typed value (got ${JSON.stringify(joinedVal)})`);
+    if (joinedVal !== 'ABCD12') throw new Error(`#runebreak-kb-bar did not sync typed value (got ${JSON.stringify(joinedVal)})`);
     if (shotDir) {
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       await mkdir(shotDir, { recursive: true });
       await writeFile(join(shotDir, `12-dom-keyboard-proxy-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
-    await evaluate(`document.getElementById('brimstroke-kb-done').click()`);
+    await evaluate(`document.getElementById('runebreak-kb-done').click()`);
     await synced();
-    if (await evaluate(`document.getElementById('brimstroke-kb-bar')?.dataset.open === '1'`)) {
-      throw new Error('#brimstroke-kb-bar did not close on Done');
+    if (await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`)) {
+      throw new Error('#runebreak-kb-bar did not close on Done');
     }
 
     // 3. Real multi-touch gameplay on the live lockstep sim (Quick Duel vs Easy Bot):
-    //    real hold pad moves wizard, slingshot pull + Cancel aborts cast, 2-finger pinch does not cast,
-    //    slingshot pull + release casts a real spell.
+    //    default floating virtual joystick (diagonal move + hover simultaneously), clean release,
+    //    Settings toggle Joystick <-> Buttons (+ localStorage persistence & classic hold pad),
+    //    right-side slingshot pull + Cancel, 2-finger pinch, and real slingshot cast.
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: false });
     await synced();
@@ -723,29 +1027,120 @@ if (mobile) {
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'action' && s.nodes['hud.banner.turn']?.value === 'Your Turn',
       'live Quick Duel Your Turn action phase',
     );
-    const obsBefore = await evaluate(`window.__brimstroke_game.observe('brief')`);
-    const meBefore = obsBefore?.wizards?.find((w) => w.you);
-    if (!meBefore?.pos) throw new Error(`observe() missing wizard position: ${JSON.stringify(obsBefore)}`);
-    const padId = (meBefore.walk_room?.right ?? 0) >= (meBefore.walk_room?.left ?? 0)
-      ? 'hold.hud.touch.right'
-      : 'hold.hud.touch.left';
+    const initView = await ui('view');
+    const initSnap = await ui('snapshot');
+    if (initView.touch_controls !== 'joystick') {
+      throw new Error(`expected default touch_controls='joystick', got ${JSON.stringify(initView.touch_controls)}`);
+    }
+    if (initSnap.nodes['hold.hud.touch.left'] || initSnap.nodes['hold.hud.touch.right'] || initSnap.nodes['hold.hud.touch.hover']) {
+      throw new Error('classic hold.hud.touch.* buttons must be hidden in Joystick mode');
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `14-hud-joystick-rest-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+
+    // 3a. Floating joystick spawn on left-zone touch & diagonal drag -> BOTH move + hover simultaneously!
+    const obsBefore = await evaluate(`window.__runebreak_game.observe('brief')`);
+    const meBefore = (obsBefore?.artificers ?? obsBefore?.wizards)?.find((w) => w.you);
+    if (!meBefore?.pos) throw new Error(`observe() missing artificer position: ${JSON.stringify(obsBefore)}`);
+    const hoverBefore = meBefore.hover ?? 100;
+    const goRight = (meBefore.walk_room?.right ?? 0) >= (meBefore.walk_room?.left ?? 0);
+    const dirX = goRight ? 1 : -1;
+    const wantMoveBit = goRight ? 2 : 1; // sim::buttons::RIGHT (2) | LEFT (1)
+    const HOVER_BIT = 4; // sim::buttons::HOVER
+    const joyAnchor = { x: Math.round(W * 0.16), y: Math.round(H * 0.64) };
+    const joyDiag = { x: joyAnchor.x + dirX * 36, y: joyAnchor.y - 36 };
+    const joyId = nextTouchId++;
+    await touchDispatch('touchStart', [{ id: joyId, x: joyAnchor.x, y: joyAnchor.y }]);
+    await synced();
+    await touchDispatch('touchMove', [{ id: joyId, x: joyDiag.x, y: joyDiag.y }]);
+    await sleep(450);
+    const joyView = await ui('view');
+    if (!joyView.joystick) {
+      throw new Error(`floating joystick did not engage on left-zone touch at ${JSON.stringify(joyAnchor)}`);
+    }
+    const wantBits = wantMoveBit | HOVER_BIT;
+    if ((joyView.joystick.buttons & wantBits) !== wantBits) {
+      throw new Error(`diagonal joystick drag expected bits ${wantBits} (move+hover), got ${joyView.joystick.buttons} (${JSON.stringify(joyView.joystick)})`);
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `15-hud-joystick-active-diag-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchDispatch('touchEnd', [{ id: joyId, x: joyDiag.x, y: joyDiag.y }]);
+    await synced();
+    const afterJoyView = await ui('view');
+    if (afterJoyView.joystick !== null) {
+      throw new Error(`floating joystick did not clear on touchEnd: ${JSON.stringify(afterJoyView.joystick)}`);
+    }
+    const obsAfterJoy = await evaluate(`window.__runebreak_game.observe('brief')`);
+    const meAfterJoy = (obsAfterJoy?.artificers ?? obsAfterJoy?.wizards)?.find((w) => w.you);
+    const joyDx = Math.abs((meAfterJoy?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
+    const joyDy = Math.abs((meAfterJoy?.pos?.[1] ?? meBefore.pos[1]) - meBefore.pos[1]);
+    const hoverAfter = meAfterJoy?.hover ?? hoverBefore;
+    if (joyDx < 2) {
+      throw new Error(`diagonal joystick drag did not move artificer horizontally (before=${meBefore.pos}, after=${meAfterJoy?.pos})`);
+    }
+    if (hoverAfter >= hoverBefore && joyDy < 4) {
+      throw new Error(`diagonal joystick drag did not engage hover jetpack (hover ${hoverBefore} -> ${hoverAfter}, dy=${joyDy})`);
+    }
+
+    // 3b. Settings toggle Joystick <-> Buttons (+ localStorage persistence + classic buttons hold check).
+    await touchTap(center((await node('btn.hud.pause')).bounds));
+    await touchTap(center((await node('btn.pause.settings')).bounds));
+    await touchTap(center((await node('tab.settings.controls')).bounds));
+    const tcBtnBefore = await node('btn.settings.touch_controls');
+    if (tcBtnBefore.value !== 'Joystick') {
+      throw new Error(`expected btn.settings.touch_controls='Joystick', got ${JSON.stringify(tcBtnBefore.value)}`);
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `16-settings-touch-controls-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchTap(center(tcBtnBefore.bounds));
+    const tcBtnAfter = await node('btn.settings.touch_controls');
+    if (tcBtnAfter.value !== 'Buttons') {
+      throw new Error(`tapping btn.settings.touch_controls did not switch to 'Buttons' (got ${JSON.stringify(tcBtnAfter.value)})`);
+    }
+    const storedButtons = await evaluate(`localStorage.getItem('runebreak.touch_controls.v1')`);
+    if (storedButtons !== 'buttons') {
+      throw new Error(`expected localStorage['runebreak.touch_controls.v1']='buttons', got ${JSON.stringify(storedButtons)}`);
+    }
+    await touchTap(center((await node('btn.settings.close')).bounds));
+    await touchTap(center((await node('btn.pause.resume')).bounds));
+    const padId = goRight ? 'hold.hud.touch.right' : 'hold.hud.touch.left';
     const padCenter = center((await node(padId)).bounds);
     const holdPt = { id: nextTouchId++, x: padCenter.x, y: padCenter.y };
     await touchDispatch('touchStart', [holdPt]);
-    await sleep(450);
+    await sleep(220);
     const heldSnap = await ui('snapshot');
     const heldView = await ui('view');
     if (!heldSnap.nodes[padId]?.selected || !heldView.held) {
-      throw new Error(`real touch hold on ${padId} did not engage (selected=${heldSnap.nodes[padId]?.selected}, held=${heldView.held})`);
+      throw new Error(`Buttons fallback hold on ${padId} did not engage (selected=${heldSnap.nodes[padId]?.selected}, held=${heldView.held})`);
     }
     await touchDispatch('touchEnd', [holdPt]);
     await synced();
-    const afterSnap = await ui('snapshot');
-    if (afterSnap.nodes[padId]?.selected) throw new Error(`${padId} stayed selected after touchEnd`);
-    const obsAfter = await evaluate(`window.__brimstroke_game.observe('brief')`);
-    const meAfter = obsAfter?.wizards?.find((w) => w.you);
-    const dx = Math.abs((meAfter?.pos?.[0] ?? meBefore.pos[0]) - meBefore.pos[0]);
-    if (dx < 2) throw new Error(`real touch hold on ${padId} did not move wizard (before=${meBefore.pos}, after=${meAfter?.pos})`);
+    if ((await ui('snapshot')).nodes[padId]?.selected) {
+      throw new Error(`${padId} stayed selected after touchEnd`);
+    }
+    // Switch back to default Joystick mode and confirm classic buttons hide again.
+    await touchTap(center((await node('btn.hud.pause')).bounds));
+    await touchTap(center((await node('btn.pause.settings')).bounds));
+    await touchTap(center((await node('tab.settings.controls')).bounds));
+    await touchTap(center((await node('btn.settings.touch_controls')).bounds));
+    const storedJoystick = await evaluate(`localStorage.getItem('runebreak.touch_controls.v1')`);
+    if (storedJoystick !== 'joystick') {
+      throw new Error(`expected localStorage['runebreak.touch_controls.v1']='joystick', got ${JSON.stringify(storedJoystick)}`);
+    }
+    await touchTap(center((await node('btn.settings.close')).bounds));
+    await touchTap(center((await node('btn.pause.resume')).bounds));
+    if ((await ui('snapshot')).nodes[padId]) {
+      throw new Error(`${padId} stayed visible after switching back to Joystick`);
+    }
 
     // Slingshot pull (> 16 px deadzone) -> btn.hud.touch.cancel_cast appears -> second finger taps Cancel -> no cast.
     const anchor = { x: Math.round(W * 0.58), y: Math.round(H * 0.44) };
@@ -803,7 +1198,7 @@ if (mobile) {
     failed++;
     console.log(`FAIL Mobile DOM & Multi-Touch Real Checks (${secs}s): ${mobFailure}`);
   } else {
-    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #brimstroke-kb-bar, real hold move, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
+    console.log(`pass Mobile DOM & Multi-Touch Real Checks (portrait gate, #runebreak-kb-bar, floating joystick diag move+hover, Settings Joystick<->Buttons, slingshot cancel/cast, 2-finger pinch, ${secs}s)`);
   }
   results.push({ suite: 'mobile_real_dom_touch', pass: !mobFailure, failure: mobFailure });
 }

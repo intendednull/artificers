@@ -14,6 +14,7 @@ struct PostParams {
     rain_fg: vec4<f32>,     // x/y streak length range, z alpha, w share of the drops
     rain_bg: vec4<f32>,
     vignette: vec4<f32>,    // x/y ramp start/end, fraction of the half-diagonal
+    impact_flash: vec4<f32>, // rgb linear screen flash tint, w dynamic exposure/core boost
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var world: texture_2d<f32>;
@@ -96,7 +97,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let ds = params.light.y;
         let luv = (vec2<f32>(p) + vec2(0.5) + vec2(params.light.x)) / (params.light.zw * ds);
         let l = textureSample(light, light_sampler, luv).rgb * LIGHT_RANGE;
-        col = base + base * l * params.shade.x + l * params.shade.y * 0.5;
+        col = base + base * l * params.shade.x + l * params.shade.y * 0.55
+            + l * l * params.impact_flash.w * 0.48;
     }
 
     let cell = vec2<i32>(params.frame_rect.zw) + p;
@@ -108,6 +110,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let q = (in.position.xy - view.viewport.xy) / view.viewport.zw * 2.0 - vec2(1.0);
         let v = smoothstep(params.vignette.x, params.vignette.y, length(q) * 0.70711);
         col *= 1.0 - params.shade.z * v;
+    }
+
+    let flash_energy = params.impact_flash.w;
+    let flash_rgb = params.impact_flash.rgb;
+    if (flash_energy > 0.001 || dot(flash_rgb, flash_rgb) > 0.00001) {
+        // Multiplicative exposure punch + luminance-weighted flash tint so blasts roar while dark skies stay crisp.
+        let lum = min(dot(col, vec3(0.333)), 1.0);
+        col = col * (1.0 + flash_energy * 0.42) + flash_rgb * (0.35 + lum * 0.85);
+        let excess = max(col - vec3(0.92), vec3(0.0));
+        col = col - excess * (excess / (excess + vec3(0.45))) * 0.68;
     }
 
     if ((feats & F_GRAIN) != 0u) {

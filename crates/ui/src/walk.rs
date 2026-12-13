@@ -49,7 +49,7 @@ pub struct Setup {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
-    /// `click`, `hover`, `type`, `select`, `key`, `drag`, `canvas`, `hold`, `tick`, `reload`.
+    /// `click`, `hover`, `type`, `select`, `key`, `capture`, `unbind`, `drag`, `canvas`, `hold`, `tick`, `reload`.
     #[serde(rename = "do", default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,6 +60,9 @@ pub struct Step {
     pub option: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// `capture`: canonical input string (`"key:KeyV"`, `"mouse:0"`, `"key:Escape"`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<QaId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -307,18 +310,54 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "err.lobby.invalid_spellbook",
         "the lobby only offers valid books; needs a room that hands back an invalid one (F1/B1)",
     ),
-    ("hud.wizard.0.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.1.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.2.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.3.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.4.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.5.stain", "scripted sim applies no stains (A2)"),
-    ("hud.wizard.0.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.1.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.2.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.3.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.4.danger", "scripted sim raises no danger (A2)"),
-    ("hud.wizard.5.danger", "scripted sim raises no danger (A2)"),
+    (
+        "hud.artificer.0.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.1.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.2.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.3.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.4.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.5.stain",
+        "scripted sim applies no stains (A2)",
+    ),
+    (
+        "hud.artificer.0.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.1.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.2.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.3.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.4.danger",
+        "scripted sim raises no danger (A2)",
+    ),
+    (
+        "hud.artificer.5.danger",
+        "scripted sim raises no danger (A2)",
+    ),
     (
         "palette.canvas.mat.17",
         "stub catalog has 16 paintable materials (B1)",
@@ -534,6 +573,19 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
             }
             UiAction::Key(key)
         }
+        "capture" => {
+            let input = need(&step.input, "input")?;
+            UiAction::CaptureInput(input)
+        }
+        "unbind" => {
+            let id = need(&step.id, "id")?;
+            usable(shell, &id)?;
+            let Some((action, slot)) = crate::keys::parse_bind_qa_id(id.as_str()) else {
+                return Err(format!("{id} is not a keybind slot"));
+            };
+            cov.activated.insert(id);
+            UiAction::Unbind { action, slot }
+        }
         "drag" => {
             let from = need(&step.from, "from")?;
             let to = need(&step.to, "to")?;
@@ -722,9 +774,10 @@ const TEXTS: &[&str] = &[
     "234567",
     "ffffff",
     "AB",
-    "bsp1-invite-1",
-    "bsp1-answer-1",
-    "bsp1-answer-ice",
+    "rbp1-invite-1",
+    "rbp1-answer-1",
+    "rbp1-answer-ice",
+    "bsb1.deadbeef",
     "not a code",
     "#00000000",
     "#c0ffee",
@@ -735,9 +788,13 @@ const KEYS: &[&str] = &[
     "Escape",
     "Enter",
     "KeyR",
+    "KeyE",
     "KeyQ",
     "Digit1",
     "Digit3",
+    "Digit5",
+    "Digit6",
+    "Digit7",
     "Space",
     "KeyM",
     "KeyB",
@@ -800,7 +857,7 @@ fn candidates(shell: &HeadlessShell, snap: &UiSnapshot, rng: &mut Rng) -> Vec<Ui
             }
             Role::Slot | Role::Card => {
                 out.push(UiAction::Click(id.clone()));
-                if let Some(to) = ids::SLOT_FORGE_MODULE.at(rng.below(5) as u16) {
+                if let Some(to) = ids::SLOT_CRAFT_RUNE.at(rng.below(5) as u16) {
                     out.push(UiAction::Drag {
                         from: id.clone(),
                         to,
@@ -953,7 +1010,9 @@ pub fn crawl_layout(seed: u64, steps: u32, layout: crate::LayoutMode) -> CrawlRe
         if let UiAction::Click(id) = &action
             && !before.nodes.get(id).is_some_and(|n| n.selected)
         {
-            let changed = after != before || shell.effects.len() != n_effects;
+            let changed = after != before
+                || shell.effects.len() != n_effects
+                || shell.model.last_rejection().is_some();
             let e = effect.entry(id.clone()).or_default();
             e.0 += 1;
             e.1 += u32::from(changed);

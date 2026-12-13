@@ -1,6 +1,6 @@
 //! The UI core shared by the Bevy view and the browser bridge: the `ui` crate's shell (stub
 //! services for now, tech §10.1), what the walkers need to see (bounds, option rects, canvas
-//! sizes, coverage) and the bridge's JSON surface (`window.__brimstroke_ui`, tech §5.6, §10.2).
+//! sizes, coverage) and the bridge's JSON surface (`window.__runebreak_ui`, tech §5.6, §10.2).
 //!
 //! It lives behind a process-wide mutex rather than in a Bevy resource because the bridge is
 //! called synchronously from JavaScript, outside any system. On wasm there is one thread; natively
@@ -44,6 +44,15 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
     };
     s.boot();
+    #[cfg(target_arch = "wasm32")]
+    if mode == Mode::Real {
+        if let Some(tc) = crate::shell::load_touch_controls() {
+            s.model.set_touch_controls(tc);
+        }
+        if let Some(raw) = crate::shell::load_keybinds_json() {
+            s.model.load_keybinds_json(&raw);
+        }
+    }
     s
 }
 use ui::walk::{self, Coverage, Expect};
@@ -51,7 +60,7 @@ use ui::{QaId, Rect, UiAction, UiSnapshot};
 
 /// The JS global the bridge installs (tech §5.6: one constant, so a retitle is one line).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const BRIDGE_GLOBAL: &str = "__brimstroke_ui";
+pub const BRIDGE_GLOBAL: &str = "__runebreak_ui";
 
 /// UI sound patches in `content/audio.ron` (G2 handoff).
 pub const CUE_CLICK: &str = "ui_click";
@@ -106,6 +115,8 @@ pub struct Core {
     pub cancel_cast_pending: bool,
     /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar (§2.5).
     pub inspected_module: Option<QaId>,
+    /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
+    pub joystick_state: Option<crate::pointer::JoystickState>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -153,6 +164,7 @@ impl Core {
             safe_area: SafeAreaInsets::default(),
             cancel_cast_pending: false,
             inspected_module: None,
+            joystick_state: None,
         }
     }
 
@@ -168,6 +180,18 @@ impl Core {
             UiAction::Hold { id, down: true } => usable(id).then(|| id.clone()),
             UiAction::Canvas { id, .. } => usable(id).then(|| id.clone()),
             UiAction::Drag { from, .. } => usable(from).then(|| from.clone()),
+            UiAction::Unbind { action, slot } => {
+                let fam = if *slot == 0 {
+                    ui::ids::BTN_CONTROLS_BIND_0
+                } else {
+                    ui::ids::BTN_CONTROLS_BIND_1
+                };
+                fam.named(action.id()).filter(|id| usable(id))
+            }
+            UiAction::ResetBinds => {
+                let id = ui::ids::BTN_CONTROLS_RESET_DEFAULTS.id();
+                usable(&id).then_some(id)
+            }
             UiAction::Key(k) => self.shell.model.key_target(k).filter(|id| usable(id)),
             _ => None,
         };
@@ -175,7 +199,7 @@ impl Core {
         let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
             && activated.is_some();
         if let UiAction::Click(id) | UiAction::Hover(id) = &action
-            && id.as_str().starts_with("card.forge.module.")
+            && id.as_str().starts_with("card.craft.rune.")
         {
             self.inspected_module = Some(id.clone());
         }
@@ -204,12 +228,30 @@ impl Core {
             self.effects_seen = 0;
         }
         #[cfg(target_arch = "wasm32")]
-        if self.shell.external_clipboard {
+        {
             for eff in &self.shell.effects[self.effects_seen..] {
                 match eff {
-                    ui::UiEffect::CopyToClipboard(text) => crate::clipboard::write_text(text),
-                    ui::UiEffect::PasteFromClipboard(id) => {
+                    ui::UiEffect::CopyToClipboard(text) if self.shell.external_clipboard => {
+                        crate::clipboard::write_text(text);
+                    }
+                    ui::UiEffect::PasteFromClipboard(id) if self.shell.external_clipboard => {
                         crate::clipboard::read_text_into(id.clone());
+                    }
+                    ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes })
+                        if self.mode == Mode::Real && key == ui::model::keys::TOUCH_CONTROLS =>
+                    {
+                        if let Ok(raw) = std::str::from_utf8(bytes)
+                            && let Some(mode) = crate::shell::parse_touch_controls(raw)
+                        {
+                            crate::shell::save_touch_controls(mode);
+                        }
+                    }
+                    ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes })
+                        if self.mode == Mode::Real && key == ui::model::keys::KEYBINDS =>
+                    {
+                        if let Ok(raw) = std::str::from_utf8(bytes) {
+                            crate::shell::save_keybinds_json(raw);
+                        }
                     }
                     _ => {}
                 }
@@ -327,6 +369,7 @@ impl Core {
         self.select_all = false;
         self.cancel_cast_pending = false;
         self.inspected_module = None;
+        self.joystick_state = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
     }
@@ -419,12 +462,28 @@ impl Core {
             .iter()
             .map(|(k, v)| (k.as_str(), *v))
             .collect();
+        let joystick = self.joystick_state.map(|j| {
+            json!({
+                "anchor": [j.anchor.x, j.anchor.y],
+                "nub": [j.nub.x, j.nub.y],
+                "axis": [j.axis.x, j.axis.y],
+                "buttons": j.buttons,
+            })
+        });
+        let capturing = self
+            .shell
+            .model
+            .capturing()
+            .map(|(act, slot)| json!({ "action": act.id(), "slot": slot }));
         json!({
             "frame": self.frame,
             "synced": self.synced,
             "settled": self.shell.settled(),
             "manual_clock": self.manual_clock,
             "layout": self.shell.model.layout(),
+            "touch_controls": self.shell.model.touch_controls(),
+            "capturing": capturing,
+            "joystick": joystick,
             "safe_area": self.safe_area.to_json(),
             "held": self.shell.held(),
             "open_select": self.open_select.as_ref().map(QaId::as_str),
@@ -477,7 +536,7 @@ pub fn label_dims(label: &str) -> Option<(i32, i32)> {
 /// The coordinate space of a canvas node.
 pub fn canvas_size(id: &QaId, label: &str) -> (i32, i32) {
     label_dims(label).unwrap_or(match id.as_str() {
-        "canvas.forge.testbox" => (160, 120),
+        "canvas.craft.testbox" => (160, 120),
         _ => (i32::from(ui::docs::LEVEL_W), i32::from(ui::docs::LEVEL_H)),
     })
 }
@@ -517,9 +576,9 @@ mod tests {
         assert_eq!(c.generation, 1);
         // Clicks, rejections and page changes queue cues for the audio director.
         c.cues.clear();
-        c.act(UiAction::Click(ui::ids::BTN_TITLE_SPELLFORGE.id()));
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
         assert_eq!(c.cues, vec![CUE_PAGE]);
-        c.act(UiAction::Click(ui::ids::BTN_FORGE_SAVE_BACK.id()));
+        c.act(UiAction::Click(ui::ids::BTN_CRAFT_SAVE_BACK.id()));
         c.cues.clear();
         c.act(UiAction::Click(ui::ids::BTN_TITLE_JOIN_ROOM.id()));
         c.act(UiAction::Click(ui::ids::BTN_JOIN_CONFIRM.id()));

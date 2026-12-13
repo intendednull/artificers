@@ -661,7 +661,7 @@ impl UiModel {
     fn cannot_start(&self, r: &RoomState) -> Option<String> {
         let seats = &r.lobby.seats;
         if seats.len() < 2 {
-            return Some("Needs at least 2 wizards".into());
+            return Some("Needs at least 2 artificers".into());
         }
         if let Some(s) = seats.iter().find(|s| !s.ready) {
             if s.kind == SeatKind::Bot(BotKind::LlmHarness) && s.owner.is_none() {
@@ -738,12 +738,12 @@ impl UiModel {
                 }
                 vec![UiEffect::Lobby(op)]
             }
-            "btn.lobby.open_forge" | "btn.lobby.open_wardrobe" => {
+            "btn.lobby.open_craft" | "btn.lobby.open_wardrobe" => {
                 let mut out = Vec::new();
                 if my_ready {
                     out.push(UiEffect::Lobby(LobbyOp::SetReady(false)));
                 }
-                out.extend(if s == "btn.lobby.open_forge" {
+                out.extend(if s == "btn.lobby.open_craft" {
                     self.open_forge(Screen::LobbyRoom)
                 } else {
                     self.open_wardrobe(Screen::LobbyRoom)
@@ -987,12 +987,12 @@ impl UiModel {
             );
         }
         v.put(
-            ids::BTN_LOBBY_OPEN_FORGE,
+            ids::BTN_LOBBY_OPEN_CRAFT,
             UiNode::new(Role::Button, "Edit Spellbook"),
         );
         v.put(
             ids::BTN_LOBBY_OPEN_WARDROBE,
-            UiNode::new(Role::Button, "Edit Wizard"),
+            UiNode::new(Role::Button, "Edit Artificer"),
         );
         let book_ok = sim::validate_spellbook(&self.cat.tables, &self.my_book(r)).is_ok();
         let ready = r.my_seat().is_some_and(|s| s.ready);
@@ -1006,7 +1006,7 @@ impl UiModel {
         if !book_ok {
             v.error(
                 ids::ERR_LOBBY_INVALID_SPELLBOOK,
-                "Your spellbook has validation errors: fix it in the Spellforge",
+                "Your spellbook has validation errors: fix it in Spellcraft",
             );
         }
         if admin {
@@ -1208,13 +1208,13 @@ mod tests {
         assert!(err.contains("Paste failed"), "{err}");
 
         // Paste succeeds when clipboard has text.
-        sh.clipboard = Some("bsp1-answer-7".into());
+        sh.clipboard = Some("rbp1-answer-7".into());
         sh.act(UiAction::Click(ids::BTN_P2P_PASTE_ANSWER.id()));
         assert_eq!(
             sh.snapshot().nodes[&ids::INPUT_P2P_ANSWER_CODE.id()]
                 .value
                 .as_deref(),
-            Some("bsp1-answer-7")
+            Some("rbp1-answer-7")
         );
     }
 

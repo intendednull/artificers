@@ -40,7 +40,9 @@ fi
 
 # --- release web build + brotli ----------------------------------------------------------------
 if [[ -z ${STAGE_REUSE_WEB:-} || ! -f $web/index.html ]]; then
+  remap_flags="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=."
   CARGO_BUILD_JOBS=$jobs TRUNK_SKIP_VERSION_CHECK=true \
+    RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$remap_flags" \
     nice -n 10 trunk build --release --cargo-profile web --dist "$web"
 fi
 find "$web" -type f -name '*.br' -delete
@@ -95,6 +97,17 @@ check "GET /$wasm bytes (identity)" "$(stat -c %s "$stage/dist/$wasm")" \
   "$(curl -s "$base/$wasm" | wc -c)"
 js=$(basename "$(ls "$stage"/dist/*.js | head -1)")
 echo "smoke: GET /$js content-type: $(head_of "$base/$js" | hdr content-type)"
+if [[ -f "$stage/dist/music/manifest.json" ]]; then
+  mm=$(head_of -H 'Accept-Encoding: br' "$base/music/manifest.json")
+  check "GET /music/manifest.json status" 200 "$(head -1 <<<"$mm" | cut -d' ' -f2)"
+  check "GET /music/manifest.json content-type" "application/json" "$(hdr content-type <<<"$mm")"
+  check "GET /music/manifest.json cache-control" "public, max-age=300" "$(hdr cache-control <<<"$mm")"
+  track=$(basename "$(ls "$stage"/dist/music/*.m4a | head -1)")
+  mt=$(head_of "$base/music/$track")
+  check "GET /music/$track status" 200 "$(head -1 <<<"$mt" | cut -d' ' -f2)"
+  check "GET /music/$track content-type" "audio/mp4" "$(hdr content-type <<<"$mt")"
+  check "GET /music/$track cache-control" "public, max-age=86400" "$(hdr cache-control <<<"$mt")"
+fi
 
 echo "smoke: two WsNative clients (FakeSim) play a match through the container"
 RELAY_EXTERNAL=127.0.0.1:$port nice -n 10 cargo nextest run -j "$jobs" -p relay \

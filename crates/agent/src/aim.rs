@@ -18,12 +18,12 @@ pub const HUD_TICKS: u16 = 36;
 pub fn hud_arc(
     sim: &Sim,
     artificer: ArtificerId,
-    wand: u8,
+    slot: u8,
     aim: Angle,
     power: u8,
     out: &mut ShotPreview,
 ) -> Result<(), RejectReason> {
-    sim.preview_shot(artificer, wand, aim, power, HUD_TICKS, out)
+    sim.preview_shot(artificer, slot, aim, power, HUD_TICKS, out)
 }
 
 /// Where a previewed shot takes effect: its impact, unless it left the map.
@@ -67,21 +67,21 @@ pub struct ShotParams {
 
 impl ShotParams {
     /// `None` when the spell has no delivery module (the sim rejects such a cast as `BadSpell`).
-    pub fn of_spell(t: &Tables, wand: &[ModuleRef]) -> Option<ShotParams> {
+    pub fn of_spell(t: &Tables, spell: &[ModuleRef]) -> Option<ShotParams> {
         let (mut dmg_pct, mut grav_pct, mut crater_pct, mut cells_pct, mut copies, mut phase_step) =
             (100u32, 100u32, 100u32, 100u32, 1u8, 0u16);
-        let blast = wand
+        let blast = spell
             .iter()
             .filter_map(|r| t.modules.get(usize::from(r.module)))
             .filter_map(|m| m.stats.blast)
             .max_by_key(|&b| (t.blasts.get(usize::from(b)).map_or(0, |b| b.damage), b));
-        let blast_radius = sim::spell_blast_radius(t, wand);
-        let has_trigger = wand.iter().any(|r| {
+        let blast_radius = sim::spell_blast_radius(t, spell);
+        let has_trigger = spell.iter().any(|r| {
             t.modules
                 .get(usize::from(r.module))
                 .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
         });
-        for mref in wand {
+        for mref in spell {
             let m = t.modules.get(usize::from(mref.module))?;
             for md in &m.mods {
                 match *md {

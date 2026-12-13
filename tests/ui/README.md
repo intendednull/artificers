@@ -18,7 +18,7 @@ nix develop --command bash -c 'trunk build && node scripts/ui-walk.mjs --shots t
 node scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_c_spellforge.json   # inside nix develop
 ```
 
-It reads `window.__brimstroke_ui` (`snapshot()`, `view()`, `act(action)`, `check(expect)`,
+It reads `window.__runebreak_ui` (`snapshot()`, `view()`, `act(action)`, `check(expect)`,
 `options(id)`, `coverage()`, `cmd(…)`), clicks node centres, opens dropdowns and clicks the option
 row, types into focused inputs key by key, drags cards onto rail slots, maps canvas coordinates
 through the canvas's `bounds` (`paint` is Shift+click, `drag_path` a held-button stroke), and asks
@@ -61,6 +61,8 @@ Each step has exactly one of `do`, `wait`, `expect`, or only a `note`. Any step 
 | `{"do": "type", "id": …, "text": …}` | Replaces the input's text. |
 | `{"do": "select", "id": …, "option": …}` | Selects and sliders; the option must exist and be enabled. Slider options are numbers as text. |
 | `{"do": "key", "key": …}` | DOM `KeyboardEvent.code` (`Escape`, `Enter`, `KeyQ`, `Digit1`, `Space`, `Comma`, `BracketRight`); modifiers as `Ctrl+KeyZ`, `Shift+KeyR`. |
+| `{"do": "capture", "input": …}` | Injects a canonical keybind input (`key:KeyV`, `key:ShiftLeft`, `key:Escape`, `mouse:0`–`mouse:4`) while Settings → Controls is capturing. |
+| `{"do": "unbind", "id": …}` | Clears a `btn.controls.bind.<action>.<0\|1>` slot (browser: right-click on the slot). |
 | `{"do": "drag", "from": …, "to": …}` | Card or slot onto a slot (Spellforge rail). |
 | `{"do": "canvas", "id": …, "op": "click_at" \| "paint", "x": …, "y": …}` | Coordinate input in the canvas's own pixel space. |
 | `{"do": "canvas", "id": …, "op": "drag_path", "path": [[x, y], …]}` | A stroke. |
@@ -92,8 +94,8 @@ All given fields must hold:
 
 `ui::shell` documents them. Scripted relay: rooms create as `ABC234` (relay), `P2PH05` (P2P host)
 or `LOCAL`; joining `234567` succeeds, `FFFFFF` is full, `PPPPPP` in progress, anything else not
-found; `setup.relay_down` fails relay creation. P2P codes are `bsp1-invite-<n>` and
-`bsp1-answer-<n>`, `bsp1-answer-ice` fails ICE. The scripted sim runs intro 1 s → action (bots
+found; `setup.relay_down` fails relay creation. P2P codes are `rbp1-invite-<n>` and
+`rbp1-answer-<n>`, `rbp1-answer-ice` fails ICE. The scripted sim runs intro 1 s → action (bots
 cast after 0.5 s) → retreat 3 s → chaos 2 s → resolve 1 s.
 
 ## Coverage (UI-2)

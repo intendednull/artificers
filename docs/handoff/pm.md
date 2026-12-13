@@ -192,10 +192,27 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~05:20 UTC)
-- **PI1-A is merged.** U1 47dd7c7; C4 1539ff6; M1 0725baf; corpus re-recorded fe144e7 (SIM 11, PROTO 3); fixes
-  0e8ada6, 524703b, 7e12fe5. Combined tree: full CI green (326 tests, P2P proof, INV-2 seeds 1/7/42 + 3 replays),
-  walk A–F 332/332 ids, 0 layout findings, 0 console errors; real-relay Suite B green.
-- Contract for the clipboard unit on main: 95dcc08 (web-sys features).
-- Next: Wave PI1-B (U2 + clipboard/localStorage) on Gemini Neon, then gitleaks + push main, deploy #4, QA4.
-- The scratch worktree `../spellpaint-sim11` (detached) and `../spellpaint-deploy3` can be removed.
+## Resume point (2026-12-13 ~01:25 local)
+- **Live on runebreak.fly.dev:** `c8182b2` = main through int-juice: SIM 14 / PROTO 4 (Juice-2 + SB-4 + SB-5, Q5-1-client,
+  Juice-1, Keys-1, SB-1/2/3, Docs-Align, Mob-Joystick, Audio-Polish, Music-1, Codec-1, Prof-1-pure, Items-1-codec,
+  Replay-1-core). **No release tag:** native-spec records the operator's "first public release after SB and Lives"; Lives
+  and Nat-4 are not built and Nat-0's `native.yml` dry run failed on Linux. Tag again at the first real release.
+- **Gaming mode (Concierge, 2026-12-13 ~01:10):** all gates/walks/soaks/benches on Fly. Gate:
+  `~/.cache/spellpaint-pm/fly-gate.sh <worktree> <branch> <label>` (one Sprite, `--needs nix,mem=6G,cpu=8,disk=80G`, full
+  ci.sh + walk A-F + --mobile, results in `~/.cache/spellpaint-pm/fly/<label>/`). At most 1 niced local cargo job, no
+  local browsers/GPU. Tear down Fly hosts when the Concierge ends gaming mode (`fly-dispatch ls`, `compute ls`).
+  Local gate script `gate.sh` (one target dir per worktree) is for after gaming mode.
+- **Next batch: Terrain-Flux** (TF-1 `ec77e09`/`f33d617`, TF-2-sim `6107707`, TF-2-ui): lead hands one batch merged with
+  main after full ci.sh + walks. Preferred: one bump for the batch (SIM 15, PROTO 5, OBS 4). Also queued with the lead:
+  Keys-1 is done; `audio-limit`, `ux0` units in flight.
+- **Hub spec** (`a5a7956`, `b532465`): Party-1 deps chosen = `blake3` (default-features off + std) + `subtle`, tech §1
+  `365286d`; widen check-deps and record licences when Party-1 lands; critical security review before it ships. From
+  Lab-1 on, sim units extend restore validation and the fuzz corpus. Fable owes tech §4 and profiles-spec §10.4 edits
+  when Party-1 / Share-2 are scheduled.
+- **Rules learned:** never share a CARGO_TARGET_DIR across worktrees (stale sim build → false INV-2 failure). UA-spec id
+  test has a shrink-only `PLANNED` list. Quote commit hashes only after the command printed them.
+- **Other open items:** Nat-0 GitHub dry run failed on Linux; flaky `relay_e2e` reconnect under load; SFX rework held for
+  research `ad65cd10`; lives-spec header renumbering (it planned SIM 14). Worktrees to remove (check merged first):
+  `-music`, `-codec1`, `-prof1-pure`, `-q5-1`, `-items1`, `-replay1`, `-audio-polish`, `-sb1`, `-sb2`, `-sb3`,
+  `-docs-align`, `-mob-joystick`, `-noita-runes`, `-juice1`, `-juice2`, `-keys1`.
+- Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.

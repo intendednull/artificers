@@ -20,18 +20,21 @@
 use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ClearColorConfig, RenderTarget, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::image::ImageSampler;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::sprite::Anchor;
 use bevy::window::ExitCondition;
 use bevy::winit::WinitPlugin;
 use sim::TurnPhase;
 
-use crate::config::Config;
+use crate::config::{BlitMode, Config};
+use crate::fonts::Fonts;
 use crate::game::{Actors, GameSet, cell_to_world, world_to_cell};
 use crate::input::{InputGate, LocalInput};
 use crate::pointer::Pointer;
@@ -40,6 +43,10 @@ use crate::pointer::Pointer;
 pub const HEADLESS_SIZE: (u32, u32) = (1536, 864);
 /// Spring stiffness (rad/s); critically damped.
 const OMEGA: f32 = 6.0;
+/// Directional camera-kick spring natural frequency (rad/s; chunky lunge + clean return).
+const KICK_OMEGA: f32 = 13.5;
+/// Maximum directional camera kick displacement (sim cells).
+const MAX_KICK_CELLS: f32 = 22.0;
 /// Look-ahead along the aim at 1× zoom, in cells.
 const LOOK_AHEAD: f32 = 40.0;
 /// Render layer of the blit sprite (the world uses the default layer 0).
@@ -53,13 +60,85 @@ pub struct WorldCamera;
 #[derive(Component)]
 pub struct ScreenCamera;
 
-/// The blit sprite (hidden when C3's post composite draws the world instead).
+/// The blit sprite (or mesh, under `?blit=mesh`).
 #[derive(Component)]
 pub struct WorldBlit;
+
+/// Half-index (`0` = left, `1` = right) on the two `WorldBlit` sprites under `?blit=split`.
+#[derive(Component, Clone, Copy)]
+pub struct WorldBlitHalf(pub u8);
+
+/// Root entity of the `?probe=sprites` 1-instance vs 2-instance batch probe on `SCREEN_LAYER`.
+#[derive(Component)]
+struct SpriteProbeRoot;
+
+/// Texel rectangle for one half of a `?blit=split` image.
+pub fn half_rect(half: u8, size: UVec2) -> Rect {
+    let (w, h) = (size.x as f32, size.y as f32);
+    if half == 0 {
+        Rect::new(0.0, 0.0, w * 0.5, h)
+    } else {
+        Rect::new(w * 0.5, 0.0, w, h)
+    }
+}
 
 /// The offscreen target in native headless mode (screenshots read it).
 #[derive(Resource)]
 pub struct HeadlessTarget(pub Handle<Image>);
+
+/// Spring-damped directional camera kick on big blasts, Ultimates and KOs (Juice-1).
+/// Strictly respects `Config::fx.shake` (zero when shake is off) and `reduced_flash`.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub struct CameraKick {
+    /// Current screen-camera kick displacement in sim cells (world space, y up).
+    pub offset: Vec2,
+    vel: Vec2,
+}
+
+impl CameraKick {
+    /// Applies a directional kick impulse along `dir` (world space, y up).
+    pub fn impulse(
+        &mut self,
+        dir: Vec2,
+        strength_cells: f32,
+        shake_scale: f32,
+        reduced_flash: bool,
+    ) {
+        if shake_scale <= 0.0 || strength_cells <= 0.0 {
+            self.clear();
+            return;
+        }
+        let unit = dir.normalize_or_zero();
+        if unit == Vec2::ZERO {
+            return;
+        }
+        let flash_cap = if reduced_flash { 0.35 } else { 1.0 };
+        let mag = (strength_cells * shake_scale.clamp(0.0, 1.0) * flash_cap).min(MAX_KICK_CELLS);
+        // Immediate punch displacement + outward impulse so the lunge feels massive and instant.
+        self.offset = (self.offset + unit * (mag * 0.58)).clamp_length_max(MAX_KICK_CELLS);
+        self.vel += unit * (mag * KICK_OMEGA * 1.05);
+    }
+
+    /// Advances the critically-damped return spring back to `Vec2::ZERO`.
+    pub fn step(&mut self, dt: f32, shake_scale: f32) {
+        if shake_scale <= 0.0 {
+            self.clear();
+            return;
+        }
+        let dt = dt.clamp(0.0, 0.05);
+        let accel = -self.offset * (KICK_OMEGA * KICK_OMEGA) - self.vel * (2.0 * KICK_OMEGA);
+        self.vel += accel * dt;
+        self.offset = (self.offset + self.vel * dt).clamp_length_max(MAX_KICK_CELLS);
+        if self.offset.length_squared() < 1e-4 && self.vel.length_squared() < 1e-2 {
+            self.clear();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.offset = Vec2::ZERO;
+        self.vel = Vec2::ZERO;
+    }
+}
 
 #[derive(Resource, Debug)]
 pub struct CameraRig {
@@ -76,7 +155,7 @@ pub struct CameraRig {
     /// Logical viewport size in screen pixels.
     pub view: Vec2,
     /// Current world target size in cells.
-    target_size: UVec2,
+    pub target_size: UVec2,
 }
 
 impl CameraRig {
@@ -98,27 +177,32 @@ impl CameraRig {
 /// Window and runner plugins: a real window, or (native `--headless`) none plus a loop runner.
 pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
     if cfg.headless {
-        app.add_plugins((
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: None,
-                    exit_condition: ExitCondition::DontExit,
-                    ..default()
-                })
-                .disable::<WinitPlugin>(),
-            ScheduleRunnerPlugin::run_loop(Duration::ZERO),
-        ));
+        let plugins = DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: None,
+                exit_condition: ExitCondition::DontExit,
+                ..default()
+            })
+            .disable::<WinitPlugin>();
+        #[cfg(not(target_arch = "wasm32"))]
+        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+        app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(Duration::ZERO)));
     } else {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        let plugins = DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Brimstroke".into(),
+                title: "Runebreak".into(),
                 // web/index.html provides this canvas; ignored natively.
-                canvas: Some("#brimstroke".into()),
+                canvas: Some("#runebreak".into()),
                 fit_canvas_to_parent: true,
                 ..default()
             }),
             ..default()
-        }));
+        });
+        // Speaker safety (native-spec §3.1): `DefaultPlugins` must never open an audio device
+        // implicitly; `audio::AudioPlugin` adds `bevy::audio::AudioPlugin` only outside silent mode.
+        #[cfg(not(target_arch = "wasm32"))]
+        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+        app.add_plugins(plugins);
     }
 }
 
@@ -127,22 +211,23 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         let zoom = app.world().resource::<Config>().zoom;
-        app.insert_resource(CameraRig {
-            center: Vec2::ZERO,
-            vel: Vec2::ZERO,
-            zoom,
-            follow: true,
-            last_active: None,
-            last_phase: None,
-            ppc: 1.0,
-            view: Vec2::ONE,
-            target_size: UVec2::ZERO,
-        })
-        .add_systems(Startup, spawn_cameras)
-        .add_systems(
-            Update,
-            (drive_camera, place_world).chain().in_set(GameSet::Camera),
-        );
+        app.init_resource::<CameraKick>()
+            .insert_resource(CameraRig {
+                center: Vec2::ZERO,
+                vel: Vec2::ZERO,
+                zoom,
+                follow: true,
+                last_active: None,
+                last_phase: None,
+                ppc: 1.0,
+                view: Vec2::ONE,
+                target_size: UVec2::ZERO,
+            })
+            .add_systems(Startup, spawn_cameras)
+            .add_systems(
+                Update,
+                (drive_camera, place_world).chain().in_set(GameSet::Camera),
+            );
     }
 }
 
@@ -152,7 +237,35 @@ fn world_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
     images.add(img)
 }
 
-fn spawn_cameras(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<Assets<Image>>) {
+/// A 2×2 four-colour swatch (red, green / blue, yellow). Healthy UVs show four crisp quadrants;
+/// broken UVs (the Adreno 650 P0) collapse to one flat colour. A standing real-device smoke check.
+fn probe_swatch_image(images: &mut Assets<Image>) -> Handle<Image> {
+    let mut img = Image::new(
+        Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![
+            255, 40, 40, 255, 40, 220, 60, 255, //
+            50, 90, 255, 255, 255, 230, 40, 255,
+        ],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    images.add(img)
+}
+
+fn spawn_cameras(
+    mut commands: Commands,
+    cfg: Res<Config>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut color_mats: ResMut<Assets<ColorMaterial>>,
+    fonts: Option<Res<Fonts>>,
+) {
     let world_rt = world_target(&mut images, UVec2::new(2, 2));
     commands.spawn((
         Camera2d,
@@ -170,12 +283,105 @@ fn spawn_cameras(mut commands: Commands, cfg: Res<Config>, mut images: ResMut<As
         Tonemapping::None,
         Msaa::Off,
     ));
-    commands.spawn((
-        WorldBlit,
-        Sprite::from_image(world_rt),
-        Transform::default(),
-        RenderLayers::layer(SCREEN_LAYER),
-    ));
+    match cfg.blit {
+        BlitMode::Sprite => {
+            commands.spawn((
+                WorldBlit,
+                Sprite::from_image(world_rt),
+                Transform::default(),
+                RenderLayers::layer(SCREEN_LAYER),
+            ));
+        }
+        BlitMode::Split => {
+            for half in [0u8, 1] {
+                commands.spawn((
+                    WorldBlit,
+                    WorldBlitHalf(half),
+                    Sprite::from_image(world_rt.clone()),
+                    Transform::from_xyz(0.0, 0.0, if half == 0 { 0.0 } else { 0.001 }),
+                    RenderLayers::layer(SCREEN_LAYER),
+                ));
+            }
+        }
+        BlitMode::Mesh => {
+            let mesh = meshes.add(Rectangle::new(1.0, 1.0));
+            let mat = color_mats.add(ColorMaterial {
+                color: Color::WHITE,
+                texture: Some(world_rt),
+                ..default()
+            });
+            commands.spawn((
+                WorldBlit,
+                Mesh2d(mesh),
+                MeshMaterial2d(mat),
+                Transform::default(),
+                RenderLayers::layer(SCREEN_LAYER),
+            ));
+        }
+    }
+    if cfg.probe_sprites {
+        // Two distinct images: one lone sprite (1-instance batch) beside two sprites sharing one
+        // image (2-instance batch) at adjacent Z above `juice::Z_TEXT` (50.0).
+        let img_lone = probe_swatch_image(&mut images);
+        let img_pair = probe_swatch_image(&mut images);
+        let text_font = match fonts {
+            Some(f) => TextFont::from_font_size(12.0).with_font(f.body.clone()),
+            None => TextFont::from_font_size(12.0),
+        };
+        let root = commands
+            .spawn((
+                SpriteProbeRoot,
+                Transform::default(),
+                Visibility::Visible,
+                RenderLayers::layer(SCREEN_LAYER),
+            ))
+            .id();
+        let sw = Some(Vec2::splat(28.0));
+        commands.spawn((
+            Sprite {
+                image: img_lone,
+                color: Color::WHITE,
+                custom_size: sw,
+                ..default()
+            },
+            Transform::from_xyz(20.0, -20.0, 80.0),
+            RenderLayers::layer(SCREEN_LAYER),
+            ChildOf(root),
+        ));
+        commands.spawn((
+            Sprite {
+                image: img_pair.clone(),
+                color: Color::WHITE,
+                custom_size: sw,
+                ..default()
+            },
+            Transform::from_xyz(72.0, -20.0, 80.1),
+            RenderLayers::layer(SCREEN_LAYER),
+            ChildOf(root),
+        ));
+        commands.spawn((
+            Sprite {
+                image: img_pair,
+                color: Color::WHITE,
+                custom_size: sw,
+                ..default()
+            },
+            Transform::from_xyz(106.0, -20.0, 80.2),
+            RenderLayers::layer(SCREEN_LAYER),
+            ChildOf(root),
+        ));
+        for (label, x) in [("1x", 20.0), ("2x PAIR", 89.0)] {
+            commands.spawn((
+                Text2d::new(label),
+                text_font.clone(),
+                TextColor(Color::WHITE),
+                Anchor::CENTER,
+                Transform::from_xyz(x, -42.0, 81.0),
+                RenderLayers::layer(SCREEN_LAYER),
+                ChildOf(root),
+            ));
+        }
+    }
     let mut screen = commands.spawn((
         Camera2d,
         Camera {
@@ -206,12 +412,16 @@ fn drive_camera(
     cfg: Res<Config>,
     gate: Res<InputGate>,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     motion: Res<AccumulatedMouseMotion>,
     actors: Res<Actors>,
     input: Res<LocalInput>,
+    has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    time_scale: Option<Res<crate::juice::PresentationTimeScale>>,
     mut pointer: ResMut<Pointer>,
     mut rig: ResMut<CameraRig>,
+    mut kick: ResMut<CameraKick>,
     screen: Query<&Camera, With<ScreenCamera>>,
 ) {
     let Some(view) = screen.single().ok().and_then(Camera::logical_viewport_size) else {
@@ -222,7 +432,26 @@ fn drive_camera(
     if gw == 0.0 {
         return;
     }
-    let dt = time.delta_secs().min(0.1);
+    let raw_dt = time.delta_secs().min(0.1);
+    kick.step(raw_dt, cfg.fx.shake);
+    let slow_k = time_scale
+        .as_deref()
+        .map_or(1.0, |ts| ts.scale.clamp(0.60, 1.0));
+    let dt = raw_dt * slow_k;
+    let ui_present = has_ui.is_some();
+    let (pan_held, center_just_pressed) = crate::input::with_keybinds(ui_present, |binds| {
+        (
+            crate::input::action_pressed(binds, ui::KeyAction::CancelOrPan, &keys, &mouse)
+                || pointer.mouse.right_pressed,
+            !gate.keys_captured
+                && crate::input::action_just_pressed(
+                    binds,
+                    ui::KeyAction::CenterCamera,
+                    &keys,
+                    &mouse,
+                ),
+        )
+    });
 
     // Two-finger pinch-zoom and pan on `canvas.hud.world` (mobile spec §3.4).
     if pointer.pinch.active {
@@ -235,14 +464,14 @@ fn drive_camera(
         if lines != 0.0 {
             rig.zoom = (rig.zoom * 1.15f32.powf(lines)).clamp(1.0, 3.0);
         }
-        if pointer.mouse.right_pressed && motion.delta != Vec2::ZERO {
+        if pan_held && motion.delta != Vec2::ZERO {
             rig.follow = false;
             let d = motion.delta / rig.ppc.max(0.01);
             rig.center += Vec2::new(-d.x, d.y);
             rig.vel = Vec2::ZERO;
         }
     }
-    if (!gate.keys_captured && keys.just_pressed(KeyCode::KeyF)) || pointer.take_refollow_camera() {
+    if center_just_pressed || pointer.take_refollow_camera() {
         rig.follow = true;
     }
     let active = actors.active();
@@ -326,32 +555,85 @@ fn apply_pinch_to_rig(rig: &mut CameraRig, pinch: crate::pointer::PinchDelta) {
 
 /// Sizes the cell-res target to the view (+2 cells of margin, even), puts the world camera on
 /// whole cells and offsets the blit by the sub-cell remainder.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn place_world(
     mut rig: ResMut<CameraRig>,
     mut images: ResMut<Assets<Image>>,
+    mut color_mats: ResMut<Assets<ColorMaterial>>,
     mut world_cam: Query<(&mut Transform, &mut RenderTarget), With<WorldCamera>>,
-    mut blit: Query<(&mut Transform, &mut Sprite), (With<WorldBlit>, Without<WorldCamera>)>,
+    mut blit_sprites: Query<
+        (&mut Transform, &mut Sprite, Option<&WorldBlitHalf>),
+        (
+            With<WorldBlit>,
+            Without<WorldCamera>,
+            Without<SpriteProbeRoot>,
+        ),
+    >,
+    mut blit_meshes: Query<
+        (&mut Transform, &MeshMaterial2d<ColorMaterial>),
+        (
+            With<WorldBlit>,
+            Without<Sprite>,
+            Without<WorldCamera>,
+            Without<SpriteProbeRoot>,
+        ),
+    >,
+    mut probe_root: Query<
+        &mut Transform,
+        (
+            With<SpriteProbeRoot>,
+            Without<WorldCamera>,
+            Without<WorldBlit>,
+        ),
+    >,
 ) {
-    let (Ok((mut cam_tf, mut target)), Ok((mut blit_tf, mut sprite))) =
-        (world_cam.single_mut(), blit.single_mut())
-    else {
+    let Ok((mut cam_tf, mut target)) = world_cam.single_mut() else {
         return;
     };
     let ppc = rig.ppc.max(0.01);
     let even = |v: f32| ((v.ceil() as u32 + 2).div_ceil(2) * 2).max(2);
     let size = UVec2::new(even(rig.view.x / ppc), even(rig.view.y / ppc));
+    let mut new_rt = None;
     if size != rig.target_size {
         rig.target_size = size;
         let rt = world_target(&mut images, size);
         *target = RenderTarget::Image(rt.clone().into());
-        sprite.image = rt;
+        new_rt = Some(rt);
     }
     let whole = rig.center.floor();
     cam_tf.translation = whole.extend(cam_tf.translation.z);
     let frac = rig.center - whole;
-    sprite.custom_size = Some(size.as_vec2() * ppc);
-    blit_tf.translation = (-frac * ppc).extend(0.0);
+    let total = size.as_vec2() * ppc;
+    let offset = -frac * ppc;
+
+    for (mut blit_tf, mut sprite, half) in &mut blit_sprites {
+        if let Some(rt) = &new_rt {
+            sprite.image = rt.clone();
+        }
+        if let Some(half) = half {
+            let img_size = images.get(&sprite.image).map_or(size, Image::size);
+            sprite.rect = Some(half_rect(half.0, img_size));
+            sprite.custom_size = Some(Vec2::new(total.x * 0.5, total.y));
+            let sign = if half.0 == 0 { -0.25 } else { 0.25 };
+            let z = if half.0 == 0 { 0.0 } else { 0.001 };
+            blit_tf.translation = Vec3::new(offset.x + total.x * sign, offset.y, z);
+        } else {
+            sprite.custom_size = Some(total);
+            blit_tf.translation = offset.extend(0.0);
+        }
+    }
+    for (mut blit_tf, mat_h) in &mut blit_meshes {
+        if let Some(rt) = &new_rt
+            && let Some(mut mat) = color_mats.get_mut(&mat_h.0)
+        {
+            mat.texture = Some(rt.clone());
+        }
+        blit_tf.scale = total.extend(1.0);
+        blit_tf.translation = offset.extend(0.0);
+    }
+    if let Ok(mut root_tf) = probe_root.single_mut() {
+        root_tf.translation = Vec3::new(-rig.view.x * 0.5 + 16.0, rig.view.y * 0.5 - 8.0, 0.0);
+    }
 }
 
 #[cfg(test)]
@@ -432,5 +714,29 @@ mod tests {
             Some(IVec2::new(16, 14))
         );
         assert_eq!(r.screen_to_cell(Vec2::new(-100.0, 0.0), size), None);
+    }
+
+    #[test]
+    fn camera_kick_lunges_and_springs_back_to_zero() {
+        let mut kick = CameraKick::default();
+        kick.impulse(Vec2::new(1.0, 0.0), 8.0, 1.0, false);
+        assert!(kick.offset.x > 2.0, "expected immediate directional lunge");
+        let peak = kick.offset.x;
+        // Advance ~0.6 s in 60 Hz steps; spring should return cleanly to zero.
+        for _ in 0..40 {
+            kick.step(1.0 / 60.0, 1.0);
+        }
+        assert!(
+            kick.offset.length() < 0.15,
+            "expected kick to settle near zero, got {:?}",
+            kick.offset
+        );
+        // Zero shake disables kick completely even if previously displaced.
+        kick.impulse(Vec2::new(0.0, 1.0), 10.0, 0.0, false);
+        assert_eq!(kick.offset, Vec2::ZERO);
+        // Reduced flash clamps peak kick well below normal.
+        let mut reduced = CameraKick::default();
+        reduced.impulse(Vec2::new(1.0, 0.0), 8.0, 1.0, true);
+        assert!(reduced.offset.x < peak * 0.5);
     }
 }

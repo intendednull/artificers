@@ -18,7 +18,7 @@ use crate::docs::{LevelDoc, SkinDoc};
 #[derive(Clone, Debug)]
 pub struct Catalog {
     pub tables: Arc<Tables>,
-    /// The six read-only presets (`tab.forge.preset.<0..5>`).
+    /// The six read-only presets (`tab.craft.preset.<0..5>`).
     pub presets: Vec<Spellbook>,
     /// Starter arenas for `select.lobby.map`: name and level document.
     pub arenas: Vec<(String, LevelDoc)>,
@@ -126,7 +126,7 @@ impl Catalog {
         .iter()
         .map(|n| id(n))
         .collect();
-        let module = |id: &str, kind, pts, materials: Vec<MatId>| ModuleProps {
+        let module = |id: &str, kind, pts, materials: Vec<MatId>, ultimate_only| ModuleProps {
             id: id.into(),
             kind,
             pts,
@@ -134,7 +134,7 @@ impl Catalog {
             mods: Vec::new(),
             behaviours: Vec::new(),
             materials,
-            ultimate_only: false,
+            ultimate_only,
         };
         // Index 0 is `spark_bolt` from `Tables::minimal`.
         t.modules.extend([
@@ -143,28 +143,43 @@ impl Catalog {
                 ModuleKind::Delivery(DeliveryKind::Lob),
                 3,
                 vec![],
+                false,
             ),
             module(
                 "alchemical_flask",
                 ModuleKind::Delivery(DeliveryKind::Flask),
                 2,
                 flask_mats.clone(),
+                false,
             ),
-            module("bouncy", ModuleKind::Modifier, 1, vec![]),
+            module("bouncy", ModuleKind::Modifier, 1, vec![], false),
             module(
                 "on_impact",
                 ModuleKind::Trigger(TriggerKind::OnImpact),
                 1,
                 vec![],
+                false,
             ),
-            module("heavy_payload", ModuleKind::Modifier, 3, vec![]),
-            module("triple_cast", ModuleKind::Modifier, 4, vec![]),
-            module("material_trail", ModuleKind::Modifier, 2, flask_mats),
+            module("heavy_payload", ModuleKind::Modifier, 3, vec![], false),
+            module("triple_cast", ModuleKind::Modifier, 4, vec![], false),
+            module("material_trail", ModuleKind::Modifier, 2, flask_mats, false),
             module(
                 "arc_lightning",
                 ModuleKind::Delivery(DeliveryKind::Arc),
                 3,
                 vec![],
+                false,
+            ),
+            // Synthetic Apex (`ultimate_only`) runes so headless & browser suites cover the
+            // Ultimate filter, `err.craft.ultimate_only`, Make Legendary, and Strip Apex Runes
+            // regardless of whether SB-1's full rune table has merged yet.
+            module("apex_nova", ModuleKind::Modifier, 4, vec![], true),
+            module(
+                "apex_meteor",
+                ModuleKind::Delivery(DeliveryKind::Lob),
+                5,
+                vec![],
+                true,
             ),
         ]);
         let util = |id: &str, kind, cooldown_turns| UtilityProps {

@@ -5,13 +5,13 @@
 
 import bevy_sprite_render::mesh2d::{vertex_output::VertexOutput, view_bindings::globals};
 
-const MAX_LIGHTS: u32 = 32u;
+const MAX_LIGHTS: u32 = 48u;
 
 struct EmitParams {
     origin: vec4<f32>,   // xy cell of texel (0,0), z downsample, w light count
     grid: vec4<f32>,     // xy grid size, zw flicker Hz range
     misc: vec4<f32>,     // x flicker depth (fraction)
-    lights: array<vec4<f32>, 64>,
+    lights: array<vec4<f32>, 96>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var cells: texture_2d<u32>;
@@ -85,7 +85,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let col = params.lights[2u * i + 1u].rgb;
         let d = length(centre - pr.xy) / max(pr.w, 1.0);
         let f = max(0.0, 1.0 - d);
-        sum += col * f * f;
+        let f2 = f * f;
+        // Blazing incandescent core + wide radial bloom halo so detonations and spells roar.
+        sum += col * (f2 * 0.88 + f2 * f2 * 0.85);
     }
     return vec4(min(sum * 0.5, vec3(1.0)), 1.0);
 }

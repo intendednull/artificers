@@ -1,8 +1,8 @@
 //! The QA id registry (tech §10.1, UA Part III).
 //!
 //! Every `UiQaId` in UA Part III is declared exactly once, in [`registry`]: fixed ids as
-//! [`FixedId`] constants, indexed and named families (`btn.hud.wand.<0..3>`,
-//! `tab.wardrobe.slot.<hat|robe|wand|tombstone>`) as [`FamilyId`] constants. The only ways to
+//! [`FixedId`] constants, indexed and named families (`btn.hud.spell.<0..7>`,
+//! `tab.wardrobe.slot.<hat|robe|focus|tombstone>`) as [`FamilyId`] constants. The only ways to
 //! build a [`QaId`] go through them (or [`QaId::parse`], which checks against them), so an
 //! undeclared id cannot be constructed. The registry is also the denominator for coverage (UI-2).
 
@@ -12,7 +12,7 @@ pub use registry::*;
 
 use serde::{Deserialize, Serialize};
 
-/// A validated, dot-delimited UI QA id such as `btn.title.quick_duel` or `btn.hud.wand.2`.
+/// A validated, dot-delimited UI QA id such as `btn.title.quick_duel` or `btn.hud.spell.2`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct QaId(String);
@@ -129,7 +129,7 @@ impl FamilyId {
         }
     }
 
-    /// The family's pattern, e.g. `hud.wizard.<0..6>.hp`.
+    /// The family's pattern, e.g. `hud.artificer.<0..6>.hp`.
     pub fn pattern(self) -> String {
         let slot = match self.family {
             Family::Indexed(lo, hi) => format!("<{lo}..{hi}>"),
@@ -221,43 +221,82 @@ mod tests {
     }
 
     #[test]
+    fn no_legacy_wand_wizard_forge_ids_in_registry() {
+        for f in FIXED {
+            for banned in ["wand", "wizard", "forge"] {
+                assert!(
+                    !f.0.contains(banned),
+                    "legacy token `{banned}` in fixed id `{}`",
+                    f.0
+                );
+            }
+        }
+        for fam in FAMILIES {
+            let pat = fam.pattern();
+            for banned in ["wand", "wizard", "forge"] {
+                assert!(
+                    !pat.contains(banned),
+                    "legacy token `{banned}` in family `{pat}`"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn families_build_and_parse() {
-        assert_eq!(BTN_HUD_WAND.at(3).unwrap().as_str(), "btn.hud.wand.3");
-        assert_eq!(BTN_HUD_WAND.at(4), None);
-        assert_eq!(HUD_WIZARD_HP.at(1).unwrap().as_str(), "hud.wizard.1.hp");
+        assert_eq!(BTN_HUD_SPELL.at(6).unwrap().as_str(), "btn.hud.spell.6");
+        assert_eq!(BTN_HUD_SPELL.at(7), None);
         assert_eq!(
-            TAB_WARDROBE_SLOT.named("robe").unwrap().as_str(),
-            "tab.wardrobe.slot.robe"
+            HUD_ARTIFICER_HP.at(1).unwrap().as_str(),
+            "hud.artificer.1.hp"
         );
-        assert_eq!(TAB_WARDROBE_SLOT.named("cape"), None);
         assert_eq!(
-            CARD_FORGE_MODULE.named("lobbed_bomb").unwrap().as_str(),
-            "card.forge.module.lobbed_bomb"
+            TAB_WARDROBE_SLOT.named("focus").unwrap().as_str(),
+            "tab.wardrobe.slot.focus"
+        );
+        assert_eq!(TAB_WARDROBE_SLOT.named("wand"), None);
+        assert_eq!(
+            CARD_CRAFT_RUNE.named("lobbed_bomb").unwrap().as_str(),
+            "card.craft.rune.lobbed_bomb"
         );
         assert_eq!(
             PALETTE_CANVAS_MAT.at(0),
             None,
             "Air is not a palette swatch"
         );
-        assert_eq!(HUD_WIZARD_STAIN.pattern(), "hud.wizard.<0..6>.stain");
+        assert_eq!(HUD_ARTIFICER_STAIN.pattern(), "hud.artificer.<0..6>.stain");
 
         for ok in [
             "btn.title.quick_duel",
-            "btn.hud.wand.0",
-            "hud.wizard.5.danger",
+            "btn.hud.spell.0",
+            "btn.hud.spell.6",
+            "hud.artificer.5.danger",
             "err.canvas.safe_footing",
-            "btn.forge.util.gust_wave",
+            "btn.craft.util.gust_wave",
+            "filter.craft.category.ultimate",
+            "btn.craft.toggle_legendary",
+            "btn.craft.strip_apex",
+            "err.craft.ultimate_only",
+            "err.import.old_spellbook",
+            "btn.controls.bind.match.swift.0",
+            "btn.controls.bind.match.slot.6.1",
+            "btn.controls.reset_defaults",
+            "err.controls.conflict",
         ] {
             assert!(QaId::parse(ok).is_some(), "{ok}");
         }
         for bad in [
             "btn.title.nope",
-            "btn.hud.wand.4",
-            "btn.hud.wand.01",
-            "hud.wizard.1",
-            "hud.wizard.x.hp",
-            "card.forge.module.",
-            "card.forge.module.Bad",
+            "btn.hud.spell.7",
+            "btn.hud.spell.01",
+            "btn.hud.wand.0",
+            "hud.wizard.1.hp",
+            "hud.artificer.1",
+            "hud.artificer.x.hp",
+            "card.craft.rune.",
+            "card.craft.rune.Bad",
+            "btn.controls.bind.ui.pause.0",
+            "btn.controls.bind.match.swift.2",
         ] {
             assert!(QaId::parse(bad).is_none(), "{bad}");
         }
@@ -280,6 +319,7 @@ mod tests {
             BTN_HUD_TOUCH_PASS,
             BTN_HUD_TOUCH_CANCEL_CAST,
             PANEL_MOBILE_EDITOR_GATE,
+            BTN_SETTINGS_TOUCH_CONTROLS,
         ] {
             assert_eq!(id.scope(), Scope::CompactTouch, "{}", id.0);
             assert!(id.scope().includes(LayoutMode::CompactTouch));
@@ -299,8 +339,13 @@ mod tests {
             "btn.wardrobe.export",
             "err.wardrobe.too_transparent",
             "tab.wardrobe.slot.hat",
+            "tab.wardrobe.slot.focus",
             "list.wardrobe.preset.lamplighter",
             "palette.wardrobe.color.0",
+            "btn.controls.bind.match.swift.0",
+            "btn.controls.bind.match.swift.1",
+            "btn.controls.reset_defaults",
+            "err.controls.conflict",
         ] {
             let qa = QaId::parse(id).expect(id);
             assert_eq!(qa.scope(), Scope::Desktop, "{id}");
@@ -316,10 +361,11 @@ mod tests {
             "btn.lobby.open_wardrobe",
             "btn.canvas.exit",
             "btn.wardrobe.save_back",
-            "screen.spellforge",
-            "tab.forge.preset.0",
-            "canvas.forge.testbox",
-            "btn.hud.wand.0",
+            "screen.spellcraft",
+            "tab.craft.preset.0",
+            "canvas.craft.testbox",
+            "btn.hud.spell.0",
+            "btn.hud.spell.6",
             "btn.hud.utility",
         ] {
             let qa = QaId::parse(id).expect(id);
@@ -329,13 +375,83 @@ mod tests {
         }
     }
 
+    /// Normalize pre-SB-4 UA Part III ids via the Pass B rename table (`artificer-spec.md` §8)
+    /// so this test passes both before and after SB-4 updates `docs/ui-and-audio-spec.md`.
+    fn normalize_pass_b(tok: &str) -> String {
+        let mut s = tok
+            .replace("screen.spellforge", "screen.spellcraft")
+            .replace("btn.title.spellforge", "btn.title.spellcraft")
+            .replace("btn.lobby.open_forge", "btn.lobby.open_craft")
+            .replace("btn.sandbox.forge", "btn.sandbox.craft")
+            .replace("hud.dock.wands", "hud.dock.spells")
+            .replace("hud.selected_wand", "hud.selected_spell")
+            .replace("btn.hud.wand", "btn.hud.spell")
+            .replace("hud.wizard", "hud.artificer")
+            .replace("slot.forge.module", "slot.craft.rune")
+            .replace("card.forge.module", "card.craft.rune")
+            .replace("tab.forge.wand", "tab.craft.spell")
+            .replace("meter.forge.wand_budget", "meter.craft.spell_budget")
+            .replace("err.forge.wand_over_budget", "err.craft.spell_over_budget")
+            .replace("readout.forge.wand_stats", "readout.craft.spell_stats")
+            .replace(".forge.", ".craft.");
+        if s.starts_with("tab.wardrobe.slot.<") {
+            s = s.replace("|wand|", "|focus|");
+        }
+        s
+    }
+
     /// Every id the UA spec names must be registered (UI-2's denominator). Scans backticked
     /// tokens in UA Part III whose first segment is a node role.
     #[test]
     fn registry_covers_the_ui_spec() {
         const SPEC: &str = include_str!("../../../../docs/ui-and-audio-spec.md");
         /// Prose examples in UA §3.1, not real ids.
-        const ALLOW: &[&str] = &["hud.badge.stain", "slot.forge.wand.0"];
+        const ALLOW: &[&str] = &["hud.badge.stain", "slot.forge.wand.0", "slot.craft.spell.0"];
+        /// Ids the UA spec already names for specified units that have not landed yet (Docs-Align
+        /// wrote them into Part III). The unit that builds a screen registers its ids and deletes
+        /// its entries here, so this list only ever shrinks.
+        const PLANNED: &[&str] = &[
+            // Prof-2 (profiles, cloud sync)
+            "btn.profile.export",
+            "btn.profile.open_data_folder",
+            "input.profile.display_name",
+            "list.profile.feats",
+            "modal.profile_delete_cloud",
+            "modal.profile_import",
+            "modal.profile_sign_out",
+            "modal.profile_sync_conflict",
+            "modal.profile_sync_link",
+            "panel.profile.sync_card",
+            "readout.profile.summary",
+            "select.profile.title",
+            "tab.settings.profile",
+            // Lives-1
+            "hud.artificer.<idx>.lives",
+            "select.lobby.lives",
+            "btn.hud.respawn.confirm",
+            // Live and WeGo
+            "select.lobby.play_style",
+            "btn.hud.plan.lock",
+            "btn.hud.plan.reset",
+            // Native client (Nat-3/Nat-4)
+            "badge.lobby.native_online_note",
+            "btn.mismatch.open_releases",
+            "btn.pause.quit_desktop",
+            "btn.title.quit",
+            "err.join.p2p_browser_only",
+            "modal.version_mismatch",
+            "select.settings.window_mode",
+            "toggle.settings.mute_unfocused",
+            "toggle.settings.vsync",
+            // Replays and Inspect
+            "btn.inspect.save_book",
+            "btn.inspect.save_skin",
+            "panel.hud.inspect",
+            "panel.post.cast_log",
+            // Items (item painting) and lobby guidance
+            "btn.craft.paint_item",
+            "badge.lobby.guidance",
+        ];
         const ROLES: &[&str] = &[
             "screen", "modal", "btn", "badge", "input", "select", "err", "toast", "list", "tab",
             "slot", "filter", "card", "meter", "readout", "canvas", "tool", "slider", "toggle",
@@ -355,15 +471,26 @@ mod tests {
                 continue;
             }
             checked += 1;
+            let norm = normalize_pass_b(tok);
+            let tok = norm.as_str();
+            if PLANNED.contains(&tok) {
+                continue;
+            }
             let ok = if let Some(at) = tok.find(".<") {
-                // Family pattern: `prefix.<slot>` or `prefix.<slot>.suffix`.
+                // Family pattern: `prefix.<slot>`, `prefix.<slot>.suffix`, or `prefix.<slot>.<a|b>`.
                 let prefix = &tok[..at];
                 let suffix = tok[at..].split_once(">.").map_or("", |(_, s)| s);
-                FAMILIES
-                    .iter()
-                    .any(|f| f.prefix == prefix && f.suffix == suffix)
+                if let Some(variants) = suffix.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+                    variants
+                        .split('|')
+                        .all(|v| FAMILIES.iter().any(|f| f.prefix == prefix && f.suffix == v))
+                } else {
+                    FAMILIES
+                        .iter()
+                        .any(|f| f.prefix == prefix && f.suffix == suffix)
+                }
             } else if let Some((left, _)) = tok.split_once("..") {
-                // Range shorthand: `btn.hud.wand.0..3`.
+                // Range shorthand: `btn.hud.spell.0..6`.
                 let prefix = left.rsplit_once('.').map_or("", |(p, _)| p);
                 FAMILIES.iter().any(|f| f.prefix == prefix)
             } else {
