@@ -616,18 +616,22 @@ impl UiModel {
 
     fn clipboard_failed(&mut self) {
         const COPY_ERR: &str = "Copy failed — select and copy manually";
-        const PASTE_ERR: &str = "Paste failed — tap the field and press Ctrl+V";
+        let paste_err = if self.layout == crate::LayoutMode::CompactTouch {
+            "Paste failed — tap Paste or long-press to paste"
+        } else {
+            "Paste failed — tap the field and press Ctrl+V"
+        };
         match self.last_clipboard.take() {
             Some(ClipboardOp::Copy(toast)) => self.toast(toast, COPY_ERR),
             Some(ClipboardOp::Paste(input)) => match (self.modals.last(), input) {
                 (Some(Modal::LobbyJoin), ids::INPUT_JOIN_ROOM_CODE) => {
-                    self.reject(ids::ERR_JOIN_INVALID_FORMAT, PASTE_ERR);
+                    self.reject(ids::ERR_JOIN_INVALID_FORMAT, paste_err);
                 }
                 (Some(Modal::P2pHost), ids::INPUT_P2P_ANSWER_CODE) => {
-                    self.reject(ids::ERR_P2P_INVALID_ANSWER, PASTE_ERR);
+                    self.reject(ids::ERR_P2P_INVALID_ANSWER, paste_err);
                 }
                 (Some(Modal::P2pJoin), ids::INPUT_P2P_INVITE_CODE) => {
-                    self.reject(ids::ERR_P2P_INVALID_INVITE, PASTE_ERR);
+                    self.reject(ids::ERR_P2P_INVALID_INVITE, paste_err);
                 }
                 (Some(Modal::ImportCode), ids::INPUT_IMPORT_CODE) => {
                     let err = match self.import.0 {
@@ -635,7 +639,7 @@ impl UiModel {
                         DocKind::Level => ids::ERR_CANVAS_IMPORT_FAILED,
                         DocKind::Skin => ids::ERR_WARDROBE_IMPORT_FAILED,
                     };
-                    self.reject(err, PASTE_ERR);
+                    self.reject(err, paste_err);
                 }
                 _ => {}
             },
@@ -844,7 +848,13 @@ impl UiModel {
         }
         match self.key_target(key) {
             Some(id) if self.actionable(&id) => self.click(&id),
-            _ => Vec::new(),
+            Some(id) => {
+                if self.modals.is_empty() && matches!(self.screen, Screen::Match { .. }) {
+                    self.disabled_hud_key_feedback(&id);
+                }
+                Vec::new()
+            }
+            None => Vec::new(),
         }
     }
 

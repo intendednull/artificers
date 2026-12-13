@@ -30,7 +30,7 @@ use ui::{QaId, Role, UiAction};
 pub use crate::shell::SafeAreaInsets;
 
 use self::canvas::CanvasImages;
-use self::input::HitList;
+use self::input::{HitList, ScrollList, ScrollTarget};
 use self::theme::Theme;
 use self::view::{BaseBorder, Bind, BuildCtx, Hit, Layer, QaTag, ScrollClip, UiRoot};
 
@@ -42,6 +42,7 @@ pub struct UiViewPlugin;
 impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HitList>()
+            .init_resource::<ScrollList>()
             .init_resource::<SafeAreaInsets>()
             .insert_resource(crate::juice::HudOwnsCallouts)
             .init_resource::<crate::input::InputGate>()
@@ -341,6 +342,7 @@ fn sync(
             viewport,
             safe_area: c.safe_area,
             inspected_module: c.inspected_module.as_ref(),
+            scroll_offsets: &c.scroll_offsets,
         };
         view::build(&mut commands, &ctx, &snap, behind.cloned().as_ref());
         // The dropdown anchors on last frame's rect; rebuild once more after layout if it was
@@ -424,18 +426,44 @@ fn measure(
         &InheritedVisibility,
     )>,
     hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&Layer>)>,
-    clips: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<ScrollClip>>,
+    clips: Query<(
+        Entity,
+        &ScrollClip,
+        &ComputedNode,
+        &UiGlobalTransform,
+        Option<&Layer>,
+    )>,
     parents: Query<&ChildOf>,
     stack: Res<bevy::ui::UiStack>,
     mut hit_list: ResMut<HitList>,
+    mut scroll_list: ResMut<ScrollList>,
 ) {
     let sf = window.scale_factor();
     let logical = |r: Rect| Rect::from_corners(r.min / sf, r.max / sf);
-    let clip_rects: BTreeMap<Entity, Rect> = clips
-        .iter()
-        .filter(|(_, n, _)| n.size.x > 0.0 && n.size.y > 0.0)
-        .map(|(e, n, xf)| (e, logical(rect_of(n, xf))))
-        .collect();
+    let mut clip_rects: BTreeMap<Entity, Rect> = BTreeMap::new();
+    let mut scrolls = Vec::new();
+    for (e, clip, n, xf, layer) in &clips {
+        if n.size.x <= 0.0 || n.size.y <= 0.0 {
+            continue;
+        }
+        let r = logical(rect_of(n, xf));
+        clip_rects.insert(e, r);
+        if let Some(layer) = layer {
+            let max_phys = (n.content_size.y + n.scrollbar_size.y.min(n.size.y) - n.size.y
+                + n.border.min_inset.y
+                + n.border.max_inset.y)
+                .max(0.0);
+            scrolls.push(ScrollTarget {
+                entity: e,
+                key: clip.0,
+                rect: r,
+                layer: layer.0,
+                max_scroll_y: max_phys * n.inverse_scale_factor,
+                inv_scale_factor: n.inverse_scale_factor,
+            });
+        }
+    }
+    scroll_list.0 = scrolls;
     let clipped_out = |mut entity: Entity, r: Rect| -> bool {
         for _ in 0..16 {
             let Ok(child_of) = parents.get(entity) else {

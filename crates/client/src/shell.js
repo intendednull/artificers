@@ -273,41 +273,75 @@ function installKbBarListeners() {
     }
   });
 
-  if (paste) {
-    const keepFocus = (ev) => ev.preventDefault();
-    paste.addEventListener('pointerdown', keepFocus);
-    paste.addEventListener('mousedown', keepFocus);
-    paste.addEventListener('click', () => {
-      if (!activeInputId) return;
-      const id = activeInputId;
-      if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
-        pushEvent({ kind: 'clipboard_failed' });
-        return;
+  // Activate `#runebreak-kb-bar` buttons reliably on real touch taps (`touchend` / `pointerup`),
+  // CDP `Input.synthesizeTapGesture`, and mouse `click`, without input `blur` racing ahead.
+  const bindKbButton = (btn, action) => {
+    if (!btn) return;
+    let lastFireMs = -1000;
+    const fire = (ev) => {
+      if (ev) {
+        if (ev.type === 'touchend') {
+          const t = ev.changedTouches && ev.changedTouches[0];
+          if (t) {
+            const r = btn.getBoundingClientRect();
+            const slop = 16;
+            if (
+              t.clientX < r.left - slop ||
+              t.clientX > r.right + slop ||
+              t.clientY < r.top - slop ||
+              t.clientY > r.bottom + slop
+            ) {
+              return;
+            }
+          }
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
       }
-      navigator.clipboard.readText().then(
-        (raw) => {
-          const text = sanitiseSingleLine(String(raw ?? '').trim());
-          if (!text) {
-            pushEvent({ kind: 'clipboard_failed' });
-            return;
-          }
-          if (activeInputId === id) {
-            input.value = text;
-            try { input.focus(); } catch {}
-          }
-          pushEvent({ kind: 'type', id, text });
-        },
-        () => pushEvent({ kind: 'clipboard_failed' }),
-      );
+      const now = performance.now();
+      if (now - lastFireMs < 250) return;
+      lastFireMs = now;
+      action();
+    };
+    const keepFocus = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+    };
+    btn.addEventListener('touchstart', keepFocus, { passive: false });
+    btn.addEventListener('pointerdown', keepFocus);
+    btn.addEventListener('mousedown', keepFocus);
+    btn.addEventListener('touchend', fire, { passive: false });
+    btn.addEventListener('pointerup', (ev) => {
+      if (ev.pointerType === 'touch') fire(ev);
     });
-  }
+    btn.addEventListener('click', fire);
+  };
 
-  if (done) {
-    const keepFocus = (ev) => ev.preventDefault();
-    done.addEventListener('pointerdown', keepFocus);
-    done.addEventListener('mousedown', keepFocus);
-    done.addEventListener('click', () => closeKbBar(true));
-  }
+  bindKbButton(paste, () => {
+    if (!activeInputId) return;
+    const id = activeInputId;
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+      pushEvent({ kind: 'clipboard_failed' });
+      return;
+    }
+    navigator.clipboard.readText().then(
+      (raw) => {
+        const text = sanitiseSingleLine(String(raw ?? '').trim());
+        if (!text) {
+          pushEvent({ kind: 'clipboard_failed' });
+          return;
+        }
+        if (activeInputId === id) {
+          input.value = text;
+          try { input.focus(); } catch {}
+        }
+        pushEvent({ kind: 'type', id, text });
+      },
+      () => pushEvent({ kind: 'clipboard_failed' }),
+    );
+  });
+
+  bindKbButton(done, () => closeKbBar(true));
 }
 
 function wrapBridge() {

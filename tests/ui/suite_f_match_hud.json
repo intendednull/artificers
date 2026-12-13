@@ -67,14 +67,15 @@
     {"wait": {"until": {"node": "hud.phase", "value": "turn_resolve"}, "timeout_ms": 8000}},
     {"expect": {"node": "hud.artificer.1.hp", "value": "108"}},
 
-    {"note": "The bot's turn, then ours again with Spell 1 on cooldown."},
+    {"note": "The bot's turn, then ours again with Spell 1 on cooldown — auto-selects ready Spell 2."},
     {"wait": {"until": {"node": "hud.banner.turn", "value_contains": "Easy Bot"}}},
     {"wait": {"until": {"node": "hud.phase", "value": "action"}, "timeout_ms": 2000}},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Your Turn"}, "timeout_ms": 15000}},
     {"wait": {"until": {"node": "hud.phase", "value": "action"}}},
-    {"expect": {"node": "btn.hud.spell.0", "enabled": false, "value_contains": "CD: 1"}},
+    {"expect": {"node": "btn.hud.spell.0", "enabled": false, "selected": false, "value_contains": "CD: 1"}},
+    {"expect": {"node": "btn.hud.spell.1", "enabled": true, "selected": true}},
     {"expect": {"node": "hud.artificer.0.hp", "value": "108"}},
-    {"do": "canvas", "id": "canvas.hud.world", "op": "click_at", "x": 400, "y": 200},
+    {"do": "key", "key": "Digit1"},
     {"expect": {"node": "badge.hud.cast_warn", "error_text_contains": "cooldown"}},
     {"expect": {"node": "hud.phase", "value": "action"}},
     {"do": "click", "id": "btn.hud.spell.3"},
@@ -140,7 +141,6 @@
     {"do": "key", "key": "Escape"},
     {"expect": {"node": "btn.pause.forfeit", "label_contains": "Exit"}},
     {"do": "click", "id": "btn.pause.forfeit"},
-    {"do": "click", "id": "btn.forfeit.confirm"},
-    {"expect": {"screen": "screen.title", "no_leaks": true}}
+    {"expect": {"screen": "screen.title", "modals": [], "no_leaks": true}}
   ]
 }
