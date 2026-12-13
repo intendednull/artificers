@@ -369,6 +369,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Live-2 + Lab-2 review lows (Fable, 2026-12-13, on `1e49d3a`):** a bad snapshot donor is not remembered between
+  transfers; the relay accepts `SnapshotBegin` for a tick it has not emitted yet and the client never checks
+  `Bundle.first_tick` against its sim tick; transfer ids restart at 1 after a handoff (a stale donor capture can collide);
+  a hidden tab keeps its room socket forever as a spectator, so the room never retires; unseated player connections can
+  fill all 14 slots (same per-address cap as relay hardening R2). Hub-2: the real `MatchFactory::{encode_snapshot,
+  restore_snapshot}` needs its own review; use zlib level 1 (a snapshot can be provoked every 2 s).
 - **Softlock: an Artificer encased with no free spot rises to `py = 0` and stays pinned** (Fable, Live-1 + Lab-1
   re-review R2, 2026-12-13; `crates/sim/src/sim/actors.rs` ~462). Restore no longer rejects the state, but the player
   (or dummy) stays stuck. Proposed for Neon: in an open session, respawn a seated Artificer pinned for 30 ticks and
