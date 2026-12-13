@@ -28,6 +28,15 @@ State as of main `5c21a63` (2026-12-12).
   (Fable mobile ruling §2: P2P cannot reconnect). Compact layout will warn on "Host P2P".
 - **Firefox/Safari** P2P and client untested; **relay/P2P rematch** missing; `?room=` deep link only partial.
 - **Tactical bot planning is synchronous** in a frame (wasm hitch risk).
+- **QA5 P1 findings (2026-12-12, `docs/playtest/qa-report-5.md`):** Q5-1 a host that forfeits or leaves mid-match in
+  a 4-player relay room with bots freezes the bots into 1 s no-op turns (bot AI doesn't migrate to the new room
+  admin) and drops the departing host to the title after ~10 s with no post-match modal or toast; Q5-2 confirms the
+  post-match stats gap below (alchemical, self and Lava Tide damage read 0); Q5-3 desktop Spellforge clips row 5 of
+  the `All` module cards past y = 720 and the testbox is a static mock (re-check after SB-3's Spellcraft); Q5-4
+  World Canvas spawn pedestals have a 1 CSS px vertical sweet spot (needs surface snap + headroom ghost); Q5-5
+  Wardrobe presets render as 4×3 checkerboards and saved Wardrobe edits don't reach live matches. P2s Q5-6…Q5-11
+  in the report (floating 1×1 debris holding a wizard mid-air, no Sudden Death HUD banner, mobile roster clips
+  "(You)", unlimited timer flashing crimson `1s` during intro/resolve).
 - **QA-Driver findings (2026-12-12), for QA5 to confirm:** at 844×390 the roster label `Morgana (You)` truncates to
   `Morgana (...`, clipping "(You)"; post-match `list.post.stats` showed `dealt 0, env 0, self 12` for both players
   although both took Burning/Corroding damage (status-tick damage accounting?); `#brimstroke-kb-done` closes only
