@@ -64,7 +64,7 @@ layer 4   harness        client
 | :--- | :--- | :--- |
 | `sim` | `serde`, `postcard`, `xxhash-rust`, `bitflags` | Bevy, `std::time`, `rand`, threads, any float maths, `HashMap` |
 | `content` | `sim`, `serde`, `postcard` (canonical UGC forms, §3.6), `ron`, `serde_json` (level and skin metadata chunks), `png`, `miniz_oxide`, `base64`, `xxhash-rust` (the profile container checksum, `profiles-spec` §2.1; the same crate `sim` uses, so there is one XXH3 implementation) | Bevy, I/O beyond bytes in/out |
-| `proto` | `sim` (types), `serde`, `postcard`, `xxhash-rust` (the `RBRP` replay file checksum, `replays-and-inspect-spec` §4; the same crate `sim` and `content` use) | sockets, async runtimes, Bevy |
+| `proto` | `sim` (types), `serde`, `postcard`, `xxhash-rust` (the `RBRP` replay file checksum, `replays-and-inspect-spec` §4; the same crate `sim` and `content` use); for the party layer (`hub-spec` §4, from `Party-1`): `blake3` with default features off plus `std` (the party code is derived from the party secret) and `subtle` (constant-time comparison of tokens and secrets) | sockets, async runtimes, Bevy |
 | `net` | `proto`; native: `tokio`, `tokio-tungstenite`; behind the optional `wss` feature (TLS for native clients such as `sp join`): `rustls` with the `aws-lc-rs` provider chosen explicitly, `webpki-roots`; wasm: `web-sys`, `wasm-bindgen`, `js-sys` | Bevy, `sim`, OpenSSL |
 | `agent` | `sim`, `content`, `serde`, `serde_json` | Bevy, sockets |
 | `audio` | `sim` (event and stats types), `content` (synth patch definitions, `native-spec` §3.2), `serde`, `ron` (its `audio.ron` section) | Bevy, `web-sys`, clocks, randomness, feeding back into the sim |
