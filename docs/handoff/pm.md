@@ -192,17 +192,19 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~17:45 local, after the P0)
-- **P0 fixed and live:** black world / invisible sprites on Adreno 650 WebGL2. `sprite_fix.rs` replaces Bevy 0.20.1's
-  compressed shared sprite quad with an uncompressed one; the world blit defaults to `Mesh2d`. Diagnostics stay
-  (`?debug=gpu`, `?show=`, `?blit=`, `?probe=sprites` 2×2 swatch). main `4ccbd0b` deployed (`client-e0046336dc1bef38`),
-  pushed. Waiting for the operator's phone retest via the lead.
-- **Running:** **Music-1** `dc67dead` (`../spellpaint-music`, from main): streamed soundtrack per Neon's spec; I deploy.
-  **SB-0** `c4feea84` (`../spellpaint-sb0`): merging main + re-gating, then it lands on main first.
-- **Waiting:** **Nat-2** `6e4c6d55` (`../spellpaint-nat2`, done; merge after SB-0). **Nat-0**'s GitHub dry run failed
-  on Linux (macOS-arm cancelled): follow up after SB-0.
-- **Started by the lead while the PM was offline** (branch from SB-0 `c2a5d68`): SB-1 `64e87ad6` (`../spellpaint-sb1`),
-  SB-2/SB-3 (`../spellpaint-sb2`, `-sb3`), Codec-1 (`../spellpaint-codec1`, `ff10d2b`), Prof-1-pure
-  (`../spellpaint-prof1-pure`), QA5 (`../spellpaint-qa-driver`, branch `qa5-playtest`). Asked the lead who drives them;
-  they merge main after SB-0 lands.
-- Locked order and every operator decision: `docs/status.md` top.
+## Resume point (2026-12-12 ~21:00 local)
+- **Live on runebreak.fly.dev:** `be71225` (audio-polish branch = P0 fix + Music-1 + Audio-Polish), deployed ~20:40.
+- **main** has everything gated so far: int-content (Codec-1 + Prof-1-pure), int-music (Music-1), Q5-1 (proto/net/relay),
+  int-ir (Items-1-codec + Replay-1-core, XXH3 via `xxhash-rust`, tech §1 `224af47`), int-audio (Audio-Polish + Nat-2
+  native: native `streamed_music_active() = false`, procedural menu score on frame 1, silent mode intact). Each gate
+  green on the merged tree (`~/.cache/spellpaint-pm/gate.sh <tree> <log>`, waits for load < 12).
+- **Merge queue (lead hands over):** SB-1+SB-2 combined → SB-4 `152b267` → Docs-Align **`3d798a1`** → SB-3 **`537ffd8`**
+  (`sb3-ui-client`; keep Audio-Polish's `readout.settings.credits`; JS global may be renamed `__runebreak_*`) →
+  Mob-Joystick → Juice-1 (`juice1-client`, client only) → **Juice-2** (`juice2-sim` = noita-runes SB-5 `0f63e80` +
+  Juice-2, carries the **single SIM 13→14 bump**; do not bump SB-5 separately) → Q5-1 client wire (q5-1.md §4) → deploy
+  + release tag (sim_id changes).
+- Branches built on music1 or before SB-0 need the SimEvent renames (`wizard`/`wand` → `artificer`/`slot`).
+- **Other open items:** Nat-0 GitHub dry run failed on Linux; flaky `relay_e2e` reconnect under load; SFX rework held for
+  research `ad65cd10`. Worktrees to remove: `-music`, `-int`, `-int2`, `-codec1`, `-prof1-pure`, `-q5-1`, `-items1`,
+  `-replay1`, `-audio-polish`, then the rest as they land.
+- Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.

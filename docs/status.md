@@ -6,6 +6,9 @@ PM-maintained. Newest state at the top of each section.
 
 - **Operator on phone (2026-12-12): "I like how snappy the game UI feels, good work."** Keep UI snappiness a quality
   bar as Wave 2 adds UI (input-to-response latency, no heavy work on the UI frame).
+- **Merge train (2026-12-12 ~19:00; detail in `docs/handoff/pm.md` resume point):** live = P0 fix + Music-1 (`a5fcce7`);
+  main = SB-0 + Nat-2 + QA5. Next: int-content (Codec-1 + Prof-1-pure) → int-music → SB-1+SB-2 → SB-4 → Docs-Align →
+  Items-1-codec → Replay-1-core → SB-3 → SB-5 (with a SIM bump) → deploy.
 - **Now (2026-12-12 evening):** P0 fixed and live (`sprite_fix.rs`; no upstream Bevy issue, operator ruling).
   **SB-0 landed 31456af** (SIM 13 / PROTO 4; not deployed alone: placeholder books until SB-1). **PM drives:** Music-1 `dc67dead`, Nat-2 `6e4c6d55`, every merge
   and deploy. **Lead drives the Neon fan-out** and hands finished branches to the PM: SB-1 `64e87ad6`, SB-2
@@ -365,6 +368,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   pass on the prototype (Neon's recommendation, accepted by PM).
 
 ## Backlog
+
+- **Flaky under load:** `client` `relay_e2e::two_clients_play_a_relay_match_with_a_reconnect` once ended at
+  `Some("Syncing...")` during a loaded CI run (Nat-2, 2026-12-12); an immediate re-run passed. Widen its timeout or
+  wait on a condition instead of a fixed budget.
 
 - **Community music packs (operator, 2026-12-12; later):** players make, share and use music packs that replace or
   add tracks for `menu`, `match`, `sudden_death` and the stings (`victory`/`defeat`), shared like builds and maps and
