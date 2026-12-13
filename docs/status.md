@@ -369,6 +369,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Softlock: an Artificer encased with no free spot rises to `py = 0` and stays pinned** (Fable, Live-1 + Lab-1
+  re-review R2, 2026-12-13; `crates/sim/src/sim/actors.rs` ~462). Restore no longer rejects the state, but the player
+  (or dummy) stays stuck. Proposed for Neon: in an open session, respawn a seated Artificer pinned for 30 ticks and
+  remove a pinned dummy. Gameplay change, `SIM_VERSION` bump.
+- **Hub-2: trim dummies to 10 when promoting a solo Sandbox to an open session** (a solo Sandbox may hold 15, which
+  leaves no room for six seats).
 - **Sim restore: a body's `Node` is trusted after range checks only** (Fable, Live-1 + Lab-1 review M3, 2026-12-13): a
   snapshot donor can inject bodies no spellbook could make (256 bodies of 4,096 cells, or 4,096 queued maximum stamps),
   costing a joiner ~52 ms ticks at worst. The Live-1 + Lab-1 fix pass caps node fields at real content maximums; the
