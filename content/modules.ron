@@ -59,4 +59,17 @@
   Module(id: "alchemical_deluge", kind: Delivery(Flask), pts: 4, ultimate_only: true,
          param: Material([Water, Oil, Acid, Lava, Brimstone, Gunpowder, ArcaneFlux, HexOoze]),
          stats: (damage: 10, speed: 6.5, gravity_pct: 110, wind_pct: 80, cells: 240)),
+
+  // --- E. Tier 1 Noita Runes (indices 26..=31; `artificer-spec.md` §14.1) ---
+  Module(id: "short_fuse", kind: Trigger(Timer(ticks: 30)), pts: 1),
+  Module(id: "rail_lens", kind: Modifier, pts: 2,
+         mods: [GravityPct(10), DamagePct(120)]),
+  Module(id: "twin_fork", kind: Modifier, pts: 2,
+         mods: [Copies(2), SpreadDeg(44), DamagePct(75), CellsPct(75)]),
+  Module(id: "float_rune", kind: Modifier, pts: 1,
+         mods: [GravityPct(0), Bounces(2)]),
+  Module(id: "abyssal_drill", kind: Delivery(Drill), pts: 4, ultimate_only: true,
+         stats: (damage: 14, range: 150)),
+  Module(id: "starburst_ring", kind: Modifier, pts: 4, ultimate_only: true,
+         mods: [Copies(5), SpreadDeg(288), DamagePct(60), CellsPct(70)]),
 ]

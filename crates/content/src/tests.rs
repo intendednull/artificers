@@ -256,7 +256,11 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
 fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let set = shipped();
     let t = compile(&set).unwrap();
-    assert_eq!(t.modules.len(), 26, "20 standard + 6 Apex Runes");
+    assert_eq!(
+        t.modules.len(),
+        32,
+        "20 standard + 6 Apex + 6 Tier 1 Noita Runes"
+    );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(
             !m.ultimate_only,
