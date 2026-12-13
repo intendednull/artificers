@@ -253,7 +253,7 @@ impl UiModel {
             v.fam(
                 ids::PALETTE_WARDROBE_COLOR,
                 i,
-                UiNode::new(Role::Swatch, format!("Colour {}", i + 1))
+                UiNode::new(Role::Swatch, format!("Color {}", i + 1))
                     .sel(usize::from(w.colour) == i + 1),
             );
         }

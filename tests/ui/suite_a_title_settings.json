@@ -9,7 +9,7 @@
     ]}},
     {"expect": {"node": "badge.title.profile_preview", "value_contains": "Artificer-"}},
     {"do": "click", "id": "btn.global.mute"},
-    {"expect": {"node": "btn.global.mute", "selected": true, "value": "muted"}},
+    {"expect": {"node": "btn.global.mute", "selected": true, "value": "Sound: Muted"}},
     {"do": "click", "id": "btn.title.settings"},
     {"expect": {"modals": ["modal.settings"]}},
     {"expect": {"node": "readout.settings.credits", "value_contains": "ACE Music (acemusic.ai)"}},

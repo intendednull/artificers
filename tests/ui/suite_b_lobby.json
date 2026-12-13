@@ -147,7 +147,7 @@
     {"do": "select", "id": "select.lobby.sd_round", "option": "Round 10"},
     {"do": "select", "id": "select.lobby.sudden_death", "option": "Off"},
     {"expect": {"node": "select.lobby.sd_round", "enabled": false}},
-    {"do": "select", "id": "select.lobby.sudden_death", "option": "Arcane Meltdown"},
+    {"do": "select", "id": "select.lobby.sudden_death", "option": "Runic Meltdown"},
     {"expect": {"node": "select.lobby.sd_round", "enabled": true, "value": "Round 10"}},
     {"do": "click", "id": "btn.lobby.toggle_rules"},
     {"expect": {"node": "btn.lobby.toggle_rules", "selected": false, "value": "30s turn · 5s retreat · Meltdown Rd 10"}},
