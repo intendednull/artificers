@@ -187,7 +187,8 @@ fn assert_agree(a: &Path, b: &Path) {
     }
     assert_eq!(ja["final_hash"], jb["final_hash"]);
     assert_eq!(ja["outcome"], jb["outcome"]);
-    assert!(ja["trail_len"].as_u64().unwrap() >= 2, "{ja}");
+    // Under Rule 12 + TF-Sim-v15 Overdrive, a 60 HP bot match can finish in a dramatic 1-turn KO.
+    assert!(ja["trail_len"].as_u64().unwrap() >= 1, "{ja}");
     for d in [a, b] {
         let (code, out) = sp(&["match", "replay-check", d.to_str().unwrap()]);
         assert_eq!(code, 0, "{out}");

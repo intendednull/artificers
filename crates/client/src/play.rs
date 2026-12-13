@@ -110,6 +110,14 @@ fn build_catalog() -> Result<Catalog, String> {
                 )
         })
         .collect();
+    // Canonical starter order: Ignis (1st / default), Volta (2nd), Vial (3rd), Geoclast (4th).
+    c.presets.sort_by_key(|b| match b.name.as_str() {
+        "Ignis" => (0u8, b.name.clone()),
+        "Volta" => (1, b.name.clone()),
+        "Vial" => (2, b.name.clone()),
+        "Geoclast" => (3, b.name.clone()),
+        _ => (4, b.name.clone()),
+    });
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
     c.arenas = levels
         .iter()
@@ -230,6 +238,8 @@ pub struct HumanFrame {
     pub power: Option<u8>,
     /// Charge fraction while charging, for the HUD aim readout.
     pub charge: Option<u8>,
+    /// Freehand painted stroke ready to submit as `Act::CastStroke` (TF-2-ui).
+    pub stroke: Option<(u8, sim::Stroke)>,
 }
 
 pub fn set_human(f: impl FnOnce(&mut HumanFrame)) {
@@ -1007,6 +1017,11 @@ impl Net {
         if self.human_seat(seat) {
             let m = self.m.as_mut().expect("checked");
             let mut act = m.pending.take();
+            if act.is_none()
+                && let Some((slot, stroke)) = human.stroke.take()
+            {
+                act = Some(Act::CastStroke { slot, stroke });
+            }
             if act.is_none() && std::mem::take(&mut human.end_turn) {
                 act = Some(Act::EndTurn);
             }
@@ -2272,6 +2287,7 @@ impl SimService for ClientSim {
                 let mut x = x.borrow_mut();
                 x.end_turn = h.end_turn;
                 x.power = h.power;
+                x.stroke = h.stroke;
             });
             let mut out = Vec::new();
             if let Some(f) = n.facts(&h) {
@@ -2352,6 +2368,7 @@ impl Plugin for PlayPlugin {
 /// powered by the charge. Q / 1–4 reach the model as keys already.
 fn forward_input(
     mut input: ResMut<crate::input::LocalInput>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
     windows: Query<&Window>,
     rig: Option<Res<crate::camera::CameraRig>>,
     actors: Res<crate::game::Actors>,
@@ -2365,19 +2382,32 @@ fn forward_input(
         input.wand = w;
     }
     let pending = input.pending_take();
-    let charge = input
-        .charge()
-        .map(|c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
+    let paint_commit = paint.as_mut().and_then(|p| p.take_commit());
+    let paint_charge = paint
+        .as_ref()
+        .filter(|p| p.drawing)
+        .map(|p| p.ink_used_pct.max(1));
+    let charge = paint_charge.or_else(|| {
+        input
+            .charge()
+            .map(|c| (c * 100.0).round().clamp(1.0, 100.0) as u8)
+    });
     let mut click = None;
     set_human(|h| {
         h.buttons = input.buttons;
         h.aim = input.aim;
         h.charge = charge;
+        if let Some(commit) = paint_commit {
+            h.stroke = Some(commit);
+        }
         match pending {
             Some(Act::EndTurn) => h.end_turn = true,
             Some(Act::Cast { power, .. }) => {
                 h.power = Some(power);
                 click = Some(());
+            }
+            Some(Act::CastStroke { slot, stroke }) => {
+                h.stroke = Some((slot, stroke));
             }
             _ => {}
         }

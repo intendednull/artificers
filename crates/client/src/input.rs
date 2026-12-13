@@ -273,6 +273,11 @@ impl LocalInput {
         self.pending.take()
     }
 
+    /// Sets the pending discrete act (e.g. `Act::CastStroke` from `paint.rs`).
+    pub fn set_pending(&mut self, act: Act) {
+        self.pending = Some(act);
+    }
+
     /// Charge fraction `0..=1` while charging (for the HUD aim arc and staff tip flare).
     pub fn charge(&self) -> Option<f32> {
         self.slingshot_power
@@ -307,7 +312,7 @@ impl Plugin for InputPlugin {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn read_input(
+pub(crate) fn read_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     gate: Res<InputGate>,
@@ -316,6 +321,7 @@ fn read_input(
     rig: Res<CameraRig>,
     actors: Res<Actors>,
     has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    paint: Option<Res<crate::paint::PaintState>>,
     mut pointer: ResMut<Pointer>,
     mut input: ResMut<LocalInput>,
 ) {
@@ -370,6 +376,28 @@ fn read_input(
         0
     };
     b = combine_held_buttons(b, model_held | pointer.joystick_buttons());
+
+    // Freehand Terrain Paint owns drag/release while a ready Paint spell is selected.
+    let paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
+    if paint_mode {
+        input.charging = None;
+        input.slingshot_power = None;
+        let _ = pointer.take_slingshot_release();
+        if !gate.pointer_captured
+            && !pointer.touch_active()
+            && let (Some(cursor), Some(w)) = (pointer.mouse.pos, actors.active())
+        {
+            let world = rig.screen_to_world(cursor);
+            let from = cell_to_world(Vec2::new(w.pos.x as f32, w.pos.y as f32), actors.size);
+            let d = world - from;
+            if d.length_squared() > 1.0 {
+                input.aim_dir = d.normalize();
+                input.aim = angle_of(input.aim_dir);
+            }
+        }
+        input.buttons = b & !buttons::CHARGE;
+        return;
+    }
 
     // Touch pull-back slingshot (mobile spec §3.3) takes priority over desktop mouse while active.
     if let Some(rel) = pointer.take_slingshot_release() {

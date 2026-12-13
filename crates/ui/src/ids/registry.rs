@@ -254,7 +254,7 @@ pub const BTN_LOBBY_KICK: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 6),
 };
-/// Preset spellbooks (Ignis, Volta, Vial, Terra, Jinx, Glacier).
+/// Preset spellbooks (Ignis, Volta, Vial, Geoclast, Jinx, Glacier).
 /// The claim token of an unclaimed LLM Harness Slot, shown to the admin (I2, PROTO 2).
 pub const READOUT_LOBBY_LLM_TOKEN: FamilyId = FamilyId {
     prefix: "readout.lobby.llm_token",
