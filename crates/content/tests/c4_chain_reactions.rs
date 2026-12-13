@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use sim::{
-    Act, CellFlags, DamageCause, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode,
-    ModuleRef, SeatId, SeatInit, Sim, SimEvent, Spellbook, Tables, TeamId, TickInput,
-    TombstoneMask, TurnPhase, UtilityId, WandRef, WindPreset, WizardId,
+    Act, ArtificerId, CellFlags, DamageCause, DamageKind, Level, MatId, MatchConfig, MatchInit,
+    MatchMode, ModuleRef, SeatId, SeatInit, Sim, SimEvent, SpellRef, Spellbook, Tables, TeamId,
+    TickInput, TombstoneMask, TurnPhase, UtilityId, WindPreset,
 };
 
 const W: u16 = 512;
@@ -29,17 +29,24 @@ fn module(t: &Tables, id: &str) -> u8 {
 }
 
 fn bomb_book(t: &Tables) -> Spellbook {
-    let bomb = WandRef(vec![ModuleRef {
+    let bomb = SpellRef(vec![ModuleRef {
         module: module(t, "lobbed_bomb"),
         material: None,
     }]);
-    let spark = WandRef(vec![ModuleRef {
+    let spark = SpellRef(vec![ModuleRef {
         module: module(t, "spark_bolt"),
         material: None,
     }]);
     let b = Spellbook {
         name: "BombTest".into(),
-        wands: [bomb, spark.clone(), spark.clone(), spark],
+        spells: [
+            bomb,
+            spark.clone(),
+            spark.clone(),
+            spark.clone(),
+            spark.clone(),
+        ],
+        ultimates: [spark.clone(), spark],
         swift: UtilityId(0),
     };
     sim::validate_spellbook(t, &b).expect("valid book");
@@ -56,17 +63,17 @@ fn fill(t: &Tables, lv: &mut Level, x0: u16, y0: u16, x1: u16, y1: u16, name: &s
 }
 
 /// Required C4 fixture (Fable's ruling): a 64×64 Gunpowder block detonated by a `lobbed_bomb`,
-/// with a target wizard standing 10 px away from the block's edge.
+/// with a target artificer standing 10 px away from the block's edge.
 ///
 /// Tests two positions of the bystander (centre 10 px from the block face):
-/// 1. Same side as bomb impact (wizard at x = 190, block x = 200..=263, bomb hits x = 200, y = 252)
-/// 2. Opposite side from bomb impact (wizard at x = 273, block x = 200..=263, bomb hits x = 200, y = 252)
+/// 1. Same side as bomb impact (artificer at x = 190, block x = 200..=263, bomb hits x = 200, y = 252)
+/// 2. Opposite side from bomb impact (artificer at x = 273, block x = 200..=263, bomb hits x = 200, y = 252)
 ///
 /// Measures and reports:
 /// - max / p99 / mean tick time (µs)
 /// - max effect queue length
 /// - ticks to drain (from first explosion until queue empty and all Gunpowder gone)
-/// - total damage (and Blast/Burn breakdown + `by` seat attribution) to the wizard 10 px away.
+/// - total damage (and Blast/Burn breakdown + `by` seat attribution) to the artificer 10 px away.
 #[test]
 fn gunpowder_64x64_block_detonated_by_bomb() {
     let t = tables();
@@ -86,7 +93,7 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
     ] {
         let mut lv = Level::flat(W, H);
         fill(&t, &mut lv, 0, H - 1, W - 1, H - 1, "Bedrock");
-        // Solid bedrock floor under the 64×64 block and wizards so nobody falls into the abyss.
+        // Solid bedrock floor under the 64×64 block and artificers so nobody falls into the abyss.
         fill(&t, &mut lv, 40, 260, 460, H - 2, "Bedrock");
         // 1-px Wood side casing keeps the 64×64 Gunpowder powder block crisp (not slumped)
         // until the bomb hits; hardness 40 is trivially broken by bomb (120) & gunpowder (80).
@@ -108,13 +115,13 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
             seats: vec![
                 SeatInit {
                     team: TeamId(0),
-                    wizards: 1,
+                    artificers: 1,
                     spellbook: book.clone(),
                     tombstone: TombstoneMask::SOLID,
                 },
                 SeatInit {
                     team: TeamId(1),
-                    wizards: 1,
+                    artificers: 1,
                     spellbook: book,
                     tombstone: TombstoneMask::SOLID,
                 },
@@ -132,7 +139,7 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
         assert_eq!(sim.turn().active_seat, Some(SeatId(0)));
 
         // Aim bomb to hit the left face of the 64×64 block at (199, 240), arching cleanly over
-        // wizard 1 when wizard 1 stands at x = 190 (head top is y = 246).
+        // artificer 1 when artificer 1 stands at x = 190 (head top is y = 246).
         let mut prev = sim::ShotPreview::default();
         let mut best_aim = 0u16;
         let mut best_power = 100u8;
@@ -141,7 +148,7 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
             let aim = (deg * 65_536 / 360) as u16;
             for power in (30..=100u8).step_by(2) {
                 if sim
-                    .preview_shot(WizardId(0), 0, aim, power, 600, &mut prev)
+                    .preview_shot(ArtificerId(0), 0, aim, power, 600, &mut prev)
                     .is_ok()
                     && let Some(imp) = prev.impact
                     && matches!(imp.hit, sim::PreviewHit::Terrain(_))
@@ -160,7 +167,7 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
                 buttons: 0,
                 aim: best_aim,
                 act: Some(Act::Cast {
-                    wand: 0,
+                    slot: 0,
                     power: best_power,
                 }),
             },
@@ -202,7 +209,7 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
                 max_queue = max_queue.max(q);
                 for e in &ev {
                     if let SimEvent::Damage {
-                        wizard: WizardId(1),
+                        artificer: ArtificerId(1),
                         amount,
                         kind,
                         by,
@@ -248,7 +255,7 @@ fn gunpowder_64x64_block_detonated_by_bomb() {
         } else {
             tick_times_us.iter().sum::<u128>() / tick_times_us.len() as u128
         };
-        let w1 = sim.wizards()[1];
+        let w1 = sim.artificers()[1];
 
         eprintln!(
             "=== 64x64 GUNPOWDER FIXTURE [{label}] ===\n\
@@ -301,7 +308,7 @@ fn secondary_chain_blast_inherits_by_seat() {
     // A 30 px gunpowder strip from x = 180 to x = 210, 4 px tall.
     fill(&t, &mut lv, 180, 256, 210, 259, "Gunpowder");
     // Seat 0 shoots at x = 182 (primary bomb reach = 11 + 8 = 19 px, max x ~201).
-    // Target wizard stands at x = 216 (centre 216, outside primary bomb's 19 px reach, right next
+    // Target artificer stands at x = 216 (centre 216, outside primary bomb's 19 px reach, right next
     // to the far end of the gunpowder strip at x = 210!).
     lv.spawns = vec![(100, 259), (216, 259)];
     let book = bomb_book(&t);
@@ -316,13 +323,13 @@ fn secondary_chain_blast_inherits_by_seat() {
         seats: vec![
             SeatInit {
                 team: TeamId(0),
-                wizards: 1,
+                artificers: 1,
                 spellbook: book.clone(),
                 tombstone: TombstoneMask::SOLID,
             },
             SeatInit {
                 team: TeamId(1),
-                wizards: 1,
+                artificers: 1,
                 spellbook: book,
                 tombstone: TombstoneMask::SOLID,
             },
@@ -342,7 +349,7 @@ fn secondary_chain_blast_inherits_by_seat() {
         let aim = (deg * 65_536 / 360) as u16;
         for power in (20..=100u8).step_by(5) {
             if sim
-                .preview_shot(WizardId(0), 0, aim, power, 600, &mut prev)
+                .preview_shot(ArtificerId(0), 0, aim, power, 600, &mut prev)
                 .is_ok()
                 && let Some(imp) = prev.impact
             {
@@ -360,7 +367,7 @@ fn secondary_chain_blast_inherits_by_seat() {
             buttons: 0,
             aim: best_aim,
             act: Some(Act::Cast {
-                wand: 0,
+                slot: 0,
                 power: best_power,
             }),
         },
@@ -377,7 +384,7 @@ fn secondary_chain_blast_inherits_by_seat() {
             match *e {
                 SimEvent::Explosion { .. } => explosions += 1,
                 SimEvent::Damage {
-                    wizard: WizardId(1),
+                    artificer: ArtificerId(1),
                     amount,
                     kind: DamageKind::Blast,
                     cause: DamageCause::Blast,
@@ -416,7 +423,7 @@ fn conduct_radius_reaches_120_px() {
         level: lv,
         seats: vec![SeatInit {
             team: TeamId(0),
-            wizards: 1,
+            artificers: 1,
             spellbook: t.default_spellbook.clone(),
             tombstone: TombstoneMask::SOLID,
         }],

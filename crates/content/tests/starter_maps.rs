@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use content::level::{LevelData, LevelMeta, LevelTheme, SuddenDeathDefault, WindProfile};
 use content::{LocalSeat, Tables, level_palette, local_start, resolve};
-use sim::{MatId, MatchConfig, Needs, PreviewHit, ShotPreview, Sim, TeamId, TickInput, WizardId};
+use sim::{
+    ArtificerId, MatId, MatchConfig, Needs, PreviewHit, ShotPreview, Sim, TeamId, TickInput,
+};
 
 const W: i32 = 512;
 const H: i32 = 288;
@@ -132,9 +134,9 @@ fn noise(x: i32, y: i32, salt: u32, n: i32) -> i32 {
     (h % n as u32) as i32
 }
 
-/// Spawns as mirrored pairs `[L0, R0, L1, R1, …]`. `Sim::new` hands out spawns in wizard order
+/// Spawns as mirrored pairs `[L0, R0, L1, R1, …]`. `Sim::new` hands out spawns in artificer order
 /// (seat by seat), so a duel takes the first pair and every 2-seat or 2-team match takes whole
-/// mirrored pairs: one wizard on each half.
+/// mirrored pairs: one artificer on each half.
 fn mirrored_spawns(left: &[[u16; 2]]) -> Vec<[u16; 2]> {
     left.iter()
         .flat_map(|&[x, y]| [[x, y], [512 - x, y]])
@@ -212,7 +214,7 @@ fn drowned_apothecary() -> LevelData {
     c.rect(54, 234, 236, 242, OIL);
     // Conductive Metal rail flush against the column face, from the catwalk through the Oil
     // deep into the Water (painted after the liquids): a shock on the catwalk reaches both pools
-    // (CONDUCT_RADIUS = 120 px), and no gap between rail and column can trap a wizard (QA1 F1).
+    // (CONDUCT_RADIUS = 120 px), and no gap between rail and column can trap a artificer (QA1 F1).
     c.rect(232, 180, 236, 260, METAL);
     // Stone stepping stone in the basin (cover from the column, a perch over the oil).
     c.rect(118, 204, 146, 272, STONE);
@@ -423,8 +425,8 @@ fn maps_are_mirror_fair() {
         assert!(asym < 200, "{id}: {asym} asymmetric cells");
         let n = level.meta.spawns.len();
         assert!((2..=4).contains(&n) && n % 2 == 0, "{id}: {n} spawns");
-        // Wizards take spawns in order, so each consecutive pair must be a mirror image with
-        // the left spawn first: a duel (spawns 0, 1) starts one wizard per half.
+        // Artificers take spawns in order, so each consecutive pair must be a mirror image with
+        // the left spawn first: a duel (spawns 0, 1) starts one artificer per half.
         for (k, pair) in level.meta.spawns.chunks(2).enumerate() {
             let [[lx, ly], [rx, ry]] = [pair[0], pair[1]];
             assert!(
@@ -453,8 +455,8 @@ fn maps_are_stable_for_ten_seconds() {
         let (start, blobs) = local_start(7, MatchConfig::duel(), &level, &seats).unwrap();
         let init = resolve(&start, &blobs, &tables).unwrap();
         let mut sim = Sim::new(tables.clone(), &init).unwrap();
-        // A duel puts one wizard on each half, at mirror-image spots.
-        let wz = sim.wizards();
+        // A duel puts one artificer on each half, at mirror-image spots.
+        let wz = sim.artificers();
         assert_eq!(wz.len(), 2);
         assert!(
             wz[0].pos.x < W / 2 && wz[1].pos.x > W / 2 && wz[0].pos.y == wz[1].pos.y,
@@ -530,8 +532,8 @@ fn maps_are_stable_for_ten_seconds() {
     }
 }
 
-/// Neon's F5 redesign: in a duel on either map the first wizard has a viable shot on turn 1:
-/// some wand, at some aim and power, hits the other wizard or lands within 16 px of it (aim
+/// Neon's F5 redesign: in a duel on either map the first artificer has a viable shot on turn 1:
+/// some spell, at some aim and power, hits the other artificer or lands within 16 px of it (aim
 /// preview from the spawn, Calm wind).
 #[test]
 fn duels_have_a_turn_one_shot() {
@@ -550,8 +552,8 @@ fn duels_have_a_turn_one_shot() {
                     }
                     let Some(i) = p.impact else { continue };
                     let d = match i.hit {
-                        PreviewHit::Wizard(w) if w == foe.id => 0,
-                        PreviewHit::Wizard(WizardId(_)) | PreviewHit::OutOfBounds => continue,
+                        PreviewHit::Artificer(w) if w == foe.id => 0,
+                        PreviewHit::Artificer(ArtificerId(_)) | PreviewHit::OutOfBounds => continue,
                         PreviewHit::Terrain(_) => {
                             (i.at.x - foe.pos.x).abs().max((i.at.y - foe.pos.y).abs())
                         }
@@ -571,9 +573,9 @@ fn duels_have_a_turn_one_shot() {
     }
 }
 
-/// A Calm-wind duel on `level`, advanced to the first `Action`: the sim, the active wizard and
+/// A Calm-wind duel on `level`, advanced to the first `Action`: the sim, the active artificer and
 /// its opponent.
-fn turn_one(tables: &Arc<Tables>, level: &LevelData) -> (Sim, WizardId, sim::WizardView) {
+fn turn_one(tables: &Arc<Tables>, level: &LevelData) -> (Sim, ArtificerId, sim::ArtificerView) {
     let seats: Vec<LocalSeat> = (0..2)
         .map(|t| LocalSeat {
             team: TeamId(t),
@@ -592,19 +594,19 @@ fn turn_one(tables: &Arc<Tables>, level: &LevelData) -> (Sim, WizardId, sim::Wiz
     while !matches!(sim.needs(), Needs::Input(_)) {
         sim.tick(TickInput::default(), &mut out);
     }
-    let me = sim.turn().active_wizard.expect("someone acts");
-    let foe = sim.wizards().into_iter().find(|w| w.id != me).unwrap();
+    let me = sim.turn().active_artificer.expect("someone acts");
+    let foe = sim.artificers().into_iter().find(|w| w.id != me).unwrap();
     (sim, me, foe)
 }
 
 /// Neon's N7 ruling (P3b): from an Apothecary duel spawn, a full-power Brimstone Mortar
-/// (wand 3) at about 45° clears the central vault and lands on the opponent (within 16 px).
+/// (spell 3) at about 45° clears the central vault and lands on the opponent (within 16 px).
 #[test]
 fn apothecary_mortar_reaches_the_opponent_on_turn_one() {
     let (tables, _) = tables_and_palette();
     let tables = Arc::new(tables);
     let (sim, me, foe) = turn_one(&tables, &drowned_apothecary());
-    let mine = sim.wizards().into_iter().find(|w| w.id == me).unwrap();
+    let mine = sim.artificers().into_iter().find(|w| w.id == me).unwrap();
     let right = foe.pos.x > mine.pos.x;
     let mut p = ShotPreview::default();
     let mut best: Option<(i32, i32)> = None;
@@ -614,8 +616,8 @@ fn apothecary_mortar_reaches_the_opponent_on_turn_one() {
         sim.preview_shot(me, 2, aim, 100, 900, &mut p).unwrap();
         let Some(i) = p.impact else { continue };
         let d = match i.hit {
-            PreviewHit::Wizard(w) if w == foe.id => 0,
-            PreviewHit::Wizard(_) | PreviewHit::OutOfBounds => continue,
+            PreviewHit::Artificer(w) if w == foe.id => 0,
+            PreviewHit::Artificer(_) | PreviewHit::OutOfBounds => continue,
             PreviewHit::Terrain(_) => (i.at.x - foe.pos.x).abs().max((i.at.y - foe.pos.y).abs()),
         };
         if best.is_none_or(|b| d < b.0) {

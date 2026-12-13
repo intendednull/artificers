@@ -17,6 +17,7 @@ State as of main `5c21a63` (2026-12-12).
 | Players could not tell which wizard was theirs | U1 47dd7c7 | QA5 first-timer (the original reporter's situation) |
 | Q4-1 turn-1 heavy alpha strike (heavy wands start on cd 1); Q4-5 Napalm Brush self-burn (Gunpowder fan, nozzle 22 px) | Q4F 9f16044 | QA5 Mechanic/Chaos Auditor, flat ground and ledges |
 | Q4-2 blink_step coords, Q4-3 airburst preview, Q4-4 cooldown wording, Q4-6 decided match ends at once, Q4-7 chain-blast grouping, Q4-8 falling powder lifting wizards | Q4F 9f16044 | QA5 CLI and visual seats |
+| **P0 black world / invisible sprites on Adreno 650 WebGL2** (Firefox + Chrome on Android): Bevy 0.20.1's shared sprite quad uses compressed `Unorm16x2` UVs that unpack to 0 on that GPU | P0 fix (`sprite_fix.rs`: uncompressed sprite quad; `Mesh2d` world blit default) | Operator's phone on plain runebreak.fly.dev and `?probe=sprites` (four crisp quadrants per square). Regression test `sprite_fix::tests::sprite_quads_get_float32x2_uvs`. **Re-check on every Bevy upgrade.** |
 
 ## §2 Known open
 
@@ -27,6 +28,11 @@ State as of main `5c21a63` (2026-12-12).
   (Fable mobile ruling §2: P2P cannot reconnect). Compact layout will warn on "Host P2P".
 - **Firefox/Safari** P2P and client untested; **relay/P2P rematch** missing; `?room=` deep link only partial.
 - **Tactical bot planning is synchronous** in a frame (wasm hitch risk).
+- **QA-Driver findings (2026-12-12), for QA5 to confirm:** at 844×390 the roster label `Morgana (You)` truncates to
+  `Morgana (...`, clipping "(You)"; post-match `list.post.stats` showed `dealt 0, env 0, self 12` for both players
+  although both took Burning/Corroding damage (status-tick damage accounting?); `#brimstroke-kb-done` closes only
+  on a DOM `click`, so a raw touch sequence doesn't close it (the seat uses a tap gesture); `hud.timer.turn` reads
+  the 1 s intro countdown during `turn_intro` before showing the action timer.
 
 ## §3 Accepted by design (do not report)
 

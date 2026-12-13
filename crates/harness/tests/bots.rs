@@ -5,28 +5,28 @@
 use agent::BotKind::{Easy, Tactical};
 use harness::play::{MatchSpec, SeatKind, run};
 
-/// Per wizard, its casts that dealt no damage in a row: (wand, aim, power, position).
-/// (wand, aim, power, caster position).
+/// Per artificer, its casts that dealt no damage in a row: (spell, aim, power, position).
+/// (spell, aim, power, caster position).
 type Shot = (u8, u16, u8, [i32; 2]);
 
 #[derive(Default)]
 struct Shots {
     /// The cast of the current turn and whether it has dealt damage yet.
-    open: Option<(sim::WizardId, Shot, bool)>,
-    runs: Vec<(sim::WizardId, Shot, u32)>,
+    open: Option<(sim::ArtificerId, Shot, bool)>,
+    runs: Vec<(sim::ArtificerId, Shot, u32)>,
     turn: u32,
 }
 
 impl Shots {
-    /// Returns the wizard that just completed a third identical fruitless cast.
-    fn see(&mut self, sim: &sim::Sim, ev: &[sim::SimEvent]) -> Option<sim::WizardId> {
+    /// Returns the artificer that just completed a third identical fruitless cast.
+    fn see(&mut self, sim: &sim::Sim, ev: &[sim::SimEvent]) -> Option<sim::ArtificerId> {
         let mut out = None;
         // Damage first: the tick that ends a turn still counts for its cast (as the bot's own
         // replay counts it).
         for e in ev {
-            if let sim::SimEvent::Damage { wizard, .. } = *e
+            if let sim::SimEvent::Damage { artificer, .. } = *e
                 && let Some(o) = self.open.as_mut()
-                && o.0 != wizard
+                && o.0 != artificer
             {
                 o.2 = true;
             }
@@ -53,19 +53,19 @@ impl Shots {
         }
         for e in ev {
             if let sim::SimEvent::Cast {
-                wizard,
-                wand,
+                artificer,
+                slot: wand,
                 aim,
                 power,
                 ..
             } = *e
             {
                 let pos = sim
-                    .wizards()
+                    .artificers()
                     .into_iter()
-                    .find(|w| w.id == wizard)
+                    .find(|w| w.id == artificer)
                     .map_or([0, 0], |w| [w.pos.x, w.pos.y]);
-                self.open = Some((wizard, (wand, aim, power, pos), false));
+                self.open = Some((artificer, (wand, aim, power, pos), false));
             }
         }
         out

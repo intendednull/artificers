@@ -13,7 +13,7 @@
 //!     [`TouchRole::Slingshot`] (pull-back aim & power with 16 px cancel deadzone).
 //!   - A second touch on `canvas.hud.world` aborts any active slingshot without casting and
 //!     transitions both arena fingers into [`TouchRole::PinchPan`] for camera zoom & pan.
-//!   - Holding a [`TouchRole::HoldPad`] finger with one thumb never blocks a slingshot, wand tap,
+//!   - Holding a [`TouchRole::HoldPad`] finger with one thumb never blocks a slingshot, spell tap,
 //!     or pinch gesture with the other thumb.
 
 use std::collections::{BTreeMap, BTreeSet};

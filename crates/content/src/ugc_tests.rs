@@ -1,6 +1,6 @@
 //! Tests for the UGC codecs, validators and `resolve` (tech §3.6, §4.4; CD §4.2, §4.4).
 
-use sim::{BlobHash, MatId, MatchConfig, ModuleRef, Spellbook, TeamId, TombstoneMask, WandRef};
+use sim::{BlobHash, MatId, MatchConfig, ModuleRef, SpellRef, Spellbook, TeamId, TombstoneMask};
 
 use crate::level::{
     LEVEL_FORMAT, LevelCodecError, LevelData, LevelFailure, LevelMeta, LevelRule, LevelTheme,
@@ -399,7 +399,7 @@ fn skin() -> Skin {
     // Robe fully opaque (index 3): covers core rows 8..18, x 4..12 → 80 px.
     s.robe = vec![3; 144];
     s.hat[..32].fill(7);
-    s.wand = (0..40).map(|i| (i % 16) as u8).collect();
+    s.focus = (0..40).map(|i| (i % 16) as u8).collect();
     // Tombstone: a 1-px frame of index 9.
     for y in 0..14 {
         for x in 0..12 {
@@ -495,7 +495,7 @@ fn malformed_skins_are_refused() {
     s.hat[0] = 16;
     assert_eq!(s.to_canonical(), Err(SkinCodecError::Malformed));
     let mut s = skin();
-    s.wand.pop();
+    s.focus.pop();
     assert_eq!(s.to_canonical(), Err(SkinCodecError::Malformed));
 
     let canon = skin().to_canonical().unwrap();
@@ -568,7 +568,7 @@ fn bad_spellbook_codes_are_refused() {
         Err(SpellbookCodeError::Malformed)
     );
     let mut over = t.default_spellbook.clone();
-    over.wands[0] = WandRef(vec![ModuleRef {
+    over.spells[0] = SpellRef(vec![ModuleRef {
         module: 200,
         material: None,
     }]);
@@ -603,7 +603,7 @@ fn seats(books: [Spellbook; 2]) -> Vec<LocalSeat> {
 fn invalid_book(t: &Tables) -> Spellbook {
     let mut b = t.default_spellbook.clone();
     b.name = "Cheater".into();
-    b.wands[1] = WandRef(Vec::new());
+    b.spells[1] = SpellRef(Vec::new());
     b
 }
 
@@ -635,7 +635,7 @@ fn resolve_builds_the_match_init() {
     assert_eq!(init.seats[0].tombstone, skin().tombstone_mask());
     assert_eq!(init.seats[1].tombstone, TombstoneMask::SOLID);
     assert_eq!(init.seats[1].team, TeamId(1));
-    assert!(init.seats.iter().all(|s| s.wizards == 1));
+    assert!(init.seats.iter().all(|s| s.artificers == 1));
     // The sim accepts it.
     assert!(sim::Sim::new(std::sync::Arc::new(t), &init).is_ok());
 }
@@ -737,7 +737,7 @@ fn resolve_rejects_bad_levels_and_seats() {
         Err(ResolveError::UnknownMaterial(63))
     );
 
-    // Squad with two seats: 2 wizards each = 4 > 2 spawns.
+    // Squad with two seats: 2 artificers each = 4 > 2 spawns.
     let mut squad = MatchConfig::duel();
     squad.mode = sim::MatchMode::Squad;
     assert_eq!(run(&arena(), two(), squad), Err(ResolveError::BadSeats));
@@ -745,13 +745,13 @@ fn resolve_rejects_bad_levels_and_seats() {
         run(&arena(), Vec::new(), MatchConfig::duel()),
         Err(ResolveError::BadSeats)
     );
-    // A hand-built start with a zero-wizard seat.
+    // A hand-built start with a zero-artificer seat.
     let (mut start, blobs) = local_start(1, MatchConfig::duel(), &arena(), &two()).unwrap();
-    start.seats[1].wizards = 0;
+    start.seats[1].artificers = 0;
     assert_eq!(resolve(&start, &blobs, &t), Err(ResolveError::BadSeats));
 
     let mut broken = t.clone();
-    broken.default_spellbook.wands[0] = WandRef(Vec::new());
+    broken.default_spellbook.spells[0] = SpellRef(Vec::new());
     let (start, blobs) = local_start(1, MatchConfig::duel(), &arena(), &two()).unwrap();
     assert_eq!(
         resolve(&start, &blobs, &broken),

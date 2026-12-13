@@ -192,17 +192,17 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-12 ~05:20 local)
-- **Shipped:** PI1, Q4F (SIM 12), Mobile Landscape (Mob-1/2/3) all on main and pushed; **runebreak.fly.dev live
-  and verified** (smoke, cross-Machine fly-replay joins, live e2e incl. 60 s away + context-loss rejoin, scale to
-  zero; `docs/deploy/fly-spike-results.md`). Evidence sent to the lead so the Concierge retires `brimstroke`
-  (never deploy to or destroy it ourselves). Deploy command and token path: private memory, not in git.
-- **Running:** **SB-0** (`c4feea84-da70-49a1-94d3-1b69b23b030f`, `../spellpaint-sb0`, branch `sb0-contract`): Pass A
-  rename gated on identical hash trails, then the §1 types, SIM 13 / PROTO 4 / OBS bump, starter books padded to
-  7 slots. No other worktree open on purpose.
-- **Next after SB-0 merges:** SB-1 (sim + content + codec, incl. the decoder up-convert rule and `Copies` clamp 5),
-  SB-2 (agent + harness), SB-3 (ui + client + Pass B + Keys-0 + "Rune" copy + Runebreak names), Codec-1 (reusable
-  indexed-pixel codec), QA-Driver (`scripts/qa-seat.mjs`), Nat-0 and Nat-2; then Prof-1 (one `Storage` adapter in
-  `profile_store.rs`) + Share-1 + Keys-1 in parallel with Lives-1..3. Specs: `docs/handoff/{artificer,profiles,
-  lives,live-and-wego,replays-and-inspect,seats-and-keys,items,native,world-direction,mobile}-spec.md`.
+## Resume point (2026-12-12 ~17:45 local, after the P0)
+- **P0 fixed and live:** black world / invisible sprites on Adreno 650 WebGL2. `sprite_fix.rs` replaces Bevy 0.20.1's
+  compressed shared sprite quad with an uncompressed one; the world blit defaults to `Mesh2d`. Diagnostics stay
+  (`?debug=gpu`, `?show=`, `?blit=`, `?probe=sprites` 2×2 swatch). main `4ccbd0b` deployed (`client-e0046336dc1bef38`),
+  pushed. Waiting for the operator's phone retest via the lead.
+- **Running:** **Music-1** `dc67dead` (`../spellpaint-music`, from main): streamed soundtrack per Neon's spec; I deploy.
+  **SB-0** `c4feea84` (`../spellpaint-sb0`): merging main + re-gating, then it lands on main first.
+- **Waiting:** **Nat-2** `6e4c6d55` (`../spellpaint-nat2`, done; merge after SB-0). **Nat-0**'s GitHub dry run failed
+  on Linux (macOS-arm cancelled): follow up after SB-0.
+- **Started by the lead while the PM was offline** (branch from SB-0 `c2a5d68`): SB-1 `64e87ad6` (`../spellpaint-sb1`),
+  SB-2/SB-3 (`../spellpaint-sb2`, `-sb3`), Codec-1 (`../spellpaint-codec1`, `ff10d2b`), Prof-1-pure
+  (`../spellpaint-prof1-pure`), QA5 (`../spellpaint-qa-driver`, branch `qa5-playtest`). Asked the lead who drives them;
+  they merge main after SB-0 lands.
 - Locked order and every operator decision: `docs/status.md` top.

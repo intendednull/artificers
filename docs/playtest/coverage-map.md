@@ -2,8 +2,8 @@
 
 Living document (AGENTS rule 13). Each QA cycle widens it: move rows from **uncovered** to
 **covered**, and record which playtest findings became permanent automated regression tests.
-Owner: PM; every QA unit updates it in its report commit. State as of main `5c21a63` (2026-12-12),
-SIM_VERSION 11, PROTO_VERSION 3.
+Owner: PM; every QA unit updates it in its report commit. State as of main `a670a86` + QA-Driver
+(2026-12-12), SIM_VERSION 12, PROTO_VERSION 3.
 
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
 
@@ -15,6 +15,8 @@ SIM_VERSION 11, PROTO_VERSION 3.
 | UI model (headless) | `crates/ui` walk: suites A–F headless, UI-2 coverage, random crawler (UI-3/4/5) | |
 | Browser UI, desktop | `scripts/ui-walk.mjs` suites A–F at 1280×720 (also run at 1920×1080 for U2); real-sim Suite F | UI-2 100%, UI-8 layout, UI-10 console errors |
 | Relay rooms (browser) | `ui-walk.mjs --relay` (Suite B real relay); `--e2e` two pages: WS drop + reconnect, **page reload rejoin from localStorage** | Also run against the live Fly app after each deploy |
+| Mobile landscape (browser) | `ui-walk.mjs --mobile` at 844×390 and 800×360 (touch emulation, portrait gate, `#brimstroke-kb-bar`, hold pads, slingshot + cancel, pinch-zoom) | CompactTouch layout landed in Mob-1/2/3 |
+| Browser QA-Driver (eyes & hands) | `scripts/qa-seat.mjs` + `scripts/qa-seat-smoke.mjs` (`--smoke`): two relay seats play end-to-end via `commands.jsonl` only (real hit-tested mouse/key/touch input, `--turn-timer Unlimited` via real clicks, `screen.png` + raw `ui.md`), desktop 1280×720 + touch 844×390 | Ready for live LLM browser playtests (QA5+, runbook `docs/playtest/qa-seat.md`) |
 | P2P (browser) | `scripts/p2p-proof.sh` (CI); `ui-walk.mjs --p2p`: **real Copy / Ctrl+V / Paste**, `#p2p=`, HostLeft, denied clipboard | Chromium only |
 | Native online | `harness --features online` `join_e2e` (`sp host` / `sp join`) | |
 | Relay deploy image | `scripts/stage-deploy.sh --smoke` (local Docker) | Before every deploy |
@@ -29,10 +31,12 @@ SIM_VERSION 11, PROTO_VERSION 3.
 
 ## 3. Uncovered (widen next)
 
-- **Rendered visual playtests**: no agent has yet played through the real browser with screenshots and real
-  input (QA-Driver unit, `scripts/qa-seat.mjs`, before QA5).
-- **Mobile landscape** (844×390, 800×360, touch): no coverage until Mob-1/2/3 land; then the `--mobile` walk,
-  Suite G, and real-device smoke checks.
+- **Rendered visual playtests (live QA5+ rounds)**: the browser QA-Driver harness (`scripts/qa-seat.mjs` +
+  `scripts/qa-seat-smoke.mjs`) is now built and verified at 1280×720 and 844×390 touch; live agent playtest
+  rounds (Visual Auditor, Mechanic/Chaos Auditor, firewalled Naive First-Timer, and creative-UI tasks below)
+  are now unblocked for QA5+ (`docs/playtest/qa-seat.md`).
+- **Real-device mobile smoke checks**: emulated 844×390 and 800×360 touch are covered by `ui-walk.mjs --mobile`
+  and `qa-seat.mjs`; physical iOS Safari / Android Chrome smoke checks remain uncovered.
 - **Player counts** above 2 in live play (only one 3-player golden replay); 4-player rooms never played.
 - **Map sizes** S/M/L and custom sizes (Map-0); only the two starter maps today.
 - **5+2 Artificer spellbooks** (after the refactor); custom Spellforge books in live play.

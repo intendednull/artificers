@@ -38,8 +38,8 @@ pub enum ResolveError {
     InvalidLevel(Vec<LevelRule>),
     /// The level has a material id that is not in `tables`.
     UnknownMaterial(u8),
-    /// Seat count outside 1..=6, a seat with 0 wizards, more than `Sim::MAX_WIZARDS` wizards,
-    /// or more wizards than spawns.
+    /// Seat count outside 1..=6, a seat with 0 artificers, more than `Sim::MAX_ARTIFICERS` artificers,
+    /// or more artificers than spawns.
     BadSeats,
     /// `tables.default_spellbook` itself is invalid (a content bug, caught at compile time).
     BadDefaultSpellbook,
@@ -49,10 +49,10 @@ pub enum ResolveError {
 ///
 /// 1. fetch the level blob by hash and check the hash;
 /// 2. decode it into cells and spawns, check every material exists, validate the level rules;
-/// 3. check seat and wizard counts;
+/// 3. check seat and artificer counts;
 /// 4. validate each seat's spellbook with [`validate_spellbook`] and replace an invalid one
 ///    with `tables.default_spellbook` (deterministic: depends only on the inputs);
-/// 5. build the [`MatchInit`] (`team`, `wizards`, `tombstone` carried over; skins stay out of
+/// 5. build the [`MatchInit`] (`team`, `artificers`, `tombstone` carried over; skins stay out of
 ///    the sim, so skin blobs are not needed here).
 ///
 /// Pure: no I/O, no clock. Never panics on any input.
@@ -76,12 +76,12 @@ pub fn resolve(
         return Err(ResolveError::InvalidLevel(report.rules()));
     }
 
-    let wizards: u32 = start.seats.iter().map(|s| u32::from(s.wizards)).sum();
+    let artificers: u32 = start.seats.iter().map(|s| u32::from(s.artificers)).sum();
     if start.seats.is_empty()
         || start.seats.len() > MAX_SEATS
-        || start.seats.iter().any(|s| s.wizards == 0)
-        || wizards > u32::from(Sim::MAX_WIZARDS)
-        || wizards as usize > level.meta.spawns.len()
+        || start.seats.iter().any(|s| s.artificers == 0)
+        || artificers > u32::from(Sim::MAX_ARTIFICERS)
+        || artificers as usize > level.meta.spawns.len()
     {
         return Err(ResolveError::BadSeats);
     }
@@ -94,7 +94,7 @@ pub fn resolve(
         .iter()
         .map(|s| SeatInit {
             team: s.team,
-            wizards: s.wizards,
+            artificers: s.artificers,
             spellbook: if validate_spellbook(tables, &s.spellbook).is_ok() {
                 s.spellbook.clone()
             } else {
@@ -129,7 +129,7 @@ pub enum LocalStartError {
 }
 
 /// Builds the `MatchStart` and blobs for a local match, the harness or a replay, the way the
-/// sequencer would for a room (tech §4.4): wizards per seat from `config.mode`, tombstone masks
+/// sequencer would for a room (tech §4.4): artificers per seat from `config.mode`, tombstone masks
 /// from the skins, level and skins as canonical blobs. Feed the result to [`resolve`].
 ///
 /// Nothing is validated here; `resolve` does that, exactly as for an online match.
@@ -144,7 +144,7 @@ pub fn local_start(
     let level_hash = BlobHash::of(&level_blob);
     blobs.insert(level_hash, level_blob);
     let n = u8::try_from(seats.len()).unwrap_or(u8::MAX);
-    let wizards = config.mode.wizards_per_seat(n);
+    let artificers = config.mode.artificers_per_seat(n);
     let mut starts = Vec::with_capacity(seats.len());
     for s in seats {
         let (tombstone, skin) = match &s.skin {
@@ -158,7 +158,7 @@ pub fn local_start(
         };
         starts.push(SeatStart {
             team: s.team,
-            wizards,
+            artificers,
             spellbook: s.spellbook.clone(),
             tombstone,
             skin,

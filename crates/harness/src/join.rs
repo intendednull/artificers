@@ -699,7 +699,7 @@ impl Client {
                         }
                     },
                 };
-                let plan = match wizard_of(ls.sim(), seat) {
+                let plan = match artificer_of(ls.sim(), seat) {
                     Some(w) => match plan.check(ls.sim(), info, w) {
                         Ok(()) => plan,
                         Err(e) => {
@@ -954,13 +954,13 @@ impl Client {
     }
 }
 
-/// The wizard `seat` plays now (the active one on its turn).
-fn wizard_of(sim: &Sim, seat: SeatId) -> Option<sim::WizardId> {
+/// The artificer `seat` plays now (the active one on its turn).
+fn artificer_of(sim: &Sim, seat: SeatId) -> Option<sim::ArtificerId> {
     let t = sim.turn();
     if t.active_seat == Some(seat) {
-        return t.active_wizard;
+        return t.active_artificer;
     }
-    sim.wizards()
+    sim.artificers()
         .into_iter()
         .find(|w| w.seat == Some(seat))
         .map(|w| w.id)

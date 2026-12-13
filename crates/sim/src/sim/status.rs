@@ -1,17 +1,17 @@
-//! Wizard statuses (tech §3.3, CD §2.3): which stains are active, damage-taken modifiers,
+//! Artificer statuses (tech §3.3, CD §2.3): which stains are active, damage-taken modifiers,
 //! start-of-turn damage, per-kind decay, and the code-keyed behaviours the modifier list cannot
 //! express (Wet douses Burning; Oiled + fire is Inferno).
 //!
 //! A stain gauge (`0..=100`) is the status: the status is **active** while its gauge is at or
 //! above the row's `threshold`. A kind with no row in `Tables::statuses` is never active.
-//! Gauges decay at the start of their wizard's own turn by `ceil(100 / duration_turns)`, so a
+//! Gauges decay at the start of their artificer's own turn by `ceil(100 / duration_turns)`, so a
 //! full gauge lasts `duration_turns` turns.
 
-use super::actors::Wizard;
+use super::actors::Artificer;
 use crate::tables::{StatusKind, StatusMod, StatusProps};
-use crate::{DamageCause, DamageKind, STATUS_KINDS, SeatId, SimEvent, Tables, WizardId};
+use crate::{ArtificerId, DamageCause, DamageKind, STATUS_KINDS, SeatId, SimEvent, Tables};
 
-/// Inferno (CD §2.3): an Oiled wizard touched by fire takes this burst at once.
+/// Inferno (CD §2.3): an Oiled artificer touched by fire takes this burst at once.
 pub(super) const INFERNO_BURST: u16 = 12;
 /// Decay per turn for a kind without a status row.
 const DEFAULT_DECAY: u8 = 50;
@@ -34,7 +34,7 @@ pub(super) fn row(t: &Tables, kind: StatusKind) -> Option<&StatusProps> {
 }
 
 /// `kind` is active on `w`: its gauge has reached the row's threshold.
-pub(super) fn active(t: &Tables, w: &Wizard, kind: StatusKind) -> bool {
+pub(super) fn active(t: &Tables, w: &Artificer, kind: StatusKind) -> bool {
     row(t, kind).is_some_and(|r| w.stains[kind as usize] >= r.threshold.max(1))
 }
 
@@ -50,7 +50,7 @@ fn dot_kind(kind: StatusKind) -> DamageKind {
 
 /// `amount` after every active status's `DamageTakenPct` for `kind` (signed deltas, summed;
 /// never below 0).
-pub(super) fn scaled(t: &Tables, w: &Wizard, amount: u16, kind: DamageKind) -> u16 {
+pub(super) fn scaled(t: &Tables, w: &Artificer, amount: u16, kind: DamageKind) -> u16 {
     let mut pct = 100i32;
     for k in KINDS {
         if !active(t, w, k) {
@@ -72,7 +72,7 @@ pub(super) fn scaled(t: &Tables, w: &Wizard, amount: u16, kind: DamageKind) -> u
 /// the responsible seat `by` (`None` = environment).
 pub(super) fn hurt(
     t: &Tables,
-    w: &mut Wizard,
+    w: &mut Artificer,
     amount: u16,
     kind: DamageKind,
     cause: DamageCause,
@@ -87,7 +87,7 @@ pub(super) fn hurt(
 
 /// Deals `amount` (already scaled by statuses) of `kind` to `w` and reports it.
 pub(super) fn deal(
-    w: &mut Wizard,
+    w: &mut Artificer,
     amount: u16,
     kind: DamageKind,
     cause: DamageCause,
@@ -99,7 +99,7 @@ pub(super) fn deal(
     }
     w.hp = w.hp.saturating_sub(amount);
     out.push(SimEvent::Damage {
-        wizard: WizardId(w.id),
+        artificer: ArtificerId(w.id),
         amount,
         kind,
         at: w.centre(),
@@ -110,11 +110,11 @@ pub(super) fn deal(
 
 /// Fire reached `w` (a flame cell, a spark bolt hit): an active Oiled coat flashes into an
 /// Inferno (CD §2.3): `INFERNO_BURST` burn damage at once (Oiled doubles it), the coat is
-/// consumed and the wizard is fully Burning.
+/// consumed and the artificer is fully Burning.
 ///
-/// The burst comes once per ignition: a wizard already Burning (standing in burning oil, which
+/// The burst comes once per ignition: a artificer already Burning (standing in burning oil, which
 /// re-coats it every few ticks) loses the fresh coat to the flames without another burst.
-pub(super) fn ignite(t: &Tables, w: &mut Wizard, out: &mut Vec<SimEvent>) {
+pub(super) fn ignite(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
     if !active(t, w, StatusKind::Oiled) || active(t, w, StatusKind::Wet) {
         return;
     }
@@ -135,9 +135,9 @@ pub(super) fn ignite(t: &Tables, w: &mut Wizard, out: &mut Vec<SimEvent>) {
     report(t, w, &before, out);
 }
 
-/// Start of the wizard's own turn (CD §1.3 `TURN_INTRO`): every active status's
+/// Start of the artificer's own turn (CD §1.3 `TURN_INTRO`): every active status's
 /// `StartOfTurnDamage`, then each gauge decays by its kind's rate.
-pub(super) fn turn_start(t: &Tables, w: &mut Wizard, out: &mut Vec<SimEvent>) {
+pub(super) fn turn_start(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
     for k in KINDS {
         if !active(t, w, k) {
             continue;
@@ -175,11 +175,11 @@ pub(super) fn turn_start(t: &Tables, w: &mut Wizard, out: &mut Vec<SimEvent>) {
 
 /// Adds contact gauge `rates` (one tick of touching cells). Water washes off fire, oil, acid and
 /// slime; an active Wet coat keeps Burning from taking hold (CD §2.3). Fire touching a dry
-/// wizard burns oil off as it lands, so burning oil does not re-coat (and re-`Inferno`, and
+/// artificer burns oil off as it lands, so burning oil does not re-coat (and re-`Inferno`, and
 /// re-announce `Oiled`) every few ticks; the coat it already wore went up in [`ignite`].
 pub(super) fn stain(
     t: &Tables,
-    w: &mut Wizard,
+    w: &mut Artificer,
     rates: &[u8; STATUS_KINDS],
     out: &mut Vec<SimEvent>,
 ) {
@@ -207,11 +207,16 @@ pub(super) fn stain(
 
 /// `StainChanged` when a gauge crosses a quarter mark or empties (not on every tick), and
 /// `StatusApplied` when it reaches its status threshold.
-pub(super) fn report(t: &Tables, w: &Wizard, before: &[u8; STATUS_KINDS], out: &mut Vec<SimEvent>) {
+pub(super) fn report(
+    t: &Tables,
+    w: &Artificer,
+    before: &[u8; STATUS_KINDS],
+    out: &mut Vec<SimEvent>,
+) {
     for (k, (&a, &b)) in before.iter().zip(&w.stains).enumerate() {
         if a / 25 != b / 25 || (a > 0 && b == 0) {
             out.push(SimEvent::StainChanged {
-                wizard: WizardId(w.id),
+                artificer: ArtificerId(w.id),
                 stain: k as u8, // < STATUS_KINDS
                 gauge: b,
             });
@@ -220,7 +225,7 @@ pub(super) fn report(t: &Tables, w: &Wizard, before: &[u8; STATUS_KINDS], out: &
             let th = r.threshold.max(1);
             if a < th && b >= th {
                 out.push(SimEvent::StatusApplied {
-                    wizard: WizardId(w.id),
+                    artificer: ArtificerId(w.id),
                     status: k as u8, // < STATUS_KINDS
                 });
             }
@@ -283,14 +288,14 @@ mod tests {
         t
     }
 
-    fn wizard() -> Wizard {
-        Wizard::new(0, 0, 0, (100, 100), 120)
+    fn artificer() -> Artificer {
+        Artificer::new(0, 0, 0, (100, 100), 120)
     }
 
     #[test]
     fn burning_ticks_ten_at_turn_start_for_two_turns() {
         let t = tables();
-        let mut w = wizard();
+        let mut w = artificer();
         w.stains[StatusKind::Burning as usize] = 100;
         let mut out = Vec::new();
         for _ in 0..3 {
@@ -303,7 +308,7 @@ mod tests {
     #[test]
     fn corroding_coat_ticks_once_and_oil_lasts_three_turns() {
         let t = tables();
-        let mut w = wizard();
+        let mut w = artificer();
         w.stains[StatusKind::Corroding as usize] = 100;
         w.stains[StatusKind::Oiled as usize] = 100;
         let mut out = Vec::new();
@@ -320,7 +325,7 @@ mod tests {
     #[test]
     fn wet_halves_burns_and_doubles_shocks() {
         let t = tables();
-        let mut w = wizard();
+        let mut w = artificer();
         assert_eq!(scaled(&t, &w, 20, DamageKind::Shock), 20);
         w.stains[StatusKind::Wet as usize] = 29;
         assert_eq!(scaled(&t, &w, 20, DamageKind::Shock), 20, "below threshold");
@@ -331,9 +336,9 @@ mod tests {
     }
 
     #[test]
-    fn inferno_bursts_once_on_an_oiled_wizard_and_not_on_a_wet_one() {
+    fn inferno_bursts_once_on_an_oiled_artificer_and_not_on_a_wet_one() {
         let t = tables();
-        let mut w = wizard();
+        let mut w = artificer();
         let mut out = Vec::new();
         ignite(&t, &mut w, &mut out);
         assert_eq!(w.hp, 120, "no coat, no inferno");
@@ -345,7 +350,7 @@ mod tests {
         ignite(&t, &mut w, &mut out);
         assert_eq!(w.hp, 120 - 2 * INFERNO_BURST, "the coat is spent");
         // Wading through patchy burning oil: three ticks of oil re-coat, the fourth touches
-        // fire. The wizard is already Burning, so the coat burns off without another burst.
+        // fire. The artificer is already Burning, so the coat burns off without another burst.
         let mut oil = [0u8; STATUS_KINDS];
         oil[StatusKind::Oiled as usize] = 10;
         let mut both = oil;
@@ -369,7 +374,7 @@ mod tests {
                 .any(|e| matches!(e, SimEvent::StatusApplied { .. }))
         );
 
-        let mut v = wizard();
+        let mut v = artificer();
         v.stains[StatusKind::Oiled as usize] = 50;
         v.stains[StatusKind::Wet as usize] = 50;
         ignite(&t, &mut v, &mut out);
@@ -381,7 +386,7 @@ mod tests {
     #[test]
     fn burning_oil_does_not_coat_or_reannounce() {
         let t = tables();
-        let mut w = wizard();
+        let mut w = artificer();
         let mut both = [0u8; STATUS_KINDS];
         both[StatusKind::Oiled as usize] = 10;
         both[StatusKind::Burning as usize] = 25;
@@ -400,8 +405,8 @@ mod tests {
             })
             .collect();
         assert_eq!(applied, [StatusKind::Burning as u8], "announced once");
-        // A wet coat keeps fire off, so oil still lands on a wet wizard.
-        let mut v = wizard();
+        // A wet coat keeps fire off, so oil still lands on a wet artificer.
+        let mut v = artificer();
         v.stains[StatusKind::Wet as usize] = 50;
         stain(&t, &mut v, &both, &mut out);
         assert_eq!(v.stains[StatusKind::Oiled as usize], 10);
@@ -411,7 +416,7 @@ mod tests {
     #[test]
     fn water_washes_and_a_wet_coat_keeps_fire_off() {
         let t = tables();
-        let mut w = wizard();
+        let mut w = artificer();
         w.stains[StatusKind::Oiled as usize] = 80;
         w.stains[StatusKind::Burning as usize] = 80;
         let mut rates = [0u8; STATUS_KINDS];

@@ -9,8 +9,8 @@ use sim::tables::{
     StainProps, StatusKind, StatusProps, Surface, UtilityKind, UtilityProps,
 };
 use sim::{
-    CellFlags, FX_ONE, Fx, MatId, ModuleRef, Phase, SfxClass, Spellbook, Tables, TickStats,
-    UtilityId, WandRef,
+    CellFlags, FX_ONE, Fx, MatId, ModuleRef, Phase, SfxClass, SpellRef, Spellbook, Tables,
+    TickStats, UtilityId,
 };
 
 use crate::ContentError;
@@ -132,43 +132,55 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
     if !(1..=20).contains(&chars) {
         errors.push(invalid(def.name.clone(), "name must be 1–20 chars".into()));
     }
-    if def.wands.len() != 4 {
+    let compile_list =
+        |defs: &[schema::SpellDef], errors: &mut Vec<ContentError>| -> Vec<SpellRef> {
+            let mut out = Vec::new();
+            for s in defs {
+                let mut refs = Vec::new();
+                for slot in &s.slots {
+                    let (id, mat) = match slot {
+                        Slot::Plain(id) => (id, None),
+                        Slot::Bound(id, m) => (id, Some(m)),
+                    };
+                    let item = format!("spell {:?}", s.name);
+                    let Some(module) = tables.modules.iter().position(|m| &m.id == id) else {
+                        errors.push(unknown(item, "module", id));
+                        continue;
+                    };
+                    let material = match mat {
+                        None => None,
+                        Some(n) => match tables.materials.iter().position(|m| m.name == n.0) {
+                            Some(i) => Some(MatId(i as u8)), // < MatId::LIMIT
+                            None => {
+                                errors.push(unknown(item, "material", &n.0));
+                                continue;
+                            }
+                        },
+                    };
+                    refs.push(ModuleRef {
+                        module: module as u8, // < 256 (checked in modules())
+                        material,
+                    });
+                }
+                out.push(SpellRef(refs));
+            }
+            out
+        };
+    if def.spells.len() != sim::STANDARD_SLOTS || def.ultimates.len() != sim::ULTIMATE_SLOTS {
         errors.push(invalid(
             def.name.clone(),
-            format!("needs exactly 4 wands, has {}", def.wands.len()),
+            format!(
+                "needs {} standard spells and {} ultimates, has {} + {}",
+                sim::STANDARD_SLOTS,
+                sim::ULTIMATE_SLOTS,
+                def.spells.len(),
+                def.ultimates.len()
+            ),
         ));
         return Err(errors);
     }
-    let mut wands: Vec<WandRef> = Vec::new();
-    for w in &def.wands {
-        let mut refs = Vec::new();
-        for slot in &w.slots {
-            let (id, mat) = match slot {
-                Slot::Plain(id) => (id, None),
-                Slot::Bound(id, m) => (id, Some(m)),
-            };
-            let item = format!("wand {:?}", w.name);
-            let Some(module) = tables.modules.iter().position(|m| &m.id == id) else {
-                errors.push(unknown(item, "module", id));
-                continue;
-            };
-            let material = match mat {
-                None => None,
-                Some(n) => match tables.materials.iter().position(|m| m.name == n.0) {
-                    Some(i) => Some(MatId(i as u8)), // < MatId::LIMIT
-                    None => {
-                        errors.push(unknown(item, "material", &n.0));
-                        continue;
-                    }
-                },
-            };
-            refs.push(ModuleRef {
-                module: module as u8, // < 256 (checked in modules())
-                material,
-            });
-        }
-        wands.push(WandRef(refs));
-    }
+    let spells = compile_list(&def.spells, &mut errors);
+    let ultimates = compile_list(&def.ultimates, &mut errors);
     let swift = match tables.utilities.iter().position(|u| u.id == def.swift) {
         Some(i) => UtilityId(i as u8),
         None => {
@@ -179,12 +191,19 @@ fn book(def: &SpellbookDef, tables: &Tables) -> Result<Spellbook, Vec<ContentErr
     if !errors.is_empty() {
         return Err(errors);
     }
-    let Ok(wands) = <[WandRef; 4]>::try_from(wands) else {
-        return Err(vec![invalid(def.name.clone(), "needs 4 wands".into())]);
+    let Ok(spells) = <[SpellRef; sim::STANDARD_SLOTS]>::try_from(spells) else {
+        return Err(vec![invalid(
+            def.name.clone(),
+            "needs 5 standard spells".into(),
+        )]);
+    };
+    let Ok(ultimates) = <[SpellRef; sim::ULTIMATE_SLOTS]>::try_from(ultimates) else {
+        return Err(vec![invalid(def.name.clone(), "needs 2 ultimates".into())]);
     };
     let book = Spellbook {
         name: def.name.clone(),
-        wands,
+        spells,
+        ultimates,
         swift,
     };
     match sim::validate_spellbook(tables, &book) {
@@ -784,6 +803,7 @@ impl Ctx {
                 mods,
                 behaviours,
                 materials,
+                ultimate_only: m.ultimate_only,
             });
         }
         out

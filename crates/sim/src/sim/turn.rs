@@ -6,25 +6,25 @@
 use serde::{Deserialize, Serialize};
 
 use super::Sim;
-use super::actors::{HOVER_FULL, MAX_BODIES, NO_SEAT, REST_SPEED, Wizard};
+use super::actors::{Artificer, HOVER_FULL, MAX_BODIES, NO_SEAT, REST_SPEED};
 use super::spell::Origin;
 use super::status;
 use crate::rng::rng;
-use crate::spellbook::{validate_spellbook, wand_cooldown};
+use crate::spellbook::{spell_cooldown, validate_spellbook};
 use crate::tables::CalamityProps;
 use crate::{
-    Act, Calamity, MatchMode, Needs, Outcome, RejectReason, SandboxOp, SeatId, SimEvent, TeamId,
-    TickInput, TurnPhase, WindPreset, WizardId,
+    Act, ArtificerId, Calamity, MatchMode, Needs, Outcome, RejectReason, SandboxOp, SeatId,
+    SimEvent, TeamId, TickInput, TurnPhase, WindPreset,
 };
 
 /// Emergency hover burst on entering `Retreat` (CD §1.3: +30 units).
 const RETREAT_HOVER: u16 = 3_000;
-/// Wizards a sandbox may hold, dummies included.
-const SANDBOX_MAX_WIZARDS: usize = 16;
+/// Artificers a sandbox may hold, dummies included.
+const SANDBOX_MAX_ARTIFICERS: usize = 16;
 const PAINT_MAX_RADIUS: u8 = 16;
 /// rng stream.
 const STREAM_WIND: u8 = 0x57;
-/// No active wizard.
+/// No active artificer.
 pub(super) const NONE: u8 = u8::MAX;
 
 /// Turn machine state (hashed, snapshotted).
@@ -35,16 +35,16 @@ pub(super) struct TurnState {
     pub turn: u32,
     pub round: u16,
     pub active_seat: u8,
-    pub active_wizard: u8,
-    /// Per seat, the next wizard index (within the seat's wizards) to act.
+    pub active_artificer: u8,
+    /// Per seat, the next artificer index (within the seat's artificers) to act.
     pub rotation: [u8; 6],
     /// Seats taken out by `remove_seat` (bit per seat).
     pub removed: u8,
     /// Seats that have had their turn this round.
     pub done: u8,
     pub cast: bool,
-    /// Index of the wand cast this turn (exempt from this turn's cooldown tick).
-    pub cast_wand: u8,
+    /// Index of the spell cast this turn (exempt from this turn's cooldown tick).
+    pub cast_spell: u8,
     pub swift_used: bool,
     pub no_cooldowns: bool,
     pub sudden_death: bool,
@@ -67,12 +67,12 @@ impl TurnState {
             turn: 0,
             round: 1,
             active_seat: 0,
-            active_wizard: NONE,
+            active_artificer: NONE,
             rotation: [0; 6],
             removed: 0,
             done: 0,
             cast: false,
-            cast_wand: 0,
+            cast_spell: 0,
             swift_used: false,
             no_cooldowns: false,
             sudden_death: false,
@@ -90,25 +90,26 @@ impl Sim {
 
     /// Turn 0: the first seat from `first_seat(seed, seats)`; its intro runs at `new`.
     pub(super) fn start_turns(&mut self) {
-        let mut teams: Vec<u8> = self.state.wizards.iter().map(|w| w.team).collect();
+        let mut teams: Vec<u8> = self.state.artificers.iter().map(|w| w.team).collect();
         teams.sort_unstable();
         teams.dedup();
         let mut t = TurnState::sandbox();
         t.teams_at_start = u8::try_from(teams.len()).unwrap_or(u8::MAX);
         if self.state.config.mode == MatchMode::Sandbox {
-            t.active_wizard = self.state.wizards.first().map_or(NONE, |w| w.id);
+            t.active_artificer = self.state.artificers.first().map_or(NONE, |w| w.id);
             self.state.turn = t;
             return;
         }
-        // Q4-1: heavy wands (base cooldown >= 3) start on cd 1 in non-Sandbox matches so
-        // Turn 1 cannot open with an uncontested haymaker; they are ready on each wizard's
-        // second turn (end_turn ticks down by 1).
-        for w in &mut self.state.wizards {
+        // Q4-1: heavy spells (base cooldown >= 3, which includes every Ultimate) start on cd 1
+        // in non-Sandbox matches so Turn 1 cannot open with an uncontested haymaker; they are
+        // ready on each artificer's second turn (end_turn ticks down by 1).
+        for w in &mut self.state.artificers {
             if let Some(book) = self.state.books.get(usize::from(w.seat))
                 && let Ok(costs) = validate_spellbook(&self.tables, book)
             {
-                for (cd, cost) in w.cooldowns.iter_mut().zip(costs.iter()) {
-                    if wand_cooldown(cost.pts) >= 3 {
+                for (i, (cd, cost)) in w.cooldowns.iter_mut().zip(costs.iter()).enumerate() {
+                    let ultimate = i >= crate::STANDARD_SLOTS;
+                    if spell_cooldown(cost.pts, ultimate) >= 3 {
                         *cd = 1;
                     }
                 }
@@ -139,12 +140,12 @@ impl Sim {
         }
     }
 
-    /// At most one team has a standing wizard in play (counting non-removed seats): the match is
+    /// At most one team has a standing artificer in play (counting non-removed seats): the match is
     /// decided (Q4-6, tech §4.3).
     fn match_decided(&self) -> bool {
         let mut teams: Vec<u8> = self
             .state
-            .wizards
+            .artificers
             .iter()
             .filter(|w| self.in_play(w))
             .map(|w| w.team)
@@ -154,26 +155,26 @@ impl Sim {
         teams.is_empty() || (teams.len() == 1 && self.state.turn.teams_at_start > 1)
     }
 
-    pub(super) fn wizard_index(&self, id: u8) -> Option<usize> {
-        self.state.wizards.iter().position(|w| w.id == id)
+    pub(super) fn artificer_index(&self, id: u8) -> Option<usize> {
+        self.state.artificers.iter().position(|w| w.id == id)
     }
 
     fn active_index(&self) -> Option<usize> {
-        self.wizard_index(self.state.turn.active_wizard)
+        self.artificer_index(self.state.turn.active_artificer)
     }
 
-    /// A wizard counts for the win check and turn order: standing, its seat still in the match.
-    fn in_play(&self, w: &Wizard) -> bool {
+    /// A artificer counts for the win check and turn order: standing, its seat still in the match.
+    fn in_play(&self, w: &Artificer) -> bool {
         w.standing() && w.seat != NO_SEAT && self.state.turn.removed & (1 << (w.seat & 7)) == 0
     }
 
-    /// Quiescence (tech §3.5): no live projectiles, empty effect queue, every living wizard
+    /// Quiescence (tech §3.5): no live projectiles, empty effect queue, every living artificer
     /// grounded (or floating in a liquid) and below rest speed. Ambient CA activity does not
     /// count.
     fn quiescent(&self) -> bool {
         !self.state.bodies.iter().any(|b| b.live())
             && self.state.effects.is_empty()
-            && self.state.wizards.iter().filter(|w| w.alive).all(|w| {
+            && self.state.artificers.iter().filter(|w| w.alive).all(|w| {
                 w.grounded && w.vx.abs() < REST_SPEED && w.vy.abs() < REST_SPEED
                     || (!w.grounded
                         && w.vx.abs() < REST_SPEED
@@ -182,12 +183,12 @@ impl Sim {
             })
     }
 
-    fn submerged_at_rest(&self, w: &Wizard) -> bool {
+    fn submerged_at_rest(&self, w: &Artificer) -> bool {
         // Sinking slowly through liquid counts as at rest; free fall does not reach here
         // because its speed exceeds REST_SPEED within a tick or two.
         let (px, py) = w.px();
-        (py..py + crate::WIZARD_H as i32).any(|y| {
-            (px..px + crate::WIZARD_W as i32).any(|x| {
+        (py..py + crate::ARTIFICER_H as i32).any(|y| {
+            (px..px + crate::ARTIFICER_W as i32).any(|x| {
                 let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
                 x >= 0
                     && y >= 0
@@ -214,18 +215,18 @@ impl Sim {
         });
     }
 
-    /// Entry of `TurnIntro` for `seat`: wizard rotation, wind (first turn of a round), hover
+    /// Entry of `TurnIntro` for `seat`: artificer rotation, wind (first turn of a round), hover
     /// refill, stain decay.
     ///
-    /// When the wizard's own turn-start status damage knocks it out (QA2 N2), the KO is resolved
-    /// here and the seat's next living wizard takes the turn instead (P3c), with its own
-    /// turn-start damage. Returns `false` when every wizard on the seat was knocked out: the
+    /// When the artificer's own turn-start status damage knocks it out (QA2 N2), the KO is resolved
+    /// here and the seat's next living artificer takes the turn instead (P3c), with its own
+    /// turn-start damage. Returns `false` when every artificer on the seat was knocked out: the
     /// turn is never handed over (no `TurnIntro`, no `TurnBegan`); the caller runs the win check
     /// and moves on to the next seat.
     fn begin_turn(&mut self, seat: u8, out: &mut Vec<SimEvent>) -> bool {
-        let seat_wizards: Vec<u8> = self
+        let seat_artificers: Vec<u8> = self
             .state
-            .wizards
+            .artificers
             .iter()
             .filter(|w| w.seat == seat && w.standing())
             .map(|w| w.id)
@@ -240,26 +241,26 @@ impl Sim {
         t.done |= 1 << (seat & 7);
         t.active_seat = seat;
         let slot = usize::from(seat).min(5);
-        let n = seat_wizards.len().max(1);
+        let n = seat_artificers.len().max(1);
         let start = usize::from(t.rotation[slot]) % n;
         t.cast = false;
         t.swift_used = false;
-        for w in &mut self.state.wizards {
+        for w in &mut self.state.artificers {
             w.capped_contact = 0;
         }
         if first_turn {
             self.draw_wind(out);
         }
         let tables = self.tables.clone();
-        // The rotation's wizard, or (P3c) the seat's next one when turn-start status damage
-        // knocks it out; the seat is skipped only when none of its wizards survive.
+        // The rotation's artificer, or (P3c) the seat's next one when turn-start status damage
+        // knocks it out; the seat is skipped only when none of its artificers survive.
         for k in 0..n {
             let pick = (start + k) % n;
             let t = &mut self.state.turn;
-            t.active_wizard = seat_wizards.get(pick).copied().unwrap_or(NONE);
+            t.active_artificer = seat_artificers.get(pick).copied().unwrap_or(NONE);
             t.rotation[slot] = u8::try_from((pick + 1) % n).unwrap_or(0);
             if let Some(i) = self.active_index() {
-                let w = &mut self.state.wizards[i];
+                let w = &mut self.state.artificers[i];
                 w.hover = HOVER_FULL;
                 status::turn_start(&tables, w, out);
                 if !w.standing() {
@@ -271,7 +272,7 @@ impl Sim {
             let t = &self.state.turn;
             out.push(SimEvent::TurnBegan {
                 seat: SeatId(t.active_seat),
-                wizard: WizardId(t.active_wizard),
+                artificer: ArtificerId(t.active_artificer),
             });
             return true;
         }
@@ -307,7 +308,7 @@ impl Sim {
 
     fn enter_retreat(&mut self, out: &mut Vec<SimEvent>) {
         if let Some(i) = self.active_index() {
-            let w = &mut self.state.wizards[i];
+            let w = &mut self.state.artificers[i];
             w.hover = w.hover.saturating_add(RETREAT_HOVER).min(HOVER_FULL);
         }
         self.enter(TurnPhase::Retreat, out);
@@ -322,7 +323,7 @@ impl Sim {
         let active_gone = t.removed & (1 << (t.active_seat & 7)) != 0;
         let active_down = self
             .active_index()
-            .is_none_or(|i| !self.state.wizards[i].standing());
+            .is_none_or(|i| !self.state.artificers[i].standing());
         match self.state.turn.phase {
             TurnPhase::Sandbox => self.resolve_deaths(out),
             TurnPhase::TurnIntro => {
@@ -369,13 +370,13 @@ impl Sim {
         }
     }
 
-    /// Wizards at 0 HP are knocked out (the death spectacle; the tombstone prop is A3).
+    /// Artificers at 0 HP are knocked out (the death spectacle; the tombstone prop is A3).
     fn resolve_deaths(&mut self, out: &mut Vec<SimEvent>) {
-        for w in &mut self.state.wizards {
+        for w in &mut self.state.artificers {
             if w.alive && w.hp == 0 {
                 w.alive = false;
                 out.push(SimEvent::Knockout {
-                    wizard: WizardId(w.id),
+                    artificer: ArtificerId(w.id),
                     at: w.centre(),
                 });
             }
@@ -384,7 +385,7 @@ impl Sim {
 
     fn clear_removed_seats(&mut self) {
         let removed = self.state.turn.removed;
-        for w in &mut self.state.wizards {
+        for w in &mut self.state.artificers {
             if w.alive && w.seat != NO_SEAT && removed & (1 << (w.seat & 7)) != 0 {
                 w.alive = false;
                 w.hp = 0;
@@ -395,14 +396,14 @@ impl Sim {
     /// Exit of `TurnResolve`: cooldowns, deaths, removed seats, sudden death, win check, next
     /// seat.
     fn end_turn(&mut self, out: &mut Vec<SimEvent>) {
-        // The active wizard's cooldowns tick at the end of its own turn, except the wand it
+        // The active artificer's cooldowns tick at the end of its own turn, except the spell it
         // just cast (so a 1-turn cooldown skips exactly one turn).
-        let (cast, cast_wand) = (self.state.turn.cast, self.state.turn.cast_wand);
+        let (cast, cast_spell) = (self.state.turn.cast, self.state.turn.cast_spell);
         let swift_used = self.state.turn.swift_used;
         if let Some(i) = self.active_index() {
-            let w = &mut self.state.wizards[i];
+            let w = &mut self.state.artificers[i];
             for (k, cd) in w.cooldowns.iter_mut().enumerate() {
-                if !(cast && usize::from(cast_wand) == k) {
+                if !(cast && usize::from(cast_spell) == k) {
                     *cd = cd.saturating_sub(1);
                 }
             }
@@ -413,8 +414,8 @@ impl Sim {
         self.resolve_deaths(out);
         self.clear_removed_seats();
         self.sudden_death(out);
-        // Each skipped turn knocked a wizard out, so this ends within one pass per wizard.
-        for _ in 0..=self.state.wizards.len() {
+        // Each skipped turn knocked a artificer out, so this ends within one pass per artificer.
+        for _ in 0..=self.state.artificers.len() {
             if self.win_check(out) {
                 return;
             }
@@ -434,7 +435,7 @@ impl Sim {
             // Skipped: the turn never began, so it does not count.
             self.state.turn.turn = self.state.turn.turn.wrapping_sub(1);
         }
-        // Unreachable: every wizard was knocked out, and the win check above saw it.
+        // Unreachable: every artificer was knocked out, and the win check above saw it.
         self.finish(Outcome::Draw, out);
     }
 
@@ -443,7 +444,7 @@ impl Sim {
         let cur = self.state.turn.active_seat;
         (1..=seats).map(|k| (cur + k) % seats).find(|&s| {
             self.state
-                .wizards
+                .artificers
                 .iter()
                 .any(|w| w.seat == s && self.in_play(w))
         })
@@ -452,7 +453,7 @@ impl Sim {
     fn win_check(&mut self, out: &mut Vec<SimEvent>) -> bool {
         let mut teams: Vec<u8> = self
             .state
-            .wizards
+            .artificers
             .iter()
             .filter(|w| self.in_play(w))
             .map(|w| w.team)
@@ -527,7 +528,7 @@ impl Sim {
 
     // -------------------------------------------------------------------- input (step 1)
 
-    /// Applies one interactive tick's input; returns the movement intent for the active wizard.
+    /// Applies one interactive tick's input; returns the movement intent for the active artificer.
     pub(super) fn apply_input(&mut self, input: &TickInput, out: &mut Vec<SimEvent>) -> u8 {
         let seat = SeatId(self.state.turn.active_seat);
         let Some(act) = input.act else {
@@ -560,12 +561,12 @@ impl Sim {
                 }
                 _ => reject(out, RejectReason::CannotCast),
             },
-            Act::Cast { wand, power } => match phase {
+            Act::Cast { slot, power } => match phase {
                 TurnPhase::Action | TurnPhase::Sandbox => {
-                    match self.cast(wand, power, input.aim, out) {
+                    match self.cast(slot, power, input.aim, out) {
                         Ok(()) if phase == TurnPhase::Action => {
                             self.state.turn.cast = true;
-                            self.state.turn.cast_wand = wand;
+                            self.state.turn.cast_spell = slot;
                             self.enter_retreat(out);
                         }
                         Ok(()) => {}
@@ -580,19 +581,19 @@ impl Sim {
 
     fn cast(
         &mut self,
-        wand: u8,
+        slot: u8,
         power: u8,
         aim: crate::Angle,
         out: &mut Vec<SimEvent>,
     ) -> Result<(), RejectReason> {
-        if wand > 3 {
-            return Err(RejectReason::BadWand);
+        if usize::from(slot) >= crate::SLOTS {
+            return Err(RejectReason::BadSpell);
         }
         if !(1..=100).contains(&power) {
             return Err(RejectReason::BadPower);
         }
         let wi = self.active_index().ok_or(RejectReason::CannotCast)?;
-        let w = self.state.wizards[wi];
+        let w = self.state.artificers[wi];
         if !w.standing() {
             return Err(RejectReason::CannotCast);
         }
@@ -604,11 +605,12 @@ impl Sim {
                 .get(usize::from(w.seat))
                 .ok_or(RejectReason::CannotCast)?
         };
-        let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadWand)?;
-        let cost = costs[usize::from(wand)];
-        let node = self.root_node(&w, wand).ok_or(RejectReason::BadWand)?;
+        let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
+        let cost = costs[usize::from(slot)];
+        let ultimate = usize::from(slot) >= crate::STANDARD_SLOTS;
+        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
         let no_cd = self.state.turn.no_cooldowns;
-        let cd = w.cooldowns[usize::from(wand)];
+        let cd = w.cooldowns[usize::from(slot)];
         if cd > 0 && !no_cd {
             return Err(RejectReason::OnCooldown { turns: cd });
         }
@@ -616,15 +618,15 @@ impl Sim {
             return Err(RejectReason::CannotCast);
         }
         {
-            let w = &mut self.state.wizards[wi];
+            let w = &mut self.state.artificers[wi];
             w.facing_left = crate::trig::cos(aim) < 0;
             if !no_cd {
-                w.cooldowns[usize::from(wand)] = wand_cooldown(cost.pts);
+                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts, ultimate);
             }
         }
         out.push(SimEvent::Cast {
-            wizard: WizardId(w.id),
-            wand,
+            artificer: ArtificerId(w.id),
+            slot,
             aim,
             power,
         });
@@ -632,7 +634,7 @@ impl Sim {
         let origin = Origin {
             owner: w.id,
             book: w.seat,
-            wand,
+            slot,
             x: c.x,
             y: c.y,
         };
@@ -673,38 +675,38 @@ impl Sim {
                 Ok(())
             }
             SandboxOp::SpawnDummy { x, y } => {
-                if x >= w || y >= h || self.state.wizards.len() >= SANDBOX_MAX_WIZARDS {
+                if x >= w || y >= h || self.state.artificers.len() >= SANDBOX_MAX_ARTIFICERS {
                     return Err(RejectReason::BadTarget);
                 }
                 let id = self
                     .state
-                    .wizards
+                    .artificers
                     .iter()
                     .map(|w| w.id)
                     .max()
                     .map_or(0, |m| m.saturating_add(1));
                 let hp = self.state.config.hp;
                 self.state
-                    .wizards
-                    .push(Wizard::new(id, NO_SEAT, NO_SEAT, (x, y), hp));
-                if self.state.turn.active_wizard == NONE {
-                    self.state.turn.active_wizard = id;
+                    .artificers
+                    .push(Artificer::new(id, NO_SEAT, NO_SEAT, (x, y), hp));
+                if self.state.turn.active_artificer == NONE {
+                    self.state.turn.active_artificer = id;
                 }
                 Ok(())
             }
             SandboxOp::NoCooldowns(on) => {
                 self.state.turn.no_cooldowns = on;
                 if on {
-                    for w in &mut self.state.wizards {
-                        w.cooldowns = [0; 4];
+                    for w in &mut self.state.artificers {
+                        w.cooldowns = [0; crate::SLOTS];
                         w.swift_cd = 0;
                     }
                 }
                 Ok(())
             }
-            SandboxOp::Control { wizard } => match self.wizard_index(wizard.0) {
-                Some(i) if self.state.wizards[i].alive => {
-                    self.state.turn.active_wizard = wizard.0;
+            SandboxOp::Control { artificer } => match self.artificer_index(artificer.0) {
+                Some(i) if self.state.artificers[i].alive => {
+                    self.state.turn.active_artificer = artificer.0;
                     Ok(())
                 }
                 _ => Err(RejectReason::BadTarget),
@@ -736,7 +738,7 @@ impl Sim {
         });
         out.push(SimEvent::TurnBegan {
             seat: SeatId(t.active_seat),
-            wizard: WizardId(t.active_wizard),
+            artificer: ArtificerId(t.active_artificer),
         });
     }
 

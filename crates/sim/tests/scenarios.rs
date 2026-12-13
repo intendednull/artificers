@@ -1,4 +1,4 @@
-//! A2 scenario tests: wizards, bodies and the turn machine through the public API only.
+//! A2 scenario tests: artificers, bodies and the turn machine through the public API only.
 //!
 //! Tables: the Phase 1 stub plus a lobbed bomb (CD §3.3 numbers, B1's `bomb` blast) and a Wet
 //! stain on water, so these run without `content`. `crates/content/tests/a2_scenarios.rs`
@@ -10,10 +10,10 @@ use sim::tables::{
     BlastProps, DeliveryKind, ModuleKind, ModuleProps, ModuleStats, StainProps, StatusKind,
 };
 use sim::{
-    Act, DamageCause, DamageKind, FX_ONE, Level, MatId, MatchConfig, MatchInit, MatchMode,
-    ModuleRef, Needs, Outcome, PhaseTicks, RejectReason, SandboxOp, SeatId, SeatInit, Sim,
-    SimEvent, Spellbook, Tables, TeamId, TickInput, TombstoneMask, TurnPhase, UtilityId, WandRef,
-    WizardId, buttons,
+    Act, ArtificerId, DamageCause, DamageKind, FX_ONE, Level, MatId, MatchConfig, MatchInit,
+    MatchMode, ModuleRef, Needs, Outcome, PhaseTicks, RejectReason, SandboxOp, SeatId, SeatInit,
+    Sim, SimEvent, SpellRef, Spellbook, Tables, TeamId, TickInput, TombstoneMask, TurnPhase,
+    UtilityId, buttons,
 };
 
 const BEDROCK: MatId = MatId(1);
@@ -51,6 +51,7 @@ fn tables() -> Arc<Tables> {
         mods: Vec::new(),
         behaviours: Vec::new(),
         materials: Vec::new(),
+        ultimate_only: false,
     });
     let mut heavy = t.modules[1].clone();
     heavy.id = "heavy_bomb".into();
@@ -64,18 +65,19 @@ fn tables() -> Arc<Tables> {
     Arc::new(t)
 }
 
-/// Wand 0: lobbed bomb (3 pts, 0 CD); wand 2: a heavy bomb (7 pts, 2 CD); wands 1, 3: spark bolt
+/// Spell 0: lobbed bomb (3 pts, 0 CD); spell 2: a heavy bomb (7 pts, 2 CD); spells 1, 3: spark bolt
 /// (1 pt, 0 CD).
 fn book() -> Spellbook {
     let m = |module| {
-        WandRef(vec![ModuleRef {
+        SpellRef(vec![ModuleRef {
             module,
             material: None,
         }])
     };
     Spellbook {
         name: "Test".into(),
-        wands: [m(1), m(0), m(2), m(0)],
+        spells: [m(1), m(0), m(2), m(0), m(0)],
+        ultimates: [m(0), m(0)],
         swift: UtilityId(0),
     }
 }
@@ -115,7 +117,7 @@ fn set(level: &mut Level, x0: u16, y0: u16, x1: u16, y1: u16, mat: MatId) {
 fn duel(level: Level, cfg: MatchConfig) -> Sim {
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: book(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -171,8 +173,8 @@ fn run(
     all
 }
 
-fn cast(wand: u8, power: u8, aim: u16) -> TickInput {
-    act(Act::Cast { wand, power }, aim)
+fn cast(slot: u8, power: u8, aim: u16) -> TickInput {
+    act(Act::Cast { slot, power }, aim)
 }
 
 fn to_action(sim: &mut Sim) {
@@ -185,12 +187,12 @@ fn to_action(sim: &mut Sim) {
     assert_eq!(sim.turn().phase, TurnPhase::Action);
 }
 
-fn wiz(sim: &Sim, id: u8) -> sim::WizardView {
-    sim.wizards()[usize::from(id)]
+fn wiz(sim: &Sim, id: u8) -> sim::ArtificerView {
+    sim.artificers()[usize::from(id)]
 }
 
 fn settle(sim: &mut Sim) {
-    // Lets wizards land during TurnIntro.
+    // Lets artificers land during TurnIntro.
     to_action(sim);
     assert!(wiz(sim, 0).grounded, "wizard 0 landed");
 }
@@ -205,7 +207,7 @@ fn turn_order_starts_at_first_seat() {
     let ev = run(&mut sim, 1, |_| TickInput::default(), |_, _| false);
     assert!(ev.contains(&SimEvent::TurnBegan {
         seat: SeatId(0),
-        wizard: WizardId(0)
+        artificer: ArtificerId(0)
     }));
     to_action(&mut sim);
     assert_eq!(sim.turn().ticks_in_phase, 0);
@@ -229,7 +231,7 @@ fn walk_off_a_ledge_takes_fall_damage() {
     assert!(w.pos.y - y0 > 70, "fell {} px", w.pos.y - y0);
     // 137 px drop: 8 + 67 / 5 = 21, capped at 20 (CD §1.2: 8–20 HP).
     assert!(ev.contains(&SimEvent::Damage {
-        wizard: WizardId(0),
+        artificer: ArtificerId(0),
         amount: 20,
         kind: DamageKind::Impact,
         at: w.pos,
@@ -250,7 +252,7 @@ fn walk_off_a_ledge_takes_fall_damage() {
 #[test]
 fn short_drops_do_not_hurt_and_bumps_are_climbed() {
     let mut lv = level(vec![(100, 286), (400, 286)]);
-    // A 3 px bump, then a 4 px wall the wizard cannot auto-step.
+    // A 3 px bump, then a 4 px wall the artificer cannot auto-step.
     set(&mut lv, 110, 284, 130, 286, STONE);
     set(&mut lv, 160, 280, 170, 286, STONE);
     let mut sim = duel(lv, config(120, 1200));
@@ -328,7 +330,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
         |_| {
             act(
                 Act::Cast {
-                    wand: 1,
+                    slot: 1,
                     power: 100,
                 },
                 0x4000,
@@ -353,7 +355,7 @@ fn retreat_gives_panic_sprint_and_a_hover_burst() {
     let ev = run(
         &mut sim,
         1,
-        |_| act(Act::Cast { wand: 1, power: 50 }, 0),
+        |_| act(Act::Cast { slot: 1, power: 50 }, 0),
         |_, _| true,
     );
     assert!(ev.contains(&SimEvent::InputRejected {
@@ -370,10 +372,10 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
     run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert_eq!(
         wiz(&sim, 0).cooldowns,
-        [0, 0, 2, 0],
-        "7 pts: 2-turn cooldown"
+        [0, 0, 2, 0, 0, 1, 1],
+        "7 pts: 2-turn cooldown; Ultimates open on 1"
     );
-    // Seat 1 times out; seat 0's Action on round 2 still has wand 2 on cooldown 2.
+    // Seat 1 times out; seat 0's Action on round 2 still has spell 2 on cooldown 2 (Ultimates ticked 1 -> 0).
     run(
         &mut sim,
         3000,
@@ -381,7 +383,7 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
     assert_eq!(sim.turn().round, 2);
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0, 0, 0, 0]);
     let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert!(ev.contains(&SimEvent::InputRejected {
         seat: SeatId(0),
@@ -403,14 +405,14 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
         .collect();
     assert_eq!(phases, [TurnPhase::TurnResolve], "no Retreat or Chaos");
     assert_eq!(sim.turn().ticks_in_phase, 0);
-    // Round 3: wand 2 is at cooldown 1 (rejected), while 0-CD wand 1 casts freely.
+    // Round 3: spell 2 is at cooldown 1 (rejected), while 0-CD spell 1 casts freely.
     run(
         &mut sim,
         3000,
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 1, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 1, 0, 0, 0, 0]);
     let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert!(ev.contains(&SimEvent::InputRejected {
         seat: SeatId(0),
@@ -419,22 +421,22 @@ fn timer_expiry_resolves_and_cooldowns_tick() {
     let ev = run(&mut sim, 1, |_| cast(1, 100, 0x4000), |_, _| true);
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { wand: 1, .. }))
+            .any(|e| matches!(e, SimEvent::Cast { slot: 1, .. }))
     );
-    // Round 4: wand 2 is ready again (cooldown 0).
+    // Round 4: spell 2 is ready again (cooldown 0).
     run(
         &mut sim,
         3000,
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0, 0, 0, 0]);
     let ev = run(&mut sim, 1, |_| cast(2, 100, 0x2000), |_, _| true);
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { wand: 2, .. }))
+            .any(|e| matches!(e, SimEvent::Cast { slot: 2, .. }))
     );
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 2, 0, 0, 0, 0]);
 }
 
 fn phases(ev: &[SimEvent]) -> Vec<TurnPhase> {
@@ -447,7 +449,7 @@ fn phases(ev: &[SimEvent]) -> Vec<TurnPhase> {
 }
 
 #[test]
-fn a_bomb_kills_a_wizard_and_the_match_is_won() {
+fn a_bomb_kills_an_artificer_and_the_match_is_won() {
     // Seat 1 stands 40 px to the right; a flat full-power lob hits it directly.
     let mut sim = duel(level(vec![(100, 286), (140, 286)]), config(20, 1200));
     settle(&mut sim);
@@ -456,7 +458,7 @@ fn a_bomb_kills_a_wizard_and_the_match_is_won() {
     assert_eq!(sim.bodies().len(), 1);
     let ev = run(&mut sim, 2000, |_| TickInput::default(), |_, _| false);
     assert!(ev.contains(&SimEvent::Damage {
-        wizard: WizardId(1),
+        artificer: ArtificerId(1),
         amount: 24,
         kind: DamageKind::Impact,
         at: sim::Px { x: 140, y: 280 },
@@ -467,7 +469,7 @@ fn a_bomb_kills_a_wizard_and_the_match_is_won() {
     assert!(ev.iter().any(|e| matches!(
         e,
         SimEvent::Damage {
-            wizard: WizardId(1),
+            artificer: ArtificerId(1),
             cause: DamageCause::Blast,
             by: Some(SeatId(0)),
             ..
@@ -477,7 +479,7 @@ fn a_bomb_kills_a_wizard_and_the_match_is_won() {
     assert!(ev.iter().any(|e| matches!(
         e,
         SimEvent::Knockout {
-            wizard: WizardId(1),
+            artificer: ArtificerId(1),
             ..
         }
     )));
@@ -530,7 +532,7 @@ fn chaos_ends_on_quiescence_after_its_minimum() {
 }
 
 #[test]
-fn explosions_hurt_and_launch_wizards() {
+fn explosions_hurt_and_launch_artificers() {
     let mut sim = sandbox(level(vec![(100, 286)]));
     run(&mut sim, 30, |_| TickInput::default(), |_, _| false);
     assert!(wiz(&sim, 0).grounded);
@@ -546,7 +548,7 @@ fn explosions_hurt_and_launch_wizards() {
     assert!(all.iter().any(|e| matches!(
         e,
         SimEvent::Damage {
-            wizard: WizardId(0),
+            artificer: ArtificerId(0),
             kind: DamageKind::Blast,
             ..
         }
@@ -565,7 +567,7 @@ fn sandbox(level: Level) -> Sim {
         level,
         seats: vec![SeatInit {
             team: TeamId(0),
-            wizards: 1,
+            artificers: 1,
             spellbook: book(),
             tombstone: TombstoneMask::SOLID,
         }],
@@ -588,7 +590,7 @@ fn ring_out_is_instant_and_wins() {
     assert!(ev.iter().any(|e| matches!(
         e,
         SimEvent::RingOut {
-            wizard: WizardId(1),
+            artificer: ArtificerId(1),
             ..
         }
     )));
@@ -695,20 +697,20 @@ fn sandbox_tools_work_only_in_sandbox() {
         },
         |_, _| false,
     );
-    assert_eq!(sim.wizards().len(), 2);
-    assert_eq!(sim.wizards()[1].seat, None);
+    assert_eq!(sim.artificers().len(), 2);
+    assert_eq!(sim.artificers()[1].seat, None);
     assert!(ev.contains(&SimEvent::InputRejected {
         seat: SeatId(0),
         reason: RejectReason::BadTarget
     }));
-    // Standing in painted water stains the wizard Wet.
+    // Standing in painted water stains the artificer Wet.
     run(&mut sim, 20, |_| TickInput::default(), |_, _| false);
     assert!(wiz(&sim, 0).stains[StatusKind::Wet as usize] > 0);
     // No cooldowns: casts set no cooldown; the sandbox never leaves its phase.
     for _ in 0..5 {
         run(&mut sim, 1, |_| cast(2, 100, 0x4000), |_, _| true);
     }
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0]);
+    assert_eq!(wiz(&sim, 0).cooldowns, [0; 7]);
     assert_eq!(sim.turn().phase, TurnPhase::Sandbox);
     // Hand control to the dummy and walk it.
     run(
@@ -717,7 +719,7 @@ fn sandbox_tools_work_only_in_sandbox() {
         |_| {
             act(
                 Act::Sandbox(SandboxOp::Control {
-                    wizard: WizardId(1),
+                    artificer: ArtificerId(1),
                 }),
                 0,
             )
@@ -729,7 +731,7 @@ fn sandbox_tools_work_only_in_sandbox() {
     assert!(wiz(&sim, 1).pos.x < x);
 }
 
-/// INV-1 and INV-3 with wizards walking and a bomb in flight.
+/// INV-1 and INV-3 with artificers walking and a bomb in flight.
 #[test]
 fn replay_and_snapshot_with_actors() {
     let script = |s: &Sim| -> TickInput {
@@ -775,7 +777,7 @@ fn replay_and_snapshot_with_actors() {
     }
 }
 
-/// INV-9 in miniature: arbitrary inputs (bad wands, powers, sandbox ops outside the sandbox,
+/// INV-9 in miniature: arbitrary inputs (bad spells, powers, sandbox ops outside the sandbox,
 /// every button) never panic and keep INV-4/5/6.
 #[test]
 fn arbitrary_inputs_never_panic() {
@@ -784,7 +786,7 @@ fn arbitrary_inputs_never_panic() {
         set(&mut lv, 150, 200, 350, 210, STONE);
         let seat = |team| SeatInit {
             team: TeamId(team),
-            wizards: 1,
+            artificers: 1,
             spellbook: book(),
             tombstone: TombstoneMask::SOLID,
         };
@@ -804,7 +806,7 @@ fn arbitrary_inputs_never_panic() {
                 let r = sim::rng::rng(seed, t, 0, 0, 9);
                 let act = match r >> 28 {
                     0 => Some(Act::Cast {
-                        wand: (r & 7) as u8,
+                        slot: (r & 7) as u8,
                         power: (r >> 8) as u8,
                     }),
                     1 => Some(Act::Swift { power: 50 }),
@@ -831,14 +833,14 @@ fn arbitrary_inputs_never_panic() {
     }
 }
 
-/// INV-6 (A4, E1 finding): a wizard in a pocket under an overhang with a crust setting through
+/// INV-6 (A4, E1 finding): a artificer in a pocket under an overhang with a crust setting through
 /// its hitbox (drowned_apothecary: the lava tide under a drain pipe, lava + water → stone).
 /// Lifting straight up hits the overhang; it steps out sideways (towards the map centre).
 #[test]
 fn buried_under_an_overhang_steps_out_sideways() {
     let mut lv = level(vec![(100, 286)]);
     // Hitbox x 96..=103, y 272..=285. Overhang 5 px above the head, crust through the waist,
-    // both centred on the wizard so either side is 16 px away; inwards (right) wins the tie.
+    // both centred on the artificer so either side is 16 px away; inwards (right) wins the tie.
     set(&mut lv, 88, 240, 111, 266, STONE);
     set(&mut lv, 88, 278, 111, 278, STONE);
     let mut sim = sandbox(lv);
@@ -849,10 +851,10 @@ fn buried_under_an_overhang_steps_out_sideways() {
     assert!(w.grounded, "landed: {:?}", w.pos);
 }
 
-/// INV-6 fallback: encased deeper than the unstick reach, the wizard rises through the rock
+/// INV-6 fallback: encased deeper than the unstick reach, the artificer rises through the rock
 /// (`UNSTICK_PX` a tick) and stands on top within the INV-6 window.
 #[test]
-fn encased_wizard_rises_out_of_the_rock() {
+fn encased_artificer_rises_out_of_the_rock() {
     let mut lv = level(vec![(100, 286)]);
     set(&mut lv, 40, 230, 160, 286, STONE);
     let mut sim = sandbox(lv);
@@ -865,9 +867,9 @@ fn encased_wizard_rises_out_of_the_rock() {
 
 // ------------------------------------------------------------------------ map edges (QA1 F4)
 
-/// Neon's ruling on F4: the left and right edges are walls for wizards, the same on both sides.
+/// Neon's ruling on F4: the left and right edges are walls for artificers, the same on both sides.
 #[test]
-fn side_edges_are_walls_for_wizards() {
+fn side_edges_are_walls_for_artificers() {
     for (feet, dir, wall_x) in [(12, buttons::LEFT, 4), (500, buttons::RIGHT, 508)] {
         let mut sim = sandbox(level(vec![(feet, 286)]));
         let ev = run(&mut sim, 300, |_| press(dir), |_, _| false);
@@ -883,7 +885,7 @@ fn side_edges_are_walls_for_wizards() {
 
 /// Knockback into a side edge stops there (slam damage at extreme speed, as against any wall).
 #[test]
-fn a_blast_cannot_push_a_wizard_out_through_a_side() {
+fn a_blast_cannot_push_an_artificer_out_through_a_side() {
     // A dummy 2 px from the right edge takes a flat full-power bomb from 40 px away.
     let mut sim = sandbox(level(vec![(466, 286)]));
     run(
@@ -909,7 +911,7 @@ fn a_blast_cannot_push_a_wizard_out_through_a_side() {
         ev.iter().any(|e| matches!(
             e,
             SimEvent::Damage {
-                wizard: WizardId(1),
+                artificer: ArtificerId(1),
                 ..
             }
         )),
@@ -922,7 +924,7 @@ fn a_blast_cannot_push_a_wizard_out_through_a_side() {
     );
 }
 
-/// With no footing at the side edge the wizard still falls into the bottom abyss.
+/// With no footing at the side edge the artificer still falls into the bottom abyss.
 #[test]
 fn off_the_floor_at_a_side_edge_falls_into_the_abyss() {
     let mut lv = level(vec![(40, 286)]);
@@ -946,7 +948,7 @@ fn off_the_floor_at_a_side_edge_falls_into_the_abyss() {
     );
 }
 
-/// Hovering never takes a wizard above the top edge.
+/// Hovering never takes a artificer above the top edge.
 #[test]
 fn hover_stops_at_the_top_edge() {
     let mut lv = level(vec![(100, 29)]);
@@ -971,7 +973,7 @@ fn hover_stops_at_the_top_edge() {
 fn projectiles_despawn_off_the_side_edges() {
     let mut sim = sandbox(level(vec![(16, 286)]));
     run(&mut sim, 30, |_| TickInput::default(), |_, _| false);
-    // Wand 1: spark bolt, flat to the left.
+    // Spell 1: spark bolt, flat to the left.
     let ev = run(&mut sim, 1, |_| cast(1, 100, 32768), |_, _| true);
     assert!(ev.iter().any(|e| matches!(e, SimEvent::BodySpawned { .. })));
     let ev = run(&mut sim, 60, |_| TickInput::default(), |_, _| false);
@@ -979,7 +981,7 @@ fn projectiles_despawn_off_the_side_edges() {
     assert!(!ev.iter().any(|e| matches!(e, SimEvent::Impact { .. })));
 }
 
-/// QA2 N2: a wizard whose own turn-start Burning tick takes it to 0 HP is knocked out before
+/// QA2 N2: a artificer whose own turn-start Burning tick takes it to 0 HP is knocked out before
 /// the turn is handed to it: no `Input` is ever asked of its seat, and with one team left the
 /// match is won at once (it used to get an Action phase at 0 HP and the match ended only after
 /// that turn).
@@ -1005,7 +1007,7 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
     }
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: book(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -1044,7 +1046,7 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
     assert!(ev.iter().any(|e| matches!(
         e,
         SimEvent::Damage {
-            wizard: WizardId(0),
+            artificer: ArtificerId(0),
             amount: 10,
             kind: DamageKind::Burn,
             cause: DamageCause::Status { .. },
@@ -1058,7 +1060,7 @@ fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
             matches!(
                 e,
                 SimEvent::Knockout {
-                    wizard: WizardId(0),
+                    artificer: ArtificerId(0),
                     ..
                 }
             )
@@ -1103,11 +1105,11 @@ fn capped_contact_damage_stops_at_the_cap_each_turn() {
         turn_cap: None,
     });
     let mut lv = level(vec![(100, 286), (400, 286)]);
-    // Wizard 1 stands on uncapped Stone instead of the (capped) bedrock floor.
+    // Artificer 1 stands on uncapped Stone instead of the (capped) bedrock floor.
     set(&mut lv, 380, 287, 420, 287, LAVA);
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: book(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -1139,8 +1141,8 @@ fn capped_contact_damage_stops_at_the_cap_each_turn() {
     assert_eq!(wiz(&sim, 0).hp, 80, "20 more in seat 1's turn");
 }
 
-/// P3c (Fable's review of `contact_wizards`): a capped hazard whose per-turn cap is spent no
-/// longer hides an uncapped one touched at the same time. Wizard 0 stands across a capped
+/// P3c (Fable's review of `contact_artificers`): a capped hazard whose per-turn cap is spent no
+/// longer hides an uncapped one touched at the same time. Artificer 0 stands across a capped
 /// 6 HP/s plate (Ember-like) and an uncapped 4 HP/s one (Acid-like): after 20 from the capped
 /// plate, the uncapped one keeps hurting it.
 #[test]
@@ -1159,11 +1161,11 @@ fn a_spent_contact_cap_does_not_hide_an_uncapped_hazard() {
         turn_cap: None,
     });
     let mut lv = level(vec![(100, 286), (400, 286)]);
-    // Wizard 0's feet span x 96..=103: the left half on Ember (the floor), the right on Acid.
+    // Artificer 0's feet span x 96..=103: the left half on Ember (the floor), the right on Acid.
     set(&mut lv, 100, 287, 110, 287, ACID);
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: book(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -1186,7 +1188,7 @@ fn a_spent_contact_cap_does_not_hide_an_uncapped_hazard() {
         ev.iter()
             .filter_map(|e| match *e {
                 SimEvent::Damage {
-                    wizard: WizardId(0),
+                    artificer: ArtificerId(0),
                     amount,
                     kind,
                     ..
@@ -1209,8 +1211,8 @@ fn a_spent_contact_cap_does_not_hide_an_uncapped_hazard() {
 }
 
 /// P3c (Fable's review): contact damage is scaled by statuses per second, not per tick. Each
-/// tick deals 0 or 1 HP, so scaling that integer made a Wet wizard (−50% Burn) immune to every
-/// Burn contact. A Wet wizard in a 30 HP/s Burn pool loses about 15 HP/s; an Oiled one (+100%)
+/// tick deals 0 or 1 HP, so scaling that integer made a Wet artificer (−50% Burn) immune to every
+/// Burn contact. A Wet artificer in a 30 HP/s Burn pool loses about 15 HP/s; an Oiled one (+100%)
 /// about 60 HP/s.
 #[test]
 fn wet_halves_and_oiled_doubles_contact_burn() {
@@ -1252,7 +1254,7 @@ fn wet_halves_and_oiled_doubles_contact_burn() {
     set(&mut lv, 380, 287, 420, 287, OILY_LAVA);
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: book(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -1283,13 +1285,13 @@ fn wet_halves_and_oiled_doubles_contact_burn() {
     );
 }
 
-/// P3c (Neon's ruling): when the rotation's wizard on a multi-wizard seat is knocked out by its
-/// own turn-start status damage, the seat's next living wizard takes the turn; the seat is not
-/// skipped. Seat 0 has wizards 0 and 1; wizard 1 stands on a plate that sets it Burning (10 at
-/// turn start, 10 HP). Seat 0's second turn rotates to wizard 1, which burns out, so wizard 0
+/// P3c (Neon's ruling): when the rotation's artificer on a multi-artificer seat is knocked out by its
+/// own turn-start status damage, the seat's next living artificer takes the turn; the seat is not
+/// skipped. Seat 0 has artificers 0 and 1; artificer 1 stands on a plate that sets it Burning (10 at
+/// turn start, 10 HP). Seat 0's second turn rotates to artificer 1, which burns out, so artificer 0
 /// is asked to act in that same turn.
 #[test]
-fn a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard() {
+fn a_turn_start_ko_hands_the_turn_to_the_seats_next_artificer() {
     const EMBERS: MatId = MatId(2); // Stone: sets Burning, deals no contact damage
     let mut t = (*tables()).clone();
     t.statuses = vec![sim::tables::StatusProps {
@@ -1304,9 +1306,9 @@ fn a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard() {
     });
     let mut lv = level(vec![(100, 286), (250, 286), (400, 286)]);
     set(&mut lv, 240, 287, 260, 287, EMBERS);
-    let seat = |team, wizards| SeatInit {
+    let seat = |team, artificers| SeatInit {
         team: TeamId(team),
-        wizards,
+        artificers,
         spellbook: book(),
         tombstone: TombstoneMask::SOLID,
     };
@@ -1322,9 +1324,9 @@ fn a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard() {
             s.turn().active_seat == Some(SeatId(seat)) && s.turn().phase == TurnPhase::Action
         }
     };
-    // Seat 0's first turn (wizard 0), then seat 1's, both timed out.
+    // Seat 0's first turn (artificer 0), then seat 1's, both timed out.
     run(&mut sim, 3000, |_| TickInput::default(), action(0));
-    assert_eq!(sim.turn().active_wizard, Some(WizardId(0)));
+    assert_eq!(sim.turn().active_artificer, Some(ArtificerId(0)));
     run(&mut sim, 3000, |_| TickInput::default(), action(1));
     // Up to the next turn handed over, whoever's it is.
     let mut ev = run(
@@ -1344,7 +1346,7 @@ fn a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard() {
         ev.iter().any(|e| matches!(
             e,
             SimEvent::Knockout {
-                wizard: WizardId(1),
+                artificer: ArtificerId(1),
                 ..
             }
         )),
@@ -1353,7 +1355,7 @@ fn a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard() {
     assert!(
         ev.contains(&SimEvent::TurnBegan {
             seat: SeatId(0),
-            wizard: WizardId(0),
+            artificer: ArtificerId(0),
         }),
         "{ev:?}"
     );
@@ -1362,20 +1364,20 @@ fn a_turn_start_ko_hands_the_turn_to_the_seats_next_wizard() {
         Some(SeatId(0)),
         "seat 0 is not skipped"
     );
-    assert_eq!(sim.turn().active_wizard, Some(WizardId(0)));
+    assert_eq!(sim.turn().active_artificer, Some(ArtificerId(0)));
     assert_eq!(sim.turn().phase, TurnPhase::Action);
     assert!(sim.needs() != Needs::Finished(Outcome::Win(TeamId(1))));
     // The turn counts once: seat 0, seat 1, seat 0 again.
     assert_eq!(sim.turn().turn, 2);
 }
 
-/// Q4-1: in non-Sandbox matches, wands with base `wand_cooldown(pts) >= 3` start on `cd 1` for
-/// both seats (ready on each wizard's second turn); all other wands start on `cd 0`. Sandbox
-/// starts every wand on `cd 0`.
+/// Q4-1: in non-Sandbox matches, spells with base `spell_cooldown(pts) >= 3` start on `cd 1` for
+/// both seats (ready on each artificer's second turn); all other spells start on `cd 0`. Sandbox
+/// starts every spell on `cd 0`.
 #[test]
-fn q4_1_heavy_wands_start_on_cd_1_in_matches_and_0_in_sandbox() {
+fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     let mut t = (*tables()).clone();
-    // Add a 9-pt delivery module (wand_cooldown(9) == 3).
+    // Add a 9-pt delivery module (spell_cooldown(9) == 3).
     let heavy_mod = t.modules.len() as u8;
     let mut m = t.modules[0].clone();
     m.id = "heavy_9pt".into();
@@ -1385,18 +1387,18 @@ fn q4_1_heavy_wands_start_on_cd_1_in_matches_and_0_in_sandbox() {
 
     let mut b = book();
     // Slot 0: 3-pt (0 CD), Slot 1: 1-pt (0 CD), Slot 2: 7-pt (2 CD), Slot 3: 9-pt (3 CD).
-    b.wands[3] = WandRef(vec![ModuleRef {
+    b.spells[3] = SpellRef(vec![ModuleRef {
         module: heavy_mod,
         material: None,
     }]);
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: b.clone(),
         tombstone: TombstoneMask::SOLID,
     };
 
-    // 1. Sandbox: every wand starts at cd 0.
+    // 1. Sandbox: every spell starts at cd 0.
     let sb_init = MatchInit {
         seed: SEED,
         config: MatchConfig {
@@ -1407,9 +1409,14 @@ fn q4_1_heavy_wands_start_on_cd_1_in_matches_and_0_in_sandbox() {
         seats: vec![seat(0)],
     };
     let sb = Sim::new(t.clone(), &sb_init).expect("sandbox init");
-    assert_eq!(sb.wizards()[0].cooldowns, [0, 0, 0, 0], "sandbox keeps 0");
+    assert_eq!(
+        sb.artificers()[0].cooldowns,
+        [0, 0, 0, 0, 0, 0, 0],
+        "sandbox keeps 0"
+    );
 
-    // 2. Duel: both seats start with cd 1 on slot 3 (3-CD wand) and 0 on slots 0..=2.
+    // 2. Duel: both seats start with cd 1 on slot 3 (3-CD spell) and slots 5..=6 (Ultimates),
+    // and 0 on slots 0..=2 and 4.
     let duel_init = MatchInit {
         seed: SEED,
         config: config(120, 600),
@@ -1417,8 +1424,16 @@ fn q4_1_heavy_wands_start_on_cd_1_in_matches_and_0_in_sandbox() {
         seats: vec![seat(0), seat(1)],
     };
     let mut sim = Sim::new(t, &duel_init).expect("duel init");
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 1], "seat 0 turn 1");
-    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 1], "seat 1 turn 1");
+    assert_eq!(
+        wiz(&sim, 0).cooldowns,
+        [0, 0, 0, 1, 0, 1, 1],
+        "seat 0 turn 1"
+    );
+    assert_eq!(
+        wiz(&sim, 1).cooldowns,
+        [0, 0, 0, 1, 0, 1, 1],
+        "seat 1 turn 1"
+    );
 
     // Round 1: seat 0 cannot cast slot 3 on turn 1; passing ticks it 1 -> 0.
     settle(&mut sim);
@@ -1430,14 +1445,18 @@ fn q4_1_heavy_wands_start_on_cd_1_in_matches_and_0_in_sandbox() {
     }));
     run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
 
-    // Seat 1's first turn: still cd 1 on slot 3; passing ticks it 1 -> 0.
+    // Seat 1's first turn: still cd 1 on slot 3 and Ultimates; passing ticks them 1 -> 0.
     run(
         &mut sim,
         2000,
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(1)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 1], "seat 1 still cd 1");
+    assert_eq!(
+        wiz(&sim, 1).cooldowns,
+        [0, 0, 0, 1, 0, 1, 1],
+        "seat 1 still cd 1"
+    );
     let ev = run(&mut sim, 1, |_| cast(3, 100, 0x6000), |_, _| true);
     assert!(ev.contains(&SimEvent::InputRejected {
         seat: SeatId(1),
@@ -1445,24 +1464,32 @@ fn q4_1_heavy_wands_start_on_cd_1_in_matches_and_0_in_sandbox() {
     }));
     run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
 
-    // Round 2: both seats now have slot 3 ready (cd 0).
+    // Round 2: both seats now have slot 3 and Ultimates ready (cd 0).
     run(
         &mut sim,
         2000,
         |_| TickInput::default(),
         |s, _| s.turn().active_seat == Some(SeatId(0)) && s.turn().phase == TurnPhase::Action,
     );
-    assert_eq!(wiz(&sim, 0).cooldowns, [0, 0, 0, 0], "seat 0 ready T2");
-    assert_eq!(wiz(&sim, 1).cooldowns, [0, 0, 0, 0], "seat 1 ready T2");
+    assert_eq!(
+        wiz(&sim, 0).cooldowns,
+        [0, 0, 0, 0, 0, 0, 0],
+        "seat 0 ready T2"
+    );
+    assert_eq!(
+        wiz(&sim, 1).cooldowns,
+        [0, 0, 0, 0, 0, 0, 0],
+        "seat 1 ready T2"
+    );
     let ev = run(&mut sim, 1, |_| cast(3, 100, 0x2000), |_, _| true);
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SimEvent::Cast { wand: 3, .. })),
-        "seat 0 casts heavy wand on its second turn: {ev:?}"
+            .any(|e| matches!(e, SimEvent::Cast { slot: 3, .. })),
+        "seat 0 casts heavy spell on its second turn: {ev:?}"
     );
 }
 
-/// Q4-6: a non-active wizard KO'd by world damage during `TurnIntro` or early `Action` ends the
+/// Q4-6: a non-active artificer KO'd by world damage during `TurnIntro` or early `Action` ends the
 /// decided match promptly so the survivor never plays a dead turn.
 #[test]
 fn q4_6_non_active_ko_in_intro_or_action_ends_decided_match_promptly() {
@@ -1476,14 +1503,14 @@ fn q4_6_non_active_ko_in_intro_or_action_ends_decided_match_promptly() {
     let t = Arc::new(t);
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: book(),
         tombstone: TombstoneMask::SOLID,
     };
 
-    // Case 1: non-active wizard 0 dies during Turn 2's TurnIntro (seat 1's turn).
-    // Wizard 0 spawns on LAVA (60 HP/s = 1 HP/tick) with 140 HP: Turn 1 has 60 intro + 1 action +
-    // 60 resolve = 121 ticks (19 HP left when Turn 2 TurnIntro begins), so wizard 0 hits 0 HP on
+    // Case 1: non-active artificer 0 dies during Turn 2's TurnIntro (seat 1's turn).
+    // Artificer 0 spawns on LAVA (60 HP/s = 1 HP/tick) with 140 HP: Turn 1 has 60 intro + 1 action +
+    // 60 resolve = 121 ticks (19 HP left when Turn 2 TurnIntro begins), so artificer 0 hits 0 HP on
     // tick 19 of Turn 2's TurnIntro — seat 1 must NEVER be asked for Action input.
     let mut lv1 = level(vec![(100, 286), (400, 286)]);
     set(&mut lv1, 90, 287, 110, 287, LAVA);
@@ -1518,8 +1545,8 @@ fn q4_6_non_active_ko_in_intro_or_action_ends_decided_match_promptly() {
     // Aborted Turn 2 rolled back so turn count matches the 1 TurnResolve hash.
     assert_eq!(sim1.turn().turn, 0);
 
-    // Case 2: non-active wizard 0 dies during early Action of Turn 2 (seat 1's turn).
-    // With 190 HP: 121 + 60 = 181 ticks of damage by Turn 2 Action start (9 HP left); wizard 0
+    // Case 2: non-active artificer 0 dies during early Action of Turn 2 (seat 1's turn).
+    // With 190 HP: 121 + 60 = 181 ticks of damage by Turn 2 Action start (9 HP left); artificer 0
     // hits 0 HP 9 ticks into seat 1's Action -> Action ends into TurnResolve immediately instead
     // of running the 600-tick Action timer.
     let mut lv2 = level(vec![(100, 286), (400, 286)]);
@@ -1552,11 +1579,11 @@ fn q4_6_non_active_ko_in_intro_or_action_ends_decided_match_promptly() {
     );
 }
 
-/// Q4-8: falling powder grains (e.g. Ember from burning wood) passing through a grounded wizard's
-/// hitbox must never trigger `unstick` to teleport the wizard upward; settled powder at the feet
+/// Q4-8: falling powder grains (e.g. Ember from burning wood) passing through a grounded artificer's
+/// hitbox must never trigger `unstick` to teleport the artificer upward; settled powder at the feet
 /// still lifts gently within `STEP_UP`.
 #[test]
-fn q4_8_falling_powder_does_not_levitate_grounded_wizard() {
+fn q4_8_falling_powder_does_not_levitate_grounded_artificer() {
     let mut t = (*tables()).clone();
     // Add a falling Powder material (like Ember) by cloning an existing row.
     let ember = MatId(t.materials.len() as u8);
@@ -1569,9 +1596,9 @@ fn q4_8_falling_powder_does_not_levitate_grounded_wizard() {
     t.materials.push(m);
     let t = Arc::new(t);
     let mut lv = level(vec![(100, 286)]);
-    // Wizard 0 stands on a small ledge at x=102..106, y=287 so column 96..101 is open air below.
+    // Artificer 0 stands on a small ledge at x=102..106, y=287 so column 96..101 is open air below.
     set(&mut lv, 90, 287, 101, 287, MatId::AIR);
-    // Drop a stream of falling Ember pixels down column 96 (left edge of wizard's hitbox) from
+    // Drop a stream of falling Ember pixels down column 96 (left edge of artificer's hitbox) from
     // above its head.
     for y in [260, 264, 268, 272, 276] {
         set(&mut lv, 96, y, 96, y, ember);
@@ -1585,7 +1612,7 @@ fn q4_8_falling_powder_does_not_levitate_grounded_wizard() {
         level: lv,
         seats: vec![SeatInit {
             team: TeamId(0),
-            wizards: 1,
+            artificers: 1,
             spellbook: book(),
             tombstone: TombstoneMask::SOLID,
         }],

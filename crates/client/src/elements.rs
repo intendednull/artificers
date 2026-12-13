@@ -1,7 +1,7 @@
 //! Element colour derivation and projectile silhouette classification (Neon V1 spec).
 //!
 //! Pure presentation logic: inspects compiled [`sim::Tables`] and a seat's [`sim::Spellbook`] to
-//! choose high-contrast occult-noir colours for wand tips, point lights, cast bursts, trails and
+//! choose high-contrast occult-noir colours for spell tips, point lights, cast bursts, trails and
 //! projectiles. Never feeds back into the sim.
 
 use bevy::prelude::Color;
@@ -13,7 +13,7 @@ use crate::palette::hex;
 /// High-contrast occult-noir colour triad for an element (Neon V1 palette).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ElementColors {
-    /// Wand tip, point light, cast spark burst and trail particle tint.
+    /// Spell tip, point light, cast spark burst and trail particle tint.
     pub tip: [u8; 3],
     /// Projectile ring / liquid body / fuse tint.
     pub ring: [u8; 3],
@@ -162,7 +162,7 @@ pub fn shape_for_module(tables: &Tables, module: u8) -> ProjectileShape {
     }
 }
 
-/// Splits a wand's slot list into cast stages separated by `Trigger` modules.
+/// Splits a spell's slot list into cast stages separated by `Trigger` modules.
 fn stages<'a>(tables: &Tables, slots: &'a [ModuleRef]) -> Vec<&'a [ModuleRef]> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -244,13 +244,16 @@ fn resolve_stage(tables: &Tables, stage: &[ModuleRef]) -> ElementColors {
     c_generic_bolt()
 }
 
-/// Resolves the wand's element colours following Neon's priority order:
+/// Resolves the spell's element colours following Neon's priority order:
 /// 1. Bound material on root Delivery or Modifier.
 /// 2. Explicit elemental Delivery/Modifier (`lightning_arc`, `cryo`, `lobbed_bomb`).
 /// 3. Inert/generic root (`canister`, plain `spark_bolt`) followed by a Trigger → first child stage.
 /// 4. Root delivery's generic fallback colour.
-pub fn wand_element(tables: &Tables, book: &Spellbook, wand: u8) -> ElementColors {
-    let slots = &book.wands[usize::from(wand % 4)].0;
+pub fn spell_element(tables: &Tables, book: &Spellbook, slot: u8) -> ElementColors {
+    let Some((spell, _)) = book.slot(slot) else {
+        return c_generic_bolt();
+    };
+    let slots = &spell.0;
     let st = stages(tables, slots);
     let Some(root) = st.first() else {
         return c_generic_bolt();
@@ -270,17 +273,17 @@ pub fn wand_element(tables: &Tables, book: &Spellbook, wand: u8) -> ElementColor
     resolve_stage(tables, root)
 }
 
-/// Resolves the element colours for a spawned projectile body of `module` from `book.wands[wand]`.
+/// Resolves the element colours for a spawned projectile body of `module` from `book.slot(slot)`.
 /// `occurrence` distinguishes repeated deliveries of the same module across trigger stages (e.g.
 /// *Volatile Gel* `[flask(Slime), on_impact, flask(ArcaneFlux)]`).
 pub fn body_element(
     tables: &Tables,
     book: &Spellbook,
-    wand: u8,
+    slot: u8,
     module: u8,
     occurrence: usize,
 ) -> ElementColors {
-    let slots = &book.wands[usize::from(wand % 4)].0;
+    let slots = book.slot(slot).map_or(&[][..], |(s, _)| &s.0[..]);
     let st = stages(tables, slots);
     let matching: Vec<(usize, &[ModuleRef])> = st
         .iter()
@@ -290,7 +293,7 @@ pub fn body_element(
         .collect();
     if let Some(&(stage_idx, stage)) = matching.get(occurrence).or_else(|| matching.last()) {
         if stage_idx == 0 {
-            // Root projectile uses the wand-level inheritance for inert carriers like `canister`
+            // Root projectile uses the spell-level inheritance for inert carriers like `canister`
             // or plain `spark_bolt` carrying a child trigger payload.
             if let Some(c) = stage_explicit_colors(tables, stage) {
                 return c;
@@ -307,7 +310,7 @@ pub fn body_element(
     if let Some(m) = tables.modules.get(usize::from(module)) {
         return module_fallback_colors(m);
     }
-    wand_element(tables, book, wand)
+    spell_element(tables, book, slot)
 }
 
 #[cfg(test)]
@@ -333,15 +336,15 @@ mod tests {
 
         // Ignis
         let ignis = by_name("Ignis");
-        assert_eq!(wand_element(&t, ignis, 0), c_fire(), "Ember Dart");
-        assert_eq!(wand_element(&t, ignis, 1), c_oil(), "Oil Pitcher");
+        assert_eq!(spell_element(&t, ignis, 0), c_fire(), "Ember Dart");
+        assert_eq!(spell_element(&t, ignis, 1), c_oil(), "Oil Pitcher");
         assert_eq!(
-            wand_element(&t, ignis, 2),
+            spell_element(&t, ignis, 2),
             c_gunpowder(),
             "Brimstone Mortar"
         );
         assert_eq!(
-            wand_element(&t, ignis, 3),
+            spell_element(&t, ignis, 3),
             c_gunpowder(),
             "Napalm Brush (Gunpowder brush, Q4-5)"
         );
@@ -358,10 +361,10 @@ mod tests {
 
         // Vial
         let vial = by_name("Vial");
-        assert_eq!(wand_element(&t, vial, 0), c_acid(), "Floor-Eater");
-        assert_eq!(wand_element(&t, vial, 1), c_toxic(), "Miasma Canister");
-        assert_eq!(wand_element(&t, vial, 2), c_slime(), "Volatile Gel");
-        assert_eq!(wand_element(&t, vial, 3), c_generic_bolt(), "Pilot Light");
+        assert_eq!(spell_element(&t, vial, 0), c_acid(), "Floor-Eater");
+        assert_eq!(spell_element(&t, vial, 1), c_toxic(), "Miasma Canister");
+        assert_eq!(spell_element(&t, vial, 2), c_slime(), "Volatile Gel");
+        assert_eq!(spell_element(&t, vial, 3), c_generic_bolt(), "Pilot Light");
 
         // Volatile Gel: stage 0 is Slime, triggered stage 1 is ArcaneFlux.
         let flask = mod_id(&t, "flask");
@@ -370,10 +373,10 @@ mod tests {
 
         // Volta
         let volta = by_name("Volta");
-        assert_eq!(wand_element(&t, volta, 0), c_ice(), "Frost Prism");
-        assert_eq!(wand_element(&t, volta, 1), c_water(), "Rainmaker");
-        assert_eq!(wand_element(&t, volta, 2), c_electric(), "Chain Bolt");
-        assert_eq!(wand_element(&t, volta, 3), c_water(), "Thunderhead");
+        assert_eq!(spell_element(&t, volta, 0), c_ice(), "Frost Prism");
+        assert_eq!(spell_element(&t, volta, 1), c_water(), "Rainmaker");
+        assert_eq!(spell_element(&t, volta, 2), c_electric(), "Chain Bolt");
+        assert_eq!(spell_element(&t, volta, 3), c_water(), "Thunderhead");
     }
 
     #[test]

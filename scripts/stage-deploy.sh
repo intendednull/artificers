@@ -40,7 +40,9 @@ fi
 
 # --- release web build + brotli ----------------------------------------------------------------
 if [[ -z ${STAGE_REUSE_WEB:-} || ! -f $web/index.html ]]; then
+  remap_flags="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=."
   CARGO_BUILD_JOBS=$jobs TRUNK_SKIP_VERSION_CHECK=true \
+    RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$remap_flags" \
     nice -n 10 trunk build --release --cargo-profile web --dist "$web"
 fi
 find "$web" -type f -name '*.br' -delete

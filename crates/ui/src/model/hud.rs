@@ -19,7 +19,7 @@ pub struct HudState {
     sandbox: bool,
     pub(super) facts: HudFacts,
     pub(super) net: Option<TransportState>,
-    pub selected_wand: u8,
+    pub selected_spell: u8,
     cheatsheet: bool,
     post: Option<PostMatchFacts>,
     pub(super) readout: Option<String>,
@@ -84,7 +84,7 @@ impl UiModel {
             level: sim::BlobHash::of(&blob),
             seats: vec![SeatStart {
                 team: TeamId(0),
-                wizards: 1,
+                artificers: 1,
                 spellbook: self.books[0].clone(),
                 tombstone: self.skin.tombstone_mask(),
                 skin: None,
@@ -123,12 +123,12 @@ impl UiModel {
             .unwrap_or_else(|| self.books[0].clone())
     }
 
-    /// Display name of wand `w` in the HUD seat's spellbook: its first delivery module (else its
+    /// Display name of spell `w` in the HUD seat's spellbook: its first delivery module (else its
     /// first module), prettified (`ember_dart` becomes "Ember Dart").
-    fn wand_name(&self, w: u8) -> Option<String> {
+    fn spell_name(&self, w: u8) -> Option<String> {
         let book = self.hud_book();
-        let wand = book.wands.get(usize::from(w))?;
-        if let Some(name) = self.cat.wand_name(wand) {
+        let (wand, _) = book.slot(w)?;
+        if let Some(name) = self.cat.spell_name(wand) {
             return Some(name.to_owned());
         }
         let mods = &self.cat.tables.modules;
@@ -179,7 +179,7 @@ impl UiModel {
                     .or_else(|| {
                         self.hud
                             .facts
-                            .wizards
+                            .artificers
                             .iter()
                             .find(|w| w.seat == Some(s))
                             .map(|w| w.name.as_str())
@@ -194,8 +194,8 @@ impl UiModel {
 
     fn active_hover(&self) -> u8 {
         let f = &self.hud.facts;
-        f.active_wizard
-            .and_then(|id| f.wizards.iter().find(|w| w.id == id))
+        f.active_artificer
+            .and_then(|id| f.artificers.iter().find(|w| w.id == id))
             .map_or(0, |w| w.hover)
     }
 
@@ -275,7 +275,7 @@ impl UiModel {
             .strip_prefix("btn.hud.wand.")
             .and_then(|i| i.parse::<u8>().ok())
         {
-            self.hud.selected_wand = i;
+            self.hud.selected_spell = i;
             self.hud.warn = None;
             return Vec::new();
         }
@@ -358,11 +358,11 @@ impl UiModel {
                 if !self.can_act() {
                     return Vec::new();
                 }
-                let w = self.hud.selected_wand.min(3);
+                let w = self.hud.selected_spell.min((sim::SLOTS - 1) as u8);
                 let cd = if self.hud.no_cooldowns {
                     0
                 } else {
-                    self.hud.facts.wand_cooldowns[usize::from(w)]
+                    self.hud.facts.spell_cooldowns[usize::from(w)]
                 };
                 if cd > 0 {
                     self.hud.warn = Some(format!(
@@ -377,7 +377,7 @@ impl UiModel {
                 self.hud.pass_confirm_ms = 0;
                 vec![UiEffect::MatchAct {
                     act: Act::Cast {
-                        wand: w,
+                        slot: w,
                         power: 100,
                     },
                     target: Some((x, y)),
@@ -476,20 +476,20 @@ impl UiModel {
             let cd = if h.no_cooldowns {
                 0
             } else {
-                f.wand_cooldowns[usize::from(w)]
+                f.spell_cooldowns[usize::from(w)]
             };
             v.fam(
                 ids::BTN_HUD_WAND,
                 usize::from(w),
                 UiNode::new(
                     Role::Button,
-                    match self.wand_name(w) {
+                    match self.spell_name(w) {
                         Some(n) => format!("[{}] {n}", w + 1),
                         None => format!("[{}] Wand {}", w + 1, w + 1),
                     },
                 )
                 .on(act && cd == 0)
-                .sel(h.selected_wand == w)
+                .sel(h.selected_spell == w)
                 .val(if cd > 0 {
                     format!("CD: {cd}")
                 } else {
@@ -566,7 +566,7 @@ impl UiModel {
                 );
                 v.put(
                     ids::HUD_SELECTED_WAND,
-                    UiNode::new(Role::Hud, "Selected Wand").val((h.selected_wand + 1).to_string()),
+                    UiNode::new(Role::Hud, "Selected Wand").val((h.selected_spell + 1).to_string()),
                 );
             }
             Some(TurnPhase::Retreat) => {
@@ -597,7 +597,7 @@ impl UiModel {
             n.error_text = Some(w.clone());
             v.put(ids::BADGE_HUD_CAST_WARN, n);
         }
-        for wz in &f.wizards {
+        for wz in &f.artificers {
             let i = usize::from(wz.id.0);
             let base_name = if !wz.name.is_empty() {
                 wz.name.as_str()
@@ -786,9 +786,9 @@ mod tests {
     use std::sync::Arc;
 
     use proto::{ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatKind};
-    use sim::{MatchConfig, SeatId, TeamId, TombstoneMask, TurnPhase, WizardId};
+    use sim::{ArtificerId, MatchConfig, SeatId, TeamId, TombstoneMask, TurnPhase};
 
-    use crate::{Catalog, HudFacts, HudWizard, UiAction, UiModel, ids};
+    use crate::{Catalog, HudArtificer, HudFacts, UiAction, UiModel, ids};
 
     fn two_player_lobby() -> LobbyState {
         LobbyState {
@@ -837,10 +837,10 @@ mod tests {
             phase: Some(TurnPhase::Action),
             round: 1,
             active_seat: Some(SeatId(1)),
-            active_wizard: Some(WizardId(1)),
-            wizards: vec![
-                HudWizard {
-                    id: WizardId(0),
+            active_artificer: Some(ArtificerId(1)),
+            artificers: vec![
+                HudArtificer {
+                    id: ArtificerId(0),
                     team: TeamId(0),
                     hp: 120,
                     hover: 100,
@@ -851,8 +851,8 @@ mod tests {
                     is_local: true,
                     is_active: false,
                 },
-                HudWizard {
-                    id: WizardId(1),
+                HudArtificer {
+                    id: ArtificerId(1),
                     team: TeamId(1),
                     hp: 95,
                     hover: 100,
@@ -891,9 +891,9 @@ mod tests {
             phase: Some(TurnPhase::Action),
             round: 1,
             active_seat: Some(SeatId(0)),
-            active_wizard: Some(WizardId(0)),
-            wizards: vec![HudWizard {
-                id: WizardId(0),
+            active_artificer: Some(ArtificerId(0)),
+            artificers: vec![HudArtificer {
+                id: ArtificerId(0),
                 team: TeamId(0),
                 hp: 120,
                 hover: 100,

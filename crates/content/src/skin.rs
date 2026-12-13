@@ -8,13 +8,13 @@
 //!   pixels per byte, high nibble first.
 //! - **Share code**: `base64url(deflate(canonical))`.
 //! - **PNG cartridge**: 32×32 8-bit indexed sheet, the 16-colour palette, index 0 transparent;
-//!   slots at hat (0,0) 16×10, tombstone (0,10) 12×14, robe (16,0) 12×12, wand (16,12) 10×4;
+//!   slots at hat (0,0) 16×10, tombstone (0,10) 12×14, robe (16,0) 12×12, spell (16,12) 10×4;
 //!   chunk `spSk` = JSON `{"format":1,"epitaph":"…"}`. Pixels outside the slots are ignored.
 //!
-//! **Composite** for the fill rule: on the 16×20 wizard canvas the hat sits at (0,0) and the
+//! **Composite** for the fill rule: on the 16×20 artificer canvas the hat sits at (0,0) and the
 //! robe at (2,8) (centred, its bottom on row 19), hat drawn over robe. The **core region** is
 //! the 8×12 block at x 4..12, y 6..18 (head and torso, around the 8×14 hitbox); at least 40 % of
-//! it (39 of 96 pixels) must be opaque. The wand is held and rotates, so it is not in the
+//! it (39 of 96 pixels) must be opaque. The spell is held and rotates, so it is not in the
 //! composite. Bounds are enforced by construction (fixed-size bitmaps).
 
 use serde::{Deserialize, Serialize};
@@ -36,18 +36,18 @@ pub const SKIN_BLOB_MAX: usize = 1024;
 pub enum Slot {
     Hat,
     Robe,
-    Wand,
+    Focus,
     Tombstone,
 }
 
 impl Slot {
-    pub const ALL: [Slot; 4] = [Slot::Hat, Slot::Robe, Slot::Wand, Slot::Tombstone];
+    pub const ALL: [Slot; 4] = [Slot::Hat, Slot::Robe, Slot::Focus, Slot::Tombstone];
 
     pub const fn size(self) -> (u8, u8) {
         match self {
             Slot::Hat => (16, 10),
             Slot::Robe => (12, 12),
-            Slot::Wand => (10, 4),
+            Slot::Focus => (10, 4),
             Slot::Tombstone => (TombstoneMask::W as u8, TombstoneMask::H as u8),
         }
     }
@@ -63,7 +63,7 @@ impl Slot {
             Slot::Hat => (0, 0),
             Slot::Tombstone => (0, 10),
             Slot::Robe => (16, 0),
-            Slot::Wand => (16, 12),
+            Slot::Focus => (16, 12),
         }
     }
 }
@@ -74,7 +74,7 @@ pub struct Skin {
     pub palette: [[u8; 3]; PALETTE_LEN],
     pub hat: Vec<u8>,
     pub robe: Vec<u8>,
-    pub wand: Vec<u8>,
+    pub focus: Vec<u8>,
     pub tombstone: Vec<u8>,
     pub epitaph: String,
 }
@@ -117,7 +117,7 @@ struct SkinWire {
     palette: [[u8; 3]; PALETTE_LEN],
     hat: Vec<u8>,
     robe: Vec<u8>,
-    wand: Vec<u8>,
+    focus: Vec<u8>,
     tombstone: Vec<u8>,
     epitaph: String,
 }
@@ -151,7 +151,7 @@ impl Skin {
             palette,
             hat: vec![0; Slot::Hat.pixels()],
             robe: vec![0; Slot::Robe.pixels()],
-            wand: vec![0; Slot::Wand.pixels()],
+            focus: vec![0; Slot::Focus.pixels()],
             tombstone: vec![0; Slot::Tombstone.pixels()],
             epitaph: String::new(),
         }
@@ -161,7 +161,7 @@ impl Skin {
         match s {
             Slot::Hat => &self.hat,
             Slot::Robe => &self.robe,
-            Slot::Wand => &self.wand,
+            Slot::Focus => &self.focus,
             Slot::Tombstone => &self.tombstone,
         }
     }
@@ -170,7 +170,7 @@ impl Skin {
         match s {
             Slot::Hat => &mut self.hat,
             Slot::Robe => &mut self.robe,
-            Slot::Wand => &mut self.wand,
+            Slot::Focus => &mut self.focus,
             Slot::Tombstone => &mut self.tombstone,
         }
     }
@@ -192,7 +192,7 @@ impl Skin {
             palette: self.palette,
             hat: pack(&self.hat),
             robe: pack(&self.robe),
-            wand: pack(&self.wand),
+            focus: pack(&self.focus),
             tombstone: pack(&self.tombstone),
             epitaph: self.epitaph.clone(),
         }))
@@ -214,7 +214,7 @@ impl Skin {
             palette: w.palette,
             hat: unpack(&w.hat, Slot::Hat.pixels()).ok_or(SkinCodecError::Malformed)?,
             robe: unpack(&w.robe, Slot::Robe.pixels()).ok_or(SkinCodecError::Malformed)?,
-            wand: unpack(&w.wand, Slot::Wand.pixels()).ok_or(SkinCodecError::Malformed)?,
+            focus: unpack(&w.focus, Slot::Focus.pixels()).ok_or(SkinCodecError::Malformed)?,
             tombstone: unpack(&w.tombstone, Slot::Tombstone.pixels())
                 .ok_or(SkinCodecError::Malformed)?,
             epitaph: w.epitaph,

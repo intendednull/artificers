@@ -1,11 +1,17 @@
-// Volta, the Stormcaller (CD §3.4). 23/28 pts. Medium.
+// Volta, the Stormcaller (CD §3.4, SB-0 5+2 padded with existing modules; SB-1 replaces with Neon's books).
+// Standard total: 24/28 pts.
 Spellbook(
   name: "Volta",
-  wands: [
-    Wand(name: "Frost Prism", slots: [Plain("cryo"), Plain("spark_bolt")]),                                            // 3 pt / 0 CD
-    Wand(name: "Rainmaker",   slots: [Plain("triple_cast"), Bound("flask", Water)]),                                   // 5 pt / 1 CD
-    Wand(name: "Chain Bolt",  slots: [Plain("knockback_surge"), Plain("lightning_arc")]),                              // 5 pt / 1 CD
-    Wand(name: "Thunderhead", slots: [Plain("spark_bolt"), Plain("airburst"), Bound("flask", Water), Plain("on_impact"), Plain("lightning_arc")]), // 10 pt / 3 CD
+  spells: [
+    Spell(name: "Frost Prism", slots: [Plain("cryo"), Plain("spark_bolt")]),                                            // 3 pt / 0 CD
+    Spell(name: "Rainmaker",   slots: [Plain("triple_cast"), Bound("flask", Water)]),                                   // 5 pt / 1 CD
+    Spell(name: "Chain Bolt",  slots: [Plain("knockback_surge"), Plain("lightning_arc")]),                              // 5 pt / 1 CD
+    Spell(name: "Thunderhead", slots: [Plain("spark_bolt"), Plain("airburst"), Bound("flask", Water), Plain("on_impact"), Plain("lightning_arc")]), // 10 pt / 3 CD
+    Spell(name: "Spark Lance", slots: [Plain("spark_bolt")]),                                                           // 1 pt / 0 CD (SB-0 pad)
+  ],
+  ultimates: [
+    Spell(name: "Storm Arc",   slots: [Plain("lightning_arc")]),                                                        // 3 pt / 3 CD (SB-0 pad)
+    Spell(name: "Gale Saw",    slots: [Plain("ricochet_saw")]),                                                         // 2 pt / 3 CD (SB-0 pad)
   ],
   swift: "blink_step",
 )

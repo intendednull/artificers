@@ -118,8 +118,8 @@ fn setup(
     core::with(|c| c.synced = false);
 }
 
-/// The match HUD's selected wand (`btn.hud.wand.N` with `selected`), if a match is shown.
-pub fn selected_wand() -> Option<u8> {
+/// The match HUD's selected spell (`btn.hud.wand.N` with `selected`), if a match is shown.
+pub fn selected_spell() -> Option<u8> {
     core::with(|c| {
         let snap = c.shell.snapshot();
         (0..4u8).find(|&i| {
@@ -274,10 +274,10 @@ fn sync(
             .and_then(|r| local_seat.and_then(|s| r.lobby.seats.get(usize::from(s.0))))
             .and_then(|s| s.spellbook.as_ref())
             .unwrap_or(&model.custom_books()[0]);
-        let wand_tips: [[u8; 3]; 4] = std::array::from_fn(|i| {
-            crate::elements::wand_element(&model.catalog().tables, hud_book, i as u8).tip
+        let spell_tips: [[u8; 3]; sim::SLOTS] = std::array::from_fn(|i| {
+            crate::elements::spell_element(&model.catalog().tables, hud_book, i as u8).tip
         });
-        let wand_colors: [Color; 4] = wand_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
+        let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let key = view::structure_key(
             &snap,
             behind,
@@ -288,7 +288,7 @@ fn sync(
             max_hp,
             my_turn,
             local_seat,
-            wand_tips,
+            spell_tips,
             viewport,
             c.safe_area,
             c.inspected_module.as_ref(),
@@ -329,7 +329,7 @@ fn sync(
             retreat_ticks,
             my_turn,
             local_seat,
-            wand_colors,
+            spell_colors,
             viewport,
             safe_area: c.safe_area,
             inspected_module: c.inspected_module.as_ref(),

@@ -1,14 +1,14 @@
 //! Heuristic bots (UA §3.4 `Easy Bot` / `Tactical Bot`). Each returns a [`TurnPlan`] at the start
 //! of its `Action` phase, which a [`crate::Controller`] then runs like any agent's plan, so bots use
 //! the one input path (tech §5.1). Deterministic given the match seed: all noise comes from
-//! `sim::rng::rng(seed, turn, wizard, ..)`.
+//! `sim::rng::rng(seed, turn, artificer, ..)`.
 //!
-//! - **Easy:** a random ready wand, the angle/power whose previewed impact (`Sim::preview_shot`)
+//! - **Easy:** a random ready spell, the angle/power whose previewed impact (`Sim::preview_shot`)
 //!   lands closest to the nearest enemy but not within 40 px of itself, then ±6° and ±12 % of
 //!   noise. Flees after casting.
-//! - **Tactical:** every ready wand × 46 angles × 6 powers through `Sim::preview_shot`,
-//!   scored by estimated hit and blast damage (the wand's largest blast, payloads included) to
-//!   enemies minus twice the damage to itself (and allies); each wand's best shot and the next
+//! - **Tactical:** every ready spell × 46 angles × 6 powers through `Sim::preview_shot`,
+//!   scored by estimated hit and blast damage (the spell's largest blast, payloads included) to
+//!   enemies minus twice the damage to itself (and allies); each spell's best shot and the next
 //!   best overall (six in all) are replayed on a cloned
 //!   sim through the end of the turn, as is a pass, and the best real outcome is cast unless
 //!   passing scores better (status damage, burning terrain and sudden death count for both).
@@ -18,7 +18,7 @@
 //!   enemy, hovering as needed) that end on safe footing with walking room, and casts from the
 //!   first whose best shot beats passing there.
 
-use sim::{Needs, PreviewHit, PreviewImpact, SeatId, Sim, TickInput, WizardId, WizardView};
+use sim::{ArtificerId, ArtificerView, Needs, PreviewHit, PreviewImpact, SeatId, Sim, TickInput};
 
 use crate::action::{Retreat, Step, TurnPlan, check_cast};
 use crate::aim::ShotParams;
@@ -67,7 +67,7 @@ pub struct Bot {
 /// One aim option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Candidate {
-    wand: u8,
+    slot: u8,
     /// Tenths of a degree.
     aim: i32,
     power: u8,
@@ -87,8 +87,8 @@ impl Bot {
         };
         let t = sim.turn();
         let Some(me) = t
-            .active_wizard
-            .and_then(|id| sim.wizards().into_iter().find(|w| w.id == id))
+            .active_artificer
+            .and_then(|id| sim.artificers().into_iter().find(|w| w.id == id))
         else {
             return pass;
         };
@@ -120,7 +120,7 @@ impl Bot {
         match chosen {
             Some(c) => TurnPlan {
                 steps: vec![Step::Cast {
-                    wand: c.wand,
+                    slot: c.slot,
                     aim: c.aim,
                     power: c.power,
                     retreat: Retreat::Flee,
@@ -133,7 +133,7 @@ impl Bot {
     }
 }
 
-fn rand(info: &MatchInfo, sim: &Sim, me: &WizardView, stream: u8) -> u32 {
+fn rand(info: &MatchInfo, sim: &Sim, me: &ArtificerView, stream: u8) -> u32 {
     sim::rng::rng(
         info.seed ^ 0xB07_B07,
         sim.turn().turn,
@@ -143,18 +143,18 @@ fn rand(info: &MatchInfo, sim: &Sim, me: &WizardView, stream: u8) -> u32 {
     )
 }
 
-fn enemies(sim: &Sim, me: &WizardView) -> Vec<WizardView> {
-    sim.wizards()
+fn enemies(sim: &Sim, me: &ArtificerView) -> Vec<ArtificerView> {
+    sim.artificers()
         .into_iter()
         .filter(|w| w.alive && w.hp > 0 && w.team != me.team)
         .collect()
 }
 
 /// Estimated HP loss of `w` from a shot ending at `end`.
-fn estimate(sim: &Sim, shot: &ShotParams, end: Option<PreviewImpact>, w: &WizardView) -> i32 {
+fn estimate(sim: &Sim, shot: &ShotParams, end: Option<PreviewImpact>, w: &ArtificerView) -> i32 {
     let mut dmg = 0;
     if let Some(PreviewImpact {
-        hit: PreviewHit::Wizard(id),
+        hit: PreviewHit::Artificer(id),
         ..
     }) = end
         && id == w.id
@@ -181,8 +181,8 @@ fn landing(end: Option<PreviewImpact>) -> Option<sim::Px> {
         .map(|i| i.at)
 }
 
-/// Every ready wand × a grid of angles and powers, scored by the heuristic.
-fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Vec<Candidate> {
+/// Every ready spell × a grid of angles and powers, scored by the heuristic.
+fn candidates(sim: &Sim, info: &MatchInfo, me: &ArtificerView, kind: BotKind) -> Vec<Candidate> {
     let foes = enemies(sim, me);
     let Some(target) = foes
         .iter()
@@ -197,7 +197,7 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Ve
         .seat
         .and_then(|s| info.book(s))
         .unwrap_or(&sim.tables().default_spellbook);
-    let all = sim.wizards();
+    let all = sim.artificers();
     let (angles, powers): (Vec<i32>, &[u8]) = match kind {
         // Toward the nearest enemy only.
         BotKind::Easy => (
@@ -213,18 +213,21 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Ve
         ),
     };
     let mut out = Vec::new();
-    for wand in 0..4u8 {
-        if check_cast(sim, info, me.id, wand).is_err() {
+    for slot in 0..sim::SLOTS as u8 {
+        if check_cast(sim, info, me.id, slot).is_err() {
             continue;
         }
-        let Some(shot) = ShotParams::of_wand(sim.tables(), &book.wands[usize::from(wand)].0) else {
+        let Some((spell, _)) = book.slot(slot) else {
+            continue;
+        };
+        let Some(shot) = ShotParams::of_spell(sim.tables(), &spell.0) else {
             continue;
         };
         for &aim in &angles {
             for &power in powers {
                 let aim_a = angle_from_decideg(aim);
                 if sim
-                    .preview_shot(me.id, wand, aim_a, power, HORIZON, &mut pv)
+                    .preview_shot(me.id, slot, aim_a, power, HORIZON, &mut pv)
                     .is_err()
                 {
                     continue;
@@ -275,7 +278,7 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Ve
                     }
                 };
                 out.push(Candidate {
-                    wand,
+                    slot,
                     aim,
                     power,
                     score,
@@ -283,30 +286,30 @@ fn candidates(sim: &Sim, info: &MatchInfo, me: &WizardView, kind: BotKind) -> Ve
             }
         }
     }
-    // Best first; ties by wand, angle, power for determinism.
+    // Best first; ties by spell, angle, power for determinism.
     out.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
-            .then(a.wand.cmp(&b.wand))
+            .then(a.slot.cmp(&b.slot))
             .then(a.aim.cmp(&b.aim))
             .then(a.power.cmp(&b.power))
     });
     out
 }
 
-fn easy(sim: &Sim, info: &MatchInfo, me: &WizardView, cands: &[Candidate]) -> Option<Candidate> {
-    let mut wands: Vec<u8> = cands
+fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) -> Option<Candidate> {
+    let mut slots: Vec<u8> = cands
         .iter()
         .filter(|c| c.score > i32::MIN / 4)
-        .map(|c| c.wand)
+        .map(|c| c.slot)
         .collect();
-    wands.sort_unstable();
-    wands.dedup();
-    if wands.is_empty() {
+    slots.sort_unstable();
+    slots.dedup();
+    if slots.is_empty() {
         return None;
     }
-    let wand = wands[(rand(info, sim, me, 1) as usize) % wands.len()];
-    let best = cands.iter().find(|c| c.wand == wand)?;
+    let slot = slots[(rand(info, sim, me, 1) as usize) % slots.len()];
+    let best = cands.iter().find(|c| c.slot == slot)?;
     let n_aim = (rand(info, sim, me, 2) % 121) as i32 - 60; // ±6.0°
     let n_pow = (rand(info, sim, me, 3) % 25) as i32 - 12; // ±12 %
     Some(Candidate {
@@ -322,13 +325,13 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &WizardView, cands: &[Candidate]) -> Op
 /// Also returns the enemy HP lost alone.
 fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> (i32, i32) {
     let mut s = sim.clone();
-    let before = s.wizards();
-    let me = s.turn().active_wizard;
+    let before = s.artificers();
+    let me = s.turn().active_artificer;
     let turn = s.turn().turn;
     let mut ctl = Controller::new(seat);
     let step = match c {
         Some(c) => Step::Cast {
-            wand: c.wand,
+            slot: c.slot,
             aim: c.aim,
             power: c.power,
             retreat: Retreat::Flee,
@@ -351,7 +354,7 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> (
         s.tick(input, &mut ev);
         ev.clear();
     }
-    let after = s.wizards();
+    let after = s.artificers();
     let my_team = before.iter().find(|w| Some(w.id) == me).map(|w| w.team);
     let mut score = 0;
     let mut dealt = 0;
@@ -382,7 +385,7 @@ fn reposition(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
-    me: &WizardView,
+    me: &ArtificerView,
     here: i32,
 ) -> Option<TurnPlan> {
     let foe = enemies(sim, me)
@@ -418,7 +421,7 @@ fn reposition(
         }
     }
     let cast = |c: &Candidate| Step::Cast {
-        wand: c.wand,
+        slot: c.slot,
         aim: c.aim,
         power: c.power,
         retreat: Retreat::Flee,
@@ -441,8 +444,8 @@ fn reposition(
         let Some(there) = r
             .sim
             .turn()
-            .active_wizard
-            .and_then(|id| r.sim.wizards().into_iter().find(|w| w.id == id))
+            .active_artificer
+            .and_then(|id| r.sim.artificers().into_iter().find(|w| w.id == id))
         else {
             continue;
         };
@@ -499,14 +502,17 @@ fn tactical(
     seat: SeatId,
     cands: &[Candidate],
 ) -> Option<(Candidate, i32)> {
-    // The best shot of every wand first (the heuristic cannot see trails, payloads or the
-    // material under the caster: an oiled wizard's fire wand must not crowd out its other
-    // wands), then the next best overall, up to six replays.
+    // The best shot of every spell first (the heuristic cannot see trails, payloads or the
+    // material under the caster: an oiled artificer's fire spell must not crowd out its other
+    // spells), then the next best overall, up to six replays.
     let mut shortlist: Vec<Candidate> = Vec::new();
-    for wand in 0..4u8 {
+    for slot in 0..sim::SLOTS as u8 {
+        if shortlist.len() >= 6 {
+            break;
+        }
         if let Some(c) = cands
             .iter()
-            .find(|c| c.wand == wand && c.score > i32::MIN / 4)
+            .find(|c| c.slot == slot && c.score > i32::MIN / 4)
         {
             shortlist.push(*c);
         }
@@ -517,7 +523,7 @@ fn tactical(
         }
         // Distinct enough from what is already on the list.
         if shortlist.iter().all(|s| {
-            s.wand != c.wand || (s.aim - c.aim).abs() > 60 || s.power.abs_diff(c.power) > 10
+            s.slot != c.slot || (s.aim - c.aim).abs() > 60 || s.power.abs_diff(c.power) > 10
         }) {
             shortlist.push(*c);
         }
@@ -539,10 +545,10 @@ fn tactical(
     }
 }
 
-/// The wizard a bot plays this turn, if it is the bot's turn.
-pub fn active_for(sim: &Sim, seat: SeatId) -> Option<WizardId> {
+/// The artificer a bot plays this turn, if it is the bot's turn.
+pub fn active_for(sim: &Sim, seat: SeatId) -> Option<ArtificerId> {
     let t = sim.turn();
     (t.active_seat == Some(seat))
-        .then_some(t.active_wizard)
+        .then_some(t.active_artificer)
         .flatten()
 }

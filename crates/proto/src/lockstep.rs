@@ -13,7 +13,7 @@
 //! - `SeatLeft(s)` and `Concede(s)` call [`LockstepSim::remove_seat`] (once per seat) and nothing
 //!   else (tech §4.3). The sim does the rest: if `s` was active in an interactive phase it stops
 //!   needing input and ends that phase itself on the next tick; if at most one team is left, an
-//!   `Action` phase ends that way whoever's turn it is; the wizards go at the next `TurnResolve`.
+//!   `Action` phase ends that way whoever's turn it is; the artificers go at the next `TurnResolve`.
 //!
 //! Read when the sim does *not* need input from `s`, `Forfeit(s)` is a no-op: that turn's last
 //! frames preceded it in log order. A `Ctl` logged while the sim free-runs a non-interactive

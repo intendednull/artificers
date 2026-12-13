@@ -21,7 +21,9 @@ use std::collections::VecDeque;
 
 use serde::Serialize;
 use sim::buttons::{HOVER, LEFT, RIGHT};
-use sim::{Act, DamageCause, SeatId, Sim, SimEvent, TickInput, TurnPhase, WizardId, WizardView};
+use sim::{
+    Act, ArtificerId, ArtificerView, DamageCause, SeatId, Sim, SimEvent, TickInput, TurnPhase,
+};
 
 use crate::action::{
     Retreat, Step, TurnPlan, check_cast, check_swift, reject_text, self_blast, swift_name,
@@ -31,20 +33,20 @@ use crate::{MatchInfo, angle_from_decideg};
 
 /// Drops a walking controller will take on purpose (falls over 70 px hurt, CD §1.2).
 pub const SAFE_DROP: i32 = 60;
-/// How far a walking wizard slides after letting go, rounded up (1 px/tick, friction 48).
+/// How far a walking artificer slides after letting go, rounded up (1 px/tick, friction 48).
 const GROUND_STOP_PX: i32 = 4;
 /// A movement step that makes no horizontal progress for this many ticks is blocked.
 const STALL_TICKS: u16 = 6;
 /// Retreat hover bursts last at most this long before falling back to walking.
 const RETREAT_HOVER_TICKS: u16 = 45;
 /// Walking and hovering retreat policies stop this far (px across) from where the retreat
-/// began (QA2 N1: a whole retreat window of walking carried wizards 180-230 px into edge
+/// began (QA2 N1: a whole retreat window of walking carried artificers 180-230 px into edge
 /// pockets).
 pub const RETREAT_MAX_PX: i32 = 72;
 /// Retreat hover bursts stop rising this far above the start: higher, nothing below is within
 /// a safe drop and the airborne rescue flies on looking for footing.
 const RETREAT_RISE_PX: i32 = 24;
-/// Before a cast (or the end of the plan), a wizard still sliding on the ground is let come to
+/// Before a cast (or the end of the plan), a artificer still sliding on the ground is let come to
 /// rest for at most this many ticks, so the cast leaves from where it stands (QA2 N3: a shot
 /// fired at walking speed hit its own caster, which the preview cannot show).
 const SETTLE_TICKS: u16 = 24;
@@ -70,7 +72,7 @@ pub struct StepReport {
     /// What happened, for steps that succeed too (a swift's utility and aim).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// The wizard's hitbox centre when the step ended.
+    /// The artificer's hitbox centre when the step ended.
     pub ended_at: [i32; 2],
     /// Displacement over the step, `[dx, dy]` (y down).
     pub moved: [i32; 2],
@@ -104,7 +106,7 @@ struct Progress {
     backoffs: u8,
     /// After a back-off: hover towards the target until past this column (the wedge).
     climb_past: Option<i32>,
-    /// Highest (smallest) top-left `y` since the wizard was last grounded or hovering, for
+    /// Highest (smallest) top-left `y` since the artificer was last grounded or hovering, for
     /// braking falls before `FALL_SAFE_PX` (QA3 R1).
     air_top: i32,
     /// `move_to` reached the target window while airborne and is descending gently to land.
@@ -154,12 +156,12 @@ pub struct Controller {
     step_start: Option<[i32; 2]>,
     /// The first movement step this turn that did not arrive: `(1-based step, reason)`.
     short: Option<(usize, String)>,
-    /// Ticks spent letting the wizard come to rest before the final step.
+    /// Ticks spent letting the artificer come to rest before the final step.
     settle: u16,
     /// The last input was a settling tick (for [`rehearse`]).
     settling: bool,
-    /// Active wizard driven on the last `input()` tick (for fall-damage observation).
-    active_wizard: Option<WizardId>,
+    /// Active artificer driven on the last `input()` tick (for fall-damage observation).
+    active_artificer: Option<ArtificerId>,
 }
 
 impl Controller {
@@ -181,13 +183,13 @@ impl Controller {
             short: None,
             settle: 0,
             settling: false,
-            active_wizard: None,
+            active_artificer: None,
         }
     }
 
-    fn me(sim: &Sim) -> Option<WizardView> {
-        let id = sim.turn().active_wizard?;
-        sim.wizards().into_iter().find(|w| w.id == id)
+    fn me(sim: &Sim) -> Option<ArtificerView> {
+        let id = sim.turn().active_artificer?;
+        sim.artificers().into_iter().find(|w| w.id == id)
     }
 
     fn sync_turn(&mut self, sim: &Sim) {
@@ -207,7 +209,7 @@ impl Controller {
             self.short = None;
             self.settle = 0;
             self.settling = false;
-            self.active_wizard = None;
+            self.active_artificer = None;
         }
     }
 
@@ -236,25 +238,25 @@ impl Controller {
         &self.reports
     }
 
-    /// The wizard being driven, if it is this seat's turn.
-    pub fn wizard(&self, sim: &Sim) -> Option<WizardId> {
+    /// The artificer being driven, if it is this seat's turn.
+    pub fn artificer(&self, sim: &Sim) -> Option<ArtificerId> {
         let t = sim.turn();
         (t.active_seat == Some(self.seat))
-            .then_some(t.active_wizard)
+            .then_some(t.active_artificer)
             .flatten()
     }
 
     /// Feeds back the events of the tick that consumed the last input.
     pub fn observe(&mut self, events: &[SimEvent]) {
-        if let (Some(p), Some(me)) = (&mut self.cur, self.active_wizard) {
+        if let (Some(p), Some(me)) = (&mut self.cur, self.active_artificer) {
             for ev in events {
                 if let SimEvent::Damage {
-                    wizard,
+                    artificer,
                     amount,
                     cause: DamageCause::Fall,
                     ..
                 } = *ev
-                    && wizard == me
+                    && artificer == me
                 {
                     p.fall_dmg = p.fall_dmg.saturating_add(amount);
                 }
@@ -277,7 +279,13 @@ impl Controller {
         }
     }
 
-    fn report(&mut self, step: &Step, ok: bool, reason: Option<String>, me: &WizardView) -> usize {
+    fn report(
+        &mut self,
+        step: &Step,
+        ok: bool,
+        reason: Option<String>,
+        me: &ArtificerView,
+    ) -> usize {
         let partial = reason.as_deref().is_some_and(|r| r.starts_with("partial"));
         self.push_report(step, ok, partial, reason, None, me)
     }
@@ -289,7 +297,7 @@ impl Controller {
         partial: bool,
         reason: Option<String>,
         note: Option<String>,
-        me: &WizardView,
+        me: &ArtificerView,
     ) -> usize {
         let start = self.step_start.take().unwrap_or([me.pos.x, me.pos.y]);
         let movement = matches!(
@@ -336,7 +344,7 @@ impl Controller {
                 note.push_str(" (blocked: did not move)");
             }
         }
-        self.active_wizard = Some(me.id);
+        self.active_artificer = Some(me.id);
         let idle = TickInput {
             aim: angle_from_decideg(self.aim),
             ..TickInput::default()
@@ -359,7 +367,7 @@ impl Controller {
         &mut self,
         sim: &Sim,
         info: &MatchInfo,
-        me: &WizardView,
+        me: &ArtificerView,
         ticks_left: Option<u32>,
     ) -> TickInput {
         if let Some(Step::Cast { aim, .. }) = self.steps.back() {
@@ -394,7 +402,7 @@ impl Controller {
             }
             match step {
                 Step::Cast {
-                    wand,
+                    slot,
                     aim: dd,
                     power,
                     retreat,
@@ -402,7 +410,7 @@ impl Controller {
                     allow_self_blast,
                 } => {
                     self.steps.pop_front();
-                    let Some(wizard) = sim.turn().active_wizard else {
+                    let Some(artificer) = sim.turn().active_artificer else {
                         break;
                     };
                     let guard = match &self.short {
@@ -412,14 +420,14 @@ impl Controller {
                             me.pos.x, me.pos.y
                         )),
                         _ if !allow_self_blast => {
-                            match self_blast(sim, info, wizard, wand, dd, power) {
+                            match self_blast(sim, info, artificer, slot, dd, power) {
                                 Some(why) => Err(why),
                                 None => Ok(()),
                             }
                         }
                         _ => Ok(()),
                     };
-                    match guard.and_then(|()| check_cast(sim, info, wizard, wand)) {
+                    match guard.and_then(|()| check_cast(sim, info, artificer, slot)) {
                         Ok(()) => {
                             // QA2 N8 & QA3 R3: snap a mid-air target to the footing below it, and
                             // a target buried inside solid terrain to the surface above it first.
@@ -486,7 +494,7 @@ impl Controller {
                             return TickInput {
                                 buttons: 0,
                                 aim: angle_from_decideg(dd),
-                                act: Some(Act::Cast { wand, power }),
+                                act: Some(Act::Cast { slot, power }),
                             };
                         }
                         Err(m) => {
@@ -507,10 +515,10 @@ impl Controller {
                 }
                 Step::Swift { aim: dd, power } => {
                     self.steps.pop_front();
-                    let Some(wizard) = sim.turn().active_wizard else {
+                    let Some(artificer) = sim.turn().active_artificer else {
                         break;
                     };
-                    match check_swift(sim, info, wizard) {
+                    match check_swift(sim, info, artificer) {
                         Ok(()) => {
                             let is_blink = me
                                 .seat
@@ -520,7 +528,7 @@ impl Controller {
                                 .is_some_and(|u| u.kind == sim::tables::UtilityKind::Blink);
                             let note = format!(
                                 "{} at {:.1}° power {power}%",
-                                swift_name(sim, info, wizard),
+                                swift_name(sim, info, artificer),
                                 f64::from(dd) / 10.0
                             );
                             let start = [me.pos.x, me.pos.y];
@@ -577,9 +585,9 @@ impl Controller {
         }
     }
 
-    /// Movement done and a cast (or the end of the plan) next: a wizard still sliding on the
+    /// Movement done and a cast (or the end of the plan) next: a artificer still sliding on the
     /// ground comes to rest first, for at most [`SETTLE_TICKS`].
-    fn settle_input(&mut self, me: &WizardView, aim: sim::Angle) -> Option<TickInput> {
+    fn settle_input(&mut self, me: &ArtificerView, aim: sim::Angle) -> Option<TickInput> {
         let moved = self.reports.iter().any(|r| r.moved != [0, 0]);
         if self.finished || !moved || !me.grounded || me.vx == 0 || self.settle >= SETTLE_TICKS {
             return None;
@@ -599,7 +607,7 @@ impl Controller {
     fn start_movement(
         &mut self,
         sim: &Sim,
-        me: &WizardView,
+        me: &ArtificerView,
         step: Step,
     ) -> Result<u8, (bool, Option<String>)> {
         if self.cur.is_none() {
@@ -614,7 +622,7 @@ impl Controller {
     fn movement(
         &mut self,
         sim: &Sim,
-        me: &WizardView,
+        me: &ArtificerView,
         step: Step,
     ) -> Result<u8, (bool, Option<String>)> {
         let mut p = self.cur.unwrap_or(Progress {
@@ -872,8 +880,8 @@ impl Controller {
 
 /// Horizontal buttons for moving in `dir` without ending up somewhere unsafe: checks the column
 /// past the airborne braking distance (air control is the only brake, 16 Fx/tick²) and brakes
-/// against momentum that would carry the wizard into the edge margin, a long drop or a hazard.
-fn guarded(sim: &Sim, me: &WizardView, dir: i32) -> u8 {
+/// against momentum that would carry the artificer into the edge margin, a long drop or a hazard.
+fn guarded(sim: &Sim, me: &ArtificerView, dir: i32) -> u8 {
     let (px, py) = top_left(me);
     let toward = me.vx * dir; // Fx/tick in the direction of travel
     let brake = if me.grounded {
@@ -897,7 +905,7 @@ fn guarded(sim: &Sim, me: &WizardView, dir: i32) -> u8 {
 }
 
 /// Brakes any airborne drift towards danger when no direction is wanted.
-fn coast(sim: &Sim, me: &WizardView) -> u8 {
+fn coast(sim: &Sim, me: &ArtificerView) -> u8 {
     match me.vx.signum() {
         0 => 0,
         d if guarded(sim, me, d) == dir_button(d) => 0,
@@ -926,7 +934,7 @@ const CROSS_REACH_NUM: i32 = 3;
 const CROSS_REACH_DEN: i32 = 5;
 
 /// The first column within `reach` px in `dir` (towards a target `limit` px away) with safe
-/// footing for a wizard whose top-left is `(px, py)`: a non-dangerous blocking cell between a
+/// footing for a artificer whose top-left is `(px, py)`: a non-dangerous blocking cell between a
 /// hitbox height above its feet and [`SAFE_DROP`] below. `None` when there is none.
 fn landing_ahead(sim: &Sim, px: i32, py: i32, dir: i32, reach: i32) -> Option<i32> {
     let feet = py + crate::world::H - 1;
@@ -949,7 +957,7 @@ fn landing_ahead(sim: &Sim, px: i32, py: i32, dir: i32, reach: i32) -> Option<i3
 
 /// Should an airborne controller pulse `HOVER` this tick to break a fall before `FALL_SAFE_PX`
 /// (70 px)? A single tick of hover resets the sim's `fall_top` and slows downward speed (QA3 R1).
-fn needs_fall_brake(me: &WizardView, air_top: i32) -> bool {
+fn needs_fall_brake(me: &ArtificerView, air_top: i32) -> bool {
     let (_, py) = top_left(me);
     !me.grounded && me.vy > 0 && (py - air_top >= 35 || me.vy >= 448)
 }
@@ -963,7 +971,7 @@ fn needs_fall_brake(me: &WizardView, air_top: i32) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn seek(
     sim: &Sim,
-    me: &WizardView,
+    me: &ArtificerView,
     x: i32,
     y: i32,
     stall: u16,
@@ -1045,7 +1053,7 @@ fn seek(
     Seek::Go(h | lift)
 }
 
-fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
+fn retreat_buttons(sim: &Sim, me: &ArtificerView, r: &mut RetreatRun) -> u8 {
     let (_, cur_py) = top_left(me);
     if me.grounded || me.hovering {
         r.air_top = cur_py;
@@ -1088,7 +1096,7 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
             return halt(dir);
         }
         // Grounded or mid-hop: never towards the edge margin, a long drop or a hazard, braking
-        // against momentum. (A hop over the map's border wall used to carry the wizard off the
+        // against momentum. (A hop over the map's border wall used to carry the artificer off the
         // grid: a ring-out.)
         let h = guarded(sim, me, dir);
         if h != dir_button(dir) {
@@ -1135,9 +1143,9 @@ fn retreat_buttons(sim: &Sim, me: &WizardView, r: &mut RetreatRun) -> u8 {
     }
 }
 
-/// Is there safe footing under an airborne wizard: a blocking, non-dangerous cell within
+/// Is there safe footing under an airborne artificer: a blocking, non-dangerous cell within
 /// [`SAFE_DROP`] px below its feet (and not the abyss)?
-pub fn footing_below(sim: &Sim, me: &WizardView) -> bool {
+pub fn footing_below(sim: &Sim, me: &ArtificerView) -> bool {
     let (px, py) = top_left(me);
     let feet = py + crate::world::H - 1;
     (px..px + crate::world::W).any(|x| {
@@ -1153,9 +1161,9 @@ pub fn footing_below(sim: &Sim, me: &WizardView) -> bool {
     })
 }
 
-/// Buttons that steer an airborne wizard over an unsafe drop towards the nearest footing
+/// Buttons that steer an airborne artificer over an unsafe drop towards the nearest footing
 /// (hovering while it has fuel), or `None` when it is grounded or has footing below.
-fn rescue(sim: &Sim, me: &WizardView) -> Option<u8> {
+fn rescue(sim: &Sim, me: &ArtificerView) -> Option<u8> {
     if me.grounded || footing_below(sim, me) {
         return None;
     }
@@ -1178,8 +1186,8 @@ fn rescue(sim: &Sim, me: &WizardView) -> Option<u8> {
     Some(dir_button(dir) | if me.hover > 0 { HOVER } else { 0 })
 }
 
-/// Away from where this wizard's shots are heading (20 ticks ahead), else away from facing.
-fn flee_dir(sim: &Sim, me: &WizardView) -> i32 {
+/// Away from where this artificer's shots are heading (20 ticks ahead), else away from facing.
+fn flee_dir(sim: &Sim, me: &ArtificerView) -> i32 {
     let ahead = sim
         .bodies()
         .into_iter()

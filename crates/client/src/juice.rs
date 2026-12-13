@@ -7,16 +7,16 @@
 //!   trails, hover motes (amber in Retreat), stain drips, footstep/landing dust, a KO poof in
 //!   the seat colour. Cell-sized sprites in the world target, so they are pixels too.
 //! - **Lights** for the post pass: explosion flashes (`explosion_frames` decay), projectiles,
-//!   the active wand tip, wizard eyes, glowing sparks. `reduced_flash` caps flash strength.
-//! - **Damage numbers:** Pixelify Sans with a 1 px ink outline over the wizard, coloured by
+//!   the active spell tip, artificer eyes, glowing sparks. `reduced_flash` caps flash strength.
+//! - **Damage numbers:** Pixelify Sans with a 1 px ink outline over the artificer, coloured by
 //!   kind (`Self` for the caster's own damage), rising and popping; hits within
-//!   `number_batch_ms` on one wizard sum into one number.
+//!   `number_batch_ms` on one artificer sum into one number.
 //! - **Callouts** (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `ALCHEMICAL MASTERPIECE!`,
 //!   `DOUBLE KO!`): Jacquard 12 banners, upper centre, once per turn each. Also sent as
 //!   [`Callout`] messages, so the HUD can own the toast instead (see the C3 handoff).
-//! - **Retreat countdown** (CD §5.2, diegetic): `Retreat 3` at the active wizard's feet
+//! - **Retreat countdown** (CD §5.2, diegetic): `Retreat 3` at the active artificer's feet
 //!   (above the head is where damage numbers rise).
-//! - **Aim arc:** `Sim::preview_shot` dots from the wand tip for the local active wizard.
+//! - **Aim arc:** `Sim::preview_shot` dots from the spell tip for the local active artificer.
 //! - **Shake:** trauma model, offset = trauma² × `shake_px`, kicked away from the blast,
 //!   pixel-aligned, screen camera only; scaled by the `shake` setting (0/50/100).
 //! - **Hitstop, render side only:** sets [`SimClock::hold`]; the views, cell uploads and juice
@@ -30,7 +30,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use bevy::text::FontSize;
 use content::present::{Juice as JuiceTuning, Lighting};
-use sim::{DamageKind, Px, ShotPreview, SimEvent, TurnPhase, WizardId, WizardView};
+use sim::{ArtificerId, ArtificerView, DamageKind, Px, ShotPreview, SimEvent, TurnPhase};
 
 use crate::camera::{CameraRig, SCREEN_LAYER, ScreenCamera};
 use crate::config::Config;
@@ -147,13 +147,13 @@ struct Ring {
     color: Color,
     alpha_from: f32,
     alpha_to: f32,
-    /// Optional wizard to stay centred on while expanding (local turn pulse).
-    follow: Option<WizardId>,
+    /// Optional artificer to stay centred on while expanding (local turn pulse).
+    follow: Option<ArtificerId>,
 }
 
-/// Persistent world-space `▼ YOU` marker above a living local wizard (U1 §2).
+/// Persistent world-space `▼ YOU` marker above a living local artificer (U1 §2).
 struct YouMarker {
-    wizard: WizardId,
+    artificer: ArtificerId,
     root: Entity,
     text_group: Entity,
     texts: [Entity; 5],
@@ -168,14 +168,14 @@ struct Floater {
     anchor: Option<Vec2>,
     age: f32,
     max: f32,
-    /// Damage number: (wizard, running total, seconds since the last hit merged in).
-    number: Option<(WizardId, u32, f32)>,
+    /// Damage number: (artificer, running total, seconds since the last hit merged in).
+    number: Option<(ArtificerId, u32, f32)>,
     pop: f32,
 }
 
 #[derive(Default)]
 struct TurnStats {
-    caster: Option<WizardId>,
+    caster: Option<ArtificerId>,
     kinds: u8,
     shocked: u64,
     damage: u32,
@@ -207,14 +207,14 @@ struct Juice {
     flashes: Vec<Flash>,
     floaters: Vec<Floater>,
     turn: TurnStats,
-    /// Last wand cast per wizard id (projectile colour).
-    wand_of: [u8; 64],
+    /// Last spell cast per artificer id (projectile colour).
+    spell_of: [u8; 64],
     /// Projectile positions last frame (trails).
     trail: Vec<(sim::BodyId, Vec2)>,
-    /// (wizard, grounded, pos) as of last frame, for FLOOR GONE!.
-    last: Vec<(WizardId, bool, Px)>,
-    /// Wizards under a blast that were standing: (wizard, seconds left to fall).
-    floor_watch: Vec<(WizardId, f32)>,
+    /// (artificer, grounded, pos) as of last frame, for FLOOR GONE!.
+    last: Vec<(ArtificerId, bool, Px)>,
+    /// Artificers under a blast that were standing: (artificer, seconds left to fall).
+    floor_watch: Vec<(ArtificerId, f32)>,
     retreat: Option<Floater>,
     blocks: [bool; 256],
     tones: Vec<[Color; 3]>,
@@ -228,7 +228,7 @@ struct Juice {
     font_ppc: f32,
     /// Procedural `7×5` pixel-art downward chevron (`▼`) with 1 px ink outline.
     you_chevron: Handle<Image>,
-    /// Live `▼ YOU` markers above living local wizard(s).
+    /// Live `▼ YOU` markers above living local artificer(s).
     you_markers: Vec<YouMarker>,
     /// Last seen `Actors::match_generation` (for tick-0 concentric ring pulse).
     last_match_gen: u64,
@@ -399,7 +399,7 @@ fn setup(
         flashes: Vec::new(),
         floaters: Vec::new(),
         turn: TurnStats::default(),
-        wand_of: [0; 64],
+        spell_of: [0; 64],
         trail: Vec::new(),
         last: Vec::new(),
         floor_watch: Vec::new(),
@@ -498,7 +498,7 @@ fn you_chevron_image() -> Image {
 
 fn spawn_you_marker(
     commands: &mut Commands,
-    wizard: WizardId,
+    artificer: ArtificerId,
     font: &Handle<Font>,
     chevron_img: &Handle<Image>,
     size: f32,
@@ -555,7 +555,7 @@ fn spawn_you_marker(
         ))
         .id();
     YouMarker {
-        wizard,
+        artificer,
         root,
         text_group,
         texts,
@@ -582,13 +582,13 @@ fn kind_bit(k: DamageKind) -> u8 {
     1 << (k as u8)
 }
 
-/// Wand-tip cell of a wizard: hand pivot 1.5 px above the hitbox centre, staff 10 px along `dir`
+/// Spell-tip cell of a artificer: hand pivot 1.5 px above the hitbox centre, staff 10 px along `dir`
 /// (world space, y up), as `sprites.rs` draws it.
-fn wand_tip(w: &WizardView, dir: Vec2) -> Vec2 {
+fn focus_tip(w: &ArtificerView, dir: Vec2) -> Vec2 {
     px(w.pos) + Vec2::new(0.0, -1.5) + Vec2::new(dir.x, -dir.y) * 10.0
 }
 
-fn facing_dir(w: &WizardView) -> Vec2 {
+fn facing_dir(w: &ArtificerView) -> Vec2 {
     if w.facing == sim::view::Facing::Left {
         Vec2::new(-0.7, 0.7)
     } else {
@@ -713,7 +713,7 @@ fn events(
         )
     };
     let j = &mut *juice;
-    let wiz = |id: WizardId| actors.wizards.iter().find(|w| w.id == id);
+    let wiz = |id: ArtificerId| actors.artificers.iter().find(|w| w.id == id);
     let (heavy_ms, ko_ms) = j.tune.hitstop_ms;
     let mut hold_ms: u8 = 0;
     let mut frame_damage: u32 = 0;
@@ -724,8 +724,8 @@ fn events(
             .copied()
             .unwrap_or(Color::WHITE)
     };
-    let mut pulsed: Vec<WizardId> = Vec::new();
-    // Tick-0 match start concentric ring pulse on the local wizard (even if opponent moves first).
+    let mut pulsed: Vec<ArtificerId> = Vec::new();
+    // Tick-0 match start concentric ring pulse on the local artificer (even if opponent moves first).
     if actors.match_generation == 0 {
         j.last_match_gen = 0;
     } else if actors.match_generation != j.last_match_gen {
@@ -734,7 +734,7 @@ fn events(
             && let Some(local_seat) = actors.local_seat
         {
             for w in actors
-                .wizards
+                .artificers
                 .iter()
                 .filter(|w| w.alive && w.seat == Some(local_seat))
             {
@@ -756,12 +756,12 @@ fn events(
     }
     for e in &clock.frame_events {
         match *e {
-            SimEvent::TurnBegan { seat, wizard } => {
+            SimEvent::TurnBegan { seat, artificer } => {
                 j.turn = TurnStats::default();
                 if fx.juice
                     && actors.local_seat == Some(seat)
-                    && !pulsed.contains(&wizard)
-                    && let Some(w) = wiz(wizard).filter(|w| w.alive)
+                    && !pulsed.contains(&artificer)
+                    && let Some(w) = wiz(artificer).filter(|w| w.alive)
                 {
                     let c = seat_color(usize::from(seat.0), &j.seat_colors);
                     j.rings.push(Ring {
@@ -778,14 +778,16 @@ fn events(
                     pulsed.push(w.id);
                 }
             }
-            SimEvent::Cast { wizard, wand, .. } => {
-                j.turn.caster = Some(wizard);
-                j.wand_of[usize::from(wizard.0 % 64)] = wand;
+            SimEvent::Cast {
+                artificer, slot, ..
+            } => {
+                j.turn.caster = Some(artificer);
+                j.spell_of[usize::from(artificer.0 % 64)] = slot;
                 if fx.juice
-                    && let Some(w) = wiz(wizard)
+                    && let Some(w) = wiz(artificer)
                 {
-                    let c = actors.wand_element(w, wand, &data.tables).tip_color();
-                    let tip = wand_tip(w, facing_dir(w));
+                    let c = actors.spell_element(w, slot, &data.tables).tip_color();
+                    let tip = focus_tip(w, facing_dir(w));
                     j.burst(
                         tip,
                         6,
@@ -885,7 +887,7 @@ fn events(
                 if bomb {
                     hold_ms = hold_ms.max(heavy_ms);
                 }
-                // FLOOR GONE!: a wizard standing within reach of the blast's lower half.
+                // FLOOR GONE!: a artificer standing within reach of the blast's lower half.
                 for &(id, grounded, p) in &j.last {
                     let d = px(p) + Vec2::new(0.0, 7.0) - at;
                     if grounded && d.length() <= r + 4.0 && d.y >= -r * 0.5 {
@@ -904,7 +906,7 @@ fn events(
                 }
             }
             SimEvent::Damage {
-                wizard,
+                artificer,
                 amount,
                 kind,
                 at,
@@ -913,17 +915,17 @@ fn events(
                 j.turn.kinds |= kind_bit(kind);
                 j.turn.damage += u32::from(amount);
                 frame_damage += u32::from(amount);
-                frame_hit |= 1u64 << (wizard.0 % 64);
-                let self_hit = j.turn.caster == Some(wizard);
-                let anchor = wiz(wizard).map_or(px(at), |w| px(w.pos));
+                frame_hit |= 1u64 << (artificer.0 % 64);
+                let self_hit = j.turn.caster == Some(artificer);
+                let anchor = wiz(artificer).map_or(px(at), |w| px(w.pos));
                 if fx.juice {
                     let batch = f32::from(j.tune.number_batch_ms) / 1000.0;
                     let merged = j.floaters.iter_mut().find(|f| {
                         f.number
-                            .is_some_and(|(id, _, since)| id == wizard && since < batch)
+                            .is_some_and(|(id, _, since)| id == artificer && since < batch)
                     });
                     if let Some(f) = merged {
-                        let (id, total, _) = f.number.unwrap_or((wizard, 0, 0.0));
+                        let (id, total, _) = f.number.unwrap_or((artificer, 0, 0.0));
                         let total = total + u32::from(amount);
                         f.number = Some((id, total, 0.0));
                         f.age = f.age.min(0.1);
@@ -949,7 +951,7 @@ fn events(
                             anchor: Some(anchor + Vec2::new(off, -12.0)),
                             age: 0.0,
                             max: f32::from(j.tune.number_ms) / 1000.0,
-                            number: Some((wizard, u32::from(amount), 0.0)),
+                            number: Some((artificer, u32::from(amount), 0.0)),
                             pop: 1.0,
                         });
                     }
@@ -959,7 +961,7 @@ fn events(
                         callout(&mut commands, j, &mut out, "Self-Own!", anchor, true);
                     }
                     if kind == DamageKind::Shock {
-                        j.turn.shocked |= 1u64 << (wizard.0 % 64);
+                        j.turn.shocked |= 1u64 << (artificer.0 % 64);
                         if j.turn.shocked.count_ones() >= 2 && shown & SHOWN_CONDUCTED == 0 {
                             j.turn.shown |= SHOWN_CONDUCTED;
                             callout(&mut commands, j, &mut out, "Conducted!", anchor, false);
@@ -978,11 +980,11 @@ fn events(
                     }
                 }
             }
-            SimEvent::Knockout { wizard, at } | SimEvent::RingOut { wizard, at } => {
-                let at = wiz(wizard).map_or(px(at), |w| px(w.pos));
+            SimEvent::Knockout { artificer, at } | SimEvent::RingOut { artificer, at } => {
+                let at = wiz(artificer).map_or(px(at), |w| px(w.pos));
                 j.turn.kos += 1;
                 if fx.juice {
-                    let seat = wiz(wizard)
+                    let seat = wiz(artificer)
                         .and_then(|w| w.seat)
                         .map_or(0, |s| usize::from(s.0));
                     let c = j
@@ -1047,7 +1049,7 @@ fn events(
             _ => {}
         }
     }
-    // Multi-kill-sized hit: 30+ damage across two or more wizards in one frame.
+    // Multi-kill-sized hit: 30+ damage across two or more artificers in one frame.
     if frame_damage >= 30 && frame_hit.count_ones() >= 2 {
         hold_ms = hold_ms.max(ko_ms);
     }
@@ -1055,7 +1057,7 @@ fn events(
         clock.hold = clock.hold.max(f32::from(hold_ms) / 1000.0);
     }
 
-    // FLOOR GONE!: a watched wizard is no longer standing.
+    // FLOOR GONE!: a watched artificer is no longer standing.
     let mut i = 0;
     while i < j.floor_watch.len() {
         let (id, left) = j.floor_watch[i];
@@ -1075,7 +1077,7 @@ fn events(
     j.last.clear();
     j.last.extend(
         actors
-            .wizards
+            .artificers
             .iter()
             .filter(|w| w.alive)
             .map(|w| (w.id, w.grounded, w.pos)),
@@ -1123,7 +1125,7 @@ fn emit(j: &mut Juice, actors: &Actors, tables: &sim::Tables, retreat: bool) {
         }
         j.trail.push((b.id, p));
     }
-    for wz in actors.wizards.iter().filter(|w| w.alive) {
+    for wz in actors.artificers.iter().filter(|w| w.alive) {
         let feet = px(wz.pos) + Vec2::new(0.0, 7.0);
         if wz.hovering && j.frame.is_multiple_of(5) {
             let c = color_of(if retreat { AMBER } else { MOTE });
@@ -1139,7 +1141,7 @@ fn emit(j: &mut Juice, actors: &Actors, tables: &sim::Tables, retreat: bool) {
                 30.0,
             );
         }
-        // A drip every 12–18 frames per stained wizard.
+        // A drip every 12–18 frames per stained artificer.
         let id = u32::from(wz.id.0);
         let period = 12 + (id * 7) % 7;
         if !(j.frame + id * 5).is_multiple_of(period) {
@@ -1247,7 +1249,7 @@ fn simulate(
             return false;
         }
         if let Some(wid) = r.follow
-            && let Some(w) = actors.wizards.iter().find(|w| w.id == wid && w.alive)
+            && let Some(w) = actors.artificers.iter().find(|w| w.id == wid && w.alive)
         {
             r.cell = px(w.pos);
         }
@@ -1362,7 +1364,7 @@ fn simulate(
         true
     });
 
-    // Retreat countdown at the active wizard's feet (CD §5.2).
+    // Retreat countdown at the active artificer's feet (CD §5.2).
     let countdown = actors
         .turn
         .filter(|t| fx.juice && t.phase == TurnPhase::Retreat)
@@ -1408,12 +1410,12 @@ fn simulate(
         }
     }
 
-    // Persistent world-space `▼ YOU` tag on every living local wizard (U1 §2).
+    // Persistent world-space `▼ YOU` tag on every living local artificer (U1 §2).
     // Spectators (`local_seat == None`) and the title attract scene show no marker.
-    let local_wizards: Vec<&WizardView> = if fx.juice {
+    let local_artificers: Vec<&ArtificerView> = if fx.juice {
         match actors.local_seat {
             Some(seat) => actors
-                .wizards
+                .artificers
                 .iter()
                 .filter(|w| w.alive && w.seat == Some(seat))
                 .collect(),
@@ -1423,7 +1425,7 @@ fn simulate(
         Vec::new()
     };
     j.you_markers.retain(|m| {
-        let keep = local_wizards.iter().any(|w| w.id == m.wizard);
+        let keep = local_artificers.iter().any(|w| w.id == m.artificer);
         if !keep {
             commands.entity(m.root).despawn();
         }
@@ -1431,8 +1433,8 @@ fn simulate(
     });
     let you_font_px = (6.0 * ppc).max(11.0);
     let you_outline = (0.5 * ppc).max(1.0);
-    for w in &local_wizards {
-        if !j.you_markers.iter().any(|m| m.wizard == w.id) {
+    for w in &local_artificers {
+        if !j.you_markers.iter().any(|m| m.artificer == w.id) {
             let seat = w.seat.map_or(0, |s| usize::from(s.0));
             let c = j
                 .seat_colors
@@ -1467,7 +1469,7 @@ fn simulate(
     };
     let chev_scale = ppc.round().max(1.0);
     for m in &j.you_markers {
-        let Some(w) = local_wizards.iter().find(|w| w.id == m.wizard) else {
+        let Some(w) = local_artificers.iter().find(|w| w.id == m.artificer) else {
             continue;
         };
         let seat = w.seat.map_or(0, |s| usize::from(s.0));
@@ -1513,7 +1515,7 @@ fn simulate(
     }
 
     // Touch pull-back slingshot HUD: 16 px ash deadzone ring + `Cancel` caption at anchor, and
-    // brass power readout (`68%`) 24 CSS px above the active wizard (mobile spec §3.3).
+    // brass power readout (`68%`) 24 CSS px above the active artificer (mobile spec §3.3).
     if fx.juice
         && let Some(sling) = pointer.slingshot
     {
@@ -1590,7 +1592,7 @@ fn simulate(
                 set_text(&mut texts, power, &format!("{pct}%"));
                 if let Ok((mut tf, mut vis)) = roots.get_mut(power.root) {
                     let wiz_scr = to_screen(px(w.pos));
-                    // Sit clearly above the wizard and `▼ YOU` marker (never under the finger).
+                    // Sit clearly above the artificer and `▼ YOU` marker (never under the finger).
                     let offset_y = (35.0 * ppc + 20.0).max(56.0);
                     let above = (wiz_scr.y + offset_y)
                         .clamp(-rig.view.y * 0.5 + 16.0, rig.view.y * 0.5 - 20.0);
@@ -1621,7 +1623,7 @@ fn simulate(
     }
 }
 
-/// Lights for the post pass: flashes, projectiles, the active wand tip, eyes, a few sparks.
+/// Lights for the post pass: flashes, projectiles, the active spell tip, eyes, a few sparks.
 fn push_lights(
     j: &mut Juice,
     actors: &Actors,
@@ -1663,12 +1665,12 @@ fn push_lights(
     let (tr, ts) = l.wand_tip;
     let (er, es) = l.eyes;
     let mut eyes = Vec::new();
-    for wz in actors.wizards.iter().filter(|w| w.alive) {
+    for wz in actors.artificers.iter().filter(|w| w.alive) {
         if active == Some(wz.id) {
             let charge = input.charge().unwrap_or(0.0);
-            let c = actors.wand_element(wz, input.wand, tables).tip_color();
+            let c = actors.spell_element(wz, input.wand, tables).tip_color();
             lights.0.push(Light {
-                cell: wand_tip(wz, input.aim_dir),
+                cell: focus_tip(wz, input.aim_dir),
                 color: linear(c) * ts * 1.6 * (1.0 + charge),
                 radius: f32::from(tr),
             });
@@ -1702,8 +1704,8 @@ fn push_lights(
     }
 }
 
-/// The diegetic aim arc (Neon C3 P1): `Sim::preview_shot` for the local active wizard's
-/// current wand, aim and charge, `arc_ms` of flight as 2×2 dots every `arc_every` ticks with
+/// The diegetic aim arc (Neon C3 P1): `Sim::preview_shot` for the local active artificer's
+/// current spell, aim and charge, `arc_ms` of flight as 2×2 dots every `arc_every` ticks with
 /// a 1 px ink outline.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn aim_arc(
@@ -1731,7 +1733,7 @@ fn aim_arc(
         && actors
             .turn
             .is_some_and(|t| t.phase == TurnPhase::Action && !t.cast_this_turn);
-    let mut arc = |sim: &sim::Sim, w: &sim::WizardView| {
+    let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView| {
         let power = input
             .charge()
             .map_or(100, |c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
@@ -1770,11 +1772,13 @@ fn aim_arc(
             .id();
         j.arc_pool.push(e);
     }
-    // During touch slingshot, tint the forward arc with `#FFF07A` / selected wand accent (§3.3).
+    // During touch slingshot, tint the forward arc with `#FFF07A` / selected spell accent (§3.3).
     let face = if pointer.slingshot.is_some_and(|s| !s.in_deadzone)
         && let Some(w) = actors.active()
     {
-        let tip = actors.wand_element(w, input.wand, &data.tables).tip_color();
+        let tip = actors
+            .spell_element(w, input.wand, &data.tables)
+            .tip_color();
         let hi = color_of("#FFF07A");
         tip.mix(&hi, 0.45)
     } else {
@@ -1886,7 +1890,7 @@ mod tests {
             flashes: Vec::new(),
             floaters: Vec::new(),
             turn: TurnStats::default(),
-            wand_of: [0; 64],
+            spell_of: [0; 64],
             trail: Vec::new(),
             last: Vec::new(),
             floor_watch: Vec::new(),

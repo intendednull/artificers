@@ -9,7 +9,7 @@
 //!   ancillary chunk `spLv`. Index 0 (Air) is transparent.
 //! - **Share code**: `base64url(LevelBlob)`.
 //!
-//! **Spawn geometry** (CD §4.2): a spawn `(x, y)` is the cell at the wizard's feet, bottom centre.
+//! **Spawn geometry** (CD §4.2): a spawn `(x, y)` is the cell at the artificer's feet, bottom centre.
 //! Its clearance box is columns `x-8..=x+7`, rows `y-21..=y` (16×22), all `Air`; its footing is
 //! row `y+1`, columns `x-4..=x+3` (8 px, the hitbox width), every cell `Solid` or `Powder` and
 //! not tagged `Hazard` or `Explosive` (so not Lava, Acid, Fire, Ember or Gunpowder).

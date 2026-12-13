@@ -14,8 +14,8 @@ use bevy::prelude::*;
 use content::present::Presentation;
 use content::schema::ContentSet;
 use sim::{
-    BodyView, Cell, DirtyRect, Level, MatId, MatchConfig, MatchInit, SeatId, SeatInit, Sim,
-    Spellbook, Tables, TeamId, TombstoneMask, TurnView, WizardView,
+    ArtificerView, BodyView, Cell, DirtyRect, Level, MatId, MatchConfig, MatchInit, SeatId,
+    SeatInit, Sim, Spellbook, Tables, TeamId, TombstoneMask, TurnView,
 };
 
 use crate::churn::{self, Churn};
@@ -103,7 +103,7 @@ impl Scene {
 pub enum WorldSource {
     Sim {
         sim: Box<Sim>,
-        /// Level spawn pedestals, for the stand-in wizards until A2 fills `Sim::wizards`.
+        /// Level spawn pedestals, for the stand-in artificers until A2 fills `Sim::artificers`.
         spawns: Vec<(u16, u16)>,
         /// Resolved seat spellbooks (for element colours).
         books: Vec<Spellbook>,
@@ -124,7 +124,7 @@ pub struct MatchView {
     pub size: (u16, u16),
     pub shadow: Vec<Cell>,
     pub dirty: Vec<DirtyRect>,
-    pub wizards: Vec<WizardView>,
+    pub artificers: Vec<ArtificerView>,
     pub bodies: Vec<BodyView>,
     pub turn: Option<TurnView>,
     pub books: Vec<Spellbook>,
@@ -159,7 +159,7 @@ impl MatchView {
     }
 
     pub fn refresh_actors(&mut self, sim: &Sim) {
-        self.wizards = sim.wizards();
+        self.artificers = sim.artificers();
         self.bodies = sim.bodies();
         self.turn = Some(sim.turn());
     }
@@ -252,10 +252,10 @@ impl WorldSource {
         }
     }
 
-    pub fn wizards(&self) -> Vec<WizardView> {
+    pub fn artificers(&self) -> Vec<ArtificerView> {
         match self {
-            WorldSource::Sim { sim, .. } => sim.wizards(),
-            WorldSource::Match(m) => m.wizards.clone(),
+            WorldSource::Sim { sim, .. } => sim.artificers(),
+            WorldSource::Match(m) => m.artificers.clone(),
             WorldSource::Synthetic { .. } => Vec::new(),
         }
     }
@@ -324,7 +324,7 @@ fn starter(i: usize, seed: u64, tables: &Tables) -> Result<MatchInit, String> {
 fn duel_on(level: Level, seed: u64, tables: &Tables) -> MatchInit {
     let seat = |team| SeatInit {
         team: TeamId(team),
-        wizards: 1,
+        artificers: 1,
         spellbook: tables.default_spellbook.clone(),
         tombstone: TombstoneMask::SOLID,
     };

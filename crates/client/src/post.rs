@@ -6,7 +6,7 @@
 //! 1. **Emissive** (`light.wesl`, quarter res, `bloom_downsample`): each texel averages the
 //!    emissive glow of its `ds × ds` cells straight from the cell texture + LUT (row 4 B
 //!    emissive %, row 6 glow colour; `BURNING`/`CHARGED` flags add fire/arc glow), flickers
-//!    `Flicker` materials, and adds the cosmetic point [`Lights`] (projectiles, wand tips,
+//!    `Flicker` materials, and adds the cosmetic point [`Lights`] (projectiles, spell tips,
 //!    explosion flashes, sparks) that juice queues each frame. It covers the world target plus
 //!    a [`MARGIN`] so lights just off-screen still spill in.
 //! 2. **Blur H**, 3. **Blur V** (`blur.wesl`): separable Gaussian, `bloom_radius` texels.
@@ -35,8 +35,8 @@ use content::present::{Lighting, RenderConsts};
 use content::schema::ContentSet;
 use sim::Phase;
 
-use crate::camera::{WorldBlit, WorldCamera};
-use crate::config::Config;
+use crate::camera::{WorldBlit, WorldBlitHalf, WorldCamera, half_rect};
+use crate::config::{Config, ShowStage};
 use crate::game::{Actors, GameSet};
 use crate::palette::hex_linear;
 use crate::scene::{GameData, WorldSource};
@@ -214,6 +214,8 @@ struct Post {
     skyline: Vec<u16>,
     /// Light buffer size in texels.
     lsize: UVec2,
+    /// Final blurred light buffer (`BLUR_V` target), for `?show=light`.
+    light_out: Handle<Image>,
     world_rt: Option<Handle<Image>>,
     /// The composited cell-res picture C2's blit shows, and its size.
     out: Handle<Image>,
@@ -414,6 +416,7 @@ fn setup(
     });
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    let light_out = c.clone();
     if fx.light {
         quad_camera(&mut commands, -6, EMIT_LAYER, a);
         quad_camera(&mut commands, -5, BLUR_H_LAYER, b);
@@ -452,6 +455,7 @@ fn setup(
         blocks: rain_blockers(&data.set),
         skyline: Vec::new(),
         lsize,
+        light_out,
         world_rt: None,
         out,
         out_size: UVec2::splat(2),
@@ -471,15 +475,15 @@ fn update(
     mut emits: ResMut<Assets<EmitMaterial>>,
     mut blurs: ResMut<Assets<BlurMaterial>>,
     mut posts: ResMut<Assets<PostMaterial>>,
+    mut color_mats: ResMut<Assets<ColorMaterial>>,
     world_cam: Query<(&Transform, &RenderTarget), With<WorldCamera>>,
-    mut blit: Query<&mut Sprite, With<WorldBlit>>,
+    mut blit_sprites: Query<(&mut Sprite, Option<&WorldBlitHalf>), With<WorldBlit>>,
+    blit_meshes: Query<&MeshMaterial2d<ColorMaterial>, With<WorldBlit>>,
     mut pass_cams: Query<(&PassCamera, &mut RenderTarget, &mut Camera), Without<WorldCamera>>,
 ) {
     let post = &mut *post;
     post.frame = post.frame.wrapping_add(1);
-    let (Ok((cam_tf, RenderTarget::Image(world_rt))), Ok(mut sprite)) =
-        (world_cam.single(), blit.single_mut())
-    else {
+    let Ok((cam_tf, RenderTarget::Image(world_rt))) = world_cam.single() else {
         lights.0.clear();
         return;
     };
@@ -488,7 +492,7 @@ fn update(
         return;
     };
     let (gw, gh) = actors.size;
-    // The composite output tracks the world target's size; the blit shows it.
+    // The composite output tracks the world target's size; the blit selects `?show=`.
     if size != post.out_size {
         post.out_size = size;
         post.out = cell_target(&mut images, size);
@@ -497,9 +501,6 @@ fn update(
                 *target = RenderTarget::Image(post.out.clone().into());
             }
         }
-    }
-    if sprite.image != post.out {
-        sprite.image = post.out.clone();
     }
     // Toggle the three offscreen light cameras at runtime (auto quality tier may switch `light=0`).
     for (pc, _, mut cam) in &mut pass_cams {
@@ -568,6 +569,9 @@ fn update(
             {
                 m.src = h.clone();
             }
+            if let Some(h) = &fresh[2] {
+                post.light_out = h.clone();
+            }
         }
 
         if let Some(mut m) = emits.get_mut(&post.emit) {
@@ -581,6 +585,31 @@ fn update(
         }
     }
     lights.0.clear();
+
+    let blit_img = match cfg.show {
+        ShowStage::Out => &post.out,
+        ShowStage::World => &world_rt.handle,
+        ShowStage::Light => &post.light_out,
+    };
+    let blit_size = images.get(blit_img).map(Image::size);
+    for (mut sprite, half) in &mut blit_sprites {
+        if sprite.image != *blit_img {
+            sprite.image = blit_img.clone();
+        }
+        if let (Some(half), Some(img_size)) = (half, blit_size) {
+            let r = half_rect(half.0, img_size);
+            if sprite.rect != Some(r) {
+                sprite.rect = Some(r);
+            }
+        }
+    }
+    for mat_h in &blit_meshes {
+        if let Some(mut mat) = color_mats.get_mut(&mat_h.0)
+            && mat.texture.as_ref() != Some(blit_img)
+        {
+            mat.texture = Some(blit_img.clone());
+        }
+    }
 
     if let Some(mut m) = posts.get_mut(&post.post) {
         if post.world_rt.as_ref() != Some(&world_rt.handle) {
