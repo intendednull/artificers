@@ -456,42 +456,84 @@ impl UiModel {
         }
         let c = &self.canvas;
         let tools = [
-            (ids::TOOL_CANVAS_PENCIL, CanvasTool::Pencil, "Pencil"),
-            (ids::TOOL_CANVAS_LINE, CanvasTool::Line, "Line"),
-            (ids::TOOL_CANVAS_FILL, CanvasTool::Fill, "Fill"),
-            (ids::TOOL_CANVAS_SPRAY, CanvasTool::Spray, "Spray"),
-            (ids::TOOL_CANVAS_ERASER, CanvasTool::Eraser, "Eraser"),
-            (ids::TOOL_CANVAS_SPAWN, CanvasTool::Spawn, "Spawn Pedestal"),
+            (
+                ids::TOOL_CANVAS_PENCIL,
+                CanvasTool::Pencil,
+                "Pencil",
+                "Freehand paint the selected material (B).",
+            ),
+            (
+                ids::TOOL_CANVAS_LINE,
+                CanvasTool::Line,
+                "Line",
+                "Draw straight terrain ledges and bridges (L).",
+            ),
+            (
+                ids::TOOL_CANVAS_FILL,
+                CanvasTool::Fill,
+                "Fill",
+                "Flood-fill a connected region with the selected material (G).",
+            ),
+            (
+                ids::TOOL_CANVAS_SPRAY,
+                CanvasTool::Spray,
+                "Spray",
+                "Scatter textured powder, foliage, or debris (S).",
+            ),
+            (
+                ids::TOOL_CANVAS_ERASER,
+                CanvasTool::Eraser,
+                "Eraser",
+                "Carve open Air through painted terrain (E).",
+            ),
+            (
+                ids::TOOL_CANVAS_SPAWN,
+                CanvasTool::Spawn,
+                "Spawn Pedestal",
+                "Place or remove Artificer spawn pedestals (V). Needs 2–6 on solid footing.",
+            ),
         ];
-        for (id, t, label) in tools {
-            v.put(id, UiNode::new(Role::Tool, label).sel(c.tool == t));
+        for (id, t, label, tip) in tools {
+            v.put(id, UiNode::new(Role::Tool, label).sel(c.tool == t).tip(tip));
         }
         v.put(
             ids::SLIDER_CANVAS_BRUSH_SIZE,
-            UiNode::new(Role::Slider, "Brush Size").val(c.brush.to_string()),
+            UiNode::new(Role::Slider, "Brush Size")
+                .val(c.brush.to_string())
+                .tip("Adjust stroke radius ([ / ] keys)."),
         );
         v.put(
             ids::TOGGLE_CANVAS_MIRROR_X,
-            UiNode::new(Role::Toggle, "Mirror X").sel(c.mirror),
+            UiNode::new(Role::Toggle, "Mirror X")
+                .sel(c.mirror)
+                .tip("Mirror strokes horizontally across the arena center (X)."),
         );
         let n = self.cat.material_count().min(28);
         for m in 1..n {
-            let name = self
-                .cat
-                .tables
-                .mat(sim::MatId(m))
-                .map_or(String::new(), |p| p.name.clone());
-            v.fam(
-                ids::PALETTE_CANVAS_MAT,
-                usize::from(m),
-                UiNode::new(Role::Swatch, name).sel(c.mat == m),
-            );
+            let props = self.cat.tables.mat(sim::MatId(m));
+            let name = props.map_or(String::new(), |p| p.name.clone());
+            let mut swatch = UiNode::new(Role::Swatch, name.clone()).sel(c.mat == m);
+            if let Some(p) = props {
+                swatch.tooltip = Some(material_tooltip(p));
+            }
+            v.fam(ids::PALETTE_CANVAS_MAT, usize::from(m), swatch);
         }
         for (i, name) in STAMPS.iter().enumerate() {
+            let title = crate::human_id(name);
+            let tip = match *name {
+                "gunpowder_keg" => "Stamp a wooden keg packed with explosive Gunpowder.",
+                "oil_lantern" => "Stamp a metal lantern filled with flammable Oil.",
+                "acid_vat" => "Stamp a metal vat brimming with corrosive Acid.",
+                "crystal_chandelier" => "Stamp a hanging fragile Ice/Crystal chandelier.",
+                "shroom_cluster" => "Stamp a cluster of sticky Slime/Shroom terrain.",
+                _ => "Stamp a prebuilt terrain hazard onto the arena.",
+            };
             v.named(
                 ids::STAMP_CANVAS_PREFAB,
                 name,
-                UiNode::new(Role::Tool, *name).sel(c.tool == CanvasTool::Stamp(i as u8)),
+                UiNode::new(Role::Tool, title)
+                    .sel(c.tool == CanvasTool::Stamp(i as u8))
+                    .tip(tip),
             );
         }
         v.put(
@@ -506,7 +548,8 @@ impl UiModel {
             ids::BTN_CANVAS_TEST_PHYSICS,
             UiNode::new(Role::Toggle, "Live Physics")
                 .sel(c.physics)
-                .val(if c.physics { "running" } else { "paused" }),
+                .val(if c.physics { "running" } else { "paused" })
+                .tip("Preview falling-sand physics and reactions live (Space)."),
         );
         v.put(
             ids::BTN_CANVAS_RESET_BLUEPRINT,
@@ -514,20 +557,14 @@ impl UiModel {
         );
         let doc = c.pre_test.as_ref().unwrap_or(&c.doc);
         let fails = doc.validate(&self.cat.hazards);
-        let status = if fails.is_empty() {
-            "pass".to_owned()
-        } else {
-            format!(
-                "fail: {}",
-                fails.iter().map(|f| f.rule).collect::<Vec<_>>().join(", ")
-            )
-        };
+        let status = validator_status(&fails);
         v.put(
             ids::BADGE_CANVAS_VALIDATOR,
             UiNode::new(Role::Badge, "Validator")
                 .sel(c.expanded)
                 .val(status)
-                .err((!fails.is_empty()).then(|| "map invalid".to_owned())),
+                .err((!fails.is_empty()).then(|| "map invalid".to_owned()))
+                .tip("Checks spawn count, headroom, safe footing, and 12–72% terrain density."),
         );
         self.canvas_errors(v);
         v.put(
@@ -562,6 +599,93 @@ impl UiModel {
     /// Cell material at a point of the blueprint, for suite assertions.
     pub fn level_cell(&self, x: u16, y: u16) -> u8 {
         self.canvas.doc.get(x, y)
+    }
+}
+
+/// Plain-English summary for `badge.canvas.validator` instead of raw rule slugs.
+fn validator_status(fails: &[docs::RuleFailure]) -> String {
+    if fails.is_empty() {
+        return "pass".to_owned();
+    }
+    let rules: Vec<&str> = fails.iter().map(|f| f.rule).collect();
+    if rules == ["spawns", "terrain_density"] {
+        return "Needs 2+ spawns & terrain".to_owned();
+    }
+    rules
+        .into_iter()
+        .map(|r| match r {
+            "spawns" => "Needs 2+ spawns",
+            "terrain_density" => "Needs 12–72% terrain",
+            "safe_footing" => "Place spawns on solid footing",
+            "spawn_clearance" => "Needs spawn headroom",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Builds a two-tier tooltip for a World Canvas material swatch.
+fn material_tooltip(p: &sim::tables::MatProps) -> crate::Tooltip {
+    use sim::Phase;
+    use sim::tables::MatTags;
+    let phase = match p.phase {
+        Phase::Solid => "Solid",
+        Phase::Powder => "Powder",
+        Phase::Liquid => "Liquid",
+        Phase::Gas => "Gas",
+        Phase::Energy => "Energy",
+    };
+    let pretty = crate::keywords::material_title(&p.name);
+    let title = if pretty.is_empty() {
+        p.name.clone()
+    } else {
+        pretty.to_owned()
+    };
+    let mut chips = vec![phase.to_owned()];
+    if p.hardness == 255 {
+        chips.push("Indestructible".to_owned());
+    } else if p.hardness >= 120 {
+        chips.push("Blast-resistant".to_owned());
+    }
+    if p.tags.contains(MatTags::EXPLOSIVE) {
+        chips.push("Explosive".to_owned());
+    }
+    if p.tags.contains(MatTags::FLAMMABLE) {
+        chips.push("Flammable".to_owned());
+    }
+    if p.tags.contains(MatTags::IGNITER) {
+        chips.push("Igniter".to_owned());
+    }
+    if p.tags.contains(MatTags::CONDUCTIVE) {
+        chips.push("Conductive".to_owned());
+    }
+    if p.tags.contains(MatTags::CORROSIVE) {
+        chips.push("Corrosive".to_owned());
+    }
+    if p.tags.contains(MatTags::SLIPPERY) {
+        chips.push("Slippery".to_owned());
+    }
+    if p.tags.contains(MatTags::BOUNCY) {
+        chips.push("Bouncy".to_owned());
+    }
+    if p.tags.contains(MatTags::HAZARD) {
+        chips.push("Hazard".to_owned());
+    }
+    let mut keywords = vec![phase.to_owned()];
+    match p.name.as_str() {
+        "Water" => keywords.push("Wet".to_owned()),
+        "Oil" => keywords.push("Oiled".to_owned()),
+        "Acid" => keywords.push("Acid".to_owned()),
+        "Fire" | "Lava" | "Ember" | "Brimstone" => keywords.push("Burning".to_owned()),
+        "Ice" | "Snow" => keywords.push("Frozen".to_owned()),
+        "Electricity" => keywords.push("Shocked".to_owned()),
+        _ => {}
+    }
+    crate::Tooltip {
+        title,
+        summary: crate::keywords::material_summary(&p.name).to_owned(),
+        chips,
+        keywords,
     }
 }
 

@@ -114,7 +114,7 @@
     {"do": "key", "key": "KeyQ"},
     {"expect": {"node": "tab.craft.utility", "selected": true}},
     {"do": "click", "id": "btn.craft.util.blink_step"},
-    {"expect": {"node": "tab.craft.utility", "value": "blink_step"}},
+    {"expect": {"node": "tab.craft.utility", "value": "Blink Step"}},
 
     {"note": "Testbox."},
     {"expect": {"node": "canvas.craft.testbox", "enabled": true}},
