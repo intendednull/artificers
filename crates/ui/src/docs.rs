@@ -371,12 +371,19 @@ pub const SCALE_OPTIONS: &[&str] = &["Integer Crisp", "Smooth Fit"];
 pub const COLORBLIND_OPTIONS: &[&str] = &["Default", "Deuteranopia", "Protanopia", "Tritanopia"];
 pub const SHAKE_STEPS: &[u8] = &[0, 50, 100];
 
+/// Device-local `localStorage` key for persisted audio mixer preferences (never synced in profiles).
+pub const AUDIO_STORAGE_KEY: &str = "runebreak.audio.v1";
+/// Maximum accepted payload size for `runebreak.audio.v1`.
+pub const MAX_AUDIO_STORAGE_BYTES: usize = 2048;
+
 /// Persisted settings (`modal.settings`). Volumes `0..=100`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub master: u8,
+    pub music: u8,
     pub sfx: u8,
     pub ambience: u8,
+    pub ui: u8,
     pub muted: bool,
     pub bloom: bool,
     pub rain: bool,
@@ -394,8 +401,10 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             master: 80,
+            music: 80,
             sfx: 80,
             ambience: 60,
+            ui: 80,
             muted: false,
             bloom: true,
             rain: true,
@@ -417,14 +426,201 @@ impl Settings {
     pub fn from_bytes(b: &[u8]) -> Option<Settings> {
         let s: Settings = proto::decode(b).ok()?;
         let ok = s.master <= 100
+            && s.music <= 100
             && s.sfx <= 100
             && s.ambience <= 100
+            && s.ui <= 100
             && usize::from(s.shake) < SHAKE_STEPS.len()
             && usize::from(s.scale) < SCALE_OPTIONS.len()
             && usize::from(s.colorblind) < COLORBLIND_OPTIONS.len()
             && (1..=2).contains(&s.outline);
         ok.then_some(s)
     }
+
+    /// Serializes the device-local audio settings to `runebreak.audio.v1` JSON without requiring
+    /// `serde_json` in `crates/ui`.
+    pub fn audio_to_json(&self) -> String {
+        format!(
+            "{{\"version\":1,\"master\":{},\"music\":{},\"ambience\":{},\"sfx\":{},\"ui\":{},\"muted\":{}}}",
+            self.master.min(100),
+            self.music.min(100),
+            self.ambience.min(100),
+            self.sfx.min(100),
+            self.ui.min(100),
+            self.muted,
+        )
+    }
+
+    /// Tolerantly applies a `runebreak.audio.v1` JSON object onto this `Settings` struct.
+    /// Clamps out-of-range volumes to `0..=100`, fills missing fields from [`Settings::default`],
+    /// and ignores corrupt or oversized payloads cleanly.
+    pub fn apply_audio_json(&mut self, raw: &str) -> bool {
+        if raw.len() > MAX_AUDIO_STORAGE_BYTES {
+            return false;
+        }
+        let Some(parsed) = parse_audio_prefs_json(raw) else {
+            return false;
+        };
+        self.master = parsed.master.min(100);
+        self.music = parsed.music.min(100);
+        self.ambience = parsed.ambience.min(100);
+        self.sfx = parsed.sfx.min(100);
+        self.ui = parsed.ui.min(100);
+        self.muted = parsed.muted;
+        true
+    }
+}
+
+struct ParsedAudioPrefs {
+    master: u8,
+    music: u8,
+    ambience: u8,
+    sfx: u8,
+    ui: u8,
+    muted: bool,
+}
+
+/// Minimal tolerant flat-object JSON parser for `runebreak.audio.v1` (avoids `serde_json` dep in `ui`).
+fn parse_audio_prefs_json(raw: &str) -> Option<ParsedAudioPrefs> {
+    struct Json<'a>(&'a [u8]);
+    impl<'a> Json<'a> {
+        fn ws(&mut self) {
+            while let Some(&b) = self.0.first() {
+                if b.is_ascii_whitespace() {
+                    self.0 = &self.0[1..];
+                } else {
+                    break;
+                }
+            }
+        }
+        fn eat(&mut self, ch: u8) -> bool {
+            self.ws();
+            if self.0.first() == Some(&ch) {
+                self.0 = &self.0[1..];
+                true
+            } else {
+                false
+            }
+        }
+        fn str_tok(&mut self) -> Option<&'a str> {
+            if !self.eat(b'"') {
+                return None;
+            }
+            let start = self.0;
+            let mut i = 0;
+            while i < start.len() {
+                match start[i] {
+                    b'"' => {
+                        let s = core::str::from_utf8(&start[..i]).ok()?;
+                        self.0 = &start[i + 1..];
+                        return Some(s);
+                    }
+                    b'\\' => i += 2,
+                    _ => i += 1,
+                }
+            }
+            None
+        }
+        fn u32_tok(&mut self) -> Option<u32> {
+            self.ws();
+            let mut n = 0usize;
+            while n < self.0.len() && self.0[n].is_ascii_digit() {
+                n += 1;
+            }
+            if n == 0 {
+                return None;
+            }
+            let val = core::str::from_utf8(&self.0[..n])
+                .ok()?
+                .parse::<u32>()
+                .ok()?;
+            self.0 = &self.0[n..];
+            Some(val)
+        }
+        fn bool_tok(&mut self) -> Option<bool> {
+            self.ws();
+            if self.0.starts_with(b"true") {
+                self.0 = &self.0[4..];
+                Some(true)
+            } else if self.0.starts_with(b"false") {
+                self.0 = &self.0[5..];
+                Some(false)
+            } else {
+                None
+            }
+        }
+        fn skip_value(&mut self) -> Option<()> {
+            self.ws();
+            match *self.0.first()? {
+                b'"' => {
+                    self.str_tok()?;
+                    Some(())
+                }
+                b't' | b'f' => {
+                    self.bool_tok()?;
+                    Some(())
+                }
+                b'n' if self.0.starts_with(b"null") => {
+                    self.0 = &self.0[4..];
+                    Some(())
+                }
+                b'-' | b'0'..=b'9' => {
+                    if self.0.first() == Some(&b'-') {
+                        self.0 = &self.0[1..];
+                    }
+                    while let Some(&b) = self.0.first() {
+                        if b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-') {
+                            self.0 = &self.0[1..];
+                        } else {
+                            break;
+                        }
+                    }
+                    Some(())
+                }
+                _ => None,
+            }
+        }
+    }
+
+    let d = Settings::default();
+    let mut out = ParsedAudioPrefs {
+        master: d.master,
+        music: d.music,
+        ambience: d.ambience,
+        sfx: d.sfx,
+        ui: d.ui,
+        muted: d.muted,
+    };
+    let mut j = Json(raw.as_bytes());
+    if !j.eat(b'{') {
+        return None;
+    }
+    if !j.eat(b'}') {
+        loop {
+            let key = j.str_tok()?;
+            if !j.eat(b':') {
+                return None;
+            }
+            match key {
+                "master" => out.master = j.u32_tok()?.min(100) as u8,
+                "music" => out.music = j.u32_tok()?.min(100) as u8,
+                "ambience" => out.ambience = j.u32_tok()?.min(100) as u8,
+                "sfx" => out.sfx = j.u32_tok()?.min(100) as u8,
+                "ui" => out.ui = j.u32_tok()?.min(100) as u8,
+                "muted" => out.muted = j.bool_tok()?,
+                _ => j.skip_value()?,
+            }
+            if j.eat(b',') {
+                continue;
+            }
+            if j.eat(b'}') {
+                break;
+            }
+            return None;
+        }
+    }
+    j.ws();
+    j.0.is_empty().then_some(out)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -561,5 +757,45 @@ mod tests {
             assert!(s.is_valid());
             assert_eq!(SkinDoc::from_bytes(&s.to_bytes()), Some(s));
         }
+    }
+
+    #[test]
+    fn audio_prefs_json_round_trips_and_loads_tolerantly() {
+        assert_eq!(AUDIO_STORAGE_KEY, "runebreak.audio.v1");
+        let s = Settings {
+            master: 50,
+            music: 60,
+            ambience: 0,
+            sfx: 70,
+            ui: 40,
+            muted: true,
+            ..Settings::default()
+        };
+        let raw = s.audio_to_json();
+        let mut loaded = Settings::default();
+        assert!(loaded.apply_audio_json(&raw));
+        assert_eq!(
+            (
+                loaded.master,
+                loaded.music,
+                loaded.ambience,
+                loaded.sfx,
+                loaded.ui,
+                loaded.muted
+            ),
+            (50, 60, 0, 70, 40, true)
+        );
+        // Partial + out-of-range JSON clamps cleanly and fills missing fields from defaults.
+        let mut partial = Settings::default();
+        assert!(partial.apply_audio_json(r#"{"music":150,"ambience":0}"#));
+        assert_eq!(partial.music, 100);
+        assert_eq!(partial.ambience, 0);
+        assert_eq!(partial.master, Settings::default().master);
+        assert_eq!(partial.ui, Settings::default().ui);
+        // Corrupt or oversized JSON is safely ignored.
+        let before = partial.clone();
+        assert!(!partial.apply_audio_json("not json"));
+        assert!(!partial.apply_audio_json(&" ".repeat(MAX_AUDIO_STORAGE_BYTES + 1)));
+        assert_eq!(partial, before);
     }
 }

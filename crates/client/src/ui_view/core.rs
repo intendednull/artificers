@@ -52,6 +52,9 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         if let Some(raw) = crate::shell::load_keybinds_json() {
             s.model.load_keybinds_json(&raw);
         }
+        if let Some(raw) = crate::shell::load_audio_json() {
+            s.model.load_audio_json(&raw);
+        }
     }
     s
 }
@@ -251,6 +254,13 @@ impl Core {
                     {
                         if let Ok(raw) = std::str::from_utf8(bytes) {
                             crate::shell::save_keybinds_json(raw);
+                        }
+                    }
+                    ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes })
+                        if self.mode == Mode::Real && key == ui::model::keys::AUDIO =>
+                    {
+                        if let Ok(raw) = std::str::from_utf8(bytes) {
+                            crate::shell::save_audio_json(raw);
                         }
                     }
                     _ => {}

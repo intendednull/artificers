@@ -228,6 +228,44 @@ pub fn save_keybinds_json(raw: &str) {
     }
 }
 
+/// Device-local `localStorage` key for persisted audio mixer preferences (`runebreak.audio.v1`).
+/// Never synced in profiles or wire protocol.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub const AUDIO_STORAGE_KEY: &str = ui::docs::AUDIO_STORAGE_KEY;
+
+/// Loads device-local audio settings JSON from `localStorage` (`runebreak.audio.v1`).
+/// Enforces the 2 KiB cap and never fails.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn load_audio_json() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let storage = web_sys::window()?.local_storage().ok()??;
+        let raw = storage.get_item(AUDIO_STORAGE_KEY).ok()??;
+        (raw.len() <= ui::docs::MAX_AUDIO_STORAGE_BYTES).then_some(raw)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+/// Saves device-local audio settings JSON to `localStorage` (`runebreak.audio.v1`, <= 2 KiB).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn save_audio_json(raw: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if raw.len() <= ui::docs::MAX_AUDIO_STORAGE_BYTES
+            && let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+        {
+            let _ = storage.set_item(AUDIO_STORAGE_KEY, raw);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = raw;
+    }
+}
+
 /// Invokes Web Share (`navigator.share`) for a relay room link, falling back to writing the full
 /// `{origin}/?room={code}` URL to the browser clipboard.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -660,6 +698,7 @@ mod tests {
     #[test]
     fn keybinds_storage_key_matches_spec() {
         assert_eq!(KEYS_STORAGE_KEY, "runebreak.keys.v1");
+        assert_eq!(AUDIO_STORAGE_KEY, "runebreak.audio.v1");
         let mut binds = ui::KeyBinds::defaults();
         binds
             .rebind(ui::KeyAction::Swift, 0, "key:KeyV".into())
