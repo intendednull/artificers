@@ -594,6 +594,16 @@ impl Sim {
     /// in `Action`, the active artificer has at least one spell with cooldown 0 unless a status
     /// forbids casting. Returns the first violation.
     pub fn check_actors(&self) -> Result<(), &'static str> {
+        self.check_actors_inner(true)
+    }
+
+    /// Actor invariant check used by [`Sim::restore`]: enforces INV-5, INV-8, and Turn-Based
+    /// INV-12 without rejecting a saturating `stuck > 30` counter (R2).
+    pub(super) fn check_actors_for_restore(&self) -> Result<(), &'static str> {
+        self.check_actors_inner(false)
+    }
+
+    fn check_actors_inner(&self, check_stuck: bool) -> Result<(), &'static str> {
         for w in &self.state.artificers {
             if w.hp > w.max_hp {
                 return Err("hp above max");
@@ -610,7 +620,7 @@ impl Sim {
             if !w.alive && w.hp > 0 {
                 return Err("dead artificer with hp");
             }
-            if w.alive && w.stuck > 30 {
+            if check_stuck && w.alive && w.stuck > 30 {
                 return Err("INV-6: artificer inside terrain for over 30 ticks");
             }
         }

@@ -10,7 +10,7 @@ use super::Sim;
 use super::actors::{Artificer, HOVER_FULL, MAX_BODIES, NO_SEAT};
 use super::spell::Origin;
 use super::status;
-use super::turn::{NONE, SANDBOX_MAX_ARTIFICERS};
+use super::turn::{NONE, OPEN_SANDBOX_MAX_DUMMIES, SANDBOX_MAX_ARTIFICERS};
 use super::{MAX_H, MAX_SEATS, MAX_W};
 use crate::spellbook::{spell_cooldown, validate_spellbook};
 use crate::tables::{CalamityProps, DeliveryKind, StatusKind, UtilityKind, UtilityProps};
@@ -292,6 +292,31 @@ impl Sim {
             self.draw_wind(&mut Vec::new());
             self.state.turn.announce = true;
         } else {
+            // Promoting a solo Sandbox into an open session trims dead dummies first, then any
+            // excess highest-id dummies down to `OPEN_SANDBOX_MAX_DUMMIES` (10) so all 6 player
+            // seats always fit cleanly.
+            self.state
+                .artificers
+                .retain(|w| !(w.seat == NO_SEAT && (!w.alive || w.hp == 0)));
+            let mut dummy_count = self
+                .state
+                .artificers
+                .iter()
+                .filter(|w| w.seat == NO_SEAT)
+                .count();
+            while dummy_count > OPEN_SANDBOX_MAX_DUMMIES {
+                if let Some(pos) = self
+                    .state
+                    .artificers
+                    .iter()
+                    .rposition(|w| w.seat == NO_SEAT)
+                {
+                    self.state.artificers.remove(pos);
+                    dummy_count -= 1;
+                } else {
+                    break;
+                }
+            }
             self.state.turn.phase = TurnPhase::Sandbox;
             self.state.turn.active_seat = 0;
             self.state.turn.active_artificer = self.state.artificers.first().map_or(NONE, |w| w.id);

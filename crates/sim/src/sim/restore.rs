@@ -9,8 +9,8 @@
 //!   `MatchConfig`, `next_body`, and `TriggerKind::Timer` without rejecting honest spellbook
 //!   hot-swaps while projectiles are in flight.
 //! - Immediate INV-4 (`check_cells`), INV-5 (HP/hover/stains/cooldowns), and INV-8
-//!   (`bodies`/`strokes`/`effects` caps) compliance (plus current `w.stuck <= 30` and Turn-Based
-//!   `Action` INV-12 check).
+//!   (`bodies`/`strokes`/`effects` caps) compliance (plus Turn-Based `Action` INV-12 check;
+//!   `w.stuck` is a saturating counter and is intentionally not rejected on restore).
 
 use std::sync::Arc;
 
@@ -47,8 +47,9 @@ pub(super) const MAX_SNAPSHOT_BYTES: usize =
     (MAX_W as usize) * (MAX_H as usize) * 4 + MAX_NON_GRID_BYTES;
 const MAX_BOOK_NAME_BYTES: usize = 64;
 const SEAT_MASK_ALL: u8 = (1u8 << MAX_SEATS) - 1; // 0x3F for 6 seats
-/// Overflow-safe upper altitude for high-lob projectiles and high-altitude triggers (B4).
-const MIN_BODY_Y: i32 = -4096;
+/// Overflow-safe coordinate margin on all four grid sides for high-lob projectiles and
+/// timed-fuse markers of instant deliveries (`runic_bridge`, beams, drills) (B4, R1).
+const BODY_POS_MARGIN: i32 = 4096;
 /// Maximum `next_body` accepted from untrusted snapshots so `wrapping_add(1)` cannot collide.
 const MAX_NEXT_BODY: u32 = 100_000_000;
 /// Maximum queued `Effect::Stamp` entries (at most one per live body; bounds per-tick stamp work).
@@ -184,7 +185,10 @@ impl Sim {
 
         validate_state(&tables, &snap.state)?;
         let sim = Sim::from_state(tables, snap.state);
-        if sim.check_cells().is_err() || !sim.spans_in_bounds() || sim.check_actors().is_err() {
+        if sim.check_cells().is_err()
+            || !sim.spans_in_bounds()
+            || sim.check_actors_for_restore().is_err()
+        {
             return Err(RestoreError::Malformed);
         }
         Ok(sim)
@@ -333,7 +337,6 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || w.stains.iter().any(|&g| g > 100)
             || w.cooldowns.iter().any(|&c| c > MAX_COOLDOWN)
             || w.swift_cd > 10
-            || w.stuck > 30
             || w.stride >= FOOTSTEP_PX
             || w.contact_acc > 10_000
             || w.capped_contact > 1_000
@@ -465,10 +468,10 @@ fn validate_body(
     let gw = i32::from(s.w);
     let gh = i32::from(s.h);
     let (bx, by) = (b.x >> 8, b.y >> 8);
-    if bx < -64
-        || bx > gw + 64
-        || by < MIN_BODY_Y
-        || by > gh + 64
+    if bx < -BODY_POS_MARGIN
+        || bx > gw + BODY_POS_MARGIN
+        || by < -BODY_POS_MARGIN
+        || by > gh + BODY_POS_MARGIN
         || b.vx.abs() > MAX_SPEED
         || b.vy.abs() > MAX_SPEED
         || b.bounces > b.node.bounces
@@ -477,10 +480,10 @@ fn validate_body(
         || b.sparks > SPARKS
         || b.trail_left > TRAIL_MAX
         || b.burrow_left > BURROW_DIST_CAP
-        || i32::from(b.ox) < -256
-        || i32::from(b.ox) > gw + 256
-        || i32::from(b.oy) < MIN_BODY_Y
-        || i32::from(b.oy) > gh + 256
+        || i32::from(b.ox) < -BODY_POS_MARGIN
+        || i32::from(b.ox) > gw + BODY_POS_MARGIN
+        || i32::from(b.oy) < -BODY_POS_MARGIN
+        || i32::from(b.oy) > gh + BODY_POS_MARGIN
         || i32::from(b.dx).abs() > Q14
         || i32::from(b.dy).abs() > Q14
         || b.head > 2048
@@ -672,20 +675,20 @@ fn validate_effect(
             match shape {
                 StampShape::Disc { cx, cy, r } => {
                     if r > max_disc_r
-                        || cx < -128
-                        || cx > gw + 128
-                        || cy < MIN_BODY_Y
-                        || cy > gh + 128
+                        || cx < -BODY_POS_MARGIN
+                        || cx > gw + BODY_POS_MARGIN
+                        || cy < -BODY_POS_MARGIN
+                        || cy > gh + BODY_POS_MARGIN
                     {
                         return Err(RestoreError::Malformed);
                     }
                 }
                 StampShape::HalfDisc { cx, cy, dx, dy, r } => {
                     if r > max_half_r
-                        || cx < -128
-                        || cx > gw + 128
-                        || cy < MIN_BODY_Y
-                        || cy > gh + 128
+                        || cx < -BODY_POS_MARGIN
+                        || cx > gw + BODY_POS_MARGIN
+                        || cy < -BODY_POS_MARGIN
+                        || cy > gh + BODY_POS_MARGIN
                         || dx.abs() > Q14
                         || dy.abs() > Q14
                     {
@@ -701,10 +704,10 @@ fn validate_effect(
                     if r_outer > DOME_RADIUS_CAP
                         || thickness > 16
                         || thickness > r_outer
-                        || cx < -128
-                        || cx > gw + 128
-                        || cy < MIN_BODY_Y
-                        || cy > gh + 128
+                        || cx < -BODY_POS_MARGIN
+                        || cx > gw + BODY_POS_MARGIN
+                        || cy < -BODY_POS_MARGIN
+                        || cy > gh + BODY_POS_MARGIN
                     {
                         return Err(RestoreError::Malformed);
                     }
@@ -717,10 +720,10 @@ fn validate_effect(
                     len,
                     width,
                 } => {
-                    if ox < -256
-                        || ox > gw + 256
-                        || oy < MIN_BODY_Y
-                        || oy > gh + 256
+                    if ox < -BODY_POS_MARGIN
+                        || ox > gw + BODY_POS_MARGIN
+                        || oy < -BODY_POS_MARGIN
+                        || oy > gh + BODY_POS_MARGIN
                         || dx.abs() > Q14
                         || dy.abs() > Q14
                         || len > MAX_CORRIDOR_LEN
@@ -739,10 +742,10 @@ fn validate_effect(
                         || y_top > y_bot
                         || x1 - x0 > i32::from(PILLAR_WIDTH_CAP)
                         || y_bot - y_top > i32::from(PILLAR_HEIGHT_CAP)
-                        || x0 < -64
-                        || x1 > gw + 64
-                        || y_top < MIN_BODY_Y
-                        || y_bot > gh + 64
+                        || x0 < -BODY_POS_MARGIN
+                        || x1 > gw + BODY_POS_MARGIN
+                        || y_top < -BODY_POS_MARGIN
+                        || y_bot > gh + BODY_POS_MARGIN
                     {
                         return Err(RestoreError::Malformed);
                     }
@@ -753,10 +756,10 @@ fn validate_effect(
                     len,
                     width,
                 } => {
-                    if cx < -64
-                        || cx > gw + 64
-                        || y_top < MIN_BODY_Y
-                        || y_top > gh + 64
+                    if cx < -BODY_POS_MARGIN
+                        || cx > gw + BODY_POS_MARGIN
+                        || y_top < -BODY_POS_MARGIN
+                        || y_top > gh + BODY_POS_MARGIN
                         || len > FAULT_RANGE_CAP
                         || width > FAULT_WIDTH_CAP
                     {
@@ -895,18 +898,17 @@ mod tests {
             RestoreError::Malformed
         );
 
-        // 4. Artificer stride/coords/stuck/cooldown/hp bounds.
-        for case in 0..7 {
+        // 4. Artificer stride/coords/cooldown/hp/id/fall_top bounds.
+        for case in 0..6 {
             assert_eq!(
                 round_trip_mutated(&tables, &duel, |s| {
                     let w: &mut Artificer = &mut s.state.artificers[0];
                     match case {
                         0 => w.stride = u16::MAX,
                         1 => w.x = i32::MAX,
-                        2 => w.stuck = 31,
-                        3 => w.cooldowns[0] = crate::MAX_COOLDOWN + 1,
-                        4 => w.hp = w.max_hp + 1,
-                        5 => w.id = 20,
+                        2 => w.cooldowns[0] = crate::MAX_COOLDOWN + 1,
+                        3 => w.hp = w.max_hp + 1,
+                        4 => w.id = 20,
                         _ => w.fall_top = i32::MIN,
                     }
                 })
@@ -914,6 +916,17 @@ mod tests {
                 RestoreError::Malformed,
                 "artificer case {case}"
             );
+        }
+
+        // R2: `stuck > 30` (saturating counter) must NOT be rejected by `Sim::restore`.
+        for stuck_val in [31u8, 60, 255] {
+            let mut restored = round_trip_mutated(&tables, &duel, |s| {
+                s.state.artificers[0].stuck = stuck_val;
+            })
+            .expect("R2: stuck > 30 must restore cleanly");
+            assert_eq!(restored.state.artificers[0].stuck, stuck_val);
+            let mut ev = Vec::new();
+            restored.tick(TickInput::default(), &mut ev);
         }
 
         // 5. Invalid Body stage/slot/book/Node/Timer fields (M3/M4).
@@ -946,29 +959,76 @@ mod tests {
             );
         }
 
-        // B4: High-lob body at y = -1500 is accepted!
-        assert!(
-            round_trip_mutated(&tables, &duel, |s| {
-                let mut b = valid_body(&duel);
-                b.y = -1500 << 8;
-                b.oy = -1500;
-                s.state.bodies.push(b);
-                s.state.next_body = 1;
-            })
-            .is_ok(),
-            "B4: high-altitude lob body must restore cleanly"
-        );
-        // Below -4096 is still rejected!
-        assert_eq!(
-            round_trip_mutated(&tables, &duel, |s| {
-                let mut b = valid_body(&duel);
-                b.y = -5000 << 8;
-                s.state.bodies.push(b);
-                s.state.next_body = 1;
-            })
-            .unwrap_err(),
-            RestoreError::Malformed
-        );
+        // B4 + R1: Bodies and StampShapes within +-4096 margin on ALL four sides are accepted!
+        let (gw, gh) = (i32::from(duel.state.w), i32::from(duel.state.h));
+        for &(bx, by) in &[
+            (-4096, 100),
+            (gw + 4096, 100),
+            (100, -4096),
+            (100, gh + 4096),
+            (-380, -380),
+            (gw + 380, gh + 380),
+        ] {
+            assert!(
+                round_trip_mutated(&tables, &duel, |s| {
+                    let mut b = valid_body(&duel);
+                    b.x = bx << 8;
+                    b.y = by << 8;
+                    b.ox = bx as i16;
+                    b.oy = by as i16;
+                    b.mode = Mode::Marker;
+                    s.state.bodies.push(b);
+                    s.state.next_body = 1;
+                    s.state.effects.push_back(Effect::Stamp {
+                        shape: StampShape::Disc {
+                            cx: bx,
+                            cy: by,
+                            r: 8,
+                        },
+                        rule: StampRule::Erase { power: 50 },
+                        salt: 0,
+                    });
+                })
+                .is_ok(),
+                "R1: body/stamp at ({bx}, {by}) within +-4096 margin must restore cleanly"
+            );
+        }
+        // Outside +-4096 on any of the four sides is still rejected!
+        for &(bx, by) in &[
+            (-4097, 100),
+            (gw + 4097, 100),
+            (100, -4097),
+            (100, gh + 4097),
+        ] {
+            assert_eq!(
+                round_trip_mutated(&tables, &duel, |s| {
+                    let mut b = valid_body(&duel);
+                    b.x = bx << 8;
+                    b.y = by << 8;
+                    s.state.bodies.push(b);
+                    s.state.next_body = 1;
+                })
+                .unwrap_err(),
+                RestoreError::Malformed,
+                "R1: body at ({bx}, {by}) outside +-4096 must be rejected"
+            );
+            assert_eq!(
+                round_trip_mutated(&tables, &duel, |s| {
+                    s.state.effects.push_back(Effect::Stamp {
+                        shape: StampShape::Disc {
+                            cx: bx,
+                            cy: by,
+                            r: 8,
+                        },
+                        rule: StampRule::Erase { power: 50 },
+                        salt: 0,
+                    });
+                })
+                .unwrap_err(),
+                RestoreError::Malformed,
+                "R1: stamp at ({bx}, {by}) outside +-4096 must be rejected"
+            );
+        }
 
         // 6. Orphan LiveStroke & invalid Mode::Pen cursor.
         assert_eq!(

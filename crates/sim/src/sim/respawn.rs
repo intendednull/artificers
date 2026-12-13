@@ -525,3 +525,318 @@ impl Sim {
 fn is_enemy(team: u8, other: &Artificer) -> bool {
     other.team != team
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::tables::{ContactDamage, MatProps};
+    use crate::{
+        DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode, SeatInit, Sim, Tables, TeamId,
+        TombstoneMask,
+    };
+
+    fn test_tables() -> Arc<Tables> {
+        let mut t = Tables::minimal();
+        let base = t.materials[0].clone();
+        t.materials.push(MatProps {
+            name: "sand".into(),
+            phase: Phase::Powder,
+            density: 150,
+            ..base.clone()
+        });
+        t.materials.push(MatProps {
+            name: "lava".into(),
+            phase: Phase::Liquid,
+            density: 200,
+            contact_damage: Some(ContactDamage {
+                hp_per_second: 12,
+                kind: DamageKind::Burn,
+                turn_cap: None,
+            }),
+            ..base
+        });
+        Arc::new(t)
+    }
+
+    fn ref_cell_hazard(sim: &Sim, x: i32, y: i32) -> bool {
+        let (gw, gh) = (i32::from(sim.state.w), i32::from(sim.state.h));
+        if x < 0 || y < 0 || x >= gw || y >= gh {
+            return false;
+        }
+        let c = sim.state.cells[sim.idx(x as u16, y as u16)];
+        c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
+            || sim
+                .tables
+                .mat(c.mat)
+                .is_some_and(|p| p.contact_damage.is_some())
+    }
+
+    fn ref_has_footing(sim: &Sim, x: u16, y: u16) -> bool {
+        let ix = i32::from(x);
+        let iy = i32::from(y);
+        for d in 1..=FOOTING_DEPTH {
+            let cy = iy + d;
+            if cy >= i32::from(sim.state.h) {
+                return false;
+            }
+            if ref_cell_hazard(sim, ix, cy) {
+                return false;
+            }
+            if let Some(m) = sim.cell_mat(ix, cy)
+                && matches!(sim.info(m).phase, Phase::Solid | Phase::Powder)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn ref_point_ok(sim: &Sim, team: u8, ignore_id: Option<u8>, x: u16, y: u16, gap: i32) -> bool {
+        let (x_lo, x_hi, y_lo, y_hi) = sim.respawn_bounds();
+        if x < x_lo || x >= x_hi || y < y_lo || y >= y_hi {
+            return false;
+        }
+        let px = i32::from(x) - W / 2;
+        let py = i32::from(y) - (H - 1);
+        let (gw, gh) = (i32::from(sim.state.w), i32::from(sim.state.h));
+        if px - 2 < 0 || px + W + 2 > gw || py - 2 < 0 || py + H + 2 > gh {
+            return false;
+        }
+        for cy in (py - 2)..(py + H + 2) {
+            for cx in (px - 2)..(px + W + 2) {
+                if let Some(m) = sim.cell_mat(cx, cy)
+                    && sim.info(m).phase == Phase::Solid
+                {
+                    return false;
+                }
+                if ref_cell_hazard(sim, cx, cy) {
+                    return false;
+                }
+            }
+        }
+        if !sim.free(px, py) {
+            return false;
+        }
+        sim.actors_ok(team, ignore_id, px, py, gap)
+    }
+
+    /// Dead-simple unoptimized brute-force reference for `respawn_spots_for` and
+    /// `respawn_fallback_for` (M1 property check).
+    fn ref_spots_and_fallback(
+        sim: &Sim,
+        team: u8,
+        ignore_id: Option<u8>,
+    ) -> (Vec<RespawnSpot>, (u16, u16)) {
+        let (x_lo, x_hi, y_lo, y_hi) = sim.respawn_bounds();
+        let mut spots: Vec<RespawnSpot> = Vec::new();
+        for &gap in &GAP_TIERS {
+            let mut found = Vec::new();
+            let mut x = x_lo;
+            while x < x_hi {
+                for y in y_lo..y_hi {
+                    if ref_has_footing(sim, x, y) && ref_point_ok(sim, team, ignore_id, x, y, gap) {
+                        found.push(RespawnSpot {
+                            x,
+                            y,
+                            enemy_dist: sim.nearest_enemy_dist(team, ignore_id, x, y),
+                            sightline: false,
+                        });
+                        break;
+                    }
+                }
+                x = x.saturating_add(SCAN_STRIDE);
+            }
+            if !found.is_empty() {
+                spots = found;
+                break;
+            }
+        }
+        spots.sort_by(|a, b| b.enemy_dist.cmp(&a.enemy_dist).then(a.x.cmp(&b.x)));
+        spots.truncate(MAX_SPOTS);
+        for sp in &mut spots {
+            sp.sightline = sim.has_enemy_sightline(team, ignore_id, sp.x, sp.y);
+        }
+        if let Some(&top) = spots.first() {
+            return (spots, (top.x, top.y));
+        }
+
+        // Mid-air fallback (no footing, gap = 0).
+        let mut best: Option<(u16, u16, u16)> = None;
+        let mut x = x_lo;
+        while x < x_hi {
+            for y in y_lo..y_hi {
+                if ref_point_ok(sim, team, ignore_id, x, y, 0) {
+                    let ed = sim.nearest_enemy_dist(team, ignore_id, x, y);
+                    let better = match best {
+                        None => true,
+                        Some((bd, bx, _)) => ed > bd || (ed == bd && x < bx),
+                    };
+                    if better {
+                        best = Some((ed, x, y));
+                    }
+                    break;
+                }
+            }
+            x = x.saturating_add(SCAN_STRIDE);
+        }
+        let fb = if let Some((_, x, y)) = best {
+            (x, y)
+        } else {
+            (sim.state.w / 2, 16u16.min(sim.state.h.saturating_sub(1)))
+        };
+        (spots, fb)
+    }
+
+    #[test]
+    fn respawn_optimized_matches_bruteforce_reference_across_maps() {
+        let tables = test_tables();
+        let (w, h) = (160u16, 120u16);
+        let stone = MatId(1);
+        let sand = MatId((tables.materials.len() - 2) as u8);
+        let lava = MatId((tables.materials.len() - 1) as u8);
+
+        for scenario in 0..8u64 {
+            let mut lv = Level::flat(w, h);
+            lv.cells.fill(MatId::AIR);
+            lv.spawns = vec![(32, 60), (96, 65), (64, 55)];
+            let mut flag_cells: Vec<(usize, CellFlags)> = Vec::new();
+            let mut rng = 0xD1CE_5EED_0000_0001u64 ^ (scenario.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut next = || {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                rng
+            };
+            match scenario {
+                0 => {
+                    for x in 0..w {
+                        for y in 95..h {
+                            lv.cells[usize::from(y) * usize::from(w) + usize::from(x)] = stone;
+                        }
+                    }
+                }
+                1 => {
+                    for x in 0..w {
+                        for y in 10..h {
+                            let r = next() % 100;
+                            let mat = if y >= 100 {
+                                if (x / 16) % 2 == 0 { stone } else { lava }
+                            } else if r < 8 {
+                                stone
+                            } else if r < 22 {
+                                sand
+                            } else if r < 25 {
+                                lava
+                            } else {
+                                MatId::AIR
+                            };
+                            let idx = usize::from(y) * usize::from(w) + usize::from(x);
+                            lv.cells[idx] = mat;
+                            if mat != MatId::AIR && r == 26 {
+                                flag_cells.push((idx, CellFlags::BURNING));
+                            }
+                        }
+                    }
+                }
+                2 => {}
+                3 => {
+                    lv.cells.fill(lava);
+                }
+                4 => {
+                    for x in 20usize..50 {
+                        lv.cells[70 * usize::from(w) + x] = stone;
+                    }
+                    for x in 80usize..120 {
+                        lv.cells[80 * usize::from(w) + x] = stone;
+                    }
+                }
+                _ => {
+                    for x in 0..w {
+                        let floor = 50 + (next() % 60) as u16;
+                        for y in floor..h {
+                            let m = if (next() % 5) == 0 { sand } else { stone };
+                            lv.cells[usize::from(y) * usize::from(w) + usize::from(x)] = m;
+                        }
+                        if next() % 6 == 0 {
+                            let hy = 30 + (next() % 50) as u16;
+                            let idx = usize::from(hy) * usize::from(w) + usize::from(x);
+                            lv.cells[idx] = sand;
+                            flag_cells.push((idx, CellFlags::CHARGED));
+                        }
+                    }
+                }
+            }
+
+            let seats: Vec<SeatInit> = (0..3u8)
+                .map(|team| SeatInit {
+                    team: TeamId(team),
+                    artificers: 1,
+                    spellbook: tables.default_spellbook.clone(),
+                    tombstone: TombstoneMask::SOLID,
+                })
+                .collect();
+            let mut sim = Sim::new(
+                tables.clone(),
+                &MatchInit {
+                    seed: 100 + scenario,
+                    config: MatchConfig {
+                        mode: MatchMode::Live,
+                        ..MatchConfig::duel()
+                    },
+                    level: lv,
+                    seats,
+                },
+            )
+            .expect("valid sim");
+            for (idx, flag) in flag_cells {
+                sim.state.cells[idx].flags.insert(flag);
+            }
+            if scenario == 5 {
+                sim.state.turn.tide = 30;
+            }
+
+            for wid in 0..3u8 {
+                let id = ArtificerId(wid);
+                let team = sim.state.artificers[usize::from(wid)].team;
+                let mut got_spots = Vec::new();
+                sim.respawn_spots(id, &mut got_spots);
+                let got_fb = sim.respawn_fallback(id);
+                let (ref_spots, ref_fb) = ref_spots_and_fallback(&sim, team, Some(wid));
+                assert_eq!(
+                    got_spots, ref_spots,
+                    "scenario {scenario} wid {wid}: respawn_spots mismatch vs brute-force"
+                );
+                assert_eq!(
+                    got_fb, ref_fb,
+                    "scenario {scenario} wid {wid}: respawn_fallback mismatch vs brute-force"
+                );
+                let opt_gap = sim.active_gap_tier(team, Some(wid));
+                let ref_gap = GAP_TIERS
+                    .iter()
+                    .copied()
+                    .find(|&g| {
+                        let (x_lo, x_hi, y_lo, y_hi) = sim.respawn_bounds();
+                        let mut x = x_lo;
+                        while x < x_hi {
+                            for y in y_lo..y_hi {
+                                if ref_has_footing(&sim, x, y)
+                                    && ref_point_ok(&sim, team, Some(wid), x, y, g)
+                                {
+                                    return true;
+                                }
+                            }
+                            x = x.saturating_add(SCAN_STRIDE);
+                        }
+                        false
+                    })
+                    .unwrap_or(GAP_TIERS[GAP_TIERS.len() - 1]);
+                assert_eq!(
+                    opt_gap, ref_gap,
+                    "scenario {scenario} wid {wid}: active_gap_tier mismatch vs brute-force"
+                );
+            }
+        }
+    }
+}

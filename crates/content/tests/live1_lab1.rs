@@ -1721,6 +1721,610 @@ fn lab1_honest_play_roundtrip_shipped_books_and_b1_b2_b3_b4() {
     }
 }
 
+/// R1 (timed-fuse instant deliveries aimed off all 4 edges), R2 (`stuck >= 30` restore & Open
+/// Sandbox unstick/dummy-removal), and solo-Sandbox promotion dummy trim (Polish #4).
+#[test]
+fn lab1_r1_r2_and_promotion_regressions() {
+    let t = tables();
+    let books = shipped_books(&t);
+    let mut ev = Vec::new();
+
+    // --- R1: Timed-fuse markers for instant deliveries (`runic_bridge`, beams/drills) aimed off
+    // all four grid edges sit outside [0..w, 0..h] by up to full range (~380 px) and MUST
+    // roundtrip cleanly through `Sim::restore`.
+    {
+        let timer_id = t
+            .modules
+            .iter()
+            .find(|m| {
+                matches!(
+                    m.kind,
+                    sim::tables::ModuleKind::Trigger(sim::tables::TriggerKind::Timer { .. })
+                )
+            })
+            .expect("timer trigger module")
+            .id
+            .clone();
+        let bridge_mod = t
+            .modules
+            .iter()
+            .find(|m| {
+                m.kind
+                    == sim::tables::ModuleKind::Delivery(sim::tables::DeliveryKind::Construct(
+                        sim::tables::ConstructShape::Bridge,
+                    ))
+            })
+            .expect("bridge module");
+        let drill_mod = t
+            .modules
+            .iter()
+            .find(|m| {
+                m.kind == sim::tables::ModuleKind::Delivery(sim::tables::DeliveryKind::Drill)
+                    && !m.ultimate_only
+            })
+            .expect("drill module");
+        let ult_drill_mod = t
+            .modules
+            .iter()
+            .find(|m| {
+                m.kind == sim::tables::ModuleKind::Delivery(sim::tables::DeliveryKind::Drill)
+                    && m.ultimate_only
+            })
+            .unwrap_or(drill_mod);
+
+        let make_ref = |m: &sim::tables::ModuleProps| ModuleRef {
+            module: module(&t, &m.id),
+            material: m.materials.first().copied(),
+        };
+        let spark = ModuleRef {
+            module: module(&t, "spark_bolt"),
+            material: None,
+        };
+        let timer_ref = ModuleRef {
+            module: module(&t, &timer_id),
+            material: None,
+        };
+        let fused_bridge = SpellRef(vec![make_ref(bridge_mod), timer_ref, spark]);
+        let fused_drill = SpellRef(vec![make_ref(drill_mod), timer_ref, spark]);
+        let fused_ult_drill = SpellRef(vec![make_ref(ult_drill_mod), timer_ref, spark]);
+
+        let mut r1_book = books[0].clone();
+        r1_book.spells[0] = fused_bridge;
+        r1_book.spells[1] = fused_drill;
+        r1_book.ultimates[0] = fused_ult_drill;
+        validate_spellbook(&t, &r1_book).expect("R1 fused book valid");
+
+        // Place Artificers right next to the corners so full-range instant deliveries land well
+        // outside all 4 edges (x < 0, x >= w, y < 0, y >= h).
+        let (w, h) = (160u16, 120u16);
+        let lv = flat_arena(&t, w, h, vec![(20, 24), (140, 88)]);
+        let mut sim = Sim::new_open_sandbox(
+            t.clone(),
+            &MatchInit {
+                seed: 7001,
+                config: MatchConfig {
+                    mode: MatchMode::Sandbox,
+                    hp: 200,
+                    ..MatchConfig::duel()
+                },
+                level: lv,
+                seats: vec![seat_init(&t, 0, r1_book.clone()), seat_init(&t, 1, r1_book)],
+            },
+        )
+        .unwrap();
+
+        // Enable NoCooldowns for both seats.
+        let nc = TickInput {
+            act: Some(Act::Sandbox(SandboxOp::NoCooldowns(true))),
+            ..TickInput::default()
+        };
+        sim.tick_multi(&[nc, nc], &mut ev);
+
+        let mut saw_oob_left = false;
+        let mut saw_oob_right = false;
+        let mut saw_oob_top = false;
+        let mut saw_oob_bot = false;
+
+        // Aim in all 4 cardinal directions with both bridge (slot 0) and ult beam/drill (slot 5).
+        for &(slot, aim0, aim1) in &[
+            (0u8, LEFT, RIGHT),
+            (0u8, 16_384, 49_152),
+            (5u8, LEFT, RIGHT),
+            (5u8, 16_384, 49_152),
+            (1u8, LEFT, RIGHT),
+        ] {
+            let in0 = TickInput {
+                aim: aim0,
+                act: Some(Act::Cast { slot, power: 100 }),
+                ..TickInput::default()
+            };
+            let in1 = TickInput {
+                aim: aim1,
+                act: Some(Act::Cast { slot, power: 100 }),
+                ..TickInput::default()
+            };
+            sim.tick_multi(&[in0, in1], &mut ev);
+            for _ in 0..4 {
+                for b in sim.bodies() {
+                    if b.pos.x < 0 {
+                        saw_oob_left = true;
+                    }
+                    if b.pos.x >= i32::from(w) {
+                        saw_oob_right = true;
+                    }
+                    if b.pos.y < 0 {
+                        saw_oob_top = true;
+                    }
+                    if b.pos.y >= i32::from(h) {
+                        saw_oob_bot = true;
+                    }
+                }
+                let snap = sim.snapshot();
+                let mut back = Sim::restore(t.clone(), &snap)
+                    .expect("R1: out-of-bounds fused marker must restore cleanly");
+                assert_eq!(back.state_hash(), sim.state_hash(), "R1 restore hash match");
+                sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+                back.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+                assert_eq!(
+                    back.state_hash(),
+                    sim.state_hash(),
+                    "R1 post-restore hash match"
+                );
+            }
+        }
+        assert!(
+            saw_oob_left && saw_oob_right && saw_oob_top && saw_oob_bot,
+            "R1 test must actually observe OOB markers on all 4 sides: L={saw_oob_left} R={saw_oob_right} T={saw_oob_top} B={saw_oob_bot}"
+        );
+    }
+
+    // --- R2a: Encased Artificer at top edge (py = 0) hitting `stuck > 30` in solo Sandbox
+    // (`Sim::tick`) still restores cleanly via `Sim::restore`!
+    {
+        let mut lv = flat_arena(&t, 128, 96, vec![(40, 13)]);
+        let stone = mat(&t, "Stone");
+        // Solid stone across the full top 48 rows so `unstick` (UNSTICK_PX = 25, including its
+        // downward fallback) cannot escape in any direction once (40, 13) is painted shut.
+        for y in 0usize..48 {
+            for x in 0usize..128 {
+                lv.cells[y * 128 + x] = stone;
+            }
+        }
+        let mut sim = Sim::new(
+            t.clone(),
+            &MatchInit {
+                seed: 7002,
+                config: MatchConfig {
+                    mode: MatchMode::Sandbox,
+                    hp: 200,
+                    ..MatchConfig::duel()
+                },
+                level: lv,
+                seats: vec![seat_init(&t, 0, books[0].clone())],
+            },
+        )
+        .unwrap();
+        // Paint Stone directly over the Artificer at (40, 7) -> encases hitbox at py = 0.
+        sim.tick(
+            TickInput {
+                act: Some(Act::Sandbox(SandboxOp::Paint {
+                    x: 40,
+                    y: 7,
+                    radius: 16,
+                    mat: stone,
+                })),
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+        for _ in 0..35 {
+            sim.tick(TickInput::default(), &mut ev);
+        }
+        // Confirm INV-6 `stuck > 30` was actually reached on the encased top-edge Artificer.
+        assert!(
+            sim.check_actors().is_err(),
+            "R2a setup: top-edge encased artificer should hit stuck > 30"
+        );
+        let snap = sim.snapshot();
+        let mut back = Sim::restore(t.clone(), &snap)
+            .expect("R2a: snapshot with stuck > 30 must restore cleanly");
+        assert_eq!(back.state_hash(), sim.state_hash());
+        sim.tick(TickInput::default(), &mut ev);
+        back.tick(TickInput::default(), &mut ev);
+        assert_eq!(back.state_hash(), sim.state_hash());
+    }
+
+    // --- R2b: In Open Sandbox as well, an encased Artificer + dummy at py = 0 hitting stuck > 30
+    // still roundtrip cleanly through `Sim::restore` without rejection (minimal R2 restore fix).
+    {
+        let mut lv = flat_arena(&t, 128, 96, vec![(32, 13), (96, 65)]);
+        let stone = mat(&t, "Stone");
+        for y in 0usize..48 {
+            for x in 0usize..128 {
+                lv.cells[y * 128 + x] = stone;
+            }
+        }
+        let mut sim = Sim::new_open_sandbox(
+            t.clone(),
+            &MatchInit {
+                seed: 7003,
+                config: MatchConfig {
+                    mode: MatchMode::Sandbox,
+                    hp: 200,
+                    ..MatchConfig::duel()
+                },
+                level: lv,
+                seats: vec![
+                    seat_init(&t, 0, books[0].clone()),
+                    seat_init(&t, 1, books[1 % books.len()].clone()),
+                ],
+            },
+        )
+        .unwrap();
+        let paint_seal = TickInput {
+            act: Some(Act::Sandbox(SandboxOp::Paint {
+                x: 32,
+                y: 7,
+                radius: 16,
+                mat: stone,
+            })),
+            ..TickInput::default()
+        };
+        let spawn_dummy = TickInput {
+            act: Some(Act::Sandbox(SandboxOp::SpawnDummy { x: 88, y: 13 })),
+            ..TickInput::default()
+        };
+        sim.tick_multi(&[paint_seal, spawn_dummy], &mut ev);
+        assert_eq!(sim.artificers().len(), 3, "2 seats + 1 encased dummy");
+
+        for _ in 0..35 {
+            ev.clear();
+            sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+        }
+        assert!(
+            sim.check_actors().is_err(),
+            "R2b setup: encased Open Sandbox artificer/dummy should hit stuck > 30"
+        );
+        let snap = sim.snapshot();
+        let mut back =
+            Sim::restore(t.clone(), &snap).expect("R2b: Open Sandbox stuck > 30 must restore");
+        assert_eq!(back.state_hash(), sim.state_hash());
+        sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+        back.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+        assert_eq!(back.state_hash(), sim.state_hash());
+    }
+
+    // --- Polish #4: Promoting a solo Sandbox with 14 dummies trims excess dummies down to 10 so
+    // all 6 player seats fit cleanly via `add_seat`.
+    {
+        let mut sim = Sim::new(
+            t.clone(),
+            &MatchInit {
+                seed: 7004,
+                config: MatchConfig {
+                    mode: MatchMode::Sandbox,
+                    hp: 150,
+                    ..MatchConfig::duel()
+                },
+                level: flat_arena(&t, 256, 160, vec![(24, 129)]),
+                seats: vec![seat_init(&t, 0, books[0].clone())],
+            },
+        )
+        .unwrap();
+        assert!(!sim.is_open_sandbox());
+        for i in 0..14u16 {
+            sim.tick(
+                TickInput {
+                    act: Some(Act::Sandbox(SandboxOp::SpawnDummy {
+                        x: 40 + i * 12,
+                        y: 129,
+                    })),
+                    ..TickInput::default()
+                },
+                &mut ev,
+            );
+        }
+        assert_eq!(sim.artificers().len(), 15, "1 seat + 14 dummies in solo");
+        sim.enable_open_sandbox().expect("promote solo sandbox");
+        assert!(sim.is_open_sandbox());
+        assert_eq!(
+            sim.artificers().len(),
+            11,
+            "promotion must trim dummies to 10 (1 seat + 10 dummies)"
+        );
+        for s in 1..6u8 {
+            sim.add_seat(
+                SeatId(s),
+                seat_start(s, books[usize::from(s) % books.len()].clone()),
+                None,
+                &mut ev,
+            )
+            .unwrap_or_else(|e| panic!("seat {s} must fit after dummy trim: {e:?}"));
+        }
+        assert_eq!(sim.artificers().len(), 16, "all 6 seats + 10 dummies fit");
+        let snap = sim.snapshot();
+        let mut back = Sim::restore(t.clone(), &snap).expect("promoted sandbox restores");
+        assert_eq!(back.state_hash(), sim.state_hash());
+    }
+}
+
+/// Multi-module random custom spellbook roundtrip test exercising EVERY single module in
+/// `content/modules.ron` (`tables.modules`) through compilation, casting, and `Sim::restore`.
+#[test]
+fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
+    use sim::tables::{DeliveryKind, ModuleKind};
+
+    let t = tables();
+    let mut covered = vec![false; t.modules.len()];
+    let mut rng = FuzzRng(0xA11_B00C_2026_1213);
+
+    let std_deliveries: Vec<u8> = t
+        .modules
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| matches!(m.kind, ModuleKind::Delivery(_)) && !m.ultimate_only)
+        .map(|(i, _)| i as u8)
+        .collect();
+    let modifiers: Vec<u8> = t
+        .modules
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.kind == ModuleKind::Modifier)
+        .map(|(i, _)| i as u8)
+        .collect();
+    let triggers: Vec<u8> = t
+        .modules
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| matches!(m.kind, ModuleKind::Trigger(_)))
+        .map(|(i, _)| i as u8)
+        .collect();
+    let spark_id = module(&t, "spark_bolt");
+
+    let mod_ref = |idx: u8, rng: &mut FuzzRng| -> ModuleRef {
+        let m = &t.modules[usize::from(idx)];
+        let material = if m.materials.is_empty() {
+            None
+        } else {
+            Some(m.materials[rng.range(m.materials.len())])
+        };
+        ModuleRef {
+            module: idx,
+            material,
+        }
+    };
+
+    // Build a list of valid single-spell candidates (spell, needs_ultimate_slot) guaranteeing
+    // 100% coverage of every module in `t.modules` (deliveries, modifiers stacked 1-3x, triggers).
+    let mut spells_to_cast: Vec<(SpellRef, bool)> = Vec::new();
+    let dummy_book_check = |sp: &SpellRef, ult: bool| -> bool {
+        let mut b = t.default_spellbook.clone();
+        if ult {
+            b.ultimates[0] = sp.clone();
+        } else {
+            b.spells[0] = sp.clone();
+        }
+        validate_spellbook(&t, &b).is_ok()
+    };
+
+    for (i, m) in t.modules.iter().enumerate() {
+        let idx = i as u8;
+        let cand: Option<(SpellRef, bool)> = match m.kind {
+            ModuleKind::Delivery(_) => {
+                // Pair with 1-2 random modifiers when budget allows, else standalone.
+                let del = mod_ref(idx, &mut rng);
+                let m1 = modifiers[rng.range(modifiers.len())];
+                let m2 = modifiers[rng.range(modifiers.len())];
+                let with_two = SpellRef(vec![mod_ref(m1, &mut rng), mod_ref(m2, &mut rng), del]);
+                let with_one = SpellRef(vec![mod_ref(m1, &mut rng), del]);
+                let alone = SpellRef(vec![del]);
+                if !m.ultimate_only && dummy_book_check(&with_two, false) {
+                    Some((with_two, false))
+                } else if !m.ultimate_only && dummy_book_check(&with_one, false) {
+                    Some((with_one, false))
+                } else if !m.ultimate_only && dummy_book_check(&alone, false) {
+                    Some((alone, false))
+                } else if dummy_book_check(&with_two, true) {
+                    Some((with_two, true))
+                } else if dummy_book_check(&with_one, true) {
+                    Some((with_one, true))
+                } else if dummy_book_check(&alone, true) {
+                    Some((alone, true))
+                } else {
+                    None
+                }
+            }
+            ModuleKind::Modifier => {
+                // Stack modifier 2x on a compatible standard delivery (fall back to 1x / Ultimate).
+                let mut picked = None;
+                for &d in std_deliveries
+                    .iter()
+                    .cycle()
+                    .skip(rng.range(std_deliveries.len()))
+                    .take(std_deliveries.len())
+                {
+                    let two = SpellRef(vec![
+                        mod_ref(idx, &mut rng),
+                        mod_ref(idx, &mut rng),
+                        mod_ref(d, &mut rng),
+                    ]);
+                    if !m.ultimate_only && dummy_book_check(&two, false) {
+                        picked = Some((two, false));
+                        break;
+                    }
+                    let one = SpellRef(vec![mod_ref(idx, &mut rng), mod_ref(d, &mut rng)]);
+                    if !m.ultimate_only && dummy_book_check(&one, false) {
+                        picked = Some((one, false));
+                        break;
+                    }
+                    if dummy_book_check(&two, true) {
+                        picked = Some((two, true));
+                        break;
+                    }
+                    if dummy_book_check(&one, true) {
+                        picked = Some((one, true));
+                        break;
+                    }
+                }
+                picked
+            }
+            ModuleKind::Trigger(_) => {
+                // Delivery -> Trigger -> follow-up Delivery (prefer bouncing/lobbed delivery for
+                // OnBounce / Apex, and bridge/bolt for Timer / OnImpact).
+                let mut picked = None;
+                for &d in std_deliveries
+                    .iter()
+                    .cycle()
+                    .skip(rng.range(std_deliveries.len()))
+                    .take(std_deliveries.len())
+                {
+                    let sp = SpellRef(vec![
+                        mod_ref(d, &mut rng),
+                        mod_ref(idx, &mut rng),
+                        mod_ref(spark_id, &mut rng),
+                    ]);
+                    if !m.ultimate_only && dummy_book_check(&sp, false) {
+                        picked = Some((sp, false));
+                        break;
+                    }
+                    if dummy_book_check(&sp, true) {
+                        picked = Some((sp, true));
+                        break;
+                    }
+                }
+                picked
+            }
+        };
+        let (sp, ult) = cand.unwrap_or_else(|| {
+            panic!(
+                "could not construct valid spell containing module `{}`",
+                m.id
+            )
+        });
+        for mr in &sp.0 {
+            covered[usize::from(mr.module)] = true;
+        }
+        spells_to_cast.push((sp, ult));
+    }
+
+    // Add 24 extra random multi-module combinations (modifiers + triggers + stacked mods).
+    for _ in 0..24 {
+        let ult = rng.range(3) == 0;
+        let d1 = std_deliveries[rng.range(std_deliveries.len())];
+        let mut seq = Vec::new();
+        let n_mods = rng.range(3);
+        for _ in 0..n_mods {
+            seq.push(mod_ref(modifiers[rng.range(modifiers.len())], &mut rng));
+        }
+        seq.push(mod_ref(d1, &mut rng));
+        if seq.len() <= 3 && rng.range(2) == 0 {
+            seq.push(mod_ref(triggers[rng.range(triggers.len())], &mut rng));
+            let d2 = std_deliveries[rng.range(std_deliveries.len())];
+            seq.push(mod_ref(d2, &mut rng));
+        }
+        let sp = SpellRef(seq);
+        if dummy_book_check(&sp, ult) {
+            spells_to_cast.push((sp, ult));
+        }
+    }
+
+    assert!(
+        covered.iter().all(|&c| c),
+        "all {} modules in content/modules.ron must be covered",
+        t.modules.len()
+    );
+
+    // Pack spells into valid Spellbooks and cast every single one in Open Sandbox, roundtripping
+    // snapshots via `Sim::restore` while projectiles, pillars, strokes, and triggers are live.
+    let mut ev = Vec::new();
+    let lv = flat_arena(&t, 256, 160, vec![(64, 129), (192, 129)]);
+    let mut sim = Sim::new_open_sandbox(
+        t.clone(),
+        &MatchInit {
+            seed: 8808,
+            config: MatchConfig {
+                mode: MatchMode::Sandbox,
+                hp: 300,
+                ..MatchConfig::duel()
+            },
+            level: lv,
+            seats: vec![
+                seat_init(&t, 0, t.default_spellbook.clone()),
+                seat_init(&t, 1, t.default_spellbook.clone()),
+            ],
+        },
+    )
+    .unwrap();
+    let nc = TickInput {
+        act: Some(Act::Sandbox(SandboxOp::NoCooldowns(true))),
+        ..TickInput::default()
+    };
+    sim.tick_multi(&[nc, nc], &mut ev);
+
+    let mut total_restores = 0usize;
+    for (idx, (sp, ult)) in spells_to_cast.iter().enumerate() {
+        let mut book = t.default_spellbook.clone();
+        let slot: u8 = if *ult {
+            book.ultimates[0] = sp.clone();
+            5
+        } else {
+            book.spells[0] = sp.clone();
+            0
+        };
+        validate_spellbook(&t, &book).expect("custom spellbook validates");
+
+        // Swap seat 0's book via `remove_seat` + `add_seat` (`hub-spec.md` §5.3), leaving any
+        // prior mid-flight projectiles in the world so hot-swap tolerance is also exercised!
+        sim.remove_seat(SeatId(0));
+        sim.add_seat(SeatId(0), seat_start(0, book), Some((80, 129)), &mut ev)
+            .expect("re-add seat 0");
+        sim.tick_multi(&[nc, TickInput::default()], &mut ev);
+
+        let is_paint = sp.0.iter().any(|mr| {
+            t.modules[usize::from(mr.module)].kind == ModuleKind::Delivery(DeliveryKind::Paint)
+        });
+        let act = if is_paint {
+            Act::CastStroke {
+                slot,
+                stroke: Stroke::from_slice(&[(80, 110), (110, 100), (140, 110)]).unwrap(),
+            }
+        } else {
+            Act::Cast { slot, power: 100 }
+        };
+        let aim = match idx % 6 {
+            0 => RIGHT,
+            1 => UP_RIGHT,
+            2 => 16_384,
+            3 => LEFT,
+            4 => 49_152,
+            _ => (rng.next() & 0xFFFF) as u16,
+        };
+        let cast_in = TickInput {
+            aim,
+            act: Some(act),
+            ..TickInput::default()
+        };
+        sim.tick_multi(&[cast_in, TickInput::default()], &mut ev);
+
+        for sub in 0..8u32 {
+            if sub % 4 == 0 {
+                let snap = sim.snapshot();
+                let mut back = Sim::restore(t.clone(), &snap).unwrap_or_else(|e| {
+                    panic!("custom spell #{idx} sub {sub} restore failed: {e:?}")
+                });
+                assert_eq!(back.state_hash(), sim.state_hash());
+                sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+                back.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+                assert_eq!(back.state_hash(), sim.state_hash());
+                total_restores += 1;
+            } else {
+                sim.tick_multi(&[TickInput::default(), TickInput::default()], &mut ev);
+            }
+        }
+    }
+    assert!(total_restores >= t.modules.len());
+}
+
 // ========================================================================= Sim::restore Security & 50,000-Iteration Mutation Fuzzer
 
 fn build_rich_seed_snapshots(t: &Arc<Tables>) -> Vec<(&'static str, Vec<u8>)> {
