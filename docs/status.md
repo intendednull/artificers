@@ -369,6 +369,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Web caching (QA-Perf-Wasm, 2026-12-13):** the relay serves trunk's content-hashed `.wasm`/`.js` with
+  `Cache-Control: public, max-age=300`; hashed assets should get `max-age=31536000, immutable` (keep `index.html`,
+  `version.json` and `music/manifest.json` short or no-cache). `/favicon.ico` returns 404. The live 10-cycle leak soak
+  passed with 0 errors and 0 leaks.
 - **Live-2 + Lab-2 review lows (Fable, 2026-12-13, on `1e49d3a`):** a bad snapshot donor is not remembered between
   transfers; the relay accepts `SnapshotBegin` for a tick it has not emitted yet and the client never checks
   `Bundle.first_tick` against its sim tick; transfer ids restart at 1 after a handoff (a stale donor capture can collide);
