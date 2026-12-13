@@ -27,6 +27,7 @@ pub mod level;
 mod load;
 mod pngx;
 pub mod present;
+pub mod profile;
 mod resolve;
 pub mod schema;
 pub mod share;
