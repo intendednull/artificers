@@ -26,7 +26,7 @@ use axum::extract::{DefaultBodyLimit, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use proto::{ErrorCode, ImportError, RoomCode, RoomConfig, RoomCore, RoomKind, ServerMsg, encode};
+use proto::{ErrorCode, ImportError, RoomCore, ServerMsg, encode};
 use tokio::net::TcpListener;
 
 pub mod chan;
@@ -177,6 +177,27 @@ impl Relay {
     /// Overrides the per-sibling `POST /internal/adopt` HTTP timeout (default 5 s). For tests.
     pub fn set_adopt_timeout_ms(&self, ms: u64) {
         self.rooms.set_adopt_timeout_ms(ms);
+    }
+
+    /// Overrides the empty open-session auto-close TTL (default 5 s). For tests.
+    pub fn set_open_session_empty_ttl_ms(&self, ms: u64) {
+        self.rooms.set_open_session_empty_ttl_ms(ms);
+    }
+
+    /// Overrides Live / Open-Session timing thresholds for fast integration tests.
+    pub fn set_live_timings(
+        &self,
+        fast_forward_max_ticks: u32,
+        donor_begin_timeout_ms: u64,
+        donor_finish_timeout_ms: u64,
+        hidden_tab_leave_ms: u64,
+    ) {
+        self.rooms.set_live_timings(
+            fast_forward_max_ticks,
+            donor_begin_timeout_ms,
+            donor_finish_timeout_ms,
+            hidden_tab_leave_ms,
+        );
     }
 
     /// Rooms on this Machine, and how many are mid-match.
@@ -389,7 +410,7 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
     }
-    let cfg = RoomConfig::new(RoomCode(code.clone()), RoomKind::Relay);
+    let cfg = app.rooms.room_config(code.clone());
     let now = app.rooms.clock.now();
     let room = match RoomCore::import(cfg, &body, now) {
         Ok(r) => r,

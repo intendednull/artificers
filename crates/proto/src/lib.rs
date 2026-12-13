@@ -22,28 +22,65 @@ pub mod lockstep;
 pub mod replay_file;
 pub mod replay_player;
 pub mod room;
+mod room_live;
 pub mod testkit;
 
 pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};
 pub use room::{
     HANDOFF_VERSION, ImportError, Out, RateLimit, RoomConfig, RoomCore, RoomKind, RoomPhase,
 };
-use sim::{MatchConfig, Spellbook, TeamId, TickInput, TombstoneMask};
 
-/// Seat ids name seats on the wire (`Input`, `Concede`, `LobbyOp`), so transports and tools can
-/// use them without depending on `sim`.
-pub use sim::SeatId;
-/// The start-of-match types are defined in `sim` (because `content::resolve` consumes them and
-/// `content` may not depend on `proto`, tech §1) and re-exported here as part of the wire
-/// contract. `BlobHash` is `xxh3_128` of a blob's canonical bytes; `BlobHash::of` computes it.
-pub use sim::{BlobHash, MatchStart, SeatStart};
+/// Seat ids and wire-embedded sim input/config types re-exported so `net`, `relay` and tools can
+/// construct and inspect wire messages without depending directly on `sim` (tech §1).
+pub use sim::{
+    Act, BlobHash, MatId, MatchConfig, MatchMode, MatchStart, SandboxOp, SeatId, SeatStart,
+    Spellbook, TeamId, TickInput, TombstoneMask, buttons,
+};
 
 /// Bumped on any wire-format change. `Hello` carries it.
-pub const PROTO_VERSION: u16 = 5;
+pub const PROTO_VERSION: u16 = 6;
 
-/// Maximum message size in bytes (tech §4.3); blob chunks may use [`MAX_BLOB_MSG`].
+/// Maximum message size in bytes (tech §4.3); blob and snapshot chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;
 pub const MAX_BLOB_MSG: u32 = 64 * 1024;
+/// Ticks per Live / Open-Session bundle (`live-and-wego-spec.md` §2.1: 30 Hz bundles at 60 Hz sim).
+pub const BUNDLE_TICKS: u32 = 2;
+/// State-hash cross-check cadence in Live / Open-Session rooms (every 2 s at 60 Hz).
+pub const LIVE_HASH_INTERVAL_TICKS: u32 = 120;
+/// Bounded input log ring duration in Live / Open-Session rooms (3 minutes at 60 Hz, `hub-spec.md` §5.5).
+pub const LIVE_LOG_RING_TICKS: u32 = 10_800;
+/// Maximum bundle count held in the default 10,800-tick live input log ring.
+pub const LIVE_LOG_RING_BUNDLES: usize = (LIVE_LOG_RING_TICKS / BUNDLE_TICKS) as usize;
+/// Below this tick count, late joiners fast-forward the canonical log instead of requesting a
+/// donor snapshot (`hub-spec.md` §5.2: 30 s at 60 Hz).
+pub const FAST_FORWARD_LOG_TICKS: u32 = 1_800;
+/// Per-seat queued input ceiling in Live / Open-Session rooms (`live-and-wego-spec.md` §2.1).
+pub const MAX_SEAT_QUEUE_TICKS: usize = 30;
+/// Maximum ticks a seat with no queued input repeats its last held buttons/aim (without action)
+/// before reverting to neutral input (`live-and-wego-spec.md` §2.1).
+pub const REPEAT_HOLD_TICKS: u32 = 15;
+/// Maximum compressed donor snapshot size in bytes (1 MiB, `hub-spec.md` §5.5).
+pub const MAX_SNAPSHOT_COMPRESSED_BYTES: usize = 1 << 20;
+/// Maximum inflated raw donor snapshot size in bytes (`1024*576*4 + 256 KiB`, matching `Sim::restore`).
+pub const MAX_SNAPSHOT_RAW_BYTES: usize = 1024 * 576 * 4 + 256 * 1024;
+/// Maximum bytes per `SnapshotChunk` frame (fits comfortably inside [`MAX_BLOB_MSG`] = 64 KiB).
+pub const SNAPSHOT_CHUNK_BYTES: usize = 60 * 1024;
+/// Donor must send `SnapshotBegin` within this window or fail over (`hub-spec.md` §5.2).
+pub const DONOR_BEGIN_TIMEOUT_MS: u64 = 3_000;
+/// Donor must finish streaming all chunks within this window or fail over (`hub-spec.md` §5.2).
+pub const DONOR_FINISH_TIMEOUT_MS: u64 = 15_000;
+/// Joiners arriving within this window share one pending snapshot transfer (`hub-spec.md` §5.2).
+pub const SNAPSHOT_COALESCE_MS: u64 = 5_000;
+/// Hidden tab duration before leaving a seat in an open session (`hub-spec.md` §5.3).
+pub const HIDDEN_TAB_LEAVE_MS: u64 = 30_000;
+/// Minimum interval between open-session epoch restarts (`hub-spec.md` §5.3).
+pub const EPOCH_RESTART_COOLDOWN_MS: u64 = 10_000;
+/// Minimum interval between distinct donor snapshot requests per room (anti-donor-DoS).
+pub const SNAPSHOT_REQ_COOLDOWN_MS: u64 = 2_000;
+/// Maximum concurrent donor snapshot transfers per room (joiners coalesce into one transfer).
+pub const MAX_CONCURRENT_SNAPSHOTS: usize = 1;
+/// Maximum `SnapshotReject` notifications accepted from one connection before closing it.
+pub const MAX_SNAPSHOT_REJECTS_PER_CONN: u8 = 3;
 /// Default think allowance of `LLM Harness Slot` seats, seconds (tech §4.3,
 /// [`LobbyState::llm_think_s`]).
 pub const DEFAULT_LLM_THINK_S: u16 = 120;
@@ -136,6 +173,50 @@ pub enum ClientMsg {
     /// Emotes, chat, cursor: fanned out, never logged, cannot affect the sim.
     Ephemeral(Vec<u8>),
     Ping,
+    /// Live / Open-Session input batch (`live-and-wego-spec.md` §2.1, sent every 2 ticks).
+    LiveInput {
+        seat: SeatId,
+        frames: Frames,
+    },
+    /// Periodic state-hash cross-check in Live / Open-Session rooms (every 120 ticks).
+    LiveHash(LiveHash),
+    /// Open-Session: caught-up client requests a seat with its spellbook/skin and optional spawn.
+    EnterSeat {
+        start: Box<SeatStart>,
+        at: Option<(u16, u16)>,
+    },
+    /// Open-Session: immediate voluntary seat leave (no grace, slot freed for reuse).
+    LeaveSeat(SeatId),
+    /// Donor snapshot header: declares compressed byte length and 128-bit `BlobHash` before chunks.
+    SnapshotBegin {
+        transfer_id: u32,
+        tick: u32,
+        total_len: u32,
+        hash: BlobHash,
+    },
+    /// Donor snapshot chunk (`<= SNAPSHOT_CHUNK_BYTES`, wire tag 13 allowed up to `MAX_BLOB_MSG`).
+    SnapshotChunk {
+        transfer_id: u32,
+        offset: u32,
+        bytes: Vec<u8>,
+    },
+    /// Joiner rejects a corrupt/zip-bomb/invalid donor snapshot, triggering immediate failover.
+    SnapshotReject {
+        transfer_id: u32,
+    },
+    /// Open-Session: request an epoch restart (`Reset Arena` / `Reset Lab`, rate-limited 1/10 s).
+    ResetEpoch,
+    /// Open-Session: client reports tab visibility (hidden >= 30 s leaves seat; skipped as donor).
+    TabHidden(bool),
+}
+
+/// Periodic state-hash report in Live Trial and Open-Session rooms (`live-and-wego-spec.md` §2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveHash {
+    pub tick: u32,
+    pub hash: u64,
+    /// `true` once the sim reached `Needs::Finished(_)` (lets sequencer end Live Trial without sim).
+    pub ended: bool,
 }
 
 /// What a connection wants to be.
@@ -241,6 +322,9 @@ pub enum LobbyOp {
     /// ([`LobbyState::llm_think_s`]). The sequencer clamps it to
     /// [`MIN_LLM_THINK_S`]`..=RoomConfig::llm_think_max_s`.
     SetLlmThink(u16),
+    /// Admin, lobby only: starts an open-session live Sandbox room immediately without a ready
+    /// check (`hub-spec.md` §5.1). Requires `config.mode == MatchMode::Sandbox` and an acked level.
+    StartOpenSession,
 }
 
 /// Bot seat kinds (UA `btn.lobby.add_bot`, tech §4.3 seat ownership).
@@ -302,6 +386,37 @@ pub enum ServerMsg {
     ClaimToken {
         seat: SeatId,
         token: SeatToken,
+    },
+    /// Sequencer → donor: capture, compress, and stream a snapshot at exact tick `tick`.
+    SnapshotWanted {
+        transfer_id: u32,
+        tick: u32,
+    },
+    /// Sequencer → joiner(s): incoming donor snapshot metadata; tail log starts at `tail_from_seq`.
+    SnapshotBegin {
+        transfer_id: u32,
+        epoch: u32,
+        tick: u32,
+        tail_from_seq: Seq,
+        total_len: u32,
+        hash: BlobHash,
+        /// Agreed canonical `state_hash()` at `tick` when known from peer quorum.
+        state_hash: Option<u64>,
+    },
+    /// Sequencer → joiner(s): forwarded compressed snapshot chunk (tag 12, up to `MAX_BLOB_MSG`).
+    SnapshotChunk {
+        transfer_id: u32,
+        offset: u32,
+        bytes: Vec<u8>,
+    },
+    /// Sequencer → donor/joiner(s): active snapshot transfer cancelled (timeout, failover, reset).
+    SnapshotAbort {
+        transfer_id: u32,
+    },
+    /// Sequencer → joiner: wait for an incoming donor snapshot (or epoch restart) before log tail.
+    SnapshotPending {
+        epoch: u32,
+        target_tick: u32,
     },
 }
 
@@ -395,17 +510,36 @@ pub enum LogEntry {
         frames: Frames,
     },
     Ctl(Ctl),
+    /// Open-Session start or epoch restart (`hub-spec.md` §5.1–§5.3).
+    OpenStart {
+        epoch: u32,
+        start: MatchStart,
+    },
+    /// Live / Open-Session deterministic multi-seat input bundle (`BUNDLE_TICKS = 2` ticks).
+    /// `ctl` entries (e.g. `SeatJoined`, `SeatLeft`) apply cleanly before `first_tick`.
+    Bundle {
+        first_tick: u32,
+        ctl: Vec<Ctl>,
+        inputs: Vec<Frames>,
+    },
 }
 
-/// Sequencer control entries (tech §4.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Sequencer control entries (tech §4.3, `hub-spec.md` §5.2–§5.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ctl {
     /// Missed deadline: `EndTurn` at the next unconsumed interactive tick.
     Forfeit(SeatId),
-    /// Silence or close; forfeits if active, artificers removed at the next `TurnResolve`.
+    /// Silence or close; forfeits if active, artificers removed at the next `TurnResolve`
+    /// (or immediately in Open Session).
     SeatLeft(SeatId),
     /// Pause-menu forfeit; applies at `TurnResolve`.
     Concede(SeatId),
+    /// Open-Session dynamic seat join (`hub-spec.md` §5.2): adds `seat` at the start of a bundle.
+    SeatJoined {
+        seat: SeatId,
+        start: Box<SeatStart>,
+        at: Option<(u16, u16)>,
+    },
 }
 
 /// A replay file (`.sprp`, tech §3.6): `postcard{sim_id, MatchStart, referenced blobs, log
@@ -442,14 +576,42 @@ pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, DecodeError>
     }
 }
 
-/// Wire tag of `ClientMsg::Blob` and `ServerMsg::Blob`: the only frames allowed above
-/// [`MAX_MSG`] (up to [`MAX_BLOB_MSG`]).
+/// Wire tag of `ClientMsg::Blob` and `ServerMsg::Blob`: allowed above [`MAX_MSG`] up to
+/// [`MAX_BLOB_MSG`].
 pub const BLOB_TAG: u8 = 2;
+/// Wire tag of `ClientMsg::SnapshotChunk`: allowed above [`MAX_MSG`] up to [`MAX_BLOB_MSG`].
+pub const CLIENT_SNAPSHOT_CHUNK_TAG: u8 = 13;
+/// Wire tag of `ServerMsg::SnapshotChunk`: allowed above [`MAX_MSG`] up to [`MAX_BLOB_MSG`].
+pub const SERVER_SNAPSHOT_CHUNK_TAG: u8 = 12;
 
-/// Checks a frame against the size caps of tech §4.3 before decoding.
+/// Checks a frame against the size caps of tech §4.3 before decoding (`BLOB_TAG` only).
 pub fn check_size(bytes: &[u8]) -> Result<(), ErrorCode> {
     let len = bytes.len();
     if len > MAX_BLOB_MSG as usize || (len > MAX_MSG as usize && bytes.first() != Some(&BLOB_TAG)) {
+        return Err(ErrorCode::TooLarge);
+    }
+    Ok(())
+}
+
+/// Checks a client frame against the size caps before decoding: only `ClientMsg::Blob` (tag 2)
+/// and `ClientMsg::SnapshotChunk` (tag 13) may exceed [`MAX_MSG`] (up to [`MAX_BLOB_MSG`]).
+pub fn check_client_size(bytes: &[u8]) -> Result<(), ErrorCode> {
+    let len = bytes.len();
+    let tag = bytes.first().copied();
+    let large_ok = matches!(tag, Some(BLOB_TAG | CLIENT_SNAPSHOT_CHUNK_TAG));
+    if len > MAX_BLOB_MSG as usize || (len > MAX_MSG as usize && !large_ok) {
+        return Err(ErrorCode::TooLarge);
+    }
+    Ok(())
+}
+
+/// Checks a server frame against the size caps before decoding: only `ServerMsg::Blob` (tag 2)
+/// and `ServerMsg::SnapshotChunk` (tag 12) may exceed [`MAX_MSG`] (up to [`MAX_BLOB_MSG`]).
+pub fn check_server_size(bytes: &[u8]) -> Result<(), ErrorCode> {
+    let len = bytes.len();
+    let tag = bytes.first().copied();
+    let large_ok = matches!(tag, Some(BLOB_TAG | SERVER_SNAPSHOT_CHUNK_TAG));
+    if len > MAX_BLOB_MSG as usize || (len > MAX_MSG as usize && !large_ok) {
         return Err(ErrorCode::TooLarge);
     }
     Ok(())
@@ -459,13 +621,13 @@ pub fn check_size(bytes: &[u8]) -> Result<(), ErrorCode> {
 /// [`ErrorCode::Malformed`] (unknown tag, truncated, trailing bytes). Never panics, and never
 /// allocates much more than the frame (serde caps preallocation by the remaining input).
 pub fn decode_client(bytes: &[u8]) -> Result<ClientMsg, ErrorCode> {
-    check_size(bytes)?;
+    check_client_size(bytes)?;
     decode(bytes).map_err(|DecodeError| ErrorCode::Malformed)
 }
 
 /// Decodes a sequencer frame with the size caps applied; see [`decode_client`].
 pub fn decode_server(bytes: &[u8]) -> Result<ServerMsg, ErrorCode> {
-    check_size(bytes)?;
+    check_server_size(bytes)?;
     decode(bytes).map_err(|DecodeError| ErrorCode::Malformed)
 }
 
@@ -503,6 +665,57 @@ mod tests {
             token: SeatToken([9; 16]),
         };
         assert_eq!(encode(&claim)[0], 9);
+        assert_eq!(
+            encode(&ClientMsg::SnapshotChunk {
+                transfer_id: 1,
+                offset: 0,
+                bytes: vec![1, 2],
+            })[0],
+            CLIENT_SNAPSHOT_CHUNK_TAG
+        );
+        assert_eq!(
+            encode(&ServerMsg::SnapshotChunk {
+                transfer_id: 1,
+                offset: 0,
+                bytes: vec![1, 2],
+            })[0],
+            SERVER_SNAPSHOT_CHUNK_TAG
+        );
+    }
+
+    #[test]
+    fn snapshot_chunk_size_caps_are_directional() {
+        let client_chunk = encode(&ClientMsg::SnapshotChunk {
+            transfer_id: 7,
+            offset: 0,
+            bytes: vec![0xAB; SNAPSHOT_CHUNK_BYTES],
+        });
+        assert!(decode_client(&client_chunk).is_ok());
+
+        let server_chunk = encode(&ServerMsg::SnapshotChunk {
+            transfer_id: 7,
+            offset: 0,
+            bytes: vec![0xAB; SNAPSHOT_CHUNK_BYTES],
+        });
+        assert!(decode_server(&server_chunk).is_ok());
+
+        // Tag 12 on client is SnapshotBegin (capped at MAX_MSG = 4 KiB), NOT SnapshotChunk.
+        let mut fake_client_tag12 = vec![12u8];
+        fake_client_tag12.resize(MAX_MSG as usize + 1, 0);
+        assert_eq!(decode_client(&fake_client_tag12), Err(ErrorCode::TooLarge));
+
+        // Tag 13 on server is SnapshotAbort (capped at MAX_MSG = 4 KiB), NOT SnapshotChunk.
+        let mut fake_server_tag13 = vec![13u8];
+        fake_server_tag13.resize(MAX_MSG as usize + 1, 0);
+        assert_eq!(decode_server(&fake_server_tag13), Err(ErrorCode::TooLarge));
+
+        // Oversized chunk (> MAX_BLOB_MSG = 64 KiB) rejected before decode.
+        let huge = encode(&ClientMsg::SnapshotChunk {
+            transfer_id: 7,
+            offset: 0,
+            bytes: vec![0xCD; MAX_BLOB_MSG as usize + 1],
+        });
+        assert_eq!(decode_client(&huge), Err(ErrorCode::TooLarge));
     }
 
     #[test]

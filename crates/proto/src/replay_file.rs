@@ -729,10 +729,47 @@ fn validate_replay_structure(file: &ReplayFile) -> Result<(), ReplayFileError> {
     let mut total_input_ticks: u64 = 0;
     for entry in &file.replay.log {
         match entry {
-            LogEntry::Start(_) => {
+            LogEntry::Start(_) | LogEntry::OpenStart { .. } => {
                 return Err(ReplayFileError::InvalidLog(
                     "unexpected Start entry in replay log",
                 ));
+            }
+            LogEntry::Bundle { inputs, ctl, .. } => {
+                if inputs.len() > usize::from(MAX_SEATS) || ctl.len() > usize::from(MAX_SEATS) * 2 {
+                    return Err(ReplayFileError::InvalidLog("bundle exceeds seat cap"));
+                }
+                for frames in inputs {
+                    if frames.0.len() > MAX_FRAME_RUNS_PER_ENTRY {
+                        return Err(ReplayFileError::InvalidLog(
+                            "bundle input exceeds MAX_FRAME_RUNS_PER_ENTRY",
+                        ));
+                    }
+                    for &(_, run) in &frames.0 {
+                        if run == 0 {
+                            return Err(ReplayFileError::InvalidLog("zero-length RLE frame run"));
+                        }
+                    }
+                }
+                total_input_ticks =
+                    total_input_ticks.saturating_add(u64::from(crate::BUNDLE_TICKS));
+                if total_input_ticks > u64::from(MAX_REPLAY_TICKS) {
+                    return Err(ReplayFileError::InvalidLog(
+                        "total logged input ticks exceed MAX_REPLAY_TICKS",
+                    ));
+                }
+                for c in ctl {
+                    let seat = match c {
+                        Ctl::Forfeit(s)
+                        | Ctl::SeatLeft(s)
+                        | Ctl::Concede(s)
+                        | Ctl::SeatJoined { seat: s, .. } => *s,
+                    };
+                    if usize::from(seat.0) >= usize::from(MAX_SEATS) {
+                        return Err(ReplayFileError::InvalidLog(
+                            "bundle control seat out of bounds",
+                        ));
+                    }
+                }
             }
             LogEntry::Input { seat, frames, .. } => {
                 if usize::from(seat.0) >= seat_count {
@@ -756,8 +793,11 @@ fn validate_replay_structure(file: &ReplayFile) -> Result<(), ReplayFileError> {
                 }
             }
             LogEntry::Ctl(ctl) => {
-                let seat = match *ctl {
-                    Ctl::Forfeit(s) | Ctl::SeatLeft(s) | Ctl::Concede(s) => s,
+                let seat = match ctl {
+                    Ctl::Forfeit(s)
+                    | Ctl::SeatLeft(s)
+                    | Ctl::Concede(s)
+                    | Ctl::SeatJoined { seat: s, .. } => *s,
                 };
                 if usize::from(seat.0) >= seat_count {
                     return Err(ReplayFileError::InvalidLog("control seat out of bounds"));
