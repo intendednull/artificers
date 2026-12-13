@@ -206,8 +206,25 @@ pub fn spellbook_from_bytes(bytes: &[u8], tables: &Tables) -> Result<Spellbook, 
   debug binary): 455–567 tokens, of which the four spell rows are 190 (about 48 each) and each
   Artificer row about 77. Seven full rows would add about 143. Rule: at `brief`, a spell that is
   not ready this turn is sent as `{slot, delivery, cd}` only (about 12 tokens); ready spells send
-  the full row. The budget test in `crates/agent/tests/agent.rs` gains a worst case: seven ready
-  spells, the maximum number of Artificers, 12 events, 5 hazards.
+  the full row, `modules` included (it is the only place the payload is described).
+- **The cap is hard and does not scale with the room.** SB-2 measured 710–717 tokens in a duel
+  and 868 with six Artificers. So the builder starts at level 0 and, while the result is over 800
+  tokens (`chars / 4`), applies the next level and rebuilds:
+
+  | Level | Change |
+  | :--- | :--- |
+  | 0 | as above (a duel never leaves this level) |
+  | 1 | `you` and the 2 nearest living others keep full rows; every other Artificer is `{id, team, pos, hp}` |
+  | 2 | events: last 6 |
+  | 3 | hazards: nearest 3 |
+  | 4 | only the 1 nearest other keeps a full row |
+  | 5 | events: last 3 |
+
+  "Nearest" is by distance to `you`, ties by id, so the output is a pure function of the state.
+  `standard` and `full` are unchanged.
+- **Budget tests** in `crates/agent/tests/agent.rs`: a duel is byte-identical to level 0; and the
+  worst case is at most 800: the maximum number of Artificers with blocked line of sight, 12
+  events, 5 hazards, and a synthetic book of seven ready spells with five modules each.
 - **Tactical bot: think time must not grow with the slot count.** Today it runs 276 previews per
   ready slot (46 angles × 6 powers), at most 1 104 per position, then at most 6 full replays of up
   to 2 400 ticks.
