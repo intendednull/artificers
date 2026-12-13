@@ -124,7 +124,9 @@ impl SocketEnds {
                     return;
                 }
                 m = ws.recv() => {
-                    heard = true;
+                    if matches!(m, Some(Ok(Message::Binary(_) | Message::Text(_)))) {
+                        heard = true;
+                    }
                     if !self.on_recv(m).await {
                         return;
                     }

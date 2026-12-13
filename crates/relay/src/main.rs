@@ -54,7 +54,8 @@ async fn main() {
     );
     shutdown_signal().await;
     let (rooms, playing) = relay.rooms();
-    println!("relay: draining ({rooms} rooms, {playing} mid-match)");
+    let parties = relay.parties();
+    println!("relay: draining ({rooms} rooms, {playing} mid-match, {parties} parties)");
     relay.drain();
     relay.drained().await;
     println!("relay: drained, exiting");
