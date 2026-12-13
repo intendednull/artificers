@@ -108,7 +108,25 @@ impl<T: Transport> RoomHost<T> {
             self.conns.retain(|(c, _)| *c != id);
             outs.extend(self.room.closed(now, id));
         }
-        outs.extend(self.room.tick(now));
+        // Keep headroom in bounded per-socket queues so paged live-log catch-up never overflows
+        // them (reserving 64 slots for live bundles, blobs, and control frames).
+        let conns = &self.conns;
+        let queued = &outs;
+        let tick_outs = self.room.tick_with_replay_budget(now, |cid| {
+            let spare = conns
+                .iter()
+                .find(|(c, _)| *c == cid)
+                .map_or(0, |(_, t)| t.send_spare_capacity());
+            let already_queued = queued
+                .iter()
+                .filter(|o| matches!(o, Out::Send(to, _) if *to == cid))
+                .count();
+            spare
+                .saturating_sub(already_queued)
+                .saturating_sub(64)
+                .min(proto::LIVE_REPLAY_PAGE_ENTRIES)
+        });
+        outs.extend(tick_outs);
         self.deliver(now, outs);
     }
 
