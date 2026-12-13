@@ -113,12 +113,23 @@ pub enum Failure {
     /// The host *is* the room, so there is nothing to reconnect to (tech §4.6 v1 limit; UA
     /// `toast.lobby.host_left`).
     HostLeft,
+    /// Repeated rapid drops right after `Welcome` (typically the same `SeatToken` opened in
+    /// another browser tab); auto-reconnect halted to stop a ping-pong storm.
+    ReplacedInAnotherTab,
 }
 
 /// P2P: silence on the host link before [`Failure::HostLeft`]; the room's leave grace (tech §4.3,
 /// `RoomConfig::leave_grace_ms` default). Between `dead_ms` and this the session shows
 /// `Reconnecting` on the same link.
 pub const P2P_LEAVE_GRACE_MS: u64 = 10_000;
+
+/// Minimum time (ms) a welcomed room connection must stay alive before reconnect backoff and
+/// rapid-drop counters reset. Prevents two tabs sharing one `SeatToken` from resetting backoff
+/// and ping-ponging forever.
+pub const STABLE_WELCOME_MS: u64 = 3_000;
+/// Consecutive post-welcome drops faster than [`STABLE_WELCOME_MS`] after which auto-reconnect
+/// halts with [`Failure::ReplacedInAnotherTab`].
+pub const RAPID_DROP_LIMIT: u8 = 3;
 
 /// Initial join (before the first `Welcome`): total retry budget for transient transport errors
 /// (e.g. cold Machine wake / 502), kept well under the UI's 10 s join timeout.
@@ -246,6 +257,11 @@ pub struct Session<T, S, F> {
     /// A send on the current transport failed; it is replaced at the next pump.
     send_failed: bool,
     welcomed: bool,
+    /// When the current connection received `Welcome` (ms); backoff & rapid-drop counters only
+    /// reset once it stays welcomed for [`STABLE_WELCOME_MS`].
+    welcomed_at: Option<u64>,
+    /// Consecutive post-welcome drops lasting less than [`STABLE_WELCOME_MS`].
+    rapid_drops: u8,
     state: SessionState,
     conn: Option<ConnId>,
     token: Option<SeatToken>,
@@ -297,6 +313,8 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             hello_sent: false,
             send_failed: false,
             welcomed: false,
+            welcomed_at: None,
+            rapid_drops: 0,
             state: SessionState::Connecting,
             conn: None,
             token,
@@ -512,6 +530,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
         self.t = None;
         self.welcomed = false;
+        self.welcomed_at = None;
         self.hello_sent = false;
         self.leaving_after_concede = None;
         self.leaving_since = None;
@@ -546,7 +565,14 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 self.open(now);
             }
         } else if self.welcomed && self.t.is_some() {
-            self.attempts = 0;
+            if self
+                .welcomed_at
+                .is_some_and(|at| now.saturating_sub(at) >= STABLE_WELCOME_MS)
+            {
+                self.lost_at = None;
+                self.attempts = 0;
+                self.rapid_drops = 0;
+            }
             self.last_ping = None;
         }
     }
@@ -598,6 +624,15 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
         if self.send_failed && self.t.is_some() {
             self.drop_transport(now);
+        }
+        if self.welcomed
+            && self
+                .welcomed_at
+                .is_some_and(|at| now.saturating_sub(at) >= STABLE_WELCOME_MS)
+        {
+            self.lost_at = None;
+            self.attempts = 0;
+            self.rapid_drops = 0;
         }
         if self.t.is_some() {
             let since = if self.welcomed {
@@ -702,6 +737,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         self.hello_sent = false;
         self.send_failed = false;
         self.welcomed = false;
+        self.welcomed_at = None;
         self.connected_at = now;
         self.last_heard = now;
         self.last_sent = now;
@@ -753,6 +789,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     /// The transport is gone: fail, end, or schedule a reconnect.
     fn lost(&mut self, now: u64) {
+        let welcomed_at = self.welcomed_at.take();
         self.welcomed = false;
         self.hello_sent = false;
         if let Some(code) = self.fatal {
@@ -773,6 +810,18 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
         if self.cfg.kind == TransportKind::P2p {
             return self.fail(Failure::HostLeft);
+        }
+        if let Some(at) = welcomed_at {
+            if now.saturating_sub(at) >= STABLE_WELCOME_MS {
+                self.lost_at = None;
+                self.attempts = 0;
+                self.rapid_drops = 0;
+            } else {
+                self.rapid_drops = self.rapid_drops.saturating_add(1);
+                if self.rapid_drops >= RAPID_DROP_LIMIT {
+                    return self.fail(Failure::ReplacedInAnotherTab);
+                }
+            }
         }
         let initial = self.conn.is_none();
         let give_up = if initial {
@@ -818,6 +867,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             t.close();
         }
         self.welcomed = false;
+        self.welcomed_at = None;
         self.state = SessionState::Failed(why.clone());
         self.events.push(SessionEvent::Failed(why));
     }
@@ -833,6 +883,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             } => {
                 let reconnected = self.conn.is_some();
                 self.welcomed = true;
+                self.welcomed_at = Some(now);
                 self.conn = Some(conn);
                 if token.is_some() {
                     self.token = token;
@@ -842,8 +893,11 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 } else {
                     SessionState::Lobby
                 };
-                self.lost_at = None;
-                self.attempts = 0;
+                if !reconnected {
+                    self.lost_at = None;
+                    self.attempts = 0;
+                    self.rapid_drops = 0;
+                }
                 self.last_ping = None;
                 self.acked = None;
                 self.events.push(if reconnected {
@@ -1198,5 +1252,147 @@ mod tests {
             "stalled leave took {} ms",
             now - t0
         );
+    }
+
+    fn join_with_token(
+        pending: &Rc<RefCell<Vec<Loopback>>>,
+        name: &str,
+        token: SeatToken,
+    ) -> TestSess {
+        let p = Rc::clone(pending);
+        let mut cfg = SessionConfig::new(
+            RoomCode("SESSQ5".into()),
+            name,
+            Role::Player,
+            7,
+            TransportKind::Relay,
+        );
+        cfg.token = Some(token);
+        Session::new(
+            cfg,
+            Box::new(move || {
+                let (a, b) = Loopback::pair();
+                p.borrow_mut().push(b);
+                a
+            }),
+            FakeFactory {
+                rules: FakeRules::default(),
+            },
+        )
+    }
+
+    #[test]
+    fn duplicate_tab_same_token_halts_reconnect_storm_cleanly() {
+        let (mut host, pending) = make_world();
+        let mut now = 0u64;
+        let mut tab_a = join_player(&pending, "Aria");
+        pump_all(&mut host, &pending, &mut [&mut tab_a], &mut now, 4);
+        assert_eq!(tab_a.state(), &SessionState::Lobby);
+        let token = tab_a.token().cloned().expect("seat token");
+
+        // Let Tab A stay stably welcomed past STABLE_WELCOME_MS (3 s).
+        for _ in 0..25 {
+            now += 150;
+            host.pump(now);
+            tab_a.pump(now);
+        }
+        assert_eq!(tab_a.state(), &SessionState::Lobby);
+
+        // Tab B opens with the identical `runebreak.seat.v1` token (simulating a duplicate tab).
+        let mut tab_b = join_with_token(&pending, "Aria", token);
+        let t_storm_start = now;
+        for _ in 0..200 {
+            now += 25;
+            for t in pending.borrow_mut().drain(..) {
+                host.accept(t).unwrap();
+            }
+            host.pump(now);
+            tab_a.pump(now);
+            tab_b.pump(now);
+            if matches!(
+                tab_a.state(),
+                SessionState::Failed(Failure::ReplacedInAnotherTab)
+            ) || matches!(
+                tab_b.state(),
+                SessionState::Failed(Failure::ReplacedInAnotherTab)
+            ) {
+                break;
+            }
+        }
+
+        // One tab must halt promptly with `Failure::ReplacedInAnotherTab`, while the other stays
+        // cleanly connected in the room (no endless ping-pong).
+        let a_replaced = matches!(
+            tab_a.state(),
+            SessionState::Failed(Failure::ReplacedInAnotherTab)
+        );
+        let b_replaced = matches!(
+            tab_b.state(),
+            SessionState::Failed(Failure::ReplacedInAnotherTab)
+        );
+        assert!(
+            a_replaced ^ b_replaced,
+            "expected exactly one tab to halt with ReplacedInAnotherTab: a={:?}, b={:?}",
+            tab_a.state(),
+            tab_b.state()
+        );
+        assert!(
+            now - t_storm_start < 4_000,
+            "duplicate-tab storm took too long to halt: {} ms",
+            now - t_storm_start
+        );
+
+        let (survivor, halted) = if b_replaced {
+            (&mut tab_a, &mut tab_b)
+        } else {
+            (&mut tab_b, &mut tab_a)
+        };
+        assert_eq!(survivor.state(), &SessionState::Lobby);
+        assert!(
+            halted
+                .drain_events()
+                .contains(&SessionEvent::Failed(Failure::ReplacedInAnotherTab))
+        );
+
+        // Advance past STABLE_WELCOME_MS: halted tab opens zero new sockets and survivor resets
+        // its backoff / rapid-drop counters cleanly.
+        let mut connects_after = 0usize;
+        for _ in 0..30 {
+            now += 150;
+            connects_after += pending.borrow().len();
+            for t in pending.borrow_mut().drain(..) {
+                host.accept(t).unwrap();
+            }
+            host.pump(now);
+            survivor.pump(now);
+            halted.pump(now);
+        }
+        assert_eq!(connects_after, 0, "halted tab must stop reconnecting");
+        assert_eq!(survivor.state(), &SessionState::Lobby);
+        assert_eq!(survivor.rapid_drops, 0);
+        assert_eq!(survivor.attempts, 0);
+    }
+
+    #[test]
+    fn stable_welcome_resets_rapid_drop_counter_and_backoff() {
+        let (mut host, pending) = make_world();
+        let mut now = 0u64;
+        let mut s = join_player(&pending, "Aria");
+        pump_all(&mut host, &pending, &mut [&mut s], &mut now, 4);
+        assert_eq!(s.state(), &SessionState::Lobby);
+
+        // 5 drops each separated by >= STABLE_WELCOME_MS must never trip ReplacedInAnotherTab.
+        for _ in 0..5 {
+            for _ in 0..25 {
+                now += 150;
+                host.pump(now);
+                s.pump(now);
+            }
+            assert_eq!(s.rapid_drops, 0);
+            assert_eq!(s.attempts, 0);
+            s.drop_transport(now);
+            pump_all(&mut host, &pending, &mut [&mut s], &mut now, 4);
+            assert_eq!(s.state(), &SessionState::Lobby);
+        }
     }
 }

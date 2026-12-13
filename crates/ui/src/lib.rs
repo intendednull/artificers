@@ -313,6 +313,9 @@ pub enum UiAction {
     },
     LobbyChanged(Box<proto::LobbyState>),
     JoinFailed(proto::ErrorCode),
+    /// Room session halted after repeated rapid post-welcome drops (duplicate tab with the same
+    /// seat token): return to the title screen with `"Room is open in another tab"`.
+    RoomReplacedInAnotherTab,
     /// Room creation failed (relay unreachable, timeout, 5xx): `err.create.server_failed`.
     CreateFailed,
     /// Serverless P2P signalling results (UA §3.4 C).
@@ -384,6 +387,11 @@ pub struct HudFacts {
     pub aim: Option<HudAim>,
     /// Highlight callout text for `hud.toast.callout` (`SELF-OWN!` …), while shown.
     pub callout: Option<String>,
+    /// `true` while fast-forwarding queued historical ticks after a mid-match reconnect:
+    /// suppresses local match input and the `"Your Turn"` banner/callout, showing a non-intrusive
+    /// `"Catching up..."` / `"Syncing..."` status until caught up to live.
+    #[serde(default)]
+    pub catching_up: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

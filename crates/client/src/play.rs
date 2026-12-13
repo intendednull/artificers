@@ -68,9 +68,10 @@ pub enum Mode {
 /// split by the caller into frame-sized calls).
 const MAX_TICKS_PER_CALL: u32 = 8;
 /// Fast-forward ticks per frame when catching up on canonical log entries (e.g. after page reload),
-/// additionally bounded by a 10 ms wall-clock slice (tech §2.8, §2.9).
-const MAX_CATCHUP_TICKS: u32 = 64;
-const CATCHUP_SLICE_MS: u64 = 10;
+/// additionally bounded by a 12 ms wall-clock slice (tech §2.8, §2.9) so replaying 2 rounds finishes
+/// in < 1 s without freezing the browser tab.
+const MAX_CATCHUP_TICKS: u32 = 128;
+const CATCHUP_SLICE_MS: u64 = 12;
 /// Pump round trips per call while the lockstep waits on the room.
 const MAX_PUMPS: u32 = 4;
 /// Retained per-tick records for the renderer / audio (drained every frame).
@@ -1189,10 +1190,26 @@ impl Net {
             .or_else(|| m.local.iter().copied().find(|&s| is_local_human(s)))
     }
 
-    /// The active seat is a local human's (aim arc, mouse casts).
+    /// `true` while replaying queued canonical log entries behind live (e.g. after a mid-match
+    /// reload). Suppresses local match input, intermediate audio/VFX, world uploads, and the
+    /// `"Your Turn"` banner/callout.
+    pub fn catching_up(&self) -> bool {
+        if self.sandbox.is_some() {
+            return false;
+        }
+        self.session
+            .lockstep()
+            .is_some_and(|ls| !ls.caught_up() && !ls.is_speculating())
+    }
+
+    /// The active seat is a local human's (aim arc, mouse casts). Always `false` while replaying
+    /// historical catch-up ticks so local input and wand tracking stay suppressed until live.
     pub fn human_turn(&self) -> bool {
         if self.sandbox.is_some() {
             return true;
+        }
+        if self.catching_up() {
+            return false;
         }
         self.sim()
             .and_then(|s| s.turn().active_seat)
@@ -1252,10 +1269,11 @@ impl Net {
             self.step_sandbox(dt_ms, human);
             return;
         }
-        let catchup = self
-            .session
-            .lockstep()
-            .is_some_and(|ls| !ls.caught_up() && !ls.is_speculating());
+        let catchup = self.catching_up();
+        if catchup {
+            self.callout = None;
+            self.callout_ms = 0;
+        }
         let ticks = if catchup {
             MAX_CATCHUP_TICKS
         } else {
@@ -1264,7 +1282,7 @@ impl Net {
             self.sub_ms = total % 1000;
             ticks
         };
-        let slice_start = catchup.then(wall_ms);
+        let slice_start = catchup.then(Instant::now);
         let mut pumps = 0;
         let mut done = 0;
         while done < ticks {
@@ -1281,7 +1299,7 @@ impl Net {
                 done += 1;
                 self.record(turn_before, ev, still_behind);
                 if let Some(t0) = slice_start
-                    && (!still_behind || wall_ms().saturating_sub(t0) >= CATCHUP_SLICE_MS)
+                    && (!still_behind || t0.elapsed().as_millis() >= u128::from(CATCHUP_SLICE_MS))
                 {
                     break;
                 }
@@ -1471,9 +1489,12 @@ impl Net {
                     }
                 }
             }
-            let artificers = sim.artificers();
-            let seat_of = |w: ArtificerId| {
+            // Lazily snapshot `sim.artificers()` only when a Damage / KO event needs seat lookup,
+            // avoiding per-tick heap allocations during fast catch-up bursts.
+            let mut artificers: Option<Vec<sim::ArtificerView>> = None;
+            let mut seat_of = |w: ArtificerId| {
                 artificers
+                    .get_or_insert_with(|| sim.artificers())
                     .iter()
                     .find(|v| v.id == w)
                     .and_then(|v| v.seat)
@@ -1553,6 +1574,7 @@ impl Net {
         let active = t
             .active_artificer
             .and_then(|id| artificers.iter().find(|w| w.id == id));
+        let catching_up = self.catching_up();
         let human_turn = self.human_turn();
         let local_seat = self.local_human_seat();
         let names = self.m.as_ref().map(|m| m.names.as_slice()).unwrap_or(&[]);
@@ -1573,7 +1595,7 @@ impl Net {
                     hp: w.hp,
                     hover: w.hover,
                     stain: top_stain(&w.stains),
-                    danger: agent::world::danger(sim, w).is_some(),
+                    danger: !catching_up && agent::world::danger(sim, w).is_some(),
                     name: w
                         .seat
                         .and_then(|s| names.get(usize::from(s.0)))
@@ -1593,12 +1615,19 @@ impl Net {
             spell_cooldowns: active.map_or([0; sim::SLOTS], |w| w.cooldowns),
             swift_cooldown: active.map_or(0, |w| w.swift_cooldown),
             swift_used: t.swift_used && t.phase != TurnPhase::Sandbox,
-            aim: (human_turn && matches!(t.phase, TurnPhase::Action | TurnPhase::Sandbox))
-                .then_some(HudAim {
-                    angle: human.aim,
-                    power: human.charge.unwrap_or(0),
-                }),
-            callout: self.callout.clone(),
+            aim: (!catching_up
+                && human_turn
+                && matches!(t.phase, TurnPhase::Action | TurnPhase::Sandbox))
+            .then_some(HudAim {
+                angle: human.aim,
+                power: human.charge.unwrap_or(0),
+            }),
+            callout: if catching_up {
+                None
+            } else {
+                self.callout.clone()
+            },
+            catching_up,
         })
     }
 
@@ -1821,6 +1850,7 @@ impl Net {
             "hashes": self.session.lockstep().map_or(0, |l| l.hash_trail().len()),
             "transport": format!("{:?}", self.session.badge()),
             "reconnects": self.reconnects,
+            "catching_up": self.catching_up(),
         })
     }
 }
@@ -1897,6 +1927,9 @@ pub struct ClientRooms {
     lobby: Option<LobbyState>,
     /// Replays a finished room's seats into a fresh one before the next lobby action.
     rematch: Option<(String, LobbyState)>,
+    /// Keep `localStorage` seat token across the `LeaveRoom` effect triggered after another tab
+    /// displaced this one, so the surviving tab does not lose its stored token.
+    preserve_storage: bool,
     name: String,
 }
 
@@ -1976,6 +2009,7 @@ impl ClientRooms {
             online: None,
             lobby: None,
             rematch: None,
+            preserve_storage: false,
             name: String::new(),
         }
     }
@@ -2051,9 +2085,17 @@ impl ClientRooms {
         });
     }
 
-    /// Drops the current real room (and any pending P2P guest handshake), if any.
+    /// Drops the current real room (and any pending P2P guest handshake) and clears stored seat
+    /// credentials.
     fn close_room(&mut self) {
         crate::seat_storage::clear();
+        self.preserve_storage = false;
+        self.close_room_keeping_storage();
+    }
+
+    /// Drops the current real room without clearing `localStorage` (used when another tab holds
+    /// the same seat token so the surviving tab keeps its stored token).
+    fn close_room_keeping_storage(&mut self) {
         #[cfg(target_arch = "wasm32")]
         GUEST_HANDSHAKE.with(|g| *g.borrow_mut() = None);
         if self.local {
@@ -2251,6 +2293,11 @@ impl ClientRooms {
                     r.shown = Some(ts);
                     out.push(UiAction::Transport(ts));
                 }
+                (OnlinePhase::Rejoining, SessionEvent::Failed(Failure::ReplacedInAnotherTab)) => {
+                    self.close_room_keeping_storage();
+                    self.preserve_storage = true;
+                    return vec![UiAction::RoomReplacedInAnotherTab];
+                }
                 (OnlinePhase::Rejoining, SessionEvent::Failed(_) | SessionEvent::Reconnecting) => {
                     self.close_room();
                     return Vec::new();
@@ -2291,15 +2338,24 @@ impl ClientRooms {
                     r.shown = Some(ts);
                     out.push(UiAction::Transport(ts));
                 }
+                // Duplicate tab with the same seat token: stop ping-ponging and keep `localStorage`
+                // intact for the surviving tab while showing `"Room is open in another tab"`.
+                (OnlinePhase::InRoom, SessionEvent::Failed(Failure::ReplacedInAnotherTab)) => {
+                    self.close_room_keeping_storage();
+                    self.preserve_storage = true;
+                    out.push(UiAction::RoomReplacedInAnotherTab);
+                    return out;
+                }
                 // Kicked (the token no longer holds a seat), P2P host left (`Failure::HostLeft`),
                 // the room is gone, or the relay stayed unreachable: back to the title with
                 // `toast.lobby.host_left`.
                 (OnlinePhase::InRoom, SessionEvent::Failed(f)) => {
                     let code = match f {
                         Failure::Refused(c) => c,
-                        Failure::HostLeft | Failure::GaveUp | Failure::Resolve(_) => {
-                            ErrorCode::RoomNotFound
-                        }
+                        Failure::HostLeft
+                        | Failure::GaveUp
+                        | Failure::Resolve(_)
+                        | Failure::ReplacedInAnotherTab => ErrorCode::RoomNotFound,
                     };
                     self.close_room();
                     out.push(UiAction::JoinFailed(code));
@@ -2482,7 +2538,11 @@ impl RoomService for ClientRooms {
     }
 
     fn leave(&mut self) {
-        self.close_room();
+        if std::mem::take(&mut self.preserve_storage) {
+            self.close_room_keeping_storage();
+        } else {
+            self.close_room();
+        }
         self.stub.leave();
     }
 
@@ -2723,6 +2783,9 @@ impl SimService for ClientSim {
             return self.stub.act(act);
         }
         with_net(|n| {
+            if n.catching_up() {
+                return;
+            }
             if let Some(sb) = &mut n.sandbox {
                 sb.queue.push_back(act);
             } else if let Some(m) = &mut n.m {
@@ -2879,6 +2942,16 @@ fn forward_input(
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     if !match_running() {
+        return;
+    }
+    if with_net(|n| n.catching_up()).unwrap_or(false) {
+        let _ = input.pending_take();
+        set_human(|h| {
+            h.buttons = 0;
+            h.charge = None;
+            h.end_turn = false;
+            h.power = None;
+        });
         return;
     }
     // Keep `input.wand` synced with the HUD dock's selected spell.
@@ -3806,5 +3879,202 @@ mod tests {
         click(&mut c, "btn.forfeit.confirm");
         c.tick(32);
         assert!(!match_running());
+    }
+
+    #[test]
+    fn reconnect_catchup_burst_steps_and_suppresses_your_turn_and_vfx() {
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("CATCH2".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut host = connect_relay_peer(&mut room_host, "CATCH2", "Aria");
+        let mut guest = connect_relay_peer(&mut room_host, "CATCH2", "Bram");
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+
+        let guest_token = guest.session.token().cloned().expect("guest seat token");
+        if let Some((_, blob)) = level_table().first() {
+            let _ = host.session.set_level(blob.clone());
+        }
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        host.fill_spellbooks();
+        guest.fill_spellbooks();
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        let _ = host.session.lobby_op(LobbyOp::SetReady(true));
+        let _ = guest.session.lobby_op(LobbyOp::SetReady(true));
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        let _ = host.session.lobby_op(LobbyOp::Start);
+        pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        host.begin_match();
+        guest.begin_match();
+
+        // Play past 2 full turns on both peers so there is a substantial canonical log (~320+ ticks
+        // including historical turns where Guest was active).
+        let mut h_frame = HumanFrame::default();
+        let mut g_frame = HumanFrame::default();
+        let mut turns_passed = 0u32;
+        for _ in 0..800 {
+            room_host.pump(wall_ms());
+            if host.human_turn()
+                && host
+                    .sim()
+                    .is_some_and(|s| s.turn().phase == TurnPhase::Action)
+                && host.sim().unwrap().tick_count().is_multiple_of(24)
+            {
+                h_frame.end_turn = true;
+                turns_passed += 1;
+            }
+            if guest.human_turn()
+                && guest
+                    .sim()
+                    .is_some_and(|s| s.turn().phase == TurnPhase::Action)
+                && guest.sim().unwrap().tick_count().is_multiple_of(24)
+            {
+                g_frame.end_turn = true;
+                turns_passed += 1;
+            }
+            host.step(16, &mut h_frame);
+            guest.step(16, &mut g_frame);
+            if turns_passed >= 4 && host.sim().unwrap().tick_count() >= 320 {
+                break;
+            }
+        }
+        let live_ticks = host.sim().unwrap().tick_count();
+        assert!(
+            live_ticks >= 320,
+            "expected >= 320 ticks of match history, got {live_ticks}"
+        );
+
+        // Simulate a reloaded Guest tab reconnecting with its stored `SeatToken`.
+        let (peer_end, host_end) = Loopback::pair();
+        assert!(room_host.accept(host_end).is_some());
+        let mut reloaded = Net::new_with_token(
+            Link::Remote,
+            "CATCH2",
+            "Bram",
+            TransportKind::Relay,
+            Some(guest_token),
+            once_transport(AnyTransport(Box::new(peer_end))),
+        );
+        pump_relay(&mut room_host, &mut [&mut reloaded], 8);
+        reloaded.begin_match();
+
+        assert!(
+            reloaded.catching_up(),
+            "reloaded client must enter catching_up mode with queued historical log"
+        );
+        assert!(
+            !reloaded.human_turn(),
+            "human_turn must be false while catching up"
+        );
+        let pre_facts = reloaded
+            .facts(&HumanFrame::default())
+            .expect("hud facts while catching up");
+        assert!(pre_facts.catching_up);
+        assert!(pre_facts.aim.is_none());
+        assert!(pre_facts.callout.is_none());
+
+        // Burst-step frames until caught up: intermediate catch-up frames must skip VFX/audio
+        // records and suppress "Your Turn!" callouts, and converge in far fewer frames than 1x.
+        let mut frames = 0u32;
+        let mut saw_burst = false;
+        let mut r_frame = HumanFrame::default();
+        while reloaded.catching_up() && frames < 120 {
+            let before = reloaded.sim().unwrap().tick_count();
+            reloaded.records.clear();
+            reloaded.step(16, &mut r_frame);
+            let after = reloaded.sim().unwrap().tick_count();
+            if after.saturating_sub(before) > MAX_TICKS_PER_CALL {
+                saw_burst = true;
+            }
+            if reloaded.catching_up() {
+                assert!(
+                    reloaded.records.is_empty(),
+                    "intermediate catch-up frame must skip audio/VFX records"
+                );
+                assert!(
+                    reloaded.callout.is_none(),
+                    "intermediate catch-up frame must suppress callouts"
+                );
+                assert!(!reloaded.human_turn());
+            }
+            frames += 1;
+        }
+
+        assert!(
+            !reloaded.catching_up(),
+            "reloaded client failed to catch up within 120 frames"
+        );
+        assert!(
+            saw_burst,
+            "catch-up must burst-step more than MAX_TICKS_PER_CALL ({MAX_TICKS_PER_CALL}) ticks/frame"
+        );
+        assert!(
+            frames * MAX_TICKS_PER_CALL < live_ticks,
+            "catch-up took {frames} frames for {live_ticks} ticks (expected fast burst)"
+        );
+        let live_facts = reloaded
+            .facts(&HumanFrame::default())
+            .expect("hud facts once live");
+        assert!(!live_facts.catching_up);
+        // Deterministic convergence on HP after catch-up.
+        let host_hps: Vec<u16> = host
+            .sim()
+            .unwrap()
+            .artificers()
+            .iter()
+            .map(|w| w.hp)
+            .collect();
+        let reloaded_hps: Vec<u16> = reloaded
+            .sim()
+            .unwrap()
+            .artificers()
+            .iter()
+            .map(|w| w.hp)
+            .collect();
+        assert_eq!(reloaded_hps, host_hps);
+    }
+
+    #[test]
+    fn duplicate_tab_replaced_event_surfaces_another_tab_toast_on_title() {
+        let mut c = Core::with_mode(Mode::Real);
+        let mut host = RoomHost::new(
+            RoomConfig::new(RoomCode("DUPTAB".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let net = connect_relay_peer(&mut host, "DUPTAB", "Aria");
+        NET.with(|n| *n.borrow_mut() = Some(net));
+        c.shell.rooms.local = true;
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Joining { create: None },
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        for _ in 0..16 {
+            host.pump(wall_ms());
+            c.tick(16);
+            if screen(&c) == "screen.lobby_room" {
+                break;
+            }
+        }
+        assert_eq!(screen(&c), "screen.lobby_room");
+
+        // Simulate Session halting auto-reconnect with Failure::ReplacedInAnotherTab.
+        with_net(|n| {
+            n.events
+                .push(SessionEvent::Failed(Failure::ReplacedInAnotherTab))
+        });
+        c.tick(16);
+
+        assert_eq!(screen(&c), "screen.title");
+        let snap = c.shell.snapshot();
+        let toast = snap
+            .nodes
+            .get(&QaId::parse("toast.lobby.host_left").unwrap())
+            .expect("toast.lobby.host_left");
+        assert_eq!(toast.label, "Room is open in another tab");
     }
 }

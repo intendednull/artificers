@@ -323,15 +323,22 @@ impl UiModel {
         if self.hud.sandbox {
             return true;
         }
+        if self.hud.facts.catching_up {
+            return false;
+        }
         let me = self.hud_seat();
         me.is_some() && self.hud.facts.active_seat == me
     }
 
     /// "Your Turn"; otherwise "<ActiveName>'s Turn" (falling back to "Enemy Turn" when the active
-    /// seat has no name). The Sandbox has no turns.
+    /// seat has no name). While replaying historical ticks on reconnect, shows "Catching up...".
+    /// The Sandbox has no turns.
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if phase == Some(TurnPhase::Sandbox) {
             return "Trial Lab".into();
+        }
+        if self.hud.facts.catching_up {
+            return "Catching up...".into();
         }
         if mine {
             return "Your Turn".into();
@@ -640,13 +647,19 @@ impl UiModel {
             ids::HUD_ROUND_COUNTER,
             UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
         );
-        let net = match h.net {
-            Some(TransportState::Relay { rtt_ms }) if rtt_ms == u16::MAX => "Relay —".to_owned(),
-            Some(TransportState::Relay { rtt_ms }) => format!("Relay {rtt_ms}ms"),
-            Some(TransportState::P2p { rtt_ms }) if rtt_ms == u16::MAX => "P2P —".to_owned(),
-            Some(TransportState::P2p { rtt_ms }) => format!("P2P {rtt_ms}ms"),
-            Some(TransportState::Reconnecting) => "Syncing...".to_owned(),
-            Some(TransportState::Local) | None => "Local".to_owned(),
+        let net = if f.catching_up {
+            "Syncing...".to_owned()
+        } else {
+            match h.net {
+                Some(TransportState::Relay { rtt_ms }) if rtt_ms == u16::MAX => {
+                    "Relay —".to_owned()
+                }
+                Some(TransportState::Relay { rtt_ms }) => format!("Relay {rtt_ms}ms"),
+                Some(TransportState::P2p { rtt_ms }) if rtt_ms == u16::MAX => "P2P —".to_owned(),
+                Some(TransportState::P2p { rtt_ms }) => format!("P2P {rtt_ms}ms"),
+                Some(TransportState::Reconnecting) => "Syncing...".to_owned(),
+                Some(TransportState::Local) | None => "Local".to_owned(),
+            }
         };
         v.put(
             ids::HUD_NET_TRANSPORT,
@@ -673,11 +686,9 @@ impl UiModel {
                     format!("Spell {}", w + 1)
                 }
             });
-            let label = if is_ult {
-                format!("★[{hint}] {name}")
-            } else {
-                format!("[{hint}] {name}")
-            };
+            // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
+            // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.
+            let label = format!("[{hint}] {name}");
             let mut spell_node = UiNode::new(Role::Button, label)
                 .on(act && cd == 0)
                 .sel(h.selected_spell == w)
@@ -744,7 +755,9 @@ impl UiModel {
                 );
             }
         }
-        if let Some(c) = &f.callout {
+        if !f.catching_up
+            && let Some(c) = &f.callout
+        {
             v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
         }
         match phase {
@@ -1410,5 +1423,86 @@ mod tests {
             )),
             "refresh must preserve current no_cooldowns toggle"
         );
+    }
+
+    #[test]
+    fn catching_up_suppresses_your_turn_callout_and_input_and_restores_live() {
+        let mut m = local_action_model();
+        let _ = m.update(UiAction::Transport(crate::TransportState::Relay {
+            rtt_ms: 42,
+        }));
+
+        // Even when the replayed historical turn belongs to our seat and carries a callout,
+        // `catching_up == true` must suppress "Your Turn", callout, spells, Swift, Pass, and clicks.
+        let mut facts = m.hud_facts().clone();
+        facts.active_seat = Some(SeatId(0));
+        facts.phase = Some(TurnPhase::Action);
+        facts.callout = Some("Your Turn!".into());
+        facts.catching_up = true;
+        let _ = m.update(UiAction::HudFacts(Box::new(facts.clone())));
+
+        assert!(!m.my_turn(), "my_turn must be false while catching up");
+        assert!(!m.can_move(), "can_move must be false while catching up");
+        let s = m.view();
+        assert_eq!(
+            s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+            Some("Catching up...")
+        );
+        assert_eq!(
+            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
+            Some("Syncing...")
+        );
+        assert!(!s.nodes.contains_key(&ids::HUD_TOAST_CALLOUT.id()));
+        assert!(!s.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()].enabled);
+        assert!(!s.nodes[&ids::BTN_HUD_UTILITY.id()].enabled);
+        assert!(!s.nodes[&ids::BTN_HUD_TOUCH_PASS.id()].enabled);
+
+        // Ultimate dock labels carry no raw `★` glyph (preventing fallback tofu/asterisk glyphs).
+        for slot in [5u16, 6] {
+            let label = &s.nodes[&ids::BTN_HUD_SPELL.at(slot).unwrap()].label;
+            assert!(
+                !label.contains('★'),
+                "btn.hud.spell.{slot} must not contain raw '★': {label:?}"
+            );
+        }
+
+        // Clicking world canvas while catching up must emit zero MatchAct effects.
+        let eff = m.update(UiAction::Canvas {
+            id: ids::CANVAS_HUD_WORLD.id(),
+            op: crate::CanvasOp::ClickAt { x: 120, y: 80 },
+        });
+        assert!(
+            eff.is_empty(),
+            "match world clicks must be suppressed while catching up: {eff:?}"
+        );
+
+        // Once caught up to live, "Your Turn", transport, callout, and input restore cleanly.
+        facts.catching_up = false;
+        let _ = m.update(UiAction::HudFacts(Box::new(facts)));
+        assert!(m.my_turn());
+        let live = m.view();
+        assert_eq!(
+            live.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+            Some("Your Turn")
+        );
+        assert_eq!(
+            live.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
+            Some("Relay 42ms")
+        );
+        assert!(live.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()].enabled);
+        assert!(live.nodes[&ids::BTN_HUD_TOUCH_PASS.id()].enabled);
+    }
+
+    #[test]
+    fn room_replaced_in_another_tab_returns_to_title_with_toast() {
+        let mut m = local_action_model();
+        let _ = m.update(UiAction::RoomReplacedInAnotherTab);
+        let s = m.view();
+        assert_eq!(s.active_screen, ids::SCREEN_TITLE.id());
+        let toast = s
+            .nodes
+            .get(&ids::TOAST_LOBBY_HOST_LEFT.id())
+            .expect("replaced-in-another-tab toast");
+        assert_eq!(toast.label, "Room is open in another tab");
     }
 }
