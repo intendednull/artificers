@@ -7,7 +7,7 @@ PM-maintained. Newest state at the top of each section.
 - **Operator on phone (2026-12-12): "I like how snappy the game UI feels, good work."** Keep UI snappiness a quality
   bar as Wave 2 adds UI (input-to-response latency, no heavy work on the UI frame).
 - **Now (2026-12-12 evening):** P0 fixed and live (`sprite_fix.rs`; no upstream Bevy issue, operator ruling).
-  **PM drives:** SB-0 `c4feea84` (merging main, then lands first), Music-1 `dc67dead`, Nat-2 `6e4c6d55`, every merge
+  **SB-0 landed 31456af** (SIM 13 / PROTO 4; not deployed alone: placeholder books until SB-1). **PM drives:** Music-1 `dc67dead`, Nat-2 `6e4c6d55`, every merge
   and deploy. **Lead drives the Neon fan-out** and hands finished branches to the PM: SB-1 `64e87ad6`, SB-2
   `544bf0a3`, SB-3 `25138866`, Codec-1 `ff2a82f1` (done, `ff10d2b`), Prof-1-pure `51dfd5ff`, QA5 `eaf0012c`
   (docs only). **Merge order:** Music-1 and QA5 any time; after SB-0 lands: Nat-2, SB-1, SB-2, Codec-1 (its
