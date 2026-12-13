@@ -20,6 +20,7 @@ mod http_native;
 mod loopback;
 #[cfg(target_arch = "wasm32")]
 mod p2p_host;
+pub mod party;
 pub mod replay;
 mod room_host;
 #[cfg(target_arch = "wasm32")]
@@ -37,6 +38,10 @@ pub use http_native::http_post;
 pub use loopback::Loopback;
 #[cfg(target_arch = "wasm32")]
 pub use p2p_host::{HostError, HostEvent, MAX_PENDING, P2pHost};
+pub use party::{
+    DEFAULT_HIDDEN_IDLE_MS, PartyCredentials, PartyEvent, PartyFailure, PartyHost, PartyHostEvent,
+    PartySession, PartySessionConfig, PartySessionState,
+};
 pub use room_host::RoomHost;
 #[cfg(target_arch = "wasm32")]
 pub use rtc_web::{PUBLIC_STUN, RtcConfig, RtcWeb};
