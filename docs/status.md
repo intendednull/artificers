@@ -374,7 +374,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   (or dummy) stays stuck. Proposed for Neon: in an open session, respawn a seated Artificer pinned for 30 ticks and
   remove a pinned dummy. Gameplay change, `SIM_VERSION` bump.
 - **Hub-2: trim dummies to 10 when promoting a solo Sandbox to an open session** (a solo Sandbox may hold 15, which
-  leaves no room for six seats).
+  leaves no room for six seats). Remove the trimmed dummies' bodies too (Fable, Live-1 + Lab-1 final re-check).
+- **Sim fuzzing: Fable's structure-aware restore fuzzer** (decode a snapshot, mutate fields within the ranges the
+  validator accepts, play on with random inputs and seat churn) is not in the repo; it needs private sim types, so it
+  would live in `crates/sim` as an `#[ignore]` test. Fable can describe it. Also: keep the every-module restore
+  round-trip test green whenever a module or modifier is added (`validate_node` pins several fields to module stats).
 - **Sim restore: a body's `Node` is trusted after range checks only** (Fable, Live-1 + Lab-1 review M3, 2026-12-13): a
   snapshot donor can inject bodies no spellbook could make (256 bodies of 4,096 cells, or 4,096 queued maximum stamps),
   costing a joiner ~52 ms ticks at worst. The Live-1 + Lab-1 fix pass caps node fields at real content maximums; the

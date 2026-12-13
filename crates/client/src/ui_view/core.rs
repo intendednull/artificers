@@ -38,7 +38,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         model: ui::UiModel::new(cat, 1234),
         rooms,
         storage,
-        sim: ClientSim::default(),
+        sim: ClientSim::new(mode),
         effects: Vec::new(),
         clipboard: None,
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
@@ -120,6 +120,8 @@ pub struct Core {
     pub inspected_module: Option<QaId>,
     /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
     pub joystick_state: Option<crate::pointer::JoystickState>,
+    /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
+    pub active_tooltip: Option<String>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -168,6 +170,7 @@ impl Core {
             cancel_cast_pending: false,
             inspected_module: None,
             joystick_state: None,
+            active_tooltip: None,
         }
     }
 
@@ -326,8 +329,10 @@ impl Core {
 
     /// Time passes.
     pub fn tick(&mut self, dt_ms: u32) {
-        // A local match holds still while the pause menu (or a modal over it) is open.
-        let paused = !self.shell.model.view().open_modals.is_empty();
+        // A local match or Trial Lab holds still while the pause menu (or any modal, or
+        // Spellcraft opened from Trial Lab) is open.
+        let paused = !self.shell.model.view().open_modals.is_empty()
+            || !matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
         crate::play::with_net(|n| n.paused = paused);
         self.shell.tick(dt_ms);
         self.flush_effects();
@@ -380,6 +385,7 @@ impl Core {
         self.cancel_cast_pending = false;
         self.inspected_module = None;
         self.joystick_state = None;
+        self.active_tooltip = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
     }
@@ -500,6 +506,7 @@ impl Core {
             "focus": self.focus.as_ref().map(QaId::as_str),
             "canvas_sizes": sizes,
             "clipboard": self.shell.clipboard,
+            "tooltip": self.active_tooltip,
         })
     }
 
