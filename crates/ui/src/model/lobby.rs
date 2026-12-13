@@ -65,7 +65,7 @@ pub(super) struct LobbyForms {
     pub(super) create_name: String,
     create_mode: u8,
     /// What the pending `CreateRoom` asked for.
-    creating: Option<RoomTransport>,
+    pub(super) creating: Option<RoomTransport>,
     pub(super) join_code: String,
     pub(super) join_name: String,
     /// Host: the last generated invite.
@@ -139,7 +139,7 @@ impl RoomState {
             .map(|(_, t)| t.as_str())
     }
 
-    fn my_seat(&self) -> Option<&proto::LobbySeat> {
+    pub(super) fn my_seat(&self) -> Option<&proto::LobbySeat> {
         self.seat
             .and_then(|s| self.lobby.seats.get(usize::from(s.0)))
     }

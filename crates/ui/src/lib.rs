@@ -374,11 +374,12 @@ pub struct HudFacts {
     /// The artificer whose turn it is; its hover fills the dock bar.
     pub active_artificer: Option<sim::ArtificerId>,
     pub artificers: Vec<HudArtificer>,
-    /// Turns of cooldown left per spell slot `0..=6` of the active seat (0 = ready).
+    /// Turns of cooldown left per spell slot `0..=6` of the local HUD seat (or active seat for
+    /// spectators; 0 = ready).
     pub spell_cooldowns: [u8; sim::SLOTS],
-    /// Turns of cooldown left on the swift utility.
+    /// Turns of cooldown left on the local HUD seat's swift utility (or active seat for spectators).
     pub swift_cooldown: u8,
-    /// The swift utility was already cast this turn (`USED` dim state).
+    /// The swift utility was already cast this turn (`USED` dim state; false on opponents' turns).
     pub swift_used: bool,
     /// Current aim of the active seat, when aiming (`hud.aim.angle`, `hud.aim.power`).
     pub aim: Option<HudAim>,

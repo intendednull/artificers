@@ -635,3 +635,218 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
     assert_eq!(h["hash"], g["hash"]);
     assert_eq!(h["hashes"], g["hashes"]);
 }
+
+/// Spawns one relay room server for an arbitrary 6-char `code`.
+fn serve_code(code: &'static str, stop: Arc<AtomicBool>) -> (Sender<Chan>, thread::JoinHandle<()>) {
+    let (tx, rx) = channel::<Chan>();
+    let h = thread::spawn(move || {
+        let mut cfg = RoomConfig::new(RoomCode(code.into()), RoomKind::Relay);
+        cfg.rate.per_sec = 100_000;
+        cfg.rate.burst = 100_000;
+        let mut n = 0u64;
+        let mut host: RoomHost<Chan> = RoomHost::new(
+            cfg,
+            Box::new(move || {
+                n += 1;
+                let mut b = [9u8; 16];
+                b[..8].copy_from_slice(&n.to_le_bytes());
+                b
+            }),
+        );
+        let t0 = Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            while let Ok(c) = rx.try_recv() {
+                let _ = host.accept(c);
+            }
+            host.pump(t0.elapsed().as_millis() as u64);
+            thread::sleep(Duration::from_micros(300));
+        }
+    });
+    (tx, h)
+}
+
+/// Multi-room test relay endpoint: hands out `codes` in sequence on `create()` and routes
+/// `connect(code)` to the corresponding room's `Sender<Chan>`.
+struct MultiRoomEndpoint {
+    rooms: Vec<(&'static str, Sender<Chan>)>,
+    next_create: usize,
+    created: Option<Result<String, String>>,
+}
+
+impl Endpoint for MultiRoomEndpoint {
+    fn create(&mut self) {
+        let code = self
+            .rooms
+            .get(self.next_create)
+            .map(|(c, _)| (*c).to_owned())
+            .ok_or_else(|| "no more test rooms".to_owned());
+        self.next_create += 1;
+        self.created = Some(code);
+    }
+    fn poll_create(&mut self) -> Option<Result<String, String>> {
+        self.created.take()
+    }
+    fn connect(&mut self, code: &str) -> AnyTransport {
+        let (client, server, _) = chan_pair();
+        if let Some((_, tx)) = self.rooms.iter().find(|(c, _)| *c == code) {
+            let _ = tx.send(server);
+        }
+        AnyTransport(Box::new(client))
+    }
+}
+
+#[test]
+fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
+    // QM-3 regression: after a Relay match completes, clicking `btn.post.rematch` ("New Room")
+    // must allocate a fresh live Relay room where `Ready` actually flips and a friend can join
+    // cleanly without `err.join.in_progress`.
+    let stop = Arc::new(AtomicBool::new(false));
+    let (r1_tx, r1_srv) = serve_code("RMCH01", Arc::clone(&stop));
+    let (r2_tx, r2_srv) = serve_code("RMCH02", Arc::clone(&stop));
+    let (r1_ready_tx, r1_ready_rx) = channel::<()>();
+    let (r2_open_tx, r2_open_rx) = channel::<String>();
+
+    let host_rooms = vec![("RMCH01", r1_tx.clone()), ("RMCH02", r2_tx.clone())];
+    let guest_rooms = vec![("RMCH01", r1_tx), ("RMCH02", r2_tx)];
+
+    let host = thread::spawn(move || {
+        set_endpoint(Box::new(MultiRoomEndpoint {
+            rooms: host_rooms,
+            next_create: 0,
+            created: None,
+        }));
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.title.create_room");
+        typ(&mut c, "input.create.player_name", "Morgana");
+        click(&mut c, "btn.create.confirm");
+        until(&mut c, 10, "room 1 lobby", |c| {
+            screen(c) == "screen.lobby_room"
+                && val(c, "badge.lobby.room_code").as_deref() == Some("RMCH01")
+        });
+        r1_ready_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        click(&mut c, "btn.lobby.toggle_ready");
+        until(&mut c, 10, "both ready in room 1", |c| {
+            c.shell.model.room().is_some_and(|r| {
+                r.lobby.seats.len() == 2
+                    && r.lobby.seats.iter().all(|s| {
+                        s.ready && s.level_ack == proto::LevelAck::Ok && s.spellbook.is_some()
+                    })
+            })
+        });
+        click(&mut c, "btn.lobby.start_match");
+        until(&mut c, 10, "match 1 hud", |c| {
+            screen(c) == "screen.match_hud"
+        });
+
+        // End Match 1 via 2-player forfeit -> modal.post_match.
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        until(&mut c, 15, "host post_match", |c| {
+            has_modal(c, "modal.post_match")
+        });
+
+        // QM-3: button is labeled "New Room" and enabled; clicking it opens fresh room RMCH02.
+        let snap = c.shell.snapshot();
+        let rematch = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
+        assert!(
+            rematch.enabled,
+            "Relay completed rematch button must be enabled"
+        );
+        assert_eq!(rematch.label, "New Room");
+
+        click(&mut c, "btn.post.rematch");
+        until(&mut c, 10, "fresh room 2 lobby", |c| {
+            screen(c) == "screen.lobby_room"
+                && val(c, "badge.lobby.room_code").as_deref() == Some("RMCH02")
+        });
+        // Prove the new lobby is LIVE (not a zombie): Toggle Ready flips badge.lobby.ready.0!
+        click(&mut c, "btn.lobby.toggle_ready");
+        until(&mut c, 10, "host Ready in room 2", |c| {
+            c.shell
+                .snapshot()
+                .nodes
+                .get(&QaId::parse("badge.lobby.ready.0").unwrap())
+                .is_some_and(|n| n.selected)
+        });
+        r2_open_tx.send("RMCH02".into()).unwrap();
+
+        // Wait until Guest successfully joins RMCH02!
+        until(&mut c, 10, "guest joined room 2", |c| {
+            c.shell
+                .model
+                .room()
+                .is_some_and(|r| r.lobby.seats.len() == 2)
+        });
+        click(&mut c, "btn.lobby.leave");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.title");
+        assert!(c.shell.model.leaks().is_empty());
+    });
+
+    let guest = thread::spawn(move || {
+        set_endpoint(Box::new(MultiRoomEndpoint {
+            rooms: guest_rooms,
+            next_create: 0,
+            created: None,
+        }));
+        let mut c = Core::with_mode(Mode::Real);
+        thread::sleep(Duration::from_millis(150));
+        click(&mut c, "btn.title.join_room");
+        typ(&mut c, "input.join.player_name", "Hecate");
+        typ(&mut c, "input.join.room_code", "RMCH01");
+        click(&mut c, "btn.join.confirm");
+        until(&mut c, 10, "guest joined room 1", |c| {
+            screen(c) == "screen.lobby_room"
+        });
+        click(&mut c, "btn.lobby.toggle_ready");
+        until(&mut c, 10, "guest ready in room 1", |c| {
+            c.shell
+                .model
+                .room()
+                .and_then(|r| r.lobby.seats.get(1).map(|s| s.ready))
+                == Some(true)
+        });
+        r1_ready_tx.send(()).unwrap();
+        until(&mut c, 15, "guest match 1 hud", |c| {
+            screen(c) == "screen.match_hud"
+        });
+        until(&mut c, 15, "guest post_match", |c| {
+            has_modal(c, "modal.post_match")
+        });
+
+        // Return to Title, then join the Host's fresh rematch room RMCH02 cleanly.
+        click(&mut c, "btn.post.main_menu");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.title");
+        let new_code = r2_open_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+        click(&mut c, "btn.title.join_room");
+        typ(&mut c, "input.join.player_name", "Hecate");
+        typ(&mut c, "input.join.room_code", &new_code);
+        click(&mut c, "btn.join.confirm");
+        until(&mut c, 10, "guest joined fresh room 2", |c| {
+            screen(c) == "screen.lobby_room"
+                && val(c, "badge.lobby.room_code").as_deref() == Some("RMCH02")
+                && c.shell
+                    .model
+                    .room()
+                    .is_some_and(|r| r.lobby.seats.len() == 2)
+        });
+        assert!(
+            !c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&QaId::parse("err.join.in_progress").unwrap()),
+            "joining fresh rematch room must never fail with err.join.in_progress"
+        );
+        click(&mut c, "btn.lobby.leave");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.title");
+    });
+
+    host.join().expect("host");
+    guest.join().expect("guest");
+    stop.store(true, Ordering::Relaxed);
+    r1_srv.join().unwrap();
+    r2_srv.join().unwrap();
+}
