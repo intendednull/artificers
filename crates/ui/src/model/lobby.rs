@@ -33,7 +33,7 @@ const SUDDEN_DEATH: &[&str] = &[
     "Rising Lava Tide",
     "Alchemical Storm",
     "Ceiling Collapse",
-    "Arcane Meltdown",
+    "Runic Meltdown",
     "Off",
 ];
 const CALAMITIES: [Option<Calamity>; 5] = [
@@ -781,7 +781,9 @@ impl UiModel {
         };
         v.put(
             ids::BADGE_LOBBY_ROOM_CODE,
-            UiNode::new(Role::Readout, "Room").val(code),
+            UiNode::new(Role::Readout, "Room")
+                .val(code)
+                .tip("Share this 6-character code so friends can join your room"),
         );
         v.put(
             ids::BTN_LOBBY_COPY_LINK,
@@ -977,7 +979,13 @@ impl UiModel {
                 ids::SELECT_LOBBY_SUDDEN_DEATH,
                 UiNode::new(Role::Select, "Sudden Death")
                     .on(admin)
-                    .val(opt(SUDDEN_DEATH, pos_sd as u8)),
+                    .val(opt(SUDDEN_DEATH, pos_sd as u8))
+                    .tip_full(
+                        "Sudden Death",
+                        "Calamity that escalates the match after the chosen round.",
+                        [opt(SUDDEN_DEATH, pos_sd as u8)],
+                        ["Lava Tide"],
+                    ),
             );
             v.put(
                 ids::SELECT_LOBBY_SD_ROUND,

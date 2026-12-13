@@ -78,6 +78,15 @@ fn spell_tab_label(slot: u8) -> String {
     }
 }
 
+/// Plain-ASCII spell label (no `★` glyph, which renders as tofu in PixelifySans error copy).
+fn spell_error_label(slot: u8) -> String {
+    if is_ultimate_slot(slot) {
+        format!("Ultimate {}", usize::from(slot) - STANDARD_SLOTS + 1)
+    } else {
+        format!("Spell {}", slot + 1)
+    }
+}
+
 /// Derived per-spell numbers for the readout (`sim::spell_cooldown` turns `pts` into cooldown).
 fn spell_numbers(m: &UiModel, book: &Spellbook, slot: u8) -> (u16, u8) {
     let mods = book.slot(slot).map_or(&[][..], |(x, _)| &x.0[..]);
@@ -108,7 +117,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             (
                 Some(slot),
                 ids::ERR_CRAFT_SPELL_OVER_BUDGET,
-                format!("{} is {pts} / {cap} points", spell_tab_label(slot)),
+                format!("{} is {pts} / {cap} points", spell_error_label(slot)),
             )
         }
         E::BookOverBudget { pts } => (
@@ -121,7 +130,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_CRAFT_MISSING_DELIVERY,
             format!(
                 "{} needs a delivery rune (Bolt, Lob, Flask …)",
-                spell_tab_label(slot)
+                spell_error_label(slot)
             ),
         ),
         E::ModuleCount { slot, count } => (
@@ -129,7 +138,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_CRAFT_MISSING_DELIVERY,
             format!(
                 "{} has {count} runes; it needs 1–5 with a delivery",
-                spell_tab_label(slot)
+                spell_error_label(slot)
             ),
         ),
         E::Grammar { slot, pos } => (
@@ -137,7 +146,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_CRAFT_BAD_ORDER,
             format!(
                 "{} slot {}: modifiers go before the delivery; only a trigger may follow it",
-                spell_tab_label(slot),
+                spell_error_label(slot),
                 pos + 1
             ),
         ),
@@ -146,7 +155,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_CRAFT_BAD_ORDER,
             format!(
                 "{} slot {}: unknown rune or material",
-                spell_tab_label(slot),
+                spell_error_label(slot),
                 pos + 1
             ),
         ),
@@ -154,8 +163,8 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             Some(slot),
             ids::ERR_CRAFT_ULTIMATE_ONLY,
             format!(
-                "{} slot {}: Apex rune requires an Ultimate slot (★U1/★U2)",
-                spell_tab_label(slot),
+                "{} slot {}: Apex rune requires an Ultimate slot (U1/U2)",
+                spell_error_label(slot),
                 pos + 1
             ),
         ),
@@ -582,7 +591,7 @@ impl UiModel {
         }
         self.forge.testbox_readout = Some(format!(
             "fired {} at {x},{y}",
-            spell_tab_label(self.forge.spell)
+            spell_error_label(self.forge.spell)
         ));
         vec![UiEffect::Testbox(TestboxOp::Fire {
             spellbook: Box::new(self.active_book()),
@@ -648,34 +657,75 @@ impl UiModel {
         let toggle_label = if ultimate {
             "Move to Standard"
         } else if f.swap_legendary {
-            "Pick ★U1 or ★U2 (Cancel)"
+            "Pick U1 or U2 (Cancel)"
         } else {
             "★ Make Legendary"
         };
         v.put(
             ids::BTN_CRAFT_TOGGLE_LEGENDARY,
-            UiNode::new(Role::Button, toggle_label).sel(f.swap_legendary),
+            UiNode::new(Role::Button, toggle_label)
+                .sel(f.swap_legendary)
+                .tip_full(
+                    if ultimate {
+                        "Move to Standard"
+                    } else {
+                        "Make Legendary"
+                    },
+                    if ultimate {
+                        "Swap this Ultimate spell back into a standard 10 pt slot."
+                    } else {
+                        "Swap this spell into Ultimate slot U1 or U2 (20 pt budget + Apex runes)."
+                    },
+                    [if ultimate {
+                        "10 pt cap"
+                    } else {
+                        "20 pt cap · Apex access"
+                    }],
+                    ["Legendary", "Apex"],
+                ),
         );
-        let util_name = self
-            .cat
-            .tables
-            .utilities
-            .get(usize::from(book.swift.0))
-            .map_or("—".to_owned(), |u| u.id.clone());
+        let active_util = self.cat.tables.utilities.get(usize::from(book.swift.0));
+        let util_name = active_util.map_or("—".to_owned(), |u| crate::human_id(&u.id));
+        let (util_desc, util_kws) = active_util.map_or(
+            (
+                "Instant free utility cast that does not end your turn.",
+                &["Swift"][..],
+            ),
+            |u| crate::keywords::utility_summary(&u.id),
+        );
         v.put(
             ids::TAB_CRAFT_UTILITY,
             UiNode::new(Role::Tab, "Swift Utility")
                 .sel(f.util_open)
-                .val(util_name),
+                .val(util_name.clone())
+                .tip_full(
+                    format!("Swift: {util_name}"),
+                    util_desc,
+                    ["Swift", "Instant · Doesn't end turn"],
+                    util_kws.iter().copied(),
+                ),
         );
         if f.util_open {
             for (i, u) in self.cat.tables.utilities.iter().enumerate() {
+                let u_title = crate::human_id(&u.id);
+                let (u_desc, u_kws) = crate::keywords::utility_summary(&u.id);
+                let cd_label = if u.cooldown_turns == 1 {
+                    "1 turn cooldown".to_owned()
+                } else {
+                    format!("{} turns cooldown", u.cooldown_turns)
+                };
                 v.named(
                     ids::BTN_CRAFT_UTIL,
                     &slug(&u.id),
-                    UiNode::new(Role::Button, u.id.clone())
+                    UiNode::new(Role::Button, u_title.clone())
                         .sel(usize::from(book.swift.0) == i)
-                        .val(format!("{} turn cooldown", u.cooldown_turns)),
+                        .val(cd_label.clone())
+                        .tip_full(
+                            format!("Swift: {u_title}"),
+                            u_desc,
+                            ["Swift".to_owned(), cd_label],
+                            u_kws.iter().copied(),
+                        ),
                 );
             }
         }
@@ -684,9 +734,8 @@ impl UiModel {
             .map_or(&[][..], |(s, _)| &s.0[..]);
         for s in 0..SPELL_MAX_MODULES {
             let r = rail.get(s);
-            let label = r
-                .and_then(|r| self.cat.tables.modules.get(usize::from(r.module)))
-                .map_or("(empty)".to_owned(), |m| m.id.clone());
+            let mod_props = r.and_then(|r| self.cat.tables.modules.get(usize::from(r.module)));
+            let label = mod_props.map_or("(empty)".to_owned(), |m| m.id.clone());
             let mat = r
                 .and_then(|r| r.material)
                 .and_then(|m| self.cat.tables.mat(m))
@@ -704,6 +753,9 @@ impl UiModel {
                 .err(bad_here.then(|| "invalid placement".to_owned()));
             if let Some(mat) = mat {
                 n = n.val(mat);
+            }
+            if let Some(m) = mod_props {
+                n.tooltip = Some(rune_tooltip(m, false, false));
             }
             v.fam(ids::SLOT_CRAFT_RUNE, s, n);
         }
@@ -735,24 +787,22 @@ impl UiModel {
             }
             let locked = m.ultimate_only && !ultimate;
             let over = wpts + u16::from(m.pts) > cap;
+            let pts_txt = crate::fmt_pts(u16::from(m.pts));
             let val = if locked {
-                format!("{} pts · ULT · Ultimate slots (U1/U2) only", m.pts)
+                format!("{pts_txt} · ULT · Ultimate slots (U1/U2) only")
             } else if m.ultimate_only {
                 format!(
-                    "{} pts · ULT{}",
-                    m.pts,
+                    "{pts_txt} · ULT{}",
                     if over { " (over budget)" } else { "" }
                 )
             } else {
-                format!("{} pts{}", m.pts, if over { " (over budget)" } else { "" })
+                format!("{pts_txt}{}", if over { " (over budget)" } else { "" })
             };
-            v.named(
-                ids::CARD_CRAFT_RUNE,
-                &slug(&m.id),
-                UiNode::new(Role::Card, m.id.clone())
-                    .on(!full && !locked)
-                    .val(val),
-            );
+            let mut card = UiNode::new(Role::Card, m.id.clone())
+                .on(!full && !locked)
+                .val(val);
+            card.tooltip = Some(rune_tooltip(m, locked, over));
+            v.named(ids::CARD_CRAFT_RUNE, &slug(&m.id), card);
         }
         if let Some((m, r)) = self.selected_module()
             && !m.materials.is_empty()
@@ -828,6 +878,38 @@ impl UiModel {
                 },
             ),
         );
+    }
+}
+
+/// Builds a rich two-tier tooltip for a Spellcraft rune card or placed rune slot.
+fn rune_tooltip(m: &sim::tables::ModuleProps, locked: bool, over: bool) -> crate::Tooltip {
+    let role_badge = match m.kind {
+        ModuleKind::Delivery(_) => "DELIVERY",
+        ModuleKind::Trigger(_) => "TRIGGER",
+        ModuleKind::Modifier => "MODIFIER",
+    };
+    let (summary, kws) = crate::keywords::module_summary(&m.id);
+    let mut chips = vec![role_badge.to_owned(), crate::fmt_pts(u16::from(m.pts))];
+    if m.ultimate_only {
+        chips.push("APEX".to_owned());
+    }
+    if !m.materials.is_empty() {
+        chips.push("Binds material".to_owned());
+    }
+    if locked {
+        chips.push("Ultimate slots (U1/U2) only".to_owned());
+    } else if over {
+        chips.push("Over spell budget".to_owned());
+    }
+    let mut keywords: Vec<String> = kws.iter().map(|s| (*s).to_owned()).collect();
+    if m.ultimate_only && !keywords.iter().any(|k| k == "Apex") {
+        keywords.push("Apex".to_owned());
+    }
+    crate::Tooltip {
+        title: crate::human_id(&m.id),
+        summary: summary.to_owned(),
+        chips,
+        keywords,
     }
 }
 

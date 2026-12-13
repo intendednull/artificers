@@ -117,6 +117,8 @@ pub struct Core {
     pub inspected_module: Option<QaId>,
     /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
     pub joystick_state: Option<crate::pointer::JoystickState>,
+    /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
+    pub active_tooltip: Option<String>,
 }
 
 static CORE: Mutex<Option<Core>> = Mutex::new(None);
@@ -165,6 +167,7 @@ impl Core {
             cancel_cast_pending: false,
             inspected_module: None,
             joystick_state: None,
+            active_tooltip: None,
         }
     }
 
@@ -370,6 +373,7 @@ impl Core {
         self.cancel_cast_pending = false;
         self.inspected_module = None;
         self.joystick_state = None;
+        self.active_tooltip = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
     }
@@ -490,6 +494,7 @@ impl Core {
             "focus": self.focus.as_ref().map(QaId::as_str),
             "canvas_sizes": sizes,
             "clipboard": self.shell.clipboard,
+            "tooltip": self.active_tooltip,
         })
     }
 

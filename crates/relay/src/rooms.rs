@@ -28,8 +28,13 @@ pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
 /// Room tasks pump at least this often (deadlines, silence) even without traffic.
 const TICK: Duration = Duration::from_millis(100);
 
-/// Crockford base32 (tech §4.5, UA §3.4 `?room=XXXXXX`).
+/// Crockford base32 (tech §4.5, UA §3.4 `?room=XXXXXX`), accepted by [`normalize_code`].
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Unambiguous 26-character subset of Crockford base32 used for newly generated room codes.
+/// Excludes `0`, `1`, `2`, `5`, `I`, `L`, `O`, `S`, `U`, `Z` so spoken or pixel-rendered codes
+/// are never misread (26^6 ≈ 308M codes). [`normalize_code`] still accepts full Crockford.
+const ROOM_CODE_GEN: &[u8; 26] = b"346789ABCDEFGHJKMNPQRTVWXY";
 
 /// Normalises a user-typed code: trims, uppercases, maps Crockford's aliases (`I`/`L` → `1`,
 /// `O` → `0`). `None` unless the result is six Crockford characters.
@@ -78,10 +83,25 @@ impl Entropy {
     }
 
     pub fn room_code(&self) -> String {
-        self.bytes16()[..6]
-            .iter()
-            .map(|b| CROCKFORD[usize::from(b & 31)] as char)
-            .collect()
+        // Rejection-sample from [0, 234) (9 * 26) for uniform distribution across ROOM_CODE_GEN.
+        let mut out = String::with_capacity(6);
+        for _ in 0..4 {
+            for b in self.bytes16() {
+                if b < 234 {
+                    out.push(ROOM_CODE_GEN[usize::from(b % 26)] as char);
+                    if out.len() == 6 {
+                        return out;
+                    }
+                }
+            }
+        }
+        for b in self.bytes16() {
+            out.push(ROOM_CODE_GEN[usize::from(b) % ROOM_CODE_GEN.len()] as char);
+            if out.len() == 6 {
+                break;
+            }
+        }
+        out
     }
 }
 
@@ -511,5 +531,22 @@ mod tests {
         assert_eq!(normalize_code("ABCDE"), None);
         assert_eq!(normalize_code("ABCDEFG"), None);
         assert_eq!(normalize_code("ÄBCDEF"), None);
+    }
+
+    #[test]
+    fn generated_codes_exclude_ambiguous_characters() {
+        const AMBIGUOUS: &[char] = &['0', '1', '2', '5', 'I', 'L', 'O', 'S', 'U', 'Z'];
+        let e = Entropy::open().unwrap();
+        for _ in 0..1000 {
+            let code = e.room_code();
+            assert_eq!(code.len(), 6, "{code}");
+            assert_eq!(normalize_code(&code).as_deref(), Some(code.as_str()));
+            for ch in code.chars() {
+                assert!(
+                    !AMBIGUOUS.contains(&ch),
+                    "generated room code {code:?} contains ambiguous char {ch:?}"
+                );
+            }
+        }
     }
 }
