@@ -1,0 +1,566 @@
+//! Canonical Runebreak keyword glossary and plain-English descriptions for statuses,
+//! rune roles, materials, runes, and swift utilities.
+//!
+//! Used by `UiModel` to populate two-tier [`crate::Tooltip`] payloads and by the Bevy
+//! tooltip renderer to expand keyword keys into crisp 1-line definitions.
+
+/// One canonical glossary entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeywordEntry {
+    pub key: &'static str,
+    pub summary: &'static str,
+}
+
+/// Core Runebreak keywords expanded at the bottom of tooltips.
+pub const GLOSSARY: &[KeywordEntry] = &[
+    // Statuses & hazards
+    KeywordEntry {
+        key: "Wet",
+        summary: "Douses fire and halves Burn damage, but doubles Shock damage.",
+    },
+    KeywordEntry {
+        key: "Oiled",
+        summary: "Slick footing (+15% move speed), but doubles Burn damage and ignites fiercely.",
+    },
+    KeywordEntry {
+        key: "Burning",
+        summary: "Deals 10 Burn damage at turn start and spreads fire to nearby fuel.",
+    },
+    KeywordEntry {
+        key: "Frozen",
+        summary: "Chilled and brittle; slippery footing and vulnerable to shatter.",
+    },
+    KeywordEntry {
+        key: "Acid",
+        summary: "Corrodes Stone, Dirt, Wood, and Metal, and deals contact damage.",
+    },
+    KeywordEntry {
+        key: "Shocked",
+        summary: "Conducted electrical surge; deals double damage to Wet targets.",
+    },
+    KeywordEntry {
+        key: "Corroding",
+        summary: "Acid stain dealing 8 damage at turn start while eating through defenses.",
+    },
+    KeywordEntry {
+        key: "Chilled",
+        summary: "Cold stain that slows movement and leaves surfaces icy.",
+    },
+    KeywordEntry {
+        key: "Slimed",
+        summary: "Sticky coating that detonates violently on Arcane Flux or Electricity.",
+    },
+    KeywordEntry {
+        key: "Choking",
+        summary: "Toxic cloud that suffocates artificers and flash-ignites on sparks.",
+    },
+    KeywordEntry {
+        key: "Polymorphed",
+        summary: "Transformed by Hex Ooze into a fragile creature until the stain fades.",
+    },
+    // Rune roles & spellbook rules
+    KeywordEntry {
+        key: "Apex",
+        summary: "High-power rune exclusive to Ultimate slots (U1/U2).",
+    },
+    KeywordEntry {
+        key: "Delivery",
+        summary: "Launches or shapes the spell in the arena (Bolt, Bomb, Flask, Construct, Paint, Beam, Fault).",
+    },
+    KeywordEntry {
+        key: "Modifier",
+        summary: "Alters the next Delivery rune in the chain (copies, bounce, burrow, trail, crater).",
+    },
+    KeywordEntry {
+        key: "Trigger",
+        summary: "Casts the next rune in the chain on impact, bounce, timer expiry, or arc apex.",
+    },
+    KeywordEntry {
+        key: "Swift",
+        summary: "Instant free utility cast that does not end your turn.",
+    },
+    KeywordEntry {
+        key: "Legendary",
+        summary: "Ultimate spell slot (U1/U2) with a 20 pt cap and Apex rune access.",
+    },
+    // Terrain-Flux core verbs & durability
+    KeywordEntry {
+        key: "Create",
+        summary: "Forges new physical terrain (bridges, pillars, boulders, domes, or painted walls) into the arena.",
+    },
+    KeywordEntry {
+        key: "Dig",
+        summary: "Bores tunnels or beams through terrain up to its power rating; stops at harder armor like Metal or Bedrock.",
+    },
+    KeywordEntry {
+        key: "Paint",
+        summary: "Draws freehand terrain strokes directly onto the arena within your reach ring and ink budget.",
+    },
+    KeywordEntry {
+        key: "Durability",
+        summary: "Terrain hardness tiers: Loose (Sand) < Brittle (Wood/Ice/Crystal) < Sturdy (Stone) < Armored (Metal) < Bedrock.",
+    },
+    KeywordEntry {
+        key: "Collapse",
+        summary: "Shatters solid structures into cascading rubble and landslides that bury or drop targets.",
+    },
+    // Sudden Death
+    KeywordEntry {
+        key: "Lava Tide",
+        summary: "Sudden Death calamity: rising lava floods the arena from below each round.",
+    },
+    // Material phases
+    KeywordEntry {
+        key: "Solid",
+        summary: "Rigid terrain that holds its shape until blasted, melted, or corroded.",
+    },
+    KeywordEntry {
+        key: "Powder",
+        summary: "Granular material that falls under gravity and piles into slopes.",
+    },
+    KeywordEntry {
+        key: "Liquid",
+        summary: "Fluid that flows into basins, layers by density, and stains artificers.",
+    },
+    KeywordEntry {
+        key: "Gas",
+        summary: "Light vapor that rises, drifts with wind, and fades over time.",
+    },
+    KeywordEntry {
+        key: "Energy",
+        summary: "Short-lived reactive energy that ignites fuel or floods conductors.",
+    },
+];
+
+/// Looks up a keyword's 1-line plain-English definition (case-insensitive).
+pub fn lookup(key: &str) -> Option<&'static str> {
+    GLOSSARY
+        .iter()
+        .find(|e| e.key.eq_ignore_ascii_case(key))
+        .map(|e| e.summary)
+}
+
+/// Plain-English 1-line reaction/property summary for a material by its catalog name.
+pub fn material_summary(name: &str) -> &'static str {
+    match name {
+        "Air" => "Empty open space.",
+        "Bedrock" => "Indestructible ancient foundation that anchors the arena.",
+        "Stone" => "Dense, blast-resistant rock; slowly corroded by Acid.",
+        "Dirt" => "Soft earth that blasts easily and crumbles into falling Sand.",
+        "Wood" => "Flammable planks that catch fire and burn down into hot Embers.",
+        "Metal" => "Blast-resistant conductive alloy; Acid reacts with it into Toxic Gas.",
+        "Ice" => "Low-friction slippery solid that melts into Water under heat.",
+        "Crystal" => "Fragile luminescent solid that shatters cleanly under blasts.",
+        "BouncyShroom" => {
+            "High-bounce fungal cushion that launches projectiles and ignites under sustained heat."
+        }
+        "Sand" => "Loose falling grains that pile into slopes and vitrify into Crystal in Lava.",
+        "Gunpowder" => {
+            "Volatile black powder that chain-detonates on Fire, Embers, Lava, or Electricity."
+        }
+        "Ember" => "Glowing hot cinders that ignite fuel, burn on contact, and cool into Ash.",
+        "Snow" => "Light wind-drifting powder that melts into Water and douses small flames.",
+        "Brimstone" => {
+            "Sulfurous powder that burns with sticky flames, vents Toxic Gas, and hisses in Water."
+        }
+        "Ash" => "Light inert soot left behind after fires burn out.",
+        "Water" => "Conducts Electricity, quenches Lava into Stone, douses Fire, and applies Wet.",
+        "Oil" => {
+            "Floats atop Water, makes footing slick, stains Oiled, and burns fiercely on ignition."
+        }
+        "Acid" => {
+            "Eats through Stone, Dirt, Wood, Ice, and Metal (forming Toxic Gas) while corroding targets."
+        }
+        "Lava" => {
+            "Heavy molten rock dealing heavy Burn damage; cools into Stone and Steam in Water."
+        }
+        "Slime" => {
+            "Viscous clinging gel that explodes violently on contact with Arcane Flux or Electricity."
+        }
+        "ArcaneFlux" => "Volatile luminescent fluid that detonates Slime on contact.",
+        "HexOoze" => "Mystic magenta ooze brewed for chaotic alchemical traps.",
+        "Smoke" => "Rising dark plume that drifts with wind and dissipates over time.",
+        "Steam" => "Hot rising vapor from quenched heat; condenses back to Water on Ice.",
+        "ToxicGas" => {
+            "Lingering poison cloud that drifts in wind and flash-ignites on sparks or flame."
+        }
+        "OilVapor" => "Volatile fuel mist that flash-detonates on Fire, Embers, or Electricity.",
+        "Fire" => {
+            "Short-lived flame that ignites Wood, Oil, Brimstone, and Gunpowder, and burns on contact."
+        }
+        "Electricity" => {
+            "High-voltage surge that floods connected Water and Metal, detonates Gunpowder, and shocks targets."
+        }
+        _ => "Reactive falling-sand material.",
+    }
+}
+
+/// Human-friendly display title for a material name (`BouncyShroom` -> `"Bouncy Shroom"`).
+pub fn material_title(name: &str) -> &'static str {
+    match name {
+        "BouncyShroom" => "Bouncy Shroom",
+        "ArcaneFlux" => "Arcane Flux",
+        "HexOoze" => "Hex Ooze",
+        "ToxicGas" => "Toxic Gas",
+        "OilVapor" => "Oil Vapor",
+        _ => "",
+    }
+}
+
+/// Plain-English 1-line effect and related keyword keys for a Spellcraft rune id.
+pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
+    match id {
+        // Deliveries
+        "spark_bolt" => (
+            "Fast low-gravity bolt that sparks flammable fuel on impact.",
+            &["Delivery", "Burning"],
+        ),
+        "canister" => (
+            "Inert lobbed shell with no blast — cheap carrier for Trigger payloads.",
+            &["Delivery", "Trigger"],
+        ),
+        "lobbed_bomb" => (
+            "Heavy arcing bomb that carves a crater and blasts nearby targets. Hazard: self-blast at close range.",
+            &["Delivery"],
+        ),
+        "flask" | "alchemical_flask" => (
+            "Glass flask that shatters on impact, flooding the area with its bound material.",
+            &["Delivery", "Liquid"],
+        ),
+        "material_brush" => (
+            "Sprays a directed stream of your bound material to build cover or coat terrain.",
+            &["Delivery"],
+        ),
+        "lightning_arc" | "arc_lightning" => (
+            "Instant electrical bolt that floods connected Water and Metal conductors.",
+            &["Delivery", "Shocked", "Wet"],
+        ),
+        "ricochet_saw" => (
+            "Spinning blade that ricochets off walls up to 3 times. Hazard: can bounce back at you.",
+            &["Delivery"],
+        ),
+        "tunnel_drill" => (
+            "Short-range borer that carves a clean tunnel through solid rock.",
+            &["Delivery", "Solid"],
+        ),
+        "rune_mine" => (
+            "Proximity mine that arms where it lands and detonates when approached. Hazard: arms near caster too.",
+            &["Delivery"],
+        ),
+        // Triggers
+        "on_impact" => (
+            "Triggers the next rune in the chain the moment the delivery hits terrain or an artificer.",
+            &["Trigger"],
+        ),
+        "timed_fuse" => (
+            "Triggers the next rune in the chain after a 1.5s fuse delay.",
+            &["Trigger"],
+        ),
+        "airburst" => (
+            "Triggers the next rune in the chain at the top of the projectile's arc.",
+            &["Trigger"],
+        ),
+        // Modifiers
+        "triple_cast" => (
+            "Splits the next delivery into 3 projectiles in an 18-degree fan.",
+            &["Modifier", "Delivery"],
+        ),
+        "bouncy" => (
+            "Adds 3 lively bounces to the next delivery before it detonates.",
+            &["Modifier"],
+        ),
+        "heavy_mortar" | "heavy_payload" => (
+            "Steeper arc with +35% crater radius and +35% knockback impulse.",
+            &["Modifier"],
+        ),
+        "knockback_surge" => (
+            "Trades damage (-30%) for massive +85% knockback to launch foes into hazards.",
+            &["Modifier"],
+        ),
+        "material_trail" => (
+            "Drizzles a stream of your bound material behind the projectile in flight.",
+            &["Modifier"],
+        ),
+        "cryo" => (
+            "Chills the impact zone, freezing Water into Ice and leaving slippery frost.",
+            &["Modifier", "Frozen"],
+        ),
+        "digging_aura" => (
+            "Carves a tunnel ahead of the projectile as it travels through terrain.",
+            &["Modifier", "Solid"],
+        ),
+        "homing_drift" => (
+            "Gently curves the projectile toward nearby artificers within 85 px.",
+            &["Modifier"],
+        ),
+        // Apex Runes (Ultimate-only)
+        "cluster_nova" | "apex_nova" => (
+            "Apex scatter: splits the next delivery into a 5-way 36-degree barrage.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        "cataclysm_charge" => (
+            "Apex blast: +75% crater, +85% knockback, and +30% damage. Hazard: extreme self-blast risk.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        "abyssal_homing" => (
+            "Apex seeker: +5 bounces, +15% damage, and aggressive 170 px target tracking.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        "brimstone_wake" => (
+            "Apex drill-trail: burrows through rock while pouring bound Lava, Acid, or fuel. Hazard: burns ground behind cast.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        "meteor_orb" | "apex_meteor" => (
+            "Apex delivery: colossal falling meteor that obliterates terrain in a massive blast. Hazard: extreme crater.",
+            &["Apex", "Delivery", "Legendary"],
+        ),
+        "alchemical_deluge" => (
+            "Apex flask: unleashes a torrential 640-cell flood of your bound material across the arena.",
+            &["Apex", "Delivery", "Legendary"],
+        ),
+        // Tier 1 Noita Runes (indices 26..=31)
+        "short_fuse" => (
+            "Quick 0.5s fuse trigger that fires the next rune shortly after launch.",
+            &["Trigger"],
+        ),
+        "rail_lens" => (
+            "Flattens gravity to 10% and boosts direct damage (+20%) for laser-straight snipes.",
+            &["Modifier"],
+        ),
+        "twin_fork" => (
+            "Splits the next delivery into 2 wide-angle copies (44 deg spread) for flanking terrain hits.",
+            &["Modifier", "Delivery"],
+        ),
+        "float_rune" => (
+            "Removes gravity and adds 2 wall bounces so shots glide cleanly through tunnels.",
+            &["Modifier"],
+        ),
+        "abyssal_drill" => (
+            "Apex long-range borer (150 px) that slices straight through Stone walls; stops at Metal.",
+            &["Apex", "Delivery", "Dig", "Durability"],
+        ),
+        "starburst_ring" => (
+            "Apex 360-degree scatter: fires 5 copies in a full ring around the cast point.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        // Tier 2 Noita Runes (indices 32..=37)
+        "on_bounce" => (
+            "Triggers the next rune every time the projectile bounces off terrain or emerges from a burrow.",
+            &["Trigger"],
+        ),
+        "phase_step" => (
+            "Warps the cast origin 48 px forward through walls (or extends Paint reach by +48 px).",
+            &["Modifier", "Paint"],
+        ),
+        "boomerang" => (
+            "Curves the projectile back toward you after apex for trickshots around cover.",
+            &["Modifier"],
+        ),
+        "transmute_orb" => (
+            "Apex alchemical orb that transmutes existing terrain in a 28 px radius into your bound material.",
+            &["Apex", "Delivery", "Create"],
+        ),
+        "vortex_core" => (
+            "Apex gravity well that yanks nearby artificers and loose terrain inward in an 88 px radius.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        "shed_echo" => (
+            "Apex phantom wake that drops copies of the delivery along its flight path.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        // Terrain-Flux Runes (indices 38..=51)
+        "runic_bridge" => (
+            "Instantly projects a 120x10 span of bound terrain along your aim to cross chasms or block fire.",
+            &["Delivery", "Create", "Durability"],
+        ),
+        "earth_pillar" => (
+            "Bolt that raises a 22x92 terrain column from impact, lifting and launching anyone on top.",
+            &["Delivery", "Create"],
+        ),
+        "boulder_drop" => (
+            "Heavy lobbed boulder that knocks foes back, then drops a huge 24 px radius terrain mass.",
+            &["Delivery", "Create", "Collapse"],
+        ),
+        "worldforge_monolith" => (
+            "Apex colossal 40x176 pillar rising from impact to crush ceilings and launch targets sky-high.",
+            &["Apex", "Delivery", "Create"],
+        ),
+        "burrow_mole" => (
+            "Tunnels up to 130 px straight through Stone before triggering payload; stops at Metal or Bedrock.",
+            &["Modifier", "Dig", "Durability"],
+        ),
+        "carving_lance" => (
+            "Instant 210 px excavating beam that slices through Stone, shoves foes, and scatters hot Embers.",
+            &["Delivery", "Dig", "Durability"],
+        ),
+        "acid_geyser" => (
+            "High-volume 420-cell directional hose of corrosive Acid or volatile fluid to dissolve bunkers.",
+            &["Delivery", "Acid", "Dig"],
+        ),
+        "obliteration_beam" => (
+            "Apex 380x28 cataclysmic beam that vaporizes even armored Metal walls and leaves blazing Embers.",
+            &["Apex", "Delivery", "Dig", "Durability"],
+        ),
+        "crumble_wave" => (
+            "Lobbed seismic shockwave that shatters Stone and brittle terrain into collapsing rubble.",
+            &["Delivery", "Collapse", "Durability"],
+        ),
+        "fault_cleaver" => (
+            "Bolt that splits a jagged 140 px vertical fissure downward, shattering floors into falling rubble.",
+            &["Delivery", "Collapse", "Dig"],
+        ),
+        "tectonic_quake" => (
+            "Apex seismic catastrophe: expands a 64 px shatter wave that breaks even Metal into a landslide.",
+            &["Apex", "Delivery", "Collapse", "Durability"],
+        ),
+        "singularity_collapse" => (
+            "Apex vortex bomb that pulls foes and debris inward before tearing an armor-piercing crater.",
+            &["Apex", "Delivery", "Collapse", "Dig"],
+        ),
+        "bastion_dome" => (
+            "Lobs a protective 38 px radius ring bunker of bound terrain around the landing spot.",
+            &["Delivery", "Create", "Durability"],
+        ),
+        "petrify_wave" => (
+            "Transmutes existing terrain in a 30 px radius into Stone, armored Metal, or solid rock (never fills Air).",
+            &["Delivery", "Create", "Durability"],
+        ),
+        // Terrain-Flux Freehand Paint Runes (indices 52..=53)
+        "runic_painter" => (
+            "Freehand terrain brush! Drag within 180 px reach to paint up to 220 px of bound material (no Metal).",
+            &["Delivery", "Paint", "Create"],
+        ),
+        "world_brush" => (
+            "Apex colossal freehand brush (380 px reach, 560 px ink) — paints huge walls, even armored Metal!",
+            &["Apex", "Delivery", "Paint", "Create", "Durability"],
+        ),
+        _ => ("Runic spell component.", &[]),
+    }
+}
+
+/// Plain-English 1-line effect and related keyword keys for a Swift utility id.
+pub fn utility_summary(id: &str) -> (&'static str, &'static [&'static str]) {
+    match id {
+        "blink_step" => (
+            "Short-range teleport (75 px) through hazards and thin walls.",
+            &["Swift"],
+        ),
+        "bridge_wood" | "painters_bridge" => (
+            "Paints a sturdy 56x7 Wood plank across gaps for instant footing.",
+            &["Swift", "Create", "Solid"],
+        ),
+        "bridge_ice" => (
+            "Paints a slick 56x7 Ice bridge for fast slides or quenching flames.",
+            &["Swift", "Create", "Frozen"],
+        ),
+        "vine_grapple" | "grapple_hook" => (
+            "Fires a 105 px grapple line to pull yourself onto ledges or away from pits.",
+            &["Swift"],
+        ),
+        "gust_wave" => (
+            "Shoves nearby foes, projectiles, powders, and gases away with a 70 px wind blast.",
+            &["Swift"],
+        ),
+        "cleanse_splash" => (
+            "Douses yourself in Water to extinguish Burning and wash off stains.",
+            &["Swift", "Wet"],
+        ),
+        _ => (
+            "Instant utility cast that does not end your turn.",
+            &["Swift"],
+        ),
+    }
+}
+
+/// Plain-English summary for an artificer's active stain badge.
+pub fn stain_summary(stain: &str) -> &'static str {
+    lookup(stain).unwrap_or("Active elemental stain affecting this artificer.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_keywords_present_and_case_insensitive() {
+        let required = [
+            "Wet",
+            "Oiled",
+            "Burning",
+            "Frozen",
+            "Acid",
+            "Shocked",
+            "Apex",
+            "Delivery",
+            "Modifier",
+            "Trigger",
+            "Swift",
+            "Lava Tide",
+            "Legendary",
+            "Solid",
+            "Powder",
+            "Liquid",
+            "Gas",
+            "Create",
+            "Dig",
+            "Paint",
+            "Durability",
+            "Collapse",
+        ];
+        for key in required {
+            let def = lookup(key).unwrap_or_else(|| panic!("missing keyword {key}"));
+            assert!(!def.is_empty(), "empty summary for {key}");
+            assert_eq!(lookup(&key.to_lowercase()), Some(def));
+        }
+    }
+
+    #[test]
+    fn all_juice2_and_terrain_flux_runes_have_rich_summaries() {
+        let ids = [
+            // Juice-2 Noita runes (26..=37)
+            "short_fuse",
+            "rail_lens",
+            "twin_fork",
+            "float_rune",
+            "abyssal_drill",
+            "starburst_ring",
+            "on_bounce",
+            "phase_step",
+            "boomerang",
+            "transmute_orb",
+            "vortex_core",
+            "shed_echo",
+            // Terrain-Flux runes (38..=53)
+            "runic_bridge",
+            "earth_pillar",
+            "boulder_drop",
+            "worldforge_monolith",
+            "burrow_mole",
+            "carving_lance",
+            "acid_geyser",
+            "obliteration_beam",
+            "crumble_wave",
+            "fault_cleaver",
+            "tectonic_quake",
+            "singularity_collapse",
+            "bastion_dome",
+            "petrify_wave",
+            "runic_painter",
+            "world_brush",
+        ];
+        for id in ids {
+            let (summary, kws) = module_summary(id);
+            assert_ne!(
+                summary, "Runic spell component.",
+                "rune `{id}` fell back to generic tooltip"
+            );
+            assert!(!kws.is_empty(), "rune `{id}` missing keywords");
+            for &kw in kws {
+                assert!(
+                    lookup(kw).is_some(),
+                    "rune `{id}` references unknown keyword `{kw}`"
+                );
+            }
+        }
+    }
+}

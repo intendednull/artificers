@@ -203,6 +203,10 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   gaming mode, `~/.cache/spellpaint-pm/fly-gate.sh <worktree> <branch> <label>` on a Sprite (validated green on
   `0000bda`, ~78 min; one transient host restart seen, retry once then use an ephemeral Machine). Fly teardown after the
   last gaming session confirmed: 0 project hosts.
+- **Neon burn window (Concierge, 2026-12-13 ~04:50):** every ui-walk, qa-seat and soak runs on Fly, never locally
+  (local Chromium walks pushed load to 28). Local `ci.sh` is fine; walks via
+  `WALKS_ONLY=1 ~/.cache/spellpaint-pm/fly-gate.sh <worktree> <branch> <label>` (trunk build + walk A-F + --mobile on a
+  Sprite; `FLY_NEEDS=...` overrides). Compute Machines ran out of root disk on the flake closure before, so prefer Sprites.
 - **Incoming:** Terrain-Flux batch (TF-1 + TF-2-sim + TF-2-ui; prefer one bump), Live-1 + Lab-1 (Fable BLOCK-MUST-FIX on
   `c7246c5`: B1-B4 + honest-play restore test + M2/M4/lows/M1 bench; merge only after Fable PASS). Whichever lands
   second takes the next SIM number. Party-2 next on the party track (client credential storage unverified; `Fly-Client-IP`

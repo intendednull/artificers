@@ -567,12 +567,352 @@ fn tactical_climbs_away_from_rising_lava_tide() {
     );
 }
 
+fn module_id(t: &sim::Tables, id: &str) -> u8 {
+    t.modules
+        .iter()
+        .position(|m| m.id == id)
+        .unwrap_or_else(|| panic!("unknown module {id}")) as u8
+}
+
+/// Scenario 7 (SIM 16 CastStroke Defense): Geoclast Tactical at low HP exposed in direct LOS
+/// paints a deterministic solid bastion shield wall (`CastStroke`) blocking the enemy's LOS!
+#[test]
+fn tactical_cast_stroke_builds_defensive_wall_when_exposed() {
+    let (tables, books) = load_content();
+    let bedrock = mat_id(&tables, "Bedrock");
+    let stone = mat_id(&tables, "Stone");
+
+    let (w, h) = (512usize, 288usize);
+    let mut cells = vec![MatId::AIR; w * h];
+    fill_rect(&mut cells, w, h, 0, h - 6, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 0, 0, 4, h, bedrock);
+    fill_rect(&mut cells, w, h, w - 4, 0, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 30, 210, 480, h - 6, stone);
+
+    let mut geoclast = book_by_name(&books, "Geoclast");
+    // Ensure a turn where Paint wall is the primary defensive option (no Dome in slot 1, low HP).
+    let painter_spell = geoclast.spells[0].clone();
+    geoclast.spells[1] = painter_spell;
+    let config = MatchConfig {
+        hp: 40,
+        wind: sim::WindPreset::Calm,
+        ..MatchConfig::duel()
+    };
+    let (mut sim, info) = start_synthetic(
+        tables.clone(),
+        cells,
+        vec![(80, 209), (440, 209)],
+        geoclast.clone(),
+        geoclast,
+        config,
+        71,
+    );
+
+    let me_before = sim.artificers()[0];
+    let foe_before = sim.artificers()[1];
+    assert!(
+        agent::world::line_of_sight(&sim, me_before.pos, foe_before.pos).is_none(),
+        "setup should have open direct LOS"
+    );
+
+    let bot = Bot::new(BotKind::Tactical, SeatId(0));
+    let plan = bot.plan(&sim, &info);
+    assert_eq!(plan, bot.plan(&sim, &info), "plan must be deterministic");
+    assert!(
+        plan.steps
+            .iter()
+            .any(|s| matches!(s, Step::CastStroke { .. })),
+        "low-HP exposed Geoclast should paint a defensive CastStroke shield: {plan:?}"
+    );
+
+    execute_plan(&mut sim, &info, SeatId(0), &plan);
+    let me_after = sim.artificers()[0];
+    let foe_after = sim.artificers()[1];
+    assert!(me_after.alive && me_after.hp == me_before.hp);
+    assert!(
+        agent::world::line_of_sight(&sim, me_after.pos, foe_after.pos).is_some(),
+        "painted shield wall should block direct LOS to enemy: plan={plan:?}"
+    );
+}
+
+/// Scenario 8 (SIM 16 CastStroke Bridge): Geoclast Tactical stands on the lip of a Stone ledge
+/// facing a Lava chasm with the enemy sheltered out of direct shot range on the far bank.
+/// Tactical paints a valid solid `CastStroke` bridge across the gap!
+#[test]
+fn tactical_cast_stroke_bridges_lava_chasm() {
+    let (tables, books) = load_content();
+    let bedrock = mat_id(&tables, "Bedrock");
+    let stone = mat_id(&tables, "Stone");
+    let lava = mat_id(&tables, "Lava");
+
+    let (w, h) = (512usize, 288usize);
+    let mut cells = vec![MatId::AIR; w * h];
+    fill_rect(&mut cells, w, h, 0, h - 6, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 0, 0, 4, h, bedrock);
+    fill_rect(&mut cells, w, h, w - 4, 0, w, h, bedrock);
+    // Left Stone ledge ending at x=135; Lava chasm x=135..215; far Stone bank x=215..470.
+    fill_rect(&mut cells, w, h, 40, 190, 135, h - 6, stone);
+    fill_rect(&mut cells, w, h, 135, 240, 215, h - 6, lava);
+    fill_rect(&mut cells, w, h, 215, 190, 470, h - 6, stone);
+    // Full-height bedrock divider sealing off the far enemy so no projectile or burrow shot
+    // reaches from x=126; Geoclast must bridge the lava chasm!
+    fill_rect(&mut cells, w, h, 300, 0, 325, h - 6, bedrock);
+
+    let geoclast = book_by_name(&books, "Geoclast");
+    let config = MatchConfig {
+        wind: sim::WindPreset::Calm,
+        ..MatchConfig::duel()
+    };
+    let (mut sim, info) = start_synthetic(
+        tables.clone(),
+        cells,
+        vec![(126, 189), (410, 189)],
+        geoclast.clone(),
+        geoclast,
+        config,
+        73,
+    );
+
+    let bot = Bot::new(BotKind::Tactical, SeatId(0));
+    let plan = bot.plan(&sim, &info);
+    assert_eq!(plan, bot.plan(&sim, &info));
+    assert!(
+        plan.steps
+            .iter()
+            .any(|s| matches!(s, Step::CastStroke { .. })),
+        "Geoclast facing chasm with no shot should paint a CastStroke bridge: {plan:?}"
+    );
+
+    execute_plan(&mut sim, &info, SeatId(0), &plan);
+    let bridged = (184..=196).any(|y| agent::world::blocks(&sim, 152, y));
+    assert!(
+        bridged,
+        "painted CastStroke bridge should place solid terrain across the chasm: plan={plan:?}"
+    );
+}
+
+/// Scenario 9 (SIM 16 CastStroke Offensive Gunpowder Trail + Hazard Damming):
+/// (A) With a Gunpowder `runic_painter` and an active Ember patch near the enemy, Tactical paints
+/// a deterministic Gunpowder fuse stroke that chains straight into the enemy!
+/// (B) With an Acid pool lapping beside the caster and no offensive target in reach, Geoclast
+/// paints a valid solid dam/cap over the hazard!
+#[test]
+fn tactical_cast_stroke_paints_gunpowder_fuse_and_hazard_dam() {
+    let (tables, books) = load_content();
+    let bedrock = mat_id(&tables, "Bedrock");
+    let stone = mat_id(&tables, "Stone");
+    let ember = mat_id(&tables, "Ember");
+    let acid = mat_id(&tables, "Acid");
+    let gunpowder = mat_id(&tables, "Gunpowder");
+
+    // --- Part A: Gunpowder Paint Fuse-Bridge ---
+    let (w, h) = (512usize, 288usize);
+    let mut cells = vec![MatId::AIR; w * h];
+    fill_rect(&mut cells, w, h, 0, h - 6, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 0, 0, 4, h, bedrock);
+    fill_rect(&mut cells, w, h, w - 4, 0, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 40, 200, 470, h - 6, stone);
+    // Low Bedrock wall blocking flat shots between W1 and W2, with Ember beside W2.
+    fill_rect(&mut cells, w, h, 175, 165, 185, 200, bedrock);
+    fill_rect(&mut cells, w, h, 212, 194, 224, 200, ember);
+
+    let painter_gp = sim::SpellRef(vec![sim::ModuleRef {
+        module: module_id(&tables, "runic_painter"),
+        material: Some(gunpowder),
+    }]);
+    let spark = sim::SpellRef(vec![sim::ModuleRef {
+        module: module_id(&tables, "spark_bolt"),
+        material: None,
+    }]);
+    let mut custom_book = book_by_name(&books, "Geoclast");
+    custom_book.spells = [
+        painter_gp.clone(),
+        painter_gp.clone(),
+        painter_gp.clone(),
+        painter_gp,
+        spark,
+    ];
+    let config = MatchConfig {
+        wind: sim::WindPreset::Calm,
+        ..MatchConfig::duel()
+    };
+    let (mut sim_a, info_a) = start_synthetic(
+        tables.clone(),
+        cells,
+        vec![(140, 199), (242, 199)],
+        custom_book.clone(),
+        custom_book,
+        config.clone(),
+        79,
+    );
+    let bot = Bot::new(BotKind::Tactical, SeatId(0));
+    let plan_a = bot.plan(&sim_a, &info_a);
+    assert_eq!(plan_a, bot.plan(&sim_a, &info_a));
+    assert!(
+        plan_a
+            .steps
+            .iter()
+            .any(|s| matches!(s, Step::CastStroke { .. })),
+        "Tactical should paint a Gunpowder CastStroke fuse into the enemy: {plan_a:?}"
+    );
+    let before_foe = sim_a.artificers()[1];
+    let ev_a = execute_plan(&mut sim_a, &info_a, SeatId(0), &plan_a);
+    let after_foe = sim_a.artificers()[1];
+    let had_blast = ev_a.iter().any(|e| matches!(e, SimEvent::Explosion { .. }));
+    assert!(
+        had_blast || !after_foe.alive || after_foe.hp < before_foe.hp,
+        "Gunpowder CastStroke fuse should detonate/damage enemy: plan={plan_a:?}, before={before_foe:?}, after={after_foe:?}"
+    );
+
+    // --- Part B: Solid Hazard Damming over nearby Acid pool ---
+    let mut cells_b = vec![MatId::AIR; w * h];
+    fill_rect(&mut cells_b, w, h, 0, h - 6, w, h, bedrock);
+    fill_rect(&mut cells_b, w, h, 0, 0, 4, h, bedrock);
+    fill_rect(&mut cells_b, w, h, w - 4, 0, w, h, bedrock);
+    fill_rect(&mut cells_b, w, h, 40, 195, 470, h - 6, stone);
+    // Shallow Acid basin just to the right of W1 (x=152..182, y=195..205), with a tall Bedrock
+    // pillar sealing W2 off so no offensive shot reaches W2.
+    fill_rect(&mut cells_b, w, h, 152, 195, 182, 205, acid);
+    fill_rect(&mut cells_b, w, h, 260, 40, 285, 195, bedrock);
+
+    let geoclast = book_by_name(&books, "Geoclast");
+    let (mut sim_b, info_b) = start_synthetic(
+        tables.clone(),
+        cells_b,
+        vec![(122, 194), (410, 194)],
+        geoclast.clone(),
+        geoclast,
+        config,
+        83,
+    );
+    let plan_b = bot.plan(&sim_b, &info_b);
+    assert_eq!(plan_b, bot.plan(&sim_b, &info_b));
+    assert!(
+        plan_b
+            .steps
+            .iter()
+            .any(|s| matches!(s, Step::CastStroke { .. })),
+        "Geoclast near an Acid basin with no shot should paint a solid dam CastStroke: {plan_b:?}"
+    );
+    execute_plan(&mut sim_b, &info_b, SeatId(0), &plan_b);
+}
+
+/// Scenario 10 (SIM 16 Geoclast Terrain Shatter & Pillar/Fault Fluency):
+/// Geoclast faces an enemy on a thick Stone bridge over Lava behind a low Stone cover lip.
+/// Geoclast should shatter/burrow/carve the bridge or hammer the enemy cleanly!
+#[test]
+fn tactical_geoclast_shatters_stone_bridge_and_uses_terrain_spells() {
+    let (tables, books) = load_content();
+    let bedrock = mat_id(&tables, "Bedrock");
+    let stone = mat_id(&tables, "Stone");
+    let lava = mat_id(&tables, "Lava");
+
+    let (w, h) = (512usize, 288usize);
+    let mut cells = vec![MatId::AIR; w * h];
+    fill_rect(&mut cells, w, h, 0, h - 6, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 0, 0, 4, h, bedrock);
+    fill_rect(&mut cells, w, h, w - 4, 0, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 190, 224, 350, h - 6, lava);
+    fill_rect(&mut cells, w, h, 50, 165, 185, 224, stone);
+    // 14-px thick Stone bridge suspended over Lava + thin Stone shield wall in front of enemy.
+    fill_rect(&mut cells, w, h, 220, 165, 310, 179, stone);
+    fill_rect(&mut cells, w, h, 222, 140, 232, 165, stone);
+
+    let geoclast = book_by_name(&books, "Geoclast");
+    let config = MatchConfig {
+        wind: sim::WindPreset::Calm,
+        ..MatchConfig::duel()
+    };
+    let (mut sim, info) = start_synthetic(
+        tables.clone(),
+        cells,
+        vec![(125, 164), (265, 164)],
+        geoclast.clone(),
+        geoclast,
+        config,
+        89,
+    );
+
+    let bot = Bot::new(BotKind::Tactical, SeatId(0));
+    let plan = bot.plan(&sim, &info);
+    assert_eq!(plan, bot.plan(&sim, &info));
+
+    let before_foe = sim.artificers()[1];
+    execute_plan(&mut sim, &info, SeatId(0), &plan);
+    let after_foe = sim.artificers()[1];
+
+    let dropped_or_ko = !after_foe.alive || after_foe.pos.y > before_foe.pos.y + 8;
+    let damaged = after_foe.hp + 15 <= before_foe.hp;
+    assert!(
+        dropped_or_ko || damaged,
+        "Geoclast should shatter/burrow/carve Stone bridge or punish enemy: plan={plan:?}, \
+         before=({:?}, hp {}), after=({:?}, hp {}, alive {})",
+        before_foe.pos,
+        before_foe.hp,
+        after_foe.pos,
+        after_foe.hp,
+        after_foe.alive
+    );
+}
+
+/// Scenario 11 (SIM 16 Volta Storm Pillar & Fault Cleaver):
+/// Volta Tactical faces an enemy on a thick Stone overhang above Lava; Volta should launch/cleave
+/// them into the Lava or deal heavy burst!
+#[test]
+fn tactical_volta_pillar_or_fault_drops_enemy_into_lava() {
+    let (tables, books) = load_content();
+    let bedrock = mat_id(&tables, "Bedrock");
+    let stone = mat_id(&tables, "Stone");
+    let lava = mat_id(&tables, "Lava");
+
+    let (w, h) = (512usize, 288usize);
+    let mut cells = vec![MatId::AIR; w * h];
+    fill_rect(&mut cells, w, h, 0, h - 6, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 0, 0, 4, h, bedrock);
+    fill_rect(&mut cells, w, h, w - 4, 0, w, h, bedrock);
+    fill_rect(&mut cells, w, h, 185, 224, 360, h - 6, lava);
+    fill_rect(&mut cells, w, h, 50, 165, 180, 224, stone);
+    // 18-px thick Stone bridge right over Lava.
+    fill_rect(&mut cells, w, h, 215, 165, 315, 183, stone);
+
+    let volta = book_by_name(&books, "Volta");
+    let config = MatchConfig {
+        wind: sim::WindPreset::Calm,
+        ..MatchConfig::duel()
+    };
+    let (mut sim, info) = start_synthetic(
+        tables.clone(),
+        cells,
+        vec![(125, 164), (265, 164)],
+        volta.clone(),
+        volta,
+        config,
+        97,
+    );
+
+    let bot = Bot::new(BotKind::Tactical, SeatId(0));
+    let plan = bot.plan(&sim, &info);
+    assert_eq!(plan, bot.plan(&sim, &info));
+
+    let before_foe = sim.artificers()[1];
+    execute_plan(&mut sim, &info, SeatId(0), &plan);
+    let after_foe = sim.artificers()[1];
+
+    assert!(
+        !after_foe.alive
+            || after_foe.pos.y > before_foe.pos.y + 8
+            || after_foe.hp + 20 <= before_foe.hp,
+        "Volta should cleave/pillar/blast enemy over lava: plan={plan:?}, before={before_foe:?}, after={after_foe:?}"
+    );
+}
+
 /// Runs one headless match directly on `Sim` + `Controller` + `Bot`, checking invariants and
-/// collecting slot diversity and swift-utility telemetry.
+/// collecting slot diversity, `CastStroke`, and swift-utility telemetry.
 struct SoakResult {
     outcome: Outcome,
     turns: u32,
     slot_casts: [[u32; sim::SLOTS]; 2],
+    stroke_casts: [u32; 2],
     swift_casts: [u32; 2],
 }
 
@@ -605,6 +945,7 @@ fn run_bot_match(
     let bots = [Bot::new(kind0, SeatId(0)), Bot::new(kind1, SeatId(1))];
     let mut ctls = [Controller::new(SeatId(0)), Controller::new(SeatId(1))];
     let mut slot_casts = [[0u32; sim::SLOTS]; 2];
+    let mut stroke_casts = [0u32; 2];
     let mut swift_casts = [0u32; 2];
     let mut ev = Vec::new();
 
@@ -614,6 +955,7 @@ fn run_bot_match(
                 outcome,
                 turns: sim.turn().turn + 1,
                 slot_casts,
+                stroke_casts,
                 swift_casts,
             };
         }
@@ -622,6 +964,13 @@ fn run_bot_match(
                 let i = usize::from(seat.0);
                 if ctls[i].wants_plan(&sim) {
                     let plan = bots[i].plan(&sim, &info);
+                    if plan
+                        .steps
+                        .iter()
+                        .any(|s| matches!(s, Step::CastStroke { .. }))
+                    {
+                        stroke_casts[i] += 1;
+                    }
                     ctls[i].set_plan(&sim, &plan);
                 }
                 ctls[i].input(&sim, &info)
@@ -631,6 +980,7 @@ fn run_bot_match(
                     outcome,
                     turns: sim.turn().turn + 1,
                     slot_casts,
+                    stroke_casts,
                     swift_casts,
                 };
             }
@@ -675,72 +1025,88 @@ fn run_bot_match(
     panic!("seed {seed}: match did not finish within 400 000 ticks");
 }
 
-/// 50-match Bot-Terrain-1 arena soak (25 Tactical-vs-Easy + 25 Tactical-vs-Tactical) across both
-/// launch maps and all three 5+2 starter books (`Ignis`, `Volta`, `Vial`).
-/// Run explicitly with `cargo nextest run -p agent -- --ignored --nocapture`.
+/// 40-match SIM 16 4-book arena soak (20 Tactical-vs-Easy + 20 Tactical-vs-Tactical) across both
+/// launch maps (*The Drowned Apothecary* & *Gallows Bridges*) and all four 5+2 starter books
+/// (`Ignis`, `Vial`, `Volta`, `Geoclast`).
+/// Run explicitly with `cargo nextest run -p agent --test bot_terrain --run-ignored only --no-capture`.
 #[test]
-#[ignore = "50-match Bot-Terrain-1 arena soak; run with -- --ignored --nocapture"]
-fn bot_terrain1_50_match_soak() {
+#[ignore = "40-match SIM 16 4-book arena soak; run with --run-ignored only --no-capture"]
+fn bot_terrain1_sim16_40_match_soak() {
     use std::time::Instant;
 
     let t0 = Instant::now();
     let (tables, books) = load_content();
     let levels = content::builtin::levels().expect("levels");
-    let book_names = ["Ignis", "Volta", "Vial"];
+    let book_names = ["Ignis", "Vial", "Volta", "Geoclast"];
     let maps = ["drowned_apothecary", "gallows_bridges"];
 
-    // Part A: 25 Tactical vs Easy matches (swapping seat 0/1 to eliminate seat bias).
+    // Part A: 20 Tactical vs Easy matches (rotating all 4 books, alternating seats 0/1).
     let mut tac_wins = 0u32;
     let mut easy_wins = 0u32;
     let mut tve_draws = 0u32;
     let mut tve_turns = 0u32;
     let mut tve_slots = [0u32; sim::SLOTS];
+    let mut tve_strokes = 0u32;
     let mut tve_swifts = 0u32;
+    let mut geo_tve = [0u32; 2]; // [wins, games] for Tactical playing Geoclast
 
-    for k in 0..25u64 {
+    for k in 0..20u64 {
         let map_id = maps[(k as usize) % maps.len()];
         let (_, level) = levels.iter().find(|(id, _)| *id == map_id).unwrap();
-        let b0 = book_by_name(&books, book_names[(k as usize) % 3]);
-        let b1 = book_by_name(&books, book_names[((k as usize) + 1) % 3]);
+        let bi0 = (k as usize) % 4;
+        let bi1 = ((k as usize) + 1 + ((k as usize) / 4) % 3) % 4;
+        let b0 = book_by_name(&books, book_names[bi0]);
+        let b1 = book_by_name(&books, book_names[bi1]);
         let tac_is_seat0 = k % 2 == 0;
         let (k0, k1) = if tac_is_seat0 {
             (BotKind::Tactical, BotKind::Easy)
         } else {
             (BotKind::Easy, BotKind::Tactical)
         };
-        let r = run_bot_match(&tables, level, 2000 + k, k0, k1, &b0, &b1);
+        let r = run_bot_match(&tables, level, 2100 + k, k0, k1, &b0, &b1);
         tve_turns += r.turns;
         let tac_idx = usize::from(!tac_is_seat0);
+        let tac_book = if tac_is_seat0 { bi0 } else { bi1 };
         for (dst, &src) in tve_slots.iter_mut().zip(&r.slot_casts[tac_idx]) {
             *dst += src;
         }
+        tve_strokes += r.stroke_casts[tac_idx];
         tve_swifts += r.swift_casts[tac_idx];
+        if tac_book == 3 {
+            geo_tve[1] += 1;
+        }
         match r.outcome {
-            Outcome::Win(TeamId(t)) if usize::from(t) == tac_idx => tac_wins += 1,
+            Outcome::Win(TeamId(t)) if usize::from(t) == tac_idx => {
+                tac_wins += 1;
+                if tac_book == 3 {
+                    geo_tve[0] += 1;
+                }
+            }
             Outcome::Win(_) => easy_wins += 1,
             Outcome::Draw => tve_draws += 1,
         }
     }
 
-    // Part B: 25 Tactical vs Tactical mirror/cross-book matches.
+    // Part B: 20 Tactical vs Tactical cross-book & mirror matches across all 4 books.
     let mut tvt_wins = [0u32; 2];
     let mut tvt_draws = 0u32;
     let mut tvt_turns = 0u32;
     let mut tvt_slots = [0u32; sim::SLOTS];
+    let mut tvt_strokes = 0u32;
     let mut tvt_swifts = 0u32;
+    let mut book_wins = [0u32; 4];
 
-    for k in 0..25u64 {
+    for k in 0..20u64 {
         let map_id = maps[(k as usize) % maps.len()];
         let (_, level) = levels.iter().find(|(id, _)| *id == map_id).unwrap();
-        let b0 = book_by_name(&books, book_names[(k as usize) % 3]);
-        let b1 = book_by_name(
-            &books,
-            book_names[((k as usize) + 1 + (k as usize / 3)) % 3],
-        );
+        let bi0 = (k as usize) % 4;
+        let bi1 = ((k as usize) + 1 + ((k as usize) / 4)) % 4;
+        let b0 = book_by_name(&books, book_names[bi0]);
+        let b1 = book_by_name(&books, book_names[bi1]);
         let r = run_bot_match(
             &tables,
             level,
-            3000 + k,
+            3100 + k,
             BotKind::Tactical,
             BotKind::Tactical,
             &b0,
@@ -751,10 +1117,15 @@ fn bot_terrain1_50_match_soak() {
             for (dst, &src) in tvt_slots.iter_mut().zip(&r.slot_casts[seat]) {
                 *dst += src;
             }
+            tvt_strokes += r.stroke_casts[seat];
             tvt_swifts += r.swift_casts[seat];
         }
         match r.outcome {
-            Outcome::Win(TeamId(t)) => tvt_wins[usize::from(t).min(1)] += 1,
+            Outcome::Win(TeamId(t)) => {
+                let wi = usize::from(t).min(1);
+                tvt_wins[wi] += 1;
+                book_wins[if wi == 0 { bi0 } else { bi1 }] += 1;
+            }
             Outcome::Draw => tvt_draws += 1,
         }
     }
@@ -762,24 +1133,29 @@ fn bot_terrain1_50_match_soak() {
     let total_slots: [u32; sim::SLOTS] = core::array::from_fn(|s| tve_slots[s] + tvt_slots[s]);
     let ults = total_slots[5] + total_slots[6];
     let active_slots = total_slots.iter().filter(|&&c| c > 0).count();
+    let total_strokes = tve_strokes + tvt_strokes;
     eprintln!(
-        "\n=== BOT-TERRAIN-1 50-MATCH SOAK ({:.1}s wall) ===\n\
-         Tactical vs Easy (25): Tactical={tac_wins}, Easy={easy_wins}, Draw={tve_draws}, \
-         mean_turns={:.2}, tac_slots={tve_slots:?}, tac_swifts={tve_swifts}\n\
-         Tactical vs Tactical (25): seat0={}, seat1={}, Draw={tvt_draws}, \
-         mean_turns={:.2}, slots={tvt_slots:?}, swifts={tvt_swifts}\n\
-         Combined Tactical slot usage (1..=7): {total_slots:?} (active_slots={active_slots}/7, ults={ults}, swifts={})\n",
+        "\n=== BOT-TERRAIN-1 SIM 16 40-MATCH 4-BOOK SOAK ({:.1}s wall) ===\n\
+         Tactical vs Easy (20): Tactical={tac_wins}, Easy={easy_wins}, Draw={tve_draws}, \
+         mean_turns={:.2}, tac_slots={tve_slots:?}, tac_strokes={tve_strokes}, tac_swifts={tve_swifts}, \
+         geoclast_tve={}/{}\n\
+         Tactical vs Tactical (20): seat0={}, seat1={}, Draw={tvt_draws}, \
+         mean_turns={:.2}, slots={tvt_slots:?}, strokes={tvt_strokes}, swifts={tvt_swifts}, \
+         book_wins[Ignis,Vial,Volta,Geoclast]={book_wins:?}\n\
+         Combined Tactical slot usage (1..=7): {total_slots:?} (active_slots={active_slots}/7, ults={ults}, strokes={total_strokes}, swifts={})\n",
         t0.elapsed().as_secs_f64(),
-        f64::from(tve_turns) / 25.0,
+        f64::from(tve_turns) / 20.0,
+        geo_tve[0],
+        geo_tve[1],
         tvt_wins[0],
         tvt_wins[1],
-        f64::from(tvt_turns) / 25.0,
+        f64::from(tvt_turns) / 20.0,
         tve_swifts + tvt_swifts,
     );
 
     assert!(
-        tac_wins >= 16 && tac_wins > easy_wins * 2,
-        "Tactical should decisively beat Easy over 25 matches: tac={tac_wins}, easy={easy_wins}, draw={tve_draws}"
+        tac_wins >= 13 && tac_wins > easy_wins * 2,
+        "Tactical should decisively beat Easy over 20 SIM 16 matches: tac={tac_wins}, easy={easy_wins}, draw={tve_draws}"
     );
     assert!(
         active_slots >= 6 && ults >= 4,

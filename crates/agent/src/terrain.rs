@@ -2,7 +2,8 @@
 //! (`Bot-Terrain-1`). Read-only, integer-only, deterministic, and data-driven from `sim::Tables`.
 
 use sim::tables::{
-    Behaviour, DeliveryKind, MatTags, ModuleKind, ReactionEffect, StatMod, StatusKind,
+    Behaviour, ConstructShape, DeliveryKind, MatTags, ModuleKind, ReactionEffect, StatMod,
+    StatusKind,
 };
 use sim::{
     ArtificerView, Calamity, CellFlags, MatId, ModuleRef, Phase, Px, Sim, Spellbook, Tables,
@@ -13,33 +14,37 @@ use crate::aim::ShotParams;
 use crate::world::{self, Danger, blocks, dist, feet, mat_at, top_left};
 
 // Bitflags for precomputed material roles (derived from `Tables`, zero hardcoded IDs).
-const R_FLAMMABLE_SOLID: u16 = 1 << 0;
-const R_FLAMMABLE_LIQUID: u16 = 1 << 1;
-const R_FLAMMABLE_POWDER: u16 = 1 << 2;
-const R_EXPLOSIVE: u16 = 1 << 3;
-const R_FLASH_GAS: u16 = 1 << 4;
-const R_CONDUCTIVE: u16 = 1 << 5;
-const R_CORROSIVE: u16 = 1 << 6;
-const R_CORRODIBLE: u16 = 1 << 7;
-const R_MELTABLE: u16 = 1 << 8;
-const R_IGNITER: u16 = 1 << 9;
-const R_LAVA: u16 = 1 << 10;
-const R_WATER: u16 = 1 << 11;
-const R_SLIME: u16 = 1 << 12;
-const R_FLUX: u16 = 1 << 13;
-const R_ANCHOR: u16 = 1 << 14;
-const R_SOFT: u16 = 1 << 15;
+const R_FLAMMABLE_SOLID: u32 = 1 << 0;
+const R_FLAMMABLE_LIQUID: u32 = 1 << 1;
+const R_FLAMMABLE_POWDER: u32 = 1 << 2;
+const R_EXPLOSIVE: u32 = 1 << 3;
+const R_FLASH_GAS: u32 = 1 << 4;
+const R_CONDUCTIVE: u32 = 1 << 5;
+const R_CORROSIVE: u32 = 1 << 6;
+const R_CORRODIBLE: u32 = 1 << 7;
+const R_MELTABLE: u32 = 1 << 8;
+const R_IGNITER: u32 = 1 << 9;
+const R_LAVA: u32 = 1 << 10;
+const R_WATER: u32 = 1 << 11;
+const R_SLIME: u32 = 1 << 12;
+const R_FLUX: u32 = 1 << 13;
+const R_ANCHOR: u32 = 1 << 14;
+const R_SOFT: u32 = 1 << 15;
+const R_SOLID: u32 = 1 << 16;
+const R_BOUNCY: u32 = 1 << 17;
+const R_HAZARD: u32 = 1 << 18;
+const R_SHATTERABLE: u32 = 1 << 19;
 
 /// Precomputed per-material tactical role flags, indexed by `MatId.0`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MaterialRoles {
-    flags: [u16; 256],
+    flags: [u32; 256],
     hardness: [u8; 256],
 }
 
 impl MaterialRoles {
     pub(crate) fn from_tables(t: &Tables) -> MaterialRoles {
-        let mut flags = [0u16; 256];
+        let mut flags = [0u32; 256];
         let mut hardness = [255u8; 256];
         let burning_as = t.flags.burning_as;
         let charged_as = t.flags.charged_as;
@@ -50,8 +55,14 @@ impl MaterialRoles {
                 break;
             }
             let m = MatId(i as u8);
-            let mut f = 0u16;
+            let mut f = 0u32;
             hardness[i] = p.hardness;
+            if p.phase == Phase::Solid {
+                f |= R_SOLID;
+                if p.hardness < u8::MAX && p.rubble.is_some() {
+                    f |= R_SHATTERABLE;
+                }
+            }
             if p.phase == Phase::Solid && p.tags.contains(MatTags::FLAMMABLE) {
                 f |= R_FLAMMABLE_SOLID;
             }
@@ -115,6 +126,12 @@ impl MaterialRoles {
             if p.tags.contains(MatTags::SOFT) {
                 f |= R_SOFT;
             }
+            if p.tags.contains(MatTags::BOUNCY) {
+                f |= R_BOUNCY;
+            }
+            if p.tags.contains(MatTags::HAZARD) || p.contact_damage.is_some() {
+                f |= R_HAZARD;
+            }
             flags[i] = f;
         }
 
@@ -140,7 +157,7 @@ impl MaterialRoles {
     }
 
     #[inline]
-    fn has(&self, m: MatId, bit: u16) -> bool {
+    fn has(&self, m: MatId, bit: u32) -> bool {
         (self.flags[usize::from(m.0)] & bit) != 0
     }
 
@@ -228,6 +245,26 @@ impl MaterialRoles {
     pub(crate) fn soft(&self, m: MatId) -> bool {
         self.has(m, R_SOFT)
     }
+
+    #[inline]
+    pub(crate) fn solid(&self, m: MatId) -> bool {
+        self.has(m, R_SOLID)
+    }
+
+    #[inline]
+    pub(crate) fn bouncy(&self, m: MatId) -> bool {
+        self.has(m, R_BOUNCY)
+    }
+
+    #[inline]
+    pub(crate) fn hazard(&self, m: MatId) -> bool {
+        self.has(m, R_HAZARD)
+    }
+
+    #[inline]
+    pub(crate) fn shatterable(&self, m: MatId) -> bool {
+        self.has(m, R_SHATTERABLE)
+    }
 }
 
 /// Tactical capabilities of a single spell across all its stages (root + trigger payloads).
@@ -236,11 +273,23 @@ pub(crate) struct SpellProfile {
     pub slot: u8,
     pub shot: ShotParams,
     pub is_ultimate: bool,
-    /// Instant deliveries (`Arc`, `Drill`, `Brush`) ignore `power`, so one power suffices.
+    /// Instant deliveries (`Arc`, `Drill`, `Brush`, `Construct(Bridge)`) ignore `power`, so one
+    /// power suffices.
     pub is_instant: bool,
     pub is_mine: bool,
+    pub is_pillar: bool,
+    pub is_boulder: bool,
+    pub is_dome: bool,
+    pub is_bridge: bool,
+    pub is_fault: bool,
+    pub is_paint: bool,
     /// Multi-stage combo spell (contains a Trigger + follow-up Delivery).
     pub is_self_combo: bool,
+    pub has_burrow: bool,
+    pub vortex_radius: u16,
+    pub shatters_terrain: bool,
+    pub max_shatter_power: u8,
+    pub drill_power: u8,
     pub max_blast_power: u8,
     pub max_blast_radius: u16,
     pub total_cells: u16,
@@ -257,6 +306,10 @@ pub(crate) struct SpellProfile {
     pub places_gas: bool,
     pub places_flux: bool,
     pub places_brimstone: bool,
+    pub places_slime: bool,
+    pub places_bouncy: bool,
+    pub places_hazard: bool,
+    pub places_solid: bool,
 }
 
 impl SpellProfile {
@@ -270,14 +323,29 @@ impl SpellProfile {
         let is_ultimate = usize::from(slot) >= sim::STANDARD_SLOTS;
         let is_instant = matches!(
             shot.kind,
-            DeliveryKind::Arc | DeliveryKind::Drill | DeliveryKind::Brush
+            DeliveryKind::Arc
+                | DeliveryKind::Drill
+                | DeliveryKind::Brush
+                | DeliveryKind::Construct(ConstructShape::Bridge)
         );
         let is_mine = shot.kind == DeliveryKind::Mine;
+        let is_pillar = shot.kind == DeliveryKind::Construct(ConstructShape::Pillar);
+        let is_boulder = shot.kind == DeliveryKind::Construct(ConstructShape::Boulder);
+        let is_dome = shot.kind == DeliveryKind::Construct(ConstructShape::Dome);
+        let is_bridge = shot.kind == DeliveryKind::Construct(ConstructShape::Bridge);
+        let is_fault = shot.kind == DeliveryKind::Fault;
+        let is_paint = shot.kind == DeliveryKind::Paint;
         let max_blast_radius = shot.blast_radius.unwrap_or(0);
 
         let mut stages = 0u8;
+        let mut has_burrow = false;
+        let mut vortex_radius = 0u16;
+        let mut shatters_terrain = false;
+        let mut max_shatter_power = 0u8;
+        let mut drill_power = 0u8;
         let mut max_blast_power = 0u8;
         let mut max_blast_impulse = 0i32;
+        let mut max_mod_impulse = 0i32;
         let mut max_impulse_pct = 100u16;
         let mut total_cells = 0u16;
         let mut fire_igniter = false;
@@ -292,6 +360,10 @@ impl SpellProfile {
         let mut places_gas = false;
         let mut places_flux = false;
         let mut places_brimstone = false;
+        let mut places_slime = false;
+        let mut places_bouncy = false;
+        let mut places_hazard = false;
+        let mut places_solid = false;
 
         for mref in spell {
             let Some(m) = t.modules.get(usize::from(mref.module)) else {
@@ -326,6 +398,18 @@ impl SpellProfile {
                 if roles.flammable_powder(mat) {
                     places_brimstone = true;
                 }
+                if roles.slime(mat) {
+                    places_slime = true;
+                }
+                if roles.bouncy(mat) {
+                    places_bouncy = true;
+                }
+                if roles.hazard(mat) {
+                    places_hazard = true;
+                }
+                if roles.solid(mat) {
+                    places_solid = true;
+                }
             }
             for md in &m.mods {
                 if let StatMod::ImpulsePct(p) = *md {
@@ -336,16 +420,42 @@ impl SpellProfile {
                 match *b {
                     Behaviour::Cryo => cryo = true,
                     Behaviour::Dig => carves_soft = true,
+                    Behaviour::Burrow { .. } => {
+                        has_burrow = true;
+                        carves_soft = true;
+                    }
+                    Behaviour::Vortex { radius, .. } => {
+                        vortex_radius = vortex_radius.max(radius);
+                    }
                     _ => {}
                 }
             }
             if let ModuleKind::Delivery(kind) = m.kind {
                 stages = stages.saturating_add(1);
                 total_cells = total_cells.saturating_add(m.stats.cells);
+                max_mod_impulse = max_mod_impulse.max(m.stats.impulse);
+                if let Some((em, _)) = m.stats.edge_spawn
+                    && roles.igniter(em)
+                {
+                    fire_igniter = true;
+                }
                 match kind {
                     DeliveryKind::Bolt => fire_igniter = true,
                     DeliveryKind::Arc => electric = true,
-                    DeliveryKind::Drill | DeliveryKind::Saw => carves_soft = true,
+                    DeliveryKind::Drill => {
+                        carves_soft = true;
+                        let p = if m.stats.power > 0 {
+                            m.stats.power
+                        } else {
+                            130
+                        };
+                        drill_power = drill_power.max(p);
+                    }
+                    DeliveryKind::Saw => carves_soft = true,
+                    DeliveryKind::Fault => {
+                        shatters_terrain = true;
+                        max_shatter_power = max_shatter_power.max(m.stats.power);
+                    }
                     _ => {}
                 }
                 if let Some(bi) = m.stats.blast
@@ -353,6 +463,10 @@ impl SpellProfile {
                 {
                     max_blast_power = max_blast_power.max(bp.power);
                     max_blast_impulse = max_blast_impulse.max(bp.impulse);
+                    if bp.shatter {
+                        shatters_terrain = true;
+                        max_shatter_power = max_shatter_power.max(bp.power);
+                    }
                     if bp.ignite_pct > 0 || bp.halo_spawn.is_some_and(|(hm, _)| roles.igniter(hm)) {
                         fire_igniter = true;
                     }
@@ -360,7 +474,10 @@ impl SpellProfile {
             }
         }
 
-        let high_knockback = max_impulse_pct > 120 || electric || max_blast_impulse >= 4 * 256;
+        let high_knockback = max_impulse_pct > 120
+            || electric
+            || max_blast_impulse >= 4 * 256
+            || max_mod_impulse >= 4 * 256;
 
         Some(SpellProfile {
             slot,
@@ -368,7 +485,18 @@ impl SpellProfile {
             is_ultimate,
             is_instant,
             is_mine,
+            is_pillar,
+            is_boulder,
+            is_dome,
+            is_bridge,
+            is_fault,
+            is_paint,
             is_self_combo: stages >= 2,
+            has_burrow,
+            vortex_radius,
+            shatters_terrain,
+            max_shatter_power,
+            drill_power,
             max_blast_power,
             max_blast_radius,
             total_cells,
@@ -385,6 +513,10 @@ impl SpellProfile {
             places_gas,
             places_flux,
             places_brimstone,
+            places_slime,
+            places_bouncy,
+            places_hazard,
+            places_solid,
         })
     }
 }
@@ -422,9 +554,10 @@ pub(crate) struct FootingReport {
     pub meltable: bool,
     pub corrodible: bool,
     pub soft: bool,
+    pub shatterable: bool,
     pub burning_underfoot: bool,
     pub drop_severity: i32,
-    /// `0..=120`: how rewarding it is to carve/burn/melt/corrode this footing.
+    /// `0..=120`: how rewarding it is to carve/burn/melt/corrode/shatter this footing.
     pub undercut_value: i32,
 }
 
@@ -452,7 +585,7 @@ fn scan_column_footing(
     let mut thick = 0i32;
     let mut anchor = false;
     let mut burning = false;
-    let max_thick = 38;
+    let max_thick = 48;
     for d in 0..max_thick {
         let y = top_y + d;
         let Some(m) = mat_at(sim, x, y) else {
@@ -571,15 +704,16 @@ pub(crate) fn analyze_footing(
         max_sev
     };
 
-    let (hardness, flammable, meltable, corrodible, soft) = match mat {
+    let (hardness, flammable, meltable, corrodible, soft, shatterable) = match mat {
         Some(m) => (
             roles.hardness(m),
             roles.flammable_solid(m),
             roles.meltable(m),
             roles.corrodible(m),
             roles.soft(m),
+            roles.shatterable(m),
         ),
-        None => (255, false, false, false, false),
+        None => (255, false, false, false, false, false),
     };
 
     let undercut_value = if all_anchor || thickness == 0 || hardness == 255 || drop_severity == 0 {
@@ -593,6 +727,8 @@ pub(crate) fn analyze_footing(
             75
         } else if thickness <= 36 {
             45
+        } else if thickness <= 46 {
+            30
         } else {
             0
         };
@@ -607,6 +743,7 @@ pub(crate) fn analyze_footing(
         meltable,
         corrodible,
         soft,
+        shatterable,
         burning_underfoot,
         drop_severity,
         undercut_value,
@@ -932,6 +1069,73 @@ pub(crate) fn self_in_urgent_danger(
     false
 }
 
+/// Finds the closest active igniter (`Fire`, `Ember`, `Lava`, or `BURNING` cell) within `radius`
+/// px of `center` (for fuse-bridging `CastStroke` Gunpowder/Oil paint trails).
+pub(crate) fn nearest_igniter_near(
+    sim: &Sim,
+    roles: &MaterialRoles,
+    center: Px,
+    radius: i32,
+) -> Option<Px> {
+    let (gw, _) = sim.size();
+    let cells = sim.cells();
+    let w_usize = usize::from(gw);
+    let mut best: Option<(i32, Px)> = None;
+    let mut dy = -radius;
+    while dy <= radius {
+        let y = center.y + dy;
+        let mut dx = -radius;
+        while dx <= radius {
+            let x = center.x + dx;
+            if let Some(m) = mat_at(sim, x, y) {
+                let idx = (y as usize) * w_usize + x as usize;
+                let burning = cells[idx].flags.contains(CellFlags::BURNING);
+                if burning || roles.igniter(m) || roles.lava(m) {
+                    let d = dist(dx, dy);
+                    if best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, Px { x, y }));
+                    }
+                }
+            }
+            dx += 4;
+        }
+        dy += 4;
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Finds the closest menacing liquid hazard (`Lava`, `Acid`, or `Oil`) near `me`'s footing for
+/// solid `CastStroke` damming/plugging. Returns `(point, is_hot, is_acid)`.
+pub(crate) fn nearby_liquid_hazard(
+    sim: &Sim,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+) -> Option<(Px, bool, bool)> {
+    let mut best: Option<(i32, Px, bool, bool)> = None;
+    let mut dy = -8;
+    while dy <= 24 {
+        let y = me.pos.y + dy;
+        let mut dx = -48;
+        while dx <= 48 {
+            let x = me.pos.x + dx;
+            let d = dist(dx, dy);
+            if d >= 10
+                && let Some(m) = mat_at(sim, x, y)
+            {
+                let is_lava = roles.lava(m);
+                let is_acid = roles.corrosive(m);
+                let is_oil = roles.flammable_liquid(m);
+                if (is_lava || is_acid || is_oil) && best.is_none_or(|(bd, _, _, _)| d < bd) {
+                    best = Some((d, Px { x, y }, is_lava, is_acid));
+                }
+            }
+            dx += 4;
+        }
+        dy += 4;
+    }
+    best.map(|(_, p, hot, acid)| (p, hot, acid))
+}
+
 /// Terrain & elemental tactical score bonus (in HP-equivalent units) for a candidate shot
 /// landing at `at` with preview `pv`. Fast O(1) arithmetic using precomputed [`TacticalIntel`].
 pub(crate) fn candidate_terrain_bonus(
@@ -949,43 +1153,89 @@ pub(crate) fn candidate_terrain_bonus(
         } else {
             14
         });
+    let drill_hit_r = (i32::from(profile.shot.width) / 2 + 8).max(10);
 
     let mut bonus = 0i32;
 
     for foe in &intel.enemies {
         let d_foe = dist(at.x - foe.view.pos.x, at.y - foe.view.pos.y);
 
-        // 1. Undercut / Drop-Pit Tactics: carving, burning, melting, or corroding footing over a pit/hazard.
+        // 1. Undercut / Drop-Pit / Shatter Tactics: carving, shattering, cleaving, burning,
+        //    melting, or corroding footing over a pit/hazard.
         if foe.footing.undercut_value > 0 {
             let foot_pt = Px {
                 x: foe.view.pos.x,
                 y: foe.view.pos.y + world::H / 2 + (foe.footing.thickness / 2).min(12),
             };
+            let fault_cleaves_foot = profile.is_fault
+                && (at.x - foe.view.pos.x).abs() <= i32::from(profile.shot.width) / 2 + 12
+                && at.y <= foot_pt.y + 10
+                && foot_pt.y - at.y <= i32::from(profile.shot.range);
             let reaches_foot = dist(at.x - foot_pt.x, at.y - foot_pt.y) <= reach + 10
                 || (profile.shot.kind == DeliveryKind::Drill
-                    && path_passes_near(path, foot_pt, 10));
+                    && path_passes_near(path, foot_pt, drill_hit_r))
+                || fault_cleaves_foot;
             if reaches_foot {
                 let can_blast = profile.max_blast_radius > 0
                     && profile.max_blast_power.saturating_add(20) >= foe.footing.hardness;
+                let can_shatter = profile.shatters_terrain
+                    && foe.footing.shatterable
+                    && profile.max_shatter_power >= foe.footing.hardness;
                 let can_corrode = profile.corrosive && foe.footing.corrodible;
                 let can_burn_melt =
                     profile.fire_igniter && (foe.footing.flammable || foe.footing.meltable);
                 let can_drill_carve = profile.carves_soft
                     && (foe.footing.soft
                         || (profile.shot.kind == DeliveryKind::Drill
-                            && foe.footing.hardness <= 120));
-                if can_blast || can_corrode || can_burn_melt || can_drill_carve {
+                            && profile.drill_power >= foe.footing.hardness));
+                if can_blast || can_shatter || can_corrode || can_burn_melt || can_drill_carve {
                     let mut u = foe.footing.undercut_value * 65 / 100;
                     if (can_blast
                         && i32::from(profile.max_blast_radius) * 2 >= foe.footing.thickness)
+                        || can_shatter
                         || (can_corrode && foe.footing.thickness <= 14)
                         || (can_burn_melt && foe.footing.thickness <= 12)
                     {
-                        u += 18;
+                        u += if fault_cleaves_foot { 24 } else { 18 };
                     }
                     bonus += u;
                 }
             }
+        }
+
+        // 1b. Terrain-Flux Construct / Vortex / Burrow Synergy (`earth_pillar`,
+        //     `worldforge_monolith`, `boulder_drop`, `singularity_collapse`, `burrow_mole`).
+        if profile.is_pillar {
+            let pillar_half_w = i32::from(profile.shot.width) / 2 + 10;
+            if (at.x - foe.view.pos.x).abs() <= pillar_half_w
+                && at.y >= foe.view.pos.y - 8
+                && at.y <= foe.view.pos.y + 30
+            {
+                bonus += if profile.is_ultimate { 55 } else { 38 };
+                if foe.ledge_left >= 40 || foe.ledge_right >= 40 {
+                    bonus += 40;
+                }
+                if profile.places_gunpowder {
+                    bonus += 32;
+                }
+            }
+        }
+        if profile.is_boulder && d_foe <= i32::from(profile.shot.range) + 18 {
+            bonus += if profile.places_bouncy && (foe.ledge_left >= 40 || foe.ledge_right >= 40) {
+                32
+            } else {
+                20
+            };
+        }
+        if profile.vortex_radius > 0 && d_foe <= i32::from(profile.vortex_radius) {
+            let vr = i32::from(profile.vortex_radius).max(1);
+            bonus += 16 + 26 * (vr - d_foe) / vr;
+        }
+        if profile.has_burrow
+            && d_foe <= reach + 18
+            && world::line_of_sight(sim, me.pos, foe.view.pos).is_some()
+        {
+            bonus += 24;
         }
 
         // 2. Elemental Ignition & Chain-Reaction Combos.
@@ -994,25 +1244,32 @@ pub(crate) fn candidate_terrain_bonus(
         }
         if let Some((cnt, gp)) = foe.gunpowder
             && (profile.fire_igniter || profile.electric || profile.max_blast_radius > 0)
-            && dist(at.x - gp.x, at.y - gp.y) <= reach + 12
+            && (dist(at.x - gp.x, at.y - gp.y) <= reach + 12
+                || (profile.shot.kind == DeliveryKind::Drill
+                    && path_passes_near(path, gp, drill_hit_r)))
         {
             bonus += 45 + (cnt * 2).min(35);
         }
         if let Some((cnt, gas)) = foe.toxic_gas
             && (profile.fire_igniter || profile.electric)
-            && (dist(at.x - gas.x, at.y - gas.y) <= reach + 16 || path_passes_near(path, gas, 14))
+            && (dist(at.x - gas.x, at.y - gas.y) <= reach + 16
+                || path_passes_near(path, gas, drill_hit_r.max(14)))
         {
             bonus += 45 + (cnt * 2).min(35);
         }
         if let Some((cnt, oil)) = foe.oil
             && profile.fire_igniter
-            && dist(at.x - oil.x, at.y - oil.y) <= reach + 12
+            && (dist(at.x - oil.x, at.y - oil.y) <= reach + 12
+                || (profile.shot.kind == DeliveryKind::Drill
+                    && path_passes_near(path, oil, drill_hit_r)))
         {
             bonus += 35 + cnt.min(30);
         }
         if let Some((cnt, brim)) = foe.brimstone
             && profile.fire_igniter
-            && dist(at.x - brim.x, at.y - brim.y) <= reach + 12
+            && (dist(at.x - brim.x, at.y - brim.y) <= reach + 12
+                || (profile.shot.kind == DeliveryKind::Drill
+                    && path_passes_near(path, brim, drill_hit_r)))
         {
             bonus += 30 + cnt.min(25);
         }
@@ -1070,6 +1327,8 @@ pub(crate) fn candidate_terrain_bonus(
             }
             if profile.places_lava {
                 raw += 42;
+            } else if profile.places_hazard && !profile.corrosive {
+                raw += 28;
             }
             if profile.places_gunpowder || profile.places_gas || profile.places_brimstone {
                 raw += 24;
@@ -1114,7 +1373,7 @@ pub(crate) fn angle_diff(a: i32, b: i32) -> i32 {
 }
 
 /// Targeted bearings (tenths of a degree, `0..3600`) for one spell slot: direct enemy bearings,
-/// bridge/footing undercut points, and nearby reactive/conductive targets.
+/// bridge/footing undercut points, pillar launch spots, and nearby reactive/conductive targets.
 pub(crate) fn targeted_bearings(
     me: &ArtificerView,
     intel: &TacticalIntel,
@@ -1123,11 +1382,30 @@ pub(crate) fn targeted_bearings(
     let mut targets: Vec<Px> = Vec::new();
     for foe in &intel.enemies {
         targets.push(foe.view.pos);
-        if foe.footing.undercut_value > 0 {
+        if foe.footing.undercut_value > 0 || profile.is_fault {
             targets.push(Px {
                 x: foe.view.pos.x,
                 y: foe.view.pos.y + world::H / 2 + (foe.footing.thickness / 2).min(10),
             });
+        }
+        if profile.is_pillar {
+            let fy = foe.view.pos.y + world::H / 2 + 2;
+            targets.push(Px {
+                x: foe.view.pos.x,
+                y: fy,
+            });
+            if foe.ledge_right >= 40 {
+                targets.push(Px {
+                    x: foe.view.pos.x - 6,
+                    y: fy,
+                });
+            }
+            if foe.ledge_left >= 40 {
+                targets.push(Px {
+                    x: foe.view.pos.x + 6,
+                    y: fy,
+                });
+            }
         }
         if profile.fire_igniter || profile.electric || profile.max_blast_radius > 0 {
             if let Some((_, gp)) = foe.gunpowder {

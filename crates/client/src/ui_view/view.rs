@@ -38,6 +38,9 @@ pub enum Hit {
     Segment { slider: QaId, option: String },
     /// A modal backdrop: swallows pointer input.
     Scrim,
+    /// Disabled HUD button or HUD chrome container: consumes touch/mouse so input never leaks
+    /// through to `canvas.hud.world` behind it.
+    Blocker,
 }
 
 /// Draw layer for hit-testing: higher wins.
@@ -445,7 +448,7 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
             _ => pretty(&n.label),
         };
     } else if s == "tab.craft.utility" {
-        return "Swift".to_owned();
+        return "Swift:".to_owned();
     } else if s.starts_with("btn.hud.spell.") || s == "btn.hud.utility" {
         return truncate_chars(&pretty(&n.label), 15);
     }
@@ -719,6 +722,14 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut e = s.spawn(rnode);
             if scrollable {
                 e.insert(ScrollClip);
+            }
+            // HUD chrome containers in `screen.match_hud` swallow stray taps (e.g. the gap between
+            // `Pass` and `Swift`, or around the spell dock) so touches never leak to `canvas.hud.world`.
+            if is_match
+                && live
+                && matches!(r.name, "actions" | "dock" | "pad" | "sandbox" | "pause")
+            {
+                e.insert((Hit::Blocker, LAYER_SCREEN));
             }
             if r.panel {
                 e.insert((
@@ -1356,7 +1367,7 @@ fn spawn_editor_gate(
         ));
         c.spawn((
             Text::new(
-                "Your saved custom maps and wizard looks stay selectable in Lobby and Title.",
+                "Your saved custom maps and Artificer looks stay selectable in Lobby and Title.",
             ),
             t.body_font_px(12.0),
             TextColor(t.ash),
@@ -1941,6 +1952,8 @@ fn spawn_forge_top_compact(
                 e.insert((QaTag((*id).clone()), layer));
                 if n.enabled {
                     e.insert(Hit::Node((*id).clone()));
+                } else {
+                    e.insert(Hit::Blocker);
                 }
             }
             e.with_children(|b| {
@@ -2677,6 +2690,8 @@ fn spawn_forge_right_compact(
                 e.insert((QaTag((*id).clone()), layer));
                 if n.enabled {
                     e.insert(Hit::Node((*id).clone()));
+                } else {
+                    e.insert(Hit::Blocker);
                 }
             }
             e.with_children(|b| {
@@ -3007,6 +3022,8 @@ fn spawn_hud_dock_compact(
                 e.insert((QaTag((*id).clone()), layer));
                 if n.enabled {
                     e.insert(Hit::Node((*id).clone()));
+                } else {
+                    e.insert(Hit::Blocker);
                 }
             }
             let raw_name = strip_key_prefix(&n.label);
@@ -3116,6 +3133,8 @@ fn spawn_hud_actions_compact(
             e.insert((QaTag(id.clone()), layer));
             if n.enabled {
                 e.insert(Hit::Node(id.clone()));
+            } else {
+                e.insert(Hit::Blocker);
             }
         }
         e.with_children(|b| {
@@ -3165,6 +3184,8 @@ fn spawn_hud_actions_compact(
             e.insert((QaTag(id.clone()), layer));
             if n.enabled {
                 e.insert(Hit::Node(id.clone()));
+            } else {
+                e.insert(Hit::Blocker);
             }
         }
         let short = truncate_chars(strip_key_prefix(&n.label), 9);
@@ -4170,7 +4191,7 @@ fn spawn_artificer_row(
     let ultra_slim = compact && ctx.hud.artificers.len() > 2;
     let raw_name = hp_item
         .map(|(_, n)| n.label.clone())
-        .unwrap_or_else(|| format!("Wizard {}", wid + 1));
+        .unwrap_or_else(|| format!("Artificer {}", wid + 1));
     let name = if compact {
         truncate_chars(&raw_name, if ultra_slim { 7 } else { 10 })
     } else {
@@ -5169,11 +5190,24 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     let anchor = raw_anchor;
     // Open upwards when the anchor is low on screen.
     let below = anchor.max.y < 440.0;
+    let two_col = opts.len() > 8;
     let mut n = Node {
         position_type: PositionType::Absolute,
-        left: Val::Px(anchor.min.x),
-        min_width: Val::Px(anchor.width().max(160.0)),
-        flex_direction: FlexDirection::Column,
+        left: Val::Px(if two_col {
+            anchor.min.x.clamp(4.0, 1280.0 - 292.0)
+        } else {
+            anchor.min.x
+        }),
+        min_width: Val::Px(if two_col {
+            280.0
+        } else {
+            anchor.width().max(160.0)
+        }),
+        flex_direction: if two_col {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        },
         border: UiRect::all(Val::Px(1.0)),
         padding: UiRect::all(Val::Px(2.0)),
         ..default()
@@ -5183,6 +5217,42 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     } else {
         n.bottom = Val::Px(720.0 - anchor.min.y + 2.0);
     }
+    let spawn_opt = |col: &mut ChildSpawnerCommands, label: String, enabled: bool| {
+        let on = label == current;
+        let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
+            compact_spellbook(&label)
+        } else {
+            label.clone()
+        };
+        col.spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(if on { t.ink_border } else { Color::NONE }),
+            BorderColor::all(Color::NONE),
+            BaseBorder::all(Color::NONE),
+            Hit::Option {
+                select: sel.clone(),
+                option: label,
+            },
+            LAYER_DROPDOWN,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Text::new(display),
+                t.body_font(1.0),
+                TextColor(if !enabled {
+                    t.ash.with_alpha(0.5)
+                } else if on {
+                    t.brass_bright
+                } else {
+                    t.parchment
+                }),
+            ));
+        });
+    };
     root.spawn((
         n,
         BackgroundColor(t.slate_panel),
@@ -5191,41 +5261,30 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         LAYER_DROPDOWN,
     ))
     .with_children(|list| {
-        for (label, enabled) in opts {
-            let on = label == current;
-            let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
-                compact_spellbook(&label)
-            } else {
-                label.clone()
-            };
-            list.spawn((
-                Node {
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(if on { t.ink_border } else { Color::NONE }),
-                BorderColor::all(Color::NONE),
-                BaseBorder::all(Color::NONE),
-                Hit::Option {
-                    select: sel.clone(),
-                    option: label,
-                },
-                LAYER_DROPDOWN,
-            ))
-            .with_children(|row| {
-                row.spawn((
-                    Text::new(display),
-                    t.body_font(1.0),
-                    TextColor(if !enabled {
-                        t.ash.with_alpha(0.5)
-                    } else if on {
-                        t.brass_bright
-                    } else {
-                        t.parchment
-                    }),
-                ));
-            });
+        if two_col {
+            let split = opts.len().div_ceil(2);
+            let mut it = opts.into_iter();
+            let left: Vec<_> = it.by_ref().take(split).collect();
+            let right: Vec<_> = it.collect();
+            for col_opts in [left, right] {
+                list.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        min_width: Val::Px(136.0),
+                        ..default()
+                    },
+                    LAYER_DROPDOWN,
+                ))
+                .with_children(|col| {
+                    for (label, enabled) in col_opts {
+                        spawn_opt(col, label, enabled);
+                    }
+                });
+            }
+        } else {
+            for (label, enabled) in opts {
+                spawn_opt(list, label, enabled);
+            }
         }
     });
 }
@@ -5403,6 +5462,8 @@ fn widget_styled(
         e.insert((QaTag(id.clone()), layer));
         if actionable && n.enabled {
             e.insert(Hit::Node(id.clone()));
+        } else if actionable {
+            e.insert(Hit::Blocker);
         }
     }
     let _ = t;
@@ -5894,6 +5955,23 @@ fn labelled<'a>(p: &'a mut ChildSpawnerCommands, ctx: &BuildCtx, n: &UiNode) -> 
     e
 }
 
+/// Nodes whose value/input text is a room code, share code, or hex string rendered in crisp
+/// monospace (`Theme::mono_font`) so `2/Z`, `0/O`, and `1/I/L` are unmistakable.
+fn is_code_node(s: &str) -> bool {
+    matches!(
+        s,
+        "badge.lobby.room_code"
+            | "input.join.room_code"
+            | "readout.share.code"
+            | "input.import.code"
+            | "readout.p2p.invite_link"
+            | "readout.p2p.answer_code"
+            | "input.p2p.invite_code"
+            | "input.p2p.answer_code"
+            | "input.wardrobe.hex"
+    )
+}
+
 fn text_input<'a>(
     p: &'a mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -5902,6 +5980,7 @@ fn text_input<'a>(
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     let compact = ctx.compact();
+    let code_font = is_code_node(id.as_str());
     let focused = ctx.focus == Some(id);
     let border = if focused {
         t.brass_bright
@@ -5949,7 +6028,11 @@ fn text_input<'a>(
             .with_children(|b| {
                 b.spawn((
                     Text::new(shown),
-                    t.body_font_px(14.0),
+                    if code_font {
+                        t.mono_font(13.0)
+                    } else {
+                        t.body_font_px(14.0)
+                    },
                     TextColor(if n.enabled { t.parchment } else { t.ash }),
                     Bind {
                         id: id.clone(),
@@ -5978,7 +6061,11 @@ fn text_input<'a>(
         .with_children(|b| {
             b.spawn((
                 Text::new(shown),
-                t.body_font(1.0),
+                if code_font {
+                    t.mono_font(15.0)
+                } else {
+                    t.body_font(1.0)
+                },
                 TextColor(if n.enabled { t.parchment } else { t.ash }),
                 Bind {
                     id: id.clone(),
@@ -6482,7 +6569,12 @@ fn error<'a>(
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
-    let text = n.error_text.clone().unwrap_or_else(|| n.label.clone());
+    let text = n
+        .error_text
+        .clone()
+        .unwrap_or_else(|| n.label.clone())
+        .replace("★ ", "")
+        .replace('★', "");
     let mut e = p.spawn((
         Node {
             flex_direction: FlexDirection::Row,
@@ -6822,13 +6914,23 @@ fn readout<'a>(
                 },
             ));
         }
+        let value_font = if is_code_node(s) {
+            let px = if s == "badge.lobby.room_code" {
+                if ctx.compact() { 13.0 } else { 16.0 }
+            } else if long {
+                11.0
+            } else {
+                13.0
+            };
+            t.mono_font(px)
+        } else if ctx.compact() && is_profile {
+            t.body_font_px(11.0)
+        } else {
+            t.body_font(if long || is_profile { 0.75 } else { 1.0 })
+        };
         c.spawn((
             Text::new(value_text(id, n)),
-            if ctx.compact() && is_profile {
-                t.body_font_px(11.0)
-            } else {
-                t.body_font(if long || is_profile { 0.75 } else { 1.0 })
-            },
+            value_font,
             TextColor(
                 if s == "hud.phase" && n.value.as_deref() == Some("retreat") {
                     t.amber
