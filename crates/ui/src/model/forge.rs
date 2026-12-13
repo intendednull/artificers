@@ -185,7 +185,7 @@ impl UiModel {
         Vec::new()
     }
 
-    fn active_book(&self) -> Spellbook {
+    pub(super) fn active_book(&self) -> Spellbook {
         match self.forge.sel {
             BookSel::Preset(i) => self
                 .cat
@@ -564,6 +564,8 @@ impl UiModel {
                 seat,
                 spellbook: chosen,
             }));
+        } else if matches!(self.return_to, Screen::Match { sandbox: true }) {
+            out.extend(self.refresh_sandbox_book(chosen));
         }
         out.extend(self.leave_editor());
         out
