@@ -863,12 +863,21 @@ mod tests {
                         "{map_id} {} seed {seed}",
                         book.name
                     );
-                    let tc4 = Instant::now();
-                    let c4 = candidates(&sim, &info, &me_view, BotKind::Tactical, 4);
-                    cand_4_us += tc4.elapsed().as_micros();
-                    let tc7 = Instant::now();
-                    let c7 = candidates(&sim, &info, &me_view, BotKind::Tactical, sim::SLOTS as u8);
-                    cand_7_us += tc7.elapsed().as_micros();
+                    // Min of 5 interleaved runs per state: wall-clock ratios of a few ms are
+                    // otherwise at the mercy of a loaded machine (1.39x seen under a parallel
+                    // nextest run vs 1.04x alone).
+                    let (mut best4, mut best7) = (u128::MAX, u128::MAX);
+                    let (mut c4, mut c7) = (Vec::new(), Vec::new());
+                    for _ in 0..5 {
+                        let tc4 = Instant::now();
+                        c4 = candidates(&sim, &info, &me_view, BotKind::Tactical, 4);
+                        best4 = best4.min(tc4.elapsed().as_micros());
+                        let tc7 = Instant::now();
+                        c7 = candidates(&sim, &info, &me_view, BotKind::Tactical, sim::SLOTS as u8);
+                        best7 = best7.min(tc7.elapsed().as_micros());
+                    }
+                    cand_4_us += best4;
+                    cand_7_us += best7;
                     let bot = Bot::new(BotKind::Tactical, seat);
                     let tp7 = Instant::now();
                     let p7 = bot.plan(&sim, &info);
