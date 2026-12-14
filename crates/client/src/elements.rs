@@ -367,19 +367,19 @@ mod tests {
             "Volcanic Monolith"
         );
 
-        // Vial (TF-Sim-v15 Terrain-Churn 5+2 starter book)
+        // Vial (TF-Sim-Polish Terrain-Churn 5+2 starter book)
         let vial = by_name("Vial");
         assert_eq!(spell_element(&t, vial, 0), c_shroom(), "Spore Dome");
         assert_eq!(spell_element(&t, vial, 1), c_acid(), "Acid Geyser");
         assert_eq!(spell_element(&t, vial, 2), c_shroom(), "Shroom Trampoline");
-        assert_eq!(spell_element(&t, vial, 3), c_slime(), "Volatile Gel");
-        assert_eq!(spell_element(&t, vial, 4), c_gunpowder(), "Mole Acid");
+        assert_eq!(spell_element(&t, vial, 3), c_acid(), "Mole Acid");
+        assert_eq!(spell_element(&t, vial, 4), c_slime(), "Volatile Gel");
 
-        // Volatile Gel: stage 0 is Slime, triggered stage 1 is ArcaneFlux.
+        // Volatile Gel (slot 4): stage 0 is Slime, triggered stage 1 is ArcaneFlux.
         let flask = mod_id(&t, "flask");
-        assert_eq!(body_element(&t, vial, 3, flask, 0), c_slime());
-        assert_eq!(body_element(&t, vial, 3, flask, 1), c_arcane());
-        assert_eq!(body_element(&t, vial, 4, flask, 0), c_acid());
+        assert_eq!(body_element(&t, vial, 3, flask, 0), c_acid());
+        assert_eq!(body_element(&t, vial, 4, flask, 0), c_slime());
+        assert_eq!(body_element(&t, vial, 4, flask, 1), c_arcane());
 
         // Volta (TF-Sim-v15 Terrain-Churn 5+2 starter book)
         let volta = by_name("Volta");

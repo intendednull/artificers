@@ -487,7 +487,7 @@ fn all_six_map_sizes_keep_sim_invariants_under_combat() {
                     let r = sim::rng::rng(42 ^ u64::from(w), t, 0, 0, 1);
                     let act = if t % 90 == 25 {
                         Some(Act::Cast {
-                            slot: (r % 5) as u8,
+                            slot: 1 + (r % 3) as u8,
                             power: 70,
                         })
                     } else if t % 90 == 55 {

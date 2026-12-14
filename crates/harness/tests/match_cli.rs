@@ -815,8 +815,8 @@ fn q4_3_preview_reports_airburst_at_apex() {
         "volta,ignis",
     ]);
     assert_eq!(code, 0, "{out}");
-    // Volta slot 5 (Thunderhead: spark_bolt + airburst + flask[Water] + on_impact + lightning_arc)
-    // aimed gently upward (8° power 35%) reaches apex in ~15 ticks well inside --ticks 120.
+    // Volta slot 5 (Thunderhead: canister + airburst + flask[Water] + on_impact + lightning_arc)
+    // aimed gently upward (8° power 35%) reaches apex well inside --ticks 120.
     let (code, pv) = sp(&[
         "match", "preview", d, "--slot", "5", "--aim", "8", "--power", "0.35", "--ticks", "120",
     ]);
