@@ -145,6 +145,50 @@ fn assign(doc: &mut Profile, attention: &BTreeSet<Id>) {
     }
 }
 
+/// Identity and credit of what the editor actually loaded. The editor
+/// only knows current templates. Keep raw future templates out of its
+/// paint tools but splice them back into the same slots on unrelated edits.
+#[derive(Clone, Debug)]
+struct Binding {
+    id: Id,
+    hash: u64,
+    credit: Option<file::Provenance>,
+    future: Vec<(usize, content::ItemLook)>,
+}
+
+impl Binding {
+    fn read(item: &Item) -> Self {
+        let mut future = Vec::new();
+        if item.kind == ItemKind::Spellbook
+            && let Ok(doc) = file::decode_stored_book(&item.bytes, &tables())
+            && let Some(looks) = doc.looks
+        {
+            for (index, look) in looks.items.into_iter().enumerate() {
+                if look.item_kind().is_none() {
+                    future.push((index, look));
+                }
+            }
+        }
+        Self {
+            id: item.id,
+            hash: file::item_content_hash(item),
+            credit: item.provenance.clone(),
+            future,
+        }
+    }
+
+    fn retain_unknown(&self, looks: &mut Option<content::ItemLooks>) {
+        for (index, raw) in &self.future {
+            let next = &mut looks
+                .get_or_insert_with(content::ItemLooks::default_templates)
+                .items[*index];
+            if *next == content::ItemLook::template(content::ItemKind::SLOT_DEFAULTS[*index]) {
+                *next = raw.clone();
+            }
+        }
+    }
+}
+
 /// A three-way merge may change which id backs a visible slot while a player
 /// is painting. Remember exactly which item was shown. A later edit made
 /// against that stale view must keep the intervening version as an extra.
@@ -152,7 +196,7 @@ fn assign(doc: &mut Profile, attention: &BTreeSet<Id>) {
 pub struct Workshop {
     doc: Profile,
     attention: BTreeSet<Id>,
-    bindings: BTreeMap<Slot, (Id, u64)>,
+    bindings: BTreeMap<Slot, Binding>,
     import: Option<(Profile, BTreeSet<Id>)>,
     browsing: Option<Id>,
     state: &'static str,
@@ -170,7 +214,7 @@ fn tables() -> std::sync::Arc<sim::Tables> {
 }
 
 fn read_backup(bytes: &[u8], at: u64) -> Result<(Profile, file::ImportReport), String> {
-    let (file::Decoded::Profile(doc), report) =
+    let (file::Decoded::Profile(doc), mut report) =
         file::decode(bytes, &tables(), at).map_err(|e| match e {
             file::ProfileError::NotAProfile => "Choose a full profile backup.".to_string(),
             _ => e.to_string(),
@@ -178,6 +222,23 @@ fn read_backup(bytes: &[u8], at: u64) -> Result<(Profile, file::ImportReport), S
     else {
         return Err("Choose a profile backup instead of a single creation.".into());
     };
+    // The file report groups future template kinds with out-of-date
+    // gameplay. Only the latter must stay out of an editable slot. A valid
+    // stored book can safely show defaults for its unfamiliar art.
+    if !report.needs_attention.is_empty() {
+        let items: BTreeMap<_, _> = doc.items.iter().map(|item| (item.id, item)).collect();
+        let tables = tables();
+        report.needs_attention.retain(|id| {
+            !items.get(id).is_some_and(|item| {
+                item.kind == ItemKind::Spellbook
+                    && file::decode_stored_book(&item.bytes, &tables).is_ok_and(|book| {
+                        book.looks.is_some_and(|art| {
+                            art.items.iter().any(|look| look.item_kind().is_none())
+                        })
+                    })
+            })
+        });
+    }
     Ok((doc, report))
 }
 
@@ -282,15 +343,22 @@ impl Workshop {
             };
             match i.kind {
                 ItemKind::Spellbook => {
-                    if let Ok(doc) = content::decode_spellbook_doc(&i.bytes, &tables()) {
+                    if let Ok(doc) = file::decode_stored_book(&i.bytes, &tables()) {
                         store.save(
                             &format!("{}{n}", keys::BOOK_PREFIX),
                             &proto::encode(&doc.book),
                         );
-                        if let Some(looks) = doc.looks
-                            && let Ok(blob) = looks.to_blob()
-                        {
-                            store.save(&format!("{}{n}", keys::LOOKS_PREFIX), &blob);
+                        if let Some(mut looks) = doc.looks {
+                            for (look, default) in
+                                looks.items.iter_mut().zip(content::ItemKind::SLOT_DEFAULTS)
+                            {
+                                if look.item_kind().is_none() {
+                                    *look = content::ItemLook::template(default);
+                                }
+                            }
+                            if let Ok(blob) = looks.to_blob() {
+                                store.save(&format!("{}{n}", keys::LOOKS_PREFIX), &blob);
+                            }
                         }
                     }
                 }
@@ -304,12 +372,11 @@ impl Workshop {
                 }
                 ItemKind::Skin => store.save(keys::SKIN, &i.bytes),
             }
-            self.bindings
-                .insert((i.kind, n), (i.id, file::item_content_hash(i)));
+            self.bindings.insert((i.kind, n), Binding::read(i));
         }
     }
 
-    fn make_item(store: &MemStorage, (kind, n): Slot) -> Option<(String, Vec<u8>)> {
+    fn make_item(&self, store: &MemStorage, (kind, n): Slot) -> Option<(String, Vec<u8>)> {
         match kind {
             ItemKind::Spellbook => {
                 let book = if let Some(raw) = store.load(&format!("{}{n}", keys::BOOK_PREFIX)) {
@@ -322,15 +389,18 @@ impl Workshop {
                     book.name = format!("Codex {}", n + 1);
                     book
                 };
-                let looks = store
+                let mut looks = store
                     .load(&format!("{}{n}", keys::LOOKS_PREFIX))
                     .map(|raw| content::decode_looks_blob(&raw))
                     .transpose()
                     .ok()?;
+                if let Some(binding) = self.bindings.get(&(kind, n)) {
+                    binding.retain_unknown(&mut looks);
+                }
                 let name = book.name.clone();
                 Some((
                     name,
-                    content::encode_spellbook_doc(&content::SpellbookDoc { book, looks }).ok()?,
+                    file::encode_stored_book(&content::SpellbookDoc { book, looks }).ok()?,
                 ))
             }
             ItemKind::Map => {
@@ -360,7 +430,9 @@ impl Workshop {
             if old.bytes == bytes {
                 return false;
             }
-            if self.bindings.get(&slot) == Some(&(old.id, file::item_content_hash(old))) {
+            if self.bindings.get(&slot).is_some_and(|binding| {
+                binding.id == old.id && binding.hash == file::item_content_hash(old)
+            }) {
                 id = Some(old.id);
             } else {
                 old.slot = None;
@@ -376,11 +448,10 @@ impl Workshop {
             updated: at,
             deleted: false,
             stamp: ContentStamp::current(&tables()),
-            provenance: None,
+            provenance: self.bindings.get(&slot).and_then(|b| b.credit.clone()),
             bytes,
         };
-        self.bindings
-            .insert(slot, (id, file::item_content_hash(&item)));
+        self.bindings.insert(slot, Binding::read(&item));
         self.doc.items.push(item);
         if kind == ItemKind::Skin {
             set_field(&mut self.doc, file::FIELD_EQUIPPED_SKIN, id.to_vec(), at);
@@ -392,7 +463,7 @@ impl Workshop {
         let at = now();
         let slot = slot_of(key);
         let changed = if let Some(slot) = slot {
-            let Some((name, raw)) = Self::make_item(store, slot) else {
+            let Some((name, raw)) = self.make_item(store, slot) else {
                 self.state = "Creation could not be saved";
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -426,7 +497,7 @@ impl Workshop {
             #[cfg(target_arch = "wasm32")]
             if creation && !self.session_warned {
                 self.session_warned = true;
-                self.notice = Some("Session only · back up in Settings → Profile");
+                self.notice = Some("Session only · back up in Settings / Profile");
             }
             return;
         }
@@ -454,6 +525,9 @@ impl Workshop {
 
     fn status(&self) -> Event {
         let mut counts = describe(&self.doc);
+        if self.bindings.values().any(|b| !b.future.is_empty()) {
+            counts.push_str(" · newer art preserved");
+        }
         if !self.attention.is_empty() {
             counts.push_str(&format!(" · {} inactive", self.attention.len()));
         }
@@ -673,7 +747,7 @@ impl Workshop {
             2 => {
                 self.writable = false;
                 self.state = "Save failed · download a backup";
-                self.notice = Some("Save failed · back up in Settings → Profile");
+                self.notice = Some("Save failed · back up in Settings / Profile");
             }
             3 => {
                 let base = web::previous_profile();
@@ -950,6 +1024,57 @@ mod tests {
         }
         assert_eq!(mem.load("book.0"), original);
         assert_eq!(w.doc.item_counts().spellbooks, 4);
+    }
+
+    #[test]
+    fn future_templates_render_as_defaults_and_survive_edits_until_explicitly_repainted() {
+        let (mut authored, mut s) = load(&[]);
+        save(&mut authored, &mut s, "book.0", &book("Legacy"));
+        let mut looks = content::ItemLooks::default_templates();
+        looks.items[1].kind = 240;
+        looks.items[1].pixels = Some(vec![5; 256]);
+        looks.items[3] = content::ItemLook::template(content::ItemKind::Brooch);
+        let raw = looks.items[1].clone();
+        let credit = Some(file::Provenance::Player {
+            name: "Reed".into(),
+        });
+        let item = &mut authored.doc.items[0];
+        item.provenance = credit.clone();
+        item.bytes = file::encode_stored_book(&content::SpellbookDoc::with_looks(
+            proto::decode(&book("Legacy")).unwrap(),
+            looks,
+        ))
+        .unwrap();
+        let original = item.bytes.clone();
+        let (mut w, mut mem) = load(&backup(&authored));
+        assert_eq!(w.doc.items[0].bytes, original);
+        let mut shown = content::decode_looks_blob(&mem.load("looks.0").unwrap()).unwrap();
+        assert_eq!(
+            shown.items[1],
+            content::ItemLook::template(content::ItemKind::Amulet)
+        );
+        assert_eq!(
+            shown.items[3],
+            content::ItemLook::template(content::ItemKind::Brooch)
+        );
+        let stored = |w: &Workshop| {
+            file::decode_stored_book(&w.doc.items[0].bytes, &tables())
+                .unwrap()
+                .effective_looks()
+        };
+        save(&mut w, &mut mem, "book.0", &book("New title"));
+        assert_eq!(stored(&w).items[1], raw);
+        shown.items[5] = content::ItemLook::template(content::ItemKind::Bracer);
+        save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
+        assert_eq!(stored(&w).items[1], raw);
+        assert_eq!(stored(&w).items[5], shown.items[5]);
+        assert_eq!(w.doc.items[0].provenance, credit);
+        shown.items[1] = content::ItemLook::template(content::ItemKind::Brooch);
+        save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
+        assert_eq!(stored(&w), shown);
+        shown.items[1] = content::ItemLook::template(content::ItemKind::Amulet);
+        save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
+        assert_eq!(stored(&w), shown);
     }
 
     #[test]
