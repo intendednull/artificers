@@ -998,6 +998,91 @@ fn sky_exit_culls_low_gravity_and_upward_boomerang_while_keeping_high_lob() {
 }
 
 #[test]
+fn mixed_fork_follows_preview_and_reordering_changes_which_shots_split() {
+    let t = tables();
+    let fork = ("twin_fork", None);
+    let dart = ("spark_bolt", None);
+    let bomb = ("lobbed_bomb", None);
+    for (rail, expected) in [
+        ([fork, dart, bomb], vec![dart, bomb]),
+        ([dart, fork, bomb], vec![dart, bomb, bomb]),
+    ] {
+        let book = one_std_ult_book(&t, spell(&t, &rail), bolt(&t));
+        let mut lab = Lab::new(&t, book, open_level(&t, (120, 180)));
+        for _ in 0..20 {
+            lab.step(TickInput {
+                buttons: sim::buttons::HOVER,
+                ..TickInput::default()
+            });
+        }
+        let mut pv = ShotPreview::default();
+        lab.sim
+            .preview_shot(ArtificerId(0), 0, RIGHT, 100, 12, &mut pv)
+            .unwrap();
+        assert_eq!(pv.extra_paths.len() + 1, expected.len());
+        lab.cast(0, RIGHT, 100);
+        let bodies = lab.sim.bodies();
+        assert_eq!(bodies.len(), expected.len());
+        for (body, (id, _)) in bodies.iter().zip(expected) {
+            assert_eq!(
+                body.kind,
+                sim::BodyKind::Projectile {
+                    module: module(&t, id)
+                }
+            );
+        }
+        for tick in 0..6 {
+            let bodies = lab.sim.bodies();
+            assert_eq!(bodies[0].pos, pv.path[tick]);
+            for path in &pv.extra_paths {
+                assert!(bodies[1..].iter().any(|b| b.pos == path[tick]));
+            }
+            lab.ticks(1);
+        }
+    }
+}
+
+#[test]
+fn timed_payload_releases_two_different_shots_after_snapshot_restore() {
+    let t = tables();
+    let rail = [
+        ("canister", None),
+        ("short_fuse", None),
+        ("twin_fork", None),
+        ("spark_bolt", None),
+        ("lobbed_bomb", None),
+    ];
+    let book = one_std_ult_book(&t, bolt(&t), spell(&t, &rail));
+    let mut lab = Lab::new(&t, book, open_level(&t, (120, 180)));
+    lab.cast(5, RIGHT, 70);
+    assert_eq!(lab.sim.bodies().len(), 1);
+    let mut restored = Sim::restore(t.clone(), &lab.sim.snapshot()).unwrap();
+    let mut out = Vec::new();
+    for _ in 0..40 {
+        lab.ticks(1);
+        restored.tick(TickInput::default(), &mut out);
+        assert_eq!(lab.sim.bodies(), restored.bodies());
+        let bodies = lab.sim.bodies();
+        if bodies.len() == 2 {
+            assert_eq!(
+                bodies[0].kind,
+                sim::BodyKind::Projectile {
+                    module: module(&t, "spark_bolt")
+                }
+            );
+            assert_eq!(
+                bodies[1].kind,
+                sim::BodyKind::Projectile {
+                    module: module(&t, "lobbed_bomb")
+                }
+            );
+            return;
+        }
+    }
+    panic!("fuse never released the mixed payload");
+}
+
+#[test]
 fn twin_fork_preview_exposes_both_prongs_matching_real_flight() {
     let t = tables();
     let book = one_std_ult_book(

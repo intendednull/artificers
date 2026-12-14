@@ -6,7 +6,7 @@
 //! with `InitError::BadSpellbook` without depending on `content`.
 
 use crate::tables::ModuleKind;
-use crate::{SLOTS, STANDARD_SLOTS, Spellbook, Tables};
+use crate::{ModuleRef, SLOTS, STANDARD_SLOTS, Spellbook, Tables};
 
 /// At most this many modules per spell (and at least one).
 pub const SPELL_MAX_MODULES: usize = 5;
@@ -81,12 +81,11 @@ pub enum SpellbookError {
     BookOverBudget {
         pts: u16,
     },
-    /// A cast (the spell, or the payload after a trigger) has no delivery.
+    /// No delivery anywhere in the spell.
     MissingDelivery {
         slot: u8,
     },
-    /// Modules out of grammar order (`Cast := Modifier* Delivery (Trigger Cast)?`): a modifier
-    /// or trigger after the cast's delivery other than one trigger, a second delivery …
+    /// Legacy error retained for readers of pre-18 validation results.
     Grammar {
         slot: u8,
         pos: u8,
@@ -101,9 +100,45 @@ pub enum SpellbookError {
     NoZeroCdSpell,
 }
 
+/// Target delivery index for each rune. The compiler and editor share this read order.
+/// A modifier looks right. The first trigger between two shots links the shot on its
+/// left to the next group. Unpaired runes are dormant and still cost points.
+pub fn rune_targets(tables: &Tables, rail: &[ModuleRef]) -> [Option<u8>; SPELL_MAX_MODULES] {
+    let mut targets = [None; SPELL_MAX_MODULES];
+    let mut previous = None;
+    let mut pending_trigger = None;
+    let mut modifiers = 0u8;
+    for (i, rune) in rail.iter().take(SPELL_MAX_MODULES).enumerate() {
+        let Some(m) = tables.modules.get(usize::from(rune.module)) else {
+            continue;
+        };
+        match m.kind {
+            ModuleKind::Modifier => modifiers |= 1 << i,
+            ModuleKind::Trigger(_) if previous.is_some() && pending_trigger.is_none() => {
+                pending_trigger = Some(i)
+            }
+            ModuleKind::Trigger(_) => {}
+            ModuleKind::Delivery(_) => {
+                if let Some(trigger) = pending_trigger.take() {
+                    targets[trigger] = previous;
+                }
+                for (j, target) in targets.iter_mut().enumerate().take(i) {
+                    if modifiers & (1 << j) != 0 {
+                        *target = Some(i as u8);
+                    }
+                }
+                modifiers = 0;
+                previous = Some(i as u8);
+                targets[i] = previous;
+            }
+        }
+    }
+    targets
+}
+
 /// Checks a 5+2 spellbook against `tables` (`artificer-spec.md` §1–§2): 1–5 modules per slot,
 /// ≤ `SPELL_MAX_PTS` per standard slot, ≤ `ULTIMATE_MAX_PTS` per Ultimate slot, standard total
-/// ≤ `BOOK_MAX_PTS`, no `ultimate_only` module in standard slots, ≤ 2 triggers, the cast grammar,
+/// ≤ `BOOK_MAX_PTS`, no `ultimate_only` module in standard slots, at least one delivery,
 /// material parameters from each module's allowed list, at least one 0-cooldown standard spell,
 /// and a known swift utility.
 ///
@@ -131,8 +166,8 @@ pub fn validate_spellbook(
             });
             continue;
         }
-        // Grammar state: are we still before this cast's delivery?
-        let mut before_delivery = true;
+        let targets = rune_targets(tables, mods);
+        let mut has_delivery = false;
         for (p, mref) in mods.iter().enumerate() {
             let pos = p as u8; // ≤ 5 positions
             let Some(m) = tables.modules.get(usize::from(mref.module)) else {
@@ -150,20 +185,12 @@ pub fn validate_spellbook(
             if !material_ok {
                 errors.push(SpellbookError::BadMaterial { slot, pos });
             }
-            match (m.kind, before_delivery) {
-                (ModuleKind::Modifier, true) => {}
-                (ModuleKind::Delivery(_), true) => before_delivery = false,
-                (ModuleKind::Trigger(_), false) => {
-                    cost.triggers += 1;
-                    before_delivery = true;
-                }
-                (ModuleKind::Trigger(_), true) => {
-                    errors.push(SpellbookError::MissingDelivery { slot })
-                }
-                (_, false) => errors.push(SpellbookError::Grammar { slot, pos }),
+            has_delivery |= matches!(m.kind, ModuleKind::Delivery(_));
+            if matches!(m.kind, ModuleKind::Trigger(_)) && targets[p].is_some() {
+                cost.triggers += 1;
             }
         }
-        if before_delivery {
+        if !has_delivery {
             errors.push(SpellbookError::MissingDelivery { slot });
         }
         let max_pts = if ultimate {
@@ -341,18 +368,17 @@ mod tests {
             check(spell(&[MODIFIER])),
             vec![SpellbookError::MissingDelivery { slot: 0 }]
         );
-        assert_eq!(
-            check(spell(&[DELIVERY, TRIGGER])),
-            vec![SpellbookError::MissingDelivery { slot: 0 }]
-        );
-        assert_eq!(
-            check(spell(&[DELIVERY, MODIFIER])),
-            vec![SpellbookError::Grammar { slot: 0, pos: 1 }]
-        );
-        assert_eq!(
-            check(spell(&[DELIVERY, DELIVERY])),
-            vec![SpellbookError::Grammar { slot: 0, pos: 1 }]
-        );
+        for rail in [
+            [DELIVERY, TRIGGER],
+            [DELIVERY, MODIFIER],
+            [DELIVERY, DELIVERY],
+        ] {
+            let b = book(
+                [spell(&rail), bolt(), bolt(), bolt(), bolt()],
+                [bolt(), bolt()],
+            );
+            assert_eq!(validate_spellbook(&t, &b).unwrap()[0].triggers, 0);
+        }
         assert_eq!(
             check(spell(&[BIG, BIG, DELIVERY])),
             vec![SpellbookError::SpellOverBudget { slot: 0, pts: 13 }]

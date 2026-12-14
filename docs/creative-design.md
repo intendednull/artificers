@@ -221,11 +221,21 @@ Artificers physically absorb stains (`0–100%` gauge) from touching liquids, ga
 
 ### 3.1 `5+2` Loadout Architecture
 Every Artificer brings a **Spellbook** of **7 Spells + 1 Swift Utility** into the Runic Simulator:
-- **5 Standard Spells** (slots `1–5`, hotkeys `1`–`5`) — each built from **1 to 5 Runes** following the strict left-to-right grammar `Cast := Modifier* Delivery (Trigger Cast)?`.
+- **5 Standard Spells** (slots `1–5`, hotkeys `1`–`5`) — each built from **1 to 5 Runes** read from left to right in any order with at least one delivery.
 - **2 Ultimate Spells** (slots `6–7`, hotkeys `6`/`E` and `7`/`R`) — amplified slots (`≤ 20` pts each) that unlock forbidden **Apex Runes** (`ultimate_only: true`) with bigger multipliers and exclusive apocalyptic deliveries.
 - **1 Swift Utility** (hotkey `Q`) — usable *once per turn without ending your turn* (governed solely by its own cooldown).
 
-New players pick one of the locked **5+2 Starter Spellbooks** (`Ignis`, `Volta`, `Vial`) and dive right in. Tinkerers open **Spellcraft** to assemble custom Rune chains, test-fire live inside the mini-sandbox preview box, hammer custom **Crafted Items** on the anvil, and share books via `rbb2.<hex>` codes.
+New players pick one of the locked **5+2 Starter Spellbooks** (`Ignis`, `Volta`, `Vial`, `Geoclast`) and dive right in. Tinkerers open **Spellcraft** to assemble custom Rune chains, test-fire live inside the mini-sandbox preview box, hammer custom **Crafted Items** on the anvil, and share books via `rbb2.<hex>` codes.
+
+#### Free-order casting (SIM 18)
+
+Try **Twin Fork · Spark Bolt · Lobbed Bomb**. One cast sends a dart and a bomb down different arms of the V. Move Twin Fork one place right and you get a dart plus two bombs. Put **Canister · Short Fuse** before the original three runes and the split happens from the canister after half a second.
+
+- Shots in a group fire together, in rail order. The first aims straight. Later shots alternate just above and below it. Each ordinary modifier affects the next shot.
+- A fan takes as many following shots as it has rays, stopping at a new fan or group boundary. It cycles through those shots to fill any spare rays. With one shot it makes copies. Modifier stats apply to their own delivery. Every ray observes the fan's split direct-hit cap.
+- The first trigger between two shots attaches to the shot on its left. The next group fires when that shot triggers. A modifier on either side of the link still travels forward.
+- Unpaired modifiers and triggers show **Idle**. They cost points but leave the remaining spell usable. Dragging gives precise order. Tapping a modifier fits it before the last shot if the rail ends in a delivery. Tapping a trigger connects adjacent shots when possible.
+- The practice cavern uses a fixed seed. A change of spell fires once unless Reduced Flash is enabled. Tap the cavern to aim and fire again, or reset for a clean shot. After six seconds the cavern pauses until the next shot.
 
 ### 3.2 Pure-Cooldown Economy & Wildly OP Guardrails (No Mana, No Overcast)
 Per `artificer-spec.md` §2 and Rule 12, **Runebreak uses pure complexity-derived cooldowns** — zero mana pool, zero Overcast, zero deck-wrapping/recharge fiddliness, and zero hidden scaling:
@@ -233,7 +243,7 @@ Per `artificer-spec.md` §2 and Rule 12, **Runebreak uses pure complexity-derive
 | Rule | Standard Slot (`0..=4`) | Ultimate Slot (`5..=6`) |
 | :--- | :--- | :--- |
 | **Runes per spell** | `1–5` | `1–5` |
-| **Grammar** | `Cast := Modifier* Delivery (Trigger Cast)?` (`≤ 2` triggers) | Same |
+| **Grammar** | At least one delivery, up to two active links | Same |
 | **Points per spell** | `≤ 10` | `≤ 20` |
 | **Shared pool budget** | All 5 standard spells total `≤ 35` pts (`BOOK_MAX_PTS`) | Not counted (max whole book: `35 + 2×20 = 75` pts) |
 | **`ultimate_only` Apex Runes** | Rejected (`err.craft.ultimate_only`) | Allowed (not required) |
@@ -248,7 +258,7 @@ Per `artificer-spec.md` §2 and Rule 12, **Runebreak uses pure complexity-derive
 ### 3.3 Modular Rune Catalogue (`content/modules.ron`)
 All indices are append-only and frozen once shipped (`content/frozen_ids.ron`).
 
-#### A. Standard Delivery Runes (`0..=8` — every Cast requires 1 Delivery)
+#### A. Standard Delivery Runes (`0..=8` — each spell needs at least one Delivery)
 | Idx | Rune (`id`) | Pts | Direct Dmg | Behavior & Physics Role |
 | :-: | :--- | :-: | :-: | :--- |
 | `0` | **Spark Bolt** (`spark_bolt`) | 1 | 12 | Fast, low-gravity bolt (`speed 9.0`); ignites flammables & gases; reflects off `Crystal`! |

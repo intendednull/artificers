@@ -256,20 +256,20 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         // Triggers
         "on_impact" => (
-            "Triggers the next rune in the chain the moment the delivery hits terrain or an artificer.",
+            "Fires the next group of shots the moment the delivery hits terrain or an artificer.",
             &["Trigger"],
         ),
         "timed_fuse" => (
-            "Triggers the next rune in the chain after a 1.5s fuse delay.",
+            "Fires the next group of shots after a 1.5s fuse delay.",
             &["Trigger"],
         ),
         "airburst" => (
-            "Triggers the next rune in the chain at the top of the projectile's arc.",
+            "Fires the next group of shots at the top of the projectile's arc.",
             &["Trigger"],
         ),
         // Modifiers
         "triple_cast" => (
-            "Splits the next delivery into 3 projectiles in an 18-degree fan.",
+            "Fans the next shots across 3 rays. With one shot, fires it three times.",
             &["Modifier", "Delivery"],
         ),
         "bouncy" => (
@@ -302,7 +302,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         // Apex Runes (Ultimate-only)
         "cluster_nova" | "apex_nova" => (
-            "Apex scatter: splits the next delivery into a 5-way 36-degree barrage.",
+            "Fans the next shots across 5 rays in a 36-degree barrage.",
             &["Apex", "Modifier", "Legendary"],
         ),
         "cataclysm_charge" => (
@@ -335,7 +335,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "twin_fork" => (
-            "Splits the next delivery into 2 wide-angle copies (44 deg spread) for flanking terrain hits.",
+            "Fires two different shots in a wide V. With one shot, fires it twice.",
             &["Modifier", "Delivery"],
         ),
         "float_rune" | "float" => (
@@ -347,12 +347,12 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Delivery", "Dig", "Durability"],
         ),
         "starburst_ring" => (
-            "Apex 360-degree scatter: fires 5 copies in a full ring around the cast point.",
+            "Fires the next shots in a 5-ray ring around the cast point.",
             &["Apex", "Modifier", "Legendary"],
         ),
         // Tier 2 Noita Runes (`Juice-2` / `SB-5`, indices 32..=37)
         "on_bounce" => (
-            "Triggers the next rune every time the projectile bounces off terrain or emerges from a burrow.",
+            "Fires the next group of shots every time the projectile bounces off terrain or emerges from a burrow.",
             &["Trigger"],
         ),
         "phase_step" => (

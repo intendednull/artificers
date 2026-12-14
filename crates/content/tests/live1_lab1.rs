@@ -198,6 +198,70 @@ fn shipped_books(t: &Tables) -> Vec<Spellbook> {
 // ========================================================================= Live-1 tests
 
 #[test]
+fn free_order_mixed_fork_matches_in_duel_and_live() {
+    let t = tables();
+    let mut book = t.default_spellbook.clone();
+    book.spells[0] = spell(
+        &t,
+        &[
+            ("twin_fork", None),
+            ("spark_bolt", None),
+            ("canister", None),
+        ],
+    );
+    let cast = TickInput {
+        aim: UP_RIGHT,
+        act: Some(Act::Cast {
+            slot: 0,
+            power: 100,
+        }),
+        ..TickInput::default()
+    };
+    for mode in [MatchMode::Duel, MatchMode::Live] {
+        let init = MatchInit {
+            seed: 7,
+            config: MatchConfig {
+                mode,
+                wind: WindPreset::Calm,
+                ..MatchConfig::duel()
+            },
+            level: flat_arena(&t, 512, 288, vec![(120, 250), (380, 250)]),
+            seats: vec![
+                seat_init(&t, 0, book.clone()),
+                seat_init(&t, 1, book.clone()),
+            ],
+        };
+        let mut game = Sim::new(t.clone(), &init).unwrap();
+        let mut out = Vec::new();
+        if mode == MatchMode::Live {
+            game.tick_multi(&[cast, TickInput::default()], &mut out);
+        } else {
+            for _ in 0..180 {
+                if game.turn().phase == TurnPhase::Action {
+                    break;
+                }
+                game.tick(TickInput::default(), &mut out);
+            }
+            game.tick(cast, &mut out);
+        }
+        let kinds: Vec<_> = game.bodies().iter().map(|b| b.kind).collect();
+        assert_eq!(
+            kinds,
+            ["spark_bolt", "canister"].map(|id| sim::BodyKind::Projectile {
+                module: module(&t, id),
+            }),
+            "{mode:?}"
+        );
+        assert_eq!(
+            out.iter()
+                .filter(|e| matches!(e, SimEvent::Cast { .. }))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn live1_needs_all_and_rotating_seat_order() {
     let t = tables();
     let lv = flat_arena(&t, 512, 288, vec![(120, 250), (380, 250)]);
@@ -3003,7 +3067,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 17);
+    assert_eq!(SIM_VERSION, 18);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));

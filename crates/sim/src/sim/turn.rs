@@ -635,7 +635,7 @@ impl Sim {
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
         let ultimate = usize::from(slot) >= crate::STANDARD_SLOTS;
-        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
+        let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         let no_cd = self.state.turn.no_cooldowns;
         let cd = w.cooldowns[usize::from(slot)];
         if cd > 0 && !no_cd {
@@ -666,7 +666,7 @@ impl Sim {
             y: c.y,
         };
         let dir = (crate::trig::cos(aim), -crate::trig::sin(aim));
-        self.launch(origin, 0, &node, dir, power, out);
+        self.launch_group(origin, 0, &shots, dir, power, out);
         Ok(())
     }
 
@@ -699,8 +699,11 @@ impl Sim {
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
         let ultimate = usize::from(slot) >= crate::STANDARD_SLOTS;
-        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
-        if node.kind != DeliveryKind::Paint {
+        let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
+        if shots
+            .first()
+            .is_none_or(|(node, _)| node.kind != DeliveryKind::Paint)
+        {
             return Err(RejectReason::BadSpell);
         }
         let no_cd = self.state.turn.no_cooldowns;
@@ -738,7 +741,7 @@ impl Sim {
             x: c.x,
             y: c.y,
         };
-        self.launch_paint(origin, 0, &node, &stroke, out);
+        self.launch_stroke_group(origin, &shots, &stroke, aim, out);
         Ok(())
     }
 

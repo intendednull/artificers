@@ -47,7 +47,7 @@ sp join URL --room CODE --dir D [--token HEX] [--bot easy|tactical] [--name N]
       seat is played with `sp match observe|preview|act|status D` (turn files); with --bot, by
       the built-in bot.
 sp host URL --dir D [--bot easy|tactical] [--llm-slots N] [--players N] [--map M] [--hp N]
-      [--llm-think SECS] [--name N]
+      [--rounds N] [--llm-think SECS] [--name N]
       create a room on a relay (http:// or https://), seat yourself as admin
       with a bot brain (default easy), add N LLM Harness Slots (default 1), upload the map,
       print ROOM and TOKEN lines (also in D/room.json), start once N players (default 2) are
@@ -84,6 +84,7 @@ struct Host {
     map: String,
     level: Vec<u8>,
     hp: u16,
+    rounds: u16,
     llm_think: Option<u16>,
     url: String,
     /// Lobby setup sent on the current connection.
@@ -343,6 +344,7 @@ pub fn main_host(args: &[String]) -> u8 {
                 "--players",
                 "--map",
                 "--hp",
+                "--rounds",
                 "--name",
                 "--llm-think",
             ],
@@ -373,6 +375,10 @@ pub fn main_host(args: &[String]) -> u8 {
             .to_blob()
             .map_err(|e| format!("level blob: {e:?}"))?;
         let hp = num(&flags, "--hp", sim::MatchConfig::duel().hp)?;
+        let rounds = num(&flags, "--rounds", sim::MatchConfig::duel().round_limit)?;
+        if !(1..=100).contains(&rounds) {
+            return Err(format!("--rounds must be 1..=100, got {rounds}"));
+        }
         let llm_think = match flag(&flags, "--llm-think") {
             None => None,
             Some(_) => Some(num(&flags, "--llm-think", proto::DEFAULT_LLM_THINK_S)?),
@@ -387,6 +393,7 @@ pub fn main_host(args: &[String]) -> u8 {
             map,
             level,
             hp,
+            rounds,
             llm_think,
             url: ws.clone(),
             setup_done: false,
@@ -605,6 +612,7 @@ impl Client {
             h.setup_done = true;
             let mut config = l.config.clone();
             config.hp = h.hp;
+            config.round_limit = h.rounds;
             let _ = self.session.lobby_op(LobbyOp::SetConfig(config));
             if let Some(t) = h.llm_think {
                 let _ = self.session.set_llm_think(t);
@@ -1035,13 +1043,21 @@ mod tests {
 
     #[test]
     fn flags_parse() {
-        let a: Vec<String> = ["ws://h:1", "--room", "abc123", "--bot=easy"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let (url, f) = parse(&a, &["--room", "--bot"]).unwrap();
+        let a: Vec<String> = [
+            "ws://h:1",
+            "--room",
+            "abc123",
+            "--bot=easy",
+            "--rounds",
+            "4",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (url, f) = parse(&a, &["--room", "--bot", "--rounds"]).unwrap();
         assert_eq!(url, "ws://h:1");
         assert_eq!(flag(&f, "--bot"), Some("easy"));
+        assert_eq!(num(&f, "--rounds", 30u16), Ok(4));
         assert!(parse(&a, &["--room"]).is_err());
         assert_eq!(brain(&f, None), Ok(Brain::Bot(BotKind::Easy)));
     }
