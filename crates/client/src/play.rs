@@ -403,6 +403,8 @@ struct Factory {
     tables: Arc<Tables>,
     /// The resolved init of the last build, for `agent::MatchInfo`.
     init: Rc<RefCell<Option<MatchInit>>>,
+    /// Captured `MatchStart` + referenced blobs for deterministic replay recording (`Replay-2`).
+    recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
 }
 
 impl MatchFactory<Sim> for Factory {
@@ -430,6 +432,11 @@ impl MatchFactory<Sim> for Factory {
             content::resolve(start, &map, &self.tables).map_err(|e| format!("resolve: {e:?}"))?;
         let sim = Sim::new(self.tables.clone(), &init).map_err(|e| format!("Sim::new: {e:?}"))?;
         *self.init.borrow_mut() = Some(init);
+        let captured_blobs: Vec<(BlobHash, Vec<u8>)> = map.into_iter().collect();
+        *self.recorded_start.borrow_mut() = Some(crate::replay::RecordedStart {
+            start: start.clone(),
+            blobs: captured_blobs,
+        });
         Ok(sim)
     }
 }
@@ -484,6 +491,7 @@ pub struct Net {
     /// Reconnects completed (the game bridge's `state`, for e2e checks).
     reconnects: u32,
     init: Rc<RefCell<Option<MatchInit>>>,
+    recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
     tables: Arc<Tables>,
     now: u64,
     sub_ms: u32,
@@ -535,6 +543,8 @@ pub struct Match {
     pub over_sent: bool,
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
+    /// Chronological Cast Log recorded from live `SimEvent`s (`Replay-2`).
+    cast_log: crate::replay::CastLogRecorder,
 }
 
 /// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
@@ -738,7 +748,7 @@ fn splitmix(x: u64) -> u64 {
 
 /// Milliseconds on the wall clock (remote sessions: pings, liveness and reconnect backoff run
 /// in real time even when a walker drives the UI clock by hand).
-fn wall_ms() -> u64 {
+pub(crate) fn wall_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
@@ -764,6 +774,7 @@ impl Net {
     ) -> Net {
         let tables = real_catalog().tables.clone();
         let init = Rc::new(RefCell::new(None));
+        let recorded_start = Rc::new(RefCell::new(None));
         let mut cfg = SessionConfig::new(
             RoomCode(room.into()),
             name,
@@ -778,6 +789,7 @@ impl Net {
             Factory {
                 tables: tables.clone(),
                 init: Rc::clone(&init),
+                recorded_start: Rc::clone(&recorded_start),
             },
         );
         Net {
@@ -790,6 +802,7 @@ impl Net {
             asked_books: Vec::new(),
             reconnects: 0,
             init,
+            recorded_start,
             tables,
             now: 0,
             sub_ms: 0,
@@ -858,6 +871,9 @@ impl Net {
             TransportKind::Local,
             dummy_connect,
         );
+        let books: Vec<sim::Spellbook> = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        let cast_log =
+            crate::replay::CastLogRecorder::new(vec!["Trial Lab".into()], books, vec![SeatId(0)]);
         net.generation = next_generation();
         net.m = Some(Match {
             info: MatchInfo::from_init(&init),
@@ -877,6 +893,7 @@ impl Net {
             calamity: None,
             over_sent: false,
             leaving_concede: None,
+            cast_log,
         });
         net.sandbox = Some(SandboxRuntime {
             init,
@@ -1543,9 +1560,12 @@ impl Net {
             (sim.turn().active_seat.map(|s| usize::from(s.0)), hp)
         });
         let calamity = init.config.sudden_death.calamity;
+        let names: Vec<String> = l.seats.iter().map(|s| s.name.clone()).collect();
+        let books: Vec<sim::Spellbook> = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        let cast_log = crate::replay::CastLogRecorder::new(names.clone(), books, local.clone());
         self.m = Some(Match {
             info: MatchInfo::from_init(&init),
-            names: l.seats.iter().map(|s| s.name.clone()).collect(),
+            names,
             kinds: l.seats.iter().map(|s| s.kind).collect(),
             local,
             ctls: seats.iter().map(|&s| Controller::new(s)).collect(),
@@ -1561,6 +1581,7 @@ impl Net {
             calamity,
             over_sent: false,
             leaving_concede: None,
+            cast_log,
         });
         self.records.clear();
         self.recent_casts.clear();
@@ -1920,6 +1941,7 @@ impl Net {
         let mut flags = RecordedTickFlags::default();
         if let Some(m) = &mut self.m {
             m.log.push(&self.tables, turn_before, &ev);
+            m.cast_log.observe(&self.tables, sim, &ev);
             if t.turn != turn_before {
                 // A new turn: LLM control lasts one turn of that seat.
                 for l in &mut m.llm {
@@ -2057,6 +2079,11 @@ impl Net {
         let ls = self.session.lockstep()?;
         let m = self.m.as_ref()?;
         let end = ls.sim().tick_count();
+        let outcome = ls.outcome().or(match ls.sim().needs() {
+            Needs::Finished(o) => Some(o),
+            _ => None,
+        });
+        let cast_log = m.cast_log.snapshot(&self.tables);
         let teams = &m.info;
         let rows: Vec<PostMatchRow> = m
             .names
@@ -2075,15 +2102,49 @@ impl Net {
                 }
             })
             .collect();
+        let has_replay = self.recorded_start.borrow().is_some();
         let highlight = Some(highlight(&rows));
         Some(PostMatchFacts {
-            outcome: ls.outcome().or(match ls.sim().needs() {
-                Needs::Finished(o) => Some(o),
-                _ => None,
-            }),
+            outcome,
             rows,
             highlight,
+            cast_log,
+            has_replay,
         })
+    }
+
+    fn record_completed_replay(&self) {
+        let Some(ls) = self.session.lockstep() else {
+            return;
+        };
+        let Some(m) = self.m.as_ref() else {
+            return;
+        };
+        let Some(recorded_start) = self.recorded_start.borrow().clone() else {
+            return;
+        };
+        let end = ls.sim().tick_count();
+        let rounds = ls.sim().turn().round;
+        let outcome = ls.outcome().or(match ls.sim().needs() {
+            Needs::Finished(o) => Some(o),
+            _ => None,
+        });
+        let cast_log = m.cast_log.snapshot(&self.tables);
+        let map_title = crate::replay::builtin_level_title(recorded_start.start.level)
+            .unwrap_or_else(|| "Custom Arena".into());
+        let file = crate::replay::build_replay_file(
+            &self.tables,
+            &recorded_start,
+            ls.log(),
+            ls.hash_trail(),
+            &map_title,
+            &m.names,
+            outcome,
+            end,
+            rounds,
+            &cast_log,
+        );
+        crate::replay::store_latest_replay(file);
     }
 
     fn finished(&self) -> bool {
@@ -3243,6 +3304,8 @@ pub struct ClientSim {
     pub(crate) saved_skin: SavedSkin,
     pub mode: Mode,
     pub stub: ScriptedSim,
+    pub modal_paused: bool,
+    pub is_mobile: bool,
     real: bool,
     level_physics: LevelPhysicsSlot,
     /// Latest pointer gesture for the independent Spellcraft preview.
@@ -3403,6 +3466,8 @@ impl ClientSim {
             mode,
             stub: ScriptedSim::default(),
             saved_skin: SavedSkin::default(),
+            modal_paused: false,
+            is_mobile: false,
             real: false,
             level_physics: LevelPhysicsSlot::default(),
             preview_op: None,
@@ -3534,6 +3599,9 @@ impl SimService for ClientSim {
 
     fn tick(&mut self, dt_ms: u32) -> Vec<UiAction> {
         let mut out = self.tick_level_physics(dt_ms);
+        if self.mode == Mode::Real && crate::replay::is_active() {
+            return crate::replay::tick_active_replay(dt_ms, self.modal_paused);
+        }
         if !self.real {
             out.extend(self.stub.tick(dt_ms));
             return out;
@@ -3557,6 +3625,7 @@ impl SimService for ClientSim {
             }
             let not_sent = n.m.as_ref().is_some_and(|m| !m.over_sent);
             if not_sent && n.finished() {
+                n.record_completed_replay();
                 if let Some(p) = n.post_match() {
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
@@ -3578,6 +3647,7 @@ impl SimService for ClientSim {
                 // elapsed), opening `modal.post_match` immediately instead of hanging 10 s on
                 // `Pending::Concede` (Q5-1).
                 n.session.leave();
+                n.record_completed_replay();
                 if let Some(mut p) = n.post_match() {
                     if p.outcome.is_none() {
                         p.highlight = Some("Forfeited — match continues without you".into());
@@ -3596,6 +3666,13 @@ impl SimService for ClientSim {
             None => self.real = false,
         }
         out
+    }
+
+    fn replay(&mut self, op: &ui::ReplayOp) -> Vec<UiAction> {
+        match self.mode {
+            Mode::Real => crate::replay::handle_replay_op(op, self.is_mobile),
+            Mode::Stub => self.stub.replay(op),
+        }
     }
 }
 
@@ -5296,6 +5373,11 @@ mod tests {
             llm: vec![None; n],
             pending: None,
             log: EventLog::new(),
+            cast_log: crate::replay::CastLogRecorder::new(
+                names.iter().map(|s| (*s).to_owned()).collect(),
+                vec![real_catalog().tables.default_spellbook.clone(); n],
+                vec![SeatId(0)],
+            ),
             cursors: vec![0; n],
             stats: vec![RowStats::default(); n],
             turn_seat: Some(0),

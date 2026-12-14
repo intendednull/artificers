@@ -78,7 +78,7 @@ pub fn presence_label(presence: Presence, online: bool) -> &'static str {
 /// Maps the active screen to a client-settable `proto::Presence`.
 pub fn screen_presence(screen: Screen) -> Presence {
     match screen {
-        Screen::Title => Presence::InLab,
+        Screen::Title | Screen::Replay => Presence::InLab,
         Screen::LobbyRoom => Presence::AtStation(Presence::STATION_SIMULATOR),
         Screen::Spellcraft => Presence::AtStation(Presence::STATION_CRAFTING),
         Screen::PixelWardrobe => Presence::AtStation(Presence::STATION_CUSTOMIZE),

@@ -1792,6 +1792,8 @@ mod tests {
         use sim::Outcome;
 
         let post = |outcome: Option<Outcome>, highlight: Option<&str>| PostMatchFacts {
+            cast_log: Vec::new(),
+            has_replay: false,
             outcome,
             rows: Vec::new(),
             highlight: highlight.map(str::to_owned),
@@ -2087,6 +2089,8 @@ mod tests {
         let cat = Arc::new(Catalog::stub());
         let facts = || {
             Box::new(crate::PostMatchFacts {
+                cast_log: Vec::new(),
+                has_replay: false,
                 outcome: Some(sim::Outcome::Win(TeamId(0))),
                 rows: vec![crate::PostMatchRow {
                     name: "Morgana".into(),
@@ -2225,6 +2229,8 @@ mod tests {
             ..HudFacts::default()
         })));
         let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            cast_log: Vec::new(),
+            has_replay: false,
             outcome: Some(sim::Outcome::Win(TeamId(0))),
             rows: Vec::new(),
             highlight: Some("Heaviest Hand: Morgana · 120 damage".into()),

@@ -29,6 +29,7 @@ mod quad_batch;
 #[cfg(test)]
 mod relay_e2e;
 mod relay_link;
+mod replay;
 mod scene;
 mod seat_storage;
 mod shell;

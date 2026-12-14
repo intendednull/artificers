@@ -349,6 +349,12 @@ pub enum UiAction {
     ClipboardFailed,
     /// Facts derived from the sim each frame, so the HUD is walked like a menu.
     HudFacts(Box<HudFacts>),
+    /// Live replay playback telemetry (Replay-2).
+    ReplayFacts(Box<ReplayFacts>),
+    /// Exported shareable replay code (`rbrp1.<base64url>`).
+    ReplayExported(String),
+    /// Importing a replay share code failed validation (`err.import.invalid_replay`).
+    ReplayImportFailed(String),
     /// Global persistent party session events (`Party-2`, hub-spec §4).
     Party(PartyUiEvent),
 }
@@ -579,6 +585,8 @@ pub enum UiEffect {
     ApplySettings,
     /// Global persistent party session command (`Party-2`, hub-spec §4).
     Party(PartyOp),
+    /// Replay recorder / deterministic viewer commands (Replay-2).
+    Replay(ReplayOp),
 }
 
 /// Where a created room lives (UA §3.4).
@@ -664,6 +672,204 @@ pub struct PostMatchFacts {
     pub rows: Vec<PostMatchRow>,
     /// Award card text, if any (`badge.post.highlight`).
     pub highlight: Option<String>,
+    /// Chronological cast log recorded during the match (`panel.post.cast_log`, Replay-2).
+    #[serde(default)]
+    pub cast_log: Vec<CastLogEntry>,
+    /// Whether a recorded deterministic replay is available to watch or export.
+    #[serde(default)]
+    pub has_replay: bool,
+}
+
+/// One entry in the match / replay Cast Log (`replays-and-inspect-spec.md` §2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CastLogEntry {
+    pub tick: u32,
+    pub round: u16,
+    pub turn: u32,
+    pub seat: sim::SeatId,
+    pub caster: String,
+    pub slot: u8,
+    pub spell_name: String,
+    pub rune_chain: String,
+    pub damage: u32,
+    pub chain: u16,
+    pub knockouts: u8,
+    pub is_ultimate: bool,
+    pub is_local: bool,
+}
+
+impl CastLogEntry {
+    /// Highlights are knockouts, Ultimate casts, or chains of 3+ explosions (§2).
+    pub const fn is_highlight(&self) -> bool {
+        self.knockouts > 0 || self.is_ultimate || self.chain >= 3
+    }
+
+    /// Formats a crisp single-line summary for Post-Match and Replay Viewer panels.
+    pub fn format_line(&self) -> String {
+        let mut tags = Vec::new();
+        if self.is_ultimate {
+            tags.push("ULT".to_owned());
+        }
+        if self.damage > 0 {
+            tags.push(format!("{} dmg", self.damage));
+        }
+        if self.chain >= 3 {
+            tags.push(format!("{}x chain", self.chain));
+        }
+        if self.knockouts > 0 {
+            tags.push(format!("{} KO", self.knockouts));
+        }
+        let chain_part = if self.rune_chain.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", self.rune_chain)
+        };
+        let suffix = if tags.is_empty() {
+            String::new()
+        } else {
+            format!(" — {}", tags.join(" · "))
+        };
+        format!(
+            "Rd {} · {}: {}{}{}",
+            self.round.max(1),
+            self.caster,
+            self.spell_name,
+            chain_part,
+            suffix
+        )
+    }
+}
+
+/// Filter mode for the Cast Log (`replays-and-inspect-spec.md` §2: `All | Highlights | Me`).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CastLogFilter {
+    #[default]
+    All,
+    Highlights,
+    Me,
+}
+
+impl CastLogFilter {
+    pub const fn next(self) -> Self {
+        match self {
+            CastLogFilter::All => CastLogFilter::Highlights,
+            CastLogFilter::Highlights => CastLogFilter::Me,
+            CastLogFilter::Me => CastLogFilter::All,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            CastLogFilter::All => "All",
+            CastLogFilter::Highlights => "Highlights",
+            CastLogFilter::Me => "Me",
+        }
+    }
+
+    pub const fn matches(self, entry: &CastLogEntry) -> bool {
+        match self {
+            CastLogFilter::All => true,
+            CastLogFilter::Highlights => entry.is_highlight(),
+            CastLogFilter::Me => entry.is_local,
+        }
+    }
+}
+
+/// Replay playback speed presets (`0.5× / 1× / 2× / 4×`).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplaySpeed {
+    Half,
+    #[default]
+    Normal,
+    Double,
+    Quad,
+}
+
+impl ReplaySpeed {
+    pub const ALL: [ReplaySpeed; 4] = [
+        ReplaySpeed::Half,
+        ReplaySpeed::Normal,
+        ReplaySpeed::Double,
+        ReplaySpeed::Quad,
+    ];
+
+    pub const fn from_index(idx: u8) -> Self {
+        match idx % 4 {
+            0 => ReplaySpeed::Half,
+            1 => ReplaySpeed::Normal,
+            2 => ReplaySpeed::Double,
+            _ => ReplaySpeed::Quad,
+        }
+    }
+
+    pub const fn index(self) -> u8 {
+        match self {
+            ReplaySpeed::Half => 0,
+            ReplaySpeed::Normal => 1,
+            ReplaySpeed::Double => 2,
+            ReplaySpeed::Quad => 3,
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        Self::from_index(self.index() + 1)
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            ReplaySpeed::Half => "0.5×",
+            ReplaySpeed::Normal => "1×",
+            ReplaySpeed::Double => "2×",
+            ReplaySpeed::Quad => "4×",
+        }
+    }
+}
+
+/// Live telemetry pushed from the replay player to [`UiModel`] (`screen.replay`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayFacts {
+    pub map_title: String,
+    pub current_tick: u32,
+    pub total_ticks: u32,
+    pub current_turn: u32,
+    pub current_round: u16,
+    pub paused: bool,
+    pub speed: ReplaySpeed,
+    pub finished: bool,
+    pub hash_verified: bool,
+    pub hash_mismatch: Option<String>,
+    pub incompatible_reason: Option<String>,
+    pub moment_ticks: Vec<u32>,
+    pub cast_log: Vec<CastLogEntry>,
+}
+
+/// Commands emitted by [`UiModel`] to drive the replay runtime (`UiEffect::Replay`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReplayOp {
+    /// Open the most recently recorded completed match.
+    OpenLatest,
+    /// Import and open a replay share code (`rbrp1.<base64url>`).
+    ImportCode(String),
+    /// Export the active or most recent replay as a share code.
+    ExportLatest,
+    /// Set playback paused state.
+    SetPaused(bool),
+    /// Set playback speed.
+    SetSpeed(ReplaySpeed),
+    /// Seek to an absolute tick.
+    SeekTick(u32),
+    /// Step forward (`+1`) or backward (`-1`) by one turn boundary.
+    StepTurn(i8),
+    /// Restart playback from tick 0.
+    Restart,
+    /// Exit the replay viewer, silencing audio and tearing down the replay sim.
+    Exit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

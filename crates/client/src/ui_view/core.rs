@@ -434,6 +434,8 @@ impl Core {
         let paused = !self.shell.model.view().open_modals.is_empty()
             || !matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
         crate::play::with_net(|n| n.paused = paused);
+        self.shell.sim.modal_paused = paused;
+        self.shell.sim.is_mobile = self.shell.model.layout() == ui::LayoutMode::CompactTouch;
         self.shell.tick(dt_ms);
         self.flush_effects();
         self.observe();
@@ -456,6 +458,7 @@ impl Core {
 
     fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
         let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
+        crate::replay::close_active();
         self.shell.rooms.leave();
         self.shell.party.leave();
         self.mode = mode;

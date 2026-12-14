@@ -32,9 +32,9 @@ use sim::{Act, ArtificerId, MatchConfig, MatchMode, Outcome, SeatId, TeamId, Tur
 use crate::catalog::Catalog;
 use crate::model::Screen;
 use crate::{
-    HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PartyOp, PartyUiEvent, PostMatchFacts,
-    PostMatchRow, RoomTransport, StorageOp, TestboxOp, TransportState, UiAction, UiEffect, UiModel,
-    UiSnapshot, ids,
+    CastLogEntry, HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PartyOp, PartyUiEvent,
+    PostMatchFacts, PostMatchRow, ReplayFacts, ReplayOp, ReplaySpeed, RoomTransport, StorageOp,
+    TestboxOp, TransportState, UiAction, UiEffect, UiModel, UiSnapshot, ids,
 };
 
 /// Upper bound on actions processed per [`HeadlessShell::act`], so a feedback loop between the
@@ -86,6 +86,10 @@ pub trait SimService {
     fn level_physics(&mut self, running: bool);
     fn stop(&mut self);
     fn tick(&mut self, dt_ms: u32) -> Vec<UiAction>;
+    fn replay(&mut self, op: &ReplayOp) -> Vec<UiAction> {
+        let _ = op;
+        Vec::new()
+    }
 }
 
 /// Global persistent party service (`Party-2`, hub-spec §4).
@@ -705,6 +709,10 @@ pub struct ScriptedSim {
     /// Per-seat spell cooldowns; `facts.spell_cooldowns` shows the local seat's (or active seat's
     /// for spectators).
     cooldowns: Vec<[u8; sim::SLOTS]>,
+    total_ticks: u32,
+    cast_log: Vec<CastLogEntry>,
+    saved_replay: Option<ReplayFacts>,
+    replay_active: Option<ReplayFacts>,
 }
 
 fn phase_len(p: TurnPhase) -> Option<u32> {
@@ -767,6 +775,7 @@ impl ScriptedSim {
 
     fn step(&mut self) {
         let Some(p) = self.facts.phase else { return };
+        self.total_ticks = self.total_ticks.saturating_add(1);
         self.in_phase += 1;
         if let Some(len) = phase_len(p) {
             self.facts.ticks_left = Some(len.saturating_sub(self.in_phase));
@@ -798,6 +807,30 @@ impl ScriptedSim {
             *c = 2;
         }
         self.sync_dock_cooldowns();
+        let caster = self
+            .names
+            .get(usize::from(seat))
+            .cloned()
+            .unwrap_or_else(|| format!("Artificer {}", u16::from(seat) + 1));
+
+        crate::model::push_bounded_cast_log(
+            &mut self.cast_log,
+            CastLogEntry {
+                tick: self.total_ticks,
+                round: self.facts.round.max(1),
+                turn: self.facts.turn,
+                seat: SeatId(seat),
+                caster,
+                slot: wand,
+                spell_name: format!("Spell {}", u16::from(wand) + 1),
+                rune_chain: "Spark Bolt".into(),
+                damage: 12,
+                chain: 1,
+                knockouts: 0,
+                is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
+                is_local: self.local == Some(SeatId(seat)),
+            },
+        );
         self.enter(TurnPhase::Retreat);
     }
 }
@@ -806,6 +839,7 @@ impl SimService for ScriptedSim {
     fn start_match(&mut self, lobby: &LobbyState, local: Option<SeatId>) {
         *self = ScriptedSim {
             physics_ticks: self.physics_ticks,
+            saved_replay: self.saved_replay.clone(),
             ..ScriptedSim::default()
         };
         self.running = true;
@@ -917,10 +951,29 @@ impl SimService for ScriptedSim {
                 kos: 0,
             })
             .collect();
+        let total_ticks = self.total_ticks.max(600);
+        let cast_log = self.cast_log.clone();
+        self.saved_replay = Some(ReplayFacts {
+            map_title: "Starter Arena".into(),
+            current_tick: 0,
+            total_ticks,
+            current_turn: 0,
+            current_round: 1,
+            paused: false,
+            speed: ReplaySpeed::Normal,
+            finished: false,
+            hash_verified: true,
+            hash_mismatch: None,
+            incompatible_reason: None,
+            moment_ticks: cast_log.iter().map(|c| c.tick).collect(),
+            cast_log: cast_log.clone(),
+        });
         vec![UiAction::MatchOver(Box::new(PostMatchFacts {
             outcome: Some(winner.map_or(Outcome::Draw, Outcome::Win)),
             rows,
             highlight: Some("Graceful Exit: conceded with dignity".into()),
+            cast_log,
+            has_replay: true,
         }))]
     }
 
@@ -955,6 +1008,8 @@ impl SimService for ScriptedSim {
     fn stop(&mut self) {
         *self = ScriptedSim {
             physics_ticks: self.physics_ticks,
+            saved_replay: self.saved_replay.clone(),
+            replay_active: self.replay_active.clone(),
             ..ScriptedSim::default()
         };
     }
@@ -978,8 +1033,128 @@ impl SimService for ScriptedSim {
                 self.step();
             }
             out.push(UiAction::HudFacts(Box::new(self.facts.clone())));
+        } else if let Some(r) = &mut self.replay_active
+            && !r.paused
+            && !r.finished
+            && ticks > 0
+        {
+            let step = match r.speed {
+                ReplaySpeed::Half => (ticks / 2).max(1),
+                ReplaySpeed::Normal => ticks,
+                ReplaySpeed::Double => ticks.saturating_mul(2),
+                ReplaySpeed::Quad => ticks.saturating_mul(4),
+            };
+            r.current_tick = r.current_tick.saturating_add(step).min(r.total_ticks);
+            r.current_turn = r.current_tick / 180;
+            r.current_round = ((r.current_turn / 2) + 1).min(u32::from(u16::MAX)) as u16;
+            r.finished = r.total_ticks > 0 && r.current_tick >= r.total_ticks;
+            out.push(UiAction::ReplayFacts(Box::new(r.clone())));
         }
         out
+    }
+
+    fn replay(&mut self, op: &ReplayOp) -> Vec<UiAction> {
+        match op {
+            ReplayOp::OpenLatest => {
+                let base = self.saved_replay.clone().unwrap_or_else(|| ReplayFacts {
+                    map_title: "Starter Arena".into(),
+                    current_tick: 0,
+                    total_ticks: 600,
+                    current_turn: 0,
+                    current_round: 1,
+                    paused: false,
+                    speed: ReplaySpeed::Normal,
+                    finished: false,
+                    hash_verified: true,
+                    hash_mismatch: None,
+                    incompatible_reason: None,
+                    moment_ticks: vec![60, 300],
+                    cast_log: Vec::new(),
+                });
+                self.replay_active = Some(base.clone());
+                vec![UiAction::ReplayFacts(Box::new(base))]
+            }
+            ReplayOp::ImportCode(code) => {
+                let trimmed = code.trim();
+                if trimmed.eq_ignore_ascii_case("rbrp1.stub") {
+                    let base = self.saved_replay.clone().unwrap_or_else(|| ReplayFacts {
+                        map_title: "Imported Replay".into(),
+                        current_tick: 0,
+                        total_ticks: 600,
+                        current_turn: 0,
+                        current_round: 1,
+                        paused: false,
+                        speed: ReplaySpeed::Normal,
+                        finished: false,
+                        hash_verified: true,
+                        hash_mismatch: None,
+                        incompatible_reason: None,
+                        moment_ticks: vec![60, 300],
+                        cast_log: Vec::new(),
+                    });
+                    self.replay_active = Some(base.clone());
+                    vec![UiAction::ReplayFacts(Box::new(base))]
+                } else {
+                    vec![UiAction::ReplayImportFailed(
+                        "Not a valid replay code (expected rbrp1.… container)".into(),
+                    )]
+                }
+            }
+            ReplayOp::ExportLatest => vec![UiAction::ReplayExported("rbrp1.stub".into())],
+            ReplayOp::SetPaused(p) => {
+                if let Some(r) = &mut self.replay_active {
+                    r.paused = *p;
+                    return vec![UiAction::ReplayFacts(Box::new(r.clone()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::SetSpeed(s) => {
+                if let Some(r) = &mut self.replay_active {
+                    r.speed = *s;
+                    return vec![UiAction::ReplayFacts(Box::new(r.clone()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::SeekTick(t) => {
+                if let Some(r) = &mut self.replay_active {
+                    r.current_tick = (*t).min(r.total_ticks);
+                    r.current_turn = r.current_tick / 180;
+                    r.current_round = ((r.current_turn / 2) + 1).min(u32::from(u16::MAX)) as u16;
+                    r.finished = r.total_ticks > 0 && r.current_tick >= r.total_ticks;
+                    return vec![UiAction::ReplayFacts(Box::new(r.clone()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::StepTurn(dir) => {
+                if let Some(r) = &mut self.replay_active {
+                    let next = if *dir >= 0 {
+                        r.current_tick.saturating_add(180).min(r.total_ticks)
+                    } else {
+                        r.current_tick.saturating_sub(180)
+                    };
+                    r.current_tick = next;
+                    r.current_turn = r.current_tick / 180;
+                    r.current_round = ((r.current_turn / 2) + 1).min(u32::from(u16::MAX)) as u16;
+                    r.finished = r.total_ticks > 0 && r.current_tick >= r.total_ticks;
+                    return vec![UiAction::ReplayFacts(Box::new(r.clone()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::Restart => {
+                if let Some(r) = &mut self.replay_active {
+                    r.current_tick = 0;
+                    r.current_turn = 0;
+                    r.current_round = 1;
+                    r.finished = false;
+                    return vec![UiAction::ReplayFacts(Box::new(r.clone()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::Exit => {
+                self.replay_active = None;
+                Vec::new()
+            }
+        }
     }
 }
 
@@ -1188,6 +1363,7 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
             }
             UiEffect::Sfx(_) | UiEffect::ApplySettings => {}
             UiEffect::Party(op) => q.extend(self.party.op(&op)),
+            UiEffect::Replay(op) => q.extend(self.sim.replay(&op)),
         }
     }
 }

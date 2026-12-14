@@ -143,7 +143,14 @@ fn sim_audio_active_for(
     modals: &[ui::model::Modal],
     is_match_world: bool,
 ) -> bool {
-    matches!(screen, ui::model::Screen::Match { .. }) && modals.is_empty() && is_match_world
+    if !modals.is_empty() || !is_match_world {
+        return false;
+    }
+    match screen {
+        ui::model::Screen::Match { .. } => true,
+        ui::model::Screen::Replay => crate::replay::is_audio_playing(),
+        _ => false,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

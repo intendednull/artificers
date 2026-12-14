@@ -162,7 +162,7 @@ impl BuildCtx<'_> {
         self.layout == LayoutMode::CompactTouch
     }
 
-    fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
+    pub(super) fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
         ScrollPosition(Vec2::new(
             0.0,
             self.scroll_offsets.get(key).copied().unwrap_or(0.0),
@@ -318,6 +318,7 @@ pub fn structure_key(
             || id.as_str().starts_with("palette.anvil.custom.")
             || id.as_str() == "btn.anvil.undo"
             || id.as_str() == "btn.anvil.redo"
+            || matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log")
         {
             let _ = write!(k, "={:?}", n.value);
         }
@@ -534,6 +535,9 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
         return String::new();
     }
     if compact {
+        if let Some(cl) = super::replay::compact_button_label(s) {
+            return cl.to_owned();
+        }
         let short = match s {
             "btn.lobby.open_craft" => Some("Spellbook"),
             "btn.lobby.open_wardrobe" => Some("Artificer"),
@@ -833,6 +837,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     rnode.overflow = Overflow::scroll_y();
                     rnode.align_content = AlignContent::FlexStart;
                     scrollable = true;
+                }
+                if screen_str == "screen.replay" {
+                    scrollable = super::replay::configure_desktop_region(r.name, &mut rnode);
                 }
             }
             let mut e = s.spawn(rnode);
@@ -1252,6 +1259,9 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable
             rnode.padding = UiRect::all(Val::Px(5.0));
             rnode.row_gap = Val::Px(4.0);
             rnode.column_gap = Val::Px(4.0);
+        }
+        ("screen.replay", region) => {
+            scroll = super::replay::configure_compact_region(region, rnode);
         }
         _ => {}
     }
@@ -5667,7 +5677,13 @@ fn widget_styled(
         Role::Error => error(p, ctx, id, n),
         Role::Toast if id.as_str() == "hud.toast.callout" => readout(p, ctx, id, n),
         Role::Toast => toast(p, ctx, id, n),
-        Role::List | Role::Panel => heading(p, ctx, id, n, dim),
+        Role::List | Role::Panel => {
+            if matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log") {
+                super::replay::spawn_cast_log_panel(p, ctx, id, n)
+            } else {
+                heading(p, ctx, id, n, dim)
+            }
+        }
         Role::Readout | Role::Badge | Role::Hud | Role::Screen | Role::Modal => {
             readout(p, ctx, id, n)
         }
