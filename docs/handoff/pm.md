@@ -1,7 +1,7 @@
 # PM handoff (Opus PM `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`), written 2026-12-10 before Integration 1
 
 For a successor PM. Read `AGENTS.md`, `docs/status.md` (roster + backlog, the live board) and the
-unit handoffs in `docs/handoff/` first. Lead: `caa75341-bce0-4e83-ab93-03ac2d818ccd` (Gemini 4 Neon, Antigravity —
+unit handoffs in `docs/handoff/` first. Lead: `86bb9575-e011-456a-8a42-4cf90b4e4c74` (since 2026-12-14; `caa75341` was pruned) (Gemini 4 Neon, Antigravity —
 check it is not `running` before messaging; see `docs/lead-handoff.md`). Creative lead Neon: `ae3cb452-e112-4151-b63d-c40389ae5252` (Antigravity;
 its sessions have closed twice — if `closed`, ask the lead to revive it). Fable (technical designer):
 `b08eb958-bded-49d2-ae13-568da6902fff`.
@@ -220,4 +220,8 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   L2/L3, room half of R2), restore M3, Live-2 lows, web caching (`immutable` for hashed assets, favicon 404), 29 legacy
   `brimstroke.fly.dev` references, flaky `relay_e2e` reconnect under load, SFX rework held for research `ad65cd10`,
   lives-spec header renumbering (it planned SIM 14).
+- **2026-12-14 ~00:50 UTC:** lead `caa75341` was pruned; new lead `86bb9575` (Neon) is rebuilding context and was
+  sent this queue. Operator direction this week: close out ongoing work only, mostly sequentially, at most 3 Neon
+  workers, no new features, then a state-of-the-project assessment. Uncommitted WIP only: lives1-sim, live3-client,
+  map1-camera (lead decides continue or park). tf1-sim / tf2-ui / sb2-agent-bot stray commits are superseded on main.
 - Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.
