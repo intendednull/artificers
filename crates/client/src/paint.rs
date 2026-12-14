@@ -85,7 +85,8 @@ pub fn paint_slot_spec(tables: &Tables, book: &Spellbook, slot: u8) -> Option<Pa
     for r in &spell.0 {
         let m = tables.modules.get(usize::from(r.module))?;
         match m.kind {
-            ModuleKind::Trigger(_) => return None,
+            // A trigger before the first delivery is dormant.
+            ModuleKind::Trigger(_) => continue,
             ModuleKind::Modifier => {
                 for md in &m.mods {
                     match *md {
@@ -1236,6 +1237,21 @@ mod tests {
         assert_eq!(s0.brush_radius, 6);
         assert!(!s0.ultimate);
         assert_eq!(tables.mat(s0.mat).map(|m| m.name.as_str()), Some("Stone"));
+
+        let mut prefixed = geo.clone();
+        let trigger = tables
+            .modules
+            .iter()
+            .position(|m| m.id == "on_impact")
+            .unwrap();
+        prefixed.spells[0].0.insert(
+            0,
+            sim::ModuleRef {
+                module: trigger as u8,
+                material: None,
+            },
+        );
+        assert_eq!(paint_slot_spec(&tables, &prefixed, 0), Some(s0));
 
         // Slot 1: bastion_dome -> not Paint.
         assert!(paint_slot_spec(&tables, geo, 1).is_none());

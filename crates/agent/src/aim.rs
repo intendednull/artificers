@@ -76,10 +76,17 @@ impl ShotParams {
             .filter_map(|m| m.stats.blast)
             .max_by_key(|&b| (t.blasts.get(usize::from(b)).map_or(0, |b| b.damage), b));
         let blast_radius = sim::spell_blast_radius(t, spell);
-        let has_trigger = spell.iter().any(|r| {
+        let targets = sim::rune_targets(t, spell);
+        let root = spell.iter().position(|r| {
             t.modules
                 .get(usize::from(r.module))
-                .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+        })?;
+        let has_trigger = spell.iter().zip(targets).any(|(r, target)| {
+            target == Some(root as u8)
+                && t.modules
+                    .get(usize::from(r.module))
+                    .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
         });
         for mref in spell {
             let m = t.modules.get(usize::from(mref.module))?;

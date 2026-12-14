@@ -830,7 +830,10 @@ fn instant_note(
         ),
         _ => return None,
     };
-    // A trigger and a later delivery: the payload goes off from where the stream/ray ends.
+    // A link on a companion delivery does not fire at the end of this ray.
+    if !shot.has_trigger {
+        return Some(what);
+    }
     let mut after = spell.iter().skip_while(|r| !std::ptr::eq(*r, root)).skip(1);
     let trig = after.find_map(|r| match props(r)?.kind {
         ModuleKind::Trigger(k) => Some(k),

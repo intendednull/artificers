@@ -491,7 +491,8 @@ impl UiModel {
         );
         v.put(
             ids::BTN_WARDROBE_SAVE_BACK,
-            UiNode::new(Role::Button, "Save & Back"),
+            UiNode::new(Role::Button, "Save & Back")
+                .tip("Other players in your room can see your saved artwork."),
         );
     }
 }

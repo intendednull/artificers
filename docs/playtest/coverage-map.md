@@ -13,6 +13,9 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | Sim invariants under bots | `harness` bot matches; C4 100-match soak (`cargo test -p harness --test c4_soak -- --ignored`) | Soak is manual, not in CI |
 | Cellular automaton / chain reactions | `tests/ca/**` fixtures; `content` C4 tests incl. the 64×64 gunpowder block | |
 | Spellcraft practice cavern | client ui_view::testbox tests | Real catalog and UI gestures, rendered pixels, 28 starter casts, invalid slot isolation, reduced flash, manual reset |
+| Mixed spells in clients | client elements, paint, library priority and starter slot four tests, agent bot_terrain | Inactive links, mixed colours, usable standard cards first, S4 breach guidance on exact recipes |
+| First-turn starter roles | content starter_roles, starter-review-2026-12-14 | 28 casts and previews, point budgets, construction and terrain gaps |
+| Local turn handoff, lobby and Canvas | HUD and lobby model tests, Suites B and D | Incoming local human name, neutral Ready, material labels and safe spawn suggestions |
 | SIM 18 free order | sim every_short_rail, content mixed_fork and timed_payload, suites C/G | 3,905 short rails over five rune types, Duel and Live, mixed preview paths, timed group after restore, idle state on both layouts |
 | Spellcraft tap order | Suites C and G, taps_fit_modifiers_and_connect_shots_but_drag_is_literal | v22 Bouncy regression, trigger insertion, payload scope, manual drag |
 | UI model (headless) | `crates/ui` walk: suites A–F headless, UI-2 coverage, random crawler (UI-3/4/5) | |

@@ -760,6 +760,12 @@ impl UiModel {
             let mut node = UiNode::new(Role::Tab, spell_tab_label(w))
                 .sel(f.spell == w)
                 .err(spell_bad(w).then(|| "invalid".to_owned()));
+            if let Some((spell, _)) = book.slot(w)
+                && let Some(name) = self.cat.spell_name(spell)
+                && let Some(hint) = crate::keywords::breach_hint(name)
+            {
+                node = node.tip_full(name, hint, ["Break terrain"], ["Delivery"]);
+            }
             if f.swap_legendary && is_ultimate_slot(w) {
                 node = node.val("Swap here");
             }

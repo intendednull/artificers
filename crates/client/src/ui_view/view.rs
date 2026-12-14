@@ -727,6 +727,19 @@ pub fn build(
         });
 }
 
+/// In the full library put the cards that fit this slot first. Keep filter
+/// buttons and other controls in their layout order, including on touch.
+fn rune_rank(id: &QaId, n: &UiNode, ultimate: bool) -> u8 {
+    if !id.as_str().starts_with("card.craft.rune.") {
+        return 0;
+    }
+    let apex = n
+        .tooltip
+        .as_ref()
+        .is_some_and(|tip| tip.chips.iter().any(|c| c == "APEX"));
+    u8::from(apex != ultimate)
+}
+
 /// The screen's regions. `live = false` draws a non-interactive copy (behind a modal).
 fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, live: bool) {
     let t = ctx.theme;
@@ -747,10 +760,26 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         let pl = layout::place_screen(sl, id);
         buckets.entry(pl.region).or_default().push((pl, id, n));
     }
+    let all_runes = snap.active_screen.as_str() == "screen.spellcraft"
+        && snap
+            .nodes
+            .iter()
+            .any(|(id, n)| id.as_str() == "filter.craft.category.all" && n.selected);
+    let ultimate = all_runes
+        && snap.nodes.iter().any(|(id, n)| {
+            n.selected && matches!(id.as_str(), "tab.craft.spell.5" | "tab.craft.spell.6")
+        });
     for v in buckets.values_mut() {
         v.sort_by(|a, b| {
             a.0.order
                 .cmp(&b.0.order)
+                .then_with(|| {
+                    if all_runes {
+                        rune_rank(a.1, a.2, ultimate).cmp(&rune_rank(b.1, b.2, ultimate))
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
                 .then_with(|| layout::id_order(a.1.as_str(), b.1.as_str()))
         });
     }
@@ -2052,13 +2081,13 @@ fn spawn_forge_top_compact(
     let t = ctx.theme;
     for (_, id, n) in items {
         let short: Option<String> = match id.as_str() {
-            "tab.craft.utility" => Some("Q".to_owned()),
+            "tab.craft.utility" => Some("Swift".to_owned()),
             "btn.craft.toggle_legendary" => Some(if n.selected {
-                "Pick U".to_owned()
+                "Pick U1/U2".to_owned()
             } else if n.label.starts_with("Move") {
-                "Std".to_owned()
+                "Standard".to_owned()
             } else {
-                "Leg".to_owned()
+                "Ultimate".to_owned()
             }),
             "btn.craft.strip_apex" => Some("Strip".to_owned()),
             "btn.craft.testbox_reset" => Some("Reset".to_owned()),
@@ -2149,6 +2178,19 @@ fn spawn_forge_top_compact(
             widget(rg, ctx, id, n, live);
         }
     }
+}
+
+/// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
+/// target above the bottom inset even with a material picker beneath it.
+fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
+    if crowded {
+        return 104.0;
+    }
+    let room = available.y - 190.0 - if material { 48.0 } else { 0.0 };
+    (available.x * 0.5 - 212.0)
+        .min(room * 4.0 / 3.0)
+        .clamp(104.0, 200.0)
+        .floor()
 }
 
 /// Compact Spellcraft left pane (mobile spec §2.5 + SB-3 5+2):
@@ -2355,6 +2397,13 @@ fn spawn_forge_left_compact(
         .iter()
         .find(|(_, id, _)| id.as_str() == "select.craft.mat_param");
 
+    let safe = ctx.safe_area;
+    let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
+    let crowded = items.iter().any(|(_, id, _)| {
+        id.as_str().starts_with("err.") || id.as_str().starts_with("btn.craft.util.")
+    });
+    let width = cavern_width(available, mat_param.is_some(), crowded);
+
     rg.spawn(Node {
         width: Val::Percent(100.0),
         flex_direction: FlexDirection::Row,
@@ -2380,7 +2429,7 @@ fn spawn_forge_left_compact(
         });
 
         bot.spawn(Node {
-            width: Val::Px(104.0),
+            width: Val::Px(width),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(3.0),
@@ -2532,7 +2581,7 @@ fn spawn_forge_compact_slot(
     let display = if empty {
         "—".to_owned()
     } else {
-        truncate_chars(&pretty(&n.label), 7)
+        compact_rune_name(&n.label, 9)
     };
     let mut e = row.spawn((
         Node {
@@ -2566,6 +2615,7 @@ fn spawn_forge_compact_slot(
     e.with_children(|b| {
         b.spawn((
             Text::new(display),
+            TextLayout::justify(Justify::Center),
             t.body_font_px(11.0),
             TextColor(if empty {
                 t.ash.with_alpha(0.55)
@@ -2655,8 +2705,9 @@ fn spawn_forge_compact_testbox(
     let image = ctx.canvases.handle(id);
     let mut e = col.spawn((
         Node {
-            width: Val::Px(104.0),
-            height: Val::Px(78.0),
+            width: Val::Percent(100.0),
+            aspect_ratio: Some(4.0 / 3.0),
+            flex_shrink: 0.0,
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
@@ -2820,13 +2871,18 @@ fn spawn_forge_right_compact(
                 .next()
                 .map(|p| {
                     if is_apex {
-                        format!("{p}p · ULT")
+                        format!("{p}p · Ultimate")
                     } else {
-                        format!("{p}p")
+                        let role = match rune_role(n) {
+                            "TRIGGER" => "Trigger",
+                            "DELIVERY" => "Shot",
+                            _ => "Modifier",
+                        };
+                        format!("{p}p · {role}")
                     }
                 })
                 .unwrap_or_default();
-            let (glyph, glyph_tint) = rune_glyph(t, &n.label, is_apex, n.enabled);
+            let (glyph, glyph_tint) = rune_glyph(t, n, is_apex);
             let mut e = grid.spawn((
                 Node {
                     width: Val::Percent(31.5),
@@ -2881,7 +2937,7 @@ fn spawn_forge_right_compact(
                         ImageNode::new(glyph).with_color(glyph_tint),
                     ));
                     hdr.spawn((
-                        Text::new(truncate_chars(&pretty(&n.label), 10)),
+                        Text::new(compact_rune_name(&n.label, 13)),
                         t.body_font_px(11.0),
                         TextColor(if !n.enabled {
                             t.ash.with_alpha(0.55)
@@ -4048,32 +4104,40 @@ fn spawn_hud_pause(
     }
 }
 
-/// Selects one of the 4 cached 7×7 carved pixel rune glyphs (`world-direction.md` §3) and tint.
-fn rune_glyph(t: &Theme, module_id: &str, is_apex: bool, enabled: bool) -> (Handle<Image>, Color) {
-    let alpha = if enabled { 1.0 } else { 0.45 };
+/// Two short lines preserve the distinguishing noun on narrow rails.
+fn compact_rune_name(id: &str, limit: usize) -> String {
+    let name = pretty(id);
+    if name.chars().count() <= limit {
+        return name;
+    }
+    match name.split_once(' ') {
+        Some((first, last)) => format!(
+            "{}\n{}",
+            truncate_chars(first, limit),
+            truncate_chars(last, limit)
+        ),
+        None => truncate_chars(&name, limit),
+    }
+}
+
+/// The model supplies a role chip on every rune card and occupied slot.
+/// Names like Airburst or Canister carry no reliable role information.
+fn rune_role(n: &UiNode) -> &str {
+    n.tooltip
+        .as_ref()
+        .and_then(|tip| tip.chips.first())
+        .map_or("", String::as_str)
+}
+
+fn rune_glyph(t: &Theme, n: &UiNode, is_apex: bool) -> (Handle<Image>, Color) {
+    let alpha = if n.enabled { 1.0 } else { 0.45 };
     if is_apex {
         return (t.rune_apex.clone(), t.brass_bright.with_alpha(alpha));
     }
-    let id = module_id.to_ascii_lowercase();
-    if id.starts_with("on_") || id.contains("trigger") || id.contains("fuse") || id.contains("apex")
-    {
-        (t.rune_trigger.clone(), t.amber.with_alpha(alpha))
-    } else if id.contains("bolt")
-        || id.contains("bomb")
-        || id.contains("flask")
-        || id.contains("lightning")
-        || id.contains("brush")
-        || id.contains("orb")
-        || id.contains("saw")
-        || id.contains("drill")
-        || id.contains("mine")
-        || id.contains("deluge")
-        || id.contains("dart")
-        || id.contains("beam")
-    {
-        (t.rune_delivery.clone(), t.cyan.with_alpha(alpha))
-    } else {
-        (t.rune_modifier.clone(), t.brass_bright.with_alpha(alpha))
+    match rune_role(n) {
+        "TRIGGER" => (t.rune_trigger.clone(), t.amber.with_alpha(alpha)),
+        "DELIVERY" => (t.rune_delivery.clone(), t.cyan.with_alpha(alpha)),
+        _ => (t.rune_modifier.clone(), t.brass_bright.with_alpha(alpha)),
     }
 }
 
@@ -6054,13 +6118,15 @@ fn button_like<'a>(
                     | "btn.craft.toggle_legendary"
                     | "filter.craft.category.ultimate"
             );
-        let label_font = if compact || is_hud_dock_btn || is_craft_util_btn {
+        let label_font = if show_rune_icon && shown_label.chars().count() > 11 {
+            t.body_font_px(12.0)
+        } else if compact || is_hud_dock_btn || is_craft_util_btn {
             t.body_font_px(13.0)
         } else {
             t.body_font(1.0)
         };
         if show_rune_icon {
-            let (glyph, glyph_tint) = rune_glyph(t, &n.label, is_apex_card, n.enabled);
+            let (glyph, glyph_tint) = rune_glyph(t, n, is_apex_card);
             b.spawn(Node {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -7083,7 +7149,7 @@ fn readout<'a>(
     } else {
         t.parchment
     };
-    let long = n.value.as_ref().is_some_and(|v| v.len() > 48);
+    let long = s == "readout.craft.spell_stats" || n.value.as_ref().is_some_and(|v| v.len() > 48);
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {
@@ -7367,6 +7433,77 @@ pub fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_prioritizes_usable_runes_on_standard_and_apex_on_ultimate() {
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        let bolt = ui::ids::CARD_CRAFT_RUNE.named("spark_bolt").unwrap();
+        let apex = ui::ids::CARD_CRAFT_RUNE.named("abyssal_drill").unwrap();
+        for (slot, ultimate) in [(0, false), (5, true)] {
+            shell.act(ui::UiAction::Click(
+                ui::ids::TAB_CRAFT_SPELL.at(slot).unwrap(),
+            ));
+            let nodes = shell.snapshot().nodes;
+            assert_eq!(
+                rune_rank(&bolt, &nodes[&bolt], ultimate),
+                u8::from(ultimate)
+            );
+            assert_eq!(
+                rune_rank(&apex, &nodes[&apex], ultimate),
+                u8::from(!ultimate)
+            );
+        }
+    }
+
+    #[test]
+    fn starter_slot_four_teaches_the_breach_and_drops_the_hint_on_edit() {
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
+        shell.act(ui::UiAction::Click(fourth.clone()));
+        for i in 0..4 {
+            shell.act(ui::UiAction::Click(
+                ui::ids::TAB_CRAFT_PRESET.at(i).unwrap(),
+            ));
+            let snap = shell.snapshot();
+            let tip = snap.nodes[&fourth].tooltip.as_ref().unwrap();
+            assert!(tip.chips.iter().any(|c| c == "Break terrain"));
+        }
+        shell.act(ui::UiAction::Click(
+            ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap(),
+        ));
+        assert!(shell.snapshot().nodes[&fourth].tooltip.is_none());
+    }
+
+    #[test]
+    fn practice_cavern_uses_spare_phone_space_and_yields_to_errors() {
+        assert_eq!(cavern_width(Vec2::new(844., 390.), false, false), 200.);
+        assert_eq!(cavern_width(Vec2::new(800., 360.), false, false), 188.);
+        assert!(cavern_width(Vec2::new(800., 360.), true, false) <= 162.);
+        assert_eq!(cavern_width(Vec2::new(800., 360.), true, true), 104.);
+    }
+
+    #[test]
+    fn phone_runes_show_real_roles_and_distinguishing_words() {
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        let nodes = shell.snapshot().nodes;
+        for (id, role) in [
+            ("airburst", "TRIGGER"),
+            ("canister", "DELIVERY"),
+            ("acid_geyser", "DELIVERY"),
+            ("twin_fork", "MODIFIER"),
+        ] {
+            assert_eq!(
+                rune_role(&nodes[&ui::ids::CARD_CRAFT_RUNE.named(id).unwrap()]),
+                role
+            );
+        }
+        assert_eq!(compact_rune_name("material_trail", 9), "Material\nTrail");
+        assert_eq!(compact_rune_name("spark_bolt", 9), "Spark\nBolt");
+        assert_eq!(compact_rune_name("earth_pillar", 13), "Earth Pillar");
+    }
 
     #[test]
     fn pretty_labels() {
