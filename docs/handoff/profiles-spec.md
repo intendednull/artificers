@@ -47,7 +47,7 @@ A profile is a set of **items** (creations), a few **fields** (single values), *
 
 | Part | Content | Cap |
 | :--- | :--- | :--- |
-| Items: spellbooks | `content::spellbook_bytes(book)`: `[SPELLBOOK_FORMAT = 2] ++ postcard(sim::Spellbook)`, the 5+2 form of `docs/handoff/artificer-spec.md` §4 | 128 live, 4 KiB each |
+| Items: spellbooks | `content::spellbook_bytes(book)`: `[SPELLBOOK_FORMAT = 2] ++ postcard(sim::Spellbook)`, the 5+2 form of `docs/handoff/artificer-spec.md` §4. A book with painted or non-default items is `[3] ++ postcard(SpellbookDoc { book, looks })` (`content::items`, `docs/handoff/items-spec.md` §2); the writer uses the lowest format that holds the book. **Item looks are stored here, in the book's own item, never in a field**: they then follow the book through merge, conflict copies, slots, deletion and sharing (Fable, 2026-12-14). A `looks` that fails validation is dropped and the book is kept | 128 live, 4 KiB each |
 | Items: skins | the skin document bytes (see "Item byte forms" below) | 64 live, 16 KiB each |
 | Items: maps | the level document bytes (see "Item byte forms" below) | 64 live, 1 MiB each |
 | Fields | display name, synced settings, selections (§2.3) | 32 fields, 4 KiB each |
