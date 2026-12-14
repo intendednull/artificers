@@ -270,11 +270,11 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "heavy_mortar" | "heavy_payload" => (
-            "Steeper arc with +35% crater radius and +35% knockback impulse.",
+            "Steeper arc with +50% crater radius and +75% knockback impulse.",
             &["Modifier"],
         ),
         "knockback_surge" => (
-            "Trades damage (-30%) for massive +85% knockback to launch foes into hazards.",
+            "Trades damage (-30%) for massive +160% knockback to launch foes into hazards.",
             &["Modifier"],
         ),
         "material_trail" => (
@@ -299,11 +299,11 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Modifier", "Legendary"],
         ),
         "cataclysm_charge" => (
-            "Apex blast: +75% crater, +85% knockback, and +30% damage. Hazard: extreme self-blast risk.",
+            "Apex blast: +100% crater, +160% knockback, and +50% damage. Hazard: extreme self-blast risk.",
             &["Apex", "Modifier", "Legendary"],
         ),
         "abyssal_homing" => (
-            "Apex seeker: +5 bounces, +15% damage, and aggressive 170 px target tracking.",
+            "Apex seeker: +5 bounces, +30% damage, and aggressive 190 px target tracking.",
             &["Apex", "Modifier", "Legendary"],
         ),
         "brimstone_wake" => (
@@ -318,7 +318,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             "Apex flask: unleashes a torrential 640-cell flood of your bound material across the arena.",
             &["Apex", "Delivery", "Legendary"],
         ),
-        // Tier 1 Noita Runes (indices 26..=31)
+        // Tier 1 Noita Runes (`Juice-2` / `SB-4`, indices 26..=31)
         "short_fuse" => (
             "Quick 0.5s fuse trigger that fires the next rune shortly after launch.",
             &["Trigger"],
@@ -331,7 +331,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             "Splits the next delivery into 2 wide-angle copies (44 deg spread) for flanking terrain hits.",
             &["Modifier", "Delivery"],
         ),
-        "float_rune" => (
+        "float_rune" | "float" => (
             "Removes gravity and adds 2 wall bounces so shots glide cleanly through tunnels.",
             &["Modifier"],
         ),
@@ -343,7 +343,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             "Apex 360-degree scatter: fires 5 copies in a full ring around the cast point.",
             &["Apex", "Modifier", "Legendary"],
         ),
-        // Tier 2 Noita Runes (indices 32..=37)
+        // Tier 2 Noita Runes (`Juice-2` / `SB-5`, indices 32..=37)
         "on_bounce" => (
             "Triggers the next rune every time the projectile bounces off terrain or emerges from a burrow.",
             &["Trigger"],
@@ -512,6 +512,64 @@ mod tests {
             assert!(!def.is_empty(), "empty summary for {key}");
             assert_eq!(lookup(&key.to_lowercase()), Some(def));
         }
+    }
+
+    #[test]
+    fn every_builtin_module_has_bespoke_tooltip_summary() {
+        let files = content::builtin::files();
+        let set = content::load(&files).expect("builtin content loads");
+        let tables = content::compile(&set).expect("builtin content compiles");
+        assert!(
+            tables.modules.len() >= 54,
+            "expected at least 54 modules in content/modules.ron, got {}",
+            tables.modules.len()
+        );
+
+        for m in &tables.modules {
+            let (summary, kws) = module_summary(&m.id);
+            assert_ne!(
+                summary, "Runic spell component.",
+                "module {:?} fell back to generic tooltip summary",
+                m.id
+            );
+            assert!(!summary.is_empty(), "module {:?} has empty summary", m.id);
+            assert!(!kws.is_empty(), "module {:?} has no tooltip keywords", m.id);
+            for k in kws {
+                assert!(
+                    lookup(k).is_some(),
+                    "module {:?} references unknown keyword {:?}",
+                    m.id,
+                    k
+                );
+            }
+        }
+
+        // Verify the refreshed stat tooltips match content/modules.ron.
+        assert!(module_summary("heavy_mortar").0.contains("+50% crater"));
+        assert!(module_summary("heavy_mortar").0.contains("+75% knockback"));
+        assert!(
+            module_summary("knockback_surge")
+                .0
+                .contains("+160% knockback")
+        );
+        assert!(
+            module_summary("cataclysm_charge")
+                .0
+                .contains("+100% crater")
+        );
+        assert!(
+            module_summary("cataclysm_charge")
+                .0
+                .contains("+160% knockback")
+        );
+        assert!(module_summary("cataclysm_charge").0.contains("+50% damage"));
+        assert!(module_summary("abyssal_homing").0.contains("+30% damage"));
+        assert!(module_summary("abyssal_homing").0.contains("190 px"));
+        assert!(
+            module_summary("alchemical_deluge")
+                .0
+                .contains("640-cell flood")
+        );
     }
 
     #[test]
