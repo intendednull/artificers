@@ -20,6 +20,38 @@ pub mod keys;
 pub mod keywords;
 pub mod model;
 pub mod shell;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProfileOp {
+    Inspect,
+    Export,
+    Pick,
+    Cancel,
+    Merge,
+    Replace,
+    Browse(i8),
+    Restore,
+}
+
+/// Only these facts reach the view. Backup bytes, ids and database revisions
+/// never enter the UI tree or the QA effect history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProfileEvent {
+    Status {
+        state: String,
+        counts: String,
+        spare: bool,
+        files: bool,
+    },
+    Preview(String),
+    Library {
+        entry: String,
+        action: String,
+    },
+    Message(String),
+    Notice(String),
+    Reload,
+}
 pub mod walk;
 
 pub use catalog::Catalog;
@@ -346,6 +378,7 @@ pub enum UiAction {
         key: String,
         bytes: Option<Vec<u8>>,
     },
+    Profile(ProfileEvent),
     ClipboardFailed,
     /// Facts derived from the sim each frame, so the HUD is walked like a menu.
     HudFacts(Box<HudFacts>),
@@ -576,6 +609,7 @@ pub enum UiEffect {
         blobs: Vec<Vec<u8>>,
     },
     Storage(StorageOp),
+    Profile(ProfileOp),
     CopyToClipboard(String),
     /// Request clipboard text to paste into `target` (a `Role::TextInput` node). The shell replies
     /// with [`UiAction::Type`] on success or [`UiAction::ClipboardFailed`] on failure.

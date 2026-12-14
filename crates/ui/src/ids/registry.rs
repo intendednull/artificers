@@ -136,6 +136,7 @@ pub const BTN_CANVAS_EXIT: FixedId = FixedId("btn.canvas.exit");
 pub const CANVAS_CANVAS_LEVEL: FixedId = FixedId("canvas.canvas.level");
 pub const CANVAS_WARDROBE_GRID: FixedId = FixedId("canvas.wardrobe.grid");
 pub const CANVAS_WARDROBE_PREVIEW: FixedId = FixedId("canvas.wardrobe.preview");
+pub const READOUT_WARDROBE_INKS: FixedId = FixedId("readout.wardrobe.inks");
 pub const INPUT_WARDROBE_HEX: FixedId = FixedId("input.wardrobe.hex");
 pub const INPUT_WARDROBE_EPITAPH: FixedId = FixedId("input.wardrobe.epitaph");
 pub const TOGGLE_WARDROBE_PREVIEW_BG: FixedId = FixedId("toggle.wardrobe.preview_bg");
@@ -199,6 +200,21 @@ pub const TAB_SETTINGS_A11Y: FixedId = FixedId("tab.settings.a11y");
 pub const SELECT_SETTINGS_COLORBLIND: FixedId = FixedId("select.settings.colorblind");
 pub const SLIDER_SETTINGS_OUTLINE_WIDTH: FixedId = FixedId("slider.settings.outline_width");
 pub const TOGGLE_SETTINGS_REDUCED_FLASH: FixedId = FixedId("toggle.settings.reduced_flash");
+pub const TAB_SETTINGS_PROFILE: FixedId = FixedId("tab.settings.profile");
+pub const INPUT_PROFILE_DISPLAY_NAME: FixedId = FixedId("input.profile.display_name");
+pub const BTN_PROFILE_SAVE_NAME: FixedId = FixedId("btn.profile.save_name");
+pub const BTN_PROFILE_EXPORT: FixedId = FixedId("btn.profile.export");
+pub const BTN_PROFILE_IMPORT: FixedId = FixedId("btn.profile.import");
+pub const BTN_PROFILE_MERGE: FixedId = FixedId("btn.profile.merge");
+pub const BTN_PROFILE_REPLACE: FixedId = FixedId("btn.profile.replace");
+pub const BTN_PROFILE_CONFIRM_REPLACE: FixedId = FixedId("btn.profile.confirm_replace");
+pub const BTN_PROFILE_CANCEL: FixedId = FixedId("btn.profile.cancel");
+pub const BTN_PROFILE_LIBRARY: FixedId = FixedId("btn.profile.library");
+pub const BTN_PROFILE_PREV: FixedId = FixedId("btn.profile.prev");
+pub const BTN_PROFILE_NEXT: FixedId = FixedId("btn.profile.next");
+pub const BTN_PROFILE_RESTORE: FixedId = FixedId("btn.profile.restore");
+pub const READOUT_PROFILE_SUMMARY: FixedId = FixedId("readout.profile.summary");
+pub const READOUT_PROFILE_HELP: FixedId = FixedId("readout.profile.help");
 pub const TAB_SETTINGS_CONTROLS: FixedId = FixedId("tab.settings.controls");
 pub const BTN_CONTROLS_RESET_DEFAULTS: FixedId = FixedId("btn.controls.reset_defaults");
 pub const ERR_CONTROLS_CONFLICT: FixedId = FixedId("err.controls.conflict");
@@ -237,6 +253,7 @@ pub const BTN_IMPORT_REPLAY_FILE: FixedId = FixedId("btn.import.replay_file");
 pub const BTN_SHARE_REPLAY_FILE: FixedId = FixedId("btn.share.replay_file");
 pub const BTN_SHARE_COPY: FixedId = FixedId("btn.share.copy");
 pub const READOUT_SHARE_CODE: FixedId = FixedId("readout.share.code");
+pub const TOAST_PROFILE_NOTICE: FixedId = FixedId("toast.profile.notice");
 pub const TOAST_REPLAY_NOTICE: FixedId = FixedId("toast.replay.notice");
 pub const TOAST_SHARE_COPIED: FixedId = FixedId("toast.share.copied");
 pub const BTN_SHARE_CLOSE: FixedId = FixedId("btn.share.close");
@@ -432,6 +449,12 @@ pub const PALETTE_WARDROBE_COLOR: FamilyId = FamilyId {
     prefix: "palette.wardrobe.color",
     suffix: "",
     family: Family::Indexed(0, 24),
+};
+/// Custom RGB inks. Only slots in use, or armed for the next stroke, are selectable.
+pub const PALETTE_WARDROBE_CUSTOM: FamilyId = FamilyId {
+    prefix: "palette.wardrobe.custom",
+    suffix: "",
+    family: Family::Indexed(0, 7),
 };
 /// Seven spell dock cards.
 pub const BTN_HUD_SPELL: FamilyId = FamilyId {
@@ -640,6 +663,7 @@ pub const FIXED: &[FixedId] = &[
     CANVAS_CANVAS_LEVEL,
     CANVAS_WARDROBE_GRID,
     CANVAS_WARDROBE_PREVIEW,
+    READOUT_WARDROBE_INKS,
     INPUT_WARDROBE_HEX,
     INPUT_WARDROBE_EPITAPH,
     TOGGLE_WARDROBE_PREVIEW_BG,
@@ -704,6 +728,21 @@ pub const FIXED: &[FixedId] = &[
     SLIDER_SETTINGS_OUTLINE_WIDTH,
     TOGGLE_SETTINGS_REDUCED_FLASH,
     TAB_SETTINGS_CONTROLS,
+    TAB_SETTINGS_PROFILE,
+    INPUT_PROFILE_DISPLAY_NAME,
+    BTN_PROFILE_SAVE_NAME,
+    BTN_PROFILE_EXPORT,
+    BTN_PROFILE_IMPORT,
+    BTN_PROFILE_MERGE,
+    BTN_PROFILE_REPLACE,
+    BTN_PROFILE_CONFIRM_REPLACE,
+    BTN_PROFILE_CANCEL,
+    BTN_PROFILE_LIBRARY,
+    BTN_PROFILE_PREV,
+    BTN_PROFILE_NEXT,
+    BTN_PROFILE_RESTORE,
+    READOUT_PROFILE_SUMMARY,
+    READOUT_PROFILE_HELP,
     BTN_CONTROLS_RESET_DEFAULTS,
     ERR_CONTROLS_CONFLICT,
     READOUT_SETTINGS_CREDITS,
@@ -736,6 +775,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_SHARE_REPLAY_FILE,
     BTN_SHARE_COPY,
     READOUT_SHARE_CODE,
+    TOAST_PROFILE_NOTICE,
     TOAST_REPLAY_NOTICE,
     TOAST_SHARE_COPIED,
     BTN_SHARE_CLOSE,
@@ -818,6 +858,7 @@ pub const FAMILIES: &[FamilyId] = &[
     TAB_WARDROBE_SLOT,
     LIST_WARDROBE_PRESET,
     PALETTE_WARDROBE_COLOR,
+    PALETTE_WARDROBE_CUSTOM,
     BTN_HUD_SPELL,
     HUD_ARTIFICER_HP,
     HUD_ARTIFICER_STAIN,

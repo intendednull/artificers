@@ -543,14 +543,8 @@ fn wardrobe_icon(doc: &ui::docs::SkinDoc) -> Image {
     for y in oy..oy + 20 {
         for x in ox..ox + 22 {
             let p = frame[(y * i32::from(PREVIEW_W) + x) as usize];
-            let colour = match p {
-                ui::docs::CUSTOM_COLOUR => doc.custom,
-                1..=24 => {
-                    let [r, g, b] = content::CURATED_PALETTE[usize::from(p - 1)];
-                    [r, g, b, 255]
-                }
-                _ => [0; 4],
-            };
+            let colour =
+                content::resolve_pixel(p, &doc.custom).map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
             pixels.extend_from_slice(&colour);
         }
     }

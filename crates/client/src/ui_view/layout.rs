@@ -290,6 +290,7 @@ const WARDROBE: ScreenLayout = ScreenLayout {
         r("preview", [51.0, 13.0, 19.5, 72.0], Flow::Column, true),
         r("errors", [24.0, 87.0, 46.5, -1.0], Flow::Column, false),
         r("side", [71.5, 13.0, 27.0, -1.0], Flow::Column, true),
+        r("inks", [71.5, 78.0, 27.0, -1.0], Flow::Wrap, true),
         r("tools", [71.5, 51.0, 27.0, -1.0], Flow::Row, true),
         r("palette", [71.5, 60.0, 27.0, -1.0], Flow::Wrap, true),
         r(
@@ -319,6 +320,8 @@ const WARDROBE: ScreenLayout = ScreenLayout {
         p("badge.wardrobe.validator", "side"),
         p("input.wardrobe.", "side"),
         p("palette.wardrobe.color.", "palette"),
+        p("readout.wardrobe.inks", "inks"),
+        p("palette.wardrobe.custom.", "inks"),
         p("panel.party.follow", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
@@ -716,7 +719,7 @@ pub fn place_modal(id: &QaId) -> Placement {
         ("tabs", 0)
     } else if s == "readout.settings.credits" {
         ("footer", 0)
-    } else if s.starts_with("btn.") && FOOTER.contains(&last) {
+    } else if s.starts_with("btn.") && !s.starts_with("btn.profile.") && FOOTER.contains(&last) {
         ("footer", 1)
     } else {
         // Body order: read-outs first, then inputs, controls, errors last.

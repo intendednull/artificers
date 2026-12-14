@@ -17,14 +17,27 @@ struct ActiveWardrobeStroke {
     undo_pushed: bool,
 }
 
+/// Type freely before putting a new colour on the grid. Changing a swatch
+/// already in use needs an explicit pick and is undoable as one action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InkDraft {
+    Fresh(usize, [u8; 3]),
+    Replace([u8; 3]),
+}
+
+fn hex_label([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 #[derive(Clone, Debug)]
 pub struct WardrobeState {
     pub doc: SkinDoc,
     /// Index into [`docs::SKIN_LAYERS`].
     pub layer: u8,
-    /// Paint value: 0 transparent, `1..=24` palette, 25 the custom hex colour.
+    /// Paint value: 0 transparent, `1..=24` palette, 25 to 31 custom inks.
     pub colour: u8,
     hex: String,
+    ink: Option<InkDraft>,
     preview_bg: u8,
     /// The preset last applied, until the next edit.
     preset: Option<String>,
@@ -42,12 +55,54 @@ impl WardrobeState {
             layer: 1,
             colour: 1,
             hex: String::new(),
+            ink: None,
             preview_bg: 0,
             preset: None,
             facing_left: false,
             undo: Vec::new(),
             redo: Vec::new(),
             active_stroke: None,
+        }
+    }
+
+    fn prepare(&mut self, [r, g, b, a]: [u8; 4]) {
+        self.ink = None;
+        if a == 0 {
+            self.colour = 0;
+            return;
+        }
+        let rgb = [r, g, b];
+        let used = self.doc.used_inks();
+        if let Some(i) = self
+            .doc
+            .custom
+            .iter()
+            .enumerate()
+            .position(|(i, c)| used[i] && *c == rgb)
+        {
+            self.colour = docs::CUSTOM_COLOUR + i as u8;
+        } else if let Some(i) = used.iter().position(|used| !used) {
+            self.ink = Some(InkDraft::Fresh(i, rgb));
+            self.colour = docs::CUSTOM_COLOUR + i as u8;
+        } else {
+            self.ink = Some(InkDraft::Replace(rgb));
+        }
+    }
+
+    fn restore_ink(&mut self) {
+        self.ink = None;
+        if let Some(i) = self
+            .colour
+            .checked_sub(docs::CUSTOM_COLOUR)
+            .map(usize::from)
+        {
+            if self.doc.used_inks().get(i) == Some(&true) {
+                self.hex = hex_label(self.doc.custom[i]);
+            } else if let Some(rgba) = parse_hex(&self.hex) {
+                self.prepare(rgba);
+            } else {
+                self.colour = 1;
+            }
         }
     }
 }
@@ -79,20 +134,16 @@ impl UiModel {
         let w = &mut self.wardrobe;
         match id.as_str() {
             "input.wardrobe.hex" => {
+                w.active_stroke = None;
                 if let Some(rgba) = parse_hex(&text) {
-                    // Choosing the eraser must not recolour every previously
-                    // painted custom pixel to transparent.
-                    if rgba[3] == 0 {
-                        w.colour = 0;
-                    } else {
-                        w.doc.custom = rgba;
-                        w.colour = docs::CUSTOM_COLOUR;
-                    }
+                    w.prepare(rgba);
+                } else if w.ink.take().is_some() {
+                    w.colour = 1;
                 }
                 w.hex = text.chars().take(9).collect();
             }
             "input.wardrobe.epitaph" => {
-                w.doc.epitaph = text.chars().take(docs::EPITAPH_MAX).collect();
+                w.doc.epitaph = content::skin::sanitize_epitaph(&text);
             }
             _ => {}
         }
@@ -118,6 +169,7 @@ impl UiModel {
                 // Presets only use the fixed palette. Keep custom paint and
                 // the epitaph independent of the four outfit layers.
                 w.doc.layers.clone_from(&skin.layers);
+                w.restore_ink();
                 w.preset = Some(name.to_owned());
             }
         } else if let Some(i) = s
@@ -125,12 +177,30 @@ impl UiModel {
             .and_then(|i| i.parse::<u8>().ok())
         {
             w.colour = i + 1;
+            w.ink = None;
+        } else if let Some(i) = s
+            .strip_prefix("palette.wardrobe.custom.")
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&i| i < content::CUSTOM_SLOTS)
+        {
+            w.active_stroke = None;
+            if let Some(InkDraft::Replace(rgb)) = w.ink {
+                let before = w.doc.clone();
+                w.doc.custom[i] = rgb;
+                Self::wardrobe_push_undo(w, before);
+            }
+            if !matches!(w.ink, Some(InkDraft::Fresh(slot, _)) if slot == i) {
+                w.hex = hex_label(w.doc.custom[i]);
+                w.ink = None;
+            }
+            w.colour = docs::CUSTOM_COLOUR + i as u8;
         } else {
             match s {
                 "toggle.wardrobe.preview_bg" => {
                     w.preview_bg = (w.preview_bg + 1) % PREVIEW_BGS.len() as u8
                 }
                 "btn.wardrobe.eraser" => {
+                    w.ink = None;
                     w.colour = 0;
                     w.active_stroke = None;
                 }
@@ -191,7 +261,7 @@ impl UiModel {
     }
 
     pub(super) fn wardrobe_import(&mut self, text: &str) -> bool {
-        match docs::parse_share_code(docs::SKIN_CODE, text).and_then(|b| SkinDoc::from_bytes(&b)) {
+        match SkinDoc::from_code(text) {
             Some(s) => {
                 let w = &mut self.wardrobe;
                 w.active_stroke = None;
@@ -202,6 +272,9 @@ impl UiModel {
                 w.undo.push(before);
                 w.redo.clear();
                 w.preset = None;
+                w.ink = None;
+                w.colour = 1;
+                w.hex.clear();
                 true
             }
             None => false,
@@ -245,6 +318,7 @@ impl UiModel {
         }
         w.redo.push(std::mem::replace(&mut w.doc, prev));
         w.preset = None;
+        w.restore_ink();
         true
     }
 
@@ -259,6 +333,7 @@ impl UiModel {
         }
         w.undo.push(std::mem::replace(&mut w.doc, next));
         w.preset = None;
+        w.restore_ink();
         true
     }
 
@@ -268,6 +343,9 @@ impl UiModel {
     }
 
     fn wardrobe_paint_pts(w: &mut WardrobeState, l: usize, pts: &[(i32, i32)]) -> Vec<PaintedCell> {
+        if matches!(w.ink, Some(InkDraft::Replace(_))) {
+            return Vec::new();
+        }
         let (lw, lh) = docs::SKIN_SIZES[l];
         let mut cells = Vec::new();
         for &(x, y) in pts {
@@ -284,6 +362,11 @@ impl UiModel {
                 *px = w.colour;
                 cells.push(PaintedCell { x, y, v: w.colour });
             }
+        }
+        if !cells.is_empty()
+            && let Some(InkDraft::Fresh(slot, rgb)) = w.ink.take()
+        {
+            w.doc.custom[slot] = rgb;
         }
         cells
     }
@@ -454,9 +537,11 @@ impl UiModel {
         let l = usize::from(w.layer.min(3));
         let (lw, lh) = docs::SKIN_SIZES[l];
         let filled = w.doc.layers[l].iter().filter(|&&p| w.doc.opaque(p)).count();
+        let replacing = matches!(w.ink, Some(InkDraft::Replace(_)));
         v.put(
             ids::CANVAS_WARDROBE_GRID,
             UiNode::new(Role::Canvas, format!("{} {lw}×{lh}", docs::SKIN_LAYERS[l]))
+                .on(!replacing)
                 .val(format!("{filled}/{} px", usize::from(lw) * usize::from(lh))),
         );
         for i in 0..usize::from(docs::PALETTE_LEN) {
@@ -464,13 +549,53 @@ impl UiModel {
                 ids::PALETTE_WARDROBE_COLOR,
                 i,
                 UiNode::new(Role::Swatch, format!("Color {}", i + 1))
-                    .sel(usize::from(w.colour) == i + 1),
+                    .sel(!replacing && usize::from(w.colour) == i + 1),
+            );
+        }
+        let used = w.doc.used_inks();
+        let status = if let Some(InkDraft::Replace(rgb)) = w.ink {
+            format!(
+                "Choose a swatch to replace with {}. Undo restores it.",
+                hex_label(rgb)
+            )
+        } else if let Some(InkDraft::Fresh(_, rgb)) = w.ink {
+            format!("Paint to keep {}.", hex_label(rgb))
+        } else if !used.contains(&true) {
+            "Type a hex colour, then paint.".to_owned()
+        } else {
+            format!("{} of 7 in use", used.iter().filter(|&&s| s).count())
+        };
+        v.put(
+            ids::READOUT_WARDROBE_INKS,
+            UiNode::new(Role::Readout, "Custom").val(status),
+        );
+        for (i, (&present, &rgb)) in used.iter().zip(&w.doc.custom).enumerate() {
+            let current = match w.ink {
+                Some(InkDraft::Fresh(slot, rgb)) if slot == i => Some(rgb),
+                _ => present.then_some(rgb),
+            };
+            let colour = current.map(hex_label).unwrap_or_default();
+            let action = if replacing { "Replace" } else { "Paint with" };
+            let label = if current.is_some() {
+                format!("{action} {colour}")
+            } else {
+                "Unused ink".into()
+            };
+            v.fam(
+                ids::PALETTE_WARDROBE_CUSTOM,
+                i,
+                UiNode::new(Role::Swatch, label)
+                    .val(colour)
+                    .on(current.is_some())
+                    .sel(
+                        !replacing && usize::from(w.colour) == usize::from(docs::CUSTOM_COLOUR) + i,
+                    ),
             );
         }
         v.put(
             ids::INPUT_WARDROBE_HEX,
             UiNode::new(Role::TextInput, "Custom Hex").val(w.hex.clone())
-                .tip("Type an RGB colour like #ff8844. End with 00 to erase. Other pixels are opaque in matches."),
+                .tip("Type #ff8844 or another RGB colour. Each new ink gets a free swatch. End with 00 to erase."),
         );
         v.put(
             ids::INPUT_WARDROBE_EPITAPH,
@@ -510,7 +635,7 @@ impl UiModel {
         v.put(
             ids::BTN_WARDROBE_ERASER,
             UiNode::new(Role::Button, "Eraser")
-                .sel(w.colour == 0)
+                .sel(!replacing && w.colour == 0)
                 .tip("Erase pixels. Choose a colour to paint again."),
         );
         v.put(
@@ -642,6 +767,94 @@ mod tests {
         assert_eq!(parse_hex("00000000"), Some([0, 0, 0, 0]));
         assert_eq!(parse_hex("#fff"), None);
         assert_eq!(parse_hex("#gg0000"), None);
+    }
+
+    #[test]
+    fn custom_inks_preserve_earlier_layers_and_replace_only_on_an_explicit_pick() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        let hex = |text: String| UiAction::Type {
+            id: ids::INPUT_WARDROBE_HEX.id(),
+            text,
+        };
+        let touch = |x| UiAction::Canvas {
+            id: ids::CANVAS_WARDROBE_GRID.id(),
+            op: CanvasOp::ClickAt { x, y: 0 },
+        };
+        for i in 0..7u8 {
+            let name = crate::docs::SKIN_LAYERS[usize::from(i % 4)];
+            m.update(UiAction::Click(ids::TAB_WARDROBE_SLOT.named(name).unwrap()));
+            let before = m.skin_doc().to_bytes();
+            m.update(hex(format!("#33{i:02x}aa")));
+            assert_eq!(
+                m.skin_doc().to_bytes(),
+                before,
+                "typing alone cannot alter art"
+            );
+            m.update(touch(i32::from(i)));
+            assert_eq!(
+                m.skin_doc().layers[usize::from(i % 4)][usize::from(i)],
+                25 + i
+            );
+            assert_eq!(m.skin_doc().custom[usize::from(i)], [51, i, 170]);
+            assert_eq!(m.skin_doc().custom[0], [51, 0, 170]);
+        }
+        let full = m.skin_doc().clone();
+        let share = crate::docs::share_code(crate::docs::SKIN_CODE, &full.to_bytes());
+        assert_eq!(crate::docs::SkinDoc::from_code(&share), Some(full.clone()));
+        let canonical = content::Skin::from_share_code(&share).unwrap();
+        assert_eq!(canonical, full.match_skin().unwrap());
+        assert_eq!(canonical.custom, full.custom);
+        m.update(hex("#3303aa".into()));
+        assert_eq!(m.wardrobe.colour, 28);
+        assert!(m.view().nodes[&ids::CANVAS_WARDROBE_GRID.id()].enabled);
+        m.update(hex("#88aa22".into()));
+        assert!(!m.view().nodes[&ids::CANVAS_WARDROBE_GRID.id()].enabled);
+        m.update(touch(0));
+        assert_eq!(&full, m.skin_doc());
+        m.update(UiAction::Click(ids::PALETTE_WARDROBE_CUSTOM.at(3).unwrap()));
+        let mut changed = full.clone();
+        changed.custom[3] = [136, 170, 34];
+        assert_eq!(m.skin_doc(), &changed);
+        m.update(UiAction::Click(ids::BTN_WARDROBE_UNDO.id()));
+        assert_eq!(&full, m.skin_doc());
+        m.update(UiAction::Click(ids::BTN_WARDROBE_REDO.id()));
+        assert_eq!(&changed, m.skin_doc());
+        assert!(m.wardrobe_import(&share));
+        assert_eq!(&full, m.skin_doc());
+    }
+
+    #[test]
+    fn custom_ink_hole_is_reusable_after_its_last_pixel_is_erased() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        let tap = |x| UiAction::Canvas {
+            id: ids::CANVAS_WARDROBE_GRID.id(),
+            op: CanvasOp::ClickAt { x, y: 4 },
+        };
+        let colour = |s: &str| UiAction::Type {
+            id: ids::INPUT_WARDROBE_HEX.id(),
+            text: s.to_owned(),
+        };
+        m.update(colour("#000000"));
+        m.update(tap(2));
+        m.update(tap(3));
+        m.update(UiAction::Click(ids::BTN_WARDROBE_ERASER.id()));
+        m.update(tap(2));
+        m.update(colour("#aa2233"));
+        m.update(tap(4));
+        assert_eq!(m.skin_doc().layers[1][52], 26);
+        m.update(UiAction::Click(ids::BTN_WARDROBE_ERASER.id()));
+        m.update(tap(3));
+        m.update(colour("#777777"));
+        m.update(tap(2));
+        assert_eq!(m.skin_doc().layers[1][50], 25);
+        assert_eq!(m.skin_doc().custom[0], [119; 3]);
+        assert_eq!(m.skin_doc().custom[1], [0xaa, 0x22, 0x33]);
+        m.update(UiAction::Click(ids::BTN_WARDROBE_UNDO.id()));
+        m.update(UiAction::Click(ids::BTN_WARDROBE_UNDO.id()));
+        assert_eq!(m.skin_doc().layers[1][51], 25);
+        assert_eq!(m.skin_doc().custom[0], [0; 3]);
     }
 
     #[test]

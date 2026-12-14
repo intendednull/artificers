@@ -1,10 +1,9 @@
 //! Editor documents (level blueprint, skin), persisted settings, their validators and share
 //! codes.
 //!
-//! Byte formats here are **interim**: postcard via `proto::encode`, run-length encoded cells,
-//! and share codes as `<prefix>.<hex>`. Track B2 owns the real `LevelBlob` and skin codecs
-//! (tech §3.6); when they land, `LevelDoc::to_bytes`/`from_bytes` and the skin pair switch to them
-//! and the model does not change.
+//! The level byte format is interim. Skins use the shared Format 2 codec.
+//! Level documents use postcard via `proto::encode`, run-length encoded cells,
+//! and share codes as `<prefix>.<hex>`.
 
 use std::sync::Arc;
 
@@ -492,9 +491,9 @@ pub const SKIN_PRESETS: &[&str] = &[
 ];
 /// Display names for [`SKIN_PRESETS`] (Runic Artifice pass; slot ids stay stable).
 pub const SKIN_PRESET_LABELS: &[&str] = &["Wayfarer", "Scribe", "Forger", "Seer"];
-/// Curated palette size; pixel values are `0` transparent, `1..=24` palette, `25` custom hex.
+/// Curated palette size; pixel values are `0` transparent, `1..=24` palette, `25..=31` custom RGB.
 pub const PALETTE_LEN: u8 = 24;
-pub const CUSTOM_COLOUR: u8 = 25;
+pub const CUSTOM_COLOUR: u8 = content::CUSTOM_SLOT_START;
 /// Maximum epitaph length in chars.
 pub const EPITAPH_MAX: usize = 32;
 /// Minimum core coverage, measured on the same composite as the match.
@@ -505,8 +504,8 @@ pub const CORE_FILL_PCT: u32 = 40;
 pub struct SkinDoc {
     /// One pixel grid per [`SKIN_LAYERS`] entry, row-major, sized by [`SKIN_SIZES`].
     pub layers: [Vec<u8>; 4],
-    /// RGBA of pixel value [`CUSTOM_COLOUR`].
-    pub custom: [u8; 4],
+    /// The seven opaque RGB inks used by the room and the share codec.
+    pub custom: content::CustomPalette,
     pub epitaph: String,
 }
 
@@ -515,42 +514,32 @@ impl SkinDoc {
     pub fn preset(i: u8) -> SkinDoc {
         SkinDoc {
             layers: outfits::layers(i),
-            custom: [0, 0, 0, 255],
+            custom: [[0; 3]; content::CUSTOM_SLOTS],
             epitaph: String::new(),
         }
     }
 
-    /// A fully transparent custom swatch is a hole in the artwork. The room
-    /// format uses opaque RGB for all other painted pixels.
     pub fn opaque(&self, index: u8) -> bool {
-        (1..=PALETTE_LEN).contains(&index) || (index == CUSTOM_COLOUR && self.custom[3] != 0)
+        (1..=content::MAX_PIXEL_INDEX).contains(&index)
     }
 
-    fn layers_ok(&self) -> bool {
-        self.layers.iter().zip(SKIN_SIZES).all(|(layer, (w, h))| {
-            layer.len() == usize::from(w) * usize::from(h)
-                && layer.iter().all(|&p| p <= CUSTOM_COLOUR)
-        })
+    pub fn used_inks(&self) -> [bool; content::CUSTOM_SLOTS] {
+        let mut used = [false; content::CUSTOM_SLOTS];
+        for &p in self.layers.iter().flatten() {
+            if let Some(slot) = p
+                .checked_sub(CUSTOM_COLOUR)
+                .and_then(|i| used.get_mut(usize::from(i)))
+            {
+                *slot = true;
+            }
+        }
+        used
     }
 
     fn artwork(&self) -> Option<content::Skin> {
-        if !self.layers_ok() {
-            return None;
-        }
-        let [r, g, b, a] = self.custom;
-        let mut layers = self.layers.clone();
-        if a == 0 {
-            for index in layers.iter_mut().flatten() {
-                if *index == CUSTOM_COLOUR {
-                    *index = 0;
-                }
-            }
-        }
-        let mut custom = [[0; 3]; content::skin::CUSTOM_SLOTS];
-        custom[0] = [r, g, b];
         content::Skin::from_layers(
-            layers,
-            custom,
+            self.layers.clone(),
+            self.custom,
             content::skin::sanitize_epitaph(&self.epitaph),
         )
         .ok()
@@ -608,12 +597,67 @@ impl SkinDoc {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        proto::encode(self)
+        self.artwork()
+            .and_then(|s| s.to_canonical().ok())
+            .unwrap_or_default()
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> Option<SkinDoc> {
-        let s: SkinDoc = proto::decode(bytes).ok()?;
-        (s.layers_ok() && s.epitaph.chars().count() <= EPITAPH_MAX).then_some(s)
+    fn from_artwork(art: content::Skin) -> Self {
+        Self {
+            layers: [art.hat, art.robe, art.focus, art.tombstone],
+            custom: art.custom,
+            epitaph: art.epitaph,
+        }
+    }
+
+    /// Legacy documents started with the length of the 160-pixel hat, never
+    /// the current format byte. Only the old format has a single RGBA swatch.
+    fn from_legacy(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > content::skin::SKIN_BLOB_MAX {
+            return None;
+        }
+        let (mut layers, [r, g, b, a], epitaph): ([Vec<u8>; 4], [u8; 4], String) =
+            proto::decode(bytes).ok()?;
+        if epitaph.chars().count() > EPITAPH_MAX
+            || layers.iter().flatten().any(|&i| i > CUSTOM_COLOUR)
+        {
+            return None;
+        }
+        if a == 0 {
+            for i in layers.iter_mut().flatten() {
+                if *i == CUSTOM_COLOUR {
+                    *i = 0;
+                }
+            }
+        }
+        let mut custom = [[0; 3]; content::CUSTOM_SLOTS];
+        if a > 0 {
+            custom[0] = [r, g, b];
+        }
+        content::Skin::from_layers(layers, custom, content::skin::sanitize_epitaph(&epitaph))
+            .ok()
+            .map(Self::from_artwork)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.first().copied() == Some(content::skin::SKIN_FORMAT) {
+            content::Skin::from_canonical(bytes)
+                .ok()
+                .map(Self::from_artwork)
+        } else {
+            Self::from_legacy(bytes)
+        }
+    }
+
+    pub fn from_code(text: &str) -> Option<Self> {
+        if text.len() > content::skin::SKIN_CODE_MAX {
+            return None;
+        }
+        if let Ok(skin) = content::Skin::from_share_code(text) {
+            return Some(Self::from_artwork(skin));
+        }
+        let legacy = parse_share_code("bss1", text)?;
+        Self::from_legacy(&legacy)
     }
 
     /// Use the match codec's row-major, most-significant-bit-first convention.
@@ -1192,7 +1236,7 @@ pub const BOOK_CODE: &str = "rbb2";
 pub const OLD_BOOK_CODE: &str = "bsb1";
 pub const BOOK_FORMAT_VERSION: u8 = 2;
 pub const LEVEL_CODE: &str = "bsl1";
-pub const SKIN_CODE: &str = "bss1";
+pub const SKIN_CODE: &str = content::skin::SKIN_CODE_PREFIX;
 
 /// Reason a spellbook share code failed to parse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1440,7 +1484,7 @@ mod tests {
             d.is_valid(),
             "39 central pixels suffice even with a bare fringe"
         );
-        d.layers[2][3] = CUSTOM_COLOUR + 1;
+        d.layers[2][3] = content::MAX_PIXEL_INDEX + 1;
         assert!(d.match_skin().is_none());
     }
 
@@ -1473,11 +1517,14 @@ mod tests {
     fn wardrobe_custom_holes_show_the_robe_and_masks_use_wire_order() {
         let mut d = layered_skin();
         d.layers[0].fill(CUSTOM_COLOUR);
-        d.custom = [11, 42, 123, 0];
         d.layers[3].fill(0);
         d.layers[3][0] = 1;
         d.layers[3][7] = CUSTOM_COLOUR;
         d.layers[3][167] = 1;
+        let old = |a: u8| proto::encode(&(&d.layers, [11u8, 42, 123, a], &d.epitaph));
+        let old_opaque = old(1);
+        let erased = old(0);
+        let d = SkinDoc::from_bytes(&erased).unwrap();
         assert_eq!(d.core_pixels(), 80);
         let skin = d.match_skin().unwrap();
         assert_eq!(skin.hat, vec![0; 160]);
@@ -1486,7 +1533,8 @@ mod tests {
         assert_eq!(d.tombstone_mask().0[20], 0x01);
         let sample = |d: &SkinDoc| px(&d.preview_frame(PreviewFrame::Idle0, false), 12, 16);
         assert_eq!(sample(&d), 2);
-        d.custom[3] = 1;
+        let d = SkinDoc::from_code(&share_code("bss1", &old_opaque)).unwrap();
+        assert_eq!(d.custom[0], [11, 42, 123]);
         assert_eq!(sample(&d), CUSTOM_COLOUR);
         assert_eq!(d.core_pixels(), 96);
         assert_eq!(d.tombstone_mask().0[0], 0x81);

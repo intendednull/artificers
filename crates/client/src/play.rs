@@ -71,12 +71,60 @@ impl SavedSkin {
 #[derive(Clone, Debug, Default)]
 pub struct ClientStorage {
     memory: MemStorage,
+    workshop: Option<crate::profile_store::Workshop>,
     pub(crate) skin: SavedSkin,
 }
 
+impl ClientStorage {
+    pub(crate) fn local() -> Self {
+        let mut store = Self {
+            workshop: Some(crate::profile_store::Workshop::start()),
+            ..Self::default()
+        };
+        store.restore_library();
+        store
+    }
+
+    pub(crate) fn profile_seed(&self) -> u32 {
+        self.workshop.as_ref().map_or(1234, |w| w.guest_seed())
+    }
+
+    fn restore_library(&mut self) {
+        if let Some(doc) = &mut self.workshop {
+            doc.populate(&mut self.memory);
+            if let Ok(mut skin) = self.skin.0.lock() {
+                *skin = self
+                    .memory
+                    .load(ui::model::keys::SKIN)
+                    .as_deref()
+                    .and_then(saved_skin);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn poll_profile(&mut self) -> Option<UiAction> {
+        self.workshop.as_mut()?.poll().map(UiAction::Profile)
+    }
+}
+
 impl Storage for ClientStorage {
+    fn profile(&mut self, op: ui::ProfileOp) -> Vec<UiAction> {
+        let Some(doc) = &mut self.workshop else {
+            return self.memory.profile(op);
+        };
+        let updates = doc.operate(op);
+        if updates.contains(&ui::ProfileEvent::Reload) {
+            self.restore_library();
+        }
+        updates.into_iter().map(UiAction::Profile).collect()
+    }
+
     fn save(&mut self, key: &str, bytes: &[u8]) {
         self.memory.save(key, bytes);
+        if let Some(doc) = &mut self.workshop {
+            doc.record(&mut self.memory, key, bytes);
+        }
         if key == ui::model::keys::SKIN
             && let Ok(mut skin) = self.skin.0.lock()
         {
@@ -103,13 +151,32 @@ fn saved_skin(bytes: &[u8]) -> Option<content::Skin> {
     ui::docs::SkinDoc::from_bytes(bytes)?.match_skin()
 }
 
+/// Automatic sharing only carries pigments that occur somewhere in the
+/// drawing. A discarded colour and the local epitaph stay on this device.
+fn shared_artwork(mut skin: content::Skin) -> content::Skin {
+    skin.epitaph.clear();
+    let mut used = [false; content::CUSTOM_SLOTS];
+    for &index in skin.layers().into_iter().flatten() {
+        if let Some(i) = index.checked_sub(content::CUSTOM_SLOT_START)
+            && let Some(present) = used.get_mut(usize::from(i))
+        {
+            *present = true;
+        }
+    }
+    for (paint, keep) in skin.custom.iter_mut().zip(used) {
+        if !keep {
+            *paint = [0; 3];
+        }
+    }
+    skin
+}
+
 pub(crate) fn decode_skin(bytes: &[u8]) -> Option<content::Skin> {
-    let mut skin = content::Skin::from_canonical(bytes).ok()?;
+    let skin = content::Skin::from_canonical(bytes).ok()?;
     skin.validate().ok()?;
     // The match renderer consumes art only. Leave the canonical blob untouched
     // so references held by the room and replay still match their content hash.
-    skin.epitaph.clear();
-    Some(skin)
+    Some(shared_artwork(skin))
 }
 
 /// Real (local rooms + real sim) or the D1 stubs (scripted suites).
@@ -1578,11 +1645,7 @@ impl Net {
     ) {
         // Upload before announcing the canonical hash and matching mask.
         let hash = skin
-            .and_then(|mut artwork| {
-                // The full document stays local for Wardrobe and explicit exports.
-                artwork.epitaph.clear();
-                artwork.to_canonical().ok()
-            })
+            .and_then(|artwork| shared_artwork(artwork).to_canonical().ok())
             .and_then(|bytes| self.session.upload_blob(bytes).ok());
         self.op(&LobbyOp::SetSkin {
             seat,
@@ -4527,12 +4590,36 @@ mod tests {
     }
 
     #[test]
+    fn painted_skin_roundtrip_only_shares_pigments_still_in_use() {
+        let mut doc = ui::docs::SkinDoc::preset(1);
+        let mut inks = [[0u8; 3]; 7];
+        for (i, slot) in inks.iter_mut().enumerate() {
+            *slot = [32, i as u8 + 1, 99];
+        }
+        doc.custom = inks;
+        doc.epitaph = "Local".into();
+        for i in [0, 2, 3, 4, 5, 6] {
+            doc.layers[i % 4][i] = 25 + i as u8;
+        }
+        let stored = doc.to_bytes();
+        let local = saved_skin(&stored).unwrap();
+        let public = shared_artwork(local.clone());
+        assert_eq!(local.custom, inks);
+        assert_eq!(public.custom[1], [0; 3]);
+        assert_eq!(public.custom[0], inks[0]);
+        assert_eq!(&public.custom[2..], &inks[2..]);
+        assert!(public.epitaph.is_empty());
+        assert_eq!(decode_skin(&stored).unwrap(), public);
+        assert_eq!(local.epitaph, "Local");
+    }
+
+    #[test]
     fn painted_skin_rejects_transparent_custom_core() {
         let mut doc = ui::docs::SkinDoc::preset(0);
         doc.layers[0].fill(0);
         doc.layers[1].fill(ui::docs::CUSTOM_COLOUR);
-        doc.custom[3] = 0;
-        assert!(saved_skin(&doc.to_bytes()).is_none());
+        let old = proto::encode(&(&doc.layers, [0u8; 4], &doc.epitaph));
+        assert!(saved_skin(&old).is_none());
         assert!(decode_skin(&content::Skin::blank().to_canonical().unwrap()).is_none());
     }
 
