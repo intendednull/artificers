@@ -379,7 +379,9 @@ async function press(combo) {
     mods |= m === 'Ctrl' ? 2 : 8;
     await keyEvent('rawKeyDown', mc);
   }
+  if (parts.length) await synced();
   await keyEvent('keyDown', code);
+  if (parts.length) await synced();
   await keyEvent('keyUp', code);
   for (const m of parts.reverse()) {
     await keyEvent('keyUp', m === 'Ctrl' ? 'ControlLeft' : 'ShiftLeft');
