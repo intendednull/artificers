@@ -3,6 +3,9 @@
 
 use sim::{Spellbook, Tables, validate_spellbook};
 
+use crate::items::{
+    SPELLBOOK_FORMAT_ITEMS, SpellbookDoc, encode_spellbook_doc, validate_item_looks,
+};
 use crate::level::LevelData;
 use crate::share::{BOOK_NAME_MAX, SPELLBOOK_FORMAT, from_postcard_exact, to_postcard};
 use crate::skin::Skin;
@@ -10,8 +13,8 @@ use crate::skin::Skin;
 use super::{
     DISPLAY_NAME_MAX, FIELD_ACTIVE_TITLE, FIELD_DEFAULT_SPELLBOOK, FIELD_DISPLAY_NAME,
     FIELD_EQUIPPED_SKIN, FIELD_SYNCED_SETTINGS, FUTURE_CLOCK_SKEW_MS, FieldEntry, ITEM_NAME_MAX,
-    ItemKind, MAX_FIELD_BYTES, MAX_SPELLBOOK_BYTES, PROVENANCE_NAME_MAX, ProfileBody, Provenance,
-    SyncedSettings,
+    Item, ItemKind, MAX_FIELD_BYTES, MAX_SPELLBOOK_BYTES, PROVENANCE_NAME_MAX, ProfileBody,
+    Provenance, SyncedSettings,
 };
 
 /// Whether a skipped entry in [`ImportReport`] was a creation item or a profile field.
@@ -59,6 +62,10 @@ pub struct ImportReport {
     /// Ids of live items whose invalid `provenance` was cleared to `None` while keeping the item
     /// (§2.2).
     pub cleared_provenance: Vec<[u8; 16]>,
+    /// Ids of live Format 3 spellbook items whose invalid `looks` were dropped while keeping the
+    /// book; the item's bytes were rewritten to the canonical Format 2 form (§1, `items-spec.md`
+    /// §2: bad art must not cost the player the build).
+    pub cleared_looks: Vec<[u8; 16]>,
     /// Ids of live items kept despite failing content rules due to a `content_hash` stamp mismatch
     /// (§2.5).
     pub needs_attention: Vec<[u8; 16]>,
@@ -115,7 +122,12 @@ pub fn spellbook_item_bytes(book: &Spellbook) -> Vec<u8> {
     out
 }
 
-/// Validates one live item's canonical payload bytes against `tables` (§3 step 5).
+/// Validates one live item's payload bytes against `tables` (§3 step 5).
+///
+/// A spellbook item may be Format 2 or Format 3 (§1). The verdict judges the book: a Format 3
+/// item whose `looks` fail validation, or are absent or default, still gets the book's verdict,
+/// because [`decode`](super::decode) keeps such a book and rewrites its bytes to canonical
+/// Format 2 (listing dropped looks in [`ImportReport::cleared_looks`]).
 ///
 /// Pure and panic-free on arbitrary untrusted byte slices.
 pub fn validate_item_content(kind: ItemKind, bytes: &[u8], tables: &Tables) -> ItemContentVerdict {
@@ -123,32 +135,90 @@ pub fn validate_item_content(kind: ItemKind, bytes: &[u8], tables: &Tables) -> I
         return ItemContentVerdict::Malformed;
     }
     match kind {
-        ItemKind::Spellbook => validate_spellbook_bytes(bytes, tables),
+        ItemKind::Spellbook => check_spellbook_bytes(bytes, tables).verdict,
         ItemKind::Skin => validate_skin_bytes(bytes),
         ItemKind::Map => validate_map_bytes(bytes, tables),
     }
 }
 
-fn validate_spellbook_bytes(bytes: &[u8], tables: &Tables) -> ItemContentVerdict {
-    if bytes.len() > MAX_SPELLBOOK_BYTES {
-        return ItemContentVerdict::Malformed;
+/// Result of checking one spellbook item's bytes.
+struct SpellbookCheck {
+    verdict: ItemContentVerdict,
+    /// Canonical Format 2 bytes that replace a Format 3 item's bytes when it is kept: set when
+    /// its `looks` failed validation (dropped) or were absent or default (normalised, so the §4
+    /// duplicate rule still matches a Format 2 copy of the same book).
+    rewrite: Option<Vec<u8>>,
+    /// `true` when `rewrite` drops `looks` that failed validation.
+    looks_cleared: bool,
+}
+
+impl SpellbookCheck {
+    const fn verdict(verdict: ItemContentVerdict) -> Self {
+        Self {
+            verdict,
+            rewrite: None,
+            looks_cleared: false,
+        }
     }
-    let Some((&format, body)) = bytes.split_first() else {
-        return ItemContentVerdict::Malformed;
-    };
-    if format != SPELLBOOK_FORMAT {
-        return ItemContentVerdict::Malformed;
-    }
-    let Some(book) = from_postcard_exact::<Spellbook>(body) else {
-        return ItemContentVerdict::Malformed;
-    };
-    let name_len = book.name.chars().count();
-    if !(1..=BOOK_NAME_MAX).contains(&name_len) || book.name.chars().any(char::is_control) {
-        return ItemContentVerdict::Malformed;
-    }
-    match validate_spellbook(tables, &book) {
+}
+
+fn book_verdict(book: &Spellbook, tables: &Tables) -> ItemContentVerdict {
+    match validate_spellbook(tables, book) {
         Ok(_) => ItemContentVerdict::Valid,
         Err(_) => ItemContentVerdict::InvalidRules,
+    }
+}
+
+fn book_name_valid(book: &Spellbook) -> bool {
+    let name_len = book.name.chars().count();
+    (1..=BOOK_NAME_MAX).contains(&name_len) && !book.name.chars().any(char::is_control)
+}
+
+fn check_spellbook_bytes(bytes: &[u8], tables: &Tables) -> SpellbookCheck {
+    if bytes.len() > MAX_SPELLBOOK_BYTES {
+        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+    }
+    let Some((&format, body)) = bytes.split_first() else {
+        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+    };
+    if format == SPELLBOOK_FORMAT {
+        // Format 2: `[2] ++ postcard(Spellbook)`, unchanged.
+        let Some(book) = from_postcard_exact::<Spellbook>(body) else {
+            return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+        };
+        if !book_name_valid(&book) {
+            return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+        }
+        return SpellbookCheck::verdict(book_verdict(&book, tables));
+    }
+    if format != SPELLBOOK_FORMAT_ITEMS {
+        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+    }
+    // Format 3: `[3] ++ postcard(SpellbookDoc)` (`items-spec.md` §2). The whole document must
+    // decode with no trailing bytes; a structurally broken `looks` makes the item malformed.
+    let Some(doc) = from_postcard_exact::<SpellbookDoc>(body) else {
+        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+    };
+    if !book_name_valid(&doc.book) {
+        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+    }
+    let verdict = book_verdict(&doc.book, tables);
+    let (needs_rewrite, looks_cleared) = match doc.looks.as_ref() {
+        None => (true, false),
+        Some(looks) if validate_item_looks(looks).is_err() => (true, true),
+        Some(looks) => (looks.is_default(), false),
+    };
+    if !needs_rewrite {
+        return SpellbookCheck::verdict(verdict);
+    }
+    // The book alone always fits the cap its document fitted; refuse rather than panic if not.
+    match encode_spellbook_doc(&SpellbookDoc::unpainted(doc.book)) {
+        Ok(canonical) => SpellbookCheck {
+            verdict,
+            rewrite: Some(canonical),
+            looks_cleared,
+        },
+        Err(_) => SpellbookCheck::verdict(ItemContentVerdict::Malformed),
     }
 }
 
@@ -309,8 +379,20 @@ pub(crate) fn validate_body_entries(
         }
 
         // Content validation (step 5).
-        match validate_item_content(item.kind, &item.bytes, tables) {
+        let check = match item.kind {
+            ItemKind::Spellbook => check_spellbook_bytes(&item.bytes, tables),
+            ItemKind::Skin | ItemKind::Map => {
+                SpellbookCheck::verdict(validate_item_content(item.kind, &item.bytes, tables))
+            }
+        };
+        let SpellbookCheck {
+            verdict,
+            rewrite,
+            looks_cleared,
+        } = check;
+        match verdict {
             ItemContentVerdict::Valid => {
+                apply_rewrite(&mut item, rewrite, looks_cleared, &mut report);
                 report.kept += 1;
                 kept_items.push(item);
             }
@@ -325,6 +407,7 @@ pub(crate) fn validate_body_entries(
                 // §2.5 & §3: keep stored profile items on a content_hash stamp mismatch and flag
                 // them "needs attention". Bundles (§10.1) never keep invalid items.
                 if !is_bundle && item.stamp.content_hash != tables.content_hash {
+                    apply_rewrite(&mut item, rewrite, looks_cleared, &mut report);
                     report.needs_attention.push(item.id);
                     report.kept += 1;
                     kept_items.push(item);
@@ -341,6 +424,22 @@ pub(crate) fn validate_body_entries(
     body.items = kept_items;
 
     report
+}
+
+/// Stores a kept Format 3 book with bad, absent or default `looks` as canonical Format 2 (§1,
+/// `items-spec.md` §2), so every copy of the item converges on the same bytes across a sync.
+fn apply_rewrite(
+    item: &mut Item,
+    rewrite: Option<Vec<u8>>,
+    looks_cleared: bool,
+    report: &mut ImportReport,
+) {
+    if let Some(canonical) = rewrite {
+        item.bytes = canonical;
+        if looks_cleared {
+            report.cleared_looks.push(item.id);
+        }
+    }
 }
 
 fn sanitize_for_report(name: &str) -> String {

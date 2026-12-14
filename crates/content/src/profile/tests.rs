@@ -5,14 +5,16 @@ use std::collections::BTreeSet;
 
 use sim::{MatId, SpellRef, Spellbook, Tables};
 
+use crate::items::{ItemLooks, SPELLBOOK_FORMAT_ITEMS, SpellbookDoc, validate_item_looks};
 use crate::level::{
     LEVEL_FORMAT, LevelData, LevelMeta, LevelTheme, SuddenDeathDefault, WindProfile,
 };
-use crate::share::{deflate, to_postcard};
+use crate::share::{SPELLBOOK_FORMAT, deflate, to_postcard};
 use crate::skin::{CUSTOM_SLOTS, Skin};
 use crate::{builtin, compile, load, spellbooks};
 
 use super::codec::encode_inline_share;
+use super::validate::ItemContentVerdict;
 use super::xxh3::xxh3_64;
 use super::*;
 
@@ -2200,4 +2202,599 @@ fn builtin_starter_spellbooks_round_trip_in_profile() {
     assert_eq!(got.len(), books.len());
     assert_eq!(rep.kept, books.len());
     assert!(rep.skipped.is_empty());
+}
+
+// ----------------------------------------------------- spellbook Format 3 items (§1, items §2)
+
+/// Valid non-default looks: two painted slots (one using a custom colour) and a swapped template.
+fn painted_looks() -> ItemLooks {
+    let mut looks = ItemLooks::default_templates();
+    looks.custom[0] = [200, 40, 10];
+    looks.items[0].pixels = Some(vec![1u8; 256]);
+    let mut custom_paint = vec![0u8; 256];
+    custom_paint[..32].fill(25);
+    looks.items[1].pixels = Some(custom_paint);
+    looks.items[6].kind = 7;
+    assert!(validate_item_looks(&looks).is_ok());
+    assert!(!looks.is_default());
+    looks
+}
+
+/// Raw `[3] ++ postcard(SpellbookDoc)` bytes, bypassing the encoder's looks validation and its
+/// lowest-format rule, as a forged or newer-build file could carry.
+fn raw_format3(doc: &SpellbookDoc) -> Vec<u8> {
+    let mut out = vec![SPELLBOOK_FORMAT_ITEMS];
+    out.extend_from_slice(&to_postcard(doc));
+    out
+}
+
+fn decode_raw_profile(
+    tables: &Tables,
+    stamp: ContentStamp,
+    items: Vec<Item>,
+    now: u64,
+) -> (Profile, ImportReport) {
+    let raw = Profile {
+        profile_id: [5; 16],
+        stamp,
+        written_ms: now,
+        items,
+        ..Profile::default()
+    };
+    let bytes = raw_container(PROFILE_FORMAT, FLAG_PROFILE, &to_postcard(&raw));
+    let (Decoded::Profile(got), report) = decode(&bytes, tables, now).unwrap() else {
+        panic!("expected Profile");
+    };
+    (got, report)
+}
+
+fn book_item(id: u128, name: &str, stamp: ContentStamp, now: u64, bytes: Vec<u8>) -> Item {
+    make_item(id, ItemKind::Spellbook, name, None, now, stamp, None, bytes)
+}
+
+#[test]
+fn format3_painted_book_is_kept_byte_for_byte_with_its_looks() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+
+    let doc = SpellbookDoc::with_looks(valid_spellbook(&tables, "Painted Book"), painted_looks());
+    let bytes = doc.to_bytes().unwrap();
+    assert_eq!(bytes[0], SPELLBOOK_FORMAT_ITEMS);
+    assert_eq!(
+        validate_item_content(ItemKind::Spellbook, &bytes, &tables),
+        ItemContentVerdict::Valid
+    );
+
+    let (got, report) = decode_raw_profile(
+        &tables,
+        stamp,
+        vec![book_item(1, "Painted", stamp, now, bytes.clone())],
+        now,
+    );
+    assert_eq!(report.kept, 1);
+    assert!(report.skipped.is_empty());
+    assert!(report.cleared_looks.is_empty());
+    assert_eq!(got.items[0].bytes, bytes);
+    assert_eq!(
+        SpellbookDoc::from_bytes(&got.items[0].bytes, &tables).unwrap(),
+        doc
+    );
+
+    // Stored profile round trip keeps the Format 3 bytes.
+    let (Decoded::Profile(again), again_report) =
+        decode(&encode(&got, now).unwrap(), &tables, now).unwrap()
+    else {
+        panic!("expected Profile");
+    };
+    assert_eq!(again.items, got.items);
+    assert!(again_report.cleared_looks.is_empty());
+}
+
+#[test]
+fn format3_invalid_looks_are_cleared_and_the_book_kept_as_format2() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let book = valid_spellbook(&tables, "Bad Art Book");
+    let format2 = spellbook_item_bytes(&book);
+
+    let mut unknown_kind = painted_looks();
+    unknown_kind.items[2].kind = 12; // a template kind from a newer build
+    let mut big_index = painted_looks();
+    big_index.items[0].pixels.as_mut().unwrap()[0] = 32; // pixel index > 31
+    let mut too_few_opaque = painted_looks();
+    let mut sparse = vec![0u8; 256];
+    sparse[..15].fill(1);
+    too_few_opaque.items[3].pixels = Some(sparse);
+    let mut wrong_len = painted_looks();
+    wrong_len.items[4].pixels = Some(vec![1u8; 255]);
+
+    let bad = [unknown_kind, big_index, too_few_opaque, wrong_len];
+    let mut items = Vec::new();
+    for (i, looks) in bad.iter().enumerate() {
+        assert!(validate_item_looks(looks).is_err());
+        let raw = raw_format3(&SpellbookDoc::with_looks(book.clone(), looks.clone()));
+        // The verdict judges the book; the looks are dropped on decode.
+        assert_eq!(
+            validate_item_content(ItemKind::Spellbook, &raw, &tables),
+            ItemContentVerdict::Valid
+        );
+        // Same result as the items codec's lenient import.
+        let lenient = crate::decode_spellbook_doc_lenient(&raw, &tables).unwrap();
+        assert!(lenient.dropped_looks.is_some());
+        assert_eq!(lenient.doc.to_bytes().unwrap(), format2);
+        items.push(book_item(
+            i as u128 + 1,
+            &format!("Bad Art {i}"),
+            stamp,
+            now,
+            raw,
+        ));
+    }
+
+    let (got, report) = decode_raw_profile(&tables, stamp, items, now);
+    assert_eq!(report.kept, 4);
+    assert!(report.skipped.is_empty());
+    assert!(report.needs_attention.is_empty());
+    assert_eq!(
+        report.cleared_looks,
+        vec![make_id(1), make_id(2), make_id(3), make_id(4)]
+    );
+    for item in &got.items {
+        assert_eq!(item.bytes, format2);
+        assert_eq!(
+            SpellbookDoc::from_bytes(&item.bytes, &tables).unwrap(),
+            SpellbookDoc::unpainted(book.clone())
+        );
+    }
+
+    // The repair is stable: re-encoding and decoding changes nothing and reports nothing.
+    let (Decoded::Profile(again), again_report) =
+        decode(&encode(&got, now).unwrap(), &tables, now).unwrap()
+    else {
+        panic!("expected Profile");
+    };
+    assert_eq!(again.items, got.items);
+    assert!(again_report.cleared_looks.is_empty());
+}
+
+#[test]
+fn format3_rules_invalid_book_gets_the_format2_verdict() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let stale_stamp = ContentStamp {
+        sim_version: stamp.sim_version,
+        content_hash: stamp.content_hash ^ 0xFFFF,
+    };
+    let now = 1_800_000_000_000u64;
+
+    let mut bad_book = valid_spellbook(&tables, "Broken Book");
+    bad_book.spells[0] = SpellRef(Vec::new());
+    let f2 = spellbook_item_bytes(&bad_book);
+    let f3_painted = SpellbookDoc::with_looks(bad_book.clone(), painted_looks())
+        .to_bytes()
+        .unwrap();
+    let mut bad_looks = painted_looks();
+    bad_looks.items[0].kind = 200;
+    let f3_bad_looks = raw_format3(&SpellbookDoc::with_looks(bad_book.clone(), bad_looks));
+    for bytes in [&f2, &f3_painted, &f3_bad_looks] {
+        assert_eq!(
+            validate_item_content(ItemKind::Spellbook, bytes, &tables),
+            ItemContentVerdict::InvalidRules
+        );
+    }
+    let items = |s: ContentStamp| {
+        vec![
+            book_item(1, "F2 Broken", s, now, f2.clone()),
+            book_item(2, "F3 Broken", s, now, f3_painted.clone()),
+            book_item(3, "F3 Broken Art", s, now, f3_bad_looks.clone()),
+        ]
+    };
+
+    // Matching stamp: all three skipped as InvalidContent; nothing reported as cleared.
+    let (got, report) = decode_raw_profile(&tables, stamp, items(stamp), now);
+    assert!(got.items.is_empty());
+    assert_eq!(report.kept, 0);
+    assert!(report.cleared_looks.is_empty());
+    assert_eq!(report.skipped.len(), 3);
+    assert!(
+        report
+            .skipped
+            .iter()
+            .all(|s| s.reason == SkipReason::InvalidContent)
+    );
+
+    // Stale stamp (§2.5): all three kept and flagged; bad art is still dropped.
+    let (got, report) = decode_raw_profile(&tables, stamp, items(stale_stamp), now);
+    assert_eq!(report.kept, 3);
+    assert_eq!(
+        report.needs_attention,
+        vec![make_id(1), make_id(2), make_id(3)]
+    );
+    assert_eq!(report.cleared_looks, vec![make_id(3)]);
+    assert_eq!(got.items[0].bytes, f2);
+    assert_eq!(got.items[1].bytes, f3_painted);
+    assert_eq!(got.items[2].bytes, f2);
+
+    // A stranger's broken Format 3 book in a bundle is never kept (§10.1).
+    let raw_bundle = Profile {
+        profile_id: [0; 16],
+        stamp,
+        written_ms: now,
+        items: vec![book_item(
+            0,
+            "Stranger Broken",
+            stale_stamp,
+            now,
+            f3_painted.clone(),
+        )],
+        ..Profile::default()
+    };
+    let bundle_bytes = raw_container(PROFILE_FORMAT, FLAG_BUNDLE, &to_postcard(&raw_bundle));
+    let (Decoded::Bundle(b_items), b_report) = decode(&bundle_bytes, &tables, now).unwrap() else {
+        panic!("expected Bundle");
+    };
+    assert!(b_items.is_empty());
+    assert_eq!(b_report.skipped[0].reason, SkipReason::InvalidContent);
+}
+
+#[test]
+fn malformed_format3_items_are_skipped_like_format2() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let book = valid_spellbook(&tables, "Mangled Book");
+    let good = SpellbookDoc::with_looks(book.clone(), painted_looks())
+        .to_bytes()
+        .unwrap();
+
+    // Every truncation is malformed.
+    for cut in 0..good.len() {
+        assert_eq!(
+            validate_item_content(ItemKind::Spellbook, &good[..cut], &tables),
+            ItemContentVerdict::Malformed,
+            "truncated at {cut}"
+        );
+    }
+    let mut trailing = good.clone();
+    trailing.push(0);
+    let mut wrong_tag = good.clone();
+    wrong_tag[0] = 4;
+    // Format 2 body under a Format 3 tag, and Format 3 body under a Format 2 tag.
+    let mut f2_as_f3 = spellbook_item_bytes(&book);
+    f2_as_f3[0] = SPELLBOOK_FORMAT_ITEMS;
+    let mut f3_as_f2 = good.clone();
+    f3_as_f2[0] = SPELLBOOK_FORMAT;
+    // A `looks` that does not decode structurally (Option tag 2) makes the whole item malformed.
+    let mut broken_looks = f2_as_f3.clone();
+    broken_looks.push(2);
+    let mut bad_name = book.clone();
+    bad_name.name = "Bad\u{7}Name".into();
+    let bad_name_f3 = raw_format3(&SpellbookDoc::with_looks(bad_name, painted_looks()));
+
+    let cases = [
+        good[..good.len() - 1].to_vec(),
+        trailing,
+        wrong_tag,
+        f2_as_f3,
+        f3_as_f2,
+        broken_looks,
+        bad_name_f3,
+    ];
+    let mut items = Vec::new();
+    for (i, bytes) in cases.iter().enumerate() {
+        assert_eq!(
+            validate_item_content(ItemKind::Spellbook, bytes, &tables),
+            ItemContentVerdict::Malformed,
+            "case {i}"
+        );
+        items.push(book_item(
+            i as u128 + 1,
+            &format!("Mangled {i}"),
+            stamp,
+            now,
+            bytes.clone(),
+        ));
+    }
+    let (got, report) = decode_raw_profile(&tables, stamp, items, now);
+    assert!(got.items.is_empty());
+    assert_eq!(report.kept, 0);
+    assert!(report.cleared_looks.is_empty());
+    assert_eq!(report.skipped.len(), cases.len());
+    assert!(
+        report
+            .skipped
+            .iter()
+            .all(|s| s.reason == SkipReason::MalformedBytes)
+    );
+}
+
+#[test]
+fn unpainted_spellbook_doc_stays_format2_byte_for_byte() {
+    let set = load(&builtin::files()).unwrap();
+    let tables = compile(&set).unwrap();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+
+    let mut items = Vec::new();
+    for (i, book) in spellbooks(&set, &tables).unwrap().iter().enumerate() {
+        let today = spellbook_item_bytes(book);
+        assert_eq!(today[0], SPELLBOOK_FORMAT);
+        assert_eq!(
+            SpellbookDoc::unpainted(book.clone()).to_bytes().unwrap(),
+            today
+        );
+        assert_eq!(
+            SpellbookDoc::with_looks(book.clone(), ItemLooks::default_templates())
+                .to_bytes()
+                .unwrap(),
+            today
+        );
+        items.push(book_item(i as u128 + 1, &book.name, stamp, now, today));
+    }
+    let (got, report) = decode_raw_profile(&tables, stamp, items.clone(), now);
+    assert_eq!(got.items, items);
+    assert!(report.skipped.is_empty());
+    assert!(report.cleared_looks.is_empty());
+}
+
+#[test]
+fn format3_with_absent_or_default_looks_normalises_to_format2_and_deduplicates() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let book = valid_spellbook(&tables, "Same Book");
+    let f2 = spellbook_item_bytes(&book);
+    let f3_none = raw_format3(&SpellbookDoc::unpainted(book.clone()));
+    let f3_default = raw_format3(&SpellbookDoc::with_looks(
+        book.clone(),
+        ItemLooks::default_templates(),
+    ));
+    assert_ne!(f3_none, f2);
+    assert_ne!(f3_default, f2);
+
+    let (got, report) = decode_raw_profile(
+        &tables,
+        stamp,
+        vec![
+            book_item(1, "Same Book", stamp, now, f2.clone()),
+            book_item(2, "Same Book", stamp, now, f3_none),
+            book_item(3, "Same Book", stamp, now, f3_default.clone()),
+        ],
+        now,
+    );
+    assert_eq!(report.kept, 3);
+    // Normalisation is not an error: nothing is reported as cleared.
+    assert!(report.cleared_looks.is_empty());
+    assert!(got.items.iter().all(|i| i.bytes == f2));
+
+    // §4 duplicate collapse now matches them: the smallest id survives.
+    let mut next = 100u128;
+    let mut new_id = || {
+        next += 1;
+        make_id(next)
+    };
+    let (merged, _) = merge(&got, &got, None, now, &mut new_id);
+    let live: Vec<_> = merged.items.iter().filter(|i| !i.deleted).collect();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].id, make_id(1));
+
+    // A shared Format 3 default-looks copy is a duplicate of the local Format 2 book.
+    let local = Profile {
+        items: vec![book_item(1, "Same Book", stamp, now, f2.clone())],
+        ..Profile::default()
+    };
+    let raw_bundle = Profile {
+        stamp,
+        written_ms: now,
+        items: vec![book_item(0, "Same Book", stamp, now, f3_default)],
+        ..Profile::default()
+    };
+    let bundle_bytes = raw_container(PROFILE_FORMAT, FLAG_BUNDLE, &to_postcard(&raw_bundle));
+    let (Decoded::Bundle(b_items), _) = decode(&bundle_bytes, &tables, now).unwrap() else {
+        panic!("expected Bundle");
+    };
+    let (after, import_report) = import_bundle(&local, &b_items, now, &mut new_id);
+    assert_eq!(after.items, local.items);
+    assert_eq!(import_report.skipped.len(), 1);
+    assert_eq!(import_report.skipped[0].reason, SkipReason::Duplicate);
+}
+
+#[test]
+fn repaired_format3_item_converges_in_merge_and_repeats_as_a_no_op() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let book = valid_spellbook(&tables, "Synced Book");
+    let f2 = spellbook_item_bytes(&book);
+    let mut bad_looks = painted_looks();
+    bad_looks.items[5].kind = 99;
+    let bad_f3 = raw_format3(&SpellbookDoc::with_looks(book, bad_looks));
+
+    let raw_bad = Profile {
+        profile_id: [5; 16],
+        stamp,
+        written_ms: now,
+        items: vec![book_item(1, "Synced", stamp, now - 5_000, bad_f3.clone())],
+        ..Profile::default()
+    };
+    // The last sync agreed on the bad Format 3 bytes.
+    let base = Base::from_profile(&raw_bad);
+
+    // Local was decoded (repaired); the remote copy may still hold the bad bytes or be repaired.
+    let (local, report) = decode_raw_profile(&tables, stamp, raw_bad.items.clone(), now);
+    assert_eq!(report.cleared_looks, vec![make_id(1)]);
+    assert_eq!(local.items[0].bytes, f2);
+    let (remote_repaired, _) = decode_raw_profile(&tables, stamp, raw_bad.items.clone(), now);
+
+    let mut next = 100u128;
+    let mut new_id = || {
+        next += 1;
+        make_id(next)
+    };
+    for remote in [&raw_bad, &remote_repaired] {
+        for (l, r) in [(&local, remote), (remote, &local)] {
+            let (merged, merge_report) = merge(l, r, Some(&base), now, &mut new_id);
+            assert!(merge_report.copies.is_empty());
+            assert_eq!(merged.items.len(), 1);
+            assert_eq!(
+                merged.items[0].bytes, f2,
+                "the repair is a local change and wins"
+            );
+        }
+    }
+
+    // Repeating the merge against the repaired remote with the new base is a no-op.
+    let (merged, _) = merge(&local, &remote_repaired, Some(&base), now, &mut new_id);
+    let new_base = Base::from_profile(&merged);
+    let (again, again_report) = merge(&merged, &remote_repaired, Some(&new_base), now, &mut new_id);
+    assert!(again_report.copies.is_empty());
+    assert_eq!(again.items, merged.items);
+    let (Decoded::Profile(reloaded), reload_report) =
+        decode(&encode(&again, now).unwrap(), &tables, now).unwrap()
+    else {
+        panic!("expected Profile");
+    };
+    assert_eq!(reloaded.items, merged.items);
+    assert!(reload_report.cleared_looks.is_empty());
+}
+
+#[test]
+fn format3_items_obey_the_4_kib_spellbook_cap() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let book = valid_spellbook(&tables, "Padded Book");
+    let f2 = spellbook_item_bytes(&book);
+
+    // Invalid looks padded with an over-long pixel run to an exact byte length (2-byte varint
+    // length prefix throughout, so the length is linear in the run).
+    let padded = |total: usize| {
+        let with_run = |n: usize| {
+            let mut looks = ItemLooks::default_templates();
+            looks.items[0].pixels = Some(vec![1u8; n]);
+            raw_format3(&SpellbookDoc::with_looks(book.clone(), looks))
+        };
+        let base_len = with_run(1000).len();
+        let out = with_run(1000 + total - base_len);
+        assert_eq!(out.len(), total);
+        out
+    };
+    let at_cap = padded(MAX_SPELLBOOK_BYTES);
+    let over_cap = padded(MAX_SPELLBOOK_BYTES + 1);
+    assert_eq!(
+        validate_item_content(ItemKind::Spellbook, &at_cap, &tables),
+        ItemContentVerdict::Valid
+    );
+    assert_eq!(
+        validate_item_content(ItemKind::Spellbook, &over_cap, &tables),
+        ItemContentVerdict::Malformed
+    );
+
+    let (got, report) = decode_raw_profile(
+        &tables,
+        stamp,
+        vec![
+            book_item(1, "At Cap", stamp, now, at_cap),
+            book_item(2, "Over Cap", stamp, now, over_cap.clone()),
+        ],
+        now,
+    );
+    assert_eq!(report.kept, 1);
+    assert_eq!(got.items[0].id, make_id(1));
+    assert_eq!(got.items[0].bytes, f2);
+    assert_eq!(report.cleared_looks, vec![make_id(1)]);
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].reason, SkipReason::TooLarge);
+
+    // The writer refuses an over-cap item too.
+    let over = Profile {
+        items: vec![book_item(2, "Over Cap", stamp, now, over_cap.clone())],
+        ..Profile::default()
+    };
+    assert_eq!(encode(&over, now), Err(EncodeError::OverCap));
+    assert_eq!(
+        encode_bundle(&over.items, stamp, now),
+        Err(EncodeError::OverCap)
+    );
+}
+
+#[test]
+fn format3_items_survive_bundle_inline_share_and_file_import() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let painted =
+        SpellbookDoc::with_looks(valid_spellbook(&tables, "Shared Painted"), painted_looks());
+    let painted_bytes = painted.to_bytes().unwrap();
+    let bad_art_book = valid_spellbook(&tables, "Shared Bad Art");
+    let mut bad_looks = painted_looks();
+    bad_looks.items[1].pixels.as_mut().unwrap()[7] = 77;
+    let bad_art = raw_format3(&SpellbookDoc::with_looks(bad_art_book.clone(), bad_looks));
+
+    let items = vec![
+        book_item(10, "Shared Painted", stamp, now, painted_bytes.clone()),
+        book_item(11, "Shared Bad Art", stamp, now, bad_art),
+    ];
+    let bundle = encode_bundle(&items, stamp, now).unwrap();
+    let (Decoded::Bundle(b_items), b_report) = decode(&bundle, &tables, now).unwrap() else {
+        panic!("expected Bundle");
+    };
+    assert_eq!(b_report.kept, 2);
+    assert_eq!(b_report.cleared_looks, vec![make_id(1)]);
+    assert_eq!(b_items[0].bytes, painted_bytes);
+    assert_eq!(b_items[1].bytes, spellbook_item_bytes(&bad_art_book));
+
+    let fragment = encode_inline_share(&bundle).unwrap();
+    let (inline_items, inline_report) = decode_inline_share(&fragment, &tables, now).unwrap();
+    assert_eq!(inline_items, b_items);
+    assert_eq!(inline_report, b_report);
+
+    let mut next = 100u128;
+    let mut new_id = || {
+        next += 1;
+        make_id(next)
+    };
+    let (after, import_report) = import_bundle(&Profile::default(), &b_items, now, &mut new_id);
+    assert_eq!(import_report.kept, 2);
+    let imported = after
+        .items
+        .iter()
+        .find(|i| i.name == "Shared Painted")
+        .unwrap();
+    assert_eq!(
+        SpellbookDoc::from_bytes(&imported.bytes, &tables).unwrap(),
+        painted
+    );
+
+    // File import of a profile holding the painted book keeps its looks.
+    let file = Profile {
+        profile_id: [7; 16],
+        stamp,
+        written_ms: now,
+        items: vec![book_item(
+            20,
+            "Shared Painted",
+            stamp,
+            now,
+            painted_bytes.clone(),
+        )],
+        ..Profile::default()
+    };
+    let (Decoded::Profile(file_profile), _) =
+        decode(&encode(&file, now).unwrap(), &tables, now).unwrap()
+    else {
+        panic!("expected Profile");
+    };
+    let (merged, _) = merge_with_mode(
+        &Profile::default(),
+        &file_profile,
+        None,
+        MergeMode::FileImport,
+        now,
+        &mut new_id,
+    );
+    assert_eq!(merged.items.len(), 1);
+    assert_eq!(merged.items[0].bytes, painted_bytes);
 }
