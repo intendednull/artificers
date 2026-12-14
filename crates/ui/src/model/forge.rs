@@ -318,7 +318,12 @@ impl UiModel {
         if let Some(trial) = &self.forge.trial {
             return (trial.book(), self.forge.spell);
         }
-        let book = match self.forge.sel {
+        (self.book_on_rail(), self.forge.spell)
+    }
+
+    /// The draft below a temporary comparison, including unsaved edits.
+    fn book_on_rail(&self) -> &Spellbook {
+        match self.forge.sel {
             BookSel::Preset(i) => self.cat.presets.get(usize::from(i)),
             BookSel::Custom(i) => self
                 .forge
@@ -327,8 +332,7 @@ impl UiModel {
                 .unwrap_or(&self.books)
                 .get(usize::from(i)),
         }
-        .unwrap_or(&self.cat.tables.default_spellbook);
-        (book, self.forge.spell)
+        .unwrap_or(&self.cat.tables.default_spellbook)
     }
 
     pub(super) fn active_book(&self) -> Spellbook {
@@ -927,7 +931,12 @@ impl UiModel {
             .map_or(&[][..], |(s, _)| &s.0[..]);
         let undo = f.can_undo_clear();
         let undo_example = undo && f.undo_clear.as_ref().is_some_and(|x| x.combo);
-        v.put(ids::BTN_CRAFT_COMBOS,UiNode::new(Role::Button,"Try combos").tip("Compare two orders of the same runes in the practice cavern. Your book stays untouched until you choose a spell."));
+        v.put(
+            ids::BTN_CRAFT_COMBOS,
+            UiNode::new(Role::Button, "Try combos").tip(
+                "Try the examples or compare orders of your own spell. Back keeps your draft.",
+            ),
+        );
         v.put(
             ids::BTN_CRAFT_CLEAR_SPELL,
             UiNode::new(
@@ -942,7 +951,7 @@ impl UiModel {
             )
             .on(undo || !rail.is_empty())
             .tip(if undo_example {
-                "Restore your spell from before the example."
+                "Restore your spell from before the comparison."
             } else if undo {
                 "Restore the spell you cleared."
             } else {

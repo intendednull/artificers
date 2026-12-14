@@ -300,6 +300,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two orders | Both use the same ingredients and launch settings |
+| `btn.combo.mine` | Button | — | My spell / Examples | Keep A fixed and cycle alternative orders in B. Needs a shot and at least two different runes. |
 | `btn.combo.a`, `btn.combo.b` | Buttons | — | Two recipes with glyphs and waits | Each tap fires that row in a fresh practice cavern |
 | `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit |
 | `card.craft.rune.<id>` | Draggable/Click | — | Tap for automatic placement or drag to an exact position. Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |

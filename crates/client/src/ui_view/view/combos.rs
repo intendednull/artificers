@@ -64,6 +64,7 @@ pub(super) fn render(
                         flex_grow: 1.,
                         ..default()
                     });
+                    draw(header, BTN_COMBO_MINE);
                     draw(header, BTN_PARTY_OPEN);
                     draw(header, BTN_COMBO_USE);
                 });
@@ -96,14 +97,14 @@ pub(super) fn render(
                             .with_children(|top| {
                                 draw(top, BTN_COMBO_PREV);
                                 top.spawn((
-                                    Text::new(pair.title),
+                                    Text::new(pair.title.clone()),
                                     t.body_font_px(if compact { 15. } else { 24. }),
                                     TextColor(t.parchment),
                                 ));
                                 draw(top, BTN_COMBO_NEXT);
                             });
                             let mut desc = left.spawn((
-                                Text::new(pair.rule),
+                                Text::new(pair.rule.clone()),
                                 t.body_font_px(if compact { 12.5 } else { 17. }),
                                 TextColor(t.ash),
                                 TextLayout::justify(Justify::Center),
@@ -123,7 +124,7 @@ pub(super) fn render(
                                     ctx,
                                     &key.id(),
                                     &snap.nodes[&key.id()],
-                                    pair.recipes[i],
+                                    &pair.recipes[i],
                                     compact,
                                     layer,
                                 );
@@ -274,7 +275,12 @@ fn choice(
                         })
                         .with_children(|part| {
                             part.spawn((
-                                ImageNode::new(t.rune_icon(r.id, r.material)),
+                                ImageNode::new(t.rune_icon(&r.id, r.material.as_deref()))
+                                    .with_color(Color::WHITE.with_alpha(if r.idle {
+                                        0.52
+                                    } else {
+                                        1.0
+                                    })),
                                 Node {
                                     width: Val::Px(tile),
                                     height: Val::Px(tile),
@@ -282,9 +288,19 @@ fn choice(
                                 },
                             ));
                             part.spawn((
-                                Text::new(r.label),
-                                t.body_font_px(if compact { 11. } else { 15. }),
-                                TextColor(t.parchment),
+                                Text::new(if r.idle {
+                                    "Idle".to_owned()
+                                } else {
+                                    r.label.clone()
+                                }),
+                                t.body_font_px(if compact && recipe.len() >= 5 {
+                                    10.
+                                } else if compact {
+                                    11.
+                                } else {
+                                    15.
+                                }),
+                                TextColor(if r.idle { t.amber } else { t.parchment }),
                                 TextLayout::justify(Justify::Center),
                             ));
                         });

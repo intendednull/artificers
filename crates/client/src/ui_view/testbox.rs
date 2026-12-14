@@ -54,7 +54,9 @@ pub struct LiveTestbox {
     reduced_flash: bool,
     last_aim: u16,
     last_power: u8,
-    comparing: bool,
+    /// Course identity. A manual aim should persist while flipping A/B or
+    /// stepping through the orders of a custom spell.
+    comparison: Option<(bool, (u8, u8))>,
     caster: Option<stage::Caster>,
     /// Rolling trail history per live body id.
     trails: BTreeMap<BodyId, VecDeque<(i32, i32)>>,
@@ -101,8 +103,9 @@ impl LiveTestbox {
             self.caster = Some(stage::Caster::new(skin));
             self.dirty_image = true;
         }
-        let entering = model.combo().is_some() != self.comparing;
-        self.comparing = model.combo().is_some();
+        let course = model.combo().map(|c| (c.personal, c.launch));
+        let entering = course != self.comparison;
+        self.comparison = course;
         let changed = entering
             || self.spell_key.as_ref().is_none_or(|(old_slot, old)| {
                 *old_slot != slot || book.slot(slot).is_none_or(|(spell, _)| spell != old)
@@ -116,12 +119,11 @@ impl LiveTestbox {
         let previous = (self.last_aim, self.last_power);
         if changed || retry || adopt || matches!(op, Some(ui::TestboxOp::Reset)) {
             self.reset(tables, book, slot);
-            if let Some(pair) = model.combo() {
-                let (degrees, power) = pair.launch;
+            if (adopt || (course.is_some() && !entering)) && previous.1 > 0 {
+                (self.last_aim, self.last_power) = previous;
+            } else if let Some((_, (degrees, power))) = course {
                 self.last_aim = ((u32::from(degrees) * 65536 + 180) / 360) as u16;
                 self.last_power = power;
-            } else if adopt && previous.1 > 0 {
-                (self.last_aim, self.last_power) = previous;
             }
             let automatic = adopt || (changed && op.is_none());
             if self.spell_valid && (retry || (automatic && !self.reduced_flash)) {
@@ -153,11 +155,13 @@ impl LiveTestbox {
         if !self.spell_valid {
             return;
         }
-        // If the dummy already died or caster fell, rebuild a fresh cavern first.
-        let need_reset = self.sim.as_ref().is_none_or(|sim| {
-            let arts = sim.artificers();
-            arts.first().is_none_or(|c| !c.alive) || arts.get(1).is_none_or(|d| !d.alive)
-        });
+        // Compare against the same undamaged test arena, also when aiming
+        // manually. The ordinary testbox still allows repeated shots at a wall.
+        let need_reset = self.comparison.is_some()
+            || self.sim.as_ref().is_none_or(|sim| {
+                let arts = sim.artificers();
+                arts.first().is_none_or(|c| !c.alive) || arts.get(1).is_none_or(|d| !d.alive)
+            });
         if need_reset {
             self.rebuild(tables, book, slot);
         }
@@ -197,7 +201,19 @@ impl LiveTestbox {
             return;
         };
 
-        let is_drill = primary_delivery_kind(tables, &test_book, slot) == Some(DeliveryKind::Drill);
+        // A mixed pair must not move the target when the drill moves.
+        let is_drill = if self.comparison.is_some() {
+            test_book.slot(slot).is_some_and(|(s, _)| {
+                s.0.iter().any(|r| {
+                    tables
+                        .modules
+                        .get(usize::from(r.module))
+                        .is_some_and(|m| m.kind == ModuleKind::Delivery(DeliveryKind::Drill))
+                })
+            })
+        } else {
+            primary_delivery_kind(tables, &test_book, slot) == Some(DeliveryKind::Drill)
+        };
         let level = build_testbox_level(tables, is_drill);
         let init = MatchInit {
             seed: 0x5EED_0000,
@@ -1075,6 +1091,88 @@ mod tests {
     }
 
     #[test]
+    fn drill_comparisons_keep_the_slab_and_dummy_in_both_orders() {
+        let cat = crate::play::real_catalog();
+        let tables = &cat.tables;
+        let mut book = cat.presets[0].clone();
+        let module = |name| ModuleRef {
+            module: tables.modules.iter().position(|m| m.id == name).unwrap() as u8,
+            material: None,
+        };
+        book.spells[0] = SpellRef(vec![module("spark_bolt"), module("tunnel_drill")]);
+        let mut tb = LiveTestbox {
+            comparison: Some((true, (4, 90))),
+            ..default()
+        };
+        let stone = mat_id(tables, "Stone", MatId::AIR);
+        assert_ne!(stone, MatId::AIR);
+        for _ in 0..2 {
+            tb.reset(tables, &book, 0);
+            let sim = tb.sim.as_ref().unwrap();
+            assert_eq!(sim.artificers()[1].pos.x, 68);
+            assert_eq!(sim.cells()[80 * usize::from(W) + 49].mat, stone);
+            book.spells[0].0.reverse();
+        }
+        tb.comparison = None;
+        tb.reset(tables, &book, 0);
+        let sim = tb.sim.as_ref().unwrap();
+        assert_eq!(sim.artificers()[1].pos.x, i32::from(DUMMY_X));
+        assert_eq!(sim.cells()[80 * usize::from(W) + 49].mat, MatId::AIR);
+    }
+
+    #[test]
+    fn custom_pair_fires_the_actual_unsaved_spell_and_preserves_aim() {
+        use ui::{TestboxOp, UiAction, ids};
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        for id in [
+            ids::BTN_TITLE_SPELLCRAFT,
+            ids::BTN_CRAFT_COMBOS,
+            ids::BTN_COMBO_B,
+            ids::BTN_COMBO_USE,
+        ] {
+            shell.act(UiAction::Click(id.id()));
+        }
+        let (book, slot) = shell.model.forge_preview();
+        let original = book.clone();
+        shell.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        shell.act(UiAction::Click(ids::BTN_COMBO_MINE.id()));
+        assert!(shell.model.combo().unwrap().personal);
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let mut tb = LiveTestbox::default();
+        tb.update(&shell.model, None, 0., &theme, &mut images);
+        assert_eq!(tb.sim.as_ref().unwrap().bodies().len(), 3);
+        let op = TestboxOp::Fire {
+            spellbook: Box::new(shell.model.forge_preview().0.clone()),
+            slot,
+            x: 107,
+            y: 32,
+        };
+        tb.update(&shell.model, Some(op), 0., &theme, &mut images);
+        let aim = (tb.last_aim, tb.last_power);
+        let clean = tb.sim.as_mut().unwrap().state_hash();
+        for (key, n) in [(ids::BTN_COMBO_A, 4), (ids::BTN_COMBO_B, 3)] {
+            for _ in 0..55 {
+                tb.step_one_tick();
+            }
+            shell.act(UiAction::Click(key.id()));
+            tb.update(
+                &shell.model,
+                shell.sim.preview_op.take(),
+                0.,
+                &theme,
+                &mut images,
+            );
+            assert_eq!(tb.sim.as_ref().unwrap().bodies().len(), n);
+            assert_eq!((tb.last_aim, tb.last_power), aim);
+        }
+        assert_eq!(tb.sim.as_mut().unwrap().state_hash(), clean);
+        shell.act(UiAction::Click(ids::BTN_COMBO_BACK.id()));
+        assert_eq!(*shell.model.forge_preview().0, original);
+    }
+
+    #[test]
     fn pair_courses_fire_the_same_ingredients_in_two_distinct_orders() {
         use ui::{UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
@@ -1095,8 +1193,11 @@ mod tests {
         let capture = std::env::var_os("SPELL_PAIR_FRAMES").map(std::path::PathBuf::from);
         let mut seen = std::collections::BTreeSet::new();
         for (index, counts) in [[3, 4], [3, 1], [1, 1], [1, 1]].into_iter().enumerate() {
-            let pair = shell.model.combo().unwrap();
-            assert!(seen.insert(pair.title), "expected four playable pairs");
+            let pair = shell.model.combo().unwrap().clone();
+            assert!(
+                seen.insert(pair.title.clone()),
+                "expected four playable pairs"
+            );
             let mut bag = Vec::new();
             let mut traces = Vec::new();
             let mut launches = Vec::new();
