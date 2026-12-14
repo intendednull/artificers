@@ -71,12 +71,60 @@ impl SavedSkin {
 #[derive(Clone, Debug, Default)]
 pub struct ClientStorage {
     memory: MemStorage,
+    workshop: Option<crate::profile_store::Workshop>,
     pub(crate) skin: SavedSkin,
 }
 
+impl ClientStorage {
+    pub(crate) fn local() -> Self {
+        let mut store = Self {
+            workshop: Some(crate::profile_store::Workshop::start()),
+            ..Self::default()
+        };
+        store.restore_library();
+        store
+    }
+
+    pub(crate) fn profile_seed(&self) -> u32 {
+        self.workshop.as_ref().map_or(1234, |w| w.guest_seed())
+    }
+
+    fn restore_library(&mut self) {
+        if let Some(doc) = &mut self.workshop {
+            doc.populate(&mut self.memory);
+            if let Ok(mut skin) = self.skin.0.lock() {
+                *skin = self
+                    .memory
+                    .load(ui::model::keys::SKIN)
+                    .as_deref()
+                    .and_then(saved_skin);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn poll_profile(&mut self) -> Option<UiAction> {
+        self.workshop.as_mut()?.poll().map(UiAction::Profile)
+    }
+}
+
 impl Storage for ClientStorage {
+    fn profile(&mut self, op: ui::ProfileOp) -> Vec<UiAction> {
+        let Some(doc) = &mut self.workshop else {
+            return self.memory.profile(op);
+        };
+        let updates = doc.operate(op);
+        if updates.contains(&ui::ProfileEvent::Reload) {
+            self.restore_library();
+        }
+        updates.into_iter().map(UiAction::Profile).collect()
+    }
+
     fn save(&mut self, key: &str, bytes: &[u8]) {
         self.memory.save(key, bytes);
+        if let Some(doc) = &mut self.workshop {
+            doc.record(&mut self.memory, key, bytes);
+        }
         if key == ui::model::keys::SKIN
             && let Ok(mut skin) = self.skin.0.lock()
         {

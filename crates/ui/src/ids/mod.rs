@@ -409,9 +409,7 @@ mod tests {
         /// its entries here, so this list only ever shrinks.
         const PLANNED: &[&str] = &[
             // Prof-2 (profiles, cloud sync)
-            "btn.profile.export",
             "btn.profile.open_data_folder",
-            "input.profile.display_name",
             "list.profile.feats",
             "modal.profile_delete_cloud",
             "modal.profile_import",
@@ -419,9 +417,7 @@ mod tests {
             "modal.profile_sync_conflict",
             "modal.profile_sync_link",
             "panel.profile.sync_card",
-            "readout.profile.summary",
             "select.profile.title",
-            "tab.settings.profile",
             // Lives-1
             "hud.artificer.<idx>.lives",
             "select.lobby.lives",

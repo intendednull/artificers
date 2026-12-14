@@ -4953,6 +4953,12 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                                 .any(|(_, id, _)| id.as_str() == "slider.settings.master");
                         if name == "body" && modal.as_str() == "modal.anvil" {
                             super::anvil::spawn_anvil_body(b, ctx, snap);
+                        } else if name == "body"
+                            && snap
+                                .nodes
+                                .contains_key(&ui::ids::READOUT_PROFILE_SUMMARY.id())
+                        {
+                            spawn_profile_body(b, ctx, snap);
                         } else if name == "body" && is_controls_desktop {
                             spawn_controls_body(b, ctx, snap);
                         } else if name == "body" && modal.as_str() == "modal.party" {
@@ -5087,6 +5093,144 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     });
                 }
             });
+    });
+}
+
+// Keep file actions together and never put a destructive choice beside the
+// name input. This entire page fits the 800 x 360 touch layout without scroll.
+fn spawn_profile_body(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
+    use ui::ids::*;
+    let compact = ctx.compact();
+    let t = ctx.theme;
+    let gap = if compact { 5.0 } else { 12.0 };
+    p.spawn(Node {
+        width: Val::Percent(100.0),
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(gap),
+        flex_shrink: 0.0,
+        ..default()
+    })
+    .with_children(|body| {
+        let id = READOUT_PROFILE_SUMMARY.id();
+        let status = &snap.nodes[&id];
+        body.spawn((
+            QaTag(id.clone()),
+            LAYER_MODAL,
+            Node {
+                width: Val::Percent(100.0),
+                align_items: AlignItems::Center,
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::SpaceBetween,
+                column_gap: Val::Px(12.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(gap)),
+                border: UiRect::left(Val::Px(3.0)),
+                ..default()
+            },
+            BackgroundColor(t.slate_bg),
+            BorderColor::all(t.brass),
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Text::new(status.label.clone()),
+                t.body_font_px(if compact { 12.0 } else { 16.0 }),
+                TextColor(t.brass_bright),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
+                },
+            ));
+            row.spawn((
+                Text::new(value_text(&id, status)),
+                t.body_font_px(if compact { 12.0 } else { 14.0 }),
+                TextColor(t.parchment),
+                Bind {
+                    id,
+                    part: Part::Value,
+                },
+            ));
+        });
+        if let Some(input) = snap.nodes.get(&INPUT_PROFILE_DISPLAY_NAME.id()) {
+            body.spawn(Node {
+                width: Val::Percent(100.0),
+                align_items: AlignItems::FlexEnd,
+                column_gap: Val::Px(gap),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(Node {
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    min_width: Val::Px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                })
+                .with_children(|c| {
+                    widget(
+                        c,
+                        ctx,
+                        &INPUT_PROFILE_DISPLAY_NAME.id(),
+                        input,
+                        Some(LAYER_MODAL),
+                    )
+                });
+                widget(
+                    row,
+                    ctx,
+                    &BTN_PROFILE_SAVE_NAME.id(),
+                    &snap.nodes[&BTN_PROFILE_SAVE_NAME.id()],
+                    Some(LAYER_MODAL),
+                );
+            });
+        }
+        let help = READOUT_PROFILE_HELP.id();
+        body.spawn((
+            QaTag(help.clone()),
+            LAYER_MODAL,
+            Text::new(snap.nodes[&help].label.clone()),
+            t.body_font_px(if compact { 11.5 } else { 14.0 }),
+            TextColor(t.ash),
+            Bind {
+                id: help,
+                part: Part::Label,
+            },
+            Node {
+                max_width: Val::Percent(100.0),
+                ..default()
+            },
+        ));
+        // Do not put the destructive second tap under the first. A quick
+        // double tap on Replace must never commit an import by accident.
+        let confirming = snap.nodes.contains_key(&BTN_PROFILE_CONFIRM_REPLACE.id());
+        body.spawn(Node {
+            width: Val::Percent(100.0),
+            column_gap: Val::Px(gap),
+            justify_content: if confirming {
+                JustifyContent::SpaceBetween
+            } else {
+                JustifyContent::FlexStart
+            },
+            flex_wrap: FlexWrap::Wrap,
+            row_gap: Val::Px(gap),
+            ..default()
+        })
+        .with_children(|row| {
+            for key in [
+                BTN_PROFILE_EXPORT,
+                BTN_PROFILE_IMPORT,
+                BTN_PROFILE_LIBRARY,
+                BTN_PROFILE_MERGE,
+                BTN_PROFILE_REPLACE,
+                BTN_PROFILE_PREV,
+                BTN_PROFILE_NEXT,
+                BTN_PROFILE_RESTORE,
+                BTN_PROFILE_CANCEL,
+                BTN_PROFILE_CONFIRM_REPLACE,
+            ] {
+                if let Some(n) = snap.nodes.get(&key.id()) {
+                    widget(row, ctx, &key.id(), n, Some(LAYER_MODAL));
+                }
+            }
+        });
     });
 }
 
@@ -5611,6 +5755,8 @@ fn is_danger(s: &str) -> bool {
         "leave",
         "kick",
         "discard.confirm",
+        "profile.confirm_replace",
+        "profile.replace",
         "exit",
     ]
     .iter()
@@ -7654,6 +7800,9 @@ mod tests {
 
     #[test]
     fn forfeit_cancel_is_not_danger() {
+        assert!(is_danger("btn.profile.confirm_replace"));
+        assert!(!is_danger("btn.profile.merge"));
+        assert!(!is_danger("btn.profile.cancel"));
         assert!(is_danger("btn.forfeit.confirm"));
         assert!(!is_danger("btn.forfeit.cancel"));
     }

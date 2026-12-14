@@ -7,6 +7,7 @@
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
+//   scripts/ui-walk.mjs --profile [--mobile]               local save, multi-tab merge, real backup and denied storage
 //   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
@@ -66,8 +67,8 @@ const safeArea = opt['safe-area']
 const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
 const external = !!process.env.RELAY_ORIGIN;
 
-if (opt.runes || opt.replay) {
-  if (files.length || relay || p2p || (opt.replay && opt.runes)) throw new Error('Choose one standalone local check');
+if (opt.runes || opt.replay || opt.profile) {
+  if (files.length || relay || p2p || [opt.profile, opt.runes, opt.replay].filter(Boolean).length !== 1) throw new Error('Choose one standalone local check');
 } else if (files.length === 0 && mobile) {
   for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
@@ -1121,7 +1122,7 @@ async function walkRuneLibrary() {
   return ids.length;
 }
 
-if (opt.runes || (!relay && !opt.replay && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
+if (opt.runes || (!relay && !opt.replay && !opt.profile && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
   const t0 = Date.now();
   let wheelFailure = null;
   let count = 0;
@@ -1628,7 +1629,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
   }
   results.push({ suite: 'live_drag_paint_before_release', pass: !dragFailure, failure: dragFailure });
 }
-if (mobile && !opt.runes && !opt.replay) {
+if (mobile && !opt.runes && !opt.replay && !opt.profile) {
   const t0 = Date.now();
   let mobFailure = null;
   try {
@@ -1815,7 +1816,10 @@ if (mobile && !opt.runes && !opt.replay) {
     const profile = await node('badge.title.profile_preview');
     if (!profile?.enabled || !profile.bounds) throw new Error('missing desktop profile shortcut');
     await touchTap(center(profile.bounds));
-    if (!(await node('canvas.wardrobe.grid'))?.bounds) throw new Error('profile did not open Wardrobe');
+    if (!(await node('tab.settings.profile'))?.selected) throw new Error('profile shortcut did not open Profile');
+    await touchTap(center((await node('btn.settings.close')).bounds));
+    await touchTap(center((await node('btn.title.wardrobe')).bounds));
+    if (!(await node('canvas.wardrobe.grid'))?.bounds) throw new Error('Wardrobe did not open');
     await ui('cmd', { layout: 'compact_touch' });
     await synced();
     const reduced = await ui('snapshot');
@@ -2202,6 +2206,25 @@ if (opt.replay || files.some(f => basename(f) === 'suite_f_real_match.json' || b
       await mkdir(shotDir, {recursive:true});
       const { data } = await send('Page.captureScreenshot', {format:'png'});
       await writeFile(join(shotDir, 'FAIL-replay.png'), Buffer.from(data, 'base64'));
+    }
+  }
+}
+if (opt.profile) {
+  const started = Date.now();
+  const { checkProfile } = await import('./profile-e2e.mjs');
+  try {
+    await checkProfile({ send, evaluate, ui, synced, runStep, checkLayout, sleep, mobile, pageUrl, W, H, shotDir,
+      current: () => session, switchTo: id => { session = id; } });
+    console.log('pass Profile saves, two tabs, backup preview + restore, denied storage (' + ((Date.now()-started)/1000).toFixed(1) + 's)');
+    results.push({ suite: 'profile_e2e', pass: true });
+  } catch (e) {
+    failed++;
+    console.log('FAIL profile: ' + e.message);
+    results.push({ suite: 'profile_e2e', pass: false, failure: e.message });
+    if (shotDir) {
+      await mkdir(shotDir, {recursive:true});
+      const { data } = await send('Page.captureScreenshot', {format:'png'});
+      await writeFile(join(shotDir, 'FAIL-profile.png'), Buffer.from(data, 'base64'));
     }
   }
 }

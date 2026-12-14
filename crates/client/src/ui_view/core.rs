@@ -21,7 +21,11 @@ pub type Shell = HeadlessShell<ClientRooms, ClientStorage, ClientSim, ClientPart
 
 /// A booted shell in `mode`; `relay_up` drives the scripted relay.
 pub fn new_shell(mode: Mode, relay_up: bool) -> Shell {
-    build_shell(mode, relay_up, ClientStorage::default())
+    let storage = match mode {
+        Mode::Real => ClientStorage::local(),
+        Mode::Stub => ClientStorage::default(),
+    };
+    build_shell(mode, relay_up, storage)
 }
 
 fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
@@ -39,7 +43,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
     let mut sim = ClientSim::new(mode);
     sim.saved_skin = storage.skin.clone();
     let mut s = HeadlessShell {
-        model: ui::UiModel::new(cat, 1234),
+        model: ui::UiModel::new(cat, storage.profile_seed()),
         rooms,
         storage,
         sim,
@@ -50,7 +54,6 @@ fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
     };
     s.model
         .set_replay_file_support(mode == Mode::Stub || cfg!(target_arch = "wasm32"));
-    s.boot();
     #[cfg(target_arch = "wasm32")]
     if mode == Mode::Real {
         if let Some(tc) = crate::shell::load_touch_controls() {
@@ -66,6 +69,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
             s.model.load_visuals_json(&raw);
         }
     }
+    s.boot();
     s
 }
 use ui::walk::{self, Coverage, Expect};
@@ -436,6 +440,10 @@ impl Core {
 
     /// Time passes.
     pub fn tick(&mut self, dt_ms: u32) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(action) = self.shell.storage.poll_profile() {
+            self.act(action);
+        }
         // A local match or Trial Lab holds still while the pause menu (or any modal, or
         // Spellcraft opened from Trial Lab) is open.
         #[cfg(target_arch = "wasm32")]

@@ -1,0 +1,237 @@
+//! Title-only guest profile controls. The shell retains the actual import
+//! until confirmation. No whole profile is copied into a view or action.
+use super::*;
+use crate::{ProfileEvent as Event, ProfileOp as Op};
+use content::profile::{DISPLAY_NAME_MAX, valid_display_name};
+
+#[derive(Clone, Debug, Default)]
+enum Page {
+    #[default]
+    Home,
+    Preview(String),
+    Confirm,
+    Library {
+        entry: String,
+        action: String,
+    },
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Panel {
+    seed: u32,
+    page: Page,
+    name: String,
+    state: String,
+    counts: String,
+    message: String,
+    spare: bool,
+    files: bool,
+}
+
+impl Panel {
+    pub(super) fn new(seed: u32) -> Self {
+        Self {
+            seed,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn edit(&mut self, text: String) {
+        self.name = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(DISPLAY_NAME_MAX)
+            .collect();
+        self.message.clear();
+    }
+}
+
+impl UiModel {
+    pub(super) fn set_name(&mut self, name: &str) {
+        self.profile_name = name.to_owned();
+        self.lobby.create_name = name.to_owned();
+        self.lobby.join_name = name.to_owned();
+        self.profile.name = name.to_owned();
+    }
+
+    pub(super) fn profile_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        let p = &mut self.profile;
+        p.message.clear();
+        let op = match id.as_str() {
+            "tab.settings.profile" => {
+                self.capturing = None;
+                self.settings_tab = 4;
+                p.name = self.profile_name.clone();
+                p.page = Page::Home;
+                return vec![
+                    UiEffect::Profile(Op::Cancel),
+                    UiEffect::Profile(Op::Inspect),
+                ];
+            }
+            "btn.profile.save_name" => {
+                let name = p.name.trim().to_owned();
+                if !valid_display_name(&name) {
+                    p.message = "Enter a name of up to 16 characters.".to_owned();
+                    return vec![];
+                }
+                self.set_name(&name);
+                return vec![
+                    UiEffect::Storage(crate::StorageOp::Save {
+                        key: keys::DISPLAY_NAME.into(),
+                        bytes: name.into_bytes(),
+                    }),
+                    UiEffect::Profile(Op::Inspect),
+                ];
+            }
+            "btn.profile.export" => Op::Export,
+            "btn.profile.import" => Op::Pick,
+            "btn.profile.library" => Op::Browse(0),
+            "btn.profile.prev" => Op::Browse(-1),
+            "btn.profile.next" => Op::Browse(1),
+            "btn.profile.restore" => Op::Restore,
+            "btn.profile.merge" => Op::Merge,
+            "btn.profile.replace" => {
+                p.page = Page::Confirm;
+                return Vec::new();
+            }
+            "btn.profile.confirm_replace" => Op::Replace,
+            "btn.profile.cancel" => {
+                p.page = Page::Home;
+                return vec![
+                    UiEffect::Profile(Op::Cancel),
+                    UiEffect::Profile(Op::Inspect),
+                ];
+            }
+            _ => return Vec::new(),
+        };
+        if matches!(op, Op::Merge | Op::Replace | Op::Restore) {
+            p.page = Page::Home;
+        }
+        vec![UiEffect::Profile(op)]
+    }
+
+    pub(super) fn profile_event(&mut self, event: Event) -> Vec<UiEffect> {
+        let active = self.screen == Screen::Title
+            && self.settings_tab == 4
+            && self.modals.last() == Some(&Modal::Settings);
+        match event {
+            Event::Status {
+                state,
+                counts,
+                spare,
+                files,
+            } => {
+                self.profile.state = state;
+                self.profile.counts = counts;
+                self.profile.spare = spare;
+                self.profile.files = files;
+            }
+            Event::Notice(text) => {
+                if active {
+                    self.profile.message = text.clone();
+                }
+                self.toast(ids::TOAST_PROFILE_NOTICE, &text);
+            }
+            Event::Message(text) if active => self.profile.message = text,
+            Event::Library { entry, action } if active => {
+                self.profile.page = Page::Library { entry, action }
+            }
+            Event::Preview(summary) if active => self.profile.page = Page::Preview(summary),
+            Event::Reload if active => {
+                // Whole-profile replacement can *remove* creations. Restore the
+                // untouched slots first, then replay the same loads as boot.
+                let defaults = Self::new(self.cat.clone(), self.profile.seed);
+                self.set_name(&defaults.profile_name);
+                self.skin = defaults.skin;
+                self.wardrobe = defaults.wardrobe;
+                self.books = defaults.books;
+                self.item_looks = defaults.item_looks;
+                self.forge = defaults.forge;
+                self.anvil = defaults.anvil;
+                self.maps.clear();
+                self.preferred_map = None;
+                self.canvas = defaults.canvas;
+                self.profile.page = Page::Home;
+                let mut out = self.boot();
+                out.push(UiEffect::ApplySettings);
+                out.push(UiEffect::Profile(Op::Inspect));
+                return out;
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    pub(super) fn view_profile(&self, v: &mut View) {
+        let p = &self.profile;
+        let button = |name: &str| UiNode::new(Role::Button, name);
+        let (headline, details, help) = match &p.page {
+            Page::Home => {
+                v.put(
+                    ids::INPUT_PROFILE_DISPLAY_NAME,
+                    UiNode::new(Role::TextInput, "Player name")
+                        .val(&p.name)
+                        .tip("Your default player name in new rooms. Up to 16 characters."),
+                );
+                v.put(ids::BTN_PROFILE_SAVE_NAME, button("Save name"));
+                if p.files {
+                    v.put(ids::BTN_PROFILE_EXPORT, button("Save backup"));
+                    v.put(ids::BTN_PROFILE_IMPORT, button("Open backup"));
+                }
+                if p.spare {
+                    v.put(ids::BTN_PROFILE_LIBRARY, button("Extra copies"));
+                }
+                (
+                    p.state.as_str(),
+                    p.counts.as_str(),
+                    "Backups include your name, art and epitaph. Keep them private.",
+                )
+            }
+            Page::Preview(report) => {
+                v.put(ids::BTN_PROFILE_MERGE, button("Merge").sel(true));
+                v.put(ids::BTN_PROFILE_REPLACE, button("Replace…"));
+                v.put(ids::BTN_PROFILE_CANCEL, button("Cancel"));
+                (
+                    "Backup preview",
+                    report.as_str(),
+                    "Merge keeps both creations when edits differ. Players and replays see equipped art.",
+                )
+            }
+            Page::Confirm => {
+                v.put(ids::BTN_PROFILE_CONFIRM_REPLACE, button("Replace all"));
+                v.put(ids::BTN_PROFILE_CANCEL, button("Cancel").sel(true));
+                (
+                    "Replace all local creations?",
+                    "This clears the current books, outfits and maps.",
+                    "This also replaces your profile name and saved settings.",
+                )
+            }
+            Page::Library { entry, action } => {
+                v.put(ids::BTN_PROFILE_PREV, button("Previous"));
+                v.put(ids::BTN_PROFILE_NEXT, button("Next"));
+                v.put(ids::BTN_PROFILE_RESTORE, button(action));
+                v.put(ids::BTN_PROFILE_CANCEL, button("Back"));
+                (
+                    "Extra copies",
+                    entry.as_str(),
+                    "Swapping keeps your previous creation here. Players and replays see equipped art.",
+                )
+            }
+        };
+        v.put(
+            ids::READOUT_PROFILE_SUMMARY,
+            UiNode::new(Role::Readout, headline).val(details),
+        );
+        v.put(
+            ids::READOUT_PROFILE_HELP,
+            UiNode::new(
+                Role::Readout,
+                if p.message.is_empty() {
+                    help
+                } else {
+                    &p.message
+                },
+            ),
+        );
+    }
+}

@@ -342,7 +342,11 @@ impl UiModel {
 
     pub(super) fn forge_rename(&mut self, text: String) {
         if let BookSel::Custom(_) = self.forge.sel {
-            self.edit_book().name = text.chars().take(BOOK_NAME_MAX).collect();
+            self.edit_book().name = text
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(BOOK_NAME_MAX)
+                .collect();
         }
     }
 
@@ -585,15 +589,19 @@ impl UiModel {
     }
 
     fn forge_save_back(&mut self) -> Vec<UiEffect> {
-        let work = self
+        let mut work = self
             .forge
             .work
             .clone()
             .unwrap_or_else(|| self.books.clone());
-        // Any edited custom slot that is invalid blocks the save.
-        for (i, book) in work.iter().enumerate() {
+        // A blank label is convenient while typing but cannot round-trip in
+        // a portable book. Give it the same name as a fresh slot on save.
+        for (i, book) in work.iter_mut().enumerate() {
             if !self.forge.dirty[i] {
                 continue;
+            }
+            if book.name.trim().is_empty() {
+                book.name = format!("Codex {}", i + 1);
             }
             if let Err(errs) = sim::validate_spellbook(&self.cat.tables, book) {
                 self.forge.sel = BookSel::Custom(i as u8);
@@ -1170,6 +1178,17 @@ mod tests {
         let view = m.view();
         assert_eq!(view.nodes[&weight].value.as_deref(), Some("8"));
         assert!(!has_ultimate_chip(&view.nodes[&tab]));
+    }
+
+    #[test]
+    fn blank_name_gets_a_portable_default_only_on_save() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        m.forge_rename(" \r\n".to_owned());
+        assert_eq!(m.active_book().name, " ");
+        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        assert_eq!(m.custom_books()[1].name, "Codex 2");
     }
 
     #[test]

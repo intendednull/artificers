@@ -29,8 +29,9 @@ pub use merge::{
     item_content_hash, merge, merge_with_mode,
 };
 pub use validate::{
-    EntryKind, ImportReport, SkipReason, SkippedEntry, spellbook_item_bytes, valid_display_name,
-    valid_item_name, valid_provenance, validate_item_content,
+    EntryKind, ImportReport, SkipReason, SkippedEntry, decode_stored_book, encode_stored_book,
+    spellbook_item_bytes, valid_display_name, valid_item_name, valid_provenance,
+    validate_item_content,
 };
 pub use xxh3::xxh3_64;
 
