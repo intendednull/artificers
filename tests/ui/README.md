@@ -16,7 +16,16 @@ nix develop .#headless --command cargo nextest run -p ui                        
 ```sh
 nix develop --command bash -c 'trunk build && node scripts/ui-walk.mjs --shots tests/out/ui'
 node scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_c_spellforge.json   # inside nix develop
+node scripts/ui-walk.mjs --runes
+node scripts/ui-walk.mjs --runes --mobile --size 800x360
 ```
+
+The desktop Spellcraft suite and mobile walk include a pass through the shipped library.
+Use `--runes` to run only that pass. Each card must scroll into view, accept a real click
+or tap, put the right rune in a selected slot, expose the matching material when applicable,
+keep practice enabled and leave the original spell intact on removal. The coverage summary
+counts actual input activations separately from visibility. A focused run reports just the
+screens it visited. Use the full run for overall UI-2 coverage.
 
 It reads `window.__runebreak_ui` (`snapshot()`, `view()`, `act(action)`, `check(expect)`,
 `options(id)`, `coverage()`, `cmd(…)`), clicks node centres, opens dropdowns and clicks the option

@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 State as of main `5c21a63` (2026-12-12).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Shipped card coverage** — the SIM 19 desktop browser report counted 48 cards visible but unactivated. The small scripted catalog overlaps only six of the 54 real rune IDs. Watch every card and restore the starter recipe after each tap, especially at scroll boundaries. When checking old replays, retain the archived SIM 18 fixture across golden re-recordings.
 - **SIM 19** — saving a trigger-only rail once pointed to a different error than the editor displayed. Both crawlers now exercise the shared visible error resolver. Watch long spell names, idle ingredients and glyph stamps at 800×360.
 - **Frozen previews** — compare the Geoclast sand fan with early sand deposition, the Vial stream with its aim ray and the Ignis delayed fuse with the landing point. A trajectory does not predict future terrain.
 - **Wardrobe** — saved sparse robes can still fall back to stock art when they fail the network core coverage rule. Nonzero alpha becomes opaque in the RGB room format. Check other players’ artwork after reconnect.

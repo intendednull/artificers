@@ -7,6 +7,7 @@
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
+//   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
@@ -64,7 +65,9 @@ const safeArea = opt['safe-area']
 const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
 const external = !!process.env.RELAY_ORIGIN;
 
-if (files.length === 0 && mobile) {
+if (opt.runes) {
+  if (files.length || relay || p2p) throw new Error('--runes is a standalone local check');
+} else if (files.length === 0 && mobile) {
   for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
 } else if (files.length === 0 && relay) {
@@ -1031,73 +1034,123 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas
   }
   results.push({ suite: 'mm2_long_share_modal', pass: !mm2Failure, failure: mm2Failure });
 }
-if (!mobile && !relay && files.some((f) => basename(f) === 'suite_c_spellforge.json')) {
+// UI-2 in the shipped catalog. A card entering the viewport is not an
+// activation. Place it, check the selected slot, then remove it with one tap.
+// This also catches mismatches between the rendered grid and scroll hitboxes.
+const recipeSlots = snap => Object.entries(snap.nodes)
+  .filter(([key, n]) => key.startsWith('slot.craft.rune.') && n.enabled);
+const recipeState = snap => JSON.stringify([
+  recipeSlots(snap).map(([key, n]) => [key, n.label, n.value]),
+  snap.nodes['meter.craft.spell_budget'].value,
+  snap.nodes['readout.craft.spell_stats'].value,
+]);
+
+async function walkRuneLibrary() {
+  await ui('cmd', { reset: { relay_down: false, real: true, layout: mobile ? 'compact_touch' : 'desktop' } });
+  await ui('cmd', { manual_clock: true });
+  await synced();
+  await click(center((await node('btn.title.spellcraft')).bounds));
+  const before = await ui('snapshot');
+  const ids = Object.keys(before.nodes).filter(id => id.startsWith('card.craft.rune.'));
+  const pending = new Set(ids);
+  const original = recipeState(before);
+  const size = recipeSlots(before).length;
+  const top = before.nodes['card.craft.rune.abyssal_drill']?.bounds;
+  if (!top || !size) throw new Error('expected starter recipe and Abyssal Drill at top of All');
+  if (before.nodes['card.craft.rune.triple_cast']?.bounds || before.nodes['card.craft.rune.twin_fork']?.bounds) {
+    throw new Error('expected triple_cast and twin_fork clipped before scrolling All');
+  }
+  const visible = (snap, id) => {
+    const b = snap.nodes[id]?.bounds;
+    return b && b.y >= top.y - 1 && b.y + b.h <= H && b.h >= top.h - 1;
+  };
+  let snap = before;
+  // Frozen bounds must never be used after a recipe edit. A material
+  // selector may have appeared or disappeared, rebuilding the entire view.
+  for (let page = 0; page <= ids.length; page++) {
+    for (const id of pending) {
+      if (!visible(snap, id)) continue;
+      const card = snap.nodes[id];
+      if (!card.enabled) throw new Error(id + ' unexpectedly disabled in the starter recipe');
+      await click(center(card.bounds));
+      const placed = await ui('snapshot');
+      checkLayout(placed);
+      const slots = recipeSlots(placed);
+      const chosen = slots.find(([, n]) => n.selected)?.[1];
+      if (slots.length !== size + 1 || chosen?.label !== card.label || !chosen.bounds) {
+        throw new Error(id + ' failed to place its own rune in the selected slot: ' + recipeState(placed));
+      }
+      if (!placed.nodes['canvas.craft.testbox']?.enabled) {
+        throw new Error(id + ' unexpectedly disabled practice');
+      }
+      const binding = placed.nodes['select.craft.mat_param'];
+      if (card.tooltip?.chips.includes('Binds material') && (!binding?.bounds || binding.value !== chosen.value)) {
+        throw new Error(id + ' did not expose its bound material');
+      }
+      await click(center(chosen.bounds));
+      snap = await ui('snapshot');
+      if (recipeState(snap) !== original) throw new Error(id + ' removal changed the starter recipe');
+      pending.delete(id);
+    }
+    if (!pending.size) break;
+    const cards = ids.filter(id => visible(snap, id));
+    const bottom = Math.max(...cards.map(id => center(snap.nodes[id].bounds).y));
+    const point = center(top);
+    if (mobile) {
+      const dy = Math.min(120, bottom - point.y);
+      if (dy < 24) throw new Error('too few visible rows to drag the rune library');
+      await touchPath(Array.from({ length: 6 }, (_, i) => ({ x: point.x, y: bottom - dy * i / 5 })));
+    } else {
+      // Removing the selected rune moved the pointer out of the library.
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+      await synced();
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: 120 });
+      await synced();
+    }
+    snap = await ui('snapshot');
+    if (recipeState(snap) !== original) throw new Error('scroll changed the rune rail');
+    if (ids.filter(id => visible(snap, id)).join() === cards.join()) break;
+  }
+  if (pending.size) throw new Error('unreachable rune cards: ' + [...pending].join(', '));
+  for (const id of ['card.craft.rune.world_brush', 'card.craft.rune.worldforge_monolith']) {
+    if (!visible(snap, id)) throw new Error('missing final Apex row in All: ' + id);
+  }
+  const missed = (await ui('coverage')).unactivated.filter(id => ids.includes(id));
+  if (missed.length) throw new Error('UI-2 did not record activations for ' + missed.join(', '));
+  return ids.length;
+}
+
+if (opt.runes || (!relay && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
   const t0 = Date.now();
   let wheelFailure = null;
+  let count = 0;
   try {
-    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
-    await ui('cmd', { manual_clock: true });
-    await synced();
-    await mouseClick(center((await node('btn.title.spellcraft')).bounds));
-    const before = await ui('snapshot');
-    if (before.nodes['card.craft.rune.triple_cast']?.bounds || before.nodes['card.craft.rune.twin_fork']?.bounds) {
-      throw new Error('expected triple_cast and twin_fork clipped before desktop wheel scroll in All tab');
-    }
-    const visCard = Object.entries(before.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
-    if (!visCard) throw new Error('no visible rune card in desktop Spellcraft All library');
-    const p = center(visCard[1].bounds);
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
-    await synced();
-    // All is a stable alphabetical list. Even the first and last Apex shots
-    // must be available on Spell 1. Track every card through the scroll.
-    const pending = new Set(Object.keys(before.nodes).filter(id => id.startsWith('card.craft.rune.')));
-    const visible = (snap, id) => {
-      const b = snap.nodes[id]?.bounds;
-      return b && b.y >= visCard[1].bounds.y - 1 && b.y + b.h <= H && b.h >= visCard[1].bounds.h - 1;
-    };
-    if (!visible(before, 'card.craft.rune.abyssal_drill')) {
-      throw new Error('Abyssal Drill missing at top of All');
-    }
-    const recordVisible = snap => {
-      for (const id of pending) {
-        if (snap.nodes[id]?.enabled && visible(snap, id)) pending.delete(id);
-      }
-    };
-    recordVisible(before);
-    for (let i = 0; i < 12; i++) {
-      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY: 120 });
-      await synced();
-      recordVisible(await ui('snapshot'));
-    }
-    if (pending.size) throw new Error('desktop wheel skipped or disabled cards: ' + [...pending].join(', '));
-    const afterAll = await ui('snapshot');
-    for (const rid of ['card.craft.rune.world_brush', 'card.craft.rune.worldforge_monolith']) {
-      if (!visible(afterAll, rid) || !afterAll.nodes[rid].enabled) {
-        throw new Error('desktop wheel did not reach enabled Apex card ' + rid + ' in All');
-      }
-    }
+    count = await walkRuneLibrary();
     if (shotDir) {
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       await mkdir(shotDir, { recursive: true });
-      await writeFile(join(shotDir, `desktop-spellcraft-wheel-scrolled-${W}x${H}.png`), Buffer.from(data, 'base64'));
+      await writeFile(join(shotDir, `spellcraft-library-scrolled-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
-    // Switching to Mod tab resets scroll to top and also scrolls cleanly via MouseWheel.
-    await mouseClick(center((await node('filter.craft.category.modifier')).bounds));
-    const modSnap = await ui('snapshot');
-    const visMod = Object.entries(modSnap.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
-    if (!visMod) throw new Error('no visible rune card in desktop Spellcraft Mod tab');
-    const mp = center(visMod[1].bounds);
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mp.x, y: mp.y });
-    await synced();
-    for (let i = 0; i < 8; i++) {
-      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: mp.x, y: mp.y, deltaX: 0, deltaY: 180 });
+    // The mobile real-input checks below already exercise Mod scrolling.
+    if (!mobile) {
+      // Switching to Mod tab resets scroll to top and also scrolls cleanly via MouseWheel.
+      await mouseClick(center((await node('filter.craft.category.modifier')).bounds));
+      const modSnap = await ui('snapshot');
+      const visMod = Object.entries(modSnap.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
+      if (!visMod) throw new Error('no visible rune card in desktop Spellcraft Mod tab');
+      const mp = center(visMod[1].bounds);
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mp.x, y: mp.y });
       await synced();
-    }
-    const afterMod = await ui('snapshot');
-    for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
-      const b = afterMod.nodes[rid]?.bounds;
-      if (!b || !afterMod.nodes[rid].enabled || b.y < 0 || b.y + b.h > H) {
-        throw new Error(`desktop MouseWheel did not reveal ${rid} in Mod tab: ${JSON.stringify(b)}`);
+      for (let i = 0; i < 8; i++) {
+        await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: mp.x, y: mp.y, deltaX: 0, deltaY: 180 });
+        await synced();
+      }
+      const afterMod = await ui('snapshot');
+      for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
+        const b = afterMod.nodes[rid]?.bounds;
+        if (!b || !afterMod.nodes[rid].enabled || b.y < 0 || b.y + b.h > H) {
+          throw new Error(`desktop MouseWheel did not reveal ${rid} in Mod tab: ${JSON.stringify(b)}`);
+        }
       }
     }
   } catch (e) {
@@ -1106,13 +1159,12 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_c_spellforge.j
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   if (wheelFailure) {
     failed++;
-    console.log(`FAIL Desktop MouseWheel ScrollView (${secs}s): ${wheelFailure}`);
+    console.log(`FAIL Rune library (${secs}s): ${wheelFailure}`);
   } else {
-    console.log(`pass Desktop MouseWheel ScrollView (Spellcraft All & Mod reveal triple_cast/twin_fork, All reaches every enabled rune, ${secs}s)`);
+    console.log(`pass Rune library (${count} cards placed and removed via ${mobile ? 'touch' : 'mouse'}, ${secs}s)`);
   }
-  results.push({ suite: 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
+  results.push({ suite: mobile ? 'mobile_rune_library' : 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
 }
-const cov = await ui('coverage');
 if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
   const t0 = Date.now();
   let p0bFailure = null;
@@ -1575,7 +1627,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
   }
   results.push({ suite: 'live_drag_paint_before_release', pass: !dragFailure, failure: dragFailure });
 }
-if (mobile) {
+if (mobile && !opt.runes) {
   const t0 = Date.now();
   let mobFailure = null;
   try {
@@ -2111,9 +2163,10 @@ if (mobile) {
   }
   results.push({ suite: 'mobile_real_dom_touch', pass: !mobFailure, failure: mobFailure });
 }
+const cov = await ui('coverage');
 console.log(`UI-2 coverage (browser, real input): ${cov.summary}`);
 if (opt.verbose || cov.unseen.length < 40) console.log(`  unseen: ${cov.unseen.join(' ')}`);
-if (opt.verbose || cov.unactivated.length < 40) console.log(`  unactivated: ${cov.unactivated.join(' ')}`);
+console.log(`  unactivated: ${cov.unactivated.join(' ')}`);
 console.log(`UI-8 layout findings at ${W}x${H}: ${layoutIssues.size}`);
 for (const v of [...layoutIssues.values()].slice(0, 30)) console.log(`  ${v}`);
 console.log(`UI-10 console errors: ${consoleErrors.length}`);
