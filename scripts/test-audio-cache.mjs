@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Permanent unit test for QA-Perf-Wasm P1-3:
-//   1. Bounded in-memory decoded AudioBuffer LRU cache (max 6) in crates/client/src/audio.js:
-//      repeated Menu <-> Crafting <-> Match transitions perform 0 extra fetches and 0 re-decodes.
-//   2. LRU eviction enforces cap <= 6 while natural track completion still rotates tracks.
+//   1. Bounded in-memory decoded AudioBuffer LRU cache in crates/client/src/audio.js (3 tracks on
+//      desktop, 2 on touch/low-memory devices, plus a byte budget): once warm, repeated
+//      Menu <-> Crafting <-> Match transitions perform 0 extra fetches and 0 re-decodes.
+//   2. LRU eviction enforces the cap while natural track completion still rotates tracks.
 //   3. Deterministic / cached-first boot menu track selection in web/index.html across warm reloads.
 //
 // Zero npm dependencies; runs directly under Node >= 20 (`node scripts/test-audio-cache.mjs`).
@@ -198,12 +199,26 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     await flush();
   }
   snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
-  assert.equal(snap.musicDecoded, 4, 'expected 4 unique decoded tracks across Menu/Crafting/Match/Victory');
-  assert.equal(env.getDecodeCount(), 4);
-  assert.equal(env.audioFetchCount(), 4);
-  assert.equal(snap.musicCacheSize, 4);
-  assert.equal(snap.musicCacheHits, 1, 'returning to Menu should be a cache hit');
+  const cap = snap.musicCacheMax;
+  // 4 distinct tracks; with a cap under 4 the return to Menu re-decodes its evicted track.
+  const firstLap = cap >= 4 ? 4 : 5;
+  assert.equal(snap.musicDecoded, firstLap, `expected ${firstLap} decodes across Menu/Crafting/Match/Victory/Menu`);
+  assert.equal(env.getDecodeCount(), firstLap);
+  assert.equal(env.audioFetchCount(), firstLap);
+  assert.ok(cap >= 2 && cap <= 3, `cache cap ${cap}`);
+  assert.equal(snap.musicCacheSize, Math.min(4, cap));
+  assert.ok(snap.musicCacheBytes <= cap * 64 * 1024 * 1024, `cache bytes ${snap.musicCacheBytes}`);
   assert.equal(snap.errors, 0);
+
+  // One warm-up lap fills the cache with Menu, Crafting and Match.
+  for (const state of ['Match', 'Crafting', 'Menu']) {
+    mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
+    await flush();
+  }
+  snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+  const warmDecoded = snap.musicDecoded;
+  const warmFetches = env.audioFetchCount();
+  const warmHits = snap.musicCacheHits;
 
   // Run 10 consecutive Match <-> Menu cycles (+ Crafting hops) and verify ZERO extra fetches or decodes!
   const menuTrackFirst = snap.musicTrack;
@@ -219,11 +234,13 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   }
 
   snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
-  assert.equal(snap.musicDecoded, 4, `musicDecoded must remain bounded at 4 across 10 cycles (got ${snap.musicDecoded})`);
-  assert.equal(env.getDecodeCount(), 4, `decodeAudioData calls must remain 4 (got ${env.getDecodeCount()})`);
-  assert.equal(env.audioFetchCount(), 4, `.m4a fetches must remain 4 (got ${env.audioFetchCount()})`);
-  assert.equal(snap.musicCacheSize, 4);
-  assert.ok(snap.musicCacheHits >= 26, `expected >= 26 cache hits, got ${snap.musicCacheHits}`);
+  if (cap >= 3) {
+    assert.equal(snap.musicDecoded, warmDecoded, `musicDecoded must stay at ${warmDecoded} across 10 warm cycles (got ${snap.musicDecoded})`);
+    assert.equal(env.getDecodeCount(), warmDecoded, `decodeAudioData calls must stay ${warmDecoded} (got ${env.getDecodeCount()})`);
+    assert.equal(env.audioFetchCount(), warmFetches, `.m4a fetches must stay ${warmFetches} (got ${env.audioFetchCount()})`);
+    assert.ok(snap.musicCacheHits - warmHits >= 25, `expected >= 25 warm cache hits, got ${snap.musicCacheHits - warmHits}`);
+  }
+  assert.ok(snap.musicCacheSize <= cap);
   assert.equal(snap.musicTrack, menuTrackFirst);
   assert.equal(snap.musicFallback, false);
   assert.equal(snap.errors, 0);
@@ -236,7 +253,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   );
 }
 
-// --- Test 2: LRU cap (<= 6) eviction + natural track completion rotation.
+// --- Test 2: LRU cap eviction + natural track completion rotation.
 {
   const env = makeFakeAudioEnv({ initialBootPreload: false });
   const mod = await import(`${audioJsUrl}?test=lru-eviction`);
@@ -257,25 +274,25 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     await flush();
     snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
     seenMenuTracks.add(snap.musicTrack);
-    assert.ok(snap.musicCacheSize <= 6, `cacheSize exceeded cap 6: ${snap.musicCacheSize}`);
+    assert.ok(snap.musicCacheSize <= snap.musicCacheMax, `cacheSize exceeded cap ${snap.musicCacheMax}: ${snap.musicCacheSize}`);
   }
   assert.equal(seenMenuTracks.size, 4, `natural advance should rotate through all 4 menu tracks (saw ${seenMenuTracks.size})`);
 
-  // Visit Match, Crafting, SuddenDeath, Victory, Defeat -> 9 total distinct tracks decoded, cache capped at 6!
+  // Visit Match, Crafting, SuddenDeath, Victory, Defeat -> 9 total distinct tracks decoded, cache at its cap.
   for (const state of ['Match', 'Crafting', 'SuddenDeath', 'Victory', 'Defeat']) {
     mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
     await flush();
     snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
-    assert.ok(snap.musicCacheSize <= 6, `cacheSize exceeded cap 6 on ${state}: ${snap.musicCacheSize}`);
+    assert.ok(snap.musicCacheSize <= snap.musicCacheMax, `cacheSize exceeded cap ${snap.musicCacheMax} on ${state}: ${snap.musicCacheSize}`);
   }
 
   snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
-  assert.equal(snap.musicCacheSize, 6, 'cache should fill to exact LRU cap 6');
+  assert.equal(snap.musicCacheSize, snap.musicCacheMax, 'cache should fill to exactly its cap');
   assert.equal(snap.musicDecoded, 9, 'expected 4 menu + 5 other slot tracks decoded');
-  assert.equal(snap.musicCacheEvictions, 3, '9 distinct tracks with cap 6 should trigger 3 evictions');
+  assert.equal(snap.musicCacheEvictions, 9 - snap.musicCacheMax, '9 distinct tracks should evict all but the cap');
   assert.equal(snap.errors, 0);
 
-  // Re-entering a recently visited slot (Victory, still in top 6) must hit cache with 0 fetches/decodes.
+  // Re-entering a recently visited slot (Victory, still cached) must hit cache with 0 fetches/decodes.
   const decodedBefore = snap.musicDecoded;
   const fetchesBefore = env.audioFetchCount();
   mod.audio_apply(JSON.stringify([{ Music: { state: 'Victory', transpose: 0 } }]));
@@ -290,6 +307,26 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     `pass Test 2: LRU cap & natural rotation — menuRotated=${seenMenuTracks.size}/4, decoded=${snap.musicDecoded}, ` +
     `cacheSize=${snap.musicCacheSize}/${snap.musicCacheMax}, evictions=${snap.musicCacheEvictions}, errors=${snap.errors}`,
   );
+}
+
+// --- Test 2b: touch / low-memory devices keep at most 2 decoded tracks (~110 MiB, what a crossfade
+// already holds), so a phone never pins 3+ tracks of PCM on top of the game's WASM heap.
+{
+  makeFakeAudioEnv({ initialBootPreload: false });
+  globalThis.matchMedia = (q) => ({ matches: q === '(pointer: coarse)' });
+  const mod = await import(`${audioJsUrl}?test=touch-cap`);
+  delete globalThis.matchMedia;
+  mod.audio_init('[]', '[]');
+  for (const state of ['Menu', 'Crafting', 'Match', 'Victory', 'Menu', 'Crafting']) {
+    mod.audio_apply(JSON.stringify([{ Music: { state, transpose: 0 } }]));
+    await flush();
+    const snap = JSON.parse(globalThis.window.__brimstroke_audio.snapshot());
+    assert.equal(snap.musicCacheMax, 2, 'touch devices cap the cache at 2 tracks');
+    assert.ok(snap.musicCacheSize <= 2, `touch cache size ${snap.musicCacheSize} on ${state}`);
+    assert.equal(snap.errors, 0);
+  }
+  mod.audio_apply(JSON.stringify([{ Music: { state: 'Silent', transpose: 0 } }]));
+  console.log('pass Test 2b: touch devices cap decoded music at 2 tracks');
 }
 
 // --- Test 3: web/index.html boot preload picks deterministic / cached-first menu track on warm reload.
