@@ -186,6 +186,7 @@ impl Plugin for GamePlugin {
                 crate::juice::JuicePlugin,
             ))
             .add_systems(Startup, setup_world)
+            .add_systems(Update, crate::fonts::prewarm_glyph_atlases)
             .add_systems(Update, tick_world.in_set(GameSet::Tick))
             .add_systems(Update, refresh_actors.in_set(GameSet::Actors));
     }
