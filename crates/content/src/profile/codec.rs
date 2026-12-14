@@ -305,6 +305,8 @@ fn frame_container(body: &ProfileBody, flags: u16) -> Result<Vec<u8>, EncodeErro
 /// container with [`ProfileError`]; failures in steps 4–5 drop only the offending entry and
 /// record it in [`ImportReport`] (except a content-rule failure on a profile item with a
 /// `content_hash` stamp mismatch, which is kept and listed in `report.needs_attention` per §2.5).
+/// A stored Format 3 spellbook whose only looks problem is a template `kind` from a newer build
+/// is kept byte for byte and also listed in `report.needs_attention` (`items-spec.md` §2).
 pub fn decode(
     bytes: &[u8],
     tables: &Tables,

@@ -47,7 +47,10 @@ rejects files over 4 MiB before reading bytes. Closing the panel invalidates any
 pending file selection. Only explicit confirmation applies a validated preview.
 The decoder accepts painted spellbooks as Format 3 and plain books as Format 2.
 The editor restores each book and its item art together, including conflict
-copies. The name, master volume, effects, ambience, mute, colourblind mode,
+copies. A template from a newer build uses a default drawing while this
+client keeps the unfamiliar pixels and kind in the stored book. Changing
+a different item or editing a spell preserves them. Editing an item also
+preserves its original creator credit. The name, master volume, effects, ambience, mute, colourblind mode,
 outline and reduced flash have defined fields. Device controls, key bindings,
 display quality, room credentials and Party state stay out of the file.
 No accounts, server writes or automatic file uploads are involved.

@@ -190,7 +190,8 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await change('Temp');
     await close();
     await book('Temporary');
-    await waitFor(s=>s['toast.profile.notice'], 'No save warning outside Settings');
+    const warning = await waitFor(s=>s['toast.profile.notice'], 'No save warning outside Settings');
+    assert(JSON.stringify(warning['toast.profile.notice']).includes('Settings / Profile'), 'Missing readable backup path');
     await picture('session-notice');
     await sleep(650);
     await send('Page.removeScriptToEvaluateOnNewDocument',{identifier:deny.identifier});
