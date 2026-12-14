@@ -254,6 +254,7 @@ The following bundled assets are original first-party works authored for Runebre
 the project license (\`MIT OR Apache-2.0\`):
 
 - \`content/levels/*.png\` — first-party arena material-palette maps (starter and terrain arenas).
+- \`web/favicon.svg\`, \`web/favicon.ico\` — first-party favicon (rune glyph in the Runic Artifice palette), hand-written SVG by Gemini 4 Neon; the ICO is rasterized from it.
 - Procedural pixel bitmaps (UI glyphs, icons, artificer/wizard sprites) generated at runtime in \`crates/client\`.
 - Procedural audio synthesis patches (\`content/audio.ron\`, \`crates/audio\`, \`crates/client/src/audio.js\`).
 - Shaders (\`crates/client/src/{blur,light,post,world}.wesl\`).
