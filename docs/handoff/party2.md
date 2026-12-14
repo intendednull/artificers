@@ -1,8 +1,8 @@
 # `Party-2` Handoff & Critical Security Review Brief
 
-**Branch:** `party2-ui` (branched from `main` `ffc5d60` + `UX-0` `2896550`)  
+**Branch:** `party2-ui` (merged with `main` `0d1d065`)  
 **Spec:** [`docs/handoff/hub-spec.md`](hub-spec.md) §4 (`Party-2`) & [`docs/handoff/party1.md`](party1.md)  
-**Status:** Ready for Fable's mandatory critical security review before merge.
+**Status:** Rebased onto `main` (`0d1d065`), Fable review follow-ups complete, all gates green; ready for Fable Leave-diff sign-off & merge.
 
 ---
 
@@ -128,3 +128,27 @@ All blocking, medium, and low items from Fable's critical security review of `2d
 | **M2 — Normalize `PartyState.game`** | Medium | `crates/ui/src/model/party.rs` validates `PartyState.game` through `proto::normalize_activity_room_code` in both `sync_follow_from_state` and `accept_party_follow` before creating a prompt or emitting `UiEffect::JoinRoom`. | `crates/ui/tests/party_follow_guards.rs` (`invalid_party_game_room_code_is_ignored`) |
 | **Low #1 — Absolute `url.href` in `replaceState`** | Low | `web/index.html` and `crates/client/src/party.js` mutate `url.search` and `url.hash` and pass `url.href` to `window.history.replaceState` so paths starting with `//` never throw a cross-origin `SecurityError`. | Verified by `scripts/party-e2e.mjs` URL scrub check |
 | **Low #2 — `pageshow` (`bfcache`) Rejoin** | Low | `crates/client/src/party.js` registers a `window.addEventListener('pageshow', (e) => { if (e && e.persisted) ... })` listener alongside `visibilitychange` so back/forward-cache restores rejoin cleanly. | JS syntax check + Chromium E2E |
+
+---
+
+## 8. Post-Review Follow-Up & Rebase onto `main` (`0d1d065`)
+
+### Why the Three Timing Constants Changed in `7f531ec` (N3)
+
+- **`INITIAL_JOIN_GIVE_UP_MS` (`4 s → 10 s`) and `INITIAL_CONNECT_DEAD_MS` (`4 s → 8 s`) in `crates/net/src/party.rs`:** Give initial cold-start joins (especially across `fly-replay` hops or under SwiftShader/high-load browser startup) enough headroom for TCP/TLS + WebSocket upgrade + `fly-replay` + `Hello → Welcome` instead of timing out mid-handshake at 4 s, while keeping steady-state `dead_ms` and `give_up_ms` unchanged.
+- **Boot auto-join frame delay (`2 → 5` frames) in `crates/client/src/party.rs` (`pump_party_into_ui`):** Defers URL-invite / `sessionStorage` auto-join until Bevy's cold-start shader/pipeline compilation settles so the initial WebSocket connect handshake never races a first-frame main-thread stall. (URL invite & stray-secret scrubbing already ran synchronously in `web/index.html` `<head>` before WASM downloaded.)
+
+### Approved Follow-Up Changes
+
+1. **Invite-Link Party Switch Best-Effort `Leave` (`crates/client/src/party.rs`):** When `boot_auto_join` (`PartyRuntime::boot_join`) receives a URL invite code that differs from the stored `sessionStorage` credentials, it clears `sessionStorage` and launches a parallel fire-and-forget `PendingLeave` socket to the abandoned party using `token: Some(old_creds.token)` and **`secret: None`** (so an expired old party is never cold-revived and a kicked slot is never re-allocated) with a 3 s hard timeout (`BEST_EFFORT_LEAVE_TIMEOUT_MS`). Upon `Welcome`, it sends `PartyClientMsg::Leave` and closes immediately so the old party drops the member and migrates leadership right away instead of keeping a 10-minute offline ghost; if the old party/relay is gone, refused, or unreachable, it closes silently without delaying or emitting errors to the new party join. Permanent regression tests: `party::tests::invite_link_party_switch_sends_leave_to_old_party` and `party::tests::invite_link_party_switch_does_not_delay_when_old_party_unreachable_or_gone`.
+2. **N1 (`crates/net/src/party.rs`):** `PartySession::lost()` now applies the 3 s `STABLE_WELCOME_MS` reset (`attempts = 0`, `lost_at = None`, `rapid_welcome_drops = 0`) at the top of `lost()` before checking `give_up_ms`, so a slow/throttled tab observing a socket close before pumping never gives up early. Permanent regression test: `crates/net/tests/party_duplicate_tab.rs` (`stable_welcome_resets_before_lost_on_slow_tab`).
+3. **N2 (`docs/playtest/known-issues.md`):** Added a concise §3 note documenting that `ReplacedByAnotherTab` is a heuristic (three rapid non-draining drops within 3 s of `Welcome` end the session without auto-retry).
+4. **Rebase / Merge onto `main` (`0d1d065`) & E2E Stability:** Merged `main` (`0d1d065`) per-hunk, keeping both `Modal::Party` and `Modal::Anvil` (`Items-2`), `PaintPlugin`, `Fix-CombatStats` HUD fields, and all suites intact. Added a 600 ms pause before Seat 2's return-to-Title presence update in `scripts/party-e2e.mjs` so non-`--shots` runs respect `PARTY_PRESENCE_RATE` (2/s, burst 2).
+
+### Fresh Verification Gate Results (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `RUNEBREAK_NO_AUDIO=1`)
+
+1. **`scripts/ci.sh`:** **`=== ci: all green`** — `cargo fmt --check`, `check-deps` (10 crates), `license-audit` (643/643 crates, 0 drift, hygiene ok), `check-wasm-bindgen` (`0.2.126` / `wasm-opt` 129), all 3 `clippy -D warnings` passes, all headless + `wss` + `online` + native client tests, `trunk build` (0 warnings), `p2p-proof: all green`, and INV-2 bit-identical across seeds `1`, `7`, `42` and all 3 golden replays.
+2. **`cargo nextest run --locked -p client` & `-p net --test party_duplicate_tab`:** **`114 passed, 0 skipped`** (`client`, including both new invite-link switch `Leave` tests) and **`4 passed, 0 skipped`** (`net::party_duplicate_tab`, including `stable_welcome_resets_before_lost_on_slow_tab`).
+3. **Desktop Chromium UI Walk (`node scripts/ui-walk.mjs`, `1280×720`, Fly Sprite):** **PASS** — all 10 suites (`A–F`, `Suite H — Global Persistent Party` 91 steps, `Suite K — 16×16 Anvil` 113 steps, `Suite D (real)` 51 steps, `Suite F (real)` 53 steps) + `Music-1` + `Keys-1` + `P0B Trial Lab`; **UI-2** `visible 474/474 (100%)`, `activated 354/354 (100%)`, `43 exempt`; **UI-8** `0` layout findings; **UI-10** `0` console errors.
+4. **Mobile Landscape Chromium UI Walk (`node scripts/ui-walk.mjs --mobile --size 844x390`, Fly Sprite):** **PASS** — `Suite G — Phone Landscape Play-First` (513 steps) + `Music-1` + `Mobile DOM & Multi-Touch Real Checks`; **UI-2** `visible 298/298 (100%)`, `activated 189/189 (100%)`, `33 exempt`; **UI-8** `0` layout findings; **UI-10** `0` console errors.
+5. **2-Seat Real-Relay Party E2E (`node scripts/ui-walk.mjs --party`, Fly Sprite):** **PASS (`22.1s`)** — creation, `sessionStorage` check, `#p=<code>` + stray `?secret=` defensive URL scrub, `fly-replay` 2-seat join, live presence sync, hidden-tab Web Worker idle disconnect (`[Away]`) + silent auto-rejoin (`[In Hub]`), Quick Duel Launch Match Together + `3-2-1` Follow Banner + Lobby together + Title intact, Leader Kick + code rotation + kicked creds wipe, **0 secret/token leaks**, **0 console errors**.

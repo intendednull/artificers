@@ -218,7 +218,9 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await seat1.shot('04-party-panel-2seat');
     await seat1.click('btn.party.close');
 
-    // Return Seat 2 to Title.
+    // Return Seat 2 to Title (wait >500 ms so the 3rd presence update does not exceed the server's
+    // 2/s burst-2 `PARTY_PRESENCE_RATE` when running without `--shots`).
+    await sleep(600);
     await seat2.click('btn.craft.save_back');
     await until(seat2, 'seat2 back on title', 5, (s) => s.active_screen === 'screen.title');
     await until(seat1, 'seat1 sees In Hub presence', 10, (s) => !(s.nodes['list.party.members']?.value ?? '').includes('[Crafting]'));
