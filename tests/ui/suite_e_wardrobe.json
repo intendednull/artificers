@@ -147,6 +147,16 @@
     {"do": "click", "id": "btn.settings.close"},
     {"do": "click", "id": "btn.title.wardrobe"},
     {"expect": {"screen": "screen.pixel_wardrobe", "node": "input.wardrobe.epitaph", "value": "Forgot about the oil. Again, and"}},
+    {"do": "type", "id": "input.wardrobe.epitaph", "text": "An unfinished draft"},
+    {"do": "key", "key": "Escape"},
+    {"expect": {"modals": ["modal.confirm_discard"]}},
+    {"do": "click", "id": "btn.discard.cancel"},
+    {"expect": {"node": "input.wardrobe.epitaph", "value": "An unfinished draft"}},
+    {"do": "click", "id": "btn.wardrobe.cancel"},
+    {"do": "click", "id": "btn.discard.confirm"},
+    {"expect": {"screen": "screen.title"}},
+    {"do": "click", "id": "btn.title.wardrobe"},
+    {"expect": {"node": "input.wardrobe.epitaph", "value": "Forgot about the oil. Again, and"}},
     {"do": "key", "key": "Escape"},
     {"expect": {"screen": "screen.title"}}
   ]

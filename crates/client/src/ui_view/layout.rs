@@ -309,12 +309,13 @@ const WARDROBE: ScreenLayout = ScreenLayout {
         p("btn.wardrobe.export", "top"),
         p("btn.wardrobe.import", "top"),
         p("btn.party.open", "top"),
-        p("badge.party.code", "top"),
-        p("btn.party.copy_link", "top"),
-        p("list.party.members", "top"),
+        p("btn.wardrobe.cancel", "top"),
         p("btn.wardrobe.save_back", "top"),
         p("tab.wardrobe.slot.", "slots"),
         p("list.wardrobe.preset.", "slots"),
+        p("badge.party.code", "slots"),
+        p("btn.party.copy_link", "slots"),
+        p("list.party.members", "slots"),
         p("canvas.wardrobe.grid", "grid"),
         p("canvas.wardrobe.preview", "preview"),
         p("err.wardrobe.", "errors"),
@@ -544,6 +545,7 @@ const EDITOR_GATE_COMPACT: ScreenLayout = ScreenLayout {
         p("canvas.wardrobe.preview", "gate"),
         p("btn.party.open", "gate"),
         p("btn.canvas.exit", "gate"),
+        p("btn.wardrobe.edit", "gate"),
         p("btn.wardrobe.save_back", "gate"),
         p("panel.party.follow", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
@@ -887,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn spellcraft_party_controls_cannot_push_save_out_of_the_header() {
+    fn editor_party_controls_cannot_push_save_out_of_the_header() {
         for name in [
             "badge.party.code",
             "btn.party.copy_link",
@@ -895,6 +897,15 @@ mod tests {
         ] {
             let id = QaId::parse(name).unwrap();
             assert_eq!(place_screen(&FORGE, &id).region, "books", "{name}");
+            assert_eq!(place_screen(&WARDROBE, &id).region, "slots", "{name}");
+        }
+        for name in [
+            "btn.wardrobe.cancel",
+            "btn.wardrobe.save_back",
+            "btn.party.open",
+        ] {
+            let id = QaId::parse(name).unwrap();
+            assert_eq!(place_screen(&WARDROBE, &id).region, "top", "{name}");
         }
         for name in [
             "btn.craft.save_back",

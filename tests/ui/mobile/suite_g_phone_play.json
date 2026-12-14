@@ -91,7 +91,7 @@
 
     {"do": "click", "id": "btn.title.wardrobe"},
     {"expect": {"screen": "screen.pixel_wardrobe", "modals": []}},
-    {"expect": {"node": "panel.mobile.editor_gate", "label_contains": "Pixel Wardrobe", "value_contains": "desktop or tablet"}},
+    {"expect": {"node": "panel.mobile.editor_gate", "label_contains": "Pixel Wardrobe", "value_contains": "paint your own"}},
     {"expect": {"node": "panel.mobile.editor_gate", "value_contains": "replays"}},
     {"expect": {"node": "btn.wardrobe.save_back", "enabled": true}},
     {"expect": {"absent": ["canvas.wardrobe.grid", "palette.wardrobe.color.0"]}},

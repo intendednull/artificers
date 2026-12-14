@@ -6,6 +6,7 @@
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
 mod combos;
+mod pocket;
 
 use std::collections::BTreeMap;
 
@@ -328,6 +329,8 @@ pub fn structure_key(
             || id.as_str().starts_with("palette.anvil.custom.")
             || id.as_str().starts_with("palette.wardrobe.custom.")
             || id.as_str() == "readout.wardrobe.inks"
+            || id.as_str() == "badge.wardrobe.validator"
+            || id.as_str() == "toggle.wardrobe.preview_bg"
             || id.as_str() == "btn.anvil.undo"
             || id.as_str() == "btn.anvil.redo"
             || matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log")
@@ -847,8 +850,12 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         if comparing && let Some(pair) = ctx.combo {
             combos::render(s, ctx, snap, pair, lay);
         }
+        let touch_paint = compact && snap.nodes.contains_key(&ui::ids::BTN_WARDROBE_CANCEL.id());
+        if touch_paint {
+            pocket::editor(s, ctx, snap, lay);
+        }
         for r in regions {
-            if comparing && r.name != "party_follow" {
+            if (comparing || touch_paint) && r.name != "party_follow" {
                 continue;
             }
             let items = buckets.remove(r.name).unwrap_or_default();
@@ -1627,6 +1634,10 @@ fn spawn_editor_gate(
                 TextColor(t.parchment),
                 TextLayout::justify(Justify::Center),
             ));
+            if preview_item.is_some() {
+                pocket::entry(c, ctx, items, live);
+                return;
+            }
             c.spawn((
             Text::new(
                 "Your saved custom maps and Artificer looks stay selectable in Lobby and Title.",
