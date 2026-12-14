@@ -42,6 +42,10 @@ State as of main `5c21a63` (2026-12-12).
   although both took Burning/Corroding damage (status-tick damage accounting?); `#brimstroke-kb-done` closes only
   on a DOM `click`, so a raw touch sequence doesn't close it (the seat uses a tap gesture); `hud.timer.turn` reads
   the 1 s intro countdown during `turn_intro` before showing the action timer.
+- **Party relay at the per-address cap (Party-1-Hardening, Fable review 2026-12-14):** an address at its cap on one
+  Machine (96 sockets or 16 parties per IPv4 address) gets `429` before the sibling-Machine replay check, even when
+  its party lives on the other Machine; the slot is released on return, nothing leaks. A revive that ends in a
+  replay also costs one unit of the 15-per-minute create budget. Accepted; revisit only if real users hit the cap.
 
 ## §3 Accepted by design (do not report)
 
