@@ -162,7 +162,7 @@ impl BuildCtx<'_> {
         self.layout == LayoutMode::CompactTouch
     }
 
-    fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
+    pub(super) fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
         ScrollPosition(Vec2::new(
             0.0,
             self.scroll_offsets.get(key).copied().unwrap_or(0.0),
@@ -312,12 +312,16 @@ pub fn structure_key(
             }
         } else if id.as_str().starts_with("tab.craft.spell.") {
             k.push(if ultimate(n) { 'g' } else { '-' });
-        } else if matches!(id.as_str(), "btn.craft.clear_spell" | "btn.hud.touch.pass") {
+        } else if matches!(
+            id.as_str(),
+            "btn.craft.clear_spell" | "btn.hud.touch.pass" | "btn.replay.play_pause"
+        ) {
             let _ = write!(k, "={}", n.label);
         } else if id.as_str().starts_with("btn.controls.bind.")
             || id.as_str().starts_with("palette.anvil.custom.")
             || id.as_str() == "btn.anvil.undo"
             || id.as_str() == "btn.anvil.redo"
+            || matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log")
         {
             let _ = write!(k, "={:?}", n.value);
         }
@@ -534,6 +538,9 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
         return String::new();
     }
     if compact {
+        if let Some(cl) = super::replay::compact_button_label(s) {
+            return cl.to_owned();
+        }
         let short = match s {
             "btn.lobby.open_craft" => Some("Spellbook"),
             "btn.lobby.open_wardrobe" => Some("Artificer"),
@@ -649,6 +656,14 @@ pub fn build(
     let screen = snap.active_screen.as_str();
     let sl = layout::screen_layout_for(screen, snap.layout);
     let bg = match sl.backdrop {
+        _ if screen == "screen.replay"
+            && snap.open_modals.is_empty()
+            && !snap
+                .nodes
+                .contains_key(&ui::ids::BTN_REPLAY_PLAY_PAUSE.id()) =>
+        {
+            t.slate_bg
+        }
         Backdrop::Slate => t.slate_bg,
         Backdrop::World => t.void.with_alpha(0.35),
         Backdrop::Clear => Color::NONE,
@@ -834,6 +849,23 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     rnode.align_content = AlignContent::FlexStart;
                     scrollable = true;
                 }
+                if screen_str == "screen.replay" {
+                    scrollable = super::replay::configure_desktop_region(r.name, &mut rnode);
+                }
+            }
+            if screen_str == "screen.replay"
+                && r.name == "log"
+                && !snap
+                    .nodes
+                    .contains_key(&ui::ids::BTN_REPLAY_PLAY_PAUSE.id())
+            {
+                // An archived recording has no live arena or transport controls.
+                rnode.top = Val::Px(if compact { 68.0 } else { 99.0 });
+                rnode.bottom = Val::Px(if compact { 10.0 } else { 60.0 });
+                rnode.height = Val::Auto;
+                rnode.left = Val::Percent(if compact { 6.0 } else { 17.0 });
+                rnode.right = rnode.left;
+                rnode.width = Val::Auto;
             }
             let mut e = s.spawn(rnode);
             if r.name == "party_follow" {
@@ -1252,6 +1284,9 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable
             rnode.padding = UiRect::all(Val::Px(5.0));
             rnode.row_gap = Val::Px(4.0);
             rnode.column_gap = Val::Px(4.0);
+        }
+        ("screen.replay", region) => {
+            scroll = super::replay::configure_compact_region(region, rnode);
         }
         _ => {}
     }
@@ -5667,7 +5702,13 @@ fn widget_styled(
         Role::Error => error(p, ctx, id, n),
         Role::Toast if id.as_str() == "hud.toast.callout" => readout(p, ctx, id, n),
         Role::Toast => toast(p, ctx, id, n),
-        Role::List | Role::Panel => heading(p, ctx, id, n, dim),
+        Role::List | Role::Panel => {
+            if matches!(id.as_str(), "panel.post.cast_log" | "panel.replay.cast_log") {
+                super::replay::spawn_cast_log_panel(p, ctx, id, n)
+            } else {
+                heading(p, ctx, id, n, dim)
+            }
+        }
         Role::Readout | Role::Badge | Role::Hud | Role::Screen | Role::Modal => {
             readout(p, ctx, id, n)
         }
@@ -6470,7 +6511,11 @@ fn slider<'a>(
     let at = opts.iter().position(|(o, _)| *o == value);
     // Wraps: label and value on one line, the track below it in narrow rails.
     let mut outer = p.spawn(Node {
-        width: if compact {
+        // Reserve a single row for replay controls so the bottom of
+        // the arena stays visible on landscape phones.
+        width: if compact && id.as_str() == "slider.replay.timeline" {
+            Val::Percent(43.0)
+        } else if compact {
             Val::Percent(100.0)
         } else {
             Val::Auto
@@ -7063,7 +7108,8 @@ fn readout<'a>(
     } else {
         t.parchment
     };
-    let long = s == "readout.craft.spell_stats" || n.value.as_ref().is_some_and(|v| v.len() > 48);
+    let long = matches!(s, "readout.craft.spell_stats" | "readout.replay.status")
+        || n.value.as_ref().is_some_and(|v| v.len() > 48);
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {

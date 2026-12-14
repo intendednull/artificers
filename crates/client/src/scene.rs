@@ -171,13 +171,11 @@ impl MatchView {
         self.turn = Some(sim.turn());
     }
 
-    /// Copies the 32×32 chunks that differ from `sim` and marks them dirty. Robust to lockstep
-    /// rollbacks (the sim may be replaced between frames).
-    pub fn sync(&mut self, sim: &Sim, local_seat: Option<SeatId>) {
+    /// Drain the simulator's renderer-only rectangles. Repaint an entire
+    /// restored snapshot even when it has the same dimensions and tick number.
+    pub fn sync(&mut self, sim: &mut Sim, local_seat: Option<SeatId>, replaced: bool) {
         self.local_seat = local_seat;
-        const C: usize = 32;
-        let cells = sim.cells();
-        if sim.size() != self.size || cells.len() != self.shadow.len() {
+        if sim.size() != self.size || sim.cells().len() != self.shadow.len() {
             *self = MatchView::new(
                 self.generation,
                 sim,
@@ -186,26 +184,24 @@ impl MatchView {
             );
             return;
         }
-        let (w, h) = (usize::from(self.size.0), usize::from(self.size.1));
-        for cy in (0..h).step_by(C) {
-            for cx in (0..w).step_by(C) {
-                let (cw, ch) = (C.min(w - cx), C.min(h - cy));
-                let changed = (cy..cy + ch).any(|y| {
-                    let r = y * w + cx..y * w + cx + cw;
-                    cells[r.clone()] != self.shadow[r]
-                });
-                if changed {
-                    for y in cy..cy + ch {
-                        let r = y * w + cx..y * w + cx + cw;
-                        self.shadow[r.clone()].copy_from_slice(&cells[r]);
-                    }
-                    // Grid dimensions are at most 1024×576 (sim::Level).
-                    self.dirty.push(DirtyRect {
-                        x: cx as u16,
-                        y: cy as u16,
-                        w: cw as u16,
-                        h: ch as u16,
-                    });
+        let start = self.dirty.len();
+        sim.drain_render_dirty(&mut self.dirty);
+        let (w, h) = self.size;
+        let stride = usize::from(w);
+        let cells = sim.cells();
+        let chunks = usize::from(w.div_ceil(32)) * usize::from(h.div_ceil(32));
+        if replaced || (self.dirty.len() - start) * 2 > chunks {
+            // One contiguous copy is cheaper than hundreds of strided copies.
+            // A complete upload also supersedes previous pending updates.
+            self.shadow.copy_from_slice(cells);
+            self.dirty.clear();
+            self.dirty.push(DirtyRect { x: 0, y: 0, w, h });
+        } else {
+            for r in &self.dirty[start..] {
+                for y in r.y..r.y + r.h {
+                    let x = usize::from(y) * stride + usize::from(r.x);
+                    let row = x..x + usize::from(r.w);
+                    self.shadow[row.clone()].copy_from_slice(&cells[row]);
                 }
             }
         }
@@ -493,5 +489,113 @@ fn cavern(data: &GameData, seed: u64, storm: bool) -> Level {
         h: H as u16,
         cells,
         spawns,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod match_upload {
+    use super::*;
+
+    pub(crate) fn level(data: &GameData, w: u16, h: u16) -> Sim {
+        let mut cells = vec![data.mat("Air"); usize::from(w) * usize::from(h)];
+        let floor = h * 3 / 4;
+        cells[usize::from(w) * usize::from(floor)..].fill(data.mat("Stone"));
+        let init = duel_on(
+            Level {
+                w,
+                h,
+                cells,
+                spawns: vec![(w / 4, floor - 1), (w * 3 / 4, floor - 1)],
+            },
+            42,
+            &data.tables,
+        );
+        Sim::new(data.tables.clone(), &init).unwrap()
+    }
+
+    #[test]
+    fn match_sync_tracks_idle_single_cell_and_clipped_arena_edges() {
+        let data = GameData::load().unwrap();
+        for (w, h) in [(256, 160), (512, 288), (768, 432), (1024, 576)] {
+            let mut world = level(&data, w, h);
+            let mut view = MatchView::new(1, &world, vec![], None);
+            view.sync(&mut world, None, false);
+            view.dirty.clear();
+            let before = world.state_hash();
+            view.sync(&mut world, Some(SeatId(0)), false);
+            assert!(view.dirty.is_empty());
+            assert_eq!(view.local_seat, Some(SeatId(0)));
+            assert_eq!(world.state_hash(), before);
+            world.paint_cell(w - 1, h - 1, data.mat("Water"));
+            let hash = world.state_hash();
+            view.sync(&mut world, None, false);
+            assert_eq!(world.state_hash(), hash);
+            assert_eq!(view.dirty.len(), 1);
+            let r = view.dirty[0];
+            assert_eq!((r.x + r.w, r.y + r.h), (w, h));
+            assert!(r.w <= 32 && r.h <= 32);
+            assert!(view.shadow == world.cells());
+        }
+    }
+
+    #[test]
+    fn match_sync_after_skipped_frames_matches_all_new_cells() {
+        let data = GameData::load().unwrap();
+        let init = duel_on(cavern(&data, 7, true), 7, &data.tables);
+        let mut world = Sim::new(data.tables.clone(), &init).unwrap();
+        let mut view = MatchView::new(3, &world, vec![], None);
+        let mut control = world.clone();
+        let mut ev = Vec::new();
+        for frame in 0..130 {
+            let input = sim::TickInput {
+                aim: 0,
+                act: (frame == 65).then_some(sim::Act::Cast { slot: 0, power: 87 }),
+                ..Default::default()
+            };
+            ev.clear();
+            world.tick(input, &mut ev);
+            ev.clear();
+            control.tick(input, &mut ev);
+            if frame % 7 == 0 || frame == 129 {
+                view.dirty.clear();
+                view.sync(&mut world, None, false);
+                assert!(view.shadow == control.cells(), "missed a change at {frame}");
+                assert_eq!(view.turn, Some(control.turn()));
+                assert_eq!(world.state_hash(), control.state_hash());
+            }
+        }
+    }
+
+    /// Median per frame of seven batches of 200 frames. No graphics context.
+    #[test]
+    #[ignore = "manual native render-copy comparison"]
+    fn time_match_sync() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        let data = GameData::load().unwrap();
+        for (w, h) in [(512, 288), (768, 432), (1024, 576)] {
+            for edited in [false, true] {
+                let mut world = level(&data, w, h);
+                let mut view = MatchView::new(1, &world, vec![], None);
+                let paints = [data.mat("Fire"), data.mat("Sand")];
+                view.sync(&mut world, None, false);
+                let mut elapsed = Vec::new();
+                for _ in 0..7 {
+                    let t = Instant::now();
+                    for n in 0..200 {
+                        if edited {
+                            world.paint_cell(w / 4, h / 3, paints[n % 2]);
+                        }
+                        view.dirty.clear();
+                        view.sync(black_box(&mut world), None, false);
+                        black_box(&view);
+                    }
+                    elapsed.push(t.elapsed().as_nanos() / 200);
+                }
+                elapsed.sort_unstable();
+                println!("sync {w}x{h} edited={edited} median {} ns", elapsed[3]);
+                assert_eq!(view.shadow, world.cells());
+            }
+        }
     }
 }

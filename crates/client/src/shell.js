@@ -130,7 +130,7 @@ function openKbBar(target) {
   if (label) label.textContent = target.label || '';
   input.value = sanitiseSingleLine(target.value || '');
   if (target.code) {
-    input.setAttribute('autocapitalize', 'characters');
+    input.setAttribute('autocapitalize', target.id === 'input.import.code' ? 'off' : 'characters');
   } else {
     input.setAttribute('autocapitalize', 'sentences');
   }

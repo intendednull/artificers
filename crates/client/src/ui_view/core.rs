@@ -48,6 +48,8 @@ fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
         clipboard: None,
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
     };
+    s.model
+        .set_replay_file_support(mode == Mode::Stub || cfg!(target_arch = "wasm32"));
     s.boot();
     #[cfg(target_arch = "wasm32")]
     if mode == Mode::Real {
@@ -270,6 +272,11 @@ impl Core {
         }
         self.shell.act(action);
         let next_snap = self.shell.snapshot();
+        #[cfg(target_arch = "wasm32")]
+        if modals.contains(&ui::ids::MODAL_IMPORT_CODE.id()) && !self.shell.model.importing_replay()
+        {
+            crate::replay::cancel_picker();
+        }
         if next_snap.active_screen != screen {
             self.scroll_offsets.clear();
         } else if next_snap.open_modals != modals {
@@ -431,9 +438,19 @@ impl Core {
     pub fn tick(&mut self, dt_ms: u32) {
         // A local match or Trial Lab holds still while the pause menu (or any modal, or
         // Spellcraft opened from Trial Lab) is open.
-        let paused = !self.shell.model.view().open_modals.is_empty()
-            || !matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
-        crate::play::with_net(|n| n.paused = paused);
+        #[cfg(target_arch = "wasm32")]
+        if self.mode == Mode::Real
+            && self.shell.model.importing_replay()
+            && let Some(action) =
+                crate::replay::poll_file(self.shell.model.layout() == ui::LayoutMode::CompactTouch)
+        {
+            self.act(action);
+        }
+        let modal = !self.shell.model.modals().is_empty();
+        let in_match = matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
+        crate::play::with_net(|n| n.paused = modal || !in_match);
+        self.shell.sim.modal_paused = modal;
+        self.shell.sim.is_mobile = self.shell.model.layout() == ui::LayoutMode::CompactTouch;
         self.shell.tick(dt_ms);
         self.flush_effects();
         self.observe();
@@ -456,6 +473,7 @@ impl Core {
 
     fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
         let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
+        crate::replay::close_active();
         self.shell.rooms.leave();
         self.shell.party.leave();
         self.mode = mode;
@@ -468,6 +486,7 @@ impl Core {
     }
 
     fn reload(&mut self) {
+        crate::replay::close_active();
         // As after a page reload (UI-9): a fresh model over the same storage.
         let storage = self.shell.storage.clone();
         let relay_up = self.shell.rooms.stub.relay_up;
@@ -480,6 +499,8 @@ impl Core {
     }
 
     fn after_swap(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        crate::replay::cancel_picker();
         self.generation += 1;
         self.open_select = None;
         self.open_select_idx = None;

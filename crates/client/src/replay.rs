@@ -1,0 +1,1885 @@
+//! Match replay recording, `.rbreplay` (`RBRP`) share-code codec, untrusted content validation,
+//! deterministic [`net::replay::ReplayPlayer`] playback, and Cast Log extraction (`Replay-2`,
+//! `docs/handoff/replays-and-inspect-spec.md` §2, §4–§7, §10).
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use net::replay::{
+    CastLogHighlight, IncompatibleReplay, KeyframeBudget, MAX_REPLAY_TICKS, OpenedReplay,
+    PlaybackSpeed, ReplayContentValidator, ReplayFile, ReplayFileError, ReplayPlayer,
+    ReplaySummary, SeatSummary, compute_sim_id, encode_replay_file, open_replay,
+    validate_replay_file, validate_replay_spellbooks,
+};
+use proto::{BlobHash, LogEntry, MatchStart, Replay, TurnHash};
+use sim::{
+    ArtificerId, Outcome, SIM_VERSION, SeatId, Sim, SimEvent, Spellbook, Tables, TickStats,
+    TurnPhase,
+};
+use ui::model::push_bounded_cast_log;
+use ui::{CastLogEntry, ReplayFacts, ReplayOp, ReplaySpeed, UiAction};
+
+/// Share-code prefix for `.rbreplay` (`RBRP`) base64url strings.
+pub const REPLAY_CODE_PREFIX: &str = "rbrp1";
+
+/// Maximum sim ticks stepped per frame in the Replay Viewer (4× at 60 Hz = 4 ticks/frame;
+/// allow small catch-up bursts bounded identically to live matches).
+const MAX_REPLAY_TICKS_PER_CALL: u32 = 16;
+
+/// Background indexing tick budget per frame when a long replay is still indexing (§7).
+const INDEX_TICKS_PER_FRAME: u32 = 48;
+const INDEX_BUDGET_MS: u64 = 5;
+
+/// Retained per-tick audio/juice records per frame during live forward replay playback.
+const MAX_REPLAY_RECORDS: usize = 64;
+
+// ---------------------------------------------------------------------------------------------
+// Content-layer §5 validator (`docs/handoff/replay1-core.md`)
+
+/// Check terrain and art for both archived and playable files. Only a
+/// playable file can have its spellbooks interpreted against this catalog.
+pub struct ContentReplayValidator<'a>(pub &'a Tables);
+
+impl ReplayContentValidator for ContentReplayValidator<'_> {
+    fn validate_level_blob(&mut self, _hash: &BlobHash, bytes: &[u8]) -> Result<(), String> {
+        let level = content::LevelData::from_blob(bytes).map_err(|e| format!("{e:?}"))?;
+        if let Some(m) = level.cells.iter().find(|m| self.0.mat(**m).is_none()) {
+            return Err(format!("unknown material {}", m.0));
+        }
+        let report = level.validate(self.0);
+        if !report.ok() {
+            return Err(format!("invalid level: {:?}", report.rules()));
+        }
+        Ok(())
+    }
+
+    fn validate_skin_blob(&mut self, _hash: &BlobHash, bytes: &[u8]) -> Result<(), String> {
+        let skin = content::Skin::from_canonical(bytes).map_err(|e| format!("{e:?}"))?;
+        skin.validate().map_err(|e| format!("{e:?}"))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Built-in starter level blob lookup (§4: built-in maps are referenced by hash, not embedded)
+
+/// Borrow the same starter bytes as the lobby. Do not parse and compress all
+/// ten arenas again at the end of every match.
+fn builtin_level(hash: BlobHash) -> Option<(usize, &'static [u8])> {
+    crate::play::level_table()
+        .iter()
+        .enumerate()
+        .find_map(|(i, (_, bytes))| (BlobHash::of(bytes) == hash).then_some((i, bytes.as_slice())))
+}
+
+pub fn builtin_level_title(hash: BlobHash) -> Option<String> {
+    let (i, _) = builtin_level(hash)?;
+    crate::play::real_catalog()
+        .arenas
+        .get(i)
+        .map(|(name, _)| name.clone())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pure-Rust URL-safe Base64 share-code codec (`rbrp1.<base64url>`)
+
+const MAX_ENCODED_BYTES: usize = (net::replay::MAX_REPLAY_FILE_BYTES * 4).div_ceil(3);
+const B64_ENC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn b64url_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut chunks = input.chunks_exact(3);
+    for c in &mut chunks {
+        let n = (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]);
+        out.push(char::from(B64_ENC[((n >> 18) & 63) as usize]));
+        out.push(char::from(B64_ENC[((n >> 12) & 63) as usize]));
+        out.push(char::from(B64_ENC[((n >> 6) & 63) as usize]));
+        out.push(char::from(B64_ENC[(n & 63) as usize]));
+    }
+    let rem = chunks.remainder();
+    if rem.len() == 1 {
+        let n = u32::from(rem[0]) << 16;
+        out.push(char::from(B64_ENC[((n >> 18) & 63) as usize]));
+        out.push(char::from(B64_ENC[((n >> 12) & 63) as usize]));
+    } else if rem.len() == 2 {
+        let n = (u32::from(rem[0]) << 16) | (u32::from(rem[1]) << 8);
+        out.push(char::from(B64_ENC[((n >> 18) & 63) as usize]));
+        out.push(char::from(B64_ENC[((n >> 12) & 63) as usize]));
+        out.push(char::from(B64_ENC[((n >> 6) & 63) as usize]));
+    }
+    out
+}
+
+fn b64url_val(b: u8) -> Option<u32> {
+    match b {
+        b'A'..=b'Z' => Some(u32::from(b - b'A')),
+        b'a'..=b'z' => Some(u32::from(b - b'a') + 26),
+        b'0'..=b'9' => Some(u32::from(b - b'0') + 52),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    }
+}
+
+fn b64url_decode(input: &str) -> Option<Vec<u8>> {
+    let bytes = input.as_bytes();
+    if bytes.is_empty() || bytes.len() % 4 == 1 || bytes.len() > MAX_ENCODED_BYTES {
+        return None;
+    }
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3 + 2);
+    let mut chunks = bytes.chunks_exact(4);
+    for c in &mut chunks {
+        let v0 = b64url_val(c[0])?;
+        let v1 = b64url_val(c[1])?;
+        let v2 = b64url_val(c[2])?;
+        let v3 = b64url_val(c[3])?;
+        let n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+        out.push(((n >> 16) & 0xFF) as u8);
+        out.push(((n >> 8) & 0xFF) as u8);
+        out.push((n & 0xFF) as u8);
+    }
+    let rem = chunks.remainder();
+    if rem.len() == 2 {
+        let v0 = b64url_val(rem[0])?;
+        let v1 = b64url_val(rem[1])?;
+        if v1 & 15 != 0 {
+            return None;
+        }
+        let n = (v0 << 18) | (v1 << 12);
+        out.push(((n >> 16) & 0xFF) as u8);
+    } else if rem.len() == 3 {
+        let v0 = b64url_val(rem[0])?;
+        let v1 = b64url_val(rem[1])?;
+        let v2 = b64url_val(rem[2])?;
+        if v2 & 3 != 0 {
+            return None;
+        }
+        let n = (v0 << 18) | (v1 << 12) | (v2 << 6);
+        out.push(((n >> 16) & 0xFF) as u8);
+        out.push(((n >> 8) & 0xFF) as u8);
+    }
+    Some(out)
+}
+
+/// Encodes a [`ReplayFile`] into a shareable `rbrp1.<base64url>` code backed by `Replay-1-core`'s
+/// canonical `RBRP` container.
+pub fn encode_replay_code(file: &ReplayFile) -> Result<String, ReplayFileError> {
+    let bytes = encode_replay_file(file)?;
+    Ok(format!("{REPLAY_CODE_PREFIX}.{}", b64url_encode(&bytes)))
+}
+
+/// Decodes and validates an untrusted `rbrp1.<base64url>` replay code through `Replay-1-core`'s
+/// full §5 validator + [`ContentReplayValidator`]. Never panics on any input.
+pub fn decode_replay_code(code: &str, tables: &Tables) -> Result<ReplayFile, String> {
+    // Bound both original input and decoded bytes before scratch allocation.
+    if code.len() > ui::MAX_REPLAY_CODE_BYTES {
+        return Err("This replay exceeds the 4 MiB limit.".to_owned());
+    }
+    let text = code.trim();
+    let Some((prefix, payload)) = text.split_once('.') else {
+        return Err("Paste a replay code beginning with rbrp1.".into());
+    };
+    if !prefix.eq_ignore_ascii_case(REPLAY_CODE_PREFIX) {
+        return Err("This is not an rbrp1 replay code.".into());
+    }
+    let bytes = b64url_decode(payload)
+        .ok_or_else(|| "The replay code is incomplete or damaged.".to_owned())?;
+    decode_replay_bytes(&bytes, tables)
+}
+
+fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, String> {
+    let mut validator = ContentReplayValidator(tables);
+    // Check framing, caps, seat structure and embedded blobs before any
+    // playback or display. An old module index is meaningful only to the
+    // recorded build. Preserve it for read-only inspection without resolving
+    // or equipping it. Current files must still pass the full spell validator.
+    let mut file =
+        validate_replay_file(bytes, &mut validator).map_err(|e| format!("Invalid replay. {e}"))?;
+    if net::replay::check_compatibility(&file, tables.content_hash)
+        == net::replay::ReplayCompatibility::Playable
+    {
+        validate_replay_spellbooks(&file, tables).map_err(|e| format!("Invalid replay. {e}"))?;
+    }
+    // The turn player doesn't implement dynamic live-roster bundles.
+    if file.replay.log.iter().any(|e| {
+        matches!(
+            e,
+            LogEntry::Bundle { .. } | LogEntry::Ctl(proto::Ctl::SeatJoined { .. })
+        )
+    }) {
+        return Err("This viewer supports turn-based matches.".into());
+    }
+    clean_artwork(&mut file.replay);
+    Ok(file)
+}
+
+/// The sender already omits epitaphs. Do the same for replay exports when
+/// another room member supplied a nonempty field or an invalid cosmetic.
+fn clean_artwork(replay: &mut Replay) {
+    let mut clean = Vec::new();
+    if let Some((hash, bytes)) = replay.blobs.iter().find(|(h, _)| *h == replay.start.level) {
+        clean.push((*hash, bytes.clone()));
+    }
+    for seat in &mut replay.start.seats {
+        let Some(hash) = seat.skin.take() else {
+            continue;
+        };
+        let Some((_, bytes)) = replay.blobs.iter().find(|(h, _)| *h == hash) else {
+            continue;
+        };
+        let Some(art) = crate::play::decode_skin(bytes) else {
+            continue;
+        };
+        let Ok(bytes) = art.to_canonical() else {
+            continue;
+        };
+        let key = BlobHash::of(&bytes);
+        seat.skin = Some(key);
+        if !clean.iter().any(|(h, _)| *h == key) {
+            clean.push((key, bytes));
+        }
+    }
+    clean.sort_by_key(|(hash, _)| *hash);
+    replay.blobs = clean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cast Log recorder (used both in live matches and during replay indexing, §2)
+
+/// Formats a spell slot's display name and human-readable rune chain (`"Lob Bomb → Fire Trail"`).
+pub fn spell_name_and_chain(tables: &Tables, book: &Spellbook, slot: u8) -> (String, String) {
+    let Some((spell, _)) = book.slot(slot) else {
+        return (format!("Spell {}", u16::from(slot) + 1), String::new());
+    };
+    let targets = sim::rune_targets(tables, &spell.0);
+    let mut lead = None;
+    let mut parts = Vec::new();
+    for (rune, target) in spell.0.iter().zip(targets) {
+        let Some(module) = tables.modules.get(usize::from(rune.module)) else {
+            continue;
+        };
+        let name = ui::human_id(&module.id);
+        if lead.is_none() && matches!(module.kind, sim::tables::ModuleKind::Delivery(_)) {
+            lead = Some(name.clone());
+        }
+        let mut label = if let Some(mat) = rune.material.and_then(|m| tables.mat(m)) {
+            format!("{} {name}", ui::keywords::material_display(&mat.name))
+        } else {
+            name
+        };
+        if target.is_none() {
+            label.push_str(" (idle)");
+        }
+        parts.push(label);
+    }
+    let name = crate::play::real_catalog()
+        .spell_name(spell)
+        .map(str::to_owned)
+        .or(lead)
+        .unwrap_or_else(|| format!("Spell {}", u16::from(slot) + 1));
+    (name, parts.join(" · "))
+}
+
+fn earned_gold(tables: &Tables, book: &Spellbook, slot: u8) -> bool {
+    book.slot(slot)
+        .is_some_and(|(spell, _)| sim::is_ultimate(sim::spell_weight(tables, &spell.0)))
+}
+
+#[derive(Clone, Debug)]
+struct PendingCast {
+    tick: u32,
+    round: u16,
+    turn: u32,
+    seat: SeatId,
+    slot: u8,
+    damage: u32,
+    chain: u16,
+    knockouts: u8,
+}
+
+/// Pure, bounded Cast Log extractor driven directly by [`SimEvent`]s (§2).
+#[derive(Clone, Debug, Default)]
+pub struct CastLogRecorder {
+    seat_names: Vec<String>,
+    books: Arc<[Spellbook]>,
+    local_seats: Vec<SeatId>,
+    active_seat: Option<SeatId>,
+    current_round: u16,
+    current_turn: u32,
+    turn_explosions: u16,
+    pending: Option<PendingCast>,
+    entries: Arc<Vec<CastLogEntry>>,
+}
+
+impl CastLogRecorder {
+    pub fn new(seat_names: Vec<String>, books: Vec<Spellbook>, local_seats: Vec<SeatId>) -> Self {
+        Self {
+            seat_names,
+            books: books.into(),
+            local_seats,
+            active_seat: None,
+            current_round: 1,
+            current_turn: 0,
+            turn_explosions: 0,
+            pending: None,
+            entries: Arc::new(Vec::new()),
+        }
+    }
+
+    pub fn observe(&mut self, tables: &Tables, sim: &Sim, events: &[SimEvent]) {
+        let tick = sim.tick_count();
+        for ev in events {
+            match *ev {
+                SimEvent::PhaseChanged { phase, turn, round } => {
+                    self.current_turn = turn;
+                    self.current_round = round.max(1);
+                    if phase == TurnPhase::TurnIntro {
+                        self.flush(tables);
+                        self.turn_explosions = 0;
+                    }
+                }
+                SimEvent::TurnBegan { seat, .. } => {
+                    self.active_seat = Some(seat);
+                }
+                SimEvent::Cast {
+                    artificer, slot, ..
+                } => {
+                    self.flush(tables);
+                    self.turn_explosions = 0;
+                    let seat = artificer_seat(sim, artificer).or(self.active_seat);
+                    if let Some(seat) = seat {
+                        self.pending = Some(PendingCast {
+                            tick,
+                            round: self.current_round.max(1),
+                            turn: self.current_turn,
+                            seat,
+                            slot,
+                            damage: 0,
+                            chain: 0,
+                            knockouts: 0,
+                        });
+                    }
+                }
+                SimEvent::Explosion { .. } => {
+                    self.turn_explosions = self.turn_explosions.saturating_add(1);
+                    if let Some(p) = &mut self.pending {
+                        p.chain = p.chain.max(self.turn_explosions);
+                    }
+                }
+                // A fall, burning floor or another seat's mine can hurt
+                // someone on this turn. Only show attributed hits as damage.
+                SimEvent::Damage {
+                    amount,
+                    by: Some(source),
+                    ..
+                } => {
+                    if let Some(p) = &mut self.pending
+                        && source == p.seat
+                    {
+                        p.damage = p.damage.saturating_add(u32::from(amount));
+                    }
+                }
+                SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => {
+                    if let Some(p) = &mut self.pending {
+                        p.knockouts = p.knockouts.saturating_add(1);
+                    }
+                }
+                SimEvent::MatchEnded { .. } => {
+                    self.flush(tables);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Returns a read-only snapshot of the Cast Log including any currently in-flight cast.
+    pub fn snapshot(&self, tables: &Tables) -> Vec<CastLogEntry> {
+        let mut out = self.entries.as_ref().clone();
+        if let Some(p) = &self.pending {
+            push_bounded_cast_log(&mut out, self.describe(tables, p));
+        }
+        out
+    }
+
+    /// Keep only the tail required by each filter in the UI snapshot. The full
+    /// history remains in the recorder, including earlier highlights and local turns.
+    fn visible_window(&self, tables: &Tables, tick: u32) -> Vec<CastLogEntry> {
+        const ROWS: usize = 24;
+        let end = self.entries.partition_point(|e| e.tick <= tick);
+        let mut out = Vec::new();
+        let (mut highlights, mut local) = (0, 0);
+        for (i, e) in self.entries[..end].iter().rev().enumerate() {
+            let highlight = e.is_highlight() && highlights < ROWS;
+            let mine = e.is_local && local < ROWS;
+            if i < ROWS || highlight || mine {
+                out.push(e.clone());
+            }
+            highlights += usize::from(highlight);
+            local += usize::from(mine);
+            if i + 1 >= ROWS && highlights == ROWS && local == ROWS {
+                break;
+            }
+        }
+        out.reverse();
+        if let Some(p) = &self.pending
+            && p.tick <= tick
+        {
+            out.push(self.describe(tables, p));
+        }
+        out
+    }
+
+    fn flush(&mut self, tables: &Tables) {
+        if let Some(p) = self.pending.take() {
+            let entry = self.describe(tables, &p);
+            push_bounded_cast_log(Arc::make_mut(&mut self.entries), entry);
+        }
+    }
+
+    fn describe(&self, tables: &Tables, p: &PendingCast) -> CastLogEntry {
+        let seat_idx = usize::from(p.seat.0);
+        let caster = self
+            .seat_names
+            .get(seat_idx)
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("Artificer {}", seat_idx + 1));
+        let book = self
+            .books
+            .get(seat_idx)
+            .unwrap_or(&tables.default_spellbook);
+        let (spell_name, rune_chain) = spell_name_and_chain(tables, book, p.slot);
+        CastLogEntry {
+            tick: p.tick,
+            round: p.round,
+            turn: p.turn,
+            seat: p.seat,
+            caster,
+            slot: p.slot,
+            spell_name,
+            rune_chain,
+            damage: p.damage,
+            chain: p.chain,
+            knockouts: p.knockouts,
+            is_ultimate: earned_gold(tables, book, p.slot),
+            is_local: self.local_seats.contains(&p.seat),
+        }
+    }
+}
+
+fn artificer_seat(sim: &Sim, id: ArtificerId) -> Option<SeatId> {
+    sim.artificers()
+        .into_iter()
+        .find(|a| a.id == id)
+        .and_then(|a| a.seat)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recording a completed match into `ReplayFile` (§4–§6)
+
+/// Captured at `MatchFactory::build` time so the match recorder has the exact canonical
+/// `MatchStart` and referenced blobs.
+#[derive(Clone, Debug)]
+pub struct RecordedStart {
+    pub start: MatchStart,
+    pub blobs: Vec<(BlobHash, Vec<u8>)>,
+}
+
+fn sanitize_text(s: &str, max_chars: usize) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect()
+}
+
+/// Builds a canonical [`ReplayFile`] from a completed match's logged `MatchStart`, blobs,
+/// canonical `Lockstep` log, `TurnHash` trail, and Cast Log.
+#[allow(clippy::too_many_arguments)]
+pub fn build_replay_file(
+    tables: &Tables,
+    recorded_start: &RecordedStart,
+    log: &[LogEntry],
+    turn_hashes: &[TurnHash],
+    map_title: &str,
+    seat_names: &[String],
+    outcome: Option<Outcome>,
+    total_ticks: u32,
+    rounds: u16,
+    cast_log: &[CastLogEntry],
+) -> ReplayFile {
+    let builtin = builtin_level(recorded_start.start.level).is_some();
+    let mut blobs: Vec<(BlobHash, Vec<u8>)> = recorded_start
+        .blobs
+        .iter()
+        .filter(|(h, _)| {
+            // §4: omit shipped built-in maps (referenced by hash), keep custom maps & skins.
+            let is_builtin_level = *h == recorded_start.start.level && builtin;
+            let referenced = *h == recorded_start.start.level
+                || recorded_start
+                    .start
+                    .seats
+                    .iter()
+                    .any(|s| s.skin == Some(*h));
+            referenced && !is_builtin_level
+        })
+        .cloned()
+        .collect();
+    blobs.sort_by_key(|(h, _)| *h);
+    blobs.dedup_by_key(|(h, _)| *h);
+
+    let seats: Vec<SeatSummary> = recorded_start
+        .start
+        .seats
+        .iter()
+        .enumerate()
+        .map(|(i, s)| SeatSummary {
+            seat: SeatId(u8::try_from(i).unwrap_or(u8::MAX)),
+            name: sanitize_text(
+                seat_names.get(i).map(String::as_str).unwrap_or("Artificer"),
+                32,
+            ),
+            team: s.team,
+            spellbook_name: sanitize_text(&s.spellbook.name, 32),
+        })
+        .collect();
+
+    let cast_highlights: Vec<CastLogHighlight> = cast_log
+        .iter()
+        .filter(|c| c.is_highlight())
+        .take(net::replay::MAX_SUMMARY_CAST_HIGHLIGHTS)
+        .map(|c| CastLogHighlight {
+            tick: c.tick.min(MAX_REPLAY_TICKS),
+            round: c.round.min(100),
+            seat: c.seat,
+            slot: c.slot,
+            damage: c.damage,
+            chain: c.chain,
+            knockouts: c.knockouts,
+            detail: sanitize_text(&c.format_line(), 128),
+        })
+        .collect();
+
+    // Keep the actual clock. Retrofitting a finite timer changes the recorded
+    // simulation and breaks turn hashes. Unlimited matches stay local.
+    let start = recorded_start.start.clone();
+    let summary = ReplaySummary {
+        map_title: sanitize_text(map_title, 64),
+        seats,
+        outcome,
+        total_ticks: total_ticks.min(MAX_REPLAY_TICKS),
+        rounds: rounds.min(100),
+        cast_highlights,
+        moments: Vec::new(),
+    };
+
+    let mut file = ReplayFile {
+        sim_version: SIM_VERSION,
+        content_hash: tables.content_hash,
+        summary,
+        replay: Replay {
+            sim_id: compute_sim_id(SIM_VERSION, tables.content_hash),
+            start,
+            blobs,
+            log: log.to_vec(),
+            turn_hashes: turn_hashes.to_vec(),
+        },
+    };
+    clean_artwork(&mut file.replay);
+    file
+}
+
+/// Constructs a tick-0 `sim::Sim` for a [`Replay`], resolving built-in maps alongside embedded
+/// custom-map and skin blobs.
+pub fn build_sim_for_replay(replay: &Replay, tables: &Arc<Tables>) -> Result<Sim, String> {
+    let mut blobs = content::Blobs::new();
+    if let Some((_, b)) = builtin_level(replay.start.level) {
+        blobs.insert(replay.start.level, b.to_vec());
+    }
+    for (h, b) in &replay.blobs {
+        blobs.insert(*h, b.clone());
+    }
+    let init =
+        content::resolve(&replay.start, &blobs, tables).map_err(|e| format!("resolve: {e:?}"))?;
+    Sim::new(Arc::clone(tables), &init).map_err(|e| format!("Sim::new: {e:?}"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Speed conversion & full deterministic Cast Log + turn-boundary indexing
+
+const fn to_playback_speed(speed: ReplaySpeed) -> PlaybackSpeed {
+    match speed {
+        ReplaySpeed::Quarter => PlaybackSpeed::Quarter,
+        ReplaySpeed::Half => PlaybackSpeed::Half,
+        ReplaySpeed::Normal => PlaybackSpeed::Normal,
+        ReplaySpeed::Double => PlaybackSpeed::Double,
+        ReplaySpeed::Quad => PlaybackSpeed::Quad,
+    }
+}
+
+// The viewer indexes and plays simultaneously. Never seek across unindexed
+// territory in the blocking core seek API. A long jump may span many frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Destination {
+    Tick(u32),
+    NextTurn(u32),
+    NextMoment(u32),
+}
+
+enum ViewerBackend {
+    Playable(Box<ReplayPlayer<Sim>>),
+    Incompatible(Box<IncompatibleReplay>),
+}
+
+struct ActiveReplay {
+    generation: u64,
+    backend: ViewerBackend,
+    books: Vec<Spellbook>,
+    skins: Vec<Option<content::Skin>>,
+    map_title: String,
+    paused: bool,
+    speed: ReplaySpeed,
+    frame_index: u64,
+    sub_ms: u32,
+    turn_ticks: Vec<u32>,
+    log: CastLogRecorder,
+    destination: Option<Destination>,
+    last_moment: Option<u32>,
+    first_frame: bool,
+    records: Vec<(TickStats, Vec<SimEvent>)>,
+}
+
+impl ActiveReplay {
+    fn open(
+        file: ReplayFile,
+        tables: Arc<Tables>,
+        generation: u64,
+        budget: KeyframeBudget,
+        locals: &[SeatId],
+    ) -> Result<Self, String> {
+        let map_title = if file.summary.map_title.is_empty() {
+            builtin_level_title(file.replay.start.level).unwrap_or_else(|| "Custom arena".into())
+        } else {
+            file.summary.map_title.clone()
+        };
+        let books: Vec<_> = file
+            .replay
+            .start
+            .seats
+            .iter()
+            .map(|s| s.spellbook.clone())
+            .collect();
+        let skins = file
+            .replay
+            .start
+            .seats
+            .iter()
+            .map(|s| {
+                let h = s.skin?;
+                let (_, bytes) = file.replay.blobs.iter().find(|(hash, _)| *hash == h)?;
+                crate::play::decode_skin(bytes)
+            })
+            .collect();
+        let names = (0..books.len())
+            .map(|i| {
+                file.summary
+                    .seats
+                    .iter()
+                    .find(|s| usize::from(s.seat.0) == i)
+                    .map(|s| s.name.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("Artificer {}", i + 1))
+            })
+            .collect();
+        let mut log = CastLogRecorder::new(names, books.clone(), locals.to_vec());
+        let opened = open_replay(file, tables.content_hash, budget, |replay| {
+            build_sim_for_replay(replay, &tables)
+        })
+        .map_err(|_| "This replay needs a map or build that is unavailable.".to_owned())?;
+        let backend = match opened {
+            OpenedReplay::Playable(player) => ViewerBackend::Playable(player),
+            OpenedReplay::Incompatible(old) => {
+                // Preserve the archived descriptions. Never guess power from
+                // a shortcut or run archived recipes through the current sim.
+                for h in &old.summary().cast_highlights {
+                    let caster = log
+                        .seat_names
+                        .get(usize::from(h.seat.0))
+                        .cloned()
+                        .unwrap_or_default();
+                    let gold = old.summary().moments.iter().any(|m| {
+                        m.kind == net::replay::MomentKind::UltimateCast
+                            && m.tick == h.tick
+                            && m.seat == Some(h.seat.0)
+                    });
+                    Arc::make_mut(&mut log.entries).push(CastLogEntry {
+                        tick: h.tick,
+                        round: h.round,
+                        turn: 0,
+                        seat: h.seat,
+                        caster,
+                        slot: h.slot,
+                        spell_name: h.detail.clone(),
+                        rune_chain: String::new(),
+                        damage: h.damage,
+                        chain: h.chain,
+                        knockouts: h.knockouts,
+                        is_ultimate: gold,
+                        is_local: false,
+                    });
+                }
+                ViewerBackend::Incompatible(old)
+            }
+        };
+        Ok(Self {
+            generation,
+            paused: matches!(backend, ViewerBackend::Incompatible(_)),
+            backend,
+            books,
+            skins,
+            map_title,
+            speed: ReplaySpeed::Normal,
+            frame_index: 0,
+            sub_ms: 0,
+            turn_ticks: vec![0],
+            log,
+            destination: None,
+            last_moment: None,
+            first_frame: true,
+            records: Vec::new(),
+        })
+    }
+
+    /// The roster and recipes are fixed. Send them to the display once.
+    fn opening_facts(&self, tables: &Tables) -> ReplayFacts {
+        use std::fmt::Write;
+        let mut facts = self.facts();
+        let archived_content = self.file().content_hash != tables.content_hash;
+        let mut text = String::new();
+        for (i, book) in self.books.iter().enumerate() {
+            let who = &self.log.seat_names[i];
+            if i != 0 {
+                text.push('\n');
+            }
+            let _ = writeln!(text, "Player {} · {who} · {}", i + 1, book.name);
+            for slot in 0..sim::SLOTS as u8 {
+                let Some((spell, _)) = book.slot(slot) else {
+                    continue;
+                };
+                if archived_content
+                    || spell
+                        .0
+                        .iter()
+                        .any(|r| tables.modules.get(usize::from(r.module)).is_none())
+                {
+                    let parts = spell
+                        .0
+                        .iter()
+                        .map(|r| {
+                            r.material.map_or_else(
+                                || format!("#{}", r.module),
+                                |mat| format!("#{} (material {})", r.module, mat.0),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    let _ = writeln!(text, "{}  {parts}", slot + 1);
+                } else {
+                    let (_, chain) = spell_name_and_chain(tables, book, slot);
+                    let _ = writeln!(text, "{}  {chain}", slot + 1);
+                }
+            }
+        }
+        if let ViewerBackend::Incompatible(old) = &self.backend {
+            let report = old.summary();
+            let duration = ui::model::format_tick_mmss(report.total_ticks);
+            let result = match report.outcome {
+                Some(Outcome::Win(team)) => {
+                    let winners = report
+                        .seats
+                        .iter()
+                        .filter(|s| s.team == team)
+                        .map(|s| s.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if winners.is_empty() {
+                        "Match complete".to_owned()
+                    } else {
+                        format!("Winner · {winners}")
+                    }
+                }
+                Some(Outcome::Draw) => "Draw".to_owned(),
+                None => "Partial match".to_owned(),
+            };
+            let summary = &mut facts.archive_summary;
+            let _ = writeln!(summary, "{result} · {duration}");
+            for seat in &report.seats {
+                let _ = writeln!(summary, "{} · {}", seat.name, seat.spellbook_name);
+            }
+            if !report.cast_highlights.is_empty() {
+                summary.push_str("\nRecorded highlights\n");
+                for h in &report.cast_highlights {
+                    let caster = self
+                        .log
+                        .seat_names
+                        .get(usize::from(h.seat.0))
+                        .map_or("Player", String::as_str);
+                    let _ = writeln!(
+                        summary,
+                        "{}  {caster} · {}",
+                        ui::model::format_tick_mmss(h.tick),
+                        h.detail
+                    );
+                }
+            }
+        }
+        facts.builds = text;
+        facts
+    }
+
+    fn facts(&self) -> ReplayFacts {
+        match &self.backend {
+            ViewerBackend::Playable(player) => {
+                let prog = player.index_progress();
+                let current_tick = player.current_tick();
+                let turn = player.sim().turn();
+                let expected = player.file().replay.turn_hashes.len();
+                let complete = prog.done && player.verified_hash_count() == expected;
+                let mismatch = prog
+                    .hash_mismatch
+                    .map(|m| format!("Different result at turn {}", m.turn))
+                    .or_else(|| {
+                        (prog.done && expected > 0 && !complete)
+                            .then(|| "Incomplete turn history".into())
+                    });
+                let seeking = self.destination.map(|d| match d {
+                    Destination::Tick(t) => t,
+                    Destination::NextTurn(_) | Destination::NextMoment(_) => prog.indexed_ticks,
+                });
+                ReplayFacts {
+                    map_title: self.map_title.clone(),
+                    current_tick,
+                    indexed_ticks: prog.indexed_ticks,
+                    local_only: player
+                        .file()
+                        .replay
+                        .start
+                        .config
+                        .phase_ticks
+                        .action
+                        .is_none(),
+                    builds: String::new(),
+                    seeking,
+                    total_ticks: prog.total_ticks_estimate.max(current_tick),
+                    current_turn: turn.turn,
+                    current_round: turn.round.max(1),
+                    paused: self.paused,
+                    speed: self.speed,
+                    finished: prog.done && current_tick >= prog.indexed_ticks && seeking.is_none(),
+                    hash_verified: complete && mismatch.is_none() && expected != 0,
+                    hash_mismatch: mismatch,
+                    incompatible_reason: None,
+                    archive_summary: String::new(),
+                    moment_ticks: player.moments().iter().map(|m| m.tick).collect(),
+                    cast_log: self.log.visible_window(player.sim().tables(), current_tick),
+                }
+            }
+            ViewerBackend::Incompatible(old) => ReplayFacts {
+                map_title: self.map_title.clone(),
+                total_ticks: old.summary().total_ticks,
+                current_round: old.summary().rounds.max(1),
+                paused: true,
+                local_only: true,
+                finished: true,
+                incompatible_reason: Some(format!(
+                    "Recorded with SIM {}. Summary only on this build.",
+                    old.recorded_sim_version()
+                )),
+                moment_ticks: old.summary().moments.iter().map(|m| m.tick).collect(),
+                cast_log: self.log.entries.as_ref().clone(),
+                ..ReplayFacts::default()
+            },
+        }
+    }
+
+    fn tick(&mut self, dt_ms: u32, modal_open: bool) -> bool {
+        let ViewerBackend::Playable(player) = &mut self.backend else {
+            return false;
+        };
+        if modal_open {
+            return false;
+        }
+        let start = crate::play::wall_ms();
+        let mut work = 0;
+        let mut indexed = false;
+        while !player.is_indexed()
+            && work < INDEX_TICKS_PER_FRAME
+            && (work == 0 || crate::play::wall_ms().saturating_sub(start) < INDEX_BUDGET_MS)
+        {
+            if self.destination.is_some_and(|goal| match goal {
+                Destination::Tick(t) => player.indexed_ticks() >= t,
+                Destination::NextTurn(t) => self.turn_ticks.last().is_some_and(|at| *at > t),
+                Destination::NextMoment(t) => player.moments().last().is_some_and(|m| m.tick > t),
+            }) {
+                break;
+            }
+            let progress = player.step_index_observing(1, |sim, events| {
+                let tick = sim.tick_count();
+                if events
+                    .iter()
+                    .any(|ev| matches!(ev, SimEvent::TurnBegan { .. }))
+                    && self.turn_ticks.last().copied() != Some(tick)
+                {
+                    self.turn_ticks.push(tick);
+                }
+                if !events.is_empty() {
+                    self.log.observe(sim.tables(), sim, events);
+                }
+            });
+            if progress.done {
+                self.log.flush(player.sim().tables());
+            }
+            work += 1;
+            indexed = true;
+        }
+        if let Some(goal) = self.destination {
+            let target = match goal {
+                Destination::Tick(t) => t,
+                Destination::NextMoment(t) => {
+                    let next = player.moments().iter().find(|m| m.tick > t);
+                    if next.is_none() && !player.is_indexed() {
+                        return indexed;
+                    }
+                    if let Some(moment) = next.or_else(|| player.moments().first()) {
+                        self.last_moment = Some(moment.tick);
+                        moment.jump_tick()
+                    } else {
+                        player
+                            .indexed_ticks()
+                            .saturating_sub(net::replay::MOMENT_JUMP_LEAD_TICKS)
+                    }
+                }
+                Destination::NextTurn(t) => match self.turn_ticks.iter().find(|&&at| at > t) {
+                    Some(&tick) => tick,
+                    None if player.is_indexed() => player.indexed_ticks(),
+                    None => return indexed,
+                },
+            };
+            if !player.is_indexed() && player.indexed_ticks() < target {
+                return indexed;
+            }
+            let target = target.min(player.indexed_ticks());
+            self.destination = Some(Destination::Tick(target));
+            player.restore_for_seek(target);
+            let mut discard = Vec::new();
+            while player.current_tick() < target
+                && work < INDEX_TICKS_PER_FRAME
+                && (work == 0 || crate::play::wall_ms().saturating_sub(start) < INDEX_BUDGET_MS)
+            {
+                discard.clear();
+                if player.step_playback(1, &mut discard) == 0 {
+                    self.destination = None;
+                    break;
+                }
+                work += 1;
+            }
+            if player.current_tick() >= target {
+                self.destination = None;
+            }
+            if self.destination.is_none() {
+                self.generation = self.generation.wrapping_add(1);
+            }
+            return true;
+        }
+        if self.paused {
+            return indexed;
+        }
+        let total = self.sub_ms + dt_ms.min(1_000) * sim::TICKS_PER_SECOND;
+        let frames = (total / 1_000).min(8);
+        self.sub_ms = total % 1_000;
+        let mut ticks = 0;
+        for _ in 0..frames {
+            self.frame_index = self.frame_index.wrapping_add(1);
+            ticks += to_playback_speed(self.speed).ticks_for_frame(self.frame_index);
+        }
+        let mut ran_any = false;
+        for _ in 0..ticks.min(MAX_REPLAY_TICKS_PER_CALL) {
+            let mut ev = Vec::new();
+            if player.step_playback(1, &mut ev) == 0 {
+                break;
+            }
+            ran_any = true;
+            if self.records.len() < MAX_REPLAY_RECORDS {
+                self.records.push((*player.sim().stats(), ev));
+            }
+        }
+        indexed || ran_any
+    }
+
+    fn seek(&mut self, target: u32) {
+        let ViewerBackend::Playable(player) = &mut self.backend else {
+            return;
+        };
+        self.sub_ms = 0;
+        self.last_moment = None;
+        self.records.clear();
+        self.destination = Some(Destination::Tick(target.min(MAX_REPLAY_TICKS)));
+        if target == 0 {
+            player.restore_for_seek(0);
+            self.destination = None;
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    fn step_turn(&mut self, dir: i8) {
+        let ViewerBackend::Playable(player) = &self.backend else {
+            return;
+        };
+        let cur = player.current_tick();
+        self.last_moment = None;
+        if dir >= 0 {
+            self.records.clear();
+            self.destination = Some(Destination::NextTurn(cur));
+        } else {
+            self.seek(
+                self.turn_ticks
+                    .iter()
+                    .copied()
+                    .rev()
+                    .find(|&t| t < cur.saturating_sub(15))
+                    .unwrap_or(0),
+            );
+        }
+    }
+
+    fn file(&self) -> &ReplayFile {
+        match &self.backend {
+            ViewerBackend::Playable(p) => p.file(),
+            ViewerBackend::Incompatible(i) => i.file(),
+        }
+    }
+
+    fn is_audio_playing(&self) -> bool {
+        match &self.backend {
+            ViewerBackend::Playable(player) => {
+                let prog = player.index_progress();
+                let finished = prog.done && player.current_tick() >= prog.indexed_ticks;
+                !self.paused && self.destination.is_none() && !finished
+            }
+            ViewerBackend::Incompatible(_) => false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReplayStore {
+    latest: Option<ReplayFile>,
+    active: Option<ActiveReplay>,
+    next_generation: u64,
+    local_seats: Vec<SeatId>,
+}
+
+impl ReplayStore {
+    fn alloc_gen(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1 << 32).max(1 << 32);
+        self.next_generation
+    }
+}
+
+thread_local! {
+    static REPLAY_STORE: RefCell<ReplayStore> = RefCell::new(ReplayStore::default());
+}
+
+/// Stores the most recently completed match replay in memory.
+pub fn store_latest_replay(file: ReplayFile, local_seats: Vec<SeatId>) {
+    REPLAY_STORE.with(|s| {
+        let mut store = s.borrow_mut();
+        store.local_seats = local_seats;
+        store.latest = Some(file);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn latest_for_test() -> ReplayFile {
+    REPLAY_STORE.with(|s| s.borrow().latest.clone().expect("completed recording"))
+}
+
+/// Whether a completed match replay is currently stored in memory.
+#[cfg(test)]
+pub fn has_latest_replay() -> bool {
+    REPLAY_STORE.with(|s| s.borrow().latest.is_some())
+}
+
+/// Whether the Replay Viewer currently holds an active replay session.
+pub fn is_active() -> bool {
+    REPLAY_STORE.with(|s| s.borrow().active.is_some())
+}
+
+/// Whether the Replay Viewer is actively playing unpaused audio-eligible forward ticks.
+pub fn is_audio_playing() -> bool {
+    REPLAY_STORE.with(|s| {
+        s.borrow()
+            .active
+            .as_ref()
+            .is_some_and(ActiveReplay::is_audio_playing)
+    })
+}
+
+/// Tears down any active replay viewer session (called on Exit or test reset).
+pub fn close_active() {
+    REPLAY_STORE.with(|s| {
+        s.borrow_mut().active = None;
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(module = "/src/replay_io.js")]
+    extern "C" {
+        pub fn choose_replay_file(limit: u32);
+        pub fn cancel_replay_picker();
+        pub fn take_replay_file() -> JsValue;
+        pub fn download_replay(bytes: &[u8]) -> bool;
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn cancel_picker() {
+    web::cancel_replay_picker();
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn poll_file(is_mobile: bool) -> Option<UiAction> {
+    use wasm_bindgen::JsCast;
+    let input = web::take_replay_file();
+    if input.is_null() || input.is_undefined() {
+        return None;
+    }
+    if let Some(error) = input.as_string() {
+        return Some(UiAction::ReplayImportFailed(error));
+    }
+    let Some(data) = input.dyn_ref::<js_sys::Uint8Array>() else {
+        return Some(UiAction::ReplayImportFailed("Choose a replay file.".into()));
+    };
+    if data.length() as usize > net::replay::MAX_REPLAY_FILE_BYTES {
+        return Some(UiAction::ReplayImportFailed(
+            "This replay exceeds the 4 MiB limit.".into(),
+        ));
+    }
+    let file = match decode_replay_bytes(&data.to_vec(), &crate::play::real_catalog().tables) {
+        Ok(file) => file,
+        Err(err) => return Some(UiAction::ReplayImportFailed(err)),
+    };
+    Some(REPLAY_STORE.with(|cell| cell.borrow_mut().open(file, is_mobile, false)))
+}
+
+impl ReplayStore {
+    fn open(&mut self, file: ReplayFile, is_mobile: bool, local: bool) -> UiAction {
+        let generation = self.alloc_gen();
+        let tables = crate::play::real_catalog().tables.clone();
+        let budget = if is_mobile {
+            KeyframeBudget::Phone
+        } else {
+            KeyframeBudget::Desktop
+        };
+        let seats = if local { &self.local_seats[..] } else { &[] };
+        match ActiveReplay::open(file, tables.clone(), generation, budget, seats) {
+            Ok(active) => {
+                let facts = active.opening_facts(&tables);
+                self.active = Some(active);
+                UiAction::ReplayFacts(Box::new(facts))
+            }
+            Err(err) => UiAction::ReplayImportFailed(err),
+        }
+    }
+
+    fn export(&self) -> Option<&ReplayFile> {
+        self.active
+            .as_ref()
+            .map(|a| a.file())
+            .or(self.latest.as_ref())
+    }
+}
+
+pub fn handle_replay_op(op: &ReplayOp, is_mobile: bool) -> Vec<UiAction> {
+    REPLAY_STORE.with(|cell| {
+        let mut store = cell.borrow_mut();
+        match op {
+            ReplayOp::OpenLatest => {
+                let Some(file) = store.latest.clone() else {
+                    return vec![UiAction::ReplayImportFailed(
+                        "Play a match to record a replay.".into(),
+                    )];
+                };
+                vec![store.open(file, is_mobile, true)]
+            }
+            ReplayOp::ImportCode(code) => {
+                match decode_replay_code(code, &crate::play::real_catalog().tables) {
+                    Ok(file) => vec![store.open(file, is_mobile, false)],
+                    Err(err) => vec![UiAction::ReplayImportFailed(err)],
+                }
+            }
+            ReplayOp::ExportLatest => {
+                let Some(file) = store.export() else {
+                    return Vec::new();
+                };
+                match encode_replay_code(file) {
+                    Ok(code) => vec![UiAction::ReplayExported(code)],
+                    Err(_) => vec![UiAction::ReplayImportFailed(
+                        "This match can only be watched locally.".into(),
+                    )],
+                }
+            }
+            ReplayOp::ChooseFile => {
+                #[cfg(target_arch = "wasm32")]
+                web::choose_replay_file(net::replay::MAX_REPLAY_FILE_BYTES as u32);
+                Vec::new()
+            }
+            ReplayOp::DownloadFile => {
+                #[cfg(target_arch = "wasm32")]
+                if let Some(file) = store.export()
+                    && let Ok(bytes) = encode_replay_file(file)
+                    && web::download_replay(&bytes)
+                {
+                    return vec![UiAction::ReplayDownloadStarted];
+                }
+                vec![UiAction::ReplayImportFailed(
+                    "File unavailable. Use Copy code instead.".into(),
+                )]
+            }
+            ReplayOp::SetPaused(paused) => {
+                if let Some(a) = &mut store.active {
+                    a.paused = *paused;
+                    if *paused {
+                        a.records.clear();
+                    }
+                    return vec![UiAction::ReplayFacts(Box::new(a.facts()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::SetSpeed(speed) => {
+                if let Some(a) = &mut store.active {
+                    a.speed = *speed;
+                    return vec![UiAction::ReplayFacts(Box::new(a.facts()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::SeekTick(tick) => {
+                if let Some(a) = &mut store.active {
+                    a.seek(*tick);
+                    return vec![UiAction::ReplayFacts(Box::new(a.facts()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::StepTurn(dir) => {
+                if let Some(a) = &mut store.active {
+                    a.step_turn(*dir);
+                    return vec![UiAction::ReplayFacts(Box::new(a.facts()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::NextMoment => {
+                if let Some(a) = &mut store.active
+                    && let ViewerBackend::Playable(p) = &a.backend
+                {
+                    let after = p.current_tick().max(a.last_moment.unwrap_or(0));
+                    a.records.clear();
+                    a.paused = false;
+                    a.destination = Some(Destination::NextMoment(after));
+                    return vec![UiAction::ReplayFacts(Box::new(a.facts()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::Restart => {
+                if let Some(a) = &mut store.active {
+                    a.seek(0);
+                    a.paused = false;
+                    return vec![UiAction::ReplayFacts(Box::new(a.facts()))];
+                }
+                Vec::new()
+            }
+            ReplayOp::Exit => {
+                store.active = None;
+                Vec::new()
+            }
+        }
+    })
+}
+
+/// Advances the active replay viewer by `dt_ms` and emits updated [`ReplayFacts`].
+pub fn tick_active_replay(dt_ms: u32, modal_open: bool) -> Vec<UiAction> {
+    REPLAY_STORE.with(|cell| {
+        let mut store = cell.borrow_mut();
+        let Some(active) = &mut store.active else {
+            return Vec::new();
+        };
+        let was_indexed = match &active.backend {
+            ViewerBackend::Playable(p) => p.is_indexed(),
+            ViewerBackend::Incompatible(_) => true,
+        };
+        let progressed = active.tick(dt_ms, modal_open);
+        let now_indexed = match &active.backend {
+            ViewerBackend::Playable(p) => p.is_indexed(),
+            ViewerBackend::Incompatible(_) => true,
+        };
+        if progressed || (!was_indexed && now_indexed) {
+            vec![UiAction::ReplayFacts(Box::new(active.facts()))]
+        } else {
+            Vec::new()
+        }
+    })
+}
+
+/// Painted skins follow the recorded seats, including after a backward jump.
+pub fn with_skins<R>(generation: u64, f: impl FnOnce(&[Option<content::Skin>]) -> R) -> Option<R> {
+    REPLAY_STORE.with(|cell| {
+        let store = cell.borrow();
+        let active = store.active.as_ref()?;
+        (active.generation == generation).then(|| f(&active.skins))
+    })
+}
+
+/// Feeds the active replay viewer's live [`Sim`] and per-tick events to `game.rs::follow_match`.
+pub fn with_active_world<R>(
+    f: impl FnOnce(u64, &mut Sim, &[Spellbook], Vec<(TickStats, Vec<SimEvent>)>, bool, bool) -> R,
+) -> Option<R> {
+    REPLAY_STORE.with(|cell| {
+        let mut store = cell.borrow_mut();
+        let active = store.active.as_mut()?;
+        let records = std::mem::take(&mut active.records);
+        let generation = active.generation;
+        let ViewerBackend::Playable(player) = &mut active.backend else {
+            return None;
+        };
+        Some(f(
+            generation,
+            player.sim_mut(),
+            &active.books,
+            records,
+            active.destination.is_some(),
+            active.destination.is_none() && std::mem::take(&mut active.first_frame),
+        ))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proto::{Lockstep, SeatStart};
+    use sim::{Act, MatchConfig, TeamId, TickInput, TombstoneMask};
+
+    fn run_recorded_real_match() -> (Arc<Tables>, ReplayFile, u64, Vec<CastLogEntry>) {
+        let levels = content::builtin::levels().expect("builtin levels");
+        record_on(&levels[0].1)
+    }
+
+    fn record_on(level: &content::LevelData) -> (Arc<Tables>, ReplayFile, u64, Vec<CastLogEntry>) {
+        let tables = crate::play::real_catalog().tables.clone();
+        let level_bytes = level.to_blob().expect("level blob");
+        let level_hash = BlobHash::of(&level_bytes);
+
+        let presets = content::spellbooks(&crate::scene::GameData::load().unwrap().set, &tables)
+            .expect("presets");
+        let book0 = presets.iter().find(|b| b.name == "Ignis").unwrap().clone();
+        let book1 = presets.iter().find(|b| b.name == "Volta").unwrap().clone();
+
+        let start = MatchStart {
+            seed: 42,
+            config: MatchConfig::duel(),
+            level: level_hash,
+            seats: vec![
+                SeatStart {
+                    team: TeamId(0),
+                    artificers: 1,
+                    spellbook: book0.clone(),
+                    tombstone: TombstoneMask::SOLID,
+                    skin: None,
+                },
+                SeatStart {
+                    team: TeamId(1),
+                    artificers: 1,
+                    spellbook: book1.clone(),
+                    tombstone: TombstoneMask::SOLID,
+                    skin: None,
+                },
+            ],
+        };
+        let recorded_start = RecordedStart {
+            start: start.clone(),
+            blobs: vec![(level_hash, level_bytes)],
+        };
+
+        let blobs: content::Blobs = recorded_start.blobs.iter().cloned().collect();
+        let init = content::resolve(&start, &blobs, &tables).expect("resolve");
+        let sim = Sim::new(Arc::clone(&tables), &init).expect("sim");
+
+        let mut ls = Lockstep::new(sim, 0, vec![SeatId(0), SeatId(1)]);
+        let mut recorder = CastLogRecorder::new(
+            vec!["Ignis".into(), "Volta".into()],
+            vec![book0, book1],
+            vec![SeatId(0)],
+        );
+        let mut seq = 0u32;
+        let mut cast_count = 0u32;
+        let mut events = Vec::new();
+        let mut out_msgs = Vec::new();
+
+        for _ in 0..900 {
+            events.clear();
+            let progressed = ls.advance(1, &mut events) > 0;
+            if progressed {
+                recorder.observe(&tables, ls.sim(), &events);
+            } else if let Some(seat) = ls.local_turn() {
+                let act = if ls.sim().turn().phase == TurnPhase::Action {
+                    cast_count += 1;
+                    Some(Act::Cast {
+                        slot: if cast_count == 1 { 0 } else { 5 },
+                        power: 75,
+                    })
+                } else {
+                    None
+                };
+                let input = TickInput {
+                    buttons: 0,
+                    aim: if seat == SeatId(0) { 600 } else { 3400 },
+                    act,
+                };
+                if ls.push_local(input, &mut events) {
+                    recorder.observe(&tables, ls.sim(), &events);
+                }
+            }
+            out_msgs.clear();
+            ls.drain_outgoing(&mut out_msgs);
+            for msg in out_msgs.drain(..) {
+                if let proto::ClientMsg::Input { seat, turn, frames } = msg {
+                    seq += 1;
+                    ls.on_log(seq, LogEntry::Input { seat, turn, frames })
+                        .expect("echo log");
+                }
+            }
+            if cast_count >= 2 && ls.sim().turn().turn >= 2 {
+                break;
+            }
+        }
+        // Resync `Lockstep` to the canonical echoed log (dropping any unbatched speculative ticks)
+        // so `expected_final_hash` and `total_ticks` represent the exact canonical log tip.
+        ls.resync();
+        loop {
+            events.clear();
+            if ls.advance(1, &mut events) == 0 {
+                break;
+            }
+            recorder.observe(&tables, ls.sim(), &events);
+        }
+
+        let final_hash = ls.sim().clone().state_hash();
+        let total_ticks = ls.sim().tick_count();
+        let rounds = ls.sim().turn().round;
+        let cast_log = recorder.snapshot(&tables);
+        assert!(
+            !cast_log.is_empty(),
+            "expected at least one recorded cast in match"
+        );
+        let file = build_replay_file(
+            &tables,
+            &recorded_start,
+            ls.log(),
+            ls.hash_trail(),
+            &level.meta.title,
+            &["Ignis".into(), "Volta".into()],
+            ls.outcome(),
+            total_ticks,
+            rounds,
+            &cast_log,
+        );
+        (tables, file, final_hash, cast_log)
+    }
+
+    /// Set REPLAY_FIXTURE_DIR to reuse these locally generated files for
+    /// a rendered browser round trip. No authored replay bytes go in the game.
+    #[test]
+    fn replay_custom_sizes_preserve_pixels_and_turn_hashes() {
+        let data = crate::scene::GameData::load().unwrap();
+        let mut level = content::builtin::levels().unwrap()[0].1.clone();
+        for (w, h) in [(256u16, 160u16), (768, 432), (1024, 576)] {
+            level.w = w;
+            level.h = h;
+            level.meta.title = format!("Glassworks {w}x{h}");
+            let floor = h * 3 / 4;
+            level.meta.spawns = vec![[w / 4, floor - 1], [w * 3 / 4, floor - 1]];
+            let stride = usize::from(w);
+            level.cells = vec![sim::MatId::AIR; stride * usize::from(h)];
+            let mut rect = |x0: u16, y0: u16, x1: u16, y1: u16, material: &str| {
+                let mat = data.mat(material);
+                for y in y0..y1 {
+                    let offset = usize::from(y) * stride;
+                    level.cells[offset + usize::from(x0)..offset + usize::from(x1)].fill(mat);
+                }
+            };
+            rect(0, floor, w, h, "Stone");
+            rect(0, h - 4, w, h, "Bedrock");
+            rect(w / 3, floor, w * 2 / 3, h - 4, "Water");
+            let mid = w / 2;
+            rect(mid - 10, h / 3, mid + 10, h - 4, "Crystal");
+            rect(mid - 6, h / 3 + 5, mid + 6, floor, "Gunpowder");
+            rect(mid - 30, h / 3 - 4, mid + 30, h / 3, "Wood");
+            rect(mid - 18, h / 3 - 13, mid + 18, h / 3 - 4, "Sand");
+            assert!(level.validate(&data.tables).ok());
+            let (tables, file, final_hash, _) = record_on(&level);
+            let bytes = encode_replay_file(&file).unwrap();
+            let decoded = decode_replay_bytes(&bytes, &tables).unwrap();
+            assert_eq!(decoded.replay.blobs.len(), 1);
+            let mut viewer =
+                ActiveReplay::open(decoded, tables, 1, KeyframeBudget::Phone, &[]).unwrap();
+            viewer.seek(file.summary.total_ticks);
+            for _ in 0..file.summary.total_ticks + 1 {
+                if viewer.destination.is_none() {
+                    break;
+                }
+                viewer.tick(16, false);
+            }
+            let ViewerBackend::Playable(player) = &mut viewer.backend else {
+                panic!()
+            };
+            assert_eq!(player.sim().size(), (w, h));
+            assert_eq!(player.sim_mut().state_hash(), final_hash);
+            assert_eq!(player.index_all().hash_mismatch, None);
+            if let Some(dir) = std::env::var_os("REPLAY_FIXTURE_DIR") {
+                let path = std::path::Path::new(&dir).join(format!("glassworks-{w}x{h}.rbreplay"));
+                std::fs::write(path, bytes).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn recorded_match_rbrp_round_trip_and_deterministic_playback_hash_parity() {
+        let (tables, file, expected_final_hash, live_cast_log) = run_recorded_real_match();
+
+        // Starter map should not be embedded in `blobs` (§4).
+        assert!(
+            file.replay.blobs.is_empty(),
+            "built-in starter map should be referenced by hash, not embedded"
+        );
+
+        // Encode -> decode round-trip through `rbrp1.<base64url>` and §5 ContentReplayValidator.
+        let code = encode_replay_code(&file).expect("encode replay code");
+        assert!(code.starts_with("rbrp1."), "{code}");
+        let decoded = decode_replay_code(&code, &tables).expect("decode replay code");
+        assert_eq!(decoded, file);
+
+        // Open in deterministic ReplayPlayer<Sim> and play to the recorded tick.
+        let opened = open_replay(decoded, tables.content_hash, KeyframeBudget::Desktop, |r| {
+            build_sim_for_replay(r, &tables)
+        })
+        .expect("open replay");
+        let OpenedReplay::Playable(mut player) = opened else {
+            panic!("expected playable replay");
+        };
+        let progress = player.index_all();
+        assert!(progress.done);
+        assert_eq!(progress.hash_mismatch, None, "turn hashes must verify");
+
+        let target_tick = file.summary.total_ticks;
+        let landed = player.seek(target_tick).expect("seek to end");
+        assert_eq!(landed, target_tick);
+        assert_eq!(
+            player.sim_mut().state_hash(),
+            expected_final_hash,
+            "deterministic replay playback must match live match state_hash() bit-for-bit"
+        );
+
+        // Scrub backward to tick 0 and forward again — bit-identical state hash!
+        assert_eq!(player.seek(0).expect("seek 0"), 0);
+        assert_eq!(
+            player.seek(target_tick).expect("seek end again"),
+            target_tick
+        );
+        assert_eq!(player.sim_mut().state_hash(), expected_final_hash);
+
+        // Derived Cast Log matches live Cast Log entries (caster, spell, rune chain).
+        let mut viewer = ActiveReplay::open(
+            file.clone(),
+            tables.clone(),
+            1,
+            KeyframeBudget::Phone,
+            &[SeatId(0)],
+        )
+        .unwrap();
+        assert_eq!(
+            viewer.facts().indexed_ticks,
+            0,
+            "opening a replay cannot run the match"
+        );
+        viewer.paused = true;
+        while viewer.tick(16, false) {
+            assert_eq!(viewer.facts().current_tick, 0);
+        }
+        assert!(viewer.turn_ticks.len() > 1);
+        let derived_log = &viewer.log.entries;
+        assert_eq!(derived_log.len(), live_cast_log.len());
+        assert!(!derived_log[0].caster.is_empty());
+        assert!(!derived_log[0].spell_name.is_empty());
+        assert!(!derived_log[0].rune_chain.is_empty());
+    }
+
+    #[test]
+    fn replay_core_advances_in_viewer_pauses_for_export_and_exits_cleanly() {
+        let (_, file, _, _) = run_recorded_real_match();
+        let code = encode_replay_code(&file).unwrap();
+        let mut c = crate::ui_view::core::Core::new();
+        let click = |id: &str| UiAction::Click(ui::QaId::parse(id).unwrap());
+        c.act(click("btn.title.replay_import"));
+        c.act(UiAction::Type {
+            id: ui::ids::INPUT_IMPORT_CODE.id(),
+            text: code,
+        });
+        c.act(click("btn.import.confirm"));
+        assert_eq!(c.shell.model.screen(), ui::model::Screen::Replay);
+        c.tick(100);
+        let elapsed = c.shell.model.replay_state().facts.current_tick;
+        assert!(elapsed > 0, "leaving Match must not pause the viewer");
+        c.act(click("btn.replay.export"));
+        assert!(
+            c.shell
+                .model
+                .modals()
+                .contains(&ui::model::Modal::ShareCode)
+        );
+        c.tick(100);
+        assert_eq!(c.shell.model.replay_state().facts.current_tick, elapsed);
+        c.act(click("btn.share.close"));
+        c.tick(100);
+        assert!(c.shell.model.replay_state().facts.current_tick > elapsed);
+        c.act(click("btn.replay.exit"));
+        c.tick(100);
+        assert!(!is_active());
+        assert_eq!(c.shell.model.screen(), ui::model::Screen::Title);
+    }
+
+    #[test]
+    fn replay_seek_is_bounded_silent_and_reaches_the_same_world() {
+        let (t, file, expected, _) = run_recorded_real_match();
+        let end = file.summary.total_ticks;
+        assert!(end > INDEX_TICKS_PER_FRAME);
+        let mut viewer = ActiveReplay::open(file, t, 100, KeyframeBudget::Phone, &[]).unwrap();
+        assert!(viewer.tick(50, false));
+        assert!(viewer.facts().current_tick > 0);
+        viewer.seek(end);
+        assert_eq!(viewer.facts().seeking, Some(end));
+        let before = viewer.facts();
+        assert!(!viewer.tick(16, true));
+        assert_eq!(viewer.facts(), before);
+        for _ in 0..end + 4 {
+            if viewer.destination.is_none() {
+                break;
+            }
+            let at = viewer.facts().indexed_ticks;
+            assert!(!viewer.is_audio_playing());
+            assert!(viewer.tick(17, false));
+            assert!(viewer.facts().indexed_ticks - at <= INDEX_TICKS_PER_FRAME);
+            assert!(viewer.records.is_empty());
+        }
+        assert_eq!(viewer.facts().current_tick, end);
+        assert!(viewer.destination.is_none());
+        let ViewerBackend::Playable(player) = &mut viewer.backend else {
+            panic!()
+        };
+        assert_eq!(player.sim_mut().state_hash(), expected);
+        viewer.seek(end / 3);
+        while viewer.destination.is_some() {
+            viewer.tick(16, false);
+        }
+        assert_eq!(viewer.facts().current_tick, end / 3);
+        viewer.seek(end);
+        while viewer.destination.is_some() {
+            viewer.tick(16, false);
+        }
+        let ViewerBackend::Playable(player) = &mut viewer.backend else {
+            panic!()
+        };
+        assert_eq!(player.sim_mut().state_hash(), expected);
+        assert!(
+            viewer.log.entries.iter().all(|e| !e.is_local),
+            "an import has no local seat"
+        );
+    }
+
+    #[test]
+    fn replay_preserves_clock_and_drops_peer_text_on_export() {
+        let (t, mut file, _, _) = run_recorded_real_match();
+        let mut art = ui::docs::SkinDoc::preset(2).match_skin().unwrap();
+        art.epitaph = "Do not forward this".into();
+        let packed = art.to_canonical().unwrap();
+        let hash = BlobHash::of(&packed);
+        file.replay.start.seats[1].skin = Some(hash);
+        file.replay.blobs.push((hash, packed));
+        let imported = decode_replay_code(&encode_replay_code(&file).unwrap(), &t).unwrap();
+        assert_ne!(imported.replay.start.seats[1].skin, Some(hash));
+        let (hash, bytes) = &imported.replay.blobs[0];
+        assert_eq!(*hash, BlobHash::of(bytes));
+        art.epitaph.clear();
+        assert_eq!(content::Skin::from_canonical(bytes).unwrap(), art);
+        let viewer =
+            ActiveReplay::open(imported, t.clone(), 17, KeyframeBudget::Phone, &[]).unwrap();
+        assert_eq!(viewer.skins[1].as_ref(), Some(&art));
+        let mut start = file.replay.start.clone();
+        start.config.phase_ticks.action = None;
+        let recorded = RecordedStart {
+            start,
+            blobs: file.replay.blobs.clone(),
+        };
+        let local = build_replay_file(&t, &recorded, &[], &[], "Test", &[], None, 0, 1, &[]);
+        assert!(local.replay.start.config.phase_ticks.action.is_none());
+        assert!(
+            encode_replay_code(&local).is_err(),
+            "unlimited timers cannot leave the local viewer"
+        );
+    }
+
+    #[test]
+    fn replay_cast_power_and_material_names_follow_active_runes() {
+        let (t, file, _, _) = run_recorded_real_match();
+        let mut book = file.replay.start.seats[0].spellbook.clone();
+        std::mem::swap(&mut book.spells[0], &mut book.ultimates[1]);
+        assert!(earned_gold(&t, &book, 0));
+        assert!(!earned_gold(&t, &book, 6));
+        let (name, chain) = spell_name_and_chain(&t, &book, 6);
+        assert_eq!(name, "Ember Dart");
+        assert!(chain.contains("Fire"));
+        let sim = build_sim_for_replay(&file.replay, &t).unwrap();
+        let mut recorder = CastLogRecorder::new(vec!["Caster".into()], vec![book], vec![]);
+        recorder.pending = Some(PendingCast {
+            tick: 3,
+            round: 1,
+            turn: 0,
+            seat: SeatId(0),
+            slot: 0,
+            damage: 0,
+            chain: 0,
+            knockouts: 0,
+        });
+        let damage = |by| SimEvent::Damage {
+            artificer: ArtificerId(0),
+            amount: 50,
+            by,
+            at: sim::Px { x: 1, y: 2 },
+            kind: sim::DamageKind::Blast,
+            cause: sim::DamageCause::Blast,
+        };
+        recorder.observe(
+            &t,
+            &sim,
+            &[
+                damage(None),
+                damage(Some(SeatId(1))),
+                damage(Some(SeatId(0))),
+            ],
+        );
+        let row = &recorder.snapshot(&t)[0];
+        assert_eq!(row.damage, 50);
+        assert!(row.is_ultimate && !row.is_local);
+    }
+
+    #[test]
+    fn replay_archived_sim18_can_be_inspected_but_never_played() {
+        let t = crate::play::real_catalog().tables.clone();
+        let file = decode_replay_bytes(
+            include_bytes!("../../../tests/replays/legacy/sim18-apothecary.rbreplay"),
+            &t,
+        )
+        .unwrap();
+        let mut viewer = ActiveReplay::open(file, t, 6, KeyframeBudget::Phone, &[]).unwrap();
+        let f = viewer.facts();
+        assert!(f.incompatible_reason.unwrap().contains("18"));
+        assert_eq!(viewer.books.len(), 2);
+        assert_eq!(f.cast_log.len(), 2);
+        assert!(!viewer.tick(500, false));
+        assert!(!viewer.is_audio_playing());
+        assert!(matches!(viewer.backend, ViewerBackend::Incompatible(_)));
+    }
+
+    #[test]
+    fn replay_unknown_archived_rune_is_read_only_and_an_unknown_current_rune_is_invalid() {
+        let (t, mut file, _, _) = run_recorded_real_match();
+        file.replay.start.seats[0].spellbook.spells[0].0[0].module = u8::MAX;
+        assert!(decode_replay_bytes(&encode_replay_file(&file).unwrap(), &t).is_err());
+        file.sim_version -= 1;
+        file.replay.sim_id = compute_sim_id(file.sim_version, file.content_hash);
+        let archive = decode_replay_bytes(&encode_replay_file(&file).unwrap(), &t).unwrap();
+        let mut viewer =
+            ActiveReplay::open(archive, t.clone(), 42, KeyframeBudget::Phone, &[]).unwrap();
+        let facts = viewer.opening_facts(&t);
+        assert!(facts.incompatible_reason.is_some());
+        assert!(facts.builds.contains("#255"));
+        assert!(facts.local_only && !viewer.tick(300, false));
+        assert!(matches!(viewer.backend, ViewerBackend::Incompatible(_)));
+    }
+
+    #[test]
+    fn replay_code_rejects_corrupt_and_invalid_inputs() {
+        let tables = crate::play::real_catalog().tables.clone();
+        assert!(decode_replay_code(&"x".repeat(ui::MAX_REPLAY_CODE_BYTES + 1), &tables).is_err());
+        for bad in [
+            "rbrp1.=AA",
+            "rbrp1.AB",
+            "rbrp1.AA0+",
+            "",
+            "not-a-code",
+            "rbb2.0200",
+            "rbrp1.",
+            "rbrp1.!!!not-base64!!!",
+            "rbrp1.AAAA",
+            "rbrp1.UkJSUAABAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ] {
+            assert!(
+                decode_replay_code(bad, &tables).is_err(),
+                "expected error for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn active_replay_lifecycle_pause_speed_scrub_and_exit() {
+        let (_tables, file, _, _) = run_recorded_real_match();
+        store_latest_replay(file, vec![SeatId(0)]);
+        assert!(has_latest_replay());
+
+        let actions = handle_replay_op(&ReplayOp::OpenLatest, false);
+        assert!(matches!(actions.as_slice(), [UiAction::ReplayFacts(_)]));
+        assert!(is_active());
+        assert!(is_audio_playing());
+
+        // Pause silences audio.
+        let _ = handle_replay_op(&ReplayOp::SetPaused(true), false);
+        assert!(!is_audio_playing());
+
+        // Resume + 4× speed advances ticks.
+        let _ = handle_replay_op(&ReplayOp::SetPaused(false), false);
+        let _ = handle_replay_op(&ReplayOp::SetSpeed(ReplaySpeed::Quad), false);
+        let ticked = tick_active_replay(50, false);
+        assert!(
+            matches!(ticked.as_slice(), [UiAction::ReplayFacts(f)] if f.current_tick > 0),
+            "expected replay ticks to advance: {ticked:?}"
+        );
+
+        // Step turn & restart.
+        let _ = handle_replay_op(&ReplayOp::StepTurn(1), false);
+        let restarted = handle_replay_op(&ReplayOp::Restart, false);
+        assert!(matches!(
+            restarted.as_slice(),
+            [UiAction::ReplayFacts(f)] if f.current_tick == 0
+        ));
+
+        // Export returns valid `rbrp1.` code.
+        let exported = handle_replay_op(&ReplayOp::ExportLatest, false);
+        assert!(matches!(
+            exported.as_slice(),
+            [UiAction::ReplayExported(c)] if c.starts_with("rbrp1.")
+        ));
+
+        // Exit cleanly tears down active sim and silences audio.
+        let _ = handle_replay_op(&ReplayOp::Exit, false);
+        assert!(!is_active());
+        assert!(!is_audio_playing());
+    }
+}

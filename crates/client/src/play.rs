@@ -103,7 +103,7 @@ fn saved_skin(bytes: &[u8]) -> Option<content::Skin> {
     ui::docs::SkinDoc::from_bytes(bytes)?.match_skin()
 }
 
-fn decode_skin(bytes: &[u8]) -> Option<content::Skin> {
+pub(crate) fn decode_skin(bytes: &[u8]) -> Option<content::Skin> {
     let mut skin = content::Skin::from_canonical(bytes).ok()?;
     skin.validate().ok()?;
     // The match renderer consumes art only. Leave the canonical blob untouched
@@ -262,7 +262,7 @@ fn cache_custom_level(cache: &mut Vec<(BlobHash, Vec<u8>)>, doc_hash: BlobHash, 
 }
 
 /// `(doc hash the UI model knows, content level blob the room needs)` per starter arena.
-fn level_table() -> &'static [(BlobHash, Vec<u8>)] {
+pub(crate) fn level_table() -> &'static [(BlobHash, Vec<u8>)] {
     static T: OnceLock<Vec<(BlobHash, Vec<u8>)>> = OnceLock::new();
     T.get_or_init(|| {
         let cat = real_catalog();
@@ -398,14 +398,156 @@ pub fn take_max_tick_ns() -> u64 {
     with_net(|n| std::mem::take(&mut n.max_tick_ns)).unwrap_or(0)
 }
 
+/// The scorecard and cast history must follow the exact same snapshots as the
+/// arena. A room can replace predicted ticks and re-run the end of a turn
+/// without emitting those ticks to the renderer. Keep the display-only tally
+/// beside the world inside the local lockstep driver. It never enters game
+/// inputs, a state hash, network messages or a simulation snapshot.
+struct RoomSim {
+    world: Sim,
+    score: Scorecard,
+    owners: Arc<[Option<usize>]>,
+    casts: crate::replay::CastLogRecorder,
+    flags: RecordedTickFlags,
+    /// A snapshot can share the current tick and no longer match the GPU.
+    repaint: bool,
+}
+
+impl Clone for RoomSim {
+    fn clone(&self) -> Self {
+        // A clone is the speculative turn base. Only a restored copy reaches
+        // the renderer. Invalidate the renderer's cache on that first frame
+        // even if every dirty bit was drained before the checkpoint.
+        Self {
+            world: self.world.clone(),
+            score: self.score.clone(),
+            owners: self.owners.clone(),
+            casts: self.casts.clone(),
+            flags: self.flags,
+            repaint: true,
+        }
+    }
+}
+
+impl std::ops::Deref for RoomSim {
+    type Target = Sim;
+
+    fn deref(&self) -> &Sim {
+        &self.world
+    }
+}
+
+impl RoomSim {
+    fn new(world: Sim, init: &MatchInit) -> Self {
+        let actors = world.artificers();
+        let count = actors
+            .iter()
+            .map(|a| usize::from(a.id.0) + 1)
+            .max()
+            .unwrap_or(0);
+        let mut owners = vec![None; count];
+        let mut hp = vec![0; count];
+        for actor in &actors {
+            let i = usize::from(actor.id.0);
+            owners[i] = actor.seat.map(|s| usize::from(s.0));
+            hp[i] = actor.hp;
+        }
+        let score = Scorecard {
+            stats: vec![RowStats::default(); init.seats.len()],
+            turn_seat: world.turn().active_seat.map(|s| usize::from(s.0)),
+            turn_cast: false,
+            artificer_hp: hp,
+        };
+        let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        Self {
+            world,
+            score,
+            owners: owners.into(),
+            // Human ownership can move during a room migration. Resolve names
+            // and local players when producing the final report.
+            casts: crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new()),
+            flags: RecordedTickFlags::default(),
+            repaint: true,
+        }
+    }
+
+    fn cast_log(&self, m: &Match) -> Vec<ui::CastLogEntry> {
+        let mut log = self.casts.snapshot(self.world.tables());
+        for row in &mut log {
+            let idx = usize::from(row.seat.0);
+            if let Some(name) = m.names.get(idx) {
+                row.caster.clone_from(name);
+            }
+            row.is_local =
+                m.local.contains(&row.seat) && m.kinds.get(idx) == Some(&SeatKind::Human);
+        }
+        log
+    }
+}
+
+impl proto::LockstepSim for RoomSim {
+    fn needs(&self) -> Needs {
+        self.world.needs()
+    }
+    fn state_hash(&mut self) -> u64 {
+        self.world.state_hash()
+    }
+    fn tick_count(&self) -> u32 {
+        self.world.tick_count()
+    }
+    fn remove_seat(&mut self, seat: SeatId) {
+        self.world.remove_seat(seat);
+    }
+    fn tick(&mut self, input: TickInput, events: &mut Vec<SimEvent>) {
+        self.world.tick(input, events);
+        self.flags = RecordedTickFlags::default();
+        if events.is_empty() {
+            return;
+        }
+        self.casts.observe(self.world.tables(), &self.world, events);
+        self.flags = apply_match_events(
+            &mut self.score,
+            events,
+            &self.owners,
+            self.world.turn().active_seat.map(|s| usize::from(s.0)),
+            self.world.tick_count(),
+        );
+    }
+
+    // Multi-seat live playback has no turn-based scorecard.
+    fn is_live(&self) -> bool {
+        self.world.is_live()
+    }
+    fn is_open_sandbox(&self) -> bool {
+        self.world.is_open_sandbox()
+    }
+    fn tick_multi(&mut self, inputs: &[TickInput], out: &mut Vec<SimEvent>) {
+        self.world.tick_multi(inputs, out);
+    }
+    fn enable_open_sandbox(&mut self) {
+        let _ = self.world.enable_open_sandbox();
+    }
+    fn add_seat(
+        &mut self,
+        seat: SeatId,
+        start: sim::SeatStart,
+        at: Option<(u16, u16)>,
+        out: &mut Vec<SimEvent>,
+    ) -> bool {
+        self.world.add_seat(seat, start, at, out).is_ok()
+    }
+}
+
 /// Builds the sim for the room's logged `Start` (tech §4.4).
 struct Factory {
     tables: Arc<Tables>,
     /// The resolved init of the last build, for `agent::MatchInfo`.
     init: Rc<RefCell<Option<MatchInit>>>,
+    /// Captured `MatchStart` + referenced blobs for deterministic replay recording (`Replay-2`).
+    recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
 }
 
-impl MatchFactory<Sim> for Factory {
+impl MatchFactory<RoomSim> for Factory {
     fn check_level(&mut self, hash: BlobHash, bytes: &[u8]) -> bool {
         if BlobHash::of(bytes) != hash {
             return false;
@@ -417,7 +559,7 @@ impl MatchFactory<Sim> for Factory {
             && level.validate(&self.tables).ok()
     }
 
-    fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<Sim, String> {
+    fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<RoomSim, String> {
         let mut map = content::Blobs::new();
         let mut want = vec![start.level];
         want.extend(start.seats.iter().filter_map(|s| s.skin));
@@ -429,12 +571,18 @@ impl MatchFactory<Sim> for Factory {
         let init =
             content::resolve(start, &map, &self.tables).map_err(|e| format!("resolve: {e:?}"))?;
         let sim = Sim::new(self.tables.clone(), &init).map_err(|e| format!("Sim::new: {e:?}"))?;
+        let sim = RoomSim::new(sim, &init);
         *self.init.borrow_mut() = Some(init);
+        let captured_blobs: Vec<(BlobHash, Vec<u8>)> = map.into_iter().collect();
+        *self.recorded_start.borrow_mut() = Some(crate::replay::RecordedStart {
+            start: start.clone(),
+            blobs: captured_blobs,
+        });
         Ok(sim)
     }
 }
 
-type Sess = Session<AnyTransport, Sim, Factory>;
+type Sess = Session<AnyTransport, RoomSim, Factory>;
 
 /// Where the room runs.
 enum Link {
@@ -484,6 +632,7 @@ pub struct Net {
     /// Reconnects completed (the game bridge's `state`, for e2e checks).
     reconnects: u32,
     init: Rc<RefCell<Option<MatchInit>>>,
+    recorded_start: Rc<RefCell<Option<crate::replay::RecordedStart>>>,
     tables: Arc<Tables>,
     now: u64,
     sub_ms: u32,
@@ -523,13 +672,6 @@ pub struct Match {
     pub log: EventLog,
     /// Per-seat event-log cursor for "since your last observation".
     cursors: Vec<usize>,
-    stats: Vec<RowStats>,
-    /// Active seat for the currently resolving turn (updated on `TurnBegan` / `Cast`).
-    turn_seat: Option<usize>,
-    /// Whether the active seat has cast a spell or swift utility this turn.
-    turn_cast: bool,
-    /// Last known HP per `ArtificerId` (used to attribute remaining HP on `RingOut`).
-    artificer_hp: Vec<u16>,
     /// Configured Sudden Death calamity for callout copy.
     calamity: Option<sim::Calamity>,
     pub over_sent: bool,
@@ -537,17 +679,28 @@ pub struct Match {
     leaving_concede: Option<SeatId>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Scorecard {
+    stats: Vec<RowStats>,
+    /// Active seat for the currently resolving turn (updated on `TurnBegan` / `Cast`).
+    turn_seat: Option<usize>,
+    /// Whether the active seat has cast a spell or swift utility this turn.
+    turn_cast: bool,
+    /// Last known HP per `ArtificerId` (used to attribute remaining HP on `RingOut`).
+    artificer_hp: Vec<u16>,
+}
+
 /// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RecordedTickFlags {
-    local_turn_began: bool,
+    turn_began: Option<SeatId>,
     sudden_death_began: bool,
 }
 
 /// Applies one tick's `SimEvent`s to `Match` combat stats (`dealt`, `env`, `self_dmg`, `kos`,
 /// `out_at`) and turn-attribution state (`turn_seat`, `turn_cast`, `artificer_hp`).
 fn apply_match_events(
-    m: &mut Match,
+    m: &mut Scorecard,
     ev: &[SimEvent],
     artificer_seats: &[Option<usize>],
     fallback_active_seat: Option<usize>,
@@ -578,9 +731,7 @@ fn apply_match_events(
                     m.turn_seat = Some(s);
                 }
                 m.turn_cast = false;
-                if m.local.contains(&seat) && m.kinds.get(s) == Some(&SeatKind::Human) {
-                    flags.local_turn_began = true;
-                }
+                flags.turn_began = Some(seat);
             }
             SimEvent::Cast { artificer, .. } | SimEvent::SwiftCast { artificer, .. } => {
                 if let Some(s) = seat_of(artificer) {
@@ -698,7 +849,7 @@ fn apply_match_events(
     flags
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RowStats {
     dealt: u32,
     env: u32,
@@ -738,7 +889,7 @@ fn splitmix(x: u64) -> u64 {
 
 /// Milliseconds on the wall clock (remote sessions: pings, liveness and reconnect backoff run
 /// in real time even when a walker drives the UI clock by hand).
-fn wall_ms() -> u64 {
+pub(crate) fn wall_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
@@ -764,6 +915,7 @@ impl Net {
     ) -> Net {
         let tables = real_catalog().tables.clone();
         let init = Rc::new(RefCell::new(None));
+        let recorded_start = Rc::new(RefCell::new(None));
         let mut cfg = SessionConfig::new(
             RoomCode(room.into()),
             name,
@@ -778,6 +930,7 @@ impl Net {
             Factory {
                 tables: tables.clone(),
                 init: Rc::clone(&init),
+                recorded_start: Rc::clone(&recorded_start),
             },
         );
         Net {
@@ -790,6 +943,7 @@ impl Net {
             asked_books: Vec::new(),
             reconnects: 0,
             init,
+            recorded_start,
             tables,
             now: 0,
             sub_ms: 0,
@@ -870,10 +1024,6 @@ impl Net {
             pending: None,
             log: EventLog::for_match(&tables, &init),
             cursors: vec![0],
-            stats: vec![RowStats::default()],
-            turn_seat: Some(0),
-            turn_cast: false,
-            artificer_hp: Vec::new(),
             calamity: None,
             over_sent: false,
             leaving_concede: None,
@@ -1528,24 +1678,11 @@ impl Net {
                 _ => None,
             })
             .collect();
-        let (turn_seat, artificer_hp) = self.session.lockstep().map_or((None, Vec::new()), |ls| {
-            let sim = ls.sim();
-            let arts = sim.artificers();
-            let max_id = arts
-                .iter()
-                .map(|w| usize::from(w.id.0) + 1)
-                .max()
-                .unwrap_or(0);
-            let mut hp = vec![0u16; max_id];
-            for w in &arts {
-                hp[usize::from(w.id.0)] = w.hp;
-            }
-            (sim.turn().active_seat.map(|s| usize::from(s.0)), hp)
-        });
         let calamity = init.config.sudden_death.calamity;
+        let names: Vec<String> = l.seats.iter().map(|s| s.name.clone()).collect();
         self.m = Some(Match {
             info: MatchInfo::from_init(&init),
-            names: l.seats.iter().map(|s| s.name.clone()).collect(),
+            names,
             kinds: l.seats.iter().map(|s| s.kind).collect(),
             local,
             ctls: seats.iter().map(|&s| Controller::new(s)).collect(),
@@ -1554,10 +1691,6 @@ impl Net {
             pending: None,
             log: EventLog::for_match(&self.tables, &init),
             cursors: vec![0; n],
-            stats: vec![RowStats::default(); n],
-            turn_seat,
-            turn_cast: false,
-            artificer_hp,
             calamity,
             over_sent: false,
             leaving_concede: None,
@@ -1633,7 +1766,24 @@ impl Net {
         self.sandbox
             .as_ref()
             .map(|s| &s.sim)
-            .or_else(|| self.session.lockstep().map(|l| l.sim()))
+            .or_else(|| self.session.lockstep().map(|l| &l.sim().world))
+    }
+
+    /// Take the dirty list only when the renderer is ready. Catch-up frames
+    /// leave both the replacement flag and accumulated rectangles intact.
+    pub(crate) fn sync_view(
+        &mut self,
+        view: &mut crate::scene::MatchView,
+        seat: Option<SeatId>,
+    ) -> Option<()> {
+        if let Some(sb) = &mut self.sandbox {
+            view.sync(&mut sb.sim, seat, false);
+        } else {
+            let room = self.session.lockstep_mut()?.sim_mut();
+            let repaint = std::mem::take(&mut room.repaint);
+            view.sync(&mut room.world, seat, repaint);
+        }
+        Some(())
     }
 
     /// Resolved spellbooks of the current match's seats (for spell-tip and projectile colours).
@@ -1917,7 +2067,7 @@ impl Net {
         };
         let sim = ls.sim();
         let t = sim.turn();
-        let mut flags = RecordedTickFlags::default();
+        let flags = sim.flags;
         if let Some(m) = &mut self.m {
             m.log.push(&self.tables, turn_before, &ev);
             if t.turn != turn_before {
@@ -1926,34 +2076,6 @@ impl Net {
                     if l.is_some_and(|at| at != t.turn) {
                         *l = None;
                     }
-                }
-            }
-            // Lazily snapshot `sim.artificers()` during fast catch-up bursts when there are no
-            // events to apply, avoiding per-tick heap allocations on quiet replayed ticks.
-            if !catching_up || !ev.is_empty() || m.artificer_hp.is_empty() {
-                let artificers = sim.artificers();
-                let max_id = artificers
-                    .iter()
-                    .map(|w| usize::from(w.id.0) + 1)
-                    .max()
-                    .unwrap_or(0);
-                let mut artificer_seats = vec![None; max_id];
-                if m.artificer_hp.len() < max_id {
-                    m.artificer_hp.resize(max_id, 0);
-                }
-                for w in &artificers {
-                    artificer_seats[usize::from(w.id.0)] = w.seat.map(|s| usize::from(s.0));
-                }
-                flags = apply_match_events(
-                    m,
-                    &ev,
-                    &artificer_seats,
-                    t.active_seat.map(|s| usize::from(s.0)),
-                    sim.tick_count(),
-                );
-                // Keep tracked HP synced with the sim after processing this tick's events.
-                for w in &artificers {
-                    m.artificer_hp[usize::from(w.id.0)] = if w.alive { w.hp } else { 0 };
                 }
             }
         }
@@ -1970,7 +2092,7 @@ impl Net {
                     _ => "SUDDEN DEATH!",
                 };
                 self.show_callout(banner, 3_000);
-            } else if flags.local_turn_began {
+            } else if flags.turn_began.is_some_and(|s| self.human_seat(s)) {
                 self.show_callout("Your Turn!", 900);
             }
         }
@@ -2057,13 +2179,18 @@ impl Net {
         let ls = self.session.lockstep()?;
         let m = self.m.as_ref()?;
         let end = ls.sim().tick_count();
+        let outcome = ls.outcome().or(match ls.sim().needs() {
+            Needs::Finished(o) => Some(o),
+            _ => None,
+        });
+        let cast_log = ls.sim().cast_log(m);
         let teams = &m.info;
         let rows: Vec<PostMatchRow> = m
             .names
             .iter()
             .enumerate()
             .map(|(i, name)| {
-                let s = m.stats[i];
+                let s = ls.sim().score.stats[i];
                 PostMatchRow {
                     name: name.clone(),
                     team: teams.seats.get(i).map_or(sim::TeamId(i as u8), |x| x.team), // ≤ MAX_SEATS
@@ -2075,15 +2202,60 @@ impl Net {
                 }
             })
             .collect();
+        let has_replay = self.recorded_start.borrow().is_some();
         let highlight = Some(highlight(&rows));
         Some(PostMatchFacts {
-            outcome: ls.outcome().or(match ls.sim().needs() {
-                Needs::Finished(o) => Some(o),
-                _ => None,
-            }),
+            outcome,
             rows,
             highlight,
+            cast_log,
+            has_replay,
         })
+    }
+
+    fn record_completed_replay(&mut self) {
+        let Some(ls) = self.session.lockstep_mut() else {
+            return;
+        };
+        // A correction can finish a turn during Session::pump, after the last
+        // renderer tick. Publish already settled hashes before copying the log.
+        // Zero budget cannot tick the world or consume another input. Lockstep
+        // still withholds unconfirmed, speculative hashes.
+        ls.advance(0, &mut Vec::new());
+        let Some(m) = self.m.as_ref() else {
+            return;
+        };
+        let Some(recorded_start) = self.recorded_start.borrow().clone() else {
+            return;
+        };
+        let end = ls.sim().tick_count();
+        let rounds = ls.sim().turn().round;
+        let outcome = ls.outcome().or(match ls.sim().needs() {
+            Needs::Finished(o) => Some(o),
+            _ => None,
+        });
+        let cast_log = ls.sim().cast_log(m);
+        let map_title = crate::replay::builtin_level_title(recorded_start.start.level)
+            .unwrap_or_else(|| "Custom Arena".into());
+        let file = crate::replay::build_replay_file(
+            &self.tables,
+            &recorded_start,
+            ls.log(),
+            ls.hash_trail(),
+            &map_title,
+            &m.names,
+            outcome,
+            end,
+            rounds,
+            &cast_log,
+        );
+        let humans = m
+            .local
+            .iter()
+            .copied()
+            .filter(|s| m.kinds.get(usize::from(s.0)) == Some(&SeatKind::Human))
+            .collect();
+        crate::replay::store_latest_replay(file, humans);
     }
 
     fn finished(&self) -> bool {
@@ -2268,7 +2440,7 @@ impl Net {
             "active_wizard": t.active_artificer.map(|w| w.0),
             "driver": driver,
             "your_seats": m.map(|m| m.local.iter().map(|s| s.0).collect::<Vec<_>>()),
-            "outcome": self.post_match().and_then(|p| p.outcome).map(|o| match o {
+            "outcome": self.session.lockstep().and_then(|ls|ls.outcome()).map(|o| match o {
                 Outcome::Win(team) => json!({"win": team.0}),
                 Outcome::Draw => json!("draw"),
             }),
@@ -3243,6 +3415,8 @@ pub struct ClientSim {
     pub(crate) saved_skin: SavedSkin,
     pub mode: Mode,
     pub stub: ScriptedSim,
+    pub modal_paused: bool,
+    pub is_mobile: bool,
     real: bool,
     level_physics: LevelPhysicsSlot,
     /// Latest pointer gesture for the independent Spellcraft preview.
@@ -3403,6 +3577,8 @@ impl ClientSim {
             mode,
             stub: ScriptedSim::default(),
             saved_skin: SavedSkin::default(),
+            modal_paused: false,
+            is_mobile: false,
             real: false,
             level_physics: LevelPhysicsSlot::default(),
             preview_op: None,
@@ -3534,6 +3710,9 @@ impl SimService for ClientSim {
 
     fn tick(&mut self, dt_ms: u32) -> Vec<UiAction> {
         let mut out = self.tick_level_physics(dt_ms);
+        if self.mode == Mode::Real && crate::replay::is_active() {
+            return crate::replay::tick_active_replay(dt_ms, self.modal_paused);
+        }
         if !self.real {
             out.extend(self.stub.tick(dt_ms));
             return out;
@@ -3557,6 +3736,7 @@ impl SimService for ClientSim {
             }
             let not_sent = n.m.as_ref().is_some_and(|m| !m.over_sent);
             if not_sent && n.finished() {
+                n.record_completed_replay();
                 if let Some(p) = n.post_match() {
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
@@ -3578,6 +3758,7 @@ impl SimService for ClientSim {
                 // elapsed), opening `modal.post_match` immediately instead of hanging 10 s on
                 // `Pending::Concede` (Q5-1).
                 n.session.leave();
+                n.record_completed_replay();
                 if let Some(mut p) = n.post_match() {
                     if p.outcome.is_none() {
                         p.highlight = Some("Forfeited — match continues without you".into());
@@ -3596,6 +3777,13 @@ impl SimService for ClientSim {
             None => self.real = false,
         }
         out
+    }
+
+    fn replay(&mut self, op: &ui::ReplayOp) -> Vec<UiAction> {
+        match self.mode {
+            Mode::Real => crate::replay::handle_replay_op(op, self.is_mobile),
+            Mode::Stub => self.stub.replay(op),
+        }
     }
 }
 
@@ -3899,6 +4087,109 @@ mod tests {
             .expect("Ignis");
         assert_eq!(cat.spell_name(&ignis.spells[0]), Some("Ember Dart"));
         assert_eq!(cat.spell_name(&sim::SpellRef(Vec::new())), None);
+    }
+
+    #[test]
+    fn restored_room_repaints_even_when_ticks_and_dirty_bits_match() {
+        let mut c = Core::new();
+        quick_duel(&mut c, 0);
+        with_net(|n| {
+            let mut view =
+                crate::scene::MatchView::new(n.generation, n.sim().unwrap(), n.books(), None);
+            n.sync_view(&mut view, None).unwrap();
+            view.dirty.clear();
+            n.sync_view(&mut view, None).unwrap();
+            assert!(view.dirty.is_empty());
+            let driver = n.session.lockstep_mut().unwrap();
+            let restored = driver.sim().clone();
+            let tick = restored.tick_count();
+            let m = if restored.cells()[0].mat == sim::MatId::AIR {
+                sim::MatId(1)
+            } else {
+                sim::MatId::AIR
+            };
+            driver.sim_mut().world.paint_cell(0, 0, m);
+            n.sync_view(&mut view, None).unwrap();
+            assert_ne!(view.shadow[0], restored.cells()[0]);
+            view.dirty.clear();
+            let driver = n.session.lockstep_mut().unwrap();
+            *driver.sim_mut() = restored;
+            assert_eq!(driver.sim().tick_count(), tick);
+            n.sync_view(&mut view, None).unwrap();
+            assert!(view.shadow == n.sim().unwrap().cells());
+            assert_eq!(
+                view.dirty,
+                vec![sim::DirtyRect {
+                    x: 0,
+                    y: 0,
+                    w: view.size.0,
+                    h: view.size.1
+                }]
+            );
+            view.dirty.clear();
+            n.sync_view(&mut view, None).unwrap();
+            assert!(view.dirty.is_empty());
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn replay_and_scorecard_discard_a_cast_rejected_by_the_room() {
+        let mut c = Core::new();
+        quick_duel(&mut c, 0);
+        for _ in 0..1_200 {
+            if with_net(|n| n.human_turn()).unwrap()
+                && val(&c, "hud.phase").as_deref() == Some("action")
+            {
+                break;
+            }
+            c.tick(40);
+        }
+        with_net(|n| {
+            let before = n.post_match().unwrap().cast_log;
+            let driver = n.session.lockstep_mut().unwrap();
+            let seat = driver.local_turn().expect("local turn");
+            let turn = driver.sim().turn().turn;
+            let mut ev = Vec::new();
+            let act = Act::Cast { slot: 0, power: 88 };
+            assert!(driver.push_local(
+                TickInput {
+                    act: Some(act),
+                    ..TickInput::default()
+                },
+                &mut ev
+            ));
+            assert!(ev.iter().any(|e| matches!(e, SimEvent::Cast { .. })));
+            n.record(turn, ev, false);
+            assert_eq!(n.post_match().unwrap().cast_log.len(), before.len() + 1);
+            let driver = n.session.lockstep_mut().unwrap();
+            driver
+                .on_log(
+                    driver.next_seq(),
+                    proto::LogEntry::Ctl(proto::Ctl::Concede(seat)),
+                )
+                .unwrap();
+            assert!(driver.rollbacks() > 0);
+            let end = driver.sim().tick_count();
+            let hash = driver.sim_mut().world.state_hash();
+            n.record_completed_replay();
+            let driver = n.session.lockstep_mut().unwrap();
+            assert_eq!(driver.sim().tick_count(), end);
+            assert_eq!(driver.sim_mut().world.state_hash(), hash);
+            let file = crate::replay::latest_for_test();
+            assert_eq!(file.replay.turn_hashes, driver.hash_trail());
+            let sim = crate::replay::build_sim_for_replay(&file.replay, &n.tables).unwrap();
+            let mut viewer =
+                net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Phone);
+            let progress = viewer.index_all();
+            assert!(progress.done && progress.hash_mismatch.is_none());
+            assert!(viewer.verified_hash_count() > 0);
+            assert_eq!(viewer.verified_hash_count(), driver.hash_trail().len());
+            assert_eq!(viewer.seek(end).unwrap(), end);
+            assert_eq!(viewer.sim_mut().state_hash(), hash);
+            assert_eq!(n.post_match().unwrap().cast_log, before);
+        })
+        .unwrap();
     }
 
     #[test]
@@ -4293,7 +4584,7 @@ mod tests {
             assert!(gm.bots.iter().all(Option::is_none));
             // Pre-populate seat 2's controller with a stale EndTurn plan to confirm
             // `sync_ownership()` resets `m.ctls[2]` on lazy bot construction.
-            let sim = guest.session.lockstep().unwrap().sim().clone();
+            let sim = guest.session.lockstep().unwrap().sim().world.clone();
             gm.ctls[2].set_plan(
                 &sim,
                 &TurnPlan {
@@ -5274,41 +5565,17 @@ mod tests {
         assert_eq!(toast.label, "Room is open in another tab");
     }
 
-    fn test_match(names: &[&str], hp: u16) -> Match {
-        let n = names.len();
-        let seats = (0..n)
-            .map(|i| agent::SeatInfo {
-                team: sim::TeamId(i as u8),
-                spellbook: real_catalog().tables.default_spellbook.clone(),
-            })
-            .collect();
-        Match {
-            info: MatchInfo {
-                seed: 1,
-                config: sim::MatchConfig::duel(),
-                seats,
-            },
-            names: names.iter().map(|s| (*s).to_owned()).collect(),
-            kinds: vec![SeatKind::Human; n],
-            local: vec![SeatId(0)],
-            ctls: (0..n).map(|i| Controller::new(SeatId(i as u8))).collect(),
-            bots: vec![None; n],
-            llm: vec![None; n],
-            pending: None,
-            log: EventLog::new(),
-            cursors: vec![0; n],
-            stats: vec![RowStats::default(); n],
+    fn test_match(names: &[&str], hp: u16) -> Scorecard {
+        Scorecard {
+            stats: vec![RowStats::default(); names.len()],
             turn_seat: Some(0),
             turn_cast: false,
-            artificer_hp: vec![hp; n],
-            calamity: Some(sim::Calamity::LavaTide),
-            over_sent: false,
-            leaving_concede: None,
+            artificer_hp: vec![hp; names.len()],
         }
     }
 
-    fn rows_of(m: &Match, end_tick: u32) -> Vec<PostMatchRow> {
-        m.names
+    fn rows_of(m: &Scorecard, end_tick: u32) -> Vec<PostMatchRow> {
+        ["Player".to_owned(), "Easy Bot".to_owned()]
             .iter()
             .enumerate()
             .map(|(i, name)| {

@@ -8,6 +8,7 @@ pub const SCREEN_SPELLCRAFT: FixedId = FixedId("screen.spellcraft");
 pub const SCREEN_WORLD_CANVAS: FixedId = FixedId("screen.world_canvas");
 pub const SCREEN_PIXEL_WARDROBE: FixedId = FixedId("screen.pixel_wardrobe");
 pub const SCREEN_MATCH_HUD: FixedId = FixedId("screen.match_hud");
+pub const SCREEN_REPLAY: FixedId = FixedId("screen.replay");
 pub const MODAL_LOBBY_CREATE: FixedId = FixedId("modal.lobby_create");
 pub const MODAL_LOBBY_JOIN: FixedId = FixedId("modal.lobby_join");
 pub const MODAL_P2P_HOST: FixedId = FixedId("modal.p2p_host");
@@ -27,6 +28,7 @@ pub const BTN_TITLE_WORLD_CANVAS: FixedId = FixedId("btn.title.world_canvas");
 pub const BTN_TITLE_WARDROBE: FixedId = FixedId("btn.title.wardrobe");
 pub const BTN_TITLE_SANDBOX: FixedId = FixedId("btn.title.sandbox");
 pub const BTN_TITLE_SETTINGS: FixedId = FixedId("btn.title.settings");
+pub const BTN_TITLE_REPLAY_IMPORT: FixedId = FixedId("btn.title.replay_import");
 pub const BTN_GLOBAL_MUTE: FixedId = FixedId("btn.global.mute");
 pub const BADGE_TITLE_PROFILE_PREVIEW: FixedId = FixedId("badge.title.profile_preview");
 pub const INPUT_CREATE_PLAYER_NAME: FixedId = FixedId("input.create.player_name");
@@ -205,13 +207,37 @@ pub const BTN_SETTINGS_CLOSE: FixedId = FixedId("btn.settings.close");
 pub const READOUT_POST_WINNER: FixedId = FixedId("readout.post.winner");
 pub const LIST_POST_STATS: FixedId = FixedId("list.post.stats");
 pub const BADGE_POST_HIGHLIGHT: FixedId = FixedId("badge.post.highlight");
+pub const PANEL_POST_CAST_LOG: FixedId = FixedId("panel.post.cast_log");
+pub const BTN_POST_WATCH_REPLAY: FixedId = FixedId("btn.post.watch_replay");
+pub const BTN_POST_EXPORT_REPLAY: FixedId = FixedId("btn.post.export_replay");
 pub const BTN_POST_REMATCH: FixedId = FixedId("btn.post.rematch");
 pub const BTN_POST_MAIN_MENU: FixedId = FixedId("btn.post.main_menu");
 
+// --- Replay-2 viewer, transport controls & cast log overlay (`screen.replay`).
+pub const ERR_IMPORT_INVALID_REPLAY: FixedId = FixedId("err.import.invalid_replay");
+pub const READOUT_REPLAY_STATUS: FixedId = FixedId("readout.replay.status");
+pub const BTN_REPLAY_PLAY_PAUSE: FixedId = FixedId("btn.replay.play_pause");
+pub const BTN_REPLAY_SPEED: FixedId = FixedId("btn.replay.speed");
+pub const BTN_REPLAY_PREV_TURN: FixedId = FixedId("btn.replay.prev_turn");
+pub const BTN_REPLAY_NEXT_TURN: FixedId = FixedId("btn.replay.next_turn");
+pub const SLIDER_REPLAY_TIMELINE: FixedId = FixedId("slider.replay.timeline");
+pub const BTN_REPLAY_RESTART: FixedId = FixedId("btn.replay.restart");
+pub const BTN_REPLAY_MOMENT: FixedId = FixedId("btn.replay.moment");
+pub const BTN_REPLAY_BUILDS: FixedId = FixedId("btn.replay.builds");
+pub const BTN_REPLAY_TOGGLE_LOG: FixedId = FixedId("btn.replay.toggle_log");
+pub const BTN_REPLAY_LOG_FILTER: FixedId = FixedId("btn.replay.log_filter");
+pub const PANEL_REPLAY_CAST_LOG: FixedId = FixedId("panel.replay.cast_log");
+pub const BTN_REPLAY_EXPORT: FixedId = FixedId("btn.replay.export");
+pub const BTN_REPLAY_EXIT: FixedId = FixedId("btn.replay.exit");
+
 // --- Not in UA Part III (D1): controls of modal.share_code, modal.import_code and
 // modal.confirm_discard, and the cast-grammar error (`SpellbookError::Grammar`).
+pub const BTN_IMPORT_LAST_REPLAY: FixedId = FixedId("btn.import.last_replay");
+pub const BTN_IMPORT_REPLAY_FILE: FixedId = FixedId("btn.import.replay_file");
+pub const BTN_SHARE_REPLAY_FILE: FixedId = FixedId("btn.share.replay_file");
 pub const BTN_SHARE_COPY: FixedId = FixedId("btn.share.copy");
 pub const READOUT_SHARE_CODE: FixedId = FixedId("readout.share.code");
+pub const TOAST_REPLAY_NOTICE: FixedId = FixedId("toast.replay.notice");
 pub const TOAST_SHARE_COPIED: FixedId = FixedId("toast.share.copied");
 pub const BTN_SHARE_CLOSE: FixedId = FixedId("btn.share.close");
 pub const INPUT_IMPORT_CODE: FixedId = FixedId("input.import.code");
@@ -488,6 +514,7 @@ pub const FIXED: &[FixedId] = &[
     SCREEN_WORLD_CANVAS,
     SCREEN_PIXEL_WARDROBE,
     SCREEN_MATCH_HUD,
+    SCREEN_REPLAY,
     MODAL_LOBBY_CREATE,
     MODAL_LOBBY_JOIN,
     MODAL_P2P_HOST,
@@ -507,6 +534,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_TITLE_WARDROBE,
     BTN_TITLE_SANDBOX,
     BTN_TITLE_SETTINGS,
+    BTN_TITLE_REPLAY_IMPORT,
     BTN_GLOBAL_MUTE,
     BADGE_TITLE_PROFILE_PREVIEW,
     INPUT_CREATE_PLAYER_NAME,
@@ -683,10 +711,32 @@ pub const FIXED: &[FixedId] = &[
     READOUT_POST_WINNER,
     LIST_POST_STATS,
     BADGE_POST_HIGHLIGHT,
+    PANEL_POST_CAST_LOG,
+    BTN_POST_WATCH_REPLAY,
+    BTN_POST_EXPORT_REPLAY,
     BTN_POST_REMATCH,
     BTN_POST_MAIN_MENU,
+    ERR_IMPORT_INVALID_REPLAY,
+    READOUT_REPLAY_STATUS,
+    BTN_REPLAY_PLAY_PAUSE,
+    BTN_REPLAY_SPEED,
+    BTN_REPLAY_PREV_TURN,
+    BTN_REPLAY_NEXT_TURN,
+    SLIDER_REPLAY_TIMELINE,
+    BTN_REPLAY_RESTART,
+    BTN_REPLAY_MOMENT,
+    BTN_REPLAY_BUILDS,
+    BTN_REPLAY_TOGGLE_LOG,
+    BTN_REPLAY_LOG_FILTER,
+    PANEL_REPLAY_CAST_LOG,
+    BTN_REPLAY_EXPORT,
+    BTN_REPLAY_EXIT,
+    BTN_IMPORT_LAST_REPLAY,
+    BTN_IMPORT_REPLAY_FILE,
+    BTN_SHARE_REPLAY_FILE,
     BTN_SHARE_COPY,
     READOUT_SHARE_CODE,
+    TOAST_REPLAY_NOTICE,
     TOAST_SHARE_COPIED,
     BTN_SHARE_CLOSE,
     INPUT_IMPORT_CODE,

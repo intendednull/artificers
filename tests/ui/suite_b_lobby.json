@@ -11,6 +11,7 @@
     {"do": "click", "id": "btn.create.cancel"},
     {"expect": {"modals": []}},
     {"do": "key", "key": "KeyJ"},
+    {"expect": {"node": "modal.lobby_join", "value_contains": "save replays"}},
     {"expect": {"modals": ["modal.lobby_join"]}},
     {"do": "type", "id": "input.join.player_name", "text": ""},
     {"do": "type", "id": "input.join.room_code", "text": "ab1"},
@@ -44,6 +45,7 @@
 
     {"note": "Create: Public is disabled; empty name; the relay is down; fall back to P2P."},
     {"do": "click", "id": "btn.title.create_room"},
+    {"expect": {"node": "modal.lobby_create", "value_contains": "save replays"}},
     {"expect": {"modals": ["modal.lobby_create"], "node": "input.create.player_name", "value_contains": "Artificer-"}},
     {"expect": {"option": {"id": "select.create.visibility", "label": "Public Room", "enabled": false}}},
     {"expect": {"node": "select.create.visibility", "label_contains": "No public directory in v1"}},
