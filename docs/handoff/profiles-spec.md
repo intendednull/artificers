@@ -177,6 +177,16 @@ entries it does not know and writes them back unchanged. Anything else (a new st
 `ItemKind`) is `format` 2 with a migration; a reader refuses a `format` newer than its own with
 "made by a newer version of the game".
 
+**A new item byte format also needs the container `format` bump** (Fable, 2026-12-14), for
+example a spellbook format 4 or a skin format 3. An older build cannot keep an item it cannot
+parse: it skips it. If the profile's `stamp` happens to equal that build's (a deploy that changed
+code but not `SIM_VERSION` or the content hash), the older build's browser store would take the
+save for a damaged one of its own and offer "Start fresh" (§5.1). With the bump it reports
+"made by a newer version", keeps the stored bytes and only offers the download. Spellbook
+format 3 needed no bump because it shipped before any build stored profiles. Additions inside
+an item that old readers keep untouched, such as a new item template `kind`
+(`docs/handoff/items-spec.md` §2), need none.
+
 ### 2.3 Field registry
 
 | Key | Meaning | Bytes |
