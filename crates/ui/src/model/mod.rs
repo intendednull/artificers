@@ -1389,7 +1389,7 @@ impl UiModel {
                         ),
                         docs::BookCodeError::Invalid => (
                             ids::ERR_IMPORT_INVALID_SPELLBOOK,
-                            "Not a valid spellbook code (malformed or over budget)",
+                            "Invalid spellbook. Check the code and runes.",
                         ),
                     }),
                     DocKind::Level => self.canvas_import(&text).then_some(()).ok_or((
@@ -1971,51 +1971,36 @@ mod tests {
     use sim::{ModuleRef, SpellRef, Spellbook, UtilityId};
 
     #[test]
-    fn invalid_stored_spellbook_falls_back_to_default() {
+    fn stored_heavy_book_loads_but_missing_shot_falls_back_to_default() {
         let cat = Arc::new(Catalog::stub());
-        // Module index 6 is `triple_cast` (4 pts), index 0 is `spark_bolt` (1 pt) -> 5 pts
-        // (1-turn CD). Five 5-pt standard spells total 25 <= 28, but fail `NoZeroCdSpell`.
-        let heavy_spell = SpellRef(vec![
-            ModuleRef {
-                module: 6,
-                material: None,
-            },
-            ModuleRef {
-                module: 0,
-                material: None,
-            },
-        ]);
-        let invalid_book = Spellbook {
-            name: "Legacy No-Zero-CD".into(),
-            spells: [
-                heavy_spell.clone(),
-                heavy_spell.clone(),
-                heavy_spell.clone(),
-                heavy_spell.clone(),
-                heavy_spell.clone(),
-            ],
-            ultimates: [heavy_spell.clone(), heavy_spell],
+        let heavy = SpellRef(vec![ModuleRef {
+            module: cat.module("apex_meteor").unwrap(),
+            material: None,
+        }]);
+        let mut book = Spellbook {
+            name: "Heavy".into(),
+            spells: std::array::from_fn(|_| heavy.clone()),
+            ultimates: std::array::from_fn(|_| heavy.clone()),
             swift: UtilityId(0),
         };
+        let load = |book: &Spellbook| {
+            let mut model = UiModel::new(cat.clone(), 42);
+            model.update(UiAction::Loaded {
+                key: format!("{}0", keys::BOOK_PREFIX),
+                bytes: Some(proto::encode(book)),
+            });
+            model.custom_books()[0].clone()
+        };
+        assert_eq!(load(&book), book);
+        book.ultimates[1].0[0].module = cat.module("apex_nova").unwrap();
         assert_eq!(
-            sim::validate_spellbook(&cat.tables, &invalid_book).unwrap_err(),
-            vec![sim::SpellbookError::NoZeroCdSpell]
+            sim::validate_spellbook(&cat.tables, &book).unwrap_err(),
+            vec![sim::SpellbookError::MissingDelivery { slot: 6 }]
         );
-        let bytes = proto::encode(&invalid_book);
-        let mut model = UiModel::new(cat.clone(), 42);
-        model.update(UiAction::Loaded {
-            key: format!("{}0", keys::BOOK_PREFIX),
-            bytes: Some(bytes),
-        });
-        assert_eq!(
-            model.custom_books()[0].spells,
-            cat.tables.default_spellbook.spells
-        );
-        assert_eq!(
-            model.custom_books()[0].ultimates,
-            cat.tables.default_spellbook.ultimates
-        );
-        assert!(sim::validate_spellbook(&cat.tables, &model.custom_books()[0]).is_ok());
+        let fallback = load(&book);
+        assert_eq!(fallback.spells, cat.tables.default_spellbook.spells);
+        assert_eq!(fallback.ultimates, cat.tables.default_spellbook.ultimates);
+        assert!(sim::validate_spellbook(&cat.tables, &fallback).is_ok());
     }
 
     #[test]
@@ -2117,12 +2102,7 @@ mod tests {
             .nodes
             .get(&ids::ERR_CONTROLS_CONFLICT.id())
             .expect("conflict notice must be visible");
-        assert!(
-            err.error_text
-                .as_deref()
-                .unwrap_or("")
-                .contains("Ultimate 1")
-        );
+        assert!(err.error_text.as_deref().unwrap_or("").contains("Spell 6"));
         assert!(err.error_text.as_deref().unwrap_or("").contains("Swapped"));
 
         // 3. Escape cancels capture without modifying bindings or closing modal.settings.

@@ -55,12 +55,12 @@
     {"expect": {"node": "err.controls.conflict", "error_text_contains": "reserved"}},
     {"expect": {"node": "btn.controls.bind.match.swift.0", "value": "Q"}},
 
-    {"note": "Two-way conflict swap: binding Swift (Q) to KeyE swaps Q into Ultimate 1 Alt and surfaces info notice on err.controls.conflict."},
+    {"note": "Two-way conflict swap: binding Swift (Q) to KeyE swaps Q into Spell 6 Alt and surfaces info notice on err.controls.conflict."},
     {"do": "click", "id": "btn.controls.bind.match.swift.0"},
     {"do": "capture", "input": "key:KeyE"},
     {"expect": {"node": "btn.controls.bind.match.swift.0", "value": "E", "stored": "keybinds"}},
     {"expect": {"node": "btn.controls.bind.match.slot.6.1", "value": "Q"}},
-    {"expect": {"node": "err.controls.conflict", "error_text_contains": "Ultimate 1"}},
+    {"expect": {"node": "err.controls.conflict", "error_text_contains": "Spell 6"}},
 
     {"note": "Unbind, rebind Swift to KeyV, test ShiftLeft and Tab two-way swap bindings."},
     {"do": "unbind", "id": "btn.controls.bind.match.swift.0"},

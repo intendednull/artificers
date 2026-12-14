@@ -1,13 +1,8 @@
-//! `screen.spellcraft` (UA §3.5, `artificer-spec.md` §7, `items-spec.md` §1 & §3):
-//! presets, custom slots, 5+2 spell tabs (5 standard + 2 Legendary/Ultimate), the cast-chain rail,
-//! the rune library, budget meters, `★ Make Legendary` swap & `Strip Apex Runes` helper, the live
-//! testbox, and `rbb2.` share codes. Validation is `sim::validate_spellbook`.
+//! Spellcraft presets, seven equal spell tabs, the rune rail, live testbox and share codes.
+//! The simulator determines active runes, weight, cooldown and validity.
 
 use sim::tables::ModuleKind;
-use sim::{
-    ModuleRef, SLOTS, SPELL_MAX_MODULES, SPELL_MAX_PTS, STANDARD_SLOTS, Spellbook, SpellbookError,
-    ULTIMATE_MAX_PTS,
-};
+use sim::{ModuleRef, SLOTS, SPELL_MAX_MODULES, Spellbook, SpellbookError};
 
 use super::{DocKind, Modal, NodeExt, Screen, UiModel, View, slug};
 use crate::docs::{self, BookCodeError};
@@ -31,14 +26,8 @@ pub enum BookSel {
 #[derive(Clone, Debug)]
 pub struct ForgeState {
     pub sel: BookSel,
-    /// Active spell tab index (`0..=4` standard, `5..=6` Ultimate/Legendary).
     pub spell: u8,
-    /// Most recently viewed standard slot (`0..=4`), used as the destination when demoting an
-    /// Ultimate slot via `Move to Standard`.
-    last_standard: u8,
-    /// True after clicking `★ Make Legendary` on a standard slot, waiting for the player to click
-    /// `★ Ult 1` (`tab.craft.spell.5`) or `★ Ult 2` (`tab.craft.spell.6`) to swap.
-    swap_legendary: bool,
+    undo_clear: Option<ClearSnapshot>,
     util_open: bool,
     filter: u8,
     slot: Option<u8>,
@@ -53,8 +42,7 @@ impl Default for ForgeState {
         ForgeState {
             sel: BookSel::Custom(0),
             spell: 0,
-            last_standard: 0,
-            swap_legendary: false,
+            undo_clear: None,
             util_open: false,
             filter: 0,
             slot: None,
@@ -66,48 +54,41 @@ impl Default for ForgeState {
     }
 }
 
-fn is_ultimate_slot(slot: u8) -> bool {
-    usize::from(slot) >= STANDARD_SLOTS
+/// Clearing a preset also auto-clones it. Undo restores the overwritten custom book too.
+#[derive(Clone, Debug)]
+struct ClearSnapshot {
+    selection: BookSel,
+    custom: u8,
+    spell: u8,
+    book: Spellbook,
+    dirty: bool,
 }
 
-fn spell_tab_label(slot: u8) -> String {
-    if is_ultimate_slot(slot) {
-        format!("★ Ult {}", usize::from(slot) - STANDARD_SLOTS + 1)
-    } else {
-        format!("Spell {}", slot + 1)
+impl ForgeState {
+    fn can_undo_clear(&self) -> bool {
+        self.undo_clear.as_ref().is_some_and(|undo| {
+            self.sel == BookSel::Custom(undo.custom) && self.spell == undo.spell
+        })
     }
 }
 
-/// Plain-ASCII spell label (no `★` glyph, which renders as tofu in PixelifySans error copy).
-fn spell_error_label(slot: u8) -> String {
-    if is_ultimate_slot(slot) {
-        format!("Ultimate {}", usize::from(slot) - STANDARD_SLOTS + 1)
-    } else {
-        format!("Spell {}", slot + 1)
-    }
+fn spell_label(slot: u8) -> String {
+    format!("Spell {}", slot + 1)
 }
 
-/// Derived per-spell numbers for the readout (`sim::spell_cooldown` turns `pts` into cooldown).
-fn spell_numbers(m: &UiModel, book: &Spellbook, slot: u8) -> (u16, u8) {
-    let mods = book.slot(slot).map_or(&[][..], |(x, _)| &x.0[..]);
-    let mut pts = 0u16;
-    let mut triggers = 0u8;
-    let targets = sim::rune_targets(&m.cat.tables, mods);
-    for (r, target) in mods.iter().zip(targets) {
-        if let Some(p) = m.cat.tables.modules.get(usize::from(r.module)) {
-            pts = pts.saturating_add(u16::from(p.pts));
-            if target.is_some() && matches!(p.kind, ModuleKind::Trigger(_)) {
-                triggers += 1;
-            }
-        }
+fn wait_label(weight: u16) -> String {
+    match sim::spell_cooldown(weight) {
+        0 => "Ready every turn".into(),
+        1 => "Wait 1 turn".into(),
+        turns => format!("Wait {turns} turns"),
     }
-    (pts, triggers)
 }
 
 /// Use the same target decisions as the runtime. An unpaired rune offers a next step
 /// while the rest of the spell remains playable.
 fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
     let mut parts = Vec::new();
+    let mut idle = None;
     let mut prefix = String::from("Cast ");
     for (i, r) in rail.iter().enumerate() {
         let Some(m) = t.modules.get(usize::from(r.module)) else {
@@ -115,10 +96,11 @@ fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> 
         };
         let name = crate::human_id(&m.id);
         if targets.get(i).is_none_or(Option::is_none) {
-            return match m.kind {
+            idle.get_or_insert_with(|| match m.kind {
                 ModuleKind::Trigger(_) => format!("{name} is idle. Put it between two shots."),
                 _ => format!("{name} is idle. Move it before a shot."),
-            };
+            });
+            continue;
         }
         match m.kind {
             ModuleKind::Trigger(kind) => {
@@ -166,49 +148,35 @@ fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> 
             ModuleKind::Modifier => {}
         }
     }
-    if parts.is_empty() {
-        "Choose a shot to start".into()
-    } else {
-        parts.concat()
+    match (parts.is_empty(), idle) {
+        (true, None) => "Choose a shot to start".into(),
+        (true, Some(hint)) => hint,
+        (false, None) => parts.concat(),
+        (false, Some(hint)) => format!("{}. {hint}", parts.concat()),
     }
 }
 
 /// The `err.craft.*` id and message for one validation error, and the slot it belongs to
 /// (`None` = whole book).
-fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
+fn err_for(e: &SpellbookError) -> Option<(Option<u8>, ids::FixedId, String)> {
     use SpellbookError as E;
-    match *e {
-        E::SpellOverBudget { slot, pts } => {
-            let cap = if is_ultimate_slot(slot) {
-                ULTIMATE_MAX_PTS
-            } else {
-                SPELL_MAX_PTS
-            };
-            (
-                Some(slot),
-                ids::ERR_CRAFT_SPELL_OVER_BUDGET,
-                format!("{} is {pts} / {cap} points", spell_error_label(slot)),
-            )
-        }
-        E::BookOverBudget { pts } => (
-            None,
-            ids::ERR_CRAFT_BOOK_OVER_BUDGET,
-            format!("Standard spells total {pts} / {} points", sim::BOOK_MAX_PTS),
-        ),
-        E::MissingDelivery { slot } => (
+    Some(match *e {
+        // Retained for old validation results only.
+        E::SpellOverBudget { .. }
+        | E::BookOverBudget { .. }
+        | E::UltimateOnlyInStandardSlot { .. }
+        | E::NoZeroCdSpell => return None,
+        E::MissingDelivery { slot } | E::ModuleCount { slot, count: 0 } => (
             Some(slot),
             ids::ERR_CRAFT_MISSING_DELIVERY,
-            format!(
-                "{} needs a delivery rune (Bolt, Lob, Flask …)",
-                spell_error_label(slot)
-            ),
+            format!("{} needs a shot (Bolt, Bomb, Flask …)", spell_label(slot)),
         ),
         E::ModuleCount { slot, count } => (
             Some(slot),
             ids::ERR_CRAFT_MISSING_DELIVERY,
             format!(
-                "{} has {count} runes; it needs 1–5 with a delivery",
-                spell_error_label(slot)
+                "{} has {count} runes. Use up to {SPELL_MAX_MODULES}.",
+                spell_label(slot)
             ),
         ),
         E::Grammar { slot, pos } => (
@@ -216,7 +184,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_CRAFT_BAD_ORDER,
             format!(
                 "{} slot {}: check this rune and its target",
-                spell_error_label(slot),
+                spell_label(slot),
                 pos + 1
             ),
         ),
@@ -225,16 +193,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_CRAFT_BAD_ORDER,
             format!(
                 "{} slot {}: unknown rune or material",
-                spell_error_label(slot),
-                pos + 1
-            ),
-        ),
-        E::UltimateOnlyInStandardSlot { slot, pos } => (
-            Some(slot),
-            ids::ERR_CRAFT_ULTIMATE_ONLY,
-            format!(
-                "{} slot {}: Apex rune requires an Ultimate slot (U1/U2)",
-                spell_error_label(slot),
+                spell_label(slot),
                 pos + 1
             ),
         ),
@@ -243,12 +202,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             ids::ERR_CRAFT_BAD_ORDER,
             "Unknown swift utility".to_owned(),
         ),
-        E::NoZeroCdSpell => (
-            None,
-            ids::ERR_CRAFT_NO_ZERO_CD,
-            "At least one standard spell must be 4 points or fewer (0-turn cooldown)".to_owned(),
-        ),
-    }
+    })
 }
 
 impl UiModel {
@@ -258,7 +212,7 @@ impl UiModel {
         self.forge.work = Some(self.books.clone());
         self.forge.dirty = [false; 3];
         self.forge.slot = None;
-        self.forge.swap_legendary = false;
+        self.forge.undo_clear = None;
         self.forge.util_open = false;
         self.forge.testbox_readout = None;
         Vec::new()
@@ -285,6 +239,7 @@ impl UiModel {
 
     /// The book to edit, auto-cloning a preset into the last custom slot (UA §3.5).
     fn edit_book(&mut self) -> &mut Spellbook {
+        self.forge.undo_clear = None;
         if let BookSel::Preset(_) = self.forge.sel {
             let mut b = self.active_book();
             b.name = format!("{} (Custom)", b.name)
@@ -332,18 +287,6 @@ impl UiModel {
         Some((self.cat.tables.modules.get(usize::from(r.module))?, r))
     }
 
-    fn slot_has_apex(&self, book: &Spellbook, slot: u8) -> bool {
-        book.slot(slot).is_some_and(|(sp, _)| {
-            sp.0.iter().any(|r| {
-                self.cat
-                    .tables
-                    .modules
-                    .get(usize::from(r.module))
-                    .is_some_and(|m| m.ultimate_only)
-            })
-        })
-    }
-
     pub(super) fn forge_rename(&mut self, text: String) {
         if let BookSel::Custom(_) = self.forge.sel {
             self.edit_book().name = text.chars().take(BOOK_NAME_MAX).collect();
@@ -382,7 +325,7 @@ impl UiModel {
     }
 
     /// Fit a library tap into the last cast. Dragging always uses the exact drop point.
-    /// No implicit runes, point costs or changes to existing rune order.
+    /// Preserve the relative order of existing runes.
     fn tap_position(&self, kind: ModuleKind) -> Option<usize> {
         let book = self.active_book();
         let (spell, _) = book.slot(self.forge.spell)?;
@@ -409,9 +352,6 @@ impl UiModel {
             return;
         };
         let w = self.forge.spell;
-        if props.ultimate_only && !is_ultimate_slot(w) {
-            return;
-        }
         let material = props.materials.first().copied();
         let at = at.or_else(|| self.tap_position(props.kind));
         let Some((spell, _)) = self.edit_book().slot_mut(w) else {
@@ -437,20 +377,36 @@ impl UiModel {
         self.forge.slot = u8::try_from(idx).ok();
     }
 
-    /// Swaps standard slot `std_slot` (`0..5`) with Ultimate slot `ult_slot` (`5..7`).
-    /// Keeps all runes intact (including Apex runes on the demoted spell so validation flags them
-    /// and offers `btn.craft.strip_apex`).
-    fn swap_standard_and_ultimate(&mut self, std_slot: u8, ult_slot: u8) {
-        let s_idx = usize::from(std_slot);
-        let u_idx = usize::from(ult_slot).saturating_sub(STANDARD_SLOTS);
-        if s_idx >= STANDARD_SLOTS || u_idx >= sim::ULTIMATE_SLOTS {
+    fn clear_or_restore_spell(&mut self) {
+        self.forge.slot = None;
+        if self.forge.can_undo_clear() {
+            if let Some(undo) = self.forge.undo_clear.take() {
+                *self.edit_book() = undo.book;
+                self.forge.dirty[usize::from(undo.custom)] = undo.dirty;
+                self.forge.sel = undo.selection;
+            }
             return;
         }
-        let book = self.edit_book();
-        core::mem::swap(&mut book.spells[s_idx], &mut book.ultimates[u_idx]);
-        self.forge.slot = None;
-        self.forge.swap_legendary = false;
-        self.forge.last_standard = std_slot;
+
+        let custom = match self.forge.sel {
+            BookSel::Preset(_) => self.forge.last_custom,
+            BookSel::Custom(i) => i,
+        };
+        let i = usize::from(custom);
+        let Some(book) = self.forge.work.as_ref().and_then(|work| work.get(i)) else {
+            return;
+        };
+        let undo = ClearSnapshot {
+            selection: self.forge.sel,
+            custom,
+            spell: self.forge.spell,
+            book: book.clone(),
+            dirty: self.forge.dirty[i],
+        };
+        if let Some((spell, _)) = self.edit_book().slot_mut(undo.spell) {
+            spell.0.clear();
+            self.forge.undo_clear = Some(undo);
+        }
     }
 
     pub(super) fn forge_click(&mut self, id: &QaId) -> Vec<UiEffect> {
@@ -459,38 +415,19 @@ impl UiModel {
         if let Some(i) = idx("tab.craft.preset.") {
             self.forge.sel = BookSel::Preset(i);
             self.forge.slot = None;
-            self.forge.swap_legendary = false;
         } else if let Some(i) = idx("tab.craft.custom.") {
             self.forge.sel = BookSel::Custom(i);
             self.forge.last_custom = i;
             self.forge.slot = None;
-            self.forge.swap_legendary = false;
         } else if let Some(i) = idx("tab.craft.spell.") {
-            if self.forge.swap_legendary
-                && !is_ultimate_slot(self.forge.spell)
-                && is_ultimate_slot(i)
-            {
-                let std_slot = self.forge.spell;
-                self.swap_standard_and_ultimate(std_slot, i);
-                let demoted_bad = sim::validate_spellbook(&self.cat.tables, &self.active_book())
-                    .err()
-                    .is_some_and(|errs| errs.iter().any(|e| err_for(e).0 == Some(std_slot)));
-                self.forge.spell = if demoted_bad { std_slot } else { i };
-            } else {
-                self.forge.spell = i.min((SLOTS - 1) as u8);
-                if !is_ultimate_slot(self.forge.spell) {
-                    self.forge.last_standard = self.forge.spell;
-                }
-                self.forge.slot = None;
-                self.forge.swap_legendary = false;
-            }
+            self.forge.spell = i.min((SLOTS - 1) as u8);
+            self.forge.slot = None;
         } else if let Some(i) = s
             .strip_prefix("filter.craft.category.")
             .and_then(|n| FILTERS.iter().position(|f| *f == n))
         {
             self.forge.filter = i as u8;
         } else if let Some(i) = idx("slot.craft.rune.") {
-            self.forge.swap_legendary = false;
             if self.forge.slot == Some(i) {
                 let w = self.forge.spell;
                 if let Some((spell, _)) = self.edit_book().slot_mut(w)
@@ -503,7 +440,6 @@ impl UiModel {
                 self.forge.slot = Some(i);
             }
         } else if let Some(name) = s.strip_prefix("card.craft.rune.") {
-            self.forge.swap_legendary = false;
             if let Some(m) = self.module_by_slug(name) {
                 self.add_module(m, None);
             }
@@ -521,31 +457,7 @@ impl UiModel {
             }
         } else {
             match s {
-                "btn.craft.toggle_legendary" => {
-                    if is_ultimate_slot(self.forge.spell) {
-                        let std_slot = self.forge.last_standard.min((STANDARD_SLOTS - 1) as u8);
-                        let ult_slot = self.forge.spell;
-                        self.swap_standard_and_ultimate(std_slot, ult_slot);
-                        self.forge.spell = std_slot;
-                    } else {
-                        self.forge.swap_legendary = !self.forge.swap_legendary;
-                    }
-                }
-                "btn.craft.strip_apex" => {
-                    let w = self.forge.spell;
-                    if !is_ultimate_slot(w) {
-                        let tables = self.cat.tables.clone();
-                        if let Some((spell, _)) = self.edit_book().slot_mut(w) {
-                            spell.0.retain(|r| {
-                                !tables
-                                    .modules
-                                    .get(usize::from(r.module))
-                                    .is_some_and(|m| m.ultimate_only)
-                            });
-                        }
-                        self.forge.slot = None;
-                    }
-                }
+                "btn.craft.clear_spell" => self.clear_or_restore_spell(),
                 "tab.craft.utility" => self.forge.util_open = !self.forge.util_open,
                 "btn.craft.testbox_reset" => {
                     self.forge.testbox_readout = None;
@@ -580,7 +492,6 @@ impl UiModel {
         else {
             return Vec::new();
         };
-        self.forge.swap_legendary = false;
         if let Some(name) = from.as_str().strip_prefix("card.craft.rune.") {
             if let Some(m) = self.module_by_slug(name) {
                 self.add_module(m, Some(dst));
@@ -611,14 +522,13 @@ impl UiModel {
         }
         *self.edit_book() = b;
         self.forge.slot = None;
-        self.forge.swap_legendary = false;
         Ok(())
     }
 
     pub(super) fn forge_discard(&mut self) {
         self.forge.work = None;
         self.forge.dirty = [false; 3];
-        self.forge.swap_legendary = false;
+        self.forge.undo_clear = None;
     }
 
     fn forge_save_back(&mut self) -> Vec<UiEffect> {
@@ -634,13 +544,10 @@ impl UiModel {
             }
             if let Err(errs) = sim::validate_spellbook(&self.cat.tables, book) {
                 self.forge.sel = BookSel::Custom(i as u8);
-                let first = errs.iter().map(err_for).next();
+                let first = errs.iter().find_map(err_for);
                 if let Some((w, id, _)) = first {
                     if let Some(w) = w {
                         self.forge.spell = w;
-                        if !is_ultimate_slot(w) {
-                            self.forge.last_standard = w;
-                        }
                     }
                     self.reject_derived(id.id());
                 }
@@ -690,7 +597,7 @@ impl UiModel {
         }
         self.forge.testbox_readout = Some(format!(
             "fired {} at {x},{y}",
-            spell_error_label(self.forge.spell)
+            spell_label(self.forge.spell)
         ));
         vec![UiEffect::Testbox(TestboxOp::Fire {
             spellbook: Box::new(self.active_book()),
@@ -705,7 +612,9 @@ impl UiModel {
         let book = self.active_book();
         if let Err(errs) = sim::validate_spellbook(&self.cat.tables, &book) {
             for e in &errs {
-                let (w, mut id, mut msg) = err_for(e);
+                let Some((w, mut id, mut msg)) = err_for(e) else {
+                    continue;
+                };
                 if let SpellbookError::MissingDelivery { slot } = *e
                     && let Some((spell, _)) = book.slot(slot)
                     && spell.0.iter().any(|r| {
@@ -732,7 +641,11 @@ impl UiModel {
         let errs = sim::validate_spellbook(&self.cat.tables, &book)
             .err()
             .unwrap_or_default();
-        let spell_bad = |w: u8| errs.iter().any(|e| err_for(e).0 == Some(w));
+        let spell_bad = |w: u8| {
+            errs.iter()
+                .filter_map(err_for)
+                .any(|(slot, _, _)| slot == Some(w))
+        };
         for i in 0..self.cat.presets.len().min(6) {
             v.fam(
                 ids::TAB_CRAFT_PRESET,
@@ -757,51 +670,33 @@ impl UiModel {
                 .val(book.name.clone()),
         );
         for w in 0..SLOTS as u8 {
-            let mut node = UiNode::new(Role::Tab, spell_tab_label(w))
+            let Some((spell, _)) = book.slot(w) else {
+                continue;
+            };
+            let weight = sim::spell_weight(&self.cat.tables, &spell.0);
+            let label = spell_label(w);
+            let name = self.cat.spell_name(spell).unwrap_or(&label);
+            let hint = crate::keywords::breach_hint(name);
+            let mut chips = Vec::new();
+            if sim::is_ultimate(weight) {
+                chips.push("Ultimate".to_owned());
+            }
+            chips.push(format!("Weight {weight}"));
+            chips.push(wait_label(weight));
+            if hint.is_some() {
+                chips.push("Break terrain".to_owned());
+            }
+            let node = UiNode::new(Role::Tab, &label)
                 .sel(f.spell == w)
-                .err(spell_bad(w).then(|| "invalid".to_owned()));
-            if let Some((spell, _)) = book.slot(w)
-                && let Some(name) = self.cat.spell_name(spell)
-                && let Some(hint) = crate::keywords::breach_hint(name)
-            {
-                node = node.tip_full(name, hint, ["Break terrain"], ["Delivery"]);
-            }
-            if f.swap_legendary && is_ultimate_slot(w) {
-                node = node.val("Swap here");
-            }
+                .err(spell_bad(w).then(|| "invalid".to_owned()))
+                .tip_full(
+                    name,
+                    hint.unwrap_or("Weight 9 or more makes a spell Ultimate."),
+                    chips,
+                    hint.map(|_| "Delivery"),
+                );
             v.fam(ids::TAB_CRAFT_SPELL, usize::from(w), node);
         }
-        let ultimate = is_ultimate_slot(f.spell);
-        let toggle_label = if ultimate {
-            "Move to Standard"
-        } else if f.swap_legendary {
-            "Pick U1 or U2 (Cancel)"
-        } else {
-            "★ Make Legendary"
-        };
-        v.put(
-            ids::BTN_CRAFT_TOGGLE_LEGENDARY,
-            UiNode::new(Role::Button, toggle_label)
-                .sel(f.swap_legendary)
-                .tip_full(
-                    if ultimate {
-                        "Move to Standard"
-                    } else {
-                        "Make Legendary"
-                    },
-                    if ultimate {
-                        "Swap this Ultimate spell back into a standard 10 pt slot."
-                    } else {
-                        "Swap this spell into Ultimate slot U1 or U2 (20 pt budget + Apex runes)."
-                    },
-                    [if ultimate {
-                        "10 pt cap"
-                    } else {
-                        "20 pt cap · Apex access"
-                    }],
-                    ["Legendary", "Apex"],
-                ),
-        );
         let active_util = self.cat.tables.utilities.get(usize::from(book.swift.0));
         let util_name = active_util.map_or("—".to_owned(), |u| crate::human_id(&u.id));
         let (util_desc, util_kws) = active_util.map_or(
@@ -850,6 +745,20 @@ impl UiModel {
         let rail = book
             .slot(f.spell.min((SLOTS - 1) as u8))
             .map_or(&[][..], |(s, _)| &s.0[..]);
+        let undo = f.can_undo_clear();
+        v.put(
+            ids::BTN_CRAFT_CLEAR_SPELL,
+            UiNode::new(
+                Role::Button,
+                if undo { "Undo clear" } else { "Clear spell" },
+            )
+            .on(undo || !rail.is_empty())
+            .tip(if undo {
+                "Restore the spell you cleared."
+            } else {
+                "Remove all runes from this spell. Undo before the next edit."
+            }),
+        );
         let targets = sim::rune_targets(&self.cat.tables, rail);
         for (s, target) in targets.iter().enumerate() {
             let r = rail.get(s);
@@ -863,7 +772,6 @@ impl UiModel {
                 matches!(*e, SpellbookError::Grammar { slot, pos }
                     | SpellbookError::BadMaterial { slot, pos }
                     | SpellbookError::UnknownModule { slot, pos }
-                    | SpellbookError::UltimateOnlyInStandardSlot { slot, pos }
                     if slot == f.spell && usize::from(pos) == s)
             });
             let mut n = UiNode::new(Role::Slot, label)
@@ -876,7 +784,7 @@ impl UiModel {
                 n = n.val(mat);
             }
             if let Some(m) = mod_props {
-                n.tooltip = Some(rune_tooltip(m, false, false));
+                n.tooltip = Some(rune_tooltip(m, target.is_none()));
             }
             v.fam(ids::SLOT_CRAFT_RUNE, s, n);
         }
@@ -884,15 +792,10 @@ impl UiModel {
             v.named(
                 ids::FILTER_CRAFT_CATEGORY,
                 name,
-                UiNode::new(Role::Tab, *name).sel(usize::from(f.filter) == i),
+                UiNode::new(Role::Tab, if *name == "ultimate" { "Apex" } else { *name })
+                    .sel(usize::from(f.filter) == i),
             );
         }
-        let (wpts, _) = spell_numbers(self, &book, f.spell);
-        let cap = if ultimate {
-            ULTIMATE_MAX_PTS
-        } else {
-            SPELL_MAX_PTS
-        };
         let full = rail.len() >= SPELL_MAX_MODULES;
         for m in &self.cat.tables.modules {
             let cat_ok = match f.filter {
@@ -906,23 +809,10 @@ impl UiModel {
             if !cat_ok {
                 continue;
             }
-            let locked = m.ultimate_only && !ultimate;
-            let over = wpts + u16::from(m.pts) > cap;
-            let pts_txt = crate::fmt_pts(u16::from(m.pts));
-            let val = if locked {
-                format!("{pts_txt} · ULT · Ultimate slots (U1/U2) only")
-            } else if m.ultimate_only {
-                format!(
-                    "{pts_txt} · ULT{}",
-                    if over { " (over budget)" } else { "" }
-                )
-            } else {
-                format!("{pts_txt}{}", if over { " (over budget)" } else { "" })
-            };
             let mut card = UiNode::new(Role::Card, m.id.clone())
-                .on(!full && !locked)
-                .val(val);
-            card.tooltip = Some(rune_tooltip(m, locked, over));
+                .on(!full)
+                .val(m.pts.to_string());
+            card.tooltip = Some(rune_tooltip(m, false));
             v.named(ids::CARD_CRAFT_RUNE, &slug(&m.id), card);
         }
         if let Some((m, r)) = self.selected_module()
@@ -937,28 +827,32 @@ impl UiModel {
                 UiNode::new(Role::Select, "Bound Material").val(cur),
             );
         }
-        let book_pts: u16 = (0..STANDARD_SLOTS as u8)
-            .map(|w| spell_numbers(self, &book, w).0)
-            .sum();
-        let (pts, triggers) = spell_numbers(self, &book, f.spell);
+        let weight = sim::spell_weight(&self.cat.tables, rail);
+        let terms = rail
+            .iter()
+            .zip(targets)
+            .filter_map(|(r, target)| {
+                let m = self.cat.tables.modules.get(usize::from(r.module))?;
+                Some(if target.is_some() {
+                    m.pts.to_string()
+                } else {
+                    "0".to_owned()
+                })
+            })
+            .collect::<Vec<_>>();
+        let sum = if terms.is_empty() {
+            "0".into()
+        } else {
+            terms.join(" + ")
+        };
         v.put(
             ids::METER_CRAFT_SPELL_BUDGET,
-            UiNode::new(
-                Role::Meter,
-                if ultimate {
-                    "Ultimate Complexity"
-                } else {
-                    "Spell Complexity"
-                },
-            )
-            .val(format!("{pts} / {cap}"))
-            .err((pts > cap).then(|| "over budget".to_owned())),
+            UiNode::new(Role::Meter, "Weight").val(weight.to_string())
+                .tip(format!("{sum}. Idle runes add 0. Active Apex runes set a minimum of 9. Weight 9 or more earns Ultimate.")),
         );
         v.put(
             ids::METER_CRAFT_BOOK_BUDGET,
-            UiNode::new(Role::Meter, "Spellbook Complexity")
-                .val(format!("{book_pts} / {}", sim::BOOK_MAX_PTS))
-                .err((book_pts > sim::BOOK_MAX_PTS).then(|| "over budget".to_owned())),
+            UiNode::new(Role::Meter, "Slots").val(format!("{} / {SPELL_MAX_MODULES}", rail.len())),
         );
         v.put(
             ids::READOUT_CRAFT_SPELL_STATS,
@@ -966,18 +860,9 @@ impl UiModel {
                 Role::Readout,
                 cast_summary(&self.cat.tables, rail, &targets),
             )
-            .val(format!(
-                "cooldown {} · trigger depth {triggers}",
-                sim::spell_cooldown(pts, ultimate)
-            )),
+            .val(wait_label(weight)),
         );
         self.forge_errors(v);
-        if !ultimate && self.slot_has_apex(&book, f.spell) {
-            v.put(
-                ids::BTN_CRAFT_STRIP_APEX,
-                UiNode::new(Role::Button, "Strip Apex Runes"),
-            );
-        }
         let mut tb = UiNode::new(Role::Canvas, "Testbox 160×120").on(!spell_bad(f.spell));
         if let Some(r) = &f.testbox_readout {
             tb = tb.val(r.clone());
@@ -1007,24 +892,23 @@ impl UiModel {
 }
 
 /// Builds a rich two-tier tooltip for a Spellcraft rune card or placed rune slot.
-fn rune_tooltip(m: &sim::tables::ModuleProps, locked: bool, over: bool) -> crate::Tooltip {
+fn rune_tooltip(m: &sim::tables::ModuleProps, idle: bool) -> crate::Tooltip {
     let role_badge = match m.kind {
         ModuleKind::Delivery(_) => "DELIVERY",
         ModuleKind::Trigger(_) => "TRIGGER",
         ModuleKind::Modifier => "MODIFIER",
     };
     let (summary, kws) = crate::keywords::module_summary(&m.id);
-    let mut chips = vec![role_badge.to_owned(), crate::fmt_pts(u16::from(m.pts))];
+    let weight = if idle { 0 } else { m.pts };
+    let mut chips = vec![role_badge.to_owned(), format!("Weight {weight}")];
     if m.ultimate_only {
-        chips.push("APEX".to_owned());
+        chips.push("Apex".to_owned());
+        if !idle {
+            chips.push("Minimum 9".to_owned());
+        }
     }
     if !m.materials.is_empty() {
         chips.push("Binds material".to_owned());
-    }
-    if locked {
-        chips.push("Ultimate slots (U1/U2) only".to_owned());
-    } else if over {
-        chips.push("Over spell budget".to_owned());
     }
     let mut keywords: Vec<String> = kws.iter().map(|s| (*s).to_owned()).collect();
     if m.ultimate_only && !keywords.iter().any(|k| k == "Apex") {
@@ -1077,83 +961,130 @@ mod tests {
         assert_eq!(m.view().nodes[&slot(4)].label, "bouncy");
         assert!(!m.view().nodes.contains_key(&bad));
         assert_eq!(m.view().nodes[&slot(4)].value.as_deref(), Some("Idle"));
+        assert_eq!(
+            m.view().nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()].label,
+            "Cast Spark Bolt. On impact, cast Bouncy Lobbed Bomb. Bouncy is idle. Move it before a shot."
+        );
+    }
+
+    fn has_ultimate_chip(node: &crate::UiNode) -> bool {
+        node.tooltip
+            .as_ref()
+            .unwrap()
+            .chips
+            .iter()
+            .any(|chip| chip == "Ultimate")
     }
 
     #[test]
-    fn seven_tabs_ultimate_filter_make_legendary_and_strip_apex() {
-        let cat = Arc::new(Catalog::stub());
-        let mut m = UiModel::new(cat, 7);
+    fn every_slot_earns_ultimate_from_active_runes_only() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
         m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
-
-        let s = m.view();
-        assert_eq!(s.active_screen, ids::SCREEN_SPELLCRAFT.id());
-        for i in 0..7u16 {
+        let apex = ids::CARD_CRAFT_RUNE.named("apex_nova").unwrap();
+        let filter = ids::FILTER_CRAFT_CATEGORY.named("ultimate").unwrap();
+        let weight = ids::METER_CRAFT_SPELL_BUDGET.id();
+        let stats = ids::READOUT_CRAFT_SPELL_STATS.id();
+        let first = ids::SLOT_CRAFT_RUNE.at(0).unwrap();
+        let last = ids::SLOT_CRAFT_RUNE.at(4).unwrap();
+        m.update(UiAction::Click(filter.clone()));
+        let view = m.view();
+        assert_eq!(view.nodes[&filter].label, "Apex");
+        assert!(
+            !view
+                .nodes
+                .contains_key(&ids::CARD_CRAFT_RUNE.named("bouncy").unwrap())
+        );
+        for i in 0..7 {
+            let tab = ids::TAB_CRAFT_SPELL.at(i).unwrap();
+            m.update(UiAction::Click(tab.clone()));
+            let view = m.view();
+            assert_eq!(view.nodes[&tab].label, format!("Spell {}", i + 1));
+            assert!(view.nodes[&apex].enabled);
+            assert!(!has_ultimate_chip(&view.nodes[&tab]));
+            let before = &view.nodes[&weight].value;
+            let (spell, _) = m.forge_preview().0.slot(i as u8).unwrap();
+            let idle = ids::SLOT_CRAFT_RUNE.at(spell.0.len() as u16).unwrap();
+            m.update(UiAction::Drag {
+                from: apex.clone(),
+                to: last.clone(),
+            });
+            let view = m.view();
+            assert_eq!(&view.nodes[&weight].value, before);
+            assert!(!has_ultimate_chip(&view.nodes[&tab]));
+            assert_eq!(view.nodes[&idle].value.as_deref(), Some("Idle"));
             assert!(
-                s.nodes.contains_key(&ids::TAB_CRAFT_SPELL.at(i).unwrap()),
-                "missing tab.craft.spell.{i}"
+                view.nodes[&idle]
+                    .tooltip
+                    .as_ref()
+                    .unwrap()
+                    .chips
+                    .iter()
+                    .any(|chip| chip == "Weight 0")
+            );
+            m.update(UiAction::Drag {
+                from: idle,
+                to: first.clone(),
+            });
+            let view = m.view();
+            assert_eq!(view.nodes[&weight].value.as_deref(), Some("9"));
+            assert_eq!(view.nodes[&stats].value.as_deref(), Some("Wait 3 turns"));
+            assert!(has_ultimate_chip(&view.nodes[&tab]));
+        }
+        assert!(m.view().nodes[&ids::BTN_CRAFT_EXPORT.id()].enabled);
+        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+        let book = &m.custom_books()[0];
+        for i in 0..7 {
+            assert_eq!(
+                sim::spell_weight(&m.cat.tables, &book.slot(i).unwrap().0.0),
+                9
             );
         }
-        // On a standard slot (0), Apex rune `apex_nova` is dimmed & disabled with tooltip.
-        let apex_card = ids::CARD_CRAFT_RUNE.named("apex_nova").unwrap();
-        assert!(!s.nodes[&apex_card].enabled);
-        assert!(
-            s.nodes[&apex_card]
-                .value
-                .as_deref()
-                .unwrap_or("")
-                .contains("Ultimate slots (U1/U2) only")
-        );
+    }
 
-        // Select Ultimate 1 (slot 5) + filter `ultimate`: Apex runes unlock and budget cap is 20.
-        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(5).unwrap()));
+    #[test]
+    fn ordinary_runes_can_earn_and_lose_ultimate_in_spell_one() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        let tab = ids::TAB_CRAFT_SPELL.at(0).unwrap();
+        let weight = ids::METER_CRAFT_SPELL_BUDGET.id();
+        for (rune, expected, gold) in [
+            ("triple_cast", "5", false),
+            ("heavy_payload", "8", false),
+            ("bouncy", "9", true),
+        ] {
+            m.update(UiAction::Click(ids::CARD_CRAFT_RUNE.named(rune).unwrap()));
+            let view = m.view();
+            assert_eq!(view.nodes[&weight].value.as_deref(), Some(expected));
+            assert_eq!(has_ultimate_chip(&view.nodes[&tab]), gold);
+        }
+        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(2).unwrap()));
+        let view = m.view();
+        assert_eq!(view.nodes[&weight].value.as_deref(), Some("8"));
+        assert!(!has_ultimate_chip(&view.nodes[&tab]));
+    }
+
+    #[test]
+    fn undo_clear_on_preset_restores_previous_custom_edits() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
         m.update(UiAction::Click(
-            ids::FILTER_CRAFT_CATEGORY.named("ultimate").unwrap(),
+            ids::CARD_CRAFT_RUNE.named("bouncy").unwrap(),
         ));
-        let s = m.view();
-        assert_eq!(
-            s.nodes[&ids::METER_CRAFT_SPELL_BUDGET.id()]
-                .value
-                .as_deref(),
-            Some("1 / 20")
-        );
-        assert!(s.nodes[&apex_card].enabled);
-        assert!(
-            !s.nodes
-                .contains_key(&ids::CARD_CRAFT_RUNE.named("bouncy").unwrap()),
-            "ultimate filter should only show ultimate_only runes"
-        );
-
-        // Add `apex_nova` into Ultimate 1 before spark_bolt (slot 0).
-        m.update(UiAction::Drag {
-            from: apex_card.clone(),
-            to: ids::SLOT_CRAFT_RUNE.at(0).unwrap(),
-        });
-        assert!(
-            !m.view()
-                .nodes
-                .contains_key(&ids::ERR_CRAFT_ULTIMATE_ONLY.id())
-        );
-
-        // Demote Ultimate 1 into standard slot 0 via `Move to Standard` (`btn.craft.toggle_legendary`).
-        m.update(UiAction::Click(ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()));
-        let s = m.view();
-        assert!(s.nodes[&ids::TAB_CRAFT_SPELL.at(0).unwrap()].selected);
-        assert!(s.nodes.contains_key(&ids::ERR_CRAFT_ULTIMATE_ONLY.id()));
-        assert!(s.nodes.contains_key(&ids::BTN_CRAFT_STRIP_APEX.id()));
-
-        // 1-click Strip Apex Runes clears the Apex rune and resolves the error.
-        m.update(UiAction::Click(ids::BTN_CRAFT_STRIP_APEX.id()));
-        let s = m.view();
-        assert!(!s.nodes.contains_key(&ids::ERR_CRAFT_ULTIMATE_ONLY.id()));
-        assert!(!s.nodes.contains_key(&ids::BTN_CRAFT_STRIP_APEX.id()));
-
-        // Promote Spell 1 back to ★ Ult 2 via `★ Make Legendary` → pick `tab.craft.spell.6`.
-        m.update(UiAction::Click(ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()));
-        assert!(m.view().nodes[&ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()].selected);
+        let edited = m.active_book();
+        let preset = ids::TAB_CRAFT_PRESET.at(1).unwrap();
+        m.update(UiAction::Click(preset.clone()));
+        let clear = ids::BTN_CRAFT_CLEAR_SPELL.id();
+        m.update(UiAction::Click(clear.clone()));
+        assert!(m.active_book().spells[0].0.is_empty());
         m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
-        let s = m.view();
-        assert!(s.nodes[&ids::TAB_CRAFT_SPELL.at(6).unwrap()].selected);
-        assert!(!s.nodes[&ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()].selected);
+        assert_eq!(m.view().nodes[&clear].label, "Clear spell");
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+        assert_eq!(m.view().nodes[&clear].label, "Undo clear");
+        m.update(UiAction::Click(clear));
+        assert!(m.view().nodes[&preset].selected);
+        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        assert_eq!(m.custom_books()[0], edited);
     }
 
     #[test]
