@@ -17,6 +17,7 @@ mod glyph;
 pub mod input;
 pub mod joystick;
 pub mod layout;
+mod lobby_art;
 pub mod party;
 pub mod replay;
 mod testbox;
@@ -382,6 +383,7 @@ fn sync(
         let ctx = BuildCtx {
             theme: &theme,
             combo: model.combo(),
+            opening: view::LobbyGuide::load(model, &theme),
             layout: snap.layout,
             focus: c.focus.as_ref(),
             open_select: c.open_select.as_ref(),

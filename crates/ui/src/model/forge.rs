@@ -303,6 +303,40 @@ fn err_for(e: &SpellbookError) -> Option<(Option<u8>, ids::FixedId, String)> {
 
 impl UiModel {
     pub(super) fn open_forge(&mut self, back: Screen) -> Vec<UiEffect> {
+        // Lobby selections are authoritative. A player can pick another
+        // book there without ever opening the editor. Match the complete
+        // recipe (including Swift), not just a possibly duplicated label.
+        if back == Screen::LobbyRoom
+            && let Some(equipped) = self.lobby_book()
+        {
+            let selection = self
+                .cat
+                .presets
+                .iter()
+                .position(|b| b == equipped)
+                .map(|i| BookSel::Preset(i as u8))
+                .or_else(|| {
+                    self.books
+                        .iter()
+                        .position(|b| b == equipped)
+                        .map(|i| BookSel::Custom(i as u8))
+                });
+            if let Some(selection) = selection {
+                if self.forge.sel != selection {
+                    self.forge.spell = 0;
+                    self.forge.filter = 0;
+                }
+                self.forge.sel = selection;
+                if let BookSel::Custom(index) = selection {
+                    self.forge.last_custom = index;
+                }
+            } else {
+                self.toast(
+                    ids::TOAST_PROFILE_NOTICE,
+                    "This room book is not in your library. Back keeps it equipped.",
+                );
+            }
+        }
         self.screen = Screen::Spellcraft;
         self.return_to = back;
         self.forge.trial = None;
@@ -895,7 +929,7 @@ impl UiModel {
             };
             let weight = sim::spell_weight(&self.cat.tables, &spell.0);
             let label = spell_label(w);
-            let name = self.cat.spell_name(spell).unwrap_or(&label);
+            let name = self.cat.spell_name_at(&book, w).unwrap_or(&label);
             let hint = crate::keywords::breach_hint(name);
             let mut chips = Vec::new();
             if sim::is_ultimate(weight) {

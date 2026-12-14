@@ -38,6 +38,7 @@ pub use anvil::{
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
 pub use forge::{Combo, ForgeState, Ingredient};
 pub use hud::HudState;
+pub use lobby::OpeningMove;
 pub use lobby::RoomState;
 pub use party::{FollowPrompt, PartyUiState};
 pub use replay::{

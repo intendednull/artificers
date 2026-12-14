@@ -157,9 +157,12 @@
 
     {"note": "Editors from the lobby unready the player and come back."},
     {"do": "click", "id": "btn.lobby.open_craft"},
+    {"expect": {"screen": "screen.spellcraft", "node": "input.craft.book_name", "value": "Volta"}},
+    {"expect": {"node": "tab.craft.preset.1", "selected": true}},
     {"expect": {"screen": "screen.spellcraft", "node": "btn.craft.save_back", "label_contains": "Lobby"}},
     {"do": "key", "key": "Escape"},
     {"expect": {"screen": "screen.lobby_room", "node": "badge.lobby.ready.0", "selected": false}},
+    {"expect": {"node": "select.lobby.spellbook.0", "value": "Preset: Volta"}},
     {"do": "click", "id": "btn.lobby.open_wardrobe"},
     {"expect": {"screen": "screen.pixel_wardrobe"}},
     {"do": "click", "id": "btn.wardrobe.save_back"},

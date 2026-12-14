@@ -75,6 +75,8 @@ pub const BADGE_LOBBY_ROOM_CODE: FixedId = FixedId("badge.lobby.room_code");
 pub const BTN_LOBBY_COPY_LINK: FixedId = FixedId("btn.lobby.copy_link");
 pub const TOAST_LOBBY_COPIED: FixedId = FixedId("toast.lobby.copied");
 pub const BADGE_LOBBY_TRANSPORT: FixedId = FixedId("badge.lobby.transport");
+pub const PANEL_LOBBY_ARENA: FixedId = FixedId("panel.lobby.arena");
+pub const READOUT_LOBBY_OPENING: FixedId = FixedId("readout.lobby.opening");
 pub const LIST_LOBBY_PLAYERS: FixedId = FixedId("list.lobby.players");
 pub const BADGE_LOBBY_PEER_DROPPED: FixedId = FixedId("badge.lobby.peer_dropped");
 pub const BTN_LOBBY_ADD_BOT: FixedId = FixedId("btn.lobby.add_bot");
@@ -625,6 +627,8 @@ pub const FIXED: &[FixedId] = &[
     BTN_LOBBY_COPY_LINK,
     TOAST_LOBBY_COPIED,
     BADGE_LOBBY_TRANSPORT,
+    PANEL_LOBBY_ARENA,
+    READOUT_LOBBY_OPENING,
     LIST_LOBBY_PLAYERS,
     BADGE_LOBBY_PEER_DROPPED,
     BTN_LOBBY_ADD_BOT,

@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Lobby preview** — Select Volta, open Spellcraft, switch to another book, then use Back. Volta should still be equipped. Check the name on Ignis slot 2 (Slag Bastion) and Geoclast slot 2 (Bastion Dome) in the editor, HUD and Cast Log. They share a recipe. Switch maps, expand and collapse rules, then check the terrain and spawn markers. A remote map that is unavailable locally should never show the last arena.
 - **Spell links and drafts** — From a page with extra query flags, copy a spell with a material. Expect only the origin and recipe. Compare it against Book 2 slot 7. Tapping B must never change which recipe Use A takes. Back and Escape leave the prior book and selection intact. Paste a painted book then a plain one. The first draft’s icons must not stick to the second.
 - **My spell** — Aim high in a comparison, choose the other row, then return. The target, ground, aim and power should match. For a mixed drill keep the stone slab even when the second delivery drills. Wrap Prev to see a dim Idle glyph and check the wait. Undo must restore the unsaved draft, including the material on each rune.
 - **Wardrobe exit** — Escape used to save on desktop, even on a visit without changes. Check cancel and Escape with a Party active, after a layout switch and after editing a previously saved look. Only an explicit save should equip it.

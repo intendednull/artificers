@@ -7,6 +7,56 @@ use super::{Modal, NodeExt, Pending, Screen, UiModel, View, opt};
 use crate::ids::{self, QaId};
 use crate::{P2pError, P2pEvent, P2pOp, Role, RoomTransport, TransportState, UiEffect, UiNode};
 
+/// Named actions that work on the first turn of a stock book. Keep the
+/// order on screen consistent, even when the shortcuts differ.
+#[derive(Debug, Clone, Copy)]
+pub struct OpeningMove {
+    pub slot: u8,
+    pub role: &'static str,
+    pub tip: &'static str,
+}
+
+fn first_moves(name: &str) -> Option<[OpeningMove; 3]> {
+    let attack = |slot, tip| OpeningMove {
+        slot,
+        role: "Attack",
+        tip,
+    };
+    let build = |slot, tip| OpeningMove {
+        slot,
+        role: "Build",
+        tip,
+    };
+    let breach = |tip| OpeningMove {
+        slot: 3,
+        role: "Breach",
+        tip,
+    };
+    Some(match name {
+        "Ignis" => [
+            attack(0, "Light an oil trail"),
+            build(1, "Raise stone cover"),
+            breach("Cut through rock"),
+        ],
+        "Volta" => [
+            attack(2, "Ricochet off walls"),
+            build(0, "Bridge a gap"),
+            breach("Split a shelf"),
+        ],
+        "Vial" => [
+            attack(1, "Spray acid"),
+            build(0, "Bounce off cover"),
+            breach("Aim a little high"),
+        ],
+        "Geoclast" => [
+            attack(2, "Lob a sand fan"),
+            build(0, "Draw a wall"),
+            breach("Shatter stone"),
+        ],
+        _ => return None,
+    })
+}
+
 const NAME_MAX: usize = 16;
 const MODES: &[&str] = &[
     "Quick Duel (1v1)",
@@ -806,10 +856,25 @@ impl UiModel {
         None
     }
 
-    fn my_book(&self, r: &RoomState) -> sim::Spellbook {
-        r.my_seat()
-            .and_then(|s| s.spellbook.clone())
-            .unwrap_or_else(|| self.cat.tables.default_spellbook.clone())
+    /// The actual local seat's spellbook, including the implicit starter.
+    pub fn lobby_book(&self) -> Option<&sim::Spellbook> {
+        let seat = self.room.as_ref()?.my_seat()?;
+        Some(
+            seat.spellbook
+                .as_ref()
+                .unwrap_or(&self.cat.tables.default_spellbook),
+        )
+    }
+
+    /// A renamed or decorated starter still plays the same. A custom
+    /// book named "Ignis" must never get tips for spells it doesn't have.
+    pub fn lobby_openers(&self) -> Option<[OpeningMove; 3]> {
+        let book = self.lobby_book()?;
+        self.cat
+            .presets
+            .iter()
+            .find(|p| p.spells[..4] == book.spells[..4])
+            .and_then(|p| first_moves(&p.name))
     }
 
     pub(super) fn lobby_click(&mut self, id: &QaId) -> Vec<UiEffect> {
@@ -1038,6 +1103,34 @@ impl UiModel {
                 UiNode::new(Role::Button, label).on(seats.len() < usize::from(proto::MAX_SEATS)),
             );
         }
+        let compact = self.layout == crate::LayoutMode::CompactTouch;
+        let harness = seats
+            .iter()
+            .any(|s| s.kind == SeatKind::Bot(BotKind::LlmHarness));
+        if !harness
+            && seats.len() <= if compact { 2 } else { 4 }
+            && let Some(book) = self.lobby_book()
+        {
+            let label = if let Some(actions) = self.lobby_openers() {
+                actions
+                    .iter()
+                    .map(|a| format!("{} {} · {}", a.slot + 1, a.role, a.tip))
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            } else {
+                "Your shortcuts".to_owned()
+            };
+            v.put(
+                ids::READOUT_LOBBY_OPENING,
+                UiNode::new(Role::Readout, label).val(book.name.clone()),
+            );
+        }
+        if !r.rules_open && !harness && r.lobby.level.is_some() {
+            v.put(
+                ids::PANEL_LOBBY_ARENA,
+                UiNode::new(Role::Panel, "Terrain and spawn points").val(r.map_name.clone()),
+            );
+        }
         let c = &r.lobby.config;
         let pos_t = TURN_TICKS
             .iter()
@@ -1071,10 +1164,7 @@ impl UiModel {
                 UiNode::new(Role::Badge, "Map syncing to peers…"),
             );
         }
-        if seats
-            .iter()
-            .any(|s| s.kind == SeatKind::Bot(BotKind::LlmHarness))
-        {
+        if harness {
             v.put(
                 ids::SELECT_LOBBY_LLM_THINK,
                 UiNode::new(Role::Select, "LLM Think Time")
@@ -1135,7 +1225,9 @@ impl UiModel {
             ids::BTN_LOBBY_OPEN_WARDROBE,
             UiNode::new(Role::Button, "Edit Artificer"),
         );
-        let book_ok = sim::validate_spellbook(&self.cat.tables, &self.my_book(r)).is_ok();
+        let book_ok = self
+            .lobby_book()
+            .is_none_or(|book| sim::validate_spellbook(&self.cat.tables, book).is_ok());
         let ready = r.my_seat().is_some_and(|s| s.ready);
         v.put(
             ids::BTN_LOBBY_TOGGLE_READY,
@@ -1360,6 +1452,74 @@ mod tests {
                 .value
                 .as_deref(),
             Some("rbp1-answer-7")
+        );
+    }
+
+    #[test]
+    fn edit_spellbook_opens_the_equipped_build_and_back_never_replaces_it() {
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            let mut sh = HeadlessShell::stub();
+            sh.set_layout(layout);
+            sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+            let seat = ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap();
+            for (label, expected) in [
+                ("Preset: Volta", "Volta"),
+                ("Custom 3: Codex 3", "Codex 3"),
+                ("Preset: Geoclast", "Geoclast"),
+            ] {
+                sh.act(UiAction::Select {
+                    id: seat.clone(),
+                    option: label.into(),
+                });
+                assert_eq!(sh.snapshot().nodes[&seat].value.as_deref(), Some(label));
+                sh.act(UiAction::Click(ids::BTN_LOBBY_OPEN_CRAFT.id()));
+                assert_eq!(sh.model.forge_preview().0.name, expected);
+                sh.act(UiAction::Click(ids::TAB_CRAFT_PRESET.at(0).unwrap()));
+                sh.act(UiAction::Click(ids::BTN_CRAFT_CANCEL.id()));
+                assert_eq!(sh.snapshot().nodes[&seat].value.as_deref(), Some(label));
+            }
+            sh.act(UiAction::Click(ids::BTN_LOBBY_OPEN_CRAFT.id()));
+            sh.act(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
+            sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+            assert_eq!(
+                sh.snapshot().nodes[&seat].value.as_deref(),
+                Some("Preset: Volta")
+            );
+        }
+    }
+
+    #[test]
+    fn hints_follow_recipes_and_leave_room_for_people_and_rules() {
+        let mut sh = HeadlessShell::stub();
+        sh.set_layout(crate::LayoutMode::CompactTouch);
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        let mut lobby = sh.model.room().unwrap().lobby.clone();
+        let mut book = sh.model.catalog().presets[1].clone();
+        book.name = "Ignis".into();
+        lobby.seats[0].spellbook = Some(book.clone());
+        sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));
+        assert_eq!(sh.model.lobby_openers().unwrap()[0].slot, 2);
+        book.spells.swap(0, 1);
+        lobby.seats[0].spellbook = Some(book);
+        sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));
+        assert!(sh.model.lobby_openers().is_none());
+        assert!(
+            sh.snapshot()
+                .nodes
+                .contains_key(&ids::PANEL_LOBBY_ARENA.id())
+        );
+        sh.act(UiAction::Click(ids::BTN_LOBBY_TOGGLE_RULES.id()));
+        assert!(
+            !sh.snapshot()
+                .nodes
+                .contains_key(&ids::PANEL_LOBBY_ARENA.id())
+        );
+        lobby.seats.push(lobby.seats[1].clone());
+        sh.act(UiAction::LobbyChanged(Box::new(lobby)));
+        assert!(
+            !sh.snapshot()
+                .nodes
+                .contains_key(&ids::READOUT_LOBBY_OPENING.id())
         );
     }
 

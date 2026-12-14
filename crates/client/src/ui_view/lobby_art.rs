@@ -1,0 +1,272 @@
+//! Initial terrain and spawn positions in the lobby. The thumbnail is
+//! presentation only. It reads an existing level document once per map
+//! change, without cloning the sim or advancing the falling sand.
+
+use super::theme::Theme;
+use bevy::prelude::*;
+use ui::docs::LevelDoc;
+
+pub(super) const WIDTH: usize = 480;
+pub(super) const HEIGHT: usize = 270;
+
+#[derive(Default)]
+pub(super) struct Preview {
+    key: Option<sim::BlobHash>,
+    pub image: Option<Handle<Image>>,
+    pub spawns: usize,
+}
+
+impl Preview {
+    pub fn update(
+        &mut self,
+        model: &ui::UiModel,
+        theme: &Theme,
+        images: &mut Assets<Image>,
+    ) -> bool {
+        if model.screen() != ui::model::Screen::LobbyRoom {
+            return false;
+        }
+        let hash = model.room().and_then(|r| r.lobby.level);
+        if self.key == hash {
+            return false;
+        }
+        self.key = hash;
+        let Some(doc) = hash.and_then(|h| model.level_doc_by_hash(h)) else {
+            // A remote map can have the same name as a local one. Never
+            // display the last room's picture while a new map is syncing.
+            self.image = None;
+            self.spawns = 0;
+            return true;
+        };
+        let palette: Vec<_> = model
+            .catalog()
+            .tables
+            .materials
+            .iter()
+            .map(|m| theme.material(&m.name).to_srgba().to_u8_array())
+            .collect();
+        let Some(px) = terrain(doc, &palette) else {
+            self.image = None;
+            self.spawns = 0;
+            return true;
+        };
+        self.spawns = doc.spawns.len();
+        super::canvas::put(&mut self.image, images, WIDTH as u32, HEIGHT as u32, px);
+        true
+    }
+}
+
+fn offset(x: usize, y: usize) -> usize {
+    (y * WIDTH + x) * 4
+}
+
+/// Scale uniformly, centring wide and tall custom maps. A sliver of
+/// background on all four sides keeps the edge flags visible.
+fn terrain(doc: &LevelDoc, palette: &[[u8; 4]]) -> Option<Vec<u8>> {
+    let (w, h) = (usize::from(doc.w), usize::from(doc.h));
+    if !(1..=1024).contains(&w) || !(1..=576).contains(&h) || doc.cells.len() != w.checked_mul(h)? {
+        return None;
+    }
+    let mut pixels = vec![0u8; WIDTH * HEIGHT * 4];
+    let (fit_w, fit_h) = (WIDTH - 12, HEIGHT - 12);
+    let (pw, ph) = if w * fit_h >= h * fit_w {
+        (fit_w, (fit_w * h / w).max(1))
+    } else {
+        ((w * fit_h / h).max(1), fit_h)
+    };
+    let (left, top) = ((WIDTH - pw) / 2, (HEIGHT - ph) / 2);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let dst = offset(x, y);
+            let in_map = (left..left + pw).contains(&x) && (top..top + ph).contains(&y);
+            if !in_map {
+                pixels[dst..dst + 4].copy_from_slice(&[10, 13, 19, 255]);
+                continue;
+            }
+            let sx = ((x - left) * 2 + 1) * w / (2 * pw);
+            let sy = ((y - top) * 2 + 1) * h / (2 * ph);
+            let i = sy * w + sx;
+            let mut mat = doc.cells[i];
+            // When reducing a large map preserve one-pixel shelves, walls
+            // and falling streams instead of sampling only their empty side.
+            if mat == 0 && (w > pw || h > ph) {
+                let x0 = (x - left) * w / pw;
+                let y0 = (y - top) * h / ph;
+                let x1 = ((x - left + 1) * w / pw).max(x0 + 1);
+                let y1 = ((y - top + 1) * h / ph).max(y0 + 1);
+                for row in y0..y1 {
+                    if let Some(&m) = doc.cells[row * w + x0..row * w + x1]
+                        .iter()
+                        .find(|&&m| m != 0)
+                    {
+                        mat = m;
+                        break;
+                    }
+                }
+            }
+            let color = if mat == 0 {
+                let haze = ((y - top) * 16 / ph) as u8;
+                let speck = if (x * 31 + y * 179 + x * y) % 1109 == 0 {
+                    35
+                } else {
+                    0
+                };
+                [
+                    11 + haze / 2 + speck,
+                    17 + haze + speck,
+                    27 + haze + speck,
+                    255,
+                ]
+            } else {
+                let [r, g, b, _] = palette
+                    .get(usize::from(mat))
+                    .copied()
+                    .unwrap_or([68, 75, 85, 255]);
+                let surface = sy == 0 || doc.cells[i - w] == 0;
+                let grain = ((sx * 17 + sy * 91 + sx * sy) % 9) as u8;
+                let channel = |v: u8| {
+                    if surface {
+                        v.saturating_add(40)
+                    } else {
+                        v.saturating_add(grain).saturating_sub(4)
+                    }
+                };
+                [channel(r), channel(g), channel(b), 255]
+            };
+            pixels[dst..dst + 4].copy_from_slice(&color);
+        }
+    }
+    // Hollow diamonds mark potential spawn sites, never current seat
+    // ownership. They have a dark outline even over snow and lava.
+    for &(x, y) in &doc.spawns {
+        if x >= doc.w || y >= doc.h {
+            continue;
+        }
+        let cx = (left + usize::from(x) * pw / w).clamp(10, WIDTH - 11);
+        let cy = (top + usize::from(y) * ph / h).clamp(19, HEIGHT - 2) - 10;
+        for dy in -8i32..=8 {
+            for dx in -8i32..=8 {
+                let d = dx.abs() + dy.abs();
+                let color = match d {
+                    0..=2 => [255, 248, 195, 255],
+                    3..=4 | 7..=8 => [9, 11, 17, 255],
+                    5..=6 => [255, 198, 86, 255],
+                    _ => continue,
+                };
+                let i = offset((cx as i32 + dx) as usize, (cy as i32 + dy) as usize);
+                pixels[i..i + 4].copy_from_slice(&color);
+            }
+        }
+    }
+    Some(pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_starter_has_a_distinct_thumbnail_and_marked_spawns() {
+        let cat = crate::play::real_catalog();
+        let palette: Vec<_> = (0..cat.tables.materials.len())
+            .map(|i| [i as u8, 30, 40, 255])
+            .collect();
+        let mut unique = std::collections::BTreeSet::new();
+        for (_, doc) in &cat.arenas {
+            let bytes = doc.to_bytes();
+            let image = terrain(doc, &palette).unwrap();
+            assert_eq!(image.len(), WIDTH * HEIGHT * 4);
+            assert_eq!(
+                image
+                    .chunks_exact(4)
+                    .filter(|c| *c == [255, 248, 195, 255])
+                    .count(),
+                13 * doc.spawns.len()
+            );
+            assert!(unique.insert(sim::BlobHash::of(&image).0));
+            assert_eq!(doc.to_bytes(), bytes);
+        }
+        assert!(unique.len() >= 10);
+    }
+
+    #[test]
+    fn a_map_switch_repaints_once_and_unknown_maps_clear_the_preview() {
+        use ui::{UiAction, ids, shell::HeadlessShell};
+        let cat = crate::play::real_catalog();
+        let mut sh = HeadlessShell::with_catalog(cat.clone());
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        let mut preview = Preview::default();
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let before = images.len();
+        for (label, doc) in &cat.arenas {
+            sh.act(UiAction::Select {
+                id: ids::SELECT_LOBBY_MAP.id(),
+                option: label.clone(),
+            });
+            assert!(preview.update(&sh.model, &theme, &mut images), "{label}");
+            assert!(!preview.update(&sh.model, &theme, &mut images));
+            assert_eq!(preview.spawns, doc.spawns.len(), "{label}");
+            assert_eq!(images.len(), before + 1);
+        }
+        let mut lobby = sh.model.room().unwrap().lobby.clone();
+        lobby.level = Some(sim::BlobHash(8));
+        sh.act(UiAction::LobbyChanged(Box::new(lobby)));
+        assert!(preview.update(&sh.model, &theme, &mut images));
+        assert!(preview.image.is_none());
+        assert_eq!(preview.spawns, 0);
+    }
+
+    #[test]
+    fn starter_hints_all_refer_to_ready_real_shortcuts() {
+        use ui::{UiAction, ids, shell::HeadlessShell};
+        let cat = crate::play::real_catalog();
+        let mut sh = HeadlessShell::with_catalog(cat.clone());
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        for (name, expected) in [
+            ("Ignis", ["Ember Dart", "Slag Bastion", "Magma Lance"]),
+            ("Volta", ["Gale Saw", "Cryo Bridge", "Thunder Cleaver"]),
+            ("Vial", ["Acid Geyser", "Spore Dome", "Mole Acid"]),
+            (
+                "Geoclast",
+                ["Avalanche Drop", "Runic Painter", "Mole Shatter"],
+            ),
+        ] {
+            sh.act(UiAction::Select {
+                id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
+                option: format!("Preset: {name}"),
+            });
+            let book = sh.model.lobby_book().unwrap();
+            assert_eq!(book.name, name);
+            let tips = sh.model.lobby_openers().unwrap();
+            for (hint, expected) in tips.iter().zip(expected) {
+                let (spell, _) = book.slot(hint.slot).unwrap();
+                assert_eq!(cat.spell_name_at(book, hint.slot), Some(expected));
+                assert_eq!(
+                    crate::replay::spell_name_and_chain(&cat.tables, book, hint.slot).0,
+                    expected
+                );
+                assert!(!sim::is_ultimate(sim::spell_weight(&cat.tables, &spell.0)));
+            }
+        }
+    }
+
+    #[test]
+    fn tall_wide_sparse_and_malformed_maps() {
+        let mut doc = LevelDoc::empty();
+        for (w, h) in [(256, 576), (1024, 160), (1024, 576), (256, 160)] {
+            doc.w = w;
+            doc.h = h;
+            let mut cells = vec![0; usize::from(w) * usize::from(h)];
+            cells[usize::from(w) * 23 + 30] = 1;
+            doc.cells = std::sync::Arc::new(cells);
+            doc.spawns = vec![(0, 0), (w - 1, h - 1), (u16::MAX, u16::MAX)];
+            let image = terrain(&doc, &[[0; 4], [80, 130, 180, 255]]).unwrap();
+            assert!(image.chunks_exact(4).any(|p| p[2] > 160 && p[0] < 200));
+            assert!(image.chunks_exact(4).all(|p| p[3] == 255));
+            doc.h = 0;
+            assert!(terrain(&doc, &[]).is_none());
+        }
+    }
+}
