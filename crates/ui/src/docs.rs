@@ -45,6 +45,30 @@ pub struct LevelDoc {
     pub wind: u8,
 }
 
+/// Identity of a copy-on-write blueprint for view caches. Keeping a
+/// weak reference prevents allocator address reuse without holding the
+/// cells alive. `Arc::make_mut` detaches the old identity before writing
+/// even when there is only one strong owner. Metadata and spawn order
+/// are compared exactly, without a grid scan or a lossy sum of positions.
+#[derive(Clone, Debug)]
+pub struct LevelRevision {
+    cells: std::sync::Weak<Vec<u8>>,
+    size: (u16, u16),
+    spawns: Vec<(u16, u16)>,
+    name: String,
+    meta: (u8, u8, u8),
+}
+
+impl LevelRevision {
+    pub fn matches(&self, doc: &LevelDoc) -> bool {
+        self.cells.as_ptr() == Arc::as_ptr(&doc.cells)
+            && self.size == (doc.w, doc.h)
+            && self.spawns == doc.spawns
+            && self.name == doc.name
+            && self.meta == (doc.theme, doc.gravity, doc.wind)
+    }
+}
+
 /// One failed level-validator rule. `rule` is the `err.canvas.<rule>` slot name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleFailure {
@@ -53,6 +77,16 @@ pub struct RuleFailure {
 }
 
 impl LevelDoc {
+    pub fn revision(&self) -> LevelRevision {
+        LevelRevision {
+            cells: Arc::downgrade(&self.cells),
+            size: (self.w, self.h),
+            spawns: self.spawns.clone(),
+            name: self.name.clone(),
+            meta: (self.theme, self.gravity, self.wind),
+        }
+    }
+
     /// An empty (all-Air) canvas.
     pub fn empty() -> LevelDoc {
         LevelDoc {

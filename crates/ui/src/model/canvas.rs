@@ -6,6 +6,14 @@ use crate::docs::{self, LevelDoc};
 use crate::ids::{self, QaId};
 use crate::{CanvasOp, PaintedCell, Role, UiEffect, UiNode};
 
+#[derive(Clone, Debug)]
+struct Assessment {
+    from: docs::LevelRevision,
+    tables: std::sync::Weak<sim::Tables>,
+    failures: Vec<docs::RuleFailure>,
+    density: u32,
+}
+
 const HISTORY: usize = 30;
 const BRUSH_MAX: u8 = 32;
 /// Vertical surface-snap search range (canvas px) when placing a Spawn Pedestal (`Q5-4`).
@@ -76,6 +84,9 @@ struct HistoryStep {
 #[derive(Clone, Debug)]
 pub struct CanvasState {
     pub doc: LevelDoc,
+    /// A read-only snapshot can be requested several times in a frame.
+    /// The cache is for presentation only. Saving always validates anew.
+    checked: std::cell::RefCell<Option<std::sync::Arc<Assessment>>>,
     pub tool: CanvasTool,
     /// Active material id.
     pub mat: u8,
@@ -114,6 +125,7 @@ impl CanvasState {
     pub fn new() -> CanvasState {
         CanvasState {
             doc: LevelDoc::empty(),
+            checked: Default::default(),
             tool: CanvasTool::Pencil,
             mat: 2,
             brush: 4,
@@ -1014,9 +1026,28 @@ impl UiModel {
         }
     }
 
-    pub(super) fn canvas_errors(&self, v: &mut View) {
+    fn canvas_assessment(&self) -> std::sync::Arc<Assessment> {
+        use std::sync::Arc;
         let doc = self.canvas.pre_test.as_ref().unwrap_or(&self.canvas.doc);
-        for f in doc.validate_tables(&self.cat.tables) {
+        let tables = &self.cat.tables;
+        if let Some(cached) = self.canvas.checked.borrow().as_ref()
+            && cached.tables.as_ptr() == Arc::as_ptr(tables)
+            && cached.from.matches(doc)
+        {
+            return Arc::clone(cached);
+        }
+        let result = Arc::new(Assessment {
+            from: doc.revision(),
+            tables: Arc::downgrade(tables),
+            failures: doc.validate_tables(tables),
+            density: doc.density_pct_tables(tables),
+        });
+        self.canvas.checked.replace(Some(Arc::clone(&result)));
+        result
+    }
+
+    pub(super) fn canvas_errors(&self, v: &mut View) {
+        for f in &self.canvas_assessment().failures {
             if let Some(id) = ids::ERR_CANVAS_RULE.named(f.rule) {
                 v.error(id, &f.message);
             }
@@ -1158,9 +1189,9 @@ impl UiModel {
             ids::BTN_CANVAS_RESET_BLUEPRINT,
             UiNode::new(Role::Button, "Reset Blueprint").on(c.pre_test.is_some()),
         );
-        let doc = c.pre_test.as_ref().unwrap_or(&c.doc);
-        let fails = doc.validate_tables(&self.cat.tables);
-        let status = validator_status(&fails);
+        let report = self.canvas_assessment();
+        let fails = &report.failures;
+        let status = validator_status(fails);
         v.put(
             ids::BADGE_CANVAS_VALIDATOR,
             UiNode::new(Role::Badge, "Validator")
@@ -1196,7 +1227,7 @@ impl UiModel {
         let readout = c.readout.clone().unwrap_or_else(|| {
             format!(
                 "density {}% · spawns {}",
-                c.doc.density_pct_tables(&self.cat.tables),
+                report.density,
                 c.doc.spawns.len()
             )
         });
@@ -1829,6 +1860,84 @@ mod tests {
         sh.act(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
         assert_eq!(sh.model.maps.len(), 3);
         assert_eq!(sh.reload().model.maps, [first, second, third]);
+    }
+
+    #[test]
+    fn canvas_cache_follows_edits_spawns_history_and_preview_without_copying_the_grid() {
+        let mut sh = saved_map_fixture(1);
+        sh.act(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let m = &mut sh.model;
+        m.canvas.doc = m.maps[0].clone();
+        let home = m.canvas_assessment();
+        assert!(home.failures.is_empty());
+        assert_eq!(home.density, m.canvas.doc.density_pct_tables(&m.cat.tables));
+        assert!(Arc::ptr_eq(&home, &m.canvas_assessment()));
+        let shared = Arc::strong_count(&m.canvas.doc.cells);
+        m.view();
+        assert_eq!(Arc::strong_count(&m.canvas.doc.cells), shared);
+        let before = m.canvas.doc.clone();
+        // Equal sums of spawn positions must never disguise a change.
+        m.canvas.doc.spawns[0].1 -= 7;
+        m.canvas.doc.spawns[1].1 += 7;
+        assert!(!home.from.matches(&m.canvas.doc));
+        let shifted = m.canvas_assessment();
+        assert!(!shifted.failures.is_empty());
+        assert_eq!(
+            shifted.failures,
+            m.canvas.doc.validate_tables(&m.cat.tables)
+        );
+        m.push_canvas_undo(before);
+        m.update(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+        assert!(m.canvas_assessment().failures.is_empty());
+        m.update(UiAction::Click(ids::BTN_CANVAS_REDO.id()));
+        assert_eq!(m.canvas_assessment().failures, shifted.failures);
+        m.update(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+        let fixed = m.canvas_assessment();
+        let (x, y) = m.canvas.doc.spawns[0];
+        let stone = m.cat.mat("Stone").unwrap().0;
+        m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        m.canvas.doc.set(x, y, stone);
+        assert!(Arc::ptr_eq(&m.canvas_assessment(), &fixed));
+        m.update(UiAction::Click(ids::BTN_CANVAS_RESET_BLUEPRINT.id()));
+        assert!(m.canvas_assessment().failures.is_empty());
+        m.canvas.doc.set(x, y, stone);
+        let blocked = m.canvas_assessment();
+        assert!(!blocked.failures.is_empty());
+        assert_eq!(
+            blocked.failures,
+            m.canvas.doc.validate_tables(&m.cat.tables)
+        );
+        let fx = m.update(UiAction::Click(ids::BTN_CANVAS_SAVE.id()));
+        assert!(!fx.iter().any(|e| matches!(e, UiEffect::Storage(_))));
+    }
+
+    #[test]
+    fn canvas_key_changes_on_single_owner_edits_metadata_and_resizes() {
+        let mut d = LevelDoc::empty();
+        let original = d.revision();
+        let inner = d.cells.as_ptr();
+        d.set(11, 17, 2);
+        assert!(!original.matches(&d));
+        assert_eq!(
+            d.cells.as_ptr(),
+            inner,
+            "the pixel buffer can be moved, not copied"
+        );
+        let revision = d.revision();
+        let mut copy = d.clone();
+        assert!(revision.matches(&copy));
+        copy.gravity = 1;
+        assert!(!revision.matches(&copy));
+        copy = d.clone();
+        copy.name.push('2');
+        assert!(!revision.matches(&copy));
+        copy = d.clone();
+        copy.w /= 2;
+        assert!(!revision.matches(&copy));
+        copy = d.clone();
+        copy.set(13, 13, 3);
+        assert!(revision.matches(&d));
+        assert!(!revision.matches(&copy));
     }
 
     #[test]
