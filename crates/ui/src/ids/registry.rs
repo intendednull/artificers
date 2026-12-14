@@ -98,15 +98,10 @@ pub const INPUT_CRAFT_BOOK_NAME: FixedId = FixedId("input.craft.book_name");
 pub const TAB_CRAFT_UTILITY: FixedId = FixedId("tab.craft.utility");
 pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
 pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
-pub const ERR_CRAFT_SPELL_OVER_BUDGET: FixedId = FixedId("err.craft.spell_over_budget");
 pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
-pub const ERR_CRAFT_BOOK_OVER_BUDGET: FixedId = FixedId("err.craft.book_over_budget");
 pub const READOUT_CRAFT_SPELL_STATS: FixedId = FixedId("readout.craft.spell_stats");
 pub const ERR_CRAFT_MISSING_DELIVERY: FixedId = FixedId("err.craft.missing_delivery");
-pub const ERR_CRAFT_NO_ZERO_CD: FixedId = FixedId("err.craft.no_zero_cd");
-pub const ERR_CRAFT_ULTIMATE_ONLY: FixedId = FixedId("err.craft.ultimate_only");
-pub const BTN_CRAFT_TOGGLE_LEGENDARY: FixedId = FixedId("btn.craft.toggle_legendary");
-pub const BTN_CRAFT_STRIP_APEX: FixedId = FixedId("btn.craft.strip_apex");
+pub const BTN_CRAFT_CLEAR_SPELL: FixedId = FixedId("btn.craft.clear_spell");
 pub const BTN_CRAFT_PAINT_ITEM: FixedId = FixedId("btn.craft.paint_item");
 pub const CANVAS_CRAFT_TESTBOX: FixedId = FixedId("canvas.craft.testbox");
 pub const BTN_CRAFT_TESTBOX_RESET: FixedId = FixedId("btn.craft.testbox_reset");
@@ -327,7 +322,7 @@ pub const TAB_CRAFT_CUSTOM: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 3),
 };
-/// Spell tabs 1–5 (standard) and 6–7 (Ultimate/Legendary).
+/// Seven spell tabs.
 pub const TAB_CRAFT_SPELL: FamilyId = FamilyId {
     prefix: "tab.craft.spell",
     suffix: "",
@@ -409,7 +404,7 @@ pub const PALETTE_WARDROBE_COLOR: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 24),
 };
-/// Spell dock cards (standard `0..5` + Ultimate `5..7`).
+/// Seven spell dock cards.
 pub const BTN_HUD_SPELL: FamilyId = FamilyId {
     prefix: "btn.hud.spell",
     suffix: "",
@@ -578,15 +573,10 @@ pub const FIXED: &[FixedId] = &[
     TAB_CRAFT_UTILITY,
     SELECT_CRAFT_MAT_PARAM,
     METER_CRAFT_SPELL_BUDGET,
-    ERR_CRAFT_SPELL_OVER_BUDGET,
     METER_CRAFT_BOOK_BUDGET,
-    ERR_CRAFT_BOOK_OVER_BUDGET,
     READOUT_CRAFT_SPELL_STATS,
     ERR_CRAFT_MISSING_DELIVERY,
-    ERR_CRAFT_NO_ZERO_CD,
-    ERR_CRAFT_ULTIMATE_ONLY,
-    BTN_CRAFT_TOGGLE_LEGENDARY,
-    BTN_CRAFT_STRIP_APEX,
+    BTN_CRAFT_CLEAR_SPELL,
     BTN_CRAFT_PAINT_ITEM,
     CANVAS_CRAFT_TESTBOX,
     BTN_CRAFT_TESTBOX_RESET,

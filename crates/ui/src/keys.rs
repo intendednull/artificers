@@ -212,7 +212,7 @@ pub const ACTION_REGISTRY: &[ActionSpec] = &[
     ActionSpec {
         action: KeyAction::Ultimate1,
         id: "match.slot.6",
-        label: "Ultimate 1",
+        label: "Spell 6",
         context: KeyContext::Match,
         defaults: [Some("key:Digit6"), Some("key:KeyE")],
         rebindable: true,
@@ -220,7 +220,7 @@ pub const ACTION_REGISTRY: &[ActionSpec] = &[
     ActionSpec {
         action: KeyAction::Ultimate2,
         id: "match.slot.7",
-        label: "Ultimate 2",
+        label: "Spell 7",
         context: KeyContext::Match,
         defaults: [Some("key:Digit7"), Some("key:KeyR")],
         rebindable: true,
@@ -1014,7 +1014,7 @@ mod tests {
     #[test]
     fn defaults_match_spec_and_have_no_conflicts() {
         let binds = KeyBinds::defaults();
-        // Standard spells 1-5, Ultimates 6/E & 7/R, Swift Q.
+        // Spells 1-5, 6/E & 7/R, Swift Q.
         assert_eq!(binds.spell_slot_for_key("Digit1"), Some(0));
         assert_eq!(binds.spell_slot_for_key("Digit5"), Some(4));
         assert_eq!(binds.spell_slot_for_key("Digit6"), Some(5));

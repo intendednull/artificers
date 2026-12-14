@@ -274,9 +274,7 @@ mod tests {
             "err.canvas.safe_footing",
             "btn.craft.util.gust_wave",
             "filter.craft.category.ultimate",
-            "btn.craft.toggle_legendary",
-            "btn.craft.strip_apex",
-            "err.craft.ultimate_only",
+            "btn.craft.clear_spell",
             "err.import.old_spellbook",
             "btn.controls.bind.match.swift.0",
             "btn.controls.bind.match.slot.6.1",
@@ -391,7 +389,6 @@ mod tests {
             .replace("card.forge.module", "card.craft.rune")
             .replace("tab.forge.wand", "tab.craft.spell")
             .replace("meter.forge.wand_budget", "meter.craft.spell_budget")
-            .replace("err.forge.wand_over_budget", "err.craft.spell_over_budget")
             .replace("readout.forge.wand_stats", "readout.craft.spell_stats")
             .replace(".forge.", ".craft.");
         if s.starts_with("tab.wardrobe.slot.<") {
