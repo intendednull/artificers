@@ -967,6 +967,15 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         ));
                     }
                 }
+                if is_forge && !compact && r.name == "books" && ctx.party.state.is_some() {
+                    for (_, id, n) in &items {
+                        if id.as_str().starts_with("tab.craft.") {
+                            widget(rg, ctx, id, n, lay);
+                        }
+                    }
+                    spawn_book_party(rg, ctx, snap, lay);
+                    return;
+                }
                 if r.name == "party" {
                     super::party::spawn_party_banner(rg, ctx, &items, lay);
                     return;
@@ -2518,6 +2527,98 @@ fn spawn_forge_left_compact(
                 widget(tb_col, ctx, id, n, live);
             }
         });
+    });
+}
+
+// A fixed-width roster lives below the editor's books. Its longest
+// possible code or teammate name never affects the width of Save or Duel.
+fn spawn_book_party(
+    col: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let Some(party) = ctx.party.state else { return };
+    if let Some(code) = snap.nodes.get(&ui::ids::BADGE_PARTY_CODE.id()) {
+        let mut tag = col.spawn((
+            Text::new(code.value.as_deref().unwrap_or("")),
+            t.mono_font(13.),
+            TextColor(t.brass_bright),
+            TextLayout::justify(Justify::Center),
+            Node {
+                margin: UiRect::top(Val::Px(8.)),
+                max_width: Val::Percent(100.),
+                ..default()
+            },
+            Bind {
+                id: ui::ids::BADGE_PARTY_CODE.id(),
+                part: Part::Value,
+            },
+        ));
+        if let Some(layer) = live {
+            tag.insert((QaTag(ui::ids::BADGE_PARTY_CODE.id()), layer));
+        }
+    }
+    let copy = ui::ids::BTN_PARTY_COPY_LINK.id();
+    if let Some(n) = snap.nodes.get(&copy) {
+        widget(col, ctx, &copy, n, live);
+    }
+    let list = ui::ids::LIST_PARTY_MEMBERS.id();
+    if !snap.nodes.contains_key(&list) {
+        return;
+    }
+    let mut stack = col.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(3.),
+        width: Val::Percent(100.),
+        ..default()
+    });
+    if let Some(layer) = live {
+        stack.insert((QaTag(list), layer));
+    }
+    stack.with_children(|rows| {
+        for member in &party.members {
+            let name = if Some(member.id) == ctx.party.me {
+                "You".to_owned()
+            } else {
+                truncate_chars(&member.name, 11)
+            };
+            let state = ui::model::party::presence_label(member.presence, member.online);
+            let color = super::party::presence_color(t, member.presence, member.online);
+            rows.spawn(Node {
+                width: Val::Percent(100.),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                height: Val::Px(16.),
+                column_gap: Val::Px(3.),
+                overflow: Overflow::clip(),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Text::new(name),
+                    t.body_font_px(12.),
+                    TextColor(t.parchment),
+                    TextLayout::no_wrap(),
+                    Node {
+                        min_width: Val::Px(0.),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                ));
+                row.spawn((
+                    Text::new(state),
+                    t.body_font_px(11.),
+                    TextColor(color),
+                    TextLayout::no_wrap(),
+                    Node {
+                        flex_shrink: 0.,
+                        ..default()
+                    },
+                ));
+            });
+        }
     });
 }
 
@@ -6373,6 +6474,20 @@ fn button_like<'a>(
             })
             .with_children(|hdr| {
                 rune_icon(hdr, t, n, 20.0);
+                if n.role == Role::Slot {
+                    // Slot labels are structural. Split long names on word
+                    // boundaries instead of crossing the connector into the next rune.
+                    hdr.spawn((
+                        Text::new(compact_rune_name(&n.label, 10)),
+                        t.body_font_px(11.5),
+                        TextColor(label_color),
+                        Node {
+                            max_width: Val::Px(74.),
+                            ..default()
+                        },
+                    ));
+                    return;
+                }
                 hdr.spawn((
                     Text::new(shown_label),
                     label_font,
