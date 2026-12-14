@@ -53,6 +53,24 @@ const SLOT_BY_STATE = {
   Defeat: 'defeat',
 };
 const MUSIC_GAIN_LEVEL = 0.50;
+// Decoded music is big: a 2.5 min stereo track is ~55 MiB of float32 PCM (48 kHz). The cache
+// keeps the playing track plus the most recent other slot(s) so Menu <-> Crafting <-> Match hops
+// skip the fetch + decode, but stays small on phones, where a tab is killed long before desktop:
+// 2 tracks on low-memory or touch devices (no more than a crossfade already holds), 3 elsewhere.
+// A byte budget backs the count up in case a track is unusually long.
+const MUSIC_TRACK_BUDGET_BYTES = 64 * 1024 * 1024;
+const MUSIC_BUFFER_CACHE_MAX = (() => {
+  try {
+    const nav = globalThis.navigator;
+    const lowMem = nav && typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4;
+    const touch = globalThis.matchMedia && globalThis.matchMedia('(pointer: coarse)').matches;
+    return lowMem || touch ? 2 : 3;
+  } catch (_) {
+    return 2;
+  }
+})();
+const MUSIC_CACHE_BUDGET_BYTES = MUSIC_BUFFER_CACHE_MAX * MUSIC_TRACK_BUDGET_BYTES;
+const BOOT_MENU_TRACK_KEY = 'runebreak.boot_menu_track.v1';
 const UNLOCK_EVENTS = ['pointerdown', 'touchstart', 'keydown', 'touchend', 'click'];
 
 let musicGain = null;
@@ -69,6 +87,9 @@ let pendingSlot = null;
 let loadSeq = 0;
 let unlockListenersArmed = false;
 const bags = new Map();  // slot -> { queue: Track[], lastClipId: string | null }
+// Bounded LRU cache of decoded AudioBuffers keyed by resolved track URL (QA-Perf-Wasm P1-3).
+// Map iteration order is insertion order: oldest entry first, most-recently-used entry last.
+const decodedCache = new Map();
 
 const dbg = {
   ctx: 'none',
@@ -83,6 +104,13 @@ const dbg = {
   musicTrack: null,
   musicManifest: 'loading',
   musicDecoded: 0,
+  musicFetches: 0,
+  musicCacheSize: 0,
+  musicCacheBytes: 0,
+  musicCacheMax: MUSIC_BUFFER_CACHE_MAX,
+  musicCacheHits: 0,
+  musicCacheMisses: 0,
+  musicCacheEvictions: 0,
   musicFallback: false,
   resumeAttempted: false,
   preloadedSlot: null,
@@ -110,6 +138,11 @@ const dbg = {
       ctx: this.ctx, voices: this.voices(), live: this.live(), music: this.music,
       musicSlot: this.musicSlot, musicTrack: this.musicTrack,
       musicManifest: this.musicManifest, musicDecoded: this.musicDecoded,
+      musicFetches: this.musicFetches,
+      musicCacheSize: this.musicCacheSize, musicCacheMax: this.musicCacheMax,
+      musicCacheBytes: this.musicCacheBytes,
+      musicCacheHits: this.musicCacheHits, musicCacheMisses: this.musicCacheMisses,
+      musicCacheEvictions: this.musicCacheEvictions,
       musicFallback: this.musicFallback,
       resumeAttempted: this.resumeAttempted,
       preloadedSlot: this.preloadedSlot,
@@ -367,7 +400,30 @@ function ensureContext() {
   for (const b of ['Master', 'Music', 'Ambience', 'Sfx', 'Ui']) setBus(b);
   noise = { White: noiseBuffer('White'), Pink: noiseBuffer('Pink'), Brown: noiseBuffer('Brown') };
   clicks = new Map();
+  // Build every click loop now, off any frame that plays an explosion: each is a 2 s buffer filled
+  // sample by sample, which used to land inside audio_apply on the first blast (P2-2).
+  setTimeout(prewarmClicks, 0);
   if (ctx.state === 'running') onContextUnlocked();
+}
+
+function prewarmClicks() {
+  if (!ctx) return;
+  for (const p of Object.values(patches)) {
+    for (const l of p.layers || []) {
+      const c = l.source && l.source.Clicks;
+      if (c && c.rate) clickBuffer(c.rate[0], c.rate[1]);
+    }
+  }
+}
+
+// Chromium decodes on a shared audio thread: two decodes at once stall node creation
+// (createBiquadFilter, createOscillator) on the main thread for 3–11 ms (P2-2). Music decodes run
+// one at a time; a superseded load still waits its turn and is then dropped by its caller.
+let decodeTail = Promise.resolve();
+function decodeSerial(ab) {
+  const run = decodeTail.then(() => ctx.decodeAudioData(ab));
+  decodeTail = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 // ------------------------------------------------------------------------- streamed soundtrack
@@ -393,6 +449,110 @@ function restoreProceduralBedsAndScore() {
       start(id, v);
     }
   }
+}
+
+function readBootMenuTrackId() {
+  try {
+    return (
+      (window.sessionStorage && window.sessionStorage.getItem(BOOT_MENU_TRACK_KEY)) ||
+      (window.localStorage && window.localStorage.getItem(BOOT_MENU_TRACK_KEY)) ||
+      null
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeBootMenuTrackId(clipId) {
+  if (!clipId) return;
+  try {
+    if (window.sessionStorage) window.sessionStorage.setItem(BOOT_MENU_TRACK_KEY, clipId);
+    if (window.localStorage) window.localStorage.setItem(BOOT_MENU_TRACK_KEY, clipId);
+  } catch (_) {}
+}
+
+function pickBootMenuTrack(tracks) {
+  if (!Array.isArray(tracks) || tracks.length === 0) return null;
+  const cachedId = readBootMenuTrackId();
+  if (cachedId) {
+    const match = tracks.find((t) => t && t.clip_id === cachedId);
+    if (match) return match;
+  }
+  const keepers = tracks.filter((t) => !!t.saved);
+  const pool = keepers.length > 0 ? keepers : tracks;
+  return pool[0] || null;
+}
+
+function trackUrlFor(track) {
+  if (!track || !track.audio || !manifestUrl) return null;
+  return new URL(track.audio, manifestUrl).href;
+}
+
+function cacheGet(url) {
+  if (!url || !decodedCache.has(url)) return null;
+  const buf = decodedCache.get(url);
+  // Refresh LRU recency by moving key to the Map tail.
+  decodedCache.delete(url);
+  decodedCache.set(url, buf);
+  return buf;
+}
+
+// Decoded PCM bytes of an AudioBuffer (float32 per sample per channel).
+function pcmBytes(buf) {
+  const frames = buf.length || Math.round((buf.duration || 0) * (buf.sampleRate || 48000));
+  return frames * (buf.numberOfChannels || 2) * 4;
+}
+
+function cacheBytes() {
+  let n = 0;
+  for (const b of decodedCache.values()) n += pcmBytes(b);
+  return n;
+}
+
+function cacheSet(url, buf) {
+  if (!url || !buf) return;
+  if (decodedCache.has(url)) decodedCache.delete(url);
+  decodedCache.set(url, buf);
+  // Never evicts the newest entry (the track about to play).
+  while (
+    decodedCache.size > 1 &&
+    (decodedCache.size > MUSIC_BUFFER_CACHE_MAX || cacheBytes() > MUSIC_CACHE_BUDGET_BYTES)
+  ) {
+    const oldest = decodedCache.keys().next().value;
+    decodedCache.delete(oldest);
+    dbg.musicCacheEvictions++;
+  }
+  dbg.musicCacheSize = decodedCache.size;
+  dbg.musicCacheBytes = cacheBytes();
+}
+
+function findCachedTrackForSlot(slot) {
+  const tracks = manifest && manifest.slots && manifest.slots[slot];
+  if (!Array.isArray(tracks) || tracks.length === 0) return null;
+  const bag = bags.get(slot);
+  if (bag && bag.lastClipId) {
+    const last = tracks.find((t) => t && t.clip_id === bag.lastClipId);
+    if (last) {
+      const url = trackUrlFor(last);
+      if (url && decodedCache.has(url)) return { track: last, url };
+    }
+  }
+  // Fall back to the most-recently-used cached track belonging to this slot.
+  let best = null;
+  let bestRank = -1;
+  let rank = 0;
+  const rankByUrl = new Map();
+  for (const key of decodedCache.keys()) rankByUrl.set(key, rank++);
+  for (const t of tracks) {
+    const url = trackUrlFor(t);
+    if (!url) continue;
+    const r = rankByUrl.get(url);
+    if (r !== undefined && r > bestRank) {
+      bestRank = r;
+      best = { track: t, url };
+    }
+  }
+  return best;
 }
 
 // Seed a slot's shuffle bag after an early index.html preload already chose `playedClipId`.
@@ -439,14 +599,24 @@ async function consumeBootMenuPreload(menuTrackPromise) {
       }
       return false;
     }
-    const audioBuffer = await ctx.decodeAudioData(pre.ab);
+    const bootUrl = pre.url || trackUrlFor(pre.track);
+    dbg.musicFetches++;
+    let audioBuffer = cacheGet(bootUrl);
+    if (audioBuffer) {
+      dbg.musicCacheHits++;
+    } else {
+      dbg.musicCacheMisses++;
+      audioBuffer = await decodeSerial(pre.ab);
+      cacheSet(bootUrl, audioBuffer);
+      dbg.musicDecoded++;
+    }
+    writeBootMenuTrackId(pre.track.clip_id);
+    markTrackPlayed('menu', pre.track.clip_id);
     if (ac.signal.aborted || mySeq !== loadSeq) return true;
     if (pendingAbort === ac) {
       pendingAbort = null;
       pendingSlot = null;
     }
-    markTrackPlayed('menu', pre.track.clip_id);
-    dbg.musicDecoded++;
     if (ctx && ctx.state === 'running' && (desiredSlot === 'menu' || desiredSlot === null)) {
       preloaded = null;
       if (desiredSlot === 'menu') {
@@ -673,19 +843,73 @@ function syncMusic() {
   playSlot(desiredSlot, { isAdvance: false, preloadOnly: false });
 }
 
+function activateDecodedTrack(slot, track, audioBuffer, { isAdvance, preloadOnly }) {
+  if (ctx && ctx.state === 'running' && desiredSlot === slot) {
+    preloaded = null;
+    startDeck(slot, track, audioBuffer, crossfadeFor(slot, isAdvance));
+  } else if (
+    (preloadOnly || !ctx || ctx.state !== 'running') &&
+    (desiredSlot === null || desiredSlot === slot) &&
+    !activeDeck
+  ) {
+    preloaded = { slot, track, buffer: audioBuffer };
+    dbg.preloadedSlot = slot;
+    dbg.preloadedTrack = track.clip_id;
+  }
+}
+
 async function playSlot(slot, { isAdvance = false, preloadOnly = false } = {}) {
   cancelPendingFetch();
-  const track = nextTrack(slot);
+
+  // On slot transitions (Menu <-> Crafting <-> Match), reuse a cached AudioBuffer for this slot
+  // with 0 network fetches and 0 decodeAudioData() calls (QA-Perf-Wasm P1-3). Natural track
+  // completions (`isAdvance: true`) still rotate through the slot's shuffle bag.
+  if (!isAdvance) {
+    const cached = findCachedTrackForSlot(slot);
+    if (cached) {
+      const audioBuffer = cacheGet(cached.url);
+      if (audioBuffer) {
+        dbg.musicCacheHits++;
+        if (!bags.has(slot)) markTrackPlayed(slot, cached.track.clip_id);
+        else bags.get(slot).lastClipId = cached.track.clip_id;
+        ensureContext();
+        activateDecodedTrack(slot, cached.track, audioBuffer, { isAdvance: false, preloadOnly });
+        return;
+      }
+    }
+  }
+
+  let track = null;
+  if (!isAdvance && slot === 'menu' && !bags.has('menu')) {
+    track = pickBootMenuTrack(manifest && manifest.slots && manifest.slots.menu);
+    if (track) {
+      writeBootMenuTrackId(track.clip_id);
+      markTrackPlayed('menu', track.clip_id);
+    }
+  } else {
+    track = nextTrack(slot);
+  }
   if (!track) {
     triggerStreamFallback(slot);
     return;
   }
+
+  const url = trackUrlFor(track);
+  const cachedBuf = cacheGet(url);
+  if (cachedBuf) {
+    dbg.musicCacheHits++;
+    ensureContext();
+    activateDecodedTrack(slot, track, cachedBuf, { isAdvance, preloadOnly });
+    return;
+  }
+
   const ac = new AbortController();
   pendingAbort = ac;
   pendingSlot = slot;
   const mySeq = loadSeq;
+  dbg.musicCacheMisses++;
+  dbg.musicFetches++;
   try {
-    const url = new URL(track.audio, manifestUrl).href;
     const res = await fetch(url, { signal: ac.signal });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const ab = await res.arrayBuffer();
@@ -699,25 +923,15 @@ async function playSlot(slot, { isAdvance = false, preloadOnly = false } = {}) {
       return;
     }
     // decodeAudioData works while AudioContext is 'suspended', letting us pre-decode on boot!
-    const audioBuffer = await ctx.decodeAudioData(ab);
+    const audioBuffer = await decodeSerial(ab);
+    cacheSet(url, audioBuffer);
+    dbg.musicDecoded++;
     if (ac.signal.aborted || mySeq !== loadSeq) return;
     if (pendingAbort === ac) {
       pendingAbort = null;
       pendingSlot = null;
     }
-    dbg.musicDecoded++;
-    if (ctx && ctx.state === 'running' && desiredSlot === slot) {
-      preloaded = null;
-      startDeck(slot, track, audioBuffer, crossfadeFor(slot, isAdvance));
-    } else if (
-      (preloadOnly || !ctx || ctx.state !== 'running') &&
-      (desiredSlot === null || desiredSlot === slot) &&
-      !activeDeck
-    ) {
-      preloaded = { slot, track, buffer: audioBuffer };
-      dbg.preloadedSlot = slot;
-      dbg.preloadedTrack = track.clip_id;
-    }
+    activateDecodedTrack(slot, track, audioBuffer, { isAdvance, preloadOnly });
   } catch (err) {
     if (ac.signal.aborted || mySeq !== loadSeq || (err && err.name === 'AbortError')) {
       return;
@@ -876,7 +1090,19 @@ function sweep(param, s, t, mul) {
   for (let i = 1; i < pts.length; i++) param.exponentialRampToValueAtTime(Math.max(1, pts[i] * mul), t + step * i);
 }
 
+// Curves depend only on (bits, drive): built once each instead of 1,024 tanh() per voice start.
+const shaperCurves = new Map();
 function shaperCurve(bits, drive) {
+  const key = bits + ':' + drive;
+  let c = shaperCurves.get(key);
+  if (!c) {
+    c = buildShaperCurve(bits, drive);
+    shaperCurves.set(key, c);
+  }
+  return c;
+}
+
+function buildShaperCurve(bits, drive) {
   const n = 1024;
   const c = new Float32Array(n);
   const k = 1 + drive / 10;

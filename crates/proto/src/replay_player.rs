@@ -457,7 +457,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
         let next_seat = match needs {
             Needs::Input(seat) => Some(seat),
             Needs::Finished(_) => None,
-            Needs::Nothing => return None,
+            Needs::Nothing | Needs::All => return None,
         };
         self.pending_hash.take().map(|(turn, tick, hash)| TurnHash {
             turn,
@@ -487,6 +487,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
                 DriverStep::Read
             }
             Needs::Finished(_) => DriverStep::Blocked,
+            Needs::All => DriverStep::Blocked,
             Needs::Nothing => {
                 self.frames = None;
                 self.tick(TickInput::default(), scratch, out);
@@ -524,7 +525,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
 
     fn read(&mut self, entry: &LogEntry, active: SeatId) {
         match entry {
-            LogEntry::Start(_) => {}
+            LogEntry::Start(_) | LogEntry::OpenStart { .. } | LogEntry::Bundle { .. } => {}
             LogEntry::Input { seat, turn, frames } => {
                 if *seat == active
                     && *turn == self.turn
@@ -539,18 +540,19 @@ impl<S: ReplaySim> ReplayDriver<S> {
                     });
                 }
             }
-            LogEntry::Ctl(ctl) => match *ctl {
+            LogEntry::Ctl(ctl) => match ctl {
                 Ctl::Forfeit(seat) => {
-                    if seat == active {
-                        self.forfeit = Some((seat, self.turn));
+                    if *seat == active {
+                        self.forfeit = Some((*seat, self.turn));
                     }
                 }
                 Ctl::SeatLeft(seat) | Ctl::Concede(seat) => {
-                    if !self.removed.contains(&seat) {
-                        self.removed.push(seat);
-                        self.sim.remove_seat(seat);
+                    if !self.removed.contains(seat) {
+                        self.removed.push(*seat);
+                        self.sim.remove_seat(*seat);
                     }
                 }
+                Ctl::SeatJoined { .. } => {}
             },
         }
     }
@@ -1166,6 +1168,7 @@ mod tests {
             debris: None,
             ignite_pct: 0,
             halo_spawn: None,
+            shatter: false,
         });
         let air = tables.materials[0].clone();
         tables.materials.push(MatProps {
@@ -1195,6 +1198,7 @@ mod tests {
                 bounces: 0,
                 cells: 0,
                 range: 0,
+                ..ModuleStats::default()
             },
             mods: Vec::new(),
             behaviours: Vec::new(),

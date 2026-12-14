@@ -65,7 +65,7 @@ pub(super) struct LobbyForms {
     pub(super) create_name: String,
     create_mode: u8,
     /// What the pending `CreateRoom` asked for.
-    creating: Option<RoomTransport>,
+    pub(super) creating: Option<RoomTransport>,
     pub(super) join_code: String,
     pub(super) join_name: String,
     /// Host: the last generated invite.
@@ -139,7 +139,7 @@ impl RoomState {
             .map(|(_, t)| t.as_str())
     }
 
-    fn my_seat(&self) -> Option<&proto::LobbySeat> {
+    pub(super) fn my_seat(&self) -> Option<&proto::LobbySeat> {
         self.seat
             .and_then(|s| self.lobby.seats.get(usize::from(s.0)))
     }
@@ -288,19 +288,29 @@ impl UiModel {
             "select.lobby.sd_round" => config.sudden_death.start_round = SD_ROUND_N[pos(SD_ROUNDS)],
             "select.lobby.map" => {
                 let i = self.map_options().iter().position(|o| o == option);
+                let arenas_len = self.cat.arenas.len();
                 let doc = i.and_then(|i| {
-                    self.cat
-                        .arenas
-                        .get(i)
-                        .map(|(_, d)| d)
-                        .or_else(|| self.maps.get(i - self.cat.arenas.len().min(i)))
+                    if i < arenas_len {
+                        self.cat.arenas.get(i).map(|(_, d)| d.clone())
+                    } else {
+                        self.maps.get(i - arenas_len).cloned()
+                    }
                 });
                 let Some(doc) = doc else { return Vec::new() };
+                self.preferred_map = i.and_then(|idx| idx.checked_sub(arenas_len));
                 let hash = sim::BlobHash::of(&doc.to_bytes());
                 if let Some(r) = &mut self.room {
                     r.map_name = option.to_owned();
                 }
-                return vec![UiEffect::Lobby(LobbyOp::SetLevel(hash))];
+                let mut out = vec![UiEffect::Lobby(LobbyOp::SetLevel(hash))];
+                let grav = doc.gravity_preset();
+                let wind = doc.wind_preset();
+                if config.gravity != grav || config.wind != wind {
+                    config.gravity = grav;
+                    config.wind = wind;
+                    out.push(UiEffect::Lobby(LobbyOp::SetConfig(config)));
+                }
+                return out;
             }
             s if s.starts_with("select.lobby.spellbook.") => {
                 let Some(seat) = room.seat else {
@@ -400,10 +410,15 @@ impl UiModel {
                     return Vec::new();
                 }
                 self.set_pending(Pending::P2pAnswer);
-                vec![UiEffect::P2p(P2pOp::GenerateAnswer {
-                    invite,
-                    name: self.profile_name.clone(),
-                })]
+                let name = {
+                    let typed = self.lobby.join_name.trim();
+                    if typed.is_empty() {
+                        self.profile_name.clone()
+                    } else {
+                        typed.to_owned()
+                    }
+                };
+                vec![UiEffect::P2p(P2pOp::GenerateAnswer { invite, name })]
             }
             "btn.p2p.copy_answer" => {
                 let text = self.lobby.answer_out.clone().unwrap_or_default();
@@ -561,7 +576,39 @@ impl UiModel {
         if quick && lobby.seats.len() < 2 {
             out.push(UiEffect::Lobby(LobbyOp::AddBot(BotKind::Easy)));
         }
-        let map_name = self.arena_name(lobby.level).unwrap_or_else(|| "—".into());
+        let mut map_name = self.arena_name(lobby.level).unwrap_or_else(|| {
+            if lobby.level.is_some() {
+                "Custom Map".into()
+            } else {
+                "—".into()
+            }
+        });
+        // Auto-equip the player's most recently saved custom map when hosting a new room.
+        if seat == Some(lobby.admin)
+            && !lobby.started
+            && matches!(kind, RoomKind::Local | RoomKind::Relay | RoomKind::P2pHost)
+            && let Some(slot) = self.preferred_map
+            && let Some(doc) = self.maps.get(slot).cloned()
+        {
+            let hash = sim::BlobHash::of(&doc.to_bytes());
+            map_name = format!("Custom {}: {}", slot + 1, doc.name);
+            out.push(UiEffect::Lobby(LobbyOp::SetLevel(hash)));
+            let mut cfg = lobby.config.clone();
+            if kind == RoomKind::Relay && pending == Some(Pending::Create) {
+                cfg.mode = match self.lobby.create_mode {
+                    1 => sim::MatchMode::Squad,
+                    2 => sim::MatchMode::FreeForAll,
+                    _ => sim::MatchMode::Duel,
+                };
+            }
+            let grav = doc.gravity_preset();
+            let wind = doc.wind_preset();
+            if cfg.gravity != grav || cfg.wind != wind {
+                cfg.gravity = grav;
+                cfg.wind = wind;
+                out.push(UiEffect::Lobby(LobbyOp::SetConfig(cfg)));
+            }
+        }
         self.room = Some(RoomState {
             lobby,
             seat,
@@ -589,6 +636,28 @@ impl UiModel {
         let Some(room) = &mut self.room else {
             return Vec::new();
         };
+        let prev_humans = room
+            .lobby
+            .seats
+            .iter()
+            .filter(|s| s.kind == SeatKind::Human)
+            .count();
+        let new_humans = lobby
+            .seats
+            .iter()
+            .filter(|s| s.kind == SeatKind::Human)
+            .count();
+        let guest_joined = room.kind == RoomKind::P2pHost && new_humans > prev_humans;
+        let joined_name = if guest_joined {
+            lobby
+                .seats
+                .iter()
+                .rev()
+                .find(|s| s.kind == SeatKind::Human)
+                .map(|s| s.name.clone())
+        } else {
+            None
+        };
         // Follow our seat by its owner: a kick or a leave earlier in the list shifts indices
         // (relay rooms). A seat with no owner (we are reconnecting) keeps its index.
         let me = room.my_seat().and_then(|s| s.owner);
@@ -613,10 +682,10 @@ impl UiModel {
                 None if !admin => self.set_map_name("Custom Map".into()),
                 None => {}
             }
-            return self.lobby_changed_tail();
+            return self.lobby_changed_tail(guest_joined, joined_name);
         }
         room.lobby = lobby;
-        self.lobby_changed_tail()
+        self.lobby_changed_tail(guest_joined, joined_name)
     }
 
     fn set_map_name(&mut self, name: String) {
@@ -625,20 +694,70 @@ impl UiModel {
         }
     }
 
-    /// The starter arena with this level hash, by name.
+    /// The starter arena, saved custom map, or announced remote custom map with this hash.
     fn arena_name(&self, level: Option<sim::BlobHash>) -> Option<String> {
-        self.cat
+        let level = level?;
+        if let Some((n, _)) = self
+            .cat
             .arenas
             .iter()
-            .find(|(_, d)| Some(sim::BlobHash::of(&d.to_bytes())) == level)
-            .map(|(n, _)| n.clone())
+            .find(|(_, d)| sim::BlobHash::of(&d.to_bytes()) == level)
+        {
+            return Some(n.clone());
+        }
+        if let Some((i, m)) = self
+            .maps
+            .iter()
+            .enumerate()
+            .find(|(_, d)| sim::BlobHash::of(&d.to_bytes()) == level)
+        {
+            return Some(format!("Custom {}: {}", i + 1, m.name));
+        }
+        self.remote_level_names.get(&level).cloned()
     }
 
-    fn lobby_changed_tail(&mut self) -> Vec<UiEffect> {
-        if matches!(self.pending(), Some(Pending::P2pAccept)) {
-            self.pending = None;
+    /// Records the decoded title of a room's custom level blob once it arrives over the wire.
+    pub(super) fn level_name_received(&mut self, hash: sim::BlobHash, name: String) {
+        if self.remote_level_names.len() >= 16
+            && !self.remote_level_names.contains_key(&hash)
+            && let Some(first) = self.remote_level_names.keys().next().copied()
+        {
+            self.remote_level_names.remove(&first);
+        }
+        self.remote_level_names.insert(hash, name);
+        if self
+            .room
+            .as_ref()
+            .is_some_and(|r| r.lobby.level == Some(hash))
+            && let Some(resolved) = self.arena_name(Some(hash))
+        {
+            self.set_map_name(resolved);
+        }
+    }
+
+    fn lobby_changed_tail(
+        &mut self,
+        guest_joined: bool,
+        joined_name: Option<String>,
+    ) -> Vec<UiEffect> {
+        let accepted_p2p = matches!(self.pending(), Some(Pending::P2pAccept));
+        if accepted_p2p || guest_joined {
+            if accepted_p2p {
+                self.pending = None;
+            }
             self.lobby.answer_in.clear();
             self.lobby.invite_out = None;
+        }
+        if guest_joined {
+            if self.modals.contains(&Modal::P2pHost) {
+                self.close(Modal::P2pHost);
+                self.clear_errs("err.p2p.");
+            }
+            let msg = match joined_name.as_deref().map(str::trim) {
+                Some(name) if !name.is_empty() => format!("{name} connected!"),
+                _ => "Guest connected!".to_owned(),
+            };
+            self.toast(ids::TOAST_P2P_GUEST_CONNECTED, &msg);
         }
         self.maybe_started()
     }
@@ -785,18 +904,20 @@ impl UiModel {
                 .val(code)
                 .tip("Share this 6-character code so friends can join your room"),
         );
-        v.put(
-            ids::BTN_LOBBY_COPY_LINK,
-            UiNode::new(
-                Role::Button,
-                if r.kind == RoomKind::P2pHost {
-                    "Invite Guest"
-                } else {
-                    "Copy Link"
-                },
-            )
-            .on(matches!(r.kind, RoomKind::Relay | RoomKind::P2pHost)),
-        );
+        if r.kind != RoomKind::P2pGuest {
+            v.put(
+                ids::BTN_LOBBY_COPY_LINK,
+                UiNode::new(
+                    Role::Button,
+                    if r.kind == RoomKind::P2pHost {
+                        "Invite Guest"
+                    } else {
+                        "Copy Link"
+                    },
+                )
+                .on(matches!(r.kind, RoomKind::Relay | RoomKind::P2pHost)),
+            );
+        }
         let transport = match (r.net, r.kind) {
             (Some(TransportState::Reconnecting), _) => "Reconnecting...".to_owned(),
             (Some(TransportState::Relay { rtt_ms }), _) if rtt_ms == u16::MAX => {
@@ -975,17 +1096,24 @@ impl UiModel {
                     .on(admin)
                     .val(opt(RETREAT_TIMERS, pos_r as u8)),
             );
+            let sd_val = opt(SUDDEN_DEATH, pos_sd as u8);
+            let (sd_summary, sd_chip) = match c.sudden_death.calamity {
+                Some(Calamity::LavaTide) => (
+                    "Rising Lava Tide floods the arena from below after the chosen round. Other calamity modes are Coming Soon.",
+                    "Rising Lava Tide · Active".to_owned(),
+                ),
+                None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
+                Some(_) => (
+                    "Coming Soon — not yet active in matches. Select Rising Lava Tide for an active Sudden Death calamity.",
+                    format!("{sd_val} (Coming Soon)"),
+                ),
+            };
             v.put(
                 ids::SELECT_LOBBY_SUDDEN_DEATH,
                 UiNode::new(Role::Select, "Sudden Death")
                     .on(admin)
-                    .val(opt(SUDDEN_DEATH, pos_sd as u8))
-                    .tip_full(
-                        "Sudden Death",
-                        "Calamity that escalates the match after the chosen round.",
-                        [opt(SUDDEN_DEATH, pos_sd as u8)],
-                        ["Lava Tide"],
-                    ),
+                    .val(sd_val)
+                    .tip_full("Sudden Death", sd_summary, [sd_chip], ["Lava Tide"]),
             );
             v.put(
                 ids::SELECT_LOBBY_SD_ROUND,
@@ -1429,5 +1557,161 @@ mod tests {
             s.nodes
                 .contains_key(&crate::ids::SELECT_LOBBY_SD_ROUND.id())
         );
+    }
+
+    #[test]
+    fn p2p_guest_preserves_join_name_and_hides_copy_link() {
+        // 1. Custom display name typed in modal.lobby_join is forwarded to P2pOp::GenerateAnswer
+        //    and reaches the P2P Guest lobby, where Copy Link is omitted.
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_JOIN_PLAYER_NAME.id(),
+            text: "Hecate".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_P2P_INVITE_CODE.id(),
+            text: "rbp1-invite-9".into(),
+        });
+        sh.effects.clear();
+        sh.act(UiAction::Click(ids::BTN_P2P_GENERATE_ANSWER.id()));
+        assert!(
+            sh.effects.iter().any(|e| matches!(
+                e,
+                crate::UiEffect::P2p(crate::P2pOp::GenerateAnswer { invite, name })
+                    if invite == "rbp1-invite-9" && name == "Hecate"
+            )),
+            "expected GenerateAnswer with name=\"Hecate\", got {:?}",
+            sh.effects
+        );
+        // Wait for stub handshake ticks to land in P2P Guest lobby.
+        for _ in 0..5 {
+            sh.tick(16);
+        }
+        let s = sh.snapshot();
+        assert_eq!(s.active_screen, ids::SCREEN_LOBBY_ROOM.id());
+        assert_eq!(
+            s.nodes[&ids::BADGE_LOBBY_ROOM_CODE.id()].value.as_deref(),
+            Some("P2P GUEST")
+        );
+        assert_eq!(
+            s.nodes[&ids::BTN_LOBBY_TEAM.at(1).unwrap()].label,
+            "Hecate (You)"
+        );
+        assert!(
+            !s.nodes.contains_key(&ids::BTN_LOBBY_COPY_LINK.id()),
+            "P2P Guest lobby must omit permanently disabled Copy Link button"
+        );
+
+        // 2. Empty / whitespace join_name falls back cleanly to profile_name (Artificer-XXXX).
+        let mut fallback = UiModel::new(std::sync::Arc::new(Catalog::stub()), 4321);
+        fallback.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
+        fallback.update(UiAction::Type {
+            id: ids::INPUT_JOIN_PLAYER_NAME.id(),
+            text: "   ".into(),
+        });
+        fallback.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
+        fallback.update(UiAction::Type {
+            id: ids::INPUT_P2P_INVITE_CODE.id(),
+            text: "rbp1-invite-1".into(),
+        });
+        let eff = fallback.update(UiAction::Click(ids::BTN_P2P_GENERATE_ANSWER.id()));
+        assert_eq!(
+            eff,
+            vec![crate::UiEffect::P2p(crate::P2pOp::GenerateAnswer {
+                invite: "rbp1-invite-1".into(),
+                name: "Artificer-4321".into(),
+            })]
+        );
+    }
+
+    #[test]
+    fn p2p_host_modal_auto_closes_with_toast_when_guest_joins() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_CREATE_PLAYER_NAME.id(),
+            text: "Morgana".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_CREATE_P2P_HOST.id()));
+        assert_eq!(sh.snapshot().open_modals, vec![ids::MODAL_P2P_HOST.id()]);
+
+        sh.act(UiAction::Click(ids::BTN_P2P_GENERATE_INVITE.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_P2P_ANSWER_CODE.id(),
+            text: "rbp1-answer-7".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_P2P_ACCEPT_ANSWER.id()));
+
+        let s = sh.snapshot();
+        assert!(
+            s.open_modals.is_empty(),
+            "modal.p2p_host must auto-close once guest connects: {:?}",
+            s.open_modals
+        );
+        let toast = s
+            .nodes
+            .get(&ids::TOAST_P2P_GUEST_CONNECTED.id())
+            .expect("toast.p2p.guest_connected must appear on guest join");
+        assert!(
+            toast.label.contains("connected!"),
+            "unexpected guest-connected toast: {}",
+            toast.label
+        );
+        assert_eq!(
+            s.nodes[&ids::LIST_LOBBY_PLAYERS.id()].value.as_deref(),
+            Some("2/6")
+        );
+        // Host can still reopen modal.p2p_host via Invite Guest (`btn.lobby.copy_link`).
+        assert!(s.nodes[&ids::BTN_LOBBY_COPY_LINK.id()].enabled);
+        assert_eq!(
+            s.nodes[&ids::BTN_LOBBY_COPY_LINK.id()].label,
+            "Invite Guest"
+        );
+    }
+
+    #[test]
+    fn sudden_death_tooltip_marks_coming_soon_honestly() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let mut lobby = LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats: vec![LobbySeat {
+                name: "Morgana".into(),
+                kind: SeatKind::Human,
+                team: sim::TeamId(0),
+                ready: false,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(ConnId(1)),
+                level_ack: LevelAck::Ok,
+            }],
+            started: false,
+        };
+        let mut m = UiModel::new(cat, 1);
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby.clone()),
+            seat: Some(SeatId(0)),
+        });
+        let _ = m.update(UiAction::Click(crate::ids::BTN_LOBBY_TOGGLE_RULES.id()));
+        let tip = m.view().nodes[&crate::ids::SELECT_LOBBY_SUDDEN_DEATH.id()]
+            .tooltip
+            .clone()
+            .expect("sudden death tooltip");
+        assert!(tip.summary.contains("Coming Soon"));
+
+        lobby.config.sudden_death.calamity = Some(sim::Calamity::ArcaneMeltdown);
+        let _ = m.update(UiAction::LobbyChanged(Box::new(lobby)));
+        let tip = m.view().nodes[&crate::ids::SELECT_LOBBY_SUDDEN_DEATH.id()]
+            .tooltip
+            .clone()
+            .expect("coming soon tooltip");
+        assert!(tip.summary.contains("Coming Soon"));
+        assert!(tip.chips.iter().any(|c| c.contains("Coming Soon")));
     }
 }

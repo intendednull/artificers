@@ -6,7 +6,7 @@
 //! converts to the integer form the director runs on, so its output is exactly reproducible.
 
 use serde::{Deserialize, Serialize};
-use sim::{DamageKind, TickStats, TurnPhase};
+use sim::{DamageKind, StampKind, TickStats, TurnPhase};
 
 use crate::Bus;
 
@@ -286,6 +286,8 @@ pub enum EventKey {
     Landed,
     SuddenDeath,
     MatchEnded,
+    /// A Terrain-Flux stamp began (`Fill`, `Erase`, `Shatter`, `Transmute`); `variant` is `MatId`.
+    Stamp(StampKind),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

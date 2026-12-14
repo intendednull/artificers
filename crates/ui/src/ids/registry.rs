@@ -53,6 +53,7 @@ pub const BTN_P2P_GENERATE_INVITE: FixedId = FixedId("btn.p2p.generate_invite");
 pub const READOUT_P2P_INVITE_LINK: FixedId = FixedId("readout.p2p.invite_link");
 pub const BTN_P2P_COPY_INVITE: FixedId = FixedId("btn.p2p.copy_invite");
 pub const TOAST_P2P_INVITE_COPIED: FixedId = FixedId("toast.p2p.invite_copied");
+pub const TOAST_P2P_GUEST_CONNECTED: FixedId = FixedId("toast.p2p.guest_connected");
 pub const INPUT_P2P_ANSWER_CODE: FixedId = FixedId("input.p2p.answer_code");
 pub const BTN_P2P_PASTE_ANSWER: FixedId = FixedId("btn.p2p.paste_answer");
 pub const ERR_P2P_INVALID_ANSWER: FixedId = FixedId("err.p2p.invalid_answer");
@@ -106,6 +107,7 @@ pub const ERR_CRAFT_NO_ZERO_CD: FixedId = FixedId("err.craft.no_zero_cd");
 pub const ERR_CRAFT_ULTIMATE_ONLY: FixedId = FixedId("err.craft.ultimate_only");
 pub const BTN_CRAFT_TOGGLE_LEGENDARY: FixedId = FixedId("btn.craft.toggle_legendary");
 pub const BTN_CRAFT_STRIP_APEX: FixedId = FixedId("btn.craft.strip_apex");
+pub const BTN_CRAFT_PAINT_ITEM: FixedId = FixedId("btn.craft.paint_item");
 pub const CANVAS_CRAFT_TESTBOX: FixedId = FixedId("canvas.craft.testbox");
 pub const BTN_CRAFT_TESTBOX_RESET: FixedId = FixedId("btn.craft.testbox_reset");
 pub const BTN_CRAFT_EXPORT: FixedId = FixedId("btn.craft.export");
@@ -136,6 +138,7 @@ pub const ERR_CANVAS_IMPORT_FAILED: FixedId = FixedId("err.canvas.import_failed"
 pub const BTN_CANVAS_EXIT: FixedId = FixedId("btn.canvas.exit");
 pub const CANVAS_CANVAS_LEVEL: FixedId = FixedId("canvas.canvas.level");
 pub const CANVAS_WARDROBE_GRID: FixedId = FixedId("canvas.wardrobe.grid");
+pub const CANVAS_WARDROBE_PREVIEW: FixedId = FixedId("canvas.wardrobe.preview");
 pub const INPUT_WARDROBE_HEX: FixedId = FixedId("input.wardrobe.hex");
 pub const INPUT_WARDROBE_EPITAPH: FixedId = FixedId("input.wardrobe.epitaph");
 pub const TOGGLE_WARDROBE_PREVIEW_BG: FixedId = FixedId("toggle.wardrobe.preview_bg");
@@ -230,6 +233,52 @@ pub const BTN_HUD_TOUCH_CANCEL_CAST: FixedId = FixedId("btn.hud.touch.cancel_cas
 pub const PANEL_MOBILE_EDITOR_GATE: FixedId = FixedId("panel.mobile.editor_gate");
 pub const BTN_SETTINGS_TOUCH_CONTROLS: FixedId = FixedId("btn.settings.touch_controls");
 
+// --- Global persistent Party layer (`Party-2`, hub-spec §4).
+pub const MODAL_PARTY: FixedId = FixedId("modal.party");
+pub const BTN_PARTY_OPEN: FixedId = FixedId("btn.party.open");
+pub const BADGE_PARTY_CODE: FixedId = FixedId("badge.party.code");
+pub const BTN_PARTY_COPY_LINK: FixedId = FixedId("btn.party.copy_link");
+pub const TOAST_PARTY_COPIED: FixedId = FixedId("toast.party.copied");
+pub const TOAST_PARTY_NOTICE: FixedId = FixedId("toast.party.notice");
+pub const INPUT_PARTY_NAME: FixedId = FixedId("input.party.name");
+pub const BTN_PARTY_CREATE: FixedId = FixedId("btn.party.create");
+pub const INPUT_PARTY_CODE: FixedId = FixedId("input.party.code");
+pub const BTN_PARTY_PASTE_CODE: FixedId = FixedId("btn.party.paste_code");
+pub const BTN_PARTY_JOIN: FixedId = FixedId("btn.party.join");
+pub const ERR_PARTY_EMPTY_NAME: FixedId = FixedId("err.party.empty_name");
+pub const ERR_PARTY_INVALID_CODE: FixedId = FixedId("err.party.invalid_code");
+pub const ERR_PARTY_FAILED: FixedId = FixedId("err.party.failed");
+pub const BADGE_PARTY_STATUS: FixedId = FixedId("badge.party.status");
+pub const READOUT_PARTY_CODE: FixedId = FixedId("readout.party.code");
+pub const LIST_PARTY_MEMBERS: FixedId = FixedId("list.party.members");
+pub const TOGGLE_PARTY_OPEN: FixedId = FixedId("toggle.party.open");
+pub const TOGGLE_PARTY_MEMBERS_LAUNCH: FixedId = FixedId("toggle.party.members_launch");
+pub const BTN_PARTY_LEAVE: FixedId = FixedId("btn.party.leave");
+pub const BTN_PARTY_CLOSE: FixedId = FixedId("btn.party.close");
+pub const PANEL_PARTY_FOLLOW: FixedId = FixedId("panel.party.follow");
+pub const BTN_PARTY_FOLLOW_NOW: FixedId = FixedId("btn.party.follow_now");
+pub const BTN_PARTY_FOLLOW_CANCEL: FixedId = FixedId("btn.party.follow_cancel");
+
+// --- Items-2: 16×16 Anvil Item Painter modal (`items-spec.md` §5, Desktop pixel editor).
+pub const MODAL_ANVIL: FixedId = FixedId("modal.anvil");
+pub const CANVAS_ANVIL_GRID: FixedId = FixedId("canvas.anvil.grid");
+pub const TOOL_ANVIL_PENCIL: FixedId = FixedId("tool.anvil.pencil");
+pub const TOOL_ANVIL_ERASER: FixedId = FixedId("tool.anvil.eraser");
+pub const TOOL_ANVIL_FILL: FixedId = FixedId("tool.anvil.fill");
+pub const TOGGLE_ANVIL_MIRROR_X: FixedId = FixedId("toggle.anvil.mirror_x");
+pub const BTN_ANVIL_UNDO: FixedId = FixedId("btn.anvil.undo");
+pub const BTN_ANVIL_REDO: FixedId = FixedId("btn.anvil.redo");
+pub const BTN_ANVIL_CLEAR: FixedId = FixedId("btn.anvil.clear");
+pub const SELECT_ANVIL_TEMPLATE: FixedId = FixedId("select.anvil.template");
+pub const INPUT_ANVIL_HEX: FixedId = FixedId("input.anvil.hex");
+pub const BADGE_ANVIL_VALIDATOR: FixedId = FixedId("badge.anvil.validator");
+pub const ERR_ANVIL_TOO_TRANSPARENT: FixedId = FixedId("err.anvil.too_transparent");
+pub const BTN_ANVIL_EXPORT: FixedId = FixedId("btn.anvil.export");
+pub const BTN_ANVIL_IMPORT: FixedId = FixedId("btn.anvil.import");
+pub const ERR_ANVIL_IMPORT_FAILED: FixedId = FixedId("err.anvil.import_failed");
+pub const BTN_ANVIL_SAVE: FixedId = FixedId("btn.anvil.save");
+pub const BTN_ANVIL_CANCEL: FixedId = FixedId("btn.anvil.cancel");
+
 /// Team colour of seat `<idx>`.
 pub const BTN_LOBBY_TEAM: FamilyId = FamilyId {
     prefix: "btn.lobby.team",
@@ -254,7 +303,7 @@ pub const BTN_LOBBY_KICK: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 6),
 };
-/// Preset spellbooks (Ignis, Volta, Vial, Terra, Jinx, Glacier).
+/// Preset spellbooks (Ignis, Volta, Vial, Geoclast, Jinx, Glacier).
 /// The claim token of an unclaimed LLM Harness Slot, shown to the admin (I2, PROTO 2).
 pub const READOUT_LOBBY_LLM_TOKEN: FamilyId = FamilyId {
     prefix: "readout.lobby.llm_token",
@@ -396,6 +445,42 @@ pub const BTN_CONTROLS_BIND_1: FamilyId = FamilyId {
     suffix: "1",
     family: Family::Named(crate::keys::REBINDABLE_ACTION_IDS),
 };
+/// Leader-only promote button for party member slot `<0..8>` (`Party-2`).
+pub const BTN_PARTY_PROMOTE: FamilyId = FamilyId {
+    prefix: "btn.party.promote",
+    suffix: "",
+    family: Family::Indexed(0, 8),
+};
+/// Leader-only kick button for party member slot `<0..8>` (`Party-2`).
+pub const BTN_PARTY_KICK: FamilyId = FamilyId {
+    prefix: "btn.party.kick",
+    suffix: "",
+    family: Family::Indexed(0, 8),
+};
+/// Curated 24-color Runic Artifice palette in the 16×16 Anvil painter (`1..=24`).
+pub const PALETTE_ANVIL_COLOR: FamilyId = FamilyId {
+    prefix: "palette.anvil.color",
+    suffix: "",
+    family: Family::Indexed(0, 24),
+};
+/// Seven custom RGB palette slots in the 16×16 Anvil painter (`25..=31`).
+pub const PALETTE_ANVIL_CUSTOM: FamilyId = FamilyId {
+    prefix: "palette.anvil.custom",
+    suffix: "",
+    family: Family::Indexed(0, 7),
+};
+/// Starter 16×16 item icon presets in the Anvil painter.
+pub const LIST_ANVIL_PRESET: FamilyId = FamilyId {
+    prefix: "list.anvil.preset",
+    suffix: "",
+    family: Family::Named(&[
+        "rune_flame",
+        "storm_core",
+        "acid_flask",
+        "meteor_rock",
+        "obsidian_pillar",
+    ]),
+};
 
 /// Every fixed id, for coverage (UI-2) and lookup.
 pub const FIXED: &[FixedId] = &[
@@ -450,6 +535,7 @@ pub const FIXED: &[FixedId] = &[
     READOUT_P2P_INVITE_LINK,
     BTN_P2P_COPY_INVITE,
     TOAST_P2P_INVITE_COPIED,
+    TOAST_P2P_GUEST_CONNECTED,
     INPUT_P2P_ANSWER_CODE,
     BTN_P2P_PASTE_ANSWER,
     ERR_P2P_INVALID_ANSWER,
@@ -501,6 +587,7 @@ pub const FIXED: &[FixedId] = &[
     ERR_CRAFT_ULTIMATE_ONLY,
     BTN_CRAFT_TOGGLE_LEGENDARY,
     BTN_CRAFT_STRIP_APEX,
+    BTN_CRAFT_PAINT_ITEM,
     CANVAS_CRAFT_TESTBOX,
     BTN_CRAFT_TESTBOX_RESET,
     BTN_CRAFT_EXPORT,
@@ -531,6 +618,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_CANVAS_EXIT,
     CANVAS_CANVAS_LEVEL,
     CANVAS_WARDROBE_GRID,
+    CANVAS_WARDROBE_PREVIEW,
     INPUT_WARDROBE_HEX,
     INPUT_WARDROBE_EPITAPH,
     TOGGLE_WARDROBE_PREVIEW_BG,
@@ -619,6 +707,48 @@ pub const FIXED: &[FixedId] = &[
     BTN_HUD_TOUCH_CANCEL_CAST,
     PANEL_MOBILE_EDITOR_GATE,
     BTN_SETTINGS_TOUCH_CONTROLS,
+    MODAL_PARTY,
+    BTN_PARTY_OPEN,
+    BADGE_PARTY_CODE,
+    BTN_PARTY_COPY_LINK,
+    TOAST_PARTY_COPIED,
+    TOAST_PARTY_NOTICE,
+    INPUT_PARTY_NAME,
+    BTN_PARTY_CREATE,
+    INPUT_PARTY_CODE,
+    BTN_PARTY_PASTE_CODE,
+    BTN_PARTY_JOIN,
+    ERR_PARTY_EMPTY_NAME,
+    ERR_PARTY_INVALID_CODE,
+    ERR_PARTY_FAILED,
+    BADGE_PARTY_STATUS,
+    READOUT_PARTY_CODE,
+    LIST_PARTY_MEMBERS,
+    TOGGLE_PARTY_OPEN,
+    TOGGLE_PARTY_MEMBERS_LAUNCH,
+    BTN_PARTY_LEAVE,
+    BTN_PARTY_CLOSE,
+    PANEL_PARTY_FOLLOW,
+    BTN_PARTY_FOLLOW_NOW,
+    BTN_PARTY_FOLLOW_CANCEL,
+    MODAL_ANVIL,
+    CANVAS_ANVIL_GRID,
+    TOOL_ANVIL_PENCIL,
+    TOOL_ANVIL_ERASER,
+    TOOL_ANVIL_FILL,
+    TOGGLE_ANVIL_MIRROR_X,
+    BTN_ANVIL_UNDO,
+    BTN_ANVIL_REDO,
+    BTN_ANVIL_CLEAR,
+    SELECT_ANVIL_TEMPLATE,
+    INPUT_ANVIL_HEX,
+    BADGE_ANVIL_VALIDATOR,
+    ERR_ANVIL_TOO_TRANSPARENT,
+    BTN_ANVIL_EXPORT,
+    BTN_ANVIL_IMPORT,
+    ERR_ANVIL_IMPORT_FAILED,
+    BTN_ANVIL_SAVE,
+    BTN_ANVIL_CANCEL,
 ];
 
 /// Every id family, for coverage (UI-2) and lookup.
@@ -648,13 +778,19 @@ pub const FAMILIES: &[FamilyId] = &[
     HUD_ARTIFICER_DANGER,
     BTN_CONTROLS_BIND_0,
     BTN_CONTROLS_BIND_1,
+    BTN_PARTY_PROMOTE,
+    BTN_PARTY_KICK,
+    PALETTE_ANVIL_COLOR,
+    PALETTE_ANVIL_CUSTOM,
+    LIST_ANVIL_PRESET,
 ];
 
 /// Layout scope of a registered QA id (mobile spec §7.1):
 /// - `CompactTouch`: touch HUD holds/buttons, the Play-First editor gate panel, and touch controls toggle.
 /// - `Desktop`: interior controls of World Canvas and Pixel Wardrobe (both screens and their
-///   exit/back buttons remain `Both` because the editor gate uses them), and keyboard/mouse
-///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable).
+///   exit/back buttons remain `Both` because the editor gate uses them), keyboard/mouse
+///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable),
+///   and the 16×16 Anvil pixel painter (`btn.craft.paint_item`, `modal.anvil`, `*.anvil.*`).
 /// - `Both`: everything else, including Spellcraft and `tab.settings.controls`.
 pub fn scope(id: &str) -> crate::Scope {
     if matches!(
@@ -670,9 +806,14 @@ pub fn scope(id: &str) -> crate::Scope {
         return crate::Scope::CompactTouch;
     }
     if (id.contains(".canvas.") && id != "btn.canvas.exit")
-        || (id.contains(".wardrobe.") && id != "btn.wardrobe.save_back")
+        || (id.contains(".wardrobe.")
+            && id != "btn.wardrobe.save_back"
+            && id != "canvas.wardrobe.preview")
         || id.starts_with("btn.controls.")
         || id == "err.controls.conflict"
+        || id == "btn.craft.paint_item"
+        || id == "modal.anvil"
+        || id.contains(".anvil.")
     {
         return crate::Scope::Desktop;
     }

@@ -39,6 +39,13 @@ pub const JOYSTICK_HORIZ_DEADZONE_FRAC: f32 = 0.22;
 pub const JOYSTICK_HOVER_THRESHOLD_FRAC: f32 = 0.30;
 /// Left-thumb capture zone width as a fraction of usable viewport width (~40%).
 pub const JOYSTICK_ZONE_WIDTH_FRAC: f32 = 0.40;
+/// Narrowed left-thumb joystick capture width fraction while `paint_mode` is active (~22% of
+/// usable viewport width) so single-finger paint strokes around left-spawned Artificers are not
+/// stolen by the floating joystick (Fix-MobilePaint P1-1).
+pub const PAINT_JOYSTICK_ZONE_WIDTH_FRAC: f32 = 0.22;
+/// Narrowed left-thumb joystick capture height fraction from the bottom while `paint_mode` is
+/// active (~45% of usable viewport height).
+pub const PAINT_JOYSTICK_ZONE_HEIGHT_FRAC: f32 = 0.45;
 /// Clearance below top safe-area for the top-left roster & turn pill (CSS px).
 pub const JOYSTICK_ZONE_TOP_CLEARANCE_PX: f32 = 64.0;
 
@@ -171,6 +178,26 @@ pub fn joystick_zone(viewport: Vec2, safe_area: crate::shell::SafeAreaInsets) ->
     let right = safe_area.left + usable_w * JOYSTICK_ZONE_WIDTH_FRAC;
     let top = safe_area.top + JOYSTICK_ZONE_TOP_CLEARANCE_PX;
     let bottom = (viewport.y - safe_area.bottom).max(top + 80.0);
+    Rect::new(left, top, right, bottom)
+}
+
+/// Narrowed bottom-left floating joystick capture quadrant used while a `DeliveryKind::Paint`
+/// spell is active (`paint_mode`), covering the resting joystick ring and bottom-left thumb zone
+/// while leaving the arena around left-spawned Artificers open for single-finger painting.
+pub fn paint_joystick_zone(viewport: Vec2, safe_area: crate::shell::SafeAreaInsets) -> Rect {
+    let full = joystick_zone(viewport, safe_area);
+    let usable_w = (viewport.x - safe_area.left - safe_area.right).max(320.0);
+    let usable_h = (viewport.y - safe_area.top - safe_area.bottom).max(200.0);
+    let rest = joystick_rest_center(viewport, safe_area);
+    let ring_pad = JOYSTICK_RADIUS_PX + 12.0;
+    let left = full.min.x;
+    let right = (safe_area.left + usable_w * PAINT_JOYSTICK_ZONE_WIDTH_FRAC)
+        .max(rest.x + ring_pad)
+        .min(full.max.x);
+    let bottom = full.max.y;
+    let top = (bottom - usable_h * PAINT_JOYSTICK_ZONE_HEIGHT_FRAC)
+        .min(rest.y - ring_pad)
+        .max(full.min.y);
     Rect::new(left, top, right, bottom)
 }
 
@@ -392,6 +419,57 @@ impl Pointer {
             TouchRole::Joystick { anchor, current } => Some(eval_joystick(anchor, current)),
             _ => None,
         });
+    }
+
+    /// During `paint_mode`, reclassifies any newly pressed `TouchRole::Joystick` finger whose
+    /// touchdown fell outside [`paint_joystick_zone`] into an arena paint (`Slingshot`) or
+    /// two-finger `PinchPan` gesture. Already-engaged joystick fingers are never stolen even if
+    /// dragged outside the bottom-left corner. Returns `true` if any finger was reclassified.
+    pub fn reclassify_paint_joystick_touches(
+        &mut self,
+        viewport: Vec2,
+        safe_area: crate::shell::SafeAreaInsets,
+        mut is_just_pressed: impl FnMut(u64) -> bool,
+    ) -> bool {
+        let narrow = paint_joystick_zone(viewport, safe_area);
+        let steal: Vec<(u64, Vec2)> = self
+            .touches
+            .iter()
+            .filter_map(|(&tid, role)| match *role {
+                TouchRole::Joystick { current, .. }
+                    if is_just_pressed(tid) && !narrow.contains(current) =>
+                {
+                    Some((tid, current))
+                }
+                _ => None,
+            })
+            .collect();
+        if steal.is_empty() {
+            return false;
+        }
+        for (tid, pos) in steal {
+            match self.arena_finger_count() {
+                0 => {
+                    self.touches.insert(
+                        tid,
+                        TouchRole::Slingshot {
+                            anchor: pos,
+                            current: pos,
+                        },
+                    );
+                }
+                1 => {
+                    self.promote_slingshot_to_pinch();
+                    self.touches.insert(tid, TouchRole::PinchPan { last: pos });
+                }
+                _ => {
+                    self.touches.insert(tid, TouchRole::Cancelled);
+                }
+            }
+        }
+        self.refresh_joystick();
+        self.refresh_slingshot();
+        true
     }
 
     /// Releases any active floating joystick finger immediately (e.g. off-turn, modal open, blur,
@@ -710,5 +788,84 @@ mod tests {
         assert!(!p.has_joystick_finger());
         assert!(p.joystick.is_none());
         assert_eq!(p.joystick_buttons(), 0);
+    }
+
+    #[test]
+    fn paint_joystick_zone_narrows_to_bottom_left_and_supports_two_thumb_paint() {
+        let sa = crate::shell::SafeAreaInsets::default();
+        for vp in [Vec2::new(844.0, 390.0), Vec2::new(800.0, 360.0)] {
+            let full = joystick_zone(vp, sa);
+            let narrow = paint_joystick_zone(vp, sa);
+            let rest = joystick_rest_center(vp, sa);
+
+            // Narrowed zone stays strictly inside full zone and covers resting ring + bottom-left thumb.
+            assert!(narrow.max.x < full.max.x);
+            assert!(narrow.min.y > full.min.y);
+            assert!(narrow.contains(rest));
+            assert!(narrow.contains(Vec2::new(vp.x * 0.16, vp.y * 0.64)));
+
+            // Seat 0 spawn area on left-side maps (~270..285, ~165..175) is in the full 40% zone
+            // for normal projectile spells, but OUTSIDE the narrowed paint joystick zone!
+            let seat0 = Vec2::new(vp.x * 0.33, vp.y * 0.45);
+            assert!(full.contains(seat0));
+            assert!(!narrow.contains(seat0));
+        }
+
+        // Single-finger touch near Seat 0 during paint_mode gets reclassified from Joystick -> Slingshot.
+        let vp = Vec2::new(844.0, 390.0);
+        let seat0_pos = Vec2::new(280.0, 175.0);
+        let mut p = Pointer::default();
+        p.touches.insert(
+            1,
+            TouchRole::Joystick {
+                anchor: clamp_joystick_anchor(seat0_pos, vp, sa),
+                current: seat0_pos,
+            },
+        );
+        p.refresh_joystick();
+        assert!(p.has_joystick_finger());
+
+        let changed = p.reclassify_paint_joystick_touches(vp, sa, |tid| tid == 1);
+        assert!(changed);
+        assert!(!p.has_joystick_finger());
+        assert!(p.joystick.is_none());
+        assert!(matches!(
+            p.touches.get(&1),
+            Some(TouchRole::Slingshot { current, .. }) if *current == seat0_pos
+        ));
+
+        // Meanwhile, a 2nd finger landing inside the bottom-left joystick corner stays Joystick
+        // and drives movement while finger 1 paints!
+        let rest = joystick_rest_center(vp, sa);
+        p.touches.insert(
+            2,
+            TouchRole::Joystick {
+                anchor: rest,
+                current: rest + Vec2::new(30.0, -30.0),
+            },
+        );
+        p.refresh_joystick();
+        let changed_2 = p.reclassify_paint_joystick_touches(vp, sa, |tid| tid == 2);
+        assert!(!changed_2, "bottom-left corner touch must remain Joystick");
+        assert!(p.has_joystick_finger());
+        assert_eq!(
+            p.joystick_buttons(),
+            sim::buttons::RIGHT | sim::buttons::HOVER
+        );
+        assert_eq!(p.arena_finger_count(), 1);
+
+        // An already-engaged joystick finger dragged upward outside the narrow zone is NOT stolen.
+        p.touches.insert(
+            2,
+            TouchRole::Joystick {
+                anchor: rest,
+                current: Vec2::new(80.0, 140.0),
+            },
+        );
+        assert!(
+            !p.reclassify_paint_joystick_touches(vp, sa, |_| false),
+            "existing joystick finger dragged out of corner must not be stolen"
+        );
+        assert!(p.has_joystick_finger());
     }
 }

@@ -10,14 +10,17 @@
 //! sync the entity tree to the snapshot → `PostUpdate` (after layout) measure rects into the
 //! core for `bounds`, hit-testing and the bridge.
 
+pub mod anvil;
 pub mod canvas;
 pub mod core;
 pub mod input;
 pub mod joystick;
 pub mod layout;
+pub mod party;
 pub mod theme;
 pub mod tooltip;
 pub mod view;
+pub mod wardrobe_preview;
 
 use std::collections::BTreeMap;
 
@@ -31,7 +34,7 @@ use ui::{QaId, Role, UiAction};
 pub use crate::shell::SafeAreaInsets;
 
 use self::canvas::CanvasImages;
-use self::input::HitList;
+use self::input::{HitList, ScrollList, ScrollTarget};
 use self::theme::Theme;
 use self::view::{BaseBorder, Bind, BuildCtx, Hit, Layer, QaTag, ScrollClip, UiRoot};
 
@@ -43,12 +46,14 @@ pub struct UiViewPlugin;
 impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HitList>()
+            .init_resource::<ScrollList>()
             .init_resource::<tooltip::TooltipTargets>()
             .init_resource::<tooltip::TooltipState>()
             .init_resource::<SafeAreaInsets>()
             .insert_resource(crate::juice::HudOwnsCallouts)
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
+            .init_resource::<crate::anvil::AnvilTextures>()
             .init_resource::<Synced>()
             .add_systems(Startup, (setup, joystick::setup, tooltip::setup))
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
@@ -71,7 +76,8 @@ impl Plugin for UiViewPlugin {
             .add_systems(
                 PostUpdate,
                 (measure, hover_style).chain().after(UiSystems::PostLayout),
-            );
+            )
+            .add_systems(Update, wardrobe_preview::animate.after(sync));
     }
 }
 
@@ -82,8 +88,6 @@ const UI_ONLY_LAYER: usize = 26;
 #[derive(Resource, Default)]
 struct Synced {
     key: String,
-    /// The last modal-free snapshot of the current screen, drawn dimmed behind modals.
-    behind: Option<ui::UiSnapshot>,
     /// Real milliseconds not yet ticked.
     carry_ms: f32,
 }
@@ -180,6 +184,7 @@ fn scale_to_window(
     mut safe_area: ResMut<SafeAreaInsets>,
     mut local_input: Option<ResMut<crate::input::LocalInput>>,
     mut pointer: Option<ResMut<crate::pointer::Pointer>>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
 ) {
     let size = Vec2::new(window.width(), window.height());
     let layout = core::with(|c| {
@@ -192,6 +197,10 @@ fn scale_to_window(
             c.cancel_cast_pending = false;
             if let Some(p) = pointer.as_deref_mut() {
                 p.abort_slingshot();
+            }
+            if let Some(ps) = paint.as_deref_mut() {
+                ps.cancel();
+                ps.cancel_requested = true;
             }
             if let Some(local) = local_input.as_deref_mut() {
                 local.charging = None;
@@ -263,6 +272,7 @@ fn sync(
     theme: Res<Theme>,
     mut synced: ResMut<Synced>,
     mut canvases: ResMut<CanvasImages>,
+    mut anvil_textures: ResMut<crate::anvil::AnvilTextures>,
     mut images: ResMut<Assets<Image>>,
     roots: Query<Entity, With<UiRoot>>,
     tags: Query<(&QaTag, &ComputedNode, &UiGlobalTransform)>,
@@ -273,21 +283,16 @@ fn sync(
     let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
         let snap = c.shell.snapshot();
-        if snap.open_modals.is_empty() {
-            synced.behind = Some(snap.clone());
-        } else if synced
-            .behind
-            .as_ref()
-            .is_some_and(|b| b.active_screen != snap.active_screen)
-        {
-            synced.behind = None;
-        }
-        let behind = if snap.open_modals.is_empty() {
-            None
-        } else {
-            synced.behind.as_ref()
-        };
-        let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images);
+        // Always derive the dimmed backdrop directly from the latest model state so match-ending
+        // HP (`0 HP` on KO) and post-match timer state never freeze on a stale pre-modal frame.
+        let behind = (!snap.open_modals.is_empty()).then(|| c.shell.model.view_screen());
+        let match_over = snap
+            .open_modals
+            .iter()
+            .any(|m| m.as_str() == "modal.post_match");
+        let sudden_death = crate::play::sudden_death_active();
+        let new_image = canvases.update(&c.shell.model, &c.shell.sim, &snap, &theme, &mut images)
+            | anvil_textures.update(&c.shell.model, &snap, &mut images);
         let model = &c.shell.model;
         let hud = model.hud_facts();
         let my_turn = model.my_turn();
@@ -302,9 +307,14 @@ fn sync(
             crate::elements::spell_element(&model.catalog().tables, &hud_book, i as u8).tip
         });
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
+        let party_view = party::PartyViewData {
+            state: model.party(),
+            me: model.party_member_id(),
+            follow_remaining_ms: model.party_follow_remaining_ms(),
+        };
         let key = view::structure_key(
             &snap,
-            behind,
+            behind.as_ref(),
             c.focus.as_ref(),
             c.open_select.as_ref(),
             c.generation,
@@ -316,6 +326,9 @@ fn sync(
             viewport,
             c.safe_area,
             c.inspected_module.as_ref(),
+            party_view,
+            match_over,
+            sudden_death,
         );
         if key == synced.key && !new_image && !roots.is_empty() {
             view::refresh(
@@ -347,6 +360,7 @@ fn sync(
             open_select: c.open_select.as_ref(),
             ui_rects: &ui_rects,
             canvases: &canvases,
+            anvil_textures: &anvil_textures,
             options: &options,
             hud,
             max_hp,
@@ -357,8 +371,12 @@ fn sync(
             viewport,
             safe_area: c.safe_area,
             inspected_module: c.inspected_module.as_ref(),
+            scroll_offsets: &c.scroll_offsets,
+            party: party_view,
+            match_over,
+            sudden_death,
         };
-        view::build(&mut commands, &ctx, &snap, behind.cloned().as_ref());
+        view::build(&mut commands, &ctx, &snap, behind.as_ref());
         // The dropdown anchors on last frame's rect; rebuild once more after layout if it was
         // missing.
         let anchored = c
@@ -547,19 +565,45 @@ fn measure(
     window: Single<&Window, With<PrimaryWindow>>,
     tags: MeasureTagsQuery,
     hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, Option<&Layer>)>,
-    clips: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<ScrollClip>>,
+    clips: Query<(
+        Entity,
+        &ScrollClip,
+        &ComputedNode,
+        &UiGlobalTransform,
+        Option<&Layer>,
+    )>,
     parents: Query<&ChildOf>,
     stack: Res<bevy::ui::UiStack>,
     mut hit_list: ResMut<HitList>,
+    mut scroll_list: ResMut<ScrollList>,
     mut tooltip_targets: ResMut<tooltip::TooltipTargets>,
 ) {
     let sf = window.scale_factor();
     let logical = |r: Rect| Rect::from_corners(r.min / sf, r.max / sf);
-    let clip_rects: BTreeMap<Entity, Rect> = clips
-        .iter()
-        .filter(|(_, n, _)| n.size.x > 0.0 && n.size.y > 0.0)
-        .map(|(e, n, xf)| (e, logical(rect_of(n, xf))))
-        .collect();
+    let mut clip_rects: BTreeMap<Entity, Rect> = BTreeMap::new();
+    let mut scrolls = Vec::new();
+    for (e, clip, n, xf, layer) in &clips {
+        if n.size.x <= 0.0 || n.size.y <= 0.0 {
+            continue;
+        }
+        let r = logical(rect_of(n, xf));
+        clip_rects.insert(e, r);
+        if let Some(layer) = layer {
+            let max_phys = (n.content_size.y + n.scrollbar_size.y.min(n.size.y) - n.size.y
+                + n.border.min_inset.y
+                + n.border.max_inset.y)
+                .max(0.0);
+            scrolls.push(ScrollTarget {
+                entity: e,
+                key: clip.0,
+                rect: r,
+                layer: layer.0,
+                max_scroll_y: max_phys * n.inverse_scale_factor,
+                inv_scale_factor: n.inverse_scale_factor,
+            });
+        }
+    }
+    scroll_list.0 = scrolls;
     let clipped_out = |mut entity: Entity, r: Rect| -> bool {
         for _ in 0..16 {
             let Ok(child_of) = parents.get(entity) else {

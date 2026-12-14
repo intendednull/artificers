@@ -172,6 +172,21 @@ impl CameraRig {
         let inside = c.x >= 0.0 && c.y >= 0.0 && c.x < f32::from(size.0) && c.y < f32::from(size.1);
         inside.then(|| IVec2::new(c.x as i32, c.y as i32))
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(center: Vec2, ppc: f32, view: Vec2) -> Self {
+        Self {
+            center,
+            vel: Vec2::ZERO,
+            zoom: 1.0,
+            follow: true,
+            last_active: None,
+            last_phase: None,
+            ppc,
+            view,
+            target_size: UVec2::ZERO,
+        }
+    }
 }
 
 /// Window and runner plugins: a real window, or (native `--headless`) none plus a loop runner.

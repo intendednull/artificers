@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use ui::{CanvasOp, QaId, Role, UiAction};
@@ -25,14 +26,117 @@ pub struct HitList(pub Vec<(Rect, u8, Hit)>);
 
 impl HitList {
     pub fn at(&self, p: Vec2) -> Option<(&Rect, &Hit)> {
+        self.at_with_layer(p).map(|(r, _, h)| (r, h))
+    }
+
+    pub fn at_with_layer(&self, p: Vec2) -> Option<(&Rect, u8, &Hit)> {
         // Highest layer wins; within a layer, the later (deeper/painted later) entity.
         self.0
             .iter()
             .enumerate()
             .filter(|(_, (r, _, _))| r.contains(p))
             .max_by_key(|(i, (_, l, _))| (*l, *i))
-            .map(|(_, (r, _, h))| (r, h))
+            .map(|(_, (r, l, h))| (r, *l, h))
     }
+}
+
+/// Measured metadata of one `Overflow::scroll_y()` container, in logical window px.
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollTarget {
+    pub entity: Entity,
+    pub key: &'static str,
+    pub rect: Rect,
+    pub layer: u8,
+    pub max_scroll_y: f32,
+    pub inv_scale_factor: f32,
+}
+
+/// Visible `Overflow::scroll_y()` containers this frame, in logical window px.
+#[derive(Resource, Default)]
+pub struct ScrollList(pub Vec<ScrollTarget>);
+
+impl ScrollList {
+    /// Topmost scrollable container (`max_scroll_y > 0.5`) at `p` on or above `min_layer`.
+    pub fn at(&self, p: Vec2, min_layer: u8) -> Option<ScrollTarget> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.max_scroll_y > 0.5 && s.layer >= min_layer && s.rect.contains(p))
+            .max_by_key(|(i, s)| (s.layer, *i))
+            .map(|(_, s)| *s)
+    }
+
+    /// Topmost scroll container (even if content fits without overflow) at `p` on or above `min_layer`.
+    pub fn any_at(&self, p: Vec2, min_layer: u8) -> Option<ScrollTarget> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.layer >= min_layer && s.rect.contains(p))
+            .max_by_key(|(i, s)| (s.layer, *i))
+            .map(|(_, s)| *s)
+    }
+}
+
+/// Maps any horizontal logical coordinate `x` onto the nearest option of `slider`, clamping past
+/// the left/right edges of the track cleanly to the min (`0%`) / max (`100%`) option (`MF-P1-1`,
+/// `P2-2`).
+pub fn slider_option_at_x(hits: &HitList, slider: &QaId, x: f32) -> Option<String> {
+    let mut leftmost: Option<(f32, &str)> = None;
+    let mut rightmost: Option<(f32, &str)> = None;
+    let mut best: Option<(f32, &str)> = None;
+    for (r, _, h) in &hits.0 {
+        let Hit::Segment { slider: s, option } = h else {
+            continue;
+        };
+        if s != slider {
+            continue;
+        }
+        if leftmost.is_none_or(|(lx, _)| r.min.x < lx) {
+            leftmost = Some((r.min.x, option.as_str()));
+        }
+        if rightmost.is_none_or(|(rx, _)| r.max.x > rx) {
+            rightmost = Some((r.max.x, option.as_str()));
+        }
+        let cx = (r.min.x + r.max.x) * 0.5;
+        let dist = (x - cx).abs();
+        if best.is_none_or(|(bd, _)| dist < bd) {
+            best = Some((dist, option.as_str()));
+        }
+    }
+    if let Some((lx, opt)) = leftmost
+        && x <= lx
+    {
+        return Some(opt.to_owned());
+    }
+    if let Some((rx, opt)) = rightmost
+        && x >= rx
+    {
+        return Some(opt.to_owned());
+    }
+    best.map(|(_, opt)| opt.to_owned())
+}
+
+fn clamp_scroll_y(cur: f32, dy_window_logical: f32, window_sf: f32, target: ScrollTarget) -> f32 {
+    let delta_ui = -dy_window_logical * window_sf * target.inv_scale_factor;
+    (cur + delta_ui).clamp(0.0, target.max_scroll_y.max(0.0))
+}
+
+fn apply_scroll_delta(
+    target: ScrollTarget,
+    dy_window_logical: f32,
+    window_sf: f32,
+    scroll_q: &mut Query<&mut ScrollPosition>,
+    c: &mut core::Core,
+) {
+    let cur = scroll_q
+        .get(target.entity)
+        .map(|sp| sp.0.y)
+        .unwrap_or_else(|_| c.scroll_offsets.get(target.key).copied().unwrap_or(0.0));
+    let next = clamp_scroll_y(cur, dy_window_logical, window_sf, target);
+    if let Ok(mut sp) = scroll_q.get_mut(target.entity) {
+        sp.0.y = next;
+    }
+    c.scroll_offsets.insert(target.key, next);
 }
 
 #[derive(Default)]
@@ -43,6 +147,58 @@ pub struct Press {
     /// Canvas stroke so far, in canvas pixels.
     path: Vec<(i32, i32)>,
     shift: bool,
+    /// Active slider being scrubbed (`TouchPhase::Started` → `Moved` → `Ended` or mouse drag).
+    slider: Option<QaId>,
+    /// Last option emitted during the active slider scrub.
+    last_slider_opt: Option<String>,
+    /// Candidate vertical scroll container under `start` (`MF-P0-1`).
+    scroll: Option<ScrollTarget>,
+    /// Previous logical Y during vertical touch-drag scrolling.
+    scroll_last_y: f32,
+    /// True once vertical drag exceeded 8 px; suppresses accidental child clicks on release.
+    scrolling: bool,
+    /// True when `StrokeStart` was already emitted on press for a live-paint editor canvas.
+    live_stroke: bool,
+}
+
+/// Editor canvases whose brush/shape strokes paint continuously during pointer drag instead of
+/// waiting until mouse/touch release.
+fn is_live_paint_canvas(id: &QaId) -> bool {
+    matches!(
+        id.as_str(),
+        "canvas.canvas.level" | "canvas.wardrobe.grid" | "canvas.anvil.grid"
+    )
+}
+
+fn push_canvas_px(path: &mut Vec<(i32, i32)>, px: (i32, i32), live_stroke: bool) -> bool {
+    if path.last() == Some(&px) {
+        return false;
+    }
+    if path.len() < 4096 {
+        path.push(px);
+        true
+    } else if live_stroke {
+        if let Some(last) = path.last_mut() {
+            *last = px;
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn finish_dangling_live_stroke(c: &mut core::Core, press: &mut Press) {
+    if press.live_stroke
+        && let Some(Hit::Node(id)) = press.hit.take()
+        && let Some(&(x, y)) = press.path.last()
+    {
+        c.act(UiAction::Canvas {
+            id,
+            op: CanvasOp::StrokeEnd { x, y },
+        });
+    }
+    press.live_stroke = false;
+    press.path.clear();
 }
 
 /// Converts a Bevy `Touch::position()` into logical window coordinates matching `HitList` and
@@ -52,7 +208,7 @@ pub struct Press {
 /// `window.devicePixelRatio`, and `bevy_winit` divides by `Window::scale_factor()`. Whenever the
 /// canvas CSS size disagrees with `Window::width()/height()` (e.g. headless Chromium mobile
 /// emulation, browser zoom, or DPR capping), rescale into `Window` logical coordinates.
-fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
+pub(super) fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
     #[cfg(target_arch = "wasm32")]
     {
         if let Some(win) = web_sys::window() {
@@ -107,44 +263,6 @@ pub fn code_name(k: KeyCode) -> Option<String> {
             | KeyCode::SuperRight
     );
     (!modifier && !s.contains('(')).then_some(s)
-}
-
-/// Resolves which discrete option of `slider` corresponds to horizontal coordinate `x`,
-/// clamping to the leftmost/rightmost segment when the pointer drags past the track edges (P2-2).
-pub fn slider_option_at_x(hits: &HitList, slider: &QaId, x: f32) -> Option<String> {
-    let mut segs: Vec<(f32, f32, &str)> = hits
-        .0
-        .iter()
-        .filter_map(|(r, _, h)| match h {
-            Hit::Segment { slider: s, option } if s == slider => {
-                Some((r.min.x, r.max.x, option.as_str()))
-            }
-            _ => None,
-        })
-        .collect();
-    if segs.is_empty() {
-        return None;
-    }
-    segs.sort_by(|a, b| a.0.total_cmp(&b.0));
-    if x <= segs[0].0 {
-        return Some(segs[0].2.to_owned());
-    }
-    if x >= segs[segs.len() - 1].1 {
-        return Some(segs[segs.len() - 1].2.to_owned());
-    }
-    if let Some((_, _, opt)) = segs
-        .iter()
-        .find(|(min_x, max_x, _)| x >= *min_x && x <= *max_x)
-    {
-        return Some((*opt).to_owned());
-    }
-    segs.iter()
-        .min_by(|a, b| {
-            let da = ((a.0 + a.1) * 0.5 - x).abs();
-            let db = ((b.0 + b.1) * 0.5 - x).abs();
-            da.total_cmp(&db)
-        })
-        .map(|(_, _, opt)| (*opt).to_owned())
 }
 
 /// Whether a UI node participates in keyboard `Tab` / `Shift+Tab` focus traversal (P1-3).
@@ -259,23 +377,39 @@ fn maybe_share_room_link(c: &core::Core) {
     }
 }
 
+#[derive(Default)]
+pub struct InputLocals {
+    press: Press,
+    mouse_hold: Option<QaId>,
+    touch_presses: BTreeMap<u64, Press>,
+    hovered: Option<QaId>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn pointer_and_keys(
     window: Single<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    mut wheel: MessageReader<MouseWheel>,
     touches: Res<Touches>,
     keys: Res<ButtonInput<KeyCode>>,
     mut kb: MessageReader<KeyboardInput>,
     hits: Res<HitList>,
+    scrolls: Option<Res<ScrollList>>,
+    mut scroll_q: Query<&mut ScrollPosition>,
     mut pointer: ResMut<Pointer>,
+    mut tooltip: ResMut<super::tooltip::TooltipState>,
     mut gate: ResMut<crate::input::InputGate>,
-    mut press: Local<Press>,
-    mut mouse_hold: Local<Option<QaId>>,
-    mut touch_presses: Local<BTreeMap<u64, Press>>,
-    mut hovered: Local<Option<QaId>>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
+    mut locals: Local<InputLocals>,
     // Actions reach the local match in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
+    let InputLocals {
+        press,
+        mouse_hold,
+        touch_presses,
+        hovered,
+    } = &mut *locals;
     pointer.begin_frame();
     pointer.sync_mouse(window.cursor_position(), &mouse);
 
@@ -345,13 +479,16 @@ pub fn pointer_and_keys(
             pointer.release_joystick();
         }
 
+        let sf = window.scale_factor();
         // --- Multi-touch (independent per-finger roles: HoldPad, Slingshot, PinchPan, UiWidget).
         if has_touch_events || !pointer.touches.is_empty() {
             // 1. Newly pressed fingers.
             for t in touches.iter_just_pressed() {
                 let tid = t.id();
+                tooltip.clear_suppressed_touch(tid);
                 let pos = touch_logical_pos(t.position(), &window);
-                let hit_under = hits.at(pos).map(|(r, h)| (*r, h.clone()));
+                let hit_under_layered = hits.at_with_layer(pos).map(|(r, l, h)| (*r, l, h.clone()));
+                let hit_under = hit_under_layered.as_ref().map(|(r, _, h)| (*r, h.clone()));
                 if let Some((_, Hit::Node(id))) = &hit_under
                     && snap
                         .nodes
@@ -417,23 +554,73 @@ pub fn pointer_and_keys(
                 ) {
                     pointer.abort_slingshot();
                 }
+                let min_layer = hit_under_layered
+                    .as_ref()
+                    .map_or(if modal { 2 } else { 1 }, |(_, l, _)| *l);
+                let slider_id = match hit_under.as_ref().map(|(_, h)| h) {
+                    Some(Hit::Segment { slider, .. }) => Some(slider.clone()),
+                    Some(Hit::Node(id)) if role_of(id) == Some(Role::Slider) => Some(id.clone()),
+                    _ => None,
+                };
+                let is_canvas = matches!(
+                    hit_under.as_ref().map(|(_, h)| h),
+                    Some(Hit::Node(id)) if role_of(id) == Some(Role::Canvas)
+                );
+                let scroll_target = if slider_id.is_none() && !is_canvas {
+                    scrolls.as_deref().and_then(|s| s.at(pos, min_layer))
+                } else {
+                    None
+                };
+                let in_dropdown_scroll = scrolls
+                    .as_deref()
+                    .and_then(|s| s.any_at(pos, min_layer))
+                    .is_some_and(|s| s.key == "dropdown");
                 let mut tp = Press {
                     hit: hit_under.as_ref().map(|u| u.1.clone()),
                     rect: hit_under.as_ref().map_or(Rect::default(), |u| u.0),
                     start: pos,
                     path: Vec::new(),
                     shift,
+                    slider: slider_id.clone(),
+                    last_slider_opt: None,
+                    scroll: scroll_target,
+                    scroll_last_y: pos.y,
+                    scrolling: false,
+                    live_stroke: false,
                 };
+                if let Some(sid) = &slider_id
+                    && let Some(opt) = slider_option_at_x(&hits, sid, pos.x)
+                {
+                    tp.last_slider_opt = Some(opt.clone());
+                    if snap.nodes.get(sid).and_then(|n| n.value.as_deref()) != Some(opt.as_str()) {
+                        c.act(UiAction::Select {
+                            id: sid.clone(),
+                            option: opt,
+                        });
+                    }
+                }
                 if let Some(Hit::Node(id)) = &tp.hit
                     && role_of(id) == Some(Role::Canvas)
                 {
                     let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
-                    tp.path.push(canvas_px(&tp.rect, size, pos));
+                    let px = canvas_px(&tp.rect, size, pos);
+                    tp.path.push(px);
+                    if is_live_paint_canvas(id) && snap.nodes.get(id).is_some_and(|n| n.enabled) {
+                        tp.live_stroke = true;
+                        c.act(UiAction::Canvas {
+                            id: id.clone(),
+                            op: CanvasOp::StrokeStart { x: px.0, y: px.1 },
+                        });
+                    }
                 }
                 let keep_open = matches!(&tp.hit, Some(Hit::Option { .. }))
+                    || in_dropdown_scroll
                     || matches!((&tp.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
                 if !keep_open {
-                    c.open_select = None;
+                    if c.open_select.take().is_some() {
+                        c.scroll_offsets.remove("dropdown");
+                    }
+                    c.open_select_idx = None;
                 }
                 let tapped_text_input =
                     matches!(&tp.hit, Some(Hit::Node(id)) if role_of(id) == Some(Role::TextInput));
@@ -480,27 +667,48 @@ pub fn pointer_and_keys(
                     }
                     TouchRole::UiWidget => {
                         if let Some(tp) = touch_presses.get_mut(&tid) {
-                            if let Some(Hit::Node(id)) = &tp.hit
+                            if let Some(sid) = tp.slider.clone() {
+                                if let Some(opt) = slider_option_at_x(&hits, &sid, pos.x)
+                                    && tp.last_slider_opt.as_deref() != Some(opt.as_str())
+                                {
+                                    tp.last_slider_opt = Some(opt.clone());
+                                    c.act(UiAction::Select {
+                                        id: sid,
+                                        option: opt,
+                                    });
+                                }
+                            } else if let Some(st) = tp.scroll {
+                                if !tp.scrolling {
+                                    let d = pos - tp.start;
+                                    if d.y.abs() > 8.0 && d.y.abs() >= d.x.abs() {
+                                        tp.scrolling = true;
+                                        apply_scroll_delta(
+                                            st,
+                                            pos.y - tp.scroll_last_y,
+                                            sf,
+                                            &mut scroll_q,
+                                            c,
+                                        );
+                                        tp.scroll_last_y = pos.y;
+                                    }
+                                } else {
+                                    let dy = pos.y - tp.scroll_last_y;
+                                    if dy.abs() > 0.01 {
+                                        apply_scroll_delta(st, dy, sf, &mut scroll_q, c);
+                                        tp.scroll_last_y = pos.y;
+                                    }
+                                }
+                            } else if let Some(Hit::Node(id)) = &tp.hit
                                 && role_of(id) == Some(Role::Canvas)
                             {
                                 let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
                                 let px = canvas_px(&tp.rect, size, pos);
-                                if tp.path.last() != Some(&px) && tp.path.len() < 4096 {
-                                    tp.path.push(px);
-                                }
-                            } else if let Some(Hit::Segment { slider, .. }) = &tp.hit
-                                && let Some(opt) = slider_option_at_x(&hits, slider, pos.x)
-                            {
-                                let cur_val = c
-                                    .shell
-                                    .snapshot()
-                                    .nodes
-                                    .get(slider)
-                                    .and_then(|n| n.value.clone());
-                                if cur_val.as_deref() != Some(opt.as_str()) {
-                                    c.act(UiAction::Select {
-                                        id: slider.clone(),
-                                        option: opt,
+                                if push_canvas_px(&mut tp.path, px, tp.live_stroke)
+                                    && tp.live_stroke
+                                {
+                                    c.act(UiAction::Canvas {
+                                        id: id.clone(),
+                                        op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
                                     });
                                 }
                             }
@@ -520,7 +728,10 @@ pub fn pointer_and_keys(
             for t in touches.iter_just_canceled() {
                 let tid = t.id();
                 pointer.touches.remove(&tid);
-                touch_presses.remove(&tid);
+                if let Some(mut tp) = touch_presses.remove(&tid) {
+                    finish_dangling_live_stroke(c, &mut tp);
+                }
+                tooltip.take_suppressed_touch(tid);
             }
 
             // 4. Released fingers.
@@ -529,6 +740,7 @@ pub fn pointer_and_keys(
                 let pos = touch_logical_pos(t.position(), &window);
                 let role = pointer.touches.remove(&tid);
                 let tp = touch_presses.remove(&tid);
+                let long_press_consumed = tooltip.take_suppressed_touch(tid);
                 match role {
                     Some(TouchRole::Slingshot { anchor, .. }) => {
                         let st = eval_slingshot(anchor, pos);
@@ -542,49 +754,69 @@ pub fn pointer_and_keys(
                             });
                         }
                     }
+                    Some(TouchRole::UiWidget) if !long_press_consumed => {
+                        if let Some(mut p) = tp {
+                            if let Some(sid) = p.slider.take() {
+                                if let Some(opt) = slider_option_at_x(&hits, &sid, pos.x)
+                                    && p.last_slider_opt.as_deref() != Some(opt.as_str())
+                                {
+                                    c.act(UiAction::Select {
+                                        id: sid,
+                                        option: opt,
+                                    });
+                                }
+                            } else if !p.scrolling {
+                                if p.live_stroke
+                                    && let Some(Hit::Node(ref id)) = p.hit
+                                {
+                                    let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
+                                    let px = canvas_px(&p.rect, size, pos);
+                                    push_canvas_px(&mut p.path, px, true);
+                                }
+                                let mut release = hits.at(pos).map(|(_, h)| h.clone());
+                                // Mobile touch-release slop (10 px) for buttons/toggles/tabs so
+                                // slight thumb drift near an edge (e.g. bottom-right `Pass`) never
+                                // drops a tap.
+                                if let Some(Hit::Node(ref id)) = p.hit
+                                    && release != p.hit
+                                    && matches!(
+                                        role_of(id),
+                                        Some(Role::Button | Role::Toggle | Role::Tab)
+                                    )
+                                    && p.rect.inflate(10.0).contains(pos)
+                                {
+                                    release = Some(Hit::Node(id.clone()));
+                                }
+                                let moved = pos.distance(p.start) > 8.0;
+                                if matches!(
+                                    (&p.hit, &release),
+                                    (Some(Hit::Node(a)), Some(Hit::Node(b)))
+                                        if a == b && a.as_str().starts_with("hud.roster.")
+                                ) {
+                                    pointer.refollow_camera = true;
+                                }
+                                if let Some(action) =
+                                    release_action(c, p.hit.take(), release, moved, &p, &snap)
+                                {
+                                    let is_copy = matches!(
+                                        &action,
+                                        UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
+                                    );
+                                    c.act(action);
+                                    if is_copy {
+                                        maybe_share_room_link(c);
+                                    }
+                                }
+                            } else {
+                                finish_dangling_live_stroke(c, &mut p);
+                            }
+                            p.live_stroke = false;
+                            p.path.clear();
+                        }
+                    }
                     Some(TouchRole::UiWidget) => {
                         if let Some(mut p) = tp {
-                            let mut release = hits.at(pos).map(|(_, h)| h.clone());
-                            // Mobile touch-release slop (10 px) for buttons/toggles/tabs so slight
-                            // thumb drift near an edge (e.g. bottom-right `Pass`) never drops a tap.
-                            if let Some(Hit::Node(ref id)) = p.hit
-                                && release != p.hit
-                                && matches!(
-                                    role_of(id),
-                                    Some(Role::Button | Role::Toggle | Role::Tab)
-                                )
-                                && p.rect.inflate(10.0).contains(pos)
-                            {
-                                release = Some(Hit::Node(id.clone()));
-                            }
-                            let moved = pos.distance(p.start) > 8.0;
-                            if matches!(
-                                (&p.hit, &release),
-                                (Some(Hit::Node(a)), Some(Hit::Node(b)))
-                                    if a == b && a.as_str().starts_with("hud.roster.")
-                            ) {
-                                pointer.refollow_camera = true;
-                            }
-                            if let Some(action) = release_action(
-                                c,
-                                p.hit.take(),
-                                release,
-                                moved,
-                                &p,
-                                &snap,
-                                &hits,
-                                Some(pos),
-                            ) {
-                                let is_copy = matches!(
-                                    &action,
-                                    UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
-                                );
-                                c.act(action);
-                                if is_copy {
-                                    maybe_share_room_link(c);
-                                }
-                            }
-                            p.path.clear();
+                            finish_dangling_live_stroke(c, &mut p);
                         }
                     }
                     _ => {}
@@ -679,17 +911,56 @@ pub fn pointer_and_keys(
                 }
             }
 
+            // Mouse wheel scrolling on any `ScrollClip` container under cursor.
+            for ev in wheel.read() {
+                if let Some(p) = cursor {
+                    let min_layer = hits
+                        .at_with_layer(p)
+                        .map_or(if modal { 2 } else { 1 }, |(_, l, _)| l);
+                    if let Some(st) = scrolls.as_deref().and_then(|s| s.at(p, min_layer)) {
+                        let dy = match ev.unit {
+                            MouseScrollUnit::Line => ev.y * 36.0,
+                            MouseScrollUnit::Pixel => ev.y,
+                        };
+                        apply_scroll_delta(st, dy, sf, &mut scroll_q, c);
+                    }
+                }
+            }
+
             if !left_captured
                 && pointer.mouse.left_just_pressed
                 && let Some(p) = cursor
             {
+                finish_dangling_live_stroke(c, press);
+                let slider_id = match under.as_ref().map(|(_, h)| h) {
+                    Some(Hit::Segment { slider, .. }) => Some(slider.clone()),
+                    Some(Hit::Node(id)) if role_of(id) == Some(Role::Slider) => Some(id.clone()),
+                    _ => None,
+                };
                 *press = Press {
                     hit: under.as_ref().map(|u| u.1.clone()),
                     rect: under.as_ref().map_or(Rect::default(), |u| u.0),
                     start: p,
                     path: Vec::new(),
                     shift,
+                    slider: slider_id.clone(),
+                    last_slider_opt: None,
+                    scroll: None,
+                    scroll_last_y: p.y,
+                    scrolling: false,
+                    live_stroke: false,
                 };
+                if let Some(sid) = &slider_id
+                    && let Some(opt) = slider_option_at_x(&hits, sid, p.x)
+                {
+                    press.last_slider_opt = Some(opt.clone());
+                    if snap.nodes.get(sid).and_then(|n| n.value.as_deref()) != Some(opt.as_str()) {
+                        c.act(UiAction::Select {
+                            id: sid.clone(),
+                            option: opt,
+                        });
+                    }
+                }
                 if let Some(Hit::Node(id)) = &press.hit
                     && snap
                         .nodes
@@ -709,22 +980,17 @@ pub fn pointer_and_keys(
                         down: true,
                     });
                 }
-                if let Some(Hit::Node(id)) = &press.hit
-                    && role_of(id) == Some(Role::Canvas)
+                if let Some(Hit::Node(id)) = press.hit.clone()
+                    && role_of(&id) == Some(Role::Canvas)
                 {
-                    let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
+                    let size = c.canvas_sizes.get(&id).copied().unwrap_or((1, 1));
                     let px = canvas_px(&press.rect, size, p);
                     press.path.push(px);
-                }
-                if let Some(Hit::Segment { slider, option }) = &press.hit {
-                    let target =
-                        slider_option_at_x(&hits, slider, p.x).unwrap_or_else(|| option.clone());
-                    if snap.nodes.get(slider).and_then(|n| n.value.as_deref())
-                        != Some(target.as_str())
-                    {
-                        c.act(UiAction::Select {
-                            id: slider.clone(),
-                            option: target,
+                    if is_live_paint_canvas(&id) && snap.nodes.get(&id).is_some_and(|n| n.enabled) {
+                        press.live_stroke = true;
+                        c.act(UiAction::Canvas {
+                            id,
+                            op: CanvasOp::StrokeStart { x: px.0, y: px.1 },
                         });
                     }
                 }
@@ -733,7 +999,9 @@ pub fn pointer_and_keys(
                 let keep_open = matches!(&press.hit, Some(Hit::Option { .. }))
                     || matches!((&press.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
                 if !keep_open {
-                    c.open_select = None;
+                    if c.open_select.take().is_some() {
+                        c.scroll_offsets.remove("dropdown");
+                    }
                     c.open_select_idx = None;
                 }
                 if !matches!((&press.hit, &c.focus), (Some(Hit::Node(a)), Some(b)) if a == b) {
@@ -745,27 +1013,26 @@ pub fn pointer_and_keys(
             if pointer.mouse.left_pressed
                 && let Some(p) = cursor
             {
-                if let Some(Hit::Node(id)) = &press.hit
-                    && role_of(id) == Some(Role::Canvas)
-                {
-                    let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
-                    let px = canvas_px(&press.rect, size, p);
-                    if press.path.last() != Some(&px) && press.path.len() < 4096 {
-                        press.path.push(px);
-                    }
-                } else if let Some(Hit::Segment { slider, .. }) = &press.hit
-                    && let Some(target) = slider_option_at_x(&hits, slider, p.x)
-                {
-                    let cur_val = c
-                        .shell
-                        .snapshot()
-                        .nodes
-                        .get(slider)
-                        .and_then(|n| n.value.clone());
-                    if cur_val.as_deref() != Some(target.as_str()) {
+                if let Some(sid) = press.slider.clone() {
+                    if let Some(opt) = slider_option_at_x(&hits, &sid, p.x)
+                        && press.last_slider_opt.as_deref() != Some(opt.as_str())
+                    {
+                        press.last_slider_opt = Some(opt.clone());
                         c.act(UiAction::Select {
-                            id: slider.clone(),
-                            option: target,
+                            id: sid,
+                            option: opt,
+                        });
+                    }
+                } else if let Some(Hit::Node(id)) = press.hit.clone()
+                    && role_of(&id) == Some(Role::Canvas)
+                {
+                    let size = c.canvas_sizes.get(&id).copied().unwrap_or((1, 1));
+                    let px = canvas_px(&press.rect, size, p);
+                    let live = press.live_stroke;
+                    if push_canvas_px(&mut press.path, px, live) && live {
+                        c.act(UiAction::Canvas {
+                            id,
+                            op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
                         });
                     }
                 }
@@ -776,30 +1043,53 @@ pub fn pointer_and_keys(
                 c.act(UiAction::Hold { id, down: false });
             }
             if pointer.mouse.left_just_released {
-                let pressed = press.hit.take();
-                let release = under.as_ref().map(|u| u.1.clone());
-                let moved = cursor.is_some_and(|p| p.distance(press.start) > 4.0);
-                if matches!(
-                    (&pressed, &release),
-                    (Some(Hit::Node(a)), Some(Hit::Node(b)))
-                        if a == b && a.as_str().starts_with("hud.roster.")
-                ) {
-                    pointer.refollow_camera = true;
-                }
-                if let Some(action) =
-                    release_action(c, pressed, release, moved, &press, &snap, &hits, cursor)
+                if press.live_stroke
+                    && let (Some(Hit::Node(id)), Some(p)) = (press.hit.clone(), cursor)
                 {
-                    let is_copy = matches!(
-                        &action,
-                        UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
-                    );
-                    c.act(action);
-                    if is_copy {
-                        maybe_share_room_link(c);
+                    let size = c.canvas_sizes.get(&id).copied().unwrap_or((1, 1));
+                    let px = canvas_px(&press.rect, size, p);
+                    push_canvas_px(&mut press.path, px, true);
+                }
+                let pressed = press.hit.take();
+                if let Some(sid) = press.slider.take() {
+                    if let Some(p) = cursor
+                        && let Some(opt) = slider_option_at_x(&hits, &sid, p.x)
+                        && press.last_slider_opt.as_deref() != Some(opt.as_str())
+                    {
+                        c.act(UiAction::Select {
+                            id: sid,
+                            option: opt,
+                        });
+                    }
+                    press.last_slider_opt = None;
+                } else {
+                    let release = under.as_ref().map(|u| u.1.clone());
+                    let moved = cursor.is_some_and(|p| p.distance(press.start) > 4.0);
+                    if matches!(
+                        (&pressed, &release),
+                        (Some(Hit::Node(a)), Some(Hit::Node(b)))
+                            if a == b && a.as_str().starts_with("hud.roster.")
+                    ) {
+                        pointer.refollow_camera = true;
+                    }
+                    if let Some(action) = release_action(c, pressed, release, moved, press, &snap) {
+                        let is_copy = matches!(
+                            &action,
+                            UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
+                        );
+                        c.act(action);
+                        if is_copy {
+                            maybe_share_room_link(c);
+                        }
                     }
                 }
+                press.live_stroke = false;
                 press.path.clear();
+            } else if !pointer.mouse.left_pressed && press.live_stroke {
+                finish_dangling_live_stroke(c, press);
             }
+        } else if press.live_stroke {
+            finish_dangling_live_stroke(c, press);
         }
 
         // --- Keyboard.
@@ -929,7 +1219,16 @@ pub fn pointer_and_keys(
             let Some(name) = code_name(ev.key_code) else {
                 continue;
             };
+            if name == "Escape"
+                && let Some(p) = paint.as_deref_mut()
+                && p.drawing
+            {
+                p.cancel();
+                p.cancelled_mouse = true;
+                continue;
+            }
             if name == "Escape" && c.open_select.take().is_some() {
+                c.scroll_offsets.remove("dropdown");
                 c.open_select_idx = None;
                 c.synced = false;
                 continue;
@@ -945,7 +1244,9 @@ pub fn pointer_and_keys(
                 }
                 match ev.key_code {
                     KeyCode::Tab => {
-                        c.open_select = None;
+                        if c.open_select.take().is_some() {
+                            c.scroll_offsets.remove("dropdown");
+                        }
                         c.open_select_idx = None;
                         let order = focusable_order(&cur_snap, &c.bounds);
                         c.focus = step_focus(&order, c.focus.as_ref(), shift);
@@ -978,7 +1279,9 @@ pub fn pointer_and_keys(
                                 });
                                 c.cue(core::CUE_CLICK);
                             }
-                            c.open_select = None;
+                            if c.open_select.take().is_some() {
+                                c.scroll_offsets.remove("dropdown");
+                            }
                             c.open_select_idx = None;
                             c.synced = false;
                             continue;
@@ -1031,6 +1334,7 @@ pub fn pointer_and_keys(
                     }
                     KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
                         if c.open_select.take().is_some() {
+                            c.scroll_offsets.remove("dropdown");
                             c.open_select_idx = None;
                             c.cue(core::CUE_CLICK);
                             c.synced = false;
@@ -1042,6 +1346,7 @@ pub fn pointer_and_keys(
                         {
                             match node.role {
                                 Role::Select => {
+                                    c.scroll_offsets.remove("dropdown");
                                     c.open_select = Some(fid);
                                     c.open_select_idx = None;
                                     c.cue(core::CUE_CLICK);
@@ -1120,7 +1425,6 @@ pub fn pointer_and_keys(
 }
 
 /// The action a completed press means.
-#[allow(clippy::too_many_arguments)]
 fn release_action(
     c: &mut core::Core,
     pressed: Option<Hit>,
@@ -1128,14 +1432,13 @@ fn release_action(
     moved: bool,
     press: &Press,
     snap: &ui::UiSnapshot,
-    hits: &HitList,
-    release_pos: Option<Vec2>,
 ) -> Option<UiAction> {
     let role_of = |id: &QaId| snap.nodes.get(id).map(|n| n.role);
     match pressed? {
         Hit::Option { select, option } => {
             c.open_select = None;
             c.open_select_idx = None;
+            c.scroll_offsets.remove("dropdown");
             c.synced = false;
             (release
                 == Some(Hit::Option {
@@ -1144,21 +1447,7 @@ fn release_action(
                 }))
             .then_some(UiAction::Select { id: select, option })
         }
-        Hit::Segment { slider, option } => {
-            let target = release_pos
-                .and_then(|p| slider_option_at_x(hits, &slider, p.x))
-                .unwrap_or(option);
-            let cur = c
-                .shell
-                .snapshot()
-                .nodes
-                .get(&slider)
-                .and_then(|n| n.value.clone());
-            (cur.as_deref() != Some(target.as_str())).then_some(UiAction::Select {
-                id: slider,
-                option: target,
-            })
-        }
+        Hit::Segment { slider, option } => Some(UiAction::Select { id: slider, option }),
         Hit::Scrim | Hit::Blocker => None,
         Hit::Node(id) => {
             let role = role_of(&id)?;
@@ -1171,6 +1460,13 @@ fn release_action(
                 // `ui_view::world_click`).
                 if id.as_str() == "canvas.hud.world" && crate::play::match_running() {
                     return None;
+                }
+                if press.live_stroke {
+                    let &(x, y) = press.path.last()?;
+                    return Some(UiAction::Canvas {
+                        id,
+                        op: CanvasOp::StrokeEnd { x, y },
+                    });
                 }
                 let path = press.path.clone();
                 let &(x, y) = path.first()?;
@@ -1198,6 +1494,7 @@ fn release_action(
                         None
                     }
                     Role::Select => {
+                        c.scroll_offsets.remove("dropdown");
                         c.open_select = if c.open_select.as_ref() == Some(&id) {
                             None
                         } else {
@@ -1336,5 +1633,74 @@ mod tests {
             step_option(&opts, Some("100"), 1, true).as_deref(),
             Some("0")
         );
+    }
+
+    #[test]
+    fn slider_scrub_maps_edges_and_segments_smoothly() {
+        let sid = QaId::parse("slider.settings.master").unwrap();
+        let other = QaId::parse("slider.settings.music").unwrap();
+        let mut entries = Vec::new();
+        for i in 0..=10 {
+            let x0 = 200.0 + i as f32 * 16.0;
+            entries.push((
+                Rect::new(x0, 140.0, x0 + 15.0, 170.0),
+                2,
+                Hit::Segment {
+                    slider: sid.clone(),
+                    option: (i * 10).to_string(),
+                },
+            ));
+        }
+        entries.push((
+            Rect::new(450.0, 140.0, 600.0, 170.0),
+            2,
+            Hit::Segment {
+                slider: other,
+                option: "50".to_owned(),
+            },
+        ));
+        let hl = HitList(entries);
+        // Dragging past far left reaches 0%; far right reaches 100%.
+        assert_eq!(slider_option_at_x(&hl, &sid, 120.0).as_deref(), Some("0"));
+        assert_eq!(slider_option_at_x(&hl, &sid, 200.0).as_deref(), Some("0"));
+        assert_eq!(slider_option_at_x(&hl, &sid, 287.0).as_deref(), Some("50"));
+        assert_eq!(slider_option_at_x(&hl, &sid, 367.0).as_deref(), Some("100"));
+        assert_eq!(slider_option_at_x(&hl, &sid, 999.0).as_deref(), Some("100"));
+    }
+
+    #[test]
+    fn scroll_list_respects_layers_and_clamps_bounds() {
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        let screen_scroll = ScrollTarget {
+            entity: e1,
+            key: "forge.library",
+            rect: Rect::new(400.0, 100.0, 800.0, 350.0),
+            layer: 1,
+            max_scroll_y: 420.0,
+            inv_scale_factor: 1.0,
+        };
+        let modal_scroll = ScrollTarget {
+            entity: e2,
+            key: "modal.body",
+            rect: Rect::new(150.0, 60.0, 700.0, 320.0),
+            layer: 2,
+            max_scroll_y: 120.0,
+            inv_scale_factor: 1.0,
+        };
+        let list = ScrollList(vec![screen_scroll, modal_scroll]);
+        assert_eq!(
+            list.at(Vec2::new(500.0, 200.0), 1).map(|s| s.key),
+            Some("modal.body")
+        );
+        assert_eq!(
+            list.at(Vec2::new(750.0, 200.0), 2).map(|s| s.key),
+            None,
+            "modal layer occludes screen scroll container"
+        );
+        // Dragging finger upward (dy = -160) increases scroll_y by +160, clamped to [0, max].
+        assert_eq!(clamp_scroll_y(0.0, -160.0, 1.0, screen_scroll), 160.0);
+        assert_eq!(clamp_scroll_y(300.0, -500.0, 1.0, screen_scroll), 420.0);
+        assert_eq!(clamp_scroll_y(50.0, 200.0, 1.0, screen_scroll), 0.0);
     }
 }

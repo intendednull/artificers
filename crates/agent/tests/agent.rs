@@ -328,7 +328,7 @@ fn retreats_never_ring_out_their_own_artificer() {
                     .expect("me")
                     .pos
                     .x;
-                // Shoot straight up and weakly, away from both edges' concerns.
+                // Shoot straight up into the sky so the shot cannot hit the caster during retreat.
                 for p in policies {
                     let mut sim = base.clone();
                     let plan = TurnPlan::from_json(&format!(
@@ -667,7 +667,7 @@ fn danger_flags_hot_terrain_within_eight_px() {
 #[test]
 fn spell_blast_radius_matches_sim_explosion_radius() {
     let (mut sim, info) = duel("drowned_apothecary", 7, sim::WindPreset::Calm);
-    // Q4-1: advance one round so the 3-CD Brimstone Mortar is off its turn-1 cooldown.
+    // Q4-1: advance one round so the 3-CD Brimstone Mortar (Ignis 5+2 slot 5) is off cooldown.
     for _ in 0..2 {
         run_plan(
             &mut sim,
@@ -846,7 +846,8 @@ fn observation_v3_schema_and_brief_elision() {
     let std_json: serde_json::Value =
         serde_json::from_str(&observe(&sim, &info, seat, Detail::Standard, &[]).to_json())
             .expect("json");
-    assert_eq!(std_json["v"], 3);
+    assert_eq!(std_json["v"], agent::obs::OBS_VERSION);
+    assert_eq!(std_json["arena"], serde_json::json!([512, 288]));
     assert!(std_json.get("artificers").is_some());
     assert!(std_json.get("spells").is_some());
     assert!(std_json.get("wizards").is_none(), "no legacy wizards key");

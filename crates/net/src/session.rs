@@ -20,20 +20,45 @@
 use proto::room::{BLOB_CHUNK, MAX_BLOB_BYTES};
 use proto::{
     BlobHash, ClientMsg, ConnId, ErrorCode, LobbyOp, LobbyState, Lockstep, LockstepError,
-    LockstepSim, LogEntry, MatchStart, PROTO_VERSION, Role, RoomCode, SeatId, SeatToken, Seq,
-    ServerMsg, Turn, decode_server, encode,
+    LockstepSim, LogEntry, MAX_SNAPSHOT_COMPRESSED_BYTES, MatchStart, PROTO_VERSION, Role,
+    RoomCode, SNAPSHOT_CHUNK_BYTES, SeatId, SeatStart, SeatToken, Seq, ServerMsg, Turn,
+    decode_server, encode,
 };
 
 use crate::{Transport, TransportEvent};
 
-/// What the session needs from the game: level validation and sim construction. The client
-/// implements it with `content` (`resolve` + `Sim::new`); tests with `testkit::FakeSim`.
+/// What the session needs from the game: level validation, sim construction, and (for Live-2 /
+/// Lab-2 open sessions) bounded snapshot compression / restoration. The client implements it with
+/// `content` (`resolve` + `Sim::new` + `miniz_oxide` + `Sim::restore`); tests with `FakeSim`.
 pub trait MatchFactory<S> {
     /// Decode and validate a level blob (tech §4.4): `true` sends `BlobOk`, `false` `BlobBad`.
     fn check_level(&mut self, hash: BlobHash, bytes: &[u8]) -> bool;
     /// Builds the sim for a logged `Start` from the blobs received so far. An error means this
     /// peer acknowledged a level it cannot use; the session fails (tech §4.4).
     fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<S, String>;
+
+    /// Builds an Open-Session Sandbox sim for `LogEntry::OpenStart`. Defaults to `build(...)`
+    /// followed by `sim.enable_open_sandbox()`.
+    fn build_open_sandbox(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<S, String>
+    where
+        S: LockstepSim,
+    {
+        let mut sim = self.build(start, blobs)?;
+        sim.enable_open_sandbox();
+        Ok(sim)
+    }
+
+    /// Serialises and compresses a live sim clone for donor snapshot upload
+    /// (`<= MAX_SNAPSHOT_COMPRESSED_BYTES`). Returns `None` if snapshot donation is unsupported.
+    fn encode_snapshot(&mut self, _sim: &S) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Inflates (with strict raw-size cap, zip-bomb protected) and validates/restores a sim from
+    /// compressed donor snapshot bytes.
+    fn restore_snapshot(&mut self, _compressed: &[u8]) -> Result<S, String> {
+        Err("snapshot restore unsupported".into())
+    }
 }
 
 /// Which transport family the session runs over (UA `badge.lobby.transport`).
@@ -113,12 +138,23 @@ pub enum Failure {
     /// The host *is* the room, so there is nothing to reconnect to (tech §4.6 v1 limit; UA
     /// `toast.lobby.host_left`).
     HostLeft,
+    /// Repeated rapid drops right after `Welcome` (typically the same `SeatToken` opened in
+    /// another browser tab); auto-reconnect halted to stop a ping-pong storm.
+    ReplacedInAnotherTab,
 }
 
 /// P2P: silence on the host link before [`Failure::HostLeft`]; the room's leave grace (tech §4.3,
 /// `RoomConfig::leave_grace_ms` default). Between `dead_ms` and this the session shows
 /// `Reconnecting` on the same link.
 pub const P2P_LEAVE_GRACE_MS: u64 = 10_000;
+
+/// Minimum time (ms) a welcomed room connection must stay alive before reconnect backoff and
+/// rapid-drop counters reset. Prevents two tabs sharing one `SeatToken` from resetting backoff
+/// and ping-ponging forever.
+pub const STABLE_WELCOME_MS: u64 = 3_000;
+/// Consecutive post-welcome drops faster than [`STABLE_WELCOME_MS`] after which auto-reconnect
+/// halts with [`Failure::ReplacedInAnotherTab`].
+pub const RAPID_DROP_LIMIT: u8 = 3;
 
 /// Initial join (before the first `Welcome`): total retry budget for transient transport errors
 /// (e.g. cold Machine wake / 502), kept well under the UI's 10 s join timeout.
@@ -173,6 +209,36 @@ pub enum SessionEvent {
         seat: SeatId,
         token: SeatToken,
     },
+    /// Open-Session / >10,800-tick reconnect: waiting for a donor snapshot at `target_tick`.
+    SnapshotPending {
+        epoch: u32,
+        target_tick: u32,
+    },
+    /// Successfully verified, inflated, and restored a donor snapshot at `tick`.
+    SnapshotRestored {
+        epoch: u32,
+        tick: u32,
+    },
+    /// Rejected a corrupt/oversized/zip-bomb/invalid donor snapshot; awaiting failover.
+    SnapshotRejected {
+        transfer_id: u32,
+    },
+    /// Open-Session epoch restarted cleanly at `epoch`.
+    EpochRestarted {
+        epoch: u32,
+    },
+}
+
+#[derive(Debug)]
+struct IncomingSnapshot {
+    transfer_id: u32,
+    epoch: u32,
+    tick: u32,
+    tail_from_seq: Seq,
+    total_len: u32,
+    expected_hash: BlobHash,
+    expected_state_hash: Option<u64>,
+    buf: Vec<u8>,
 }
 
 /// Blobs (levels, skins) by hash: complete ones, and partial uploads being assembled.
@@ -246,6 +312,11 @@ pub struct Session<T, S, F> {
     /// A send on the current transport failed; it is replaced at the next pump.
     send_failed: bool,
     welcomed: bool,
+    /// When the current connection received `Welcome` (ms); backoff & rapid-drop counters only
+    /// reset once it stays welcomed for [`STABLE_WELCOME_MS`].
+    welcomed_at: Option<u64>,
+    /// Consecutive post-welcome drops lasting less than [`STABLE_WELCOME_MS`].
+    rapid_drops: u8,
     state: SessionState,
     conn: Option<ConnId>,
     token: Option<SeatToken>,
@@ -282,6 +353,12 @@ pub struct Session<T, S, F> {
     leaving_after_concede: Option<SeatId>,
     /// When `leaving_after_concede` started waiting (ms, stamped on first pump).
     leaving_since: Option<u64>,
+    /// Open-Session current epoch (`0` before first `OpenStart` / `SnapshotRestored`).
+    epoch: u32,
+    /// `true` while waiting for an incoming donor snapshot (or epoch restart).
+    awaiting_snapshot: bool,
+    /// In-flight donor snapshot being assembled from `ServerMsg::SnapshotChunk` frames.
+    incoming_snapshot: Option<IncomingSnapshot>,
 }
 
 impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
@@ -297,6 +374,8 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             hello_sent: false,
             send_failed: false,
             welcomed: false,
+            welcomed_at: None,
+            rapid_drops: 0,
             state: SessionState::Connecting,
             conn: None,
             token,
@@ -322,6 +401,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             conceded: Vec::new(),
             leaving_after_concede: None,
             leaving_since: None,
+            epoch: 0,
+            awaiting_snapshot: false,
+            incoming_snapshot: None,
         }
     }
 
@@ -445,11 +527,54 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         std::mem::take(&mut self.events)
     }
 
+    /// Current open-session epoch (0 for non-open sessions or before start).
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    /// `true` while waiting for a donor snapshot before catching up.
+    pub fn is_awaiting_snapshot(&self) -> bool {
+        self.awaiting_snapshot
+    }
+
     // -----------------------------------------------------------------------------------------
     // Commands
 
     pub fn lobby_op(&mut self, op: LobbyOp) -> Result<(), NotConnected> {
         self.send(&ClientMsg::Lobby(op))
+    }
+
+    /// Admin, lobby only: starts an open-session live Sandbox room immediately without a ready
+    /// check (`hub-spec.md` §5.1).
+    pub fn start_open_session(&mut self) -> Result<(), NotConnected> {
+        self.lobby_op(LobbyOp::StartOpenSession)
+    }
+
+    /// Open-Session: requests a seat with `start` and optional spawn position `at`.
+    pub fn enter_seat(
+        &mut self,
+        start: SeatStart,
+        at: Option<(u16, u16)>,
+    ) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::EnterSeat {
+            start: Box::new(start),
+            at,
+        })
+    }
+
+    /// Open-Session: immediately leaves `seat` (no grace; slot freed for reuse).
+    pub fn leave_seat(&mut self, seat: SeatId) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::LeaveSeat(seat))
+    }
+
+    /// Open-Session: requests an epoch restart (`Reset Arena` / `Reset Lab`, rate-limited 1/10 s).
+    pub fn reset_epoch(&mut self) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::ResetEpoch)
+    }
+
+    /// Open-Session: notifies the room of tab visibility (hidden >= 30 s leaves seat).
+    pub fn set_tab_hidden(&mut self, hidden: bool) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::TabHidden(hidden))
     }
 
     /// Admin, lobby only: the think allowance of `LLM Harness Slot` seats, seconds (the room
@@ -512,6 +637,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
         self.t = None;
         self.welcomed = false;
+        self.welcomed_at = None;
         self.hello_sent = false;
         self.leaving_after_concede = None;
         self.leaving_since = None;
@@ -546,7 +672,14 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 self.open(now);
             }
         } else if self.welcomed && self.t.is_some() {
-            self.attempts = 0;
+            if self
+                .welcomed_at
+                .is_some_and(|at| now.saturating_sub(at) >= STABLE_WELCOME_MS)
+            {
+                self.lost_at = None;
+                self.attempts = 0;
+                self.rapid_drops = 0;
+            }
             self.last_ping = None;
         }
     }
@@ -598,6 +731,15 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
         if self.send_failed && self.t.is_some() {
             self.drop_transport(now);
+        }
+        if self.welcomed
+            && self
+                .welcomed_at
+                .is_some_and(|at| now.saturating_sub(at) >= STABLE_WELCOME_MS)
+        {
+            self.lost_at = None;
+            self.attempts = 0;
+            self.rapid_drops = 0;
         }
         if self.t.is_some() {
             let since = if self.welcomed {
@@ -660,6 +802,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         if !self.welcomed {
             return;
         }
+        self.pump_donations(now);
         let Some(ls) = &mut self.ls else { return };
         let mut out = Vec::new();
         ls.drain_outgoing(&mut out);
@@ -667,6 +810,52 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             if self.send_at(now, &m).is_err() {
                 break;
             }
+        }
+    }
+
+    fn pump_donations(&mut self, now: u64) {
+        let ready = self.ls.as_mut().and_then(Lockstep::take_ready_donation);
+        let Some((transfer_id, tick, sim_clone)) = ready else {
+            return;
+        };
+        let Some(compressed) = self.factory.encode_snapshot(&sim_clone) else {
+            return;
+        };
+        if compressed.is_empty() || compressed.len() > MAX_SNAPSHOT_COMPRESSED_BYTES {
+            return;
+        }
+        let hash = BlobHash::of(&compressed);
+        let total_len = compressed.len() as u32;
+        if self
+            .send_at(
+                now,
+                &ClientMsg::SnapshotBegin {
+                    transfer_id,
+                    tick,
+                    total_len,
+                    hash,
+                },
+            )
+            .is_err()
+        {
+            return;
+        }
+        let mut offset = 0u32;
+        for chunk in compressed.chunks(SNAPSHOT_CHUNK_BYTES) {
+            if self
+                .send_at(
+                    now,
+                    &ClientMsg::SnapshotChunk {
+                        transfer_id,
+                        offset,
+                        bytes: chunk.to_vec(),
+                    },
+                )
+                .is_err()
+            {
+                return;
+            }
+            offset += chunk.len() as u32;
         }
     }
 
@@ -702,6 +891,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         self.hello_sent = false;
         self.send_failed = false;
         self.welcomed = false;
+        self.welcomed_at = None;
         self.connected_at = now;
         self.last_heard = now;
         self.last_sent = now;
@@ -753,6 +943,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     /// The transport is gone: fail, end, or schedule a reconnect.
     fn lost(&mut self, now: u64) {
+        let welcomed_at = self.welcomed_at.take();
         self.welcomed = false;
         self.hello_sent = false;
         if let Some(code) = self.fatal {
@@ -773,6 +964,18 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
         if self.cfg.kind == TransportKind::P2p {
             return self.fail(Failure::HostLeft);
+        }
+        if let Some(at) = welcomed_at {
+            if now.saturating_sub(at) >= STABLE_WELCOME_MS {
+                self.lost_at = None;
+                self.attempts = 0;
+                self.rapid_drops = 0;
+            } else {
+                self.rapid_drops = self.rapid_drops.saturating_add(1);
+                if self.rapid_drops >= RAPID_DROP_LIMIT {
+                    return self.fail(Failure::ReplacedInAnotherTab);
+                }
+            }
         }
         let initial = self.conn.is_none();
         let give_up = if initial {
@@ -818,6 +1021,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             t.close();
         }
         self.welcomed = false;
+        self.welcomed_at = None;
         self.state = SessionState::Failed(why.clone());
         self.events.push(SessionEvent::Failed(why));
     }
@@ -833,6 +1037,8 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             } => {
                 let reconnected = self.conn.is_some();
                 self.welcomed = true;
+                self.welcomed_at = Some(now);
+                self.fatal = None;
                 self.conn = Some(conn);
                 if token.is_some() {
                     self.token = token;
@@ -842,8 +1048,11 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 } else {
                     SessionState::Lobby
                 };
-                self.lost_at = None;
-                self.attempts = 0;
+                if !reconnected {
+                    self.lost_at = None;
+                    self.attempts = 0;
+                    self.rapid_drops = 0;
+                }
                 self.last_ping = None;
                 self.acked = None;
                 self.events.push(if reconnected {
@@ -884,7 +1093,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
             ServerMsg::Error { code } => {
                 self.events.push(SessionEvent::Error(code));
-                if is_fatal(code) {
+                if is_fatal(code, self.welcomed) {
                     self.fatal = Some(code);
                 } else if self.leaving_after_concede.is_some() {
                     self.leave();
@@ -900,6 +1109,139 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                     self.rtt = Some(now.saturating_sub(at));
                 }
             }
+            ServerMsg::SnapshotWanted { transfer_id, tick } => {
+                if let Some(ls) = &mut self.ls {
+                    ls.request_donation(transfer_id, tick);
+                }
+                self.pump_donations(now);
+            }
+            ServerMsg::SnapshotPending { epoch, target_tick } => {
+                self.awaiting_snapshot = true;
+                self.incoming_snapshot = None;
+                self.events
+                    .push(SessionEvent::SnapshotPending { epoch, target_tick });
+            }
+            ServerMsg::SnapshotBegin {
+                transfer_id,
+                epoch,
+                tick,
+                tail_from_seq,
+                total_len,
+                hash,
+                state_hash,
+            } => {
+                if total_len == 0 || total_len as usize > MAX_SNAPSHOT_COMPRESSED_BYTES {
+                    self.reject_snapshot(now, transfer_id);
+                    return;
+                }
+                self.awaiting_snapshot = true;
+                self.incoming_snapshot = Some(IncomingSnapshot {
+                    transfer_id,
+                    epoch,
+                    tick,
+                    tail_from_seq,
+                    total_len,
+                    expected_hash: hash,
+                    expected_state_hash: state_hash,
+                    buf: Vec::new(),
+                });
+            }
+            ServerMsg::SnapshotChunk {
+                transfer_id,
+                offset,
+                bytes,
+            } => {
+                self.on_snapshot_chunk(now, transfer_id, offset, &bytes);
+            }
+            ServerMsg::SnapshotAbort { transfer_id } => {
+                if self
+                    .incoming_snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.transfer_id == transfer_id)
+                {
+                    self.incoming_snapshot = None;
+                    if self.ls.is_none() {
+                        self.awaiting_snapshot = true;
+                    }
+                }
+                if let Some(ls) = &mut self.ls {
+                    ls.cancel_donation(transfer_id);
+                }
+            }
+        }
+    }
+
+    fn reject_snapshot(&mut self, now: u64, transfer_id: u32) {
+        self.incoming_snapshot = None;
+        self.awaiting_snapshot = true;
+        self.events
+            .push(SessionEvent::SnapshotRejected { transfer_id });
+        let _ = self.send_at(now, &ClientMsg::SnapshotReject { transfer_id });
+    }
+
+    fn on_snapshot_chunk(&mut self, now: u64, transfer_id: u32, offset: u32, bytes: &[u8]) {
+        let Some(snap) = &mut self.incoming_snapshot else {
+            return;
+        };
+        if snap.transfer_id != transfer_id {
+            return;
+        }
+        if bytes.is_empty()
+            || bytes.len() > SNAPSHOT_CHUNK_BYTES
+            || offset as usize != snap.buf.len()
+            || snap
+                .buf
+                .len()
+                .checked_add(bytes.len())
+                .is_none_or(|end| end > snap.total_len as usize)
+        {
+            self.reject_snapshot(now, transfer_id);
+            return;
+        }
+        snap.buf.extend_from_slice(bytes);
+        if snap.buf.len() < snap.total_len as usize {
+            return;
+        }
+        let Some(snap) = self.incoming_snapshot.take() else {
+            return;
+        };
+        if BlobHash::of(&snap.buf) != snap.expected_hash {
+            self.reject_snapshot(now, transfer_id);
+            return;
+        }
+        let mut sim = match self.factory.restore_snapshot(&snap.buf) {
+            Ok(s) => s,
+            Err(_) => {
+                self.reject_snapshot(now, transfer_id);
+                return;
+            }
+        };
+        if sim.tick_count() != snap.tick {
+            self.reject_snapshot(now, transfer_id);
+            return;
+        }
+        if snap
+            .expected_state_hash
+            .is_some_and(|expected| sim.state_hash() != expected)
+        {
+            self.reject_snapshot(now, transfer_id);
+            return;
+        }
+        let local = match self.cfg.role {
+            Role::Player => self.owned_seats(),
+            Role::Spectator => Vec::new(),
+        };
+        let first_start = self.ls.is_none();
+        self.ls = Some(Lockstep::from_snapshot(sim, snap.tail_from_seq, local));
+        self.awaiting_snapshot = false;
+        self.epoch = snap.epoch;
+        self.state = SessionState::Playing;
+        self.events.push(SessionEvent::SnapshotRestored {
+            epoch: snap.epoch,
+            tick: snap.tick,
+        });
+        if first_start {
+            self.events.push(SessionEvent::Started);
         }
     }
 
@@ -948,6 +1290,33 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             LogEntry::Ctl(proto::Ctl::Concede(seat)) => Some(*seat),
             _ => None,
         };
+        if let LogEntry::OpenStart { epoch, start } = entry {
+            match self.factory.build_open_sandbox(&start, &self.blobs) {
+                Ok(sim) => {
+                    let local = match self.cfg.role {
+                        Role::Player => self.owned_seats(),
+                        Role::Spectator => Vec::new(),
+                    };
+                    let was_started = self.epoch > 0;
+                    self.ls = Some(Lockstep::new(sim, seq, local));
+                    self.epoch = epoch;
+                    self.awaiting_snapshot = false;
+                    self.incoming_snapshot = None;
+                    self.state = SessionState::Playing;
+                    if was_started {
+                        self.events.push(SessionEvent::EpochRestarted { epoch });
+                    } else {
+                        self.events.push(SessionEvent::Started);
+                    }
+                }
+                Err(e) => self.fail(Failure::Resolve(e)),
+            }
+            return;
+        }
+        if self.awaiting_snapshot {
+            // Ignore stray log entries from a rejected transfer while waiting for failover.
+            return;
+        }
         let result = match (&mut self.ls, entry) {
             (None, LogEntry::Start(start)) => {
                 match self.factory.build(&start, &self.blobs) {
@@ -988,17 +1357,17 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 }
 
 /// Errors after which the room closes the connection and reconnecting cannot help.
-/// (`Malformed` is not one: the room also sends it, without closing, for a refused message.)
-fn is_fatal(code: ErrorCode) -> bool {
+/// (`Malformed` is not one: the room also sends it, without closing, for a refused message.
+/// `RoomFull` / `InProgress` are only fatal before `Welcome`, because an open-session `EnterSeat`
+/// may receive `RoomFull` non-fatally while the client stays connected as a spectator.)
+fn is_fatal(code: ErrorCode, welcomed: bool) -> bool {
     matches!(
         code,
         ErrorCode::VersionMismatch
             | ErrorCode::RoomNotFound
-            | ErrorCode::RoomFull
-            | ErrorCode::InProgress
             | ErrorCode::BadToken
             | ErrorCode::TooLarge
-    )
+    ) || (!welcomed && matches!(code, ErrorCode::RoomFull | ErrorCode::InProgress))
 }
 
 #[cfg(test)]
@@ -1198,5 +1567,147 @@ mod tests {
             "stalled leave took {} ms",
             now - t0
         );
+    }
+
+    fn join_with_token(
+        pending: &Rc<RefCell<Vec<Loopback>>>,
+        name: &str,
+        token: SeatToken,
+    ) -> TestSess {
+        let p = Rc::clone(pending);
+        let mut cfg = SessionConfig::new(
+            RoomCode("SESSQ5".into()),
+            name,
+            Role::Player,
+            7,
+            TransportKind::Relay,
+        );
+        cfg.token = Some(token);
+        Session::new(
+            cfg,
+            Box::new(move || {
+                let (a, b) = Loopback::pair();
+                p.borrow_mut().push(b);
+                a
+            }),
+            FakeFactory {
+                rules: FakeRules::default(),
+            },
+        )
+    }
+
+    #[test]
+    fn duplicate_tab_same_token_halts_reconnect_storm_cleanly() {
+        let (mut host, pending) = make_world();
+        let mut now = 0u64;
+        let mut tab_a = join_player(&pending, "Aria");
+        pump_all(&mut host, &pending, &mut [&mut tab_a], &mut now, 4);
+        assert_eq!(tab_a.state(), &SessionState::Lobby);
+        let token = tab_a.token().cloned().expect("seat token");
+
+        // Let Tab A stay stably welcomed past STABLE_WELCOME_MS (3 s).
+        for _ in 0..25 {
+            now += 150;
+            host.pump(now);
+            tab_a.pump(now);
+        }
+        assert_eq!(tab_a.state(), &SessionState::Lobby);
+
+        // Tab B opens with the identical `runebreak.seat.v1` token (simulating a duplicate tab).
+        let mut tab_b = join_with_token(&pending, "Aria", token);
+        let t_storm_start = now;
+        for _ in 0..200 {
+            now += 25;
+            for t in pending.borrow_mut().drain(..) {
+                host.accept(t).unwrap();
+            }
+            host.pump(now);
+            tab_a.pump(now);
+            tab_b.pump(now);
+            if matches!(
+                tab_a.state(),
+                SessionState::Failed(Failure::ReplacedInAnotherTab)
+            ) || matches!(
+                tab_b.state(),
+                SessionState::Failed(Failure::ReplacedInAnotherTab)
+            ) {
+                break;
+            }
+        }
+
+        // One tab must halt promptly with `Failure::ReplacedInAnotherTab`, while the other stays
+        // cleanly connected in the room (no endless ping-pong).
+        let a_replaced = matches!(
+            tab_a.state(),
+            SessionState::Failed(Failure::ReplacedInAnotherTab)
+        );
+        let b_replaced = matches!(
+            tab_b.state(),
+            SessionState::Failed(Failure::ReplacedInAnotherTab)
+        );
+        assert!(
+            a_replaced ^ b_replaced,
+            "expected exactly one tab to halt with ReplacedInAnotherTab: a={:?}, b={:?}",
+            tab_a.state(),
+            tab_b.state()
+        );
+        assert!(
+            now - t_storm_start < 4_000,
+            "duplicate-tab storm took too long to halt: {} ms",
+            now - t_storm_start
+        );
+
+        let (survivor, halted) = if b_replaced {
+            (&mut tab_a, &mut tab_b)
+        } else {
+            (&mut tab_b, &mut tab_a)
+        };
+        assert_eq!(survivor.state(), &SessionState::Lobby);
+        assert!(
+            halted
+                .drain_events()
+                .contains(&SessionEvent::Failed(Failure::ReplacedInAnotherTab))
+        );
+
+        // Advance past STABLE_WELCOME_MS: halted tab opens zero new sockets and survivor resets
+        // its backoff / rapid-drop counters cleanly.
+        let mut connects_after = 0usize;
+        for _ in 0..30 {
+            now += 150;
+            connects_after += pending.borrow().len();
+            for t in pending.borrow_mut().drain(..) {
+                host.accept(t).unwrap();
+            }
+            host.pump(now);
+            survivor.pump(now);
+            halted.pump(now);
+        }
+        assert_eq!(connects_after, 0, "halted tab must stop reconnecting");
+        assert_eq!(survivor.state(), &SessionState::Lobby);
+        assert_eq!(survivor.rapid_drops, 0);
+        assert_eq!(survivor.attempts, 0);
+    }
+
+    #[test]
+    fn stable_welcome_resets_rapid_drop_counter_and_backoff() {
+        let (mut host, pending) = make_world();
+        let mut now = 0u64;
+        let mut s = join_player(&pending, "Aria");
+        pump_all(&mut host, &pending, &mut [&mut s], &mut now, 4);
+        assert_eq!(s.state(), &SessionState::Lobby);
+
+        // 5 drops each separated by >= STABLE_WELCOME_MS must never trip ReplacedInAnotherTab.
+        for _ in 0..5 {
+            for _ in 0..25 {
+                now += 150;
+                host.pump(now);
+                s.pump(now);
+            }
+            assert_eq!(s.rapid_drops, 0);
+            assert_eq!(s.attempts, 0);
+            s.drop_transport(now);
+            pump_all(&mut host, &pending, &mut [&mut s], &mut now, 4);
+            assert_eq!(s.state(), &SessionState::Lobby);
+        }
     }
 }

@@ -19,9 +19,10 @@ use super::theme::Theme;
 #[derive(Component)]
 pub struct UiRoot;
 
-/// Marker on `Overflow::scroll_y()` containers so `measure()` clips scrolled-out descendants.
-#[derive(Component)]
-pub struct ScrollClip;
+/// Marker on `Overflow::scroll_y()` containers so `measure()` clips scrolled-out descendants
+/// and exposes their rects for touch-drag & mouse-wheel scrolling.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ScrollClip(pub &'static str);
 
 /// The widget entity of a snapshot node (its rect is the node's `bounds`).
 #[derive(Component, Clone, Debug)]
@@ -99,6 +100,7 @@ pub struct BuildCtx<'a> {
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
     pub canvases: &'a CanvasImages,
+    pub anvil_textures: &'a crate::anvil::AnvilTextures,
     pub options: &'a dyn Fn(&QaId) -> Vec<(String, bool)>,
     pub hud: &'a ui::HudFacts,
     pub max_hp: u16,
@@ -113,11 +115,54 @@ pub struct BuildCtx<'a> {
     pub safe_area: SafeAreaInsets,
     /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar.
     pub inspected_module: Option<&'a QaId>,
+    /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key.
+    pub scroll_offsets: &'a BTreeMap<&'static str, f32>,
+    /// Live party state mirrored from `UiModel` for the Party Banner & Party Panel (`Party-2`).
+    pub party: super::party::PartyViewData<'a>,
+    /// True while `modal.post_match` is open (freezes/hides HUD turn countdown).
+    pub match_over: bool,
+    /// True while Sudden Death is active in the current match.
+    pub sudden_death: bool,
+}
+
+/// True only during an active timed `Action` countdown with ≤ 5 s left (never on `Unlimited`,
+/// `TurnIntro`/`TurnResolve`, `Sandbox`, or `MatchOver`).
+pub(crate) fn hud_timer_low(hud: &ui::HudFacts, match_over: bool) -> bool {
+    !match_over
+        && hud.phase == Some(sim::TurnPhase::Action)
+        && hud
+            .ticks_left
+            .is_some_and(|tk| tk.div_ceil(sim::TICKS_PER_SECOND) <= 5)
+}
+
+/// Whether a Sudden Death option is not yet active in matches (marked `(Coming Soon)` in view).
+pub(crate) fn is_coming_soon_calamity(raw: &str) -> bool {
+    matches!(
+        raw,
+        "Alchemical Storm" | "Ceiling Collapse" | "Runic Meltdown" | "Arcane Meltdown"
+    )
+}
+
+/// Display-only label for `select.lobby.sudden_death` so unimplemented calamities are clearly
+/// marked `(Coming Soon)` while canonical snapshot option keys stay stable for QA suites.
+pub(crate) fn display_sudden_death(raw: &str) -> String {
+    if is_coming_soon_calamity(raw) {
+        format!("{raw} (Coming Soon)")
+    } else {
+        raw.to_owned()
+    }
 }
 
 impl BuildCtx<'_> {
-    fn compact(&self) -> bool {
+    pub(super) fn compact(&self) -> bool {
         self.layout == LayoutMode::CompactTouch
+    }
+
+    fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
+        ScrollPosition(Vec2::new(
+            0.0,
+            self.scroll_offsets.get(key).copied().unwrap_or(0.0),
+        ))
     }
 
     /// Usable inner viewport dimensions (CSS px minus safe-area insets in `CompactTouch`).
@@ -149,6 +194,9 @@ pub fn structure_key(
     viewport: Vec2,
     safe_area: SafeAreaInsets,
     inspected_module: Option<&QaId>,
+    party: super::party::PartyViewData<'_>,
+    match_over: bool,
+    sudden_death: bool,
 ) -> String {
     use core::fmt::Write;
     let mut k = String::with_capacity(4096);
@@ -162,6 +210,30 @@ pub fn structure_key(
         open,
         backdrop.map_or(0, |b| b.nodes.len())
     );
+    if let Some(p) = party.state {
+        let _ = write!(
+            k,
+            "|pt:{}:{}:{}:{}:{:?}",
+            p.code.0,
+            p.leader.0,
+            u8::from(p.open),
+            u8::from(p.members_can_launch),
+            party.me.map(|m| m.0),
+        );
+        for m in &p.members {
+            let _ = write!(
+                k,
+                "|pm{}:{}:{}:{:?}",
+                m.id.0,
+                m.name,
+                u8::from(m.online),
+                m.presence
+            );
+        }
+    }
+    if let Some(ms) = party.follow_remaining_ms {
+        let _ = write!(k, "|pf:{}", ms.div_ceil(1000));
+    }
     if snap.layout == LayoutMode::CompactTouch {
         let _ = write!(
             k,
@@ -176,16 +248,16 @@ pub fn structure_key(
         );
     }
     if snap.active_screen.as_str() == "screen.match_hud" {
-        let timer_low = hud
-            .ticks_left
-            .is_some_and(|t| t.div_ceil(sim::TICKS_PER_SECOND) <= 5);
+        let timer_low = hud_timer_low(hud, match_over);
         let _ = write!(
             k,
-            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|wc:{spell_tips:?}",
+            "|mt:{}|ls:{:?}|mhp:{max_hp}|ws:{}|tl:{}|mo:{}|sd:{}|wc:{spell_tips:?}",
             u8::from(my_turn),
             local_seat,
             hud.wind_pct.signum(),
             u8::from(timer_low),
+            u8::from(match_over),
+            u8::from(sudden_death),
         );
         for w in &hud.artificers {
             let low = w.hp.saturating_mul(4) <= max_hp;
@@ -202,6 +274,11 @@ pub fn structure_key(
             );
         }
     }
+    let catching_up = snap
+        .nodes
+        .get(&ui::ids::HUD_BANNER_TURN.id())
+        .and_then(|n| n.value.as_deref())
+        == Some("Catching up...");
     for (id, n) in &snap.nodes {
         let _ = write!(
             k,
@@ -212,13 +289,13 @@ pub fn structure_key(
             u8::from(n.error_text.is_some())
         );
         // Values that change the shape or styling of a widget, not just its text.
+        // Skip `hud.phase` structural churn while catching up on historical ticks.
         if matches!(
             n.role,
             Role::Slider | Role::Toggle | Role::Slot | Role::Screen | Role::Modal
-        ) || matches!(
-            id.as_str(),
-            "hud.phase" | "hud.banner.turn" | "hud.toast.callout"
-        ) || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
+        ) || matches!(id.as_str(), "hud.banner.turn" | "hud.toast.callout")
+            || (!catching_up && id.as_str() == "hud.phase")
+            || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
         } else if id.as_str() == "hud.net.transport" {
@@ -227,7 +304,11 @@ pub fn structure_key(
             let _ = write!(k, "=rdy:{}", u8::from(n.value.as_deref() == Some("ready")));
         } else if id.as_str() == "btn.hud.touch.pass" {
             let _ = write!(k, "={}", n.label);
-        } else if id.as_str().starts_with("btn.controls.bind.") {
+        } else if id.as_str().starts_with("btn.controls.bind.")
+            || id.as_str().starts_with("palette.anvil.custom.")
+            || id.as_str() == "btn.anvil.undo"
+            || id.as_str() == "btn.anvil.redo"
+        {
             let _ = write!(k, "={:?}", n.value);
         }
     }
@@ -367,6 +448,7 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         s if s.starts_with("btn.hud.spell.") || s == "btn.hud.utility" => compact_spell_value(&v),
         s if s.starts_with("tab.craft.spell.") && v == "Swap here" => "Swap".to_owned(),
         "badge.lobby.transport" => compact_transport(&v),
+        "select.lobby.sudden_death" => display_sudden_death(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
         "badge.title.profile_preview" => compact_profile(&v),
         "hud.timer.turn" => compact_timer(&v),
@@ -376,8 +458,23 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         "hud.banner.turn" | "hud.toast.callout" => display_case(&v),
         // The snapshot keeps the whole claim token for walkers; the screen shows `a1b2…9f0e`.
         s if s.starts_with("readout.lobby.llm_token.") => mask_token(&v),
+        // The snapshot and `btn.share.copy` keep the full intact share code; the modal shows a
+        // bounded preview so 8,000+ char `bsl1.` map codes never push Copy/Close off-screen (MM-2).
+        "readout.share.code" => preview_share_code(&v, 220),
         _ => v,
     }
+}
+
+/// Visual preview for `readout.share.code`: preserves short codes verbatim and truncates long
+/// codes to `max_chars` + `… (<N> chars)`. The snapshot and clipboard copy always hold the full
+/// intact code.
+pub fn preview_share_code(v: &str, max_chars: usize) -> String {
+    let total = v.chars().count();
+    if total <= max_chars {
+        return v.to_owned();
+    }
+    let head: String = v.chars().take(max_chars).collect();
+    format!("{head}… ({total} chars)")
 }
 
 /// `first4…last4` of a long token (the copy button copies all of it).
@@ -720,8 +817,21 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 }
             }
             let mut e = s.spawn(rnode);
+            if r.name == "party_follow" {
+                e.insert(ZIndex(45));
+            }
             if scrollable {
-                e.insert(ScrollClip);
+                let scroll_key = match (screen_str, r.name) {
+                    ("screen.spellcraft", "library") => "forge.library",
+                    ("screen.spellcraft", "left") => "forge.left",
+                    ("screen.lobby_room", "players") => "lobby.players",
+                    ("screen.lobby_room", "settings") => "lobby.settings",
+                    _ => r.name,
+                };
+                e.insert((ScrollClip(scroll_key), ctx.scroll_pos(scroll_key)));
+                if let Some(layer) = lay {
+                    e.insert(layer);
+                }
             }
             // HUD chrome containers in `screen.match_hud` swallow stray taps (e.g. the gap between
             // `Pass` and `Swift`, or around the spell dock) so touches never leak to `canvas.hud.world`.
@@ -772,6 +882,14 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                             },
                         ));
                     }
+                }
+                if r.name == "party" {
+                    super::party::spawn_party_banner(rg, ctx, &items, lay);
+                    return;
+                }
+                if r.name == "party_follow" {
+                    super::party::spawn_party_follow(rg, ctx, &items, lay);
+                    return;
                 }
                 if compact {
                     if is_title && r.name == "rail" {
@@ -923,6 +1041,20 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node, usable
             rnode.height = Val::Auto;
             rnode.justify_content = JustifyContent::FlexEnd;
             rnode.column_gap = Val::Px(6.0);
+        }
+        ("screen.title", "party") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(12.0);
+            rnode.top = Val::Px(60.0);
+            rnode.width = Val::Px((usable.x - 376.0).clamp(240.0, 440.0));
+            rnode.height = Val::Auto;
+        }
+        ("screen.title", "party_follow") => {
+            rnode.left = Val::Auto;
+            rnode.right = Val::Px(12.0);
+            rnode.top = Val::Px(188.0);
+            rnode.width = Val::Px((usable.x - 376.0).clamp(240.0, 440.0));
+            rnode.height = Val::Auto;
         }
         ("screen.title", "corner") => {
             rnode.left = Val::Auto;
@@ -1336,14 +1468,30 @@ fn spawn_editor_gate(
     let body = gate_item
         .and_then(|(_, _, n)| n.value.as_deref())
         .unwrap_or("Editors work best on desktop or tablet.");
+    // Pixel Wardrobe: the assembled Artificer sits beside the gate text.
+    let preview_item = items
+        .iter()
+        .find(|(_, id, _)| id.as_str() == "canvas.wardrobe.preview");
     let fill = t.void.mix(&t.slate_bg, 0.45);
     let mut card = rg.spawn((
         Node {
-            width: Val::Px(380.0_f32.min(ctx.usable_viewport().x - 32.0)),
-            flex_direction: FlexDirection::Column,
+            width: Val::Px(
+                if preview_item.is_some() {
+                    600.0_f32
+                } else {
+                    380.0
+                }
+                .min(ctx.usable_viewport().x - 32.0),
+            ),
+            flex_direction: if preview_item.is_some() {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
             align_items: AlignItems::Center,
             row_gap: Val::Px(10.0),
-            padding: UiRect::all(Val::Px(20.0)),
+            column_gap: Val::Px(18.0),
+            padding: UiRect::all(Val::Px(if preview_item.is_some() { 14.0 } else { 20.0 })),
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
@@ -1354,18 +1502,30 @@ fn spawn_editor_gate(
         card.insert((QaTag((*gid).clone()), layer));
     }
     card.with_children(|c| {
-        c.spawn((
-            Text::new(heading),
-            t.header_font_px(24.0),
-            TextColor(t.brass_bright),
-        ));
-        c.spawn((
-            Text::new(body),
-            t.body_font_px(14.0),
-            TextColor(t.parchment),
-            TextLayout::justify(Justify::Center),
-        ));
-        c.spawn((
+        if let Some((_, pid, pn)) = preview_item {
+            super::wardrobe_preview::spawn(c, ctx, pid, pn, live);
+        }
+        c.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(10.0),
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            ..default()
+        })
+        .with_children(|c| {
+            c.spawn((
+                Text::new(heading),
+                t.header_font_px(24.0),
+                TextColor(t.brass_bright),
+            ));
+            c.spawn((
+                Text::new(body),
+                t.body_font_px(14.0),
+                TextColor(t.parchment),
+                TextLayout::justify(Justify::Center),
+            ));
+            c.spawn((
             Text::new(
                 "Your saved custom maps and Artificer looks stay selectable in Lobby and Title.",
             ),
@@ -1373,40 +1533,41 @@ fn spawn_editor_gate(
             TextColor(t.ash),
             TextLayout::justify(Justify::Center),
         ));
-        if let Some((_, bid, bn)) = back_item {
-            let mut btn = c.spawn((
-                Node {
-                    min_width: Val::Px(140.0),
-                    min_height: Val::Px(48.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
-                    margin: UiRect::top(Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(t.slate_panel.mix(&t.brass, 0.14)),
-                BorderColor::all(t.brass_bright),
-                BaseBorder::all(t.brass_bright),
-            ));
-            if let Some(layer) = live {
-                btn.insert((QaTag((*bid).clone()), layer));
-                if bn.enabled {
-                    btn.insert(Hit::Node((*bid).clone()));
-                }
-            }
-            btn.with_children(|b| {
-                b.spawn((
-                    Text::new(bn.label.clone()),
-                    t.body_font_px(14.0),
-                    TextColor(t.brass_bright),
-                    Bind {
-                        id: (*bid).clone(),
-                        part: Part::Label,
+            if let Some((_, bid, bn)) = back_item {
+                let mut btn = c.spawn((
+                    Node {
+                        min_width: Val::Px(140.0),
+                        min_height: Val::Px(48.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
+                        margin: UiRect::top(Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(2.0)),
+                        ..default()
                     },
+                    BackgroundColor(t.slate_panel.mix(&t.brass, 0.14)),
+                    BorderColor::all(t.brass_bright),
+                    BaseBorder::all(t.brass_bright),
                 ));
-            });
-        }
+                if let Some(layer) = live {
+                    btn.insert((QaTag((*bid).clone()), layer));
+                    if bn.enabled {
+                        btn.insert(Hit::Node((*bid).clone()));
+                    }
+                }
+                btn.with_children(|b| {
+                    b.spawn((
+                        Text::new(bn.label.clone()),
+                        t.body_font_px(14.0),
+                        TextColor(t.brass_bright),
+                        Bind {
+                            id: (*bid).clone(),
+                            part: Part::Label,
+                        },
+                    ));
+                });
+            }
+        });
     });
 }
 
@@ -1900,6 +2061,7 @@ fn spawn_forge_top_compact(
             "btn.craft.testbox_reset" => Some("Reset".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
+            "btn.party.open" => Some("Party".to_owned()),
             "btn.craft.save_back" => Some("Save".to_owned()),
             _ => None,
         };
@@ -2611,7 +2773,7 @@ fn spawn_forge_right_compact(
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("card.craft.rune."))
         .collect();
-    rg.spawn((
+    let mut grid_e = rg.spawn((
         Node {
             width: Val::Percent(100.0),
             flex_grow: 1.0,
@@ -2625,9 +2787,13 @@ fn spawn_forge_right_compact(
             overflow: Overflow::scroll_y(),
             ..default()
         },
-        ScrollClip,
-    ))
-    .with_children(|grid| {
+        ScrollClip("forge.library"),
+        ctx.scroll_pos("forge.library"),
+    ));
+    if let Some(layer) = live {
+        grid_e.insert(layer);
+    }
+    grid_e.with_children(|grid| {
         for (_, id, n) in &cards {
             let val = n.value.as_deref().unwrap_or("");
             let over = val.contains("over");
@@ -3518,11 +3684,14 @@ fn spawn_hud_top_pill(
         .nodes
         .get(&ui::ids::HUD_PHASE.id())
         .and_then(|n| n.value.as_deref());
-    let is_retreat = phase_raw == Some("retreat");
-    let is_chaos = phase_raw == Some("chaos_resolution");
+    let is_catching_up = ctx.hud.catching_up;
+    let is_retreat = !is_catching_up && phase_raw == Some("retreat");
+    let is_chaos = !is_catching_up && phase_raw == Some("chaos_resolution");
     let is_sandbox = phase_raw == Some("sandbox");
 
-    let (border_px, border_col, bg_col) = if is_retreat {
+    let (border_px, border_col, bg_col) = if is_catching_up {
+        (1.5, t.cyan, t.slate_bg.mix(&t.cyan, 0.14).with_alpha(0.94))
+    } else if is_retreat {
         (
             2.0,
             t.amber,
@@ -3648,6 +3817,16 @@ fn spawn_hud_top_pill(
                                     part: Part::Value,
                                 },
                             ));
+                        } else if is_catching_up {
+                            c.spawn((
+                                Text::new(value_text(banner_id, banner_node)),
+                                body_font.clone(),
+                                TextColor(t.cyan),
+                                Bind {
+                                    id: banner_id.clone(),
+                                    part: Part::Value,
+                                },
+                            ));
                         } else {
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
@@ -3680,31 +3859,35 @@ fn spawn_hud_top_pill(
                             ));
                         });
                     }
-                } else if !is_sandbox && let Some((timer_id, timer_node)) = find("hud.timer.turn") {
-                    let timer_low = ctx
-                        .hud
-                        .ticks_left
-                        .is_some_and(|tk| tk.div_ceil(sim::TICKS_PER_SECOND) <= 5);
-                    row.spawn((
-                        Text::new("·"),
-                        body_font.clone(),
-                        TextColor(t.ash.with_alpha(0.6)),
-                    ));
-                    let mut e = row.spawn(Node::default());
-                    if let Some(layer) = live {
-                        e.insert((QaTag(timer_id.clone()), layer));
-                    }
-                    e.with_children(|c| {
-                        c.spawn((
-                            Text::new(value_text(timer_id, timer_node)),
+                } else if !is_sandbox
+                    && !is_catching_up
+                    && let Some((timer_id, timer_node)) = find("hud.timer.turn")
+                {
+                    let timer_raw = timer_node.value.as_deref().unwrap_or("");
+                    let hide_timer = ctx.match_over && timer_raw != "∞";
+                    if !hide_timer {
+                        let timer_low = hud_timer_low(ctx.hud, ctx.match_over) && timer_raw != "∞";
+                        row.spawn((
+                            Text::new("·"),
                             body_font.clone(),
-                            TextColor(if timer_low { t.crimson } else { t.parchment }),
-                            Bind {
-                                id: timer_id.clone(),
-                                part: Part::Value,
-                            },
+                            TextColor(t.ash.with_alpha(0.6)),
                         ));
-                    });
+                        let mut e = row.spawn(Node::default());
+                        if let Some(layer) = live {
+                            e.insert((QaTag(timer_id.clone()), layer));
+                        }
+                        e.with_children(|c| {
+                            c.spawn((
+                                Text::new(value_text(timer_id, timer_node)),
+                                body_font.clone(),
+                                TextColor(if timer_low { t.crimson } else { t.parchment }),
+                                Bind {
+                                    id: timer_id.clone(),
+                                    part: Part::Value,
+                                },
+                            ));
+                        });
+                    }
                 }
             }
 
@@ -3718,13 +3901,24 @@ fn spawn_hud_top_pill(
                     c.spawn((
                         Text::new(value_text(rd_id, rd_node)),
                         body_font.clone(),
-                        TextColor(t.parchment),
+                        TextColor(if ctx.sudden_death && !is_sandbox {
+                            t.amber
+                        } else {
+                            t.parchment
+                        }),
                         Bind {
                             id: rd_id.clone(),
                             part: Part::Value,
                         },
                     ));
                 });
+                if ctx.sudden_death && !is_sandbox {
+                    row.spawn((
+                        Text::new(if compact { "· LAVA" } else { "· LAVA TIDE" }),
+                        small_font.clone(),
+                        TextColor(t.crimson),
+                    ));
+                }
             }
 
             if let Some((wind_id, wind_node)) = find("hud.wind.vane") {
@@ -4658,7 +4852,11 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         sec.insert(BorderColor::all(t.ink_border));
                     }
                     if compact_body {
-                        sec.insert(ScrollClip);
+                        sec.insert((
+                            ScrollClip("modal.body"),
+                            ctx.scroll_pos("modal.body"),
+                            LAYER_MODAL,
+                        ));
                     }
                     sec.with_children(|b| {
                         let is_compact_audio = compact
@@ -4667,8 +4865,12 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                             && items
                                 .iter()
                                 .any(|(_, id, _)| id.as_str() == "slider.settings.master");
-                        if name == "body" && is_controls_desktop {
+                        if name == "body" && modal.as_str() == "modal.anvil" {
+                            super::anvil::spawn_anvil_body(b, ctx, snap);
+                        } else if name == "body" && is_controls_desktop {
                             spawn_controls_body(b, ctx, snap);
+                        } else if name == "body" && modal.as_str() == "modal.party" {
+                            super::party::spawn_party_modal_body(b, ctx, snap);
                         } else if is_compact_audio {
                             for pair in items.chunks(2) {
                                 b.spawn(Node {
@@ -5100,7 +5302,9 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         let usable = ctx.usable_viewport();
         let origin = Vec2::new(ctx.safe_area.left, ctx.safe_area.top);
         let anchor = Rect::from_corners(raw_anchor.min - origin, raw_anchor.max - origin);
-        let cols: usize = if opts.len() > 10 {
+        let cols: usize = if opts.len() > 16 && usable.x >= 560.0 {
+            4
+        } else if opts.len() > 10 {
             3
         } else if opts.len() > 4 {
             2
@@ -5117,15 +5321,17 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         } else {
             (anchor.min.y - est_h - 2.0).clamp(4.0, (usable.y - est_h - 4.0).max(4.0))
         };
+        let max_h = (usable.y - top - 4.0).max(48.0);
         root.spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(left),
                 top: Val::Px(top),
                 width: Val::Px(drop_w),
-                max_height: Val::Px(usable.y - 8.0),
+                max_height: Val::Px(max_h),
                 flex_direction: FlexDirection::Row,
                 flex_wrap: FlexWrap::Wrap,
+                align_content: AlignContent::FlexStart,
                 column_gap: Val::Px(2.0),
                 row_gap: Val::Px(2.0),
                 border: UiRect::all(Val::Px(2.0)),
@@ -5137,18 +5343,24 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             BorderColor::all(t.brass),
             ZIndex(100),
             LAYER_DROPDOWN,
-            ScrollClip,
+            ScrollClip("dropdown"),
+            ctx.scroll_pos("dropdown"),
         ))
         .with_children(|list| {
             let pct = match cols {
+                4 => 24.0,
                 3 => 32.0,
                 2 => 48.5,
                 _ => 100.0,
             };
             for (label, enabled) in opts {
                 let on = label == current;
+                let coming_soon =
+                    sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
                 let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                     compact_spellbook(&label)
+                } else if sel.as_str() == "select.lobby.sudden_death" {
+                    display_sudden_death(&label)
                 } else {
                     label.clone()
                 };
@@ -5178,6 +5390,8 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                             t.ash.with_alpha(0.5)
                         } else if on {
                             t.brass_bright
+                        } else if coming_soon {
+                            t.ash
                         } else {
                             t.parchment
                         }),
@@ -5190,11 +5404,24 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     let anchor = raw_anchor;
     // Open upwards when the anchor is low on screen.
     let below = anchor.max.y < 440.0;
+    let two_col = opts.len() > 8;
     let mut n = Node {
         position_type: PositionType::Absolute,
-        left: Val::Px(anchor.min.x),
-        min_width: Val::Px(anchor.width().max(160.0)),
-        flex_direction: FlexDirection::Column,
+        left: Val::Px(if two_col {
+            anchor.min.x.clamp(4.0, 1280.0 - 292.0)
+        } else {
+            anchor.min.x
+        }),
+        min_width: Val::Px(if two_col {
+            280.0
+        } else {
+            anchor.width().max(160.0)
+        }),
+        flex_direction: if two_col {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        },
         border: UiRect::all(Val::Px(1.0)),
         padding: UiRect::all(Val::Px(2.0)),
         ..default()
@@ -5204,6 +5431,48 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
     } else {
         n.bottom = Val::Px(720.0 - anchor.min.y + 2.0);
     }
+    let spawn_opt = |col: &mut ChildSpawnerCommands, label: String, enabled: bool| {
+        let on = label == current;
+        let coming_soon =
+            sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
+        let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
+            compact_spellbook(&label)
+        } else if sel.as_str() == "select.lobby.sudden_death" {
+            display_sudden_death(&label)
+        } else {
+            label.clone()
+        };
+        col.spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(if on { t.ink_border } else { Color::NONE }),
+            BorderColor::all(Color::NONE),
+            BaseBorder::all(Color::NONE),
+            Hit::Option {
+                select: sel.clone(),
+                option: label,
+            },
+            LAYER_DROPDOWN,
+        ))
+        .with_children(|row| {
+            row.spawn((
+                Text::new(display),
+                t.body_font(1.0),
+                TextColor(if !enabled {
+                    t.ash.with_alpha(0.5)
+                } else if on {
+                    t.brass_bright
+                } else if coming_soon {
+                    t.ash
+                } else {
+                    t.parchment
+                }),
+            ));
+        });
+    };
     root.spawn((
         n,
         BackgroundColor(t.slate_panel),
@@ -5212,41 +5481,30 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         LAYER_DROPDOWN,
     ))
     .with_children(|list| {
-        for (label, enabled) in opts {
-            let on = label == current;
-            let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
-                compact_spellbook(&label)
-            } else {
-                label.clone()
-            };
-            list.spawn((
-                Node {
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(if on { t.ink_border } else { Color::NONE }),
-                BorderColor::all(Color::NONE),
-                BaseBorder::all(Color::NONE),
-                Hit::Option {
-                    select: sel.clone(),
-                    option: label,
-                },
-                LAYER_DROPDOWN,
-            ))
-            .with_children(|row| {
-                row.spawn((
-                    Text::new(display),
-                    t.body_font(1.0),
-                    TextColor(if !enabled {
-                        t.ash.with_alpha(0.5)
-                    } else if on {
-                        t.brass_bright
-                    } else {
-                        t.parchment
-                    }),
-                ));
-            });
+        if two_col {
+            let split = opts.len().div_ceil(2);
+            let mut it = opts.into_iter();
+            let left: Vec<_> = it.by_ref().take(split).collect();
+            let right: Vec<_> = it.collect();
+            for col_opts in [left, right] {
+                list.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        min_width: Val::Px(136.0),
+                        ..default()
+                    },
+                    LAYER_DROPDOWN,
+                ))
+                .with_children(|col| {
+                    for (label, enabled) in col_opts {
+                        spawn_opt(col, label, enabled);
+                    }
+                });
+            }
+        } else {
+            for (label, enabled) in opts {
+                spawn_opt(list, label, enabled);
+            }
         }
     });
 }
@@ -5264,7 +5522,7 @@ fn is_danger(s: &str) -> bool {
 }
 
 /// Frame colours of an actionable widget.
-fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
+pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     let s = id.as_str();
     let danger = is_danger(s);
     let primary = matches!(
@@ -5341,7 +5599,7 @@ fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     (fill, border)
 }
 
-fn text_color(t: &Theme, n: &UiNode) -> Color {
+pub(super) fn text_color(t: &Theme, n: &UiNode) -> Color {
     if !n.enabled {
         t.ash.with_alpha(0.55)
     } else if n.selected {
@@ -5407,6 +5665,9 @@ fn widget_styled(
         Role::TextInput => text_input(p, ctx, id, n),
         Role::Select => select(p, ctx, id, n),
         Role::Slider => slider(p, ctx, id, n, live),
+        Role::Canvas if id.as_str() == "canvas.wardrobe.preview" => {
+            super::wardrobe_preview::spawn(p, ctx, id, n, live)
+        }
         Role::Canvas => canvas(p, ctx, id, n, live),
         Role::Meter => meter(p, ctx, id, n),
         Role::Error => error(p, ctx, id, n),
@@ -5924,6 +6185,9 @@ fn is_code_node(s: &str) -> bool {
         s,
         "badge.lobby.room_code"
             | "input.join.room_code"
+            | "badge.party.code"
+            | "readout.party.code"
+            | "input.party.code"
             | "readout.share.code"
             | "input.import.code"
             | "readout.p2p.invite_link"
@@ -5931,6 +6195,7 @@ fn is_code_node(s: &str) -> bool {
             | "input.p2p.invite_code"
             | "input.p2p.answer_code"
             | "input.wardrobe.hex"
+            | "input.anvil.hex"
     )
 }
 
@@ -6040,13 +6305,14 @@ fn text_input<'a>(
     outer
 }
 
-/// Input text as drawn: long codes are elided from the left; the focused one shows a caret.
+/// Input text as drawn: long codes are elided from the left with pure ASCII `"..."` (never
+/// `U+2026`, which renders as tofu in `FiraMono-subset` / `PixelifySans`); focused shows a caret.
 pub fn input_text(value: &str, focused: bool) -> String {
     const MAX: usize = 44;
     let n = value.chars().count();
     let mut s: String = if n > MAX {
-        let tail: String = value.chars().skip(n - (MAX - 1)).collect();
-        format!("…{tail}")
+        let tail: String = value.chars().skip(n - (MAX - 3)).collect();
+        format!("...{tail}")
     } else {
         value.to_owned()
     };
@@ -6395,6 +6661,9 @@ fn canvas<'a>(
     } else {
         img.width = Val::Percent(100.0);
     }
+    if id.as_str() == "canvas.wardrobe.grid" {
+        super::wardrobe_preview::fit_grid(&mut img, ctx, w as f32, h as f32);
+    }
     let mut frame = (
         img,
         BorderColor::all(t.brass),
@@ -6619,6 +6888,11 @@ fn toast<'a>(
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
+    let (border, fg) = if id.as_str() == "toast.p2p.guest_connected" {
+        (t.acid, t.acid)
+    } else {
+        (t.brass, t.brass_bright)
+    };
     let mut e = p.spawn((
         Node {
             padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
@@ -6626,13 +6900,13 @@ fn toast<'a>(
             ..default()
         },
         BackgroundColor(t.slate_panel),
-        BorderColor::all(t.brass),
+        BorderColor::all(border),
     ));
     e.with_children(|c| {
         c.spawn((
             Text::new(value_text(id, n)),
             t.body_font(1.0),
-            TextColor(t.brass_bright),
+            TextColor(fg),
             Bind {
                 id: id.clone(),
                 part: Part::Value,
@@ -6775,6 +7049,7 @@ fn readout<'a>(
         .local_seat
         .map_or(t.cyan, |seat| t.player_color(usize::from(seat.0)));
     let is_your_turn_callout = callout && n.label.eq_ignore_ascii_case("Your Turn!");
+    let is_sudden_death_callout = callout && n.label.to_ascii_lowercase().contains("sudden death");
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Trial Lab");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";
@@ -6787,14 +7062,16 @@ fn readout<'a>(
         t.parchment
     };
     let long = n.value.as_ref().is_some_and(|v| v.len() > 48);
-    let border_px = if is_your_turn_callout {
+    let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {
         1.0
     } else {
         0.0
     };
-    let frame_border = if is_your_turn_callout {
+    let frame_border = if is_sudden_death_callout {
+        t.crimson
+    } else if is_your_turn_callout {
         local_color
     } else if is_profile {
         t.ink_border
@@ -6803,6 +7080,7 @@ fn readout<'a>(
     } else {
         Color::NONE
     };
+    let is_share_code = s == "readout.share.code";
     let mut e = p.spawn((
         Node {
             flex_direction: if long {
@@ -6816,7 +7094,7 @@ fn readout<'a>(
                 AlignItems::Center
             },
             column_gap: Val::Px(6.0),
-            padding: if is_your_turn_callout {
+            padding: if is_your_turn_callout || is_sudden_death_callout {
                 UiRect::axes(Val::Px(18.0), Val::Px(6.0))
             } else if badge {
                 UiRect::axes(Val::Px(8.0), Val::Px(3.0))
@@ -6827,9 +7105,21 @@ fn readout<'a>(
             },
             border: UiRect::all(Val::Px(border_px)),
             max_width: Val::Percent(100.0),
+            max_height: if is_share_code {
+                Val::Px(if ctx.compact() { 100.0 } else { 140.0 })
+            } else {
+                Val::Auto
+            },
+            overflow: if is_share_code {
+                Overflow::clip()
+            } else {
+                Overflow::DEFAULT
+            },
             ..default()
         },
-        BackgroundColor(if is_your_turn_callout {
+        BackgroundColor(if is_sudden_death_callout {
+            t.slate_bg.mix(&t.crimson, 0.28).with_alpha(0.92)
+        } else if is_your_turn_callout {
             t.slate_bg.mix(&local_color, 0.14).with_alpha(0.90)
         } else if is_profile {
             t.slate_bg.with_alpha(0.82)
@@ -6849,7 +7139,9 @@ fn readout<'a>(
             c.spawn((
                 Text::new(value_text(id, n)),
                 t.header_font(36.0),
-                TextColor(if is_your_turn_callout {
+                TextColor(if is_sudden_death_callout {
+                    t.amber
+                } else if is_your_turn_callout {
                     local_color
                 } else {
                     t.brass_bright
@@ -7081,10 +7373,24 @@ mod tests {
     #[test]
     fn input_elides_and_carets() {
         assert_eq!(input_text("abc", true), "abc_");
-        let long = "x".repeat(100);
+        assert_eq!(input_text("abc", false), "abc");
+        let exact = "a".repeat(44);
+        assert_eq!(input_text(&exact, false), exact);
+
+        let long = format!("rbp1-invite-{}", "x".repeat(90));
         let s = input_text(&long, false);
         assert_eq!(s.chars().count(), 44);
-        assert!(s.starts_with('…'));
+        assert!(s.starts_with("..."), "expected ASCII ellipsis: {s:?}");
+        assert!(
+            !s.contains('…'),
+            "must never emit U+2026 tofu ellipsis: {s:?}"
+        );
+        assert!(s.ends_with(&"x".repeat(41)));
+
+        let focused = input_text(&long, true);
+        assert_eq!(focused.chars().count(), 45);
+        assert!(focused.starts_with("...") && focused.ends_with('_'));
+        assert!(!focused.contains('…'));
     }
 
     #[test]
@@ -7161,5 +7467,86 @@ mod tests {
             "err.join.invalid",
             "Swapped something"
         ));
+    }
+
+    #[test]
+    fn share_code_preview_bounds_long_map_codes() {
+        let short = "rbb2.abc123";
+        assert_eq!(preview_share_code(short, 220), short);
+
+        let long = format!("bsl1.{}", "a".repeat(8_995));
+        assert_eq!(long.len(), 9_000);
+        let preview = preview_share_code(&long, 220);
+        assert!(preview.starts_with("bsl1.aaaa"));
+        assert!(preview.ends_with("… (9000 chars)"));
+        assert!(preview.chars().count() < 250);
+
+        let id = QaId::parse("readout.share.code").unwrap();
+        let mut node = ui::UiNode::new(Role::Readout, "Code");
+        node.value = Some(long);
+        let rendered = value_text(&id, &node);
+        assert_eq!(rendered, preview);
+    }
+
+    #[test]
+    fn unlimited_and_post_match_timer_never_crimson() {
+        let mut hud = ui::HudFacts {
+            phase: Some(sim::TurnPhase::Action),
+            ticks_left: Some(60),
+            ..ui::HudFacts::default()
+        };
+        assert!(hud_timer_low(&hud, false), "active 1s Action turn is low");
+        assert!(
+            !hud_timer_low(&hud, true),
+            "post-match must never render crimson 1s"
+        );
+
+        hud.ticks_left = None;
+        assert!(
+            !hud_timer_low(&hud, false),
+            "Unlimited turn timer must never render crimson"
+        );
+
+        hud.ticks_left = Some(60);
+        for non_action in [
+            sim::TurnPhase::TurnIntro,
+            sim::TurnPhase::TurnResolve,
+            sim::TurnPhase::Chaos,
+            sim::TurnPhase::Retreat,
+            sim::TurnPhase::Sandbox,
+        ] {
+            hud.phase = Some(non_action);
+            assert!(
+                !hud_timer_low(&hud, false),
+                "phase {non_action:?} with 1s left must not trigger crimson turn countdown"
+            );
+        }
+    }
+
+    #[test]
+    fn sudden_death_display_marks_unimplemented_coming_soon() {
+        let id = ui::ids::SELECT_LOBBY_SUDDEN_DEATH.id();
+        let node = |v: &str| {
+            let mut n = UiNode::new(Role::Select, "Sudden Death");
+            n.value = Some(v.to_owned());
+            n
+        };
+        assert_eq!(
+            value_text(&id, &node("Rising Lava Tide")),
+            "Rising Lava Tide"
+        );
+        assert_eq!(value_text(&id, &node("Off")), "Off");
+        assert_eq!(
+            value_text(&id, &node("Alchemical Storm")),
+            "Alchemical Storm (Coming Soon)"
+        );
+        assert_eq!(
+            value_text(&id, &node("Ceiling Collapse")),
+            "Ceiling Collapse (Coming Soon)"
+        );
+        assert_eq!(
+            value_text(&id, &node("Runic Meltdown")),
+            "Runic Meltdown (Coming Soon)"
+        );
     }
 }

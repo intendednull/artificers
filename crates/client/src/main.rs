@@ -4,6 +4,7 @@
 //! Keep this file a thin list of plugins: each track adds its own (C2 [`game::GamePlugin`]:
 //! world pass, sim clock, camera, input, sprites; G2 [`audio::AudioPlugin`]; D2: the UI view).
 
+mod anvil;
 mod audio;
 mod bench;
 mod camera;
@@ -17,7 +18,9 @@ mod input;
 mod juice;
 mod lifecycle;
 mod p2p_link;
+mod paint;
 mod palette;
+mod party;
 mod play;
 mod pointer;
 mod post;
@@ -53,9 +56,12 @@ fn main() {
         app.add_plugins(ui_view::UiViewPlugin);
     }
     app.add_plugins((
+        anvil::AnvilPlugin,
         game::GamePlugin,
         audio::AudioPlugin,
         play::PlayPlugin,
+        party::PartyPlugin,
+        paint::PaintPlugin,
         shell::ShellPlugin,
         lifecycle::LifecyclePlugin,
         sprite_fix::SpriteQuadFixPlugin,

@@ -2,9 +2,9 @@
 //!
 //! | Level | Contents | Token target (chars/4) |
 //! | :--- | :--- | :--- |
-//! | `brief` | turn, artificers with relations, spells, swift, hazards, events | ≤ 800 |
-//! | `standard` | + skyline, 8× map (64×36), 2× local map around you (48×32) | ≤ 3 500 |
-//! | `full` | + 4× map (128×72) | ≤ 8 000 |
+//! | `brief` | arena size, turn, artificers with relations, spells, swift, hazards, events | ≤ 800 |
+//! | `standard` | + scaled skyline, coarse map (≤ 64×36 cells, scale 8/12/16), 2× local map (48×32) | ≤ 3 500 |
+//! | `full` | + fine map at half the coarse scale (scale 4/6/8) | ≤ 8 000 |
 //!
 //! Coordinates are pixels, `x` right, `y` **down**; a artificer's `pos` is its hitbox centre (8×14).
 //! `rel.up` is positive when the other artificer is higher. Maps show each block's highest
@@ -23,7 +23,29 @@ use crate::world::{
 use crate::{MatchInfo, artificer_label, team_label};
 
 /// Observation format version.
-pub const OBS_VERSION: u32 = 3;
+///
+/// - v4: `PaintObs` metadata on `DeliveryKind::Paint` spell slots.
+/// - v5: `arena: [w, h]`, `skyline_step`, and dynamic scale selection (`map_scales`) for
+///   arbitrary valid `W×H` maps (`Map-0`).
+pub const OBS_VERSION: u32 = 5;
+
+/// Coarse map cell budget (`64 × 36 = 2 304`, matching Small `512×288` at scale 8).
+pub const COARSE_MAP_CELL_BUDGET: u32 = 64 * 36;
+
+/// Chooses `(coarse_scale, fine_scale)` in pixels per glyph for an arena of size `w × h`.
+///
+/// Picks the smallest multiple of 4 (`>= 8`) whose grid `ceil(w / s) × ceil(h / s)` fits inside
+/// [`COARSE_MAP_CELL_BUDGET`], with `fine_scale = coarse_scale / 2`:
+/// - `XS 256×160`, `Tall 256×512`, `S 512×288` → `(8, 4)`
+/// - `Wide 1024×256`, `M 768×432` → `(12, 6)`
+/// - `L 1024×576` → `(16, 8)`
+pub const fn map_scales(w: u16, h: u16) -> (u16, u16) {
+    let mut coarse: u16 = 8;
+    while (w.div_ceil(coarse) as u32) * (h.div_ceil(coarse) as u32) > COARSE_MAP_CELL_BUDGET {
+        coarse += 4;
+    }
+    (coarse, coarse / 2)
+}
 
 /// How much to include.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
@@ -60,6 +82,8 @@ pub struct Observation {
     pub turn: u32,
     pub round: u16,
     pub phase: TurnPhase,
+    /// Arena dimensions `[width, height]` in pixels (`OBS_VERSION >= 5`).
+    pub arena: [u16; 2],
     /// Your artificer: the active one if it belongs to you, else your first living one.
     pub you: Option<String>,
     /// It is your turn and the sim is waiting for your plan.
@@ -80,6 +104,9 @@ pub struct Observation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub swift: Option<SwiftObs>,
     pub hazards: Vec<HazardObs>,
+    /// Pixel width of each [`Self::skyline`] column (`OBS_VERSION >= 5`, matches `map.scale`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skyline_step: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skyline: Option<Vec<i32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,9 +273,21 @@ pub struct SpellObs {
     pub wind_pct: Option<u16>,
     pub damage: u16,
     pub blast_radius: Option<u16>,
+    /// Paint stroke metadata when this slot's root delivery is `Paint` (`cast_stroke` or `cast`).
+    pub paint: Option<PaintObs>,
     /// At `Detail::Brief`, a spell that is not ready this turn serialises as `{slot, delivery, cd}`
     /// only (`artificer-spec.md` §6), while keeping the full Rust fields for CLI options formatting.
     brief_elided: bool,
+}
+
+/// Parameters for a `DeliveryKind::Paint` spell slot (`OBS_VERSION >= 4`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PaintObs {
+    pub material: String,
+    pub reach_px: u16,
+    pub ink_px: u16,
+    pub brush_radius: u16,
+    pub max_points: u8,
 }
 
 impl Serialize for SpellObs {
@@ -267,7 +306,8 @@ impl Serialize for SpellObs {
             + usize::from(self.speed.is_some())
             + usize::from(self.gravity_pct.is_some())
             + usize::from(self.wind_pct.is_some())
-            + usize::from(self.blast_radius.is_some());
+            + usize::from(self.blast_radius.is_some())
+            + usize::from(self.paint.is_some());
         let mut st = serializer.serialize_struct("SpellObs", fields)?;
         st.serialize_field("slot", &self.slot)?;
         if self.ult {
@@ -293,6 +333,9 @@ impl Serialize for SpellObs {
         st.serialize_field("damage", &self.damage)?;
         if let Some(blast_radius) = &self.blast_radius {
             st.serialize_field("blast_radius", blast_radius)?;
+        }
+        if let Some(paint) = &self.paint {
+            st.serialize_field("paint", paint)?;
         }
         st.end()
     }
@@ -366,11 +409,18 @@ pub fn observe(
     let keep = if detail == Detail::Brief { 12 } else { 30 };
     let events = events[events.len().saturating_sub(keep)..].to_vec();
     let sd = info.config.sudden_death;
-    let (map, map_fine, local, skyline) = if detail >= Detail::Standard {
+    let (gw, gh) = sim.size();
+    let (map, map_fine, local, skyline_step, skyline) = if detail >= Detail::Standard {
+        let (coarse, fine) = map_scales(gw, gh);
+        let coarse_cols = i32::from(gw.div_ceil(coarse));
+        let coarse_rows = i32::from(gh.div_ceil(coarse));
+        let fine_cols = i32::from(gw.div_ceil(fine));
+        let fine_rows = i32::from(gh.div_ceil(fine));
         let local = me.map(|me| {
-            let (lw, lh, s) = (48, 32, 2);
+            let s = 2i32;
+            let lw = 48i32.min(i32::from(gw.div_ceil(s as u16)).max(1));
+            let lh = 32i32.min(i32::from(gh.div_ceil(s as u16)).max(1));
             // Clamped to the grid, so the reported top-left is the first rendered pixel.
-            let (gw, gh) = sim.size();
             let origin = Px {
                 x: (me.pos.x - lw * s / 2).clamp(0, (i32::from(gw) - lw * s).max(0)),
                 y: (me.pos.y - lh * s / 2).clamp(0, (i32::from(gh) - lh * s).max(0)),
@@ -378,20 +428,37 @@ pub fn observe(
             glyph_map(sim, &artificers, origin, s, lw, lh)
         });
         (
-            Some(glyph_map(sim, &artificers, Px { x: 0, y: 0 }, 8, 64, 36)),
-            (detail == Detail::Full)
-                .then(|| glyph_map(sim, &artificers, Px { x: 0, y: 0 }, 4, 128, 72)),
+            Some(glyph_map(
+                sim,
+                &artificers,
+                Px { x: 0, y: 0 },
+                i32::from(coarse),
+                coarse_cols,
+                coarse_rows,
+            )),
+            (detail == Detail::Full).then(|| {
+                glyph_map(
+                    sim,
+                    &artificers,
+                    Px { x: 0, y: 0 },
+                    i32::from(fine),
+                    fine_cols,
+                    fine_rows,
+                )
+            }),
             local,
-            Some(skyline(sim, 8)),
+            Some(coarse),
+            Some(skyline(sim, i32::from(coarse))),
         )
     } else {
-        (None, None, None, None)
+        (None, None, None, None, None)
     };
     let mut obs = Observation {
         v: OBS_VERSION,
         turn: t.turn + 1,
         round: t.round,
         phase: t.phase,
+        arena: [gw, gh],
         you: me.map(|w| artificer_label(w.id)),
         your_turn,
         ticks_left: t.ticks_left,
@@ -408,6 +475,7 @@ pub fn observe(
         spells,
         swift,
         hazards: hazards(sim, &artificers, max_hazards),
+        skyline_step,
         skyline,
         map,
         map_fine,
@@ -725,22 +793,41 @@ fn direction(dx: i32, dy: i32) -> &'static str {
 
 /// What an instant delivery does, and the trigger payload after it, if any. `None` for flying
 /// deliveries.
-fn instant_note(sim: &Sim, spell: &[sim::ModuleRef], kind: DeliveryKind) -> Option<String> {
+fn instant_note(
+    sim: &Sim,
+    spell: &[sim::ModuleRef],
+    shot: &crate::aim::ShotParams,
+) -> Option<String> {
     let t = sim.tables();
     let props = |r: &sim::ModuleRef| t.modules.get(usize::from(r.module));
     let root = spell
         .iter()
         .find(|r| props(r).is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_))))?;
     let m = props(root)?;
-    let what = match kind {
+    let what = match shot.kind {
         DeliveryKind::Brush => format!(
             "{1} stream ~{0} px along aim, 0.7 s",
-            m.stats.cells / 2,
+            shot.cells / 2,
             root.material
                 .map_or("material".into(), |x| mat_name(sim, x))
         ),
         DeliveryKind::Arc => format!("ray up to {} px along aim", m.stats.range),
         DeliveryKind::Drill => format!("tunnel up to {} px along aim", m.stats.range),
+        DeliveryKind::Construct(sim::tables::ConstructShape::Bridge) => format!(
+            "{} bridge {}×{} px along aim",
+            root.material
+                .map_or("material".into(), |x| mat_name(sim, x)),
+            m.stats.range,
+            m.stats.width.max(1)
+        ),
+        DeliveryKind::Paint => format!(
+            "paints {} stroke (reach {} px, ink {} px, r {} px); use cast_stroke with 1..=16 points or plain cast",
+            root.material
+                .map_or("material".into(), |x| mat_name(sim, x)),
+            shot.range,
+            shot.cells,
+            shot.width
+        ),
         _ => return None,
     };
     // A trigger and a later delivery: the payload goes off from where the stream/ray ends.
@@ -798,7 +885,16 @@ fn loadout(
                 })
                 .collect();
         let shot = crate::aim::ShotParams::of_spell(t, &w.0);
-        let instant = shot.and_then(|s| instant_note(sim, &w.0, s.kind));
+        let instant = shot.and_then(|s| instant_note(sim, &w.0, &s));
+        let paint = shot.and_then(|s| {
+            (s.kind == DeliveryKind::Paint).then(|| PaintObs {
+                material: s.material.map_or("material".into(), |x| mat_name(sim, x)),
+                reach_px: s.range,
+                ink_px: s.cells,
+                brush_radius: s.width,
+                max_points: sim::STROKE_MAX_PTS as u8,
+            })
+        });
         let flies = shot.filter(|_| instant.is_none());
         let cooldown = costs.map_or(0, |c| sim::spell_cooldown(c[i].pts, ultimate));
         let cd = me.cooldowns[i];
@@ -819,6 +915,7 @@ fn loadout(
             wind_pct: flies.map(|s| s.wind_pct),
             damage: shot.map_or(0, |s| s.damage),
             blast_radius: shot.and_then(|s| s.blast_radius),
+            paint,
             brief_elided: detail == Detail::Brief && !castable,
         });
     }
@@ -947,6 +1044,7 @@ const BASE_GRAVITY_FX: i32 = 48;
 /// artificer's height of open grid above it (so a roof at the top edge does not count). `h` when
 /// the column has none.
 pub fn skyline(sim: &Sim, step: i32) -> Vec<i32> {
+    let step = step.max(1);
     let (w, h) = sim.size();
     let hh = crate::world::H;
     (0..(i32::from(w) + step - 1) / step)
@@ -983,6 +1081,10 @@ pub fn glyph_map(
     cols: i32,
     rows: i32,
 ) -> MapObs {
+    let scale = scale.max(1);
+    let cols = cols.max(0);
+    let rows = rows.max(0);
+    let (gw, gh) = sim.size();
     let t = sim.tables();
     let mut used: Vec<MatId> = Vec::new();
     let mut lines = Vec::with_capacity(rows as usize); // small
@@ -1000,12 +1102,18 @@ pub fn glyph_map(
                     && w.pos.y < y0 + scale
             }) {
                 // A artificer beside a wall must not erase the wall: keep the terrain glyph when
-                // half the block or more blocks, and say where the artificer is in the legend.
-                let solid = (y0..y0 + scale)
-                    .flat_map(|y| (x0..x0 + scale).map(move |x| (x, y)))
+                // half the on-grid block or more blocks, and say where the artificer is in the legend.
+                let (gx0, gy0) = (x0.max(0), y0.max(0));
+                let (gx1, gy1) = (
+                    (x0 + scale).min(i32::from(gw)),
+                    (y0 + scale).min(i32::from(gh)),
+                );
+                let area = ((gx1 - gx0).max(0) * (gy1 - gy0).max(0)).max(1) as usize;
+                let solid = (gy0..gy1)
+                    .flat_map(|y| (gx0..gx1).map(move |x| (x, y)))
                     .filter(|&(x, y)| blocks(sim, x, y))
                     .count();
-                let hidden = solid * 2 >= (scale * scale) as usize; // small
+                let hidden = solid * 2 >= area;
                 wiz_used.push((w.id, hidden.then_some([w.pos.x, w.pos.y])));
                 if !hidden {
                     let d = (u32::from(w.id.0) + 1).min(9);

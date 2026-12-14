@@ -34,7 +34,9 @@ State as of main `5c21a63` (2026-12-12).
   post-match stats gap below (alchemical, self and Lava Tide damage read 0); Q5-3 desktop Spellforge clips row 5 of
   the `All` module cards past y = 720 and the testbox is a static mock (re-check after SB-3's Spellcraft); Q5-4
   World Canvas spawn pedestals have a 1 CSS px vertical sweet spot (needs surface snap + headroom ghost); Q5-5
-  Wardrobe presets render as 4×3 checkerboards and saved Wardrobe edits don't reach live matches. P2s Q5-6…Q5-11
+  Wardrobe presets render as 4×3 checkerboards and saved Wardrobe edits don't reach live matches (the
+  missing live preview part is fixed by `canvas.wardrobe.preview`, Suite E + G; presets and in-match skins
+  remain open). P2s Q5-6…Q5-11
   in the report (floating 1×1 debris holding a wizard mid-air, no Sudden Death HUD banner, mobile roster clips
   "(You)", unlimited timer flashing crimson `1s` during intro/resolve).
 - **QA-Driver findings (2026-12-12), for QA5 to confirm:** at 844×390 the roster label `Morgana (You)` truncates to
@@ -42,6 +44,16 @@ State as of main `5c21a63` (2026-12-12).
   although both took Burning/Corroding damage (status-tick damage accounting?); `#brimstroke-kb-done` closes only
   on a DOM `click`, so a raw touch sequence doesn't close it (the seat uses a tap gesture); `hud.timer.turn` reads
   the 1 s intro countdown during `turn_intro` before showing the action timer.
+- **Party relay at the per-address cap (Party-1-Hardening, Fable review 2026-12-14):** an address at its cap on one
+  Machine (96 sockets or 16 parties per IPv4 address) gets `429` before the sibling-Machine replay check, even when
+  its party lives on the other Machine; the slot is released on return, nothing leaks. A revive that ends in a
+  replay also costs one unit of the 15-per-minute create budget. Accepted; revisit only if real users hit the cap.
+- **Party-2 duplicate tabs (Fable review, 2026-12-14):** when two tabs share one party session and both pump slower
+  than once per 3 s (both hidden, throttled timers), neither is judged "rapid", so they swap the slot indefinitely
+  (~10 dials/min combined, under the relay's 60/min per address) until the 5-minute hidden disconnect ends it.
+  `ReplacedByAnotherTab` is a heuristic: three drops within 3 s of a welcome end the session without retry, also on a
+  very bad network. If a duplicated tab follows an invite link, its `Leave` removes the member the original tab still
+  uses, and the original tab drops out of the old party with `BadToken`. All rare; watch, no fix planned.
 
 ## §3 Accepted by design (do not report)
 
@@ -49,6 +61,7 @@ State as of main `5c21a63` (2026-12-12).
   only if a match becomes unreadable or unfun (e.g. a player loses before acting at all: see Q4-1).
 - Local and P2P matches do not survive a page reload or a lost WebGL context; only relay matches rejoin.
 - World Canvas and Pixel Wardrobe are desktop-only on phones (Play-First editor gate), by the mobile spec.
+- **Party duplicate-tab guard (`ReplacedByAnotherTab`) is a heuristic:** three non-draining drops in a row within 3 s of `Welcome` end the party session without retry (a very bad network can trip it and require a manual rejoin).
 
 ## §4 Out of scope for current QA
 

@@ -12,11 +12,12 @@ use std::sync::{Mutex, MutexGuard};
 use serde_json::{Value, json};
 use ui::shell::{HeadlessShell, MemStorage, RoomService};
 
+use crate::party::ClientParty;
 use crate::play::{ClientRooms, ClientSim, Mode};
 pub use crate::shell::SafeAreaInsets;
 
-/// The shell over the client's services (real local rooms + sim, or the D1 stubs).
-pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim>;
+/// The shell over the client's services (real local rooms + sim + party, or the D1 stubs).
+pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim, ClientParty>;
 
 /// A booted shell in `mode`; `relay_up` drives the scripted relay.
 pub fn new_shell(mode: Mode, relay_up: bool) -> Shell {
@@ -39,6 +40,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         rooms,
         storage,
         sim: ClientSim::new(mode),
+        party: ClientParty::new(mode),
         effects: Vec::new(),
         clipboard: None,
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
@@ -153,6 +155,8 @@ pub struct Core {
     pub inspected_module: Option<QaId>,
     /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
     pub joystick_state: Option<crate::pointer::JoystickState>,
+    /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key across rebuilds.
+    pub scroll_offsets: BTreeMap<&'static str, f32>,
     /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
     pub active_tooltip: Option<String>,
     /// Live renderer visuals & accessibility config mirrored each frame.
@@ -206,6 +210,7 @@ impl Core {
             cancel_cast_pending: false,
             inspected_module: None,
             joystick_state: None,
+            scroll_offsets: BTreeMap::new(),
             active_tooltip: None,
             runtime_visuals: RuntimeVisuals::default(),
         }
@@ -246,7 +251,14 @@ impl Core {
         {
             self.inspected_module = Some(id.clone());
         }
+        if matches!(
+            &action,
+            UiAction::Click(id) if id.as_str().starts_with("filter.craft.category.")
+        ) {
+            self.scroll_offsets.remove("forge.library");
+        }
         let screen = snap.active_screen.clone();
+        let modals = snap.open_modals.clone();
         if let Some(id) = activated {
             self.coverage.activated.insert(id);
         }
@@ -254,10 +266,16 @@ impl Core {
             self.cancel_cast_pending = true;
         }
         self.shell.act(action);
+        let next_snap = self.shell.snapshot();
+        if next_snap.active_screen != screen {
+            self.scroll_offsets.clear();
+        } else if next_snap.open_modals != modals {
+            self.scroll_offsets.remove("modal.body");
+        }
         self.flush_effects();
         if self.shell.model.last_rejection().is_some() {
             self.cue(CUE_ERROR);
-        } else if self.shell.snapshot().active_screen != screen {
+        } else if next_snap.active_screen != screen {
             self.cue(CUE_PAGE);
         } else if clicked {
             self.cue(CUE_CLICK);
@@ -265,17 +283,52 @@ impl Core {
         self.observe();
     }
 
-    /// Forwards newly emitted clipboard effects to the browser on wasm32 (`Mode::Real`).
+    /// Forwards newly emitted effects: World Canvas live physics (all targets) and browser
+    /// clipboard/localStorage persistence (wasm32 `Mode::Real`).
     fn flush_effects(&mut self) {
         if self.effects_seen > self.shell.effects.len() {
             self.effects_seen = 0;
+        }
+        {
+            let HeadlessShell {
+                model,
+                sim,
+                effects,
+                ..
+            } = &mut self.shell;
+            for eff in &effects[self.effects_seen..] {
+                match eff {
+                    ui::UiEffect::LevelPhysics { running: true } => {
+                        sim.start_level_physics(model.level_doc(), model.catalog().tables.clone());
+                    }
+                    ui::UiEffect::LevelPhysics { running: false } => {
+                        sim.stop_level_physics();
+                    }
+                    ui::UiEffect::Painted { canvas, cells }
+                        if canvas.as_str() == "canvas.canvas.level"
+                            && sim.level_physics_active() =>
+                    {
+                        sim.paint_level_physics(cells);
+                    }
+                    _ => {}
+                }
+            }
+            if sim.level_physics_active() {
+                let doc = model.level_doc();
+                sim.sync_level_physics_env(doc.gravity, doc.wind);
+            }
         }
         #[cfg(target_arch = "wasm32")]
         {
             for eff in &self.shell.effects[self.effects_seen..] {
                 match eff {
                     ui::UiEffect::CopyToClipboard(text) if self.shell.external_clipboard => {
-                        crate::clipboard::write_text(text);
+                        if let Some(code) = text.strip_prefix("#p=") {
+                            let full = crate::party::invite_link(code);
+                            crate::clipboard::write_text(&full);
+                        } else {
+                            crate::clipboard::write_text(text);
+                        }
                     }
                     ui::UiEffect::PasteFromClipboard(id) if self.shell.external_clipboard => {
                         crate::clipboard::read_text_into(id.clone());
@@ -401,6 +454,7 @@ impl Core {
     fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
         let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
         self.shell.rooms.leave();
+        self.shell.party.leave();
         self.mode = mode;
         self.shell = new_shell(mode, !relay_down);
         self.shell.set_layout(prev_layout);
@@ -416,6 +470,7 @@ impl Core {
         let relay_up = self.shell.rooms.stub.relay_up;
         let layout = self.shell.model.layout();
         self.shell.rooms.leave();
+        self.shell.party.leave();
         self.shell = build_shell(self.mode, relay_up, storage);
         self.shell.set_layout(layout);
         self.after_swap();
@@ -430,6 +485,7 @@ impl Core {
         self.cancel_cast_pending = false;
         self.inspected_module = None;
         self.joystick_state = None;
+        self.scroll_offsets.clear();
         self.active_tooltip = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();
@@ -675,5 +731,283 @@ mod tests {
         assert_eq!(v["safe_area"]["right"], 44.0);
         assert_eq!(c.call("cmd", r#"{"layout": null}"#), "true");
         assert_eq!(c.layout_override, None);
+    }
+
+    #[test]
+    fn world_canvas_live_physics_moves_sand_water_and_ignites_gunpowder_and_restores_blueprint() {
+        let mut c = Core::new();
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+
+        let mat_id = |c: &Core, name: &str| {
+            c.shell
+                .model
+                .catalog()
+                .mat(name)
+                .unwrap_or_else(|| panic!("missing material {name}"))
+                .0
+        };
+        let sand = mat_id(&c, "Sand");
+        let water = mat_id(&c, "Water");
+        let gunpowder = mat_id(&c, "Gunpowder");
+        let fire = mat_id(&c, "Fire");
+
+        // Paint suspended Sand, suspended Water, and Gunpowder adjacent to Fire.
+        c.act(UiAction::Select {
+            id: ui::ids::SLIDER_CANVAS_BRUSH_SIZE.id(),
+            option: "8".into(),
+        });
+        c.act(UiAction::Click(
+            ui::ids::PALETTE_CANVAS_MAT.at(u16::from(sand)).unwrap(),
+        ));
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::Paint { x: 100, y: 60 },
+        });
+        c.act(UiAction::Click(
+            ui::ids::PALETTE_CANVAS_MAT.at(u16::from(water)).unwrap(),
+        ));
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::Paint { x: 160, y: 60 },
+        });
+        c.act(UiAction::Click(
+            ui::ids::PALETTE_CANVAS_MAT
+                .at(u16::from(gunpowder))
+                .unwrap(),
+        ));
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::Paint { x: 260, y: 120 },
+        });
+        c.act(UiAction::Click(
+            ui::ids::PALETTE_CANVAS_MAT.at(u16::from(fire)).unwrap(),
+        ));
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::Paint { x: 265, y: 120 },
+        });
+
+        let before_bytes = c.shell.model.level_doc().to_bytes();
+        let before_gp: usize = c
+            .shell
+            .model
+            .level_doc()
+            .cells
+            .iter()
+            .filter(|&&m| m == gunpowder)
+            .count();
+        assert!(before_gp >= 20, "expected painted gunpowder cluster");
+
+        // Toggle Live Physics ON and advance 1000 ms (60 ticks).
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(c.shell.sim.level_physics_active());
+        assert_eq!(c.call("cmd", r#"{"advance": 1000}"#), "true");
+
+        let snap = c.snapshot();
+        let readout = snap
+            .nodes
+            .get(&ui::ids::CANVAS_CANVAS_LEVEL.id())
+            .and_then(|n| n.value.as_deref())
+            .unwrap_or("");
+        assert!(
+            readout.contains("physics ticks 60"),
+            "expected 60 ticks readout, got {readout:?}"
+        );
+
+        let (sand_fell, water_fell, after_gp) = c
+            .shell
+            .sim
+            .with_level_physics(|_, (w, h), cells| {
+                let at = |x: u16, y: u16| {
+                    cells[usize::from(y) * usize::from(w) + usize::from(x)]
+                        .mat
+                        .0
+                };
+                let sand_top_clear = at(100, 60) == 0;
+                let sand_below = (75..h).any(|y| (92..=108).any(|x| at(x, y) == sand));
+                let water_top_clear = at(160, 60) == 0;
+                let water_below = (75..h).any(|y| (150..=170).any(|x| at(x, y) == water));
+                let gp_left = cells.iter().filter(|cell| cell.mat.0 == gunpowder).count();
+                (
+                    sand_top_clear && sand_below,
+                    water_top_clear && water_below,
+                    gp_left,
+                )
+            })
+            .expect("live physics sim active");
+
+        assert!(sand_fell, "suspended Sand must fall under Live Physics");
+        assert!(water_fell, "suspended Water must fall under Live Physics");
+        assert!(
+            after_gp < before_gp / 2,
+            "Fire + Gunpowder must react and detonate (before={before_gp}, after={after_gp})"
+        );
+
+        // Toggling Live Physics OFF restores the exact pre-physics blueprint byte-for-byte.
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(!c.shell.sim.level_physics_active());
+        assert_eq!(
+            c.shell.model.level_doc().to_bytes(),
+            before_bytes,
+            "toggling Live Physics OFF must restore exact blueprint"
+        );
+
+        // Toggle ON again, paint ephemeral cells, click Reset Blueprint -> byte-for-byte restore.
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert_eq!(c.call("cmd", r#"{"advance": 250}"#), "true");
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::Paint { x: 350, y: 100 },
+        });
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_RESET_BLUEPRINT.id()));
+        assert!(!c.shell.sim.level_physics_active());
+        assert_eq!(
+            c.shell.model.level_doc().to_bytes(),
+            before_bytes,
+            "Reset Blueprint must restore exact blueprint"
+        );
+
+        // Exiting World Canvas while Live Physics is ON stops the sim cleanly with zero leaks.
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(c.shell.sim.level_physics_active());
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_EXIT.id()));
+        c.act(UiAction::Click(ui::ids::BTN_DISCARD_CONFIRM.id()));
+        assert!(!c.shell.sim.level_physics_active());
+        assert!(
+            c.shell.model.leaks().is_empty(),
+            "{:?}",
+            c.shell.model.leaks()
+        );
+    }
+
+    #[test]
+    fn world_canvas_prefab_stamps_real_materials_scale_and_stability() {
+        let mut c = Core::new();
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+
+        let mat_id = |c: &Core, name: &str| {
+            c.shell
+                .model
+                .catalog()
+                .mat(name)
+                .unwrap_or_else(|| panic!("missing material {name}"))
+                .0
+        };
+        let crystal = mat_id(&c, "Crystal");
+        let ice = mat_id(&c, "Ice");
+        let gunpowder = mat_id(&c, "Gunpowder");
+        let oil = mat_id(&c, "Oil");
+        let acid = mat_id(&c, "Acid");
+        let shroom = mat_id(&c, "BouncyShroom");
+        let slime = mat_id(&c, "Slime");
+        let toxic = mat_id(&c, "ToxicGas");
+
+        // Stamp all 5 prefabs across the canvas.
+        let placements: &[(&str, i32, i32)] = &[
+            ("gunpowder_keg", 80, 200),
+            ("oil_lantern", 160, 120),
+            ("acid_vat", 250, 200),
+            ("crystal_chandelier", 340, 120),
+            ("shroom_cluster", 430, 200),
+        ];
+        for &(name, x, y) in placements {
+            let stamp_id = ui::ids::STAMP_CANVAS_PREFAB.named(name).unwrap();
+            c.act(UiAction::Click(stamp_id));
+            c.act(UiAction::Canvas {
+                id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+                op: ui::CanvasOp::ClickAt { x, y },
+            });
+        }
+
+        let doc = c.shell.model.level_doc();
+        let count = |m: u8| doc.cells.iter().filter(|&&cell| cell == m).count();
+        assert_eq!(count(ice), 0, "Crystal Chandelier must NEVER paint Ice");
+        assert_eq!(
+            count(slime),
+            0,
+            "Shroom Cluster must use BouncyShroom, not Slime"
+        );
+        assert!(
+            count(crystal) >= 100,
+            "Crystal stamps should place abundant Crystal"
+        );
+        assert!(
+            count(gunpowder) >= 80,
+            "Gunpowder Keg should hold rich Gunpowder payload"
+        );
+        assert!(count(oil) >= 60, "Oil Lantern should hold rich Oil payload");
+        let acid_before = count(acid);
+        assert!(acid_before >= 80, "Acid Vat should hold rich Acid payload");
+        assert!(
+            count(shroom) >= 50,
+            "Shroom Cluster should place lush BouncyShroom caps"
+        );
+
+        // Untouched prefab stamps must remain intact under Live Physics (Crystal liner isolates
+        // Acid from Metal so no premature ToxicGas reaction occurs).
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert_eq!(c.call("cmd", r#"{"advance": 500}"#), "true");
+        let (acid_after, toxic_after) = c
+            .shell
+            .sim
+            .with_level_physics(|_, _, cells| {
+                let a = cells.iter().filter(|cell| cell.mat.0 == acid).count();
+                let t = cells.iter().filter(|cell| cell.mat.0 == toxic).count();
+                (a, t)
+            })
+            .expect("live physics active");
+        assert_eq!(
+            acid_after, acid_before,
+            "Acid Vat must stay sealed without corroding itself"
+        );
+        assert_eq!(
+            toxic_after, 0,
+            "Acid Vat must not emit ToxicGas while intact"
+        );
+    }
+
+    #[test]
+    fn world_canvas_live_drag_feeds_live_physics_sim_before_release() {
+        let mut c = Core::new();
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let sand = c.shell.model.catalog().mat("Sand").unwrap().0;
+        c.act(UiAction::Click(
+            ui::ids::PALETTE_CANVAS_MAT.at(u16::from(sand)).unwrap(),
+        ));
+        c.act(UiAction::Click(ui::ids::TOOL_CANVAS_PENCIL.id()));
+        c.act(UiAction::Select {
+            id: ui::ids::SLIDER_CANVAS_BRUSH_SIZE.id(),
+            option: "8".to_owned(),
+        });
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(c.shell.sim.level_physics_active());
+
+        // Drag Sand across the sky WITHOUT sending StrokeEnd -> cells must enter live Sim immediately!
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::StrokeStart { x: 100, y: 40 },
+        });
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::StrokeMove { x: 160, y: 40 },
+        });
+        let sand_in_sim = c
+            .shell
+            .sim
+            .with_level_physics(|_, _, cells| {
+                cells.iter().filter(|cell| cell.mat.0 == sand).count()
+            })
+            .expect("live physics active");
+        assert!(
+            sand_in_sim >= 100,
+            "live drag during Live Physics must feed Sim::paint_cell before release (got {sand_in_sim})"
+        );
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::StrokeEnd { x: 160, y: 40 },
+        });
+        // Live Physics toggle OFF restores blank blueprint cleanly.
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert_eq!(c.shell.model.level_cell(130, 40), 0);
     }
 }
