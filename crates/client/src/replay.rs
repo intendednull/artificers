@@ -1039,6 +1039,11 @@ pub fn store_latest_replay(file: ReplayFile, local_seats: Vec<SeatId>) {
     });
 }
 
+#[cfg(test)]
+pub(crate) fn latest_for_test() -> ReplayFile {
+    REPLAY_STORE.with(|s| s.borrow().latest.clone().expect("completed recording"))
+}
+
 /// Whether a completed match replay is currently stored in memory.
 #[cfg(test)]
 pub fn has_latest_replay() -> bool {

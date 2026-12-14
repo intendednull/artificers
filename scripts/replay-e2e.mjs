@@ -95,7 +95,8 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     assert(status(await snap()) !== status(opened), 'Replay opened but the clock did not move');
     await click('btn.replay.play_pause');
     await runStep({do:'select', id:'slider.replay.timeline', option:'100%'});
-    await wait(s => /Finished|Verified/.test(status(s)), 'Replay never reached the end');
+    const result = await wait(s => /Finished|Verified|Incomplete|Different/.test(status(s)), 'Replay never reached the end');
+    assert(status(result).includes('Verified'), 'A completed duel did not verify all turn hashes');
     const ended = await click('btn.replay.toggle_log');
     assert(ended.nodes['panel.replay.cast_log']?.value === log, 'Scorecard and replay disagree on casts');
     await click('btn.replay.exit');

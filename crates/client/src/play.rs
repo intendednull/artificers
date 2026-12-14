@@ -2178,10 +2178,15 @@ impl Net {
         })
     }
 
-    fn record_completed_replay(&self) {
-        let Some(ls) = self.session.lockstep() else {
+    fn record_completed_replay(&mut self) {
+        let Some(ls) = self.session.lockstep_mut() else {
             return;
         };
+        // A correction can finish a turn during Session::pump, after the last
+        // renderer tick. Publish already settled hashes before copying the log.
+        // Zero budget cannot tick the world or consume another input. Lockstep
+        // still withholds unconfirmed, speculative hashes.
+        ls.advance(0, &mut Vec::new());
         let Some(m) = self.m.as_ref() else {
             return;
         };
@@ -4086,6 +4091,23 @@ mod tests {
                 )
                 .unwrap();
             assert!(driver.rollbacks() > 0);
+            let end = driver.sim().tick_count();
+            let hash = driver.sim_mut().world.state_hash();
+            n.record_completed_replay();
+            let driver = n.session.lockstep_mut().unwrap();
+            assert_eq!(driver.sim().tick_count(), end);
+            assert_eq!(driver.sim_mut().world.state_hash(), hash);
+            let file = crate::replay::latest_for_test();
+            assert_eq!(file.replay.turn_hashes, driver.hash_trail());
+            let sim = crate::replay::build_sim_for_replay(&file.replay, &n.tables).unwrap();
+            let mut viewer =
+                net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Phone);
+            let progress = viewer.index_all();
+            assert!(progress.done && progress.hash_mismatch.is_none());
+            assert!(viewer.verified_hash_count() > 0);
+            assert_eq!(viewer.verified_hash_count(), driver.hash_trail().len());
+            assert_eq!(viewer.seek(end).unwrap(), end);
+            assert_eq!(viewer.sim_mut().state_hash(), hash);
             assert_eq!(n.post_match().unwrap().cast_log, before);
         })
         .unwrap();
