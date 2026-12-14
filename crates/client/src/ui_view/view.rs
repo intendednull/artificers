@@ -724,6 +724,19 @@ pub fn build(
         });
 }
 
+/// In the full library put the cards that fit this slot first. Keep filter
+/// buttons and other controls in their layout order, including on touch.
+fn rune_rank(id: &QaId, n: &UiNode, ultimate: bool) -> u8 {
+    if !id.as_str().starts_with("card.craft.rune.") {
+        return 0;
+    }
+    let apex = n
+        .tooltip
+        .as_ref()
+        .is_some_and(|tip| tip.chips.iter().any(|c| c == "APEX"));
+    u8::from(apex != ultimate)
+}
+
 /// The screen's regions. `live = false` draws a non-interactive copy (behind a modal).
 fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot, live: bool) {
     let t = ctx.theme;
@@ -744,10 +757,26 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         let pl = layout::place_screen(sl, id);
         buckets.entry(pl.region).or_default().push((pl, id, n));
     }
+    let all_runes = snap.active_screen.as_str() == "screen.spellcraft"
+        && snap
+            .nodes
+            .iter()
+            .any(|(id, n)| id.as_str() == "filter.craft.category.all" && n.selected);
+    let ultimate = all_runes
+        && snap.nodes.iter().any(|(id, n)| {
+            n.selected && matches!(id.as_str(), "tab.craft.spell.5" | "tab.craft.spell.6")
+        });
     for v in buckets.values_mut() {
         v.sort_by(|a, b| {
             a.0.order
                 .cmp(&b.0.order)
+                .then_with(|| {
+                    if all_runes {
+                        rune_rank(a.1, a.2, ultimate).cmp(&rune_rank(b.1, b.2, ultimate))
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
                 .then_with(|| layout::id_order(a.1.as_str(), b.1.as_str()))
         });
     }
@@ -2148,6 +2177,19 @@ fn spawn_forge_top_compact(
     }
 }
 
+/// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
+/// target above the bottom inset even with a material picker beneath it.
+fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
+    if crowded {
+        return 104.0;
+    }
+    let room = available.y - 190.0 - if material { 48.0 } else { 0.0 };
+    (available.x * 0.5 - 212.0)
+        .min(room * 4.0 / 3.0)
+        .clamp(104.0, 200.0)
+        .floor()
+}
+
 /// Compact Spellcraft left pane (mobile spec §2.5 + SB-3 5+2):
 /// Row 1: Single-row 5+2 spell tabs (`S1`–`S5`, `★U1`, `★U2`, `≥ 44×44` each).
 /// Row 2: 5-slot cast-chain rail (plus utility picker when `Q` is open).
@@ -2352,6 +2394,13 @@ fn spawn_forge_left_compact(
         .iter()
         .find(|(_, id, _)| id.as_str() == "select.craft.mat_param");
 
+    let safe = ctx.safe_area;
+    let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
+    let crowded = items.iter().any(|(_, id, _)| {
+        id.as_str().starts_with("err.") || id.as_str().starts_with("btn.craft.util.")
+    });
+    let width = cavern_width(available, mat_param.is_some(), crowded);
+
     rg.spawn(Node {
         width: Val::Percent(100.0),
         flex_direction: FlexDirection::Row,
@@ -2377,7 +2426,7 @@ fn spawn_forge_left_compact(
         });
 
         bot.spawn(Node {
-            width: Val::Px(104.0),
+            width: Val::Px(width),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(3.0),
@@ -2652,8 +2701,9 @@ fn spawn_forge_compact_testbox(
     let image = ctx.canvases.handle(id);
     let mut e = col.spawn((
         Node {
-            width: Val::Px(104.0),
-            height: Val::Px(78.0),
+            width: Val::Percent(100.0),
+            aspect_ratio: Some(4.0 / 3.0),
+            flex_shrink: 0.0,
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
@@ -6030,7 +6080,9 @@ fn button_like<'a>(
                     | "btn.craft.toggle_legendary"
                     | "filter.craft.category.ultimate"
             );
-        let label_font = if compact || is_hud_dock_btn || is_craft_util_btn {
+        let label_font = if show_rune_icon && shown_label.chars().count() > 11 {
+            t.body_font_px(12.0)
+        } else if compact || is_hud_dock_btn || is_craft_util_btn {
             t.body_font_px(13.0)
         } else {
             t.body_font(1.0)
@@ -7016,7 +7068,7 @@ fn readout<'a>(
     } else {
         t.parchment
     };
-    let long = n.value.as_ref().is_some_and(|v| v.len() > 48);
+    let long = s == "readout.craft.spell_stats" || n.value.as_ref().is_some_and(|v| v.len() > 48);
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {
@@ -7296,6 +7348,56 @@ pub fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_prioritizes_usable_runes_on_standard_and_apex_on_ultimate() {
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        let bolt = ui::ids::CARD_CRAFT_RUNE.named("spark_bolt").unwrap();
+        let apex = ui::ids::CARD_CRAFT_RUNE.named("abyssal_drill").unwrap();
+        for (slot, ultimate) in [(0, false), (5, true)] {
+            shell.act(ui::UiAction::Click(
+                ui::ids::TAB_CRAFT_SPELL.at(slot).unwrap(),
+            ));
+            let nodes = shell.snapshot().nodes;
+            assert_eq!(
+                rune_rank(&bolt, &nodes[&bolt], ultimate),
+                u8::from(ultimate)
+            );
+            assert_eq!(
+                rune_rank(&apex, &nodes[&apex], ultimate),
+                u8::from(!ultimate)
+            );
+        }
+    }
+
+    #[test]
+    fn starter_slot_four_teaches_the_breach_and_drops_the_hint_on_edit() {
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+        let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
+        shell.act(ui::UiAction::Click(fourth.clone()));
+        for i in 0..4 {
+            shell.act(ui::UiAction::Click(
+                ui::ids::TAB_CRAFT_PRESET.at(i).unwrap(),
+            ));
+            let snap = shell.snapshot();
+            let tip = snap.nodes[&fourth].tooltip.as_ref().unwrap();
+            assert!(tip.chips.iter().any(|c| c == "Break terrain"));
+        }
+        shell.act(ui::UiAction::Click(
+            ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap(),
+        ));
+        assert!(shell.snapshot().nodes[&fourth].tooltip.is_none());
+    }
+
+    #[test]
+    fn practice_cavern_uses_spare_phone_space_and_yields_to_errors() {
+        assert_eq!(cavern_width(Vec2::new(844., 390.), false, false), 200.);
+        assert_eq!(cavern_width(Vec2::new(800., 360.), false, false), 188.);
+        assert!(cavern_width(Vec2::new(800., 360.), true, false) <= 162.);
+        assert_eq!(cavern_width(Vec2::new(800., 360.), true, true), 104.);
+    }
 
     #[test]
     fn pretty_labels() {

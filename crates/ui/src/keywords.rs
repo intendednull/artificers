@@ -73,7 +73,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Trigger",
-        summary: "Casts the next rune in the chain on impact, bounce, timer expiry, or arc apex.",
+        summary: "Fires the next group on impact, bounce, timer expiry, or at the top of the arc.",
     },
     KeywordEntry {
         key: "Swift",
@@ -193,6 +193,18 @@ pub fn material_summary(name: &str) -> &'static str {
         }
         _ => "Reactive falling-sand material.",
     }
+}
+
+/// Only exact shipped recipes have a catalog name. An edited spell in the
+/// same position must never inherit aiming instructions for a different shot.
+pub(crate) fn breach_hint(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Magma Lance" => "Aim straight through a wall to carve a firing lane.",
+        "Thunder Cleaver" => "Hit the shelf under a rival to cut a shaft and drop them.",
+        "Mole Acid" => "Lob slightly upward to reach a wall and eat through it with acid.",
+        "Mole Shatter" => "Aim level at stone to turn it into a falling pile of sand.",
+        _ => return None,
+    })
 }
 
 /// Human-friendly display title for a material name (`BouncyShroom` -> `"Bouncy Shroom"`).

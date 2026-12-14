@@ -169,7 +169,8 @@ pub fn shape_for_module(tables: &Tables, module: u8) -> ProjectileShape {
     }
 }
 
-/// Splits a spell's slot list into cast stages separated by `Trigger` modules.
+/// Each delivery owns its preceding modifiers, even in mixed volleys. Exclude
+/// trailing idle modifiers so they cannot recolour a projectile that already fired.
 fn stages<'a>(tables: &Tables, slots: &'a [ModuleRef]) -> Vec<&'a [ModuleRef]> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -177,18 +178,28 @@ fn stages<'a>(tables: &Tables, slots: &'a [ModuleRef]) -> Vec<&'a [ModuleRef]> {
         if tables
             .modules
             .get(usize::from(r.module))
-            .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+            .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
         {
-            if i > start {
-                out.push(&slots[start..i]);
-            }
+            out.push(&slots[start..=i]);
             start = i + 1;
         }
     }
-    if start < slots.len() {
-        out.push(&slots[start..]);
-    }
     out
+}
+
+/// Only inherit from the next delivery if the current one carries it.
+fn payloads<'a>(
+    tables: &'a Tables,
+    stages: &'a [&'a [ModuleRef]],
+) -> impl Iterator<Item = &'a [ModuleRef]> {
+    stages.iter().skip(1).copied().take_while(|stage| {
+        stage.iter().any(|r| {
+            tables
+                .modules
+                .get(usize::from(r.module))
+                .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+        })
+    })
 }
 
 /// Finds the delivery slot in a stage, if any.
@@ -269,12 +280,12 @@ pub fn spell_element(tables: &Tables, book: &Spellbook, slot: u8) -> ElementColo
         return c;
     }
     // Priority 3: inherit first child stage's element (explicit first, then fallback).
-    for child in st.iter().skip(1) {
+    for child in payloads(tables, &st) {
         if let Some(c) = stage_explicit_colors(tables, child) {
             return c;
         }
     }
-    if let Some(child) = st.get(1) {
+    if let Some(child) = payloads(tables, &st).next() {
         return resolve_stage(tables, child);
     }
     resolve_stage(tables, root)
@@ -305,7 +316,7 @@ pub fn body_element(
             if let Some(c) = stage_explicit_colors(tables, stage) {
                 return c;
             }
-            for child in st.iter().skip(1) {
+            for child in payloads(tables, &st) {
                 if let Some(c) = stage_explicit_colors(tables, child) {
                     return c;
                 }
@@ -426,6 +437,27 @@ mod tests {
             c_gunpowder(),
             "Tectonic Obliteration"
         );
+    }
+
+    #[test]
+    fn mixed_shots_keep_their_own_colours_and_ignore_idle_modifiers() {
+        let (t, _) = shipped();
+        let mut book = t.default_spellbook.clone();
+        let rune = |id| ModuleRef {
+            module: mod_id(&t, id),
+            material: None,
+        };
+        let bolt = rune("spark_bolt");
+        let bomb = rune("lobbed_bomb");
+        book.spells[0].0 = vec![bolt];
+        let plain = spell_element(&t, &book, 0);
+        book.spells[0].0 = vec![bolt, rune("cryo")];
+        assert_eq!(spell_element(&t, &book, 0), plain);
+        book.spells[0].0 = vec![bolt, bomb];
+        assert_eq!(body_element(&t, &book, 0, bolt.module, 0), plain);
+        assert_eq!(body_element(&t, &book, 0, bomb.module, 0), c_gunpowder());
+        book.spells[0].0 = vec![bolt, rune("on_impact"), bomb];
+        assert_eq!(body_element(&t, &book, 0, bolt.module, 0), c_gunpowder());
     }
 
     #[test]

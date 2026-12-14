@@ -126,6 +126,7 @@ pub struct MatchView {
     pub dirty: Vec<DirtyRect>,
     pub artificers: Vec<ArtificerView>,
     pub bodies: Vec<BodyView>,
+    body_materials: Vec<(sim::BodyId, MatId)>,
     pub turn: Option<TurnView>,
     pub books: Vec<Spellbook>,
     pub local_seat: Option<SeatId>,
@@ -161,6 +162,8 @@ impl MatchView {
     pub fn refresh_actors(&mut self, sim: &Sim) {
         self.artificers = sim.artificers();
         self.bodies = sim.bodies();
+        self.body_materials.clear();
+        self.body_materials.extend(sim.body_materials());
         self.turn = Some(sim.turn());
     }
 
@@ -257,6 +260,20 @@ impl WorldSource {
             WorldSource::Sim { sim, .. } => sim.artificers(),
             WorldSource::Match(m) => m.artificers.clone(),
             WorldSource::Synthetic { .. } => Vec::new(),
+        }
+    }
+
+    pub fn body_material(&self, id: sim::BodyId) -> Option<MatId> {
+        match self {
+            WorldSource::Sim { sim, .. } => {
+                sim.body_materials().find(|(b, _)| *b == id).map(|(_, m)| m)
+            }
+            WorldSource::Match(m) => m
+                .body_materials
+                .binary_search_by_key(&id, |&(b, _)| b)
+                .ok()
+                .map(|i| m.body_materials[i].1),
+            WorldSource::Synthetic { .. } => None,
         }
     }
 

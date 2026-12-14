@@ -597,25 +597,27 @@ impl LiveTestbox {
         }
 
         // 5. Glowing projectile trails & live bodies.
-        let elem = [
-            self.element_rgb[0],
-            self.element_rgb[1],
-            self.element_rgb[2],
-            255,
-        ];
-        for trail in self.trails.values() {
-            let len = trail.len().max(1);
-            for (idx, &(tx, ty)) in trail.iter().enumerate() {
-                let alpha = (((idx + 1) * 190) / len) as u8;
-                let c = [elem[0], elem[1], elem[2], alpha];
-                plot_blend(&mut px, tx, ty, c);
-                if idx + 4 >= len {
-                    plot_blend(&mut px, tx + 1, ty, [elem[0], elem[1], elem[2], alpha / 2]);
-                    plot_blend(&mut px, tx, ty + 1, [elem[0], elem[1], elem[2], alpha / 2]);
+        let mut bindings = sim.body_materials().peekable();
+        for b in sim.bodies() {
+            let [r, g, blue] = bindings
+                .next_if(|(id, _)| *id == b.id)
+                .and_then(|(_, m)| tables.mat(m))
+                .map_or(self.element_rgb, |m| {
+                    crate::elements::material_colors(&m.name).tip
+                });
+            let elem = [r, g, blue, 255];
+            if let Some(trail) = self.trails.get(&b.id) {
+                let len = trail.len().max(1);
+                for (idx, &(tx, ty)) in trail.iter().enumerate() {
+                    let alpha = (((idx + 1) * 190) / len) as u8;
+                    let c = [elem[0], elem[1], elem[2], alpha];
+                    plot_blend(&mut px, tx, ty, c);
+                    if idx + 4 >= len {
+                        plot_blend(&mut px, tx + 1, ty, [elem[0], elem[1], elem[2], alpha / 2]);
+                        plot_blend(&mut px, tx, ty + 1, [elem[0], elem[1], elem[2], alpha / 2]);
+                    }
                 }
             }
-        }
-        for b in sim.bodies() {
             let (bx, by) = (b.pos.x, b.pos.y);
             // Soft outer halo + bright core.
             let halo = [elem[0], elem[1], elem[2], 120];
@@ -920,6 +922,42 @@ mod tests {
             assert!(tb.rings.is_empty());
             assert_eq!(tb.dummy_flash, 0);
         }
+    }
+
+    #[test]
+    fn mixed_flasks_share_a_delivery_but_keep_distinct_materials() {
+        let cat = crate::play::real_catalog();
+        let t = &cat.tables;
+        let mut book = cat.presets[0].clone();
+        let module = |name| t.modules.iter().position(|m| m.id == name).unwrap() as u8;
+        let oil = mat_id(t, "Oil", MatId::AIR);
+        let water = mat_id(t, "Water", MatId::AIR);
+        book.spells[0] = SpellRef(vec![
+            ModuleRef {
+                module: module("twin_fork"),
+                material: None,
+            },
+            ModuleRef {
+                module: module("flask"),
+                material: Some(oil),
+            },
+            ModuleRef {
+                module: module("flask"),
+                material: Some(water),
+            },
+        ]);
+        let mut tb = LiveTestbox::default();
+        tb.reset(t, &book, 0);
+        tb.cast_now(0, 90);
+        let sim = tb.sim.as_mut().unwrap();
+        let ids = sim.bodies();
+        assert_eq!(ids.len(), 2);
+        let before = sim.state_hash();
+        assert_eq!(
+            sim.body_materials().collect::<Vec<_>>(),
+            [(ids[0].id, oil), (ids[1].id, water)]
+        );
+        assert_eq!(sim.state_hash(), before);
     }
 
     #[test]

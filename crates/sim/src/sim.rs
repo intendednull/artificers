@@ -574,6 +574,15 @@ impl Sim {
             .collect()
     }
 
+    /// Renderer-only material bindings, in the same ascending id order as bodies().
+    /// Two simultaneous flasks can use the same delivery module with different materials.
+    pub fn body_materials(&self) -> impl Iterator<Item = (BodyId, crate::MatId)> + '_ {
+        self.state
+            .bodies
+            .iter()
+            .filter_map(|b| b.node.mat.or(b.node.trail).map(|mat| (BodyId(b.id), mat)))
+    }
+
     /// Every live body in ascending id.
     pub fn bodies(&self) -> Vec<BodyView> {
         self.state
@@ -598,7 +607,7 @@ impl Sim {
 
     /// The aim preview (Fable's ruling, tech §2.3, §5.3): where `artificer`'s `wand` would fly at
     /// `aim` and `power` if cast now. Pure: no state change, no events. `out` is cleared and
-    /// reused. Frozen world (no automaton, no effects); lead copy only; trigger payloads are not
+    /// reused. Frozen world (no automaton, no effects). Includes companion paths. Trigger payloads are not
     /// followed. `max_ticks` is clamped to 600.
     ///
     /// Errors: `BadTarget` for an unknown artificer, `BadSpell`, `BadPower`, `CannotCast` (a artificer

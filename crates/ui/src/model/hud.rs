@@ -232,6 +232,10 @@ impl UiModel {
         }
         let base_cd = sim::spell_cooldown(pts, is_ult);
         let round1_locked = cd > 0 && self.hud.facts.round <= 1 && base_cd >= 3;
+        let breach = book
+            .slot(w)
+            .and_then(|(spell, _)| self.cat.spell_name(spell))
+            .and_then(crate::keywords::breach_hint);
         let summary = if round1_locked {
             if chain_parts.is_empty() {
                 "Locked Round 1 — heavy spell. Unlocks next round.".to_owned()
@@ -241,6 +245,8 @@ impl UiModel {
                     chain_parts.join(" -> ")
                 )
             }
+        } else if let Some(hint) = breach {
+            format!("{hint} {}", chain_parts.join(" + "))
         } else if chain_parts.len() == 1 {
             let single_desc = book
                 .slot(w)
@@ -262,6 +268,9 @@ impl UiModel {
         } else {
             format!("Standard · {}", crate::fmt_pts(pts))
         });
+        if breach.is_some() {
+            chips.push("Break terrain".to_owned());
+        }
         if round1_locked {
             chips.push("Locked Round 1 — heavy spell".to_owned());
         } else if cd > 0 {
