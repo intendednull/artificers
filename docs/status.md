@@ -369,6 +369,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Party-2: a link to a nonexistent party costs the current party** (Fable review, 2026-12-14). The invite-switch
+  `Leave` goes out before the new join is known to work. Send the `Leave` only after the new party's `Welcome`, or add
+  the optional "Switch party?" confirmation prompt.
 - **Pin the seed in `harness::join_e2e::scripted_llm_vs_bot_with_reconnect_by_token`** (Bot-Terrain-1 handoff,
   2026-12-14): it flaked once on an unseeded Turn-1 Easy-bot KO (3/3 on rerun). Pin `--seed` in `join_e2e.rs`.
 - **Party-1-Hardening follow-ups (Fable, 2026-12-13, PASS on `3f91aad`):** L2 the concurrent-socket table fails closed

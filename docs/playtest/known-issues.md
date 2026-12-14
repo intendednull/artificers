@@ -46,6 +46,12 @@ State as of main `5c21a63` (2026-12-12).
   Machine (96 sockets or 16 parties per IPv4 address) gets `429` before the sibling-Machine replay check, even when
   its party lives on the other Machine; the slot is released on return, nothing leaks. A revive that ends in a
   replay also costs one unit of the 15-per-minute create budget. Accepted; revisit only if real users hit the cap.
+- **Party-2 duplicate tabs (Fable review, 2026-12-14):** when two tabs share one party session and both pump slower
+  than once per 3 s (both hidden, throttled timers), neither is judged "rapid", so they swap the slot indefinitely
+  (~10 dials/min combined, under the relay's 60/min per address) until the 5-minute hidden disconnect ends it.
+  `ReplacedByAnotherTab` is a heuristic: three drops within 3 s of a welcome end the session without retry, also on a
+  very bad network. If a duplicated tab follows an invite link, its `Leave` removes the member the original tab still
+  uses, and the original tab drops out of the old party with `BadToken`. All rare; watch, no fix planned.
 
 ## §3 Accepted by design (do not report)
 
