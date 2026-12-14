@@ -48,3 +48,23 @@ Executed on a Fly Sprite (`nix develop`, `rustc 1.97.1 (8bab26f4f 2026-07-14)`):
    - Verified rendered screenshots for desktop + mobile `MM-2` long share-code modals (`1280×720`, `844×390`, `800×360`), desktop `MouseWheel` scrolled Spellcraft `All` grid, mobile touch-dragged Spellcraft `Mod` grid (`844×390`, `800×360`), and mobile `touchMove`-scrubbed Audio `Master` slider (`844×390`, `800×360`).
 5. **Compute cleanup**:
    - Tore down the Fly Sprite (`fly-dispatch compute down`) and confirmed zero hosts remaining (`hosts_up: 0`).
+
+## Post-Merge Verification (`main` `33c7a69`)
+
+Merged `main` (`33c7a69`, including `Party-2`, `TF-Sim-Polish` SIM 17, `Fix-MobilePaint`, `Fix-TooltipLP`, `Fix-ReconnectCatchup`, and `fix-perf-cache`) into `fix-mobile-touch` (`3a26d0a`). Resolved per-hunk conflicts in `crates/client/src/ui_view/{input,mod,view}.rs`, `crates/ui/src/model/hud.rs`, and `tests/ui/mobile/suite_g_phone_play.json`; updated `Modal::Party` clipboard paste fallback in `crates/ui/src/model/mod.rs` to use `paste_err`; bundled the 4 `Local`s in `pointer_and_keys` into `InputLocals` (staying under Bevy's 16-param system limit alongside `TooltipState`) and made `scrolls: Option<Res<ScrollList>>` so minimal unit-test apps pass without extra resource setup.
+
+Executed on a `debug=0` Fly Sprite (`nix develop`, `rustc 1.97.1 (8bab26f4f 2026-07-14)`, `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4 RUNEBREAK_NO_AUDIO=1`):
+
+1. **`nix develop --command scripts/ci.sh`** — `=== ci: all green`:
+   - `fmt`, `check-deps`, `license-audit`, `check-wasm-bindgen`, `clippy -D warnings` (workspace + `wasm32-unknown-unknown`).
+   - `674/674` headless nextest + doctests (`7` skipped), `46/46` `net --features wss` (`1` skipped), `3/3` `harness::join_e2e`, `133/133` native `client` nextest.
+   - `trunk build`, `p2p-proof: all green`, `INV-2` determinism identical across seeds `1, 7, 42` and all 3 SIM 17 golden replays.
+2. **Desktop browser walk (`1280×720`)** — `nix develop --command node scripts/ui-walk.mjs`:
+   - All 10 suites + real checks passed: Suites `A`, `B`, `C`, `D`, `E`, `F`, `H` (Party-2), `K` (Anvil), `Suite D (real)`, `Suite F (real)`, `Music-1`, `Keys-1`, `MM-2 Long Map Share Code Modal`, `Desktop MouseWheel ScrollView`, and `Live Continuous Drag-Paint Before Release`.
+   - `UI-2`: `522/522` visible (`100%`), `355/387` activated (`91%`), `44` exempt; `UI-8`: `0` layout findings; `UI-10`: `0` console errors.
+3. **Mobile browser walk (`--mobile --size 844x390` and `--mobile --size 800x360`)**:
+   - Both viewports passed `Suite G` (516 steps, incl. CompactTouch Party-2 section 7), `Music-1`, and `Mobile DOM & Multi-Touch Real Checks` (incl. `MF-P0-1`, `MF-P1-1`, `MF-P1-2`, `MF-P2-2`, and `MM-2`).
+   - `UI-2` on both `844×390` and `800×360`: `298/298` visible (`100%`), `190/190` activated (`100%`), `34` exempt; `UI-8`: `0` layout findings; `UI-10`: `0` console errors.
+4. **Local hygiene & compute cleanup**:
+   - `scripts/license-audit.sh --check`: `ALL CHECKS PASSED`.
+   - Tore down Fly Sprite `mobile-touch-gate` (`fly-dispatch compute down`) and verified `hosts_up: 0`.
