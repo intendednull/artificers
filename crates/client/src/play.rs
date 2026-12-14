@@ -3968,9 +3968,17 @@ mod tests {
         // the active seat must NEVER stamp those cooldowns or `USED` onto the non-active local
         // seat's HUD dock, while the local seat's own cooldowns must remain visible during the
         // opponent's turn.
+        let mut seed_counter: u64 = 42;
+        let det_entropy: Box<dyn FnMut() -> [u8; 16]> = Box::new(move || {
+            seed_counter = seed_counter.wrapping_add(1);
+            let mut out = [0u8; 16];
+            out[..8].copy_from_slice(&seed_counter.to_le_bytes());
+            out[8..].copy_from_slice(&seed_counter.rotate_left(17).to_le_bytes());
+            out
+        });
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode("QM2CDS".into()), RoomKind::Relay),
-            entropy(),
+            det_entropy,
         );
         let mut seat0 = connect_relay_peer(&mut room_host, "QM2CDS", "Morgana");
         let mut seat1 = connect_relay_peer(&mut room_host, "QM2CDS", "Hecate");
@@ -3991,12 +3999,14 @@ mod tests {
 
         let mut h0 = HumanFrame::default();
         let mut h1 = HumanFrame::default();
-        let step_both = |host: &mut RoomHost<Loopback>,
-                         a: &mut Net,
-                         b: &mut Net,
-                         ha: &mut HumanFrame,
-                         hb: &mut HumanFrame| {
-            host.pump(wall_ms());
+        let mut sim_now_ms = wall_ms();
+        let mut step_both = |host: &mut RoomHost<Loopback>,
+                             a: &mut Net,
+                             b: &mut Net,
+                             ha: &mut HumanFrame,
+                             hb: &mut HumanFrame| {
+            sim_now_ms += 16;
+            host.pump(sim_now_ms);
             a.step(16, ha);
             b.step(16, hb);
         };
