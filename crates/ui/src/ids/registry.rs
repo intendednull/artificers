@@ -137,6 +137,7 @@ pub const ERR_CANVAS_IMPORT_FAILED: FixedId = FixedId("err.canvas.import_failed"
 pub const BTN_CANVAS_EXIT: FixedId = FixedId("btn.canvas.exit");
 pub const CANVAS_CANVAS_LEVEL: FixedId = FixedId("canvas.canvas.level");
 pub const CANVAS_WARDROBE_GRID: FixedId = FixedId("canvas.wardrobe.grid");
+pub const CANVAS_WARDROBE_PREVIEW: FixedId = FixedId("canvas.wardrobe.preview");
 pub const INPUT_WARDROBE_HEX: FixedId = FixedId("input.wardrobe.hex");
 pub const INPUT_WARDROBE_EPITAPH: FixedId = FixedId("input.wardrobe.epitaph");
 pub const TOGGLE_WARDROBE_PREVIEW_BG: FixedId = FixedId("toggle.wardrobe.preview_bg");
@@ -577,6 +578,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_CANVAS_EXIT,
     CANVAS_CANVAS_LEVEL,
     CANVAS_WARDROBE_GRID,
+    CANVAS_WARDROBE_PREVIEW,
     INPUT_WARDROBE_HEX,
     INPUT_WARDROBE_EPITAPH,
     TOGGLE_WARDROBE_PREVIEW_BG,
@@ -738,7 +740,9 @@ pub fn scope(id: &str) -> crate::Scope {
         return crate::Scope::CompactTouch;
     }
     if (id.contains(".canvas.") && id != "btn.canvas.exit")
-        || (id.contains(".wardrobe.") && id != "btn.wardrobe.save_back")
+        || (id.contains(".wardrobe.")
+            && id != "btn.wardrobe.save_back"
+            && id != "canvas.wardrobe.preview")
         || id.starts_with("btn.controls.")
         || id == "err.controls.conflict"
         || id == "btn.craft.paint_item"

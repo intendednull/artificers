@@ -68,6 +68,10 @@
     {"expect": {"node": "panel.mobile.editor_gate", "label_contains": "Pixel Wardrobe", "value_contains": "desktop or tablet"}},
     {"expect": {"node": "btn.wardrobe.save_back", "enabled": true}},
     {"expect": {"absent": ["canvas.wardrobe.grid", "palette.wardrobe.color.0"]}},
+    {"note": "The gate still shows the assembled Artificer; a tap turns it around."},
+    {"expect": {"node": "canvas.wardrobe.preview", "label_contains": "Your Artificer", "value": "facing right"}},
+    {"do": "canvas", "id": "canvas.wardrobe.preview", "op": "click_at", "x": 10, "y": 10},
+    {"expect": {"node": "canvas.wardrobe.preview", "value": "facing left"}},
     {"do": "click", "id": "btn.wardrobe.save_back"},
     {"expect": {"screen": "screen.title", "no_leaks": true}},
 

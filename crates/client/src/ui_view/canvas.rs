@@ -18,6 +18,8 @@ pub struct CanvasImages {
     /// Fingerprints of what each image shows.
     level_key: Option<(usize, u64, usize)>,
     skin_key: Option<(usize, Vec<u8>, [u8; 4], bool)>,
+    /// The assembled-Artificer preview frames (`canvas.wardrobe.preview`).
+    preview: super::wardrobe_preview::PreviewImages,
 }
 
 impl CanvasImages {
@@ -25,9 +27,15 @@ impl CanvasImages {
         match id.as_str() {
             "canvas.canvas.level" => self.level.clone(),
             "canvas.wardrobe.grid" => self.skin.clone(),
+            "canvas.wardrobe.preview" => self.preview.frame(0),
             "canvas.craft.testbox" => self.testbox.clone(),
             _ => None,
         }
+    }
+
+    /// Frame `i` of the assembled-Artificer preview loop.
+    pub fn preview_frame(&self, i: usize) -> Option<Handle<Image>> {
+        self.preview.frame(i)
     }
 
     /// Redraws images whose documents changed. Returns `true` when a handle was created (the
@@ -144,6 +152,7 @@ impl CanvasImages {
                 created |= put(&mut self.skin, images, u32::from(w), u32::from(h), px);
             }
         }
+        created |= self.preview.update(model, snap, theme, images);
         if has("canvas.craft.testbox") && self.testbox.is_none() {
             created |= put(&mut self.testbox, images, 160, 120, testbox_cavern(theme));
         }
@@ -177,7 +186,7 @@ fn testbox_cavern(theme: &Theme) -> Vec<u8> {
     px
 }
 
-fn put(
+pub(super) fn put(
     slot: &mut Option<Handle<Image>>,
     images: &mut Assets<Image>,
     w: u32,
