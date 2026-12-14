@@ -369,6 +369,13 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Skins follow-ups (Fable review of astra-skins, 2026-12-14; no BLOCK):** F1 a hostile peer can still put up to
+  32 chars of epitaph text in its own skin blob (kept in memory and in replay files; nothing displays it): clear the
+  epitaph in `decode_skin`. F2 the disclosure says room members see the artwork, but skins are also embedded in every
+  participant's replay (`MatchStart.seats[].skin`): reword or strip skins from exported replays. F3 the disclosure is
+  a hover tooltip (invisible on touch) and the first join sends art saved earlier. F4 no "hide other players'
+  artwork" setting (product decision). F5 (pre-existing) rooms do not cap skin blobs at 1024 B (up to 1 MiB forwarded,
+  rejected at decode; bounded by the 8 MiB room budget).
 - **Load-sensitive bot timing test** (Wardrobe preview gate, 2026-12-14):
   `agent::bot::tests::tactical_seven_slot_plan_time_stays_within_four_slot_baseline` compares wall-clock plan times
   (limit 1.20x) and failed at 1.214x with load ~11-13; alone it measures ~1.06x. Make it load-independent (count
