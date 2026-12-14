@@ -123,6 +123,16 @@ impl QuadBatch {
     /// Uploads this frame's quads. An empty layer that was already empty touches nothing, so an
     /// idle layer costs no upload at all.
     pub fn commit(&mut self, meshes: &mut Assets<Mesh>) {
+        self.commit_with_minimum(meshes, MIN_BUCKET);
+    }
+
+    /// Small layers such as projectile halos usually contain just one
+    /// or two quads. Keep the particle layers' larger bucket unchanged.
+    pub fn commit_small(&mut self, meshes: &mut Assets<Mesh>) {
+        self.commit_with_minimum(meshes, 4);
+    }
+
+    fn commit_with_minimum(&mut self, meshes: &mut Assets<Mesh>, minimum: usize) {
         if self.idx.is_empty() {
             if self.mesh_empty {
                 return;
@@ -134,7 +144,7 @@ impl QuadBatch {
             // keeps the same size for most frames and Bevy's mesh allocator can rewrite it in
             // place instead of reallocating (a new GL buffer) whenever the particle count moves.
             let quads = self.pos.len() / 4;
-            for _ in quads..quads.next_power_of_two().max(MIN_BUCKET) {
+            for _ in quads..quads.next_power_of_two().max(minimum) {
                 self.push_placeholder();
             }
             self.mesh_empty = false;
