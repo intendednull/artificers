@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Practice art** — The old focus tip pointed down during an upward cast and a canister looked like a bolt. Recheck the visible tip on a high arc, or compare two orders of the fuse under Reduced Flash. Changing outfits should never change the dummy’s health or cause another cast.
 - **Practice aim** — a screen-space sign error sent upward taps down. Check a tap near the roof, another below the caster and the default lob. Both orders of Light the fuse should leave lava. Use one while viewing a preset, then undo and confirm the previous custom draft survives.
 - **Fork discoverability** — four fan cards were mixed into the modifier list and two required scrolling. Check the Fork tab after scrolling to the bottom of All, then scroll Mod and verify the recipe is unchanged.
 - **Guest library** — Check an Anvil drawing and an unnamed custom spellbook across a real reload. Reopen the same book from two tabs. Each edit must remain available even when the active slots are full. A denied or malformed read must never lead to an empty overwrite. Keep the Settings warning and backup buttons readable at 800 × 360. A double tap on Replace must miss the final confirmation. The profile browser check measures both hitboxes and checks the settings path. The pixel font lacked the arrow between Settings and Profile. Keep the slash legible.
