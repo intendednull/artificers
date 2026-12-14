@@ -1133,6 +1133,20 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && (mobile || files.some
       await mkdir(shotDir, { recursive: true });
       await writeFile(join(shotDir, `spellcraft-library-scrolled-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
+    // All four fork runes should be visible without scrolling, including
+    // after reaching the end of All. The role tab excludes ordinary mods.
+    await runStep({do:'click',id:'filter.craft.category.fork'});
+    const forkPane=await ui('snapshot');
+    const forkIds=Object.keys(forkPane.nodes).filter(id=>id.startsWith('card.craft.rune.')).sort();
+    const expected=['cluster_nova','starburst_ring','triple_cast','twin_fork'].map(id=>'card.craft.rune.'+id);
+    if (forkIds.join()!==expected.join() || forkIds.some(id=>!forkPane.nodes[id].bounds)) {
+      throw Error('Fork tab did not show exactly four visible fans: '+forkIds.join());
+    }
+    const twin=forkPane.nodes['card.craft.rune.twin_fork'];
+    if (twin.value !== '2 rays · 44 deg' || !forkIds.every(id=>forkPane.nodes[id].bounds.y>=twin.bounds.y)) {
+      throw Error('Missing fork spread or first row for Twin Fork');
+    }
+    checkLayout(forkPane);
     // The mobile real-input checks below already exercise Mod scrolling.
     if (!mobile) {
       // Switching to Mod tab resets scroll to top and also scrolls cleanly via MouseWheel.
@@ -1148,7 +1162,7 @@ if (opt.runes || (!relay && !opt.replay && !opt.profile && (mobile || files.some
         await synced();
       }
       const afterMod = await ui('snapshot');
-      for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
+      for (const rid of ['card.craft.rune.shed_echo', 'card.craft.rune.vortex_core']) {
         const b = afterMod.nodes[rid]?.bounds;
         if (!b || !afterMod.nodes[rid].enabled || b.y < 0 || b.y + b.h > H) {
           throw new Error(`desktop MouseWheel did not reveal ${rid} in Mod tab: ${JSON.stringify(b)}`);
@@ -1720,9 +1734,9 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile) {
       return [slot.label, slot.value];
     }));
     const railBefore = rail(craftBefore);
-    const hiddenBefore = !craftBefore.nodes['card.craft.rune.triple_cast']?.bounds || !craftBefore.nodes['card.craft.rune.twin_fork']?.bounds;
+    const hiddenBefore = !craftBefore.nodes['card.craft.rune.shed_echo']?.bounds || !craftBefore.nodes['card.craft.rune.vortex_core']?.bounds;
     if (!hiddenBefore) {
-      throw new Error(`expected triple_cast or twin_fork clipped before scrolling Mod grid on ${W}x${H}`);
+      throw new Error(`expected shed_echo or vortex_core clipped before scrolling Mod grid on ${W}x${H}`);
     }
     const visibleRune = Object.entries(craftBefore.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
     if (!visibleRune) throw new Error('no visible rune card in Spellcraft Mod grid');
@@ -1741,7 +1755,7 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile) {
     if (railAfter !== railBefore) {
       throw new Error(`MF-P0-1 scroll drag changed the rune rail (${railBefore} -> ${railAfter})`);
     }
-    for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
+    for (const rid of ['card.craft.rune.shed_echo', 'card.craft.rune.vortex_core']) {
       const b = craftAfter.nodes[rid]?.bounds;
       if (!b || b.y < 0 || b.y + b.h > H) {
         throw new Error(`MF-P0-1 ${rid} stayed hidden/clipped after touch scroll on ${W}x${H}: ${JSON.stringify(b)}`);

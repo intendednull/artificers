@@ -103,6 +103,14 @@ pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget"
 pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
 pub const READOUT_CRAFT_SPELL_STATS: FixedId = FixedId("readout.craft.spell_stats");
 pub const ERR_CRAFT_MISSING_DELIVERY: FixedId = FixedId("err.craft.missing_delivery");
+pub const BTN_CRAFT_COMBOS: FixedId = FixedId("btn.craft.combos");
+pub const BTN_COMBO_A: FixedId = FixedId("btn.combo.a");
+pub const BTN_COMBO_B: FixedId = FixedId("btn.combo.b");
+pub const BTN_COMBO_NEXT: FixedId = FixedId("btn.combo.next");
+pub const BTN_COMBO_PREV: FixedId = FixedId("btn.combo.prev");
+pub const BTN_COMBO_USE: FixedId = FixedId("btn.combo.use");
+pub const BTN_COMBO_BACK: FixedId = FixedId("btn.combo.back");
+pub const READOUT_COMBO_RULE: FixedId = FixedId("readout.combo.rule");
 pub const BTN_CRAFT_CLEAR_SPELL: FixedId = FixedId("btn.craft.clear_spell");
 pub const BTN_CRAFT_PAINT_ITEM: FixedId = FixedId("btn.craft.paint_item");
 pub const CANVAS_CRAFT_TESTBOX: FixedId = FixedId("canvas.craft.testbox");
@@ -394,7 +402,7 @@ pub const SLOT_CRAFT_RUNE: FamilyId = FamilyId {
 pub const FILTER_CRAFT_CATEGORY: FamilyId = FamilyId {
     prefix: "filter.craft.category",
     suffix: "",
-    family: Family::Named(&["all", "delivery", "trigger", "modifier", "ultimate"]),
+    family: Family::Named(&["all", "delivery", "trigger", "modifier", "ultimate", "fork"]),
 };
 /// Rune library card; suffix = module id from content.
 pub const CARD_CRAFT_RUNE: FamilyId = FamilyId {
@@ -634,6 +642,14 @@ pub const FIXED: &[FixedId] = &[
     METER_CRAFT_BOOK_BUDGET,
     READOUT_CRAFT_SPELL_STATS,
     ERR_CRAFT_MISSING_DELIVERY,
+    BTN_CRAFT_COMBOS,
+    BTN_COMBO_A,
+    BTN_COMBO_B,
+    BTN_COMBO_NEXT,
+    BTN_COMBO_PREV,
+    BTN_COMBO_USE,
+    BTN_COMBO_BACK,
+    READOUT_COMBO_RULE,
     BTN_CRAFT_CLEAR_SPELL,
     BTN_CRAFT_PAINT_ITEM,
     CANVAS_CRAFT_TESTBOX,

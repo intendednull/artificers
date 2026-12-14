@@ -688,8 +688,8 @@ impl UiModel {
                 );
                 // Show the inline banner card (member presence badges + monospace code + Copy Invite)
                 // on Title (Desktop & CompactTouch) and on Lobby / Creative screens (Desktop).
-                let show_inline_banner =
-                    self.screen == Screen::Title || self.layout == LayoutMode::Desktop;
+                let show_inline_banner = self.screen == Screen::Title
+                    || (self.layout == LayoutMode::Desktop && self.combo().is_none());
                 if show_inline_banner {
                     v.put(
                         ids::LIST_PARTY_MEMBERS,

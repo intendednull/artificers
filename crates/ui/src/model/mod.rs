@@ -36,7 +36,7 @@ pub use anvil::{
     AnvilState, AnvilTool, ItemArt, ItemArtCodeError, decode_item_art_code, encode_item_art_code,
 };
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
-pub use forge::ForgeState;
+pub use forge::{Combo, ForgeState, Ingredient};
 pub use hud::HudState;
 pub use lobby::RoomState;
 pub use party::{FollowPrompt, PartyUiState};
@@ -1090,6 +1090,7 @@ impl UiModel {
                     None => match self.screen {
                         Screen::Title => return None,
                         Screen::LobbyRoom => ids::BTN_LOBBY_LEAVE,
+                        Screen::Spellcraft if self.combo().is_some() => ids::BTN_COMBO_BACK,
                         Screen::Spellcraft => ids::BTN_CRAFT_SAVE_BACK,
                         Screen::WorldCanvas => ids::BTN_CANVAS_EXIT,
                         Screen::PixelWardrobe => ids::BTN_WARDROBE_SAVE_BACK,
@@ -1132,6 +1133,7 @@ impl UiModel {
             }
             .map(FixedId::id),
             Screen::LobbyRoom => (key == "KeyR").then(|| ids::BTN_LOBBY_TOGGLE_READY.id()),
+            Screen::Spellcraft if self.combo().is_some() => None,
             Screen::Spellcraft => self.forge_key(key),
             Screen::WorldCanvas => self.canvas_key(key),
             Screen::PixelWardrobe => None,
@@ -1141,7 +1143,7 @@ impl UiModel {
     }
 
     fn drag(&mut self, from: &QaId, to: &QaId) -> Vec<UiEffect> {
-        if self.screen == Screen::Spellcraft && self.modals.is_empty() {
+        if self.screen == Screen::Spellcraft && self.modals.is_empty() && self.combo().is_none() {
             self.forge_drag(from, to)
         } else {
             Vec::new()
@@ -1643,6 +1645,7 @@ impl UiModel {
                 match self.screen {
                     Screen::Title => self.view_title(&mut v),
                     Screen::LobbyRoom => self.view_lobby(&mut v),
+                    Screen::Spellcraft if self.combo().is_some() => self.view_combos(&mut v),
                     Screen::Spellcraft => {
                         self.view_forge(&mut v);
                         self.view_anvil_entry(&mut v);

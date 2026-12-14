@@ -1021,7 +1021,11 @@ impl SimService for ScriptedSim {
                 );
                 format!("shots {} · state {h:08x}", self.testbox_shots)
             }
-            TestboxOp::Reset => {
+            TestboxOp::Retry => {
+                self.testbox_shots = 1;
+                "shots 1 · fresh ground".to_owned()
+            }
+            TestboxOp::Reset | TestboxOp::Adopt => {
                 self.testbox_shots = 0;
                 "reset".into()
             }

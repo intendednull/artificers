@@ -184,6 +184,12 @@ impl Catalog {
                 true,
             ),
         ]);
+        // Match the shipped role. A modifier is a fork when it creates
+        // multiple rays, regardless of which book or filter is selected.
+        t.modules[6].mods = vec![
+            sim::tables::StatMod::Copies(3),
+            sim::tables::StatMod::Spread(3277),
+        ];
         let util = |id: &str, kind, cooldown_turns| UtilityProps {
             id: id.into(),
             kind,
