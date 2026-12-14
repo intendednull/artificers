@@ -1,0 +1,311 @@
+//! Shipped starter roles under free-order rune interpretation. See the 2026-12-14
+//! starter review for the aim choices. Slot numbers below are one-based (6/7 = U1/U2).
+use std::sync::Arc;
+
+use sim::{
+    ARTIFICER_W, Act, ArtificerId, DamageCause, MatId, MatchInit, MatchMode, Phase, SandboxOp,
+    ShotPreview, Sim, SimEvent, Spellbook, Stroke, Tables, TickInput, WindPreset, rune_targets,
+    spell_cooldown, validate_spellbook,
+};
+
+const W: usize = 512;
+const FLOOR: usize = 220;
+const WALL: std::ops::Range<usize> = 160..172;
+
+fn starters() -> (Arc<Tables>, Vec<Spellbook>) {
+    let set = content::load(&content::builtin::files()).unwrap();
+    let t = Arc::new(content::compile(&set).unwrap());
+    let books = content::spellbooks(&set, &t).unwrap();
+    for name in ["Ignis", "Volta", "Vial", "Geoclast"] {
+        assert!(books.iter().any(|b| b.name == name), "missing {name}");
+    }
+    (t, books)
+}
+
+fn material(t: &Tables, name: &str) -> MatId {
+    MatId(t.materials.iter().position(|m| m.name == name).expect(name) as u8)
+}
+
+enum Lane {
+    Target,
+    Wall,
+    TwoWalls,
+    Shelf,
+}
+
+fn arena(t: &Arc<Tables>, book: &Spellbook, lane: Lane) -> Sim {
+    let mut init = MatchInit::duel(42, t);
+    init.config.mode = MatchMode::Sandbox;
+    init.config.hp = 10_000;
+    init.config.wind = WindPreset::Calm;
+    init.seats.truncate(1);
+    init.seats[0].spellbook = book.clone();
+    let level = &mut init.level;
+    level.spawns = vec![(100, 219)];
+    level.cells[W * FLOOR..].fill(material(t, "Bedrock"));
+    let stone = material(t, "Stone");
+    match lane {
+        Lane::Target => (),
+        Lane::Wall | Lane::TwoWalls => {
+            for row in level.cells.chunks_mut(W).take(FLOOR).skip(140) {
+                row[WALL].fill(stone);
+                if matches!(lane, Lane::TwoWalls) {
+                    row[330..342].fill(stone);
+                }
+            }
+        }
+        Lane::Shelf => {
+            for (y, row) in level.cells.chunks_mut(W).enumerate().take(280).skip(FLOOR) {
+                row[135..270].fill(if y < 240 { stone } else { MatId::AIR });
+            }
+        }
+    }
+    let mut sim = Sim::new(t.clone(), &init).unwrap();
+    if matches!(lane, Lane::Target) {
+        step(
+            &mut sim,
+            TickInput {
+                act: Some(Act::Sandbox(SandboxOp::SpawnDummy { x: 180, y: 219 })),
+                ..TickInput::default()
+            },
+        );
+    }
+    for _ in 0..10 {
+        step(&mut sim, TickInput::default());
+    }
+    sim
+}
+
+fn step(sim: &mut Sim, input: TickInput) -> Vec<SimEvent> {
+    let mut events = Vec::new();
+    sim.tick(input, &mut events);
+    for event in &events {
+        assert!(
+            !matches!(event, SimEvent::InputRejected { .. }),
+            "{event:?}"
+        );
+    }
+    events
+}
+
+// A frozen-world preview describes the opening flight. Later copies can
+// hit fresh terrain and trigger payloads aren't part of the lead path.
+fn shoot(sim: &mut Sim, number: u8, degrees: u16) -> Vec<(u16, DamageCause)> {
+    let slot = number - 1;
+    let aim = degrees * 182;
+    let mut preview = ShotPreview::default();
+    sim.preview_shot(ArtificerId(0), slot, aim, 100, 120, &mut preview)
+        .unwrap();
+    assert!(!preview.path.is_empty(), "slot {number}");
+    let mut damage = Vec::new();
+    for tick in 1..=120 {
+        let events = step(
+            sim,
+            TickInput {
+                aim,
+                act: (tick == 1).then_some(Act::Cast { slot, power: 100 }),
+                ..TickInput::default()
+            },
+        );
+        if tick == 1 {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, SimEvent::Cast { slot: s, .. } if *s == slot))
+            );
+            if !preview.instant {
+                assert!(
+                    sim.bodies().iter().any(|b| b.pos == preview.path[0]),
+                    "slot {number} launch disagrees with preview"
+                );
+            }
+        }
+        for event in events {
+            if let SimEvent::Damage {
+                artificer: ArtificerId(1),
+                cause,
+                ..
+            } = event
+            {
+                damage.push((tick, cause));
+            }
+        }
+    }
+    sim.check_actors().unwrap();
+    sim.check_cells().unwrap();
+    damage
+}
+
+#[test]
+fn every_starter_has_an_opening_attack_and_repeatable_options() {
+    let (t, books) = starters();
+    for book in books {
+        let costs = validate_spellbook(&t, &book).unwrap();
+        let cds = costs[..5]
+            .iter()
+            .map(|c| spell_cooldown(c.pts, false))
+            .collect::<Vec<_>>();
+        assert_eq!(cds[0], 0);
+        assert!(cds.iter().filter(|&&cd| cd == 0).count() >= 2);
+        let mut duel = MatchInit::duel(42, &t);
+        duel.seats[0].spellbook = book.clone();
+        let sim = Sim::new(t.clone(), &duel).unwrap();
+        // S4 is the breach in every book. S1–S4 include the attacks checked below.
+        assert_eq!(
+            &sim.artificers()[0].cooldowns[..4],
+            &[0; 4],
+            "{}",
+            book.name
+        );
+    }
+}
+
+#[test]
+fn all_slots_preview_and_deliver_their_roles() {
+    let (t, books) = starters();
+    for book in books {
+        for number in 1..=7 {
+            let (spell, _) = book.slot(number - 1).unwrap();
+            let targets = rune_targets(&t, &spell.0);
+            let label = format!("{} {number}", book.name);
+            assert!(
+                targets[..spell.0.len()].iter().all(Option::is_some),
+                "{label} dormant rune"
+            );
+            let mut sim = arena(&t, &book, Lane::Target);
+            let role = (book.name.as_str(), number);
+            let angle = if role == ("Geoclast", 3) { 10 } else { 0 };
+            let damage = shoot(&mut sim, number, angle);
+            let dealt = |cause| damage.iter().any(|&(_, c)| c == cause);
+            let made = |name| {
+                let mat = material(&t, name);
+                sim.cells()[..W * FLOOR]
+                    .iter()
+                    .filter(|c| c.mat == mat)
+                    .count()
+            };
+            use DamageCause::{Blast, Contact, Hit};
+            let effective = match role {
+                ("Ignis", 1) | ("Volta", 3) => dealt(Hit),
+                ("Ignis", 2) | ("Geoclast", 1 | 2) => made("Stone") >= 500,
+                ("Ignis", 3) => made("Brimstone") >= 300 && dealt(Blast),
+                ("Ignis", 4) | ("Geoclast", 5 | 7) | ("Volta", 7) => damage.contains(&(1, Hit)),
+                ("Ignis", 5) => dealt(Blast) && made("Oil") > 0,
+                ("Ignis", 6) => dealt(Blast) && made("Lava") > 0,
+                ("Ignis", 7) => made("Gunpowder") >= 500,
+                ("Volta", 1) => made("Crystal") >= 500,
+                ("Volta", 2) => made("Ice") >= 500,
+                ("Volta", 4) => dealt(Hit) && dealt(Blast),
+                ("Volta", 5 | 6) => {
+                    made("Water") > 0
+                        && dealt(Contact {
+                            mat: material(&t, "Electricity"),
+                        })
+                }
+                ("Vial", 1) => made("BouncyShroom") >= 500,
+                ("Vial", 2) => {
+                    dealt(Hit)
+                        && dealt(Contact {
+                            mat: material(&t, "Acid"),
+                        })
+                }
+                ("Vial", 3) => made("BouncyShroom") >= 300 && dealt(Blast),
+                ("Vial", 4) => made("Acid") > 0,
+                ("Vial", 5) => made("ArcaneFlux") > 0 && dealt(Hit),
+                ("Vial", 6) => made("Acid") > 0 && made("ToxicGas") > 0,
+                ("Vial", 7) => dealt(Blast) && made("Acid") > 0,
+                ("Geoclast", 3) => made("Sand") >= 500 && dealt(Blast),
+                ("Geoclast", 4) => dealt(Blast),
+                ("Geoclast", 6) => made("Metal") >= 500,
+                _ => panic!("unreviewed {label}"),
+            };
+            assert!(
+                effective,
+                "{label} missed its role, target damage {damage:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fourth_standard_opens_a_contiguous_gap_through_stone() {
+    let (t, books) = starters();
+    for book in books {
+        let shelf = book.name == "Volta";
+        let mut sim = arena(&t, &book, if shelf { Lane::Shelf } else { Lane::Wall });
+        shoot(&mut sim, 4, if book.name == "Vial" { 15 } else { 0 });
+        // Count only clear lines spanning the obstacle after the rubble has fallen.
+        let open = |x: usize, y: usize| {
+            let mat = sim.cells()[y * W + x].mat;
+            !matches!(
+                t.materials[usize::from(mat.0)].phase,
+                Phase::Solid | Phase::Powder
+            )
+        };
+        let clear: Vec<bool> = if shelf {
+            (135..270)
+                .map(|x| (FLOOR..240).all(|y| open(x, y)))
+                .collect()
+        } else {
+            (140..FLOOR)
+                .map(|y| WALL.clone().all(|x| open(x, y)))
+                .collect()
+        };
+        // A firing slit or shaft at least one character wide. Some cuts
+        // are too short to walk through, especially after ash settles.
+        let gap = clear
+            .split(|line| !line)
+            .map(<[bool]>::len)
+            .max()
+            .unwrap_or(0);
+        println!("{} S4, largest clear span {gap} px", book.name);
+        assert!(
+            gap >= usize::from(ARTIFICER_W),
+            "{} S4 left a {gap} px gap",
+            book.name
+        );
+    }
+}
+
+#[test]
+fn geoclast_freehand_opener_builds_where_planned() {
+    let (t, books) = starters();
+    let book = books.iter().find(|b| b.name == "Geoclast").unwrap();
+    let mut sim = arena(&t, book, Lane::Target);
+    let stroke = Stroke::from_slice(&[(140, 219), (140, 160), (155, 160)]).unwrap();
+    let plan = sim.plan_stroke(ArtificerId(0), 0, &stroke).unwrap();
+    assert!(!plan.truncated && plan.pixels.len() >= 70);
+    step(
+        &mut sim,
+        TickInput {
+            act: Some(Act::CastStroke { slot: 0, stroke }),
+            ..TickInput::default()
+        },
+    );
+    for _ in 0..30 {
+        step(&mut sim, TickInput::default());
+    }
+    let stone = material(&t, "Stone");
+    for (x, y) in plan.pixels {
+        assert_eq!(
+            sim.cells()[usize::from(y) * W + usize::from(x)].mat,
+            stone,
+            "hole at {x},{y}"
+        );
+    }
+}
+
+#[test]
+fn forge_lance_bores_the_near_wall_and_hardens_the_far_one() {
+    let (t, books) = starters();
+    let book = books.iter().find(|b| b.name == "Geoclast").unwrap();
+    let mut sim = arena(&t, book, Lane::TwoWalls);
+    shoot(&mut sim, 5, 0);
+    let row = &sim.cells()[213 * W..214 * W];
+    assert!(
+        row[WALL]
+            .iter()
+            .all(|c| c.mat != material(&t, "Stone") && c.mat != material(&t, "Metal"))
+    );
+    assert_eq!(row[330].mat, material(&t, "Metal"));
+}
