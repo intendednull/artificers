@@ -19,9 +19,10 @@ use super::theme::Theme;
 #[derive(Component)]
 pub struct UiRoot;
 
-/// Marker on `Overflow::scroll_y()` containers so `measure()` clips scrolled-out descendants.
-#[derive(Component)]
-pub struct ScrollClip;
+/// Marker on `Overflow::scroll_y()` containers so `measure()` clips scrolled-out descendants
+/// and exposes their rects for touch-drag & mouse-wheel scrolling.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ScrollClip(pub &'static str);
 
 /// The widget entity of a snapshot node (its rect is the node's `bounds`).
 #[derive(Component, Clone, Debug)]
@@ -114,6 +115,8 @@ pub struct BuildCtx<'a> {
     pub safe_area: SafeAreaInsets,
     /// Last tapped/inspected Spellforge module card for the CompactTouch tap-to-inspect bar.
     pub inspected_module: Option<&'a QaId>,
+    /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key.
+    pub scroll_offsets: &'a BTreeMap<&'static str, f32>,
     /// Live party state mirrored from `UiModel` for the Party Banner & Party Panel (`Party-2`).
     pub party: super::party::PartyViewData<'a>,
     /// True while `modal.post_match` is open (freezes/hides HUD turn countdown).
@@ -153,6 +156,13 @@ pub(crate) fn display_sudden_death(raw: &str) -> String {
 impl BuildCtx<'_> {
     pub(super) fn compact(&self) -> bool {
         self.layout == LayoutMode::CompactTouch
+    }
+
+    fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
+        ScrollPosition(Vec2::new(
+            0.0,
+            self.scroll_offsets.get(key).copied().unwrap_or(0.0),
+        ))
     }
 
     /// Usable inner viewport dimensions (CSS px minus safe-area insets in `CompactTouch`).
@@ -448,16 +458,23 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         "hud.banner.turn" | "hud.toast.callout" => display_case(&v),
         // The snapshot keeps the whole claim token for walkers; the screen shows `a1b2…9f0e`.
         s if s.starts_with("readout.lobby.llm_token.") => mask_token(&v),
-        // Bound long share codes visually so `modal.share_code` never overflows off-screen;
-        // snapshot and clipboard still carry the full code.
-        "readout.share.code" if v.chars().count() > 240 => {
-            let chars: Vec<char> = v.chars().collect();
-            let head: String = chars[..144].iter().collect();
-            let tail: String = chars[chars.len() - 32..].iter().collect();
-            format!("{head}…{tail} ({} chars)", chars.len())
-        }
+        // The snapshot and `btn.share.copy` keep the full intact share code; the modal shows a
+        // bounded preview so 8,000+ char `bsl1.` map codes never push Copy/Close off-screen (MM-2).
+        "readout.share.code" => preview_share_code(&v, 220),
         _ => v,
     }
+}
+
+/// Visual preview for `readout.share.code`: preserves short codes verbatim and truncates long
+/// codes to `max_chars` + `… (<N> chars)`. The snapshot and clipboard copy always hold the full
+/// intact code.
+pub fn preview_share_code(v: &str, max_chars: usize) -> String {
+    let total = v.chars().count();
+    if total <= max_chars {
+        return v.to_owned();
+    }
+    let head: String = v.chars().take(max_chars).collect();
+    format!("{head}… ({total} chars)")
 }
 
 /// `first4…last4` of a long token (the copy button copies all of it).
@@ -804,7 +821,17 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 e.insert(ZIndex(45));
             }
             if scrollable {
-                e.insert(ScrollClip);
+                let scroll_key = match (screen_str, r.name) {
+                    ("screen.spellcraft", "library") => "forge.library",
+                    ("screen.spellcraft", "left") => "forge.left",
+                    ("screen.lobby_room", "players") => "lobby.players",
+                    ("screen.lobby_room", "settings") => "lobby.settings",
+                    _ => r.name,
+                };
+                e.insert((ScrollClip(scroll_key), ctx.scroll_pos(scroll_key)));
+                if let Some(layer) = lay {
+                    e.insert(layer);
+                }
             }
             // HUD chrome containers in `screen.match_hud` swallow stray taps (e.g. the gap between
             // `Pass` and `Swift`, or around the spell dock) so touches never leak to `canvas.hud.world`.
@@ -2746,7 +2773,7 @@ fn spawn_forge_right_compact(
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("card.craft.rune."))
         .collect();
-    rg.spawn((
+    let mut grid_e = rg.spawn((
         Node {
             width: Val::Percent(100.0),
             flex_grow: 1.0,
@@ -2760,9 +2787,13 @@ fn spawn_forge_right_compact(
             overflow: Overflow::scroll_y(),
             ..default()
         },
-        ScrollClip,
-    ))
-    .with_children(|grid| {
+        ScrollClip("forge.library"),
+        ctx.scroll_pos("forge.library"),
+    ));
+    if let Some(layer) = live {
+        grid_e.insert(layer);
+    }
+    grid_e.with_children(|grid| {
         for (_, id, n) in &cards {
             let val = n.value.as_deref().unwrap_or("");
             let over = val.contains("over");
@@ -4821,7 +4852,11 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         sec.insert(BorderColor::all(t.ink_border));
                     }
                     if compact_body {
-                        sec.insert(ScrollClip);
+                        sec.insert((
+                            ScrollClip("modal.body"),
+                            ctx.scroll_pos("modal.body"),
+                            LAYER_MODAL,
+                        ));
                     }
                     sec.with_children(|b| {
                         let is_compact_audio = compact
@@ -5267,7 +5302,9 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         let usable = ctx.usable_viewport();
         let origin = Vec2::new(ctx.safe_area.left, ctx.safe_area.top);
         let anchor = Rect::from_corners(raw_anchor.min - origin, raw_anchor.max - origin);
-        let cols: usize = if opts.len() > 10 {
+        let cols: usize = if opts.len() > 16 && usable.x >= 560.0 {
+            4
+        } else if opts.len() > 10 {
             3
         } else if opts.len() > 4 {
             2
@@ -5284,15 +5321,17 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         } else {
             (anchor.min.y - est_h - 2.0).clamp(4.0, (usable.y - est_h - 4.0).max(4.0))
         };
+        let max_h = (usable.y - top - 4.0).max(48.0);
         root.spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(left),
                 top: Val::Px(top),
                 width: Val::Px(drop_w),
-                max_height: Val::Px(usable.y - 8.0),
+                max_height: Val::Px(max_h),
                 flex_direction: FlexDirection::Row,
                 flex_wrap: FlexWrap::Wrap,
+                align_content: AlignContent::FlexStart,
                 column_gap: Val::Px(2.0),
                 row_gap: Val::Px(2.0),
                 border: UiRect::all(Val::Px(2.0)),
@@ -5304,10 +5343,12 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             BorderColor::all(t.brass),
             ZIndex(100),
             LAYER_DROPDOWN,
-            ScrollClip,
+            ScrollClip("dropdown"),
+            ctx.scroll_pos("dropdown"),
         ))
         .with_children(|list| {
             let pct = match cols {
+                4 => 24.0,
                 3 => 32.0,
                 2 => 48.5,
                 _ => 100.0,
@@ -6999,6 +7040,7 @@ fn readout<'a>(
     } else {
         Color::NONE
     };
+    let is_share_code = s == "readout.share.code";
     let mut e = p.spawn((
         Node {
             flex_direction: if long {
@@ -7023,6 +7065,16 @@ fn readout<'a>(
             },
             border: UiRect::all(Val::Px(border_px)),
             max_width: Val::Percent(100.0),
+            max_height: if is_share_code {
+                Val::Px(if ctx.compact() { 100.0 } else { 140.0 })
+            } else {
+                Val::Auto
+            },
+            overflow: if is_share_code {
+                Overflow::clip()
+            } else {
+                Overflow::DEFAULT
+            },
             ..default()
         },
         BackgroundColor(if is_sudden_death_callout {
@@ -7333,6 +7385,25 @@ mod tests {
         assert_eq!(compact_spell_value("ready"), "");
         assert_eq!(compact_spell_value("CD: 2"), "· CD 2");
         assert_eq!(compact_spell_value("USED"), "· USED");
+    }
+
+    #[test]
+    fn share_code_preview_bounds_long_map_codes() {
+        let short = "rbb2.abc123";
+        assert_eq!(preview_share_code(short, 220), short);
+
+        let long = format!("bsl1.{}", "a".repeat(8_995));
+        assert_eq!(long.len(), 9_000);
+        let preview = preview_share_code(&long, 220);
+        assert!(preview.starts_with("bsl1.aaaa"));
+        assert!(preview.ends_with("… (9000 chars)"));
+        assert!(preview.chars().count() < 250);
+
+        let id = QaId::parse("readout.share.code").unwrap();
+        let mut node = ui::UiNode::new(Role::Readout, "Code");
+        node.value = Some(long);
+        let rendered = value_text(&id, &node);
+        assert_eq!(rendered, preview);
     }
 
     #[test]
