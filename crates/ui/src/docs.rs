@@ -477,6 +477,8 @@ struct LevelWire {
 // ---------------------------------------------------------------------------------------------
 // Skins
 
+mod outfits;
+
 /// Wardrobe layer names, in tab order (`tab.wardrobe.slot.<name>`).
 pub const SKIN_LAYERS: &[&str] = &["hat", "robe", "focus", "tombstone"];
 /// Layer sizes `(w, h)` (UA §3.7).
@@ -495,10 +497,10 @@ pub const PALETTE_LEN: u8 = 24;
 pub const CUSTOM_COLOUR: u8 = 25;
 /// Maximum epitaph length in chars.
 pub const EPITAPH_MAX: usize = 32;
-/// Minimum robe fill for the anti-camouflage check.
+/// Minimum core coverage, measured on the same composite as the match.
 pub const CORE_FILL_PCT: u32 = 40;
 
-/// A artificer skin being edited in Pixel Wardrobe.
+/// An Artificer skin being edited in Pixel Wardrobe.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkinDoc {
     /// One pixel grid per [`SKIN_LAYERS`] entry, row-major, sized by [`SKIN_SIZES`].
@@ -511,46 +513,98 @@ pub struct SkinDoc {
 impl SkinDoc {
     /// A deterministic preset look.
     pub fn preset(i: u8) -> SkinDoc {
-        let layers = core::array::from_fn(|l| {
-            let (w, h) = SKIN_SIZES[l];
-            (0..h)
-                .flat_map(|y| (0..w).map(move |x| (x, y)))
-                .map(|(x, y)| {
-                    // Robe and tombstone solid; hat a cone; spell a stick.
-                    let on = match l {
-                        0 => y >= 2 && x + y >= 8 && x <= 7 + y,
-                        2 => y == 1 || y == 2,
-                        _ => true,
-                    };
-                    if on {
-                        1 + ((u16::from(i) * 5 + x / 3 + y / 4 + l as u16) % 24) as u8
-                    } else {
-                        0
-                    }
-                })
-                .collect()
-        });
         SkinDoc {
-            layers,
+            layers: outfits::layers(i),
             custom: [0, 0, 0, 255],
             epitaph: String::new(),
         }
     }
 
-    /// Opaque share of the robe (the body core), percent.
+    /// A fully transparent custom swatch is a hole in the artwork. The room
+    /// format uses opaque RGB for all other painted pixels.
+    pub fn opaque(&self, index: u8) -> bool {
+        (1..=PALETTE_LEN).contains(&index) || (index == CUSTOM_COLOUR && self.custom[3] != 0)
+    }
+
+    fn layers_ok(&self) -> bool {
+        self.layers.iter().zip(SKIN_SIZES).all(|(layer, (w, h))| {
+            layer.len() == usize::from(w) * usize::from(h)
+                && layer.iter().all(|&p| p <= CUSTOM_COLOUR)
+        })
+    }
+
+    fn artwork(&self) -> Option<content::Skin> {
+        if !self.layers_ok() {
+            return None;
+        }
+        let [r, g, b, a] = self.custom;
+        let mut layers = self.layers.clone();
+        if a == 0 {
+            for index in layers.iter_mut().flatten() {
+                if *index == CUSTOM_COLOUR {
+                    *index = 0;
+                }
+            }
+        }
+        let mut custom = [[0; 3]; content::skin::CUSTOM_SLOTS];
+        custom[0] = [r, g, b];
+        content::Skin::from_layers(
+            layers,
+            custom,
+            content::skin::sanitize_epitaph(&self.epitaph),
+        )
+        .ok()
+    }
+
+    /// Canonical artwork used for the match. Local copies keep the epitaph.
+    /// The network sender removes it before creating a room blob.
+    pub fn match_skin(&self) -> Option<content::Skin> {
+        let skin = self.artwork()?;
+        skin.validate().ok()?;
+        Some(skin)
+    }
+
+    /// Opaque cells in the 8×12 core of the assembled, resting pose.
+    pub fn core_pixels(&self) -> u8 {
+        self.artwork().map_or(0, |s| s.core_opaque())
+    }
+
+    /// Empty pixels on this layer where one stroke can increase coverage.
+    /// Test against the resting composite so a covered pixel never gets a dot.
+    pub fn repair_cells(&self, layer: usize) -> Vec<usize> {
+        let (ox, oy) = match layer {
+            0 => (0, 0),
+            1 => (2, 8),
+            _ => return Vec::new(),
+        };
+        let Some(skin) = self.artwork().filter(|s| s.validate().is_err()) else {
+            return Vec::new();
+        };
+        let (x0, y0, w, h) = content::skin::CORE;
+        let (lw, lh) = SKIN_SIZES[layer];
+        let mut cells = Vec::new();
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                if x >= ox
+                    && y >= oy
+                    && u16::from(x - ox) < lw
+                    && u16::from(y - oy) < lh
+                    && !skin.composite_opaque(x, y)
+                {
+                    cells.push(usize::from(y - oy) * usize::from(lw) + usize::from(x - ox));
+                }
+            }
+        }
+        cells
+    }
+
     pub fn core_fill_pct(&self) -> u32 {
-        let robe = &self.layers[1];
-        let filled = robe.iter().filter(|&&p| p != 0).count() as u32;
-        filled * 100 / (robe.len().max(1) as u32)
+        let (_, _, w, h) = content::skin::CORE;
+        u32::from(self.core_pixels()) * 100 / (u32::from(w) * u32::from(h))
     }
 
     pub fn is_valid(&self) -> bool {
-        self.core_fill_pct() >= CORE_FILL_PCT
-            && self
-                .layers
-                .iter()
-                .zip(SKIN_SIZES)
-                .all(|(l, (w, h))| l.len() == usize::from(w) * usize::from(h))
+        self.match_skin().is_some()
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -559,24 +613,13 @@ impl SkinDoc {
 
     pub fn from_bytes(bytes: &[u8]) -> Option<SkinDoc> {
         let s: SkinDoc = proto::decode(bytes).ok()?;
-        let sizes_ok = s
-            .layers
-            .iter()
-            .zip(SKIN_SIZES)
-            .all(|(l, (w, h))| l.len() == usize::from(w) * usize::from(h));
-        let px_ok = s.layers.iter().flatten().all(|&p| p <= CUSTOM_COLOUR);
-        (sizes_ok && px_ok && s.epitaph.chars().count() <= EPITAPH_MAX).then_some(s)
+        (s.layers_ok() && s.epitaph.chars().count() <= EPITAPH_MAX).then_some(s)
     }
 
-    /// The tombstone layer as the sim's 1-bit mask.
+    /// Use the match codec's row-major, most-significant-bit-first convention.
     pub fn tombstone_mask(&self) -> sim::TombstoneMask {
-        let mut m = [0u8; 21];
-        for (i, &p) in self.layers[3].iter().enumerate().take(168) {
-            if p != 0 {
-                m[i / 8] |= 1 << (i % 8);
-            }
-        }
-        sim::TombstoneMask(m)
+        self.artwork()
+            .map_or(sim::TombstoneMask::SOLID, |skin| skin.tombstone_mask())
     }
 }
 
@@ -611,7 +654,7 @@ impl PreviewFrame {
 }
 
 /// Top-left of the 16×20 Artificer composite inside the preview scene: feet on the ground.
-const PREVIEW_ORIGIN: (i32, i32) = (6, PREVIEW_GROUND as i32 - 20);
+pub const PREVIEW_ORIGIN: (i32, i32) = (6, PREVIEW_GROUND as i32 - 20);
 
 impl SkinDoc {
     /// The assembled Artificer as one `PREVIEW_W × PREVIEW_H` row-major frame, facing right
@@ -640,7 +683,9 @@ impl SkinDoc {
                 .take((lw * lh) as usize)
             {
                 let i = i as i32;
-                put(ox + at.0 + i % lw, oy + at.1 + i / lw, v);
+                if self.opaque(v) {
+                    put(ox + at.0 + i % lw, oy + at.1 + i / lw, v);
+                }
             }
         };
         let (hat, focus) = match frame {
@@ -1353,10 +1398,118 @@ mod tests {
     }
 
     #[test]
+    fn wardrobe_coverage_matches_the_room_for_every_core_count() {
+        // Fill only a fringe that the old robe-area check counted. Keep the
+        // Focus and gravestone opaque. Neither makes this invisible body legal.
+        let mut d = layered_skin();
+        d.layers[0].fill(0);
+        for (i, p) in d.layers[1].iter_mut().enumerate() {
+            if (2..10).contains(&(i % 12)) && i / 12 < 10 {
+                *p = 0;
+            }
+        }
+        assert!(d.layers[1].iter().filter(|&&p| p != 0).count() >= 58);
+        assert_eq!(d.core_pixels(), 0);
+        assert!(!d.is_valid());
+        for n in 0..=96 {
+            assert_eq!(usize::from(d.core_pixels()), n);
+            let visible = n >= 39;
+            assert_eq!(d.core_fill_pct(), n as u32 * 100 / 96);
+            assert_eq!(d.is_valid(), visible);
+            assert_eq!(d.match_skin().is_some(), visible);
+            if n == 96 {
+                break;
+            }
+            let (x, y) = (n % 8, n / 8);
+            if y < 4 {
+                d.layers[0][(y + 6) * 16 + x + 4] = 9;
+                if y >= 2 {
+                    // The same skin pixel under a hat cannot count twice.
+                    d.layers[1][(y - 2) * 12 + x + 2] = 12;
+                }
+            } else {
+                d.layers[1][(y - 2) * 12 + x + 2] = 12;
+            }
+        }
+        d.layers[0].fill(0);
+        d.layers[1].fill(0);
+        for n in 0..39 {
+            d.layers[1][n / 8 * 12 + n % 8 + 2] = 7;
+        }
+        assert!(
+            d.is_valid(),
+            "39 central pixels suffice even with a bare fringe"
+        );
+        d.layers[2][3] = CUSTOM_COLOUR + 1;
+        assert!(d.match_skin().is_none());
+    }
+
+    #[test]
+    fn wardrobe_guides_predict_every_edit_that_increases_visibility() {
+        let mut d = SkinDoc::preset(1);
+        d.layers[1].fill(0);
+        assert!(!d.is_valid());
+        for layer in 0..4 {
+            let cells = d.repair_cells(layer);
+            let count = d.core_pixels();
+            for i in 0..d.layers[layer].len() {
+                let before = std::mem::replace(&mut d.layers[layer][i], 7);
+                assert_eq!(d.core_pixels() > count, cells.contains(&i), "{layer}/{i}");
+                d.layers[layer][i] = before;
+            }
+        }
+        let baseline = d.to_bytes();
+        let total = usize::from(content::skin::CORE_MIN_OPAQUE - d.core_pixels());
+        let candidates = d.repair_cells(1);
+        assert_eq!(baseline, d.to_bytes());
+        for &index in candidates.iter().take(total) {
+            d.layers[1][index] = 7;
+        }
+        assert!(d.is_valid());
+        assert!(d.repair_cells(0).is_empty() && d.repair_cells(1).is_empty());
+    }
+
+    #[test]
+    fn wardrobe_custom_holes_show_the_robe_and_masks_use_wire_order() {
+        let mut d = layered_skin();
+        d.layers[0].fill(CUSTOM_COLOUR);
+        d.custom = [11, 42, 123, 0];
+        d.layers[3].fill(0);
+        d.layers[3][0] = 1;
+        d.layers[3][7] = CUSTOM_COLOUR;
+        d.layers[3][167] = 1;
+        assert_eq!(d.core_pixels(), 80);
+        let skin = d.match_skin().unwrap();
+        assert_eq!(skin.hat, vec![0; 160]);
+        assert_eq!(d.tombstone_mask(), skin.tombstone_mask());
+        assert_eq!(d.tombstone_mask().0[0], 0x80);
+        assert_eq!(d.tombstone_mask().0[20], 0x01);
+        let sample = |d: &SkinDoc| px(&d.preview_frame(PreviewFrame::Idle0, false), 12, 16);
+        assert_eq!(sample(&d), 2);
+        d.custom[3] = 1;
+        assert_eq!(sample(&d), CUSTOM_COLOUR);
+        assert_eq!(d.core_pixels(), 96);
+        assert_eq!(d.tombstone_mask().0[0], 0x81);
+    }
+
+    #[test]
     fn skin_presets_are_valid_and_round_trip() {
+        let mut silhouettes = std::collections::BTreeSet::new();
+        let mut foci = std::collections::BTreeSet::new();
         for i in 0..4 {
             let s = SkinDoc::preset(i);
             assert!(s.is_valid());
+            assert_eq!(s.tombstone_mask(), sim::TombstoneMask::SOLID);
+            let body: Vec<_> = s.layers[..2].iter().flatten().map(|&p| p != 0).collect();
+            assert!(
+                silhouettes.insert(body),
+                "each outfit needs its own silhouette"
+            );
+            assert!(foci.insert(s.layers[2].clone()));
+            assert!(s.layers.iter().flatten().all(|p| *p <= PALETTE_LEN));
+            let skin = s.match_skin().unwrap();
+            let blob = skin.to_canonical().unwrap();
+            assert_eq!(content::Skin::from_canonical(&blob).unwrap(), skin);
             assert_eq!(SkinDoc::from_bytes(&s.to_bytes()), Some(s));
         }
     }

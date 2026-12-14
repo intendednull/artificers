@@ -98,31 +98,9 @@ impl Storage for ClientStorage {
     }
 }
 
-/// SkinDoc still has a single RGBA swatch. Format 2 uses opaque RGB slots and index 0
-/// for transparency. Check actual composite coverage, including imported transparent paint.
+// Wardrobe and play share one coverage test, including transparent custom pixels.
 fn saved_skin(bytes: &[u8]) -> Option<content::Skin> {
-    let mut doc = ui::docs::SkinDoc::from_bytes(bytes)?;
-    if !doc.is_valid() {
-        return None;
-    }
-    let [r, g, b, a] = doc.custom;
-    if a == 0 {
-        for index in doc.layers.iter_mut().flatten() {
-            if *index == ui::docs::CUSTOM_COLOUR {
-                *index = 0;
-            }
-        }
-    }
-    let mut custom = [[0; 3]; content::skin::CUSTOM_SLOTS];
-    custom[0] = [r, g, b];
-    let skin = content::Skin::from_layers(
-        doc.layers,
-        custom,
-        content::skin::sanitize_epitaph(&doc.epitaph),
-    )
-    .ok()?;
-    skin.validate().ok()?;
-    Some(skin)
+    ui::docs::SkinDoc::from_bytes(bytes)?.match_skin()
 }
 
 fn decode_skin(bytes: &[u8]) -> Option<content::Skin> {
@@ -1437,7 +1415,8 @@ impl Net {
         if seat.skin.is_none()
             && let Some(skin) = self.saved_skin.get()
         {
-            self.send_skin(SeatId(i as u8), Some(skin), seat.tombstone);
+            let tombstone = skin.tombstone_mask();
+            self.send_skin(SeatId(i as u8), Some(skin), tombstone);
         }
     }
 
@@ -1447,7 +1426,7 @@ impl Net {
         skin: Option<content::Skin>,
         tombstone: sim::TombstoneMask,
     ) {
-        // Upload before announcing the canonical hash. Preserve the existing gameplay mask.
+        // Upload before announcing the canonical hash and matching mask.
         let hash = skin
             .and_then(|mut artwork| {
                 // The full document stays local for Wardrobe and explicit exports.
@@ -4208,6 +4187,9 @@ mod tests {
         let mut storage = ClientStorage::default();
         let mut doc = ui::docs::SkinDoc::preset(2);
         doc.epitaph = "Local words only".into();
+        doc.layers[3].fill(0);
+        doc.layers[3][0] = 1;
+        doc.layers[3][167] = 1;
         storage.save(ui::model::keys::SKIN, &doc.to_bytes());
         guest.saved_skin = storage.skin.clone();
         guest.equip_saved_skin();
@@ -4232,7 +4214,10 @@ mod tests {
         artwork.epitaph.clear();
         let expected = artwork.to_canonical().unwrap();
         for peer in [&mut host, &mut guest] {
-            let hash = peer.session.lobby().unwrap().seats[1].skin.unwrap();
+            let seat = &peer.session.lobby().unwrap().seats[1];
+            assert_eq!(seat.tombstone, artwork.tombstone_mask());
+            assert_eq!((seat.tombstone.0[0], seat.tombstone.0[20]), (128, 1));
+            let hash = seat.skin.unwrap();
             assert_eq!(peer.session.blobs().get(hash), Some(expected.as_slice()));
             peer.begin_match();
             assert_eq!(peer.skins, vec![None, Some(artwork.clone())]);

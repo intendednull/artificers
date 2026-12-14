@@ -5,7 +5,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use ui::docs::SKIN_SIZES;
+use ui::docs::{SKIN_SIZES, SkinDoc};
 use ui::{QaId, UiModel, UiSnapshot};
 
 use super::theme::Theme;
@@ -19,7 +19,7 @@ pub struct CanvasImages {
     /// `(live_physics, cells_ptr, hash_or_gen, spawns, live_line_preview)`.
     level_key: Option<(bool, usize, u64, usize, Option<ui::model::LevelLinePreview>)>,
     spawn_hints: Vec<(u16, u16)>,
-    skin_key: Option<(usize, Vec<u8>, [u8; 4], bool)>,
+    skin_key: Option<(usize, SkinDoc)>,
     /// The assembled-Artificer preview frames (`canvas.wardrobe.preview`).
     preview: super::wardrobe_preview::PreviewImages,
 }
@@ -152,40 +152,83 @@ impl CanvasImages {
                         .any(|(k, n)| k.as_str() == format!("tab.wardrobe.slot.{s}") && n.selected)
                 })
                 .unwrap_or(1);
-            let bright = snap
-                .nodes
-                .iter()
-                .any(|(k, n)| k.as_str() == "toggle.wardrobe.preview_bg" && n.selected);
             let doc = model.skin_doc();
-            let key = (layer, doc.layers[layer].clone(), doc.custom, bright);
-            if self.skin_key.as_ref() != Some(&key) {
-                self.skin_key = Some(key);
-                let (w, h) = SKIN_SIZES[layer];
-                let pal = theme.wardrobe_palette();
-                let mut px = Vec::with_capacity(usize::from(w) * usize::from(h) * 4);
-                for (i, &v) in doc.layers[layer].iter().enumerate() {
-                    let (x, y) = (i % usize::from(w), i / usize::from(w));
-                    let col = match v {
-                        0 => {
-                            // Transparent: checker over the preview background.
-                            let base = if bright {
-                                theme.amber
-                            } else {
-                                theme.slate_panel
-                            };
-                            rgba(base, if (x + y) % 2 == 0 { 1.0 } else { 0.8 })
-                        }
-                        25 => doc.custom,
-                        v => rgba(pal[usize::from(v - 1) % 24], 1.0),
-                    };
-                    px.extend_from_slice(&col);
-                }
-                created |= put(&mut self.skin, images, u32::from(w), u32::from(h), px);
+            // A hat change can hide or reveal repair marks on the robe and vice versa.
+            if !self
+                .skin_key
+                .as_ref()
+                .is_some_and(|(last, art)| *last == layer && art == doc)
+            {
+                self.skin_key = Some((layer, doc.clone()));
+                let (w, h, px) = wardrobe_grid(doc, layer);
+                created |= put(&mut self.skin, images, w, h, px);
             }
         }
         created |= self.preview.update(model, snap, theme, images);
         created
     }
+}
+
+// Five texels per editable cell allow a centre mark and leave the checker
+// visible. The widget still receives clicks in the original layer coordinates.
+const CELL_TEXELS: usize = 5;
+const GUIDE: [u8; 4] = [255, 208, 89, 255];
+
+fn wardrobe_grid(doc: &SkinDoc, layer: usize) -> (u32, u32, Vec<u8>) {
+    let (w, h) = SKIN_SIZES[layer];
+    let (width, height) = (usize::from(w) * CELL_TEXELS, usize::from(h) * CELL_TEXELS);
+    let mut px = vec![0; width * height * 4];
+    for (i, &index) in doc.layers[layer]
+        .iter()
+        .take(usize::from(w) * usize::from(h))
+        .enumerate()
+    {
+        let (x, y) = (i % usize::from(w), i / usize::from(w));
+        let colour = if !doc.opaque(index) {
+            if (x + y).is_multiple_of(2) {
+                [45, 53, 66, 255]
+            } else {
+                [31, 38, 49, 255]
+            }
+        } else if index == ui::docs::CUSTOM_COLOUR {
+            let [r, g, b, _] = doc.custom;
+            [r, g, b, 255]
+        } else {
+            let [r, g, b] = content::CURATED_PALETTE[usize::from(index - 1)];
+            [r, g, b, 255]
+        };
+        for row in 0..CELL_TEXELS {
+            let offset = ((y * CELL_TEXELS + row) * width + x * CELL_TEXELS) * 4;
+            for pixel in px[offset..offset + 4 * CELL_TEXELS].chunks_exact_mut(4) {
+                pixel.copy_from_slice(&colour);
+            }
+        }
+    }
+    for i in doc.repair_cells(layer) {
+        let x = i % usize::from(w) * CELL_TEXELS + CELL_TEXELS / 2;
+        let y = i / usize::from(w) * CELL_TEXELS + CELL_TEXELS / 2;
+        let p = (y * width + x) * 4;
+        px[p..p + 4].copy_from_slice(&GUIDE);
+    }
+    (width as u32, height as u32, px)
+}
+
+#[cfg(test)]
+#[test]
+fn wardrobe_grid_marks_only_helpful_holes_and_hides_dots_on_repair() {
+    let mut d = SkinDoc::preset(3);
+    d.layers[1].fill(0);
+    let guide_count = |d: &SkinDoc| {
+        wardrobe_grid(d, 1)
+            .2
+            .chunks_exact(4)
+            .filter(|&p| p == GUIDE)
+            .count()
+    };
+    assert_eq!(guide_count(&d), d.repair_cells(1).len());
+    assert!(guide_count(&d) > 0);
+    d.layers[1].fill(1);
+    assert_eq!(guide_count(&d), 0);
 }
 
 pub(super) fn put(

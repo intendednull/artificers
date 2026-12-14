@@ -1809,6 +1809,29 @@ if (mobile && !opt.runes) {
     await ui('cmd', { reset: { relay_down: false, real: false, layout: 'desktop' } });
     await ui('cmd', { manual_clock: true });
     await synced();
+    // At this point the touch viewport intentionally runs the desktop editor.
+    // Exercise its profile shortcut, then shrink the editor to the phone gate.
+    const profile = await node('badge.title.profile_preview');
+    if (!profile?.enabled || !profile.bounds) throw new Error('missing desktop profile shortcut');
+    await touchTap(center(profile.bounds));
+    if (!(await node('canvas.wardrobe.grid'))?.bounds) throw new Error('profile did not open Wardrobe');
+    await ui('cmd', { layout: 'compact_touch' });
+    await synced();
+    const reduced = await ui('snapshot');
+    if (!reduced.nodes['panel.mobile.editor_gate'] || reduced.nodes['canvas.wardrobe.grid']) {
+      throw new Error('switching to touch left the wardrobe paint grid active');
+    }
+    await touchTap(center((await node('canvas.wardrobe.preview')).bounds));
+    if ((await node('canvas.wardrobe.preview')).value !== 'facing left') {
+      throw new Error('wardrobe portrait would not turn after the layout switch');
+    }
+    await touchTap(center((await node('btn.wardrobe.save_back')).bounds));
+    const back = await ui('snapshot');
+    if (back.active_screen !== 'screen.title' || back.nodes['badge.title.profile_preview']?.enabled) {
+      throw new Error('Back did not restore the compact title with its read-only profile');
+    }
+    await ui('cmd', { layout: 'desktop' });
+    await synced();
     await touchTap(center((await node('btn.title.world_canvas')).bounds));
     await touchTap(center((await node('tool.canvas.spray')).bounds));
     const mobBrushOpts = await ui('options', 'slider.canvas.brush_size');

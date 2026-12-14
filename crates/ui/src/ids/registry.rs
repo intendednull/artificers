@@ -139,6 +139,9 @@ pub const INPUT_WARDROBE_EPITAPH: FixedId = FixedId("input.wardrobe.epitaph");
 pub const TOGGLE_WARDROBE_PREVIEW_BG: FixedId = FixedId("toggle.wardrobe.preview_bg");
 pub const BADGE_WARDROBE_VALIDATOR: FixedId = FixedId("badge.wardrobe.validator");
 pub const ERR_WARDROBE_TOO_TRANSPARENT: FixedId = FixedId("err.wardrobe.too_transparent");
+pub const BTN_WARDROBE_ERASER: FixedId = FixedId("btn.wardrobe.eraser");
+pub const BTN_WARDROBE_UNDO: FixedId = FixedId("btn.wardrobe.undo");
+pub const BTN_WARDROBE_REDO: FixedId = FixedId("btn.wardrobe.redo");
 pub const BTN_WARDROBE_EXPORT: FixedId = FixedId("btn.wardrobe.export");
 pub const BTN_WARDROBE_IMPORT: FixedId = FixedId("btn.wardrobe.import");
 pub const ERR_WARDROBE_IMPORT_FAILED: FixedId = FixedId("err.wardrobe.import_failed");
@@ -614,6 +617,9 @@ pub const FIXED: &[FixedId] = &[
     TOGGLE_WARDROBE_PREVIEW_BG,
     BADGE_WARDROBE_VALIDATOR,
     ERR_WARDROBE_TOO_TRANSPARENT,
+    BTN_WARDROBE_ERASER,
+    BTN_WARDROBE_UNDO,
+    BTN_WARDROBE_REDO,
     BTN_WARDROBE_EXPORT,
     BTN_WARDROBE_IMPORT,
     ERR_WARDROBE_IMPORT_FAILED,

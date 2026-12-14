@@ -79,6 +79,7 @@ pub struct Theme {
     pub rune_modifier: Handle<Image>,
     /// Carved 7×7 Apex / Ultimate rune glyph (crown starburst, tinted `#FFD059`).
     pub rune_apex: Handle<Image>,
+    pub(super) wardrobe_icons: BTreeMap<String, Handle<Image>>,
     rune_icons: BTreeMap<&'static str, BTreeMap<&'static str, Handle<Image>>>,
 }
 
@@ -393,6 +394,11 @@ impl Theme {
             }
             rune_icons.insert(id, variants);
         }
+        let wardrobe_icons = cat
+            .skins
+            .iter()
+            .map(|(name, doc)| (name.clone(), images.add(wardrobe_icon(doc))))
+            .collect();
         Theme {
             void: tok("noir.void", "#090A0F"),
             slate_bg: tok("noir.slate_bg", "#14181F"),
@@ -420,6 +426,7 @@ impl Theme {
             touch_right: images.add(touch_right_image()),
             touch_up: images.add(touch_up_image()),
             rune_icons,
+            wardrobe_icons,
             rune_delivery: images.add(rune_delivery_image()),
             rune_trigger: images.add(rune_trigger_image()),
             rune_modifier: images.add(rune_modifier_image()),
@@ -521,17 +528,45 @@ impl Theme {
         }
     }
 
-    /// The curated 24-colour wardrobe palette (UA §3.7 `palette.wardrobe.color.<idx>`).
-    /// TUNE(neon): provisional, built from the chrome tokens and material ramps until the
-    /// palette is data (backlog: move into `theme.ron` / the skin format).
+    /// Use the exact same palette for painting, previewing and wearing an outfit.
     pub fn wardrobe_palette(&self) -> [Color; 24] {
-        const HEX: [&str; 24] = [
-            "#090A0F", "#1A1E2B", "#2B3042", "#52586E", "#8F95A8", "#E6DEC8", "#F2F7FC", "#B89352",
-            "#E4C07A", "#7A5C32", "#472D1C", "#634028", "#C93636", "#7A1F5C", "#C93898", "#F06418",
-            "#FFD059", "#84E84B", "#3B6B2E", "#46E0D8", "#285D8A", "#1A3B5C", "#BA8CE0", "#38284D",
-        ];
-        HEX.map(|h| hex(h).unwrap_or(Color::WHITE))
+        content::CURATED_PALETTE.map(|[r, g, b]| Color::srgb_u8(r, g, b))
     }
+}
+
+/// Crop the actual idle frame to a 22×20 portrait, including the Focus.
+fn wardrobe_icon(doc: &ui::docs::SkinDoc) -> Image {
+    use ui::docs::{PREVIEW_ORIGIN, PREVIEW_W, PreviewFrame};
+    let frame = doc.preview_frame(PreviewFrame::Idle0, false);
+    let (ox, oy) = PREVIEW_ORIGIN;
+    let mut pixels = Vec::with_capacity(22 * 20 * 4);
+    for y in oy..oy + 20 {
+        for x in ox..ox + 22 {
+            let p = frame[(y * i32::from(PREVIEW_W) + x) as usize];
+            let colour = match p {
+                ui::docs::CUSTOM_COLOUR => doc.custom,
+                1..=24 => {
+                    let [r, g, b] = content::CURATED_PALETTE[usize::from(p - 1)];
+                    [r, g, b, 255]
+                }
+                _ => [0; 4],
+            };
+            pixels.extend_from_slice(&colour);
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: 22,
+            height: 20,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    image
 }
 
 #[cfg(test)]

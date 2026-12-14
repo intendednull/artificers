@@ -18,6 +18,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | SIM 18 replay on newer builds | harness replay_compat | Historical RBRP bytes, old-version notice and summary, highlights and builds available without executing the log |
 | Shipped Spellcraft library | ui-walk --runes and --runes --mobile | Activate each real card with the pointer, check slot and material, remove it and verify the recipe, weight and wait return unchanged |
 | SIM 19 seven equal shortcuts | content starter_roles, live1_lab1, UI C/F/G, agent OBS 6, client glyph tests | Active weight, all-heavy opener, idle Apex, Clear and Undo, seven keys, art for 54 runes and legal material bindings |
+| Wardrobe visibility and paint | Suite E, UI wardrobe_coverage, wardrobe_guides, wardrobe_custom_holes and skin_presets, client wardrobe_grid, wardrobe_repair and painted_skin_relay_peers | All 97 core counts, overlapping layers, alpha, custom mask bit order, preset silhouettes, undo and redo, repair dots on editable cells only, desktop profile to phone preview transition and Back without saving |
 | Wardrobe in matches | client painted_skin tests, three-seat browser recording | Local, Trial Lab, relay peers, posed body and focus, invalid fallback and no epitaph on automatic upload |
 | Mixed spells in clients | client elements, paint, library priority and starter slot four tests, agent bot_terrain | Inactive links, mixed colours, usable standard cards first, S4 breach guidance on exact recipes |
 | First-turn starter roles | content starter_roles, starter-review-2026-12-14 | 28 casts and previews, point budgets, construction and terrain gaps |
@@ -49,7 +50,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
   and `qa-seat.mjs` (live-playtested at 844×390 in QA5); physical iOS Safari / Android Chrome smoke checks remain uncovered.
 - **Player counts** above 4 in live play (4-player Relay FFA covered in QA5; 5–6 player rooms and 2v2 teams not yet live-played).
 - **Map sizes** S/M/L and custom sizes (Map-0); only the two starter maps (plus a custom map saved in World Canvas in QA5, not yet played in a match).
-- **5+2 Artificer spellbooks** (after the refactor); 4-wand custom Spellforge book live-played in QA5 (`ChaosPyre`).
+- **Custom spellbooks across multiplayer transports.** Local Trial Lab covers the seven equal shortcuts. Recheck the same mixed delivery in relay and P2P play.
 - **Firefox and Safari** for P2P and the client; only Chromium is exercised.
 - **Long sessions**: rematches, many rooms per Machine, relay memory over hours.
 - **Other Sudden Death modes** (Rising Lava Tide reached at Round 18 in QA5; Alchemical Storm / Ceiling Collapse / Arcane Meltdown not yet live-played).
@@ -62,7 +63,7 @@ flow end to end.
 
 | Flow | Automated today | Agent-playtested | Example creative task for a seat |
 | :--- | :--- | :--- | :--- |
-| Spellforge / Spellcraft (4 wands now; 5+2 with Ultimates after SB) | Suite C (headless + browser) | **yes (QA5)** — desktop + mobile `844×390`; crafted `ChaosPyre` & played in 4p Relay (`Q5-3`, `Q5-8`) | "Craft a chaotic Ultimate and win a duel with it" |
+| Spellcraft (seven equal shortcuts, gold at weight 9) | Suite C (headless + browser) | **yes (QA5)** — desktop + mobile `844×390`; crafted `ChaosPyre` & played in 4p Relay (`Q5-3`, `Q5-8`) | "Craft a chaotic Ultimate and win a duel with it" |
 | World Canvas (S/M/L + custom sizes after Map-0/2) | Suite D | **yes (QA5)** — desktop paint/stamp/spawn/save + mobile Play-First gate (`Q5-4`, `Q5-9`) | "Paint a map with a chain-reaction trap and play it" |
 | Pixel Wardrobe / Artificer look | Suite E; assembled preview `canvas.wardrobe.preview` (Suite E desktop, Suite G mobile gate; `Q5-5` preview part → `ui::docs` preview tests) | **yes (QA5)** — desktop preset/paint/epitaph/save + mobile Play-First gate (`Q5-5`, `Q5-13`) | "Make an Artificer look and share it with a friend" |
 | Profiles: export / import / merge / sync (Prof-1/2) | not built | no | "Import a friend's profile without losing your own" |

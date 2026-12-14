@@ -289,7 +289,8 @@ const WARDROBE: ScreenLayout = ScreenLayout {
         r("preview", [51.0, 13.0, 19.5, 72.0], Flow::Column, true),
         r("errors", [24.0, 87.0, 46.5, -1.0], Flow::Column, false),
         r("side", [71.5, 13.0, 27.0, -1.0], Flow::Column, true),
-        r("palette", [71.5, 52.0, 27.0, -1.0], Flow::Wrap, true),
+        r("tools", [71.5, 51.0, 27.0, -1.0], Flow::Row, true),
+        r("palette", [71.5, 60.0, 27.0, -1.0], Flow::Wrap, true),
         r(
             "party_follow",
             [24.0, 86.0, 52.0, -1.0],
@@ -298,6 +299,9 @@ const WARDROBE: ScreenLayout = ScreenLayout {
         ),
     ],
     rules: &[
+        p("btn.wardrobe.eraser", "tools"),
+        p("btn.wardrobe.undo", "tools"),
+        p("btn.wardrobe.redo", "tools"),
         p("btn.wardrobe.export", "top"),
         p("btn.wardrobe.import", "top"),
         p("btn.party.open", "top"),
@@ -752,6 +756,17 @@ pub fn id_order(a: &str, b: &str) -> core::cmp::Ordering {
 }
 
 fn natural(a: &str, b: &str) -> core::cmp::Ordering {
+    // Keep the layer tabs in body order and the portraits in catalog order.
+    // Their stable IDs predate the displayed outfit names.
+    for (prefix, slots) in [
+        ("tab.wardrobe.slot.", ui::docs::SKIN_LAYERS),
+        ("list.wardrobe.preset.", ui::docs::SKIN_PRESETS),
+    ] {
+        if let (Some(left), Some(right)) = (a.strip_prefix(prefix), b.strip_prefix(prefix)) {
+            let rank = |id: &str| slots.iter().position(|&s| s == id).unwrap_or(slots.len());
+            return rank(left).cmp(&rank(right)).then_with(|| left.cmp(right));
+        }
+    }
     let mut x = a.split('.');
     let mut y = b.split('.');
     loop {

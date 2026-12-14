@@ -347,9 +347,15 @@ fn render(
 ) -> Vec<u8> {
     let (w, h) = (usize::from(PREVIEW_W), usize::from(PREVIEW_H));
     let pal = theme.wardrobe_palette();
-    let fig = doc.preview_frame(frame, facing_left);
+    // Validate at rest. While repairing an outfit, keep the target stationary
+    // and show the exact area whose opacity counts in a match.
+    let repair = !doc.is_valid();
+    let fig = doc.preview_frame(
+        if repair { PreviewFrame::Idle0 } else { frame },
+        facing_left,
+    );
     let rim = [0x0B, 0x0D, 0x14, 255];
-    let opaque = |v: u8| v != 0 && !(v == ui::docs::CUSTOM_COLOUR && doc.custom[3] == 0);
+    let opaque = |v: u8| doc.opaque(v);
     let solid = |x: isize, y: isize| {
         (0..w as isize).contains(&x)
             && (0..h as isize).contains(&y)
@@ -366,8 +372,8 @@ fn render(
             PREVIEW_SPARK_GLOW => mix(under, rgba(theme.cyan), 0.85),
             v if opaque(v) => {
                 if v == ui::docs::CUSTOM_COLOUR {
-                    let k = f32::from(doc.custom[3]) / 255.0;
-                    mix(under, doc.custom, k)
+                    let [r, g, b, _] = doc.custom;
+                    [r, g, b, 255]
                 } else {
                     rgba(pal[usize::from(v - 1) % pal.len()])
                 }
@@ -380,9 +386,32 @@ fn render(
             }
             _ => under,
         };
+        let c = if repair && core_corner(x, y, facing_left) {
+            [255, 208, 89, 255]
+        } else {
+            c
+        };
         px.extend_from_slice(&c);
     }
     px
+}
+
+/// Outside corners of the resting 8×12 core. Do not cover the pixels that
+/// count or change stored art when the user turns the preview around.
+fn core_corner(x: isize, y: isize, facing_left: bool) -> bool {
+    let (ox, oy) = ui::docs::PREVIEW_ORIGIN;
+    let (sx, sy, width, height) = content::skin::CORE;
+    let x = (if facing_left {
+        PREVIEW_W as isize - 1 - x
+    } else {
+        x
+    }) as i32
+        - ox
+        - i32::from(sx);
+    let y = y as i32 - oy - i32::from(sy);
+    let edge_x = (x + 1).min(i32::from(width) - x);
+    let edge_y = (y + 1).min(i32::from(height) - y);
+    matches!((edge_x, edge_y), (0, 0..=2) | (1..=2, 0))
 }
 
 #[cfg(test)]
@@ -422,6 +451,46 @@ mod tests {
         assert_eq!(match_ppc(Vec2::new(1280.0, 720.0)), 2.0);
         assert_eq!(match_ppc(Vec2::new(1920.0, 1080.0)), 4.0);
         assert_eq!(match_ppc(Vec2::new(844.0, 390.0)), 1.0);
+    }
+
+    #[test]
+    fn wardrobe_repair_brackets_only_surround_the_real_core() {
+        let mut fonts = Assets::<Font>::default();
+        let mut images = Assets::<Image>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let mut doc = SkinDoc::preset(2);
+        for layer in &mut doc.layers {
+            layer.fill(0);
+        }
+        let backup = doc.clone();
+        let bg = vec![[1, 2, 3, 255]; usize::from(PREVIEW_W) * usize::from(PREVIEW_H)];
+        for left in [false, true] {
+            let frame = render(&theme, &bg, &doc, PreviewFrame::Cast, left);
+            assert_eq!(frame, render(&theme, &bg, &doc, PreviewFrame::Idle0, left));
+            let mut corners = 0;
+            for (i, pixel) in frame.chunks_exact(4).enumerate() {
+                let (x, y) = (i % 32, i / 32);
+                let x = if left { 31 - x } else { x };
+                if pixel == [255, 208, 89, 255] {
+                    corners += 1;
+                    assert!((9..=18).contains(&x) && (13..=26).contains(&y));
+                    assert!(!(10..18).contains(&x) || !(14..26).contains(&y));
+                }
+            }
+            assert_eq!(corners, 20);
+        }
+        assert_eq!(doc, backup);
+        doc.layers[1].fill(ui::docs::CUSTOM_COLOUR);
+        doc.custom = [10, 55, 99, 1];
+        let fixed = render(&theme, &bg, &doc, PreviewFrame::Idle0, false);
+        assert!(!fixed.chunks_exact(4).any(|p| p == [255, 208, 89, 255]));
+        assert_eq!(
+            fixed
+                .chunks_exact(4)
+                .filter(|&p| p == [10, 55, 99, 255])
+                .count(),
+            144
+        );
     }
 
     #[test]

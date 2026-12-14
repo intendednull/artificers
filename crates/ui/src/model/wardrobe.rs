@@ -80,8 +80,14 @@ impl UiModel {
         match id.as_str() {
             "input.wardrobe.hex" => {
                 if let Some(rgba) = parse_hex(&text) {
-                    w.doc.custom = rgba;
-                    w.colour = if rgba[3] == 0 { 0 } else { docs::CUSTOM_COLOUR };
+                    // Choosing the eraser must not recolour every previously
+                    // painted custom pixel to transparent.
+                    if rgba[3] == 0 {
+                        w.colour = 0;
+                    } else {
+                        w.doc.custom = rgba;
+                        w.colour = docs::CUSTOM_COLOUR;
+                    }
                 }
                 w.hex = text.chars().take(9).collect();
             }
@@ -109,9 +115,9 @@ impl UiModel {
                 }
                 w.undo.push(before);
                 w.redo.clear();
-                let epitaph = std::mem::take(&mut w.doc.epitaph);
-                w.doc = skin.clone();
-                w.doc.epitaph = epitaph;
+                // Presets only use the fixed palette. Keep custom paint and
+                // the epitaph independent of the four outfit layers.
+                w.doc.layers.clone_from(&skin.layers);
                 w.preset = Some(name.to_owned());
             }
         } else if let Some(i) = s
@@ -123,6 +129,16 @@ impl UiModel {
             match s {
                 "toggle.wardrobe.preview_bg" => {
                     w.preview_bg = (w.preview_bg + 1) % PREVIEW_BGS.len() as u8
+                }
+                "btn.wardrobe.eraser" => {
+                    w.colour = 0;
+                    w.active_stroke = None;
+                }
+                "btn.wardrobe.undo" => {
+                    self.wardrobe_undo();
+                }
+                "btn.wardrobe.redo" => {
+                    self.wardrobe_redo();
                 }
                 "btn.wardrobe.export" => {
                     let code = docs::share_code(docs::SKIN_CODE, &w.doc.to_bytes());
@@ -137,6 +153,11 @@ impl UiModel {
     }
 
     fn wardrobe_save_back(&mut self) -> Vec<UiEffect> {
+        // Visiting a read-only preview must not create a saved outfit or opt
+        // the player into automatically sharing art on their next room join.
+        if self.layout == crate::LayoutMode::CompactTouch && self.wardrobe.doc == self.skin {
+            return self.leave_editor();
+        }
         if self.layout == crate::LayoutMode::CompactTouch && !self.wardrobe.doc.is_valid() {
             // Editor gate: never strand the user if layout switched mid-edit on an invalid skin.
             self.wardrobe.doc = self.skin.clone();
@@ -432,7 +453,7 @@ impl UiModel {
         self.view_wardrobe_preview(v);
         let l = usize::from(w.layer.min(3));
         let (lw, lh) = docs::SKIN_SIZES[l];
-        let filled = w.doc.layers[l].iter().filter(|&&p| p != 0).count();
+        let filled = w.doc.layers[l].iter().filter(|&&p| w.doc.opaque(p)).count();
         v.put(
             ids::CANVAS_WARDROBE_GRID,
             UiNode::new(Role::Canvas, format!("{} {lw}×{lh}", docs::SKIN_LAYERS[l]))
@@ -448,7 +469,8 @@ impl UiModel {
         }
         v.put(
             ids::INPUT_WARDROBE_HEX,
-            UiNode::new(Role::TextInput, "Custom Hex").val(w.hex.clone()),
+            UiNode::new(Role::TextInput, "Custom Hex").val(w.hex.clone())
+                .tip("Type an RGB colour like #ff8844. End with 00 to erase. Other pixels are opaque in matches."),
         );
         v.put(
             ids::INPUT_WARDROBE_EPITAPH,
@@ -460,27 +482,49 @@ impl UiModel {
                 .sel(w.preview_bg != 0)
                 .val(PREVIEW_BGS[usize::from(w.preview_bg) % PREVIEW_BGS.len()]),
         );
-        let fill = w.doc.core_fill_pct();
-        let ok = w.doc.is_valid();
+        // Use the exact match threshold. Opaque pixels outside the body never count.
+        let count = w.doc.core_pixels();
+        let minimum = content::skin::CORE_MIN_OPAQUE;
+        let ok = count >= minimum;
         v.put(
             ids::BADGE_WARDROBE_VALIDATOR,
-            UiNode::new(Role::Badge, "Anti-Camouflage")
+            UiNode::new(Role::Badge, "Visibility")
                 .val(if ok {
                     "pass".to_owned()
                 } else {
-                    format!("fail: core fill {fill}%")
+                    format!("{count}/{minimum}")
                 })
-                .err((!ok).then(|| "too transparent".to_owned())),
+                .err((!ok).then(|| "too sparse".to_owned())),
         );
         if !ok {
             v.error(
                 ids::ERR_WARDROBE_TOO_TRANSPARENT,
                 &format!(
-                    "Core fill is {fill}%; at least {}% keeps your artificer visible",
-                    docs::CORE_FILL_PCT
+                    "{}Paint over {} gold {} on the robe with any colour.",
+                    if l == 1 { "" } else { "Select Robe. " },
+                    minimum - count,
+                    if minimum - count == 1 { "dot" } else { "dots" }
                 ),
             );
         }
+        v.put(
+            ids::BTN_WARDROBE_ERASER,
+            UiNode::new(Role::Button, "Eraser")
+                .sel(w.colour == 0)
+                .tip("Erase pixels. Choose a colour to paint again."),
+        );
+        v.put(
+            ids::BTN_WARDROBE_UNDO,
+            UiNode::new(Role::Button, "Undo")
+                .on(!w.undo.is_empty())
+                .tip("Undo the last stroke or preset (Ctrl+Z)."),
+        );
+        v.put(
+            ids::BTN_WARDROBE_REDO,
+            UiNode::new(Role::Button, "Redo")
+                .on(!w.redo.is_empty())
+                .tip("Restore the last undo (Ctrl+Y)."),
+        );
         v.put(
             ids::BTN_WARDROBE_EXPORT,
             UiNode::new(Role::Button, "Export"),
@@ -569,6 +613,24 @@ mod tests {
     }
 
     #[test]
+    fn mobile_preview_back_does_not_save_or_equip_artwork() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.set_layout(LayoutMode::CompactTouch);
+        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_WARDROBE_PREVIEW.id(),
+            op: CanvasOp::ClickAt { x: 3, y: 7 },
+        });
+        let effects = m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
+        assert!(
+            effects
+                .iter()
+                .all(|e| !matches!(e, crate::UiEffect::Storage(_) | crate::UiEffect::Lobby(_)))
+        );
+        assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+    }
+
+    #[test]
     fn preview_id_is_owed_on_both_layouts() {
         assert_eq!(ids::CANVAS_WARDROBE_PREVIEW.scope(), crate::Scope::Both);
         assert_eq!(ids::CANVAS_WARDROBE_GRID.scope(), crate::Scope::Desktop);
@@ -580,6 +642,34 @@ mod tests {
         assert_eq!(parse_hex("00000000"), Some([0, 0, 0, 0]));
         assert_eq!(parse_hex("#fff"), None);
         assert_eq!(parse_hex("#gg0000"), None);
+    }
+
+    #[test]
+    fn eraser_and_presets_leave_custom_paint_intact() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        let hex = |s: &str| UiAction::Type {
+            id: ids::INPUT_WARDROBE_HEX.id(),
+            text: s.to_owned(),
+        };
+        let paint = |x| UiAction::Canvas {
+            id: ids::CANVAS_WARDROBE_GRID.id(),
+            op: CanvasOp::ClickAt { x, y: 4 },
+        };
+        m.update(hex("#aabbcc"));
+        m.update(UiAction::Click(
+            ids::LIST_WARDROBE_PRESET.named("cinder_friar").unwrap(),
+        ));
+        m.update(paint(4));
+        m.update(hex("#00000000"));
+        m.update(paint(5));
+        let art = m.skin_doc().match_skin().unwrap();
+        assert_eq!(art.custom[0], [0xaa, 0xbb, 0xcc]);
+        assert_eq!(&art.robe[52..54], &[crate::docs::CUSTOM_COLOUR, 0]);
+        m.update(UiAction::Click(ids::BTN_WARDROBE_UNDO.id()));
+        assert_ne!(m.skin_doc().layers[1][53], 0);
+        m.update(UiAction::Click(ids::BTN_WARDROBE_REDO.id()));
+        assert_eq!(m.skin_doc().match_skin().unwrap(), art);
     }
 
     #[test]

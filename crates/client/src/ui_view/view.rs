@@ -5848,6 +5848,9 @@ fn button_like<'a>(
         || s.starts_with("tab.craft.custom.")
         || s.starts_with("list.wardrobe.preset.")
         || s.starts_with("tab.wardrobe.slot.");
+    let outfit = s
+        .strip_prefix("list.wardrobe.preset.")
+        .and_then(|id| t.wardrobe_icons.get(id));
     let card = matches!(n.role, Role::Card | Role::Slot);
     let hero_lobby = s == "btn.lobby.start_match";
     let ready_lobby = s == "btn.lobby.toggle_ready";
@@ -5914,6 +5917,12 @@ fn button_like<'a>(
         node.flex_grow = 1.0;
         node.justify_content = JustifyContent::Center;
     }
+    if outfit.is_some() {
+        node.width = Val::Auto;
+        node.flex_direction = FlexDirection::Row;
+        node.align_items = AlignItems::Center;
+        node.column_gap = Val::Px(14.0);
+    }
     if wide {
         node.align_self = AlignSelf::Stretch;
     }
@@ -5957,6 +5966,17 @@ fn button_like<'a>(
         },
     ));
     e.with_children(|b| {
+        if let Some(portrait) = outfit {
+            b.spawn((
+                Node {
+                    width: Val::Px(44.0),
+                    height: Val::Px(40.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                ImageNode::new(portrait.clone()),
+            ));
+        }
         if n.role == Role::Toggle {
             // A wax-seal checkbox.
             b.spawn((

@@ -4,7 +4,7 @@ Living document (AGENTS rule 13). QA briefings point playtesters here so known i
 re-reported, and so recently fixed items are re-verified by a *different* seat or archetype than the
 one that found them. (The "firewalled naive first-timer" archetype is deliberately **not** given this
 file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units update it.
-State as of main `5c21a63` (2026-12-12).
+QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 - **Delayed blasts** — Ignis S3 can land under the caster. Check that the wick remains readable through the glow, shrinks through the wait, disappears at detonation and survives a mid-flight restore. Its payload should fit in the touch caption.
@@ -13,7 +13,8 @@ State as of main `5c21a63` (2026-12-12).
 - **Shipped card coverage** — the SIM 19 desktop browser report counted 48 cards visible but unactivated. The small scripted catalog overlaps only six of the 54 real rune IDs. Watch every card and restore the starter recipe after each tap, especially at scroll boundaries. When checking old replays, retain the archived SIM 18 fixture across golden re-recordings.
 - **SIM 19** — saving a trigger-only rail once pointed to a different error than the editor displayed. Both crawlers now exercise the shared visible error resolver. Watch long spell names, idle ingredients and glyph stamps at 800×360.
 - **Frozen previews** — compare the Geoclast sand fan with early sand deposition, the Vial stream with its aim ray and the Ignis delayed fuse with the landing point. A trajectory does not predict future terrain.
-- **Wardrobe** — saved sparse robes can still fall back to stock art when they fail the network core coverage rule. Nonzero alpha becomes opaque in the RGB room format. Check other players’ artwork after reconnect.
+- **Wardrobe (Q5-5)** — the four original outfits replace the checker blocks. The grid and the renderer share the 39/96 composite threshold. Watch the robe directly below the hat, a fully transparent swatch and a nearly transparent swatch. Only zero alpha erases. Verify a sparse outfit recovers at exactly 39, both removal and replacement work after undo, and a remote room sees the correct crest mask without receiving an epitaph. Visiting the compact preview without editing must leave storage and lobby state alone.
+- **QA5 regression checks** — Q5-1 follow the new relay admin after a host concession and confirm owned bots resume (1dd9e82, 9434a56). Q5-2 check environment, self and lava attribution against the replay (222b924). Q5-3 scroll the full All list and fire into the live cavern. Q5-4 click a suggested spawn and verify clearance, mirror safety and surface snap. Q5-5 check an edited preset in a match as well as the live preview.
 - **SIM 18 presentation** — verify that an idle trigger before Runic Painter preserves drawing, a trailing Cryo leaves Spark Bolt unchanged and a forked bomb keeps its own colour. For simultaneous flasks the renderer uses the live body's material binding. Recheck the oil and water colours together.
 - **SIM 18 recheck** — drag Bouncy past the last delivery and verify Idle with a playable preview. Move Twin Fork across Spark Bolt in a two-delivery spell and verify the volley changes from two shots to three.
 - **Spellcraft, v22** — tapping Bouncy after Spark Bolt invalidated the spell. Watch the automatic insertion point, especially after a trigger. Explicit drag order remains literal.
@@ -38,22 +39,7 @@ State as of main `5c21a63` (2026-12-12).
   (Fable mobile ruling §2: P2P cannot reconnect). Compact layout will warn on "Host P2P".
 - **Firefox/Safari** P2P and client untested; **relay/P2P rematch** missing; `?room=` deep link only partial.
 - **Tactical bot planning is synchronous** in a frame (wasm hitch risk).
-- **QA5 P1 findings (2026-12-12, `docs/playtest/qa-report-5.md`):** Q5-1 a host that forfeits or leaves mid-match in
-  a 4-player relay room with bots freezes the bots into 1 s no-op turns (bot AI doesn't migrate to the new room
-  admin) and drops the departing host to the title after ~10 s with no post-match modal or toast; Q5-2 confirms the
-  post-match stats gap below (alchemical, self and Lava Tide damage read 0); Q5-3 desktop Spellforge clips row 5 of
-  the `All` module cards past y = 720 and the testbox was a static mock (v22 confirmed, watch real preview and reset via ui_view::testbox); Q5-4
-  World Canvas spawn pedestals have a 1 CSS px vertical sweet spot (needs surface snap + headroom ghost); Q5-5
-  Wardrobe presets render as 4×3 checkerboards and saved Wardrobe edits don't reach live matches (the
-  missing live preview part is fixed by `canvas.wardrobe.preview`, Suite E + G; presets and in-match skins
-  remain open). P2s Q5-6…Q5-11
-  in the report (floating 1×1 debris holding a wizard mid-air, no Sudden Death HUD banner, mobile roster clips
-  "(You)", unlimited timer flashing crimson `1s` during intro/resolve).
-- **QA-Driver findings (2026-12-12), for QA5 to confirm:** at 844×390 the roster label `Morgana (You)` truncates to
-  `Morgana (...`, clipping "(You)"; post-match `list.post.stats` showed `dealt 0, env 0, self 12` for both players
-  although both took Burning/Corroding damage (status-tick damage accounting?); `#brimstroke-kb-done` closes only
-  on a DOM `click`, so a raw touch sequence doesn't close it (the seat uses a tap gesture); `hud.timer.turn` reads
-  the 1 s intro countdown during `turn_intro` before showing the action timer.
+- **QA5 follow-ups** from the [original report](qa-report-5.md) include small floating debris acting as footing, roster suffix truncation on phones and the touch keyboard Done button. Keep checking the sudden-death banner and the intro timer after 222b924. Verify status-tick totals and remote conceding during damage over time.
 - **Party relay at the per-address cap (Party-1-Hardening, Fable review 2026-12-14):** an address at its cap on one
   Machine (96 sockets or 16 parties per IPv4 address) gets `429` before the sibling-Machine replay check, even when
   its party lives on the other Machine; the slot is released on return, nothing leaks. A revive that ends in a

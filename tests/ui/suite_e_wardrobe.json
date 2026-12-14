@@ -1,6 +1,6 @@
 {
   "name": "Suite E — Pixel Wardrobe & Anti-Camouflage Check",
-  "description": "UA §3.10 E: walk the four layers, erase the robe (validator blocks save), apply the Plague Alchemist preset, write an epitaph, cycle the preview background, validator passes, save.",
+  "description": "UA §3.10 E: walk the four layers, erase the robe (validator blocks save), apply the Scribe preset, write an epitaph, cycle the preview background, validator passes, save.",
   "steps": [
     {"do": "click", "id": "btn.title.wardrobe"},
     {"expect": {"screen": "screen.pixel_wardrobe"}},
@@ -20,6 +20,19 @@
     {"do": "canvas", "id": "canvas.wardrobe.preview", "op": "click_at", "x": 4, "y": 4},
     {"expect": {"node": "canvas.wardrobe.preview", "value": "facing right"}},
 
+    {"note": "Try the visible eraser and round-trip one center pixel through the edit history."},
+    {"do": "click", "id": "btn.wardrobe.eraser"},
+    {"expect": {"node": "btn.wardrobe.eraser", "selected": true}},
+    {"do": "canvas", "id": "canvas.wardrobe.grid", "op": "click_at", "x": 5, "y": 4},
+    {"expect": {"node": "btn.wardrobe.undo", "enabled": true}},
+    {"do": "click", "id": "btn.wardrobe.undo"},
+    {"expect": {"node": "btn.wardrobe.redo", "enabled": true}},
+    {"do": "click", "id": "btn.wardrobe.redo"},
+    {"expect": {"node": "btn.wardrobe.redo", "enabled": false}},
+    {"do": "click", "id": "btn.wardrobe.undo"},
+    {"do": "click", "id": "palette.wardrobe.color.6"},
+    {"expect": {"node": "btn.wardrobe.eraser", "selected": false}},
+
     {"note": "Erase the robe: a fully transparent custom colour, painted over every pixel."},
     {"do": "type", "id": "input.wardrobe.hex", "text": "#00000000"},
     {"do": "canvas", "id": "canvas.wardrobe.grid", "op": "drag_path", "path": [
@@ -27,7 +40,7 @@
       [0, 6], [11, 6], [11, 7], [0, 7], [0, 8], [11, 8], [11, 9], [0, 9], [0, 10], [11, 10], [11, 11], [0, 11]
     ]},
     {"expect": {"node": "canvas.wardrobe.grid", "value": "0/144 px"}},
-    {"expect": {"node": "badge.wardrobe.validator", "has_error": true, "value_contains": "core fill 0%"}},
+    {"expect": {"node": "badge.wardrobe.validator", "has_error": true, "value_contains": "/39"}},
     {"expect": {"node": "err.wardrobe.too_transparent"}},
     {"do": "click", "id": "btn.wardrobe.save_back"},
     {"expect": {"screen": "screen.pixel_wardrobe", "node": "err.wardrobe.too_transparent"}},
