@@ -4,15 +4,20 @@
 //! / IPv4-mapped IPv6 extraction hardening).
 
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use net::{
     PartyEvent, PartyFailure, PartySession, PartySessionConfig, PartySessionState, WsNative,
 };
-use proto::{PartyCode, PartyErrorCode, PartySecret, derive_party_code};
+use proto::{
+    PARTY_PROTO_VERSION, PartyClientMsg, PartyCode, PartyErrorCode, PartySecret, PartyServerMsg,
+    decode_party_server, derive_party_code, encode,
+};
 use relay::devproxy::DevProxy;
-use relay::parties::{PartyConcurrentLimits, PartyRateLimits};
+use relay::parties::{PartyConcurrentLimits, PartyLimiter, PartyRateLimits};
 use relay::siblings::Siblings;
 use relay::{Config, Relay};
 
@@ -176,9 +181,11 @@ fn r2_concurrent_party_cap_enforced_across_http_revive_ws_and_ipv6_56_with_raii_
         auth_failures_per_window: 50,
     });
     relay.set_party_concurrent_limits(PartyConcurrentLimits {
-        parties_per_ip: 2,
+        parties_per_v4: 2,
+        parties_per_v6_64: 2,
         parties_per_v6_56: 3,
-        sockets_per_ip: 16,
+        sockets_per_v4: 16,
+        sockets_per_v6_64: 16,
         sockets_per_v6_56: 32,
     });
 
@@ -226,9 +233,11 @@ fn r2_concurrent_party_cap_enforced_across_http_revive_ws_and_ipv6_56_with_raii_
         auth_failures_per_window: 50,
     });
     relay_ws.set_party_concurrent_limits(PartyConcurrentLimits {
-        parties_per_ip: 2,
+        parties_per_v4: 2,
+        parties_per_v6_64: 2,
         parties_per_v6_56: 3,
-        sockets_per_ip: 16,
+        sockets_per_v4: 16,
+        sockets_per_v6_64: 16,
         sockets_per_v6_56: 32,
     });
     assert!(create_party_with_headers(relay_ws.addr, "").is_ok());
@@ -261,9 +270,11 @@ fn r2_concurrent_party_cap_enforced_across_http_revive_ws_and_ipv6_56_with_raii_
         auth_failures_per_window: 50,
     });
     relay_v6.set_party_concurrent_limits(PartyConcurrentLimits {
-        parties_per_ip: 2,
+        parties_per_v4: 16,
+        parties_per_v6_64: 2,
         parties_per_v6_56: 3,
-        sockets_per_ip: 16,
+        sockets_per_v4: 96,
+        sockets_per_v6_64: 16,
         sockets_per_v6_56: 32,
     });
     assert!(
@@ -313,9 +324,11 @@ fn r2_concurrent_socket_cap_enforced_and_released_on_disconnect_and_ipv6_56() {
         auth_failures_per_window: 50,
     });
     relay.set_party_concurrent_limits(PartyConcurrentLimits {
-        parties_per_ip: 8,
+        parties_per_v4: 16,
+        parties_per_v6_64: 8,
         parties_per_v6_56: 16,
-        sockets_per_ip: 3,
+        sockets_per_v4: 3,
+        sockets_per_v6_64: 3,
         sockets_per_v6_56: 4,
     });
 
@@ -766,9 +779,11 @@ fn slowloris_chained_unwelcomed_sockets_cannot_prevent_retirement_and_ping_flood
         auth_failures_per_window: 50,
     });
     relay.set_party_concurrent_limits(PartyConcurrentLimits {
-        parties_per_ip: 8,
+        parties_per_v4: 16,
+        parties_per_v6_64: 8,
         parties_per_v6_56: 16,
-        sockets_per_ip: 32,
+        sockets_per_v4: 96,
+        sockets_per_v6_64: 32,
         sockets_per_v6_56: 64,
     });
 
@@ -902,4 +917,515 @@ fn client_ip_extraction_ignores_xff_takes_rightmost_fly_ip_and_canonicalizes_v4_
     assert!(
         create_party_with_headers(relay.addr, "Fly-Client-IP: ::ffff:203.0.113.51\r\n").is_ok()
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers for M1 / R3 / slowloris / L1 adversarial tests
+
+/// Fake sibling internal listener: counts accepted TCP connections and replies 404 to all probes.
+fn fake_sibling() -> (SocketAddr, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&hits);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            counter.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 1024];
+                let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            });
+        }
+    });
+    (addr, hits)
+}
+
+fn revive_pair(seed: u32) -> (PartyCode, PartySecret, String) {
+    let mut bytes = [0x5au8; 16];
+    bytes[..4].copy_from_slice(&seed.to_be_bytes());
+    let secret = PartySecret(bytes);
+    let code = derive_party_code(&secret);
+    let body = format!(r#"{{"party":"{}","secret":"{}"}}"#, code.0, secret.to_hex());
+    (code, secret, body)
+}
+
+/// Writes one RFC 6455 client-to-server masked Binary WebSocket frame.
+fn write_masked_ws_binary(tcp: &mut TcpStream, payload: &[u8]) {
+    let mask = [0x11u8, 0x22, 0x33, 0x44];
+    let mut frame = Vec::with_capacity(payload.len() + 8);
+    frame.push(0x82); // FIN | Binary
+    if payload.len() < 126 {
+        frame.push(0x80 | (payload.len() as u8));
+    } else {
+        frame.push(0x80 | 126);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    }
+    frame.extend_from_slice(&mask);
+    for (i, &b) in payload.iter().enumerate() {
+        frame.push(b ^ mask[i % 4]);
+    }
+    tcp.write_all(&frame).unwrap();
+}
+
+/// Reads the first unmasked server-to-client Binary WebSocket frame (or `None` on close/EOF).
+fn read_first_ws_server_msg(tcp: &mut TcpStream) -> Option<PartyServerMsg> {
+    tcp.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 512];
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if buf.len() >= 2 {
+            let opcode = buf[0] & 0x0f;
+            let len_byte = buf[1] & 0x7f;
+            let (hdr_len, payload_len) = if len_byte < 126 {
+                (2usize, len_byte as usize)
+            } else if len_byte == 126 && buf.len() >= 4 {
+                (4usize, u16::from_be_bytes([buf[2], buf[3]]) as usize)
+            } else {
+                (usize::MAX, 0)
+            };
+            if hdr_len != usize::MAX && buf.len() >= hdr_len + payload_len {
+                if opcode == 0x8 {
+                    return None;
+                }
+                if opcode == 0x2 {
+                    return decode_party_server(&buf[hdr_len..hdr_len + payload_len]).ok();
+                }
+                buf.drain(..hdr_len + payload_len);
+                continue;
+            }
+        }
+        match tcp.read(&mut tmp) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------------------------
+// 6. M1: Rate-limited & cap-limited revive requests never amplify sibling `/internal/owns` probes
+
+#[test]
+fn m1_rate_limited_revive_does_not_amplify_sibling_probes() {
+    let rt = runtime();
+
+    // Part A: Create-rate gate runs BEFORE `find_other` on `POST /api/parties/revive` (plain AND
+    // with spoofed `fly-replay-src`).
+    let (sib_a, hits_a) = fake_sibling();
+    let relay_a = start_relay(&rt, "m-amp-a", Siblings::Static(vec![sib_a.to_string()]));
+    relay_a.set_party_revival_recheck_ms(60_000);
+
+    let default_creates = PartyRateLimits::default().create_per_window;
+    let mut ok_count = 0u32;
+    let mut limited_count = 0u32;
+    for i in 0..60u32 {
+        let (_, _, body) = revive_pair(i);
+        let (st, _, _) = http_req(
+            relay_a.addr,
+            "POST",
+            "/api/parties/revive",
+            "Content-Type: application/json\r\n",
+            body.as_bytes(),
+        );
+        match st {
+            201 => ok_count += 1,
+            429 => limited_count += 1,
+            other => panic!("unexpected revive status {other}"),
+        }
+    }
+    assert_eq!(ok_count, default_creates);
+    assert_eq!(limited_count, 60 - default_creates);
+    assert_eq!(relay_a.parties(), default_creates as usize);
+    let probes_after_first_burst = hits_a.load(Ordering::SeqCst);
+    assert!(
+        probes_after_first_burst <= (default_creates as usize) * 2,
+        "expected at most 2 probes per allowed revival, got {probes_after_first_burst}"
+    );
+
+    // Exhausted create budget: 60 plain + 60 spoofed `fly-replay-src` revives MUST emit ZERO
+    // additional sibling `/internal/owns` probes!
+    for i in 1000..1060u32 {
+        let (_, _, body) = revive_pair(i);
+        let (st, _, _) = http_req(
+            relay_a.addr,
+            "POST",
+            "/api/parties/revive",
+            "Content-Type: application/json\r\n",
+            body.as_bytes(),
+        );
+        assert_eq!(st, 429);
+    }
+    for i in 2000..2060u32 {
+        let (_, _, body) = revive_pair(i);
+        let (st, _, _) = http_req(
+            relay_a.addr,
+            "POST",
+            "/api/parties/revive",
+            "Content-Type: application/json\r\nfly-replay-src: instance=x\r\n",
+            body.as_bytes(),
+        );
+        assert_eq!(st, 429);
+    }
+    assert_eq!(
+        hits_a.load(Ordering::SeqCst),
+        probes_after_first_burst,
+        "rate-limited HTTP revives must NOT probe siblings"
+    );
+
+    // Part B & C: Concurrent-party cap gate runs BEFORE `find_other` on BOTH HTTP revive AND WS
+    // cold-revive paths.
+    let (sib_b, hits_b) = fake_sibling();
+    let relay_b = start_relay(&rt, "m-amp-b", Siblings::Static(vec![sib_b.to_string()]));
+    relay_b.set_party_revival_recheck_ms(60_000);
+    relay_b.set_party_rate_limits(PartyRateLimits {
+        window: Duration::from_secs(60),
+        create_per_window: 100,
+        connect_per_window: 100,
+        auth_failures_per_window: 50,
+    });
+    relay_b.set_party_concurrent_limits(PartyConcurrentLimits {
+        parties_per_v4: 2,
+        parties_per_v6_64: 2,
+        parties_per_v6_56: 4,
+        sockets_per_v4: 16,
+        sockets_per_v6_64: 16,
+        sockets_per_v6_56: 32,
+    });
+    for i in 3000..3002u32 {
+        let (_, _, body) = revive_pair(i);
+        let (st, _, _) = http_req(
+            relay_b.addr,
+            "POST",
+            "/api/parties/revive",
+            "Content-Type: application/json\r\n",
+            body.as_bytes(),
+        );
+        assert_eq!(st, 201);
+    }
+    assert_eq!(relay_b.parties(), 2);
+    let probes_at_party_cap = hits_b.load(Ordering::SeqCst);
+
+    // 20 HTTP revives past concurrent party cap -> 429 with ZERO sibling probes.
+    for i in 3010..3030u32 {
+        let (_, _, body) = revive_pair(i);
+        let (st, _, _) = http_req(
+            relay_b.addr,
+            "POST",
+            "/api/parties/revive",
+            "Content-Type: application/json\r\n",
+            body.as_bytes(),
+        );
+        assert_eq!(st, 429);
+    }
+    assert_eq!(
+        hits_b.load(Ordering::SeqCst),
+        probes_at_party_cap,
+        "concurrent-cap-limited HTTP revives must NOT probe siblings"
+    );
+
+    // WS cold-revive with spoofed `fly-replay-src` (skipping pre-upgrade probe) + valid revival
+    // proof -> `PartyErrorCode::RateLimited` with ZERO sibling probes!
+    let (ws_code, ws_secret, _) = revive_pair(4000);
+    let (ws_st, mut ws_tcp) = raw_ws_upgrade(
+        relay_b.addr,
+        &format!("/ws/party?party={}", ws_code.0),
+        "fly-replay-src: instance=x\r\n",
+    );
+    assert_eq!(ws_st, 101);
+    let hello = encode(&PartyClientMsg::Hello {
+        proto: PARTY_PROTO_VERSION,
+        code: ws_code,
+        token: None,
+        secret: Some(ws_secret),
+        name: "WsAmp".into(),
+    });
+    write_masked_ws_binary(&mut ws_tcp, &hello);
+    assert_eq!(
+        read_first_ws_server_msg(&mut ws_tcp),
+        Some(PartyServerMsg::Error {
+            code: PartyErrorCode::RateLimited
+        })
+    );
+    drop(ws_tcp);
+    assert_eq!(
+        hits_b.load(Ordering::SeqCst),
+        probes_at_party_cap,
+        "concurrent-cap-limited WS cold revivals must NOT probe siblings"
+    );
+
+    // Part D: Pre-upgrade concurrent socket cap runs BEFORE `find_other` on `GET /ws/party`.
+    let (sib_c, hits_c) = fake_sibling();
+    let relay_c = start_relay(&rt, "m-amp-c", Siblings::Static(vec![sib_c.to_string()]));
+    relay_c.set_party_concurrent_limits(PartyConcurrentLimits {
+        parties_per_v4: 16,
+        parties_per_v6_64: 8,
+        parties_per_v6_56: 16,
+        sockets_per_v4: 1,
+        sockets_per_v6_64: 1,
+        sockets_per_v6_56: 2,
+    });
+    let (live_code, _) = create_party_with_headers(relay_c.addr, "").unwrap();
+    let (s1, held_sock) = raw_ws_upgrade(
+        relay_c.addr,
+        &format!("/ws/party?party={}", live_code.0),
+        "",
+    );
+    assert_eq!(s1, 101);
+    let probes_at_sock_cap = hits_c.load(Ordering::SeqCst);
+    for _ in 0..10 {
+        let (st, _) = raw_ws_upgrade(relay_c.addr, "/ws/party?party=ZZZZZ23456789", "");
+        assert_eq!(st, 429);
+    }
+    assert_eq!(
+        hits_c.load(Ordering::SeqCst),
+        probes_at_sock_cap,
+        "socket-cap-limited WS upgrades must NOT probe siblings"
+    );
+    drop(held_sock);
+}
+
+// ---------------------------------------------------------------------------------------------
+// 7. R3: Spoofed `fly-replay-src` header cannot duplicate an Existing party onto a lower-ID Machine
+
+#[test]
+fn r3_spoofed_replay_header_cannot_duplicate_existing_party() {
+    let rt = runtime();
+    let m_z = start_relay(&rt, "m-z", Siblings::None);
+    let m_a = start_relay(
+        &rt,
+        "m-a",
+        Siblings::Static(vec![m_z.internal_addr.to_string()]),
+    );
+    let (code, secret) = create_party_with_headers(m_z.addr, "").unwrap();
+    let t0 = Instant::now();
+    let mut leader = ws_session(m_z.addr, PartySessionConfig::new(code.clone(), "Leader"));
+    pump_until(&mut [&mut leader], t0, 5, "leader connected", |s| {
+        s[0].state() == &PartySessionState::Connected
+    });
+
+    let body = format!(r#"{{"party":"{}","secret":"{}"}}"#, code.0, secret.to_hex());
+    let (st_plain, head_plain, _) = http_req(
+        m_a.addr,
+        "POST",
+        "/api/parties/revive",
+        "Content-Type: application/json\r\n",
+        body.as_bytes(),
+    );
+    let replay_hdr = head_plain
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("fly-replay:"))
+        .unwrap_or("")
+        .to_string();
+    assert_eq!(st_plain, 409);
+    assert!(
+        replay_hdr.contains("instance=m-z"),
+        "expected fly-replay to m-z, got {replay_hdr:?}"
+    );
+
+    // Spoofed `fly-replay-src` on HTTP revive -> 409 Conflict without creating a duplicate.
+    let (st_spoof, _, _) = http_req(
+        m_a.addr,
+        "POST",
+        "/api/parties/revive",
+        "Content-Type: application/json\r\nfly-replay-src: instance=x\r\n",
+        body.as_bytes(),
+    );
+    assert_eq!(st_spoof, 409);
+    assert_eq!(m_a.parties(), 0);
+    assert_eq!(m_z.parties(), 1);
+
+    // Spoofed `fly-replay-src` on WS upgrade + valid cold-revive Hello -> `m_a` probes `m_z` via
+    // `find_other`, closes cleanly without duplicating, and releases all RAII slots.
+    let (st_ws, mut ws_tcp) = raw_ws_upgrade(
+        m_a.addr,
+        &format!("/ws/party?party={}", code.0),
+        "fly-replay-src: instance=x\r\n",
+    );
+    assert_eq!(st_ws, 101);
+    let hello = encode(&PartyClientMsg::Hello {
+        proto: PARTY_PROTO_VERSION,
+        code: code.clone(),
+        token: None,
+        secret: Some(secret),
+        name: "Spoofer".into(),
+    });
+    write_masked_ws_binary(&mut ws_tcp, &hello);
+    // Server must close cleanly (None) instead of welcoming on a duplicate party.
+    assert_eq!(read_first_ws_server_msg(&mut ws_tcp), None);
+    drop(ws_tcp);
+
+    wait_until(3, "m_a releases all slots after spoofed WS close", || {
+        m_a.party_active_counts(IpAddr::V4(Ipv4Addr::LOCALHOST)) == (0, 0)
+    });
+    assert_eq!(m_a.parties(), 0);
+    assert_eq!(m_z.parties(), 1);
+    drop(leader);
+}
+
+// ---------------------------------------------------------------------------------------------
+// 8. Slowloris: joined-then-empty party retires under chained silent sockets (while allowing rejoin)
+
+#[test]
+fn slowloris_joined_then_empty_party_retires_under_chained_silent_sockets() {
+    let rt = runtime();
+    let relay = start_relay(&rt, "m-slowloris-idle", Siblings::None);
+    relay.set_party_idle_ttl_ms(400);
+    relay.set_party_unjoined_ttl_ms(5_000);
+    relay.set_party_hello_timeout_ms(200);
+    relay.set_party_rate_limits(PartyRateLimits {
+        window: Duration::from_secs(60),
+        create_per_window: 50,
+        connect_per_window: 500,
+        auth_failures_per_window: 500,
+    });
+
+    let (code, _secret) = create_party_with_headers(relay.addr, "").unwrap();
+    let path = format!("/ws/party?party={}", code.0);
+    let t0 = Instant::now();
+    let mut leader = ws_session(relay.addr, PartySessionConfig::new(code.clone(), "Leader"));
+    pump_until(&mut [&mut leader], t0, 5, "leader connected", |s| {
+        s[0].state() == &PartySessionState::Connected
+    });
+    let token = leader.token().cloned();
+    drop(leader);
+
+    let left_at = Instant::now();
+    let mut held = Vec::new();
+    // Phase 1: chain silent un-welcomed sockets for 250 ms (< idle_ttl), then a real member
+    // reconnects cleanly and resets the idle timer.
+    while left_at.elapsed() < Duration::from_millis(250) {
+        if let (101, s) = raw_ws_upgrade(relay.addr, &path, "") {
+            held.push(s);
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let mut cfg = PartySessionConfig::new(code.clone(), "Leader");
+    cfg.token = token;
+    let mut back = ws_session(relay.addr, cfg);
+    pump_until(
+        &mut [&mut back],
+        t0,
+        5,
+        "member reconnects under chained silent sockets",
+        |s| s[0].state() == &PartySessionState::Connected,
+    );
+    assert_eq!(back.party().map(|p| p.members.len()), Some(1));
+    drop(back);
+
+    // Phase 2: chain silent un-welcomed sockets after member leaves again -> party MUST retire
+    // within `idle_ttl (400 ms) + hello_timeout (200 ms)` + scheduling slack.
+    let left2 = Instant::now();
+    while relay.parties() > 0 && left2.elapsed() < Duration::from_secs(5) {
+        if let (101, s) = raw_ws_upgrade(relay.addr, &path, "") {
+            held.push(s);
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let retired_after = left2.elapsed();
+    assert_eq!(relay.parties(), 0);
+    assert!(
+        retired_after < Duration::from_millis(1500),
+        "joined-then-empty party took too long to retire under silent socket chain: {retired_after:?}"
+    );
+    drop(held);
+    wait_until(
+        3,
+        "all slots released after joined-then-empty slowloris retirement",
+        || relay.party_active_counts(IpAddr::V4(Ipv4Addr::LOCALHOST)) == (0, 0),
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// 9. L1: Single IPv6 `/64` hitting auth-failure block never blocks unrelated `/64`s in its `/56`
+
+#[test]
+fn l1_single_ipv6_64_auth_failures_do_not_block_neighbour_64_in_same_56() {
+    // Part A: Limiter-level verification matching default limits (`10` per /64, `20` per /56).
+    let lim = PartyLimiter::new(PartyRateLimits::default());
+    let attacker = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0101, 0, 0, 0, 1));
+    let second_64 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0102, 0, 0, 0, 1));
+    let neighbour = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x01fe, 0, 0, 0, 1));
+    let other56 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0201, 0, 0, 0, 1));
+
+    for _ in 0..60u32 {
+        lim.record_auth_failure(attacker);
+        assert!(
+            !lim.is_auth_blocked(neighbour),
+            "one /64 must not block its neighbour /64 in the same /56"
+        );
+    }
+    assert!(lim.is_auth_blocked(attacker));
+    assert!(!lim.is_auth_blocked(other56));
+
+    // Connects and creates from one `/64` also leave neighbour `/64`s unblocked.
+    let mut connects_ok = 0u32;
+    while lim.allow_connect(attacker) {
+        connects_ok += 1;
+    }
+    assert_eq!(connects_ok, PartyRateLimits::default().connect_per_window);
+    assert!(lim.allow_connect(neighbour));
+
+    let mut creates_ok = 0u32;
+    while lim.allow_create(attacker) {
+        creates_ok += 1;
+    }
+    assert_eq!(creates_ok, PartyRateLimits::default().create_per_window);
+    assert!(lim.allow_create(neighbour));
+
+    // Two distinct `/64`s in the same `/56` hitting their auth limits DO enforce the `/56` ceiling.
+    for _ in 0..PartyRateLimits::default().auth_failures_per_window {
+        lim.record_auth_failure(second_64);
+    }
+    assert!(lim.is_auth_blocked(neighbour));
+    assert!(!lim.is_auth_blocked(other56));
+
+    // Part B: End-to-end HTTP `/api/parties/revive` check via `Fly-Client-IP`.
+    let rt = runtime();
+    let relay = start_relay(&rt, "m-l1-v6", Siblings::None);
+    relay.set_trust_fly_client_ip(true);
+    relay.set_party_rate_limits(PartyRateLimits {
+        window: Duration::from_secs(60),
+        create_per_window: 50,
+        connect_per_window: 50,
+        auth_failures_per_window: 3, // `/56` aggregate ceiling = 6
+    });
+
+    let hdr_att = "Content-Type: application/json\r\nFly-Client-IP: 2001:db8:bbbb:0101::1\r\n";
+    let hdr_s2 = "Content-Type: application/json\r\nFly-Client-IP: 2001:db8:bbbb:0102::1\r\n";
+    let hdr_nbr = "Content-Type: application/json\r\nFly-Client-IP: 2001:db8:bbbb:01fe::1\r\n";
+    let hdr_o56 = "Content-Type: application/json\r\nFly-Client-IP: 2001:db8:bbbb:0201::1\r\n";
+
+    // Attacker `/64` triggers 10 bad revivals -> 3x 400, then 7x 429.
+    for i in 0..10 {
+        let (st, _, _) = http_req(relay.addr, "POST", "/api/parties/revive", hdr_att, b"{}");
+        assert_eq!(st, if i < 3 { 400 } else { 429 });
+    }
+    // Unrelated neighbour `/64` in the SAME `/56` is NOT blocked (can revive a valid party)!
+    let (_, _, valid_body) = revive_pair(9001);
+    let (st_nbr_ok, _, _) = http_req(
+        relay.addr,
+        "POST",
+        "/api/parties/revive",
+        hdr_nbr,
+        valid_body.as_bytes(),
+    );
+    assert_eq!(st_nbr_ok, 201);
+
+    // Second `/64` in the SAME `/56` burns its 3 auth failures -> `/56` hits 6/6 -> neighbour `/64`
+    // is now blocked with 429, while a different `/56` still gets 400 (not auth-blocked)!
+    for _ in 0..3 {
+        let (st, _, _) = http_req(relay.addr, "POST", "/api/parties/revive", hdr_s2, b"{}");
+        assert_eq!(st, 400);
+    }
+    let (st_nbr_blocked, _, _) =
+        http_req(relay.addr, "POST", "/api/parties/revive", hdr_nbr, b"{}");
+    assert_eq!(st_nbr_blocked, 429);
+    let (st_o56, _, _) = http_req(relay.addr, "POST", "/api/parties/revive", hdr_o56, b"{}");
+    assert_eq!(st_o56, 400);
 }

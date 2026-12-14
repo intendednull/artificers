@@ -187,14 +187,20 @@ impl Default for PartyRateLimits {
 }
 
 /// Configurable per-address concurrent resource caps for party endpoints (R2).
+/// IPv4 `/32` defaults (`16` parties / `96` sockets) accommodate NATed offices and campuses while
+/// keeping IPv6 `/64` (`8` / `32`) and `/56` (`16` / `64`) caps tight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PartyConcurrentLimits {
-    /// Max concurrent live parties created/revived by one IPv4 `/32` or IPv6 `/64`.
-    pub parties_per_ip: u32,
+    /// Max concurrent live parties created/revived by one IPv4 `/32`.
+    pub parties_per_v4: u32,
+    /// Max concurrent live parties created/revived by one IPv6 `/64`.
+    pub parties_per_v6_64: u32,
     /// Max concurrent live parties created/revived across one IPv6 `/56`.
     pub parties_per_v6_56: u32,
-    /// Max concurrent open party WebSockets from one IPv4 `/32` or IPv6 `/64`.
-    pub sockets_per_ip: u32,
+    /// Max concurrent open party WebSockets from one IPv4 `/32`.
+    pub sockets_per_v4: u32,
+    /// Max concurrent open party WebSockets from one IPv6 `/64`.
+    pub sockets_per_v6_64: u32,
     /// Max concurrent open party WebSockets across one IPv6 `/56`.
     pub sockets_per_v6_56: u32,
 }
@@ -202,9 +208,11 @@ pub struct PartyConcurrentLimits {
 impl Default for PartyConcurrentLimits {
     fn default() -> PartyConcurrentLimits {
         PartyConcurrentLimits {
-            parties_per_ip: 8,
+            parties_per_v4: 16,
+            parties_per_v6_64: 8,
             parties_per_v6_56: 16,
-            sockets_per_ip: 32,
+            sockets_per_v4: 96,
+            sockets_per_v6_64: 32,
             sockets_per_v6_56: 64,
         }
     }
@@ -302,6 +310,9 @@ fn table_commit_admit<K: Ord + Copy>(
     entry.count = entry.count.saturating_add(1);
 }
 
+/// Records one failure for `key` and returns `true` iff `key` was still below `limit` in the
+/// active window before this increment (used by L1 so an already-blocked IPv6 `/64` cannot keep
+/// incrementing its aggregate `/56` bucket and unfairly block unrelated `/64`s).
 fn table_record_failure<K: Ord + Copy>(
     map: &mut BTreeMap<K, WindowEntry>,
     key: K,
@@ -309,7 +320,10 @@ fn table_record_failure<K: Ord + Copy>(
     window: Duration,
     max_entries: usize,
     now: Instant,
-) {
+) -> bool {
+    if limit == 0 {
+        return false;
+    }
     if !map.contains_key(&key) && map.len() >= max_entries {
         map.retain(|_, e| now.duration_since(e.started) < window);
         if map.len() >= max_entries {
@@ -323,7 +337,7 @@ fn table_record_failure<K: Ord + Copy>(
                     map.remove(&old);
                 }
                 // Table is 100% actively blocked entries: keep them all (fail-closed).
-                None => return,
+                None => return false,
             }
         }
     }
@@ -335,7 +349,9 @@ fn table_record_failure<K: Ord + Copy>(
         entry.count = 0;
         entry.started = now;
     }
+    let was_below_limit = entry.count < limit;
     entry.count = entry.count.saturating_add(1);
+    was_below_limit
 }
 
 struct IpWindowLimiter {
@@ -416,8 +432,12 @@ impl IpWindowLimiter {
         let p56 = ip_v6_56_key(ip);
         let mut tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        table_record_failure(&mut tables.by_ip, key, limit, window, self.max_entries, now);
-        if let Some(p56) = p56 {
+        // L1: Only charge the aggregate IPv6 `/56` bucket while this `/64` is still below its own
+        // per-`/64` limit. Once one `/64` hits its block, further failures from it cannot push
+        // unrelated `/64`s in the same `/56` over the `/56` ceiling (matching `check_and_record`).
+        let counted_for_ip =
+            table_record_failure(&mut tables.by_ip, key, limit, window, self.max_entries, now);
+        if counted_for_ip && let Some(p56) = p56 {
             table_record_failure(
                 &mut tables.by_v6_56,
                 p56,
@@ -659,15 +679,23 @@ impl PartyLimiter {
     /// Acquires a concurrent live-party slot for `ip` (R2). Released automatically on `Drop`.
     pub fn acquire_party_slot(&self, ip: IpAddr) -> Option<SlotGuard> {
         let c = self.concurrent_limits();
+        let per_ip = match canonical_ip(ip) {
+            IpAddr::V4(_) => c.parties_per_v4,
+            IpAddr::V6(_) => c.parties_per_v6_64,
+        };
         self.concurrent_parties
-            .acquire(ip, c.parties_per_ip, c.parties_per_v6_56)
+            .acquire(ip, per_ip, c.parties_per_v6_56)
     }
 
     /// Acquires a concurrent party WebSocket slot for `ip` (R2). Released automatically on `Drop`.
     pub fn acquire_socket_slot(&self, ip: IpAddr) -> Option<SlotGuard> {
         let c = self.concurrent_limits();
+        let per_ip = match canonical_ip(ip) {
+            IpAddr::V4(_) => c.sockets_per_v4,
+            IpAddr::V6(_) => c.sockets_per_v6_64,
+        };
         self.concurrent_sockets
-            .acquire(ip, c.sockets_per_ip, c.sockets_per_v6_56)
+            .acquire(ip, per_ip, c.sockets_per_v6_56)
     }
 
     pub fn active_parties_for(&self, ip: IpAddr) -> u32 {
@@ -2228,9 +2256,11 @@ mod tests {
         let lim = PartyLimiter::with_capacity(
             PartyRateLimits::default(),
             PartyConcurrentLimits {
-                parties_per_ip: 2,
+                parties_per_v4: 2,
+                parties_per_v6_64: 2,
                 parties_per_v6_56: 3,
-                sockets_per_ip: 2,
+                sockets_per_v4: 2,
+                sockets_per_v6_64: 2,
                 sockets_per_v6_56: 3,
             },
             2, // small max_entries to test fail-closed saturation
@@ -2263,9 +2293,11 @@ mod tests {
         let lim2 = PartyLimiter::with_capacity(
             PartyRateLimits::default(),
             PartyConcurrentLimits {
-                parties_per_ip: 2,
+                parties_per_v4: 16,
+                parties_per_v6_64: 2,
                 parties_per_v6_56: 3,
-                sockets_per_ip: 2,
+                sockets_per_v4: 96,
+                sockets_per_v6_64: 2,
                 sockets_per_v6_56: 3,
             },
             16,
@@ -2281,6 +2313,101 @@ mod tests {
         drop(s3);
         drop(s4);
         assert_eq!(lim2.total_active_sockets(), 0);
+
+        // Default caps: IPv4 /32 (and IPv4-mapped IPv6) = 16 parties / 96 sockets;
+        // IPv6 /64 = 8 / 32; IPv6 /56 = 16 / 64.
+        let def = PartyLimiter::new(PartyRateLimits::default());
+        let v4_parties: Vec<_> = (0..16)
+            .map(|i| {
+                let addr = if i % 2 == 0 { ip1 } else { ip1_mapped };
+                def.acquire_party_slot(addr).expect("within IPv4 16 cap")
+            })
+            .collect();
+        assert!(def.acquire_party_slot(ip1).is_none());
+        let v4_socks: Vec<_> = (0..96)
+            .map(|i| {
+                let addr = if i % 2 == 0 { ip1 } else { ip1_mapped };
+                def.acquire_socket_slot(addr).expect("within IPv4 96 cap")
+            })
+            .collect();
+        assert!(def.acquire_socket_slot(ip1).is_none());
+        drop(v4_parties);
+        drop(v4_socks);
+
+        let v6_p_a: Vec<_> = (0..8)
+            .map(|_| def.acquire_party_slot(v6_a).expect("within IPv6 /64 8 cap"))
+            .collect();
+        assert!(def.acquire_party_slot(v6_a).is_none());
+        let v6_p_b: Vec<_> = (0..8)
+            .map(|_| {
+                def.acquire_party_slot(v6_b)
+                    .expect("within IPv6 /56 16 cap")
+            })
+            .collect();
+        assert!(def.acquire_party_slot(v6_c).is_none());
+        let v6_s_a: Vec<_> = (0..32)
+            .map(|_| {
+                def.acquire_socket_slot(v6_a)
+                    .expect("within IPv6 /64 32 cap")
+            })
+            .collect();
+        assert!(def.acquire_socket_slot(v6_a).is_none());
+        let v6_s_b: Vec<_> = (0..32)
+            .map(|_| {
+                def.acquire_socket_slot(v6_b)
+                    .expect("within IPv6 /56 64 cap")
+            })
+            .collect();
+        assert!(def.acquire_socket_slot(v6_c).is_none());
+        drop((v6_p_a, v6_p_b, v6_s_a, v6_s_b));
+        assert_eq!(def.total_active_parties(), 0);
+        assert_eq!(def.total_active_sockets(), 0);
+    }
+
+    #[test]
+    fn l1_single_ipv6_64_auth_failures_cannot_block_neighbour_64_in_same_56() {
+        let lim = PartyLimiter::new(PartyRateLimits::default());
+        let attacker = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0101, 0, 0, 0, 1));
+        let second_64 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0102, 0, 0, 0, 1));
+        let neighbour = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x01fe, 0, 0, 0, 1));
+        let other56 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0xaaaa, 0x0201, 0, 0, 0, 1));
+
+        // One `/64` spamming 60 auth failures blocks itself at 10, but NEVER blocks unrelated
+        // `/64`s in the same `/56`!
+        for _ in 0..60 {
+            lim.record_auth_failure(attacker);
+            assert!(
+                !lim.is_auth_blocked(neighbour),
+                "single /64 must not exhaust the /56 auth-failure ceiling"
+            );
+            assert!(!lim.is_auth_blocked(other56));
+        }
+        assert!(lim.is_auth_blocked(attacker));
+
+        // Same invariant holds for connects and creates.
+        let mut connects_ok = 0;
+        while lim.allow_connect(attacker) {
+            connects_ok += 1;
+        }
+        assert_eq!(connects_ok, PartyRateLimits::default().connect_per_window);
+        assert!(lim.allow_connect(neighbour));
+
+        let mut creates_ok = 0;
+        while lim.allow_create(attacker) {
+            creates_ok += 1;
+        }
+        assert_eq!(creates_ok, PartyRateLimits::default().create_per_window);
+        assert!(lim.allow_create(neighbour));
+
+        // Two distinct `/64`s in the same `/56` exhausting their auth budgets DO trip the `/56`
+        // aggregate ceiling (20), blocking a third `/64` in that `/56` while leaving other `/56`s
+        // unaffected.
+        for _ in 0..PartyRateLimits::default().auth_failures_per_window {
+            lim.record_auth_failure(second_64);
+        }
+        assert!(lim.is_auth_blocked(second_64));
+        assert!(lim.is_auth_blocked(neighbour));
+        assert!(!lim.is_auth_blocked(other56));
     }
 
     #[test]

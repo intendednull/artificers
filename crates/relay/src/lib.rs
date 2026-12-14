@@ -650,6 +650,15 @@ async fn revive_party(
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return res;
     }
+    // M1: Gate on create rate limit AND concurrent party cap BEFORE probing siblings via
+    // `find_other`, defeating sibling-probe amplification from self-generated `(code, secret)`
+    // pairs. `slot_guard` drops automatically on early return (sibling replay/conflict/draining).
+    if !app.party_limiter.allow_create(ip) {
+        return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
+    }
+    let Some(slot_guard) = app.party_limiter.acquire_party_slot(ip) else {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many concurrent parties").into_response();
+    };
     let replayed = was_replayed(&headers);
     if let Some(owner) = app.party_owners.find_other(&code.0, &app.machine_id).await {
         // R3/H1: A sibling holding `code` as a retired alias always refuses revival directly.
@@ -668,12 +677,6 @@ async fn revive_party(
         }
         return replay("elsewhere=true");
     }
-    if !app.party_limiter.allow_create(ip) {
-        return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
-    }
-    let Some(slot_guard) = app.party_limiter.acquire_party_slot(ip) else {
-        return (StatusCode::TOO_MANY_REQUESTS, "too many concurrent parties").into_response();
-    };
     if app.parties.count() >= app.max_rooms {
         if replayed {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
@@ -753,6 +756,11 @@ async fn ws_party(
     if !app.party_limiter.allow_connect(ip) {
         return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
     }
+    // R2 + M1: Enforce per-address concurrent socket cap before probing siblings or upgrading;
+    // `socket_guard` drops automatically if we return `fly-replay` below.
+    let Some(socket_guard) = app.party_limiter.acquire_socket_slot(ip) else {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many concurrent sockets").into_response();
+    };
     let replayed = was_replayed(req.headers());
     let code = query_param(req.uri().query(), "party").and_then(normalize_party_code);
     if let Some(code) = &code
@@ -772,10 +780,6 @@ async fn ws_party(
         );
         return replay(&format!("instance={}", owner.id));
     }
-    // R2: Enforce per-address concurrent socket cap before upgrading the WebSocket.
-    let Some(socket_guard) = app.party_limiter.acquire_socket_slot(ip) else {
-        return (StatusCode::TOO_MANY_REQUESTS, "too many concurrent sockets").into_response();
-    };
     // Cap WS frame size tightly for party sockets (4 KiB protocol cap; allow 16 KiB wire frame so
     // `PartyCore` can reply with `PartyErrorCode::TooLarge` cleanly on slightly oversized frames).
     let upgrade = upgrade
@@ -859,25 +863,13 @@ async fn ws_party(
                 secret,
                 raw,
             } => {
-                // Re-check siblings before reviving locally (R3: retired alias refuses directly).
-                if let Some(owner) = app_bg
-                    .party_owners
-                    .find_other(&norm_code.0, &app_bg.machine_id)
-                    .await
-                {
-                    if owner.state == OwnerState::RetiredAlias {
-                        app_bg.party_limiter.record_auth_failure(ip);
-                        send_party_error_and_close(socket, PartyErrorCode::PartyNotFound).await;
-                    } else {
-                        chan::close_gracefully(socket).await;
-                    }
-                    return;
-                }
                 let (ends, created_instance) = if let Some(ends) = app_bg.parties.join(&norm_code.0)
                 {
                     (ends, None)
                 } else {
-                    // H2 + R2: Charge per-IP creation rate limit AND concurrent party slot!
+                    // M1 + H2 + R2: Gate on per-IP creation rate limit AND concurrent party cap
+                    // BEFORE probing siblings via `find_other`, defeating sibling-probe
+                    // amplification. `slot_guard` drops automatically if a sibling owns the code.
                     if !app_bg.party_limiter.allow_create(ip) {
                         send_party_error_and_close(socket, PartyErrorCode::RateLimited).await;
                         return;
@@ -886,6 +878,20 @@ async fn ws_party(
                         send_party_error_and_close(socket, PartyErrorCode::RateLimited).await;
                         return;
                     };
+                    // Re-check siblings before reviving locally (R3: retired alias refuses directly).
+                    if let Some(owner) = app_bg
+                        .party_owners
+                        .find_other(&norm_code.0, &app_bg.machine_id)
+                        .await
+                    {
+                        if owner.state == OwnerState::RetiredAlias {
+                            app_bg.party_limiter.record_auth_failure(ip);
+                            send_party_error_and_close(socket, PartyErrorCode::PartyNotFound).await;
+                        } else {
+                            chan::close_gracefully(socket).await;
+                        }
+                        return;
+                    }
                     let Some((_, ends, inst)) =
                         app_bg
                             .parties
