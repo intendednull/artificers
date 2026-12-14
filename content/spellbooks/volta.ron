@@ -1,17 +1,17 @@
-// Volta, the Stormcaller (TF-Sim-v15 terrain-churn 5+2 starter book).
-// Standard total: 29/35 pts (ladder 0/0/0/2/3); Ultimates: 17 (5 CD), 14 (4 CD).
+// Volta, the Stormcaller (TF-Sim-Polish terrain-churn 5+2 starter book).
+// Standard total: 29/35 pts (ladder 0/0/0/2/3); Ultimates: 13 (4 CD), 14 (4 CD).
 Spellbook(
   name: "Volta",
   spells: [
-    Spell(name: "Cryo Bridge",     slots: [Plain("cryo"), Bound("runic_bridge", Crystal)]),                                                           // 4 pt / 0 CD
-    Spell(name: "Storm Pillar",    slots: [Bound("earth_pillar", Ice)]),                                                                              // 3 pt / 0 CD
-    Spell(name: "Gale Saw",        slots: [Plain("homing_drift"), Plain("ricochet_saw")]),                                                            // 4 pt / 0 CD
-    Spell(name: "Thunder Cleaver", slots: [Plain("fault_cleaver"), Plain("on_impact"), Plain("lightning_arc")]),                                      // 8 pt / 2 CD
-    Spell(name: "Thunderhead",     slots: [Plain("spark_bolt"), Plain("airburst"), Bound("flask", Water), Plain("on_impact"), Plain("lightning_arc")]), // 10 pt / 3 CD
+    Spell(name: "Cryo Bridge",     slots: [Plain("cryo"), Bound("runic_bridge", Crystal)]),                                                          // 4 pt / 0 CD
+    Spell(name: "Storm Pillar",    slots: [Bound("earth_pillar", Ice)]),                                                                             // 3 pt / 0 CD
+    Spell(name: "Gale Saw",        slots: [Plain("homing_drift"), Plain("ricochet_saw")]),                                                           // 4 pt / 0 CD
+    Spell(name: "Thunder Cleaver", slots: [Plain("fault_cleaver"), Plain("on_impact"), Plain("lightning_arc")]),                                     // 8 pt / 2 CD
+    Spell(name: "Thunderhead",     slots: [Plain("canister"), Plain("airburst"), Bound("flask", Water), Plain("on_impact"), Plain("lightning_arc")]), // 10 pt / 3 CD
   ],
   ultimates: [
-    Spell(name: "Tempest Apocalypse", slots: [Plain("cataclysm_charge"), Bound("alchemical_deluge", Water), Plain("on_impact"), Plain("cluster_nova"), Plain("lightning_arc")]), // 17 pt / 5 CD
-    Spell(name: "Stormbreaker Beam",  slots: [Plain("obliteration_beam"), Plain("on_impact"), Plain("cluster_nova"), Plain("lightning_arc")]),                                    // 14 pt / 4 CD
+    Spell(name: "Tempest Apocalypse", slots: [Plain("cluster_nova"), Bound("alchemical_deluge", Water), Plain("on_impact"), Plain("lightning_arc")]),      // 13 pt / 4 CD
+    Spell(name: "Stormbreaker Beam",  slots: [Plain("obliteration_beam"), Plain("on_impact"), Plain("cluster_nova"), Plain("lightning_arc")]),             // 14 pt / 4 CD
   ],
   swift: "blink_step",
 )

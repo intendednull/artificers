@@ -8,6 +8,41 @@
     <meta name="theme-color" content="#121114" />
     <title>Runebreak</title>
     <script>
+      // Early Party-2 invite scrubber: read `#p=<code>` (or `?party=<code>`) before WASM loads
+      // and strip invite params (plus any stray `secret` param defensively, never accepting it)
+      // from the URL bar immediately via history.replaceState with an absolute same-origin URL.
+      (function () {
+        try {
+          var url = new URL(window.location.href);
+          var sp = url.searchParams;
+          var hp = new URLSearchParams((url.hash || '').replace(/^#/, ''));
+          var code = sp.get('party') || sp.get('p') || hp.get('party') || hp.get('p') || '';
+          var touched = false;
+          for (var k of ['party', 'p', 'secret']) {
+            if (sp.has(k)) { sp.delete(k); touched = true; }
+            if (hp.has(k)) { hp.delete(k); touched = true; }
+          }
+          if (touched && window.history && typeof window.history.replaceState === 'function') {
+            var nextSearch = sp.toString();
+            var nextHash = hp.toString();
+            url.search = nextSearch ? '?' + nextSearch : '';
+            url.hash = nextHash ? '#' + nextHash : '';
+            window.history.replaceState(null, '', url.href);
+          }
+          if (code) {
+            // One-shot closure: deleted from JS heap the instant WASM consumes it; never logged.
+            var staged = { party: code };
+            window.__runebreak_take_party_invite = function () {
+              var out = staged;
+              staged = null;
+              try { delete window.__runebreak_take_party_invite; } catch (_) {}
+              return out ? JSON.stringify(out) : '';
+            };
+          }
+        } catch (_) {}
+      })();
+    </script>
+    <script>
       // Early console capture for `?debug=gpu` so WebGL2/wgpu/shader errors from page start are kept.
       (function () {
         try {

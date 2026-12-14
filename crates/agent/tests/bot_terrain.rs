@@ -770,10 +770,10 @@ fn tactical_cast_stroke_paints_gunpowder_fuse_and_hazard_dam() {
     fill_rect(&mut cells_b, w, h, 0, 0, 4, h, bedrock);
     fill_rect(&mut cells_b, w, h, w - 4, 0, w, h, bedrock);
     fill_rect(&mut cells_b, w, h, 40, 195, 470, h - 6, stone);
-    // Shallow Acid basin just to the right of W1 (x=152..182, y=195..205), with a tall Bedrock
-    // pillar sealing W2 off so no offensive shot reaches W2.
+    // Shallow Acid basin just to the right of W1 (x=152..182, y=195..205), with a full-height
+    // Bedrock divider sealing W2 off so no projectile or burrow shot reaches W2.
     fill_rect(&mut cells_b, w, h, 152, 195, 182, 205, acid);
-    fill_rect(&mut cells_b, w, h, 260, 40, 285, 195, bedrock);
+    fill_rect(&mut cells_b, w, h, 260, 0, 285, h - 6, bedrock);
 
     let geoclast = book_by_name(&books, "Geoclast");
     let (mut sim_b, info_b) = start_synthetic(

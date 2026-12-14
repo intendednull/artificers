@@ -53,6 +53,7 @@ State as of main `5c21a63` (2026-12-12).
   only if a match becomes unreadable or unfun (e.g. a player loses before acting at all: see Q4-1).
 - Local and P2P matches do not survive a page reload or a lost WebGL context; only relay matches rejoin.
 - World Canvas and Pixel Wardrobe are desktop-only on phones (Play-First editor gate), by the mobile spec.
+- **Party duplicate-tab guard (`ReplacedByAnotherTab`) is a heuristic:** three non-draining drops in a row within 3 s of `Welcome` end the party session without retry (a very bad network can trip it and require a manual rejoin).
 
 ## §4 Out of scope for current QA
 

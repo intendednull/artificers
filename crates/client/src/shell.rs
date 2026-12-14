@@ -122,7 +122,10 @@ pub fn detect_layout(
 /// Returns `true` if `id` is a code-entry text input (uppercase + inline Paste button on `#runebreak-kb-bar`).
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn is_code_input(id: &str) -> bool {
-    id == "input.join.room_code" || id == "input.import.code" || id.starts_with("input.p2p.")
+    id == "input.join.room_code"
+        || id == "input.import.code"
+        || id == "input.party.code"
+        || id.starts_with("input.p2p.")
 }
 
 /// True while the DOM virtual keyboard bar `#runebreak-kb-bar` is open (so `ui_view/input.rs`

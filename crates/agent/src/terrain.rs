@@ -286,6 +286,7 @@ pub(crate) struct SpellProfile {
     /// Multi-stage combo spell (contains a Trigger + follow-up Delivery).
     pub is_self_combo: bool,
     pub has_burrow: bool,
+    pub burrow_power: u8,
     pub vortex_radius: u16,
     pub shatters_terrain: bool,
     pub max_shatter_power: u8,
@@ -339,6 +340,7 @@ impl SpellProfile {
 
         let mut stages = 0u8;
         let mut has_burrow = false;
+        let mut burrow_power = 0u8;
         let mut vortex_radius = 0u16;
         let mut shatters_terrain = false;
         let mut max_shatter_power = 0u8;
@@ -420,8 +422,9 @@ impl SpellProfile {
                 match *b {
                     Behaviour::Cryo => cryo = true,
                     Behaviour::Dig => carves_soft = true,
-                    Behaviour::Burrow { .. } => {
+                    Behaviour::Burrow { power, .. } => {
                         has_burrow = true;
+                        burrow_power = burrow_power.max(power);
                         carves_soft = true;
                     }
                     Behaviour::Vortex { radius, .. } => {
@@ -493,6 +496,7 @@ impl SpellProfile {
             is_paint,
             is_self_combo: stages >= 2,
             has_burrow,
+            burrow_power,
             vortex_radius,
             shatters_terrain,
             max_shatter_power,
@@ -1188,7 +1192,16 @@ pub(crate) fn candidate_terrain_bonus(
                     && (foe.footing.soft
                         || (profile.shot.kind == DeliveryKind::Drill
                             && profile.drill_power >= foe.footing.hardness));
-                if can_blast || can_shatter || can_corrode || can_burn_melt || can_drill_carve {
+                let can_burrow_carve = profile.has_burrow
+                    && foe.footing.hardness < u8::MAX
+                    && profile.burrow_power >= foe.footing.hardness;
+                if can_blast
+                    || can_shatter
+                    || can_corrode
+                    || can_burn_melt
+                    || can_drill_carve
+                    || can_burrow_carve
+                {
                     let mut u = foe.footing.undercut_value * 65 / 100;
                     if (can_blast
                         && i32::from(profile.max_blast_radius) * 2 >= foe.footing.thickness)
@@ -1197,6 +1210,11 @@ pub(crate) fn candidate_terrain_bonus(
                         || (can_burn_melt && foe.footing.thickness <= 12)
                     {
                         u += if fault_cleaves_foot { 24 } else { 18 };
+                    }
+                    // Prefer aiming `burrow_mole` shots into/through the footing itself rather
+                    // than stopping early on the enemy's torso above the bridge.
+                    if can_burrow_carve && at.y >= foe.view.pos.y + world::H / 2 {
+                        u += 36;
                     }
                     bonus += u;
                 }

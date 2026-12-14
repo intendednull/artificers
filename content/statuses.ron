@@ -12,4 +12,8 @@
          modifiers: [StartOfTurnDamage(10)]),
   Status(kind: Corroding, threshold: 25, duration_turns: 1,         // threshold, duration TUNE(neon)
          modifiers: [StartOfTurnDamage(8)]),
+  Status(kind: Choking, threshold: 30, duration_turns: 1,           // TF-Sim-Polish: ToxicGas choke
+         modifiers: [StartOfTurnDamage(8)]),
+  Status(kind: Chilled, threshold: 40, duration_turns: 1,           // TF-Sim-Polish: Cryo chill
+         modifiers: [MoveSpeedPct(-25)]),
 ]
