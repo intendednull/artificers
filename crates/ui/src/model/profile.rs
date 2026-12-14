@@ -28,6 +28,7 @@ pub(super) struct Panel {
     message: String,
     spare: bool,
     recoverable: bool,
+    allow_fresh: bool,
     files: bool,
 }
 
@@ -93,11 +94,11 @@ impl UiModel {
                 return vec![];
             }
             "btn.profile.download_original" => Op::DownloadOriginal,
-            "btn.profile.start_fresh" => {
+            "btn.profile.start_fresh" if p.allow_fresh => {
                 p.page = Page::ConfirmFresh;
                 return vec![];
             }
-            "btn.profile.confirm_fresh" => {
+            "btn.profile.confirm_fresh" if p.allow_fresh => {
                 p.page = Page::Home;
                 Op::Recover
             }
@@ -136,12 +137,17 @@ impl UiModel {
                 counts,
                 spare,
                 recoverable,
+                allow_fresh,
                 files,
             } => {
                 self.profile.state = state;
                 self.profile.counts = counts;
                 self.profile.spare = spare;
                 self.profile.recoverable = recoverable;
+                self.profile.allow_fresh = allow_fresh;
+                if !allow_fresh && matches!(self.profile.page, Page::ConfirmFresh) {
+                    self.profile.page = Page::Recovery;
+                }
                 if !recoverable && matches!(self.profile.page, Page::Recovery | Page::ConfirmFresh)
                 {
                     self.profile.page = Page::Home;
@@ -218,13 +224,21 @@ impl UiModel {
                     ids::BTN_PROFILE_DOWNLOAD_ORIGINAL,
                     button("Download original").sel(true),
                 );
-                v.put(ids::BTN_PROFILE_START_FRESH, button("Start fresh…"));
                 v.put(ids::BTN_PROFILE_CANCEL, button("Cancel"));
-                (
-                    "Unreadable save",
-                    "The original is still here.",
-                    "Keep a private copy first. A newer version may be able to read it.",
-                )
+                if p.allow_fresh {
+                    v.put(ids::BTN_PROFILE_START_FRESH, button("Start fresh…"));
+                    (
+                        "Unreadable save",
+                        "The original is still here.",
+                        "You can keep a private copy before starting fresh.",
+                    )
+                } else {
+                    (
+                        "Reload to update",
+                        "Your save is still here.",
+                        "Another version wrote this save. This tab can download a private copy.",
+                    )
+                }
             }
             Page::ConfirmFresh => {
                 v.put(ids::BTN_PROFILE_CONFIRM_FRESH, button("Replace original"));

@@ -35,6 +35,12 @@ a private, byte-for-byte copy. This uses a direct binary download. If the file
 came from a newer version, keep it for that version. A backup from earlier
 can be opened into the temporary session before starting fresh.
 
+If the format is newer or the writer's simulation version or content hash
+differs, the page says **Reload to update** and keeps the raw download.
+This tab cannot start fresh over another build's save. A partial read with
+this build's exact stamp, a failed checksum, a truncated file or other
+unrecognizable data can still be recovered.
+
 **Start fresh** shows the current session counts and a separate confirmation
 across the panel. Confirming replaces the unreadable record with the current
 session. It compares both the original bytes and the revision inside one

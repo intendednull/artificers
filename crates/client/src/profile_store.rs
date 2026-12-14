@@ -204,6 +204,9 @@ pub struct Workshop {
     // Available only when the initial read succeeded but the full record
     // cannot be opened losslessly. A blocked or timed-out read never qualifies.
     recoverable: bool,
+    // A different writer may understand the record. Never offer a stale
+    // reader the destructive path, even when no individual entry was lost.
+    download_only: bool,
     #[cfg(target_arch = "wasm32")]
     replacing: bool,
     #[cfg(target_arch = "wasm32")]
@@ -220,14 +223,9 @@ fn tables() -> std::sync::Arc<sim::Tables> {
     crate::play::real_catalog().tables.clone()
 }
 
-fn read_backup(bytes: &[u8], at: u64) -> Result<(Profile, file::ImportReport), String> {
-    let (file::Decoded::Profile(doc), mut report) =
-        file::decode(bytes, &tables(), at).map_err(|e| match e {
-            file::ProfileError::NotAProfile => "Choose a full profile backup.".to_string(),
-            _ => e.to_string(),
-        })?
-    else {
-        return Err("Choose a profile backup instead of a single creation.".into());
+fn read_backup(bytes: &[u8], at: u64) -> Result<(Profile, file::ImportReport), file::ProfileError> {
+    let (file::Decoded::Profile(doc), mut report) = file::decode(bytes, &tables(), at)? else {
+        return Err(file::ProfileError::NotAProfile);
     };
     // The file report groups future template kinds with out-of-date
     // gameplay. Only the latter must stay out of an editable slot. A valid
@@ -249,13 +247,38 @@ fn read_backup(bytes: &[u8], at: u64) -> Result<(Profile, file::ImportReport), S
     Ok((doc, report))
 }
 
-fn strict(bytes: &[u8], at: u64) -> Result<(Profile, BTreeSet<Id>), String> {
-    let (doc, report) = read_backup(bytes, at)?;
+#[derive(Debug, PartialEq, Eq)]
+enum Unreadable {
+    Damaged,
+    DifferentBuild,
+}
+
+impl From<Unreadable> for String {
+    fn from(value: Unreadable) -> Self {
+        match value {
+            Unreadable::Damaged => "Some stored entries could not be read.",
+            Unreadable::DifferentBuild => "Reload to update. Your save is still here.",
+        }
+        .into()
+    }
+}
+
+fn strict(bytes: &[u8], at: u64) -> Result<(Profile, BTreeSet<Id>), Unreadable> {
+    let (doc, report) = read_backup(bytes, at).map_err(|error| match error {
+        file::ProfileError::NewerFormat(_) => Unreadable::DifferentBuild,
+        _ => Unreadable::Damaged,
+    })?;
+    // Compare the container stamp before judging individual entries. The
+    // same-build case may be repaired locally. A different writer's data
+    // must survive even if the older decoder would discard some entries.
+    if doc.stamp != ContentStamp::current(&tables()) {
+        return Err(Unreadable::DifferentBuild);
+    }
     if !report.skipped.is_empty()
         || !report.cleared_provenance.is_empty()
         || !report.cleared_looks.is_empty()
     {
-        return Err("Some stored entries could not be read.".into());
+        return Err(Unreadable::Damaged);
     }
     Ok((doc, report.needs_attention.into_iter().collect()))
 }
@@ -280,6 +303,7 @@ impl Workshop {
             state: MEMORY,
             writable: false,
             recoverable: false,
+            download_only: false,
             #[cfg(target_arch = "wasm32")]
             replacing: false,
             #[cfg(target_arch = "wasm32")]
@@ -297,10 +321,18 @@ impl Workshop {
         let mut w = Self::fresh();
         if let Some(bytes) = bytes {
             if !bytes.is_empty() {
-                let Ok((doc, attention)) = strict(bytes, now()) else {
-                    w.state = BLOCKED;
-                    w.recoverable = bytes.len() <= file::PROFILE_MAX_BYTES;
-                    return w;
+                let (doc, attention) = match strict(bytes, now()) {
+                    Ok(v) => v,
+                    Err(problem) => {
+                        w.download_only = problem == Unreadable::DifferentBuild;
+                        w.state = if w.download_only {
+                            "Reload to update · your save is still here"
+                        } else {
+                            BLOCKED
+                        };
+                        w.recoverable = bytes.len() <= file::PROFILE_MAX_BYTES;
+                        return w;
+                    }
                 };
                 w.doc = doc;
                 w.attention = attention;
@@ -572,7 +604,8 @@ impl Workshop {
             state: self.state.into(),
             counts,
             spare: self.extras().next().is_some(),
-            recoverable: self.recoverable && cfg!(target_arch = "wasm32"),
+            recoverable: self.recoverable,
+            allow_fresh: self.recoverable && !self.download_only,
             files: cfg!(target_arch = "wasm32"),
         }
     }
@@ -634,7 +667,10 @@ impl Workshop {
     #[cfg(any(target_arch = "wasm32", test))]
     fn preview(&mut self, bytes: &[u8], at: u64) -> Result<Event, String> {
         self.import = None;
-        let (doc, report) = read_backup(bytes, at)?;
+        let (doc, report) = read_backup(bytes, at).map_err(|e| match e {
+            file::ProfileError::NotAProfile => "Choose a full profile backup.".to_string(),
+            _ => e.to_string(),
+        })?;
         let mut summary = format!("{} · {} skipped", describe(&doc), report.skipped.len());
         if !report.needs_attention.is_empty() {
             summary.push_str(&format!(" · {} inactive", report.needs_attention.len()));
@@ -667,6 +703,9 @@ impl Workshop {
             );
             (merged, report.skipped_over_cap.len())
         };
+        // The explicit import is authored here. Keep per-item stamps so a
+        // creation from another build still gets its own validation.
+        result.stamp = ContentStamp::current(&tables());
         // Check the *merged* size and all entries before replacing any local
         // state. Re-decoding also follows inactive items across conflict copies.
         let bytes = file::encode(&result, at)
@@ -692,6 +731,7 @@ impl Workshop {
             Op::DownloadOriginal | Op::Recover if !self.recoverable => {
                 return Err("Recovery is unavailable for this session.".into());
             }
+            Op::Recover if self.download_only => return Err(Unreadable::DifferentBuild.into()),
             Op::DownloadOriginal => {
                 #[cfg(target_arch = "wasm32")]
                 if web::download_original() {
@@ -1040,6 +1080,114 @@ mod tests {
         assert_eq!(doc.doc.profile_id, tab1.doc.profile_id);
         assert!(s.load(keys::SKIN).is_some());
         assert_eq!(s.load("book.0"), Some(book("Ignition")));
+    }
+
+    fn check_recovery_policy(bytes: Vec<u8>, allow: bool) {
+        use ui::{UiAction, ids};
+        let original = bytes.clone();
+        let mut w = Workshop::load(Some(&bytes));
+        assert!(!w.writable && w.recoverable);
+        let before = w.doc.clone();
+        let mut ui = ui::UiModel::new(crate::play::real_catalog(), 123);
+        ui.update(UiAction::Click(ids::BTN_TITLE_SETTINGS.id()));
+        ui.update(UiAction::Click(ids::TAB_SETTINGS_PROFILE.id()));
+        ui.update(UiAction::Profile(w.status()));
+        ui.update(UiAction::Click(ids::BTN_PROFILE_RECOVERY.id()));
+        let nodes = ui.view().nodes;
+        assert!(nodes[&ids::BTN_PROFILE_DOWNLOAD_ORIGINAL.id()].enabled);
+        assert_eq!(
+            nodes.contains_key(&ids::BTN_PROFILE_START_FRESH.id()),
+            allow
+        );
+        // Native tests have no IDB. An allowed operation reaches the
+        // platform boundary, a protected record is refused before it.
+        let refused = w.handle(Op::Recover).unwrap_err();
+        if allow {
+            assert_eq!(refused, "Browser storage is unavailable.");
+        } else {
+            let header = &nodes[&ids::READOUT_PROFILE_SUMMARY.id()];
+            assert!(header.label.contains("Reload to update"));
+            assert!(header.value.as_deref().unwrap().contains("still here"));
+            assert!(refused.contains("Reload to update"));
+            assert!(
+                ui.update(UiAction::Click(ids::BTN_PROFILE_START_FRESH.id()))
+                    .is_empty()
+            );
+            assert!(
+                !ui.view()
+                    .nodes
+                    .contains_key(&ids::BTN_PROFILE_CONFIRM_FRESH.id())
+            );
+        }
+        assert_eq!(before, w.doc);
+        assert!(!w.writable);
+        assert_eq!(bytes, original);
+    }
+
+    fn mixed_stamp(change_version: bool, change_content: bool, partial: bool) -> Vec<u8> {
+        let (mut w, mut mem) = load(&[]);
+        save(&mut w, &mut mem, "book.0", &book("Phoenix"));
+        if change_version {
+            w.doc.stamp.sim_version += 1;
+        }
+        if change_content {
+            w.doc.stamp.content_hash ^= 1;
+        }
+        if partial {
+            w.doc.items[0].bytes = vec![0, 1, 2];
+        }
+        let bytes = backup(&w);
+        let (_, report) = read_backup(&bytes, now()).unwrap();
+        assert_eq!(!report.skipped.is_empty(), partial);
+        bytes
+    }
+
+    #[test]
+    fn newer_container_can_be_downloaded_but_not_reset() {
+        let mut bytes = mixed_stamp(false, false, false);
+        bytes[4..6].copy_from_slice(&(file::PROFILE_FORMAT + 1).to_le_bytes());
+        let end = bytes.len() - file::PROFILE_CHECKSUM_LEN;
+        let sum = file::xxh3_64(&bytes[..end]).to_le_bytes();
+        bytes[end..].copy_from_slice(&sum);
+        check_recovery_policy(bytes, false);
+    }
+
+    #[test]
+    fn clean_other_writer_is_protected_for_either_stamp_component() {
+        check_recovery_policy(mixed_stamp(true, false, false), false);
+        check_recovery_policy(mixed_stamp(false, true, false), false);
+    }
+
+    #[test]
+    fn partial_other_writer_is_not_mistaken_for_a_corrupt_local_file() {
+        check_recovery_policy(mixed_stamp(true, false, true), false);
+        check_recovery_policy(mixed_stamp(false, true, true), false);
+    }
+
+    #[test]
+    fn partial_read_from_this_build_can_be_replaced_explicitly() {
+        check_recovery_policy(mixed_stamp(false, false, true), true);
+    }
+
+    #[test]
+    fn checksum_damage_allows_confirmed_recovery() {
+        let mut bytes = mixed_stamp(false, false, false);
+        *bytes.last_mut().unwrap() ^= 1;
+        check_recovery_policy(bytes, true);
+    }
+
+    #[test]
+    fn truncated_file_allows_confirmed_recovery() {
+        let mut bytes = mixed_stamp(false, false, false);
+        bytes.truncate(12);
+        check_recovery_policy(bytes, true);
+    }
+
+    #[test]
+    fn foreign_garbage_and_bundles_allow_confirmed_recovery() {
+        check_recovery_policy(b"no known format".to_vec(), true);
+        let bundle = file::encode_bundle(&[], ContentStamp::current(&tables()), now()).unwrap();
+        check_recovery_policy(bundle, true);
     }
 
     #[test]

@@ -225,6 +225,23 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
         };
       });
     })()`);
+    const future=Buffer.from(data);
+    // The format check precedes the checksum and body parser. Do not ask a
+    // stale build to understand the future payload just to protect it.
+    future.writeUInt16LE(65534,4);
+    assert(await record(future,true),'Could not prepare a newer header');
+    await reload();
+    const protectedSave=await open();
+    assert(protectedSave[state].label.includes('Reload to update'), 'Newer record lacks an update prompt');
+    const readOnly=await click('btn.profile.recovery');
+    assert(!readOnly['btn.profile.start_fresh'] && readOnly['btn.profile.download_original']?.enabled &&
+      readOnly[state].value.includes('still here'), 'A stale tab must only offer the raw download');
+    await picture('protected');
+    await click('btn.profile.cancel');
+    await change('Too old');
+    await sleep(650);
+    assert(await record(future,false),'A stale tab overwrote the newer record');
+    console.log('profile • newer version protected without losing raw download');
     assert(await record(data,true),'Could not prepare damaged record');
     await reload();
     const unreadable=await open();
