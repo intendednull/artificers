@@ -250,7 +250,8 @@ Order of checks, each before the next allocates anything:
    `validate_spellbook`), and the skin and level decoders of §1 "Item byte forms". Known fields are
    parsed with their own validators. A spellbook item may be format 2 or format 3 (§1), under the
    same 4 KiB cap and with the same verdict on its `book`. A kept format 3 book whose `looks` fail
-   validation, or are absent or default, is rewritten to its canonical format 2 bytes; dropped
+   validation (broken pixels; an unknown template `kind` in a stored profile is kept untouched
+   and marked "needs attention", items-spec §2), or are absent or default, is rewritten to its canonical format 2 bytes; dropped
    looks are listed in `ImportReport::cleared_looks`. Every copy of the item therefore converges
    on the same bytes, and the rewrite counts as a local change in a merge (§4).
 

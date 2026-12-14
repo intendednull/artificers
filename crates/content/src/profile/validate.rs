@@ -4,9 +4,12 @@
 use sim::{Spellbook, Tables, validate_spellbook};
 
 use crate::items::{
-    SPELLBOOK_FORMAT_ITEMS, SpellbookDoc, encode_spellbook_doc, validate_item_looks,
+    ITEM_HEIGHT, ITEM_MIN_OPAQUE, ITEM_WIDTH, ItemCodecError, ItemLooks, ItemLooksError,
+    SPELLBOOK_DOC_MAX, SPELLBOOK_FORMAT_ITEMS, SpellbookDoc, encode_spellbook_doc,
+    validate_item_look,
 };
 use crate::level::LevelData;
+use crate::pixel::{encode_postcard, validate_min_opaque};
 use crate::share::{BOOK_NAME_MAX, SPELLBOOK_FORMAT, from_postcard_exact, to_postcard};
 use crate::skin::Skin;
 
@@ -64,10 +67,14 @@ pub struct ImportReport {
     pub cleared_provenance: Vec<[u8; 16]>,
     /// Ids of live Format 3 spellbook items whose invalid `looks` were dropped while keeping the
     /// book; the item's bytes were rewritten to the canonical Format 2 form (§1, `items-spec.md`
-    /// §2: bad art must not cost the player the build).
+    /// §2: bad art must not cost the player the build). Invalid means broken pixels in any slot,
+    /// or, in a share bundle only, an unknown template `kind`; a stored profile keeps an unknown
+    /// `kind` untouched.
     pub cleared_looks: Vec<[u8; 16]>,
     /// Ids of live items kept despite failing content rules due to a `content_hash` stamp mismatch
-    /// (§2.5).
+    /// (§2.5), and of stored Format 3 spellbooks kept byte for byte whose only looks problem is a
+    /// template `kind` from a newer build (`items-spec.md` §2), which the strict
+    /// `decode_spellbook_doc` refuses. Each id appears at most once.
     pub needs_attention: Vec<[u8; 16]>,
 }
 
@@ -125,9 +132,16 @@ pub fn spellbook_item_bytes(book: &Spellbook) -> Vec<u8> {
 /// Validates one live item's payload bytes against `tables` (§3 step 5).
 ///
 /// A spellbook item may be Format 2 or Format 3 (§1). The verdict judges the book: a Format 3
-/// item whose `looks` fail validation, or are absent or default, still gets the book's verdict,
-/// because [`decode`](super::decode) keeps such a book and rewrites its bytes to canonical
-/// Format 2 (listing dropped looks in [`ImportReport::cleared_looks`]).
+/// item whose `looks` have broken pixels or an unknown template `kind`, or are absent or default,
+/// still gets the book's verdict. [`decode`](super::decode) keeps such a book. It rewrites the
+/// bytes to canonical Format 2 for broken pixels (listing the item in
+/// [`ImportReport::cleared_looks`]) and for absent or default looks, but a stored profile keeps
+/// an unknown `kind` byte for byte (`items-spec.md` §2: a newer build made it).
+///
+/// A kept item with an unknown `kind` does not pass the strict [`SpellbookDoc::from_bytes`]
+/// (nor keep its looks through `decode_spellbook_doc_lenient`, which drops them). Read and write
+/// stored items with [`decode_stored_book`] and [`encode_stored_book`], which keep such a slot's
+/// raw `kind` and pixels.
 ///
 /// Pure and panic-free on arbitrary untrusted byte slices.
 pub fn validate_item_content(kind: ItemKind, bytes: &[u8], tables: &Tables) -> ItemContentVerdict {
@@ -135,7 +149,8 @@ pub fn validate_item_content(kind: ItemKind, bytes: &[u8], tables: &Tables) -> I
         return ItemContentVerdict::Malformed;
     }
     match kind {
-        ItemKind::Spellbook => check_spellbook_bytes(bytes, tables).verdict,
+        // The verdict judges the book only, so the looks mode does not matter here.
+        ItemKind::Spellbook => check_spellbook_bytes(bytes, tables, LooksMode::Stored).verdict,
         ItemKind::Skin => validate_skin_bytes(bytes),
         ItemKind::Map => validate_map_bytes(bytes, tables),
     }
@@ -145,11 +160,14 @@ pub fn validate_item_content(kind: ItemKind, bytes: &[u8], tables: &Tables) -> I
 struct SpellbookCheck {
     verdict: ItemContentVerdict,
     /// Canonical Format 2 bytes that replace a Format 3 item's bytes when it is kept: set when
-    /// its `looks` failed validation (dropped) or were absent or default (normalised, so the §4
-    /// duplicate rule still matches a Format 2 copy of the same book).
+    /// its `looks` failed validation for this [`LooksMode`] (dropped) or were absent or default
+    /// (normalised, so the §4 duplicate rule still matches a Format 2 copy of the same book).
     rewrite: Option<Vec<u8>>,
     /// `true` when `rewrite` drops `looks` that failed validation.
     looks_cleared: bool,
+    /// `true` for a stored item kept byte for byte whose only looks problem is an unknown
+    /// template `kind` (listed in [`ImportReport::needs_attention`]).
+    future_kind: bool,
 }
 
 impl SpellbookCheck {
@@ -158,8 +176,60 @@ impl SpellbookCheck {
             verdict,
             rewrite: None,
             looks_cleared: false,
+            future_kind: false,
         }
     }
+}
+
+/// Which reader is checking a Format 3 item's `looks` (`items-spec.md` §2).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LooksMode {
+    /// A stored profile: an unknown template `kind` comes from a newer build and is kept as is.
+    Stored,
+    /// A share bundle or share code, a one-time import: an unknown `kind` drops the `looks`.
+    Import,
+}
+
+/// Per-slot classification of a Format 3 item's `looks`, shared by profile validation and
+/// [`decode_stored_book`] / [`encode_stored_book`] so they cannot drift.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LooksClass {
+    /// Every slot passes `validate_item_looks`.
+    Valid,
+    /// Every failing slot fails only on an unknown template `kind`; all pixels are sound.
+    UnknownKindOnly,
+    /// At least one slot has broken pixels (`!= 256` values, a value above 31, or fewer than 16
+    /// opaque); carries the first such slot's error.
+    BrokenPixels(ItemLooksError),
+}
+
+/// Classifies every slot by the rules of `validate_item_looks`, which stops at the first error.
+/// A slot with an unknown `kind` still has its pixels checked, since those rules do not depend on
+/// the template.
+fn classify_looks(looks: &ItemLooks) -> LooksClass {
+    let mut class = LooksClass::Valid;
+    for (slot, look) in looks.items.iter().enumerate() {
+        match validate_item_look(slot as u8, look) {
+            Ok(()) => {}
+            Err(err @ ItemLooksError::InvalidPixels { .. }) => {
+                return LooksClass::BrokenPixels(err);
+            }
+            Err(ItemLooksError::UnknownKind { slot, .. }) => {
+                if let Some(ref pixels) = look.pixels
+                    && let Err(error) = validate_min_opaque(
+                        ITEM_WIDTH as u16,
+                        ITEM_HEIGHT as u16,
+                        pixels,
+                        ITEM_MIN_OPAQUE,
+                    )
+                {
+                    return LooksClass::BrokenPixels(ItemLooksError::InvalidPixels { slot, error });
+                }
+                class = LooksClass::UnknownKindOnly;
+            }
+        }
+    }
+    class
 }
 
 fn book_verdict(book: &Spellbook, tables: &Tables) -> ItemContentVerdict {
@@ -174,39 +244,52 @@ fn book_name_valid(book: &Spellbook) -> bool {
     (1..=BOOK_NAME_MAX).contains(&name_len) && !book.name.chars().any(char::is_control)
 }
 
-fn check_spellbook_bytes(bytes: &[u8], tables: &Tables) -> SpellbookCheck {
+/// Structural decode of a stored spellbook item shared by [`check_spellbook_bytes`] and
+/// [`decode_stored_book`]: the 4 KiB cap, format byte 2 or 3, exact postcard (no trailing
+/// bytes) and the book-name rule. Returns the format byte and the document (Format 2 as
+/// `looks: None`). A structurally broken `looks` makes the whole item malformed.
+fn parse_spellbook_item(bytes: &[u8]) -> Option<(u8, SpellbookDoc)> {
     if bytes.len() > MAX_SPELLBOOK_BYTES {
-        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+        return None;
     }
-    let Some((&format, body)) = bytes.split_first() else {
+    let (&format, body) = bytes.split_first()?;
+    let doc = if format == SPELLBOOK_FORMAT {
+        // Format 2: `[2] ++ postcard(Spellbook)`.
+        SpellbookDoc::unpainted(from_postcard_exact::<Spellbook>(body)?)
+    } else if format == SPELLBOOK_FORMAT_ITEMS {
+        // Format 3: `[3] ++ postcard(SpellbookDoc)` (`items-spec.md` §2).
+        from_postcard_exact::<SpellbookDoc>(body)?
+    } else {
+        return None;
+    };
+    book_name_valid(&doc.book).then_some((format, doc))
+}
+
+fn check_spellbook_bytes(bytes: &[u8], tables: &Tables, mode: LooksMode) -> SpellbookCheck {
+    let Some((format, doc)) = parse_spellbook_item(bytes) else {
         return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
     };
     if format == SPELLBOOK_FORMAT {
-        // Format 2: `[2] ++ postcard(Spellbook)`, unchanged.
-        let Some(book) = from_postcard_exact::<Spellbook>(body) else {
-            return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
-        };
-        if !book_name_valid(&book) {
-            return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
-        }
-        return SpellbookCheck::verdict(book_verdict(&book, tables));
-    }
-    if format != SPELLBOOK_FORMAT_ITEMS {
-        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
-    }
-    // Format 3: `[3] ++ postcard(SpellbookDoc)` (`items-spec.md` §2). The whole document must
-    // decode with no trailing bytes; a structurally broken `looks` makes the item malformed.
-    let Some(doc) = from_postcard_exact::<SpellbookDoc>(body) else {
-        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
-    };
-    if !book_name_valid(&doc.book) {
-        return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
+        return SpellbookCheck::verdict(book_verdict(&doc.book, tables));
     }
     let verdict = book_verdict(&doc.book, tables);
     let (needs_rewrite, looks_cleared) = match doc.looks.as_ref() {
         None => (true, false),
-        Some(looks) if validate_item_looks(looks).is_err() => (true, true),
-        Some(looks) => (looks.is_default(), false),
+        Some(looks) => match classify_looks(looks) {
+            LooksClass::BrokenPixels(_) => (true, true),
+            LooksClass::UnknownKindOnly => match mode {
+                LooksMode::Import => (true, true),
+                // Never rewrite or strip art saved by a newer build (§2.2, `items-spec.md` §2);
+                // flag it instead, since the strict decoder refuses it.
+                LooksMode::Stored => {
+                    return SpellbookCheck {
+                        future_kind: true,
+                        ..SpellbookCheck::verdict(verdict)
+                    };
+                }
+            },
+            LooksClass::Valid => (looks.is_default(), false),
+        },
     };
     if !needs_rewrite {
         return SpellbookCheck::verdict(verdict);
@@ -217,8 +300,64 @@ fn check_spellbook_bytes(bytes: &[u8], tables: &Tables) -> SpellbookCheck {
             verdict,
             rewrite: Some(canonical),
             looks_cleared,
+            future_kind: false,
         },
         Err(_) => SpellbookCheck::verdict(ItemContentVerdict::Malformed),
+    }
+}
+
+/// Decodes a stored profile spellbook item (Format 2 or 3) for opening and drawing, keeping art
+/// made by a newer build (`items-spec.md` §2).
+///
+/// Unlike [`SpellbookDoc::from_bytes`], a slot whose template `kind` is unknown to this build is
+/// accepted and returned with its raw `kind` and pixels, so [`encode_stored_book`] can write it
+/// back unchanged. Detect one with `usize::from(look.kind) >= content::ITEM_KIND_COUNT` (or
+/// `content::ItemKind::from_u8(look.kind).is_none()`) and draw that slot's default template in
+/// its place.
+///
+/// Same strict checks as [`decode`](super::decode): the 4 KiB cap, format byte 2 or 3, exact
+/// postcard, the book-name rule ([`ItemCodecError::Malformed`]) and `validate_spellbook`
+/// ([`ItemCodecError::InvalidBook`]). Broken pixels in any slot, the case `decode` clears, give
+/// [`ItemCodecError::InvalidLooks`]. An item that went through `decode` never has them.
+/// Format 2 bytes decode to `looks: None`.
+pub fn decode_stored_book(bytes: &[u8], tables: &Tables) -> Result<SpellbookDoc, ItemCodecError> {
+    let (_, doc) = parse_spellbook_item(bytes).ok_or(ItemCodecError::Malformed)?;
+    validate_spellbook(tables, &doc.book).map_err(ItemCodecError::InvalidBook)?;
+    if let Some(ref looks) = doc.looks
+        && let LooksClass::BrokenPixels(err) = classify_looks(looks)
+    {
+        return Err(ItemCodecError::InvalidLooks(err));
+    }
+    Ok(doc)
+}
+
+/// Encodes a spellbook for storage as a profile item, in the lowest format that holds it, like
+/// [`encode_spellbook_doc`] (same book-name rule and 4 KiB cap), except that a slot with a
+/// template `kind` unknown to this build is allowed and written back as is (`items-spec.md` §2).
+/// `encode_spellbook_doc` still refuses such a slot.
+///
+/// Broken pixels in any slot give [`ItemCodecError::InvalidLooks`]; a bad name or an over-cap
+/// document gives [`ItemCodecError::Malformed`]. Bytes from [`decode_stored_book`] re-encode to
+/// the same bytes.
+pub fn encode_stored_book(doc: &SpellbookDoc) -> Result<Vec<u8>, ItemCodecError> {
+    let Some(ref looks) = doc.looks else {
+        return encode_spellbook_doc(doc);
+    };
+    match classify_looks(looks) {
+        LooksClass::Valid => encode_spellbook_doc(doc),
+        LooksClass::BrokenPixels(err) => Err(ItemCodecError::InvalidLooks(err)),
+        LooksClass::UnknownKindOnly => {
+            // An unknown kind is never a default template, so this is always Format 3.
+            if !book_name_valid(&doc.book) {
+                return Err(ItemCodecError::Malformed);
+            }
+            let body = encode_postcard(doc, SPELLBOOK_DOC_MAX - 1)
+                .map_err(|_| ItemCodecError::Malformed)?;
+            let mut out = Vec::with_capacity(1 + body.len());
+            out.push(SPELLBOOK_FORMAT_ITEMS);
+            out.extend_from_slice(&body);
+            Ok(out)
+        }
     }
 }
 
@@ -380,7 +519,14 @@ pub(crate) fn validate_body_entries(
 
         // Content validation (step 5).
         let check = match item.kind {
-            ItemKind::Spellbook => check_spellbook_bytes(&item.bytes, tables),
+            ItemKind::Spellbook => {
+                let mode = if is_bundle {
+                    LooksMode::Import
+                } else {
+                    LooksMode::Stored
+                };
+                check_spellbook_bytes(&item.bytes, tables, mode)
+            }
             ItemKind::Skin | ItemKind::Map => {
                 SpellbookCheck::verdict(validate_item_content(item.kind, &item.bytes, tables))
             }
@@ -389,10 +535,14 @@ pub(crate) fn validate_body_entries(
             verdict,
             rewrite,
             looks_cleared,
+            future_kind,
         } = check;
         match verdict {
             ItemContentVerdict::Valid => {
                 apply_rewrite(&mut item, rewrite, looks_cleared, &mut report);
+                if future_kind {
+                    report.needs_attention.push(item.id);
+                }
                 report.kept += 1;
                 kept_items.push(item);
             }
@@ -407,6 +557,7 @@ pub(crate) fn validate_body_entries(
                 // §2.5 & §3: keep stored profile items on a content_hash stamp mismatch and flag
                 // them "needs attention". Bundles (§10.1) never keep invalid items.
                 if !is_bundle && item.stamp.content_hash != tables.content_hash {
+                    // Pushed once here, whether or not the looks also hold a future `kind`.
                     apply_rewrite(&mut item, rewrite, looks_cleared, &mut report);
                     report.needs_attention.push(item.id);
                     report.kept += 1;
