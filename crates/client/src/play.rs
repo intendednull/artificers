@@ -27,7 +27,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::relay_link::{AnyTransport, with_endpoint};
 use agent::{Bot, Controller, Detail, EventLog, MatchInfo, TurnPlan};
@@ -2948,6 +2948,54 @@ impl RoomService for ClientRooms {
     }
 }
 
+/// Live falling-sand preview for World Canvas (`MM-3`): runs a real `sim::Sim` over the painted
+/// grid with the bundled `Tables` so all materials and reactions step live, without touching audio.
+struct LevelPhysics {
+    sim: Sim,
+    sub_ms: u32,
+    ticks: u32,
+    generation: u64,
+    gravity: u8,
+    wind: u8,
+    events: Vec<SimEvent>,
+}
+
+/// `Send + Clone` wrapper so [`ClientSim`] stays compatible with [`ui::shell::HeadlessShell`]
+/// while isolating each instance's live World Canvas preview.
+#[derive(Default)]
+struct LevelPhysicsSlot(Mutex<Option<LevelPhysics>>);
+
+impl Clone for LevelPhysicsSlot {
+    fn clone(&self) -> Self {
+        LevelPhysicsSlot::default()
+    }
+}
+
+impl std::fmt::Debug for LevelPhysicsSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let active = self.0.lock().ok().is_some_and(|g| g.is_some());
+        f.debug_struct("LevelPhysicsSlot")
+            .field("active", &active)
+            .finish()
+    }
+}
+
+fn gravity_preset(g: u8) -> sim::GravityPreset {
+    match g {
+        1 => sim::GravityPreset::Low,
+        2 => sim::GravityPreset::Heavy,
+        _ => sim::GravityPreset::Normal,
+    }
+}
+
+fn wind_preset(w: u8) -> sim::WindPreset {
+    match w {
+        0 => sim::WindPreset::Calm,
+        2 => sim::WindPreset::Gale,
+        _ => sim::WindPreset::Gusty,
+    }
+}
+
 /// The match: the real lockstep sim for local/online rooms, real-time `Sim` for Trial Lab in
 /// [`Mode::Real`], and the scripted sim in [`Mode::Stub`].
 #[derive(Clone, Debug)]
@@ -2955,6 +3003,149 @@ pub struct ClientSim {
     pub mode: Mode,
     pub stub: ScriptedSim,
     real: bool,
+    level_physics: LevelPhysicsSlot,
+}
+
+impl ClientSim {
+    /// Starts (or restarts) World Canvas live physics from the current blueprint and tables.
+    pub fn start_level_physics(&mut self, doc: &LevelDoc, tables: Arc<Tables>) {
+        self.stub.level_physics(false);
+        let mat_count = tables.materials.len();
+        let mats: Vec<sim::MatId> = doc
+            .cells
+            .iter()
+            .map(|&id| {
+                if usize::from(id) < mat_count {
+                    sim::MatId(id)
+                } else {
+                    sim::MatId::AIR
+                }
+            })
+            .collect();
+        let hash = BlobHash::of(&doc.to_bytes()).0;
+        let seed = (hash as u64) ^ ((hash >> 64) as u64);
+        if let Ok(sim) = Sim::preview_grid(
+            tables,
+            seed,
+            doc.w,
+            doc.h,
+            &mats,
+            gravity_preset(doc.gravity),
+            wind_preset(doc.wind),
+        ) {
+            let mut g = self
+                .level_physics
+                .0
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            *g = Some(LevelPhysics {
+                sim,
+                sub_ms: 0,
+                ticks: 0,
+                generation: 1,
+                gravity: doc.gravity,
+                wind: doc.wind,
+                events: Vec::new(),
+            });
+        }
+    }
+
+    /// Stops and drops the World Canvas live physics sim cleanly.
+    pub fn stop_level_physics(&mut self) {
+        self.stub.level_physics(false);
+        let mut g = self
+            .level_physics
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *g = None;
+    }
+
+    /// Injects ephemeral painted cells into the running World Canvas live physics sim.
+    pub fn paint_level_physics(&mut self, cells: &[ui::PaintedCell]) {
+        if cells.is_empty() {
+            return;
+        }
+        let mut g = self
+            .level_physics
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(lp) = g.as_mut() {
+            for c in cells {
+                lp.sim.paint_cell(c.x, c.y, sim::MatId(c.v));
+            }
+            lp.generation = lp.generation.wrapping_add(1);
+        }
+    }
+
+    /// Syncs gravity and wind preset changes into a running World Canvas live physics sim.
+    pub fn sync_level_physics_env(&mut self, gravity: u8, wind: u8) {
+        let mut g = self
+            .level_physics
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(lp) = g.as_mut()
+            && (lp.gravity != gravity || lp.wind != wind)
+        {
+            lp.gravity = gravity;
+            lp.wind = wind;
+            lp.sim
+                .set_preview_env(gravity_preset(gravity), wind_preset(wind));
+        }
+    }
+
+    /// Whether a real World Canvas live physics sim is currently active.
+    pub fn level_physics_active(&self) -> bool {
+        self.level_physics
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+    }
+
+    /// Reads the live World Canvas sim's generation, dimensions and cell grid for rendering/tests.
+    pub fn with_level_physics<R>(
+        &self,
+        f: impl FnOnce(u64, (u16, u16), &[sim::Cell]) -> R,
+    ) -> Option<R> {
+        let g = self
+            .level_physics
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        g.as_ref()
+            .map(|lp| f(lp.generation, lp.sim.size(), lp.sim.cells()))
+    }
+
+    fn tick_level_physics(&mut self, dt_ms: u32) -> Vec<UiAction> {
+        let mut g = self
+            .level_physics
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let Some(lp) = g.as_mut() else {
+            return Vec::new();
+        };
+        let total = lp.sub_ms + dt_ms.min(60_000) * sim::TICKS_PER_SECOND;
+        let ticks = (total / 1000).min(MAX_TICKS_PER_CALL);
+        lp.sub_ms = total % 1000;
+        for _ in 0..ticks {
+            lp.events.clear();
+            lp.sim.tick(TickInput::default(), &mut lp.events);
+        }
+        if ticks > 0 {
+            lp.ticks = lp.ticks.saturating_add(ticks);
+            lp.generation = lp.generation.wrapping_add(1);
+            vec![UiAction::CanvasReadout {
+                id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+                value: format!("physics ticks {}", lp.ticks),
+            }]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 impl Default for ClientSim {
@@ -2969,6 +3160,7 @@ impl ClientSim {
             mode,
             stub: ScriptedSim::default(),
             real: false,
+            level_physics: LevelPhysicsSlot::default(),
         }
     }
 }
@@ -3073,7 +3265,9 @@ impl SimService for ClientSim {
     }
 
     fn level_physics(&mut self, running: bool) {
-        self.stub.level_physics(running);
+        if !running {
+            self.stop_level_physics();
+        }
     }
 
     fn stop(&mut self) {
@@ -3081,14 +3275,17 @@ impl SimService for ClientSim {
             NET.with(|n| *n.borrow_mut() = None);
         }
         self.real = false;
+        self.stop_level_physics();
         self.stub.stop();
     }
 
     fn tick(&mut self, dt_ms: u32) -> Vec<UiAction> {
+        let mut out = self.tick_level_physics(dt_ms);
         if !self.real {
-            return self.stub.tick(dt_ms);
+            out.extend(self.stub.tick(dt_ms));
+            return out;
         }
-        let mut out = self.stub.tick(dt_ms); // level physics read-outs
+        out.extend(self.stub.tick(dt_ms)); // testbox read-outs
         let human = HUMAN.with(|h| *h.borrow());
         let r = with_net(|n| {
             if n.m.is_none() && n.session.lockstep().is_some() {
@@ -4833,7 +5030,9 @@ mod tests {
             let at =
                 |x: u16, y: u16| sim.cells()[usize::from(y) * usize::from(w) + usize::from(x)].mat;
             let cfg = n.init.borrow().as_ref().expect("init").config.clone();
-            (at(100, 250), at(256, 220), at(256, 150), cfg)
+            // MM-5 16×16 Gunpowder Keg bottom-aligned at y=223: y=216 is inside the Gunpowder core
+            // (y=220 is the lower Metal hoop).
+            (at(100, 250), at(256, 216), at(256, 150), cfg)
         })
         .expect("live net");
         assert_eq!(cell_stone, stone, "custom stone slab must be in Sim");
@@ -4862,7 +5061,7 @@ mod tests {
         let rematch_keg = with_net(|n| {
             let sim = n.sim().expect("rematch sim");
             let (w, _) = sim.size();
-            sim.cells()[220 * usize::from(w) + 256].mat
+            sim.cells()[216 * usize::from(w) + 256].mat
         })
         .expect("live net");
         assert_eq!(rematch_keg, gunpowder);
