@@ -26,7 +26,8 @@ use sim::{
 };
 
 use crate::action::{
-    Retreat, Step, TurnPlan, check_cast, check_swift, reject_text, self_blast, swift_name,
+    Retreat, Step, TurnPlan, check_cast, check_cast_stroke, check_swift, reject_text, self_blast,
+    swift_name,
 };
 use crate::world::{near_edge, safe_ahead, top_left};
 use crate::{MatchInfo, angle_from_decideg};
@@ -495,6 +496,107 @@ impl Controller {
                                 buttons: 0,
                                 aim: angle_from_decideg(dd),
                                 act: Some(Act::Cast { slot, power }),
+                            };
+                        }
+                        Err(m) => {
+                            self.report(&step, false, Some(m), me);
+                        }
+                    }
+                }
+                Step::CastStroke {
+                    slot,
+                    stroke,
+                    retreat,
+                    only_if_arrived,
+                } => {
+                    self.steps.pop_front();
+                    let Some(artificer) = sim.turn().active_artificer else {
+                        break;
+                    };
+                    let guard = match &self.short {
+                        Some((n, why)) if only_if_arrived => Err(format!(
+                            "not cast: step {n} did not arrive ({why}); you are at [{}, {}]. \
+                             Set only_if_arrived: false to cast from wherever you end up",
+                            me.pos.x, me.pos.y
+                        )),
+                        _ => Ok(()),
+                    };
+                    match guard.and_then(|()| check_cast_stroke(sim, info, artificer, slot, stroke))
+                    {
+                        Ok(()) => {
+                            let (retreat, note) = match retreat {
+                                Retreat::To([x, y]) => {
+                                    use crate::world::RetreatSnap;
+                                    match crate::world::snap_retreat_target(sim, x, y) {
+                                        RetreatSnap::Keep => (retreat, None),
+                                        RetreatSnap::MidAir(sy) => (
+                                            Retreat::To([x, sy]),
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] is mid-air; retreating to \
+                                                 the footing under it at [{x}, {sy}]"
+                                            )),
+                                        ),
+                                        RetreatSnap::BuriedAbove(sy) => (
+                                            Retreat::To([x, sy]),
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] is inside solid terrain; \
+                                                 retreating to the surface above it at [{x}, {sy}]"
+                                            )),
+                                        ),
+                                        RetreatSnap::BuriedBelow(sy) => (
+                                            Retreat::To([x, sy]),
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] is inside solid terrain \
+                                                 (no surface above); retreating to the footing \
+                                                 under it at [{x}, {sy}]"
+                                            )),
+                                        ),
+                                        RetreatSnap::Abyss => (
+                                            retreat,
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] has no footing under it \
+                                                 (the abyss): you will fall once the fuel runs out"
+                                            )),
+                                        ),
+                                        RetreatSnap::Blocked => (
+                                            retreat,
+                                            Some(format!(
+                                                "retreat target [{x}, {y}] is inside solid terrain \
+                                                 with no open footing in that column"
+                                            )),
+                                        ),
+                                    }
+                                }
+                                r => (r, None),
+                            };
+                            let p0 = stroke.pts[0];
+                            let (dx, dy) = (i32::from(p0.0) - me.pos.x, i32::from(p0.1) - me.pos.y);
+                            let cast_aim = if dx != 0 || dy != 0 {
+                                let a = crate::obs::bearing(dx, -dy);
+                                self.aim = crate::decideg_from_angle(a);
+                                a
+                            } else {
+                                aim
+                            };
+                            let i = self.push_report(&step, true, false, None, note, me);
+                            self.pending_act = Some(i);
+                            self.finished = true;
+                            self.retreat = Some(RetreatRun {
+                                policy: retreat,
+                                dir: 0,
+                                ticks: 0,
+                                last_x: me.pos.x,
+                                stall: 0,
+                                hover_ticks: 0,
+                                crossing: false,
+                                start_x: me.pos.x,
+                                start_y: me.pos.y,
+                                air_top: top_left(me).1,
+                            });
+                            return TickInput {
+                                buttons: 0,
+                                aim: cast_aim,
+                                act: Some(Act::CastStroke { slot, stroke }),
                             };
                         }
                         Err(m) => {

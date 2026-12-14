@@ -34,9 +34,12 @@
 
 use std::collections::VecDeque;
 
-use sim::{Act, Needs, Outcome, SeatId, SimEvent, TickInput, TurnPhase};
+use sim::{Act, Needs, Outcome, SeatId, SeatStart, SimEvent, TickInput, TurnPhase};
 
-use crate::{ClientMsg, Ctl, Frames, LogEntry, Seq, Turn, TurnHash};
+use crate::{
+    BUNDLE_TICKS, ClientMsg, Ctl, Frames, LIVE_HASH_INTERVAL_TICKS, LiveHash, LogEntry, MAX_SEATS,
+    Seq, Turn, TurnHash,
+};
 
 /// What [`Lockstep`] needs from a simulation. Implemented by [`sim::Sim`] and by test sims.
 ///
@@ -47,6 +50,36 @@ pub trait LockstepSim: Clone {
     fn state_hash(&mut self) -> u64;
     fn tick_count(&self) -> u32;
     fn remove_seat(&mut self, seat: SeatId);
+
+    /// Multi-seat real-time tick (`Live-1`, `live-and-wego-spec.md` §1).
+    fn tick_multi(&mut self, inputs: &[TickInput], out: &mut Vec<SimEvent>) {
+        let first = inputs.first().copied().unwrap_or_default();
+        self.tick(first, out);
+    }
+
+    /// Whether this sim runs the multi-seat real-time engine (Live Trial or Open Sandbox).
+    fn is_live(&self) -> bool {
+        false
+    }
+
+    /// Whether this sim is an Open Sandbox session (`Lab-1`).
+    fn is_open_sandbox(&self) -> bool {
+        false
+    }
+
+    /// Promotes a `MatchMode::Sandbox` sim to Open Sandbox (`Lab-1`).
+    fn enable_open_sandbox(&mut self) {}
+
+    /// Dynamically adds a seat to an Open Sandbox sim (`Lab-1`). Returns `true` if added.
+    fn add_seat(
+        &mut self,
+        _seat: SeatId,
+        _start: SeatStart,
+        _at: Option<(u16, u16)>,
+        _out: &mut Vec<SimEvent>,
+    ) -> bool {
+        false
+    }
 }
 
 impl LockstepSim for sim::Sim {
@@ -64,6 +97,27 @@ impl LockstepSim for sim::Sim {
     }
     fn remove_seat(&mut self, seat: SeatId) {
         sim::Sim::remove_seat(self, seat);
+    }
+    fn tick_multi(&mut self, inputs: &[TickInput], out: &mut Vec<SimEvent>) {
+        sim::Sim::tick_multi(self, inputs, out);
+    }
+    fn is_live(&self) -> bool {
+        sim::Sim::is_live(self)
+    }
+    fn is_open_sandbox(&self) -> bool {
+        sim::Sim::is_open_sandbox(self)
+    }
+    fn enable_open_sandbox(&mut self) {
+        let _ = sim::Sim::enable_open_sandbox(self);
+    }
+    fn add_seat(
+        &mut self,
+        seat: SeatId,
+        start: SeatStart,
+        at: Option<(u16, u16)>,
+        out: &mut Vec<SimEvent>,
+    ) -> bool {
+        sim::Sim::add_seat(self, seat, start, at, out).is_ok()
     }
 }
 
@@ -106,6 +160,14 @@ impl FrameCursor {
     }
 }
 
+/// Expanded ticks of the `LogEntry::Bundle` currently being stepped one tick at a time.
+#[derive(Clone, Debug)]
+struct LiveBundleCursor {
+    ticks: Vec<[TickInput; MAX_SEATS as usize]>,
+    slots: usize,
+    offset: usize,
+}
+
 /// The canonical driver state. Cloning it is the turn-start snapshot.
 #[derive(Clone, Debug)]
 struct Driver<S> {
@@ -113,6 +175,8 @@ struct Driver<S> {
     /// Index into `Lockstep::log` of the next entry to read.
     cursor: usize,
     frames: Option<FrameCursor>,
+    /// Expanded current Live / Open-Session bundle (stepped 1 tick at a time).
+    live_bundle: Option<LiveBundleCursor>,
     /// The turn being forfeited: `EndTurn` is fed while the sim needs this seat's input in it.
     forfeit: Option<(SeatId, Turn)>,
     removed: Vec<SeatId>,
@@ -122,6 +186,8 @@ struct Driver<S> {
     pending_hash: Option<(Turn, u32, u64)>,
     /// Every `TurnHash` this driver produced, in order.
     hashes: Vec<TurnHash>,
+    /// Every `LiveHash` this driver produced at 120-tick boundaries, in order.
+    live_hashes: Vec<LiveHash>,
 }
 
 impl<S> Driver<S> {
@@ -133,6 +199,12 @@ impl<S> Driver<S> {
                 .get(f.run)
                 .is_some_and(|&(_, n)| f.used < n || f.run + 1 < f.runs.0.len())
         })
+    }
+
+    fn live_bundle_remaining(&self) -> u32 {
+        self.live_bundle
+            .as_ref()
+            .map_or(0, |b| b.ticks.len().saturating_sub(b.offset) as u32)
     }
 }
 
@@ -163,12 +235,52 @@ impl<S: LockstepSim> Driver<S> {
         out.extend_from_slice(scratch);
     }
 
+    fn tick_multi(
+        &mut self,
+        inputs: &[TickInput],
+        scratch: &mut Vec<SimEvent>,
+        out: &mut Vec<SimEvent>,
+    ) {
+        scratch.clear();
+        self.sim.tick_multi(inputs, scratch);
+        out.extend_from_slice(scratch);
+        let tick = self.sim.tick_count();
+        let ended = matches!(self.sim.needs(), Needs::Finished(_));
+        if tick > 0 && tick.is_multiple_of(LIVE_HASH_INTERVAL_TICKS) {
+            let hash = self.sim.state_hash();
+            self.live_hashes.push(LiveHash { tick, hash, ended });
+        } else if ended {
+            // Also report match completion on the exact tick it ends so the sequencer ends cleanly.
+            let hash = self.sim.state_hash();
+            self.live_hashes.push(LiveHash { tick, hash, ended });
+        }
+    }
+
+    fn apply_live_ctl(&mut self, ctl: &Ctl, out: &mut Vec<SimEvent>) {
+        match ctl {
+            Ctl::Forfeit(_) => {}
+            Ctl::SeatLeft(seat) | Ctl::Concede(seat) => {
+                if self.sim.is_open_sandbox() {
+                    self.removed.retain(|s| s != seat);
+                    self.sim.remove_seat(*seat);
+                } else if !self.removed.contains(seat) {
+                    self.removed.push(*seat);
+                    self.sim.remove_seat(*seat);
+                }
+            }
+            Ctl::SeatJoined { seat, start, at } => {
+                self.removed.retain(|s| s != seat);
+                let _ = self.sim.add_seat(*seat, (**start).clone(), *at, out);
+            }
+        }
+    }
+
     /// Completes a pending `TurnHash` once the next active seat (or the end) is known.
     fn settle_hash(&mut self, needs: Needs) {
         let next_seat = match needs {
             Needs::Input(seat) => Some(seat),
             Needs::Finished(_) => None,
-            Needs::Nothing => return,
+            Needs::Nothing | Needs::All => return,
         };
         if let Some((turn, tick, hash)) = self.pending_hash.take() {
             self.hashes.push(TurnHash {
@@ -196,9 +308,62 @@ impl<S: LockstepSim> Driver<S> {
             // nothing; consume them so the driver reports caught up.
             Needs::Finished(_) if self.cursor < log.len() => {
                 self.cursor += 1;
+                self.live_bundle = None;
                 Step::Read
             }
             Needs::Finished(_) => Step::Blocked,
+            Needs::All => {
+                if let Some(mut b) = self.live_bundle.take()
+                    && b.offset < b.ticks.len()
+                {
+                    let row = b.ticks[b.offset];
+                    let slots = b.slots;
+                    b.offset += 1;
+                    if b.offset < b.ticks.len() {
+                        self.live_bundle = Some(b);
+                    }
+                    self.tick_multi(&row[..slots], scratch, out);
+                    return Step::Ticked;
+                }
+                match log.get(self.cursor) {
+                    Some(entry) => {
+                        self.cursor += 1;
+                        match entry {
+                            LogEntry::Bundle {
+                                first_tick: _,
+                                ctl,
+                                inputs,
+                            } => {
+                                for c in ctl {
+                                    self.apply_live_ctl(c, out);
+                                }
+                                let slots = inputs.len().clamp(1, usize::from(MAX_SEATS));
+                                let n_ticks = BUNDLE_TICKS as usize;
+                                let mut ticks =
+                                    vec![[TickInput::default(); MAX_SEATS as usize]; n_ticks];
+                                for (s, frames) in
+                                    inputs.iter().take(usize::from(MAX_SEATS)).enumerate()
+                                {
+                                    for (t, inp) in frames.decode().take(n_ticks).enumerate() {
+                                        ticks[t][s] = inp;
+                                    }
+                                }
+                                self.live_bundle = Some(LiveBundleCursor {
+                                    ticks,
+                                    slots,
+                                    offset: 0,
+                                });
+                            }
+                            LogEntry::Ctl(ctl) => self.apply_live_ctl(ctl, out),
+                            LogEntry::Start(_)
+                            | LogEntry::OpenStart { .. }
+                            | LogEntry::Input { .. } => {}
+                        }
+                        Step::Read
+                    }
+                    None => Step::Blocked,
+                }
+            }
             Needs::Nothing => {
                 self.frames = None;
                 self.tick(TickInput::default(), scratch, out);
@@ -237,7 +402,7 @@ impl<S: LockstepSim> Driver<S> {
 
     fn read(&mut self, entry: &LogEntry, active: SeatId) {
         match entry {
-            LogEntry::Start(_) => {}
+            LogEntry::Start(_) | LogEntry::OpenStart { .. } | LogEntry::Bundle { .. } => {}
             LogEntry::Input { seat, turn, frames } => {
                 if *seat == active
                     && *turn == self.turn
@@ -252,22 +417,21 @@ impl<S: LockstepSim> Driver<S> {
                     });
                 }
             }
-            LogEntry::Ctl(ctl) => {
-                match *ctl {
-                    Ctl::Forfeit(seat) => {
-                        if seat == active {
-                            self.forfeit = Some((seat, self.turn));
-                        }
-                    }
-                    // tech §4.3: remove_seat and nothing else; the sim ends the phase itself.
-                    Ctl::SeatLeft(seat) | Ctl::Concede(seat) => {
-                        if !self.removed.contains(&seat) {
-                            self.removed.push(seat);
-                            self.sim.remove_seat(seat);
-                        }
+            LogEntry::Ctl(ctl) => match ctl {
+                Ctl::Forfeit(seat) => {
+                    if *seat == active {
+                        self.forfeit = Some((*seat, self.turn));
                     }
                 }
-            }
+                // tech §4.3: remove_seat and nothing else; the sim ends the phase itself.
+                Ctl::SeatLeft(seat) | Ctl::Concede(seat) => {
+                    if !self.removed.contains(seat) {
+                        self.removed.push(*seat);
+                        self.sim.remove_seat(*seat);
+                    }
+                }
+                Ctl::SeatJoined { .. } => {}
+            },
         }
     }
 
@@ -305,26 +469,32 @@ struct Spec<S> {
 }
 
 /// Drives a [`LockstepSim`] from the canonical log, simulating the local active seat's input
-/// immediately (tech §4.2). Pure: no clock, no I/O.
-///
-/// Typical client loop, once per frame: feed `ServerMsg::Log` to [`Lockstep::on_log`], call
-/// [`Lockstep::advance`], and if [`Lockstep::local_turn`] names a seat, gather that seat's input
-/// and call [`Lockstep::push_local`]; send everything from [`Lockstep::drain_outgoing`].
+/// immediately in Turn-Based mode (tech §4.2) and applying logged bundles deterministically
+/// without speculation in Live / Open-Session mode (`live-and-wego-spec.md` §2.1). Pure: no clock,
+/// no I/O.
 #[derive(Debug)]
 pub struct Lockstep<S> {
     d: Driver<S>,
-    /// Sequence number of the `Start` entry the sim was built from.
-    start_seq: Seq,
-    /// Entries after `Start`; `log[i]` has sequence number `start_seq + 1 + i`.
+    /// Sequence number of `log[0]` (`start_seq + 1`, or `tail_from_seq` after snapshot restore).
+    base_seq: Seq,
+    /// Entries from `base_seq` onward; `log[i]` has sequence number `base_seq + i`.
     log: Vec<LogEntry>,
     local: Vec<SeatId>,
     spec: Option<Spec<S>>,
-    /// Local frames not yet sent, for `(seat, turn)`.
+    /// Local frames not yet sent, for `(seat, turn)` (Turn-Based).
     batch: Vec<TickInput>,
     batch_key: Option<(SeatId, Turn)>,
+    /// Per-seat unsent local frames for Live / Open-Session (`BUNDLE_TICKS = 2` cadence).
+    live_batches: [Vec<TickInput>; MAX_SEATS as usize],
     outbox: Vec<ClientMsg>,
     /// How many of `d.hashes` were released to the outbox (and form the hash trail).
     released: usize,
+    /// How many of `d.live_hashes` were released to the outbox.
+    released_live: usize,
+    /// Pending donor snapshot capture `(transfer_id, target_tick)`.
+    pending_donation: Option<(u32, u32)>,
+    /// Captured sim clone ready for the donor's `Session` to compress and stream.
+    ready_donation: Option<(u32, u32, S)>,
     desync: Option<Turn>,
     scratch: Vec<SimEvent>,
     rollbacks: u32,
@@ -334,25 +504,41 @@ impl<S: LockstepSim> Lockstep<S> {
     /// `sim` was built (by `content::resolve` and `Sim::new`, or a test sim) from the `Start`
     /// entry at `start_seq`. `local` are the seats this client owns and drives.
     pub fn new(sim: S, start_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
+        Self::with_base_seq(sim, start_seq.saturating_add(1), local)
+    }
+
+    /// Creates a live / open-session driver restored from a donor snapshot at `sim.tick_count()`,
+    /// expecting the first tail log entry at `tail_from_seq`.
+    pub fn from_snapshot(sim: S, tail_from_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
+        Self::with_base_seq(sim, tail_from_seq, local)
+    }
+
+    fn with_base_seq(sim: S, base_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
         Lockstep {
             d: Driver {
                 sim,
                 cursor: 0,
                 frames: None,
+                live_bundle: None,
                 forfeit: None,
                 removed: Vec::new(),
                 turn: 0,
                 pending_hash: None,
                 hashes: Vec::new(),
+                live_hashes: Vec::new(),
             },
-            start_seq,
+            base_seq,
             log: Vec::new(),
             local,
             spec: None,
             batch: Vec::new(),
             batch_key: None,
+            live_batches: core::array::from_fn(|_| Vec::new()),
             outbox: Vec::new(),
             released: 0,
+            released_live: 0,
+            pending_donation: None,
+            ready_donation: None,
             desync: None,
             scratch: Vec::new(),
             rollbacks: 0,
@@ -370,8 +556,18 @@ impl<S: LockstepSim> Lockstep<S> {
             self.batch.clear();
             self.batch_key = None;
         }
-        self.outbox
-            .retain(|m| !matches!(m, ClientMsg::Input { seat, .. } if !self.local.contains(seat)));
+        for (i, b) in self.live_batches.iter_mut().enumerate() {
+            if !self.local.contains(&SeatId(i as u8)) {
+                b.clear();
+            }
+        }
+        self.outbox.retain(|m| {
+            !matches!(
+                m,
+                ClientMsg::Input { seat, .. } | ClientMsg::LiveInput { seat, .. }
+                    if !self.local.contains(seat)
+            )
+        });
         if let Some(spec) = &self.spec
             && !self.local.contains(&spec.seat)
             && let Some(spec) = self.spec.take()
@@ -388,14 +584,18 @@ impl<S: LockstepSim> Lockstep<S> {
         &self.local
     }
 
+    /// `true` when driving a Live Trial or Open-Session sim (`Needs::All`).
+    pub fn is_live(&self) -> bool {
+        self.d.sim.is_live()
+    }
+
     /// The next sequence number this client expects. `resume_seq` on reconnect is this minus 1.
     pub fn next_seq(&self) -> Seq {
-        self.start_seq
-            .saturating_add(1)
+        self.base_seq
             .saturating_add(u32::try_from(self.log.len()).unwrap_or(u32::MAX))
     }
 
-    /// The canonical log after `Start`.
+    /// The canonical log after `Start` (compacted periodically in Live / Open-Session mode).
     pub fn log(&self) -> &[LogEntry] {
         &self.log
     }
@@ -409,7 +609,7 @@ impl<S: LockstepSim> Lockstep<S> {
         if seq > expected {
             return Err(LockstepError::Gap { expected, got: seq });
         }
-        if matches!(entry, LogEntry::Start(_)) {
+        if matches!(entry, LogEntry::Start(_) | LogEntry::OpenStart { .. }) {
             return Err(LockstepError::DuplicateStart);
         }
         self.log.push(entry);
@@ -546,11 +746,146 @@ impl<S: LockstepSim> Lockstep<S> {
         self.batch.clear();
     }
 
+    /// Queues one tick of local input for `seat` in Live / Open-Session mode (no speculation).
+    /// Sends a `ClientMsg::LiveInput` batch every [`BUNDLE_TICKS`] ticks. Returns `false` if this
+    /// driver is not in live mode, desynced, or does not own `seat`.
+    pub fn push_live_input(&mut self, seat: SeatId, input: TickInput) -> bool {
+        if self.desync.is_some() || !self.d.sim.is_live() || !self.local.contains(&seat) {
+            return false;
+        }
+        let idx = usize::from(seat.0);
+        if idx >= usize::from(MAX_SEATS) {
+            return false;
+        }
+        self.live_batches[idx].push(input);
+        if self.live_batches[idx].len() >= BUNDLE_TICKS as usize {
+            self.flush_live_seat(seat);
+        }
+        true
+    }
+
+    /// Flushes any buffered local live inputs immediately into the outbox.
+    pub fn flush_live_inputs(&mut self) {
+        for i in 0..usize::from(MAX_SEATS) {
+            if !self.live_batches[i].is_empty() {
+                self.flush_live_seat(SeatId(i as u8));
+            }
+        }
+    }
+
+    fn flush_live_seat(&mut self, seat: SeatId) {
+        let idx = usize::from(seat.0);
+        if idx < usize::from(MAX_SEATS) && !self.live_batches[idx].is_empty() {
+            let frames = Frames::encode(&self.live_batches[idx]);
+            self.live_batches[idx].clear();
+            self.outbox.push(ClientMsg::LiveInput { seat, frames });
+        }
+    }
+
+    /// Schedules a donor sim clone at exact tick `target_tick` (when the sequencer sends
+    /// `ServerMsg::SnapshotWanted`). Captures immediately if `sim.tick_count() == target_tick`.
+    pub fn request_donation(&mut self, transfer_id: u32, target_tick: u32) {
+        let cur = self.d.sim.tick_count();
+        if cur == target_tick {
+            self.pending_donation = None;
+            self.ready_donation = Some((transfer_id, target_tick, self.d.sim.clone()));
+        } else if cur < target_tick {
+            self.pending_donation = Some((transfer_id, target_tick));
+        }
+    }
+
+    /// Cancels a pending or ready donation for `transfer_id` (on `ServerMsg::SnapshotAbort`).
+    pub fn cancel_donation(&mut self, transfer_id: u32) {
+        if self
+            .pending_donation
+            .is_some_and(|(id, _)| id == transfer_id)
+        {
+            self.pending_donation = None;
+        }
+        if self
+            .ready_donation
+            .as_ref()
+            .is_some_and(|(id, _, _)| *id == transfer_id)
+        {
+            self.ready_donation = None;
+        }
+    }
+
+    /// Takes a captured donor sim clone once `sim.tick_count() == target_tick`.
+    pub fn take_ready_donation(&mut self) -> Option<(u32, u32, S)> {
+        self.ready_donation.take()
+    }
+
+    /// Unapplied ticks currently queued in received Live / Open-Session bundles.
+    pub fn live_buffered_ticks(&self) -> u32 {
+        let mut ticks = self.d.live_bundle_remaining();
+        for entry in self.log.get(self.d.cursor..).unwrap_or(&[]) {
+            if matches!(entry, LogEntry::Bundle { .. }) {
+                ticks = ticks.saturating_add(BUNDLE_TICKS);
+            }
+        }
+        ticks
+    }
+
+    /// Recommended ticks to advance this 60 Hz frame in Live / Open-Session mode
+    /// (`live-and-wego-spec.md` §2.1: adaptive 2–6 tick jitter buffer, up to 4 ticks/frame catch-up).
+    pub fn recommended_live_step(&self, target_buffer_ticks: u32) -> u32 {
+        let target = target_buffer_ticks.clamp(2, 6);
+        let buffered = self.live_buffered_ticks();
+        if buffered == 0 {
+            0
+        } else if buffered > target + 4 {
+            buffered.min(4)
+        } else if buffered > target + 1 {
+            2
+        } else {
+            1
+        }
+    }
+
     /// Advances the sim through canonical entries and free-run ticks, at most `max_ticks` ticks.
     /// Events of the ticks run are appended to `events`. Returns the ticks run.
     pub fn advance(&mut self, max_ticks: u32, events: &mut Vec<SimEvent>) -> u32 {
         if self.desync.is_some() {
             return 0;
+        }
+        if self.d.sim.is_live() {
+            let mut ticks = 0;
+            while ticks < max_ticks {
+                if let Some((transfer_id, target_tick)) = self.pending_donation
+                    && self.d.sim.tick_count() == target_tick
+                {
+                    self.pending_donation = None;
+                    self.ready_donation = Some((transfer_id, target_tick, self.d.sim.clone()));
+                }
+                match self.d.step(&self.log, false, &mut self.scratch, events) {
+                    Step::Ticked => {
+                        ticks += 1;
+                        if let Some((transfer_id, target_tick)) = self.pending_donation
+                            && self.d.sim.tick_count() == target_tick
+                        {
+                            self.pending_donation = None;
+                            self.ready_donation =
+                                Some((transfer_id, target_tick, self.d.sim.clone()));
+                        }
+                    }
+                    Step::Read => {}
+                    Step::Blocked => break,
+                }
+            }
+            while self.released_live < self.d.live_hashes.len() {
+                self.outbox
+                    .push(ClientMsg::LiveHash(self.d.live_hashes[self.released_live]));
+                self.released_live += 1;
+            }
+            // Keep long-running live / open-session logs bounded on the client too.
+            if self.d.cursor >= 256 {
+                let n = self.d.cursor;
+                self.log.drain(..n);
+                self.base_seq = self.base_seq.saturating_add(n as Seq);
+                self.d.cursor = 0;
+            }
+            return ticks;
         }
         let ticks = if self.spec.is_some() {
             let mut n = 0;
@@ -577,20 +912,23 @@ impl<S: LockstepSim> Lockstep<S> {
         ticks
     }
 
-    /// Messages for the sequencer: input batches and turn hashes, in order.
+    /// Messages for the sequencer: input batches and turn/live hashes, in order.
     pub fn drain_outgoing(&mut self, out: &mut Vec<ClientMsg>) {
         out.append(&mut self.outbox);
     }
 
     /// Call after reconnecting with `resume_seq`: input sent on the old connection may have been
     /// lost, so every unconfirmed local tick and unsent input is dropped and the sim returns to
-    /// the canonical state. Queued `TurnHash`es are kept (they are canonical) and the last two
-    /// are queued again.
+    /// the canonical state. Queued `TurnHash`es / `LiveHash`es are kept (they are canonical) and
+    /// recent ones are queued again.
     pub fn resync(&mut self) {
         self.batch.clear();
         self.batch_key = None;
+        for b in &mut self.live_batches {
+            b.clear();
+        }
         self.outbox
-            .retain(|m| !matches!(m, ClientMsg::Input { .. }));
+            .retain(|m| !matches!(m, ClientMsg::Input { .. } | ClientMsg::LiveInput { .. }));
         if let Some(spec) = self.spec.take() {
             self.d = spec.base;
             let mut discard = Vec::new();
@@ -605,6 +943,12 @@ impl<S: LockstepSim> Lockstep<S> {
             .retain(|m| !matches!(m, ClientMsg::TurnHash(h) if resend.contains(h)));
         self.outbox
             .extend(resend.into_iter().map(ClientMsg::TurnHash));
+        let live_trail = self.live_hash_trail();
+        let resend_live: Vec<LiveHash> = live_trail[live_trail.len().saturating_sub(2)..].to_vec();
+        self.outbox
+            .retain(|m| !matches!(m, ClientMsg::LiveHash(h) if resend_live.contains(h)));
+        self.outbox
+            .extend(resend_live.into_iter().map(ClientMsg::LiveHash));
     }
 
     /// The sequencer reported `ServerMsg::Desync`: the match is over (no contest).
@@ -619,6 +963,11 @@ impl<S: LockstepSim> Lockstep<S> {
     /// The confirmed turn hashes, in order (the hash trail of a desync bundle).
     pub fn hash_trail(&self) -> &[TurnHash] {
         &self.d.hashes[..self.released.min(self.d.hashes.len())]
+    }
+
+    /// The confirmed live state hashes (every 120 ticks), in order.
+    pub fn live_hash_trail(&self) -> &[LiveHash] {
+        &self.d.live_hashes[..self.released_live.min(self.d.live_hashes.len())]
     }
 
     /// Compares this client's trail with an expected one (a replay's, or a peer's): the first
@@ -643,6 +992,11 @@ impl<S: LockstepSim> Lockstep<S> {
         &self.d.sim
     }
 
+    /// Mutable access to the sim (e.g. for computing `state_hash()` in tests/diagnostics).
+    pub fn sim_mut(&mut self) -> &mut S {
+        &mut self.d.sim
+    }
+
     /// The current turn (from the last `PhaseChanged`).
     pub fn turn(&self) -> Turn {
         self.d.turn
@@ -660,7 +1014,9 @@ impl<S: LockstepSim> Lockstep<S> {
 
     /// `true` when every received entry is applied and nothing is speculative.
     pub fn caught_up(&self) -> bool {
-        self.spec.is_none() && self.d.cursor == self.log.len()
+        self.spec.is_none()
+            && self.d.cursor == self.log.len()
+            && self.d.live_bundle_remaining() == 0
     }
 }
 

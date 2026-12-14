@@ -369,6 +369,26 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Pin the seed in `harness::join_e2e::scripted_llm_vs_bot_with_reconnect_by_token`** (Bot-Terrain-1 handoff,
+  2026-12-14): it flaked once on an unseeded Turn-1 Easy-bot KO (3/3 on rerun). Pin `--seed` in `join_e2e.rs`.
+- **Party-1-Hardening follow-ups (Fable, 2026-12-13, PASS on `3f91aad`):** L2 the concurrent-socket table fails closed
+  at 4,096 addresses (a ~/48 IPv6 holder at ~500 sockets/s could fill it; the 300-party cap is the cheaper attack);
+  L3 adopted parties carry no slot, so after a drain handoff the creator's count restarts and caps are per Machine.
+  Still open: how Fly treats a client-sent `Fly-Client-IP` (the rightmost-header choice depends on it), the room half of
+  R2, and the shared secret for `/internal/*`.
+- **Party: never auto-announce a room joined from outside** (Fable Party-2 review low; lead ruling 2026-12-13). Today
+  joining any relay room while holding launch rights announces it to the party, so a third party's room code is shared
+  without asking. Auto-announce only rooms the launcher created through the party flow.
+- **Web caching (QA-Perf-Wasm, 2026-12-13):** the relay serves trunk's content-hashed `.wasm`/`.js` with
+  `Cache-Control: public, max-age=300`; hashed assets should get `max-age=31536000, immutable` (keep `index.html`,
+  `version.json` and `music/manifest.json` short or no-cache). `/favicon.ico` returns 404. The live 10-cycle leak soak
+  passed with 0 errors and 0 leaks.
+- **Live-2 + Lab-2 review lows (Fable, 2026-12-13, on `1e49d3a`):** a bad snapshot donor is not remembered between
+  transfers; the relay accepts `SnapshotBegin` for a tick it has not emitted yet and the client never checks
+  `Bundle.first_tick` against its sim tick; transfer ids restart at 1 after a handoff (a stale donor capture can collide);
+  a hidden tab keeps its room socket forever as a spectator, so the room never retires; unseated player connections can
+  fill all 14 slots (same per-address cap as relay hardening R2). Hub-2: the real `MatchFactory::{encode_snapshot,
+  restore_snapshot}` needs its own review; use zlib level 1 (a snapshot can be provoked every 2 s).
 - **Softlock: an Artificer encased with no free spot rises to `py = 0` and stays pinned** (Fable, Live-1 + Lab-1
   re-review R2, 2026-12-13; `crates/sim/src/sim/actors.rs` ~462). Restore no longer rejects the state, but the player
   (or dummy) stays stuck. Proposed for Neon: in an open session, respawn a seated Artificer pinned for 30 ticks and

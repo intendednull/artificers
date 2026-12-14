@@ -43,6 +43,48 @@ pub struct Press {
     /// Canvas stroke so far, in canvas pixels.
     path: Vec<(i32, i32)>,
     shift: bool,
+    /// True when `StrokeStart` was already emitted on press for a live-paint editor canvas.
+    live_stroke: bool,
+}
+
+/// Editor canvases whose brush/shape strokes paint continuously during pointer drag instead of
+/// waiting until mouse/touch release.
+fn is_live_paint_canvas(id: &QaId) -> bool {
+    matches!(
+        id.as_str(),
+        "canvas.canvas.level" | "canvas.wardrobe.grid" | "canvas.anvil.grid"
+    )
+}
+
+fn push_canvas_px(path: &mut Vec<(i32, i32)>, px: (i32, i32), live_stroke: bool) -> bool {
+    if path.last() == Some(&px) {
+        return false;
+    }
+    if path.len() < 4096 {
+        path.push(px);
+        true
+    } else if live_stroke {
+        if let Some(last) = path.last_mut() {
+            *last = px;
+        }
+        true
+    } else {
+        false
+    }
+}
+
+fn finish_dangling_live_stroke(c: &mut core::Core, press: &mut Press) {
+    if press.live_stroke
+        && let Some(Hit::Node(id)) = press.hit.take()
+        && let Some(&(x, y)) = press.path.last()
+    {
+        c.act(UiAction::Canvas {
+            id,
+            op: CanvasOp::StrokeEnd { x, y },
+        });
+    }
+    press.live_stroke = false;
+    press.path.clear();
 }
 
 /// Converts a Bevy `Touch::position()` into logical window coordinates matching `HitList` and
@@ -52,7 +94,7 @@ pub struct Press {
 /// `window.devicePixelRatio`, and `bevy_winit` divides by `Window::scale_factor()`. Whenever the
 /// canvas CSS size disagrees with `Window::width()/height()` (e.g. headless Chromium mobile
 /// emulation, browser zoom, or DPR capping), rescale into `Window` logical coordinates.
-fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
+pub(super) fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
     #[cfg(target_arch = "wasm32")]
     {
         if let Some(win) = web_sys::window() {
@@ -135,7 +177,9 @@ pub fn pointer_and_keys(
     mut kb: MessageReader<KeyboardInput>,
     hits: Res<HitList>,
     mut pointer: ResMut<Pointer>,
+    mut tooltip: ResMut<super::tooltip::TooltipState>,
     mut gate: ResMut<crate::input::InputGate>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
     mut press: Local<Press>,
     mut mouse_hold: Local<Option<QaId>>,
     mut touch_presses: Local<BTreeMap<u64, Press>>,
@@ -217,6 +261,7 @@ pub fn pointer_and_keys(
             // 1. Newly pressed fingers.
             for t in touches.iter_just_pressed() {
                 let tid = t.id();
+                tooltip.clear_suppressed_touch(tid);
                 let pos = touch_logical_pos(t.position(), &window);
                 let hit_under = hits.at(pos).map(|(r, h)| (*r, h.clone()));
                 if let Some((_, Hit::Node(id))) = &hit_under
@@ -290,12 +335,21 @@ pub fn pointer_and_keys(
                     start: pos,
                     path: Vec::new(),
                     shift,
+                    live_stroke: false,
                 };
                 if let Some(Hit::Node(id)) = &tp.hit
                     && role_of(id) == Some(Role::Canvas)
                 {
                     let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
-                    tp.path.push(canvas_px(&tp.rect, size, pos));
+                    let px = canvas_px(&tp.rect, size, pos);
+                    tp.path.push(px);
+                    if is_live_paint_canvas(id) && snap.nodes.get(id).is_some_and(|n| n.enabled) {
+                        tp.live_stroke = true;
+                        c.act(UiAction::Canvas {
+                            id: id.clone(),
+                            op: CanvasOp::StrokeStart { x: px.0, y: px.1 },
+                        });
+                    }
                 }
                 let keep_open = matches!(&tp.hit, Some(Hit::Option { .. }))
                     || matches!((&tp.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
@@ -352,8 +406,11 @@ pub fn pointer_and_keys(
                         {
                             let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
                             let px = canvas_px(&tp.rect, size, pos);
-                            if tp.path.last() != Some(&px) && tp.path.len() < 4096 {
-                                tp.path.push(px);
+                            if push_canvas_px(&mut tp.path, px, tp.live_stroke) && tp.live_stroke {
+                                c.act(UiAction::Canvas {
+                                    id: id.clone(),
+                                    op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
+                                });
                             }
                         }
                     }
@@ -371,7 +428,10 @@ pub fn pointer_and_keys(
             for t in touches.iter_just_canceled() {
                 let tid = t.id();
                 pointer.touches.remove(&tid);
-                touch_presses.remove(&tid);
+                if let Some(mut tp) = touch_presses.remove(&tid) {
+                    finish_dangling_live_stroke(c, &mut tp);
+                }
+                tooltip.take_suppressed_touch(tid);
             }
 
             // 4. Released fingers.
@@ -380,6 +440,7 @@ pub fn pointer_and_keys(
                 let pos = touch_logical_pos(t.position(), &window);
                 let role = pointer.touches.remove(&tid);
                 let tp = touch_presses.remove(&tid);
+                let long_press_consumed = tooltip.take_suppressed_touch(tid);
                 match role {
                     Some(TouchRole::Slingshot { anchor, .. }) => {
                         let st = eval_slingshot(anchor, pos);
@@ -393,8 +454,15 @@ pub fn pointer_and_keys(
                             });
                         }
                     }
-                    Some(TouchRole::UiWidget) => {
+                    Some(TouchRole::UiWidget) if !long_press_consumed => {
                         if let Some(mut p) = tp {
+                            if p.live_stroke
+                                && let Some(Hit::Node(ref id)) = p.hit
+                            {
+                                let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
+                                let px = canvas_px(&p.rect, size, pos);
+                                push_canvas_px(&mut p.path, px, true);
+                            }
                             let mut release = hits.at(pos).map(|(_, h)| h.clone());
                             // Mobile touch-release slop (10 px) for buttons/toggles/tabs so slight
                             // thumb drift near an edge (e.g. bottom-right `Pass`) never drops a tap.
@@ -428,7 +496,13 @@ pub fn pointer_and_keys(
                                     maybe_share_room_link(c);
                                 }
                             }
+                            p.live_stroke = false;
                             p.path.clear();
+                        }
+                    }
+                    Some(TouchRole::UiWidget) => {
+                        if let Some(mut p) = tp {
+                            finish_dangling_live_stroke(c, &mut p);
                         }
                     }
                     _ => {}
@@ -527,12 +601,14 @@ pub fn pointer_and_keys(
                 && pointer.mouse.left_just_pressed
                 && let Some(p) = cursor
             {
+                finish_dangling_live_stroke(c, &mut press);
                 *press = Press {
                     hit: under.as_ref().map(|u| u.1.clone()),
                     rect: under.as_ref().map_or(Rect::default(), |u| u.0),
                     start: p,
                     path: Vec::new(),
                     shift,
+                    live_stroke: false,
                 };
                 if let Some(Hit::Node(id)) = &press.hit
                     && snap
@@ -553,12 +629,19 @@ pub fn pointer_and_keys(
                         down: true,
                     });
                 }
-                if let Some(Hit::Node(id)) = &press.hit
-                    && role_of(id) == Some(Role::Canvas)
+                if let Some(Hit::Node(id)) = press.hit.clone()
+                    && role_of(&id) == Some(Role::Canvas)
                 {
-                    let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
+                    let size = c.canvas_sizes.get(&id).copied().unwrap_or((1, 1));
                     let px = canvas_px(&press.rect, size, p);
                     press.path.push(px);
+                    if is_live_paint_canvas(&id) && snap.nodes.get(&id).is_some_and(|n| n.enabled) {
+                        press.live_stroke = true;
+                        c.act(UiAction::Canvas {
+                            id,
+                            op: CanvasOp::StrokeStart { x: px.0, y: px.1 },
+                        });
+                    }
                 }
                 // A press anywhere but the open dropdown or its select closes it; anywhere but the
                 // focused input blurs it.
@@ -574,13 +657,17 @@ pub fn pointer_and_keys(
                 c.synced = false;
             }
             if pointer.mouse.left_pressed
-                && let (Some(Hit::Node(id)), Some(p)) = (&press.hit, cursor)
-                && role_of(id) == Some(Role::Canvas)
+                && let (Some(Hit::Node(id)), Some(p)) = (press.hit.clone(), cursor)
+                && role_of(&id) == Some(Role::Canvas)
             {
-                let size = c.canvas_sizes.get(id).copied().unwrap_or((1, 1));
+                let size = c.canvas_sizes.get(&id).copied().unwrap_or((1, 1));
                 let px = canvas_px(&press.rect, size, p);
-                if press.path.last() != Some(&px) && press.path.len() < 4096 {
-                    press.path.push(px);
+                let live = press.live_stroke;
+                if push_canvas_px(&mut press.path, px, live) && live {
+                    c.act(UiAction::Canvas {
+                        id,
+                        op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
+                    });
                 }
             }
             if (pointer.mouse.left_just_released || !pointer.mouse.left_pressed)
@@ -589,6 +676,13 @@ pub fn pointer_and_keys(
                 c.act(UiAction::Hold { id, down: false });
             }
             if pointer.mouse.left_just_released {
+                if press.live_stroke
+                    && let (Some(Hit::Node(id)), Some(p)) = (press.hit.clone(), cursor)
+                {
+                    let size = c.canvas_sizes.get(&id).copied().unwrap_or((1, 1));
+                    let px = canvas_px(&press.rect, size, p);
+                    push_canvas_px(&mut press.path, px, true);
+                }
                 let pressed = press.hit.take();
                 let release = under.as_ref().map(|u| u.1.clone());
                 let moved = cursor.is_some_and(|p| p.distance(press.start) > 4.0);
@@ -609,8 +703,13 @@ pub fn pointer_and_keys(
                         maybe_share_room_link(c);
                     }
                 }
+                press.live_stroke = false;
                 press.path.clear();
+            } else if !pointer.mouse.left_pressed && press.live_stroke {
+                finish_dangling_live_stroke(c, &mut press);
             }
+        } else if press.live_stroke {
+            finish_dangling_live_stroke(c, &mut press);
         }
 
         // --- Keyboard.
@@ -733,6 +832,14 @@ pub fn pointer_and_keys(
             let Some(name) = code_name(ev.key_code) else {
                 continue;
             };
+            if name == "Escape"
+                && let Some(p) = paint.as_deref_mut()
+                && p.drawing
+            {
+                p.cancel();
+                p.cancelled_mouse = true;
+                continue;
+            }
             if name == "Escape" && c.open_select.take().is_some() {
                 c.synced = false;
                 continue;
@@ -807,6 +914,13 @@ fn release_action(
                 // `ui_view::world_click`).
                 if id.as_str() == "canvas.hud.world" && crate::play::match_running() {
                     return None;
+                }
+                if press.live_stroke {
+                    let &(x, y) = press.path.last()?;
+                    return Some(UiAction::Canvas {
+                        id,
+                        op: CanvasOp::StrokeEnd { x, y },
+                    });
                 }
                 let path = press.path.clone();
                 let &(x, y) = path.first()?;

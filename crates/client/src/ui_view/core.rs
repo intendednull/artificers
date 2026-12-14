@@ -884,4 +884,49 @@ mod tests {
             "Acid Vat must not emit ToxicGas while intact"
         );
     }
+
+    #[test]
+    fn world_canvas_live_drag_feeds_live_physics_sim_before_release() {
+        let mut c = Core::new();
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let sand = c.shell.model.catalog().mat("Sand").unwrap().0;
+        c.act(UiAction::Click(
+            ui::ids::PALETTE_CANVAS_MAT.at(u16::from(sand)).unwrap(),
+        ));
+        c.act(UiAction::Click(ui::ids::TOOL_CANVAS_PENCIL.id()));
+        c.act(UiAction::Select {
+            id: ui::ids::SLIDER_CANVAS_BRUSH_SIZE.id(),
+            option: "8".to_owned(),
+        });
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(c.shell.sim.level_physics_active());
+
+        // Drag Sand across the sky WITHOUT sending StrokeEnd -> cells must enter live Sim immediately!
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::StrokeStart { x: 100, y: 40 },
+        });
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::StrokeMove { x: 160, y: 40 },
+        });
+        let sand_in_sim = c
+            .shell
+            .sim
+            .with_level_physics(|_, _, cells| {
+                cells.iter().filter(|cell| cell.mat.0 == sand).count()
+            })
+            .expect("live physics active");
+        assert!(
+            sand_in_sim >= 100,
+            "live drag during Live Physics must feed Sim::paint_cell before release (got {sand_in_sim})"
+        );
+        c.act(UiAction::Canvas {
+            id: ui::ids::CANVAS_CANVAS_LEVEL.id(),
+            op: ui::CanvasOp::StrokeEnd { x: 160, y: 40 },
+        });
+        // Live Physics toggle OFF restores blank blueprint cleanly.
+        c.act(UiAction::Click(ui::ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert_eq!(c.shell.model.level_cell(130, 40), 0);
+    }
 }

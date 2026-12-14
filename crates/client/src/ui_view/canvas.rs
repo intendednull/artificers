@@ -15,8 +15,9 @@ pub struct CanvasImages {
     level: Option<Handle<Image>>,
     skin: Option<Handle<Image>>,
     testbox: Option<Handle<Image>>,
-    /// Fingerprints of what each image shows: `(live_physics, cells_ptr, hash_or_gen, spawns)`.
-    level_key: Option<(bool, usize, u64, usize)>,
+    /// Fingerprints of what each image shows:
+    /// `(live_physics, cells_ptr, hash_or_gen, spawns, live_line_preview)`.
+    level_key: Option<(bool, usize, u64, usize, Option<ui::model::LevelLinePreview>)>,
     skin_key: Option<(usize, Vec<u8>, [u8; 4], bool)>,
 }
 
@@ -51,13 +52,15 @@ impl CanvasImages {
                     .map(|s| usize::from(s.0) + usize::from(s.1) * 512)
                     .sum::<usize>();
             let live_gen = sim.with_level_physics(|generation, _, _| generation);
+            let line_preview = model.level_line_preview();
             let key = match live_gen {
-                Some(generation) => (true, 0, generation, spawns_key),
+                Some(generation) => (true, 0, generation, spawns_key, line_preview),
                 None => (
                     false,
                     std::sync::Arc::as_ptr(&doc.cells) as usize,
                     fnv(&doc.cells),
                     spawns_key,
+                    None,
                 ),
             };
             if self.level_key != Some(key) {
@@ -83,8 +86,21 @@ impl CanvasImages {
                 let (w, h, mut px) = sim
                     .with_level_physics(|_, (sw, sh), cells| {
                         let (w, h) = (u32::from(sw), u32::from(sh));
-                        let px =
+                        let mut px =
                             render_level_cells(w, h, cells.iter().map(|c| c.mat.0), &lut, theme);
+                        if let Some((mat, preview_cells)) = model.level_line_preview_cells() {
+                            let col = lut
+                                .get(usize::from(mat))
+                                .copied()
+                                .unwrap_or([255, 0, 255, 255]);
+                            for (x, y) in preview_cells {
+                                let (x, y) = (u32::from(x), u32::from(y));
+                                if x < w && y < h {
+                                    let o = ((y * w + x) * 4) as usize;
+                                    px[o..o + 4].copy_from_slice(&col);
+                                }
+                            }
+                        }
                         (w, h, px)
                     })
                     .unwrap_or_else(|| {

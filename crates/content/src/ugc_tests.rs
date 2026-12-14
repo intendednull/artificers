@@ -157,22 +157,35 @@ fn level_png_metadata_is_json_of_integers_and_strings() {
 #[test]
 fn level_png_at_four_bits_decodes() {
     let mut l = arena();
-    l.w = 4;
-    l.h = 2;
-    l.cells = [0, 2, 4, 15, 1, 1, 2, 3].map(MatId).to_vec();
+    let (w, h) = (256u16, 160u16);
+    l.w = w;
+    l.h = h;
+    let total = usize::from(w) * usize::from(h);
+    let mut cells = vec![MatId(0); total];
+    let sample = [0u8, 2, 4, 15, 1, 1, 2, 3];
+    for (i, &m) in sample.iter().enumerate() {
+        cells[i] = MatId(m);
+    }
+    l.cells = cells;
+    // Pack two 4-bit indices per byte, row-major.
+    let mut packed = Vec::with_capacity(total / 2);
+    for pair in l.cells.chunks_exact(2) {
+        packed.push((pair[0].0 << 4) | (pair[1].0 & 0x0F));
+    }
     let mut out = Vec::new();
     {
-        let mut enc = png::Encoder::new(&mut out, 4, 2);
+        let mut enc = png::Encoder::new(&mut out, u32::from(w), u32::from(h));
         enc.set_color(png::ColorType::Indexed);
         enc.set_depth(png::BitDepth::Four);
         enc.set_palette(vec![0u8; 16 * 3]);
-        let mut w = enc.write_header().unwrap();
-        w.write_chunk(
-            png::chunk::ChunkType(*b"spLv"),
-            &serde_json::to_vec(&l.meta).unwrap(),
-        )
-        .unwrap();
-        w.write_image_data(&[0x02, 0x4F, 0x11, 0x23]).unwrap();
+        let mut writer = enc.write_header().unwrap();
+        writer
+            .write_chunk(
+                png::chunk::ChunkType(*b"spLv"),
+                &serde_json::to_vec(&l.meta).unwrap(),
+            )
+            .unwrap();
+        writer.write_image_data(&packed).unwrap();
     }
     assert_eq!(LevelData::from_png(&out).unwrap(), l);
 }
@@ -219,30 +232,49 @@ type Case<'a> = (&'a [(u8, u32)], &'a [u8], LevelCodecError);
 #[test]
 fn non_canonical_level_blobs_are_refused() {
     let m = arena().meta;
-    let ok = wire(&m, 2, 2, &[(0, 2), (2, 2)], &[]);
+    let (w, h) = (256u16, 160u16);
+    let n = u32::from(w) * u32::from(h);
+    let half = n / 2;
+    let ok = wire(&m, w, h, &[(0, half), (2, half)], &[]);
     assert!(LevelData::from_blob(&ok).is_ok());
     let cases: [Case; 6] = [
-        (&[(0, 2), (2, 2)], &[0], LevelCodecError::Malformed), // trailing byte
-        (&[(0, 1), (0, 1), (2, 2)], &[], LevelCodecError::BadGrid), // runs not maximal
-        (&[(0, 0), (2, 4)], &[], LevelCodecError::BadGrid),    // empty run
-        (&[(0, 2), (2, 3)], &[], LevelCodecError::BadGrid),    // overruns the grid
-        (&[(0, 2), (2, 1)], &[], LevelCodecError::BadGrid),    // short of the grid
-        (&[(0, 2), (240, 2)], &[], LevelCodecError::BadIndex(240)), // reserved marker index
+        (&[(0, half), (2, half)], &[0], LevelCodecError::Malformed), // trailing byte
+        (
+            &[(0, half - 1), (0, 1), (2, half)],
+            &[],
+            LevelCodecError::BadGrid,
+        ), // runs not maximal
+        (&[(0, 0), (2, n)], &[], LevelCodecError::BadGrid),          // empty run
+        (&[(0, half), (2, half + 1)], &[], LevelCodecError::BadGrid), // overruns the grid
+        (&[(0, half), (2, half - 1)], &[], LevelCodecError::BadGrid), // short of the grid
+        (
+            &[(0, half), (240, half)],
+            &[],
+            LevelCodecError::BadIndex(240),
+        ), // reserved marker index
     ];
     for (runs, trailing, err) in cases {
         assert_eq!(
-            LevelData::from_blob(&wire(&m, 2, 2, runs, trailing)),
+            LevelData::from_blob(&wire(&m, w, h, runs, trailing)),
             Err(err),
             "{runs:?}"
         );
     }
     assert_eq!(
         LevelData::from_blob(&wire(&m, 0, 2, &[], &[])),
-        Err(LevelCodecError::BadGrid)
+        Err(LevelCodecError::OutOfBounds { w: 0, h: 2 })
     );
     assert_eq!(
         LevelData::from_blob(&wire(&m, 1025, 1, &[(0, 1025)], &[])),
-        Err(LevelCodecError::BadGrid)
+        Err(LevelCodecError::OutOfBounds { w: 1025, h: 1 })
+    );
+    assert_eq!(
+        LevelData::from_blob(&wire(&m, 512, 300, &[(0, 512 * 300)], &[])),
+        Err(LevelCodecError::BadAlignment { w: 512, h: 300 })
+    );
+    assert_eq!(
+        LevelData::from_blob(&wire(&m, 1024, 224, &[(0, 1024 * 224)], &[])),
+        Err(LevelCodecError::BadAspect { w: 1024, h: 224 })
     );
 }
 
@@ -430,15 +462,50 @@ fn level_rules_map_to_canvas_error_ids() {
 fn shipped_levels_decode_and_validate() {
     let t = tables();
     let levels = builtin::levels().unwrap();
-    assert_eq!(levels.len(), 2);
-    for (id, l) in levels {
+    assert_eq!(levels.len(), 10);
+    // Indices 0 and 1 must stay frozen so golden replays and UI suites never shift.
+    assert_eq!(levels[0].0, "drowned_apothecary");
+    assert_eq!(levels[1].0, "gallows_bridges");
+    assert_eq!(levels[2].0, "powder_mill");
+    assert_eq!(levels[3].0, "crystal_conduit");
+    assert_eq!(levels[4].0, "alchemists_cistern");
+    assert_eq!(levels[5].0, "volcanic_forge");
+    assert_eq!(levels[6].0, "frozen_reliquary");
+    assert_eq!(levels[7].0, "acid_catacombs");
+    assert_eq!(levels[8].0, "skyforge_aqueducts");
+    assert_eq!(levels[9].0, "obsidian_spire");
+
+    let palette = crate::level_palette(&crate::load(&builtin::files()).unwrap());
+    for (idx, (id, l)) in levels.iter().enumerate() {
         assert_eq!((l.w, l.h), (512, 288), "{id}");
         assert!(l.validate(&t).ok(), "{id}");
-        assert!((2..=4).contains(&l.meta.spawns.len()), "{id}");
+        if idx >= 2 {
+            assert_eq!(
+                l.meta.spawns.len(),
+                6,
+                "{id}: expected 6 solid-footing spawns"
+            );
+        } else {
+            assert!((2..=4).contains(&l.meta.spawns.len()), "{id}");
+        }
         assert!(l.cells.iter().all(|m| t.mat(*m).is_some()), "{id}");
+        let blob1 = l.to_blob().unwrap();
+        let blob2 = l.to_blob().unwrap();
+        assert_eq!(blob1, blob2, "{id}: to_blob must be deterministic");
         assert!(
-            l.to_blob().unwrap().len() < 20 * 1024,
+            blob1.len() < 20 * 1024,
             "{id}: blob within the 2–20 KB budget"
+        );
+        assert_eq!(
+            l.blob_hash().unwrap(),
+            LevelData::from_blob(&blob1).unwrap().blob_hash().unwrap(),
+            "{id}: blob_hash round-trip determinism"
+        );
+        let png = l.to_png(&palette).unwrap();
+        assert_eq!(
+            LevelData::from_png(&png).unwrap(),
+            *l,
+            "{id}: PNG round-trip determinism"
         );
     }
 }

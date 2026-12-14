@@ -8,8 +8,13 @@
 mod actors;
 mod ca;
 pub mod fixture;
+mod live;
+mod respawn;
+mod restore;
 mod spell;
+mod stamp;
 mod status;
+mod stroke;
 mod swift;
 mod turn;
 
@@ -21,15 +26,20 @@ use serde::{Deserialize, Serialize};
 use crate::spellbook::validate_spellbook;
 use crate::{
     ArtificerId, ArtificerView, BodyId, BodyKind, BodyView, Cell, Facing, InitError, MatchConfig,
-    MatchInit, Needs, RestoreError, SIM_VERSION, SeatId, SimEvent, Spellbook, Tables, TeamId,
-    TickInput, TickStats, TurnPhase, TurnView,
+    MatchInit, MatchMode, Needs, RejectReason, RestoreError, SIM_VERSION, SeatId, SeatStart,
+    SimEvent, Spellbook, Tables, TeamId, TickInput, TickStats, TurnPhase, TurnView,
 };
 
+pub use live::LIVE_CELL_BUDGET;
+pub use respawn::RespawnSpot;
 pub use spell::spell_blast_radius;
+pub use stroke::{PlannedStroke, plan_stroke};
 
 use actors::{Artificer, NO_SEAT};
 use ca::{Effect, MatInfo, Span};
+use live::LiveState;
 use spell::Body;
+use stroke::LiveStroke;
 use turn::{NONE, TurnState};
 
 /// Chunk edge in cells (tech §2.3). Edge chunks are clipped.
@@ -99,8 +109,13 @@ struct State {
     artificers: Vec<Artificer>,
     /// Ascending id.
     bodies: Vec<Body>,
+    /// Active painted strokes (`Mode::Pen` side table, INV-8: at most 32; `terrain-flux-spec.md` §5.3).
+    strokes: Vec<LiveStroke>,
     next_body: u32,
     turn: TurnState,
+    /// Real-time / open-Sandbox machine state (`Live-1`, `Lab-1`). Always `None` in Turn-Based
+    /// and solo Sandbox so Turn-Based `state_hash` stays bit-for-bit identical.
+    live: Option<LiveState>,
 }
 
 /// Snapshot envelope.
@@ -229,6 +244,68 @@ impl Sim {
         self.put(x, y, fresh);
     }
 
+    /// Builds an open multi-seat Sandbox session (`Lab-1`, `hub-spec.md` §5.1–§5.4).
+    /// Allows `0..=6` initial seats; more seats may be added and removed dynamically with
+    /// [`Sim::add_seat`] and [`Sim::remove_seat`].
+    pub fn new_open_sandbox(tables: Arc<Tables>, init: &MatchInit) -> Result<Sim, InitError> {
+        let level = &init.level;
+        let (w, h) = (level.w, level.h);
+        let n_cells = usize::from(w) * usize::from(h);
+        if w == 0 || h == 0 || w > MAX_W || h > MAX_H || level.cells.len() != n_cells {
+            return Err(InitError::BadLevelSize {
+                w,
+                h,
+                cells: u32::try_from(level.cells.len()).unwrap_or(u32::MAX),
+            });
+        }
+        if let Some(&mat) = level.cells.iter().find(|m| tables.mat(**m).is_none()) {
+            return Err(InitError::UnknownMaterial { mat });
+        }
+        let seats = init.seats.len();
+        if seats > MAX_SEATS {
+            return Err(InitError::BadSeats {
+                seats: u8::try_from(seats).unwrap_or(u8::MAX),
+            });
+        }
+        let artificers: u16 = init.seats.iter().map(|s| u16::from(s.artificers)).sum();
+        if init.seats.iter().any(|s| s.artificers == 0) || artificers > Sim::MAX_ARTIFICERS {
+            return Err(InitError::BadArtificers { total: artificers });
+        }
+        if level.spawns.iter().any(|&(x, y)| x >= w || y >= h)
+            || level.spawns.len() < usize::from(artificers)
+        {
+            return Err(InitError::BadSpawns);
+        }
+        for (i, seat) in init.seats.iter().enumerate() {
+            if validate_spellbook(&tables, &seat.spellbook).is_err() {
+                return Err(InitError::BadSpellbook {
+                    seat: SeatId(i as u8),
+                });
+            }
+        }
+        let mut sim = Sim::from_grid(tables, init.seed, w, h, &level.cells, seats as u8);
+        sim.state.config = MatchConfig {
+            mode: MatchMode::Sandbox,
+            ..init.config.clone()
+        };
+        sim.state.books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        let mut id = 0u8;
+        for (si, seat) in init.seats.iter().enumerate() {
+            for _ in 0..seat.artificers {
+                let spawn = level.spawns[usize::from(id)];
+                sim.state.artificers.push(Artificer::new(
+                    id,
+                    si as u8,
+                    seat.team.0,
+                    spawn,
+                    init.config.hp.max(1),
+                ));
+                id += 1;
+            }
+        }
+        sim.start_live(live::LiveKind::OpenSandbox);
+        Ok(sim)
+    }
     /// A fresh state over a validated grid of materials: every cell initialised by its material
     /// (`aux` by role, shade by rng), every chunk awake.
     fn from_grid(
@@ -257,8 +334,10 @@ impl Sim {
             books: Vec::new(),
             artificers: Vec::new(),
             bodies: Vec::new(),
+            strokes: Vec::new(),
             next_body: 0,
             turn: TurnState::sandbox(),
+            live: None,
         };
         let mut sim = Sim::from_state(tables, state);
         let key = ca::tick_key(seed, u32::MAX, ca::SALT_INIT);
@@ -303,6 +382,10 @@ impl Sim {
     /// [`Sim::needs`] is `Nothing`. Discrete happenings are appended to `out`. Once the match
     /// is finished, ticks are no-ops.
     pub fn tick(&mut self, input: TickInput, out: &mut Vec<SimEvent>) {
+        if self.state.live.is_some() {
+            self.tick_multi(&[input], out);
+            return;
+        }
         let needs = self.needs();
         if let Needs::Finished(_) = needs {
             return;
@@ -333,6 +416,26 @@ impl Sim {
         self.step_turn(out);
 
         self.state.tick = self.state.tick.wrapping_add(1);
+    }
+
+    /// Advances one multi-seat tick (`live-and-wego-spec.md` §1): one input per seat (indexed by
+    /// `SeatId.0`), applied in a seat order that rotates every 60 ticks in Live Trial and open
+    /// Sandbox. Falls back cleanly to [`Sim::tick`] in Turn-Based / solo Sandbox.
+    pub fn tick_multi(&mut self, inputs: &[TickInput], out: &mut Vec<SimEvent>) {
+        self.tick_multi_impl(inputs, out);
+    }
+
+    /// Dynamically adds a seat to an open Sandbox session (`hub-spec.md` §5.3–§5.4).
+    /// Promotes a solo `MatchMode::Sandbox` sim to open Sandbox automatically. `at` is snapped
+    /// through [`Sim::respawn_snap`] and falls back deterministically if invalid or omitted.
+    pub fn add_seat(
+        &mut self,
+        seat: SeatId,
+        start: SeatStart,
+        at: Option<(u16, u16)>,
+        out: &mut Vec<SimEvent>,
+    ) -> Result<ArtificerId, RejectReason> {
+        self.add_seat_impl(seat, start, at, out)
     }
 
     /// `xxh3_64` over chunk hashes (row-major), then the serialised non-grid state, then the
@@ -371,6 +474,7 @@ impl Sim {
         let rest = postcard::to_allocvec(&(
             &s.awake,
             &s.bodies,
+            &s.strokes,
             s.next_body,
             &s.artificers,
             &s.effects,
@@ -380,6 +484,10 @@ impl Sim {
         ))
         .unwrap_or_default();
         buf.extend_from_slice(&rest);
+        if let Some(live) = &s.live {
+            let live_bytes = postcard::to_allocvec(live).unwrap_or_default();
+            buf.extend_from_slice(&live_bytes);
+        }
         buf.extend_from_slice(&s.tick.to_le_bytes());
         xxhash_rust::xxh3::xxh3_64(&buf)
     }
@@ -396,36 +504,9 @@ impl Sim {
     }
 
     /// Inverse of [`Sim::snapshot`]: `restore(snapshot(s))` hashes identically to `s` (INV-3).
+    /// Fully validates untrusted bytes against `tables` (`hub-spec.md` §5.4).
     pub fn restore(tables: Arc<Tables>, bytes: &[u8]) -> Result<Sim, RestoreError> {
-        let snap: Snapshot = postcard::from_bytes(bytes).map_err(|_| RestoreError::Malformed)?;
-        if snap.sim_version != SIM_VERSION {
-            return Err(RestoreError::SimVersion {
-                found: snap.sim_version,
-            });
-        }
-        if snap.content_hash != tables.content_hash {
-            return Err(RestoreError::ContentHash {
-                found: snap.content_hash,
-            });
-        }
-        let s = &snap.state;
-        if s.w == 0
-            || s.h == 0
-            || s.w > MAX_W
-            || s.h > MAX_H
-            || s.cells.len() != usize::from(s.w) * usize::from(s.h)
-            || s.awake.len() != usize::from(s.w.div_ceil(CHUNK)) * usize::from(s.h.div_ceil(CHUNK))
-            || s.artificers.len() > 16
-            || s.bodies.len() > actors::MAX_BODIES
-            || usize::from(s.seats) > MAX_SEATS
-        {
-            return Err(RestoreError::Malformed);
-        }
-        let sim = Sim::from_state(tables, snap.state);
-        if sim.check_cells().is_err() || !sim.spans_in_bounds() {
-            return Err(RestoreError::Malformed);
-        }
-        Ok(sim)
+        Sim::restore_validated(tables, bytes)
     }
 
     /// Continuous activity of the last tick: per-audio-class counters and centroids (tech §2.6).
@@ -510,6 +591,7 @@ impl Sim {
                 },
                 vx: b.vx,
                 vy: b.vy,
+                burrowing: b.burrowing,
             })
             .collect()
     }
@@ -560,6 +642,16 @@ impl Sim {
     /// in `Action`, the active artificer has at least one spell with cooldown 0 unless a status
     /// forbids casting. Returns the first violation.
     pub fn check_actors(&self) -> Result<(), &'static str> {
+        self.check_actors_inner(true)
+    }
+
+    /// Actor invariant check used by [`Sim::restore`]: enforces INV-5, INV-8, and Turn-Based
+    /// INV-12 without rejecting a saturating `stuck > 30` counter (R2).
+    pub(super) fn check_actors_for_restore(&self) -> Result<(), &'static str> {
+        self.check_actors_inner(false)
+    }
+
+    fn check_actors_inner(&self, check_stuck: bool) -> Result<(), &'static str> {
         for w in &self.state.artificers {
             if w.hp > w.max_hp {
                 return Err("hp above max");
@@ -576,12 +668,15 @@ impl Sim {
             if !w.alive && w.hp > 0 {
                 return Err("dead artificer with hp");
             }
-            if w.alive && w.stuck > 30 {
+            if check_stuck && w.alive && w.stuck > 30 {
                 return Err("INV-6: artificer inside terrain for over 30 ticks");
             }
         }
         if self.state.bodies.len() > actors::MAX_BODIES {
             return Err("too many bodies");
+        }
+        if self.state.strokes.len() > crate::MAX_LIVE_STROKES {
+            return Err("INV-8: too many live strokes");
         }
         if self.state.turn.phase == TurnPhase::Action
             && let Some(w) = self
