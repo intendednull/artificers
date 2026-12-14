@@ -66,3 +66,34 @@ Recorded on pinned flake toolchain **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** (`S
    - Verified `Volcanic Forge` and `Frozen Reliquary` appear selectable in `select.lobby.map` with crisp Lobby layout and zero overflow/clipping.
    - Verified `Volcanic Forge` Turn 1 renders vibrant emissive glow on all 3 molten Lava crucibles, shimmering violet Crystal quench-gates, animated Water ripples in all 3 overhead quench tanks and central sump, crisp Sand & Gunpowder foundry floor beds, and cleanly grounded Artificers with zero leaked liquids or HUD clipping.
    - Verified `Frozen Reliquary` Turn 1 renders obsidian-reliquary gothic atmosphere with falling mist, glowing Crystal arches and chandelier, frosty Ice spires with riveted Metal lightning cores plunging into twin Water lagoons, sweeping Snowdrifts over glowing Brimstone vaults and molten Lava braziers, open central ring-out abyss, and cleanly grounded Artificers with crisp HUD.
+
+---
+
+## Maps-Terrain-3 & SIM 16 Post-Merge Re-Gate (`main` `0d1d065`)
+
+**Branch:** `maps-terrain3` (merged `main` `0d1d065`, including `Maps-Terrain-1`, `License-Audit-1`, and `SIM_VERSION 16` / `Terrain-Flux`)  
+**Scope:** Appends 3 additional `512×288` reactive terrain-churn bundled arenas at indices `7..=9` (`acid_catacombs`, `skyforge_aqueducts`, `obsidian_spire`), bringing the shipped registry in `crates/content/src/builtin.rs` to **10 bundled arenas (`0..=9`)** without touching `Cargo.*`, `flake.*`, `crates/sim`, `crates/proto`, `crates/relay`, or `crates/ui`.
+
+| Index | ID | Title | Theme | Gravity | Wind | Density | Spawns | Blob / PNG |
+| :---: | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `7` | `acid_catacombs` | **Acid Catacombs** | `AlchemistsCrypt` | 100% | Calm | **29%** | **6** | 994 B / 2054 B |
+| `8` | `skyforge_aqueducts` | **Skyforge Aqueducts** | `CopperFoundry` | 100% | Breezy | **26%** | **6** | 1516 B / 2591 B |
+| `9` | `obsidian_spire` | **Obsidian Spire** | `ObsidianReliquary` | **65% (Low-G)** | Gusty | **30%** | **6** | 1339 B / 2345 B |
+
+### SIM 16 Alignment Adjustment (`obsidian_spire`)
+- Under `SIM_VERSION 16`, `Ignis`'s spell slot 1 changed from bouncy `Oil Pitcher` to `Slag Bastion`, causing `obsidian_spire`'s Turn-1 duel shot to clip the Upper Chasm `BouncyShroom` deflector pad (`y = 104..116`, landing 24 px short).
+- Raised the mirrored Upper Chasm deflector pad by 12 px (`y = 92..104`, keeping clean clearance below Lantern 1) and regenerated `content/levels/obsidian_spire.png` (2345 B). All 10 maps now clear `duels_have_a_turn_one_shot` (`obsidian_spire`: `Some((12, 1, 144, 100))`, <= 16 px) with **0 idle cell changes over 600 ticks**, mirror fairness, **CT-5** Lava Tide bottom openings, and **CT-9** spawn hazard clearance.
+
+### Post-Merge Verification (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `SIM_VERSION 16`)
+1. **`cargo nextest run --locked -p content`:** **201/201 passed** (2 slow, 1 skipped), including:
+   - `starter_maps`: **7/7 passed** (all 10 maps `0..=9`, `changed total: 0` over 600 ticks)
+   - `ugc_tests::shipped_levels_decode_and_validate`: **PASS** (all 10 maps decode, validate, and round-trip deterministically)
+2. **`scripts/license-audit.sh --check`:** **`license-audit: ALL CHECKS PASSED`**
+   - `crates ok (643/643 Cargo.lock crates: 641 permissive, 2 permissive-OR-copyleft, 0 missing, 0 forbidden)`
+   - `assets ok (2 repo fonts + 1 embedded Bevy FiraMono, 19 music tracks)` · `THIRD_PARTY_NOTICES.md ok (0 drift)`
+   - `hygiene ok (0 local paths, 0 unexpected PNGs, 0 private IPs, 0 runtime stale domains)`
+3. **Headless CI Gate (`CI_HEADLESS=1 CI_JOBS=3 RUNEBREAK_NO_AUDIO=1 nix develop .#headless -c scripts/ci.sh`):** **`=== ci: all green`**
+   - `cargo fmt --all --check`, `scripts/check-deps.sh` (`ok (10 crates)`), `scripts/license-audit.sh --check`: PASS
+   - `clippy -D warnings` (headless crates, `harness`/`net --all-features`, `net --target wasm32-unknown-unknown`): PASS
+   - Headless crates nextest: **604/604 passed** (7 slow, 6 skipped) · Doctests: PASS · `net --features wss`: **40/40 passed** (1 skipped) · `harness --features online` (`join_e2e`): **3/3 passed**
+   - **INV-2 native vs `wasm32-wasip1` (`wasmtime`):** all 3 seeds (`1`, `7`, `42`) + all 3 golden replays (`ignis_v_volta_apothecary` 75 samples `4500 ccafd14325e132f0`, `vial_v_ignis_gallows` 54 samples `3240 4e1ed84e6e363ab7`, `volta_v_vial_v_ignis_apothecary` 100 samples `6000 c11cb762f08b1b70`) identical.

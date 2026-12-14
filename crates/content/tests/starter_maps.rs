@@ -1420,9 +1420,9 @@ fn obsidian_spire() -> LevelData {
     c.rect(148, 210, 178, 218, STONE);
     c.rect(154, 218, 172, 222, STONE);
 
-    // Upper Chasm BouncyShroom Deflector Pad (x = 132..150, y = 104..116) for Low-G trickshots!
-    c.rect(132, 104, 150, 110, BOUNCY_SHROOM);
-    c.rect(134, 110, 148, 116, STONE);
+    // Upper Chasm BouncyShroom Deflector Pad (x = 132..150, y = 92..104) for Low-G trickshots!
+    c.rect(132, 92, 150, 98, BOUNCY_SHROOM);
+    c.rect(134, 98, 148, 104, STONE);
 
     // Vertical BouncyShroom Shaft Bumpers hugging the outer face of the central Lava forge shaft!
     c.rect(204, 158, 212, 192, BOUNCY_SHROOM);
