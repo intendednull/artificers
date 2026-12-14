@@ -1703,7 +1703,11 @@ if (mobile) {
     await touchTap(center((await node('btn.share.close')).bounds));
     await touchTap(center((await node('btn.canvas.exit')).bounds));
 
-    // 2b. P1-2 regression: rapid 220-char P2P invite burst coalesces in shell.js with zero truncation.
+    // 2e. P1-2 regression: rapid 220-char P2P invite burst coalesces in shell.js with zero truncation.
+    // The MF/MM-2 checks above leave the Join screen, so return to it from a fresh title first.
+    await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
+    await synced();
+    await touchTap(center((await node('btn.title.join_room')).bounds));
     await touchTap(center((await node('btn.join.p2p_join')).bounds));
     await touchTap(center((await node('input.p2p.invite_code')).bounds));
     const longInvite = `#p2p=rbp1-invite-${'A1b2C3d4E5'.repeat(20)}XYZ`;
