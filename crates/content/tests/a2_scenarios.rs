@@ -70,24 +70,9 @@ fn ignis_mortar_kills_and_wins() {
     while sim.turn().phase != TurnPhase::Action {
         tick(&mut sim, TickInput::default(), &mut ev);
     }
-    // Ignis spell 5 (slot 4), "Brimstone Mortar" (9 pts -> 3-turn cooldown), and both Ultimates
-    // (slots 5..=6) start on cd 1 on Turn 1 (Q4-1, `artificer-spec.md` §2); pass round 1 for both
-    // seats so they are ready on round 2.
-    assert_eq!(
-        sim.artificers()[0].cooldowns[4],
-        1,
-        "Q4-1: 3-CD standard spell starts on cd 1"
-    );
-    assert_eq!(
-        sim.artificers()[0].cooldowns[5],
-        1,
-        "Ultimate U1 starts on cd 1"
-    );
-    assert_eq!(
-        sim.artificers()[0].cooldowns[6],
-        1,
-        "Ultimate U2 starts on cd 1"
-    );
+    // Brimstone Mortar and both later spells weigh at least nine.
+    // Pass round one for both seats so all three are ready in round two.
+    assert_eq!(sim.artificers()[0].cooldowns, [0, 0, 0, 0, 1, 1, 1]);
     for _ in 0..2 {
         tick(
             &mut sim,
@@ -101,16 +86,10 @@ fn ignis_mortar_kills_and_wins() {
             tick(&mut sim, TickInput::default(), &mut ev);
         }
     }
-    assert_eq!(sim.artificers()[0].cooldowns[4], 0, "ready on second turn");
     assert_eq!(
-        sim.artificers()[0].cooldowns[5],
-        0,
-        "U1 ready on second turn"
-    );
-    assert_eq!(
-        sim.artificers()[0].cooldowns[6],
-        0,
-        "U2 ready on second turn"
+        sim.artificers()[0].cooldowns,
+        [0; 7],
+        "ready on second turn"
     );
     let cast = TickInput {
         buttons: 0,

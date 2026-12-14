@@ -1,6 +1,6 @@
 //! SB-4 Tier 1 Noita Runes (`artificer-spec.md` §14.1):
 //! indices `26..=31` (`short_fuse`, `rail_lens`, `twin_fork`, `float_rune`, `abyssal_drill`,
-//! `starburst_ring`). Verifies append-only indices, `ultimate_only` & budget validation, and
+//! `starburst_ring`). Verifies append-only indices, Apex weights, and
 //! live execution in `Sim` including 72°-spaced 5-way `starburst_ring` radial rings and
 //! symmetric 2-way `twin_fork` splits.
 
@@ -9,8 +9,8 @@ use std::sync::Arc;
 use sim::tables::{DeliveryKind, ModuleKind, StatMod, TriggerKind};
 use sim::{
     Act, ArtificerId, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef, Needs, SandboxOp,
-    SeatInit, Sim, SimEvent, SpellRef, Spellbook, SpellbookError, Tables, TeamId, TickInput,
-    TombstoneMask, UtilityId, validate_spellbook,
+    SeatInit, Sim, SimEvent, SpellRef, Spellbook, Tables, TeamId, TickInput, TombstoneMask,
+    UtilityId, validate_spellbook,
 };
 
 const W: u16 = 512;
@@ -229,27 +229,24 @@ fn tier1_indices_definitions_and_ultimate_rules_match_spec() {
         ]
     );
 
-    // ultimate_only enforcement: abyssal_drill & starburst_ring rejected in standard slots.
+    // Both a lone Apex shot and an active Apex modifier earn the weight floor.
     for apex in ["abyssal_drill", "starburst_ring"] {
-        let bad_slot = if apex == "abyssal_drill" {
+        let apex_spell = if apex == "abyssal_drill" {
             spell(&t, &[(apex, None)])
         } else {
             spell(&t, &[(apex, None), ("spark_bolt", None)])
         };
-        let bad_book = Spellbook {
-            name: "Bad".into(),
-            spells: [bad_slot, bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
+        let book = Spellbook {
+            name: "Apex".into(),
+            spells: [apex_spell, bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
             ultimates: [bolt(&t), bolt(&t)],
             swift: UtilityId(0),
         };
-        let errs = validate_spellbook(&t, &bad_book).expect_err("must reject apex in std slot");
-        assert!(
-            errs.contains(&SpellbookError::UltimateOnlyInStandardSlot { slot: 0, pos: 0 }),
-            "{apex}: got {errs:?}"
-        );
+        let costs = validate_spellbook(&t, &book).unwrap();
+        assert_eq!(costs[0].pts, 9, "{apex}");
+        assert_eq!(costs[5].pts, 1);
     }
 
-    // Standard budget check: twin_fork(2) + rail_lens(2) + float_rune(1) + lobbed_bomb(3) = 8 pts (<= 10).
     let std_combo = spell(
         &t,
         &[

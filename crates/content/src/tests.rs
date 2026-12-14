@@ -200,58 +200,32 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let set = shipped();
     let t = compile(&set).unwrap();
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
-    // TF-Sim-v15 terrain-churn 5+2 starter books: (book, standard total pts, [(pts, cooldown); 7]).
+    // Shipped order, effective weights and cooldowns for all seven spells.
     let expected = [
         (
             "Geoclast",
-            28,
             [(3, 0), (3, 0), (6, 1), (7, 2), (9, 3), (9, 3), (12, 4)],
         ),
         (
             "Ignis",
-            25,
             [(3, 0), (3, 0), (5, 1), (5, 1), (9, 3), (14, 4), (12, 4)],
         ),
         (
             "Vial",
-            27,
             [(3, 0), (3, 0), (5, 1), (7, 2), (9, 3), (12, 4), (15, 4)],
         ),
         (
             "Volta",
-            29,
             [(4, 0), (3, 0), (4, 0), (8, 2), (10, 3), (13, 4), (14, 4)],
         ),
     ];
     assert_eq!(books.len(), expected.len());
-    for (book, (name, total, slots)) in books.iter().zip(expected) {
+    for (book, (name, slots)) in books.iter().zip(expected) {
         assert_eq!(book.name, name);
         let costs = validate_spellbook(&t, book).unwrap();
-        let got: Vec<(u16, u8)> = costs
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (c.pts, sim::spell_cooldown(c.pts, i >= sim::STANDARD_SLOTS)))
-            .collect();
-        assert_eq!(got, slots.to_vec(), "{name} spell costs");
-        assert!(
-            costs[..sim::STANDARD_SLOTS]
-                .iter()
-                .any(|c| sim::spell_cooldown(c.pts, false) == 0),
-            "{name} must include a 0-CD standard spell"
-        );
-        assert_eq!(
-            sim::spell_cooldown(costs[0].pts, false),
-            0,
-            "{name} slot 1 should be 0-CD"
-        );
-        assert_eq!(
-            costs[..sim::STANDARD_SLOTS]
-                .iter()
-                .map(|c| c.pts)
-                .sum::<u16>(),
-            total,
-            "{name} standard total"
-        );
+        let got = costs.map(|c| (c.pts, sim::spell_cooldown(c.pts)));
+        assert_eq!(got, slots, "{name} spell costs");
+        assert_eq!(got[0].1, 0, "{name} opener should be repeatable");
     }
     assert_eq!(t.default_spellbook.name, "Ignis");
     assert_eq!(
@@ -530,19 +504,96 @@ fn material_ids_must_be_dense_and_unique() {
 }
 
 #[test]
+fn authored_books_allow_seven_heavy_spells_and_keep_their_weight() {
+    let mut set = shipped();
+    let def = set.spellbooks.iter_mut().find(|b| b.default).unwrap();
+    for spell in def.spells.iter_mut().chain(&mut def.ultimates) {
+        spell.slots =
+            vec![crate::schema::Slot::Bound("world_brush".into(), Name("Metal".into())); 5];
+    }
+    let t = compile(&set).unwrap();
+    let costs = validate_spellbook(&t, &t.default_spellbook).unwrap();
+    assert_eq!(costs.map(|c| c.pts), [25; 7]);
+    assert_eq!(costs.map(|c| sim::spell_cooldown(c.pts)), [5; 7]);
+}
+
+#[test]
+fn every_rune_is_available_in_every_slot() {
+    use sim::tables::ModuleKind;
+    let t = compile(&shipped()).unwrap();
+    let bolt = sim::ModuleRef {
+        module: t.modules.iter().position(|m| m.id == "spark_bolt").unwrap() as u8,
+        material: None,
+    };
+    for (idx, m) in t.modules.iter().enumerate() {
+        let rune = sim::ModuleRef {
+            module: idx as u8,
+            material: m.materials.first().copied(),
+        };
+        let rail = match m.kind {
+            ModuleKind::Delivery(_) => vec![rune],
+            ModuleKind::Modifier => vec![rune, bolt],
+            ModuleKind::Trigger(_) => vec![bolt, rune, bolt],
+        };
+        let raw = u16::from(m.pts) + rail.len() as u16 - 1;
+        let expected = if m.ultimate_only { raw.max(9) } else { raw };
+        let mut book = t.default_spellbook.clone();
+        for sp in book.spells.iter_mut().chain(&mut book.ultimates) {
+            sp.0.clone_from(&rail);
+        }
+        let costs = validate_spellbook(&t, &book).unwrap_or_else(|e| panic!("{}: {e:?}", m.id));
+        assert_eq!(costs.map(|c| c.pts), [expected; 7], "{}", m.id);
+        assert_eq!(sim::spell_weight(&t, &rail), expected, "{}", m.id);
+        assert_eq!(sim::is_ultimate(expected), expected >= 9);
+    }
+}
+
+#[test]
+fn idle_apex_and_unpaired_triggers_are_free_but_a_shot_is_required() {
+    let mut set = shipped();
+    let def = set
+        .spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Vial")
+        .unwrap();
+    let plain = |id: &str| crate::schema::Slot::Plain(id.into());
+    def.ultimates[1].slots = vec![
+        plain("on_impact"),
+        plain("spark_bolt"),
+        plain("short_fuse"),
+        plain("on_impact"),
+        plain("cataclysm_charge"),
+    ];
+    let t = compile(&set).unwrap();
+    let vial = spellbooks(&set, &t)
+        .unwrap()
+        .into_iter()
+        .find(|b| b.name == "Vial")
+        .unwrap();
+    let cost = validate_spellbook(&t, &vial).unwrap()[6];
+    assert_eq!((cost.pts, cost.triggers), (1, 0));
+    let mut no_shot = vial;
+    no_shot.ultimates[1].0.remove(1);
+    assert_eq!(
+        validate_spellbook(&t, &no_shot),
+        Err(vec![sim::SpellbookError::MissingDelivery { slot: 6 }])
+    );
+}
+
+#[test]
 fn invalid_spellbooks_are_rejected_with_their_name() {
-    // Over budget: five lightning arcs (15 pts).
+    // Six shots exceed the physical limit even when the shots are cheap.
     let mut set = shipped();
     set.spellbooks
         .iter_mut()
         .find(|b| b.name == "Vial")
         .unwrap()
         .spells[0]
-        .slots = vec![crate::schema::Slot::Plain("lightning_arc".into()); 5];
+        .slots = vec![crate::schema::Slot::Plain("spark_bolt".into()); 6];
     let e = errors_of(&set);
     assert!(has(&e, |e| matches!(e,
         ContentError::Invalid { file, message, .. }
-            if file == "spellbooks/Vial" && message.contains("SpellOverBudget"))));
+            if file == "spellbooks/Vial" && message.contains("ModuleCount"))));
 
     // A material the module does not allow.
     let mut set = shipped();

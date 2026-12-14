@@ -372,7 +372,7 @@ pub struct Module {
     pub mods: Vec<StatMod>,
     #[serde(default)]
     pub behaviours: Vec<Behaviour>,
-    /// True if this module may only be placed in Ultimate slots (`5..=6`).
+    /// Legacy field name for an Apex rune. When active it raises weight to at least nine.
     #[serde(default)]
     pub ultimate_only: bool,
 }
@@ -488,9 +488,9 @@ pub struct SpellbookDef {
     /// The book `content::resolve` substitutes for an invalid one. Exactly one book sets it.
     #[serde(default)]
     pub default: bool,
-    /// Five standard spells (flat slots `0..=4`).
+    /// First five spells (flat slots `0..=4`).
     pub spells: Vec<SpellDef>,
-    /// Two Ultimate spells (flat slots `5..=6`).
+    /// Last two spells (flat slots `5..=6`). The field name is retained for serialization.
     pub ultimates: Vec<SpellDef>,
     /// Utility id for the `Q` slot.
     pub swift: String,

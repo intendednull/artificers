@@ -1,5 +1,5 @@
 //! Shipped starter roles under free-order rune interpretation. See the 2026-12-14
-//! starter review for the aim choices. Slot numbers below are one-based (6/7 = U1/U2).
+//! starter review for the aim choices. Slot numbers below are one-based.
 use std::sync::Arc;
 
 use sim::{
@@ -141,10 +141,13 @@ fn every_starter_has_an_opening_attack_and_repeatable_options() {
     let (t, books) = starters();
     for book in books {
         let costs = validate_spellbook(&t, &book).unwrap();
-        let cds = costs[..5]
-            .iter()
-            .map(|c| spell_cooldown(c.pts, false))
-            .collect::<Vec<_>>();
+        let cds = costs.map(|c| spell_cooldown(c.pts));
+        assert_eq!(
+            costs.map(|c| sim::is_ultimate(c.pts)),
+            [false, false, false, false, true, true, true],
+            "{}",
+            book.name
+        );
         assert_eq!(cds[0], 0);
         assert!(cds.iter().filter(|&&cd| cd == 0).count() >= 2);
         let mut duel = MatchInit::duel(42, &t);
@@ -152,8 +155,16 @@ fn every_starter_has_an_opening_attack_and_repeatable_options() {
         let sim = Sim::new(t.clone(), &duel).unwrap();
         // S4 is the breach in every book. S1–S4 include the attacks checked below.
         assert_eq!(
-            &sim.artificers()[0].cooldowns[..4],
-            &[0; 4],
+            sim.artificers()[0].cooldowns,
+            [0, 0, 0, 0, 1, 1, 1],
+            "{}",
+            book.name
+        );
+        duel.config.mode = MatchMode::Live;
+        let live = Sim::new(t.clone(), &duel).unwrap();
+        assert_eq!(
+            live.live_cooldowns(ArtificerId(0)).unwrap().0,
+            [0, 0, 0, 0, 900, 900, 900],
             "{}",
             book.name
         );
@@ -228,7 +239,7 @@ fn all_slots_preview_and_deliver_their_roles() {
 }
 
 #[test]
-fn fourth_standard_opens_a_contiguous_gap_through_stone() {
+fn fourth_spell_opens_a_contiguous_gap_through_stone() {
     let (t, books) = starters();
     for book in books {
         let shelf = book.name == "Volta";
