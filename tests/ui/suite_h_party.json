@@ -60,6 +60,14 @@
     {"do": "click", "id": "btn.craft.save_back"},
     {"expect": {"screen": "screen.title"}},
 
+    {"note": "An open Party must leave both Wardrobe exits visible."},
+    {"do": "click", "id": "btn.title.wardrobe"},
+    {"expect": {"nodes": ["btn.party.open", "badge.party.code", "btn.party.copy_link", "list.party.members", "btn.wardrobe.cancel", "btn.wardrobe.save_back"]}},
+    {"do": "click", "id": "btn.party.copy_link"},
+    {"expect": {"node": "toast.party.copied"}},
+    {"do": "click", "id": "btn.wardrobe.cancel"},
+    {"expect": {"screen": "screen.title", "modals": []}},
+
     {"note": "Leave Party, paste code, join 2-member scripted party (with Hecate Crafting + room 234567)."},
     {"do": "click", "id": "btn.party.open"},
     {"do": "click", "id": "btn.party.leave"},

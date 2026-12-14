@@ -1103,6 +1103,12 @@ impl UiModel {
                         Screen::Spellcraft if self.combo().is_some() => ids::BTN_COMBO_BACK,
                         Screen::Spellcraft => ids::BTN_CRAFT_SAVE_BACK,
                         Screen::WorldCanvas => ids::BTN_CANVAS_EXIT,
+                        Screen::PixelWardrobe
+                            if self.layout == crate::LayoutMode::Desktop
+                                || self.editing_wardrobe_on_touch() =>
+                        {
+                            ids::BTN_WARDROBE_CANCEL
+                        }
                         Screen::PixelWardrobe => ids::BTN_WARDROBE_SAVE_BACK,
                         Screen::Match { .. } => ids::BTN_HUD_PAUSE,
                         Screen::Replay => ids::BTN_REPLAY_EXIT,

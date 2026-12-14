@@ -9,6 +9,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Touch Wardrobe | Mobile suites W and G, desktop E and H, and UI model tests | Explicit entry, colour and seven custom swatches, four layers, pose, history, rejection and repair, export, stored skin and discard. Check on physical phones separately. |
 | Damaged profiles and newer art | Profile tests, A/E/G, Anvil tests and `ui-walk.mjs --profile` | Denied reads never enable recovery. Original bytes must round-trip. R1 covers newer headers, both differing stamp fields and same-build corruption. Recheck a late tab write between recovery taps and the per-slot notice for unsupported artwork. |
 | Practice art | client testbox stage and live image tests | Saved costume changes the image without another cast or hash change. Positive and negative vertical aim point the Focus correctly. Six shape masks stay distinct when colour is removed. |
 | Spellcraft with a Party | H, client layout tests, UI-8 | Keep Save & Back and Save + Duel accessible at 1280 × 720. Copy Invite remains accessible while a draft is open. |

@@ -10,7 +10,7 @@
 
 1. **Landscape-Only, Play-First Scope (Mobile Phase 1):**
    - Full mobile support for **Title**, **Quick Duel**, **Relay/P2P Lobby**, **Match HUD**, **Spellforge**, **Settings**, and **Post-Match** on phone landscape viewports (`~844×390` iOS, `~800×360` Android).
-   - **Editors (`World Canvas` 512×288 & `Pixel Wardrobe` 24×32)** are gated on coarse-pointer phones behind a clean Play-First notice (*"Editors work best on desktop or tablet"*), while saved custom maps and wizard looks remain selectable in Title/Lobby. Full touch-painting editors are deferred to Mobile Phase 2.
+   - **Editors** open with a preview. World Canvas remains a desktop editor. The second phone pass adds optional painting in Pixel Wardrobe after an explicit tap on Edit outfit.
 2. **Depth stays intuitive and optional (zero features cut):**
    - Built directly on merged `U2` (Play-first Title, collapsed `Match Rules ▸`, minimal HUD pill, pure-cooldown wand dock with zero mana/overcast).
    - Every deep feature (Spellforge, Alchemy Lab, `Match Rules ▸`, LLM slots, P2P) stays reachable; **tap-to-inspect replaces hover** everywhere.
@@ -84,7 +84,7 @@ Define `LayoutMode::{Desktop, CompactTouch}` (evaluated on startup and `WindowRe
   - `1 px` `#2B3042` hairline divider.
   - **Tier 2 (Workshop, 2×2 grid, `height: 44 px` each, `6 px` gap):**
     - Row 1: `Spellforge` | `Alchemy Lab`
-    - Row 2: `World Canvas` | `Wardrobe` (opening either shows the Play-First Editor Gate, §2.6).
+    - Row 2: `World Canvas` | `Wardrobe` (see §2.6 for map availability and the Wardrobe preview).
 - **Top-right (`safe_right + 12 px`, `top: 8 px`):** `Settings` (`height: 44 px`) + Mute toggle (`44×44 px`, `6 px` gap).
 - **Bottom-right (`safe_right + 12 px`, `bottom: 8 px`):** slim profile badge (`Occultist-1234 · Grimoire 1`, `11 px`, non-interactive).
 
@@ -127,13 +127,26 @@ Fits `800×360` in a clean **2-pane landscape** layout (removing the permanent 2
   - Scrollable 2-column module card grid (`height: 46 px` per card: name + `pts` pill + kind accent bar).
   - **Tap-to-inspect bar** pinned at the bottom of the right pane (`height: 44 px`): tapping a card displays its 1-line description/stats + `+ Add` button (`44 px`), replacing desktop hover tooltips cleanly.
 
-### 2.6 Play-First Editor Gate (`screen.world_canvas` & `screen.pixel_wardrobe`)
-When `LayoutMode::CompactTouch` is active and the user enters `screen.world_canvas` or `screen.pixel_wardrobe`:
+### 2.6 Landscape editors
+
+**Pixel Wardrobe.** Tap the assembled portrait to turn. Back leaves an unchanged
+preview without saving or equipping artwork. Edit outfit opens a three-column
+workspace with the portrait and layers on the left, a whole-pixel grid in the
+middle, and Colours, Custom and Outfits tabs on the right. The same colour,
+undo, import, save and core-coverage rules apply to both layouts. The tabs
+stay in place when switching between palette and custom inks. The top row
+contains Cancel, Undo, Redo, Eraser, Party, Import, Export and Save.
+A changed draft requires explicit discard. An invalid save leaves the draft
+open with its correction dots. A valid save makes the appearance available
+in rooms and replays, as stated on both preview and edit screens.
+
+**World Canvas.** On entry to `screen.world_canvas`, the map editor stays behind
+the desktop notice in `CompactTouch`.
 - Render a centered occult-noir gate card (`panel.mobile.editor_gate`, `#0D0E14` fill, `2 px #C9A45C` border, `width: 380 px`) over the `#12151F` slate backdrop instead of the cramped desktop pixel-editor grid:
-  - Heading: **`World Canvas`** or **`Pixel Wardrobe`** (`24 px` Jacquard 12)
+  - Heading: **`World Canvas`** (`24 px` Jacquard 12)
   - Body: **`Editors work best on desktop or tablet.`** (`14 px` `#E6E2D8`)
-  - Subcopy: **`Your saved custom maps and wizard looks stay selectable in Lobby and Title.`** (`12 px` `#9CA3B8`)
-  - Primary CTA (`height: 48 px`, `min_width: 140 px`, brass border): **`Back`** — bound directly to existing `btn.canvas.exit` / `btn.wardrobe.save_back` so existing UI model navigation and back-stack contracts stay identical.
+  - Subcopy: **`Your saved custom maps and Artificer looks stay selectable in Lobby and Title.`** (`12 px` `#9CA3B8`)
+  - Primary CTA (`height: 48 px`, `min_width: 140 px`, brass border): **`Back`** on `btn.canvas.exit`.
 
 ---
 
@@ -229,7 +242,7 @@ Because `crates/client/src/ui_view/input.rs` reads Bevy `KeyboardInput` on `<can
 ### 5.1 Playwright / CDP Mobile Suite (`scripts/ui-walk.mjs --mobile`)
 Add `--mobile` flag to `scripts/ui-walk.mjs` (loads `?mobile=1`, supports CDP `Input.dispatchTouchEvent`, runs at **both `844×390` and `800×360`**):
 1. **Portrait Gate (`390×844`):** `#brimstroke-portrait-gate` is visible and covers the viewport; resizing to `844×390` hides it immediately with zero console errors.
-2. **Layout (`UI-8`) & Touch-Target Audit (`≥ 44×44 CSS px`):** Across Title, Lobby (collapsed & expanded `Match Rules`), Join Room / P2P modals, Match HUD (active turn, slingshot pull, retreat, enemy turn), Spellforge, Settings, Post-Match, and Editor Gate (`World Canvas` & `Pixel Wardrobe`) at both `844×390` and `800×360` (plus simulated `44 px` horizontal safe-area insets):
+2. **Layout (`UI-8`) & Touch-Target Audit (`≥ 44×44 CSS px`):** Across Title, Lobby (collapsed & expanded `Match Rules`), Join Room / P2P modals, Match HUD (active turn, slingshot pull, retreat, enemy turn), Spellforge, Settings, Post-Match, and World Canvas notice, Wardrobe preview and all three Wardrobe tabs at both `844×390` and `800×360` (plus simulated `44 px` horizontal safe-area insets):
    - **0** off-screen / clipped nodes, **0** overlapping actionable nodes, **0** console errors (`UI-10`).
    - **100%** of visible actionable controls satisfy `bounds.w >= 44 && bounds.h >= 44` CSS px (combat touch pads `>= 48`).
 3. **Playable Touch Match E2E (`tests/ui/mobile/`):**
@@ -303,7 +316,9 @@ pub struct Setup { /* … */ #[serde(default)] pub layout: LayoutMode, #[serde(d
 | `hold.hud.touch.left`, `hold.hud.touch.right`, `hold.hud.touch.hover` | `Hold` | `CompactTouch` |
 | `btn.hud.touch.pass`, `btn.hud.touch.cancel_cast` | `Button` | `CompactTouch` |
 | `panel.mobile.editor_gate` | panel | `CompactTouch` |
-| ids inside World Canvas and Pixel Wardrobe | as today | `Desktop` |
+| Controls inside World Canvas | as today | `Desktop` |
+| Wardrobe painting, layers, presets, colour, history, `btn.wardrobe.cancel` and file controls | as today | `Both` |
+| `btn.wardrobe.edit`, `tab.wardrobe.palette`, `tab.wardrobe.inks`, `tab.wardrobe.outfits` | Buttons and tabs | `CompactTouch` |
 | everything else, including Spellforge | as today | `Both` |
 
 - **Holds.** `Hold{down: true}` marks the node `selected` and sets its bit in `held()`; the client

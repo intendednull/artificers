@@ -143,6 +143,11 @@ pub const BTN_CANVAS_IMPORT: FixedId = FixedId("btn.canvas.import");
 pub const ERR_CANVAS_IMPORT_FAILED: FixedId = FixedId("err.canvas.import_failed");
 pub const BTN_CANVAS_EXIT: FixedId = FixedId("btn.canvas.exit");
 pub const CANVAS_CANVAS_LEVEL: FixedId = FixedId("canvas.canvas.level");
+pub const BTN_WARDROBE_EDIT: FixedId = FixedId("btn.wardrobe.edit");
+pub const BTN_WARDROBE_CANCEL: FixedId = FixedId("btn.wardrobe.cancel");
+pub const TAB_WARDROBE_PALETTE: FixedId = FixedId("tab.wardrobe.palette");
+pub const TAB_WARDROBE_INKS: FixedId = FixedId("tab.wardrobe.inks");
+pub const TAB_WARDROBE_OUTFITS: FixedId = FixedId("tab.wardrobe.outfits");
 pub const CANVAS_WARDROBE_GRID: FixedId = FixedId("canvas.wardrobe.grid");
 pub const CANVAS_WARDROBE_PREVIEW: FixedId = FixedId("canvas.wardrobe.preview");
 pub const READOUT_WARDROBE_INKS: FixedId = FixedId("readout.wardrobe.inks");
@@ -683,6 +688,11 @@ pub const FIXED: &[FixedId] = &[
     ERR_CANVAS_IMPORT_FAILED,
     BTN_CANVAS_EXIT,
     CANVAS_CANVAS_LEVEL,
+    BTN_WARDROBE_EDIT,
+    BTN_WARDROBE_CANCEL,
+    TAB_WARDROBE_PALETTE,
+    TAB_WARDROBE_INKS,
+    TAB_WARDROBE_OUTFITS,
     CANVAS_WARDROBE_GRID,
     CANVAS_WARDROBE_PREVIEW,
     READOUT_WARDROBE_INKS,
@@ -900,8 +910,7 @@ pub const FAMILIES: &[FamilyId] = &[
 
 /// Layout scope of a registered QA id (mobile spec §7.1):
 /// - `CompactTouch`: touch HUD holds/buttons, the Play-First editor gate panel, and touch controls toggle.
-/// - `Desktop`: interior controls of World Canvas and Pixel Wardrobe (both screens and their
-///   exit/back buttons remain `Both` because the editor gate uses them), keyboard/mouse
+/// - `Desktop`: interior controls of World Canvas (the map preview and exit are shared), keyboard/mouse
 ///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable),
 ///   and the 16×16 Anvil pixel painter (`btn.craft.paint_item`, `modal.anvil`, `*.anvil.*`).
 /// - `Both`: everything else, including Spellcraft and `tab.settings.controls`.
@@ -914,14 +923,15 @@ pub fn scope(id: &str) -> crate::Scope {
             | "btn.hud.touch.pass"
             | "btn.hud.touch.cancel_cast"
             | "panel.mobile.editor_gate"
+            | "btn.wardrobe.edit"
+            | "tab.wardrobe.palette"
+            | "tab.wardrobe.inks"
+            | "tab.wardrobe.outfits"
             | "btn.settings.touch_controls"
     ) {
         return crate::Scope::CompactTouch;
     }
     if (id.contains(".canvas.") && id != "btn.canvas.exit")
-        || (id.contains(".wardrobe.")
-            && id != "btn.wardrobe.save_back"
-            && id != "canvas.wardrobe.preview")
         || id.starts_with("btn.controls.")
         || id == "err.controls.conflict"
         || id == "btn.craft.paint_item"
