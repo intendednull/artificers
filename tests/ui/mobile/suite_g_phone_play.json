@@ -149,7 +149,7 @@
     {"expect": {"node": "badge.hud.camera_director"}},
     {"wait": {"until": {"node": "hud.phase", "value": "turn_resolve"}, "timeout_ms": 8000}},
 
-    {"note": "Enemy turn disables touch pads; our next turn casts spell 0 and tests cooldown warn."},
+    {"note": "Enemy turn disables touch pads; our next turn casts spell 0 and next turn auto-selects ready spell 1."},
     {"wait": {"until": {"node": "hud.banner.turn", "value_contains": "Easy Bot"}}},
     {"expect": {"enabled": false, "nodes": ["hold.hud.touch.left", "btn.hud.touch.pass"]}},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Your Turn"}, "timeout_ms": 15000}},
@@ -159,8 +159,8 @@
     {"wait": {"until": {"node": "hud.banner.turn", "value_contains": "Easy Bot"}, "timeout_ms": 15000}},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Your Turn"}, "timeout_ms": 15000}},
     {"wait": {"until": {"node": "hud.phase", "value": "action"}}},
-    {"do": "canvas", "id": "canvas.hud.world", "op": "click_at", "x": 380, "y": 180},
-    {"expect": {"node": "badge.hud.cast_warn", "error_text_contains": "cooldown"}},
+    {"expect": {"node": "btn.hud.spell.0", "enabled": false, "selected": false, "value_contains": "CD: 1"}},
+    {"expect": {"node": "btn.hud.spell.1", "enabled": true, "selected": true}},
 
     {"note": "Pause releases holds, opens cheatsheet/settings, forfeits cleanly to Post-Match & Rematch."},
     {"do": "hold", "id": "hold.hud.touch.left", "down": true},
@@ -497,8 +497,7 @@
     {"expect": {"screen": "screen.match_hud"}},
     {"do": "click", "id": "btn.hud.pause"},
     {"do": "click", "id": "btn.pause.forfeit"},
-    {"do": "click", "id": "btn.forfeit.confirm"},
-    {"expect": {"screen": "screen.title", "no_leaks": true}},
+    {"expect": {"screen": "screen.title", "modals": [], "no_leaks": true}},
 
     {"note": "7. Global Persistent Party in CompactTouch (Create, Copy Invite, Join, Kick, Promote, 3-2-1 Follow Banner)."},
     {"expect": {"node": "btn.party.open", "enabled": true}},

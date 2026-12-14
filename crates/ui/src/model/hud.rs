@@ -30,6 +30,8 @@ pub struct HudState {
     warn: Option<String>,
     /// Remaining ms on the 2-tap `Pass?` confirmation window (`CompactTouch`).
     pass_confirm_ms: u32,
+    /// True while the previous `HudFacts` update was already in our own `Action` phase.
+    prev_my_action: bool,
 }
 
 impl HudState {
@@ -399,8 +401,51 @@ impl UiModel {
     }
 
     pub(super) fn hud_facts_updated(&mut self) {
-        if !(self.my_turn() && self.hud.facts.phase == Some(TurnPhase::Action)) {
+        let my_action = self.my_turn() && self.hud.facts.phase == Some(TurnPhase::Action);
+        if !my_action {
             self.hud.pass_confirm_ms = 0;
+        } else if !self.hud.prev_my_action && !self.hud.no_cooldowns {
+            // MF-P2-1: when a turn starts with the previously selected spell on cooldown,
+            // auto-select the first ready slot (`0..7`) so the player never wastes an aim.
+            let w = self.hud.selected_spell.min((sim::SLOTS - 1) as u8);
+            if self.hud.facts.spell_cooldowns[usize::from(w)] > 0
+                && let Some(ready) = (0..sim::SLOTS as u8)
+                    .find(|&i| self.hud.facts.spell_cooldowns[usize::from(i)] == 0)
+            {
+                self.hud.selected_spell = ready;
+                self.hud.warn = None;
+            }
+        }
+        self.hud.prev_my_action = my_action;
+    }
+
+    fn warn_spell_cooldown(&mut self, w: u8, cd: u8) {
+        let name = if usize::from(w) >= sim::STANDARD_SLOTS {
+            format!("Ultimate {}", usize::from(w) - sim::STANDARD_SLOTS + 1)
+        } else {
+            format!("Spell {}", w + 1)
+        };
+        self.hud.warn = Some(format!(
+            "{name} is on cooldown for {cd} turn{}",
+            if cd == 1 { "" } else { "s" }
+        ));
+        self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
+    }
+
+    pub(super) fn disabled_hud_key_feedback(&mut self, id: &QaId) {
+        if !self.can_act() || self.hud.no_cooldowns {
+            return;
+        }
+        if let Some(w) = id
+            .as_str()
+            .strip_prefix("btn.hud.spell.")
+            .and_then(|i| i.parse::<u8>().ok())
+            && usize::from(w) < sim::SLOTS
+        {
+            let cd = self.hud.facts.spell_cooldowns[usize::from(w)];
+            if cd > 0 {
+                self.warn_spell_cooldown(w, cd);
+            }
         }
     }
 
@@ -499,7 +544,12 @@ impl UiModel {
             "btn.pause.resume" => self.close(Modal::Pause),
             "btn.pause.controls" => self.hud.cheatsheet = !self.hud.cheatsheet,
             "btn.pause.settings" => self.open(Modal::Settings),
-            "btn.pause.forfeit" => self.open(Modal::ConfirmForfeit),
+            "btn.pause.forfeit" => {
+                if self.hud.sandbox {
+                    return self.go_title();
+                }
+                self.open(Modal::ConfirmForfeit);
+            }
             "btn.forfeit.cancel" => self.close(Modal::ConfirmForfeit),
             "btn.forfeit.confirm" => {
                 if self.hud.sandbox {
@@ -597,16 +647,7 @@ impl UiModel {
                     self.hud.facts.spell_cooldowns[usize::from(w)]
                 };
                 if cd > 0 {
-                    let name = if usize::from(w) >= sim::STANDARD_SLOTS {
-                        format!("Ultimate {}", usize::from(w) - sim::STANDARD_SLOTS + 1)
-                    } else {
-                        format!("Spell {}", w + 1)
-                    };
-                    self.hud.warn = Some(format!(
-                        "{name} is on cooldown for {cd} turn{}",
-                        if cd == 1 { "" } else { "s" }
-                    ));
-                    self.reject_derived(ids::BADGE_HUD_CAST_WARN.id());
+                    self.warn_spell_cooldown(w, cd);
                     return Vec::new();
                 }
                 self.hud.warn = None;
@@ -1444,6 +1485,70 @@ mod tests {
         assert!(!s.nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
         m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+    }
+
+    #[test]
+    fn turn_start_auto_selects_first_ready_spell_when_selected_on_cooldown() {
+        let mut m = local_action_model();
+        // Player selects Slot 2 (index 2) and casts; next turn starts with Slot 2 on cooldown.
+        m.update(UiAction::Click(ids::BTN_HUD_SPELL.at(2).unwrap()));
+        assert_eq!(m.hud.selected_spell, 2);
+
+        let mut facts = m.hud_facts().clone();
+        facts.phase = Some(TurnPhase::Retreat);
+        facts.spell_cooldowns[2] = 2;
+        m.update(UiAction::HudFacts(Box::new(facts.clone())));
+
+        // Next turn enters Action with slots 0 and 2 on cooldown -> auto-selects slot 1.
+        facts.phase = Some(TurnPhase::Action);
+        facts.spell_cooldowns[0] = 1;
+        facts.spell_cooldowns[2] = 1;
+        m.update(UiAction::HudFacts(Box::new(facts)));
+        assert_eq!(m.hud.selected_spell, 1);
+        let snap = m.view();
+        assert!(snap.nodes[&ids::BTN_HUD_SPELL.at(1).unwrap()].selected);
+        assert!(snap.nodes[&ids::BTN_HUD_SPELL.at(1).unwrap()].enabled);
+        assert!(!snap.nodes[&ids::BTN_HUD_SPELL.at(2).unwrap()].selected);
+    }
+
+    #[test]
+    fn exit_trial_lab_returns_directly_without_forfeit_modal() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
+        assert_eq!(m.view().active_screen, ids::SCREEN_MATCH_HUD.id());
+
+        m.update(UiAction::Click(ids::BTN_HUD_PAUSE.id()));
+        assert_eq!(m.view().open_modals, vec![ids::MODAL_PAUSE.id()]);
+
+        // Clicking "Exit Trial Lab" exits straight to Title without ConfirmForfeit.
+        let eff = m.update(UiAction::Click(ids::BTN_PAUSE_FORFEIT.id()));
+        assert!(eff.contains(&crate::UiEffect::LeaveRoom));
+        let snap = m.view();
+        assert_eq!(snap.active_screen, ids::SCREEN_TITLE.id());
+        assert!(snap.open_modals.is_empty());
+    }
+
+    #[test]
+    fn compact_touch_paste_failure_omits_ctrl_v() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
+        m.update(UiAction::Click(ids::BTN_JOIN_PASTE_CODE.id()));
+        m.update(UiAction::ClipboardFailed);
+        let err = m.view().nodes[&ids::ERR_JOIN_INVALID_FORMAT.id()]
+            .error_text
+            .clone()
+            .expect("paste failure error");
+        assert!(
+            !err.contains("Ctrl+V"),
+            "CompactTouch paste hint must not mention Ctrl+V: {err}"
+        );
+        assert!(
+            err.contains("tap Paste or long-press to paste"),
+            "expected mobile paste hint, got: {err}"
+        );
     }
 
     #[test]

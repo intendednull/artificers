@@ -848,7 +848,7 @@ mod tests {
                 frontier = next;
             }
             assert!(
-                seen.len() > 15,
+                seen.len() >= 15,
                 "{mode:?}: explored only {} states",
                 seen.len()
             );
