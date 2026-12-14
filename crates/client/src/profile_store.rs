@@ -268,17 +268,17 @@ fn strict(bytes: &[u8], at: u64) -> Result<(Profile, BTreeSet<Id>), Unreadable> 
         file::ProfileError::NewerFormat(_) => Unreadable::DifferentBuild,
         _ => Unreadable::Damaged,
     })?;
-    // Compare the container stamp before judging individual entries. The
-    // same-build case may be repaired locally. A different writer's data
-    // must survive even if the older decoder would discard some entries.
-    if doc.stamp != ContentStamp::current(&tables()) {
-        return Err(Unreadable::DifferentBuild);
-    }
+    // A clean, validated record is safe to use after an update. The
+    // stamp only decides whether to allow recovery from a lossy read.
     if !report.skipped.is_empty()
         || !report.cleared_provenance.is_empty()
         || !report.cleared_looks.is_empty()
     {
-        return Err(Unreadable::Damaged);
+        return Err(if doc.stamp == ContentStamp::current(&tables()) {
+            Unreadable::Damaged
+        } else {
+            Unreadable::DifferentBuild
+        });
     }
     Ok((doc, report.needs_attention.into_iter().collect()))
 }
@@ -1153,9 +1153,58 @@ mod tests {
     }
 
     #[test]
-    fn clean_other_writer_is_protected_for_either_stamp_component() {
-        check_recovery_policy(mixed_stamp(true, false, false), false);
-        check_recovery_policy(mixed_stamp(false, true, false), false);
+    fn clean_other_build_is_writable_and_keeps_every_item_after_an_edit() {
+        for (sim_change, content_change) in [(true, false), (false, true), (true, true)] {
+            let bytes = mixed_stamp(sim_change, content_change, false);
+            let (mut w, mut mem) = load(&bytes);
+            assert!(w.writable && !w.recoverable);
+            assert!(matches!(
+                w.status(),
+                Event::Status {
+                    recoverable: false,
+                    allow_fresh: false,
+                    ..
+                }
+            ));
+            assert_eq!(mem.load("book.0"), Some(book("Phoenix")));
+            assert!(w.handle(Op::Recover).is_err());
+            let original = w.doc.items.clone();
+            assert_ne!(w.doc.stamp, ContentStamp::current(&tables()));
+            save(&mut w, &mut mem, keys::DISPLAY_NAME, b"Indigo");
+            let (reopened, stored) = load(&backup(&w));
+            assert_eq!(reopened.doc.items, original);
+            assert_eq!(reopened.doc.stamp, ContentStamp::current(&tables()));
+            assert_eq!(reopened.doc.display_name(), Some("Indigo"));
+            assert_eq!(stored.load("book.0"), Some(book("Phoenix")));
+        }
+    }
+
+    #[test]
+    fn clean_older_build_merges_through_file_and_second_tab_paths() {
+        let (mut old, mut src) = load(&[]);
+        save(&mut old, &mut src, "book.0", &book("Ocean"));
+        save(&mut old, &mut src, "book.1", &book("Aurora"));
+        old.doc.stamp.sim_version -= 1;
+        old.doc.stamp.content_hash ^= 1;
+        for item in &mut old.doc.items {
+            item.stamp = old.doc.stamp;
+        }
+        let prior = backup(&old);
+        for file_import in [true, false] {
+            let (mut current, mut mem) = load(&[]);
+            save(&mut current, &mut mem, "book.2", &book("Cinder"));
+            if file_import {
+                current.preview(&prior, now()).unwrap();
+                current.apply(false, now()).unwrap();
+            } else {
+                current.reconcile(&[], &prior, now()).unwrap();
+            }
+            let (reopened, stored) = load(&backup(&current));
+            assert_eq!(reopened.doc.stamp, ContentStamp::current(&tables()));
+            for (i, name) in ["Ocean", "Aurora", "Cinder"].iter().enumerate() {
+                assert_eq!(stored.load(&format!("book.{i}")), Some(book(name)));
+            }
+        }
     }
 
     #[test]
