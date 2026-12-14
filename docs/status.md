@@ -369,6 +369,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Tombstone prop is hostile input when implemented** (Fable, astra-atelier review, 2026-12-14): the canonical
+  MSB-first tombstone mask now travels in `MatchStart` -> `SeatInit` from the saved skin, but no sim code reads it
+  yet. When the tombstone prop lands, the mask becomes gameplay shape: the room does not check that a mask matches
+  the skin blob, so the sim must treat it as hostile input and needs a rule for empty or near-empty masks. That
+  work needs a `SIM_VERSION` bump anyway.
 - **Skins follow-ups (Fable review of astra-skins, 2026-12-14; no BLOCK; F1-F3 addressed by astra-wardrobe-notice
   bf0e1d7, F4-F5 open):** F1 a hostile peer can still put up to
   32 chars of epitaph text in its own skin blob (kept in memory and in replay files; nothing displays it): clear the
