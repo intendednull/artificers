@@ -1,8 +1,12 @@
 # Fix-A11yFocus Handoff — Visuals/A11y Runtime Wiring, Keyboard Focus Nav, Keybind Swap & Slider Polish
 
-**Branch:** `fix-a11y-focus` (branched off `739bfeb`)  
+**Branch:** `fix-a11y-focus` (merged `main` `2c21b15` and `int-b3p` `e1cbeb4`)  
 **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from flake)  
-**Scope:** Surgical fixes for `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-2`, and `P2-3` from the keyboard/audio QA burn. Zero edits to `lobby.rs`, `canvas.rs`, `wardrobe.rs`, `forge.rs`, `hud.rs`, `crates/sim`, `crates/audio`, or `Cargo.*`.
+**Scope:** Surgical fixes for `P1-1`, `P1-2`, `P1-3`, `P2-1`, `P2-2`, and `P2-3` from the keyboard/audio QA burn. Zero edits to `lobby.rs`, `canvas.rs`, `wardrobe.rs`, `forge.rs`, `hud.rs`, `crates/sim`, `crates/proto`, `crates/net`, `crates/relay`, `crates/audio`, `Cargo.*`, or `flake.*`.
+- **Post-merge conflict integration (`main` `2c21b15` + `int-b3p` `e1cbeb4`):**
+  - `crates/client/src/ui_view/input.rs`: unified slider scrubbing (`slider_option_at_x` + `Press.slider`) across desktop mouse and touch, preserving `Fix-MobileTouch` vertical touch scroll, `Fix-TooltipLP` long-press click suppression, `Fix-CanvasPhysics` live drag-paint (`push_canvas_px` / `StrokeMove`), and `Fix-A11yFocus` keyboard focus nav (`Tab`/`Shift+Tab`, arrows, `Enter`/`Space`) plus dropdown scroll reset.
+  - `crates/client/src/ui_view/view.rs`: preserved all unit tests from both `main` (`share_code_preview_bounds_long_map_codes`, `unlimited_and_post_match_timer_never_crimson`, `sudden_death_display_marks_unimplemented_coming_soon`) and `Fix-A11yFocus` (`slider_zero_lights_zero_segments`, `controls_swap_notice_uses_gold_info_not_error`).
+  - `crates/client/src/juice.rs` & `crates/client/src/sprites.rs`: preserved `int-b3p`'s batched `Mesh2d` (`quad_batch.rs`) / `FxLoad` perf path and sprite change-detection guards while keeping `Fix-A11yFocus`'s reduced-flash `CoreFlash` alpha/whiteness cap (`0.30` alpha + `0.55` hot-to-cool mix), screen shake `0%`, `2 px` outline width, and color-blind palette/pip sync.
 
 ---
 
@@ -64,31 +68,31 @@
   - `ui_view::view::tests::slider_zero_lights_zero_segments`
   - `ui_view::view::tests::controls_swap_notice_uses_gold_info_not_error`
 
-### Full CI & Browser Gate Results (Run on Fly Sprite, `rustc 1.97.1`)
-- **`scripts/ci.sh` (`CI_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0`):** `=== ci: all green`
-  - `cargo fmt --all --check`: passed
-  - `scripts/check-deps.sh`: `ok (10 crates)`
-  - `scripts/check-wasm-bindgen.sh`: `ok`
+### Post-Merge Full CI & Browser Gate Results (`main 2c21b15` + `int-b3p e1cbeb4`, Run on Fly Sprite)
+- **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)` (from flake)
+- **`scripts/ci.sh` (`CI_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `RUNEBREAK_NO_AUDIO=1`):** `=== ci: all green` (exit 0)
+  - `cargo fmt --all --check`, `scripts/check-deps.sh`, `scripts/check-wasm-bindgen.sh`: ok
   - `cargo clippy --workspace --all-targets -- -D warnings`, `--all-features`, and `-p net --target wasm32-unknown-unknown`: 0 warnings
-  - Headless nextest: `512/512 passed`, doctests passed
-  - `net --features wss`: `40/40 passed, 1 skipped`
+  - Headless nextest: `679/679 passed` (`7 skipped`), doctests passed
+  - `net --features wss`: `46/46 passed` (`1 skipped`)
   - `harness::join_e2e`: `3/3 passed`
-  - Native `client` nextest: `99/99 passed, 0 skipped`
+  - Native `client` nextest: `146/146 passed` (`0 skipped`)
   - `trunk build`: succeeded (`dist/client-*_bg.wasm`)
   - `scripts/p2p-proof.sh`: `p2p-proof: all green`
-  - INV-2 cross-target determinism (native vs `wasm32-wasip1` under `wasmtime`): seeds `1`, `7`, `42` and all 3 corpus replays identical
-- **Desktop Browser Walk (`node scripts/ui-walk.mjs`, `1280x720`):**
-  - All 7 suites (`A`–`F` + `F (real)`) + `Music-1 / Audio-Polish` + `Keys-1` passed
-  - UI-2 coverage: `393/393` visible (100%), `288/288` activated (100%)
-  - UI-8 layout findings: `0`; UI-10 console errors: `0`
-- **Mobile Browser Walk (`node scripts/ui-walk.mjs --mobile --size 844x390 tests/ui/mobile/suite_g_phone_play.json`):**
-  - `Suite G` (455 steps) + `Music-1` + Mobile DOM & Multi-Touch checks passed
-  - UI-2 coverage: `272/272` visible (100%), `174/174` activated (100%)
-  - UI-8 layout findings: `0`; UI-10 console errors: `0`
-- **Visual & Live CDP Verification (7 screenshots captured & visually inspected):**
+  - INV-2 cross-target determinism (native vs `wasm32-wasip1` under `wasmtime`): seeds `1`, `7`, `42` and all 3 corpus replays identical (`0e6f19dc32a622c0`, `8441c391f1436ede`, `203681abbff04b59`, `524b8f697ea4cfb1`, `111dd3a5a3197fb9`, `940b221eda7ebd4f`)
+- **Desktop Browser Walk (`node scripts/ui-walk.mjs`, `1280x720`):** exit 0
+  - All 10 suites (`A`, `B`, `C`, `D`, `E`, `F`, `H`, `K`, `D (real)`, `F (real)`) + `Music-1 / Audio-Polish` + `Keys-1` + `MM-2` + `Desktop MouseWheel ScrollView` + `P0B Trial Lab` + `Live Continuous Drag-Paint Before Release` passed
+  - UI-2 coverage: `523/523` visible (100%), `355/387` activated (91%), `44` exempt
+  - UI-8 layout findings at `1280x720`: `0`; UI-10 console errors: `0`
+- **Mobile Browser Walk (`node scripts/ui-walk.mjs --mobile --size 844x390`):** exit 0
+  - `Suite G` (517 steps) + `Music-1 / Audio-Polish` + `Mobile DOM & Multi-Touch Real Checks` passed
+  - UI-2 coverage: `299/299` visible (100%), `190/190` activated (100%), `34` exempt
+  - UI-8 layout findings at `844x390`: `0`; UI-10 console errors: `0`
+- **Local Hygiene Gate (`scripts/license-audit.sh --check`):** `ALL CHECKS PASSED` (0 local paths, 0 unexpected PNGs, 0 private IPs, 0 drift)
+- **Visual & Live CDP Verification (7 screenshots captured & visually inspected on initial branch):**
   - Title & Settings `Tab` / `Shift+Tab` + `Enter` focus traversal: crisp cyan/gold focus ring confirmed on Title (`Sound: On`) and Settings (`Master` slider).
   - Slider `ArrowLeft` stepping (`80 -> 60`), mouse-drag scrubbing (`Ambience -> 0`, `Music -> 100`), and `0`-value visual: confirmed strictly 0 lit gold segments on `Ambience = 0`.
   - Two-way keybind swap (`Swift Utility = E`, `Ultimate 1 Alt = Q`): confirmed neutral gold/amber notice (`Swapped E (Swift Utility) with Q (Ultimate 1)`) with zero missing glyphs.
   - All 8 Visuals & Accessibility controls (`Glow Off`, `Mist Off`, `Shake 0%`, `Grain Off`, `Smooth Fit`, `Deuteranopia`, `Outline 2 px`, `Reduced Flash On`): confirmed live visual delta on Title canvas and identical state after full `Page.reload` via `runebreak.visuals.v1`.
   - Note: after visual inspection caught a missing Unicode arrow glyph in `PixelifySans`, the swap notice separator was updated to `" with "` and re-verified with full incremental `scripts/ci.sh`, Desktop `Suite A`, and fresh screenshot capture.
-- **Fly Sprite Teardown:** Compute Sprite torn down via `fly-dispatch compute down` and verified `hosts_up: 0` via `fly-dispatch compute ls`.
+- **Fly Sprite Teardown:** Compute Sprite (`a11y-focus-gate`) torn down via `fly-dispatch compute down` and verified `hosts_up: 0` via `fly-dispatch compute ls`.
