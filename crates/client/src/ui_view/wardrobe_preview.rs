@@ -117,6 +117,30 @@ fn match_ppc(viewport: Vec2) -> f32 {
     fit.round().max(1.0)
 }
 
+/// The UI root's `UiScale` for this viewport (mirrors `ui_view::scale_to_window`): node px are
+/// design px, CSS px = design px × scale.
+pub(super) fn ui_scale(viewport: Vec2, layout: LayoutMode) -> f32 {
+    match layout {
+        LayoutMode::CompactTouch => 1.0,
+        LayoutMode::Desktop => {
+            let raw = (viewport / super::DESIGN).min_element().max(0.5);
+            (raw * 4.0).floor() / 4.0
+        }
+    }
+}
+
+/// Fits the Wardrobe layer grid (`w×h` cells) inside its column in design px, so tall layers
+/// (the 12×14 tombstone) never spill onto the tabs or the preview beside it.
+pub(super) fn fit_grid(img: &mut Node, ctx: &BuildCtx, w: f32, h: f32) {
+    let s = ui_scale(ctx.viewport, ctx.layout);
+    let (vw, vh) = (ctx.viewport.x / s, ctx.viewport.y / s);
+    // Region `grid` is 26 % × 72 % of the screen; leave room for the border and caption.
+    let (aw, ah) = (vw * 0.26 - 8.0, vh * 0.72 - 40.0);
+    let k = (aw / w).min(ah / h).max(1.0);
+    img.width = Val::Px((w * k).floor());
+    img.height = Val::Px((h * k).floor());
+}
+
 /// The preview widget: the big tappable portrait, then the match-scale copy with its caption.
 pub fn spawn<'a>(
     p: &'a mut ChildSpawnerCommands,
@@ -128,14 +152,13 @@ pub fn spawn<'a>(
     let t = ctx.theme;
     let compact = ctx.layout == LayoutMode::CompactTouch;
     let vp = ctx.viewport;
-    // Whole screen pixels per preview pixel, so the art stays crisp.
+    let s = ui_scale(vp, ctx.layout);
+    // Whole CSS pixels per preview pixel, so the art stays crisp; sized in design px (the
+    // desktop column is at least 250 design px wide at any window size).
     let big = if compact {
         4.0
     } else {
-        (vp.x * 0.17 / f32::from(PREVIEW_W))
-            .min(vp.y * 0.44 / f32::from(PREVIEW_H))
-            .floor()
-            .clamp(3.0, 10.0)
+        (7.0 * s).floor().max(1.0) / s
     };
     let (w, h) = (f32::from(PREVIEW_W), f32::from(PREVIEW_H));
     let image = ctx.canvases.handle(id);
@@ -180,7 +203,7 @@ pub fn spawn<'a>(
             }
         }
         // Match scale: the same frame at the arena's pixels-per-cell, beside a caption.
-        let ppc = match_ppc(vp);
+        let ppc = match_ppc(vp) / s;
         c.spawn(Node {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
@@ -363,6 +386,23 @@ mod tests {
         assert_eq!(at(IDLE_S * 3.0 + 0.1), 1);
         assert_eq!(at(IDLE_S * 4.0 + 0.1), 2);
         assert_eq!(at(LOOP_S + 0.1), 0);
+    }
+
+    #[test]
+    fn ui_scale_mirrors_scale_to_window() {
+        assert_eq!(ui_scale(Vec2::new(1280.0, 720.0), LayoutMode::Desktop), 1.0);
+        assert_eq!(
+            ui_scale(Vec2::new(1920.0, 1080.0), LayoutMode::Desktop),
+            1.5
+        );
+        assert_eq!(
+            ui_scale(Vec2::new(1024.0, 768.0), LayoutMode::Desktop),
+            0.75
+        );
+        assert_eq!(
+            ui_scale(Vec2::new(844.0, 390.0), LayoutMode::CompactTouch),
+            1.0
+        );
     }
 
     #[test]

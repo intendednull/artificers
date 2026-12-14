@@ -6512,6 +6512,9 @@ fn canvas<'a>(
     } else {
         img.width = Val::Percent(100.0);
     }
+    if id.as_str() == "canvas.wardrobe.grid" {
+        super::wardrobe_preview::fit_grid(&mut img, ctx, w as f32, h as f32);
+    }
     let mut frame = (
         img,
         BorderColor::all(t.brass),
