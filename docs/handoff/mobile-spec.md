@@ -406,6 +406,15 @@ No phone has run the game yet, so these are guardrails and a way to get numbers,
 5. **Size:** CI fails if the brotli wasm exceeds a budget set just above the current build. Try a
    build without Bevy's `ui_picking` (the view hit-tests its own rects); whether anything needs it
    is unverified. One `twiggy top` in the handoff.
+   **The budget is a ratchet, not a feature gate** (Fable ruling, 2026-12-13). Its job is to make
+   growth visible, so nobody ships an accidental megabyte. The PM may raise it in
+   `scripts/check-wasm-size.sh` when the growth is explained by named features, and records the
+   old size, the new size and the cause in the script comment. A deploy never waits on it for
+   that kind of growth (AGENTS.md rule 11). Limits on raising it: up to 6,000,000 B without asking;
+   above that, a size-reduction unit reports first; 8 MB (tech §2.9) is the hard limit. The 5 MB
+   figure in tech §2.9 stays as the target, and a build over it keeps a size unit on the backlog.
+   Change the committed number rather than setting `WASM_BR_BUDGET_BYTES` for one deploy, so CI
+   and the deploy check agree.
 
 ### 7.7 Where this section overrides §1–§6
 

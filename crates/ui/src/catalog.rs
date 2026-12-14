@@ -98,7 +98,11 @@ impl Catalog {
             m.glyph = glyph;
             m.phase = phase;
             if phase != Phase::Solid {
-                m.tags = sim::tables::MatTags::empty();
+                m.tags = match name {
+                    "Gunpowder" => sim::tables::MatTags::EXPLOSIVE,
+                    "Acid" | "Lava" | "Fire" => sim::tables::MatTags::HAZARD,
+                    _ => sim::tables::MatTags::empty(),
+                };
                 m.hardness = 10;
                 m.density = 100;
             }

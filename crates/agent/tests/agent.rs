@@ -846,7 +846,8 @@ fn observation_v3_schema_and_brief_elision() {
     let std_json: serde_json::Value =
         serde_json::from_str(&observe(&sim, &info, seat, Detail::Standard, &[]).to_json())
             .expect("json");
-    assert_eq!(std_json["v"], 4);
+    assert_eq!(std_json["v"], agent::obs::OBS_VERSION);
+    assert_eq!(std_json["arena"], serde_json::json!([512, 288]));
     assert!(std_json.get("artificers").is_some());
     assert!(std_json.get("spells").is_some());
     assert!(std_json.get("wizards").is_none(), "no legacy wizards key");

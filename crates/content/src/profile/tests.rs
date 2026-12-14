@@ -51,10 +51,10 @@ fn valid_skin_bytes(epitaph: &str) -> Vec<u8> {
 }
 
 fn valid_map(title: &str) -> LevelData {
-    let (w, h) = (64u16, 48u16);
+    let (w, h) = (256u16, 160u16);
     let mut cells = vec![MatId(0); usize::from(w) * usize::from(h)];
-    // Stone (id 2) in rows 32..48 => 16/48 = 33% density (in 12..=72%).
-    for c in &mut cells[32 * usize::from(w)..] {
+    // Stone (id 2) in rows 112..160 => 48/160 = 30% density (in 12..=72%).
+    for c in &mut cells[112 * usize::from(w)..] {
         *c = MatId(2);
     }
     LevelData {
@@ -66,7 +66,7 @@ fn valid_map(title: &str) -> LevelData {
             gravity_pct: 100,
             wind_profile: WindProfile::Calm,
             sudden_death: SuddenDeathDefault::LavaTide,
-            spawns: vec![[16, 31], [48, 31]],
+            spawns: vec![[64, 111], [192, 111]],
         },
         w,
         h,
