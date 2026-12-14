@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Party in Spellcraft** — At 1280 × 720 the active Party pushed Save & Back past the right edge. Keep the player list, code and Copy Invite under the book selector. Click through an example, return and save. Check Cataclysm Charge and Worldforge Monolith together for text crossing into neighbouring slots.
 - **Anvil items** — Painting a spell icon used to end at the Anvil door. Test a seven-icon book through Export, import to another slot, save, full reload, and bot duel. The lead glyph, earned gold and wait must remain visible. Plain codes keep working. Check the original user's unpainted swatches stay out of the painted code.
 - **Editor to arena** — Make a custom book in slot 2, keep the bomb-first crystal pair and launch Save + Duel. The local player should already have the exact book, the bot still has its own, and the start button should wait for Ready. Reopen Spellcraft inside the lobby and check that no nested duel shortcut appears.
 - **A loud miss** — v30 counted 164 blasts after an Ember Dart in The Powder Mill and still showed Cold Feet. Check a damage-free chain of three or more against the final log. A real damage or self-damage highlight still wins.

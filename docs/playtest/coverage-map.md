@@ -11,6 +11,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | :--- | :--- | :--- |
 | Damaged profiles and newer art | Profile tests, A/E/G, Anvil tests and `ui-walk.mjs --profile` | Denied reads never enable recovery. Original bytes must round-trip. R1 covers newer headers, both differing stamp fields and same-build corruption. Recheck a late tab write between recovery taps and the per-slot notice for unsupported artwork. |
 | Practice art | client testbox stage and live image tests | Saved costume changes the image without another cast or hash change. Positive and negative vertical aim point the Focus correctly. Six shape masks stay distinct when colour is removed. |
+| Spellcraft with a Party | H, client layout tests, UI-8 | Keep Save & Back and Save + Duel accessible at 1280 × 720. Copy Invite remains accessible while a draft is open. |
 | Anvil art and codes | K, UI forge tests and client Anvil texture tests | Painted code round trip, unused-ink stripping, invalid art, preset cloning and undo, handle reuse, exact equipped book and spell glyphs. Match sharing remains separate. |
 | Save + Duel | C and G, client local duel tests, UI draft validation | Custom and preset launches, selected recipe in the real match and rematch, no carry into ordinary Quick Duel, invalid drafts, Trial Lab and existing rooms. |
 | Powder Mill chain | client post-match highlight regression | Preserve the largest explosion count from the confirmed log on a damage-free round. Damage and self-harm still take priority. |

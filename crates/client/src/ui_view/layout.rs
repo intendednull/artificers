@@ -209,13 +209,13 @@ const FORGE: ScreenLayout = ScreenLayout {
         p("btn.craft.export", "top"),
         p("btn.craft.import", "top"),
         p("btn.party.open", "top"),
-        p("badge.party.code", "top"),
-        p("btn.party.copy_link", "top"),
-        p("list.party.members", "top"),
         p("btn.craft.duel", "top"),
         p("btn.craft.save_back", "top"),
         p("tab.craft.preset.", "books"),
         p("tab.craft.custom.", "books"),
+        p("badge.party.code", "books"),
+        p("btn.party.copy_link", "books"),
+        p("list.party.members", "books"),
         p("tab.craft.spell.", "spells"),
         p("tab.craft.utility", "spells"),
         p("slot.craft.rune.", "rail"),
@@ -883,6 +883,27 @@ mod tests {
                 unplaced.is_empty(),
                 "{mode:?}: nodes with no region: {unplaced:?}"
             );
+        }
+    }
+
+    #[test]
+    fn spellcraft_party_controls_cannot_push_save_out_of_the_header() {
+        for name in [
+            "badge.party.code",
+            "btn.party.copy_link",
+            "list.party.members",
+        ] {
+            let id = QaId::parse(name).unwrap();
+            assert_eq!(place_screen(&FORGE, &id).region, "books", "{name}");
+        }
+        for name in [
+            "btn.craft.save_back",
+            "btn.craft.combos",
+            "btn.craft.duel",
+            "btn.party.open",
+        ] {
+            let id = QaId::parse(name).unwrap();
+            assert_eq!(place_screen(&FORGE, &id).region, "top", "{name}");
         }
     }
 
