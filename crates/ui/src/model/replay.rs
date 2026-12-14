@@ -295,6 +295,27 @@ impl UiModel {
             ids::READOUT_REPLAY_STATUS,
             UiNode::new(Role::Readout, heading).val(status),
         );
+        if !playable {
+            v.put(
+                ids::BTN_REPLAY_TOGGLE_LOG,
+                UiNode::new(Role::Toggle, "Summary").sel(!self.replay.show_builds),
+            );
+            v.put(
+                ids::BTN_REPLAY_BUILDS,
+                UiNode::new(Role::Toggle, "Builds").sel(self.replay.show_builds),
+            );
+            v.put(
+                ids::BTN_REPLAY_EXIT,
+                UiNode::new(Role::Button, "Exit Replay"),
+            );
+            let panel = if self.replay.show_builds {
+                UiNode::new(Role::Panel, "Spellbooks").val(f.builds.clone())
+            } else {
+                UiNode::new(Role::Panel, "Match summary").val(f.archive_summary.clone())
+            };
+            v.put(ids::PANEL_REPLAY_CAST_LOG, panel);
+            return;
+        }
         v.put(ids::BTN_REPLAY_MOMENT, UiNode::new(Role::Button, "Highlight")
             .on(playable)
             .tip("Replay the next knockout, chain reaction or Ultimate from two seconds earlier (H)."));
@@ -578,6 +599,7 @@ mod tests {
             hash_verified: true,
             hash_mismatch: None,
             incompatible_reason: None,
+            archive_summary: String::new(),
             seeking: None,
             indexed_ticks: 0,
             local_only: false,

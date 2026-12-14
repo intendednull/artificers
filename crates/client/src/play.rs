@@ -403,13 +403,30 @@ pub fn take_max_tick_ns() -> u64 {
 /// without emitting those ticks to the renderer. Keep the display-only tally
 /// beside the world inside the local lockstep driver. It never enters game
 /// inputs, a state hash, network messages or a simulation snapshot.
-#[derive(Clone)]
 struct RoomSim {
     world: Sim,
     score: Scorecard,
     owners: Arc<[Option<usize>]>,
     casts: crate::replay::CastLogRecorder,
     flags: RecordedTickFlags,
+    /// A snapshot can share the current tick and no longer match the GPU.
+    repaint: bool,
+}
+
+impl Clone for RoomSim {
+    fn clone(&self) -> Self {
+        // A clone is the speculative turn base. Only a restored copy reaches
+        // the renderer. Invalidate the renderer's cache on that first frame
+        // even if every dirty bit was drained before the checkpoint.
+        Self {
+            world: self.world.clone(),
+            score: self.score.clone(),
+            owners: self.owners.clone(),
+            casts: self.casts.clone(),
+            flags: self.flags,
+            repaint: true,
+        }
+    }
 }
 
 impl std::ops::Deref for RoomSim {
@@ -450,6 +467,7 @@ impl RoomSim {
             // and local players when producing the final report.
             casts: crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new()),
             flags: RecordedTickFlags::default(),
+            repaint: true,
         }
     }
 
@@ -1749,6 +1767,23 @@ impl Net {
             .as_ref()
             .map(|s| &s.sim)
             .or_else(|| self.session.lockstep().map(|l| &l.sim().world))
+    }
+
+    /// Take the dirty list only when the renderer is ready. Catch-up frames
+    /// leave both the replacement flag and accumulated rectangles intact.
+    pub(crate) fn sync_view(
+        &mut self,
+        view: &mut crate::scene::MatchView,
+        seat: Option<SeatId>,
+    ) -> Option<()> {
+        if let Some(sb) = &mut self.sandbox {
+            view.sync(&mut sb.sim, seat, false);
+        } else {
+            let room = self.session.lockstep_mut()?.sim_mut();
+            let repaint = std::mem::take(&mut room.repaint);
+            view.sync(&mut room.world, seat, repaint);
+        }
+        Some(())
     }
 
     /// Resolved spellbooks of the current match's seats (for spell-tip and projectile colours).
@@ -4052,6 +4087,50 @@ mod tests {
             .expect("Ignis");
         assert_eq!(cat.spell_name(&ignis.spells[0]), Some("Ember Dart"));
         assert_eq!(cat.spell_name(&sim::SpellRef(Vec::new())), None);
+    }
+
+    #[test]
+    fn restored_room_repaints_even_when_ticks_and_dirty_bits_match() {
+        let mut c = Core::new();
+        quick_duel(&mut c, 0);
+        with_net(|n| {
+            let mut view =
+                crate::scene::MatchView::new(n.generation, n.sim().unwrap(), n.books(), None);
+            n.sync_view(&mut view, None).unwrap();
+            view.dirty.clear();
+            n.sync_view(&mut view, None).unwrap();
+            assert!(view.dirty.is_empty());
+            let driver = n.session.lockstep_mut().unwrap();
+            let restored = driver.sim().clone();
+            let tick = restored.tick_count();
+            let m = if restored.cells()[0].mat == sim::MatId::AIR {
+                sim::MatId(1)
+            } else {
+                sim::MatId::AIR
+            };
+            driver.sim_mut().world.paint_cell(0, 0, m);
+            n.sync_view(&mut view, None).unwrap();
+            assert_ne!(view.shadow[0], restored.cells()[0]);
+            view.dirty.clear();
+            let driver = n.session.lockstep_mut().unwrap();
+            *driver.sim_mut() = restored;
+            assert_eq!(driver.sim().tick_count(), tick);
+            n.sync_view(&mut view, None).unwrap();
+            assert!(view.shadow == n.sim().unwrap().cells());
+            assert_eq!(
+                view.dirty,
+                vec![sim::DirtyRect {
+                    x: 0,
+                    y: 0,
+                    w: view.size.0,
+                    h: view.size.1
+                }]
+            );
+            view.dirty.clear();
+            n.sync_view(&mut view, None).unwrap();
+            assert!(view.dirty.is_empty());
+        })
+        .unwrap();
     }
 
     #[test]

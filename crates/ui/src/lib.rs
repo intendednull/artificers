@@ -848,6 +848,8 @@ pub struct ReplayFacts {
     pub hash_verified: bool,
     pub hash_mismatch: Option<String>,
     pub incompatible_reason: Option<String>,
+    #[serde(default)]
+    pub archive_summary: String,
     pub moment_ticks: Vec<u32>,
     /// A nonblocking jump is in progress. The renderer holds its previous frame.
     #[serde(default)]

@@ -8,7 +8,7 @@
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
-//   scripts/ui-walk.mjs --replay [--mobile]              local recording, browser file save, reload, seek and historical playback guard
+//   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
@@ -2191,7 +2191,7 @@ if (opt.replay || files.some(f => basename(f) === 'suite_f_real_match.json' || b
   const started = Date.now();
   const { replayRoundTrip } = await import('./replay-e2e.mjs');
   try {
-    await replayRoundTrip({ send, ui, synced, runStep, checkLayout, sleep, mobile, repo });
+    await replayRoundTrip({ send, ui, synced, runStep, checkLayout, sleep, mobile, repo, fixtureDir: opt["replay-dir"] });
     console.log('pass Real replay download, file round trip, seek and old summary (' + ((Date.now()-started)/1000).toFixed(1) + 's)');
     results.push({ suite: 'replay_e2e', pass: true });
   } catch (e) {

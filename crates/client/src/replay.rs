@@ -9,7 +9,7 @@ use net::replay::{
     CastLogHighlight, IncompatibleReplay, KeyframeBudget, MAX_REPLAY_TICKS, OpenedReplay,
     PlaybackSpeed, ReplayContentValidator, ReplayFile, ReplayFileError, ReplayPlayer,
     ReplaySummary, SeatSummary, compute_sim_id, encode_replay_file, open_replay,
-    validate_replay_file_with_tables,
+    validate_replay_file, validate_replay_spellbooks,
 };
 use proto::{BlobHash, LogEntry, MatchStart, Replay, TurnHash};
 use sim::{
@@ -36,8 +36,8 @@ const MAX_REPLAY_RECORDS: usize = 64;
 // ---------------------------------------------------------------------------------------------
 // Content-layer §5 validator (`docs/handoff/replay1-core.md`)
 
-/// Unified `content` validator for untrusted `.rbreplay` files (level geometry, skin pixels,
-/// and seat spellbooks).
+/// Check terrain and art for both archived and playable files. Only a
+/// playable file can have its spellbooks interpreted against this catalog.
 pub struct ContentReplayValidator<'a>(pub &'a Tables);
 
 impl ReplayContentValidator for ContentReplayValidator<'_> {
@@ -56,12 +56,6 @@ impl ReplayContentValidator for ContentReplayValidator<'_> {
     fn validate_skin_blob(&mut self, _hash: &BlobHash, bytes: &[u8]) -> Result<(), String> {
         let skin = content::Skin::from_canonical(bytes).map_err(|e| format!("{e:?}"))?;
         skin.validate().map_err(|e| format!("{e:?}"))
-    }
-
-    fn validate_seat_spellbook(&mut self, _seat: SeatId, book: &Spellbook) -> Result<(), String> {
-        sim::validate_spellbook(self.0, book)
-            .map(|_| ())
-            .map_err(|e| format!("{e:?}"))
     }
 }
 
@@ -194,8 +188,17 @@ pub fn decode_replay_code(code: &str, tables: &Tables) -> Result<ReplayFile, Str
 
 fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, String> {
     let mut validator = ContentReplayValidator(tables);
-    let mut file = validate_replay_file_with_tables(bytes, tables, &mut validator)
-        .map_err(|e| format!("Invalid replay. {e}"))?;
+    // Check framing, caps, seat structure and embedded blobs before any
+    // playback or display. An old module index is meaningful only to the
+    // recorded build. Preserve it for read-only inspection without resolving
+    // or equipping it. Current files must still pass the full spell validator.
+    let mut file =
+        validate_replay_file(bytes, &mut validator).map_err(|e| format!("Invalid replay. {e}"))?;
+    if net::replay::check_compatibility(&file, tables.content_hash)
+        == net::replay::ReplayCompatibility::Playable
+    {
+        validate_replay_spellbooks(&file, tables).map_err(|e| format!("Invalid replay. {e}"))?;
+    }
     // The turn player doesn't implement dynamic live-roster bundles.
     if file.replay.log.iter().any(|e| {
         matches!(
@@ -761,17 +764,70 @@ impl ActiveReplay {
                 let Some((spell, _)) = book.slot(slot) else {
                     continue;
                 };
-                if archived_content {
+                if archived_content
+                    || spell
+                        .0
+                        .iter()
+                        .any(|r| tables.modules.get(usize::from(r.module)).is_none())
+                {
                     let parts = spell
                         .0
                         .iter()
-                        .map(|r| format!("#{}", r.module))
+                        .map(|r| {
+                            r.material.map_or_else(
+                                || format!("#{}", r.module),
+                                |mat| format!("#{} (material {})", r.module, mat.0),
+                            )
+                        })
                         .collect::<Vec<_>>()
                         .join(" · ");
                     let _ = writeln!(text, "{}  {parts}", slot + 1);
                 } else {
                     let (_, chain) = spell_name_and_chain(tables, book, slot);
                     let _ = writeln!(text, "{}  {chain}", slot + 1);
+                }
+            }
+        }
+        if let ViewerBackend::Incompatible(old) = &self.backend {
+            let report = old.summary();
+            let duration = ui::model::format_tick_mmss(report.total_ticks);
+            let result = match report.outcome {
+                Some(Outcome::Win(team)) => {
+                    let winners = report
+                        .seats
+                        .iter()
+                        .filter(|s| s.team == team)
+                        .map(|s| s.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if winners.is_empty() {
+                        "Match complete".to_owned()
+                    } else {
+                        format!("Winner · {winners}")
+                    }
+                }
+                Some(Outcome::Draw) => "Draw".to_owned(),
+                None => "Partial match".to_owned(),
+            };
+            let summary = &mut facts.archive_summary;
+            let _ = writeln!(summary, "{result} · {duration}");
+            for seat in &report.seats {
+                let _ = writeln!(summary, "{} · {}", seat.name, seat.spellbook_name);
+            }
+            if !report.cast_highlights.is_empty() {
+                summary.push_str("\nRecorded highlights\n");
+                for h in &report.cast_highlights {
+                    let caster = self
+                        .log
+                        .seat_names
+                        .get(usize::from(h.seat.0))
+                        .map_or("Player", String::as_str);
+                    let _ = writeln!(
+                        summary,
+                        "{}  {caster} · {}",
+                        ui::model::format_tick_mmss(h.tick),
+                        h.detail
+                    );
                 }
             }
         }
@@ -821,6 +877,7 @@ impl ActiveReplay {
                     hash_verified: complete && mismatch.is_none() && expected != 0,
                     hash_mismatch: mismatch,
                     incompatible_reason: None,
+                    archive_summary: String::new(),
                     moment_ticks: player.moments().iter().map(|m| m.tick).collect(),
                     cast_log: self.log.visible_window(player.sim().tables(), current_tick),
                 }
@@ -830,6 +887,7 @@ impl ActiveReplay {
                 total_ticks: old.summary().total_ticks,
                 current_round: old.summary().rounds.max(1),
                 paused: true,
+                local_only: true,
                 finished: true,
                 incompatible_reason: Some(format!(
                     "Recorded with SIM {}. Summary only on this build.",
@@ -1283,19 +1341,19 @@ pub fn with_skins<R>(generation: u64, f: impl FnOnce(&[Option<content::Skin>]) -
 
 /// Feeds the active replay viewer's live [`Sim`] and per-tick events to `game.rs::follow_match`.
 pub fn with_active_world<R>(
-    f: impl FnOnce(u64, &Sim, &[Spellbook], Vec<(TickStats, Vec<SimEvent>)>, bool, bool) -> R,
+    f: impl FnOnce(u64, &mut Sim, &[Spellbook], Vec<(TickStats, Vec<SimEvent>)>, bool, bool) -> R,
 ) -> Option<R> {
     REPLAY_STORE.with(|cell| {
         let mut store = cell.borrow_mut();
         let active = store.active.as_mut()?;
         let records = std::mem::take(&mut active.records);
         let generation = active.generation;
-        let ViewerBackend::Playable(player) = &active.backend else {
+        let ViewerBackend::Playable(player) = &mut active.backend else {
             return None;
         };
         Some(f(
             generation,
-            player.sim(),
+            player.sim_mut(),
             &active.books,
             records,
             active.destination.is_some(),
@@ -1311,9 +1369,12 @@ mod tests {
     use sim::{Act, MatchConfig, TeamId, TickInput, TombstoneMask};
 
     fn run_recorded_real_match() -> (Arc<Tables>, ReplayFile, u64, Vec<CastLogEntry>) {
-        let tables = crate::play::real_catalog().tables.clone();
         let levels = content::builtin::levels().expect("builtin levels");
-        let (_, level) = &levels[0];
+        record_on(&levels[0].1)
+    }
+
+    fn record_on(level: &content::LevelData) -> (Arc<Tables>, ReplayFile, u64, Vec<CastLogEntry>) {
+        let tables = crate::play::real_catalog().tables.clone();
         let level_bytes = level.to_blob().expect("level blob");
         let level_hash = BlobHash::of(&level_bytes);
 
@@ -1348,8 +1409,7 @@ mod tests {
             blobs: vec![(level_hash, level_bytes)],
         };
 
-        let mut blobs = content::Blobs::new();
-        blobs.insert(level_hash, builtin_level(level_hash).unwrap().1.to_vec());
+        let blobs: content::Blobs = recorded_start.blobs.iter().cloned().collect();
         let init = content::resolve(&start, &blobs, &tables).expect("resolve");
         let sim = Sim::new(Arc::clone(&tables), &init).expect("sim");
 
@@ -1433,6 +1493,62 @@ mod tests {
             &cast_log,
         );
         (tables, file, final_hash, cast_log)
+    }
+
+    /// Set REPLAY_FIXTURE_DIR to reuse these locally generated files for
+    /// a rendered browser round trip. No authored replay bytes go in the game.
+    #[test]
+    fn replay_custom_sizes_preserve_pixels_and_turn_hashes() {
+        let data = crate::scene::GameData::load().unwrap();
+        let mut level = content::builtin::levels().unwrap()[0].1.clone();
+        for (w, h) in [(256u16, 160u16), (768, 432), (1024, 576)] {
+            level.w = w;
+            level.h = h;
+            level.meta.title = format!("Glassworks {w}x{h}");
+            let floor = h * 3 / 4;
+            level.meta.spawns = vec![[w / 4, floor - 1], [w * 3 / 4, floor - 1]];
+            let stride = usize::from(w);
+            level.cells = vec![sim::MatId::AIR; stride * usize::from(h)];
+            let mut rect = |x0: u16, y0: u16, x1: u16, y1: u16, material: &str| {
+                let mat = data.mat(material);
+                for y in y0..y1 {
+                    let offset = usize::from(y) * stride;
+                    level.cells[offset + usize::from(x0)..offset + usize::from(x1)].fill(mat);
+                }
+            };
+            rect(0, floor, w, h, "Stone");
+            rect(0, h - 4, w, h, "Bedrock");
+            rect(w / 3, floor, w * 2 / 3, h - 4, "Water");
+            let mid = w / 2;
+            rect(mid - 10, h / 3, mid + 10, h - 4, "Crystal");
+            rect(mid - 6, h / 3 + 5, mid + 6, floor, "Gunpowder");
+            rect(mid - 30, h / 3 - 4, mid + 30, h / 3, "Wood");
+            rect(mid - 18, h / 3 - 13, mid + 18, h / 3 - 4, "Sand");
+            assert!(level.validate(&data.tables).ok());
+            let (tables, file, final_hash, _) = record_on(&level);
+            let bytes = encode_replay_file(&file).unwrap();
+            let decoded = decode_replay_bytes(&bytes, &tables).unwrap();
+            assert_eq!(decoded.replay.blobs.len(), 1);
+            let mut viewer =
+                ActiveReplay::open(decoded, tables, 1, KeyframeBudget::Phone, &[]).unwrap();
+            viewer.seek(file.summary.total_ticks);
+            for _ in 0..file.summary.total_ticks + 1 {
+                if viewer.destination.is_none() {
+                    break;
+                }
+                viewer.tick(16, false);
+            }
+            let ViewerBackend::Playable(player) = &mut viewer.backend else {
+                panic!()
+            };
+            assert_eq!(player.sim().size(), (w, h));
+            assert_eq!(player.sim_mut().state_hash(), final_hash);
+            assert_eq!(player.index_all().hash_mismatch, None);
+            if let Some(dir) = std::env::var_os("REPLAY_FIXTURE_DIR") {
+                let path = std::path::Path::new(&dir).join(format!("glassworks-{w}x{h}.rbreplay"));
+                std::fs::write(path, bytes).unwrap();
+            }
+        }
     }
 
     #[test]
@@ -1679,6 +1795,23 @@ mod tests {
         assert_eq!(f.cast_log.len(), 2);
         assert!(!viewer.tick(500, false));
         assert!(!viewer.is_audio_playing());
+        assert!(matches!(viewer.backend, ViewerBackend::Incompatible(_)));
+    }
+
+    #[test]
+    fn replay_unknown_archived_rune_is_read_only_and_an_unknown_current_rune_is_invalid() {
+        let (t, mut file, _, _) = run_recorded_real_match();
+        file.replay.start.seats[0].spellbook.spells[0].0[0].module = u8::MAX;
+        assert!(decode_replay_bytes(&encode_replay_file(&file).unwrap(), &t).is_err());
+        file.sim_version -= 1;
+        file.replay.sim_id = compute_sim_id(file.sim_version, file.content_hash);
+        let archive = decode_replay_bytes(&encode_replay_file(&file).unwrap(), &t).unwrap();
+        let mut viewer =
+            ActiveReplay::open(archive, t.clone(), 42, KeyframeBudget::Phone, &[]).unwrap();
+        let facts = viewer.opening_facts(&t);
+        assert!(facts.incompatible_reason.is_some());
+        assert!(facts.builds.contains("#255"));
+        assert!(facts.local_only && !viewer.tick(300, false));
         assert!(matches!(viewer.backend, ViewerBackend::Incompatible(_)));
     }
 

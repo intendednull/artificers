@@ -228,6 +228,11 @@ fn extract_cells(
         return;
     };
     let cells = source.cells();
+    // A frame prepared for another board must never be packed using stale
+    // dimensions. A replacement texture already includes its initial data.
+    if source.size() != (w, h) || cells.len() != usize::from(w) * usize::from(h) {
+        return;
+    }
     if full {
         let all = DirtyRect { x: 0, y: 0, w, h };
         pack(cells, w, all, &mut upload.packed, &mut upload.rects);

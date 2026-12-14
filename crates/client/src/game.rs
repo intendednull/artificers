@@ -195,7 +195,10 @@ impl Plugin for GamePlugin {
             ))
             .add_systems(Startup, setup_world)
             .add_systems(Update, crate::fonts::prewarm_glyph_atlases)
-            .add_systems(Update, tick_world.in_set(GameSet::Tick))
+            .add_systems(
+                Update,
+                (tick_world, resize_world).chain().in_set(GameSet::Tick),
+            )
             .add_systems(Update, refresh_actors.in_set(GameSet::Actors));
     }
 }
@@ -249,6 +252,41 @@ fn setup_world(
         MeshMaterial2d(material),
         Transform::default(),
     ));
+}
+
+/// A room, local recording or return to the title can change the dimensions
+/// of the cell array. Switch the mesh and GPU handle together. A newly loaded
+/// image contains the whole board, including any changes accumulated during
+/// hitstop. Retire queued rectangles that belonged to the old stride.
+#[allow(clippy::too_many_arguments)]
+fn resize_world(
+    source: Res<WorldSource>,
+    mut feed: ResMut<CellFeed>,
+    mut texture: ResMut<CellTexture>,
+    mut clock: ResMut<SimClock>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<CellMaterial>>,
+    mut board: Query<(&mut Mesh2d, &MeshMaterial2d<CellMaterial>)>,
+) {
+    let (w, h) = source.size();
+    if (feed.w, feed.h) == (w, h) {
+        return;
+    }
+    let image = images.add(crate::world_render::cell_image(w, h, source.cells()));
+    for (mut mesh, material) in &mut board {
+        mesh.0 = meshes.add(Rectangle::new(f32::from(w) + 2., f32::from(h) + 2.));
+        if let Some(mut m) = materials.get_mut(&material.0) {
+            m.cells = image.clone();
+        }
+    }
+    texture.0 = image;
+    feed.w = w;
+    feed.h = h;
+    feed.chunks = usize::from(w.div_ceil(32)) * usize::from(h.div_ceil(32));
+    feed.dirty.clear();
+    feed.hold = false;
+    clock.hold = 0.;
 }
 
 /// Runs the sim at 60 Hz from real time (0 ticks when starved, up to 8 to catch up within a
@@ -337,7 +375,7 @@ fn follow_match(
                 return Vec::new();
             }
             match source {
-                WorldSource::Match(v) if v.generation == generation => v.sync(sim, None),
+                WorldSource::Match(v) if v.generation == generation => v.sync(sim, None, false),
                 _ => {
                     *source = WorldSource::Match(Box::new(crate::scene::MatchView::new(
                         generation,
@@ -370,19 +408,19 @@ fn follow_match(
         let local_team = n.local_team();
         let local_seat = n.local_human_seat();
         let catching_up = n.catching_up();
-        let sim = n.m.as_ref().and(n.sim())?;
+        n.m.as_ref()?;
         match source {
             // While fast-forwarding queued catch-up ticks, skip expensive intermediate world cell
             // diffing & WebGL chunk uploads; the final caught-up frame syncs the whole board once.
             WorldSource::Match(v) if v.generation == generation => {
                 if !catching_up {
-                    v.sync(sim, local_seat);
+                    n.sync_view(v, local_seat)?;
                 }
             }
             _ => {
                 *source = WorldSource::Match(Box::new(crate::scene::MatchView::new(
                     generation,
-                    sim,
+                    n.sim()?,
                     n.books(),
                     local_seat,
                 )));
@@ -555,6 +593,64 @@ fn stand_ins(spawns: &[(u16, u16)]) -> Vec<ArtificerView> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_resize_rebinds_board_and_discards_held_uploads() {
+        let mut app = App::new();
+        app.insert_resource(Config::defaults())
+            .insert_resource(GameData::load().unwrap())
+            .init_resource::<SimClock>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<CellMaterial>>()
+            .add_systems(Startup, setup_world)
+            .add_systems(Update, resize_world);
+        app.update();
+        for (w, h) in [(1024, 576), (256, 160), (768, 432), (512, 288)] {
+            let old = app.world().resource::<CellTexture>().0.clone();
+            let sim = crate::scene::match_upload::level(app.world().resource::<GameData>(), w, h);
+            app.insert_resource(WorldSource::Sim {
+                sim: Box::new(sim),
+                spawns: vec![],
+                books: vec![],
+            });
+            let mut feed = app.world_mut().resource_mut::<CellFeed>();
+            feed.dirty.push(sim::DirtyRect {
+                x: 992,
+                y: 544,
+                w: 32,
+                h: 32,
+            });
+            feed.hold = true;
+            app.world_mut().resource_mut::<SimClock>().hold = 0.05;
+            app.update();
+            let world = app.world_mut();
+            let feed = world.resource::<CellFeed>();
+            assert_eq!((feed.w, feed.h), (w, h));
+            assert_eq!(
+                feed.chunks,
+                usize::from(w.div_ceil(32)) * usize::from(h.div_ceil(32))
+            );
+            assert!(feed.dirty.is_empty() && !feed.hold);
+            assert_eq!(world.resource::<SimClock>().hold, 0.);
+            let image = world.resource::<CellTexture>().0.clone();
+            assert_ne!(image, old);
+            let tex = world.resource::<Assets<Image>>().get(&image).unwrap();
+            assert_eq!(tex.size(), UVec2::new(u32::from(w), u32::from(h)));
+            let mut q = world.query::<&MeshMaterial2d<CellMaterial>>();
+            let mat = q.single(world).unwrap();
+            assert_eq!(
+                world
+                    .resource::<Assets<CellMaterial>>()
+                    .get(&mat.0)
+                    .unwrap()
+                    .cells,
+                image
+            );
+            app.update();
+            assert_eq!(app.world().resource::<CellTexture>().0, image);
+        }
+    }
 
     #[test]
     fn cell_world_round_trip() {

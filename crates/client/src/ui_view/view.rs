@@ -656,6 +656,14 @@ pub fn build(
     let screen = snap.active_screen.as_str();
     let sl = layout::screen_layout_for(screen, snap.layout);
     let bg = match sl.backdrop {
+        _ if screen == "screen.replay"
+            && snap.open_modals.is_empty()
+            && !snap
+                .nodes
+                .contains_key(&ui::ids::BTN_REPLAY_PLAY_PAUSE.id()) =>
+        {
+            t.slate_bg
+        }
         Backdrop::Slate => t.slate_bg,
         Backdrop::World => t.void.with_alpha(0.35),
         Backdrop::Clear => Color::NONE,
@@ -844,6 +852,20 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 if screen_str == "screen.replay" {
                     scrollable = super::replay::configure_desktop_region(r.name, &mut rnode);
                 }
+            }
+            if screen_str == "screen.replay"
+                && r.name == "log"
+                && !snap
+                    .nodes
+                    .contains_key(&ui::ids::BTN_REPLAY_PLAY_PAUSE.id())
+            {
+                // An archived recording has no live arena or transport controls.
+                rnode.top = Val::Px(if compact { 68.0 } else { 99.0 });
+                rnode.bottom = Val::Px(if compact { 10.0 } else { 60.0 });
+                rnode.height = Val::Auto;
+                rnode.left = Val::Percent(if compact { 6.0 } else { 17.0 });
+                rnode.right = rnode.left;
+                rnode.width = Val::Auto;
             }
             let mut e = s.spawn(rnode);
             if r.name == "party_follow" {
@@ -6489,7 +6511,11 @@ fn slider<'a>(
     let at = opts.iter().position(|(o, _)| *o == value);
     // Wraps: label and value on one line, the track below it in narrow rails.
     let mut outer = p.spawn(Node {
-        width: if compact {
+        // Reserve a single row for replay controls so the bottom of
+        // the arena stays visible on landscape phones.
+        width: if compact && id.as_str() == "slider.replay.timeline" {
+            Val::Percent(43.0)
+        } else if compact {
             Val::Percent(100.0)
         } else {
             Val::Auto

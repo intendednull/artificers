@@ -276,6 +276,10 @@ impl Plugin for PostPlugin {
             Material2dPlugin::<PostMaterial>::default(),
         ))
         .add_systems(PostStartup, setup)
+        .add_systems(
+            Update,
+            resize_grid.after(GameSet::Tick).before(GameSet::Sprites),
+        )
         .add_systems(Update, update.after(GameSet::Sprites));
     }
 }
@@ -326,6 +330,55 @@ fn quad_camera(
     ));
 }
 
+fn new_skyline(images: &mut Assets<Image>, gw: u16) -> Handle<Image> {
+    let mut skyline_img = Image::new(
+        Extent3d {
+            width: u32::from(gw),
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![0; usize::from(gw) * 4],
+        TextureFormat::Rgba8Uint,
+        RenderAssetUsages::default(),
+    );
+    skyline_img.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    images.add(skyline_img)
+}
+
+/// Light emission reads the arena texture directly. The rain occlusion strip
+/// is one pixel wide per arena column. Both follow a resized cell texture,
+/// even when a quality tier currently hides the relevant effect.
+fn resize_grid(
+    mut post: ResMut<Post>,
+    texture: Res<CellTexture>,
+    source: Res<WorldSource>,
+    mut images: ResMut<Assets<Image>>,
+    mut emits: ResMut<Assets<EmitMaterial>>,
+    mut posts: ResMut<Assets<PostMaterial>>,
+) {
+    if !texture.is_changed() {
+        return;
+    }
+    let (w, h) = source.size();
+    let Some(mut emit) = emits.get_mut(&post.emit) else {
+        return;
+    };
+    if emit.cells == texture.0 {
+        return;
+    }
+    emit.cells = texture.0.clone();
+    emit.params.grid.x = f32::from(w);
+    emit.params.grid.y = f32::from(h);
+    post.skyline.clear();
+    post.skyline_img = new_skyline(&mut images, w);
+    if let Some(mut composite) = posts.get_mut(&post.post) {
+        composite.skyline = post.skyline_img.clone();
+        composite.params.grid.x = f32::from(w);
+        composite.params.grid.y = f32::from(h);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
@@ -372,20 +425,7 @@ fn setup(
             dir: Vec4::new(0.0, 1.0, sigma, taps),
         },
     });
-    let mut skyline_img = Image::new(
-        Extent3d {
-            width: u32::from(gw),
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        vec![0; usize::from(gw) * 4],
-        TextureFormat::Rgba8Uint,
-        RenderAssetUsages::default(),
-    );
-    skyline_img.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
-    let skyline_img = images.add(skyline_img);
-
+    let skyline_img = new_skyline(&mut images, gw);
     let fx = cfg.fx;
     let mut feats = 0;
     for (on, bit) in [
@@ -711,6 +751,74 @@ fn update(
 mod tests {
     use super::*;
     use sim::Cell;
+
+    #[test]
+    fn map_resize_rebinds_light_and_skyline_even_when_disabled() {
+        let mut app = App::new();
+        let mut cfg = Config::defaults();
+        cfg.fx.light = false;
+        cfg.fx.rain = false;
+        let data = GameData::load().unwrap();
+        let sim = crate::scene::match_upload::level(&data, 512, 288);
+        app.insert_resource(cfg)
+            .insert_resource(data)
+            .insert_resource(WorldSource::Sim {
+                sim: Box::new(sim),
+                spawns: Vec::new(),
+                books: Vec::new(),
+            })
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<EmitMaterial>>()
+            .init_resource::<Assets<BlurMaterial>>()
+            .init_resource::<Assets<PostMaterial>>()
+            .insert_resource(CellTexture(Handle::default()))
+            .add_systems(Startup, setup)
+            .add_systems(Update, resize_grid);
+        app.update();
+        for (w, h) in [(768, 432), (1024, 576), (256, 160)] {
+            let sim = crate::scene::match_upload::level(app.world().resource::<GameData>(), w, h);
+            let image = crate::world_render::cell_image(w, h, sim.cells());
+            app.insert_resource(WorldSource::Sim {
+                sim: Box::new(sim),
+                spawns: Vec::new(),
+                books: Vec::new(),
+            });
+            let handle = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+            app.insert_resource(CellTexture(handle.clone()));
+            app.world_mut().resource_mut::<Post>().skyline.push(5);
+            app.update();
+            let world = app.world();
+            let post = world.resource::<Post>();
+            assert!(post.skyline.is_empty());
+            let light = world
+                .resource::<Assets<EmitMaterial>>()
+                .get(&post.emit)
+                .unwrap();
+            assert_eq!(light.cells, handle);
+            assert_eq!(
+                light.params.grid.truncate().truncate(),
+                Vec2::new(f32::from(w), f32::from(h))
+            );
+            let composite = world
+                .resource::<Assets<PostMaterial>>()
+                .get(&post.post)
+                .unwrap();
+            assert_eq!(composite.skyline, post.skyline_img);
+            assert_eq!(
+                composite.params.grid.truncate().truncate(),
+                Vec2::new(f32::from(w), f32::from(h))
+            );
+            assert_eq!(
+                world
+                    .resource::<Assets<Image>>()
+                    .get(&post.skyline_img)
+                    .unwrap()
+                    .width(),
+                u32::from(w)
+            );
+        }
+    }
 
     #[test]
     fn skyline_finds_first_blocker_per_column() {

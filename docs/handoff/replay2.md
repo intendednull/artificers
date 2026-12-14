@@ -16,7 +16,7 @@ The Replays button on the title opens the last local recording, a file or a past
 
 ### Sharing and privacy
 
-An export includes display names, the map or a reference to a shipped arena, teams, recipes and character artwork, the input log and turn hashes. It omits seat tokens and connection metadata. Network skin payloads are validated and re-encoded without epitaphs before being put into the recording. An unusable cosmetic falls back to stock art. Replay files and codes use the same bounded decoder. Files are capped at 4 MiB before reading and checked again in Rust. The browser cancels stale picker results when the modal closes.
+The room creation, join and party dialogs tell players that others can save their name, book and artwork in replays. An export includes display names, the map or a reference to a shipped arena, teams, recipes and character artwork, the input log and turn hashes. It omits seat tokens and connection metadata. Network skin payloads are validated and re-encoded without epitaphs before being put into the recording. An unusable cosmetic falls back to stock art. Replay files and codes use the same bounded decoder. Files are capped at 4 MiB before reading and checked again in Rust. The browser cancels stale picker results when the modal closes.
 
 ### Checks
 

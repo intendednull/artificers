@@ -95,7 +95,7 @@ pub fn configure_compact_region(region: &str, rnode: &mut Node) -> bool {
             rnode.left = Val::Auto;
             rnode.right = Val::Px(6.0);
             rnode.top = Val::Px(58.0);
-            rnode.bottom = Val::Px(114.0);
+            rnode.bottom = Val::Px(66.0);
             rnode.width = Val::Px(260.0);
             rnode.height = Val::Auto;
             rnode.padding = UiRect::all(Val::Px(6.0));
@@ -158,7 +158,7 @@ pub fn compact_button_label(id: &str) -> Option<&'static str> {
         "btn.post.export_replay" => Some("Export"),
         "btn.post.main_menu" => Some("Menu"),
         "btn.replay.exit" => Some("Exit"),
-        "btn.replay.toggle_log" => Some("Log"),
+
         "btn.replay.restart" => Some("0:00"),
         _ => None,
     }

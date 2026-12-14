@@ -2019,6 +2019,9 @@ fn modal_label(m: Modal) -> &'static str {
 /// Privacy / caution subtitle carried as `UiNode.value` on the modal node itself (UA §3.4 C).
 fn modal_subtitle(m: Modal) -> Option<&'static str> {
     match m {
+        Modal::LobbyCreate | Modal::LobbyJoin | Modal::Party => {
+            Some("Other players can save replays with your name, spellbook and artwork.")
+        }
         Modal::P2pHost | Modal::P2pJoin => Some(
             "Share P2P codes only with people you trust — codes and direct play reveal your IP address.",
         ),
