@@ -1,6 +1,6 @@
 # Fix-TrialPaint-QA Handoff — Trial Lab Live Paint, QA Harness Punctuation, Roster/Copy Polish & Edge-Recovery Guards
 
-**Branch:** `fix-trial-paint` (branched off `d197f4e`, merged `main` `51b9482`)  
+**Branch:** `fix-trial-paint` (branched off `d197f4e`, merged `main` `2c21b15`)  
 **Scope:** 7 surgical fixes resolving `QA-Chaos-Spellbooks P1 #2`, `QA-Mobile-Editors ME-P1-2 / ME-P1-3 / ME-P2-2`, `QA-Edge-Recovery P2-1 / P2-2`, and Trial Lab freehand paint spell (`Act::CastStroke`) dispatch in `Net::step_sandbox`, plus permanent unit and browser regression coverage. Zero changes to `Cargo.*`, `flake.*`, `crates/sim`, `crates/proto`, `crates/net`, or `crates/relay`.
 
 ---
@@ -47,7 +47,7 @@
 ### 5. `QA-Edge-Recovery P2-1` — Double-Click Bleed-Through Guard on Title → World Canvas
 - **Files:** `crates/client/src/ui_view/input.rs`
 - **Root Cause:** Rapidly double-clicking `btn.title.world_canvas` (e.g. 15 ms gap) opened `screen.world_canvas` on click 1 and landed click 2 on `canvas.canvas.level`, painting a stray pixel dot and triggering `modal.confirm_discard` on Exit.
-- **Fix:** Added `EditorCanvasGuard` in `crates/client/src/ui_view/input.rs` that drops in-flight presses across screen transitions and ignores pointer-down strokes on editor canvases (`canvas.canvas.level`, `canvas.wardrobe.grid`) during the first 2 frames / 250 ms after entering `screen.world_canvas` or `screen.pixel_wardrobe` (disarming immediately if the player clicks any non-canvas editor widget). `Time<Real>` is taken as `Option<Res<Time<Real>>>` in `pointer_and_keys` so minimal headless Bevy unit-test apps without `Time<Real>` (e.g. `ui_view::tooltip::tests`) continue to run cleanly.
+- **Fix:** Added `EditorCanvasGuard` in `crates/client/src/ui_view/input.rs` that drops in-flight presses across screen transitions and ignores pointer-down strokes on editor canvases (`canvas.canvas.level`, `canvas.wardrobe.grid`) during the first 2 frames / 250 ms after entering `screen.world_canvas` or `screen.pixel_wardrobe` (disarming immediately if the player clicks any non-canvas editor widget). Bundled `Time<Real>`, `CameraRig`, `Actors`, `ScrollList`, and `Query<&mut ScrollPosition>` into a `#[derive(bevy::ecs::system::SystemParam)]` `WorldInputContext<'w, 's>` (all resources optional) so `pointer_and_keys` stays well under Bevy's 16-param system limit after merging `Fix-MobileTouch`, preserves desktop mouse-wheel / touch scroll / slider scrub, and keeps minimal headless Bevy unit-test apps (e.g. `ui_view::tooltip::tests`) running cleanly.
 - **Tests:**
   - Unit test: `crates/client/src/ui_view/input.rs::editor_canvas_guard_blocks_double_click_bleed_through`
   - Browser CI: `scripts/ui-walk.mjs` sends a 15 ms double-click on `btn.title.world_canvas` and asserts `btn.canvas.undo` remains disabled and `btn.canvas.exit` returns directly to `screen.title` with zero open modals.
@@ -68,29 +68,29 @@
 
 ---
 
-## Verification Gate Results (Post-Merge `51b9482`)
+## Verification Gate Results (Post-Merge `2c21b15`)
 
 Verified on a Fly Sprite (`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4 RUNEBREAK_NO_AUDIO=1`) with **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** and local `scripts/license-audit.sh --check`:
 
 1. **`nix develop --command scripts/ci.sh`:** `=== ci: all green`
    - `fmt`, `dep-check`, `license-audit.sh --check` (`ALL CHECKS PASSED`), `wasm-bindgen` pin, `clippy -D warnings` (workspace native + wasm32 `net`)
-   - Headless crates: `674 passed (3 slow), 7 skipped`
+   - Headless crates: `680 passed (3 slow), 7 skipped` (incl. `join_modal_clears_stale_not_found_on_edit_and_invalid_submit`, `p2p_guest_preserves_join_name_and_hides_copy_link`, `p2p_host_modal_auto_closes_with_toast_when_guest_joins`)
    - `net` session tests: `46 passed, 1 skipped`
    - `harness::join_e2e`: `3 passed, 0 skipped`
-   - Native `client` tests: `133 passed, 0 skipped` (incl. `trial_lab_freehand_cast_stroke_commits_in_sandbox`, `trial_lab_shift_click_and_drag_paint_cells_without_casting`, `editor_canvas_guard_blocks_double_click_bleed_through`, `mobile_long_press_suppresses_release_click_while_short_tap_still_clicks`)
+   - Native `client` tests: `136 passed, 0 skipped` (incl. `trial_lab_freehand_cast_stroke_commits_in_sandbox`, `trial_lab_shift_click_and_drag_paint_cells_without_casting`, `editor_canvas_guard_blocks_double_click_bleed_through`, `scroll_list_respects_layers_and_clamps_bounds`, `slider_scrub_maps_edges_and_segments_smoothly`, `mobile_long_press_suppresses_release_click_while_short_tap_still_clicks`)
    - `trunk build` wasm client + `p2p-proof: all green` + `INV-2` (`native` vs `wasm32-wasip1` `wasmtime`, seeds 1/7/42 identical)
 2. **`nix develop --command node scripts/ui-walk.mjs` (`1280x720`):** ALL PASS
-   - Suites A (134), B (253), C (188), D (109), E (87), F (133), H (91), K (113), D real (51), F real (53), Music-1, Keys-1, P0B Trial Lab (incl. `Artificer (You)`, live `Shift+Click/Drag` Gunpowder paint without firing spell, 15 ms double-click Title → World Canvas bleed-through guard), Live Continuous Drag-Paint Before Release (World Canvas + Pixel Wardrobe + Anvil + single-stroke Undo)
-   - **UI-2:** visible `475/475` (100%), activated `355/355` (100%), 43 exempt
+   - Suites A (134), B (248), C (188), D (109), E (87), F (133), H (91), K (113), D real (51), F real (53), Music-1, Keys-1, MM-2 Long Map Share Code Modal, Desktop MouseWheel ScrollView, P0B Trial Lab (incl. `Artificer (You)`, live `Shift+Click/Drag` Gunpowder paint without firing spell, 15 ms double-click Title → World Canvas bleed-through guard), Live Continuous Drag-Paint Before Release (World Canvas + Pixel Wardrobe + Anvil + single-stroke Undo)
+   - **UI-2:** visible `523/523` (100%), activated `355/387` (91%), 44 exempt
    - **UI-8:** `0` layout findings at `1280x720`
    - **UI-10:** `0` console errors
 3. **`nix develop --command node scripts/ui-walk.mjs --mobile --size 844x390`:** ALL PASS
    - Suite G (517 steps), Music-1, Mobile DOM & Multi-Touch Real Checks
-   - **UI-2:** visible `299/299` (100%), activated `190/190` (100%), 33 exempt
+   - **UI-2:** visible `299/299` (100%), activated `190/190` (100%), 34 exempt
    - **UI-8:** `0` layout findings at `844x390`
    - **UI-10:** `0` console errors
 4. **`nix develop --command node scripts/qa-seat-smoke.mjs`:**
-   - `qa-seat-smoke: ALL PASS (1280x720 [acks 55/50, 0 console errors], 844x390 [acks 53/49, 0 console errors])`
+   - `qa-seat-smoke: ALL PASS (1280x720 [acks 55/50, 0 console errors], 844x390 [acks 52/47, 0 console errors])`
 5. **`scripts/license-audit.sh --check` (local):** `ALL CHECKS PASSED` (0 local paths, 0 hygiene findings).
 
 ### Follow-Up Note (Logged Out of Scope)
