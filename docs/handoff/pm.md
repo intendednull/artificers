@@ -192,31 +192,27 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-14 ~00:20 local)
-- **Live on runebreak.fly.dev:** main `0f90eed`, **SIM 17 / PROTO 6 / OBS 5** (client-e828cbad2459da39, 5,112,541 B brotli,
-  budget 5,250,000, ~137 KB headroom). Deployed today: `b2281ab` (Party-1-Hardening, Maps-Terrain-2+3, Bot-Terrain-1,
-  Fix-TooltipLP, Fix-MobilePaint) then `0f90eed` (Party-2, TF-Sim-Polish SIM 17 incl. rope/background pass-through,
-  tf17 bot fix). Rollback = redeploy the previous release image (`flyctl releases --image`, token by path).
-- **Operator: "deploy at will"** (via Concierge, 2026-12-14): deploy each gated batch as it is ready; covers the lead's
-  units, the perf engineer (`760c145c`), Wardrobe preview (`452d3d05`) and Fix-CanvasPhysics. After each deploy send
-  the Concierge one line: commit, contents, smoke result. Post-deploy check:
-  `RELAY_ORIGIN=https://runebreak.fly.dev node scripts/ui-walk.mjs --e2e [--mobile]` (browser devShell).
-- **Lead:** `86bb9575` (Neon). Close-out mode: no new features except operator-requested ones; up to 5 Neon workers,
-  their gates on Fly Sprites with `CARGO_PROFILE_{DEV,TEST}_DEBUG=0` (a debug client-test link OOMs a 16 GB Sprite
-  since Party-2).
-- **Gates:** local niced `~/.cache/spellpaint-pm/gate.sh <tree> <log>` (+ `--e2e`, `--party`, unit-specific tests) on
-  the merged tree; or Fly `fly-gate-slim{,2,3}.sh <worktree> <branch> <label>` (slim push: orphan commit without
-  web/music + music in groups of 5, tree-hash check, PARTY=1/E2E=1 options, Sprite torn down at the end). Machines
-  refuse `/work` now; the Machine variant needs another root before use. Never edit a running gate script (copy it).
-- **Queue:** int-b3j (Fix-ReconnectCatchup + fix-perf-cache + favicon license line, `1b044cd` in ../spellpaint-int2)
-  gating (first run hit a transient rustc ICE in wgsl-parse); then Fix-CanvasPhysics `7261819` (clean on b3j; additive
-  Sim::preview_grid/paint_cell); then wardrobe-preview (conflicts with canvas-physics in ui/model/wardrobe.rs, its agent
-  rebases); then Fix-P2P-Polish (lead), perf branches (fix-wasm-memory before perf-inspect; perf-bot-sim-borrow
-  re-checked on SIM 17), the rest of batch 3 as the lead hands them over.
-- **Rules learned:** one CARGO_TARGET_DIR per worktree; delete a unit's target dir when it lands; pushes only via
-  `~/.cache/spellpaint-pm/push.sh`; never `pkill -f` a pattern in my own command; state results only after reading
-  them; resolve conflicts per hunk; unique fly-dispatch job names and an explicit `--backend` on every compute call.
-- **Other open items:** relay hardening (`/internal/*` secret, Fly-Client-IP, L2/L3, room half of R2), restore M3,
-  Live-2 lows, 29 legacy `brimstroke.fly.dev` references, flaky relay_e2e reconnect under load, join_e2e seed pin,
-  play.rs HUD cooldown entropy flake (Fix-P2P-Polish fixes it), lives-spec renumbering, Lives-1 parked as `wip(lives1)`.
-- Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.
+## Resume point (2026-12-14 ~07:30 local)
+- **Lead: GPT-6.3 Astra `21870d87`** (from 2026-12-14; primary developer + creative direction). Neon lead `86bb9575`
+  wound down after its last workers. Take direction from Astra; after EVERY deploy send Astra a fresh message with
+  Fly release, sha, live wasm hash, both smokes (stage-deploy + Fly), post-deploy E2E desktop + mobile, rollback image
+  (Astra records live builds from it), and one line to the Concierge. Flag host contention to Astra.
+- **Live:** Fly v26 = main `ac89e77`, **SIM 18 / PROTO 6 / OBS 5**, client-2cf271e82f7cfc0 (5,166,815 B brotli; budget
+  5,250,000 → ~83 KB headroom; PM may ratchet to 6.0 MB for named features, record in scripts/check-wasm-size.sh).
+  Rollback = previous release image (`flyctl releases --image`, token by path).
+- **In flight:** SIM 19 reserved for Astra's `astra-runes` (rune redesign: 7 equal slots, weight -> cooldown/gold,
+  OBS 6, PROTO 6): `int-b4a` = 9d090ef gating on a Sprite (ci + walks + --e2e + --p2p); `int-b4b` = bf0e1d7
+  (wardrobe notice, Fable skins F1-F3) gating. Deploy b4a (or b4b if both green) with the version-mismatch check
+  (`~/.cache/spellpaint-pm/version-mismatch-check.mjs <origin> <trigger> <outdir>`: phase 1 loads + SIGSTOPs an old
+  tab before the deploy; touch the trigger after the deploy is verified; expects "That room runs a different version").
+  Lives-1 stays parked behind SIM 19.
+- **Gates:** Fly Sprites, `~/.cache/spellpaint-pm/fly-gate-slim4.sh <worktree> <branch> <label>` (slim push,
+  debug=0, tree-hash check, E2E=1 / P2P=1 / PARTY via slim2 / WALKS_ONLY=1, auto teardown). Post-deploy E2E locally
+  (`RELAY_ORIGIN=https://runebreak.fly.dev node scripts/ui-walk.mjs --e2e [--mobile]`) or `fly-postdeploy.sh` in
+  gaming mode. Local release builds only at load < 10 (ISS-013 host DRAM fault: rustc SIGSEGV/ICE on unchanged
+  crates = host, rerun). Held headless Chrome tabs burn ~10 cores: freeze them (SIGSTOP the process group).
+- **Rules learned today:** keep-both test conflicts must restore the shared `}` + `#[test]` boundary; a failing walk
+  check can cascade into later checks in the same session (P0B after MouseWheel); untracked `&` jobs: use
+  run_in_background; never edit a running script; unique fly-dispatch job names and explicit `--backend`.
+- **Backlog added today:** skins F1-F5 (Fable), bot plan-time ratio flake, MobileTouch UI-2 activated gap (32 ids),
+  Party-2 nonexistent-invite Leave, TrialPaint forfeit-during-DoT stats divergence (in its handoff).
