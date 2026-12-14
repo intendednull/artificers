@@ -8,6 +8,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 ## 1. Automated suites (run in `scripts/ci.sh` or the walker)
 
 | Area | Covered by | Notes |
+| :--- | :--- | :--- |
 | Rune pairs and practice aim | UI forge combo tests, client testbox tests, C/G and `--runes` | Partial drafts and preset undo, matching ingredients, actual opening counts, differing pixels, material output and tap direction. All four forks directly reachable. |
 | Local saves and backup files | Client profile_store tests, A/E/G and `ui-walk.mjs --profile` | Full reload, two tabs, backup preview, merge and confirmed replacement, device data isolation and unavailable storage. [Details](guest-saves-2026-12-14.md). Hardware file picker checks remain. |
 | Determinism, native vs wasm (INV-2) | `ci.sh` seeds 1/7/42 hash trails; golden corpus `tests/replays/*.json` (3 matches: 2× duel, 1× 3-player) | Corpus re-recorded once per SIM_VERSION bump |
