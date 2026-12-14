@@ -31,6 +31,8 @@ pub enum MatchMode {
     FreeForAll,
     /// Alchemy Lab (UA §3.8 D).
     Sandbox,
+    /// Real-time Live Trial (`live-and-wego-spec.md` §2).
+    Live,
 }
 
 impl MatchMode {
@@ -38,11 +40,15 @@ impl MatchMode {
     /// shared by the sequencer (building `MatchStart`) and the lobby UI.
     ///
     /// Duel 1; Squad 2 with two seats (hot-seat 2v2 on one device each side), 1 with four;
-    /// FreeForAll 1; Sandbox 1.
+    /// FreeForAll 1; Sandbox 1; Live 1.
     pub const fn artificers_per_seat(self, seats: u8) -> u8 {
         match self {
             MatchMode::Squad if seats <= 2 => 2,
-            MatchMode::Duel | MatchMode::Squad | MatchMode::FreeForAll | MatchMode::Sandbox => 1,
+            MatchMode::Duel
+            | MatchMode::Squad
+            | MatchMode::FreeForAll
+            | MatchMode::Sandbox
+            | MatchMode::Live => 1,
         }
     }
 }

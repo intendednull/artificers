@@ -59,7 +59,7 @@ const safeArea = opt['safe-area']
     })()
   : { top: 0, right: 0, bottom: 0, left: 0 };
 // RELAY_ORIGIN points --relay/--e2e at an already-running relay (e.g. https://<app>.fly.dev for the post-deploy
-// check); CHROME_HOST_RULES (e.g. "MAP <app>.fly.dev 1.2.3.4") pins DNS for Chromium when the local resolver lags.
+// check); CHROME_HOST_RULES (e.g. "MAP <app>.fly.dev 192.0.2.10") pins DNS for Chromium when the local resolver lags.
 const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
 const external = !!process.env.RELAY_ORIGIN;
 
@@ -1059,6 +1059,19 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     await mouseClick(center((await node('tab.craft.spell.0')).bounds));
     if ((await ui('snapshot')).nodes['btn.craft.strip_apex']?.bounds) {
       await mouseClick(center((await node('btn.craft.strip_apex')).bounds));
+    }
+    // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes, so stripping can leave
+    // a leading trigger with no delivery before it (timed_fuse, lobbed_bomb). Remove leading runes
+    // (select slot 0, click it again) until the spell validates, so Save is accepted.
+    // Exactly one removal: the error node can lag a frame, and a loop would strip the spell empty.
+    if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
+      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
+      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
+      await waitLive(
+        (s) => !s.nodes['err.craft.missing_delivery'] && !!s.nodes['slot.craft.rune.0'],
+        'demoted Ultimate valid after dropping its leading trigger',
+        8000,
+      );
     }
     await mouseClick(center((await node('btn.craft.save_back')).bounds));
     await waitLive(

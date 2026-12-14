@@ -15,4 +15,15 @@
   Blast(name: "slime_flux", radius: 13, power: 95, damage: 20, impulse: 11.5, ignite_pct: 45, halo_spawn: (Ember, 4)),
   // Ultimate Meteor Orb impact blast — screen-defining! (Juice-2: r 15→28 [1.87x], pow 210 breaks Stone+Metal, dmg 38, imp 6.0→12.0 [2.0x]). TUNE(neon)
   Blast(name: "meteor", radius: 28, power: 210, damage: 38, impulse: 12.0, debris: Sand, ignite_pct: 95, halo_spawn: (Ember, 3)),
+  // --- TF-1 Terrain-Flux blasts (`terrain-flux-spec.md` §4 & §6) ---
+  // Boulder Drop shockwave (power 0: knockback + damage before Fill disc stamps).
+  Blast(name: "boulder_impact", radius: 18, power: 0, damage: 20, impulse: 5.0),
+  // Crumble Wave shatter wave (r 34, power 140 shatters Stone into Sand, spares Metal).
+  Blast(name: "crumble_shatter", radius: 34, power: 140, damage: 16, impulse: 6.5, shatter: true),
+  // Fault Cleaver impact shockwave (power 0: damage + knockback paired with vertical Shatter fissure).
+  Blast(name: "fault_impact", radius: 18, power: 0, damage: 18, impulse: 6.5),
+  // Ultimate Tectonic Quake shatter wave (r 64, up to 88 w/ cataclysm, power 220 shatters Metal!).
+  Blast(name: "tectonic_shatter", radius: 64, power: 220, damage: 34, impulse: 11.0, shatter: true),
+  // Ultimate Singularity Collapse detonation (r 26, power 220 breaches Metal, mega yeet).
+  Blast(name: "cataclysm_crater", radius: 26, power: 220, damage: 36, impulse: 12.0, debris: Sand, ignite_pct: 90, halo_spawn: (Ember, 3)),
 ]

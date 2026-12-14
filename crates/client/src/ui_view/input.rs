@@ -136,6 +136,7 @@ pub fn pointer_and_keys(
     hits: Res<HitList>,
     mut pointer: ResMut<Pointer>,
     mut gate: ResMut<crate::input::InputGate>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
     mut press: Local<Press>,
     mut mouse_hold: Local<Option<QaId>>,
     mut touch_presses: Local<BTreeMap<u64, Press>>,
@@ -733,6 +734,14 @@ pub fn pointer_and_keys(
             let Some(name) = code_name(ev.key_code) else {
                 continue;
             };
+            if name == "Escape"
+                && let Some(p) = paint.as_deref_mut()
+                && p.drawing
+            {
+                p.cancel();
+                p.cancelled_mouse = true;
+                continue;
+            }
             if name == "Escape" && c.open_select.take().is_some() {
                 c.synced = false;
                 continue;

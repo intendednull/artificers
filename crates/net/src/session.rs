@@ -20,20 +20,45 @@
 use proto::room::{BLOB_CHUNK, MAX_BLOB_BYTES};
 use proto::{
     BlobHash, ClientMsg, ConnId, ErrorCode, LobbyOp, LobbyState, Lockstep, LockstepError,
-    LockstepSim, LogEntry, MatchStart, PROTO_VERSION, Role, RoomCode, SeatId, SeatToken, Seq,
-    ServerMsg, Turn, decode_server, encode,
+    LockstepSim, LogEntry, MAX_SNAPSHOT_COMPRESSED_BYTES, MatchStart, PROTO_VERSION, Role,
+    RoomCode, SNAPSHOT_CHUNK_BYTES, SeatId, SeatStart, SeatToken, Seq, ServerMsg, Turn,
+    decode_server, encode,
 };
 
 use crate::{Transport, TransportEvent};
 
-/// What the session needs from the game: level validation and sim construction. The client
-/// implements it with `content` (`resolve` + `Sim::new`); tests with `testkit::FakeSim`.
+/// What the session needs from the game: level validation, sim construction, and (for Live-2 /
+/// Lab-2 open sessions) bounded snapshot compression / restoration. The client implements it with
+/// `content` (`resolve` + `Sim::new` + `miniz_oxide` + `Sim::restore`); tests with `FakeSim`.
 pub trait MatchFactory<S> {
     /// Decode and validate a level blob (tech §4.4): `true` sends `BlobOk`, `false` `BlobBad`.
     fn check_level(&mut self, hash: BlobHash, bytes: &[u8]) -> bool;
     /// Builds the sim for a logged `Start` from the blobs received so far. An error means this
     /// peer acknowledged a level it cannot use; the session fails (tech §4.4).
     fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<S, String>;
+
+    /// Builds an Open-Session Sandbox sim for `LogEntry::OpenStart`. Defaults to `build(...)`
+    /// followed by `sim.enable_open_sandbox()`.
+    fn build_open_sandbox(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<S, String>
+    where
+        S: LockstepSim,
+    {
+        let mut sim = self.build(start, blobs)?;
+        sim.enable_open_sandbox();
+        Ok(sim)
+    }
+
+    /// Serialises and compresses a live sim clone for donor snapshot upload
+    /// (`<= MAX_SNAPSHOT_COMPRESSED_BYTES`). Returns `None` if snapshot donation is unsupported.
+    fn encode_snapshot(&mut self, _sim: &S) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Inflates (with strict raw-size cap, zip-bomb protected) and validates/restores a sim from
+    /// compressed donor snapshot bytes.
+    fn restore_snapshot(&mut self, _compressed: &[u8]) -> Result<S, String> {
+        Err("snapshot restore unsupported".into())
+    }
 }
 
 /// Which transport family the session runs over (UA `badge.lobby.transport`).
@@ -184,6 +209,36 @@ pub enum SessionEvent {
         seat: SeatId,
         token: SeatToken,
     },
+    /// Open-Session / >10,800-tick reconnect: waiting for a donor snapshot at `target_tick`.
+    SnapshotPending {
+        epoch: u32,
+        target_tick: u32,
+    },
+    /// Successfully verified, inflated, and restored a donor snapshot at `tick`.
+    SnapshotRestored {
+        epoch: u32,
+        tick: u32,
+    },
+    /// Rejected a corrupt/oversized/zip-bomb/invalid donor snapshot; awaiting failover.
+    SnapshotRejected {
+        transfer_id: u32,
+    },
+    /// Open-Session epoch restarted cleanly at `epoch`.
+    EpochRestarted {
+        epoch: u32,
+    },
+}
+
+#[derive(Debug)]
+struct IncomingSnapshot {
+    transfer_id: u32,
+    epoch: u32,
+    tick: u32,
+    tail_from_seq: Seq,
+    total_len: u32,
+    expected_hash: BlobHash,
+    expected_state_hash: Option<u64>,
+    buf: Vec<u8>,
 }
 
 /// Blobs (levels, skins) by hash: complete ones, and partial uploads being assembled.
@@ -298,6 +353,12 @@ pub struct Session<T, S, F> {
     leaving_after_concede: Option<SeatId>,
     /// When `leaving_after_concede` started waiting (ms, stamped on first pump).
     leaving_since: Option<u64>,
+    /// Open-Session current epoch (`0` before first `OpenStart` / `SnapshotRestored`).
+    epoch: u32,
+    /// `true` while waiting for an incoming donor snapshot (or epoch restart).
+    awaiting_snapshot: bool,
+    /// In-flight donor snapshot being assembled from `ServerMsg::SnapshotChunk` frames.
+    incoming_snapshot: Option<IncomingSnapshot>,
 }
 
 impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
@@ -340,6 +401,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             conceded: Vec::new(),
             leaving_after_concede: None,
             leaving_since: None,
+            epoch: 0,
+            awaiting_snapshot: false,
+            incoming_snapshot: None,
         }
     }
 
@@ -463,11 +527,54 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         std::mem::take(&mut self.events)
     }
 
+    /// Current open-session epoch (0 for non-open sessions or before start).
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    /// `true` while waiting for a donor snapshot before catching up.
+    pub fn is_awaiting_snapshot(&self) -> bool {
+        self.awaiting_snapshot
+    }
+
     // -----------------------------------------------------------------------------------------
     // Commands
 
     pub fn lobby_op(&mut self, op: LobbyOp) -> Result<(), NotConnected> {
         self.send(&ClientMsg::Lobby(op))
+    }
+
+    /// Admin, lobby only: starts an open-session live Sandbox room immediately without a ready
+    /// check (`hub-spec.md` §5.1).
+    pub fn start_open_session(&mut self) -> Result<(), NotConnected> {
+        self.lobby_op(LobbyOp::StartOpenSession)
+    }
+
+    /// Open-Session: requests a seat with `start` and optional spawn position `at`.
+    pub fn enter_seat(
+        &mut self,
+        start: SeatStart,
+        at: Option<(u16, u16)>,
+    ) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::EnterSeat {
+            start: Box::new(start),
+            at,
+        })
+    }
+
+    /// Open-Session: immediately leaves `seat` (no grace; slot freed for reuse).
+    pub fn leave_seat(&mut self, seat: SeatId) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::LeaveSeat(seat))
+    }
+
+    /// Open-Session: requests an epoch restart (`Reset Arena` / `Reset Lab`, rate-limited 1/10 s).
+    pub fn reset_epoch(&mut self) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::ResetEpoch)
+    }
+
+    /// Open-Session: notifies the room of tab visibility (hidden >= 30 s leaves seat).
+    pub fn set_tab_hidden(&mut self, hidden: bool) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::TabHidden(hidden))
     }
 
     /// Admin, lobby only: the think allowance of `LLM Harness Slot` seats, seconds (the room
@@ -695,6 +802,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         if !self.welcomed {
             return;
         }
+        self.pump_donations(now);
         let Some(ls) = &mut self.ls else { return };
         let mut out = Vec::new();
         ls.drain_outgoing(&mut out);
@@ -702,6 +810,52 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             if self.send_at(now, &m).is_err() {
                 break;
             }
+        }
+    }
+
+    fn pump_donations(&mut self, now: u64) {
+        let ready = self.ls.as_mut().and_then(Lockstep::take_ready_donation);
+        let Some((transfer_id, tick, sim_clone)) = ready else {
+            return;
+        };
+        let Some(compressed) = self.factory.encode_snapshot(&sim_clone) else {
+            return;
+        };
+        if compressed.is_empty() || compressed.len() > MAX_SNAPSHOT_COMPRESSED_BYTES {
+            return;
+        }
+        let hash = BlobHash::of(&compressed);
+        let total_len = compressed.len() as u32;
+        if self
+            .send_at(
+                now,
+                &ClientMsg::SnapshotBegin {
+                    transfer_id,
+                    tick,
+                    total_len,
+                    hash,
+                },
+            )
+            .is_err()
+        {
+            return;
+        }
+        let mut offset = 0u32;
+        for chunk in compressed.chunks(SNAPSHOT_CHUNK_BYTES) {
+            if self
+                .send_at(
+                    now,
+                    &ClientMsg::SnapshotChunk {
+                        transfer_id,
+                        offset,
+                        bytes: chunk.to_vec(),
+                    },
+                )
+                .is_err()
+            {
+                return;
+            }
+            offset += chunk.len() as u32;
         }
     }
 
@@ -884,6 +1038,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 let reconnected = self.conn.is_some();
                 self.welcomed = true;
                 self.welcomed_at = Some(now);
+                self.fatal = None;
                 self.conn = Some(conn);
                 if token.is_some() {
                     self.token = token;
@@ -938,7 +1093,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
             ServerMsg::Error { code } => {
                 self.events.push(SessionEvent::Error(code));
-                if is_fatal(code) {
+                if is_fatal(code, self.welcomed) {
                     self.fatal = Some(code);
                 } else if self.leaving_after_concede.is_some() {
                     self.leave();
@@ -954,6 +1109,139 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                     self.rtt = Some(now.saturating_sub(at));
                 }
             }
+            ServerMsg::SnapshotWanted { transfer_id, tick } => {
+                if let Some(ls) = &mut self.ls {
+                    ls.request_donation(transfer_id, tick);
+                }
+                self.pump_donations(now);
+            }
+            ServerMsg::SnapshotPending { epoch, target_tick } => {
+                self.awaiting_snapshot = true;
+                self.incoming_snapshot = None;
+                self.events
+                    .push(SessionEvent::SnapshotPending { epoch, target_tick });
+            }
+            ServerMsg::SnapshotBegin {
+                transfer_id,
+                epoch,
+                tick,
+                tail_from_seq,
+                total_len,
+                hash,
+                state_hash,
+            } => {
+                if total_len == 0 || total_len as usize > MAX_SNAPSHOT_COMPRESSED_BYTES {
+                    self.reject_snapshot(now, transfer_id);
+                    return;
+                }
+                self.awaiting_snapshot = true;
+                self.incoming_snapshot = Some(IncomingSnapshot {
+                    transfer_id,
+                    epoch,
+                    tick,
+                    tail_from_seq,
+                    total_len,
+                    expected_hash: hash,
+                    expected_state_hash: state_hash,
+                    buf: Vec::new(),
+                });
+            }
+            ServerMsg::SnapshotChunk {
+                transfer_id,
+                offset,
+                bytes,
+            } => {
+                self.on_snapshot_chunk(now, transfer_id, offset, &bytes);
+            }
+            ServerMsg::SnapshotAbort { transfer_id } => {
+                if self
+                    .incoming_snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.transfer_id == transfer_id)
+                {
+                    self.incoming_snapshot = None;
+                    if self.ls.is_none() {
+                        self.awaiting_snapshot = true;
+                    }
+                }
+                if let Some(ls) = &mut self.ls {
+                    ls.cancel_donation(transfer_id);
+                }
+            }
+        }
+    }
+
+    fn reject_snapshot(&mut self, now: u64, transfer_id: u32) {
+        self.incoming_snapshot = None;
+        self.awaiting_snapshot = true;
+        self.events
+            .push(SessionEvent::SnapshotRejected { transfer_id });
+        let _ = self.send_at(now, &ClientMsg::SnapshotReject { transfer_id });
+    }
+
+    fn on_snapshot_chunk(&mut self, now: u64, transfer_id: u32, offset: u32, bytes: &[u8]) {
+        let Some(snap) = &mut self.incoming_snapshot else {
+            return;
+        };
+        if snap.transfer_id != transfer_id {
+            return;
+        }
+        if bytes.is_empty()
+            || bytes.len() > SNAPSHOT_CHUNK_BYTES
+            || offset as usize != snap.buf.len()
+            || snap
+                .buf
+                .len()
+                .checked_add(bytes.len())
+                .is_none_or(|end| end > snap.total_len as usize)
+        {
+            self.reject_snapshot(now, transfer_id);
+            return;
+        }
+        snap.buf.extend_from_slice(bytes);
+        if snap.buf.len() < snap.total_len as usize {
+            return;
+        }
+        let Some(snap) = self.incoming_snapshot.take() else {
+            return;
+        };
+        if BlobHash::of(&snap.buf) != snap.expected_hash {
+            self.reject_snapshot(now, transfer_id);
+            return;
+        }
+        let mut sim = match self.factory.restore_snapshot(&snap.buf) {
+            Ok(s) => s,
+            Err(_) => {
+                self.reject_snapshot(now, transfer_id);
+                return;
+            }
+        };
+        if sim.tick_count() != snap.tick {
+            self.reject_snapshot(now, transfer_id);
+            return;
+        }
+        if snap
+            .expected_state_hash
+            .is_some_and(|expected| sim.state_hash() != expected)
+        {
+            self.reject_snapshot(now, transfer_id);
+            return;
+        }
+        let local = match self.cfg.role {
+            Role::Player => self.owned_seats(),
+            Role::Spectator => Vec::new(),
+        };
+        let first_start = self.ls.is_none();
+        self.ls = Some(Lockstep::from_snapshot(sim, snap.tail_from_seq, local));
+        self.awaiting_snapshot = false;
+        self.epoch = snap.epoch;
+        self.state = SessionState::Playing;
+        self.events.push(SessionEvent::SnapshotRestored {
+            epoch: snap.epoch,
+            tick: snap.tick,
+        });
+        if first_start {
+            self.events.push(SessionEvent::Started);
         }
     }
 
@@ -1002,6 +1290,33 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             LogEntry::Ctl(proto::Ctl::Concede(seat)) => Some(*seat),
             _ => None,
         };
+        if let LogEntry::OpenStart { epoch, start } = entry {
+            match self.factory.build_open_sandbox(&start, &self.blobs) {
+                Ok(sim) => {
+                    let local = match self.cfg.role {
+                        Role::Player => self.owned_seats(),
+                        Role::Spectator => Vec::new(),
+                    };
+                    let was_started = self.epoch > 0;
+                    self.ls = Some(Lockstep::new(sim, seq, local));
+                    self.epoch = epoch;
+                    self.awaiting_snapshot = false;
+                    self.incoming_snapshot = None;
+                    self.state = SessionState::Playing;
+                    if was_started {
+                        self.events.push(SessionEvent::EpochRestarted { epoch });
+                    } else {
+                        self.events.push(SessionEvent::Started);
+                    }
+                }
+                Err(e) => self.fail(Failure::Resolve(e)),
+            }
+            return;
+        }
+        if self.awaiting_snapshot {
+            // Ignore stray log entries from a rejected transfer while waiting for failover.
+            return;
+        }
         let result = match (&mut self.ls, entry) {
             (None, LogEntry::Start(start)) => {
                 match self.factory.build(&start, &self.blobs) {
@@ -1042,17 +1357,17 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 }
 
 /// Errors after which the room closes the connection and reconnecting cannot help.
-/// (`Malformed` is not one: the room also sends it, without closing, for a refused message.)
-fn is_fatal(code: ErrorCode) -> bool {
+/// (`Malformed` is not one: the room also sends it, without closing, for a refused message.
+/// `RoomFull` / `InProgress` are only fatal before `Welcome`, because an open-session `EnterSeat`
+/// may receive `RoomFull` non-fatally while the client stays connected as a spectator.)
+fn is_fatal(code: ErrorCode, welcomed: bool) -> bool {
     matches!(
         code,
         ErrorCode::VersionMismatch
             | ErrorCode::RoomNotFound
-            | ErrorCode::RoomFull
-            | ErrorCode::InProgress
             | ErrorCode::BadToken
             | ErrorCode::TooLarge
-    )
+    ) || (!welcomed && matches!(code, ErrorCode::RoomFull | ErrorCode::InProgress))
 }
 
 #[cfg(test)]

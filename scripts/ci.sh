@@ -43,6 +43,9 @@ cargo fmt --all --check
 step "dependency table (tech §1)"
 scripts/check-deps.sh
 
+step "licenses and third-party notices (rule 10)"
+scripts/license-audit.sh --check
+
 if [[ -n ${CI_HEADLESS:-} ]]; then
   step "clippy -D warnings (headless crates; CI_HEADLESS skips client and trunk)"
   cargo clippy "${HEADLESS[@]}" -p audio --all-targets -- -D warnings

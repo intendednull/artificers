@@ -28,6 +28,14 @@ impl MatchFactory<FakeSim> for FakeFactory {
             None => Err("level blob missing".into()),
         }
     }
+
+    fn encode_snapshot(&mut self, sim: &FakeSim) -> Option<Vec<u8>> {
+        Some(sim.snapshot())
+    }
+
+    fn restore_snapshot(&mut self, compressed: &[u8]) -> Result<FakeSim, String> {
+        FakeSim::restore(compressed)
+    }
 }
 
 /// One client frame: advance the sim, play one random tick if a local seat is active, flush.

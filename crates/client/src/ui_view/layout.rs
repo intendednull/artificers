@@ -182,6 +182,7 @@ const FORGE: ScreenLayout = ScreenLayout {
         p("btn.craft.util.", "rail"),
         p("btn.craft.toggle_legendary", "forge_extra"),
         p("btn.craft.strip_apex", "forge_extra"),
+        p("btn.craft.paint_item", "forge_extra"),
         p("select.craft.mat_param", "forge_extra"),
         p("err.craft.", "forge_extra"),
         p("err.import.", "forge_extra"),
@@ -473,6 +474,7 @@ const FOOTER: &[&str] = &[
     "confirm",
     "cancel",
     "close",
+    "save",
     "retry",
     "rematch",
     "main_menu",
@@ -499,6 +501,7 @@ pub fn screen_layout_for(screen: &str, mode: LayoutMode) -> &'static ScreenLayou
 /// Modal panel width in logical px (desktop).
 pub fn modal_width(modal: &str) -> f32 {
     match modal {
+        "modal.anvil" => 1020.0,
         "modal.settings" => 680.0,
         "modal.post_match" => 720.0,
         "modal.share_code" | "modal.import_code" | "modal.p2p_host" | "modal.p2p_join" => 640.0,
