@@ -24,6 +24,7 @@ mod party;
 mod play;
 mod pointer;
 mod post;
+mod quad_batch;
 #[cfg(test)]
 mod relay_e2e;
 mod relay_link;

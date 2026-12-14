@@ -1723,24 +1723,27 @@ impl Net {
                 act,
             };
         }
-        let Some(sim) = self.session.lockstep().map(|l| l.sim().clone()) else {
+        // Borrow the sim (`session` and `m` are separate fields). This used to clone the whole
+        // sim, cells and all (2.4 MB on a Large map), on every bot-seat tick: up to 8 clones a
+        // frame in bot matches.
+        let Some(sim) = self.session.lockstep().map(|l| l.sim()) else {
             return TickInput::default();
         };
         let m = self.m.as_mut().expect("checked");
         let ctl = &mut m.ctls[i];
-        if ctl.wants_plan(&sim) {
+        if ctl.wants_plan(sim) {
             let plan = match (m.bots[i], m.llm[i]) {
                 (_, Some(_)) => TurnPlan {
                     steps: vec![agent::Step::EndTurn],
                 },
-                (Some(b), None) => b.plan(&sim, &m.info),
+                (Some(b), None) => b.plan(sim, &m.info),
                 (None, None) => TurnPlan {
                     steps: vec![agent::Step::EndTurn],
                 },
             };
-            ctl.set_plan(&sim, &plan);
+            ctl.set_plan(sim, &plan);
         }
-        ctl.input(&sim, &m.info)
+        ctl.input(sim, &m.info)
     }
 
     fn record(&mut self, turn_before: u32, ev: Vec<SimEvent>, catching_up: bool) {

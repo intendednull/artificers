@@ -42,6 +42,7 @@ use crate::input::LocalInput;
 use crate::palette::hex;
 use crate::pointer::Pointer;
 use crate::post::{Light, Lights, PostImpact, lighting, rain_blockers};
+use crate::quad_batch::QuadBatch;
 use crate::scene::{GameData, WorldSource};
 
 const Z_SCORCH: f32 = 2.0;
@@ -394,14 +395,8 @@ struct Juice {
     next: usize,
     rings: Vec<Ring>,
     core_flashes: Vec<CoreFlash>,
-    core_flash_pool: Vec<Entity>,
-    core_flash_img: Handle<Image>,
     scorches: Vec<ScorchDecal>,
     scorch_next: usize,
-    scorch_pool: Vec<Entity>,
-    scorch_img: Handle<Image>,
-    pool: Vec<Entity>,
-    arc_pool: Vec<Entity>,
     preview: ShotPreview,
     flashes: Vec<Flash>,
     /// Decaying full-screen impact flash & dynamic bloom/exposure spike.
@@ -644,10 +639,21 @@ impl Juice {
 
 pub struct JuicePlugin;
 
+/// How busy the effect layers are, for the playtest perf inspector (`lifecycle.rs`): live
+/// particles + shockwave-ring pixels, and blasts/Ultimate blasts seen so far (monotonic counters,
+/// so a reader takes deltas).
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct FxLoad {
+    pub particles: u32,
+    pub blasts: u32,
+    pub ultimate_blasts: u32,
+}
+
 impl Plugin for JuicePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Callout>()
-            .init_resource::<PresentationTimeScale>();
+            .init_resource::<PresentationTimeScale>()
+            .init_resource::<FxLoad>();
         let fx = app.world().resource::<Config>().fx;
         if !(fx.juice || fx.shake > 0.0 || fx.hitstop || fx.light) {
             return;
@@ -675,8 +681,22 @@ fn setup(
     data: Res<GameData>,
     fonts: Res<crate::fonts::Fonts>,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<ColorMaterial>>,
     hud: Option<Res<HudOwnsCallouts>>,
 ) {
+    let core_flash_img = images.add(core_flash_image());
+    let scorch_img = images.add(scorch_decal_image());
+    let mut layer = |tex: Option<Handle<Image>>, z: f32| {
+        QuadBatch::spawn(&mut commands, &mut meshes, &mut mats, tex, z)
+    };
+    let batches = FxBatches {
+        parts: layer(None, Z_PARTICLE),
+        core: layer(Some(core_flash_img), Z_CORE_FLASH),
+        scorch: layer(Some(scorch_img), Z_SCORCH),
+        arc: layer(None, Z_ARC),
+    };
+    commands.insert_resource(batches);
     let r = &data.present.render;
     let mut tones = vec![[Color::BLACK; 3]; 256];
     for m in &data.set.materials {
@@ -698,14 +718,8 @@ fn setup(
         next: 0,
         rings: Vec::new(),
         core_flashes: Vec::new(),
-        core_flash_pool: Vec::new(),
-        core_flash_img: images.add(core_flash_image()),
         scorches: Vec::new(),
         scorch_next: 0,
-        scorch_pool: Vec::new(),
-        scorch_img: images.add(scorch_decal_image()),
-        pool: Vec::new(),
-        arc_pool: Vec::new(),
         preview: ShotPreview::default(),
         flashes: Vec::new(),
         impact_flash_rgb: Vec3::ZERO,
@@ -1109,6 +1123,7 @@ fn events(
     mut juice: ResMut<Juice>,
     mut texts: TextQuery,
     mut out: MessageWriter<Callout>,
+    mut load: ResMut<FxLoad>,
 ) {
     let fx = cfg.fx;
     let raw_dt = time.delta_secs().min(0.05);
@@ -1658,6 +1673,10 @@ fn events(
                     fx.reduced_flash,
                 );
                 // Nonlinear blast-scaled screen shake & directional camera kick.
+                load.blasts = load.blasts.wrapping_add(1);
+                if is_ult {
+                    load.ultimate_blasts = load.ultimate_blasts.wrapping_add(1);
+                }
                 let trauma_kick = blast_trauma(radius, chain_n, is_ult);
                 j.kick(trauma_kick, Some(at), center_cell);
                 let recoil = {
@@ -2875,6 +2894,20 @@ struct SimFx<'w> {
     post_impact: ResMut<'w, PostImpact>,
     juice: ResMut<'w, Juice>,
     lights: ResMut<'w, Lights>,
+    batches: ResMut<'w, FxBatches>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    load: ResMut<'w, FxLoad>,
+}
+
+/// One mesh per effect layer (`quad_batch.rs`): particles + shockwave rings, core flashes,
+/// scorch decals and the aim arc. Replaces ~2,800 pooled sprites whose per-frame colour/size
+/// changes each minted a new GPU material (P1-2).
+#[derive(Resource)]
+struct FxBatches {
+    parts: QuadBatch,
+    core: QuadBatch,
+    scorch: QuadBatch,
+    arc: QuadBatch,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -2907,6 +2940,8 @@ fn simulate(
     let time_scale = &mut *sim_fx.time_scale;
     let post_impact = &mut *sim_fx.post_impact;
     let lights = &mut *sim_fx.lights;
+    let batches = &mut *sim_fx.batches;
+    let meshes = &mut *sim_fx.meshes;
     let frozen = clock.hold > 0.0;
     let raw_dt = time.delta_secs().min(0.05);
     // Advance presentation slow-mo window on real time so it always returns smoothly to 1.0×.
@@ -3031,82 +3066,34 @@ fn simulate(
         }
         true
     });
-    let want = j.parts.len() + ring_px.len();
-    while j.pool.len() < want {
-        let e = commands
-            .spawn((
-                Sprite {
-                    custom_size: Some(Vec2::ONE),
-                    ..default()
-                },
-                Transform::from_xyz(0.0, 0.0, Z_PARTICLE),
-                Visibility::Hidden,
-            ))
-            .id();
-        j.pool.push(e);
-    }
-    let n_parts = j.parts.len();
-    for (i, &e) in j.pool.iter().enumerate() {
-        let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
-            continue;
-        };
-        let drawn = if let Some(p) = j.parts.get(i) {
-            let fade = (p.life / p.max).clamp(0.0, 1.0);
-            let age_frac = 1.0 - fade;
-            let sz = (p.size_from + (p.size_to - p.size_from) * age_frac).max(0.75);
-            let a = if p.glow {
-                fade.powf(0.45)
-            } else {
-                (fade.min(0.35) / 0.35) * 0.88
-            };
-            Some((p.pos, p.color.with_alpha(a), sz))
+    let quad = |pos: Vec2| cell_to_world(pos.floor() + Vec2::splat(0.5), actors.size);
+    batches.parts.clear();
+    for p in &j.parts {
+        let fade = (p.life / p.max).clamp(0.0, 1.0);
+        let age_frac = 1.0 - fade;
+        let sz = (p.size_from + (p.size_to - p.size_from) * age_frac).max(0.75);
+        let a = if p.glow {
+            fade.powf(0.45)
         } else {
-            ring_px.get(i - n_parts).copied()
+            (fade.min(0.35) / 0.35) * 0.88
         };
-        let Some((pos, color, sz)) = drawn else {
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
-            }
-            continue;
-        };
-        s.color = color;
-        s.custom_size = Some(Vec2::splat(sz));
-        let c = cell_to_world(pos.floor() + Vec2::splat(0.5), actors.size);
-        tf.translation = c.extend(Z_PARTICLE);
-        if *vis != Visibility::Inherited {
-            *vis = Visibility::Inherited;
-        }
+        batches
+            .parts
+            .push(quad(p.pos), Vec2::splat(sz), 0.0, p.color.with_alpha(a));
     }
+    for &(pos, color, sz) in &ring_px {
+        batches.parts.push(quad(pos), Vec2::splat(sz), 0.0, color);
+    }
+    batches.parts.commit(meshes);
+    sim_fx.load.particles = u32::try_from(j.parts.len() + ring_px.len()).unwrap_or(u32::MAX);
 
     // Core fireball / muzzle flash burst sprites.
     j.core_flashes.retain_mut(|cf| {
         cf.age += dt;
         cf.age < cf.max
     });
-    while j.core_flash_pool.len() < j.core_flashes.len() {
-        let e = commands
-            .spawn((
-                Sprite {
-                    image: j.core_flash_img.clone(),
-                    custom_size: Some(Vec2::splat(16.0)),
-                    ..default()
-                },
-                Transform::from_xyz(0.0, 0.0, Z_CORE_FLASH),
-                Visibility::Hidden,
-            ))
-            .id();
-        j.core_flash_pool.push(e);
-    }
-    for (i, &e) in j.core_flash_pool.iter().enumerate() {
-        let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
-            continue;
-        };
-        let Some(cf) = j.core_flashes.get(i) else {
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
-            }
-            continue;
-        };
+    batches.core.clear();
+    for cf in &j.core_flashes {
         let t = (cf.age / cf.max.max(0.001)).clamp(0.0, 1.0);
         let ease = 1.0 - (1.0 - t).powi(2);
         let sz = cf.size_from + (cf.size_to - cf.size_from) * ease;
@@ -3116,13 +3103,14 @@ fn simulate(
         } else {
             cf.color_hot
         };
-        s.color = hot.mix(&cf.color_cool, t).with_alpha(alpha);
-        s.custom_size = Some(Vec2::splat(sz));
-        let c = cell_to_world(cf.cell, actors.size);
-        tf.translation = c.extend(Z_CORE_FLASH);
-        tf.rotation = Quat::from_rotation_z(cf.rot);
-        *vis = Visibility::Inherited;
+        batches.core.push(
+            cell_to_world(cf.cell, actors.size),
+            Vec2::splat(sz),
+            cf.rot,
+            hot.mix(&cf.color_cool, t).with_alpha(alpha),
+        );
     }
+    batches.core.commit(meshes);
 
     // Persistent fading scorch/crater impact decals (above terrain, behind artificers).
     j.scorches.retain_mut(|sc| {
@@ -3132,43 +3120,22 @@ fn simulate(
     if j.scorch_next > j.scorches.len() {
         j.scorch_next = 0;
     }
-    while j.scorch_pool.len() < j.scorches.len() {
-        let e = commands
-            .spawn((
-                Sprite {
-                    image: j.scorch_img.clone(),
-                    custom_size: Some(Vec2::splat(24.0)),
-                    ..default()
-                },
-                Transform::from_xyz(0.0, 0.0, Z_SCORCH),
-                Visibility::Hidden,
-            ))
-            .id();
-        j.scorch_pool.push(e);
-    }
     let soot_col = color_of("#101118");
     let ember_col = color_of("#FF6A1A");
-    for (i, &e) in j.scorch_pool.iter().enumerate() {
-        let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
-            continue;
-        };
-        let Some(sc) = j.scorches.get(i) else {
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
-            }
-            continue;
-        };
+    batches.scorch.clear();
+    for sc in &j.scorches {
         // Hot glowing ember-rim phase over first 2.0 s, cooling into subtle crater soot char.
         let hot = (1.0 - sc.age / 2.0).clamp(0.0, 1.0);
         let fade = ((sc.max - sc.age) / 10.0).clamp(0.0, 1.0);
         let alpha = (0.28 + 0.38 * hot) * fade;
-        s.color = soot_col.mix(&ember_col, hot * 0.85).with_alpha(alpha);
-        s.custom_size = Some(Vec2::splat(sc.size));
-        let c = cell_to_world(sc.cell, actors.size);
-        tf.translation = c.extend(Z_SCORCH);
-        tf.rotation = Quat::from_rotation_z(sc.rot);
-        *vis = Visibility::Inherited;
+        batches.scorch.push(
+            cell_to_world(sc.cell, actors.size),
+            Vec2::splat(sc.size),
+            sc.rot,
+            soot_col.mix(&ember_col, hot * 0.85).with_alpha(alpha),
+        );
     }
+    batches.scorch.commit(meshes);
 
     if fx.light {
         push_lights(j, &actors, &data.tables, &input, dt, lights);
@@ -3374,11 +3341,16 @@ fn simulate(
         for (idx, &e) in m.texts.iter().enumerate() {
             if let Ok((_, mut col, mut font)) = texts.get_mut(e) {
                 col.0 = if idx == 4 { face_col } else { ink_col };
-                font.font_size = FontSize::Px(you_font_px);
+                // Any `TextFont` write re-shapes and re-lays out the text: only on a real change.
+                if !matches!(font.font_size, FontSize::Px(px) if px == you_font_px) {
+                    font.font_size = FontSize::Px(you_font_px);
+                }
             }
         }
         if let Ok((mut spr, mut ctf, mut cvis)) = sprites.get_mut(m.chevron) {
-            spr.color = face_col;
+            if spr.color != face_col {
+                spr.color = face_col;
+            }
             ctf.scale = Vec3::splat(chev_scale);
             *cvis = if emphasized {
                 Visibility::Inherited
@@ -3414,8 +3386,11 @@ fn simulate(
             rig.view.y * 0.5 - sling.anchor.y,
         );
         if let Ok((mut spr, mut tf, mut vis)) = sprites.get_mut(ring_e) {
-            spr.color = color_of(if sling.in_deadzone { MOTE } else { ASH })
+            let ring_col = color_of(if sling.in_deadzone { MOTE } else { ASH })
                 .with_alpha(if sling.in_deadzone { 0.85 } else { 0.35 });
+            if spr.color != ring_col {
+                spr.color = ring_col;
+            }
             tf.translation = anchor_scr.round().extend(Z_TEXT - 0.5);
             *vis = Visibility::Inherited;
         }
@@ -3618,7 +3593,6 @@ fn push_lights(
 /// a 1 px ink outline.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn aim_arc(
-    mut commands: Commands,
     cfg: Res<Config>,
     data: Res<GameData>,
     actors: Res<Actors>,
@@ -3627,7 +3601,8 @@ fn aim_arc(
     paint: Option<Res<crate::paint::PaintState>>,
     source: Res<WorldSource>,
     mut juice: ResMut<Juice>,
-    mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
+    mut batches: ResMut<FxBatches>,
+    mut meshes: ResMut<Assets<Mesh>>,
     // Reads the lockstep sim in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
@@ -3670,20 +3645,6 @@ fn aim_arc(
             WorldSource::Synthetic { .. } => {}
         }
     }
-    // Two sprites per dot: an ink square one cell bigger each side, then the face.
-    while j.arc_pool.len() < dots.len() * 2 {
-        let e = commands
-            .spawn((
-                Sprite {
-                    custom_size: Some(Vec2::ONE),
-                    ..default()
-                },
-                Transform::from_xyz(0.0, 0.0, Z_ARC),
-                Visibility::Hidden,
-            ))
-            .id();
-        j.arc_pool.push(e);
-    }
     // During touch slingshot, tint the forward arc with `#FFF07A` / selected spell accent (§3.3).
     let face = if pointer.slingshot.is_some_and(|s| !s.in_deadzone)
         && let Some(w) = actors.active()
@@ -3697,30 +3658,29 @@ fn aim_arc(
         color_of(&j.tune.arc_color)
     };
     let ink = color_of(INK);
-    for (i, &e) in j.arc_pool.iter().enumerate() {
-        let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
-            continue;
-        };
-        let Some(&(p, bracket)) = dots.get(i / 2) else {
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
-            }
-            continue;
-        };
-        let outline = i % 2 == 0;
-        let size = if bracket { 1.0 } else { 2.0 };
-        s.custom_size = Some(Vec2::splat(if outline { size + 2.0 } else { size }));
-        s.color = if outline { ink } else { face };
-        // 2×2 dots centre on a cell corner, 1×1 brackets on a cell centre.
-        let c = cell_to_world(p.round(), actors.size)
-            + if bracket {
-                Vec2::new(0.5, -0.5)
+    // Per dot an ink square one cell bigger each side, then the face. All outlines go first so
+    // every face draws over every outline (the sprites used z `Z_ARC` and `Z_ARC + 0.01`).
+    let arc = &mut batches.arc;
+    arc.clear();
+    for outline in [true, false] {
+        for &(p, bracket) in &dots {
+            let size = if bracket { 1.0 } else { 2.0 };
+            // 2×2 dots centre on a cell corner, 1×1 brackets on a cell centre.
+            let c = cell_to_world(p.round(), actors.size)
+                + if bracket {
+                    Vec2::new(0.5, -0.5)
+                } else {
+                    Vec2::ZERO
+                };
+            let (sz, col) = if outline {
+                (size + 2.0, ink)
             } else {
-                Vec2::ZERO
+                (size, face)
             };
-        tf.translation = c.extend(Z_ARC + if outline { 0.0 } else { 0.01 });
-        *vis = Visibility::Inherited;
+            arc.push(c, Vec2::splat(sz), 0.0, col);
+        }
     }
+    arc.commit(&mut meshes);
 }
 
 /// Pure camera-shake + directional-kick offset calculation (in screen pixels).
@@ -3822,14 +3782,8 @@ mod tests {
             next: 0,
             rings: Vec::new(),
             core_flashes: Vec::new(),
-            core_flash_pool: Vec::new(),
-            core_flash_img: Handle::default(),
             scorches: Vec::new(),
             scorch_next: 0,
-            scorch_pool: Vec::new(),
-            scorch_img: Handle::default(),
-            pool: Vec::new(),
-            arc_pool: Vec::new(),
             preview: ShotPreview::default(),
             flashes: Vec::new(),
             impact_flash_rgb: Vec3::ZERO,
@@ -4013,14 +3967,8 @@ mod tests {
             next: 0,
             rings: Vec::new(),
             core_flashes: Vec::new(),
-            core_flash_pool: Vec::new(),
-            core_flash_img: Handle::default(),
             scorches: Vec::new(),
             scorch_next: 0,
-            scorch_pool: Vec::new(),
-            scorch_img: Handle::default(),
-            pool: Vec::new(),
-            arc_pool: Vec::new(),
             preview: ShotPreview::default(),
             flashes: Vec::new(),
             impact_flash_rgb: Vec3::ZERO,
