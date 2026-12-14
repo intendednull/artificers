@@ -16,11 +16,12 @@
 //!
 //! [`decode_replay_file`] and [`decode_replay_file_with_roles`] enforce every structural and
 //! domain invariant before handing back a [`ReplayFile`]: total size `<= 4 MiB`, exact framing,
-//! checksum verification before deserialisation, bounded `postcard` decode with zero trailing
-//! bytes, `sim_id` consistency, lobby `MatchConfig` range checks (rejecting unlimited or huge
-//! phase durations), seat/artificer ceiling checks, `<= 432_000` ticks and capped log entries,
-//! advisory summary size (`<= 64 KiB`) and moment count (`<= 512`), blob table hash/size/reference
-//! integrity, and an injected content validator callback for every embedded blob.
+//! checksum verification before deserialisation, memory-budgeted `postcard` decode
+//! ([`MAX_REPLAY_DECODE_BYTES`]) with zero trailing bytes, `sim_id` consistency, lobby
+//! `MatchConfig` range checks (rejecting unlimited or huge phase durations), seat/artificer
+//! ceiling checks, `<= 432_000` ticks and capped log entries, advisory summary size (`<= 64 KiB`)
+//! and moment count (`<= 512`), blob table hash/size/reference integrity, and an injected content
+//! validator callback for every embedded blob.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -30,6 +31,8 @@ pub use sim::{MatchConfig, Outcome, SIM_VERSION, Spellbook, Tables};
 use sim::{MatchMode, SeatId, TeamId, validate_spellbook};
 
 use crate::{BlobHash, Ctl, LogEntry, MAX_SEATS, Replay};
+
+mod budget;
 
 // ---------------------------------------------------------------------------------------------
 // Container and validation constants
@@ -49,6 +52,28 @@ pub const REPLAY_ENVELOPE_OVERHEAD: usize = REPLAY_HEADER_LEN + REPLAY_TRAILER_L
 
 /// Maximum `.rbreplay` container size: 4 MiB (§5 item 1).
 pub const MAX_REPLAY_FILE_BYTES: usize = 4 * 1024 * 1024;
+/// Heap budget for decoding one untrusted replay body: 64 MiB.
+///
+/// `postcard` materialises the whole [`ReplayFile`] before [`decode_replay_file`] can apply the
+/// §5 caps, and a value can be ~40x larger in memory than on the wire (a 3-byte `Ctl::Forfeit`
+/// log entry fills a 112-byte `LogEntry` slot on 64-bit), so the decode is charged against this
+/// budget as it goes and fails with [`ReplayFileError::DecodeBudgetExceeded`] once it is spent.
+/// The charge tracks real heap closely: modelled `Vec` capacity (std's doubling), `Box` contents,
+/// and string/byte lengths (see `replay_file/budget.rs`).
+///
+/// Why 64 MiB: the heaviest file a real recording can produce is a turn-based match logged up to
+/// [`MAX_REPLAY_TICKS`]. Input entries are flushed every `BATCH_TICKS` (4) ticks, so that is about
+/// 108k `LogEntry::Input`s, each a 112-byte slot plus a 4-run `Frames` buffer (4 x 80 B), with
+/// the rest of the 4 MiB file filled by blobs: it charges 50.2 MiB on 64-bit (measured by
+/// `longest_legit_shaped_replay_fits_the_decode_budget`, built from the SIM 18 fixture's log).
+/// 64 MiB keeps every such file decoding as before with over 25% headroom; a 24-32 MiB budget would
+/// reject legitimate replays longer than roughly 50-70 minutes of logged play. A file the
+/// structural caps admit but no recorder writes (e.g. `MAX_LOG_ENTRIES` one-tick input entries)
+/// may now be refused. Peak real heap for a hostile file stays below ~1.5x the budget: charged
+/// capacity is what `Vec` really reserves, plus at most the old buffer a growing `Vec` holds while
+/// `realloc` copies (half the new one). Peaks are measured in
+/// `crates/harness/tests/replay_decode_budget.rs`.
+pub const MAX_REPLAY_DECODE_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum replay duration: 432 000 ticks (2 hours at 60 Hz, §5 item 5).
 pub const MAX_REPLAY_TICKS: u32 = 432_000;
 /// Maximum canonical log entries in a replay (§5 item 5).
@@ -197,6 +222,9 @@ pub enum ReplayFileError {
     BadChecksum { expected: u64, computed: u64 },
     /// Postcard decode failed or trailing bytes remained inside `body_len`.
     MalformedBody,
+    /// Decoding the body would need more than `budget` ([`MAX_REPLAY_DECODE_BYTES`]) bytes of
+    /// memory: a hostile file packing many tiny wire values that expand in memory.
+    DecodeBudgetExceeded { budget: usize },
     /// `replay.sim_id` disagrees with `compute_sim_id(sim_version, content_hash)`.
     SimIdMismatch { declared: u64, computed: u64 },
     /// `MatchConfig` failed lobby range checks (§5 item 4).
@@ -243,6 +271,10 @@ impl fmt::Display for ReplayFileError {
                 "replay checksum mismatch (expected 0x{expected:016x}, got 0x{computed:016x})"
             ),
             ReplayFileError::MalformedBody => write!(f, "malformed postcard replay body"),
+            ReplayFileError::DecodeBudgetExceeded { budget } => write!(
+                f,
+                "replay body needs more than {budget} bytes of memory to decode"
+            ),
             ReplayFileError::SimIdMismatch { declared, computed } => write!(
                 f,
                 "replay sim_id mismatch (declared 0x{declared:016x}, expected 0x{computed:016x})"
@@ -394,11 +426,7 @@ where
     }
 
     let body = &bytes[REPLAY_HEADER_LEN..payload_end];
-    let (file, trailing): (ReplayFile, &[u8]) =
-        postcard::take_from_bytes(body).map_err(|_| ReplayFileError::MalformedBody)?;
-    if !trailing.is_empty() {
-        return Err(ReplayFileError::MalformedBody);
-    }
+    let file = decode_budgeted_body(body, MAX_REPLAY_DECODE_BYTES)?;
 
     validate_replay_structure(&file)?;
 
@@ -431,6 +459,27 @@ where
         }
     }
 
+    Ok(file)
+}
+
+/// Decodes a `postcard(ReplayFile)` body with no trailing bytes, charging the decode against a
+/// `budget`-byte memory budget (see [`MAX_REPLAY_DECODE_BYTES`]). Valid bodies decode to exactly
+/// what `postcard::from_bytes` would produce.
+fn decode_budgeted_body(body: &[u8], budget: usize) -> Result<ReplayFile, ReplayFileError> {
+    let meter = budget::Budget::new(budget);
+    let mut de = postcard::Deserializer::from_bytes(body);
+    let decoded = ReplayFile::deserialize(budget::BudgetDeserializer::new(&mut de, &meter));
+    let file = match decoded {
+        Ok(file) => file,
+        Err(_) if meter.exhausted() => {
+            return Err(ReplayFileError::DecodeBudgetExceeded { budget });
+        }
+        Err(_) => return Err(ReplayFileError::MalformedBody),
+    };
+    let trailing = de.finalize().map_err(|_| ReplayFileError::MalformedBody)?;
+    if !trailing.is_empty() {
+        return Err(ReplayFileError::MalformedBody);
+    }
     Ok(file)
 }
 
@@ -1340,5 +1389,232 @@ mod tests {
             accepted < 500,
             "unexpectedly accepted {accepted} mutated files"
         );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // M1: memory-budgeted body decode. Peak-heap measurements live in
+    // `crates/harness/tests/replay_decode_budget.rs` (a counting allocator needs `unsafe`).
+
+    fn legacy_fixture() -> Vec<u8> {
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/replays/legacy/sim18-apothecary.rbreplay"
+        ))
+        .expect("legacy fixture present")
+    }
+
+    fn container(body: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(body.len() + REPLAY_ENVELOPE_OVERHEAD);
+        out.extend_from_slice(&REPLAY_MAGIC);
+        out.extend_from_slice(&REPLAY_FILE_FORMAT.to_le_bytes());
+        out.extend_from_slice(&REPLAY_FILE_FLAGS.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(body);
+        let ck = xxh3_64(&out);
+        out.extend_from_slice(&ck.to_le_bytes());
+        out
+    }
+
+    fn varint(mut n: usize, out: &mut Vec<u8>) {
+        while n >= 0x80 {
+            out.push((n as u8) | 0x80);
+            n >>= 7;
+        }
+        out.push(n as u8);
+    }
+
+    /// `sample_replay_file()` with `log = [head ++ varint(count) ++ item * count ++ tail]` spliced
+    /// in as raw postcard bytes, so the hostile file never exists as an in-memory `ReplayFile`.
+    /// With `head` empty the items are whole log entries and `count` is the log length.
+    fn spliced(head: &[u8], count: usize, item: &[u8], tail: &[u8]) -> Vec<u8> {
+        let mut base = sample_replay_file();
+        base.replay.log.clear();
+        base.replay.turn_hashes.clear();
+        let mut body = postcard::to_allocvec(&base).unwrap();
+        // ... log: varint(0), turn_hashes: varint(0) end the body.
+        assert_eq!(body.split_off(body.len() - 2), [0, 0]);
+        if head.is_empty() {
+            varint(count, &mut body);
+        } else {
+            body.push(1);
+            body.extend_from_slice(head);
+            varint(count, &mut body);
+        }
+        for _ in 0..count {
+            body.extend_from_slice(item);
+        }
+        body.extend_from_slice(tail);
+        body.push(0); // turn_hashes
+        let bytes = container(&body);
+        assert!(
+            bytes.len() <= MAX_REPLAY_FILE_BYTES,
+            "{} bytes",
+            bytes.len()
+        );
+        bytes
+    }
+
+    /// Smallest budget `decode_budgeted_body` accepts `body` under.
+    fn min_budget(body: &[u8]) -> usize {
+        let (mut lo, mut hi) = (0usize, MAX_REPLAY_DECODE_BYTES);
+        assert!(decode_budgeted_body(body, hi).is_ok());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if decode_budgeted_body(body, mid).is_ok() {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    }
+
+    fn assert_budget_error(bytes: &[u8]) {
+        assert_eq!(
+            decode_replay_file(bytes, &mut ok_blob).map(|_| ()),
+            Err(ReplayFileError::DecodeBudgetExceeded {
+                budget: MAX_REPLAY_DECODE_BYTES
+            })
+        );
+    }
+
+    #[test]
+    fn hostile_tiny_entry_logs_exhaust_the_decode_budget() {
+        let forfeit = postcard::to_allocvec(&LogEntry::Ctl(Ctl::Forfeit(SeatId(0)))).unwrap();
+        assert_eq!(forfeit, [2, 0, 0]);
+        assert_budget_error(&spliced(&[], 1_350_000, &forfeit, &[]));
+
+        let empty_bundle = postcard::to_allocvec(&LogEntry::Bundle {
+            first_tick: 0,
+            ctl: Vec::new(),
+            inputs: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(empty_bundle, [4, 0, 0, 0]);
+        assert_budget_error(&spliced(&[], 1_000_000, &empty_bundle, &[]));
+
+        // One Bundle { first_tick: 0, ctl: [], inputs: [Frames([]); 4M] }.
+        let one_frame = postcard::to_allocvec(&LogEntry::Bundle {
+            first_tick: 0,
+            ctl: Vec::new(),
+            inputs: vec![Frames(Vec::new())],
+        })
+        .unwrap();
+        assert_eq!(one_frame, [4, 0, 0, 1, 0]);
+        assert_budget_error(&spliced(&[4, 0, 0], 4_000_000, &[0], &[]));
+    }
+
+    /// `Box<SeatStart>` in `Ctl::SeatJoined` is invisible to a deserializer; the charge must still
+    /// include every boxed `SeatStart`, not just the 16-byte `Ctl` slot.
+    #[test]
+    fn boxed_seat_starts_are_charged() {
+        let seat = sample_replay_file().replay.start.seats[0].clone();
+        let ctl = postcard::to_allocvec(&Ctl::SeatJoined {
+            seat: SeatId(0),
+            start: Box::new(seat),
+            at: None,
+        })
+        .unwrap();
+        let n = 10_000;
+        // Bundle { first_tick: 0, ctl: [SeatJoined; n], inputs: [] }
+        let bytes = spliced(&[4, 0], n, &ctl, &[0]);
+        let body = &bytes[REPLAY_HEADER_LEN..bytes.len() - REPLAY_TRAILER_LEN];
+        let need = min_budget(body);
+        let boxed = n * (std::mem::size_of::<SeatStart>() - std::mem::size_of::<usize>());
+        println!("{n} boxed SeatJoined charge {need} B (boxed SeatStarts alone: {boxed} B)");
+        assert!(need > boxed, "{need} B charged");
+    }
+
+    #[test]
+    fn budgeted_decode_matches_plain_postcard_and_legit_files_charge_little() {
+        let bytes = legacy_fixture();
+        let body = &bytes[REPLAY_HEADER_LEN..bytes.len() - REPLAY_TRAILER_LEN];
+        let plain: ReplayFile = postcard::from_bytes(body).unwrap();
+        assert_eq!(
+            decode_budgeted_body(body, MAX_REPLAY_DECODE_BYTES),
+            Ok(plain.clone())
+        );
+        let need = min_budget(body);
+        println!("legacy SIM 18 fixture charges {need} B");
+        assert!(need < 1024 * 1024, "fixture charges {need} B");
+        assert_eq!(
+            decode_budgeted_body(body, need - 1),
+            Err(ReplayFileError::DecodeBudgetExceeded { budget: need - 1 })
+        );
+
+        let sample = encode_replay_file(&sample_replay_file()).unwrap();
+        let sample_body = &sample[REPLAY_HEADER_LEN..sample.len() - REPLAY_TRAILER_LEN];
+        assert_eq!(
+            decode_budgeted_body(sample_body, MAX_REPLAY_DECODE_BYTES),
+            Ok(sample_replay_file())
+        );
+    }
+
+    #[test]
+    fn max_log_entries_fit_the_decode_budget() {
+        let forfeit = postcard::to_allocvec(&LogEntry::Ctl(Ctl::Forfeit(SeatId(0)))).unwrap();
+        let bytes = spliced(&[], MAX_LOG_ENTRIES, &forfeit, &[]);
+        let body = &bytes[REPLAY_HEADER_LEN..bytes.len() - REPLAY_TRAILER_LEN];
+        let need = min_budget(body);
+        println!("{MAX_LOG_ENTRIES} Ctl::Forfeit entries charge {need} B");
+        let file = decode_replay_file(&bytes, &mut ok_blob).expect("ceiling log decodes");
+        assert_eq!(file.replay.log.len(), MAX_LOG_ENTRIES);
+    }
+
+    /// The heaviest legitimately shaped file: the SIM 18 fixture's turn-based log repeated up to
+    /// `MAX_REPLAY_TICKS`, with the rest of the 4 MiB file filled by a level and two skin blobs.
+    /// [`MAX_REPLAY_DECODE_BYTES`] is sized from what this charges.
+    #[test]
+    fn longest_legit_shaped_replay_fits_the_decode_budget() {
+        let bytes = legacy_fixture();
+        let body = &bytes[REPLAY_HEADER_LEN..bytes.len() - REPLAY_TRAILER_LEN];
+        let mut file: ReplayFile = postcard::from_bytes(body).unwrap();
+        let ticks: u32 = file
+            .replay
+            .log
+            .iter()
+            .map(|e| match e {
+                LogEntry::Input { frames, .. } => {
+                    frames.0.iter().map(|&(_, run)| u32::from(run)).sum()
+                }
+                _ => 0,
+            })
+            .sum();
+        let repeats = (MAX_REPLAY_TICKS / ticks) as usize;
+        let one = std::mem::take(&mut file.replay.log);
+        for _ in 0..repeats {
+            file.replay.log.extend(one.iter().cloned());
+        }
+        // Fill the rest of the 4 MiB file with three blobs (level, two skins).
+        let log_only = encode_replay_file(&file)
+            .expect("log-only file encodes")
+            .len();
+        let each = ((MAX_REPLAY_FILE_BYTES - log_only - 128) / 3).min(MAX_EMBEDDED_BLOB_BYTES);
+        let blob = |salt: u8| -> (BlobHash, Vec<u8>) {
+            let mut data = pattern_buffer(each);
+            data[0] = salt;
+            (BlobHash::of(&data), data)
+        };
+        let (level, skin0, skin1) = (blob(1), blob(2), blob(3));
+        file.replay.start.level = level.0;
+        file.replay.start.seats[0].skin = Some(skin0.0);
+        file.replay.start.seats[1].skin = Some(skin1.0);
+        file.replay.blobs = vec![level, skin0, skin1];
+        file.replay.blobs.sort_by_key(|(h, _)| *h);
+
+        let bytes = encode_replay_file(&file).expect("legit-shaped file encodes");
+        let body = &bytes[REPLAY_HEADER_LEN..bytes.len() - REPLAY_TRAILER_LEN];
+        let need = min_budget(body);
+        println!(
+            "{} log entries ({repeats} x fixture), {} B on disk, charge {need} B",
+            file.replay.log.len(),
+            bytes.len()
+        );
+        // At least 20% headroom under the budget.
+        assert!(
+            need + need / 5 < MAX_REPLAY_DECODE_BYTES,
+            "legit-shaped file charges {need} B"
+        );
+        assert_eq!(decode_replay_file(&bytes, &mut ok_blob), Ok(file));
     }
 }
