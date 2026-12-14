@@ -245,13 +245,13 @@ mod tests {
     #[cfg(feature = "wss")]
     #[test]
     fn parses_https_urls() {
-        let t = parse_url("https://brimstroke.fly.dev/api/rooms").unwrap();
+        let t = parse_url("https://relay.example.com/api/rooms").unwrap();
         assert_eq!(
             t,
             Target {
-                host: "brimstroke.fly.dev".into(),
+                host: "relay.example.com".into(),
                 port: 443,
-                host_header: "brimstroke.fly.dev".into(),
+                host_header: "relay.example.com".into(),
                 path: "/api/rooms".into(),
                 tls: true,
             }
@@ -264,7 +264,7 @@ mod tests {
     #[cfg(not(feature = "wss"))]
     #[test]
     fn https_needs_the_feature() {
-        let err = parse_url("https://brimstroke.fly.dev/api/rooms").unwrap_err();
+        let err = parse_url("https://relay.example.com/api/rooms").unwrap_err();
         assert!(err.contains("`wss` feature"), "{err}");
     }
 

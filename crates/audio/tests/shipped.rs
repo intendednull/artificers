@@ -273,3 +273,114 @@ fn shipped_fallback_ambience_beds_are_gentle() {
         }
     }
 }
+
+#[test]
+fn terrain_stamp_events_play_dedicated_patches_and_respect_voice_caps() {
+    use sim::{MatId, StampKind};
+
+    let (_, mut d) = shipped();
+    let mut b = NullBackend::default();
+    let view = View {
+        x: 256,
+        y: 144,
+        width: 512,
+        height: 288,
+        underground: false,
+    };
+    d.cue(&Cue::MatchStarted {
+        local_team: Some(TeamId(0)),
+        retreat_ticks: 180,
+    });
+    d.frame(view);
+    d.drain(&mut b);
+    b.log.clear();
+
+    for (i, (kind, expect_patch)) in [
+        (StampKind::Fill, "stamp_fill"),
+        (StampKind::Erase, "stamp_erase"),
+        (StampKind::Shatter, "stamp_shatter"),
+        (StampKind::Transmute, "stamp_transmute"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Space stamps by 10 frames so each kind clears min_gap cleanly.
+        for _ in 0..10 {
+            d.frame(view);
+        }
+        d.sim_tick(
+            &TickStats::default(),
+            &[SimEvent::Stamp {
+                kind,
+                at: Px {
+                    x: 220 + (i as i32) * 20,
+                    y: 144,
+                },
+                to: Px {
+                    x: 260 + (i as i32) * 20,
+                    y: 144,
+                },
+                size: 24,
+                mat: MatId(2),
+            }],
+        );
+        d.frame(view);
+        d.drain(&mut b);
+        assert_eq!(
+            b.count(expect_patch),
+            1,
+            "expected `{expect_patch}` for {kind:?}"
+        );
+    }
+
+    // Flood 120 rapid Shatter/Fill stamps across 40 frames: P0A caps must hold with zero runaway voices.
+    for t in 0..40i32 {
+        let evs = [
+            SimEvent::Stamp {
+                kind: StampKind::Shatter,
+                at: Px { x: 256, y: 144 },
+                to: Px { x: 256, y: 144 },
+                size: 64,
+                mat: MatId::AIR,
+            },
+            SimEvent::Stamp {
+                kind: StampKind::Fill,
+                at: Px { x: 256, y: 144 },
+                to: Px { x: 260 + t, y: 144 },
+                size: 13,
+                mat: MatId(5),
+            },
+        ];
+        d.sim_tick(&TickStats::default(), &evs);
+        d.frame(view);
+        assert!(
+            d.active_voices() <= 12,
+            "frame {t}: active voices {} exceeded P0A cap 12",
+            d.active_voices()
+        );
+        assert!(d.voices_of("stamp_shatter") <= 2);
+        assert!(d.voices_of("stamp_fill") <= 2);
+    }
+    assert!(
+        d.active_sustained_beds().contains(&"sustained_rumble"),
+        "repeated shatter stamps must engage sustained_rumble bed"
+    );
+
+    // Background sim silence gate must immediately silence all stamp SFX.
+    d.set_sim_active(false);
+    d.drain(&mut b);
+    b.log.clear();
+    d.sim_tick(
+        &TickStats::default(),
+        &[SimEvent::Stamp {
+            kind: StampKind::Shatter,
+            at: Px { x: 256, y: 144 },
+            to: Px { x: 256, y: 144 },
+            size: 64,
+            mat: MatId::AIR,
+        }],
+    );
+    d.frame(view);
+    d.drain(&mut b);
+    assert_eq!(b.count("stamp_shatter"), 0);
+}

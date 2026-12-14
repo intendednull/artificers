@@ -252,17 +252,17 @@ fn rune_modifier_image() -> Image {
     pixel_icon(rows)
 }
 
-/// Carved 7×7 Apex / Ultimate rune glyph (5-point solar starburst).
+/// Carved 7×7 Apex / Ultimate rune glyph (5-point star).
 fn rune_apex_image() -> Image {
     #[rustfmt::skip]
     let rows: [[u8; 7]; 7] = [
-        [1, 0, 0, 1, 0, 0, 1],
-        [0, 1, 0, 1, 0, 1, 0],
+        [0, 0, 0, 1, 0, 0, 0],
         [0, 0, 1, 1, 1, 0, 0],
-        [1, 1, 1, 0, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1],
+        [0, 1, 1, 1, 1, 1, 0],
         [0, 0, 1, 1, 1, 0, 0],
-        [0, 1, 0, 1, 0, 1, 0],
-        [1, 0, 0, 1, 0, 0, 1],
+        [0, 1, 1, 0, 1, 1, 0],
+        [1, 1, 0, 0, 0, 1, 1],
     ];
     pixel_icon(rows)
 }

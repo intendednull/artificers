@@ -582,7 +582,11 @@ impl Client {
             }
             SessionEvent::Lobby(_)
             | SessionEvent::BlobReady(_)
-            | SessionEvent::Ephemeral { .. } => {}
+            | SessionEvent::Ephemeral { .. }
+            | SessionEvent::SnapshotPending { .. }
+            | SessionEvent::SnapshotRestored { .. }
+            | SessionEvent::SnapshotRejected { .. }
+            | SessionEvent::EpochRestarted { .. } => {}
         }
     }
 

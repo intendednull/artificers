@@ -369,6 +369,16 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Party-2: a link to a nonexistent party costs the current party** (Fable review, 2026-12-14). The invite-switch
+  `Leave` goes out before the new join is known to work. Send the `Leave` only after the new party's `Welcome`, or add
+  the optional "Switch party?" confirmation prompt.
+- **Pin the seed in `harness::join_e2e::scripted_llm_vs_bot_with_reconnect_by_token`** (Bot-Terrain-1 handoff,
+  2026-12-14): it flaked once on an unseeded Turn-1 Easy-bot KO (3/3 on rerun). Pin `--seed` in `join_e2e.rs`.
+- **Party-1-Hardening follow-ups (Fable, 2026-12-13, PASS on `3f91aad`):** L2 the concurrent-socket table fails closed
+  at 4,096 addresses (a ~/48 IPv6 holder at ~500 sockets/s could fill it; the 300-party cap is the cheaper attack);
+  L3 adopted parties carry no slot, so after a drain handoff the creator's count restarts and caps are per Machine.
+  Still open: how Fly treats a client-sent `Fly-Client-IP` (the rightmost-header choice depends on it), the room half of
+  R2, and the shared secret for `/internal/*`.
 - **Party: never auto-announce a room joined from outside** (Fable Party-2 review low; lead ruling 2026-12-13). Today
   joining any relay room while holding launch rights announces it to the party, so a third party's room code is shared
   without asking. Auto-announce only rooms the launcher created through the party flow.

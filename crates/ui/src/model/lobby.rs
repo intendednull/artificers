@@ -65,7 +65,7 @@ pub(super) struct LobbyForms {
     pub(super) create_name: String,
     create_mode: u8,
     /// What the pending `CreateRoom` asked for.
-    creating: Option<RoomTransport>,
+    pub(super) creating: Option<RoomTransport>,
     pub(super) join_code: String,
     pub(super) join_name: String,
     /// Host: the last generated invite.
@@ -139,7 +139,7 @@ impl RoomState {
             .map(|(_, t)| t.as_str())
     }
 
-    fn my_seat(&self) -> Option<&proto::LobbySeat> {
+    pub(super) fn my_seat(&self) -> Option<&proto::LobbySeat> {
         self.seat
             .and_then(|s| self.lobby.seats.get(usize::from(s.0)))
     }
@@ -291,19 +291,29 @@ impl UiModel {
             "select.lobby.sd_round" => config.sudden_death.start_round = SD_ROUND_N[pos(SD_ROUNDS)],
             "select.lobby.map" => {
                 let i = self.map_options().iter().position(|o| o == option);
+                let arenas_len = self.cat.arenas.len();
                 let doc = i.and_then(|i| {
-                    self.cat
-                        .arenas
-                        .get(i)
-                        .map(|(_, d)| d)
-                        .or_else(|| self.maps.get(i - self.cat.arenas.len().min(i)))
+                    if i < arenas_len {
+                        self.cat.arenas.get(i).map(|(_, d)| d.clone())
+                    } else {
+                        self.maps.get(i - arenas_len).cloned()
+                    }
                 });
                 let Some(doc) = doc else { return Vec::new() };
+                self.preferred_map = i.and_then(|idx| idx.checked_sub(arenas_len));
                 let hash = sim::BlobHash::of(&doc.to_bytes());
                 if let Some(r) = &mut self.room {
                     r.map_name = option.to_owned();
                 }
-                return vec![UiEffect::Lobby(LobbyOp::SetLevel(hash))];
+                let mut out = vec![UiEffect::Lobby(LobbyOp::SetLevel(hash))];
+                let grav = doc.gravity_preset();
+                let wind = doc.wind_preset();
+                if config.gravity != grav || config.wind != wind {
+                    config.gravity = grav;
+                    config.wind = wind;
+                    out.push(UiEffect::Lobby(LobbyOp::SetConfig(config)));
+                }
+                return out;
             }
             s if s.starts_with("select.lobby.spellbook.") => {
                 let Some(seat) = room.seat else {
@@ -565,7 +575,39 @@ impl UiModel {
         if quick && lobby.seats.len() < 2 {
             out.push(UiEffect::Lobby(LobbyOp::AddBot(BotKind::Easy)));
         }
-        let map_name = self.arena_name(lobby.level).unwrap_or_else(|| "—".into());
+        let mut map_name = self.arena_name(lobby.level).unwrap_or_else(|| {
+            if lobby.level.is_some() {
+                "Custom Map".into()
+            } else {
+                "—".into()
+            }
+        });
+        // Auto-equip the player's most recently saved custom map when hosting a new room.
+        if seat == Some(lobby.admin)
+            && !lobby.started
+            && matches!(kind, RoomKind::Local | RoomKind::Relay | RoomKind::P2pHost)
+            && let Some(slot) = self.preferred_map
+            && let Some(doc) = self.maps.get(slot).cloned()
+        {
+            let hash = sim::BlobHash::of(&doc.to_bytes());
+            map_name = format!("Custom {}: {}", slot + 1, doc.name);
+            out.push(UiEffect::Lobby(LobbyOp::SetLevel(hash)));
+            let mut cfg = lobby.config.clone();
+            if kind == RoomKind::Relay && pending == Some(Pending::Create) {
+                cfg.mode = match self.lobby.create_mode {
+                    1 => sim::MatchMode::Squad,
+                    2 => sim::MatchMode::FreeForAll,
+                    _ => sim::MatchMode::Duel,
+                };
+            }
+            let grav = doc.gravity_preset();
+            let wind = doc.wind_preset();
+            if cfg.gravity != grav || cfg.wind != wind {
+                cfg.gravity = grav;
+                cfg.wind = wind;
+                out.push(UiEffect::Lobby(LobbyOp::SetConfig(cfg)));
+            }
+        }
         self.room = Some(RoomState {
             lobby,
             seat,
@@ -629,13 +671,45 @@ impl UiModel {
         }
     }
 
-    /// The starter arena with this level hash, by name.
+    /// The starter arena, saved custom map, or announced remote custom map with this hash.
     fn arena_name(&self, level: Option<sim::BlobHash>) -> Option<String> {
-        self.cat
+        let level = level?;
+        if let Some((n, _)) = self
+            .cat
             .arenas
             .iter()
-            .find(|(_, d)| Some(sim::BlobHash::of(&d.to_bytes())) == level)
-            .map(|(n, _)| n.clone())
+            .find(|(_, d)| sim::BlobHash::of(&d.to_bytes()) == level)
+        {
+            return Some(n.clone());
+        }
+        if let Some((i, m)) = self
+            .maps
+            .iter()
+            .enumerate()
+            .find(|(_, d)| sim::BlobHash::of(&d.to_bytes()) == level)
+        {
+            return Some(format!("Custom {}: {}", i + 1, m.name));
+        }
+        self.remote_level_names.get(&level).cloned()
+    }
+
+    /// Records the decoded title of a room's custom level blob once it arrives over the wire.
+    pub(super) fn level_name_received(&mut self, hash: sim::BlobHash, name: String) {
+        if self.remote_level_names.len() >= 16
+            && !self.remote_level_names.contains_key(&hash)
+            && let Some(first) = self.remote_level_names.keys().next().copied()
+        {
+            self.remote_level_names.remove(&first);
+        }
+        self.remote_level_names.insert(hash, name);
+        if self
+            .room
+            .as_ref()
+            .is_some_and(|r| r.lobby.level == Some(hash))
+            && let Some(resolved) = self.arena_name(Some(hash))
+        {
+            self.set_map_name(resolved);
+        }
     }
 
     fn lobby_changed_tail(&mut self) -> Vec<UiEffect> {
@@ -979,17 +1053,24 @@ impl UiModel {
                     .on(admin)
                     .val(opt(RETREAT_TIMERS, pos_r as u8)),
             );
+            let sd_val = opt(SUDDEN_DEATH, pos_sd as u8);
+            let (sd_summary, sd_chip) = match c.sudden_death.calamity {
+                Some(Calamity::LavaTide) => (
+                    "Rising Lava Tide floods the arena from below after the chosen round. Other calamity modes are Coming Soon.",
+                    "Rising Lava Tide · Active".to_owned(),
+                ),
+                None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
+                Some(_) => (
+                    "Coming Soon — not yet active in matches. Select Rising Lava Tide for an active Sudden Death calamity.",
+                    format!("{sd_val} (Coming Soon)"),
+                ),
+            };
             v.put(
                 ids::SELECT_LOBBY_SUDDEN_DEATH,
                 UiNode::new(Role::Select, "Sudden Death")
                     .on(admin)
-                    .val(opt(SUDDEN_DEATH, pos_sd as u8))
-                    .tip_full(
-                        "Sudden Death",
-                        "Calamity that escalates the match after the chosen round.",
-                        [opt(SUDDEN_DEATH, pos_sd as u8)],
-                        ["Lava Tide"],
-                    ),
+                    .val(sd_val)
+                    .tip_full("Sudden Death", sd_summary, [sd_chip], ["Lava Tide"]),
             );
             v.put(
                 ids::SELECT_LOBBY_SD_ROUND,
@@ -1495,5 +1576,49 @@ mod tests {
             .map(|id| id.as_str().to_owned())
             .collect();
         assert_eq!(errs, vec!["err.join.invalid_format"]);
+    }
+
+    #[test]
+    fn sudden_death_tooltip_marks_coming_soon_honestly() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let mut lobby = LobbyState {
+            room: RoomCode("ABC234".into()),
+            admin: SeatId(0),
+            config: MatchConfig::duel(),
+            level: None,
+            llm_think_s: 120,
+            seats: vec![LobbySeat {
+                name: "Morgana".into(),
+                kind: SeatKind::Human,
+                team: sim::TeamId(0),
+                ready: false,
+                spellbook: None,
+                skin: None,
+                tombstone: sim::TombstoneMask::SOLID,
+                owner: Some(ConnId(1)),
+                level_ack: LevelAck::Ok,
+            }],
+            started: false,
+        };
+        let mut m = UiModel::new(cat, 1);
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby.clone()),
+            seat: Some(SeatId(0)),
+        });
+        let _ = m.update(UiAction::Click(crate::ids::BTN_LOBBY_TOGGLE_RULES.id()));
+        let tip = m.view().nodes[&crate::ids::SELECT_LOBBY_SUDDEN_DEATH.id()]
+            .tooltip
+            .clone()
+            .expect("sudden death tooltip");
+        assert!(tip.summary.contains("Coming Soon"));
+
+        lobby.config.sudden_death.calamity = Some(sim::Calamity::ArcaneMeltdown);
+        let _ = m.update(UiAction::LobbyChanged(Box::new(lobby)));
+        let tip = m.view().nodes[&crate::ids::SELECT_LOBBY_SUDDEN_DEATH.id()]
+            .tooltip
+            .clone()
+            .expect("coming soon tooltip");
+        assert!(tip.summary.contains("Coming Soon"));
+        assert!(tip.chips.iter().any(|c| c.contains("Coming Soon")));
     }
 }

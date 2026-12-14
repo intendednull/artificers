@@ -90,6 +90,7 @@ impl Tables {
             burn: None,
             rubble: None,
             collapses: false,
+            keep_out: 0,
             obs_priority: 0,
         };
         let bedrock = MatProps {
@@ -181,9 +182,13 @@ pub struct MatProps {
     /// (a `Set(BURNING)` on it is ignored). Materials with `Some` must have [`AuxRole::None`]:
     /// the burn timer lives in `aux`.
     pub burn: Option<Burn>,
-    /// Phase 2 collapse: what this solid crumbles into when unsupported.
+    /// Powder this solid shatters into (`Shatter` cell rule, terrain-flux-spec §3.1).
     pub rubble: Option<MatId>,
     pub collapses: bool,
+    /// Extra `Fill` keep-out margin in px around rival-team Artificers (terrain-flux-spec §3.3).
+    /// `0` = ordinary 2 px guard for everyone; e.g. Metal `18`.
+    #[serde(default)]
+    pub keep_out: u8,
     /// Downsampling priority for the LLM map; higher wins a block (tech §5.2).
     pub obs_priority: u8,
 }
@@ -275,6 +280,15 @@ pub struct FlagRules {
     /// cell (tech §3.2). `None` = no secondary blast queued.
     #[serde(default)]
     pub chain_blast: Option<u8>,
+    /// Graded carving shortfall band (terrain-flux-spec §3.2): blasts up to `graded_band - 1`
+    /// short on power carve a proportionally smaller crater; `>= graded_band` leaves cells
+    /// untouched. Default `40`.
+    #[serde(default = "default_graded_band")]
+    pub graded_band: u8,
+}
+
+const fn default_graded_band() -> u8 {
+    40
 }
 
 impl FlagRules {
@@ -283,6 +297,7 @@ impl FlagRules {
         charged_as: MatId::AIR,
         charge_ticks: 0,
         chain_blast: None,
+        graded_band: 40,
     };
 }
 
@@ -419,6 +434,10 @@ pub struct BlastProps {
     /// (`radius < d <= radius + 2`). `None` = off.
     #[serde(default)]
     pub halo_spawn: Option<(MatId, u8)>,
+    /// When `true`, expands as a shatter wave (8 px/tick, cap 88 px) turning solids with `rubble`
+    /// into 30% Air + 70% rubble instead of carving (terrain-flux-spec §4.4).
+    #[serde(default)]
+    pub shatter: bool,
 }
 
 /// Parameters of one sudden-death calamity (CD §1.4), run by the director at `TurnResolve`.
@@ -509,7 +528,16 @@ pub enum ModuleKind {
     Modifier,
 }
 
-/// Closed set of delivery kinds (tech §3.4).
+/// Shapes created by [`DeliveryKind::Construct`] (terrain-flux-spec §4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConstructShape {
+    Bridge,
+    Pillar,
+    Boulder,
+    Dome,
+}
+
+/// Closed set of delivery kinds (tech §3.4, terrain-flux-spec §4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeliveryKind {
     Bolt,
@@ -521,6 +549,9 @@ pub enum DeliveryKind {
     Drill,
     Mine,
     Transmute,
+    Construct(ConstructShape),
+    Fault,
+    Paint,
 }
 
 /// Closed set of trigger kinds (tech §3.4).
@@ -544,8 +575,21 @@ pub struct ModuleStats {
     pub bounces: u8,
     /// Cells released (Flask, Brush).
     pub cells: u16,
-    /// Reach in pixels (Arc, Drill, Mine trigger radius).
+    /// Reach, length, height or radius in pixels (Arc, Drill, Mine, Transmute, Construct, Fault).
     pub range: u16,
+    /// Width or wall thickness in pixels (Drill/Beam, Construct, Fault; terrain-flux-spec §4).
+    #[serde(default)]
+    pub width: u16,
+    /// Terrain-removal power compared against material `hardness` (Drill/Beam, Fault).
+    #[serde(default)]
+    pub power: u8,
+    /// Direct knockback or pillar launch impulse in [`Fx`] (Drill/Beam, Pillar).
+    #[serde(default)]
+    pub impulse: Fx,
+    /// Optional `(mat, one_in)` spawned in `1 / one_in` Air cells within 2 px of a Drill/Beam
+    /// corridor edge (terrain-flux-spec §4.2).
+    #[serde(default)]
+    pub edge_spawn: Option<(MatId, u8)>,
 }
 
 /// Data-open stat modifiers (tech §3.4).
@@ -569,11 +613,23 @@ pub enum Behaviour {
     Trail,
     Cryo,
     Dig,
-    Homing { radius: u16 },
-    PhaseStep { distance: u16 },
+    Homing {
+        radius: u16,
+    },
+    PhaseStep {
+        distance: u16,
+    },
     Boomerang,
     ShedEcho,
-    Vortex { radius: u16, strength: u16 },
+    Vortex {
+        radius: u16,
+        strength: u16,
+    },
+    Burrow {
+        distance: u16,
+        width: u16,
+        power: u8,
+    },
 }
 
 /// One swift utility, compiled (CD §3.3 D).

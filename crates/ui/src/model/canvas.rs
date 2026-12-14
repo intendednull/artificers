@@ -8,6 +8,9 @@ use crate::{CanvasOp, PaintedCell, Role, UiEffect, UiNode};
 
 const HISTORY: usize = 30;
 const BRUSH_MAX: u8 = 32;
+/// Vertical surface-snap search range (canvas px) when placing a Spawn Pedestal (`Q5-4`).
+const SPAWN_SNAP_DOWN: u16 = 24;
+const SPAWN_SNAP_UP: u16 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanvasTool {
@@ -29,6 +32,39 @@ const STAMPS: &[&str] = &[
     "shroom_cluster",
 ];
 
+/// Active rubber-band `Line` preview overlay while `Live Physics` runs (`physics == true`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelLinePreview {
+    pub start: (i32, i32),
+    pub end: (i32, i32),
+    pub mat: u8,
+    pub brush: u8,
+    pub mirror: bool,
+}
+
+#[derive(Clone, Debug)]
+enum ActiveLevelStroke {
+    /// Freehand `Pencil`, `Eraser`, or `Spray` painted continuously per pointer segment.
+    Freehand {
+        tool: CanvasTool,
+        last: (i32, i32),
+        seed: u32,
+        before: Option<LevelDoc>,
+        undo_pushed: bool,
+    },
+    /// Live rubber-band `Line` preview directly on the blueprint (`physics == false`).
+    Line {
+        start: (i32, i32),
+        last: (i32, i32),
+        base_doc: LevelDoc,
+        undo_pushed: bool,
+    },
+    /// Live rubber-band `Line` preview overlay while `Live Physics` runs (`physics == true`).
+    PhysicsLine { start: (i32, i32), last: (i32, i32) },
+    /// One-shot tool (`Fill`, `Spawn`, `Stamp`) already applied on `StrokeStart`.
+    OneShot,
+}
+
 #[derive(Clone, Debug)]
 pub struct CanvasState {
     pub doc: LevelDoc,
@@ -41,7 +77,7 @@ pub struct CanvasState {
     redo: Vec<LevelDoc>,
     pub physics: bool,
     /// The authored blueprint from before the physics test, while one ran.
-    pre_test: Option<LevelDoc>,
+    pub(super) pre_test: Option<LevelDoc>,
     /// The validator breakdown is expanded (after a blocked save).
     expanded: bool,
     dirty: bool,
@@ -49,6 +85,7 @@ pub struct CanvasState {
     saved_slot: Option<usize>,
     strokes: u32,
     pub(super) readout: Option<String>,
+    active_stroke: Option<ActiveLevelStroke>,
 }
 
 impl CanvasState {
@@ -68,6 +105,7 @@ impl CanvasState {
             saved_slot: None,
             strokes: 0,
             readout: None,
+            active_stroke: None,
         }
     }
 }
@@ -188,33 +226,62 @@ impl UiModel {
             return Vec::new();
         }
         match s {
-            "tool.canvas.pencil" => c.tool = CanvasTool::Pencil,
-            "tool.canvas.line" => c.tool = CanvasTool::Line,
-            "tool.canvas.fill" => c.tool = CanvasTool::Fill,
-            "tool.canvas.spray" => c.tool = CanvasTool::Spray,
-            "tool.canvas.eraser" => c.tool = CanvasTool::Eraser,
-            "tool.canvas.spawn" => c.tool = CanvasTool::Spawn,
+            "tool.canvas.pencil" => {
+                c.active_stroke = None;
+                c.tool = CanvasTool::Pencil;
+            }
+            "tool.canvas.line" => {
+                c.active_stroke = None;
+                c.tool = CanvasTool::Line;
+            }
+            "tool.canvas.fill" => {
+                c.active_stroke = None;
+                c.tool = CanvasTool::Fill;
+            }
+            "tool.canvas.spray" => {
+                c.active_stroke = None;
+                c.tool = CanvasTool::Spray;
+            }
+            "tool.canvas.eraser" => {
+                c.active_stroke = None;
+                c.tool = CanvasTool::Eraser;
+            }
+            "tool.canvas.spawn" => {
+                c.active_stroke = None;
+                c.tool = CanvasTool::Spawn;
+            }
             "toggle.canvas.mirror_x" => c.mirror = !c.mirror,
             "btn.canvas.undo" => {
+                c.active_stroke = None;
                 if let Some(prev) = c.undo.pop() {
                     c.redo.push(std::mem::replace(&mut c.doc, prev));
                     c.dirty = true;
                 }
             }
             "btn.canvas.redo" => {
+                c.active_stroke = None;
                 if let Some(next) = c.redo.pop() {
                     c.undo.push(std::mem::replace(&mut c.doc, next));
                     c.dirty = true;
                 }
             }
             "btn.canvas.test_physics" => {
+                c.active_stroke = None;
                 c.physics = !c.physics;
-                if c.physics && c.pre_test.is_none() {
-                    c.pre_test = Some(c.doc.clone());
+                if c.physics {
+                    if c.pre_test.is_none() {
+                        c.pre_test = Some(c.doc.clone());
+                    }
+                } else {
+                    if let Some(doc) = c.pre_test.take() {
+                        c.doc = doc;
+                    }
+                    c.readout = None;
                 }
                 return vec![UiEffect::LevelPhysics { running: c.physics }];
             }
             "btn.canvas.reset_blueprint" => {
+                c.active_stroke = None;
                 let mut out = Vec::new();
                 if c.physics {
                     c.physics = false;
@@ -265,8 +332,8 @@ impl UiModel {
 
     fn canvas_save(&mut self) -> Vec<UiEffect> {
         let c = &mut self.canvas;
-        let doc = c.pre_test.clone().unwrap_or_else(|| c.doc.clone());
-        let fails = doc.validate(&self.cat.hazards);
+        let mut doc = c.pre_test.clone().unwrap_or_else(|| c.doc.clone());
+        let fails = doc.validate_tables(&self.cat.tables);
         if let Some(first) = fails.first() {
             c.expanded = true;
             if let Some(id) = ids::ERR_CANVAS_RULE.named(first.rule) {
@@ -276,6 +343,9 @@ impl UiModel {
         }
         let slot = match c.saved_slot {
             Some(s) if s < self.maps.len() => {
+                if doc.name == "Untitled Map" {
+                    doc.name = self.maps[s].name.clone();
+                }
                 self.maps[s] = doc.clone();
                 s
             }
@@ -283,17 +353,21 @@ impl UiModel {
                 if self.maps.len() >= 8 {
                     self.maps.remove(0);
                 }
-                let mut d = doc.clone();
-                if d.name == "Untitled Map" {
-                    d.name = format!("Custom Map {}", self.maps.len() + 1);
+                if doc.name == "Untitled Map" {
+                    doc.name = format!("Custom Map {}", self.maps.len() + 1);
                 }
-                self.maps.push(d);
+                self.maps.push(doc.clone());
                 self.maps.len() - 1
             }
         };
+        c.doc.name = doc.name.clone();
+        if let Some(pre) = &mut c.pre_test {
+            pre.name = doc.name.clone();
+        }
         c.saved_slot = Some(slot);
         c.dirty = false;
         c.expanded = false;
+        self.preferred_map = Some(slot);
         vec![UiEffect::Storage(crate::StorageOp::Save {
             key: format!("{}{slot}", super::keys::MAP_PREFIX),
             bytes: doc.to_bytes(),
@@ -301,22 +375,113 @@ impl UiModel {
     }
 
     pub(super) fn canvas_import(&mut self, text: &str) -> bool {
-        let Some(doc) =
-            docs::parse_share_code(docs::LEVEL_CODE, text).and_then(|b| LevelDoc::from_bytes(&b))
-        else {
+        let doc = docs::parse_share_code(docs::LEVEL_CODE, text)
+            .and_then(|b| LevelDoc::from_bytes(&b))
+            .or_else(|| {
+                content::LevelData::from_share_code(text)
+                    .ok()
+                    .map(|l| LevelDoc::from_level_data(&l))
+            });
+        let Some(doc) = doc else {
             return false;
         };
         let c = &mut self.canvas;
+        c.active_stroke = None;
+        if let Some(orig) = c.pre_test.take() {
+            c.doc = orig;
+        }
+        c.physics = false;
+        c.readout = None;
         c.undo.push(std::mem::replace(&mut c.doc, doc));
         c.redo.clear();
         c.dirty = true;
         true
     }
 
+    /// Active rubber-band `Line` preview overlay while `Live Physics` runs (`physics == true`).
+    pub fn level_line_preview(&self) -> Option<LevelLinePreview> {
+        if !self.canvas.physics {
+            return None;
+        }
+        match self.canvas.active_stroke {
+            Some(ActiveLevelStroke::PhysicsLine { start, last }) => Some(LevelLinePreview {
+                start,
+                end: last,
+                mat: self.canvas.mat,
+                brush: self.canvas.brush,
+                mirror: self.canvas.mirror,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Rasterizes the active `Live Physics` rubber-band `Line` preview into `(mat, cells)` using
+    /// the exact same brush radius and mirror geometry as committed strokes.
+    pub fn level_line_preview_cells(&self) -> Option<(u8, Vec<(u16, u16)>)> {
+        let preview = self.level_line_preview()?;
+        let (w, h) = (self.canvas.doc.w, self.canvas.doc.h);
+        let wi = i32::from(w);
+        let r = i32::from(preview.brush) / 2;
+        let path = line(preview.start, preview.end);
+        let mut out = Vec::new();
+        for &(px, py) in &path {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx * dx + dy * dy > r * r + r {
+                        continue;
+                    }
+                    let (x, y) = (px + dx, py + dy);
+                    if let (Ok(ux), Ok(uy)) = (u16::try_from(x), u16::try_from(y))
+                        && ux < w
+                        && uy < h
+                    {
+                        out.push((ux, uy));
+                    }
+                    if preview.mirror {
+                        let mx = wi - 1 - x;
+                        if let (Ok(ux), Ok(uy)) = (u16::try_from(mx), u16::try_from(y))
+                            && ux < w
+                            && uy < h
+                        {
+                            out.push((ux, uy));
+                        }
+                    }
+                }
+            }
+        }
+        Some((preview.mat, out))
+    }
+
+    /// Number of undo snapshots currently stored on the World Canvas stack.
+    pub fn canvas_undo_len(&self) -> usize {
+        self.canvas.undo.len()
+    }
+
+    fn push_canvas_undo(&mut self, before: LevelDoc) {
+        let c = &mut self.canvas;
+        c.undo.push(before);
+        if c.undo.len() > HISTORY {
+            c.undo.remove(0);
+        }
+        c.redo.clear();
+        c.dirty = true;
+        c.readout = None;
+    }
+
     pub(super) fn level_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
+        match op {
+            CanvasOp::StrokeStart { x, y } => return self.level_stroke_start(x, y),
+            CanvasOp::StrokeMove { x, y } => return self.level_stroke_move(x, y),
+            CanvasOp::StrokeEnd { x, y } => return self.level_stroke_end(x, y),
+            _ => {}
+        }
+        self.canvas.active_stroke = None;
         let pts = match op {
             CanvasOp::Paint { x, y } | CanvasOp::ClickAt { x, y } => vec![(x, y)],
             CanvasOp::DragPath(p) => p.into_iter().take(4096).collect(),
+            CanvasOp::StrokeStart { .. }
+            | CanvasOp::StrokeMove { .. }
+            | CanvasOp::StrokeEnd { .. } => unreachable!(),
         };
         let Some(&last) = pts.last() else {
             return Vec::new();
@@ -343,6 +508,7 @@ impl UiModel {
                 if c.mirror && mirror(last.0) != last.0 {
                     targets.push((mirror(last.0), last.1));
                 }
+                let tables = &self.cat.tables;
                 for (x, y) in targets {
                     let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
                         continue;
@@ -359,8 +525,20 @@ impl UiModel {
                     {
                         c.doc.spawns.remove(i);
                         spawns_changed = true;
+                        continue;
+                    }
+                    // Smart vertical surface snap (Q5-4): snap clicks near a terrain surface onto
+                    // the top of safe footing rather than requiring a 1 px sweet spot.
+                    let snapped_y = snap_spawn_y(&c.doc, x, y, tables);
+                    if let Some(i) =
+                        c.doc.spawns.iter().position(|&(sx, sy)| {
+                            sx.abs_diff(x) <= 4 && sy.abs_diff(snapped_y) <= 4
+                        })
+                    {
+                        c.doc.spawns.remove(i);
+                        spawns_changed = true;
                     } else if c.doc.spawns.len() < 6 {
-                        c.doc.spawns.push((x, y));
+                        c.doc.spawns.push((x, snapped_y));
                         spawns_changed = true;
                     }
                 }
@@ -387,57 +565,359 @@ impl UiModel {
                         .chain(std::iter::once(pts[0]))
                         .collect()
                 };
-                let v = if tool == CanvasTool::Eraser { 0 } else { c.mat };
-                let r = i32::from(c.brush) / 2;
-                let seed = c.strokes;
-                for &(px, py) in &path {
-                    for dy in -r..=r {
-                        for dx in -r..=r {
-                            if dx * dx + dy * dy > r * r + r {
-                                continue;
-                            }
-                            let (x, y) = (px + dx, py + dy);
-                            if tool == CanvasTool::Spray
-                                && !sim::rng::rng(
-                                    u64::from(seed),
-                                    0,
-                                    x.clamp(0, 0xFFFF) as u16,
-                                    y.clamp(0, 0xFFFF) as u16,
-                                    0,
-                                )
-                                .is_multiple_of(3)
-                            {
-                                continue;
-                            }
-                            put(&mut c.doc, x, y, v, &mut changed);
-                            if c.mirror {
-                                put(&mut c.doc, mirror(x), y, v, &mut changed);
-                            }
-                        }
-                    }
-                }
+                paint_brush_points(
+                    &mut c.doc,
+                    tool,
+                    c.mat,
+                    c.brush,
+                    c.mirror,
+                    c.strokes,
+                    &path,
+                    &mut changed,
+                );
             }
         }
         if changed.is_empty() && !spawns_changed {
             return Vec::new();
         }
-        let c = &mut self.canvas;
-        c.undo.push(before);
-        if c.undo.len() > HISTORY {
-            c.undo.remove(0);
+        if !self.canvas.physics {
+            self.push_canvas_undo(before);
         }
-        c.redo.clear();
-        c.dirty = true;
-        c.readout = None;
         vec![UiEffect::Painted {
             canvas: ids::CANVAS_CANVAS_LEVEL.id(),
             cells: changed,
         }]
     }
 
+    fn level_stroke_start(&mut self, x: i32, y: i32) -> Vec<UiEffect> {
+        self.canvas.active_stroke = None;
+        let tool = self.canvas.tool;
+        match tool {
+            CanvasTool::Fill | CanvasTool::Spawn | CanvasTool::Stamp(_) => {
+                let eff = self.level_op(CanvasOp::ClickAt { x, y });
+                self.canvas.active_stroke = Some(ActiveLevelStroke::OneShot);
+                eff
+            }
+            CanvasTool::Line => {
+                if self.canvas.physics {
+                    self.canvas.active_stroke = Some(ActiveLevelStroke::PhysicsLine {
+                        start: (x, y),
+                        last: (x, y),
+                    });
+                    return Vec::new();
+                }
+                let base_doc = self.canvas.doc.clone();
+                let mut changed = Vec::new();
+                let c = &mut self.canvas;
+                c.strokes = c.strokes.wrapping_add(1);
+                let path = line((x, y), (x, y));
+                paint_brush_points(
+                    &mut c.doc,
+                    CanvasTool::Line,
+                    c.mat,
+                    c.brush,
+                    c.mirror,
+                    c.strokes,
+                    &path,
+                    &mut changed,
+                );
+                let undo_pushed = !changed.is_empty();
+                if undo_pushed {
+                    self.push_canvas_undo(base_doc.clone());
+                }
+                self.canvas.active_stroke = Some(ActiveLevelStroke::Line {
+                    start: (x, y),
+                    last: (x, y),
+                    base_doc,
+                    undo_pushed,
+                });
+                if changed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_CANVAS_LEVEL.id(),
+                        cells: changed,
+                    }]
+                }
+            }
+            CanvasTool::Pencil | CanvasTool::Eraser | CanvasTool::Spray => {
+                let before = (!self.canvas.physics).then(|| self.canvas.doc.clone());
+                let mut changed = Vec::new();
+                let c = &mut self.canvas;
+                c.strokes = c.strokes.wrapping_add(1);
+                let seed = c.strokes;
+                paint_brush_points(
+                    &mut c.doc,
+                    tool,
+                    c.mat,
+                    c.brush,
+                    c.mirror,
+                    seed,
+                    &[(x, y)],
+                    &mut changed,
+                );
+                let mut undo_pushed = false;
+                let mut saved_before = before;
+                if !changed.is_empty()
+                    && !self.canvas.physics
+                    && let Some(b) = saved_before.take()
+                {
+                    self.push_canvas_undo(b);
+                    undo_pushed = true;
+                }
+                self.canvas.active_stroke = Some(ActiveLevelStroke::Freehand {
+                    tool,
+                    last: (x, y),
+                    seed,
+                    before: saved_before,
+                    undo_pushed,
+                });
+                if changed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_CANVAS_LEVEL.id(),
+                        cells: changed,
+                    }]
+                }
+            }
+        }
+    }
+
+    fn level_stroke_move(&mut self, x: i32, y: i32) -> Vec<UiEffect> {
+        let Some(stroke) = self.canvas.active_stroke.take() else {
+            return self.level_stroke_start(x, y);
+        };
+        match stroke {
+            ActiveLevelStroke::OneShot => {
+                self.canvas.active_stroke = Some(ActiveLevelStroke::OneShot);
+                Vec::new()
+            }
+            ActiveLevelStroke::PhysicsLine { start, .. } => {
+                self.canvas.active_stroke = Some(ActiveLevelStroke::PhysicsLine {
+                    start,
+                    last: (x, y),
+                });
+                Vec::new()
+            }
+            ActiveLevelStroke::Line {
+                start,
+                last,
+                base_doc,
+                mut undo_pushed,
+            } => {
+                if (x, y) == last {
+                    self.canvas.active_stroke = Some(ActiveLevelStroke::Line {
+                        start,
+                        last,
+                        base_doc,
+                        undo_pushed,
+                    });
+                    return Vec::new();
+                }
+                self.canvas.doc = base_doc.clone();
+                let mut changed = Vec::new();
+                let c = &mut self.canvas;
+                let path = line(start, (x, y));
+                paint_brush_points(
+                    &mut c.doc,
+                    CanvasTool::Line,
+                    c.mat,
+                    c.brush,
+                    c.mirror,
+                    c.strokes,
+                    &path,
+                    &mut changed,
+                );
+                if !changed.is_empty() && !undo_pushed && !self.canvas.physics {
+                    self.push_canvas_undo(base_doc.clone());
+                    undo_pushed = true;
+                }
+                self.canvas.active_stroke = Some(ActiveLevelStroke::Line {
+                    start,
+                    last: (x, y),
+                    base_doc,
+                    undo_pushed,
+                });
+                if changed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_CANVAS_LEVEL.id(),
+                        cells: changed,
+                    }]
+                }
+            }
+            ActiveLevelStroke::Freehand {
+                tool,
+                last,
+                seed,
+                mut before,
+                mut undo_pushed,
+            } => {
+                if (x, y) == last {
+                    self.canvas.active_stroke = Some(ActiveLevelStroke::Freehand {
+                        tool,
+                        last,
+                        seed,
+                        before,
+                        undo_pushed,
+                    });
+                    return Vec::new();
+                }
+                let path = line(last, (x, y));
+                let mut changed = Vec::new();
+                let c = &mut self.canvas;
+                paint_brush_points(
+                    &mut c.doc,
+                    tool,
+                    c.mat,
+                    c.brush,
+                    c.mirror,
+                    seed,
+                    &path,
+                    &mut changed,
+                );
+                if !changed.is_empty()
+                    && !undo_pushed
+                    && !self.canvas.physics
+                    && let Some(b) = before.take()
+                {
+                    self.push_canvas_undo(b);
+                    undo_pushed = true;
+                }
+                self.canvas.active_stroke = Some(ActiveLevelStroke::Freehand {
+                    tool,
+                    last: (x, y),
+                    seed,
+                    before,
+                    undo_pushed,
+                });
+                if changed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_CANVAS_LEVEL.id(),
+                        cells: changed,
+                    }]
+                }
+            }
+        }
+    }
+
+    fn level_stroke_end(&mut self, x: i32, y: i32) -> Vec<UiEffect> {
+        let Some(stroke) = self.canvas.active_stroke.take() else {
+            return Vec::new();
+        };
+        match stroke {
+            ActiveLevelStroke::OneShot => Vec::new(),
+            ActiveLevelStroke::PhysicsLine { start, .. } => {
+                let mut changed = Vec::new();
+                let c = &mut self.canvas;
+                c.strokes = c.strokes.wrapping_add(1);
+                let path = line(start, (x, y));
+                paint_brush_points(
+                    &mut c.doc,
+                    CanvasTool::Line,
+                    c.mat,
+                    c.brush,
+                    c.mirror,
+                    c.strokes,
+                    &path,
+                    &mut changed,
+                );
+                if changed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_CANVAS_LEVEL.id(),
+                        cells: changed,
+                    }]
+                }
+            }
+            ActiveLevelStroke::Line {
+                start,
+                last,
+                base_doc,
+                mut undo_pushed,
+            } => {
+                let mut changed = Vec::new();
+                if (x, y) != last {
+                    self.canvas.doc = base_doc.clone();
+                    let c = &mut self.canvas;
+                    let path = line(start, (x, y));
+                    paint_brush_points(
+                        &mut c.doc,
+                        CanvasTool::Line,
+                        c.mat,
+                        c.brush,
+                        c.mirror,
+                        c.strokes,
+                        &path,
+                        &mut changed,
+                    );
+                    if !changed.is_empty() && !undo_pushed && !self.canvas.physics {
+                        self.push_canvas_undo(base_doc.clone());
+                        undo_pushed = true;
+                    }
+                }
+                if undo_pushed && self.canvas.doc.cells == base_doc.cells {
+                    self.canvas.undo.pop();
+                }
+                if changed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_CANVAS_LEVEL.id(),
+                        cells: changed,
+                    }]
+                }
+            }
+            ActiveLevelStroke::Freehand {
+                tool,
+                last,
+                seed,
+                mut before,
+                undo_pushed,
+            } => {
+                if (x, y) == last {
+                    return Vec::new();
+                }
+                let path = line(last, (x, y));
+                let mut changed = Vec::new();
+                let c = &mut self.canvas;
+                paint_brush_points(
+                    &mut c.doc,
+                    tool,
+                    c.mat,
+                    c.brush,
+                    c.mirror,
+                    seed,
+                    &path,
+                    &mut changed,
+                );
+                if !changed.is_empty()
+                    && !undo_pushed
+                    && !self.canvas.physics
+                    && let Some(b) = before.take()
+                {
+                    self.push_canvas_undo(b);
+                }
+                if changed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_CANVAS_LEVEL.id(),
+                        cells: changed,
+                    }]
+                }
+            }
+        }
+    }
+
     pub(super) fn canvas_errors(&self, v: &mut View) {
         let doc = self.canvas.pre_test.as_ref().unwrap_or(&self.canvas.doc);
-        for f in doc.validate(&self.cat.hazards) {
+        for f in doc.validate_tables(&self.cat.tables) {
             if let Some(id) = ids::ERR_CANVAS_RULE.named(f.rule) {
                 v.error(id, &f.message);
             }
@@ -558,7 +1038,7 @@ impl UiModel {
             UiNode::new(Role::Button, "Reset Blueprint").on(c.pre_test.is_some()),
         );
         let doc = c.pre_test.as_ref().unwrap_or(&c.doc);
-        let fails = doc.validate(&self.cat.hazards);
+        let fails = doc.validate_tables(&self.cat.tables);
         let status = validator_status(&fails);
         v.put(
             ids::BADGE_CANVAS_VALIDATOR,
@@ -588,7 +1068,7 @@ impl UiModel {
         let readout = c.readout.clone().unwrap_or_else(|| {
             format!(
                 "density {}% · spawns {}",
-                c.doc.density_pct(),
+                c.doc.density_pct_tables(&self.cat.tables),
                 c.doc.spawns.len()
             )
         });
@@ -691,6 +1171,49 @@ fn material_tooltip(p: &sim::tables::MatProps) -> crate::Tooltip {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn paint_brush_points(
+    doc: &mut LevelDoc,
+    tool: CanvasTool,
+    mat: u8,
+    brush: u8,
+    mirror_x: bool,
+    seed: u32,
+    path: &[(i32, i32)],
+    changed: &mut Vec<PaintedCell>,
+) {
+    let w = i32::from(doc.w);
+    let mirror = move |x: i32| w - 1 - x;
+    let v = if tool == CanvasTool::Eraser { 0 } else { mat };
+    let r = i32::from(brush) / 2;
+    for &(px, py) in path {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx * dx + dy * dy > r * r + r {
+                    continue;
+                }
+                let (x, y) = (px + dx, py + dy);
+                if tool == CanvasTool::Spray
+                    && !sim::rng::rng(
+                        u64::from(seed),
+                        0,
+                        x.clamp(0, 0xFFFF) as u16,
+                        y.clamp(0, 0xFFFF) as u16,
+                        0,
+                    )
+                    .is_multiple_of(3)
+                {
+                    continue;
+                }
+                put(doc, x, y, v, changed);
+                if mirror_x {
+                    put(doc, mirror(x), y, v, changed);
+                }
+            }
+        }
+    }
+}
+
 fn put(doc: &mut LevelDoc, x: i32, y: i32, v: u8, changed: &mut Vec<PaintedCell>) {
     let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
         return;
@@ -733,33 +1256,231 @@ fn flood(doc: &mut LevelDoc, x: i32, y: i32, v: u8, changed: &mut Vec<PaintedCel
     }
 }
 
-/// Prefab shapes as `(dx, dy, material name)`.
-fn stamp_shape(i: u8) -> Vec<(i32, i32, &'static str)> {
-    let rect = |w: i32, h: i32, fill: &'static str, rim: &'static str| {
-        let mut v = Vec::new();
-        for dy in 0..h {
-            for dx in 0..w {
-                let edge = dx == 0 || dy == 0 || dx == w - 1 || dy == h - 1;
-                v.push((dx - w / 2, dy - h + 1, if edge { rim } else { fill }));
+/// Parses an ASCII prefab grid into `(dx, dy, material name)` offsets.
+/// `bottom_aligned` places the bottom row at `dy = 0` (floor props); otherwise vertically centred.
+fn parse_stamp(
+    rows: &[&str],
+    bottom_aligned: bool,
+    mat_of: impl Fn(u8) -> Option<&'static str>,
+) -> Vec<(i32, i32, &'static str)> {
+    let h = rows.len() as i32;
+    let w = rows.first().map_or(0, |r| r.len()) as i32;
+    let ox = w / 2;
+    let oy = if bottom_aligned { h - 1 } else { h / 2 };
+    let mut out = Vec::new();
+    for (dy, row) in rows.iter().enumerate() {
+        for (dx, ch) in row.bytes().enumerate() {
+            if let Some(mat) = mat_of(ch) {
+                out.push((dx as i32 - ox, dy as i32 - oy, mat));
             }
         }
-        v
-    };
-    match i {
-        0 => rect(6, 6, "Gunpowder", "Wood"),
-        1 => rect(3, 5, "Oil", "Metal"),
-        2 => rect(10, 6, "Acid", "Metal"),
-        3 => rect(9, 4, "Ice", "Ice"),
-        _ => rect(5, 3, "Slime", "Slime"),
     }
+    out
+}
+
+/// Prefab shapes as `(dx, dy, material name)` (MM-5: full-scale reactive structures with accurate
+/// materials and physics-stable casings until breached or ignited).
+pub fn stamp_shape(i: u8) -> Vec<(i32, i32, &'static str)> {
+    match i {
+        // 0: Gunpowder Keg (16×16) — iron-hooped Wood barrel packed with Gunpowder.
+        0 => parse_stamp(
+            &[
+                "..WWWWWWWWWWWW..",
+                ".WWWWWWWWWWWWWW.",
+                ".WWGGGGGGGGGGWW.",
+                "MMMMMMMMMMMMMMMM",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "WWGGGGGGGGGGGGWW",
+                "MMMMMMMMMMMMMMMM",
+                ".WWGGGGGGGGGGWW.",
+                ".WWWWWWWWWWWWWW.",
+                "..WWWWWWWWWWWW..",
+            ],
+            true,
+            |b| match b {
+                b'W' => Some("Wood"),
+                b'M' => Some("Metal"),
+                b'G' => Some("Gunpowder"),
+                _ => None,
+            },
+        ),
+        // 1: Oil Lantern (14×20) — hanging Metal frame with fragile Crystal globe filled with Oil.
+        1 => parse_stamp(
+            &[
+                "......MM......",
+                ".....M..M.....",
+                "......MM......",
+                ".....MMMM.....",
+                "...MMMMMMMM...",
+                "..MMMMMMMMMM..",
+                ".CCCCCCCCCCCC.",
+                ".CCOOOOOOOOCC.",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                "CCOOOOOOOOOOCC",
+                ".CCOOOOOOOOCC.",
+                ".CCCCCCCCCCCC.",
+                "..MMMMMMMMMM..",
+                "...MMMMMMMM...",
+                ".....MMMM.....",
+            ],
+            false,
+            |b| match b {
+                b'M' => Some("Metal"),
+                b'C' => Some("Crystal"),
+                b'O' => Some("Oil"),
+                _ => None,
+            },
+        ),
+        // 2: Acid Vat (22×16) — Metal-framed tank with an acid-proof Crystal liner holding Acid.
+        // Crystal separates Acid from Metal by 3 cells so it stays stable until shattered, then
+        // spilling Acid reacts with the outer Metal ribs into ToxicGas!
+        2 => parse_stamp(
+            &[
+                "..MM..............MM..",
+                ".MMCCCCCCCCCCCCCCCCMM.",
+                "..CCCCCCCCCCCCCCCCCC..",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                "MMCCCAAAAAAAAAAAAACCMM",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                "MMCCCAAAAAAAAAAAAACCMM",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                ".MCCCAAAAAAAAAAAAACCM.",
+                "..CCCCCCCCCCCCCCCCCC..",
+                ".MMCCCCCCCCCCCCCCCCMM.",
+                ".MM................MM.",
+                "MMM................MMM",
+            ],
+            true,
+            |b| match b {
+                b'M' => Some("Metal"),
+                b'C' => Some("Crystal"),
+                b'A' => Some("Acid"),
+                _ => None,
+            },
+        ),
+        // 3: Crystal Chandelier (22×18) — Metal chain/crossbar with tiered purple Crystal prisms.
+        3 => parse_stamp(
+            &[
+                "..........MM..........",
+                "..........MM..........",
+                "..........MM..........",
+                ".........MMMM.........",
+                "........CCCCCC........",
+                "......CC..MM..CC......",
+                "....CC...MMMM...CC....",
+                "..CC..CCCCCCCCCC..CC..",
+                ".MMMMMMMMMMMMMMMMMMMM.",
+                "CCCCCCCCCCCCCCCCCCCCCC",
+                ".CC..CCC..CC..CCC..CC.",
+                ".CC..CCC..CC..CCC..CC.",
+                "..C...CC..CC..CC...C..",
+                "......CC..CC..CC......",
+                ".......C..CC..C.......",
+                "..........CC..........",
+                "..........CC..........",
+                "..........C...........",
+            ],
+            false,
+            |b| match b {
+                b'M' => Some("Metal"),
+                b'C' => Some("Crystal"),
+                _ => None,
+            },
+        ),
+        // 4: Shroom Cluster (20×14) — triple BouncyShroom fungal domes on Wood stalks & Dirt base.
+        _ => parse_stamp(
+            &[
+                ".......BBBBBB.......",
+                ".....BBBBBBBBBB.....",
+                "....BBBBBBBBBBBB....",
+                "....BBBBBBBBBBBB....",
+                ".BBBB..WWWWWW..BBBB.",
+                "BBBBBB..WWWW..BBBBBB",
+                "BBBBBB..WWWW..BBBBBB",
+                ".BBBB...WWWW...BBBB.",
+                "..WW....WWWW....WW..",
+                "..WW....WWWW....WW..",
+                "..WW...WWWWWW...WW..",
+                ".DDDD..WWWWWW..DDDD.",
+                "DDDDDDDDDDDDDDDDDDDD",
+                ".DDDDDDDDDDDDDDDDDD.",
+            ],
+            true,
+            |b| match b {
+                b'B' => Some("BouncyShroom"),
+                b'W' => Some("Wood"),
+                b'D' => Some("Dirt"),
+                _ => None,
+            },
+        ),
+    }
+}
+
+/// Snaps a Spawn Pedestal click `(x, y)` vertically onto the nearest solid terrain surface
+/// (`Q5-4`): searches downward up to [`SPAWN_SNAP_DOWN`] px when clicked in air (stopping before
+/// entering solid terrain) and upward up to [`SPAWN_SNAP_UP`] px when clicked inside terrain.
+/// Prefers a surface with full 8 px safe footing and 16×22 headroom; falls back to the nearest
+/// safe surface column, or returns `y` unchanged when far from terrain (mid-air clicks).
+fn snap_spawn_y(doc: &LevelDoc, x: u16, y: u16, tables: &sim::Tables) -> u16 {
+    if doc.h < 2 {
+        return y;
+    }
+    let max_y = doc.h - 2;
+    if doc.get(x, y) == 0 {
+        // Clicked in air: scan downward through contiguous air up to SPAWN_SNAP_DOWN.
+        let end = y.saturating_add(SPAWN_SNAP_DOWN).min(max_y);
+        let mut fallback: Option<u16> = None;
+        for cy in y..=end {
+            if doc.get(x, cy) != 0 {
+                break;
+            }
+            if doc.has_safe_footing(x, cy, tables) && doc.has_clear_headroom(x, cy) {
+                return cy;
+            }
+            if fallback.is_none() && doc.is_safe_footing_cell(x, cy + 1, tables) {
+                fallback = Some(cy);
+            }
+        }
+        return fallback.unwrap_or(y);
+    }
+    // Clicked inside non-air terrain: scan upward up to SPAWN_SNAP_UP to emerge onto the surface.
+    let start = y.saturating_sub(SPAWN_SNAP_UP);
+    let mut fallback: Option<u16> = None;
+    for cy in (start..y).rev() {
+        if cy > max_y || doc.get(x, cy) != 0 {
+            continue;
+        }
+        if doc.has_safe_footing(x, cy, tables) && doc.has_clear_headroom(x, cy) {
+            return cy;
+        }
+        if fallback.is_none() && doc.is_safe_footing_cell(x, cy + 1, tables) {
+            fallback = Some(cy);
+        }
+    }
+    fallback.unwrap_or(y)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::catalog::Catalog;
+    use crate::docs::LevelDoc;
+    use crate::{CanvasOp, UiAction, UiModel, ids};
     use std::sync::Arc;
-
-    use super::line;
-    use crate::{Catalog, UiAction, UiModel, ids};
 
     #[test]
     fn bresenham_endpoints() {
@@ -795,5 +1516,285 @@ mod tests {
             s.nodes[&ids::STAMP_CANVAS_PREFAB.named("shroom_cluster").unwrap()].label,
             "Shroom Cluster"
         );
+    }
+
+    fn bbox(cells: &[(i32, i32, &str)]) -> (i32, i32) {
+        let min_x = cells.iter().map(|c| c.0).min().unwrap();
+        let max_x = cells.iter().map(|c| c.0).max().unwrap();
+        let min_y = cells.iter().map(|c| c.1).min().unwrap();
+        let max_y = cells.iter().map(|c| c.1).max().unwrap();
+        (max_x - min_x + 1, max_y - min_y + 1)
+    }
+
+    #[test]
+    fn prefab_stamps_have_impactful_scale_and_accurate_materials() {
+        let expected: &[(u8, &str, i32, i32, &str, usize)] = &[
+            (0, "gunpowder_keg", 16, 16, "Gunpowder", 80),
+            (1, "oil_lantern", 14, 20, "Oil", 60),
+            (2, "acid_vat", 22, 16, "Acid", 80),
+            (3, "crystal_chandelier", 22, 18, "Crystal", 60),
+            (4, "shroom_cluster", 20, 14, "BouncyShroom", 50),
+        ];
+        for &(idx, name, want_w, want_h, sig_mat, min_sig) in expected {
+            let cells = stamp_shape(idx);
+            let (w, h) = bbox(&cells);
+            assert_eq!((w, h), (want_w, want_h), "{name} bounding box");
+            let sig_count = cells.iter().filter(|c| c.2 == sig_mat).count();
+            assert!(
+                sig_count >= min_sig,
+                "{name} should contain >= {min_sig} {sig_mat} cells, got {sig_count}"
+            );
+        }
+
+        // MM-5: Crystal Chandelier must NEVER paint Ice!
+        let chandelier = stamp_shape(3);
+        assert!(
+            chandelier.iter().all(|c| c.2 != "Ice"),
+            "crystal_chandelier must use Crystal, never Ice"
+        );
+        assert!(
+            chandelier.iter().any(|c| c.2 == "Crystal"),
+            "crystal_chandelier must contain Crystal"
+        );
+
+        // MM-5: Shroom Cluster must use BouncyShroom, not Slime!
+        let shrooms = stamp_shape(4);
+        assert!(
+            shrooms.iter().all(|c| c.2 != "Slime"),
+            "shroom_cluster must use BouncyShroom, not Slime"
+        );
+
+        // Acid Vat stability invariant: Acid must never be 8-adjacent to Metal (Acid corrodes
+        // Metal into ToxicGas), separated by an acid-proof Crystal liner.
+        let vat = stamp_shape(2);
+        let acid: Vec<(i32, i32)> = vat
+            .iter()
+            .filter(|c| c.2 == "Acid")
+            .map(|c| (c.0, c.1))
+            .collect();
+        let metal: Vec<(i32, i32)> = vat
+            .iter()
+            .filter(|c| c.2 == "Metal")
+            .map(|c| (c.0, c.1))
+            .collect();
+        for &(ax, ay) in &acid {
+            for &(mx, my) in &metal {
+                assert!(
+                    (ax - mx).abs().max((ay - my).abs()) > 1,
+                    "acid at ({ax},{ay}) must not touch metal at ({mx},{my})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_physics_toggle_off_and_reset_restore_blueprint_byte_for_byte() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::Paint { x: 100, y: 80 },
+        });
+        let snapshot = m.level_doc().to_bytes();
+
+        // Toggle Live Physics ON, paint an ephemeral stroke, then toggle Live Physics OFF.
+        let eff_on = m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(m.level_physics_running());
+        assert!(eff_on.contains(&UiEffect::LevelPhysics { running: true }));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::Paint { x: 200, y: 120 },
+        });
+        assert_ne!(m.level_doc().to_bytes(), snapshot);
+
+        let eff_off = m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(!m.level_physics_running());
+        assert!(eff_off.contains(&UiEffect::LevelPhysics { running: false }));
+        assert_eq!(
+            m.level_doc().to_bytes(),
+            snapshot,
+            "toggling Live Physics OFF must restore exact pre-physics blueprint"
+        );
+
+        // Toggle ON again, paint ephemeral stroke, then click Reset Blueprint.
+        m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::Paint { x: 220, y: 120 },
+        });
+        let eff_reset = m.update(UiAction::Click(ids::BTN_CANVAS_RESET_BLUEPRINT.id()));
+        assert!(!m.level_physics_running());
+        assert!(eff_reset.contains(&UiEffect::LevelPhysics { running: false }));
+        assert_eq!(
+            m.level_doc().to_bytes(),
+            snapshot,
+            "Reset Blueprint must restore exact pre-physics blueprint"
+        );
+    }
+
+    #[test]
+    fn spawn_pedestal_snaps_vertically_to_surface_and_preserves_midair() {
+        let cat = Catalog::stub();
+        let stone = cat.mat("Stone").unwrap().0;
+        let lava = cat.mat("Lava").unwrap().0;
+        let mut doc = LevelDoc::empty();
+        // Flat stone floor starting at y = 224.
+        for y in 224..doc.h {
+            for x in 0..doc.w {
+                doc.set(x, y, stone);
+            }
+        }
+        // Lava pit at x = 280..320 on top of floor.
+        for x in 280..320 {
+            doc.set(x, 224, lava);
+        }
+
+        // Exact surface click stays at y = 223.
+        assert_eq!(snap_spawn_y(&doc, 100, 223, &cat.tables), 223);
+        // 1 px, 10 px, and 24 px above floor all snap cleanly onto y = 223.
+        assert_eq!(snap_spawn_y(&doc, 100, 222, &cat.tables), 223);
+        assert_eq!(snap_spawn_y(&doc, 100, 213, &cat.tables), 223);
+        assert_eq!(snap_spawn_y(&doc, 100, 199, &cat.tables), 223);
+        // Clicking inside the stone floor (up to 20 px deep) emerges onto y = 223.
+        assert_eq!(snap_spawn_y(&doc, 100, 224, &cat.tables), 223);
+        assert_eq!(snap_spawn_y(&doc, 100, 235, &cat.tables), 223);
+        assert_eq!(snap_spawn_y(&doc, 100, 243, &cat.tables), 223);
+        // Clicking far in mid-air (> 24 px above floor) stays un-snapped so validator flags it.
+        assert_eq!(snap_spawn_y(&doc, 256, 10, &cat.tables), 10);
+        // Clicking above Lava does NOT snap onto hazardous footing.
+        assert_eq!(snap_spawn_y(&doc, 300, 215, &cat.tables), 215);
+
+        // Two snapped spawns pass full canonical validation.
+        doc.spawns
+            .push((100, snap_spawn_y(&doc, 100, 212, &cat.tables)));
+        doc.spawns
+            .push((411, snap_spawn_y(&doc, 411, 232, &cat.tables)));
+        assert_eq!(doc.validate_tables(&cat.tables), vec![]);
+    }
+
+    #[test]
+    fn live_drag_paint_mutates_world_canvas_before_release_with_single_undo() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::TOOL_CANVAS_PENCIL.id()));
+        m.update(UiAction::Select {
+            id: ids::SLIDER_CANVAS_BRUSH_SIZE.id(),
+            option: "8".to_owned(),
+        });
+        let blank = m.level_doc().to_bytes();
+        assert_eq!(m.canvas_undo_len(), 0);
+
+        // Press and drag across 4 segments WITHOUT sending StrokeEnd (mouse still held down).
+        let eff_start = m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::StrokeStart { x: 40, y: 120 },
+        });
+        assert!(!eff_start.is_empty(), "StrokeStart must emit Painted live");
+        assert_ne!(
+            m.level_cell(40, 120),
+            0,
+            "StrokeStart must visibly paint immediately before release"
+        );
+        for &(x, y) in &[(70, 120), (110, 120), (150, 120), (190, 120)] {
+            let eff = m.update(UiAction::Canvas {
+                id: ids::CANVAS_CANVAS_LEVEL.id(),
+                op: CanvasOp::StrokeMove { x, y },
+            });
+            assert!(
+                !eff.is_empty(),
+                "StrokeMove ({x},{y}) must emit Painted live"
+            );
+        }
+        // Interpolated midpoint AND endpoint must already be painted BEFORE StrokeEnd!
+        assert_ne!(
+            m.level_cell(90, 120),
+            0,
+            "interpolated midpoint painted live"
+        );
+        assert_ne!(
+            m.level_cell(190, 120),
+            0,
+            "drag tip painted live before release"
+        );
+        assert_eq!(
+            m.canvas_undo_len(),
+            1,
+            "entire continuous drag must push exactly 1 Undo snapshot"
+        );
+
+        // Release finishes cleanly without pushing a second Undo entry.
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::StrokeEnd { x: 190, y: 120 },
+        });
+        assert_eq!(m.canvas_undo_len(), 1);
+
+        // A single Undo reverts the entire continuous drag cleanly.
+        m.update(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+        assert_eq!(
+            m.level_doc().to_bytes(),
+            blank,
+            "single Undo must revert entire continuous drag"
+        );
+        assert_eq!(m.canvas_undo_len(), 0);
+    }
+
+    #[test]
+    fn live_line_drag_previews_without_trails_and_single_undo_reverts() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::TOOL_CANVAS_LINE.id()));
+        m.update(UiAction::Select {
+            id: ids::SLIDER_CANVAS_BRUSH_SIZE.id(),
+            option: "6".to_owned(),
+        });
+        let blank = m.level_doc().to_bytes();
+
+        // Start line at (50, 50), drag horizontally to (140, 50), then swing vertically to (50, 140).
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::StrokeStart { x: 50, y: 50 },
+        });
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::StrokeMove { x: 140, y: 50 },
+        });
+        assert_ne!(
+            m.level_cell(100, 50),
+            0,
+            "horizontal line preview visible before release"
+        );
+
+        // Swing to vertical WITHOUT releasing: horizontal trail must disappear, vertical line appears!
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::StrokeMove { x: 50, y: 140 },
+        });
+        assert_eq!(
+            m.level_cell(100, 50),
+            0,
+            "previous rubber-band line position must leave zero trails"
+        );
+        assert_ne!(
+            m.level_cell(50, 100),
+            0,
+            "updated rubber-band line must be visible before release"
+        );
+        assert_eq!(m.canvas_undo_len(), 1);
+
+        let before_release = m.level_doc().to_bytes();
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::StrokeEnd { x: 50, y: 140 },
+        });
+        assert_eq!(
+            m.level_doc().to_bytes(),
+            before_release,
+            "committed line must match live preview pixel-for-pixel"
+        );
+        assert_eq!(m.canvas_undo_len(), 1);
+
+        m.update(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+        assert_eq!(m.level_doc().to_bytes(), blank);
     }
 }

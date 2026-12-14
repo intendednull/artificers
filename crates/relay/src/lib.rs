@@ -29,9 +29,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use proto::{
     ErrorCode, ImportError, PARTY_MAX_MSG, PartyClientMsg, PartyConfig, PartyCore, PartyErrorCode,
-    PartySecret, PartyServerMsg, RoomCode, RoomConfig, RoomCore, RoomKind, ServerMsg,
-    decode_party_client, derive_party_code, encode, normalize_party_code, party_code_log_id,
-    verify_party_secret,
+    PartySecret, PartyServerMsg, RoomCore, ServerMsg, decode_party_client, derive_party_code,
+    encode, normalize_party_code, party_code_log_id, verify_party_secret,
 };
 use tokio::net::TcpListener;
 
@@ -43,9 +42,9 @@ pub mod siblings;
 pub mod statics;
 
 use parties::{
-    FirstWsFrame, MAX_PARTY_ADOPT_BODY, MAX_REVIVE_BODY, Parties, PartyLimiter, PartyOwners,
-    PartyRateLimits, parse_revive_json, read_first_data_frame, read_first_revive_frame,
-    send_party_error_and_close,
+    FirstWsFrame, MAX_PARTY_ADOPT_BODY, MAX_REVIVE_BODY, OwnerState, PARTY_OWNER_STATE_HEADER,
+    Parties, PartyConcurrentLimits, PartyLimiter, PartyOwners, PartyRateLimits, extract_client_ip,
+    parse_revive_json, read_first_data_frame, read_first_revive_frame, send_party_error_and_close,
 };
 use rooms::{AdoptRefuse, Clock, Entropy, Rooms, normalize_code};
 use siblings::{Owners, Siblings};
@@ -250,9 +249,53 @@ impl Relay {
         self.party_limiter.set_limits(limits);
     }
 
+    /// Overrides per-IP concurrent party/socket limits (R2). For tests.
+    pub fn set_party_concurrent_limits(&self, limits: PartyConcurrentLimits) {
+        self.party_limiter.set_concurrent_limits(limits);
+    }
+
+    /// Overrides the initial post-revival sibling tie-break cadence (default 250 ms). For tests.
+    pub fn set_party_revival_recheck_ms(&self, ms: u64) {
+        self.parties.set_revival_recheck_ms(ms);
+    }
+
+    /// Overrides the delay before a joined revival promotes to `EstablishedRevival`. For tests.
+    pub fn set_party_established_after_ms(&self, ms: u64) {
+        self.parties.set_established_after_ms(ms);
+    }
+
+    /// Current active `(parties, sockets)` tracked for `ip` (R2). For tests.
+    pub fn party_active_counts(&self, ip: IpAddr) -> (u32, u32) {
+        (
+            self.party_limiter.active_parties_for(ip),
+            self.party_limiter.active_sockets_for(ip),
+        )
+    }
+
     /// Overrides whether `Fly-Client-IP` is trusted for per-IP party rate limits. For tests.
     pub fn set_trust_fly_client_ip(&self, trust: bool) {
         self.app.trust_fly_client_ip.store(trust, Ordering::Relaxed);
+    }
+
+    /// Overrides the empty open-session auto-close TTL (default 5 s). For tests.
+    pub fn set_open_session_empty_ttl_ms(&self, ms: u64) {
+        self.rooms.set_open_session_empty_ttl_ms(ms);
+    }
+
+    /// Overrides Live / Open-Session timing thresholds for fast integration tests.
+    pub fn set_live_timings(
+        &self,
+        fast_forward_max_ticks: u32,
+        donor_begin_timeout_ms: u64,
+        donor_finish_timeout_ms: u64,
+        hidden_tab_leave_ms: u64,
+    ) {
+        self.rooms.set_live_timings(
+            fast_forward_max_ticks,
+            donor_begin_timeout_ms,
+            donor_finish_timeout_ms,
+            hidden_tab_leave_ms,
+        );
     }
 
     /// Rooms on this Machine, and how many are mid-match.
@@ -302,13 +345,11 @@ fn replay(value: &str) -> Response {
 }
 
 fn client_ip(app: &App, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
-    if app.trust_fly_client_ip.load(Ordering::Relaxed)
-        && let Some(raw) = headers.get("fly-client-ip").and_then(|v| v.to_str().ok())
-        && let Ok(ip) = raw.trim().parse::<IpAddr>()
-    {
-        return ip;
-    }
-    peer.ip()
+    extract_client_ip(
+        app.trust_fly_client_ip.load(Ordering::Relaxed),
+        headers,
+        peer,
+    )
 }
 
 async fn healthz(State(app): State<Arc<App>>) -> String {
@@ -495,7 +536,21 @@ async fn create_party(
     if !app.party_limiter.allow_create(ip) {
         return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
     }
-    if app.parties.draining() || app.parties.count() >= app.max_rooms {
+    if app.parties.draining() {
+        if was_replayed(&headers) {
+            return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
+        }
+        println!(
+            "relay: party machine={} outcome=replayed target=elsewhere (fly-replay)",
+            app.machine_id
+        );
+        return replay("elsewhere=true");
+    }
+    // R2: Enforce per-address concurrent live-party cap before checking global capacity.
+    let Some(mut slot_guard) = app.party_limiter.acquire_party_slot(ip) else {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many concurrent parties").into_response();
+    };
+    if app.parties.count() >= app.max_rooms {
         if was_replayed(&headers) {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
         }
@@ -508,28 +563,43 @@ async fn create_party(
     for _ in 0..CODE_DRAWS {
         let secret = PartySecret(app.parties.entropy.bytes16());
         let code = derive_party_code(&secret);
-        if app.parties.owns(&code.0) || app.party_owners.find(&code.0).await.is_some() {
+        if app.parties.owns(&code.0)
+            || app
+                .party_owners
+                .find_other(&code.0, &app.machine_id)
+                .await
+                .is_some()
+        {
             continue;
         }
-        if let Some(created) = app.parties.create(secret.clone(), false, app.max_rooms) {
-            println!(
-                "relay: party machine={} party={} created",
-                app.machine_id,
-                party_code_log_id(&created.0)
-            );
-            let body = format!(
-                "{{\"party\":\"{}\",\"secret\":\"{}\"}}",
-                created.0,
-                secret.to_hex()
-            );
-            let mut res = (StatusCode::CREATED, body).into_response();
-            res.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json"),
-            );
-            res.headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            return res;
+        match app
+            .parties
+            .create(secret.clone(), false, app.max_rooms, Some(slot_guard))
+        {
+            Ok((created, _)) => {
+                println!(
+                    "relay: party machine={} party={} created",
+                    app.machine_id,
+                    party_code_log_id(&created.0)
+                );
+                let body = format!(
+                    "{{\"party\":\"{}\",\"secret\":\"{}\"}}",
+                    created.0,
+                    secret.to_hex()
+                );
+                let mut res = (StatusCode::CREATED, body).into_response();
+                res.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                res.headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                return res;
+            }
+            Err(Some(returned_guard)) => {
+                slot_guard = returned_guard;
+            }
+            Err(None) => break,
         }
     }
     (
@@ -541,7 +611,8 @@ async fn create_party(
 
 /// `POST /api/parties/revive`: revives an expired party after verifying `secret` derives `party`
 /// in constant time (`blake3` + `subtle`). Probes siblings first and resolves simultaneous
-/// revivals in favor of the lower Machine id (hub-spec §4.5). Never logs `secret` or clear code.
+/// revivals with precedence `RetiredAlias > Existing > EstablishedRevival > FreshRevival`, then
+/// lower Machine id (R3, hub-spec §4.5). Never logs `secret` or clear code.
 async fn revive_party(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -575,31 +646,47 @@ async fn revive_party(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
         );
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return res;
     }
-    let replayed = was_replayed(&headers);
-    if !replayed {
-        let mut owner = app.party_owners.find(&code.0).await;
-        if owner.as_deref() == Some(app.machine_id.as_str()) {
-            app.party_owners.forget(&code.0);
-            owner = app.party_owners.find(&code.0).await;
-        }
-        if let Some(owner) = owner
-            && owner != app.machine_id
-        {
-            return replay(&format!("instance={owner}"));
-        }
+    // M1: Gate on create rate limit AND concurrent party cap BEFORE probing siblings via
+    // `find_other`, defeating sibling-probe amplification from self-generated `(code, secret)`
+    // pairs. `slot_guard` drops automatically on early return (sibling replay/conflict/draining).
+    if !app.party_limiter.allow_create(ip) {
+        return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
     }
-    if app.parties.draining() || app.parties.count() >= app.max_rooms {
+    let Some(slot_guard) = app.party_limiter.acquire_party_slot(ip) else {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many concurrent parties").into_response();
+    };
+    let replayed = was_replayed(&headers);
+    if let Some(owner) = app.party_owners.find_other(&code.0, &app.machine_id).await {
+        // R3/H1: A sibling holding `code` as a retired alias always refuses revival directly.
+        if owner.state == OwnerState::RetiredAlias {
+            app.party_limiter.record_auth_failure(ip);
+            return (StatusCode::FORBIDDEN, "invalid revival proof").into_response();
+        }
+        if !replayed {
+            return replay(&format!("instance={}", owner.id));
+        }
+        return (StatusCode::CONFLICT, "owned by sibling machine").into_response();
+    }
+    if app.parties.draining() {
         if replayed {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
         }
         return replay("elsewhere=true");
     }
-    if !app.party_limiter.allow_create(ip) {
-        return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
+    if app.parties.count() >= app.max_rooms {
+        if replayed {
+            return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
+        }
+        return replay("elsewhere=true");
     }
-    if app.parties.create(secret, true, app.max_rooms).is_none() {
+    let Ok((_, instance_id)) = app
+        .parties
+        .create(secret, true, app.max_rooms, Some(slot_guard))
+    else {
         if app.parties.is_retired_alias(&code.0) {
             app.party_limiter.record_auth_failure(ip);
             return (StatusCode::FORBIDDEN, "invalid revival proof").into_response();
@@ -614,22 +701,28 @@ async fn revive_party(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/json"),
             );
+            res.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             return res;
         }
         return (StatusCode::SERVICE_UNAVAILABLE, "could not revive party").into_response();
-    }
-    // Immediate sibling tie-break: if a sibling with a lower Machine id also revived `code`
-    // concurrently, evict our copy and replay to the lower id (hub-spec §4.5).
+    };
+    // Immediate sibling tie-break (R3): any sibling holding `RetiredAlias`, `Existing`,
+    // `EstablishedRevival`, or a `FreshRevival` with a lower Machine id wins!
     let siblings = app.party_owners.find_all(&code.0).await;
-    if let Some((winner, _)) = siblings
+    if let Some(winner) = siblings
         .into_iter()
-        .find(|(id, _)| id.as_str() < app.machine_id.as_str())
+        .find(|other| other.beats(OwnerState::FreshRevival, &app.machine_id))
     {
-        app.parties.evict_duplicate(&code.0);
-        if !replayed {
-            return replay(&format!("instance={winner}"));
+        app.parties.evict_duplicate(&code.0, instance_id);
+        if winner.state == OwnerState::RetiredAlias {
+            app.party_limiter.record_auth_failure(ip);
+            return (StatusCode::FORBIDDEN, "invalid revival proof").into_response();
         }
-        return (StatusCode::CONFLICT, "revived on lower machine").into_response();
+        if !replayed {
+            return replay(&format!("instance={}", winner.id));
+        }
+        return (StatusCode::CONFLICT, "owned by higher-priority machine").into_response();
     }
     println!(
         "relay: party machine={} party={} revived",
@@ -645,12 +738,14 @@ async fn revive_party(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
     );
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
 }
 
 /// `GET /ws/party?party=<code>` (and `/ws?party=<code>`): party WebSocket with sibling
-/// `fly-replay` affinity, per-IP rate limiting, shared-NAT-safe auth throttling, and direct WS
-/// revival via `PartySecret`.
+/// `fly-replay` affinity, per-IP rate limiting + concurrent socket/party caps (R2),
+/// shared-NAT-safe auth throttling, and direct WS revival via `PartySecret`.
 async fn ws_party(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -661,32 +756,29 @@ async fn ws_party(
     if !app.party_limiter.allow_connect(ip) {
         return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
     }
+    // R2 + M1: Enforce per-address concurrent socket cap before probing siblings or upgrading;
+    // `socket_guard` drops automatically if we return `fly-replay` below.
+    let Some(socket_guard) = app.party_limiter.acquire_socket_slot(ip) else {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many concurrent sockets").into_response();
+    };
     let replayed = was_replayed(req.headers());
     let code = query_param(req.uri().query(), "party").and_then(normalize_party_code);
     if let Some(code) = &code
         && !app.parties.owns(&code.0)
         && !replayed
+        && let Some(owner) = app.party_owners.find_other(&code.0, &app.machine_id).await
     {
-        let mut owner = app.party_owners.find(&code.0).await;
-        if owner.as_deref() == Some(app.machine_id.as_str()) {
-            app.party_owners.forget(&code.0);
-            owner = app.party_owners.find(&code.0).await;
-        }
-        if let Some(owner) = owner
-            && owner != app.machine_id
-        {
-            println!(
-                "{}",
-                format_party_join_log(
-                    &app.machine_id,
-                    Some(code.0.as_str()),
-                    "replayed",
-                    false,
-                    Some(owner.as_str()),
-                )
-            );
-            return replay(&format!("instance={owner}"));
-        }
+        println!(
+            "{}",
+            format_party_join_log(
+                &app.machine_id,
+                Some(code.0.as_str()),
+                "replayed",
+                false,
+                Some(owner.id.as_str()),
+            )
+        );
+        return replay(&format!("instance={}", owner.id));
     }
     // Cap WS frame size tightly for party sockets (4 KiB protocol cap; allow 16 KiB wire frame so
     // `PartyCore` can reply with `PartyErrorCode::TooLarge` cleanly on slightly oversized frames).
@@ -695,6 +787,7 @@ async fn ws_party(
         .max_frame_size((PARTY_MAX_MSG as usize) * 4);
     let app_bg = Arc::clone(&app);
     upgrade.on_upgrade(move |mut socket| async move {
+        let _socket_guard = socket_guard;
         let code_str = code.as_ref().map(|c| c.0.as_str());
         let auth_blocked = app_bg.party_limiter.is_auth_blocked(ip);
         let hello_timeout = app_bg.parties.hello_timeout();
@@ -770,32 +863,58 @@ async fn ws_party(
                 secret,
                 raw,
             } => {
-                // Re-check siblings before reviving locally.
-                if let Some(owner) = app_bg.party_owners.find(&norm_code.0).await
-                    && owner != app_bg.machine_id
+                let (ends, created_instance) = if let Some(ends) = app_bg.parties.join(&norm_code.0)
                 {
-                    chan::close_gracefully(socket).await;
-                    return;
-                }
-                // H2: Charge per-IP creation budget when WS revival creates a new party!
-                if !app_bg.parties.owns(&norm_code.0) && !app_bg.party_limiter.allow_create(ip) {
-                    send_party_error_and_close(socket, PartyErrorCode::RateLimited).await;
-                    return;
-                }
-                let Some((_, ends, created)) =
-                    app_bg.parties.revive_and_join(secret, app_bg.max_rooms)
-                else {
-                    send_party_error_and_close(socket, PartyErrorCode::PartyNotFound).await;
-                    return;
-                };
-                if created {
-                    let siblings = app_bg.party_owners.find_all(&norm_code.0).await;
-                    if siblings
-                        .iter()
-                        .any(|(id, _)| id.as_str() < app_bg.machine_id.as_str())
+                    (ends, None)
+                } else {
+                    // M1 + H2 + R2: Gate on per-IP creation rate limit AND concurrent party cap
+                    // BEFORE probing siblings via `find_other`, defeating sibling-probe
+                    // amplification. `slot_guard` drops automatically if a sibling owns the code.
+                    if !app_bg.party_limiter.allow_create(ip) {
+                        send_party_error_and_close(socket, PartyErrorCode::RateLimited).await;
+                        return;
+                    }
+                    let Some(slot_guard) = app_bg.party_limiter.acquire_party_slot(ip) else {
+                        send_party_error_and_close(socket, PartyErrorCode::RateLimited).await;
+                        return;
+                    };
+                    // Re-check siblings before reviving locally (R3: retired alias refuses directly).
+                    if let Some(owner) = app_bg
+                        .party_owners
+                        .find_other(&norm_code.0, &app_bg.machine_id)
+                        .await
                     {
-                        app_bg.parties.evict_duplicate(&norm_code.0);
-                        chan::close_gracefully(socket).await;
+                        if owner.state == OwnerState::RetiredAlias {
+                            app_bg.party_limiter.record_auth_failure(ip);
+                            send_party_error_and_close(socket, PartyErrorCode::PartyNotFound).await;
+                        } else {
+                            chan::close_gracefully(socket).await;
+                        }
+                        return;
+                    }
+                    let Some((_, ends, inst)) =
+                        app_bg
+                            .parties
+                            .revive_and_join(secret, app_bg.max_rooms, slot_guard)
+                    else {
+                        send_party_error_and_close(socket, PartyErrorCode::PartyNotFound).await;
+                        return;
+                    };
+                    (ends, inst)
+                };
+                if let Some(instance_id) = created_instance {
+                    let siblings = app_bg.party_owners.find_all(&norm_code.0).await;
+                    if let Some(winner) = siblings
+                        .into_iter()
+                        .find(|other| other.beats(OwnerState::FreshRevival, &app_bg.machine_id))
+                    {
+                        app_bg.parties.evict_duplicate(&norm_code.0, instance_id);
+                        if winner.state == OwnerState::RetiredAlias {
+                            app_bg.party_limiter.record_auth_failure(ip);
+                            send_party_error_and_close(socket, PartyErrorCode::PartyNotFound).await;
+                        } else {
+                            chan::close_gracefully(socket).await;
+                        }
                         return;
                     }
                     println!(
@@ -873,7 +992,7 @@ async fn ws_party(
 }
 
 /// `GET /internal/owns?room=<code>` or `GET /internal/owns?party=<code>` (private listener):
-/// `200 <machine id>` or `404`.
+/// `200 <machine id>` (plus `x-party-owner-state` header for parties, R3) or `404`.
 async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
     let q = req.uri().query();
     if let Some(code) = query_param(q, "room").and_then(normalize_code) {
@@ -884,8 +1003,13 @@ async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
         };
     }
     if let Some(code) = query_param(q, "party").and_then(normalize_party_code) {
-        return if app.parties.owns(&code.0) {
-            app.machine_id.clone().into_response()
+        return if let Some(state) = app.parties.owns_state(&code.0) {
+            let mut res = app.machine_id.clone().into_response();
+            res.headers_mut().insert(
+                PARTY_OWNER_STATE_HEADER,
+                HeaderValue::from_static(state.as_header_value()),
+            );
+            res
         } else {
             StatusCode::NOT_FOUND.into_response()
         };
@@ -917,7 +1041,7 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
     }
-    let cfg = RoomConfig::new(RoomCode(code.clone()), RoomKind::Relay);
+    let cfg = app.rooms.room_config(code.clone());
     let now = app.rooms.clock.now();
     let room = match RoomCore::import(cfg, &body, now) {
         Ok(r) => r,

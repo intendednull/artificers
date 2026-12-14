@@ -87,7 +87,7 @@ pub fn record(recipe: &Recipe) -> Result<Value, String> {
         let tick = sim.tick_count();
         let input = match sim.needs() {
             Needs::Input(_) => bot(&sim, recipe.seed),
-            Needs::Nothing => TickInput::default(),
+            Needs::Nothing | Needs::All => TickInput::default(),
             Needs::Finished(_) => break,
         };
         if input != TickInput::default() {
@@ -158,7 +158,7 @@ pub fn run(
                 Some((t, i)) if *t == tick => *i,
                 _ => TickInput::default(),
             },
-            Needs::Nothing => TickInput::default(),
+            Needs::Nothing | Needs::All => TickInput::default(),
             Needs::Finished(_) => break,
         };
         sim.tick(input, &mut out);

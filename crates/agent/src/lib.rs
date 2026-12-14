@@ -27,6 +27,7 @@ pub mod bot;
 pub mod control;
 pub mod events;
 pub mod obs;
+pub(crate) mod terrain;
 pub mod world;
 
 pub use action::{ActionError, Retreat, Step, TurnPlan};

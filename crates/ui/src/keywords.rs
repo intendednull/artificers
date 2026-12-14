@@ -65,15 +65,15 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Delivery",
-        summary: "Launches the spell into the arena (Bolt, Bomb, Flask, Arc, Saw, Drill).",
+        summary: "Launches or shapes the spell in the arena (Bolt, Bomb, Flask, Construct, Paint, Beam, Fault).",
     },
     KeywordEntry {
         key: "Modifier",
-        summary: "Alters the next Delivery rune in the chain (copies, bounce, trail, crater).",
+        summary: "Alters the next Delivery rune in the chain (copies, bounce, burrow, trail, crater).",
     },
     KeywordEntry {
         key: "Trigger",
-        summary: "Casts the next rune in the chain on impact, timer expiry, or arc apex.",
+        summary: "Casts the next rune in the chain on impact, bounce, timer expiry, or arc apex.",
     },
     KeywordEntry {
         key: "Swift",
@@ -82,6 +82,27 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     KeywordEntry {
         key: "Legendary",
         summary: "Ultimate spell slot (U1/U2) with a 20 pt cap and Apex rune access.",
+    },
+    // Terrain-Flux core verbs & durability
+    KeywordEntry {
+        key: "Create",
+        summary: "Forges new physical terrain (bridges, pillars, boulders, domes, or painted walls) into the arena.",
+    },
+    KeywordEntry {
+        key: "Dig",
+        summary: "Bores tunnels or beams through terrain up to its power rating; stops at harder armor like Metal or Bedrock.",
+    },
+    KeywordEntry {
+        key: "Paint",
+        summary: "Draws freehand terrain strokes directly onto the arena within your reach ring and ink budget.",
+    },
+    KeywordEntry {
+        key: "Durability",
+        summary: "Terrain hardness tiers: Loose (Sand) < Brittle (Wood/Ice/Crystal) < Sturdy (Stone) < Armored (Metal) < Bedrock.",
+    },
+    KeywordEntry {
+        key: "Collapse",
+        summary: "Shatters solid structures into cascading rubble and landslides that bury or drop targets.",
     },
     // Sudden Death
     KeywordEntry {
@@ -256,11 +277,11 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Modifier"],
         ),
         "heavy_mortar" | "heavy_payload" => (
-            "Steeper arc with +35% crater radius and +35% knockback impulse.",
+            "Steeper arc with +50% crater radius and +75% knockback impulse.",
             &["Modifier"],
         ),
         "knockback_surge" => (
-            "Trades damage (-30%) for massive +85% knockback to launch foes into hazards.",
+            "Trades damage (-30%) for massive +160% knockback to launch foes into hazards.",
             &["Modifier"],
         ),
         "material_trail" => (
@@ -285,11 +306,11 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Modifier", "Legendary"],
         ),
         "cataclysm_charge" => (
-            "Apex blast: +75% crater, +85% knockback, and +30% damage. Hazard: extreme self-blast risk.",
+            "Apex blast: +100% crater, +160% knockback, and +50% damage. Hazard: extreme self-blast risk.",
             &["Apex", "Modifier", "Legendary"],
         ),
         "abyssal_homing" => (
-            "Apex seeker: +5 bounces, +15% damage, and aggressive 170 px target tracking.",
+            "Apex seeker: +5 bounces, +30% damage, and aggressive 190 px target tracking.",
             &["Apex", "Modifier", "Legendary"],
         ),
         "brimstone_wake" => (
@@ -301,8 +322,124 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Apex", "Delivery", "Legendary"],
         ),
         "alchemical_deluge" => (
-            "Apex flask: unleashes a 240-cell flood of your bound material across the battlefield.",
+            "Apex flask: unleashes a torrential 640-cell flood of your bound material across the arena.",
             &["Apex", "Delivery", "Legendary"],
+        ),
+        // Tier 1 Noita Runes (`Juice-2` / `SB-4`, indices 26..=31)
+        "short_fuse" => (
+            "Quick 0.5s fuse trigger that fires the next rune shortly after launch.",
+            &["Trigger"],
+        ),
+        "rail_lens" => (
+            "Flattens gravity to 10% and boosts direct damage (+20%) for laser-straight snipes.",
+            &["Modifier"],
+        ),
+        "twin_fork" => (
+            "Splits the next delivery into 2 wide-angle copies (44 deg spread) for flanking terrain hits.",
+            &["Modifier", "Delivery"],
+        ),
+        "float_rune" | "float" => (
+            "Removes gravity and adds 2 wall bounces so shots glide cleanly through tunnels.",
+            &["Modifier"],
+        ),
+        "abyssal_drill" => (
+            "Apex long-range borer (150 px) that slices straight through Stone walls; stops at Metal.",
+            &["Apex", "Delivery", "Dig", "Durability"],
+        ),
+        "starburst_ring" => (
+            "Apex 360-degree scatter: fires 5 copies in a full ring around the cast point.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        // Tier 2 Noita Runes (`Juice-2` / `SB-5`, indices 32..=37)
+        "on_bounce" => (
+            "Triggers the next rune every time the projectile bounces off terrain or emerges from a burrow.",
+            &["Trigger"],
+        ),
+        "phase_step" => (
+            "Warps the cast origin 48 px forward through walls (or extends Paint reach by +48 px).",
+            &["Modifier", "Paint"],
+        ),
+        "boomerang" => (
+            "Curves the projectile back toward you after apex for trickshots around cover.",
+            &["Modifier"],
+        ),
+        "transmute_orb" => (
+            "Apex alchemical orb that transmutes existing terrain in a 28 px radius into your bound material.",
+            &["Apex", "Delivery", "Create"],
+        ),
+        "vortex_core" => (
+            "Apex gravity well that yanks nearby artificers and loose terrain inward in an 88 px radius.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        "shed_echo" => (
+            "Apex phantom wake that drops copies of the delivery along its flight path.",
+            &["Apex", "Modifier", "Legendary"],
+        ),
+        // Terrain-Flux Runes (indices 38..=51)
+        "runic_bridge" => (
+            "Instantly projects a 120x10 span of bound terrain along your aim to cross chasms or block fire.",
+            &["Delivery", "Create", "Durability"],
+        ),
+        "earth_pillar" => (
+            "Bolt that raises a 22x92 terrain column from impact, lifting and launching anyone on top.",
+            &["Delivery", "Create"],
+        ),
+        "boulder_drop" => (
+            "Heavy lobbed boulder that knocks foes back, then drops a huge 24 px radius terrain mass.",
+            &["Delivery", "Create", "Collapse"],
+        ),
+        "worldforge_monolith" => (
+            "Apex colossal 40x176 pillar rising from impact to crush ceilings and launch targets sky-high.",
+            &["Apex", "Delivery", "Create"],
+        ),
+        "burrow_mole" => (
+            "Tunnels up to 130 px straight through Stone before triggering payload; stops at Metal or Bedrock.",
+            &["Modifier", "Dig", "Durability"],
+        ),
+        "carving_lance" => (
+            "Instant 210 px excavating beam that slices through Stone, shoves foes, and scatters hot Embers.",
+            &["Delivery", "Dig", "Durability"],
+        ),
+        "acid_geyser" => (
+            "High-volume 420-cell directional hose of corrosive Acid or volatile fluid to dissolve bunkers.",
+            &["Delivery", "Acid", "Dig"],
+        ),
+        "obliteration_beam" => (
+            "Apex 380x28 cataclysmic beam that vaporizes even armored Metal walls and leaves blazing Embers.",
+            &["Apex", "Delivery", "Dig", "Durability"],
+        ),
+        "crumble_wave" => (
+            "Lobbed seismic shockwave that shatters Stone and brittle terrain into collapsing rubble.",
+            &["Delivery", "Collapse", "Durability"],
+        ),
+        "fault_cleaver" => (
+            "Bolt that splits a jagged 140 px vertical fissure downward, shattering floors into falling rubble.",
+            &["Delivery", "Collapse", "Dig"],
+        ),
+        "tectonic_quake" => (
+            "Apex seismic catastrophe: expands a 64 px shatter wave that breaks even Metal into a landslide.",
+            &["Apex", "Delivery", "Collapse", "Durability"],
+        ),
+        "singularity_collapse" => (
+            "Apex vortex bomb that pulls foes and debris inward before tearing an armor-piercing crater.",
+            &["Apex", "Delivery", "Collapse", "Dig"],
+        ),
+        "bastion_dome" => (
+            "Lobs a protective 38 px radius ring bunker of bound terrain around the landing spot.",
+            &["Delivery", "Create", "Durability"],
+        ),
+        "petrify_wave" => (
+            "Transmutes existing terrain in a 30 px radius into Stone, armored Metal, or solid rock (never fills Air).",
+            &["Delivery", "Create", "Durability"],
+        ),
+        // Terrain-Flux Freehand Paint Runes (indices 52..=53)
+        "runic_painter" => (
+            "Freehand terrain brush! Drag within 180 px reach to paint up to 220 px of bound material (no Metal).",
+            &["Delivery", "Paint", "Create"],
+        ),
+        "world_brush" => (
+            "Apex colossal freehand brush (380 px reach, 560 px ink) — paints huge walls, even armored Metal!",
+            &["Apex", "Delivery", "Paint", "Create", "Durability"],
         ),
         _ => ("Runic spell component.", &[]),
     }
@@ -316,12 +453,12 @@ pub fn utility_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Swift"],
         ),
         "bridge_wood" | "painters_bridge" => (
-            "Paints a sturdy 38 px Wood plank across gaps for instant footing.",
-            &["Swift", "Solid"],
+            "Paints a sturdy 56x7 Wood plank across gaps for instant footing.",
+            &["Swift", "Create", "Solid"],
         ),
         "bridge_ice" => (
-            "Paints a slick 38 px Ice bridge for fast slides or quenching flames.",
-            &["Swift", "Frozen"],
+            "Paints a slick 56x7 Ice bridge for fast slides or quenching flames.",
+            &["Swift", "Create", "Frozen"],
         ),
         "vine_grapple" | "grapple_hook" => (
             "Fires a 105 px grapple line to pull yourself onto ledges or away from pits.",
@@ -371,11 +508,124 @@ mod tests {
             "Powder",
             "Liquid",
             "Gas",
+            "Create",
+            "Dig",
+            "Paint",
+            "Durability",
+            "Collapse",
         ];
         for key in required {
             let def = lookup(key).unwrap_or_else(|| panic!("missing keyword {key}"));
             assert!(!def.is_empty(), "empty summary for {key}");
             assert_eq!(lookup(&key.to_lowercase()), Some(def));
+        }
+    }
+
+    #[test]
+    fn every_builtin_module_has_bespoke_tooltip_summary() {
+        let files = content::builtin::files();
+        let set = content::load(&files).expect("builtin content loads");
+        let tables = content::compile(&set).expect("builtin content compiles");
+        assert!(
+            tables.modules.len() >= 54,
+            "expected at least 54 modules in content/modules.ron, got {}",
+            tables.modules.len()
+        );
+
+        for m in &tables.modules {
+            let (summary, kws) = module_summary(&m.id);
+            assert_ne!(
+                summary, "Runic spell component.",
+                "module {:?} fell back to generic tooltip summary",
+                m.id
+            );
+            assert!(!summary.is_empty(), "module {:?} has empty summary", m.id);
+            assert!(!kws.is_empty(), "module {:?} has no tooltip keywords", m.id);
+            for k in kws {
+                assert!(
+                    lookup(k).is_some(),
+                    "module {:?} references unknown keyword {:?}",
+                    m.id,
+                    k
+                );
+            }
+        }
+
+        // Verify the refreshed stat tooltips match content/modules.ron.
+        assert!(module_summary("heavy_mortar").0.contains("+50% crater"));
+        assert!(module_summary("heavy_mortar").0.contains("+75% knockback"));
+        assert!(
+            module_summary("knockback_surge")
+                .0
+                .contains("+160% knockback")
+        );
+        assert!(
+            module_summary("cataclysm_charge")
+                .0
+                .contains("+100% crater")
+        );
+        assert!(
+            module_summary("cataclysm_charge")
+                .0
+                .contains("+160% knockback")
+        );
+        assert!(module_summary("cataclysm_charge").0.contains("+50% damage"));
+        assert!(module_summary("abyssal_homing").0.contains("+30% damage"));
+        assert!(module_summary("abyssal_homing").0.contains("190 px"));
+        assert!(
+            module_summary("alchemical_deluge")
+                .0
+                .contains("640-cell flood")
+        );
+    }
+
+    #[test]
+    fn all_juice2_and_terrain_flux_runes_have_rich_summaries() {
+        let ids = [
+            // Juice-2 Noita runes (26..=37)
+            "short_fuse",
+            "rail_lens",
+            "twin_fork",
+            "float_rune",
+            "abyssal_drill",
+            "starburst_ring",
+            "on_bounce",
+            "phase_step",
+            "boomerang",
+            "transmute_orb",
+            "vortex_core",
+            "shed_echo",
+            // Terrain-Flux runes (38..=53)
+            "runic_bridge",
+            "earth_pillar",
+            "boulder_drop",
+            "worldforge_monolith",
+            "burrow_mole",
+            "carving_lance",
+            "acid_geyser",
+            "obliteration_beam",
+            "crumble_wave",
+            "fault_cleaver",
+            "tectonic_quake",
+            "singularity_collapse",
+            "bastion_dome",
+            "petrify_wave",
+            "runic_painter",
+            "world_brush",
+        ];
+        for id in ids {
+            let (summary, kws) = module_summary(id);
+            assert_ne!(
+                summary, "Runic spell component.",
+                "rune `{id}` fell back to generic tooltip"
+            );
+            assert!(!kws.is_empty(), "rune `{id}` missing keywords");
+            for &kw in kws {
+                assert!(
+                    lookup(kw).is_some(),
+                    "rune `{id}` references unknown keyword `{kw}`"
+                );
+            }
         }
     }
 }

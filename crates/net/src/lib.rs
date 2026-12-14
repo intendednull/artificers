@@ -85,6 +85,12 @@ pub trait Transport {
     fn send(&mut self, bytes: &[u8]) -> Result<(), SendError>;
     fn poll(&mut self) -> Option<TransportEvent>;
     fn close(&mut self);
+    /// Approximate free slots remaining in the outbound send queue (`usize::MAX` if unbounded or
+    /// unknown). Used by [`RoomHost`] to pace paged live-log catch-up without overflowing a
+    /// bounded socket queue.
+    fn send_spare_capacity(&self) -> usize {
+        usize::MAX
+    }
 }
 
 /// Mixed transports behind one `RoomHost` (the P2P host serves `RtcWeb` guests and its own
@@ -98,5 +104,8 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn close(&mut self) {
         (**self).close();
+    }
+    fn send_spare_capacity(&self) -> usize {
+        (**self).send_spare_capacity()
     }
 }

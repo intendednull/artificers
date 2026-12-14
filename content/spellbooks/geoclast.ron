@@ -1,0 +1,17 @@
+// Geoclast, the Runic Shaper (TF-Sim-Polish terrain-churn 5+2 starter book).
+// Standard total: 28/35 pts (ladder 0/0/1/2/3); Ultimates: 9 (3 CD), 12 (4 CD).
+Spellbook(
+  name: "Geoclast",
+  spells: [
+    Spell(name: "Runic Painter",  slots: [Bound("runic_painter", Stone)]),                                                                     // 3 pt / 0 CD
+    Spell(name: "Bastion Dome",   slots: [Bound("bastion_dome", Stone)]),                                                                      // 3 pt / 0 CD
+    Spell(name: "Avalanche Drop", slots: [Plain("triple_cast"), Bound("boulder_drop", Sand)]),                                                 // 6 pt / 1 CD
+    Spell(name: "Mole Shatter",   slots: [Plain("burrow_mole"), Plain("heavy_mortar"), Plain("crumble_wave")]),                                // 7 pt / 2 CD
+    Spell(name: "Forge Lance",    slots: [Plain("heavy_mortar"), Plain("carving_lance"), Plain("on_impact"), Bound("petrify_wave", Metal)]),   // 9 pt / 3 CD
+  ],
+  ultimates: [
+    Spell(name: "Worldforge Citadel",    slots: [Plain("cataclysm_charge"), Bound("world_brush", Metal)]),              // 9 pt / 3 CD
+    Spell(name: "Tectonic Obliteration", slots: [Plain("obliteration_beam"), Plain("on_impact"), Plain("tectonic_quake")]), // 12 pt / 4 CD
+  ],
+  swift: "vine_grapple",
+)

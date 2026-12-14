@@ -37,6 +37,12 @@ pub(crate) fn encode(img: &Indexed, name: [u8; 4], meta: &[u8]) -> Option<Vec<u8
     Some(out)
 }
 
+/// Failure modes for [`decode_checked`].
+pub(crate) enum DecodeError<E> {
+    Malformed,
+    Check(E),
+}
+
 /// Reads an indexed PNG (bit depth 1, 2, 4 or 8) no larger than `max_w × max_h`, plus the
 /// contents of chunk `name` (or `None` if absent).
 pub(crate) fn decode(
@@ -45,45 +51,66 @@ pub(crate) fn decode(
     max_w: u32,
     max_h: u32,
 ) -> Option<(Indexed, Option<Vec<u8>>)> {
+    decode_checked(bytes, name, |w, h| {
+        (w > 0 && h > 0 && w <= max_w && h <= max_h)
+            .then_some(())
+            .ok_or(())
+    })
+    .ok()
+}
+
+/// Reads an indexed PNG (bit depth 1, 2, 4 or 8), validating `(w, h)` with `check_dims` before
+/// allocating any pixel buffer, plus the contents of chunk `name` (or `None` if absent).
+pub(crate) fn decode_checked<E>(
+    bytes: &[u8],
+    name: [u8; 4],
+    check_dims: impl FnOnce(u32, u32) -> Result<(), E>,
+) -> Result<(Indexed, Option<Vec<u8>>), DecodeError<E>> {
     if bytes.len() > PNG_MAX_BYTES {
-        return None;
+        return Err(DecodeError::Malformed);
     }
-    let meta = find_chunk(bytes, name)?;
+    let meta = find_chunk(bytes, name).ok_or(DecodeError::Malformed)?;
     let limits = png::Limits { bytes: 8 << 20 };
     let dec = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), limits);
-    let mut reader = dec.read_info().ok()?;
+    let mut reader = dec.read_info().map_err(|_| DecodeError::Malformed)?;
     let info = reader.info();
     let (w, h) = (info.width, info.height);
-    if info.color_type != png::ColorType::Indexed || w == 0 || h == 0 || w > max_w || h > max_h {
-        return None;
+    if info.color_type != png::ColorType::Indexed {
+        return Err(DecodeError::Malformed);
     }
+    check_dims(w, h).map_err(DecodeError::Check)?;
     let depth = match info.bit_depth {
         png::BitDepth::One => 1,
         png::BitDepth::Two => 2,
         png::BitDepth::Four => 4,
         png::BitDepth::Eight => 8,
-        png::BitDepth::Sixteen => return None,
+        png::BitDepth::Sixteen => return Err(DecodeError::Malformed),
     };
     let palette: Vec<[u8; 3]> = info
         .palette
-        .as_ref()?
+        .as_ref()
+        .ok_or(DecodeError::Malformed)?
         .chunks_exact(3)
         .map(|c| [c[0], c[1], c[2]])
         .collect();
-    let mut buf = vec![0u8; reader.output_buffer_size()?];
-    let frame = reader.next_frame(&mut buf).ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size().ok_or(DecodeError::Malformed)?];
+    let frame = reader
+        .next_frame(&mut buf)
+        .map_err(|_| DecodeError::Malformed)?;
     let line = frame.line_size;
     let mut px = Vec::with_capacity((w * h) as usize);
     for y in 0..h as usize {
-        let row = buf.get(y * line..(y + 1) * line)?;
+        let row = buf
+            .get(y * line..(y + 1) * line)
+            .ok_or(DecodeError::Malformed)?;
         for x in 0..w as usize {
             let bit = x * depth;
-            let byte = *row.get(bit / 8)?;
+            let byte = *row.get(bit / 8).ok_or(DecodeError::Malformed)?;
             let shift = 8 - depth - (bit % 8);
             px.push((byte >> shift) & ((1u16 << depth) - 1) as u8);
         }
     }
-    Some((Indexed { w, h, px, palette }, meta))
+    Ok((Indexed { w, h, px, palette }, meta))
 }
 
 /// Walks the chunk list for `name`. `None` = not a PNG or a truncated chunk list;
