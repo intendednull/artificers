@@ -348,6 +348,7 @@ impl Storage for MemStorage {
                 counts: "1 book · 1 outfit · 2 maps".into(),
                 spare: true,
                 recoverable: true,
+                allow_fresh: true,
                 files: true,
             },
             P::DownloadOriginal => E::Message("Original download started.".into()),

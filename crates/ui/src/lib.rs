@@ -44,6 +44,7 @@ pub enum ProfileEvent {
         counts: String,
         spare: bool,
         recoverable: bool,
+        allow_fresh: bool,
         files: bool,
     },
     Preview(String),

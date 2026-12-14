@@ -14,7 +14,12 @@ set -euo pipefail
 #   5,000,000 B  first budget (~4.79 MB build, ~208 KB headroom).
 #   5,250,000 B  2026-12-13: 4,940,662 B at SIM 16 -> 5,020,306 B at batch 2 (Items-2 Anvil painter,
 #                Fix-CombatStats / Fix-RematchCD / Fix-CustomMap UI); ~230 KB headroom (Fable ruling).
-BUDGET_BYTES=${WASM_BR_BUDGET_BYTES:-5250000}
+#   5,500,000 B  2026-12-14: 5,020,306 B -> 5,232,455 B at v30 (17.5 KB headroom left) from SIM 17-19
+#                (Terrain-Flux polish, astra-weave, rune redesign + 54-rune alphabet), Replay-2 viewer + M1
+#                decode budget, Wardrobe atelier/inks, cast guides, perf inspector; raised by the PM ahead
+#                of guest saves (astra-backup) and astra-pairs; ~267 KB headroom. Size-1 (ui_picking
+#                removal ~289 KB, opt-level z vs s) remains the way to win it back.
+BUDGET_BYTES=${WASM_BR_BUDGET_BYTES:-5500000}
 
 if [[ $# -ne 1 || ! -f $1 ]]; then
   echo "usage: $0 <path-to-release.wasm>" >&2
