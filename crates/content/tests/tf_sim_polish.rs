@@ -1,4 +1,4 @@
-//! TF-Sim-Polish regression tests (`SIM_VERSION = 17`, all 7 ranks):
+//! TF-Sim-Polish regression tests (`SIM_VERSION = 17`, all 8 ranks):
 //! - Rank 1 (`CT-3`): Homing (`homing_drift`, `abyssal_homing`) never self-targets caster or allies,
 //!   while bounced ricochet saws can still hit the caster geometrically.
 //! - Rank 2 (`DUD-1`): `cryo` freezes & chills on `Bridge`, `Arc`, and `Drill`; `Chilled` and
@@ -13,15 +13,18 @@
 //!   and `Geoclast` S3/S4/S5 perform as tuned.
 //! - Rank 7: `step_brush` liquid placement guards caster toes on downward aims (`0` self-dmg) and
 //!   overflow ring `0..=8` lets `material_brush[Wood]` deposit > 180 cells against terrain.
+//! - Rank 8: Thin background/debris solid pass-through (`<= 3` px horizontal run) + fuel-free
+//!   `HOVER`-hold vertical rope climb, while walkable bridges/cover/fortifications stay solid and
+//!   projectiles/fire/electricity still collide and react normally.
 
 use std::sync::Arc;
 
 use sim::tables::{StatusKind, StatusMod};
 use sim::{
-    Act, ArtificerId, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef,
-    SIM_VERSION, SandboxOp, SeatId, SeatInit, Sim, SimEvent, SpellRef, Spellbook, Stroke, Tables,
-    TeamId, TickInput, TombstoneMask, TurnPhase, UtilityId, WindPreset, spell_cooldown,
-    validate_spellbook,
+    Act, ArtificerId, CellFlags, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode,
+    ModuleRef, PreviewHit, SIM_VERSION, SandboxOp, SeatId, SeatInit, ShotPreview, Sim, SimEvent,
+    SpellRef, Spellbook, Stroke, Tables, TeamId, TickInput, TombstoneMask, TurnPhase, UtilityId,
+    WindPreset, buttons, spell_cooldown, validate_spellbook,
 };
 
 const W: u16 = 512;
@@ -152,9 +155,19 @@ impl Lab {
     }
 
     fn ticks(&mut self, n: u32) {
+        self.ticks_with(n, 0);
+    }
+
+    fn ticks_with(&mut self, n: u32, btns: u8) {
         for _ in 0..n {
             let mut out = Vec::new();
-            self.sim.tick(TickInput::default(), &mut out);
+            self.sim.tick(
+                TickInput {
+                    buttons: btns,
+                    ..TickInput::default()
+                },
+                &mut out,
+            );
             self.ev.extend(out);
         }
     }
@@ -911,5 +924,346 @@ fn rank7_acid_geyser_downward_no_self_damage_and_wood_brush_overflow_ring() {
     assert!(
         wood > 180,
         "material_brush[Wood] against terrain should deposit > 180 cells with 0..=8 ring, got {wood}"
+    );
+}
+
+// ========================================================================= Rank 8: Rope & Background Pass-Through
+
+fn shipped_level_with_spawns(id: &str, spawns: Vec<(u16, u16)>) -> Level {
+    let levels = content::builtin::levels().expect("builtin levels");
+    let (_, data) = levels
+        .into_iter()
+        .find(|(k, _)| *k == id)
+        .unwrap_or_else(|| panic!("missing builtin level {id}"));
+    Level {
+        w: data.w,
+        h: data.h,
+        cells: data.cells,
+        spawns,
+    }
+}
+
+#[test]
+fn rank8_walk_passes_through_ropes_chains_posts_and_debris() {
+    let t = tables();
+    let book = shipped_book(&t, "Ignis");
+
+    // 1. Synthetic arena: 2 px Wood rope, 2 px Metal chain, and 3 px floating Stone debris.
+    let mut lv = flat_level(&t, W, H, vec![(80, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    fill_rect(&t, &mut lv, 100, 160, 101, 239, "Wood"); // 2 px Wood rope
+    fill_rect(&t, &mut lv, 120, 160, 121, 239, "Metal"); // 2 px Metal chain
+    fill_rect(&t, &mut lv, 136, 230, 138, 232, "Stone"); // 3x3 floating blast debris (Q5-6)
+
+    let mut lab = Lab::new(&t, book.clone(), lv, 51);
+    let y0 = lab.sim.artificers()[0].pos.y;
+    lab.ticks_with(80, buttons::RIGHT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.pos.x > 145,
+        "artificer must walk cleanly through 2 px Wood rope, 2 px Metal chain, and 3 px debris, stopped at x={}",
+        w.pos.x
+    );
+    assert!(w.grounded, "artificer must remain grounded after passing ropes");
+    assert_eq!(w.pos.y, y0, "passing ropes must not bump or unstick artificer");
+    lab.sim
+        .check_actors()
+        .expect("INV-6 must stay clean while passing thin solids");
+
+    // 2. Drowned Apothecary: lower shelf rope at x = 94..96 (runs y = 12..128 through both shelves).
+    // 2a. Walking left on the upper shelf (y = 66) from x = 100 (strictly right of rope x = 94..96)
+    // passes cleanly through the rope (previously stopped dead at pos.x = 100).
+    let apoth_upper = shipped_level_with_spawns("drowned_apothecary", vec![(100, 65)]);
+    let mut lab = Lab::new(&t, book.clone(), apoth_upper, 52);
+    lab.ticks_with(8, buttons::LEFT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.pos.x <= 93 && w.grounded,
+        "artificer on Drowned Apothecary must walk cleanly through rope x=94..96, got pos={:?}, grounded={}",
+        w.pos,
+        w.grounded
+    );
+    lab.sim.check_actors().expect("INV-6 clean on apothecary upper");
+
+    // 2b. Standing directly on the lower shelf (y = 128) at x = 96 overlapping rope x = 94..96
+    // stays grounded with zero unstick and walks left past the rope.
+    let apoth_lower = shipped_level_with_spawns("drowned_apothecary", vec![(96, 127)]);
+    let mut lab = Lab::new(&t, book.clone(), apoth_lower, 54);
+    assert!(
+        lab.sim.artificers()[0].grounded,
+        "artificer overlapping lower shelf rope x=94..96 must stay grounded without unstick"
+    );
+    lab.ticks_with(12, buttons::LEFT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.pos.x < 92,
+        "artificer on Drowned Apothecary lower shelf must walk cleanly past rope x=94..96, got x={}",
+        w.pos.x
+    );
+    lab.sim.check_actors().expect("INV-6 clean on apothecary lower");
+
+    // 3. Gallows Bridges: central gallows post at x = 238..240 (central spire deck y = 118).
+    let gallows = shipped_level_with_spawns("gallows_bridges", vec![(247, 117)]);
+    let mut lab = Lab::new(&t, book, gallows, 53);
+    lab.ticks_with(30, buttons::LEFT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.pos.x < 234,
+        "artificer on Gallows Bridges must walk cleanly through central gallows post x=238..240, got x={}",
+        w.pos.x
+    );
+    assert!(
+        w.grounded && w.pos.y < 140,
+        "artificer must step smoothly from central spire onto inner bridge: pos={:?}, grounded={}",
+        w.pos,
+        w.grounded
+    );
+    lab.sim.check_actors().expect("INV-6 clean on gallows");
+}
+
+#[test]
+fn rank8_rope_climb_uses_zero_hover_fuel_and_never_snags() {
+    let t = tables();
+    let book = shipped_book(&t, "Ignis");
+
+    // 1. Holding HOVER on a vertical 2 px Wood rope climbs upward with 0 Hover fuel spent.
+    let mut lv = flat_level(&t, W, H, vec![(120, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    fill_rect(&t, &mut lv, 120, 80, 121, 239, "Wood"); // 160 px tall 2 px vertical rope
+    let mut lab = Lab::new(&t, book.clone(), lv, 61);
+    let start = lab.sim.artificers()[0];
+    assert_eq!(start.hover, 100);
+    lab.ticks_with(45, buttons::HOVER);
+    let after = lab.sim.artificers()[0];
+    assert!(
+        after.pos.y <= start.pos.y - 40,
+        "holding HOVER on vertical 2 px rope must climb upward >= 40 px: start_y={}, after_y={}",
+        start.pos.y,
+        after.pos.y
+    );
+    assert_eq!(
+        after.hover, start.hover,
+        "climbing a vertical rope must spend 0 Hover fuel, got {}",
+        after.hover
+    );
+    assert!(
+        !after.hovering,
+        "rope climb must not trigger jetpack hovering state"
+    );
+
+    // 2. Falling past a vertical rope without HOVER is never snagged (identical to open air).
+    let mut lv_rope = flat_level(&t, W, H, vec![(120, 120)]);
+    fill_rect(&t, &mut lv_rope, 0, 240, W - 1, H - 2, "Stone");
+    fill_rect(&t, &mut lv_rope, 120, 80, 121, 239, "Wood");
+    let mut lv_air = flat_level(&t, W, H, vec![(120, 120)]);
+    fill_rect(&t, &mut lv_air, 0, 240, W - 1, H - 2, "Stone");
+
+    let mut lab_rope = Lab::new(&t, book.clone(), lv_rope, 62);
+    let mut lab_air = Lab::new(&t, book, lv_air, 62);
+    lab_rope.ticks(60);
+    lab_air.ticks(60);
+    let wr = lab_rope.sim.artificers()[0];
+    let wa = lab_air.sim.artificers()[0];
+    assert!(wr.grounded, "falling past a rope must land freely on the floor");
+    assert_eq!(
+        wr.pos, wa.pos,
+        "falling past a vertical rope without HOVER must match free-air fall: rope={:?}, air={:?}",
+        wr.pos, wa.pos
+    );
+}
+
+#[test]
+fn rank8_bridges_cover_and_player_fortifications_remain_solid() {
+    let t = tables();
+    let ignis = shipped_book(&t, "Ignis");
+
+    // 1. Gallows Bridges sagging outer bridge (x = 62..124) & inner bridge (x = 176..236) remain 100% solid.
+    let gallows_outer = shipped_level_with_spawns("gallows_bridges", vec![(40, 143)]);
+    let mut lab = Lab::new(&t, ignis.clone(), gallows_outer, 71);
+    lab.ticks_with(110, buttons::RIGHT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.alive && w.grounded && w.pos.x >= 135 && w.pos.y < 155,
+        "outer sagging bridge on gallows_bridges must stay 100% solid footing: pos={:?}, grounded={}, alive={}",
+        w.pos,
+        w.grounded,
+        w.alive
+    );
+
+    let gallows_inner = shipped_level_with_spawns("gallows_bridges", vec![(178, 130)]);
+    let mut lab = Lab::new(&t, ignis.clone(), gallows_inner, 72);
+    lab.ticks_with(80, buttons::RIGHT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.alive && w.grounded && w.pos.x >= 242 && w.pos.y < 140,
+        "inner sagging bridge on gallows_bridges must stay 100% solid and pass gallows post: pos={:?}, grounded={}, alive={}",
+        w.pos,
+        w.grounded,
+        w.alive
+    );
+
+    // 2. Horizontal 3-px-thick bridge (width 40 px) remains 100% solid footing.
+    let mut lv = flat_level(&t, W, H, vec![(106, 179)]);
+    fill_rect(&t, &mut lv, 100, 180, 139, 182, "Wood"); // 40 px wide, 3 px thick
+    let mut lab = Lab::new(&t, ignis.clone(), lv, 73);
+    lab.ticks_with(24, buttons::RIGHT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.grounded && w.pos.x >= 125 && w.pos.y == 173,
+        "40x3 horizontal Wood bridge must hold Artificer solidly: pos={:?}, grounded={}",
+        w.pos,
+        w.grounded
+    );
+
+    // 3. 6-px Stone cover blocks Artificers solidly.
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    fill_rect(&t, &mut lv, 120, 210, 125, 239, "Stone"); // 6 px wide Stone cover
+    let mut lab = Lab::new(&t, ignis, lv, 74);
+    lab.ticks_with(40, buttons::RIGHT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.pos.x <= 116,
+        "6-px Stone cover must block Artificer solidly, got x={}",
+        w.pos.x
+    );
+
+    // 4. Player-built bastion_dome (stone_dome) and runic_painter (live_paint) walls block solidly.
+    let builder_book = make_book(
+        &t,
+        [
+            spell(&t, &[("bastion_dome", Some("Stone"))]),
+            spell(&t, &[("runic_painter", Some("Stone"))]),
+            bolt(&t),
+            bolt(&t),
+            bolt(&t),
+        ],
+        [bolt(&t), bolt(&t)],
+        UtilityId(0),
+    );
+
+    // 4a. bastion_dome[Stone] cast ahead blocks walking through the dome wall.
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    let mut lab = Lab::new(&t, builder_book.clone(), lv, 75);
+    let stone_before = lab.count("Stone");
+    lab.cast(0, deg(25), 60);
+    lab.ticks(60);
+    assert!(
+        lab.count("Stone") > stone_before + 200,
+        "bastion_dome[Stone] must stamp dome wall"
+    );
+    lab.ticks_with(120, buttons::RIGHT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.pos.x < 175,
+        "player-built bastion_dome[Stone] wall must block Artificer solidly, got x={}",
+        w.pos.x
+    );
+
+    // 4b. runic_painter[Stone] vertical wall (width 6 px) blocks walking through.
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    let mut lab = Lab::new(&t, builder_book, lv, 76);
+    lab.cast_stroke(1, &[(130, 200), (130, 239)]);
+    lab.ticks(20);
+    lab.ticks_with(50, buttons::RIGHT);
+    let w = lab.sim.artificers()[0];
+    assert!(
+        w.pos.x < 128,
+        "player-built runic_painter[Stone] wall must block Artificer solidly, got x={}",
+        w.pos.x
+    );
+}
+
+#[test]
+fn rank8_projectiles_fire_and_electricity_still_hit_thin_solids() {
+    let t = tables();
+
+    // 1. spark_bolt still collides with a 2 px Wood rope (never passes through to dummy behind).
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    fill_rect(&t, &mut lv, 150, 160, 151, 239, "Wood"); // 2 px Wood rope
+    let bolt_book = make_book(
+        &t,
+        [
+            bolt(&t),
+            spell(&t, &[("lightning_arc", None)]),
+            bolt(&t),
+            bolt(&t),
+            bolt(&t),
+        ],
+        [bolt(&t), bolt(&t)],
+        UtilityId(0),
+    );
+    let mut lab = Lab::new(&t, bolt_book.clone(), lv, 81);
+    let dummy = lab.dummy(190, 239);
+    let mut preview = ShotPreview::default();
+    lab.sim
+        .preview_shot(ArtificerId(0), 0, RIGHT, 100, 300, &mut preview)
+        .expect("preview spark_bolt");
+    let impact = preview.impact.expect("spark_bolt hits 2 px Wood rope");
+    assert!(
+        matches!(impact.hit, PreviewHit::Terrain(_)) && (149..=152).contains(&impact.at.x),
+        "spark_bolt preview must hit the 2 px Wood rope at x=150..151, got {:?}",
+        impact
+    );
+    lab.cast(0, RIGHT, 100);
+    lab.ticks(40);
+    assert_eq!(
+        lab.dmg_to(dummy),
+        0,
+        "spark_bolt stopped by 2 px Wood rope must not pass through to dummy behind it"
+    );
+
+    // 2. Fire still ignites and burns a 2 px Wood rope.
+    let mut lv = flat_level(&t, W, H, vec![(80, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    fill_rect(&t, &mut lv, 150, 180, 151, 239, "Wood"); // 2 px Wood rope
+    fill_rect(&t, &mut lv, 148, 224, 149, 239, "Fire"); // Fire touching the rope
+    let wood_mat = mat(&t, "Wood");
+    let wood_before = lv.cells.iter().filter(|&&m| m == wood_mat).count();
+    let mut lab = Lab::new(&t, bolt_book.clone(), lv, 82);
+    let mut saw_burning = lab
+        .sim
+        .cells()
+        .iter()
+        .any(|c| c.flags.contains(CellFlags::BURNING));
+    for _ in 0..120 {
+        lab.ticks(1);
+        if lab
+            .sim
+            .cells()
+            .iter()
+            .any(|c| c.flags.contains(CellFlags::BURNING))
+        {
+            saw_burning = true;
+        }
+    }
+    let wood_after = lab.count("Wood");
+    assert!(
+        saw_burning && wood_after < wood_before,
+        "Fire must ignite and burn a 2 px Wood rope: saw_burning={saw_burning}, wood {wood_before} -> {wood_after}"
+    );
+
+    // 3. Electricity still conducts along a 2 px Metal chain.
+    let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+    fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    fill_rect(&t, &mut lv, 160, 170, 161, 239, "Metal"); // 2 px Metal chain
+    let mut lab = Lab::new(&t, bolt_book, lv, 83);
+    lab.cast(1, RIGHT, 100); // lightning_arc hits Metal chain at x=160, y~232
+    let mut max_charged_chain = 0usize;
+    for _ in 0..6 {
+        lab.ticks(1);
+        let cells = lab.sim.cells();
+        let charged = (170..=239usize)
+            .flat_map(|y| (160..=161usize).map(move |x| cells[y * usize::from(W) + x]))
+            .filter(|c| c.flags.contains(CellFlags::CHARGED))
+            .count();
+        max_charged_chain = max_charged_chain.max(charged);
+    }
+    assert!(
+        max_charged_chain >= 20,
+        "Electricity must conduct along a 2 px Metal chain, got only {max_charged_chain} charged cells"
     );
 }
