@@ -1,0 +1,311 @@
+//! Two playable recipes side by side with the existing practice cavern.
+//! A whole row is a single tap target. The glyphs come from the same
+//! ingredient list as the actual cast.
+use super::*;
+use ui::ids::*;
+
+pub(super) fn render(
+    root: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    pair: &ui::model::Combo,
+    layer: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let size = ctx.usable_viewport();
+    let compact = ctx.compact() || size.y < 580.0;
+    let gap = if compact { 5.0 } else { 14.0 };
+    let pad = if compact { 8.0 } else { 22.0 };
+    let cap = (size.y - 2. * pad).min(770.);
+    let width = (size.x - 2. * pad).min(1360.);
+    let cavern =
+        ((cap - if compact { 90. } else { 146. }) * 4. / 3.).clamp(155., width.max(376.) * 0.46);
+    let draw = |row: &mut ChildSpawnerCommands, key: FixedId| {
+        if let Some(n) = snap.nodes.get(&key.id()) {
+            widget(row, ctx, &key.id(), n, layer);
+        }
+    };
+
+    root.spawn(Node {
+        width: Val::Percent(100.),
+        height: Val::Percent(100.),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    })
+    .with_children(|center| {
+        center
+            .spawn(Node {
+                width: Val::Px(width),
+                height: Val::Px(cap),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(gap),
+                ..default()
+            })
+            .with_children(|page| {
+                page.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(gap),
+                    flex_shrink: 0.0,
+                    ..default()
+                })
+                .with_children(|header| {
+                    draw(header, BTN_COMBO_BACK);
+                    header.spawn((
+                        Text::new("Rune pairs"),
+                        t.header_font_px(if compact { 20. } else { 34. }),
+                        TextColor(t.brass_bright),
+                        Node {
+                            margin: UiRect::left(Val::Px(gap)),
+                            ..default()
+                        },
+                    ));
+                    header.spawn(Node {
+                        flex_grow: 1.,
+                        ..default()
+                    });
+                    draw(header, BTN_PARTY_OPEN);
+                    draw(header, BTN_COMBO_USE);
+                });
+                page.spawn(Node {
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.),
+                    min_height: Val::Px(0.),
+                    column_gap: Val::Px(if compact { 10. } else { 26. }),
+                    align_items: AlignItems::Stretch,
+                    ..default()
+                })
+                .with_children(|panes| {
+                    panes
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            flex_grow: 1.,
+                            flex_basis: Val::Px(0.),
+                            min_width: Val::Px(0.),
+                            row_gap: Val::Px(gap),
+                            ..default()
+                        })
+                        .with_children(|left| {
+                            left.spawn(Node {
+                                justify_content: JustifyContent::SpaceBetween,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(gap),
+                                flex_shrink: 0.,
+                                ..default()
+                            })
+                            .with_children(|top| {
+                                draw(top, BTN_COMBO_PREV);
+                                top.spawn((
+                                    Text::new(pair.title),
+                                    t.body_font_px(if compact { 15. } else { 24. }),
+                                    TextColor(t.parchment),
+                                ));
+                                draw(top, BTN_COMBO_NEXT);
+                            });
+                            let mut desc = left.spawn((
+                                Text::new(pair.rule),
+                                t.body_font_px(if compact { 12.5 } else { 17. }),
+                                TextColor(t.ash),
+                                TextLayout::justify(Justify::Center),
+                                Node {
+                                    align_self: AlignSelf::Center,
+                                    flex_shrink: 0.,
+                                    max_width: Val::Percent(100.),
+                                    ..default()
+                                },
+                            ));
+                            if let Some(layer) = layer {
+                                desc.insert((QaTag(READOUT_COMBO_RULE.id()), layer));
+                            }
+                            for (i, key) in [BTN_COMBO_A, BTN_COMBO_B].into_iter().enumerate() {
+                                choice(
+                                    left,
+                                    ctx,
+                                    &key.id(),
+                                    &snap.nodes[&key.id()],
+                                    pair.recipes[i],
+                                    compact,
+                                    layer,
+                                );
+                            }
+                        });
+                    panes
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            width: Val::Px(cavern),
+                            flex_shrink: 0.,
+                            row_gap: Val::Px(gap),
+                            ..default()
+                        })
+                        .with_children(|right| {
+                            let id = CANVAS_CRAFT_TESTBOX.id();
+                            spawn_forge_compact_testbox(right, ctx, &id, &snap.nodes[&id], layer);
+                            right.spawn((
+                                Text::new(if ctx.compact() {
+                                    "Tap a row to fire · aim inside the cavern"
+                                } else {
+                                    "Click either row to fire · aim inside the cavern"
+                                }),
+                                t.body_font_px(if compact { 11.5 } else { 15. }),
+                                TextColor(t.cyan),
+                                TextLayout::justify(Justify::Center),
+                            ));
+                        });
+                });
+            });
+    });
+}
+
+fn choice(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    recipe: &[ui::model::Ingredient],
+    compact: bool,
+    layer: Option<Layer>,
+) {
+    let t = ctx.theme;
+    let gap = if compact { 4. } else { 10. };
+    let edge = if n.selected {
+        t.brass_bright
+    } else {
+        t.ink_border
+    };
+    let tile = if compact { 32.0 } else { 48.0 };
+    let mut frame = row.spawn((
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Stretch,
+            flex_grow: 1.,
+            flex_basis: Val::Px(0.),
+            min_height: Val::Px(if compact { 80. } else { 150. }),
+            border: UiRect::all(Val::Px(2.)),
+            ..default()
+        },
+        BackgroundColor(if n.selected {
+            t.slate_panel
+        } else {
+            t.slate_bg
+        }),
+        BorderColor::all(edge),
+        BaseBorder::all(edge),
+    ));
+    if let Some(layer) = layer {
+        frame.insert((QaTag(id.clone()), layer, Hit::Node(id.clone())));
+    }
+    frame.with_children(|card| {
+        card.spawn((
+            Node {
+                width: Val::Px(if compact { 28. } else { 52. }),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(gap),
+                flex_shrink: 0.,
+                ..default()
+            },
+            BackgroundColor(if n.selected {
+                t.brass.with_alpha(0.15)
+            } else {
+                t.void
+            }),
+        ))
+        .with_children(|bar| {
+            bar.spawn((
+                Text::new(if id == &BTN_COMBO_A.id() { "A" } else { "B" }),
+                t.body_font_px(if compact { 18. } else { 29. }),
+                TextColor(if n.selected { t.brass_bright } else { t.ash }),
+            ));
+            bar.spawn((
+                ImageNode::new(t.active_arrow.clone()).with_color(if n.selected {
+                    t.brass_bright
+                } else {
+                    t.ash
+                }),
+                Node {
+                    width: Val::Px(10.),
+                    height: Val::Px(14.),
+                    ..default()
+                },
+            ));
+        });
+        card.spawn(Node {
+            flex_grow: 1.,
+            flex_basis: Val::Px(0.),
+            min_width: Val::Px(0.),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::SpaceEvenly,
+            padding: UiRect::horizontal(Val::Px(gap * 1.5)),
+            ..default()
+        })
+        .with_children(|body| {
+            body.spawn(Node {
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                width: Val::Percent(100.),
+                ..default()
+            })
+            .with_children(|chain| {
+                for (i, r) in recipe.iter().enumerate() {
+                    if i > 0 {
+                        chain.spawn((
+                            ImageNode::new(t.active_arrow.clone()).with_color(t.ash),
+                            Node {
+                                width: Val::Px(5.),
+                                height: Val::Px(7.),
+                                flex_shrink: 0.,
+                                ..default()
+                            },
+                        ));
+                    }
+                    chain
+                        .spawn(Node {
+                            flex_grow: 1.,
+                            flex_basis: Val::Px(0.),
+                            min_width: Val::Px(0.),
+                            max_width: Val::Px(if compact { 100. } else { 150. }),
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            row_gap: Val::Px(if compact { 2. } else { 5. }),
+                            ..default()
+                        })
+                        .with_children(|part| {
+                            part.spawn((
+                                ImageNode::new(t.rune_icon(r.id, r.material)),
+                                Node {
+                                    width: Val::Px(tile),
+                                    height: Val::Px(tile),
+                                    ..default()
+                                },
+                            ));
+                            part.spawn((
+                                Text::new(r.label),
+                                t.body_font_px(if compact { 11. } else { 15. }),
+                                TextColor(t.parchment),
+                                TextLayout::justify(Justify::Center),
+                            ));
+                        });
+                }
+            });
+            body.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(if compact { 13. } else { 20. }),
+                TextLayout::justify(Justify::Center),
+                TextColor(if n.selected {
+                    t.brass_bright
+                } else {
+                    t.parchment
+                }),
+            ));
+            body.spawn((
+                Text::new(n.value.as_deref().unwrap_or("")),
+                t.body_font_px(if compact { 11. } else { 14. }),
+                TextLayout::justify(Justify::Center),
+                TextColor(t.ash),
+            ));
+        });
+    });
+}

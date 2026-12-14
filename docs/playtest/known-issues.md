@@ -7,6 +7,8 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Practice aim** — a screen-space sign error sent upward taps down. Check a tap near the roof, another below the caster and the default lob. Both orders of Light the fuse should leave lava. Use one while viewing a preset, then undo and confirm the previous custom draft survives.
+- **Fork discoverability** — four fan cards were mixed into the modifier list and two required scrolling. Check the Fork tab after scrolling to the bottom of All, then scroll Mod and verify the recipe is unchanged.
 - **Guest library** — Check an Anvil drawing and an unnamed custom spellbook across a real reload. Reopen the same book from two tabs. Each edit must remain available even when the active slots are full. A denied or malformed read must never lead to an empty overwrite. Keep the Settings warning and backup buttons readable at 800 × 360. A double tap on Replace must miss the final confirmation. The profile browser check measures the two hitboxes.
 - **Six-seat phone roster** — three humans appeared as “Art…” in the two-column lobby. Keep each seat number alongside the name and check that the matching roster row is identifiable during a shared turn. Verify team switches still change the team button immediately.
 - **W1-1** — changing a hex colour once recoloured every previously painted custom pixel. Paint two separate colours, then check them after save and export. At seven colours, typing an eighth changes nothing until a swatch is explicitly chosen. Undo must restore the old swatch.

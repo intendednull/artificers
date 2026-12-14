@@ -75,7 +75,9 @@ pub struct Theme {
     pub rune_delivery: Handle<Image>,
     /// Carved 7×7 Trigger rune glyph (burst hourglass, tinted `#F5AD3B`).
     pub rune_trigger: Handle<Image>,
-    /// Carved 7×7 Modifier rune glyph (tri-prong fork, tinted `#F2D086`).
+    /// Three prongs for a fan of shots.
+    pub rune_fork: Handle<Image>,
+    /// The modifier mark on the category tab.
     pub rune_modifier: Handle<Image>,
     /// Carved 7×7 Apex / Ultimate rune glyph (crown starburst, tinted `#FFD059`).
     pub rune_apex: Handle<Image>,
@@ -241,8 +243,22 @@ fn rune_trigger_image() -> Image {
     pixel_icon(rows)
 }
 
-/// Carved 7×7 Modifier rune glyph (ancient tri-prong tuning fork).
+/// Same four open corners and centre as the full-size modifier glyphs.
 fn rune_modifier_image() -> Image {
+    #[rustfmt::skip]
+    let rows: [[u8; 7]; 7] = [
+        [1, 1, 0, 0, 0, 1, 1],
+        [1, 0, 0, 0, 0, 0, 1],
+        [0, 0, 0, 1, 0, 0, 0],
+        [0, 0, 1, 1, 1, 0, 0],
+        [0, 0, 0, 1, 0, 0, 0],
+        [1, 0, 0, 0, 0, 0, 1],
+        [1, 1, 0, 0, 0, 1, 1],
+    ];
+    pixel_icon(rows)
+}
+
+fn rune_fork_image() -> Image {
     #[rustfmt::skip]
     let rows: [[u8; 7]; 7] = [
         [1, 0, 0, 1, 0, 0, 1],
@@ -430,6 +446,7 @@ impl Theme {
             rune_delivery: images.add(rune_delivery_image()),
             rune_trigger: images.add(rune_trigger_image()),
             rune_modifier: images.add(rune_modifier_image()),
+            rune_fork: images.add(rune_fork_image()),
             rune_apex: images.add(rune_apex_image()),
         }
     }

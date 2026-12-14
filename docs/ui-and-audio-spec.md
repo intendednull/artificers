@@ -297,7 +297,11 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.clear_spell` | Button | — | **Clear spell** removes every rune on the current rail. **Undo clear** restores the cleared spell and any custom book overwritten by a preset copy | Undo stays available on that tab until the next edit or exit. Disabled on an empty rail without undo |
 | `btn.craft.paint_item` | Toggle | — | Switches right pane to the `16×16` Crafted Item Painter (`items-spec.md` §5; reuses Wardrobe tools & `Codec-1` `0..=31` palette) | — |
 | `slot.craft.rune.<0..4>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
-| `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `trigger` / `modifier` / `ultimate` | The `ultimate` filter is labeled **Apex** and shows only Apex runes |
+| `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
+| `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
+| `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two orders | Both use the same ingredients and launch settings |
+| `btn.combo.a`, `btn.combo.b` | Buttons | — | Two recipes with glyphs and waits | Each tap fires that row in a fresh practice cavern |
+| `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit |
 | `card.craft.rune.<id>` | Draggable/Click | — | Tap for automatic placement or drag to an exact position. Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
