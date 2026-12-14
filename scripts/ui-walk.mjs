@@ -1048,26 +1048,32 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_c_spellforge.j
     const p = center(visCard[1].bounds);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
     await synced();
-    // All lists standard cards first, then locked Apex cards. Check the two
-    // usable forks in transit as well as both entries on the final row.
-    const pendingForks = new Set(['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']);
+    // All is a stable alphabetical list. Even the first and last Apex shots
+    // must be available on Spell 1. Track every card through the scroll.
+    const pending = new Set(Object.keys(before.nodes).filter(id => id.startsWith('card.craft.rune.')));
     const visible = (snap, id) => {
       const b = snap.nodes[id]?.bounds;
       return b && b.y >= visCard[1].bounds.y - 1 && b.y + b.h <= H && b.h >= visCard[1].bounds.h - 1;
     };
+    if (!visible(before, 'card.craft.rune.abyssal_drill')) {
+      throw new Error('Abyssal Drill missing at top of All');
+    }
+    const recordVisible = snap => {
+      for (const id of pending) {
+        if (snap.nodes[id]?.enabled && visible(snap, id)) pending.delete(id);
+      }
+    };
+    recordVisible(before);
     for (let i = 0; i < 12; i++) {
       await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY: 120 });
       await synced();
-      const step = await ui('snapshot');
-      for (const id of pendingForks) {
-        if (step.nodes[id]?.enabled && visible(step, id)) pendingForks.delete(id);
-      }
+      recordVisible(await ui('snapshot'));
     }
-    if (pendingForks.size) throw new Error('desktop wheel skipped usable cards: ' + [...pendingForks].join(', '));
+    if (pending.size) throw new Error('desktop wheel skipped or disabled cards: ' + [...pending].join(', '));
     const afterAll = await ui('snapshot');
     for (const rid of ['card.craft.rune.world_brush', 'card.craft.rune.worldforge_monolith']) {
-      if (!visible(afterAll, rid) || afterAll.nodes[rid].enabled) {
-        throw new Error('desktop wheel did not reach locked Apex card ' + rid + ' in All');
+      if (!visible(afterAll, rid) || !afterAll.nodes[rid].enabled) {
+        throw new Error('desktop wheel did not reach enabled Apex card ' + rid + ' in All');
       }
     }
     if (shotDir) {
@@ -1090,7 +1096,7 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_c_spellforge.j
     const afterMod = await ui('snapshot');
     for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
       const b = afterMod.nodes[rid]?.bounds;
-      if (!b || b.y < 0 || b.y + b.h > H) {
+      if (!b || !afterMod.nodes[rid].enabled || b.y < 0 || b.y + b.h > H) {
         throw new Error(`desktop MouseWheel did not reveal ${rid} in Mod tab: ${JSON.stringify(b)}`);
       }
     }
@@ -1102,7 +1108,7 @@ if (!mobile && !relay && files.some((f) => basename(f) === 'suite_c_spellforge.j
     failed++;
     console.log(`FAIL Desktop MouseWheel ScrollView (${secs}s): ${wheelFailure}`);
   } else {
-    console.log(`pass Desktop MouseWheel ScrollView (Spellcraft All & Mod reveal triple_cast/twin_fork, All reaches locked Apex row, ${secs}s)`);
+    console.log(`pass Desktop MouseWheel ScrollView (Spellcraft All & Mod reveal triple_cast/twin_fork, All reaches every enabled rune, ${secs}s)`);
   }
   results.push({ suite: 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
 }
@@ -1218,6 +1224,13 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       throw new Error(`Trial Lab Shift+Paint did not add Gunpowder cells (${beforePaint.paint_mat_cells} -> ${afterPaint.paint_mat_cells})`);
     }
 
+    // Check the numbered shortcuts too, before using the E and R aliases for casts.
+    for (const key of ['Digit6', 'Digit7']) {
+      await press(key);
+      if ((await ui('snapshot')).nodes['hud.selected_spell']?.value !== key.at(-1)) {
+        throw new Error(key + ' did not select the numbered spell');
+      }
+    }
     const slotKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyE', 'KeyR'];
     for (let slot = 0; slot < 7; slot++) {
       if (slot % 2 === 0) {
@@ -1250,8 +1263,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       }
     }
 
-    // 2. Pause freezes Trial Lab clock; rebind Spell 3 -> KeyF via Keys-1; swap slot 0 <-> slot 5
-    //    via ★ Make Legendary in Spellcraft; return to Trial Lab and verify slot IDs still match 100%.
+    // 2. Pause, rebind Spell 3 and rebuild the first and last spells in Spellcraft.
     await mouseClick(center((await node('btn.hud.pause')).bounds));
     const tickAtPause = (await evaluate(`window.__runebreak_game.state()`)).tick;
     await sleep(160);
@@ -1266,29 +1278,29 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     await mouseClick(center((await node('btn.settings.close')).bounds));
     await mouseClick(center((await node('btn.pause.resume')).bounds));
 
-    const label0Before = (await node('btn.hud.spell.0')).label;
-    const label6Before = (await node('btn.hud.spell.6')).label;
     await mouseClick(center((await node('btn.sandbox.craft')).bounds));
     await waitLive((s) => s.active_screen === 'screen.spellcraft', 'Spellcraft from Trial Lab', 8000);
-    await mouseClick(center((await node('tab.craft.spell.0')).bounds));
-    await mouseClick(center((await node('btn.craft.toggle_legendary')).bounds));
-    await mouseClick(center((await node('tab.craft.spell.6')).bounds));
-    await mouseClick(center((await node('tab.craft.spell.0')).bounds));
-    if ((await ui('snapshot')).nodes['btn.craft.strip_apex']?.bounds) {
-      await mouseClick(center((await node('btn.craft.strip_apex')).bounds));
-    }
-    // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes, so stripping can leave
-    // a leading trigger with no delivery before it (timed_fuse, lobbed_bomb). Remove leading runes
-    // (select slot 0, click it again) until the spell validates, so Save is accepted.
-    // Exactly one removal: the error node can lag a frame, and a loop would strip the spell empty.
-    if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
-      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
-      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
-      await waitLive(
-        (s) => !s.nodes['err.craft.missing_delivery'] && !!s.nodes['slot.craft.rune.0'],
-        'demoted Ultimate valid after dropping its leading trigger',
-        8000,
-      );
+    await mouseClick(center((await node('tab.craft.custom.0')).bounds));
+    const gold = n => n.tooltip?.chips?.some(chip => chip.startsWith('Ultimate')) ?? false;
+    const edits = [
+      { slot: 0, rune: 'abyssal_drill', name: 'Abyssal Drill', weight: '9', wait: 'Wait 3 turns', ultimate: true },
+      { slot: 6, rune: 'canister', name: 'Canister', weight: '1', wait: 'Ready every turn', ultimate: false },
+    ];
+    for (const edit of edits) {
+      const tab = 'tab.craft.spell.' + edit.slot;
+      await mouseClick(center((await node(tab)).bounds));
+      await mouseClick(center((await node('btn.craft.clear_spell')).bounds));
+      await waitLive(s => s.nodes['btn.craft.clear_spell']?.label === 'Undo clear'
+        && s.nodes['slot.craft.rune.0']?.label === '(empty)', 'empty rail after Clear spell', 8000);
+      await mouseClick(center((await node('card.craft.rune.' + edit.rune)).bounds));
+      const { nodes } = await waitLive(s => s.nodes['slot.craft.rune.0']?.label === edit.rune,
+        'placed ' + edit.rune, 8000);
+      if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab]) !== edit.ultimate
+          || nodes['meter.craft.spell_budget']?.value !== edit.weight
+          || nodes['meter.craft.book_budget']?.value !== '1 / 5'
+          || nodes['readout.craft.spell_stats']?.value !== edit.wait) {
+        throw new Error('unexpected Spellcraft power or wait for ' + edit.rune);
+      }
     }
     await mouseClick(center((await node('btn.craft.save_back')).bounds));
     await waitLive(
@@ -1296,13 +1308,14 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
       'return from Spellcraft to Trial Lab',
       8000,
     );
-    const label0After = (await node('btn.hud.spell.0')).label;
-    const label6After = (await node('btn.hud.spell.6')).label;
-    if (label0After === label0Before && label6After === label6Before) {
-      throw new Error(`Make Legendary swap did not refresh Trial Lab HUD labels (${label0Before} / ${label6Before})`);
+    for (const edit of edits) {
+      const spell = await node('btn.hud.spell.' + edit.slot);
+      if (!spell.label.endsWith(edit.name) || !spell.tooltip?.chips || gold(spell) !== edit.ultimate) {
+        throw new Error(`Trial Lab did not reflect ${edit.rune}: ${JSON.stringify(spell)}`);
+      }
     }
 
-    // Rebound KeyF selects slot 2 (Spell 3), casts slot 2; then slot 0 & slot 6 cast exact swapped slots.
+    // Cast the rebound spell and both edited shortcuts. R remains an alias for Spell 7.
     await press('KeyF');
     if ((await ui('snapshot')).nodes['hud.selected_spell']?.value !== '3') {
       throw new Error('rebound KeyF did not select Spell 3 in Trial Lab');
@@ -1394,9 +1407,9 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   if (p0bFailure) {
     failed++;
-    console.log(`FAIL P0B Trial Lab 7-Slot + Keys-1 + Make Legendary + Bot Wand Isolation (${secs}s): ${p0bFailure}`);
+    console.log(`FAIL P0B Trial Lab 7-Slot + Keys-1 + Any-slot Apex + Bot Spell Isolation (${secs}s): ${p0bFailure}`);
   } else {
-    console.log(`pass P0B Trial Lab 7-Slot + Keys-1 + Make Legendary + Bot Wand Isolation (${secs}s)`);
+    console.log(`pass P0B Trial Lab 7-Slot + Keys-1 + Any-slot Apex + Bot Spell Isolation (${secs}s)`);
   }
   results.push({ suite: 'p0b_trial_lab_and_wand_isolation', pass: !p0bFailure, failure: p0bFailure });
 }
@@ -1641,14 +1654,18 @@ if (mobile) {
     }
     await touchTap(center((await node('btn.join.cancel')).bounds));
 
-    // 2b. MF-P0-1: Phone touch-drag scrolling in Spellcraft 38-rune real catalog + Trial Lab 27-material dropdown containment.
+    // 2b. MF-P0-1: Phone touch-drag scrolling in Spellcraft real catalog + Trial Lab 27-material dropdown containment.
     await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
     await ui('cmd', { manual_clock: true });
     await synced();
     await touchTap(center((await node('btn.title.spellcraft')).bounds));
     await touchTap(center((await node('filter.craft.category.modifier')).bounds));
     const craftBefore = await ui('snapshot');
-    const slot0Before = craftBefore.nodes['slot.craft.rune.0']?.value ?? '';
+    const rail = snap => JSON.stringify(Array.from({ length: 5 }, (_, i) => {
+      const slot = snap.nodes['slot.craft.rune.' + i];
+      return [slot.label, slot.value];
+    }));
+    const railBefore = rail(craftBefore);
     const hiddenBefore = !craftBefore.nodes['card.craft.rune.triple_cast']?.bounds || !craftBefore.nodes['card.craft.rune.twin_fork']?.bounds;
     if (!hiddenBefore) {
       throw new Error(`expected triple_cast or twin_fork clipped before scrolling Mod grid on ${W}x${H}`);
@@ -1666,9 +1683,9 @@ if (mobile) {
     // Second drag ensures bottom rows are reached cleanly on compact 800x360 as well as 844x390.
     await touchPath(dragPts);
     const craftAfter = await ui('snapshot');
-    const slot0After = craftAfter.nodes['slot.craft.rune.0']?.value ?? '';
-    if (slot0After !== slot0Before) {
-      throw new Error(`MF-P0-1 scroll drag triggered accidental rune click (slot 0 ${slot0Before} -> ${slot0After})`);
+    const railAfter = rail(craftAfter);
+    if (railAfter !== railBefore) {
+      throw new Error(`MF-P0-1 scroll drag changed the rune rail (${railBefore} -> ${railAfter})`);
     }
     for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
       const b = craftAfter.nodes[rid]?.bounds;
