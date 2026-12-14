@@ -300,12 +300,21 @@ fn scripted_llm_vs_bot_with_reconnect_by_token() {
     relay(&mut procs, &dir, "m-solo", port, internal, "");
     let url = format!("http://127.0.0.1:{port}");
     let (h, l) = (dir.join("host"), dir.join("llm"));
-    let (room, token) = host(&mut procs, &url, &h, &["--bot", "easy", "--hp", "240"]);
+    // High HP + safe lob plans aimed out over the centre vault (Seat 2 spawns on the right
+    // shelf) guarantee the match survives past the turn-2 SIGKILL/token-reconnect and at least
+    // one post-reconnect turn (`played >= 3`), then `finish_plans` wraps up the match swiftly.
+    let (room, token) = host(&mut procs, &url, &h, &["--bot", "easy", "--hp", "500"]);
     let ls = l.to_str().unwrap();
     let mut joiner = join(&url, &room, &token, &l, &["--name", "Scripted"]);
-    let plans = [
-        r#"{"steps":[{"cast":{"slot":3,"aim_deg":40,"power":0.9,"retreat":"flee"}}]}"#,
-        r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"slot":1,"aim_deg":15,"power":1.0}}]}"#,
+    let safe_plans = [
+        r#"{"steps":[{"cast":{"slot":3,"aim_deg":135,"power":0.9}}]}"#,
+        r#"{"steps":[{"walk":{"dir":"left","px":10}},{"cast":{"slot":1,"aim_deg":150,"power":1.0}}]}"#,
+        r#"["end_turn"]"#,
+    ];
+    let finish_plans = [
+        r#"{"steps":[{"cast":{"slot":3,"aim_deg":-90,"power":0.5,"allow_self_blast":true}}]}"#,
+        r#"{"steps":[{"cast":{"slot":2,"aim_deg":-90,"power":0.5,"allow_self_blast":true}}]}"#,
+        r#"{"steps":[{"cast":{"slot":1,"aim_deg":-90,"power":0.5,"allow_self_blast":true}}]}"#,
         r#"["end_turn"]"#,
     ];
     let (mut played, mut restarted) = (0, false);
@@ -331,7 +340,12 @@ fn scripted_llm_vs_bot_with_reconnect_by_token() {
         let (code, obs) = sp(&["match", "observe", ls, "--detail", "brief"]);
         assert_eq!(code, 0, "{obs}");
         let mut accepted = false;
-        for p in plans {
+        let active_plans: &[&str] = if played < 3 {
+            &safe_plans
+        } else {
+            &finish_plans
+        };
+        for p in active_plans {
             let (code, out) = sp(&["match", "act", ls, "--plan", p]);
             if code == 0 {
                 assert!(out.contains("plan accepted"), "{out}");
