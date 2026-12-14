@@ -236,6 +236,18 @@ pub fn spawn<'a>(
                 TextColor(t.ash),
             ));
         });
+        if !compact {
+            c.spawn((
+                Node {
+                    max_width: Val::Px(220.0),
+                    ..default()
+                },
+                Text::new("Joining a room shares saved art with its players and their replays."),
+                TextLayout::justify(Justify::Center),
+                t.body_font_px(13.0),
+                TextColor(t.parchment),
+            ));
+        }
     });
     outer
 }

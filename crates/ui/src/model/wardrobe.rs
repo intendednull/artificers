@@ -398,7 +398,7 @@ impl UiModel {
             v.put(
                 ids::PANEL_MOBILE_EDITOR_GATE,
                 UiNode::new(Role::Panel, "Pixel Wardrobe")
-                    .val("Editors work best on desktop or tablet."),
+                    .val("Edit on desktop or tablet. Saved art is shared when you join a room and may appear in players’ replays."),
             );
             self.view_wardrobe_preview(v);
             v.put(
@@ -492,7 +492,7 @@ impl UiModel {
         v.put(
             ids::BTN_WARDROBE_SAVE_BACK,
             UiNode::new(Role::Button, "Save & Back")
-                .tip("Other players in your room can see your saved artwork."),
+                .tip("Joining a room shares saved art with its players and their replays. Your epitaph stays local unless you export it."),
         );
     }
 }

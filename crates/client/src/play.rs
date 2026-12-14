@@ -126,8 +126,11 @@ fn saved_skin(bytes: &[u8]) -> Option<content::Skin> {
 }
 
 fn decode_skin(bytes: &[u8]) -> Option<content::Skin> {
-    let skin = content::Skin::from_canonical(bytes).ok()?;
+    let mut skin = content::Skin::from_canonical(bytes).ok()?;
     skin.validate().ok()?;
+    // The match renderer consumes art only. Leave the canonical blob untouched
+    // so references held by the room and replay still match their content hash.
+    skin.epitaph.clear();
     Some(skin)
 }
 
@@ -4234,6 +4237,17 @@ mod tests {
             peer.begin_match();
             assert_eq!(peer.skins, vec![None, Some(artwork.clone())]);
         }
+    }
+
+    #[test]
+    fn painted_skin_display_discards_peer_text_without_mutating_the_blob() {
+        let mut skin = saved_skin(&ui::docs::SkinDoc::preset(2).to_bytes()).unwrap();
+        skin.epitaph = "peer text".to_owned();
+        let bytes = skin.to_canonical().unwrap();
+        let displayed = decode_skin(&bytes).unwrap();
+        assert_eq!(content::Skin::from_canonical(&bytes).unwrap(), skin);
+        skin.epitaph.clear();
+        assert_eq!(displayed, skin);
     }
 
     #[test]
