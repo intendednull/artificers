@@ -1,7 +1,7 @@
 # Fix-TrialPaint-QA Handoff — Trial Lab Live Paint, QA Harness Punctuation, Roster/Copy Polish & Edge-Recovery Guards
 
-**Branch:** `fix-trial-paint` (off `main` `d197f4e`)  
-**Scope:** 6 surgical fixes resolving `QA-Chaos-Spellbooks P1 #2`, `QA-Mobile-Editors ME-P1-2 / ME-P1-3 / ME-P2-2`, and `QA-Edge-Recovery P2-1 / P2-2`, plus permanent unit and browser regression coverage. Zero changes to `Cargo.*`, `flake.*`, `crates/sim`, `crates/proto`, or `crates/relay`.
+**Branch:** `fix-trial-paint` (branched off `d197f4e`, merged `main` `51b9482`)  
+**Scope:** 7 surgical fixes resolving `QA-Chaos-Spellbooks P1 #2`, `QA-Mobile-Editors ME-P1-2 / ME-P1-3 / ME-P2-2`, `QA-Edge-Recovery P2-1 / P2-2`, and Trial Lab freehand paint spell (`Act::CastStroke`) dispatch in `Net::step_sandbox`, plus permanent unit and browser regression coverage. Zero changes to `Cargo.*`, `flake.*`, `crates/sim`, `crates/proto`, `crates/net`, or `crates/relay`.
 
 ---
 
@@ -58,6 +58,13 @@
 - **Fix:** Clear `err.join.not_found`, `err.join.room_full`, `err.join.in_progress`, and `err.join.invalid_format` on `input.join.room_code` edits, and call `self.clear_errs("err.join.")` at the start of `btn.join.confirm` and inside `join_failed`.
 - **Tests:**
   - Unit test: `crates/ui/src/model/lobby.rs::join_modal_clears_stale_not_found_on_edit_and_invalid_submit`.
+
+### 7. Trial Lab Freehand Paint Spells (`Act::CastStroke`) in `Net::step_sandbox`
+- **Files:** `crates/client/src/play.rs`
+- **Root Cause:** Unlike `Net::input_for`, `Net::step_sandbox` never consumed `human.stroke.take()` into `Act::CastStroke`, silently dropping freehand paint spells (e.g. `Geoclast` Slot 0 `Runic Painter`) in Trial Lab (`Link::Sandbox`) on both desktop and mobile.
+- **Fix:** Mirror `Net::input_for`'s `if act.is_none() && let Some((slot, stroke)) = human.stroke.take()` → `Act::CastStroke { slot, stroke }` inside `Net::step_sandbox`.
+- **Tests:**
+  - Unit test: `crates/client/src/play.rs::trial_lab_freehand_cast_stroke_commits_in_sandbox` (equips `Geoclast`, enters real Trial Lab, queues `human.stroke` on Slot 0, verifies `human.stroke` is consumed, `SimEvent::Cast { slot: 0 }` fires, and painted `Stone` cells are placed into the live sim).
 
 ---
 
