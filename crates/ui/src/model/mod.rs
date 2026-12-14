@@ -384,6 +384,11 @@ impl UiModel {
     pub fn level_physics_running(&self) -> bool {
         self.canvas.physics
     }
+    /// Committed artwork for a local preview, independent of any unsaved draft.
+    pub fn saved_skin_doc(&self) -> &SkinDoc {
+        &self.skin
+    }
+
     pub fn skin_doc(&self) -> &SkinDoc {
         &self.wardrobe.doc
     }

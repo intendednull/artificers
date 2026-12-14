@@ -50,6 +50,19 @@ other six spells and the Swift choice, even if a preset was selected.
 The **Fork** tab groups all multi-shot fans by ray count and shows the spread angle. The ordinary modifier tab
 uses the open-corner mark. A fork shows three prongs.
 
+### Inside the practice cavern
+
+The Artificer wears the saved Wardrobe layers. The Focus tracks the same
+upward angle as the flight. A dark observation window sits behind the caster,
+separate from the simulation. The bright stone and crystal edges follow the
+actual cells, including newly exposed surfaces. Bolts, canisters, bombs,
+flasks, constructs and saws have distinct silhouettes. Only one impact
+lights the surroundings at a time. Reduced Flash suppresses that light,
+the impact rings and the target flash.
+
+The cavern artwork in `crates/client/src/ui_view/testbox/stage.rs` is
+original work by GPT-6.3 Astra under MIT OR Apache-2.0.
+
 ### Comparing a frame
 
 Set `SPELL_PAIR_FRAMES` to an empty directory and run

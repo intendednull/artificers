@@ -3,6 +3,8 @@
 //! their edited spell's trajectory, bounces, triggers, craters, and material floods live while
 //! crafting. Silent by design (never emits audio cues while editing).
 
+mod stage;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -53,6 +55,7 @@ pub struct LiveTestbox {
     last_aim: u16,
     last_power: u8,
     comparing: bool,
+    caster: Option<stage::Caster>,
     /// Rolling trail history per live body id.
     trails: BTreeMap<BodyId, VecDeque<(i32, i32)>>,
     rings: Vec<FxRing>,
@@ -93,6 +96,11 @@ impl LiveTestbox {
         let tables = &model.catalog().tables;
         let (book, slot) = model.forge_preview();
         self.reduced_flash = model.settings().reduced_flash;
+        let skin = model.saved_skin_doc();
+        if !self.caster.as_ref().is_some_and(|c| c.matches(skin)) {
+            self.caster = Some(stage::Caster::new(skin));
+            self.dirty_image = true;
+        }
         let entering = model.combo().is_some() != self.comparing;
         self.comparing = model.combo().is_some();
         let changed = entering
@@ -436,51 +444,35 @@ impl LiveTestbox {
     fn render_rgba(&self, theme: &Theme) -> Vec<u8> {
         let w = usize::from(W);
         let h = usize::from(H);
-        let mut px = vec![0u8; w * h * 4];
-
-        // 1. Deep cavern sky backdrop with subtle drafting grid ticks.
-        for y in 0..h {
-            let t = y as f32 / h as f32;
-            let bg = [
-                (11.0 + t * 8.0) as u8,
-                (13.0 + t * 9.0) as u8,
-                (20.0 + t * 14.0) as u8,
-                255,
-            ];
-            for x in 0..w {
-                let mut col = bg;
-                if x % 32 == 0 && y % 32 == 0 {
-                    col = [28, 34, 48, 255];
-                }
-                let o = (y * w + x) * 4;
-                px[o..o + 4].copy_from_slice(&col);
-            }
-        }
+        let mut px = stage::backdrop().to_vec();
 
         let Some(sim) = self.sim.as_ref() else {
             // Static fallback cavern when the currently edited spell has a validation error.
             let stone = rgba(theme.material("Stone"), 1.0);
             let bed = rgba(theme.material("Bedrock"), 1.0);
-            let dummy = rgba(theme.ash, 0.7);
             for y in 0..h {
                 for x in 0..w {
-                    let c = if x < 3 || x >= w - 3 || y < 3 || y >= h - 3 {
-                        Some(bed)
+                    let col = if x < 3 || x >= w - 3 || y < 3 || y >= h - 3 {
+                        bed
                     } else if y >= usize::from(FLOOR_Y) {
-                        Some(stone)
-                    } else if (usize::from(DUMMY_X) - 3..=usize::from(DUMMY_X) + 3).contains(&x)
-                        && (usize::from(FLOOR_Y) - 14..usize::from(FLOOR_Y)).contains(&y)
-                    {
-                        Some(dummy)
+                        stage::terrain(stone, x, y, false, y == usize::from(FLOOR_Y))
                     } else {
-                        None
+                        continue;
                     };
-                    if let Some(c) = c {
-                        let o = (y * w + x) * 4;
-                        px[o..o + 4].copy_from_slice(&c);
-                    }
+                    plot(&mut px, x as i32, y as i32, col);
                 }
             }
+            if let Some(c) = &self.caster {
+                c.draw(
+                    &mut px,
+                    i32::from(CASTER_X),
+                    i32::from(FLOOR_Y) - 7,
+                    0,
+                    SETTLE_TICKS,
+                    true,
+                );
+            }
+            stage::dummy(&mut px, i32::from(DUMMY_X), i32::from(FLOOR_Y) - 7, false);
             return px;
         };
 
@@ -500,6 +492,9 @@ impl LiveTestbox {
             .collect();
         let fire_col = [255, 168, 56, 255];
         let spark_col = [110, 238, 255, 255];
+        let stone = mat_id(tables, "Stone", MatId::AIR);
+        let crystal = mat_id(tables, "Crystal", MatId::AIR);
+        let wood = mat_id(tables, "Wood", MatId::AIR);
         for (i, cell) in sim.cells().iter().enumerate() {
             if cell.mat == MatId::AIR {
                 continue;
@@ -513,6 +508,14 @@ impl LiveTestbox {
             col[0] = (i32::from(col[0]) + delta).clamp(0, 255) as u8;
             col[1] = (i32::from(col[1]) + delta).clamp(0, 255) as u8;
             col[2] = (i32::from(col[2]) + delta).clamp(0, 255) as u8;
+            if cell.mat == stone || cell.mat == crystal || cell.mat == wood {
+                let above = i < w || sim.cells()[i - w].mat == MatId::AIR;
+                col = if cell.mat == wood {
+                    stage::wood(col, i % w, i / w, above)
+                } else {
+                    stage::terrain(col, i % w, i / w, cell.mat == crystal, above)
+                };
+            }
             if cell.flags.contains(CellFlags::BURNING) {
                 col = blend(col, fire_col, 0.55);
             } else if cell.flags.contains(CellFlags::CHARGED) {
@@ -520,6 +523,15 @@ impl LiveTestbox {
             }
             let o = i * 4;
             px[o..o + 4].copy_from_slice(&col);
+        }
+
+        if !self.reduced_flash
+            && let Some(ring) = self
+                .rings
+                .iter()
+                .max_by_key(|r| r.max_r * i32::from(r.max_age.saturating_sub(r.age)))
+        {
+            stage::light(&mut px, ring);
         }
 
         // 3. Subtle dotted trajectory preview arc between shots.
@@ -543,9 +555,6 @@ impl LiveTestbox {
         }
 
         // 4. Caster (left) and Target Dummy (right) sprites + dummy overhead HP bar.
-        let brass = rgba(theme.brass_bright, 1.0);
-        let cloak = rgba(theme.slate_panel, 1.0);
-        let cyan = rgba(theme.cyan, 1.0);
         let crimson = rgba(theme.crimson, 1.0);
         let acid = rgba(theme.acid, 1.0);
         let amber = rgba(theme.amber, 1.0);
@@ -556,36 +565,18 @@ impl LiveTestbox {
             let cx = a.pos.x;
             let cy = a.pos.y;
             if a.id.0 == 0 {
-                // Caster artificer: pointed hat + cloak + glowing staff tip.
-                fill_rect(&mut px, cx - 3, cy - 3, 7, 10, cloak);
-                fill_rect(&mut px, cx - 2, cy - 6, 5, 3, brass);
-                fill_rect(&mut px, cx - 1, cy - 8, 3, 2, brass);
-                fill_rect(&mut px, cx + 1, cy - 1, 2, 2, cyan);
-                // Aim indicator stub from caster staff.
-                let rad = f32::from(self.last_aim) / 65536.0 * std::f32::consts::TAU;
-                let sx = cx + (rad.cos() * 6.0).round() as i32;
-                let sy = cy - 1 + (rad.sin() * 6.0).round() as i32;
-                fill_rect(&mut px, sx - 1, sy - 1, 2, 2, brass);
+                if let Some(caster) = &self.caster {
+                    caster.draw(
+                        &mut px,
+                        cx,
+                        cy,
+                        self.last_aim,
+                        self.ticks_since_fire,
+                        self.reduced_flash,
+                    );
+                }
             } else {
-                // Training dummy: wooden body, crimson bullseye target, white hit flash.
-                let body_col = if self.dummy_flash > 0 {
-                    [255, 245, 220, 255]
-                } else {
-                    [168, 128, 86, 255]
-                };
-                let target_col = if self.dummy_flash > 0 {
-                    [255, 96, 96, 255]
-                } else {
-                    crimson
-                };
-                // Wooden post + torso + head + arms.
-                fill_rect(&mut px, cx - 1, cy + 2, 3, 5, [112, 82, 54, 255]);
-                fill_rect(&mut px, cx - 3, cy - 3, 7, 6, body_col);
-                fill_rect(&mut px, cx - 5, cy - 2, 11, 2, body_col);
-                fill_rect(&mut px, cx - 2, cy - 7, 5, 4, body_col);
-                // Bullseye ring on dummy chest.
-                fill_rect(&mut px, cx - 1, cy - 1, 3, 3, target_col);
-                plot(&mut px, cx, cy, [255, 244, 214, 255]);
+                stage::dummy(&mut px, cx, cy, self.dummy_flash > 0 && !self.reduced_flash);
 
                 // Overhead HP bar (`18×3 px` framed above dummy head).
                 let bar_x = cx - 9;
@@ -637,8 +628,14 @@ impl LiveTestbox {
                     }
                 }
             }
-            fill_rect(&mut px, bx - 1, by - 1, 3, 3, elem);
-            plot(&mut px, bx, by, [255, 252, 238, 255]);
+            let sim::BodyKind::Projectile { module } = b.kind;
+            stage::shot(
+                &mut px,
+                bx,
+                by,
+                tables.modules.get(usize::from(module)),
+                elem,
+            );
         }
 
         // 6. Expanding explosion / impact shockwave rings.
@@ -818,6 +815,32 @@ fn draw_ring(px: &mut [u8], cx: i32, cy: i32, r: i32, c: [u8; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_wardrobe_changes_the_practice_pixels_without_recasting() {
+        use ui::{UiAction, ids};
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        let mut tb = LiveTestbox::default();
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        tb.update(&shell.model, None, 0.05, &theme, &mut images);
+        let pixels = tb.render_rgba(&theme);
+        let hash = tb.sim.as_mut().unwrap().state_hash();
+        let tick = tb.ticks_since_fire;
+        let changed = ui::docs::SkinDoc::preset(3);
+        shell.act(UiAction::Loaded {
+            key: ui::model::keys::SKIN.into(),
+            bytes: Some(changed.to_bytes()),
+        });
+        tb.update(&shell.model, None, 0., &theme, &mut images);
+        assert!(tb.caster.as_ref().unwrap().matches(&changed));
+        assert_ne!(tick, 0);
+        assert_eq!(tick, tb.ticks_since_fire);
+        assert!(pixels != tb.render_rgba(&theme));
+        assert_eq!(tb.sim.as_mut().unwrap().state_hash(), hash);
+    }
 
     #[test]
     fn live_testbox_fires_at_dummy_and_resets_cleanly() {
