@@ -51,11 +51,85 @@ use sim::{
 };
 use ui::catalog::Catalog;
 use ui::docs::LevelDoc;
-use ui::shell::{LoopbackRooms, RoomService, ScriptedSim, SimService};
+use ui::shell::{LoopbackRooms, MemStorage, RoomService, ScriptedSim, SimService, Storage};
 use ui::{
     HudAim, HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PaintedCell, PostMatchFacts,
     PostMatchRow, RoomTransport, SandboxOp as UiSandboxOp, TestboxOp, TransportState, UiAction,
 };
+
+/// The shell saves the editor document immediately before issuing SetSkin. Share only the
+/// committed look with the room and Trial Lab, never drafts or the unsaved default preset.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SavedSkin(Arc<Mutex<Option<content::Skin>>>);
+
+impl SavedSkin {
+    fn get(&self) -> Option<content::Skin> {
+        self.0.lock().ok()?.clone()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ClientStorage {
+    memory: MemStorage,
+    pub(crate) skin: SavedSkin,
+}
+
+impl Storage for ClientStorage {
+    fn save(&mut self, key: &str, bytes: &[u8]) {
+        self.memory.save(key, bytes);
+        if key == ui::model::keys::SKIN
+            && let Ok(mut skin) = self.skin.0.lock()
+        {
+            *skin = saved_skin(bytes);
+        }
+    }
+
+    fn load(&self, key: &str) -> Option<Vec<u8>> {
+        self.memory.load(key)
+    }
+
+    fn delete(&mut self, key: &str) {
+        self.memory.delete(key);
+        if key == ui::model::keys::SKIN
+            && let Ok(mut skin) = self.skin.0.lock()
+        {
+            *skin = None;
+        }
+    }
+}
+
+/// SkinDoc still has a single RGBA swatch. Format 2 uses opaque RGB slots and index 0
+/// for transparency. Check actual composite coverage, including imported transparent paint.
+fn saved_skin(bytes: &[u8]) -> Option<content::Skin> {
+    let mut doc = ui::docs::SkinDoc::from_bytes(bytes)?;
+    if !doc.is_valid() {
+        return None;
+    }
+    let [r, g, b, a] = doc.custom;
+    if a == 0 {
+        for index in doc.layers.iter_mut().flatten() {
+            if *index == ui::docs::CUSTOM_COLOUR {
+                *index = 0;
+            }
+        }
+    }
+    let mut custom = [[0; 3]; content::skin::CUSTOM_SLOTS];
+    custom[0] = [r, g, b];
+    let skin = content::Skin::from_layers(
+        doc.layers,
+        custom,
+        content::skin::sanitize_epitaph(&doc.epitaph),
+    )
+    .ok()?;
+    skin.validate().ok()?;
+    Some(skin)
+}
+
+fn decode_skin(bytes: &[u8]) -> Option<content::Skin> {
+    let skin = content::Skin::from_canonical(bytes).ok()?;
+    skin.validate().ok()?;
+    Some(skin)
+}
 
 /// Real (local rooms + real sim) or the D1 stubs (scripted suites).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -418,6 +492,9 @@ pub struct Net {
     link: Link,
     transport_kind: TransportKind,
     session: Sess,
+    saved_skin: SavedSkin,
+    /// Validated artwork indexed by seat for this generation. Missing art is cosmetic.
+    pub(crate) skins: Vec<Option<content::Skin>>,
     /// Session events the rooms service has not consumed yet (lobby, blob and ephemeral events
     /// are not kept: the lobby is compared as a whole).
     events: Vec<SessionEvent>,
@@ -726,6 +803,8 @@ impl Net {
             link,
             transport_kind: kind,
             session,
+            saved_skin: SavedSkin::default(),
+            skins: Vec::new(),
             events: Vec::new(),
             asked_books: Vec::new(),
             reconnects: 0,
@@ -1337,6 +1416,62 @@ impl Net {
         Some(l)
     }
 
+    /// Equip the primary human on a fresh join. Never overwrite a reclaimed seat or give
+    /// its artwork to extra hot-seat players or bots owned by the same connection.
+    fn equip_saved_skin(&mut self) {
+        let Some(me) = self.me() else { return };
+        let Some(lobby) = self.session.lobby().filter(|l| !l.started) else {
+            return;
+        };
+        let Some((i, seat)) = lobby
+            .seats
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.owner == Some(me) && s.kind == SeatKind::Human)
+        else {
+            return;
+        };
+        if seat.skin.is_none()
+            && let Some(skin) = self.saved_skin.get()
+        {
+            self.send_skin(SeatId(i as u8), Some(skin), seat.tombstone);
+        }
+    }
+
+    fn send_skin(
+        &mut self,
+        seat: SeatId,
+        skin: Option<content::Skin>,
+        tombstone: sim::TombstoneMask,
+    ) {
+        // Upload before announcing the canonical hash. Preserve the existing gameplay mask.
+        let hash = skin
+            .and_then(|mut artwork| {
+                // The full document stays local for Wardrobe and explicit exports.
+                artwork.epitaph.clear();
+                artwork.to_canonical().ok()
+            })
+            .and_then(|bytes| self.session.upload_blob(bytes).ok());
+        self.op(&LobbyOp::SetSkin {
+            seat,
+            skin: hash,
+            tombstone,
+        });
+    }
+
+    fn editor_op(&mut self, op: &LobbyOp) {
+        if let LobbyOp::SetSkin {
+            seat,
+            skin: Some(_),
+            tombstone,
+        } = op
+        {
+            self.send_skin(*seat, self.saved_skin.get(), *tombstone);
+        } else {
+            self.op(op);
+        }
+    }
+
     fn op(&mut self, op: &LobbyOp) {
         let op = match op {
             LobbyOp::SetLevel(doc) => {
@@ -1389,6 +1524,15 @@ impl Net {
             return;
         };
         let local = self.session.owned_seats();
+        self.skins = l
+            .seats
+            .iter()
+            .map(|s| {
+                s.skin
+                    .and_then(|h| self.session.blobs().get(h))
+                    .and_then(decode_skin)
+            })
+            .collect();
         let n = l.seats.len();
         let seats: Vec<SeatId> = (0..n).map(|i| SeatId(i as u8)).collect(); // ≤ MAX_SEATS
         let bots = l
@@ -2225,6 +2369,7 @@ pub fn bridge_call(method: &str, arg: &str) -> String {
 /// Rooms: real local, relay, and P2P rooms in [`Mode::Real`], the scripted stub otherwise.
 #[derive(Clone, Debug)]
 pub struct ClientRooms {
+    pub(crate) saved_skin: SavedSkin,
     pub mode: Mode,
     pub stub: LoopbackRooms,
     /// The current room is a real one (local, relay, or P2P) in [`NET`].
@@ -2315,6 +2460,7 @@ fn transport_state(kind: OnlineKind, rtt: Option<u64>) -> TransportState {
 impl ClientRooms {
     pub fn new(mode: Mode, level: BlobHash) -> ClientRooms {
         ClientRooms {
+            saved_skin: SavedSkin::default(),
             mode,
             stub: LoopbackRooms::new(level),
             local: false,
@@ -2330,6 +2476,9 @@ impl ClientRooms {
 
     fn install_net(&self, mut net: Net) {
         net.custom_levels = self.custom_levels.clone();
+        net.saved_skin = self.saved_skin.clone();
+        // Local and P2P hosts have already received Welcome.
+        net.equip_saved_skin();
         NET.with(|n| *n.borrow_mut() = Some(net));
     }
 
@@ -2612,6 +2761,9 @@ impl ClientRooms {
                         });
                         r.waiting_since = Some(wall_ms());
                     }
+                    if !was_rejoining {
+                        with_net(Net::equip_saved_skin);
+                    }
                     r.phase = OnlinePhase::InRoom;
                     self.lobby = with_net(|n| n.lobby_for_model()).flatten();
                     let Some(l) = self.lobby.clone() else {
@@ -2861,7 +3013,7 @@ impl RoomService for ClientRooms {
         }
         if let Some(r) = &mut self.online {
             if !r.over && r.phase == OnlinePhase::InRoom {
-                with_net(|n| n.op(op));
+                with_net(|n| n.editor_op(op));
                 r.waiting_since = Some(wall_ms());
             }
             return Vec::new();
@@ -2869,7 +3021,7 @@ impl RoomService for ClientRooms {
         self.prepare_rematch();
         self.rebuild();
         let before = with_net(|n| n.session.lobby().cloned()).flatten();
-        with_net(|n| n.op(op));
+        with_net(|n| n.editor_op(op));
         let after = with_net(|n| n.session.lobby().cloned()).flatten();
         let mut out = self.changed();
         // The room refused it (not admin, full, cannot start): say so like the stub does.
@@ -3106,6 +3258,7 @@ fn wind_preset(w: u8) -> sim::WindPreset {
 /// [`Mode::Real`], and the scripted sim in [`Mode::Stub`].
 #[derive(Clone, Debug)]
 pub struct ClientSim {
+    pub(crate) saved_skin: SavedSkin,
     pub mode: Mode,
     pub stub: ScriptedSim,
     real: bool,
@@ -3267,6 +3420,7 @@ impl ClientSim {
         Self {
             mode,
             stub: ScriptedSim::default(),
+            saved_skin: SavedSkin::default(),
             real: false,
             level_physics: LevelPhysicsSlot::default(),
             preview_op: None,
@@ -3301,7 +3455,8 @@ impl SimService for ClientSim {
             return;
         }
         match Net::open_sandbox(start, blobs) {
-            Ok(net) => {
+            Ok(mut net) => {
+                net.skins = vec![self.saved_skin.get()];
                 NET.with(|n| *n.borrow_mut() = Some(net));
                 self.real = true;
             }
@@ -3979,6 +4134,116 @@ mod tests {
                 p.pump();
             }
         }
+    }
+
+    fn paint_robe(c: &mut Core, entry: &str) {
+        click(c, entry);
+        c.act(UiAction::Type {
+            id: QaId::parse("input.wardrobe.hex").unwrap(),
+            text: "#1234ab".into(),
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.wardrobe.grid").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 4, y: 5 },
+        });
+        click(c, "btn.wardrobe.save_back");
+    }
+
+    #[test]
+    fn painted_skin_from_title_or_room_reaches_only_the_local_human() {
+        for from_title in [true, false] {
+            let mut c = Core::with_mode(Mode::Real);
+            if from_title {
+                paint_robe(&mut c, "btn.title.wardrobe");
+                quick_duel(&mut c, 0);
+            } else {
+                click(&mut c, "btn.title.quick_duel");
+                c.tick(16);
+                paint_robe(&mut c, "btn.lobby.open_wardrobe");
+                click(&mut c, "btn.lobby.toggle_ready");
+                click(&mut c, "btn.lobby.start_match");
+                c.tick(16);
+            }
+            with_net(|n| {
+                let skin = n.skins[0].as_ref().unwrap();
+                assert_eq!(
+                    skin.resolve_pixel(content::skin::Slot::Robe, 4, 5),
+                    Some([0x12, 0x34, 0xab])
+                );
+                assert!(n.skins[1].is_none());
+            })
+            .unwrap();
+            c.shell.rooms.leave();
+        }
+    }
+
+    #[test]
+    fn painted_skin_reaches_trial_lab() {
+        let mut c = Core::with_mode(Mode::Real);
+        paint_robe(&mut c, "btn.title.wardrobe");
+        click(&mut c, "btn.title.sandbox");
+        c.tick(32);
+        with_net(|n| {
+            assert_eq!(
+                n.skins[0].as_ref().unwrap().robe[64],
+                ui::docs::CUSTOM_COLOUR
+            );
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn painted_skin_relay_peers_agree_on_seat_art_and_bad_blobs_fall_back() {
+        let mut room = RoomHost::new(
+            RoomConfig::new(RoomCode("SKIN01".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut host = connect_relay_peer(&mut room, "SKIN01", "Host");
+        let mut guest = connect_relay_peer(&mut room, "SKIN01", "Guest");
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 12);
+        host.session.set_level(level_table()[0].1.clone()).unwrap();
+        let mut storage = ClientStorage::default();
+        let mut doc = ui::docs::SkinDoc::preset(2);
+        doc.epitaph = "Local words only".into();
+        storage.save(ui::model::keys::SKIN, &doc.to_bytes());
+        guest.saved_skin = storage.skin.clone();
+        guest.equip_saved_skin();
+        let bad = host.session.upload_blob(vec![2, 0]).unwrap();
+        host.session
+            .lobby_op(LobbyOp::SetSkin {
+                seat: SeatId(0),
+                skin: Some(bad),
+                tombstone: sim::TombstoneMask::SOLID,
+            })
+            .unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 16);
+        for peer in [&mut host, &mut guest] {
+            peer.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        }
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 16);
+        assert_eq!(storage.load(ui::model::keys::SKIN), Some(doc.to_bytes()));
+        let mut artwork = storage.skin.get().unwrap();
+        assert_eq!(artwork.epitaph, doc.epitaph);
+        artwork.epitaph.clear();
+        let expected = artwork.to_canonical().unwrap();
+        for peer in [&mut host, &mut guest] {
+            let hash = peer.session.lobby().unwrap().seats[1].skin.unwrap();
+            assert_eq!(peer.session.blobs().get(hash), Some(expected.as_slice()));
+            peer.begin_match();
+            assert_eq!(peer.skins, vec![None, Some(artwork.clone())]);
+        }
+    }
+
+    #[test]
+    fn painted_skin_rejects_transparent_custom_core() {
+        let mut doc = ui::docs::SkinDoc::preset(0);
+        doc.layers[0].fill(0);
+        doc.layers[1].fill(ui::docs::CUSTOM_COLOUR);
+        doc.custom[3] = 0;
+        assert!(saved_skin(&doc.to_bytes()).is_none());
+        assert!(decode_skin(&content::Skin::blank().to_canonical().unwrap()).is_none());
     }
 
     #[test]
