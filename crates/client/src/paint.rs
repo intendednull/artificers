@@ -13,6 +13,7 @@
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
+use bevy::window::PrimaryWindow;
 use sim::tables::{Behaviour, DeliveryKind, ModuleKind, StatMod};
 use sim::{
     Act, MatId, PlannedStroke, Px, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS, Spellbook,
@@ -46,6 +47,22 @@ const SAMPLE_MIN_DIST_SQ: i32 = 4;
 const REACH_RING_DASHES: usize = 84;
 /// Maximum preview brush stamp sprites drawn along the planned polyline.
 const MAX_PREVIEW_STAMPS: usize = 240;
+/// Minimum total touch drag length (logical CSS px) required before releasing a mobile paint
+/// stroke commits `Act::CastStroke`, preventing accidental 0-px taps from burning the turn
+/// (Fix-MobilePaint P1-3).
+pub const TOUCH_PAINT_MIN_DRAG_PX: f32 = 8.0;
+/// Visual half-width of the `INK N% (<Material>)` label on `SCREEN_LAYER` (CSS px).
+const PAINT_GAUGE_HALF_W: f32 = 96.0;
+/// Distance from gauge text center to top edge of the outlined label (CSS px).
+const PAINT_GAUGE_TOP_EXTENT: f32 = 10.0;
+/// Distance from gauge text center to bottom edge of the ink fill bar (CSS px).
+const PAINT_GAUGE_BOTTOM_EXTENT: f32 = 16.0;
+/// Default bottom edge (CSS y from top) of `btn.hud.touch.cancel_cast` (`y = 50..94`).
+const COMPACT_CANCEL_BAND_BOTTOM_CSS: f32 = 94.0;
+/// Extra vertical breathing room below `btn.hud.touch.cancel_cast` (CSS px).
+const COMPACT_CANCEL_CLEARANCE_PX: f32 = 10.0;
+/// Bottom clearance above the `CompactTouch` spell dock & hover bar (CSS px).
+const COMPACT_DOCK_CLEARANCE_PX: f32 = 72.0;
 
 /// Resolved paint parameters for the selected spell slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +236,10 @@ pub struct PaintState {
     pub cancelled_mouse: bool,
     /// Active touch finger ID while dragging on mobile.
     pub touch_id: Option<u64>,
+    /// Last logical screen position recorded for the active touch paint stroke.
+    pub touch_last_screen: Option<Vec2>,
+    /// Cumulative logical screen distance (CSS px) dragged during the active touch paint stroke.
+    pub touch_drag_px: f32,
     pub raw_pts: Vec<(u16, u16)>,
     pub stroke: Option<Stroke>,
     pub planned: Option<PlannedStroke>,
@@ -243,6 +264,8 @@ impl Default for PaintState {
             drawing: false,
             cancelled_mouse: false,
             touch_id: None,
+            touch_last_screen: None,
+            touch_drag_px: 0.0,
             raw_pts: Vec::new(),
             stroke: None,
             planned: None,
@@ -260,6 +283,8 @@ impl PaintState {
     pub fn cancel(&mut self) {
         self.drawing = false;
         self.touch_id = None;
+        self.touch_last_screen = None;
+        self.touch_drag_px = 0.0;
         self.raw_pts.clear();
         self.stroke = None;
         self.planned = None;
@@ -371,6 +396,137 @@ fn clamp_to_reach_cell(origin: Px, reach: u16, size: (u16, u16), pt: (u16, u16))
     p.waypoints.first().copied().unwrap_or(pt)
 }
 
+/// Returns `true` when a mobile touch paint stroke satisfies the minimum-drag deadzone: at least
+/// 2 distinct clamped samples AND at least [`TOUCH_PAINT_MIN_DRAG_PX`] total screen drag distance.
+pub fn touch_stroke_meets_deadzone(sample_count: usize, drag_px: f32) -> bool {
+    sample_count >= 2 && drag_px >= TOUCH_PAINT_MIN_DRAG_PX
+}
+
+/// Returns `true` when a `HitList::at(pos)` result lands on a non-canvas UI element (e.g.
+/// `btn.hud.touch.cancel_cast`, a spell slot, `Pause`, a modal, or a blocker/scrim).
+pub fn hit_is_non_world_ui(hit: Option<&crate::ui_view::view::Hit>) -> bool {
+    match hit {
+        None => false,
+        Some(crate::ui_view::view::Hit::Node(id)) => id.as_str() != "canvas.hud.world",
+        Some(_) => true,
+    }
+}
+
+/// Decision predicate for committing a mobile touch paint stroke on finger release.
+///
+/// Unlike desktop mouse input, `InputGate::pointer_captured` is always `true` while
+/// `Pointer::touch_active()` holds, so touch paint release checks the actual UI/gesture guards
+/// directly instead of `gate.pointer_captured`.
+pub fn should_commit_touch_paint(
+    aborted_by_pinch_or_cancel: bool,
+    ui_in_match: bool,
+    ui_modal: bool,
+    release_over_ui: bool,
+    sample_count: usize,
+    drag_px: f32,
+) -> bool {
+    !aborted_by_pinch_or_cancel
+        && ui_in_match
+        && !ui_modal
+        && !release_over_ui
+        && touch_stroke_meets_deadzone(sample_count, drag_px)
+}
+
+/// Computes the `SCREEN_LAYER` center `(gx, gy)` for the world-anchored `INK %` paint gauge.
+///
+/// In `CompactTouch` (`800×360`, `844×390`, …), clamps `gy` cleanly below the top-center
+/// `× Cancel` pill (`btn.hud.touch.cancel_cast`) and top-left roster card, and above the bottom
+/// spell dock, while keeping the full label inside horizontal safe-area bounds.
+pub fn paint_gauge_screen_pos(
+    wiz_scr: Vec2,
+    ppc: f32,
+    view: Vec2,
+    compact_touch: bool,
+    safe_area: crate::shell::SafeAreaInsets,
+    cancel_rect_css: Option<Rect>,
+) -> Vec2 {
+    let half_w = view.x * 0.5;
+    let half_h = view.y * 0.5;
+    if !compact_touch {
+        let offset_y = (44.0 * ppc + 42.0).max(86.0);
+        let gx = wiz_scr.x.clamp(-half_w + 68.0, half_w - 68.0);
+        let gy = (wiz_scr.y + offset_y).clamp(-half_h + 48.0, half_h - 24.0);
+        return Vec2::new(gx, gy);
+    }
+    let offset_y = (30.0 * ppc + 24.0).clamp(48.0, 62.0);
+    let min_gx = (-half_w + safe_area.left + PAINT_GAUGE_HALF_W).min(0.0);
+    let max_gx = (half_w - safe_area.right - PAINT_GAUGE_HALF_W).max(min_gx);
+    let gx = wiz_scr.x.clamp(min_gx, max_gx);
+
+    let cancel_bottom_css = cancel_rect_css
+        .map_or(safe_area.top + COMPACT_CANCEL_BAND_BOTTOM_CSS, |r| {
+            r.max.y.max(safe_area.top + COMPACT_CANCEL_BAND_BOTTOM_CSS)
+        });
+    let max_gy =
+        half_h - (cancel_bottom_css + COMPACT_CANCEL_CLEARANCE_PX + PAINT_GAUGE_TOP_EXTENT);
+    let min_gy =
+        (-half_h + safe_area.bottom + COMPACT_DOCK_CLEARANCE_PX + PAINT_GAUGE_BOTTOM_EXTENT)
+            .min(max_gy);
+    let gy = (wiz_scr.y + offset_y).clamp(min_gy, max_gy);
+    Vec2::new(gx, gy)
+}
+
+/// Converts a Bevy `Touch::position()` into logical window coordinates matching `HitList` and
+/// `CameraRig::view` (mirrors `ui_view::input::touch_logical_pos` on wasm32).
+fn touch_logical_pos(raw: Vec2, window: Option<&Window>) -> Vec2 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let (Some(window), Some(win)) = (window, web_sys::window()) {
+            let sf = window.scale_factor().max(0.01);
+            let dpr = win.device_pixel_ratio() as f32;
+            let css = if dpr > 0.0 && (dpr - sf).abs() > 0.01 {
+                raw * (sf / dpr)
+            } else {
+                raw
+            };
+            if let Some(el) = win
+                .document()
+                .and_then(|d| d.get_element_by_id("runebreak"))
+            {
+                let rect = el.get_bounding_client_rect();
+                let rw = rect.width() as f32;
+                let rh = rect.height() as f32;
+                if rw > 1.0 && rh > 1.0 {
+                    let sx = window.width() / rw;
+                    let sy = window.height() / rh;
+                    if (sx - 1.0).abs() > 0.01 || (sy - 1.0).abs() > 0.01 {
+                        return Vec2::new(css.x * sx, css.y * sy);
+                    }
+                }
+            }
+            return css;
+        }
+    }
+    let _ = window;
+    raw
+}
+
+fn recompute_for_source(
+    paint: &mut PaintState,
+    spec: PaintSlotSpec,
+    source: &WorldSource,
+    artificer_id: sim::ArtificerId,
+) {
+    match source {
+        WorldSource::Sim { sim, .. } => {
+            paint.recompute_plan(spec, Some(sim), Some(artificer_id));
+        }
+        WorldSource::Match(_) => {
+            crate::play::with_net(|n| {
+                paint.recompute_plan(spec, n.sim(), Some(artificer_id));
+            });
+        }
+        WorldSource::Synthetic { .. } => {
+            paint.recompute_plan(spec, None, None);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_input(
     cfg: Res<Config>,
@@ -383,6 +539,7 @@ fn paint_input(
     actors: Res<Actors>,
     source: Res<WorldSource>,
     has_ui: Option<Res<crate::ui_view::input::HitList>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut pointer: ResMut<Pointer>,
     mut input: ResMut<LocalInput>,
     mut paint: ResMut<PaintState>,
@@ -437,13 +594,33 @@ fn paint_input(
 
     if paint.cancel_requested {
         paint.cancel_requested = false;
-        paint.cancel();
+        let had_active = paint.drawing || pointer.mouse.left_pressed;
+        if paint.drawing {
+            paint.cancel();
+            pointer.abort_slingshot();
+        }
         if pointer.mouse.left_pressed {
             paint.cancelled_mouse = true;
         }
-        pointer.abort_slingshot();
-        return;
+        if had_active {
+            return;
+        }
     }
+
+    let (ui_in_match, ui_modal, safe_area) = if has_ui.is_some() {
+        crate::ui_view::core::with(|c| {
+            let snap = c.shell.snapshot();
+            (
+                snap.active_screen.as_str() == "screen.match_hud",
+                !snap.open_modals.is_empty(),
+                c.safe_area,
+            )
+        })
+    } else {
+        (true, false, crate::shell::SafeAreaInsets::default())
+    };
+    let window_ref = windows.iter().next();
+    let viewport = window_ref.map_or(rig.view, |win| Vec2::new(win.width(), win.height()));
 
     let origin = paint.origin;
     let map_size = paint.map_size;
@@ -467,6 +644,20 @@ fn paint_input(
 
     if pointer.touch_active() {
         paint.hover_cell = None;
+        if !ui_in_match || ui_modal {
+            paint.cancel();
+            let _ = pointer.take_slingshot_release();
+            return;
+        }
+        // Narrow left-thumb floating joystick capture during `paint_mode` (P1-1): newly pressed
+        // arena touches outside the bottom-left joystick corner route to paint instead of joystick.
+        let reclassified = pointer.reclassify_paint_joystick_touches(viewport, safe_area, |tid| {
+            touches.just_pressed(tid)
+        });
+        if reclassified && has_ui.is_some() {
+            crate::ui_view::core::with(|c| c.joystick_state = pointer.joystick);
+        }
+
         // Mobile touch drag: piggybacks on the single arena `TouchRole::Slingshot` finger.
         let active_touch = pointer.touches.iter().find_map(|(&tid, role)| match *role {
             TouchRole::Slingshot { current, .. } => Some((tid, current)),
@@ -483,19 +674,53 @@ fn paint_input(
                 if !paint.drawing {
                     paint.drawing = true;
                     paint.touch_id = Some(tid);
+                    paint.touch_last_screen = Some(pos);
+                    paint.touch_drag_px = 0.0;
                     paint.raw_pts.clear();
                     push_sample(&mut paint.raw_pts, cell);
                     plan_dirty = true;
-                } else if paint.touch_id == Some(tid) && push_sample(&mut paint.raw_pts, cell) {
-                    plan_dirty = true;
+                } else if paint.touch_id == Some(tid) {
+                    if let Some(prev) = paint.touch_last_screen {
+                        paint.touch_drag_px += pos.distance(prev);
+                    }
+                    paint.touch_last_screen = Some(pos);
+                    if push_sample(&mut paint.raw_pts, cell) {
+                        plan_dirty = true;
+                    }
                 }
             }
-        } else if paint.drawing && paint.touch_id.is_some() {
+        } else if paint.drawing
+            && let Some(tid) = paint.touch_id
+        {
             // Drain any slingshot release so `input::read_input` never fires a duplicate `Act::Cast`.
             let _ = pointer.take_slingshot_release();
-            if aborted_by_pinch_or_cancel || gate.pointer_captured {
-                paint.cancel();
-            } else {
+            let release_pos = touches
+                .iter_just_released()
+                .find(|t| t.id() == tid)
+                .map(|t| touch_logical_pos(t.position(), window_ref))
+                .or(paint.touch_last_screen);
+            if let Some(rpos) = release_pos {
+                if let Some(prev) = paint.touch_last_screen {
+                    paint.touch_drag_px += rpos.distance(prev);
+                }
+                paint.touch_last_screen = Some(rpos);
+                if let Some(cell) = screen_to_clamped_cell(rpos, &rig, paint.map_size)
+                    && push_sample(&mut paint.raw_pts, cell)
+                {
+                    recompute_for_source(&mut paint, spec, &source, artificer_id);
+                }
+            }
+            let release_over_ui = release_pos
+                .zip(has_ui.as_deref())
+                .is_some_and(|(p, hits)| hit_is_non_world_ui(hits.at(p).map(|(_, h)| h)));
+            if should_commit_touch_paint(
+                aborted_by_pinch_or_cancel,
+                ui_in_match,
+                ui_modal,
+                release_over_ui,
+                paint.raw_pts.len(),
+                paint.touch_drag_px,
+            ) {
                 let commit = paint.stroke.map(|s| (paint.slot, s));
                 paint.cancel();
                 if let Some((c_slot, stroke)) = commit {
@@ -508,6 +733,8 @@ fn paint_input(
                         });
                     }
                 }
+            } else {
+                paint.cancel();
             }
         } else {
             let _ = pointer.take_slingshot_release();
@@ -575,19 +802,7 @@ fn paint_input(
     }
 
     if plan_dirty {
-        match &*source {
-            WorldSource::Sim { sim, .. } => {
-                paint.recompute_plan(spec, Some(sim), Some(artificer_id));
-            }
-            WorldSource::Match(_) => {
-                crate::play::with_net(|n| {
-                    paint.recompute_plan(spec, n.sim(), Some(artificer_id));
-                });
-            }
-            WorldSource::Synthetic { .. } => {
-                paint.recompute_plan(spec, None, None);
-            }
-        }
+        recompute_for_source(&mut paint, spec, &source, artificer_id);
     }
 }
 
@@ -641,10 +856,12 @@ fn render_paint_overlay(
     rig: Res<CameraRig>,
     pointer: Res<Pointer>,
     paint: Res<PaintState>,
+    hits: Option<Res<crate::ui_view::input::HitList>>,
     mut ov: ResMut<PaintOverlay>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
     mut roots: Query<(&mut Transform, &mut Visibility), (Without<Sprite>, Without<Text2d>)>,
     mut texts: Query<(&mut Text2d, &mut TextColor)>,
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let hide_all =
         |ov: &PaintOverlay,
@@ -893,11 +1110,31 @@ fn render_paint_overlay(
 
     let ppc = rig.ppc.max(1.0);
     let wiz_scr = (cell_to_world(origin_v, paint.map_size) - rig.center) * ppc;
-    let offset_y = (44.0 * ppc + 42.0).max(86.0);
-    let gx = wiz_scr
-        .x
-        .clamp(-rig.view.x * 0.5 + 68.0, rig.view.x * 0.5 - 68.0);
-    let gy = (wiz_scr.y + offset_y).clamp(-rig.view.y * 0.5 + 48.0, rig.view.y * 0.5 - 24.0);
+    let (compact_touch, safe_area) = if hits.is_some() {
+        crate::ui_view::core::with(|c| {
+            (
+                c.shell.model.layout() == ui::LayoutMode::CompactTouch,
+                c.safe_area,
+            )
+        })
+    } else {
+        (rig.view.y <= 480.0, crate::shell::SafeAreaInsets::default())
+    };
+    let cancel_rect_css = hits.as_deref().and_then(|hl| {
+        hl.0.iter().find_map(|(r, _, h)| {
+            matches!(h, crate::ui_view::view::Hit::Node(id) if id.as_str() == "btn.hud.touch.cancel_cast")
+                .then_some(*r)
+        })
+    });
+    let gauge_pos = paint_gauge_screen_pos(
+        wiz_scr,
+        ppc,
+        rig.view,
+        compact_touch,
+        safe_area,
+        cancel_rect_css,
+    );
+    let (gx, gy) = (gauge_pos.x, gauge_pos.y);
 
     let rem = paint.ink_remaining_pct;
     let gauge_label = if truncated || rem == 0 {
@@ -1175,6 +1412,410 @@ mod tests {
                 // Step 45 ticks to ensure payloads, pillars, shatters, beams & pens run without panic.
                 for _ in 0..45 {
                     sim.tick(TickInput::default(), &mut evs);
+                }
+            }
+        }
+    }
+
+    /// Builds a minimal headless Bevy `App` running `paint_input` with Geoclast Slot 0
+    /// (`runic_painter[Stone]`) ready in Sandbox on an `844×390` viewport.
+    fn paint_test_app() -> App {
+        let data = GameData::load().expect("GameData::load");
+        let geo = content::spellbooks(&data.set, &data.tables)
+            .expect("spellbooks")
+            .into_iter()
+            .find(|b| b.name == "Geoclast")
+            .expect("Geoclast");
+        let mut init = sim::MatchInit::duel(42, &data.tables);
+        init.config = sim::MatchConfig {
+            mode: sim::MatchMode::Sandbox,
+            ..sim::MatchConfig::duel()
+        };
+        init.config.phase_ticks.intro = 1;
+        init.seats.truncate(1);
+        init.seats[0].spellbook = geo.clone();
+        let mut sim = sim::Sim::new(data.tables.clone(), &init).expect("Sim::new");
+        let mut evs = Vec::new();
+        sim.tick(sim::TickInput::default(), &mut evs);
+
+        let mut actors = Actors::default();
+        actors.size = sim.size();
+        actors.artificers = sim.artificers();
+        actors.turn = Some(sim.turn());
+        actors.books = vec![geo.clone()];
+        actors.local_seat = Some(sim::SeatId(0));
+        actors.active = Some(0);
+        if let Some(w) = actors.artificers.first_mut() {
+            w.cooldowns = [0; sim::SLOTS];
+        }
+
+        let rig = CameraRig::for_test(Vec2::ZERO, 1.5, Vec2::new(844.0, 390.0));
+
+        let mut cfg = Config::defaults();
+        cfg.local_input = true;
+
+        let mut app = App::new();
+        app.insert_resource(cfg)
+            .insert_resource(data)
+            .insert_resource(ButtonInput::<KeyCode>::default())
+            .insert_resource(ButtonInput::<MouseButton>::default())
+            .insert_resource(Touches::default())
+            .insert_resource(InputGate::default())
+            .insert_resource(rig)
+            .insert_resource(actors)
+            .insert_resource(WorldSource::Sim {
+                sim: Box::new(sim),
+                spawns: Vec::new(),
+                books: vec![geo],
+            })
+            .insert_resource(Pointer::default())
+            .insert_resource(LocalInput::default())
+            .insert_resource(PaintState::default())
+            .add_systems(Update, paint_input);
+        app
+    }
+
+    /// [P0-1] Touch paint drag >= 8 px commits `Act::CastStroke` on release even when
+    /// `gate.pointer_captured == true` from `pointer.touch_active()`.
+    #[test]
+    fn mobile_touch_paint_commits_despite_gate_pointer_captured() {
+        let mut app = paint_test_app();
+        // Simulate `ui_view/input.rs:775`: `gate.pointer_captured` is ALWAYS true during touch!
+        app.world_mut().resource_mut::<InputGate>().pointer_captured = true;
+        {
+            let mut p = app.world_mut().resource_mut::<Pointer>();
+            p.note_touch_activity();
+            p.touches.insert(
+                1,
+                TouchRole::Slingshot {
+                    anchor: Vec2::new(440.0, 190.0),
+                    current: Vec2::new(440.0, 190.0),
+                },
+            );
+        }
+        app.update();
+        assert!(app.world().resource::<PaintState>().drawing);
+
+        // Drag >= 8 px across the open arena.
+        for pos in [
+            Vec2::new(468.0, 188.0),
+            Vec2::new(500.0, 184.0),
+            Vec2::new(532.0, 180.0),
+        ] {
+            app.world_mut().resource_mut::<Pointer>().touches.insert(
+                1,
+                TouchRole::Slingshot {
+                    anchor: Vec2::new(440.0, 190.0),
+                    current: pos,
+                },
+            );
+            app.update();
+        }
+        assert!(app.world().resource::<PaintState>().touch_drag_px >= TOUCH_PAINT_MIN_DRAG_PX);
+        assert!(app.world().resource::<PaintState>().raw_pts.len() >= 2);
+
+        // Release finger while `gate.pointer_captured` is STILL `true` (touch guard active!).
+        app.world_mut().resource_mut::<Pointer>().touches.remove(&1);
+        app.update();
+
+        let act = app.world_mut().resource_mut::<LocalInput>().pending_take();
+        assert!(
+            matches!(act, Some(Act::CastStroke { slot: 0, ref stroke }) if stroke.n >= 2),
+            "expected committed Act::CastStroke on touch release, got {act:?}"
+        );
+        assert!(!app.world().resource::<PaintState>().drawing);
+    }
+
+    /// [P1-3] A 0-px accidental tap (or < 8 px jitter) cancels cleanly without burning the turn.
+    #[test]
+    fn mobile_touch_zero_px_tap_cancels_without_committing() {
+        let mut app = paint_test_app();
+        app.world_mut().resource_mut::<InputGate>().pointer_captured = true;
+        {
+            let mut p = app.world_mut().resource_mut::<Pointer>();
+            p.note_touch_activity();
+            p.touches.insert(
+                7,
+                TouchRole::Slingshot {
+                    anchor: Vec2::new(460.0, 195.0),
+                    current: Vec2::new(460.0, 195.0),
+                },
+            );
+        }
+        app.update();
+        assert!(app.world().resource::<PaintState>().drawing);
+
+        // Tiny 3 px finger wobble (< 8 px deadzone) then lift -> must NOT cast.
+        app.world_mut().resource_mut::<Pointer>().touches.insert(
+            7,
+            TouchRole::Slingshot {
+                anchor: Vec2::new(460.0, 195.0),
+                current: Vec2::new(463.0, 195.0),
+            },
+        );
+        app.update();
+        app.world_mut().resource_mut::<Pointer>().touches.remove(&7);
+        app.update();
+
+        assert_eq!(
+            app.world_mut().resource_mut::<LocalInput>().pending_take(),
+            None,
+            "accidental tap < 8 px must not commit Act::CastStroke"
+        );
+        assert!(!app.world().resource::<PaintState>().drawing);
+    }
+
+    /// Pinch-zoom and `× Cancel` abort an active touch paint stroke cleanly with 0 commit, and
+    /// immediately dragging a subsequent stroke commits cleanly (no `cancel_requested` poisoning).
+    #[test]
+    fn mobile_touch_pinch_and_cancel_abort_cleanly_without_poisoning_next_stroke() {
+        let mut app = paint_test_app();
+        app.world_mut().resource_mut::<InputGate>().pointer_captured = true;
+
+        // 1. Pinch-zoom aborts active paint stroke.
+        {
+            let mut p = app.world_mut().resource_mut::<Pointer>();
+            p.note_touch_activity();
+            p.touches.insert(
+                1,
+                TouchRole::Slingshot {
+                    anchor: Vec2::new(440.0, 190.0),
+                    current: Vec2::new(440.0, 190.0),
+                },
+            );
+        }
+        app.update();
+        app.world_mut().resource_mut::<Pointer>().touches.insert(
+            1,
+            TouchRole::Slingshot {
+                anchor: Vec2::new(440.0, 190.0),
+                current: Vec2::new(500.0, 190.0),
+            },
+        );
+        app.update();
+        // Second arena finger promotes to PinchPan.
+        {
+            let mut p = app.world_mut().resource_mut::<Pointer>();
+            p.promote_slingshot_to_pinch();
+            p.touches.insert(
+                2,
+                TouchRole::PinchPan {
+                    last: Vec2::new(560.0, 190.0),
+                },
+            );
+        }
+        app.update();
+        assert_eq!(
+            app.world_mut().resource_mut::<LocalInput>().pending_take(),
+            None
+        );
+        assert!(!app.world().resource::<PaintState>().drawing);
+        app.world_mut().resource_mut::<Pointer>().touches.clear();
+        app.update();
+
+        // 2. `× Cancel` pill aborts active paint stroke via `abort_slingshot()` + `cancel_requested`.
+        {
+            let mut p = app.world_mut().resource_mut::<Pointer>();
+            p.note_touch_activity();
+            p.touches.insert(
+                3,
+                TouchRole::Slingshot {
+                    anchor: Vec2::new(440.0, 190.0),
+                    current: Vec2::new(440.0, 190.0),
+                },
+            );
+        }
+        app.update();
+        app.world_mut().resource_mut::<Pointer>().touches.insert(
+            3,
+            TouchRole::Slingshot {
+                anchor: Vec2::new(440.0, 190.0),
+                current: Vec2::new(510.0, 190.0),
+            },
+        );
+        app.update();
+        // Finger 2 presses `btn.hud.touch.cancel_cast` (`abort_slingshot`) then lifts (`cancel_requested`).
+        app.world_mut().resource_mut::<Pointer>().abort_slingshot();
+        app.update();
+        assert_eq!(
+            app.world_mut().resource_mut::<LocalInput>().pending_take(),
+            None
+        );
+        assert!(!app.world().resource::<PaintState>().drawing);
+        app.world_mut().resource_mut::<Pointer>().touches.remove(&3);
+        app.world_mut()
+            .resource_mut::<PaintState>()
+            .cancel_requested = true;
+
+        // 3. Immediately starting a NEW paint stroke on the very next frame must NOT be poisoned!
+        {
+            let mut p = app.world_mut().resource_mut::<Pointer>();
+            p.note_touch_activity();
+            p.touches.insert(
+                4,
+                TouchRole::Slingshot {
+                    anchor: Vec2::new(450.0, 190.0),
+                    current: Vec2::new(450.0, 190.0),
+                },
+            );
+        }
+        app.update();
+        assert!(
+            app.world().resource::<PaintState>().drawing,
+            "stale cancel_requested must not poison a brand-new stroke"
+        );
+        app.world_mut().resource_mut::<Pointer>().touches.insert(
+            4,
+            TouchRole::Slingshot {
+                anchor: Vec2::new(450.0, 190.0),
+                current: Vec2::new(520.0, 190.0),
+            },
+        );
+        app.update();
+        app.world_mut().resource_mut::<Pointer>().touches.remove(&4);
+        app.update();
+        assert!(matches!(
+            app.world_mut().resource_mut::<LocalInput>().pending_take(),
+            Some(Act::CastStroke { slot: 0, .. })
+        ));
+    }
+
+    /// Release-over-UI safety check (PM hotfix): lifting over open `canvas.hud.world` commits,
+    /// whereas lifting over `btn.hud.touch.cancel_cast`, a spell slot, `Pause`, a scrim/blocker,
+    /// an open modal, or outside `screen.match_hud` cancels cleanly with 0 commit.
+    #[test]
+    fn mobile_touch_release_over_ui_or_modal_cancels_while_world_canvas_commits() {
+        use crate::ui_view::input::HitList;
+        use crate::ui_view::view::Hit;
+
+        let hits = HitList(vec![
+            (
+                Rect::new(0.0, 0.0, 800.0, 360.0),
+                0,
+                Hit::Node(ui::ids::FixedId("canvas.hud.world").id()),
+            ),
+            (
+                Rect::new(352.0, 50.0, 448.0, 94.0),
+                10,
+                Hit::Node(ui::ids::FixedId("btn.hud.touch.cancel_cast").id()),
+            ),
+            (
+                Rect::new(124.0, 304.0, 210.0, 356.0),
+                10,
+                Hit::Node(ui::ids::FixedId("btn.hud.spell.1").id()),
+            ),
+            (
+                Rect::new(720.0, 6.0, 794.0, 50.0),
+                10,
+                Hit::Node(ui::ids::FixedId("btn.hud.pause").id()),
+            ),
+            (Rect::new(600.0, 54.0, 794.0, 224.0), 10, Hit::Blocker),
+        ]);
+
+        let over_ui = |p: Vec2| hit_is_non_world_ui(hits.at(p).map(|(_, h)| h));
+
+        // Open world canvas -> allowed to commit.
+        let world_pos = Vec2::new(480.0, 180.0);
+        assert!(!over_ui(world_pos));
+        assert!(should_commit_touch_paint(
+            false,
+            true,
+            false,
+            over_ui(world_pos),
+            3,
+            42.0
+        ));
+
+        // Lifting over `× Cancel`, a spell slot, `Pause`, or a panel blocker -> MUST cancel.
+        for ui_pos in [
+            Vec2::new(400.0, 72.0),  // btn.hud.touch.cancel_cast
+            Vec2::new(165.0, 330.0), // btn.hud.spell.1
+            Vec2::new(750.0, 28.0),  // btn.hud.pause
+            Vec2::new(700.0, 140.0), // Trial Lab Hit::Blocker
+        ] {
+            assert!(over_ui(ui_pos), "expected {ui_pos:?} to be non-world UI");
+            assert!(
+                !should_commit_touch_paint(false, true, false, over_ui(ui_pos), 3, 42.0),
+                "lifting over UI at {ui_pos:?} must cancel cleanly"
+            );
+        }
+
+        // Modal open or outside match screen -> MUST cancel even over open world coordinates.
+        assert!(!should_commit_touch_paint(
+            false, true, true, false, 3, 42.0
+        ));
+        assert!(!should_commit_touch_paint(
+            false, false, false, false, 3, 42.0
+        ));
+        assert!(hit_is_non_world_ui(Some(&Hit::Scrim)));
+    }
+
+    /// [P1-2] `INK %` paint gauge stays strictly clear of `btn.hud.touch.cancel_cast` and inside
+    /// viewport bounds at both `800×360` and `844×390` regardless of Artificer position.
+    #[test]
+    fn compact_touch_ink_gauge_clears_cancel_pill_and_viewport_on_800x360_and_844x390() {
+        let cases = [
+            (
+                Vec2::new(800.0, 360.0),
+                Rect::new(352.0, 50.0, 448.0, 94.0),
+                crate::shell::SafeAreaInsets::default(),
+            ),
+            (
+                Vec2::new(844.0, 390.0),
+                Rect::new(374.0, 50.0, 470.0, 94.0),
+                crate::shell::SafeAreaInsets::default(),
+            ),
+            (
+                Vec2::new(844.0, 390.0),
+                Rect::new(374.0, 50.0, 470.0, 94.0),
+                crate::shell::SafeAreaInsets {
+                    top: 0.0,
+                    right: 44.0,
+                    bottom: 20.0,
+                    left: 44.0,
+                },
+            ),
+        ];
+
+        let wiz_positions = [
+            Vec2::new(-380.0, 140.0), // far top-left
+            Vec2::new(-130.0, 20.0),  // left spawn (Drowned Apothecary Seat 0)
+            Vec2::new(0.0, 80.0),     // dead center high (worst-case vs × Cancel!)
+            Vec2::new(0.0, 20.0),     // dead center mid
+            Vec2::new(380.0, 160.0),  // far top-right
+            Vec2::new(0.0, -170.0),   // bottom near water/dock
+        ];
+
+        for (view, cancel_css, sa) in cases {
+            let half_w = view.x * 0.5;
+            let half_h = view.y * 0.5;
+            for wiz_scr in wiz_positions {
+                for ppc in [1.0, 1.5, 2.0] {
+                    let g = paint_gauge_screen_pos(wiz_scr, ppc, view, true, sa, Some(cancel_css));
+                    // Convert SCREEN_LAYER (y-up, center origin) to CSS (y-down, top-left origin).
+                    let gauge_css = Rect::new(
+                        half_w + g.x - PAINT_GAUGE_HALF_W,
+                        half_h - (g.y + PAINT_GAUGE_TOP_EXTENT),
+                        half_w + g.x + PAINT_GAUGE_HALF_W,
+                        half_h - (g.y - PAINT_GAUGE_BOTTOM_EXTENT),
+                    );
+                    assert!(
+                        gauge_css.min.y >= cancel_css.max.y + 8.0,
+                        "gauge {gauge_css:?} must clear × Cancel {cancel_css:?} at {view:?}, wiz={wiz_scr:?}"
+                    );
+                    assert!(
+                        gauge_css.intersect(cancel_css).is_empty(),
+                        "gauge {gauge_css:?} overlaps × Cancel {cancel_css:?} at {view:?}"
+                    );
+                    assert!(
+                        gauge_css.min.x >= sa.left - 0.5
+                            && gauge_css.max.x <= view.x - sa.right + 0.5,
+                        "gauge {gauge_css:?} clipped horizontally at {view:?}, sa={sa:?}"
+                    );
+                    assert!(
+                        gauge_css.min.y >= sa.top && gauge_css.max.y <= view.y - sa.bottom - 56.0,
+                        "gauge {gauge_css:?} clipped vertically / into spell dock at {view:?}"
+                    );
                 }
             }
         }
