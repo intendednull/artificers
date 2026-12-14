@@ -218,6 +218,8 @@
     phase: Gas, density: 6, wind: 70,                 // "hovers mid-air, drifts with wind"; TUNE(neon)
     tags: [Hazard],
     aux: Decay(0.0004, Air),                          // TUNE(neon) mean ~42 s: must outlast a turn (CD "Bunker Buster")
+    stain: Some((kind: Choking, rate: 14)),           // TF-Sim-Polish: chokes bunker campers
+    contact_damage: Some((hp_per_second: 4, kind: Choke)),
     render: (palette: ["#244F27", "#43943E", "#8CE063"], alpha: 60, glow: "#5EDB4F", emissive: 45, anim: Wisp),
     obs: (priority: 8, hazard: Choke),
   ),

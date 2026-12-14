@@ -609,7 +609,8 @@ fn vial_volatile_gel_detonates_slime_with_flux() {
     let t = tables();
     let mut lab = Lab::new(&t, book(&t, "Vial"), level(&t));
     lab.run(10);
-    lab.cast(3, 8_000, 70);
+    // Vial slot 4: Volatile Gel (triple_cast + flask[Slime] + on_impact + flask[ArcaneFlux]).
+    lab.cast(4, 8_000, 70);
     lab.run(500);
     assert!(
         lab.explosions().contains(&13),
@@ -654,8 +655,8 @@ fn vial_mole_acid_burrows_blasts_and_spills_acid() {
     let mut lab = Lab::new(&t, book(&t, "Vial"), lv);
     lab.run(10);
     let stone_before = lab.count("Stone");
-    // Vial slot 4: Mole Acid (burrow_mole + lobbed_bomb + on_impact + flask[Acid]).
-    lab.cast(4, 2_000, 100);
+    // Vial slot 3: Mole Acid (burrow_mole + canister + on_impact + flask[Acid]).
+    lab.cast(3, 2_000, 100);
     let mut acid = 0;
     for _ in 0..200 {
         lab.run(1);
@@ -663,9 +664,8 @@ fn vial_mole_acid_burrows_blasts_and_spills_acid() {
     }
     assert!(
         lab.count("Stone") < stone_before,
-        "burrowed & blasted through stone"
+        "burrowed through stone"
     );
-    assert!(!lab.explosions().is_empty(), "detonated on emergence");
     assert!(acid >= 100, "on_impact flask spilled acid: {acid}");
 }
 
@@ -1426,7 +1426,7 @@ fn ignis_ultimates_hellfire_deluge_and_powder_keg_barrage() {
 #[test]
 fn volta_ultimates_tempest_apocalypse_and_stormbreaker_beam() {
     let t = tables();
-    // U1 (slot 5): Tempest Apocalypse = cataclysm_charge, alchemical_deluge[Water], on_impact, cluster_nova, lightning_arc
+    // U1 (slot 5): Tempest Apocalypse = cluster_nova, alchemical_deluge[Water], on_impact, lightning_arc
     let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
     lab.run(10);
     lab.cast(5, 8_000, 80);
@@ -1437,15 +1437,15 @@ fn volta_ultimates_tempest_apocalypse_and_stormbreaker_beam() {
         water = water.max(lab.count("Water"));
         charged = charged.max(lab.count_flag(CellFlags::CHARGED));
     }
-    assert!(water >= 400, "alchemical_deluge[Water] 640 cells: {water}");
+    assert!(water >= 400, "5× alchemical_deluge[Water]: {water}");
     assert!(
         lab.spawned() >= 6,
-        "1 flask + 5 cluster_nova lightning_arc copies: {}",
+        "5 cluster_nova deluge flasks + on_impact lightning_arc copies: {}",
         lab.spawned()
     );
     assert!(
         charged >= 20,
-        "fanned lightning arcs electrified puddle: {charged}"
+        "lightning arcs electrified puddles: {charged}"
     );
 
     // U2 (slot 6): Stormbreaker Beam = obliteration_beam, on_impact, cluster_nova, lightning_arc
@@ -1479,14 +1479,14 @@ fn vial_ultimates_acid_monsoon_and_alchemical_singularity() {
     assert!(acid >= 400, "5× alchemical_deluge[Acid]: {acid}");
     assert!(gas >= 200, "on_impact material_brush[ToxicGas]: {gas}");
 
-    // U2 (slot 6): Alchemical Singularity = cataclysm_charge, singularity_collapse, short_fuse, alchemical_deluge[HexOoze]
+    // U2 (slot 6): Alchemical Singularity = cataclysm_charge, singularity_collapse, on_impact, alchemical_deluge[Acid]
     let mut lab = Lab::new(&t, book(&t, "Vial"), level(&t));
     lab.run(10);
     lab.cast(6, 8_000, 80);
-    let mut ooze = 0;
+    let mut acid_u2 = 0;
     for _ in 0..350 {
         lab.run(1);
-        ooze = ooze.max(lab.count("HexOoze"));
+        acid_u2 = acid_u2.max(lab.count("Acid"));
     }
     // cataclysm_crater r26 × 200% = 52.
     assert!(
@@ -1494,7 +1494,10 @@ fn vial_ultimates_acid_monsoon_and_alchemical_singularity() {
         "Alchemical Singularity crater 52: {:?}",
         lab.explosions()
     );
-    assert!(ooze >= 300, "alchemical_deluge[HexOoze] 640 cells: {ooze}");
+    assert!(
+        acid_u2 >= 300,
+        "alchemical_deluge[Acid] 640 cells: {acid_u2}"
+    );
 }
 
 #[test]

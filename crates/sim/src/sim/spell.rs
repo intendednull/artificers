@@ -87,11 +87,11 @@ const DRILL_POWER: u8 = 130;
 pub(super) const DRILL_WIDTH_CAP: u16 = 36;
 /// Construct(Bridge) root cast start offset clear of caster hitbox (px).
 const BRIDGE_START: i32 = 8;
-/// Construct caps & Pillar growth tuning (`terrain-flux-spec.md` §4.1; TF-Sim-v15 overdrive).
+/// Construct caps & Pillar growth tuning (`terrain-flux-spec.md` §4.1; TF-Sim-Polish overdrive).
 pub(super) const BOULDER_RADIUS_CAP: u16 = 36;
 pub(super) const DOME_RADIUS_CAP: u16 = 48;
-pub(super) const PILLAR_WIDTH_CAP: u16 = 48;
-pub(super) const PILLAR_HEIGHT_CAP: u16 = 180;
+pub(super) const PILLAR_WIDTH_CAP: u16 = 56;
+pub(super) const PILLAR_HEIGHT_CAP: u16 = 220;
 const PILLAR_ROOT_PX: i32 = 16;
 const PILLAR_RISE_PX: i32 = 6;
 /// `Behaviour::Burrow` straight tunnel speed (4 px/tick) and caps (`terrain-flux-spec.md` §4.3).
@@ -926,15 +926,21 @@ impl Sim {
         if b.burrowing {
             return self.advance_burrow(b, wr);
         }
-        // Homing Drift: steer toward the nearest artificer in reach (the caster too, once clear).
+        // Homing Drift: steer toward the nearest non-allied artificer in reach (never self-lock
+        // on launch; bounced ricochet saws can still hit the caster geometrically via `b.bounced`).
         if n.homing > 0 {
             let (bx, by) = b.px();
             let r = i32::from(n.homing);
+            let caster_team = self.caster_team(b.owner);
             let target = self
                 .state
                 .artificers
                 .iter()
-                .filter(|w| w.standing() && (b.armed || w.id != b.owner))
+                .filter(|w| {
+                    w.standing()
+                        && w.id != b.owner
+                        && caster_team.is_none_or(|t| w.team != t)
+                })
                 .map(|w| {
                     let c = w.centre();
                     let (dx, dy) = (c.x - bx, c.y - by);
@@ -1763,11 +1769,11 @@ impl Sim {
             self.emit_stamp_event(shape, rule, out);
         }
         // A point-blank cast spark bolt fizzles at its caster's feet (no self-immolation). A
-        // trigger payload (Napalm Brush's fuse) still lights where it is set.
+        // trigger payload (Napalm Brush's fuse, painted Gunpowder + spark_bolt) still lights
+        // where it is set — even on a direct artificer hit where `terrain` is false.
         if n.kind == DeliveryKind::Bolt
-            && terrain
             && b.sparks > 0
-            && (b.stage > 0 || self.clear_of_owner(b.owner, x, y, TRAIL_GRACE_PX))
+            && (b.stage > 0 || (terrain && self.clear_of_owner(b.owner, x, y, TRAIL_GRACE_PX)))
         {
             self.spark_burst(x, y, key);
         }
@@ -1797,8 +1803,9 @@ impl Sim {
             }
             DeliveryKind::Construct(ConstructShape::Dome) => {
                 if let Some(mat) = n.mat.filter(|m| self.tables.mat(*m).is_some()) {
-                    let r_outer = n.range.clamp(1, DOME_RADIUS_CAP);
-                    let thickness = n.width.max(1).min(r_outer);
+                    let r_outer =
+                        scaled_radius(n.range.max(1), n.crater_pct).clamp(1, DOME_RADIUS_CAP);
+                    let thickness = scaled_radius(n.width.max(1), n.crater_pct).clamp(1, r_outer);
                     let caster_team = self.caster_team(b.owner);
                     self.enqueue(Effect::Stamp {
                         shape: StampShape::Ring {
@@ -1813,8 +1820,9 @@ impl Sim {
                 }
             }
             DeliveryKind::Fault => {
-                let len = n.range.clamp(1, FAULT_RANGE_CAP);
-                let width = n.width.clamp(1, FAULT_WIDTH_CAP);
+                let len = (u32::from(n.range.max(1)).saturating_mul(u32::from(n.crater_pct)) / 100)
+                    .clamp(1, u32::from(FAULT_RANGE_CAP)) as u16;
+                let width = scaled_radius(n.width.max(1), n.crater_pct).clamp(1, FAULT_WIDTH_CAP);
                 self.enqueue(Effect::Stamp {
                     shape: StampShape::FaultColumn {
                         cx: x,
@@ -1852,8 +1860,11 @@ impl Sim {
             return false;
         };
         let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
-        let width = b.node.width.clamp(1, PILLAR_WIDTH_CAP) as u8;
-        let height = b.node.range.clamp(1, PILLAR_HEIGHT_CAP);
+        let width =
+            scaled_radius(b.node.width.max(1), b.node.crater_pct).clamp(1, PILLAR_WIDTH_CAP) as u8;
+        let height = (u32::from(b.node.range.max(1)).saturating_mul(u32::from(b.node.crater_pct))
+            / 100)
+            .clamp(1, u32::from(PILLAR_HEIGHT_CAP)) as u16;
         let x0 = (ax - i32::from(width) / 2).clamp(0, (gw - i32::from(width)).max(0));
         let ay_clamped = ay.clamp(0, gh - 1);
         // Find floor row at the impact centre (rooting down at most PILLAR_ROOT_PX = 16 px).
@@ -2202,6 +2213,13 @@ impl Sim {
             SALT_SPELL ^ u64::from(b.id) ^ 3,
         );
         let solid = matches!(self.info(mat).phase, Phase::Solid | Phase::Powder);
+        // Keep root liquid brushes clear of the caster so downward Acid/Lava geysers do not
+        // splash back onto the caster's toes.
+        let avoid_owner = if root && self.info(mat).phase == Phase::Liquid {
+            Some((b.owner, 10))
+        } else {
+            None
+        };
         // A root stream starts clear of its caster unless PhaseStep already shifted its origin.
         let start = if root && b.node.phase_step == 0 {
             BRUSH_START
@@ -2223,7 +2241,18 @@ impl Sim {
             let (hx, hy) = point(i32::from(b.head));
             // Perpendicular offset: (-dy, dx).
             let (px, py) = (hx + (-dy * s) / Q14, hy + (dx * s) / Q14);
-            let placed = self.place_near(mat, px, py, solid, cell_rng(key, b.placed, 0));
+            let placed = if avoid_owner.is_some_and(|(o, g)| !self.clear_of_owner(o, px, py, g)) {
+                false
+            } else {
+                self.place_near(
+                    mat,
+                    px,
+                    py,
+                    solid,
+                    avoid_owner,
+                    cell_rng(key, b.placed, 0),
+                )
+            };
             b.placed = b.placed.saturating_add(1);
             if !placed {
                 continue;
@@ -2373,15 +2402,27 @@ impl Sim {
 
     /// Puts one cell of `mat` at `(x, y)` or the nearest open cell around it (Chebyshev rings,
     /// fixed order). Open: `Air`, or any gas when `mat` is not one. Solid and powder cells
-    /// avoid artificer hitboxes. Returns whether a cell was placed.
-    pub(super) fn place_near(&mut self, mat: MatId, x: i32, y: i32, solid: bool, r: u64) -> bool {
-        for ring in 0..=4i32 {
+    /// avoid artificer hitboxes; optional `avoid_owner` keeps root liquid brushes clear of the
+    /// caster's hitbox. Returns whether a cell was placed.
+    pub(super) fn place_near(
+        &mut self,
+        mat: MatId,
+        x: i32,
+        y: i32,
+        solid: bool,
+        avoid_owner: Option<(u8, i32)>,
+        r: u64,
+    ) -> bool {
+        for ring in 0..=8i32 {
             for dy in -ring..=ring {
                 for dx in -ring..=ring {
                     if dx.abs().max(dy.abs()) != ring {
                         continue;
                     }
                     let (xx, yy) = (x + dx, y + dy);
+                    if avoid_owner.is_some_and(|(o, g)| !self.clear_of_owner(o, xx, yy, g)) {
+                        continue;
+                    }
                     if self.open_for(mat, xx, yy, solid) {
                         let c = self.new_cell(mat, r);
                         self.put(xx as u16, yy as u16, c); // on the grid (open_for)
@@ -2720,6 +2761,9 @@ impl Sim {
                     .map(|(j, _)| j);
             }
         }
+        if node.cryo {
+            self.freeze(end.0, end.1, CRYO_RADIUS, out);
+        }
         out.push(SimEvent::Impact {
             body: BodyId(id),
             at: Px { x: end.0, y: end.1 },
@@ -2764,7 +2808,7 @@ impl Sim {
             body: BodyId(id),
             at: Px { x: ox, y: oy },
         });
-        let width = node.width.clamp(1, DRILL_WIDTH_CAP);
+        let width = scaled_radius(node.width.max(1), node.crater_pct).clamp(1, DRILL_WIDTH_CAP);
         let len = node.range;
         let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ u64::from(id));
         let shape = StampShape::Corridor {
@@ -2781,10 +2825,18 @@ impl Sim {
         };
         self.stamp(shape, rule, key);
         self.emit_stamp_event(shape, rule, out);
-        let end = (
-            ox + dir.0 * i32::from(len) / Q14,
-            oy + dir.1 * i32::from(len) / Q14,
-        );
+        let len_i = i32::from(len);
+        let end = (ox + dir.0 * len_i / Q14, oy + dir.1 * len_i / Q14);
+        if node.cryo {
+            for step in [len_i / 4, len_i / 2, len_i * 3 / 4, len_i] {
+                self.freeze(
+                    ox + dir.0 * step / Q14,
+                    oy + dir.1 * step / Q14,
+                    CRYO_RADIUS,
+                    out,
+                );
+            }
+        }
         out.push(SimEvent::Impact {
             body: BodyId(id),
             at: Px { x: end.0, y: end.1 },
@@ -2924,12 +2976,31 @@ impl Sim {
                 self.state.artificers[i] = w;
             }
         }
+        if node.cryo {
+            self.freeze(end.0, end.1, CRYO_RADIUS, out);
+        }
         out.push(SimEvent::Impact {
             body: BodyId(id),
             at: Px { x: end.0, y: end.1 },
             mat: MatId::AIR,
         });
-        self.instant_child(o, stage, node, end, dir, out);
+        let next_p = (
+            o.x + dir.0 * (len + 1) / Q14,
+            o.y + dir.1 * (len + 1) / Q14,
+        );
+        let child_dir = if !self.on_grid(next_p.0, next_p.1) || len == 0 {
+            let (gx, gy) = (i32::from(self.state.w), i32::from(self.state.h));
+            if next_p.1 >= gy {
+                (-dir.0, -dir.1)
+            } else if next_p.0 < 0 || next_p.0 >= gx {
+                (-dir.0, Q14)
+            } else {
+                (0, Q14)
+            }
+        } else {
+            dir
+        };
+        self.instant_child(o, stage, node, end, child_dir, out);
     }
 
     /// The drill's bore length: `range`, or up to the first cell on its centre line harder than
