@@ -86,7 +86,7 @@ fn sized_duel(w: u16, h: u16) -> (Sim, MatchInfo) {
 
 #[test]
 fn map_scales_preserves_small_and_bounds_every_valid_custom_size() {
-    assert_eq!(OBS_VERSION, 5);
+    assert_eq!(OBS_VERSION, 6);
     assert_eq!(map_scales(256, 160), (8, 4));
     assert_eq!(map_scales(256, 512), (8, 4));
     assert_eq!(map_scales(512, 288), (8, 4));

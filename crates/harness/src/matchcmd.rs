@@ -854,7 +854,11 @@ fn preview_text(
         }
     }
     let mut p = sim::ShotPreview::default();
-    let ult = if usize::from(slot) >= sim::STANDARD_SLOTS {
+    let book = me
+        .seat
+        .and_then(|s| live.info.book(s))
+        .unwrap_or(&sim.tables().default_spellbook);
+    let ult = if agent::aim::is_ultimate(sim.tables(), book, slot) {
         " [ULT]"
     } else {
         ""
@@ -910,7 +914,7 @@ fn preview_text(
         }
         None if p.instant => s.push_str("  the ray hits nothing within its range\n"),
         None => {
-            let root_trig = spell_root_trigger(sim, &live.info, &me, slot);
+            let root_trig = spell_root_trigger(sim.tables(), book, slot);
             let ended_early = p.path.len() < usize::from(ticks)
                 || (root_trig.is_some() && p.path.len() == usize::from(ticks) && {
                     let mut probe = sim::ShotPreview::default();
@@ -1003,17 +1007,15 @@ fn preview_text(
 /// The trigger (and next delivery label, if any) on the root cast of `slot`, for previewing
 /// mid-air trigger ends like Airburst and Timed Fuse (Q4-3).
 fn spell_root_trigger(
-    sim: &sim::Sim,
-    info: &agent::MatchInfo,
-    me: &ArtificerView,
+    t: &sim::Tables,
+    book: &sim::Spellbook,
     slot: u8,
 ) -> Option<(sim::tables::TriggerKind, Option<String>)> {
-    let t = sim.tables();
-    let book = me
-        .seat
-        .and_then(|s| info.book(s))
-        .unwrap_or(&t.default_spellbook);
     let slots = &book.slot(slot)?.0.0;
+    // Idle links and links on companion shots do not end the previewed path.
+    if !agent::ShotParams::of_spell(t, slots)?.has_trigger {
+        return None;
+    }
     let mut seen_delivery = false;
     let mut trigger = None;
     for r in slots {

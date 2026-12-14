@@ -151,7 +151,7 @@ pub fn run(
         })
         .collect();
     let mut stats = vec![SeatStats::default(); n];
-    let mut log = EventLog::new();
+    let mut log = EventLog::for_match(&tables, &init);
     let mut events = Vec::new();
     let mut outbox = Vec::new();
     let mut seq: u32 = 1;

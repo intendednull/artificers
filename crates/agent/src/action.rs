@@ -10,8 +10,8 @@
 //! ```
 //!
 //! Degrees: 0 = right, 90 = up, 180 = left (counter-clockwise, y up), quantised to 0.1°.
-//! Power: a fraction in `(0, 1]`, quantised to 1 %. Spells are numbered 1–7 (1–5 standard,
-//! 6–7 Ultimate) as in the observation. Coordinates are pixels, `x` right and `y` **down**,
+//! Power: a fraction in `(0, 1]`, quantised to 1 %. Spells are numbered 1–7 as in the
+//! observation. Any spell can be Ultimate. Coordinates are pixels, `x` right and `y` **down**,
 //! the same frame as the observation's `pos` (an artificer's hitbox centre).
 
 use serde::{Deserialize, Serialize};
@@ -762,7 +762,7 @@ mod tests {
                 allow_self_blast: false,
             }
         );
-        // Ultimate slot 7 (0-based 6) round-trips cleanly.
+        // Slot 7 (0-based 6) round-trips cleanly.
         let p_ult = TurnPlan::from_json(
             r#"[{"cast": {"slot": 7, "aim_deg": 45, "power": 0.9, "retreat": "flee"}}]"#,
         )

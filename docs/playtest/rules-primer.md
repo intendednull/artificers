@@ -5,7 +5,7 @@ abyss. The map size is in the observation; **x right, y DOWN** (y=0 is the top).
 hitbox centres. **Angles: 0° = right, 90° = up, 180° = left** (so up-and-left is 135°). 60 ticks
 = 1 s.
 
-**A turn:** Intro (1 s) → **Action** (20 s: move, at most one swift, one primary/ultimate cast) →
+**A turn:** Intro (1 s) → **Action** (20 s: move, at most one swift, one spell cast) →
 **Retreat** (3 s, the shot is live; your `retreat` policy moves you) → Chaos (the world
 settles) → Resolve (damage, deaths, next artificer). You plan the whole Action phase in one JSON
 plan; the game runs it, then the opponent's turn, then asks you again. Where your steps "ended"
@@ -21,18 +21,27 @@ chaos, `settled`, the next `to act`. A swift line names the utility and what it 
 and power are in your step report. A drop of more than 70 px with no damage line says why (hover
 thrust or liquid on the way breaks a fall).
 
-**Economy (5+2 Spellbook, pure cooldowns — no mana, no Overcast):** each artificer carries **7
-spells** in `spells`: **slots `1..=5` are Standard** (cooldowns from complexity points: `1–4 → 0`,
-`5–6 → 1`, `7–8 → 2`, `9–10 → 3` turns) and **slots `6..=7` are Ultimates** (marked `"ult": true`,
-cooldowns `1–10 → 3`, `11–15 → 4`, `16–20 → 5` turns). Every valid spellbook has at least one
-0-cooldown standard spell, so you always have a ready shot. Heavy spells with base cooldown `>= 3`
-(all Ultimates and 9–10 pt standard spells) start at `cd 1` on each artificer's first turn and are
-ready on their second. In `OBS v3`, `artificers` lists every artificer and `spells` lists all 7
-slots with `slot`, `cooldown` (turns it rests after casting), `cd` (turns left now), `ready`, and
-`"ult": true` on slots `6..=7` (at `brief` detail, not-ready spells are compact `{slot, delivery,
-cd}` while ready spells include full stats and `modules`). `YOUR OPTIONS` shows `cooldown <base> ·
-READY` or `cooldown <base> · <N> turns left`. The `swift` utility is once per turn with its own
-cooldown. Cooldowns tick down by 1 at the end of your own turn (except the spell you just cast).
+**Choosing a spell.** In OBS v6, `spells` lists seven slots numbered `1..=7`. Pick a slot with
+`"ready": true`. Its `cooldown` is the base wait after casting and `cd` is how many of your turns
+remain before you can use it. At `brief` detail, a cooling spell shows only `{slot, delivery, cd}`.
+Check `YOUR OPTIONS` for its base wait and the `[ULT]` marker. Your `swift` utility has its own
+cooldown and you can use it once per turn before casting.
+
+Read `modules` from left to right. Adjacent shots fire together. A modifier changes the next
+shot, a fork spreads the next shots into a fan, and the first trigger between shots links the
+preceding shot to the next group. Unpaired runes stay visible but add no weight. Any slot can
+earn Ultimate power (`"ult": true`) at weight 9 or higher. An active Apex rune raises the weight
+to at least 9. Each spell has its own wait.
+
+| Active weight | 1–4 | 5–6 | 7–8 | 9–10 | 11–15 | 16+ |
+| --- | --- | --- | --- | --- | --- | --- |
+| Turns to wait | 0 | 1 | 2 | 3 | 4 | 5 |
+
+Ultimates warm up for one turn. If all seven are Ultimates, the lightest starts ready.
+At the end of your turn, cooldowns drop by one except on the spell you just cast. If every
+spell would still be cooling, the one closest to ready returns immediately. Both rules break
+ties in favour of the lowest slot number.
+
 Hover fuel refills to 100 every turn (+30 burst in Retreat); a full gauge is about 2 s of thrust.
 
 **Aiming:** a shot leaves at the spell's `speed` × `power` px/tick (`power` 0–1). Lobbed shots
@@ -40,11 +49,11 @@ fall at `g_px_per_tick2` (in the observation; about 0.19 px/tick² at normal gra
 `gravity_pct` / 100, and drift with **wind** (`wind` −1..1, positive blows right; scaled by the
 spell's `wind_pct`). **Instant** deliveries (ray/arc, drill, brush) do not fly: the spell's
 `instant` field says what they do instead and they have no speed/gravity/wind. A `material_brush`
-paints a fixed stream of its material ahead of your launch point along your aim over 0.7 s (Ignis's
-Powder Brush sprays a 3-way Gunpowder fan, then fires `spark_bolt`s from each stream's end 1.5 s
-later). `sp match preview DIR --slot N --aim DEG --power P` shows where a shot goes (including
-where an `airburst` or `timed_fuse` triggers): 0.6 s by default (what a human sees as the aim arc),
-up to `--ticks 180` (3 s) to see whether a lob clears a wall. Give it your plan (`--plan` /
+paints a fixed stream of its material ahead of your launch point along your aim over 0.7 s.
+The observation gives the first shot's launch stats. Use
+`sp match preview DIR --slot N --aim DEG --power P` to trace that shot and see where an
+`airburst` or `timed_fuse` triggers. The default preview covers 0.6 s, like the HUD aim arc.
+Use up to `--ticks 180` (3 s) to see whether a lob clears a wall. Give it your plan (`--plan` /
 `--plan-file`) and it rehearses your moves on a copy and previews from where they really end,
 warning if you end airborne over a drop or with damaging fall momentum. A sliding artificer comes to
 rest (up to 0.4 s) before it casts, in the preview and in the real turn alike, so the preview's
@@ -81,7 +90,7 @@ pass. Steps:
 - `{"wait": {"ticks": 30}}`
 - `{"swift": {"aim_deg": 45, "power": 0.6}}` (the utility spell; does not end the turn)
 - `{"cast": {"slot": 2, "aim_deg": 38.0, "power": 0.75, "retreat": "flee"}}`
-  — `slot`: `1..=5` standard, `6..=7` Ultimate (`"ult": true`). `retreat`: `flee` (away from the
+  — Choose a ready `slot` from `1..=7`. Set `retreat` to `flee` (away from the
   shot), `left`, `right`, `hover_left`, `hover_right`, `stay`, or `{"to": [x, y]}`. Walking and
   hovering retreats go at most **72 px** across and hover at most 24 px up (a short hop, not a trip
   across the map). `{"to": [x, y]}` goes to that point within 2 px and stays; a mid-air target
@@ -98,9 +107,10 @@ pass. Steps:
 out, stopped short) or `FAILED`, with the reason, where it ended and how far it moved
 (`moved [dx, dy]`, y down). A partial or failed move says why (wall, drop, map edge, fuel).
 
-Examples: `{"steps":[{"cast":{"slot":1,"aim_deg":30,"power":0.8}}]}` — fire standard slot 1 now.
+For a ready spell in slot 1, `{"steps":[{"cast":{"slot":1,"aim_deg":30,"power":0.8}}]}` fires immediately.
+
 `{"steps":[{"walk":{"dir":"right","px":30}},{"cast":{"slot":6,"aim_deg":150,"power":0.7,"retreat":"left"}}]}`
-— step forward, fire Ultimate slot 6 left, then run left. An illegal plan (cooldown, wrong turn) is
+— step forward, fire slot 6 left, then run left. An illegal plan (cooldown, wrong turn) is
 rejected with a reason and nothing happens; fix it and send again.
 
 If you only write plan files (no shell), the coordinator runs `observe --driver file` and you

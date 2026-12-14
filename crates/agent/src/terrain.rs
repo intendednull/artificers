@@ -321,7 +321,7 @@ impl SpellProfile {
         spell: &[ModuleRef],
     ) -> Option<SpellProfile> {
         let shot = ShotParams::of_spell(t, spell)?;
-        let is_ultimate = usize::from(slot) >= sim::STANDARD_SLOTS;
+        let is_ultimate = sim::is_ultimate(sim::spell_weight(t, spell));
         let is_instant = matches!(
             shot.kind,
             DeliveryKind::Arc
@@ -367,7 +367,10 @@ impl SpellProfile {
         let mut places_hazard = false;
         let mut places_solid = false;
 
-        for mref in spell {
+        for (mref, target) in spell.iter().zip(sim::rune_targets(t, spell)) {
+            if target.is_none() {
+                continue;
+            }
             let Some(m) = t.modules.get(usize::from(mref.module)) else {
                 continue;
             };
