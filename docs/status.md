@@ -369,6 +369,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Replay follow-ups (Fable, replay release review, 2026-12-14):** (1) box `MatchStart` inside `LogEntry::Start` and
+  `OpenStart` (PM contract work; Fable approved the semantics in advance) to roughly halve honest and hostile replay
+  decode memory, then drop `MAX_REPLAY_DECODE_BYTES` from 64 to 32 MiB with the tick cap untouched; needs a wire
+  byte-identity test. (2) L1 half closed: an archived replay whose embedded custom map uses materials that no
+  longer exist is still refused (maps validate against current tables). (3) Phones: no measured memory ceiling yet
+  (mobile-spec §7.6 item 4); revisit the decode budget with Mob-3 device numbers.
 - **Tombstone prop is hostile input when implemented** (Fable, astra-atelier review, 2026-12-14): the canonical
   MSB-first tombstone mask now travels in `MatchStart` -> `SeatInit` from the saved skin, but no sim code reads it
   yet. When the tombstone prop lands, the mask becomes gameplay shape: the room does not check that a mask matches
