@@ -104,6 +104,7 @@ pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
 pub const READOUT_CRAFT_SPELL_STATS: FixedId = FixedId("readout.craft.spell_stats");
 pub const ERR_CRAFT_MISSING_DELIVERY: FixedId = FixedId("err.craft.missing_delivery");
 pub const BTN_CRAFT_COMBOS: FixedId = FixedId("btn.craft.combos");
+pub const BTN_COMBO_MINE: FixedId = FixedId("btn.combo.mine");
 pub const BTN_COMBO_A: FixedId = FixedId("btn.combo.a");
 pub const BTN_COMBO_B: FixedId = FixedId("btn.combo.b");
 pub const BTN_COMBO_NEXT: FixedId = FixedId("btn.combo.next");
@@ -649,6 +650,7 @@ pub const FIXED: &[FixedId] = &[
     READOUT_CRAFT_SPELL_STATS,
     ERR_CRAFT_MISSING_DELIVERY,
     BTN_CRAFT_COMBOS,
+    BTN_COMBO_MINE,
     BTN_COMBO_A,
     BTN_COMBO_B,
     BTN_COMBO_NEXT,

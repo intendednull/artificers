@@ -50,6 +50,24 @@ other six spells and the Swift choice, even if a preset was selected.
 The **Fork** tab groups all multi-shot fans by ray count and shows the spread angle. The ordinary modifier tab
 uses the open-corner mark. A fork shows three prongs.
 
+### Try a spell from your own book
+
+Choose **Combos → My spell**. Row A holds the selected spell, including
+edits you have not saved. Row B offers the same runes in another order.
+Use Previous or Next to cycle B. A five-rune spell has at most 119 other
+orders. Equal runes with the same material count once. Changing a material
+makes them distinct.
+
+Active arrangements come first, with changes in the number or timing of
+shots preferred. A dim glyph marked Idle shows which rune lost its partner.
+The cast count for a trigger applies each time that trigger fires. Try aiming
+inside the cavern once, then tap either row to replay that aim from fresh
+ground. A mixed drill pair keeps its target in the same place.
+
+**Examples** returns to the lesson you left. **Back** restores your draft.
+**Use** changes one shortcut in the named custom book. You can still undo
+that choice before your next edit.
+
 ### Inside the practice cavern
 
 The Artificer wears the saved Wardrobe layers. The Focus tracks the same

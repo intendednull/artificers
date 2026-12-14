@@ -97,7 +97,7 @@ impl BaseBorder {
 /// Everything the builder needs besides the snapshot.
 pub struct BuildCtx<'a> {
     pub theme: &'a Theme,
-    pub combo: Option<&'static ui::model::Combo>,
+    pub combo: Option<&'a ui::model::Combo>,
     pub layout: LayoutMode,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,

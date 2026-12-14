@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **My spell** — Aim high in a comparison, choose the other row, then return. The target, ground, aim and power should match. For a mixed drill keep the stone slab even when the second delivery drills. Wrap Prev to see a dim Idle glyph and check the wait. Undo must restore the unsaved draft, including the material on each rune.
 - **Wardrobe exit** — Escape used to save on desktop, even on a visit without changes. Check cancel and Escape with a Party active, after a layout switch and after editing a previously saved look. Only an explicit save should equip it.
 - **Touch Wardrobe** — A preview visit never equips a look. On the edit screen, try the custom palette, switch outfits and verify that the tab positions do not jump. Erase the robe, press Save, and check that the draft remains open. One swipe should take one Undo. Check the same artwork after a page reload and in Trial Lab.
 - **Party in Spellcraft** — At 1280 × 720 the active Party pushed Save & Back past the right edge. Keep the player list, code and Copy Invite under the book selector. Click through an example, return and save. Check Cataclysm Charge and Worldforge Monolith together for text crossing into neighbouring slots.
