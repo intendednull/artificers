@@ -270,8 +270,12 @@ impl Bot {
         // 5. Terrain-Flux `CastStroke` bridges, hazard dams, bastion shield walls, `Bastion Dome`,
         //    or `Runic Bridge` when facing a gap/hazard or exposed without a strong punish.
         let best_out = best_step_and_out.map(|(_, o)| o);
+        let best_slot = best_step_and_out.and_then(|(s, _)| match s {
+            Step::Cast { slot, .. } | Step::CastStroke { slot, .. } => Some(slot),
+            _ => None,
+        });
         if let Some(def_steps) = tactical_paint_or_defense(
-            &cur_sim, info, self.seat, &roles, &cur_me, best_out, baseline, max_slots,
+            &cur_sim, info, self.seat, &roles, &cur_me, best_out, best_slot, baseline, max_slots,
         ) {
             return with_prefix(def_steps);
         }
@@ -387,12 +391,9 @@ fn estimate(
             dmg += i32::from(shot.damage);
         }
     }
-    // Include trigger payload blast at the far end for Drills (e.g. obliteration_beam + tectonic_quake).
-    let blast_at = landing(end).or_else(|| {
-        (shot.kind == DeliveryKind::Drill)
-            .then(|| path.last().copied())
-            .flatten()
-    });
+    // Include trigger payload / airburst / fuse blasts (e.g. obliteration_beam + tectonic_quake,
+    // singularity_collapse + short_fuse).
+    let blast_at = effective_landing(shot, end, path);
     if let (Some(at), Some(b)) = (
         blast_at,
         shot.blast
@@ -414,9 +415,9 @@ fn landing(end: Option<PreviewImpact>) -> Option<Px> {
 }
 
 /// Effective target point for scoring: `landing(end)`, falling back to `path.last()` for instant
-/// deliveries (`Drill`, `Arc`, `Brush`, `Construct(Bridge)`) that terminate in air or carve/stamp
-/// terrain without a projectile impact.
-fn effective_landing(kind: DeliveryKind, end: Option<PreviewImpact>, path: &[Px]) -> Option<Px> {
+/// deliveries (`Drill`, `Arc`, `Brush`, `Construct(Bridge)`) and mid-air fuse/apex trigger
+/// detonations (`Timer` / `Apex`, which return `end = None` before `HORIZON`).
+fn effective_landing(shot: &ShotParams, end: Option<PreviewImpact>, path: &[Px]) -> Option<Px> {
     if matches!(
         end,
         Some(PreviewImpact {
@@ -427,15 +428,18 @@ fn effective_landing(kind: DeliveryKind, end: Option<PreviewImpact>, path: &[Px]
         return None;
     }
     landing(end).or_else(|| {
-        matches!(
-            kind,
+        let trigger_detonation =
+            shot.has_trigger && !path.is_empty() && path.len() < usize::from(HORIZON);
+        let instant_end = matches!(
+            shot.kind,
             DeliveryKind::Arc
                 | DeliveryKind::Drill
                 | DeliveryKind::Brush
                 | DeliveryKind::Construct(ConstructShape::Bridge)
-        )
-        .then(|| path.last().copied())
-        .flatten()
+        );
+        (instant_end || trigger_detonation)
+            .then(|| path.last().copied())
+            .flatten()
     })
 }
 
@@ -631,7 +635,7 @@ fn candidates(
                             && !enemy_adjacent
                         {
                             i32::MIN / 4
-                        } else if let Some(at) = effective_landing(prof.shot.kind, end, &pv.path) {
+                        } else if let Some(at) = effective_landing(&prof.shot, end, &pv.path) {
                             let mut s = 0;
                             for w in all.iter().filter(|w| w.alive && w.hp > 0) {
                                 let d = estimate(sim, me.id, &prof.shot, end, &pv.path, w);
@@ -1199,6 +1203,7 @@ fn tactical_paint_or_defense(
     roles: &MaterialRoles,
     me: &ArtificerView,
     best_out: Option<VerifyOutcome>,
+    best_slot: Option<u8>,
     baseline: VerifyOutcome,
     max_slots: u8,
 ) -> Option<Vec<Step>> {
@@ -1448,17 +1453,24 @@ fn tactical_paint_or_defense(
     };
 
     let can_ko = best_dealt >= i32::from(foe.hp);
+    let best_is_ult = best_slot.is_some_and(|s| usize::from(s) >= sim::STANDARD_SLOTS);
     let low_hp_defense = open_los && me.hp <= 55 && !can_ko;
     let is_builder_book = std_paint.is_some() || ult_paint.is_some();
     let std_thresh = if is_builder_book { 22 } else { 14 };
     if let Some((slot, _)) = ult_paint
         && !can_ko
+        && !(best_is_ult && best_effective)
         && (low_hp_defense || (open_los && best_dealt < 24 && best_gain < 140))
         && let Some(steps) = try_wall(slot, 26, 26)
     {
         return Some(steps);
     }
-    if !can_ko && (low_hp_defense || (best_dealt < std_thresh && best_gain < 140)) {
+    let want_std_defense = if is_builder_book {
+        low_hp_defense || (best_dealt < std_thresh && best_gain < 140)
+    } else {
+        !best_effective
+    };
+    if !can_ko && !(best_is_ult && best_effective) && want_std_defense {
         let prefer_dome = (sim.turn().turn / 2).is_multiple_of(2);
         let paint_slot = if !open_los {
             ult_paint.or(std_paint)

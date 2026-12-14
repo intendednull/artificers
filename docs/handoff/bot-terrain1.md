@@ -60,3 +60,27 @@ Verified on an 8-vCPU / 32 GB Fly compute host (`rustc 1.97.1`, `nix develop .#h
    - **Tactical vs Tactical (25 matches):** **seat0 14 — seat1 11 — Draw 0**, mean **4.64 turns**, `slots=[16, 30, 0, 32, 3, 15, 5]`, `swifts=11`
    - **Combined Tactical slot usage (1..=7):** `[31, 45, 0, 52, 9, 26, 10]` (**36 Ultimates**, **18 Swift utilities**, `0` panics, `0` rejected inputs, `0` invariant violations).
    *(Note: slot 3 across the starter books holds close-range `Powder Brush` [87 px], `Chain Bolt` [140 px], and delayed `Miasma Canister`; `Chain Bolt` and `Miasma Canister` trigger when enemies are in close/conductive range as verified in the synthetic conduction test and `Vial vs Ignis`.)*
+
+---
+
+## Post-Merge Verification (`main` `0d1d065`, `SIM_VERSION 16`)
+
+Merged `main` (`0d1d065`, including `int-tf` / `SIM_VERSION 16` and `Maps-Terrain-1`) into `bot-terrain1` cleanly (zero conflicts) with two targeted bot fixes in `crates/agent/src/bot.rs`:
+- **`effective_landing` & `estimate`:** Treat mid-air `Timer` / `Apex` trigger detonations (`short_fuse` on Vial's `Alchemical Singularity`, `airburst` on Volta's `Thunderhead`, `timed_fuse`) where `preview_shot` terminates before `HORIZON` with `impact = None` as landing at `path.last()`, so they are scored and shortlisted instead of discarded.
+- **`tactical_paint_or_defense`:** Never override a verified effective Ultimate (`slot >= STANDARD_SLOTS`) with a standard wall/dome, and restrict non-builder books (e.g., Vial's 0-CD `Spore Dome`) to dropping defensive domes only when no effective offensive/setup shot exists.
+
+Verified locally (`rustc 1.97.1 (8bab26f4f 2026-07-14)`, `nix develop .#headless`, `CI_HEADLESS=1`, `CI_JOBS=3`, `RUNEBREAK_NO_AUDIO=1`):
+
+1. **`CI_HEADLESS=1 CI_JOBS=3 RUNEBREAK_NO_AUDIO=1 nice -n 10 nix develop .#headless -c scripts/ci.sh`:** **ALL GREEN**
+   - `cargo fmt --all --check`: pass
+   - `scripts/check-deps.sh`: ok (10 crates)
+   - `scripts/license-audit.sh`: ALL CHECKS PASSED (643/643 crates, 0 local paths)
+   - `cargo clippy -D warnings` (headless crates, `--all-features`, and `net` on `wasm32-unknown-unknown`): pass
+   - Headless workspace `cargo nextest run`: **616/616 passed** (7 skipped)
+   - `cargo test --doc`: pass
+   - `cargo nextest run -p net --features wss`: **40/40 passed** (1 skipped)
+   - `cargo nextest run -p harness --features online -E 'binary(join_e2e)'`: **3/3 passed**
+   - **INV-2 native vs `wasm32-wasip1` (`wasmtime`):** seeds `1`, `7`, `42` and all 3 golden replays (`ignis_v_volta_apothecary`, `vial_v_ignis_gallows`, `volta_v_vial_v_ignis_apothecary`) byte-identical.
+2. **`RUNEBREAK_NO_AUDIO=1 nice -n 10 nix develop .#headless -c cargo nextest run --locked -p agent -p harness`:** **80/80 passed** (3 skipped)
+   - `agent`: 45/45 passed (all `bot_terrain` scenario tests + `tactical_seven_slot_plan_time_stays_within_four_slot_baseline` + `map_sizes_obs`)
+   - `harness`: 35/35 passed, including `tactical_plays_all_7_slots_and_uses_ultimates` (`[Ignis, Volta, Vial, Geoclast] = [11, 17, 2, 17]` Ultimates) and `tactical_geoclast_bots_use_paint_dome_world_brush_beam_and_quake` (`slot0=2, slot1=5, slot3=11, slot4=5, slot5=2, slot6=13`).
