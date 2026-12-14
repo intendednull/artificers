@@ -25,7 +25,7 @@
   - Added explicit `CHAR_KEYS` / `charKeyInfo` mapping US keyboard punctuation to proper DOM codes and OEM virtual keycodes (e.g. `.` → `Period/190`, `#` → `Digit3/51`, `-` → `Minus/189`; unmapped/Unicode → `vk: 0`), ensuring punctuation never emits navigation/deletion keys.
   - Updated event-log HP diff regex from `hud.wizard.\d+.hp` to `hud.artificer.\d+.hp`.
 - **Tests:**
-  - Live CDP smoke test (`scripts/qa-seat-smoke.mjs`): verifies typing `"Dr.Pyra#1-A"` into `input.create.player_name` preserves `.`, `#`, and `-` verbatim on both desktop (`1280×720`) and mobile touch `#runebreak-kb-bar` (`844×390`).
+  - Live CDP smoke test (`scripts/qa-seat-smoke.mjs`): verifies typing `"Dr.Pyra#1-A"` into `input.create.player_name` preserves `.`, `#`, and `-` verbatim on both desktop (`1280×720`) and mobile touch `#runebreak-kb-bar` (`844×390`), supports default CompactTouch floating-joystick movement alongside classic hold pads, and waits for turn resolve to settle before forfeiting.
 
 ### 3. `ME-P1-3` — Trial Lab Roster Name
 - **Files:** `crates/client/src/play.rs`, `crates/ui/src/model/hud.rs`
@@ -47,7 +47,7 @@
 ### 5. `QA-Edge-Recovery P2-1` — Double-Click Bleed-Through Guard on Title → World Canvas
 - **Files:** `crates/client/src/ui_view/input.rs`
 - **Root Cause:** Rapidly double-clicking `btn.title.world_canvas` (e.g. 15 ms gap) opened `screen.world_canvas` on click 1 and landed click 2 on `canvas.canvas.level`, painting a stray pixel dot and triggering `modal.confirm_discard` on Exit.
-- **Fix:** Added `EditorCanvasGuard` in `crates/client/src/ui_view/input.rs` that drops in-flight presses across screen transitions and ignores pointer-down strokes on editor canvases (`canvas.canvas.level`, `canvas.wardrobe.grid`) during the first 2 frames / 250 ms after entering `screen.world_canvas` or `screen.pixel_wardrobe` (disarming immediately if the player clicks any non-canvas editor widget).
+- **Fix:** Added `EditorCanvasGuard` in `crates/client/src/ui_view/input.rs` that drops in-flight presses across screen transitions and ignores pointer-down strokes on editor canvases (`canvas.canvas.level`, `canvas.wardrobe.grid`) during the first 2 frames / 250 ms after entering `screen.world_canvas` or `screen.pixel_wardrobe` (disarming immediately if the player clicks any non-canvas editor widget). `Time<Real>` is taken as `Option<Res<Time<Real>>>` in `pointer_and_keys` so minimal headless Bevy unit-test apps without `Time<Real>` (e.g. `ui_view::tooltip::tests`) continue to run cleanly.
 - **Tests:**
   - Unit test: `crates/client/src/ui_view/input.rs::editor_canvas_guard_blocks_double_click_bleed_through`
   - Browser CI: `scripts/ui-walk.mjs` sends a 15 ms double-click on `btn.title.world_canvas` and asserts `btn.canvas.undo` remains disabled and `btn.canvas.exit` returns directly to `screen.title` with zero open modals.
@@ -68,6 +68,30 @@
 
 ---
 
-## Verification Gate Results
+## Verification Gate Results (Post-Merge `51b9482`)
 
-*(Pending completion of full Fly Sprite CI + browser gate run.)*
+Verified on a Fly Sprite (`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4 RUNEBREAK_NO_AUDIO=1`) with **`rustc 1.97.1 (8bab26f4f 2026-07-14)`** and local `scripts/license-audit.sh --check`:
+
+1. **`nix develop --command scripts/ci.sh`:** `=== ci: all green`
+   - `fmt`, `dep-check`, `license-audit.sh --check` (`ALL CHECKS PASSED`), `wasm-bindgen` pin, `clippy -D warnings` (workspace native + wasm32 `net`)
+   - Headless crates: `674 passed (3 slow), 7 skipped`
+   - `net` session tests: `46 passed, 1 skipped`
+   - `harness::join_e2e`: `3 passed, 0 skipped`
+   - Native `client` tests: `133 passed, 0 skipped` (incl. `trial_lab_freehand_cast_stroke_commits_in_sandbox`, `trial_lab_shift_click_and_drag_paint_cells_without_casting`, `editor_canvas_guard_blocks_double_click_bleed_through`, `mobile_long_press_suppresses_release_click_while_short_tap_still_clicks`)
+   - `trunk build` wasm client + `p2p-proof: all green` + `INV-2` (`native` vs `wasm32-wasip1` `wasmtime`, seeds 1/7/42 identical)
+2. **`nix develop --command node scripts/ui-walk.mjs` (`1280x720`):** ALL PASS
+   - Suites A (134), B (253), C (188), D (109), E (87), F (133), H (91), K (113), D real (51), F real (53), Music-1, Keys-1, P0B Trial Lab (incl. `Artificer (You)`, live `Shift+Click/Drag` Gunpowder paint without firing spell, 15 ms double-click Title → World Canvas bleed-through guard), Live Continuous Drag-Paint Before Release (World Canvas + Pixel Wardrobe + Anvil + single-stroke Undo)
+   - **UI-2:** visible `475/475` (100%), activated `355/355` (100%), 43 exempt
+   - **UI-8:** `0` layout findings at `1280x720`
+   - **UI-10:** `0` console errors
+3. **`nix develop --command node scripts/ui-walk.mjs --mobile --size 844x390`:** ALL PASS
+   - Suite G (517 steps), Music-1, Mobile DOM & Multi-Touch Real Checks
+   - **UI-2:** visible `299/299` (100%), activated `190/190` (100%), 33 exempt
+   - **UI-8:** `0` layout findings at `844x390`
+   - **UI-10:** `0` console errors
+4. **`nix develop --command node scripts/qa-seat-smoke.mjs`:**
+   - `qa-seat-smoke: ALL PASS (1280x720 [acks 55/50, 0 console errors], 844x390 [acks 53/49, 0 console errors])`
+5. **`scripts/license-audit.sh --check` (local):** `ALL CHECKS PASSED` (0 local paths, 0 hygiene findings).
+
+### Follow-Up Note (Logged Out of Scope)
+- During `qa-seat-smoke.mjs` testing, forfeiting mid-retreat/chaos while fire DoT was ticking exposed a pre-existing client-side stats tracking divergence (`host env 14` vs `guest env 11` with identical `survived 43s`): `Net::step` records `apply_match_events` into `Match.stats` during active-seat speculative ticks (`ls.push_local`) without rolling back `Match.stats` if a remote concede rolls back speculative ticks. Worth tracking in `docs/status.md` Backlog separately.
