@@ -55,10 +55,12 @@ pub struct ItemLook     { pub kind: u8, pub pixels: Option<Vec<u8>> }           
   report. Bad art must not cost a player the build. "Fails" here means broken pixels: a painted
   item without exactly 256 values, a value above 31, or fewer than 16 opaque pixels.
 - **An unknown `kind` is not a failure in a stored profile** (Fable, 2026-12-14). It means a newer
-  build made the book. The reader keeps the item's bytes exactly as they are and draws the slot's
-  default template for that item; it never rewrites or strips them, or an old tab would erase art
-  saved by a new one (profiles-spec §2.2: a reader writes back what it does not know). The other
-  six items are still checked, and broken pixels in any of them still drop the `looks`.
+  build made the book. The reader keeps the item's bytes exactly as they are and lists the item
+  as "needs attention", so a client shelves it instead of opening it for editing; it never
+  rewrites or strips them, or an old tab would erase art saved by a new one (profiles-spec §2.2:
+  a reader writes back what it does not know). A client that does draw such a book uses the
+  slot's default template for the unknown item. Every item's pixels are still checked, the
+  unknown one included, and broken pixels in any of them still drop the `looks`.
   In a share bundle or share code, which is a one-time import, an unknown `kind` drops the
   `looks` and keeps the book, as above.
 - Sizes: a painted item is 256 bytes; a fully painted book is about 2 KB, inside the 4 KiB cap of
