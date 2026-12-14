@@ -37,6 +37,7 @@ impl HudState {
         *self = HudState {
             active: true,
             sandbox,
+            no_cooldowns: sandbox,
             net: self.net,
             paint_mat: 2,
             ..HudState::default()
@@ -62,7 +63,7 @@ fn phase_name(p: Option<TurnPhase>) -> &'static str {
 }
 
 impl UiModel {
-    pub(super) fn start_sandbox(&mut self) -> Vec<UiEffect> {
+    fn sandbox_start_effects(&self, book: sim::Spellbook, no_cooldowns: bool) -> Vec<UiEffect> {
         let Some((_, arena)) = self.cat.arenas.first() else {
             return Vec::new();
         };
@@ -77,17 +78,42 @@ impl UiModel {
             seats: vec![SeatStart {
                 team: TeamId(0),
                 artificers: 1,
-                spellbook: self.books[0].clone(),
+                spellbook: book,
                 tombstone: self.skin.tombstone_mask(),
                 skin: None,
             }],
         };
+        vec![
+            UiEffect::StartLocal {
+                start: Box::new(start),
+                blobs: vec![blob],
+            },
+            UiEffect::Sandbox(SandboxOp::NoCooldowns(no_cooldowns)),
+        ]
+    }
+
+    pub(super) fn start_sandbox(&mut self) -> Vec<UiEffect> {
+        let book = self.active_book();
+        let effects = self.sandbox_start_effects(book, true);
+        if effects.is_empty() {
+            return effects;
+        }
         self.screen = Screen::Match { sandbox: true };
         self.hud.begin(true);
-        vec![UiEffect::StartLocal {
-            start: Box::new(start),
-            blobs: vec![blob],
-        }]
+        effects
+    }
+
+    /// Re-syncs the running Trial Lab sim after saving edits in Spellcraft while preserving
+    /// the current `no_cooldowns` setting.
+    pub(super) fn refresh_sandbox_book(&mut self, book: sim::Spellbook) -> Vec<UiEffect> {
+        self.hud.warn = None;
+        self.sandbox_start_effects(book, self.hud.no_cooldowns)
+    }
+
+    /// Sets the HUD's selected spell slot (`0..=6`), keeping client input and HUD dock in lockstep.
+    pub fn set_selected_spell(&mut self, slot: u8) {
+        self.hud.selected_spell = slot.min((sim::SLOTS - 1) as u8);
+        self.hud.warn = None;
     }
 
     /// The seat the HUD speaks for: the active seat when it is a human seat this client owns
@@ -104,7 +130,9 @@ impl UiModel {
         Some(active.unwrap_or(me))
     }
 
-    fn hud_book(&self) -> sim::Spellbook {
+    /// Active spellbook shown by the match HUD (the owned seat's lobby book in matches, or the
+    /// currently active/edited Spellcraft book in Trial Lab).
+    pub fn hud_book(&self) -> sim::Spellbook {
         self.room
             .as_ref()
             .and_then(|r| {
@@ -112,7 +140,7 @@ impl UiModel {
                     .and_then(|s| r.lobby.seats.get(usize::from(s.0)))
             })
             .and_then(|s| s.spellbook.clone())
-            .unwrap_or_else(|| self.books[0].clone())
+            .unwrap_or_else(|| self.active_book())
     }
 
     /// Display name of spell `w` in the HUD seat's spellbook: its first delivery module (else its
@@ -475,14 +503,67 @@ impl UiModel {
                 return vec![UiEffect::Concede];
             }
             "btn.post.rematch" => {
-                self.modals.clear();
-                self.hud = HudState {
-                    net: self.hud.net,
-                    ..HudState::default()
-                };
-                self.screen = Screen::LobbyRoom;
-                if let Some(r) = &mut self.room {
-                    r.lobby.started = false;
+                let kind = self.room.as_ref().map(|r| r.kind);
+                match kind {
+                    Some(super::lobby::RoomKind::Local) => {
+                        self.modals.clear();
+                        self.errs.clear();
+                        self.hud = HudState {
+                            net: self.hud.net,
+                            ..HudState::default()
+                        };
+                        self.screen = Screen::LobbyRoom;
+                        if let Some(r) = &mut self.room {
+                            r.lobby.started = false;
+                        }
+                        self.set_pending(Pending::Start);
+                        return vec![
+                            UiEffect::Lobby(proto::LobbyOp::SetReady(true)),
+                            UiEffect::Lobby(proto::LobbyOp::Start),
+                        ];
+                    }
+                    Some(super::lobby::RoomKind::Relay) => {
+                        let (name, mode) = self
+                            .room
+                            .as_ref()
+                            .map(|r| {
+                                let name = r
+                                    .my_seat()
+                                    .map(|s| s.name.clone())
+                                    .filter(|n| !n.is_empty())
+                                    .unwrap_or_else(|| self.profile_name.clone());
+                                (name, r.lobby.config.mode)
+                            })
+                            .unwrap_or_else(|| (self.profile_name.clone(), MatchMode::Duel));
+                        self.room = None;
+                        self.modals.clear();
+                        self.errs.clear();
+                        self.hud = HudState::default();
+                        self.screen = Screen::Title;
+                        self.lobby.create_name = name.clone();
+                        self.lobby.creating = Some(crate::RoomTransport::Relay);
+                        self.set_pending(Pending::Create);
+                        return vec![
+                            UiEffect::LeaveRoom,
+                            UiEffect::CreateRoom {
+                                name,
+                                mode,
+                                transport: crate::RoomTransport::Relay,
+                            },
+                        ];
+                    }
+                    Some(super::lobby::RoomKind::P2pHost) => {
+                        self.modals.clear();
+                        self.hud = HudState {
+                            net: self.hud.net,
+                            ..HudState::default()
+                        };
+                        self.screen = Screen::LobbyRoom;
+                        if let Some(r) = &mut self.room {
+                            r.lobby.started = false;
+                        }
+                    }
+                    Some(super::lobby::RoomKind::P2pGuest) | None => {}
                 }
             }
             "btn.post.main_menu" => return self.go_title(),
@@ -498,6 +579,8 @@ impl UiModel {
         if self.pending() == Some(Pending::Concede) {
             self.pending = None;
         }
+        self.hud.facts.ticks_left = None;
+        self.hud.facts.aim = None;
         self.hud.post = Some(facts);
         self.hud.active = false;
         self.modals = vec![Modal::PostMatch];
@@ -593,10 +676,32 @@ impl UiModel {
             ids::HUD_BANNER_TURN,
             UiNode::new(Role::Hud, "Turn").val(self.turn_banner(phase, mine)),
         );
-        let secs = f.ticks_left.map(|t| t.div_ceil(sim::TICKS_PER_SECOND));
+        let unlimited_turn = self
+            .room
+            .as_ref()
+            .is_some_and(|r| r.lobby.config.phase_ticks.action.is_none());
+        let match_over = !h.active || h.post.is_some();
+        let timer_val = if match_over {
+            if unlimited_turn {
+                "∞".to_owned()
+            } else {
+                "—".to_owned()
+            }
+        } else if unlimited_turn
+            && matches!(
+                phase,
+                Some(TurnPhase::Action | TurnPhase::TurnIntro | TurnPhase::TurnResolve)
+            )
+        {
+            "∞".to_owned()
+        } else {
+            f.ticks_left
+                .map(|t| t.div_ceil(sim::TICKS_PER_SECOND))
+                .map_or("∞".to_owned(), |s| s.to_string())
+        };
         v.put(
             ids::HUD_TIMER_TURN,
-            UiNode::new(Role::Hud, "Timer").val(secs.map_or("∞".to_owned(), |s| s.to_string())),
+            UiNode::new(Role::Hud, "Timer").val(timer_val),
         );
         let wind = i32::from(f.wind_pct);
         v.put(
@@ -662,6 +767,7 @@ impl UiModel {
             v.fam(ids::BTN_HUD_SPELL, usize::from(w), spell_node);
         }
         let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
+        let swift_used = f.swift_used && !h.sandbox;
         let swift_hint = self.keybinds.hint(KeyAction::Swift);
         let mut swift_node = UiNode::new(
             Role::Button,
@@ -670,15 +776,15 @@ impl UiModel {
                 self.swift_name().unwrap_or_else(|| "Swift".into())
             ),
         )
-        .on(act && !f.swift_used && swift_cd == 0)
-        .val(if f.swift_used {
+        .on(act && !swift_used && swift_cd == 0)
+        .val(if swift_used {
             "USED".to_owned()
         } else if swift_cd > 0 {
             format!("CD: {swift_cd}")
         } else {
             "ready".to_owned()
         });
-        swift_node.tooltip = Some(self.swift_tooltip(swift_cd, f.swift_used));
+        swift_node.tooltip = Some(self.swift_tooltip(swift_cd, swift_used));
         v.put(ids::BTN_HUD_UTILITY, swift_node);
         v.put(
             ids::HUD_BAR_HOVER,
@@ -854,7 +960,7 @@ impl UiModel {
             );
             v.put(
                 ids::BTN_SANDBOX_RESET,
-                UiNode::new(Role::Button, "Reset Arena"),
+                UiNode::new(Role::Button, "Reset Terrain"),
             );
             v.put(
                 ids::BTN_SANDBOX_CRAFT,
@@ -980,13 +1086,36 @@ impl UiModel {
                 if let Some(hl) = post.and_then(|p| p.highlight.clone()) {
                     v.put(ids::BADGE_POST_HIGHLIGHT, UiNode::new(Role::Badge, hl));
                 }
+                let forfeited_continuing = post.is_some_and(|p| p.outcome.is_none());
+                let room_kind = self.room.as_ref().map(|r| r.kind);
+                let rematch_enabled = !forfeited_continuing
+                    && matches!(
+                        room_kind,
+                        Some(
+                            super::lobby::RoomKind::Local
+                                | super::lobby::RoomKind::Relay
+                                | super::lobby::RoomKind::P2pHost
+                        )
+                    );
+                let rematch_label = if room_kind == Some(super::lobby::RoomKind::Relay) {
+                    "New Room"
+                } else {
+                    "Rematch"
+                };
                 v.put(
                     ids::BTN_POST_REMATCH,
-                    UiNode::new(Role::Button, "Rematch").on(self.room.is_some()),
+                    UiNode::new(Role::Button, rematch_label).on(rematch_enabled),
                 );
                 v.put(
                     ids::BTN_POST_MAIN_MENU,
-                    UiNode::new(Role::Button, "Main Menu"),
+                    UiNode::new(
+                        Role::Button,
+                        if forfeited_continuing {
+                            "Return to Title"
+                        } else {
+                            "Main Menu"
+                        },
+                    ),
                 );
             }
             _ => {}
@@ -1312,5 +1441,242 @@ mod tests {
         assert!(!s.nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
         m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+    }
+
+    #[test]
+    fn post_match_rematch_handles_local_relay_forfeit_and_p2p_guest() {
+        use crate::{PostMatchFacts, RoomTransport, UiEffect};
+        use proto::LobbyOp;
+        use sim::Outcome;
+
+        let post = |outcome: Option<Outcome>, highlight: Option<&str>| PostMatchFacts {
+            outcome,
+            rows: Vec::new(),
+            highlight: highlight.map(str::to_owned),
+        };
+
+        // 1. Local Quick Duel completed: Rematch emits SetReady(true) + Start immediately (MF-P1-3).
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat.clone(), 1);
+        m.update(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        m.update(UiAction::MatchOver(Box::new(post(
+            Some(Outcome::Win(TeamId(0))),
+            Some("Heaviest Hand"),
+        ))));
+        let snap = m.view();
+        assert!(snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
+        assert_eq!(snap.nodes[&ids::BTN_POST_REMATCH.id()].label, "Rematch");
+        let eff = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        assert_eq!(
+            eff,
+            vec![
+                UiEffect::Lobby(LobbyOp::SetReady(true)),
+                UiEffect::Lobby(LobbyOp::Start),
+            ]
+        );
+
+        // 2. Relay completed: button labeled "New Room" and opens a fresh Relay room (QM-3).
+        let mut m = UiModel::new(cat.clone(), 1);
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        m.update(UiAction::MatchOver(Box::new(post(
+            Some(Outcome::Win(TeamId(0))),
+            Some("Heaviest Hand"),
+        ))));
+        let snap = m.view();
+        assert!(snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
+        assert_eq!(snap.nodes[&ids::BTN_POST_REMATCH.id()].label, "New Room");
+        let eff = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        assert_eq!(
+            eff,
+            vec![
+                UiEffect::LeaveRoom,
+                UiEffect::CreateRoom {
+                    name: "Morgana".into(),
+                    mode: sim::MatchMode::Duel,
+                    transport: RoomTransport::Relay,
+                },
+            ]
+        );
+
+        // 3. Continuing-match Forfeit (outcome == None): Rematch is disabled and Main Menu reads
+        //    "Return to Title" (QM-8).
+        let mut m = UiModel::new(cat.clone(), 1);
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        m.update(UiAction::MatchOver(Box::new(post(
+            None,
+            Some("Forfeited — match continues without you"),
+        ))));
+        let snap = m.view();
+        assert!(!snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
+        assert_eq!(
+            snap.nodes[&ids::BTN_POST_MAIN_MENU.id()].label,
+            "Return to Title"
+        );
+        // Clicking the disabled Rematch button does nothing (stays on modal.post_match).
+        let eff = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        assert!(eff.is_empty());
+        assert_eq!(m.view().open_modals, vec![ids::MODAL_POST_MATCH.id()]);
+
+        // 4. P2P Guest completed: Rematch is disabled so guest never lands in a zombie lobby.
+        let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::BTN_TITLE_JOIN_ROOM.id()));
+        m.update(UiAction::Click(ids::BTN_JOIN_P2P_JOIN.id()));
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(1)),
+        });
+        m.update(UiAction::MatchOver(Box::new(post(
+            Some(Outcome::Win(TeamId(0))),
+            Some("Heaviest Hand"),
+        ))));
+        assert!(!m.view().nodes[&ids::BTN_POST_REMATCH.id()].enabled);
+    }
+
+    #[test]
+    fn trial_lab_defaults_no_cooldowns_on_and_tracks_active_spellbook() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+
+        // Edit Spellcraft: swap Spell 1 (slot 0) with ★ Ult 1 (slot 5), save, and start Trial Lab.
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        let before_slot0 = m.hud_book().spells[0].clone();
+        let before_ult0 = m.hud_book().ultimates[0].clone();
+        m.update(UiAction::Click(ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(5).unwrap()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+
+        let effects = m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
+        let start = effects.iter().find_map(|e| match e {
+            crate::UiEffect::StartLocal { start, .. } => Some(start),
+            _ => None,
+        });
+        let start = start.expect("StartLocal effect");
+        assert_eq!(start.config.mode, sim::MatchMode::Sandbox);
+        assert_eq!(start.seats[0].spellbook.spells[0], before_ult0);
+        assert_eq!(start.seats[0].spellbook.ultimates[0], before_slot0);
+        assert!(
+            effects.iter().any(|e| matches!(
+                e,
+                crate::UiEffect::Sandbox(crate::SandboxOp::NoCooldowns(true))
+            )),
+            "Trial Lab must emit SandboxOp::NoCooldowns(true) on start: {effects:?}"
+        );
+
+        let snap = m.view();
+        assert!(
+            snap.nodes[&ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id()].selected,
+            "No Cooldowns must default ON in Trial Lab"
+        );
+        // Toggle OFF -> emits NoCooldowns(false), then toggle back ON.
+        let off = m.update(UiAction::Click(ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id()));
+        assert_eq!(
+            off,
+            vec![crate::UiEffect::Sandbox(crate::SandboxOp::NoCooldowns(
+                false
+            ))]
+        );
+        assert!(!m.view().nodes[&ids::TOGGLE_SANDBOX_NO_COOLDOWNS.id()].selected);
+
+        // Open Spellcraft from Trial Lab, swap back, and Save & Back refreshes Trial Lab book.
+        m.update(UiAction::Click(ids::BTN_SANDBOX_CRAFT.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_TOGGLE_LEGENDARY.id()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(5).unwrap()));
+        let back_effects = m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        assert_eq!(m.view().active_screen, ids::SCREEN_MATCH_HUD.id());
+        let refreshed = back_effects.iter().find_map(|e| match e {
+            crate::UiEffect::StartLocal { start, .. } => Some(start),
+            _ => None,
+        });
+        let refreshed = refreshed.expect("returning from Spellcraft must refresh Trial Lab");
+        assert_eq!(refreshed.seats[0].spellbook.spells[0], before_slot0);
+        assert!(
+            back_effects.iter().any(|e| matches!(
+                e,
+                crate::UiEffect::Sandbox(crate::SandboxOp::NoCooldowns(false))
+            )),
+            "refresh must preserve current no_cooldowns toggle"
+        );
+    }
+
+    #[test]
+    fn unlimited_and_match_over_timer_and_backdrop_hp_flush() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        let mut lobby = two_player_lobby();
+        lobby.config.phase_ticks.action = None; // Unlimited
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+
+        // During TurnResolve on an Unlimited match, sim reports 60 ticks (1s) left in resolve,
+        // but HUD timer must render ∞ (never 1s).
+        let _ = m.update(UiAction::HudFacts(Box::new(HudFacts {
+            phase: Some(TurnPhase::TurnResolve),
+            round: 2,
+            ticks_left: Some(60),
+            active_seat: Some(SeatId(0)),
+            active_artificer: Some(ArtificerId(0)),
+            artificers: vec![
+                HudArtificer {
+                    id: ArtificerId(0),
+                    team: TeamId(0),
+                    hp: 120,
+                    hover: 100,
+                    stain: None,
+                    danger: false,
+                    name: "Morgana".into(),
+                    seat: Some(SeatId(0)),
+                    is_local: true,
+                    is_active: true,
+                },
+                HudArtificer {
+                    id: ArtificerId(1),
+                    team: TeamId(1),
+                    hp: 0,
+                    hover: 0,
+                    stain: None,
+                    danger: false,
+                    name: "Hecate".into(),
+                    seat: Some(SeatId(1)),
+                    is_local: false,
+                    is_active: false,
+                },
+            ],
+            ..HudFacts::default()
+        })));
+        let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(TeamId(0))),
+            rows: Vec::new(),
+            highlight: Some("Heaviest Hand: Morgana · 120 damage".into()),
+        })));
+
+        let backdrop = m.view_screen();
+        assert_eq!(
+            backdrop.nodes[&ids::HUD_ARTIFICER_HP.at(1).unwrap()]
+                .value
+                .as_deref(),
+            Some("0"),
+            "backdrop behind modal.post_match must flush 0 HP on KO"
+        );
+        assert_eq!(
+            backdrop.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
+            Some("∞"),
+            "Unlimited match behind modal.post_match must render ∞"
+        );
+        assert_eq!(m.hud_facts().ticks_left, None);
     }
 }

@@ -106,6 +106,7 @@ pub const ERR_CRAFT_NO_ZERO_CD: FixedId = FixedId("err.craft.no_zero_cd");
 pub const ERR_CRAFT_ULTIMATE_ONLY: FixedId = FixedId("err.craft.ultimate_only");
 pub const BTN_CRAFT_TOGGLE_LEGENDARY: FixedId = FixedId("btn.craft.toggle_legendary");
 pub const BTN_CRAFT_STRIP_APEX: FixedId = FixedId("btn.craft.strip_apex");
+pub const BTN_CRAFT_PAINT_ITEM: FixedId = FixedId("btn.craft.paint_item");
 pub const CANVAS_CRAFT_TESTBOX: FixedId = FixedId("canvas.craft.testbox");
 pub const BTN_CRAFT_TESTBOX_RESET: FixedId = FixedId("btn.craft.testbox_reset");
 pub const BTN_CRAFT_EXPORT: FixedId = FixedId("btn.craft.export");
@@ -230,6 +231,26 @@ pub const BTN_HUD_TOUCH_CANCEL_CAST: FixedId = FixedId("btn.hud.touch.cancel_cas
 pub const PANEL_MOBILE_EDITOR_GATE: FixedId = FixedId("panel.mobile.editor_gate");
 pub const BTN_SETTINGS_TOUCH_CONTROLS: FixedId = FixedId("btn.settings.touch_controls");
 
+// --- Items-2: 16×16 Anvil Item Painter modal (`items-spec.md` §5, Desktop pixel editor).
+pub const MODAL_ANVIL: FixedId = FixedId("modal.anvil");
+pub const CANVAS_ANVIL_GRID: FixedId = FixedId("canvas.anvil.grid");
+pub const TOOL_ANVIL_PENCIL: FixedId = FixedId("tool.anvil.pencil");
+pub const TOOL_ANVIL_ERASER: FixedId = FixedId("tool.anvil.eraser");
+pub const TOOL_ANVIL_FILL: FixedId = FixedId("tool.anvil.fill");
+pub const TOGGLE_ANVIL_MIRROR_X: FixedId = FixedId("toggle.anvil.mirror_x");
+pub const BTN_ANVIL_UNDO: FixedId = FixedId("btn.anvil.undo");
+pub const BTN_ANVIL_REDO: FixedId = FixedId("btn.anvil.redo");
+pub const BTN_ANVIL_CLEAR: FixedId = FixedId("btn.anvil.clear");
+pub const SELECT_ANVIL_TEMPLATE: FixedId = FixedId("select.anvil.template");
+pub const INPUT_ANVIL_HEX: FixedId = FixedId("input.anvil.hex");
+pub const BADGE_ANVIL_VALIDATOR: FixedId = FixedId("badge.anvil.validator");
+pub const ERR_ANVIL_TOO_TRANSPARENT: FixedId = FixedId("err.anvil.too_transparent");
+pub const BTN_ANVIL_EXPORT: FixedId = FixedId("btn.anvil.export");
+pub const BTN_ANVIL_IMPORT: FixedId = FixedId("btn.anvil.import");
+pub const ERR_ANVIL_IMPORT_FAILED: FixedId = FixedId("err.anvil.import_failed");
+pub const BTN_ANVIL_SAVE: FixedId = FixedId("btn.anvil.save");
+pub const BTN_ANVIL_CANCEL: FixedId = FixedId("btn.anvil.cancel");
+
 /// Team colour of seat `<idx>`.
 pub const BTN_LOBBY_TEAM: FamilyId = FamilyId {
     prefix: "btn.lobby.team",
@@ -254,7 +275,7 @@ pub const BTN_LOBBY_KICK: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 6),
 };
-/// Preset spellbooks (Ignis, Volta, Vial, Terra, Jinx, Glacier).
+/// Preset spellbooks (Ignis, Volta, Vial, Geoclast, Jinx, Glacier).
 /// The claim token of an unclaimed LLM Harness Slot, shown to the admin (I2, PROTO 2).
 pub const READOUT_LOBBY_LLM_TOKEN: FamilyId = FamilyId {
     prefix: "readout.lobby.llm_token",
@@ -396,6 +417,30 @@ pub const BTN_CONTROLS_BIND_1: FamilyId = FamilyId {
     suffix: "1",
     family: Family::Named(crate::keys::REBINDABLE_ACTION_IDS),
 };
+/// Curated 24-color Runic Artifice palette in the 16×16 Anvil painter (`1..=24`).
+pub const PALETTE_ANVIL_COLOR: FamilyId = FamilyId {
+    prefix: "palette.anvil.color",
+    suffix: "",
+    family: Family::Indexed(0, 24),
+};
+/// Seven custom RGB palette slots in the 16×16 Anvil painter (`25..=31`).
+pub const PALETTE_ANVIL_CUSTOM: FamilyId = FamilyId {
+    prefix: "palette.anvil.custom",
+    suffix: "",
+    family: Family::Indexed(0, 7),
+};
+/// Starter 16×16 item icon presets in the Anvil painter.
+pub const LIST_ANVIL_PRESET: FamilyId = FamilyId {
+    prefix: "list.anvil.preset",
+    suffix: "",
+    family: Family::Named(&[
+        "rune_flame",
+        "storm_core",
+        "acid_flask",
+        "meteor_rock",
+        "obsidian_pillar",
+    ]),
+};
 
 /// Every fixed id, for coverage (UI-2) and lookup.
 pub const FIXED: &[FixedId] = &[
@@ -501,6 +546,7 @@ pub const FIXED: &[FixedId] = &[
     ERR_CRAFT_ULTIMATE_ONLY,
     BTN_CRAFT_TOGGLE_LEGENDARY,
     BTN_CRAFT_STRIP_APEX,
+    BTN_CRAFT_PAINT_ITEM,
     CANVAS_CRAFT_TESTBOX,
     BTN_CRAFT_TESTBOX_RESET,
     BTN_CRAFT_EXPORT,
@@ -619,6 +665,24 @@ pub const FIXED: &[FixedId] = &[
     BTN_HUD_TOUCH_CANCEL_CAST,
     PANEL_MOBILE_EDITOR_GATE,
     BTN_SETTINGS_TOUCH_CONTROLS,
+    MODAL_ANVIL,
+    CANVAS_ANVIL_GRID,
+    TOOL_ANVIL_PENCIL,
+    TOOL_ANVIL_ERASER,
+    TOOL_ANVIL_FILL,
+    TOGGLE_ANVIL_MIRROR_X,
+    BTN_ANVIL_UNDO,
+    BTN_ANVIL_REDO,
+    BTN_ANVIL_CLEAR,
+    SELECT_ANVIL_TEMPLATE,
+    INPUT_ANVIL_HEX,
+    BADGE_ANVIL_VALIDATOR,
+    ERR_ANVIL_TOO_TRANSPARENT,
+    BTN_ANVIL_EXPORT,
+    BTN_ANVIL_IMPORT,
+    ERR_ANVIL_IMPORT_FAILED,
+    BTN_ANVIL_SAVE,
+    BTN_ANVIL_CANCEL,
 ];
 
 /// Every id family, for coverage (UI-2) and lookup.
@@ -648,13 +712,17 @@ pub const FAMILIES: &[FamilyId] = &[
     HUD_ARTIFICER_DANGER,
     BTN_CONTROLS_BIND_0,
     BTN_CONTROLS_BIND_1,
+    PALETTE_ANVIL_COLOR,
+    PALETTE_ANVIL_CUSTOM,
+    LIST_ANVIL_PRESET,
 ];
 
 /// Layout scope of a registered QA id (mobile spec §7.1):
 /// - `CompactTouch`: touch HUD holds/buttons, the Play-First editor gate panel, and touch controls toggle.
 /// - `Desktop`: interior controls of World Canvas and Pixel Wardrobe (both screens and their
-///   exit/back buttons remain `Both` because the editor gate uses them), and keyboard/mouse
-///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable).
+///   exit/back buttons remain `Both` because the editor gate uses them), keyboard/mouse
+///   rebinding rows (`btn.controls.*`, `err.controls.conflict`; touch controls are not rebindable),
+///   and the 16×16 Anvil pixel painter (`btn.craft.paint_item`, `modal.anvil`, `*.anvil.*`).
 /// - `Both`: everything else, including Spellcraft and `tab.settings.controls`.
 pub fn scope(id: &str) -> crate::Scope {
     if matches!(
@@ -673,6 +741,9 @@ pub fn scope(id: &str) -> crate::Scope {
         || (id.contains(".wardrobe.") && id != "btn.wardrobe.save_back")
         || id.starts_with("btn.controls.")
         || id == "err.controls.conflict"
+        || id == "btn.craft.paint_item"
+        || id == "modal.anvil"
+        || id.contains(".anvil.")
     {
         return crate::Scope::Desktop;
     }

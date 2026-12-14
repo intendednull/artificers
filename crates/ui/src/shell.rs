@@ -41,6 +41,9 @@ pub trait RoomService {
     fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction>;
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction>;
     fn lobby(&mut self, op: &LobbyOp) -> Vec<UiAction>;
+    /// Supplies the canonical `LevelBlob` bytes for a custom level identified by `doc_hash`
+    /// before `lobby(&LobbyOp::SetLevel(doc_hash))` runs.
+    fn register_level(&mut self, _doc_hash: sim::BlobHash, _blob: Vec<u8>) {}
     fn leave(&mut self);
     fn p2p(&mut self, op: &P2pOp) -> Vec<UiAction>;
     /// Time passing (peer acks, scripted handshakes).
@@ -64,6 +67,14 @@ pub trait Storage {
 pub trait SimService {
     fn start_match(&mut self, lobby: &LobbyState, local: Option<SeatId>);
     fn start_sandbox(&mut self);
+    /// Starts a local sandbox with the full resolved [`sim::MatchStart`] (active spellbook, arena).
+    fn start_sandbox_local(&mut self, _start: &sim::MatchStart, _blobs: &[Vec<u8>]) {
+        self.start_sandbox();
+    }
+    /// Applies a Trial Lab sandbox control (no cooldowns, paint material, spawn dummy, reset).
+    fn sandbox_op(&mut self, _op: crate::SandboxOp) {}
+    /// Paints live cells onto the Trial Lab arena canvas.
+    fn paint_world(&mut self, _cells: &[crate::PaintedCell]) {}
     fn act(&mut self, act: Act);
     fn concede(&mut self) -> Vec<UiAction>;
     fn testbox(&mut self, op: &TestboxOp) -> Vec<UiAction>;
@@ -448,7 +459,8 @@ pub struct ScriptedSim {
     physics_ticks: Option<u32>,
     testbox_shots: u32,
     damage: Vec<u32>,
-    /// Per-seat spell cooldowns; `facts.spell_cooldowns` shows the active seat's.
+    /// Per-seat spell cooldowns; `facts.spell_cooldowns` shows the local seat's (or active seat's
+    /// for spectators).
     cooldowns: Vec<[u8; sim::SLOTS]>,
 }
 
@@ -464,6 +476,13 @@ fn phase_len(p: TurnPhase) -> Option<u32> {
 }
 
 impl ScriptedSim {
+    fn sync_dock_cooldowns(&mut self) {
+        let dock_seat = usize::from(self.local.or(self.facts.active_seat).map_or(0, |s| s.0));
+        if let Some(cds) = self.cooldowns.get(dock_seat) {
+            self.facts.spell_cooldowns = *cds;
+        }
+    }
+
     fn enter(&mut self, p: TurnPhase) {
         self.facts.phase = Some(p);
         self.in_phase = 0;
@@ -478,9 +497,11 @@ impl ScriptedSim {
                 for c in cds.iter_mut() {
                     *c = c.saturating_sub(1);
                 }
-                self.facts.spell_cooldowns = *cds;
             }
-            self.facts.swift_cooldown = self.facts.swift_cooldown.saturating_sub(1);
+            self.sync_dock_cooldowns();
+            if self.local.is_none() || self.facts.active_seat == self.local {
+                self.facts.swift_cooldown = self.facts.swift_cooldown.saturating_sub(1);
+            }
             self.facts.swift_used = false;
         }
     }
@@ -528,12 +549,12 @@ impl ScriptedSim {
             }
         }
         // Scripted: 2 turns, ticking down at the caster's own intro (so `CD: 1` next turn).
-        if let Some(cds) = self.cooldowns.get_mut(usize::from(seat)) {
-            if let Some(c) = cds.get_mut(usize::from(wand)) {
-                *c = 2;
-            }
-            self.facts.spell_cooldowns = *cds;
+        if let Some(cds) = self.cooldowns.get_mut(usize::from(seat))
+            && let Some(c) = cds.get_mut(usize::from(wand))
+        {
+            *c = 2;
         }
+        self.sync_dock_cooldowns();
         self.enter(TurnPhase::Retreat);
     }
 }
@@ -857,7 +878,15 @@ impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
                 transport,
             } => q.extend(self.rooms.create(&name, mode, transport)),
             UiEffect::JoinRoom { code, name } => q.extend(self.rooms.join(&code, &name)),
-            UiEffect::Lobby(op) => q.extend(self.rooms.lobby(&op)),
+            UiEffect::Lobby(op) => {
+                if let LobbyOp::SetLevel(doc_hash) = &op
+                    && let Some(doc) = self.model.level_doc_by_hash(*doc_hash)
+                    && let Some(blob) = doc.to_level_blob()
+                {
+                    self.rooms.register_level(*doc_hash, blob);
+                }
+                q.extend(self.rooms.lobby(&op));
+            }
             UiEffect::LeaveRoom => {
                 self.rooms.leave();
                 self.sim.stop();
@@ -874,11 +903,19 @@ impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
                 self.sim.act(act);
                 q.extend(self.sim.tick(0));
             }
-            UiEffect::StartLocal { .. } => {
-                self.sim.start_sandbox();
+            UiEffect::StartLocal { start, blobs } => {
+                self.sim.start_sandbox_local(&start, &blobs);
                 q.extend(self.sim.tick(0));
             }
-            UiEffect::Sandbox(_) | UiEffect::Painted { .. } => {}
+            UiEffect::Sandbox(op) => {
+                self.sim.sandbox_op(op);
+                q.extend(self.sim.tick(0));
+            }
+            UiEffect::Painted { canvas, cells } => {
+                if canvas == ids::CANVAS_HUD_WORLD.id() {
+                    self.sim.paint_world(&cells);
+                }
+            }
             UiEffect::Testbox(op) => q.extend(self.sim.testbox(&op)),
             UiEffect::LevelPhysics { running } => self.sim.level_physics(running),
             UiEffect::Storage(op) => match op {

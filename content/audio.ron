@@ -51,6 +51,12 @@ Audio(
       (name: "retreat_tick", max_voices: 2, priority: 90, len: 3),
       (name: "retreat_pulse", bus: Ambience),                         // loop held for Retreat
       (name: "impact", max_voices: 2, len: 16, min_gap: 5, micro: true),      // 83 ms cooldown
+      // TF-2 Terrain-Flux stamps (respecting P0A global 12-voice cap & 5-bus mixer)
+      (name: "stamp_fill", max_voices: 2, priority: 55, len: 26, min_gap: 6, micro: true),
+      (name: "stamp_erase", max_voices: 2, priority: 62, len: 34, min_gap: 6),
+      (name: "stamp_shatter", max_voices: 2, priority: 68, len: 64, min_gap: 6,
+          duck: (db: -6.0, frames: 36)),
+      (name: "stamp_transmute", max_voices: 2, priority: 58, len: 38, min_gap: 6),
       // §2.3 movement: footstep filter retuned per material by the backend (variant = MatId)
       (name: "footstep", max_voices: 2, priority: 40, len: 3, min_gap: 6, micro: true),
       (name: "hover", max_voices: 1, priority: 30),                   // loop
@@ -84,6 +90,10 @@ Audio(
       (on: RingOut, patch: "ko_bell"),
       (on: MultiKill, patch: "sting_masterpiece"),  // UA §2.4 multi-kill sting
       (on: SuddenDeath, patch: "sudden_death"),
+      (on: Stamp(Fill), patch: "stamp_fill"),
+      (on: Stamp(Erase), patch: "stamp_erase"),
+      (on: Stamp(Shatter), patch: "stamp_shatter"),
+      (on: Stamp(Transmute), patch: "stamp_transmute"),
       (on: InputRejected, patch: "ui_error"),
     ],
     classes: [
@@ -137,7 +147,7 @@ Audio(
       (
         name: "sustained_rumble",
         patch: "sustained_rumble",
-        sources: ["gunpowder", "gas_flash", "slime_flux", "impact"],
+        sources: ["gunpowder", "gas_flash", "slime_flux", "impact", "stamp_erase", "stamp_shatter"],
         events: [],
         classes: ["gunpowder", "gas_flash", "slime_flux"],
         window_frames: 30,
@@ -152,7 +162,7 @@ Audio(
       (
         name: "sustained_flow",
         patch: "sustained_flow",
-        sources: ["flask", "bounce", "crystal", "hexooze", "warp"],
+        sources: ["flask", "bounce", "crystal", "hexooze", "warp", "stamp_fill", "stamp_transmute"],
         events: [],
         classes: ["flask", "bounce", "crystal", "hexooze", "warp"],
         window_frames: 30,
@@ -306,6 +316,35 @@ Audio(
             , env: (attack_ms: 1, decay_ms: 130), drive_pct: 68, gain_db: -3.5),
       Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [380.0, 100.0], ms: 200)))
             , env: (attack_ms: 1, decay_ms: 200), gain_db: -4.0),
+    ]),
+    Patch(name: "stamp_fill", reverb_pct: 36, layers: [   // TF-2 terrain forge: stone-thud + resonant rune chime
+      Layer(source: Osc(wave: Sine, hz: (points: [128.0, 44.0], ms: 220)), env: (attack_ms: 2, decay_ms: 220), gain_db: -2.0),
+      Layer(source: Noise(Brown), filter: Some((kind: Bandpass, hz: (points: [420.0, 190.0], ms: 260), q: 1.6))
+            , env: (attack_ms: 4, decay_ms: 260), gain_db: -5.5),
+      Layer(source: Partials([440.0, 659.3, 880.0]), env: (attack_ms: 3, decay_ms: 240), gain_db: -11.0),
+    ]),
+    Patch(name: "stamp_erase", reverb_pct: 42, layers: [  // TF-2 excavate/beam bore: searing rock-carve roar
+      Layer(source: Osc(wave: Saw, hz: (points: [160.0, 52.0], ms: 340)), filter: Some((kind: Lowpass, hz: (points: [1600.0, 220.0], ms: 340)))
+            , env: (attack_ms: 2, decay_ms: 340), drive_pct: 72, gain_db: -2.0),
+      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [2800.0, 540.0], ms: 320), q: 1.4))
+            , env: (attack_ms: 2, decay_ms: 320), drive_pct: 65, gain_db: -3.5),
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [300.0, 70.0], ms: 440)))
+            , env: (attack_ms: 4, decay_ms: 440), gain_db: -2.5),
+    ]),
+    Patch(name: "stamp_shatter", reverb_pct: 62, layers: [ // TF-2 loudest seismic fracture + landslide rumble
+      Layer(source: Osc(wave: Sine, hz: (points: [78.0, 19.0], ms: 620)), env: (attack_ms: 1, decay_ms: 620), gain_db: 3.5),
+      Layer(source: Noise(White), filter: Some((kind: Lowpass, hz: (points: [4800.0, 280.0], ms: 420)))
+            , env: (attack_ms: 1, decay_ms: 420), drive_pct: 88, gain_db: 0.0),
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [260.0, 54.0], ms: 960)))
+            , env: (attack_ms: 6, decay_ms: 960), delay_ms: 30, gain_db: -0.5),
+      Layer(source: Clicks(rate: (32.0, 64.0)), filter: Some((kind: Bandpass, hz: (points: [2200.0, 900.0], ms: 840), q: 1.2))
+            , env: (decay_ms: 840), delay_ms: 90, gain_db: -7.5),
+    ]),
+    Patch(name: "stamp_transmute", reverb_pct: 52, layers: [ // TF-2 petrify/transmute metallic harmonic shimmer
+      Layer(source: Fm(hz: (points: [520.0, 260.0], ms: 380), ratio: 2.5, index: 2.2), env: (attack_ms: 4, decay_ms: 380), gain_db: -6.5),
+      Layer(source: Osc(wave: Triangle, hz: (points: [180.0, 96.0], ms: 320)), env: (attack_ms: 3, decay_ms: 320), gain_db: -5.0),
+      Layer(source: Noise(Pink), filter: Some((kind: Bandpass, hz: (points: [1800.0, 620.0], ms: 340), q: 2.4))
+            , env: (attack_ms: 6, decay_ms: 340), gain_db: -9.0),
     ]),
     Patch(name: "cast", reverb_pct: 30, layers: [   // Juice-1 stopgap punch: loud arcane snap + launch thump
       Layer(source: Osc(wave: Sine, hz: (points: [270.0, 76.0], ms: 140)), env: (attack_ms: 1, decay_ms: 140), gain_db: -3.5),

@@ -137,6 +137,7 @@ pub fn pointer_and_keys(
     mut pointer: ResMut<Pointer>,
     mut tooltip: ResMut<super::tooltip::TooltipState>,
     mut gate: ResMut<crate::input::InputGate>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
     mut press: Local<Press>,
     mut mouse_hold: Local<Option<QaId>>,
     mut touch_presses: Local<BTreeMap<u64, Press>>,
@@ -399,7 +400,19 @@ pub fn pointer_and_keys(
                     }
                     Some(TouchRole::UiWidget) if !long_press_consumed => {
                         if let Some(mut p) = tp {
-                            let release = hits.at(pos).map(|(_, h)| h.clone());
+                            let mut release = hits.at(pos).map(|(_, h)| h.clone());
+                            // Mobile touch-release slop (10 px) for buttons/toggles/tabs so slight
+                            // thumb drift near an edge (e.g. bottom-right `Pass`) never drops a tap.
+                            if let Some(Hit::Node(ref id)) = p.hit
+                                && release != p.hit
+                                && matches!(
+                                    role_of(id),
+                                    Some(Role::Button | Role::Toggle | Role::Tab)
+                                )
+                                && p.rect.inflate(10.0).contains(pos)
+                            {
+                                release = Some(Hit::Node(id.clone()));
+                            }
                             let moved = pos.distance(p.start) > 8.0;
                             if matches!(
                                 (&p.hit, &release),
@@ -502,6 +515,7 @@ pub fn pointer_and_keys(
                 } else if in_match && !modal {
                     for (btn, idx) in [
                         (MouseButton::Middle, 1u8),
+                        (MouseButton::Right, 2u8),
                         (MouseButton::Back, 3u8),
                         (MouseButton::Forward, 4u8),
                     ] {
@@ -724,24 +738,46 @@ pub fn pointer_and_keys(
             let Some(name) = code_name(ev.key_code) else {
                 continue;
             };
+            if name == "Escape"
+                && let Some(p) = paint.as_deref_mut()
+                && p.drawing
+            {
+                p.cancel();
+                p.cancelled_mouse = true;
+                continue;
+            }
             if name == "Escape" && c.open_select.take().is_some() {
                 c.synced = false;
                 continue;
             }
-            let name = if ctrl {
+            let combo = if ctrl {
                 format!("Ctrl+{name}")
             } else if shift {
                 format!("Shift+{name}")
             } else {
-                name
+                name.clone()
             };
-            c.act(UiAction::Key(name));
+            // In a match, if a Shift-modified key (e.g. Shift+Digit1) has no dedicated binding,
+            // fall back to the bare key so spell selection and Swift still work while holding Shift.
+            if in_match
+                && !modal
+                && shift
+                && !ctrl
+                && c.shell.model.key_target(&combo).is_none()
+                && c.shell.model.key_target(&name).is_some()
+            {
+                c.act(UiAction::Key(name));
+            } else {
+                c.act(UiAction::Key(combo));
+            }
         }
 
         let world = matches!(&under, Some((_, Hit::Node(id))) if id.as_str() == "canvas.hud.world");
         // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
-        // Outside the match screen the world takes no input at all.
-        gate.pointer_captured = !in_match || modal || (under.is_some() && !world);
+        // Outside the match screen, or during touch / over any UI widget or blocker, the world
+        // takes no mouse aim or click input.
+        gate.pointer_captured =
+            !in_match || modal || pointer.touch_active() || (under.is_some() && !world);
         gate.keys_captured = !in_match
             || modal
             || c.focus.is_some()
@@ -772,7 +808,7 @@ fn release_action(
             .then_some(UiAction::Select { id: select, option })
         }
         Hit::Segment { slider, option } => Some(UiAction::Select { id: slider, option }),
-        Hit::Scrim => None,
+        Hit::Scrim | Hit::Blocker => None,
         Hit::Node(id) => {
             let role = role_of(&id)?;
             if role == Role::Hold {

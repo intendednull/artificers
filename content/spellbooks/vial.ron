@@ -1,17 +1,17 @@
-// Vial, the Mad Alchemist (`artificer-spec.md` §3, Neon's 5+2 starter book).
-// Standard total: 24/35 pts (ladder 0/0/1/1/3); Ultimates: 12 (4 CD), 14 (4 CD).
+// Vial, the Mad Alchemist (TF-Sim-v15 terrain-churn 5+2 starter book).
+// Standard total: 26/35 pts (ladder 0/0/1/1/3); Ultimates: 12 (4 CD), 14 (4 CD).
 Spellbook(
   name: "Vial",
   spells: [
-    Spell(name: "Floor-Eater",     slots: [Bound("flask", Acid)]),                                                                         // 2 pt / 0 CD
-    Spell(name: "Pilot Light",     slots: [Plain("bouncy"), Plain("spark_bolt")]),                                                         // 2 pt / 0 CD
-    Spell(name: "Miasma Canister", slots: [Plain("bouncy"), Plain("canister"), Plain("timed_fuse"), Bound("material_brush", ToxicGas)]),   // 5 pt / 1 CD
-    Spell(name: "Volatile Gel",    slots: [Bound("flask", Slime), Plain("on_impact"), Bound("flask", ArcaneFlux)]),                        // 6 pt / 1 CD
-    Spell(name: "Burrow Acid",     slots: [Plain("digging_aura"), Plain("lobbed_bomb"), Plain("on_impact"), Bound("flask", Acid)]),        // 9 pt / 3 CD
+    Spell(name: "Spore Dome",        slots: [Bound("bastion_dome", BouncyShroom)]),                                                        // 3 pt / 0 CD
+    Spell(name: "Acid Geyser",       slots: [Bound("acid_geyser", Acid)]),                                                                 // 3 pt / 0 CD
+    Spell(name: "Shroom Trampoline", slots: [Plain("knockback_surge"), Bound("boulder_drop", BouncyShroom)]),                              // 5 pt / 1 CD
+    Spell(name: "Volatile Gel",      slots: [Bound("flask", Slime), Plain("on_impact"), Bound("flask", ArcaneFlux)]),                      // 6 pt / 1 CD
+    Spell(name: "Mole Acid",         slots: [Plain("burrow_mole"), Plain("lobbed_bomb"), Plain("on_impact"), Bound("flask", Acid)]),       // 9 pt / 3 CD
   ],
   ultimates: [
-    Spell(name: "Acid Monsoon",  slots: [Plain("cluster_nova"), Bound("alchemical_deluge", Acid), Plain("on_impact"), Bound("material_brush", ToxicGas)]), // 12 pt / 4 CD
-    Spell(name: "Hex Cataclysm", slots: [Plain("cataclysm_charge"), Plain("meteor_orb"), Plain("on_impact"), Bound("alchemical_deluge", HexOoze)]),        // 14 pt / 4 CD
+    Spell(name: "Acid Monsoon",           slots: [Plain("cluster_nova"), Bound("alchemical_deluge", Acid), Plain("on_impact"), Bound("material_brush", ToxicGas)]),      // 12 pt / 4 CD
+    Spell(name: "Alchemical Singularity", slots: [Plain("cataclysm_charge"), Plain("singularity_collapse"), Plain("short_fuse"), Bound("alchemical_deluge", HexOoze)]), // 14 pt / 4 CD
   ],
   swift: "cleanse_splash",
 )
