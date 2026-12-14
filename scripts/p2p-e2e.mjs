@@ -203,6 +203,7 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   await guest.click('btn.p2p.cancel');
   await until(guest, 'title', 10, (s) => s.active_screen === 'screen.title' && s.open_modals.length === 0);
   await guest.click('btn.title.join_room');
+  await guest.type('input.join.player_name', 'Hecate');
   await guest.click('btn.join.p2p_join');
   await until(guest, 'clean modal.p2p_join', 10, (s) => s.open_modals.includes('modal.p2p_join') && val(s, 'input.p2p.invite_code') === '');
 
@@ -269,13 +270,22 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   log(`host: answer pasted via Paste button (${val(hs, 'input.p2p.answer_code').length} chars)`);
   await host.clickReal('btn.p2p.accept_answer');
   gs = await until(guest, 'guest in P2P lobby', 20, (s) => s.active_screen === 'screen.lobby_room' && s.open_modals.length === 0);
-  await host.click('btn.p2p.close');
-  hs = await until(host, 'host lobby with 2 seats', 20, (s) => s.open_modals.length === 0 && !!s.nodes['btn.lobby.team.1']);
+  // P2-1: modal.p2p_host must auto-close once the guest joins, without manually clicking Close.
+  hs = await until(host, 'host lobby auto-closed modal with 2 seats', 20, (s) => s.open_modals.length === 0 && !!s.nodes['btn.lobby.team.1']);
   log(`connected over WebRTC in ${Date.now() - tHandshake} ms`);
 
-  // Verify P2P badges and host visibility hint.
+  // Verify P2P badges, host visibility hint, P2-2 guest name preservation, and P2-6 omitted Copy Link.
   if (val(hs, 'badge.lobby.room_code') !== 'P2P HOST') throw new Error(`host: room code ${val(hs, 'badge.lobby.room_code')}`);
   if (val(gs, 'badge.lobby.room_code') !== 'P2P GUEST') throw new Error(`guest: room code ${val(gs, 'badge.lobby.room_code')}`);
+  if (hs.nodes['btn.lobby.team.1']?.label !== 'Hecate') {
+    throw new Error(`host: guest display name not preserved (${JSON.stringify(hs.nodes['btn.lobby.team.1'])})`);
+  }
+  if (gs.nodes['btn.lobby.team.1']?.label !== 'Hecate (You)') {
+    throw new Error(`guest: display name not preserved (${JSON.stringify(gs.nodes['btn.lobby.team.1'])})`);
+  }
+  if (gs.nodes['btn.lobby.copy_link']) {
+    throw new Error('guest: P2P Guest lobby must omit permanently disabled btn.lobby.copy_link');
+  }
   if (!/P2P Fallback/.test(val(hs, 'badge.lobby.transport') ?? '')) throw new Error(`host: badge ${val(hs, 'badge.lobby.transport')}`);
   if (!/Keep this tab visible/.test(val(hs, 'screen.lobby_room') ?? '')) throw new Error(`host: visibility hint ${val(hs, 'screen.lobby_room')}`);
   if (!/P2P Fallback/.test(val(gs, 'badge.lobby.transport') ?? '')) throw new Error(`guest: badge ${val(gs, 'badge.lobby.transport')}`);
@@ -312,6 +322,12 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
       const st = await play(p);
       const s = await p.snap();
       if (s.open_modals.includes('modal.post_match')) {
+        if (s.nodes['btn.post.rematch']?.enabled !== false) {
+          throw new Error(`${p.name}: btn.post.rematch must be disabled on P2P post-match (${JSON.stringify(s.nodes['btn.post.rematch'])})`);
+        }
+        if (!s.nodes['btn.post.main_menu']?.enabled) {
+          throw new Error(`${p.name}: btn.post.main_menu must stay enabled on P2P post-match`);
+        }
         over.add(p.name);
         firstOverAt ??= Date.now();
         log(`${p.name}: post-match (${val(s, 'readout.post.winner') ?? '?'})`);

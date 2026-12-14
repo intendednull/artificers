@@ -311,6 +311,10 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "the lobby only offers valid books; needs a room that hands back an invalid one (F1/B1)",
     ),
     (
+        "badge.hud.cast_warn",
+        "turn-start auto-selects the first ready spell (MF-P2-1); touch-only walks cannot select disabled CD slots",
+    ),
+    (
         "hud.artificer.0.stain",
         "scripted sim applies no stains (A2)",
     ),

@@ -122,6 +122,8 @@ pub struct Core {
     pub inspected_module: Option<QaId>,
     /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
     pub joystick_state: Option<crate::pointer::JoystickState>,
+    /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key across rebuilds.
+    pub scroll_offsets: BTreeMap<&'static str, f32>,
     /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
     pub active_tooltip: Option<String>,
 }
@@ -172,6 +174,7 @@ impl Core {
             cancel_cast_pending: false,
             inspected_module: None,
             joystick_state: None,
+            scroll_offsets: BTreeMap::new(),
             active_tooltip: None,
         }
     }
@@ -211,7 +214,14 @@ impl Core {
         {
             self.inspected_module = Some(id.clone());
         }
+        if matches!(
+            &action,
+            UiAction::Click(id) if id.as_str().starts_with("filter.craft.category.")
+        ) {
+            self.scroll_offsets.remove("forge.library");
+        }
         let screen = snap.active_screen.clone();
+        let modals = snap.open_modals.clone();
         if let Some(id) = activated {
             self.coverage.activated.insert(id);
         }
@@ -219,10 +229,16 @@ impl Core {
             self.cancel_cast_pending = true;
         }
         self.shell.act(action);
+        let next_snap = self.shell.snapshot();
+        if next_snap.active_screen != screen {
+            self.scroll_offsets.clear();
+        } else if next_snap.open_modals != modals {
+            self.scroll_offsets.remove("modal.body");
+        }
         self.flush_effects();
         if self.shell.model.last_rejection().is_some() {
             self.cue(CUE_ERROR);
-        } else if self.shell.snapshot().active_screen != screen {
+        } else if next_snap.active_screen != screen {
             self.cue(CUE_PAGE);
         } else if clicked {
             self.cue(CUE_CLICK);
@@ -424,6 +440,7 @@ impl Core {
         self.cancel_cast_pending = false;
         self.inspected_module = None;
         self.joystick_state = None;
+        self.scroll_offsets.clear();
         self.active_tooltip = None;
         self.effects_seen = self.shell.effects.len();
         self.observe();

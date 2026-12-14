@@ -473,8 +473,7 @@ async function runStep(step) {
         await touchTap(doneRect);
         const stillOpen = await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`);
         if (stillOpen) {
-          await evaluate(`document.getElementById('runebreak-kb-done').click()`);
-          await synced();
+          throw new Error('#runebreak-kb-done ignored touchTap in type step (MF-P1-2)');
         }
         return;
       }
@@ -973,6 +972,129 @@ if (!mobile && files.some((f) => basename(f) === 'suite_a_title_settings.json') 
   }
   results.push({ suite: 'keys1_real_rebind_match', pass: !keysFailure, failure: keysFailure });
 }
+if (!mobile && !relay && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
+  const t0 = Date.now();
+  let mm2Failure = null;
+  try {
+    await ui('cmd', { reset: { relay_down: false, real: false, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: true });
+    await synced();
+    await mouseClick(center((await node('btn.title.world_canvas')).bounds));
+    await mouseClick(center((await node('tool.canvas.spray')).bounds));
+    const brushOpts = await ui('options', 'slider.canvas.brush_size');
+    const b32 = brushOpts.find((o) => o.label === '32');
+    if (b32?.rect) await mouseClick(center(b32.rect));
+    // Paint multi-material high-entropy Spray strokes to produce a multi-kilobyte `bsl1.` map code (MM-2).
+    const mats = ['palette.canvas.mat.9', 'palette.canvas.mat.10', 'palette.canvas.mat.15', 'palette.canvas.mat.16'];
+    for (let row = 0; row < 4; row++) {
+      await mouseClick(center((await node(mats[row])).bounds));
+      const y = 36 + row * 64;
+      const pts = [];
+      for (let x = 24; x <= 488; x += 24) pts.push(await canvasPoint('canvas.canvas.level', x, y + ((x / 24) % 2) * 14));
+      await path(pts);
+    }
+    await mouseClick(center((await node('btn.canvas.export')).bounds));
+    const shareSnap = await ui('snapshot');
+    const fullCode = shareSnap.nodes['readout.share.code']?.value ?? '';
+    if (!fullCode.startsWith('bsl1.') || fullCode.length < 4000) {
+      throw new Error(`expected >= 4000-char bsl1. map code for MM-2 regression, got len=${fullCode.length}`);
+    }
+    for (const id of ['modal.share_code', 'readout.share.code', 'btn.share.copy', 'btn.share.close']) {
+      const b = shareSnap.nodes[id]?.bounds;
+      if (!b || b.y < 0 || b.y + b.h > H || b.x < 0 || b.x + b.w > W) {
+        throw new Error(`MM-2 overflow on desktop ${W}x${H}: ${id} bounds=${JSON.stringify(b)}`);
+      }
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `mm2-long-share-modal-desktop-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await mouseClick(center(shareSnap.nodes['btn.share.copy'].bounds));
+    const copied = (await ui('view')).clipboard;
+    if (copied !== fullCode) {
+      throw new Error(`MM-2 Copy truncated share code (copied ${copied?.length ?? 0} vs full ${fullCode.length})`);
+    }
+    await mouseClick(center((await node('btn.share.close')).bounds));
+    if ((await ui('snapshot')).open_modals.length !== 0) {
+      throw new Error('MM-2 btn.share.close did not close modal.share_code');
+    }
+  } catch (e) {
+    mm2Failure = e.message;
+  }
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (mm2Failure) {
+    failed++;
+    console.log(`FAIL MM-2 Long Map Share Code Modal (${secs}s): ${mm2Failure}`);
+  } else {
+    console.log(`pass MM-2 Long Map Share Code Modal (in-viewport bounds, full intact copy, close click, ${secs}s)`);
+  }
+  results.push({ suite: 'mm2_long_share_modal', pass: !mm2Failure, failure: mm2Failure });
+}
+if (!mobile && !relay && files.some((f) => basename(f) === 'suite_c_spellforge.json')) {
+  const t0 = Date.now();
+  let wheelFailure = null;
+  try {
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: true });
+    await synced();
+    await mouseClick(center((await node('btn.title.spellcraft')).bounds));
+    const before = await ui('snapshot');
+    if (before.nodes['card.craft.rune.triple_cast']?.bounds || before.nodes['card.craft.rune.twin_fork']?.bounds) {
+      throw new Error('expected triple_cast and twin_fork clipped before desktop wheel scroll in All tab');
+    }
+    const visCard = Object.entries(before.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
+    if (!visCard) throw new Error('no visible rune card in desktop Spellcraft All library');
+    const p = center(visCard[1].bounds);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+    await synced();
+    for (let i = 0; i < 10; i++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY: 180 });
+      await synced();
+    }
+    const afterAll = await ui('snapshot');
+    for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
+      const b = afterAll.nodes[rid]?.bounds;
+      if (!b || b.y < 0 || b.y + b.h > H) {
+        throw new Error(`desktop MouseWheel did not reveal ${rid} in All tab: ${JSON.stringify(b)}`);
+      }
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `desktop-spellcraft-wheel-scrolled-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    // Switching to Mod tab resets scroll to top and also scrolls cleanly via MouseWheel.
+    await mouseClick(center((await node('filter.craft.category.modifier')).bounds));
+    const modSnap = await ui('snapshot');
+    const visMod = Object.entries(modSnap.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
+    if (!visMod) throw new Error('no visible rune card in desktop Spellcraft Mod tab');
+    const mp = center(visMod[1].bounds);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mp.x, y: mp.y });
+    await synced();
+    for (let i = 0; i < 8; i++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: mp.x, y: mp.y, deltaX: 0, deltaY: 180 });
+      await synced();
+    }
+    const afterMod = await ui('snapshot');
+    for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
+      const b = afterMod.nodes[rid]?.bounds;
+      if (!b || b.y < 0 || b.y + b.h > H) {
+        throw new Error(`desktop MouseWheel did not reveal ${rid} in Mod tab: ${JSON.stringify(b)}`);
+      }
+    }
+  } catch (e) {
+    wheelFailure = e.message;
+  }
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (wheelFailure) {
+    failed++;
+    console.log(`FAIL Desktop MouseWheel ScrollView (${secs}s): ${wheelFailure}`);
+  } else {
+    console.log(`pass Desktop MouseWheel ScrollView (Spellcraft All & Mod reveal triple_cast/twin_fork, ${secs}s)`);
+  }
+  results.push({ suite: 'desktop_wheel_scroll', pass: !wheelFailure, failure: wheelFailure });
+}
 const cov = await ui('coverage');
 if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
   const t0 = Date.now();
@@ -1189,7 +1311,6 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     await mouseClick(center((await node('btn.controls.reset_defaults')).bounds));
     await mouseClick(center((await node('btn.settings.close')).bounds));
     await mouseClick(center((await node('btn.pause.forfeit')).bounds));
-    await mouseClick(center((await node('btn.forfeit.confirm')).bounds));
     await waitLive((s) => s.active_screen === 'screen.title', 'title after Exit Trial Lab', 8000);
     const afterExit = await evaluate(`window.__runebreak_game.state()`);
     if (afterExit.running) {
@@ -1493,10 +1614,185 @@ if (mobile) {
       await mkdir(shotDir, { recursive: true });
       await writeFile(join(shotDir, `12-dom-keyboard-proxy-${W}x${H}.png`), Buffer.from(data, 'base64'));
     }
-    await evaluate(`document.getElementById('runebreak-kb-done').click()`);
+    // MF-P1-2: real browser touch tap gesture on #runebreak-kb-done (NO .click() fallback!).
+    const kbDonePt = await evaluate(`(() => { const r = document.getElementById('runebreak-kb-done').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    await send('Input.synthesizeTapGesture', { x: kbDonePt.x, y: kbDonePt.y, gestureSourceType: 'touch' });
+    await sleep(120);
     await synced();
     if (await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`)) {
-      throw new Error('#runebreak-kb-bar did not close on Done');
+      throw new Error('#runebreak-kb-bar did not close on real touch tap of #runebreak-kb-done (MF-P1-2)');
+    }
+    // MF-P2-2: denied clipboard fallback on CompactTouch must never tell phone users "Ctrl+V".
+    await touchTap(center((await node('btn.join.paste_code')).bounds));
+    const pasteErr = (await ui('snapshot')).nodes['err.join.invalid_format']?.error_text ?? '';
+    if (!pasteErr || /Ctrl\+V/i.test(pasteErr)) {
+      throw new Error(`MF-P2-2 CompactTouch paste error should avoid Ctrl+V, got ${JSON.stringify(pasteErr)}`);
+    }
+    await touchTap(center((await node('btn.join.cancel')).bounds));
+
+    // 2b. MF-P0-1: Phone touch-drag scrolling in Spellcraft 38-rune real catalog + Trial Lab 27-material dropdown containment.
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'compact_touch' } });
+    await ui('cmd', { manual_clock: true });
+    await synced();
+    await touchTap(center((await node('btn.title.spellcraft')).bounds));
+    await touchTap(center((await node('filter.craft.category.modifier')).bounds));
+    const craftBefore = await ui('snapshot');
+    const slot0Before = craftBefore.nodes['slot.craft.rune.0']?.value ?? '';
+    const hiddenBefore = !craftBefore.nodes['card.craft.rune.triple_cast']?.bounds || !craftBefore.nodes['card.craft.rune.twin_fork']?.bounds;
+    if (!hiddenBefore) {
+      throw new Error(`expected triple_cast or twin_fork clipped before scrolling Mod grid on ${W}x${H}`);
+    }
+    const visibleRune = Object.entries(craftBefore.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
+    if (!visibleRune) throw new Error('no visible rune card in Spellcraft Mod grid');
+    const gridX = Math.round(visibleRune[1].bounds.x + visibleRune[1].bounds.w / 2);
+    const dragStartY = Math.min(H - 54, Math.round(visibleRune[1].bounds.y + 160));
+    const dragEndY = Math.max(88, dragStartY - 190);
+    const dragPts = [];
+    for (let i = 0; i <= 8; i++) {
+      dragPts.push({ x: gridX, y: Math.round(dragStartY + ((dragEndY - dragStartY) * i) / 8) });
+    }
+    await touchPath(dragPts);
+    // Second drag ensures bottom rows are reached cleanly on compact 800x360 as well as 844x390.
+    await touchPath(dragPts);
+    const craftAfter = await ui('snapshot');
+    const slot0After = craftAfter.nodes['slot.craft.rune.0']?.value ?? '';
+    if (slot0After !== slot0Before) {
+      throw new Error(`MF-P0-1 scroll drag triggered accidental rune click (slot 0 ${slot0Before} -> ${slot0After})`);
+    }
+    for (const rid of ['card.craft.rune.triple_cast', 'card.craft.rune.twin_fork']) {
+      const b = craftAfter.nodes[rid]?.bounds;
+      if (!b || b.y < 0 || b.y + b.h > H) {
+        throw new Error(`MF-P0-1 ${rid} stayed hidden/clipped after touch scroll on ${W}x${H}: ${JSON.stringify(b)}`);
+      }
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `mf-p0-1-spellcraft-scrolled-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchTap(center((await node('btn.craft.save_back')).bounds));
+
+    // Trial Lab 27-material paint dropdown containment at 800x360 / 844x390 + clean exit without Forfeit modal.
+    await touchTap(center((await node('btn.title.sandbox')).bounds));
+    for (let i = 0; i < 60 && !(await ui('settled')); i++) await ui('cmd', { advance: FRAME_MS });
+    await synced();
+    await touchTap(center((await node('select.sandbox.paint_mat')).bounds));
+    const matOpts = await ui('options', 'select.sandbox.paint_mat');
+    if (matOpts.length < 25) {
+      throw new Error(`expected full 27-material Trial Lab dropdown, got ${matOpts.length}`);
+    }
+    for (const mo of matOpts) {
+      if (!mo.rect || mo.rect.y < 0 || mo.rect.y + mo.rect.h > H) {
+        throw new Error(`MF-P0-1 Trial Lab paint option ${mo.label} overflowed ${W}x${H}: ${JSON.stringify(mo.rect)}`);
+      }
+    }
+    await touchTap(center(matOpts[0].rect));
+    await touchTap(center((await node('btn.hud.pause')).bounds));
+    await touchTap(center((await node('btn.pause.forfeit')).bounds));
+    const afterLabExit = await ui('snapshot');
+    if (afterLabExit.active_screen !== 'screen.title' || afterLabExit.open_modals.length !== 0) {
+      throw new Error(`MF-P2-2 Exit Trial Lab did not return directly to Title (screen=${afterLabExit.active_screen}, modals=${JSON.stringify(afterLabExit.open_modals)})`);
+    }
+
+    // 2c. MF-P1-1: Smooth touchMove scrubbing on Audio slider (0%..100%).
+    await touchTap(center((await node('btn.title.settings')).bounds));
+    const masterOpts = await ui('options', 'slider.settings.master');
+    if (masterOpts.length < 11 || !masterOpts[0].rect || !masterOpts[10].rect) {
+      throw new Error(`slider.settings.master missing segment rects: ${JSON.stringify(masterOpts)}`);
+    }
+    const trackY = Math.round(masterOpts[0].rect.y + masterOpts[0].rect.h / 2);
+    const rightX = Math.round(masterOpts[9].rect.x + masterOpts[9].rect.w / 2);
+    const leftX = Math.round(masterOpts[0].rect.x - 6);
+    const scrubLeft = [];
+    for (let i = 0; i <= 8; i++) scrubLeft.push({ x: Math.round(rightX + ((leftX - rightX) * i) / 8), y: trackY });
+    await touchPath(scrubLeft);
+    const valAfterLeft = Number((await node('slider.settings.master')).value);
+    if (!(valAfterLeft <= 10)) {
+      throw new Error(`MF-P1-1 leftward touchMove scrub failed on slider.settings.master (got ${valAfterLeft})`);
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `mf-p1-1-audio-slider-scrubbed-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    const farRightX = Math.round(masterOpts[10].rect.x + masterOpts[10].rect.w + 6);
+    const scrubRight = [];
+    for (let i = 0; i <= 8; i++) scrubRight.push({ x: Math.round(masterOpts[0].rect.x + ((farRightX - masterOpts[0].rect.x) * i) / 8), y: trackY });
+    await touchPath(scrubRight);
+    const valAfterRight = Number((await node('slider.settings.master')).value);
+    if (!(valAfterRight >= 90)) {
+      throw new Error(`MF-P1-1 rightward touchMove scrub failed on slider.settings.master (got ${valAfterRight})`);
+    }
+    await touchTap(center((await node('btn.settings.close')).bounds));
+
+    // 2d. MM-2 on CompactTouch viewport (844x390 / 800x360): long bsl1. map code modal fits strictly inside viewport.
+    await ui('cmd', { reset: { relay_down: false, real: false, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: true });
+    await synced();
+    await touchTap(center((await node('btn.title.world_canvas')).bounds));
+    await touchTap(center((await node('tool.canvas.spray')).bounds));
+    const mobBrushOpts = await ui('options', 'slider.canvas.brush_size');
+    const mobB32 = mobBrushOpts.find((o) => o.label === '32');
+    if (mobB32?.rect) await touchTap(center(mobB32.rect));
+    for (let row = 0; row < 4; row++) {
+      await touchTap(center((await node(`palette.canvas.mat.${9 + row}`)).bounds));
+      const y = 36 + row * 64;
+      const pts = [];
+      for (let x = 24; x <= 488; x += 24) pts.push(await canvasPoint('canvas.canvas.level', x, y + ((x / 24) % 2) * 14));
+      await touchPath(pts);
+    }
+    await touchTap(center((await node('btn.canvas.export')).bounds));
+    await ui('cmd', { layout: 'compact_touch' });
+    await synced();
+    const mobShareSnap = await ui('snapshot');
+    const mobCode = mobShareSnap.nodes['readout.share.code']?.value ?? '';
+    if (!mobCode.startsWith('bsl1.') || mobCode.length < 3000) {
+      throw new Error(`MM-2 mobile expected long bsl1. share code, got len=${mobCode.length}`);
+    }
+    for (const id of ['modal.share_code', 'readout.share.code', 'btn.share.copy', 'btn.share.close']) {
+      const b = mobShareSnap.nodes[id]?.bounds;
+      if (!b || b.y < 0 || b.y + b.h > H || b.x < 0 || b.x + b.w > W) {
+        throw new Error(`MM-2 overflow on mobile ${W}x${H}: ${id} bounds=${JSON.stringify(b)}`);
+      }
+    }
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, `mm2-long-share-modal-mobile-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    }
+    await touchTap(center(mobShareSnap.nodes['btn.share.copy'].bounds));
+    if ((await ui('view')).clipboard !== mobCode) {
+      throw new Error('MM-2 mobile Copy did not copy full intact share code');
+    }
+    await touchTap(center((await node('btn.share.close')).bounds));
+    await touchTap(center((await node('btn.canvas.exit')).bounds));
+
+    // 2e. P1-2 regression: rapid 220-char P2P invite burst coalesces in shell.js with zero truncation.
+    // The MF/MM-2 checks above leave the Join screen, so return to it from a fresh title first.
+    await ui('cmd', { reset: { relay_down: false, real: false, layout: 'compact_touch' } });
+    await synced();
+    await touchTap(center((await node('btn.title.join_room')).bounds));
+    await touchTap(center((await node('btn.join.p2p_join')).bounds));
+    await touchTap(center((await node('input.p2p.invite_code')).bounds));
+    const longInvite = `#p2p=rbp1-invite-${'A1b2C3d4E5'.repeat(20)}XYZ`;
+    await evaluate(`(() => {
+      const inp = document.getElementById('runebreak-kb-input');
+      const done = document.getElementById('runebreak-kb-done');
+      const full = ${JSON.stringify(longInvite)};
+      inp.value = '';
+      for (let i = 1; i <= full.length; i++) {
+        inp.value = full.slice(0, i);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      done.click();
+    })()`);
+    await synced();
+    const p2pVal = (await ui('snapshot')).nodes['input.p2p.invite_code']?.value;
+    if (p2pVal !== longInvite) {
+      throw new Error(`#runebreak-kb-bar truncated 220-char P2P invite (got ${p2pVal?.length ?? 0} chars)`);
+    }
+    if (await evaluate(`document.getElementById('runebreak-kb-bar')?.dataset.open === '1'`)) {
+      throw new Error('#runebreak-kb-bar did not close on Done after 220-char burst');
     }
 
     // 3. Real multi-touch gameplay on the live lockstep sim (Quick Duel vs Easy Bot):
