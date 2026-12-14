@@ -505,8 +505,8 @@ fn volta_gale_saw_homes_onto_target() {
     let mut lab = Lab::new(&t, book(&t, "Volta"), level(&t));
     let target = lab.dummy(190);
     lab.run(10);
-    // Volta slot 2 (index 2): Gale Saw (homing_drift + ricochet_saw).
-    lab.cast(2, 4_000, 80);
+    // Volta slot 2 (index 2): Gale Saw (homing_drift + ricochet_saw) aimed over the dummy's head.
+    lab.cast(2, 2_000, 60);
     lab.run(120);
     assert!(
         lab.damage_to(target, DamageKind::Impact) > 0,
@@ -773,7 +773,7 @@ fn homing_drift_curves_onto_a_target() {
     let mut lab = Lab::new(&t, others(&t), level(&t));
     let target = lab.dummy(170);
     lab.run(10);
-    lab.cast(3, 3_000, 40); // aimed over its head
+    lab.cast(3, 2_200, 40); // aimed over its head
     lab.run(60);
     assert!(lab.damage_to(target, DamageKind::Impact) > 0, "homed in");
 }

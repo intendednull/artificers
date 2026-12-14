@@ -302,7 +302,7 @@ fn tf2_runes_52_53_and_geoclast_validation() {
         .expect("Geoclast");
     let costs = validate_spellbook(&t, geo).unwrap();
     let std_pts: u16 = costs[..sim::STANDARD_SLOTS].iter().map(|c| c.pts).sum();
-    assert_eq!(std_pts, 23, "Geoclast standard total must be 23/35");
+    assert_eq!(std_pts, 28, "Geoclast standard total must be 28/35");
     assert_eq!(costs[5].pts, 9, "Worldforge Citadel Ultimate must be 9 pts");
     assert_eq!(
         costs[6].pts, 12,

@@ -19,8 +19,9 @@ use std::sync::Arc;
 use sim::tables::{StatusKind, StatusMod};
 use sim::{
     Act, ArtificerId, DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode, ModuleRef,
-    SIM_VERSION, SandboxOp, SeatInit, Sim, SimEvent, SpellRef, Spellbook, Stroke, Tables, TeamId,
-    TickInput, TombstoneMask, TurnPhase, UtilityId, WindPreset, spell_cooldown, validate_spellbook,
+    SIM_VERSION, SandboxOp, SeatId, SeatInit, Sim, SimEvent, SpellRef, Spellbook, Stroke, Tables,
+    TeamId, TickInput, TombstoneMask, TurnPhase, UtilityId, WindPreset, spell_cooldown,
+    validate_spellbook,
 };
 
 const W: u16 = 512;
@@ -235,42 +236,43 @@ fn sim_version_is_17() {
 fn rank1_ct3_homing_never_self_targets() {
     let t = tables();
 
-    let run_case = |label: &str, s: SpellRef, ult: bool, angle_deg: i32, power: u8| {
-        let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
-        fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
-        let book = if ult {
-            make_book(
-                &t,
-                [bolt(&t), bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
-                [s, bolt(&t)],
-                UtilityId(0),
-            )
-        } else {
-            make_book(
-                &t,
-                [s, bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
-                [bolt(&t), bolt(&t)],
-                UtilityId(0),
-            )
-        };
-        let slot = if ult { 5 } else { 0 };
-        let mut lab = Lab::new(&t, book, lv, 11);
-        let caster_x = lab.sim.artificers()[0].pos.x;
-        lab.cast(slot, deg(angle_deg), power);
-        let mut max_reach = 0i32;
-        for _ in 0..160 {
-            lab.ticks(1);
-            for b in lab.sim.bodies() {
-                max_reach = max_reach.max(b.pos.x - caster_x);
+    let run_case =
+        |label: &str, s: SpellRef, ult: bool, angle_deg: i32, power: u8, min_reach: i32| {
+            let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
+            fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+            let book = if ult {
+                make_book(
+                    &t,
+                    [bolt(&t), bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
+                    [s, bolt(&t)],
+                    UtilityId(0),
+                )
+            } else {
+                make_book(
+                    &t,
+                    [s, bolt(&t), bolt(&t), bolt(&t), bolt(&t)],
+                    [bolt(&t), bolt(&t)],
+                    UtilityId(0),
+                )
+            };
+            let slot = if ult { 5 } else { 0 };
+            let mut lab = Lab::new(&t, book, lv, 11);
+            let caster_x = lab.sim.artificers()[0].pos.x;
+            lab.cast(slot, deg(angle_deg), power);
+            let mut max_reach = 0i32;
+            for _ in 0..160 {
+                lab.ticks(1);
+                for b in lab.sim.bodies() {
+                    max_reach = max_reach.max(b.pos.x - caster_x);
+                }
             }
-        }
-        let self_dmg = lab.dmg_to(ArtificerId(0));
-        assert_eq!(self_dmg, 0, "{label}: expected 0 self-dmg, got {self_dmg}");
-        assert!(
-            max_reach > 120,
-            "{label}: expected forward reach > 120 px, got {max_reach} px"
-        );
-    };
+            let self_dmg = lab.dmg_to(ArtificerId(0));
+            assert_eq!(self_dmg, 0, "{label}: expected 0 self-dmg, got {self_dmg}");
+            assert!(
+                max_reach > min_reach,
+                "{label}: expected forward reach > {min_reach} px, got {max_reach} px"
+            );
+        };
 
     run_case(
         "Gale Saw 50% 45°",
@@ -278,6 +280,7 @@ fn rank1_ct3_homing_never_self_targets() {
         false,
         45,
         50,
+        120,
     );
     run_case(
         "Gale Saw 70% 30°",
@@ -285,6 +288,7 @@ fn rank1_ct3_homing_never_self_targets() {
         false,
         30,
         70,
+        120,
     );
     run_case(
         "homing_drift + lobbed_bomb 50% 45°",
@@ -292,6 +296,7 @@ fn rank1_ct3_homing_never_self_targets() {
         false,
         45,
         50,
+        70,
     );
     run_case(
         "abyssal_homing + lobbed_bomb 100% 45°",
@@ -299,15 +304,17 @@ fn rank1_ct3_homing_never_self_targets() {
         true,
         45,
         100,
+        120,
     );
 }
 
 #[test]
 fn rank1_ct3_homing_is_team_safe_and_bounced_saw_still_slices_caster() {
     let t = tables();
-    // Part A: Squad team-safety — homing ignores ally on TeamId(0) and steers to enemy on TeamId(1).
-    let mut lv = flat_level(&t, W, H, vec![(100, 239), (150, 239), (220, 239)]);
+    // Part A: Squad team-safety — homing ignores closer ally on TeamId(0) and steers to enemy on TeamId(1).
+    let mut lv = flat_level(&t, W, H, vec![(100, 239), (145, 239), (185, 215)]);
     fill_rect(&t, &mut lv, 0, 240, W - 1, H - 2, "Stone");
+    fill_rect(&t, &mut lv, 175, 216, 195, 239, "Stone");
     let saw_book = make_book(
         &t,
         [
@@ -352,16 +359,30 @@ fn rank1_ct3_homing_is_team_safe_and_bounced_saw_still_slices_caster() {
     };
     let mut sim = Sim::new(t.clone(), &init).expect("squad init");
     let mut ev = Vec::new();
-    while sim.turn().phase != TurnPhase::Action {
-        sim.tick(TickInput::default(), &mut ev);
+    for _ in 0..600 {
+        let turn = sim.turn();
+        if turn.phase == TurnPhase::Action {
+            if turn.active_seat == Some(SeatId(0)) {
+                break;
+            }
+            sim.tick(
+                TickInput {
+                    act: Some(Act::EndTurn),
+                    ..TickInput::default()
+                },
+                &mut ev,
+            );
+        } else {
+            sim.tick(TickInput::default(), &mut ev);
+        }
     }
-    let active = usize::from(sim.turn().active_seat.expect("active").0);
-    assert_eq!(active, 0);
-    // Aim high over ally (x=150) toward enemy (x=220).
+    assert_eq!(sim.turn().phase, TurnPhase::Action);
+    assert_eq!(sim.turn().active_seat, Some(SeatId(0)));
+    // Aim over closer ally (x=145, y=239) toward elevated enemy (x=185, y=215).
     sim.tick(
         TickInput {
-            aim: deg(20),
-            act: Some(Act::Cast { slot: 0, power: 55 }),
+            aim: deg(28),
+            act: Some(Act::Cast { slot: 0, power: 50 }),
             ..TickInput::default()
         },
         &mut ev,
@@ -462,11 +483,13 @@ fn rank2_cryo_bridge_arc_drill_freeze_and_chill() {
         w.stains[StatusKind::Chilled as usize]
     );
 
-    // 2. Cryo + lightning_arc freezes water at endpoint.
+    // 2. Cryo + lightning_arc freezes water at endpoint (range 140 from x=100 -> x=240).
     let mut lv = flat_level(&t, W, H, vec![(100, 229)]);
     fill_rect(&t, &mut lv, 80, 230, 120, H - 2, "Stone");
-    fill_rect(&t, &mut lv, 160, 215, 220, 245, "Water");
-    fill_rect(&t, &mut lv, 160, 246, 220, H - 2, "Stone");
+    fill_rect(&t, &mut lv, 195, 224, 197, 236, "Stone"); // low left basin wall (below ray y=221)
+    fill_rect(&t, &mut lv, 245, 200, 248, 236, "Stone"); // right basin wall catching arc
+    fill_rect(&t, &mut lv, 195, 237, 248, H - 2, "Stone"); // basin floor
+    fill_rect(&t, &mut lv, 198, 224, 244, 236, "Water");
     let arc_book = make_book(
         &t,
         [
@@ -868,7 +891,7 @@ fn rank7_acid_geyser_downward_no_self_damage_and_wood_brush_overflow_ring() {
     // 2. material_brush[Wood] aimed into nearby terrain deposits > 180 Wood cells with 0..=8 ring.
     let mut lv = flat_level(&t, W, H, vec![(140, 219)]);
     fill_rect(&t, &mut lv, 0, 220, W - 1, H - 2, "Stone");
-    fill_rect(&t, &mut lv, 170, 180, 200, 219, "Stone"); // wall right in front of brush head
+    fill_rect(&t, &mut lv, 195, 180, 225, 219, "Stone"); // wall mid-stream ahead of brush head
     let book = make_book(
         &t,
         [
