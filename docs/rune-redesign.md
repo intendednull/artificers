@@ -106,6 +106,34 @@ Heavy spells warm up for one turn. If all seven would start locked, the lightest
 
 Keep the existing five-plus-two serialized arrays as storage for indices 0–6. Slot numbers carry no power rules. Keep the existing hotkeys and starter ordering so S4 still teaches breaching. Reassess all 28 starter casts. Verify any-slot Apex, idle costs, full heavy loadouts, preview and actual grouped shots, an old-tab refusal, and native/WASM replay parity. Update version gates when semantics change. No migration requirement.
 
+## Send one spell
+
+In Spellcraft, select a shortcut and choose **Export → Link spell**. From
+the practice page you can also **Copy A link** or **Copy B link** without
+putting either spell in your book. The
+link includes rune IDs and bound materials in order. For example,
+`#spell=1.lobbed_bomb.on_impact.earth_pillar-Crystal` means a bomb that
+raises crystal at the point of impact. The browser builds the URL from
+the current origin. **Copy book** remains available for the whole book,
+including its name and any painted icons.
+
+Open the link at the title or paste it through **Import** in Spellcraft.
+Practice puts the shared spell in A. B shows one of your own shortcuts.
+Use **Next book**, **Prev** and **Next** to compare it with each local spell
+before choosing which to replace. **Use A** moves just the recipe to a draft.
+**Undo** restores the old recipe. **Back** and Escape leave without
+equipping or saving a book, asking before discarding changes. Only
+**Save** or **Save + Duel** commits the book. An icon explicitly saved
+at the Anvil has its own save action.
+
+The parser accepts at most 256 bytes of fragment and at most five
+ingredients. It resolves IDs and allowed material names in the running
+catalog and validates the cast. An invalid ingredient rejects the entire
+recipe. The link contains no user text, art, player ID, settings, room
+or credentials. The app consumes it locally, never follows a pasted
+address, and never opens a connection for a recipe. A pending join,
+reconnect, party or existing document takes precedence.
+
 ## Painted items
 
 A player can paint an icon for any shortcut at the Anvil. The local editor

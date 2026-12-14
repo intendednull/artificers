@@ -204,6 +204,7 @@ const FORGE: ScreenLayout = ScreenLayout {
         ),
     ],
     rules: &[
+        p("btn.craft.cancel", "top"),
         p("input.craft.book_name", "top"),
         p("btn.craft.combos", "top"),
         p("btn.craft.export", "top"),
@@ -499,6 +500,7 @@ const FORGE_COMPACT: ScreenLayout = ScreenLayout {
         ),
     ],
     rules: &[
+        p("btn.craft.cancel", "top"),
         p("input.craft.book_name", "top"),
         p("tab.craft.utility", "top"),
         p("btn.craft.clear_spell", "top"),

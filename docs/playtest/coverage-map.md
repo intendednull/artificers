@@ -9,6 +9,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Single-spell links | UI links module, real client catalog test, C + G, `scripts/ui-walk.mjs --spell-links` on both layouts | All rune and material choices, malformed and oversized links, full-page and same-page arrivals, clipboard scope, existing drafts and busy sessions, destination selection, discard, save, reload. |
 | Compare your own spell | Suites C and G, UI combo tests and client custom pair test | All 119 alternatives for five distinct runes, repeated materials, idle markers, wrapping at either end, a real three-shot versus four-shot first volley, identical state after re-aim and return, Undo and Back. |
 | Touch Wardrobe | Mobile suites W and G, desktop E and H, and UI model tests | Explicit entry, colour and seven custom swatches, four layers, pose, history, rejection and repair, export, stored skin and discard. Check on physical phones separately. |
 | Damaged profiles and newer art | Profile tests, A/E/G, Anvil tests and `ui-walk.mjs --profile` | Denied reads never enable recovery. Original bytes must round-trip. R1 covers newer headers, both differing stamp fields and same-build corruption. Recheck a late tab write between recovery taps and the per-slot notice for unsupported artwork. |

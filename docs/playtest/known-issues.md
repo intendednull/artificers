@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 QA5 baseline from 2026-12-12. Wardrobe and spell checks revisited on 2026-12-14.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Spell links and drafts** — From a page with extra query flags, copy a spell with a material. Expect only the origin and recipe. Compare it against Book 2 slot 7. Tapping B must never change which recipe Use A takes. Back and Escape leave the prior book and selection intact. Paste a painted book then a plain one. The first draft’s icons must not stick to the second.
 - **My spell** — Aim high in a comparison, choose the other row, then return. The target, ground, aim and power should match. For a mixed drill keep the stone slab even when the second delivery drills. Wrap Prev to see a dim Idle glyph and check the wait. Undo must restore the unsaved draft, including the material on each rune.
 - **Wardrobe exit** — Escape used to save on desktop, even on a visit without changes. Check cancel and Escape with a Party active, after a layout switch and after editing a previously saved look. Only an explicit save should equip it.
 - **Touch Wardrobe** — A preview visit never equips a look. On the edit screen, try the custom palette, switch outfits and verify that the tab positions do not jump. Erase the robe, press Save, and check that the draft remains open. One swipe should take one Undo. Check the same artwork after a page reload and in Trial Lab.

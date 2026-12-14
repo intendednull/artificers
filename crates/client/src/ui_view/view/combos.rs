@@ -52,7 +52,11 @@ pub(super) fn render(
                 .with_children(|header| {
                     draw(header, BTN_COMBO_BACK);
                     header.spawn((
-                        Text::new("Rune pairs"),
+                        Text::new(if pair.shared {
+                            "Shared spell"
+                        } else {
+                            "Rune pairs"
+                        }),
                         t.header_font_px(if compact { 20. } else { 34. }),
                         TextColor(t.brass_bright),
                         Node {
@@ -65,6 +69,7 @@ pub(super) fn render(
                         ..default()
                     });
                     draw(header, BTN_COMBO_MINE);
+                    draw(header, BTN_SHARE_SPELL);
                     draw(header, BTN_PARTY_OPEN);
                     draw(header, BTN_COMBO_USE);
                 });

@@ -298,6 +298,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.paint_item` | Toggle | — | Switches right pane to the `16×16` Crafted Item Painter (`items-spec.md` §5; reuses Wardrobe tools & `Codec-1` `0..=31` palette) | — |
 | `slot.craft.rune.<0..4>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
+| `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two orders | Both use the same ingredients and launch settings |
 | `btn.combo.mine` | Button | — | My spell / Examples | Keep A fixed and cycle alternative orders in B. Needs a shot and at least two different runes. |
@@ -314,7 +315,8 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.import` | Button | — | Opens `modal.import_code` to paste a Spellbook share code | Malformed → `err.import.invalid_spellbook`; legacy `bsb1.` → `err.import.old_spellbook` |
 | Painted items | Spell tabs and dock | — | Custom 16×16 icons appear beside the spell number or lead glyph | Local to the selected book. Only explicit painted-book codes include the artwork |
 | `btn.craft.duel` | Save + Duel | — | Saves the draft and equips the chosen book in a local lobby against a bot | Only from the title screen. The player still chooses the arena and marks Ready |
-| `btn.craft.save_back` | Button | `Esc` | Saves valid Spellbook (firing `anvil_strike`) and returns to Lobby or Title | Invalid unsaved state → `modal.confirm_discard` |
+| `btn.craft.cancel` | Button | `Esc` | Back returns to the previous screen without equipping a book | Unsaved changes prompt for confirmation |
+| `btn.craft.save_back` | Button | — | Saves valid Spellbook (firing `anvil_strike`) and returns to Lobby or Title | Invalid unsaved state → `modal.confirm_discard` |
 
 ---
 

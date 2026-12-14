@@ -121,6 +121,7 @@ pub const BTN_CRAFT_IMPORT: FixedId = FixedId("btn.craft.import");
 pub const ERR_IMPORT_INVALID_SPELLBOOK: FixedId = FixedId("err.import.invalid_spellbook");
 pub const ERR_IMPORT_OLD_SPELLBOOK: FixedId = FixedId("err.import.old_spellbook");
 pub const BTN_CRAFT_DUEL: FixedId = FixedId("btn.craft.duel");
+pub const BTN_CRAFT_CANCEL: FixedId = FixedId("btn.craft.cancel");
 pub const BTN_CRAFT_SAVE_BACK: FixedId = FixedId("btn.craft.save_back");
 pub const TOOL_CANVAS_PENCIL: FixedId = FixedId("tool.canvas.pencil");
 pub const TOOL_CANVAS_LINE: FixedId = FixedId("tool.canvas.line");
@@ -270,6 +271,7 @@ pub const BTN_REPLAY_EXIT: FixedId = FixedId("btn.replay.exit");
 pub const BTN_IMPORT_LAST_REPLAY: FixedId = FixedId("btn.import.last_replay");
 pub const BTN_IMPORT_REPLAY_FILE: FixedId = FixedId("btn.import.replay_file");
 pub const BTN_SHARE_REPLAY_FILE: FixedId = FixedId("btn.share.replay_file");
+pub const BTN_SHARE_SPELL: FixedId = FixedId("btn.share.spell");
 pub const BTN_SHARE_COPY: FixedId = FixedId("btn.share.copy");
 pub const READOUT_SHARE_CODE: FixedId = FixedId("readout.share.code");
 pub const TOAST_PROFILE_NOTICE: FixedId = FixedId("toast.profile.notice");
@@ -667,6 +669,7 @@ pub const FIXED: &[FixedId] = &[
     ERR_IMPORT_INVALID_SPELLBOOK,
     ERR_IMPORT_OLD_SPELLBOOK,
     BTN_CRAFT_DUEL,
+    BTN_CRAFT_CANCEL,
     BTN_CRAFT_SAVE_BACK,
     TOOL_CANVAS_PENCIL,
     TOOL_CANVAS_LINE,
@@ -811,6 +814,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_IMPORT_LAST_REPLAY,
     BTN_IMPORT_REPLAY_FILE,
     BTN_SHARE_REPLAY_FILE,
+    BTN_SHARE_SPELL,
     BTN_SHARE_COPY,
     READOUT_SHARE_CODE,
     TOAST_PROFILE_NOTICE,

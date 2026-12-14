@@ -554,6 +554,17 @@ mod web {
                     "clipboard_failed" => {
                         c.act(UiAction::ClipboardFailed);
                     }
+                    "try_spell" if c.mode == crate::play::Mode::Real => {
+                        // The connection and invite paths always take precedence.
+                        if crate::seat_storage::load().is_none()
+                            && crate::p2p_link::url_room_code().is_none()
+                            && crate::p2p_link::url_p2p_invite().is_none()
+                            && let Some(code) = ev["fragment"].as_str().filter(|s| s.len() <= 256)
+                        {
+                            c.act(UiAction::TrySpell(code.to_owned()));
+                            c.synced = false;
+                        }
+                    }
                     "window_blur" => {
                         pointer.abort_slingshot();
                         pointer.release_joystick();

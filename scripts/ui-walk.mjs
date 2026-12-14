@@ -11,6 +11,7 @@
 //   scripts/ui-walk.mjs --runes [--mobile]                 place and remove every real rune via pointer input
 //   scripts/ui-walk.mjs --replay [--mobile] [--replay-dir DIR]              local recording, browser file save, reload, seek and historical playback guard
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
+//   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full]     two browser contexts play a relay match
 //   scripts/ui-walk.mjs --p2p [--shots DIR]              two browser contexts play a serverless P2P match
@@ -67,8 +68,9 @@ const safeArea = opt['safe-area']
 const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
 const external = !!process.env.RELAY_ORIGIN;
 
-if (opt.runes || opt.replay || opt.profile) {
-  if (files.length || relay || p2p || [opt.profile, opt.runes, opt.replay].filter(Boolean).length !== 1) throw new Error('Choose one standalone local check');
+const testingLinks = !!opt['spell-links'];
+if (opt.runes || opt.replay || opt.profile || testingLinks) {
+  if (files.length || relay || p2p || [opt.profile, opt.runes, opt.replay, testingLinks].filter(Boolean).length !== 1) throw new Error('Choose one standalone local check');
 } else if (files.length === 0 && mobile) {
   for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
@@ -1122,7 +1124,7 @@ async function walkRuneLibrary() {
   return ids.length;
 }
 
-if (opt.runes || (!relay && !opt.replay && !opt.profile && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
+if (opt.runes || (!relay && !opt.replay && !opt.profile && !testingLinks && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
   const t0 = Date.now();
   let wheelFailure = null;
   let count = 0;
@@ -1643,7 +1645,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
   }
   results.push({ suite: 'live_drag_paint_before_release', pass: !dragFailure, failure: dragFailure });
 }
-if (mobile && !opt.runes && !opt.replay && !opt.profile) {
+if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
   const t0 = Date.now();
   let mobFailure = null;
   try {
@@ -2221,6 +2223,26 @@ if (opt.replay || files.some(f => basename(f) === 'suite_f_real_match.json' || b
       const { data } = await send('Page.captureScreenshot', {format:'png'});
       await writeFile(join(shotDir, 'FAIL-replay.png'), Buffer.from(data, 'base64'));
     }
+  }
+}
+if (testingLinks) {
+  const { spellLinks } = await import('./spell-link-e2e.mjs');
+  const checkpoint = async label => {
+    if (!shotDir) return;
+    await mkdir(shotDir, {recursive:true});
+    const { data } = await send('Page.captureScreenshot', {format:'png'});
+    await writeFile(join(shotDir, 'spell-' + label + '.png'), Buffer.from(data, 'base64'));
+  };
+  try {
+    await spellLinks({ send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint,
+      safeArea: mobile ? safeArea : null });
+    console.log('pass Spell links, clipboard, destination, discard, explicit save and reload');
+    results.push({ suite: 'spell_links', pass: true });
+  } catch (e) {
+    failed++;
+    console.log('FAIL spell link: ' + e.message);
+    results.push({ suite: 'spell_links', pass: false, failure: e.message });
+    await checkpoint('failure');
   }
 }
 if (opt.profile) {
