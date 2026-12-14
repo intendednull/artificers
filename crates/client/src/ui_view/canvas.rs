@@ -18,6 +18,7 @@ pub struct CanvasImages {
     /// Fingerprints of what each image shows:
     /// `(live_physics, cells_ptr, hash_or_gen, spawns, live_line_preview)`.
     level_key: Option<(bool, usize, u64, usize, Option<ui::model::LevelLinePreview>)>,
+    spawn_hints: Vec<(u16, u16)>,
     skin_key: Option<(usize, Vec<u8>, [u8; 4], bool)>,
     /// The assembled-Artificer preview frames (`canvas.wardrobe.preview`).
     preview: super::wardrobe_preview::PreviewImages,
@@ -71,7 +72,9 @@ impl CanvasImages {
                     None,
                 ),
             };
-            if self.level_key != Some(key) {
+            let hints = model.level_spawn_hints();
+            if self.level_key != Some(key) || self.spawn_hints != hints {
+                self.spawn_hints = hints;
                 self.level_key = Some(key);
                 let names: Vec<String> = model
                     .catalog()
@@ -116,14 +119,23 @@ impl CanvasImages {
                         let px = render_level_cells(w, h, doc.cells.iter().copied(), &lut, theme);
                         (w, h, px)
                     });
-                let brass = rgba(theme.brass_bright, 1.0);
-                for &(sx, sy) in &doc.spawns {
-                    for dx in -2i32..=2 {
-                        for dy in -3i32..=0 {
-                            let (x, y) = (i32::from(sx) + dx, i32::from(sy) + dy);
-                            if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
-                                let o = ((y as u32 * w + x as u32) * 4) as usize;
-                                px[o..o + 4].copy_from_slice(&brass);
+                // Hollow cyan pedestals are suggestions. Only solid brass marks are saved.
+                for (points, color, radius, height, hollow) in [
+                    (&self.spawn_hints, theme.cyan, 4i32, 6, true),
+                    (&doc.spawns, theme.brass_bright, 2, 3, false),
+                ] {
+                    let color = rgba(color, 1.0);
+                    for &(sx, sy) in points {
+                        for dx in -radius..=radius {
+                            for dy in -height..=0 {
+                                if hollow && dx.abs() < radius && dy != -height && dy != 0 {
+                                    continue;
+                                }
+                                let (x, y) = (i32::from(sx) + dx, i32::from(sy) + dy);
+                                if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
+                                    let o = ((y as u32 * w + x as u32) * 4) as usize;
+                                    px[o..o + 4].copy_from_slice(&color);
+                                }
                             }
                         }
                     }

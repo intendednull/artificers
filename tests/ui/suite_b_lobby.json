@@ -125,7 +125,8 @@
 
     {"note": "Start needs everyone ready and the map synced."},
     {"expect": {"node": "btn.lobby.start_match", "enabled": false}},
-    {"expect": {"node": "err.lobby.cannot_start", "error_text_contains": "not ready"}},
+    {"expect": {"absent": ["err.lobby.cannot_start"], "node": "btn.lobby.toggle_ready", "value": "Mark Ready"}},
+    {"expect": {"node": "badge.lobby.ready.0", "value": "Preparing", "selected": false}},
     {"do": "select", "id": "select.lobby.spellbook.0", "option": "Preset: Volta"},
     {"expect": {"node": "select.lobby.spellbook.0", "value": "Preset: Volta"}},
     {"expect": {"node": "select.lobby.spellbook.1", "enabled": false}},
@@ -135,7 +136,7 @@
     {"do": "select", "id": "select.lobby.map", "option": "Copper Foundry"},
     {"expect": {"node": "badge.lobby.map_syncing"}},
     {"expect": {"node": "btn.lobby.start_match", "enabled": false}},
-    {"expect": {"node": "err.lobby.cannot_start", "error_text_contains": "syncing"}},
+    {"expect": {"absent": ["err.lobby.cannot_start"]}},
     {"wait": {"settled": true}},
     {"expect": {"absent": ["badge.lobby.map_syncing", "err.lobby.cannot_start", "select.lobby.turn_timer", "select.lobby.retreat_timer", "select.lobby.sudden_death", "select.lobby.sd_round"]}},
     {"expect": {"node": "btn.lobby.toggle_rules", "selected": false, "value_contains": "20s turn"}},

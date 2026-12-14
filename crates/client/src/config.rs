@@ -157,6 +157,10 @@ pub struct Fx {
     pub hitstop: bool,
     /// Reduced-flash setting.
     pub reduced_flash: bool,
+    /// Artificer silhouette outline width in px (`1` or `2`).
+    pub outline_width: u8,
+    /// Color-blind palette / daltonization mode (`0` Off, `1` Deuteranopia, `2` Protanopia, `3` Tritanopia).
+    pub colorblind: u8,
 }
 
 impl Fx {
@@ -169,6 +173,8 @@ impl Fx {
         shake: 1.0,
         hitstop: true,
         reduced_flash: false,
+        outline_width: 1,
+        colorblind: 0,
     };
     pub const OFF: Fx = Fx {
         light: false,
@@ -179,10 +185,12 @@ impl Fx {
         shake: 0.0,
         hitstop: false,
         reduced_flash: false,
+        outline_width: 1,
+        colorblind: 0,
     };
     /// Whether the post composite replaces the plain C2 blit.
     pub fn post(self) -> bool {
-        self.light || self.rain || self.vignette || self.grain
+        self.light || self.rain || self.vignette || self.grain || self.colorblind > 0
     }
 }
 

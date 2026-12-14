@@ -450,6 +450,9 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
         "badge.lobby.transport" => compact_transport(&v),
         "select.lobby.sudden_death" => display_sudden_death(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
+        "select.sandbox.paint_mat" | "select.craft.mat_param" => {
+            ui::keywords::material_display(&v).to_owned()
+        }
         "badge.title.profile_preview" => compact_profile(&v),
         "hud.timer.turn" => compact_timer(&v),
         "hud.round.counter" => compact_round(&v),
@@ -3841,7 +3844,18 @@ fn spawn_hud_top_pill(
                         if local_turn {
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
-                                hdr_font.clone(),
+                                // Keep the distinguishing number at the end of a long
+                                // hot-seat name alongside the clock on narrow phones.
+                                if compact
+                                    && banner_node
+                                        .value
+                                        .as_deref()
+                                        .is_some_and(|v| v.chars().count() > 16)
+                                {
+                                    t.header_font_px(16.0)
+                                } else {
+                                    hdr_font.clone()
+                                },
                                 TextColor(local_color),
                                 TextShadow {
                                     offset: Vec2::splat(2.0),
@@ -5404,6 +5418,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                     sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
                 let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                     compact_spellbook(&label)
+                } else if matches!(
+                    sel.as_str(),
+                    "select.sandbox.paint_mat" | "select.craft.mat_param"
+                ) {
+                    ui::keywords::material_display(&label).to_owned()
                 } else if sel.as_str() == "select.lobby.sudden_death" {
                     display_sudden_death(&label)
                 } else {
@@ -5482,6 +5501,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
         let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
             compact_spellbook(&label)
+        } else if matches!(
+            sel.as_str(),
+            "select.sandbox.paint_mat" | "select.craft.mat_param"
+        ) {
+            ui::keywords::material_display(&label).to_owned()
         } else if sel.as_str() == "select.lobby.sudden_death" {
             display_sudden_death(&label)
         } else {
@@ -6378,8 +6402,9 @@ fn select<'a>(
     let t = ctx.theme;
     let compact = ctx.compact();
     let open = ctx.open_select == Some(id);
+    let focused = ctx.focus == Some(id);
     let (fill, mut border) = frame_colors(t, id, n);
-    if open {
+    if open || focused {
         border = t.brass_bright;
     }
     let lobby_row = id.as_str().starts_with("select.lobby.spellbook.");
@@ -6485,6 +6510,34 @@ fn select<'a>(
     outer
 }
 
+/// Visual state of one discrete segment inside a `Role::Slider` track (P2-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliderSegStyle {
+    /// Unlit track segment (`slate_panel`).
+    Empty,
+    /// Lit filled bar below the active value (`brass`).
+    Filled,
+    /// Bright active thumb bar (`brass_bright`).
+    Head,
+}
+
+/// Computes the visual style of segment `seg_idx` on a slider. When the slider's value is `"0"`,
+/// strictly renders **0 lit gold bars** so muted/zeroed channels read visually empty (P2-3).
+pub fn slider_segment_style(
+    selected_idx: Option<usize>,
+    selected_value: &str,
+    seg_idx: usize,
+) -> SliderSegStyle {
+    if selected_value.trim() == "0" {
+        return SliderSegStyle::Empty;
+    }
+    match selected_idx {
+        Some(a) if seg_idx == a => SliderSegStyle::Head,
+        Some(a) if seg_idx < a => SliderSegStyle::Filled,
+        _ => SliderSegStyle::Empty,
+    }
+}
+
 fn slider<'a>(
     p: &'a mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -6494,6 +6547,7 @@ fn slider<'a>(
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
     let compact = ctx.compact();
+    let focused = ctx.focus == Some(id);
     let compact_audio = compact
         && id.as_str().starts_with("slider.settings.")
         && id.as_str() != "slider.settings.outline_width";
@@ -6580,11 +6634,15 @@ fn slider<'a>(
                 ..default()
             },
             BackgroundColor(t.void),
-            BorderColor::all(t.ink_border),
+            BorderColor::all(if focused { t.cyan } else { t.ink_border }),
         ))
         .with_children(|track| {
             for (i, (o, _)) in opts.iter().enumerate() {
-                let filled = at.is_some_and(|a| i <= a);
+                let seg_bg = match slider_segment_style(at, &value, i) {
+                    SliderSegStyle::Head => t.brass_bright,
+                    SliderSegStyle::Filled => t.brass,
+                    SliderSegStyle::Empty => t.slate_panel,
+                };
                 let mut seg = track.spawn((
                     Node {
                         flex_grow: 1.0,
@@ -6593,13 +6651,7 @@ fn slider<'a>(
                         height: Val::Percent(100.0),
                         ..default()
                     },
-                    BackgroundColor(if at == Some(i) {
-                        t.brass_bright
-                    } else if filled {
-                        t.brass
-                    } else {
-                        t.slate_panel
-                    }),
+                    BackgroundColor(seg_bg),
                 ));
                 if let Some(layer) = live
                     && n.enabled
@@ -6840,6 +6892,12 @@ fn meter<'a>(
     outer
 }
 
+/// True when `err.controls.conflict` holds a non-error keybind swap/move info notice (P2-1)
+/// rather than a hard rejection (e.g. reserved key).
+pub fn is_controls_info_notice(id: &str, text: &str) -> bool {
+    id == "err.controls.conflict" && (text.starts_with("Swapped ") || text.contains(" moved from "))
+}
+
 fn error<'a>(
     p: &'a mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -6853,6 +6911,12 @@ fn error<'a>(
         .unwrap_or_else(|| n.label.clone())
         .replace("★ ", "")
         .replace('★', "");
+    let info_notice = is_controls_info_notice(id.as_str(), &text);
+    let (bg, accent) = if info_notice {
+        (t.amber.with_alpha(0.14), t.brass_bright)
+    } else {
+        (t.crimson.with_alpha(0.14), t.crimson)
+    };
     let mut e = p.spawn((
         Node {
             flex_direction: FlexDirection::Row,
@@ -6862,18 +6926,18 @@ fn error<'a>(
             border: UiRect::left(Val::Px(3.0)),
             ..default()
         },
-        BackgroundColor(t.crimson.with_alpha(0.14)),
-        BorderColor::all(t.crimson),
+        BackgroundColor(bg),
+        BorderColor::all(accent),
     ));
     e.with_children(|c| {
-        // The wax seal.
+        // The wax seal (gold info pip for keybind swap notices, crimson for hard errors).
         c.spawn((
             Node {
                 width: Val::Px(10.0),
                 height: Val::Px(10.0),
                 ..default()
             },
-            BackgroundColor(t.crimson),
+            BackgroundColor(accent),
         ));
         c.spawn((
             Text::new(text),
@@ -7055,8 +7119,11 @@ fn readout<'a>(
     let local_color = ctx
         .local_seat
         .map_or(t.cyan, |seat| t.player_color(usize::from(seat.0)));
-    let is_your_turn_callout = callout && n.label.eq_ignore_ascii_case("Your Turn!");
-    let is_sudden_death_callout = callout && n.label.to_ascii_lowercase().contains("sudden death");
+    // Style the original event. The displayed text can contain any player name,
+    // including "Sudden Death".
+    let event = ctx.hud.callout.as_deref().unwrap_or_default();
+    let is_your_turn_callout = callout && event.eq_ignore_ascii_case("Your Turn!");
+    let is_sudden_death_callout = callout && event.to_ascii_lowercase().contains("sudden death");
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Trial Lab");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
     let is_profile = s == "badge.title.profile_preview";
@@ -7145,7 +7212,11 @@ fn readout<'a>(
             // Neon: Jacquard 12 at 36 px, 2 px noir.void shadow, over a subtle scrim.
             c.spawn((
                 Text::new(value_text(id, n)),
-                t.header_font(36.0),
+                if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
+                    t.header_font_px(24.0)
+                } else {
+                    t.header_font(36.0)
+                },
                 TextColor(if is_sudden_death_callout {
                     t.amber
                 } else if is_your_turn_callout {
@@ -7482,6 +7553,48 @@ mod tests {
         assert_eq!(compact_spell_value("ready"), "");
         assert_eq!(compact_spell_value("CD: 2"), "· CD 2");
         assert_eq!(compact_spell_value("USED"), "· USED");
+    }
+
+    #[test]
+    fn slider_zero_lights_zero_segments() {
+        let lit_count = |idx: Option<usize>, val: &str, len: usize| {
+            (0..len)
+                .filter(|&i| slider_segment_style(idx, val, i) != SliderSegStyle::Empty)
+                .count()
+        };
+        // 11-step audio slider at 0 -> strictly 0 lit gold bars (P2-3).
+        assert_eq!(lit_count(Some(0), "0", 11), 0);
+        // 10% lights segments 0..=1; 100% lights all 11.
+        assert_eq!(lit_count(Some(1), "10", 11), 2);
+        assert_eq!(
+            slider_segment_style(Some(1), "10", 0),
+            SliderSegStyle::Filled
+        );
+        assert_eq!(slider_segment_style(Some(1), "10", 1), SliderSegStyle::Head);
+        assert_eq!(lit_count(Some(10), "100", 11), 11);
+        // 1..=2 Outline Width slider has no 0 option: 1 lights 1 bar, 2 lights 2 bars.
+        assert_eq!(lit_count(Some(0), "1", 2), 1);
+        assert_eq!(lit_count(Some(1), "2", 2), 2);
+    }
+
+    #[test]
+    fn controls_swap_notice_uses_gold_info_not_error() {
+        assert!(is_controls_info_notice(
+            "err.controls.conflict",
+            "Swapped E (Swift Utility) with Q (Ultimate 1)"
+        ));
+        assert!(is_controls_info_notice(
+            "err.controls.conflict",
+            "I moved from Pin Inspect to Swift Utility"
+        ));
+        assert!(!is_controls_info_notice(
+            "err.controls.conflict",
+            "Ctrl is reserved and cannot be bound"
+        ));
+        assert!(!is_controls_info_notice(
+            "err.join.invalid",
+            "Swapped something"
+        ));
     }
 
     #[test]

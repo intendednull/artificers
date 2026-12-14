@@ -232,9 +232,9 @@ fn clamp_post_impact(
 ) -> PostImpact {
     if reduced_flash {
         PostImpact {
-            flash_rgb: flash_rgb.clamp(Vec3::ZERO, Vec3::splat(0.035)),
-            bloom_boost: bloom_boost.clamp(0.0, 0.20),
-            exposure_boost: exposure_boost.clamp(0.0, 0.08),
+            flash_rgb: Vec3::ZERO,
+            bloom_boost: bloom_boost.clamp(0.0, 0.15),
+            exposure_boost: exposure_boost.clamp(0.0, 0.05),
         }
     } else {
         PostImpact {
@@ -422,6 +422,8 @@ struct Juice {
     blocks: [bool; 256],
     tones: Vec<[Color; 3]>,
     seat_colors: Vec<Color>,
+    /// Last synced color-blind mode (`0..=3`) for `seat_colors`.
+    colorblind_mode: u8,
     /// Incandescent fireball ramp: white-hot core prepended onto `tune.ember_ramp`.
     ramp: Vec<Color>,
     body_font: Handle<Font>,
@@ -736,6 +738,7 @@ fn setup(
         blocks: rain_blockers(&data.set),
         tones,
         seat_colors: r.player_colors.iter().map(|c| color_of(c)).collect(),
+        colorblind_mode: 0,
         ramp,
         body_font: fonts.body.clone(),
         head_font: fonts.head.clone(),
@@ -2928,6 +2931,12 @@ fn simulate(
 ) {
     let fx = cfg.fx;
     let j = &mut *sim_fx.juice;
+    let want_cb = fx.colorblind.min(3);
+    if j.colorblind_mode != want_cb {
+        j.seat_colors =
+            crate::palette::colorblind_player_colors(&data.present.render.player_colors, want_cb);
+        j.colorblind_mode = want_cb;
+    }
     let time_scale = &mut *sim_fx.time_scale;
     let post_impact = &mut *sim_fx.post_impact;
     let lights = &mut *sim_fx.lights;
@@ -3088,12 +3097,17 @@ fn simulate(
         let t = (cf.age / cf.max.max(0.001)).clamp(0.0, 1.0);
         let ease = 1.0 - (1.0 - t).powi(2);
         let sz = cf.size_from + (cf.size_to - cf.size_from) * ease;
-        let alpha = (1.0 - t * t).clamp(0.0, 1.0) * if fx.reduced_flash { 0.55 } else { 0.95 };
+        let alpha = (1.0 - t * t).clamp(0.0, 1.0) * if fx.reduced_flash { 0.30 } else { 0.95 };
+        let hot = if fx.reduced_flash {
+            cf.color_hot.mix(&cf.color_cool, 0.55)
+        } else {
+            cf.color_hot
+        };
         batches.core.push(
             cell_to_world(cf.cell, actors.size),
             Vec2::splat(sz),
             cf.rot,
-            cf.color_hot.mix(&cf.color_cool, t).with_alpha(alpha),
+            hot.mix(&cf.color_cool, t).with_alpha(alpha),
         );
     }
     batches.core.commit(meshes);
@@ -3669,6 +3683,35 @@ fn aim_arc(
     arc.commit(&mut meshes);
 }
 
+/// Pure camera-shake + directional-kick offset calculation (in screen pixels).
+/// Strictly returns `Vec2::ZERO` whenever `shake_scale <= 0.0`.
+#[allow(clippy::too_many_arguments)]
+fn compute_shake_offset_px(
+    trauma: f32,
+    shake_px: f32,
+    shake_scale: f32,
+    reduced_flash: bool,
+    dir: Vec2,
+    kick_offset: Vec2,
+    t: f32,
+    ppc: f32,
+) -> Vec2 {
+    if shake_scale <= 0.0 || (trauma <= 0.0 && kick_offset == Vec2::ZERO) {
+        return Vec2::ZERO;
+    }
+    let flash_damp = if reduced_flash { 0.38 } else { 1.0 };
+    let amp = trauma.max(0.0).powf(1.45) * shake_px * 2.65 * shake_scale * flash_damp;
+    let n1 =
+        (t * 58.0).sin() * 0.52 + (t * 97.0 + 1.3).sin() * 0.32 + (t * 143.0 + 0.4).sin() * 0.16;
+    let n2 = (t * 67.0 + 0.7).sin() * 0.52
+        + (t * 113.0 + 2.1).sin() * 0.32
+        + (t * 157.0 + 1.9).sin() * 0.16;
+    let perp = Vec2::new(-dir.y, dir.x);
+    let shake_cells = (dir * n1 + perp * 0.42 * n2) * amp;
+    // Whole sim pixels, no rotation; combines high-energy shake + directional camera kick.
+    (shake_cells + kick_offset).round() * ppc.max(1.0)
+}
+
 fn shake(
     time: Res<Time<Real>>,
     cfg: Res<Config>,
@@ -3683,26 +3726,16 @@ fn shake(
     let dt = time.delta_secs().min(0.05);
     let decay = juice.tune.trauma_decay * 0.78;
     juice.trauma = (juice.trauma - decay * dt).max(0.0);
-    let scale = cfg.fx.shake;
-    if scale <= 0.0 || (juice.trauma <= 0.0 && cam_kick.offset == Vec2::ZERO) {
-        tf.translation.x = 0.0;
-        tf.translation.y = 0.0;
-        return;
-    }
-    let ppc = rig.ppc.max(1.0);
-    let t = time.elapsed_secs();
-    let flash_damp = if cfg.fx.reduced_flash { 0.38 } else { 1.0 };
-    let amp = juice.trauma.powf(1.45) * juice.tune.shake_px * 2.65 * scale * flash_damp;
-    let n1 =
-        (t * 58.0).sin() * 0.52 + (t * 97.0 + 1.3).sin() * 0.32 + (t * 143.0 + 0.4).sin() * 0.16;
-    let n2 = (t * 67.0 + 0.7).sin() * 0.52
-        + (t * 113.0 + 2.1).sin() * 0.32
-        + (t * 157.0 + 1.9).sin() * 0.16;
-    let d = juice.dir;
-    let perp = Vec2::new(-d.y, d.x);
-    let shake_cells = (d * n1 + perp * 0.42 * n2) * amp;
-    // Whole sim pixels, no rotation; combines high-energy shake + directional camera kick.
-    let off = (shake_cells + cam_kick.offset).round() * ppc;
+    let off = compute_shake_offset_px(
+        juice.trauma,
+        juice.tune.shake_px,
+        cfg.fx.shake,
+        cfg.fx.reduced_flash,
+        juice.dir,
+        cam_kick.offset,
+        time.elapsed_secs(),
+        rig.ppc,
+    );
     tf.translation.x = off.x;
     tf.translation.y = off.y;
 }
@@ -3769,6 +3802,7 @@ mod tests {
             blocks: [false; 256],
             tones: Vec::new(),
             seat_colors: Vec::new(),
+            colorblind_mode: 0,
             ramp: Vec::new(),
             body_font: Handle::default(),
             head_font: Handle::default(),
@@ -3864,15 +3898,41 @@ mod tests {
         let clamped = clamp_post_impact(Vec3::new(0.28, 0.18, 0.08), 1.3, 0.55, true);
         assert!(full.flash_rgb.x > 0.10);
         assert!(full.bloom_boost > 1.0);
-        assert!(clamped.flash_rgb.x <= 0.035);
-        assert!(clamped.flash_rgb.y <= 0.035);
-        assert!(clamped.bloom_boost <= 0.20);
-        assert!(clamped.exposure_boost <= 0.08);
+        assert_eq!(clamped.flash_rgb, Vec3::ZERO);
+        assert!(clamped.bloom_boost <= 0.15);
+        assert!(clamped.exposure_boost <= 0.05);
 
         let hs_full = blast_hitstop_ms(12, 3, true, false);
         let hs_reduced = blast_hitstop_ms(12, 3, true, true);
         assert!((60..=75).contains(&hs_full));
         assert!(hs_reduced <= 32);
+    }
+
+    #[test]
+    fn screen_shake_zero_percent_strictly_zeros_shake_and_kick() {
+        let nonzero = compute_shake_offset_px(
+            0.95,
+            6.0,
+            1.0,
+            false,
+            Vec2::X,
+            Vec2::new(4.0, -2.0),
+            0.37,
+            2.0,
+        );
+        assert_ne!(nonzero, Vec2::ZERO);
+
+        let zeroed = compute_shake_offset_px(
+            0.95,
+            6.0,
+            0.0,
+            false,
+            Vec2::X,
+            Vec2::new(4.0, -2.0),
+            0.37,
+            2.0,
+        );
+        assert_eq!(zeroed, Vec2::ZERO);
     }
 
     #[test]
@@ -3927,6 +3987,7 @@ mod tests {
             blocks: [false; 256],
             tones: Vec::new(),
             seat_colors: Vec::new(),
+            colorblind_mode: 0,
             ramp: Vec::new(),
             body_font: Handle::default(),
             head_font: Handle::default(),

@@ -166,7 +166,6 @@ impl CameraRig {
     }
 
     /// Screen position → sim cell, for the HUD world canvas (D2). `None` outside the arena.
-    #[allow(dead_code)] // consumed by the D2 world canvas at integration
     pub fn screen_to_cell(&self, screen: Vec2, size: (u16, u16)) -> Option<IVec2> {
         let c = world_to_cell(self.screen_to_world(screen), size).floor();
         let inside = c.x >= 0.0 && c.y >= 0.0 && c.x < f32::from(size.0) && c.y < f32::from(size.1);
@@ -246,9 +245,13 @@ impl Plugin for CameraPlugin {
     }
 }
 
-fn world_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
+fn world_target(images: &mut Assets<Image>, size: UVec2, int_scale: bool) -> Handle<Image> {
     let mut img = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
-    img.sampler = ImageSampler::nearest();
+    img.sampler = if int_scale {
+        ImageSampler::nearest()
+    } else {
+        ImageSampler::linear()
+    };
     images.add(img)
 }
 
@@ -281,7 +284,7 @@ fn spawn_cameras(
     mut color_mats: ResMut<Assets<ColorMaterial>>,
     fonts: Option<Res<Fonts>>,
 ) {
-    let world_rt = world_target(&mut images, UVec2::new(2, 2));
+    let world_rt = world_target(&mut images, UVec2::new(2, 2), cfg.int_scale);
     commands.spawn((
         Camera2d,
         Camera {
@@ -582,6 +585,7 @@ fn apply_pinch_to_rig(rig: &mut CameraRig, pinch: crate::pointer::PinchDelta) {
 /// whole cells and offsets the blit by the sub-cell remainder.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn place_world(
+    cfg: Res<Config>,
     mut rig: ResMut<CameraRig>,
     mut images: ResMut<Assets<Image>>,
     mut color_mats: ResMut<Assets<ColorMaterial>>,
@@ -621,9 +625,20 @@ fn place_world(
     let mut new_rt = None;
     if size != rig.target_size {
         rig.target_size = size;
-        let rt = world_target(&mut images, size);
+        let rt = world_target(&mut images, size, cfg.int_scale);
         *target = RenderTarget::Image(rt.clone().into());
         new_rt = Some(rt);
+    } else if let RenderTarget::Image(rt) = &*target
+        && let Some(mut img) = images.get_mut(&rt.handle)
+    {
+        let want = if cfg.int_scale {
+            ImageSampler::nearest()
+        } else {
+            ImageSampler::linear()
+        };
+        if img.sampler != want {
+            img.sampler = want;
+        }
     }
     let whole = rig.center.floor();
     cam_tf.translation = whole.extend(cam_tf.translation.z);

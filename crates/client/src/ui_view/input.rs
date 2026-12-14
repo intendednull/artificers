@@ -78,7 +78,8 @@ impl ScrollList {
 }
 
 /// Maps any horizontal logical coordinate `x` onto the nearest option of `slider`, clamping past
-/// the left/right edges of the track cleanly to the min (`0%`) / max (`100%`) option (`MF-P1-1`).
+/// the left/right edges of the track cleanly to the min (`0%`) / max (`100%`) option (`MF-P1-1`,
+/// `P2-2`).
 pub fn slider_option_at_x(hits: &HitList, slider: &QaId, x: f32) -> Option<String> {
     let mut leftmost: Option<(f32, &str)> = None;
     let mut rightmost: Option<(f32, &str)> = None;
@@ -146,6 +147,10 @@ pub struct Press {
     /// Canvas stroke so far, in canvas pixels.
     path: Vec<(i32, i32)>,
     shift: bool,
+    /// Trial Lab live-paint strokes stream `CanvasOp::Paint` on press/drag so release does not re-emit.
+    streamed_paint: bool,
+    /// Last streamed canvas pixel during a live Trial Lab Shift+Drag stroke.
+    last_painted: Option<(i32, i32)>,
     /// Active slider being scrubbed (`TouchPhase::Started` → `Moved` → `Ended` or mouse drag).
     slider: Option<QaId>,
     /// Last option emitted during the active slider scrub.
@@ -197,7 +202,95 @@ fn finish_dangling_live_stroke(c: &mut core::Core, press: &mut Press) {
         });
     }
     press.live_stroke = false;
+    press.streamed_paint = false;
+    press.last_painted = None;
     press.path.clear();
+}
+
+/// Duration (seconds) after entering an editor screen (`screen.world_canvas`,
+/// `screen.pixel_wardrobe`) during which stray double-click bleed-through presses on the editor
+/// canvas are ignored (QA-Edge-Recovery P2-1).
+const EDITOR_CANVAS_GUARD_SECS: f64 = 0.25;
+
+/// Guards editor canvases (`canvas.canvas.level`, `canvas.wardrobe.grid`) against double-click
+/// bleed-through from the Title button that opened the editor.
+#[derive(Default)]
+pub(crate) struct EditorCanvasGuard {
+    last_screen: Option<QaId>,
+    block_until_secs: f64,
+    frames_left: u8,
+}
+
+impl EditorCanvasGuard {
+    fn is_editor_screen(screen: &QaId) -> bool {
+        matches!(
+            screen.as_str(),
+            "screen.world_canvas" | "screen.pixel_wardrobe"
+        )
+    }
+
+    fn is_editor_canvas(id: &QaId) -> bool {
+        matches!(id.as_str(), "canvas.canvas.level" | "canvas.wardrobe.grid")
+    }
+
+    /// Advances per-frame state and arms the guard whenever entering an editor screen.
+    /// Returns `true` if `active_screen` changed since the last observation.
+    pub(crate) fn observe(&mut self, active_screen: &QaId, now_secs: f64) -> bool {
+        if self.frames_left > 0 {
+            self.frames_left -= 1;
+        }
+        if self.last_screen.as_ref() != Some(active_screen) {
+            self.last_screen = Some(active_screen.clone());
+            if Self::is_editor_screen(active_screen) {
+                self.block_until_secs = now_secs + EDITOR_CANVAS_GUARD_SECS;
+                self.frames_left = 2;
+            } else {
+                self.disarm();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Disarms the guard once the player intentionally interacts with any non-canvas editor widget.
+    pub(crate) fn disarm(&mut self) {
+        self.block_until_secs = 0.0;
+        self.frames_left = 0;
+    }
+
+    /// Returns `true` if a pointer-down on `id` should be dropped as double-click bleed-through.
+    pub(crate) fn blocks_canvas(&self, id: &QaId, now_secs: f64) -> bool {
+        Self::is_editor_canvas(id) && (self.frames_left > 0 || now_secs < self.block_until_secs)
+    }
+}
+
+fn is_sandbox_screen(model: &ui::UiModel) -> bool {
+    matches!(model.screen(), ui::model::Screen::Match { sandbox: true })
+        || model.hud_facts().phase == Some(sim::TurnPhase::Sandbox)
+}
+
+/// Maps a logical viewport position to a canvas cell; for the live Trial Lab world canvas, uses
+/// [`CameraRig::screen_to_cell`] so strokes land on the exact visible sim cell under any zoom/pan.
+fn canvas_cell_at(
+    id: &QaId,
+    rect: &Rect,
+    size: (i32, i32),
+    p: Vec2,
+    rig: Option<&crate::camera::CameraRig>,
+    actors: Option<&crate::game::Actors>,
+) -> Option<(i32, i32)> {
+    if id.as_str() == "canvas.hud.world"
+        && crate::play::match_running()
+        && let (Some(rig), Some(actors)) = (rig, actors)
+        && actors.size.0 > 0
+        && actors.size.1 > 0
+        && rig.ppc > 0.01
+        && rig.view.x > 1.0
+        && rig.view.y > 1.0
+    {
+        return rig.screen_to_cell(p, actors.size).map(|c| (c.x, c.y));
+    }
+    Some(canvas_px(rect, size, p))
 }
 
 /// Converts a Bevy `Touch::position()` into logical window coordinates matching `HitList` and
@@ -264,6 +357,101 @@ pub fn code_name(k: KeyCode) -> Option<String> {
     (!modifier && !s.contains('(')).then_some(s)
 }
 
+/// Whether a UI node participates in keyboard `Tab` / `Shift+Tab` focus traversal (P1-3).
+pub fn is_focusable_node(n: &ui::UiNode) -> bool {
+    n.enabled
+        && matches!(
+            n.role,
+            Role::Button
+                | Role::Toggle
+                | Role::Tab
+                | Role::Select
+                | Role::Slider
+                | Role::Card
+                | Role::Slot
+                | Role::Tool
+                | Role::Swatch
+        )
+}
+
+/// Deterministic visual reading-order list of focusable widgets in the active modal (or screen).
+pub fn focusable_order(snap: &ui::UiSnapshot, bounds: &BTreeMap<QaId, ui::Rect>) -> Vec<QaId> {
+    let filter_by_bounds = !bounds.is_empty();
+    let mut items: Vec<(QaId, Option<ui::Rect>)> = snap
+        .nodes
+        .iter()
+        .filter(|(id, n)| is_focusable_node(n) && (!filter_by_bounds || bounds.contains_key(*id)))
+        .map(|(id, _)| (id.clone(), bounds.get(id).copied()))
+        .collect();
+    if filter_by_bounds {
+        let zero = ui::Rect {
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+        };
+        items.sort_by(|(id_a, ra), (id_b, rb)| {
+            let (ra, rb) = (ra.unwrap_or(zero), rb.unwrap_or(zero));
+            (ra.y / 12, ra.x, id_a.as_str()).cmp(&(rb.y / 12, rb.x, id_b.as_str()))
+        });
+    }
+    items.into_iter().map(|(id, _)| id).collect()
+}
+
+/// Advances keyboard focus forward (`Tab`) or backward (`Shift+Tab`) with wrap-around (P1-3).
+pub fn step_focus(order: &[QaId], current: Option<&QaId>, backward: bool) -> Option<QaId> {
+    if order.is_empty() {
+        return None;
+    }
+    match current.and_then(|cur| order.iter().position(|id| id == cur)) {
+        Some(i) => {
+            let next = if backward {
+                (i + order.len() - 1) % order.len()
+            } else {
+                (i + 1) % order.len()
+            };
+            Some(order[next].clone())
+        }
+        None => Some(if backward {
+            order[order.len() - 1].clone()
+        } else {
+            order[0].clone()
+        }),
+    }
+}
+
+/// Steps a discrete `Role::Slider` or `Role::Select` option list by `delta` (`-1` or `+1`),
+/// clamping when `wrap == false` and wrapping when `wrap == true`.
+pub fn step_option(
+    options: &[(String, bool)],
+    current: Option<&str>,
+    delta: isize,
+    wrap: bool,
+) -> Option<String> {
+    let enabled: Vec<&str> = options
+        .iter()
+        .filter(|(_, en)| *en)
+        .map(|(label, _)| label.as_str())
+        .collect();
+    if enabled.is_empty() {
+        return None;
+    }
+    let cur = current.and_then(|v| enabled.iter().position(|&o| o == v));
+    let next_idx = match cur {
+        Some(i) => {
+            let n = enabled.len() as isize;
+            let raw = i as isize + delta;
+            if wrap {
+                raw.rem_euclid(n) as usize
+            } else {
+                raw.clamp(0, n - 1) as usize
+            }
+        }
+        None => 0,
+    };
+    Some(enabled[next_idx].to_owned())
+}
+
 /// Triggers Web Share / full `{origin}/?room={CODE}` clipboard copy when `btn.lobby.copy_link`
 /// produces a relay/local room link in real mode.
 fn maybe_share_room_link(c: &core::Core) {
@@ -281,12 +469,25 @@ fn maybe_share_room_link(c: &core::Core) {
     }
 }
 
+/// Per-frame local state for [`pointer_and_keys`] (bundled to stay well under Bevy's 16-param limit).
 #[derive(Default)]
 pub struct InputLocals {
     press: Press,
     mouse_hold: Option<QaId>,
     touch_presses: BTreeMap<u64, Press>,
     hovered: Option<QaId>,
+    editor_guard: EditorCanvasGuard,
+}
+
+/// Optional world/time/scroll context bundled for [`pointer_and_keys`] to stay well under Bevy's
+/// 16-parameter system limit while preserving headless unit-test compatibility.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct WorldInputContext<'w, 's> {
+    time: Option<Res<'w, Time<Real>>>,
+    rig: Option<Res<'w, crate::camera::CameraRig>>,
+    actors: Option<Res<'w, crate::game::Actors>>,
+    scrolls: Option<Res<'w, ScrollList>>,
+    scroll_q: Query<'w, 's, &'static mut ScrollPosition>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -298,8 +499,7 @@ pub fn pointer_and_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut kb: MessageReader<KeyboardInput>,
     hits: Res<HitList>,
-    scrolls: Option<Res<ScrollList>>,
-    mut scroll_q: Query<&mut ScrollPosition>,
+    world_ctx: WorldInputContext,
     mut pointer: ResMut<Pointer>,
     mut tooltip: ResMut<super::tooltip::TooltipState>,
     mut gate: ResMut<crate::input::InputGate>,
@@ -308,14 +508,25 @@ pub fn pointer_and_keys(
     // Actions reach the local match in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
+    let WorldInputContext {
+        time,
+        rig,
+        actors,
+        scrolls,
+        mut scroll_q,
+    } = world_ctx;
     let InputLocals {
         press,
         mouse_hold,
         touch_presses,
         hovered,
+        editor_guard,
     } = &mut *locals;
     pointer.begin_frame();
     pointer.sync_mouse(window.cursor_position(), &mouse);
+    let now_secs = time.as_deref().map_or(0.0, Time::elapsed_secs_f64);
+    let rig_ref = rig.as_deref();
+    let actors_ref = actors.as_deref();
 
     let has_touch_events = touches.any_just_pressed()
         || touches.any_just_released()
@@ -336,8 +547,15 @@ pub fn pointer_and_keys(
 
     core::with(|c| {
         let snap = c.shell.snapshot();
+        if editor_guard.observe(&snap.active_screen, now_secs) {
+            // Drop any in-flight press that started before entering the new screen so it can
+            // never bleed onto an editor canvas (QA-Edge-Recovery P2-1).
+            *press = Press::default();
+            touch_presses.clear();
+        }
         let modal = !snap.open_modals.is_empty();
         let in_match = snap.active_screen.as_str() == "screen.match_hud";
+        let in_sandbox = in_match && !modal && is_sandbox_screen(&c.shell.model);
         let viewport = Vec2::new(window.width(), window.height());
         let joystick_enabled = snap.layout == ui::LayoutMode::CompactTouch
             && c.shell.model.touch_controls() == ui::TouchControlMode::Joystick
@@ -452,6 +670,15 @@ pub fn pointer_and_keys(
                     continue;
                 }
                 // Regular UI widget touch.
+                if let Some((_, Hit::Node(id))) = &hit_under {
+                    if editor_guard.blocks_canvas(id, now_secs) {
+                        pointer.touches.insert(tid, TouchRole::Cancelled);
+                        continue;
+                    }
+                    if role_of(id) != Some(Role::Canvas) {
+                        editor_guard.disarm();
+                    }
+                }
                 if matches!(
                     &hit_under,
                     Some((_, Hit::Node(id))) if id.as_str() == "btn.hud.touch.cancel_cast"
@@ -485,6 +712,8 @@ pub fn pointer_and_keys(
                     start: pos,
                     path: Vec::new(),
                     shift,
+                    streamed_paint: false,
+                    last_painted: None,
                     slider: slider_id.clone(),
                     last_slider_opt: None,
                     scroll: scroll_target,
@@ -520,8 +749,11 @@ pub fn pointer_and_keys(
                 let keep_open = matches!(&tp.hit, Some(Hit::Option { .. }))
                     || in_dropdown_scroll
                     || matches!((&tp.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
-                if !keep_open && c.open_select.take().is_some() {
-                    c.scroll_offsets.remove("dropdown");
+                if !keep_open {
+                    if c.open_select.take().is_some() {
+                        c.scroll_offsets.remove("dropdown");
+                    }
+                    c.open_select_idx = None;
                 }
                 let tapped_text_input =
                     matches!(&tp.hit, Some(Hit::Node(id)) if role_of(id) == Some(Role::TextInput));
@@ -707,6 +939,11 @@ pub fn pointer_and_keys(
                                     if is_copy {
                                         maybe_share_room_link(c);
                                     }
+                                    let post_screen = c.shell.snapshot().active_screen;
+                                    if editor_guard.observe(&post_screen, now_secs) {
+                                        *press = Press::default();
+                                        touch_presses.clear();
+                                    }
                                 }
                             } else {
                                 finish_dangling_live_stroke(c, &mut p);
@@ -745,6 +982,7 @@ pub fn pointer_and_keys(
         c.joystick_state = pointer.joystick;
 
         // --- Desktop Mouse (routed through `Pointer::mouse`; suppressed during touch activity).
+        let mut released_sandbox_paint = false;
         if !pointer.touch_active() {
             // Hover (model-visible).
             let now = match &under {
@@ -833,33 +1071,52 @@ pub fn pointer_and_keys(
                 && let Some(p) = cursor
             {
                 finish_dangling_live_stroke(c, press);
-                let slider_id = match under.as_ref().map(|(_, h)| h) {
-                    Some(Hit::Segment { slider, .. }) => Some(slider.clone()),
-                    Some(Hit::Node(id)) if role_of(id) == Some(Role::Slider) => Some(id.clone()),
-                    _ => None,
-                };
-                *press = Press {
-                    hit: under.as_ref().map(|u| u.1.clone()),
-                    rect: under.as_ref().map_or(Rect::default(), |u| u.0),
-                    start: p,
-                    path: Vec::new(),
-                    shift,
-                    slider: slider_id.clone(),
-                    last_slider_opt: None,
-                    scroll: None,
-                    scroll_last_y: p.y,
-                    scrolling: false,
-                    live_stroke: false,
-                };
-                if let Some(sid) = &slider_id
-                    && let Some(opt) = slider_option_at_x(&hits, sid, p.x)
-                {
-                    press.last_slider_opt = Some(opt.clone());
-                    if snap.nodes.get(sid).and_then(|n| n.value.as_deref()) != Some(opt.as_str()) {
-                        c.act(UiAction::Select {
-                            id: sid.clone(),
-                            option: opt,
-                        });
+                let blocked_canvas = matches!(
+                    &under,
+                    Some((_, Hit::Node(id))) if editor_guard.blocks_canvas(id, now_secs)
+                );
+                if blocked_canvas {
+                    *press = Press::default();
+                } else {
+                    if let Some((_, Hit::Node(id))) = &under
+                        && role_of(id) != Some(Role::Canvas)
+                    {
+                        editor_guard.disarm();
+                    }
+                    let slider_id = match under.as_ref().map(|(_, h)| h) {
+                        Some(Hit::Segment { slider, .. }) => Some(slider.clone()),
+                        Some(Hit::Node(id)) if role_of(id) == Some(Role::Slider) => {
+                            Some(id.clone())
+                        }
+                        _ => None,
+                    };
+                    *press = Press {
+                        hit: under.as_ref().map(|u| u.1.clone()),
+                        rect: under.as_ref().map_or(Rect::default(), |u| u.0),
+                        start: p,
+                        path: Vec::new(),
+                        shift,
+                        streamed_paint: false,
+                        last_painted: None,
+                        slider: slider_id.clone(),
+                        last_slider_opt: None,
+                        scroll: None,
+                        scroll_last_y: p.y,
+                        scrolling: false,
+                        live_stroke: false,
+                    };
+                    if let Some(sid) = &slider_id
+                        && let Some(opt) = slider_option_at_x(&hits, sid, p.x)
+                    {
+                        press.last_slider_opt = Some(opt.clone());
+                        if snap.nodes.get(sid).and_then(|n| n.value.as_deref())
+                            != Some(opt.as_str())
+                        {
+                            c.act(UiAction::Select {
+                                id: sid.clone(),
+                                option: opt,
+                            });
+                        }
                     }
                 }
                 if let Some(Hit::Node(id)) = &press.hit
@@ -885,22 +1142,40 @@ pub fn pointer_and_keys(
                     && role_of(&id) == Some(Role::Canvas)
                 {
                     let size = c.canvas_sizes.get(&id).copied().unwrap_or((1, 1));
-                    let px = canvas_px(&press.rect, size, p);
-                    press.path.push(px);
-                    if is_live_paint_canvas(&id) && snap.nodes.get(&id).is_some_and(|n| n.enabled) {
-                        press.live_stroke = true;
-                        c.act(UiAction::Canvas {
-                            id,
-                            op: CanvasOp::StrokeStart { x: px.0, y: px.1 },
-                        });
+                    if let Some(px) = canvas_cell_at(&id, &press.rect, size, p, rig_ref, actors_ref)
+                    {
+                        press.path.push(px);
+                        if id.as_str() == "canvas.hud.world"
+                            && in_sandbox
+                            && press.shift
+                            && crate::play::match_running()
+                        {
+                            press.streamed_paint = true;
+                            press.last_painted = Some(px);
+                            c.act(UiAction::Canvas {
+                                id,
+                                op: CanvasOp::Paint { x: px.0, y: px.1 },
+                            });
+                        } else if is_live_paint_canvas(&id)
+                            && snap.nodes.get(&id).is_some_and(|n| n.enabled)
+                        {
+                            press.live_stroke = true;
+                            c.act(UiAction::Canvas {
+                                id,
+                                op: CanvasOp::StrokeStart { x: px.0, y: px.1 },
+                            });
+                        }
                     }
                 }
                 // A press anywhere but the open dropdown or its select closes it; anywhere but the
                 // focused input blurs it.
                 let keep_open = matches!(&press.hit, Some(Hit::Option { .. }))
                     || matches!((&press.hit, &c.open_select), (Some(Hit::Node(a)), Some(b)) if a == b);
-                if !keep_open && c.open_select.take().is_some() {
-                    c.scroll_offsets.remove("dropdown");
+                if !keep_open {
+                    if c.open_select.take().is_some() {
+                        c.scroll_offsets.remove("dropdown");
+                    }
+                    c.open_select_idx = None;
                 }
                 if !matches!((&press.hit, &c.focus), (Some(Hit::Node(a)), Some(b)) if a == b) {
                     c.focus = None;
@@ -925,13 +1200,29 @@ pub fn pointer_and_keys(
                     && role_of(&id) == Some(Role::Canvas)
                 {
                     let size = c.canvas_sizes.get(&id).copied().unwrap_or((1, 1));
-                    let px = canvas_px(&press.rect, size, p);
-                    let live = press.live_stroke;
-                    if push_canvas_px(&mut press.path, px, live) && live {
-                        c.act(UiAction::Canvas {
-                            id,
-                            op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
-                        });
+                    if let Some(px) = canvas_cell_at(&id, &press.rect, size, p, rig_ref, actors_ref)
+                    {
+                        let live = press.live_stroke;
+                        if push_canvas_px(&mut press.path, px, live) && live {
+                            c.act(UiAction::Canvas {
+                                id: id.clone(),
+                                op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
+                            });
+                        }
+                        if press.streamed_paint {
+                            let far_enough = press.last_painted.is_none_or(|(lx, ly)| {
+                                let dx = px.0 - lx;
+                                let dy = px.1 - ly;
+                                dx * dx + dy * dy >= 16
+                            });
+                            if far_enough {
+                                press.last_painted = Some(px);
+                                c.act(UiAction::Canvas {
+                                    id,
+                                    op: CanvasOp::Paint { x: px.0, y: px.1 },
+                                });
+                            }
+                        }
                     }
                 }
             }
@@ -949,6 +1240,9 @@ pub fn pointer_and_keys(
                     push_canvas_px(&mut press.path, px, true);
                 }
                 let pressed = press.hit.take();
+                released_sandbox_paint = in_sandbox
+                    && press.shift
+                    && matches!(&pressed, Some(Hit::Node(id)) if id.as_str() == "canvas.hud.world");
                 if let Some(sid) = press.slider.take() {
                     if let Some(p) = cursor
                         && let Some(opt) = slider_option_at_x(&hits, &sid, p.x)
@@ -979,10 +1273,17 @@ pub fn pointer_and_keys(
                         if is_copy {
                             maybe_share_room_link(c);
                         }
+                        let post_screen = c.shell.snapshot().active_screen;
+                        if editor_guard.observe(&post_screen, now_secs) {
+                            *press = Press::default();
+                            touch_presses.clear();
+                        }
                     }
                 }
                 press.live_stroke = false;
                 press.path.clear();
+                press.streamed_paint = false;
+                press.last_painted = None;
             } else if !pointer.mouse.left_pressed && press.live_stroke {
                 finish_dangling_live_stroke(c, press);
             }
@@ -998,10 +1299,15 @@ pub fn pointer_and_keys(
             if ev.state != ButtonState::Pressed {
                 continue;
             }
-            if let Some(fid) = c.focus.clone() {
-                let cur = c
-                    .shell
-                    .snapshot()
+            let cur_snap = c.shell.snapshot();
+            let focus_is_text_input = c.focus.as_ref().is_some_and(|fid| {
+                cur_snap
+                    .nodes
+                    .get(fid)
+                    .is_some_and(|n| n.role == Role::TextInput)
+            });
+            if focus_is_text_input && let Some(fid) = c.focus.clone() {
+                let cur = cur_snap
                     .nodes
                     .get(&fid)
                     .and_then(|n| n.value.clone())
@@ -1090,12 +1396,14 @@ pub fn pointer_and_keys(
                 }
                 continue;
             }
+            let cur_modal = !cur_snap.open_modals.is_empty();
+            let cur_in_match = cur_snap.active_screen.as_str() == "screen.match_hud";
             if matches!(ev.key_code, KeyCode::ShiftLeft | KeyCode::ShiftRight)
                 && !ctrl
                 && !alt
                 && !meta
-                && in_match
-                && !modal
+                && cur_in_match
+                && !cur_modal
             {
                 let shift_code = if ev.key_code == KeyCode::ShiftLeft {
                     "ShiftLeft"
@@ -1119,8 +1427,159 @@ pub fn pointer_and_keys(
                 continue;
             }
             if name == "Escape" && c.open_select.take().is_some() {
+                c.scroll_offsets.remove("dropdown");
+                c.open_select_idx = None;
                 c.synced = false;
                 continue;
+            }
+            // Keyboard-only menu & modal focus navigation (`P1-3`): active on every non-match
+            // screen and whenever a modal is open; never steals keys during live match combat.
+            if (!cur_in_match || cur_modal) && !mod_cmd && !alt {
+                if c.focus
+                    .as_ref()
+                    .is_some_and(|fid| !cur_snap.nodes.get(fid).is_some_and(is_focusable_node))
+                {
+                    c.focus = None;
+                }
+                match ev.key_code {
+                    KeyCode::Tab => {
+                        if c.open_select.take().is_some() {
+                            c.scroll_offsets.remove("dropdown");
+                        }
+                        c.open_select_idx = None;
+                        let order = focusable_order(&cur_snap, &c.bounds);
+                        c.focus = step_focus(&order, c.focus.as_ref(), shift);
+                        if c.focus.is_some() {
+                            c.cue(core::CUE_HOVER);
+                        }
+                        c.synced = false;
+                        continue;
+                    }
+                    KeyCode::ArrowLeft | KeyCode::ArrowRight => {
+                        if let Some(fid) = c.focus.clone()
+                            && let Some(node) = cur_snap.nodes.get(&fid)
+                            && node.enabled
+                            && matches!(node.role, Role::Slider | Role::Select)
+                        {
+                            let opts = c.shell.model.options(&fid);
+                            let delta = if ev.key_code == KeyCode::ArrowRight {
+                                1
+                            } else {
+                                -1
+                            };
+                            let wrap = node.role == Role::Select;
+                            if let Some(next) =
+                                step_option(&opts, node.value.as_deref(), delta, wrap)
+                                && node.value.as_deref() != Some(next.as_str())
+                            {
+                                c.act(UiAction::Select {
+                                    id: fid,
+                                    option: next,
+                                });
+                                c.cue(core::CUE_CLICK);
+                            }
+                            if c.open_select.take().is_some() {
+                                c.scroll_offsets.remove("dropdown");
+                            }
+                            c.open_select_idx = None;
+                            c.synced = false;
+                            continue;
+                        }
+                    }
+                    KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                        let delta = if ev.key_code == KeyCode::ArrowDown {
+                            1
+                        } else {
+                            -1
+                        };
+                        if let Some(sel_id) = c.open_select.clone() {
+                            let cur_val =
+                                cur_snap.nodes.get(&sel_id).and_then(|n| n.value.as_deref());
+                            let opts = c.shell.model.options(&sel_id);
+                            if let Some(next) = step_option(&opts, cur_val, delta, true) {
+                                c.act(UiAction::Select {
+                                    id: sel_id,
+                                    option: next,
+                                });
+                                c.cue(core::CUE_HOVER);
+                            }
+                            c.synced = false;
+                            continue;
+                        }
+                        if let Some(fid) = c.focus.clone()
+                            && let Some(node) = cur_snap.nodes.get(&fid)
+                            && node.enabled
+                            && node.role == Role::Slider
+                        {
+                            let opts = c.shell.model.options(&fid);
+                            let sdelta = if ev.key_code == KeyCode::ArrowUp {
+                                1
+                            } else {
+                                -1
+                            };
+                            if let Some(next) =
+                                step_option(&opts, node.value.as_deref(), sdelta, false)
+                                && node.value.as_deref() != Some(next.as_str())
+                            {
+                                c.act(UiAction::Select {
+                                    id: fid,
+                                    option: next,
+                                });
+                                c.cue(core::CUE_CLICK);
+                            }
+                            c.synced = false;
+                            continue;
+                        }
+                    }
+                    KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                        if c.open_select.take().is_some() {
+                            c.scroll_offsets.remove("dropdown");
+                            c.open_select_idx = None;
+                            c.cue(core::CUE_CLICK);
+                            c.synced = false;
+                            continue;
+                        }
+                        if let Some(fid) = c.focus.clone()
+                            && let Some(node) = cur_snap.nodes.get(&fid)
+                            && node.enabled
+                        {
+                            match node.role {
+                                Role::Select => {
+                                    c.scroll_offsets.remove("dropdown");
+                                    c.open_select = Some(fid);
+                                    c.open_select_idx = None;
+                                    c.cue(core::CUE_CLICK);
+                                }
+                                Role::Slider => {
+                                    let opts = c.shell.model.options(&fid);
+                                    if let Some(next) =
+                                        step_option(&opts, node.value.as_deref(), 1, true)
+                                    {
+                                        c.act(UiAction::Select {
+                                            id: fid,
+                                            option: next,
+                                        });
+                                        c.cue(core::CUE_CLICK);
+                                    }
+                                }
+                                _ => {
+                                    let is_copy = fid.as_str() == "btn.lobby.copy_link";
+                                    c.act(UiAction::Click(fid.clone()));
+                                    if is_copy {
+                                        maybe_share_room_link(c);
+                                    }
+                                    let after = c.shell.snapshot();
+                                    if !after.nodes.get(&fid).is_some_and(is_focusable_node) {
+                                        c.focus = None;
+                                    }
+                                }
+                            }
+                            c.synced = false;
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
             }
             let combo = if ctrl {
                 format!("Ctrl+{name}")
@@ -1142,14 +1601,28 @@ pub fn pointer_and_keys(
             } else {
                 c.act(UiAction::Key(combo));
             }
+            if c.focus
+                .as_ref()
+                .is_some_and(|fid| !c.shell.snapshot().nodes.get(fid).is_some_and(|n| n.enabled))
+            {
+                c.focus = None;
+            }
         }
 
         let world = matches!(&under, Some((_, Hit::Node(id))) if id.as_str() == "canvas.hud.world");
+        let sandbox_paint_active = in_sandbox
+            && ((shift && world && !pointer.mouse.left_pressed)
+                || (press.shift
+                    && matches!(&press.hit, Some(Hit::Node(id)) if id.as_str() == "canvas.hud.world"))
+                || released_sandbox_paint);
         // C2's world input reads this in `Update` (tech §10.1: the UI gets first pick).
-        // Outside the match screen, or during touch / over any UI widget or blocker, the world
-        // takes no mouse aim or click input.
-        gate.pointer_captured =
-            !in_match || modal || pointer.touch_active() || (under.is_some() && !world);
+        // Outside the match screen, during touch, over any UI widget/blocker, or while Shift-painting
+        // in Trial Lab, the world takes no mouse aim or cast input.
+        gate.pointer_captured = !in_match
+            || modal
+            || pointer.touch_active()
+            || (under.is_some() && !world)
+            || sandbox_paint_active;
         gate.keys_captured = !in_match
             || modal
             || c.focus.is_some()
@@ -1171,6 +1644,8 @@ fn release_action(
     match pressed? {
         Hit::Option { select, option } => {
             c.open_select = None;
+            c.open_select_idx = None;
+            c.scroll_offsets.remove("dropdown");
             c.synced = false;
             (release
                 == Some(Hit::Option {
@@ -1188,9 +1663,18 @@ fn release_action(
                 return None;
             }
             if role == Role::Canvas {
+                if press.streamed_paint {
+                    return None;
+                }
                 // In a local match C2's input owns world clicks (aim + charge, then
-                // `ui_view::world_click`).
-                if id.as_str() == "canvas.hud.world" && crate::play::match_running() {
+                // `ui_view::world_click`), EXCEPT Trial Lab Shift+Click/Drag live paint.
+                let sandbox_paint = id.as_str() == "canvas.hud.world"
+                    && is_sandbox_screen(&c.shell.model)
+                    && press.shift;
+                if id.as_str() == "canvas.hud.world"
+                    && crate::play::match_running()
+                    && !sandbox_paint
+                {
                     return None;
                 }
                 if press.live_stroke {
@@ -1283,6 +1767,265 @@ mod tests {
         let hl = HitList(vec![(r, 2, a.clone()), (r, 1, b)]);
         assert_eq!(hl.at(Vec2::new(5.0, 5.0)).map(|x| x.1), Some(&a));
         assert!(hl.at(Vec2::new(50.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn tab_and_shift_tab_cycle_focus_deterministically() {
+        let mut core = core::Core::with_mode(crate::play::Mode::Stub);
+        let snap = core.shell.snapshot();
+        // Title screen: deterministic focus order across visible enabled controls.
+        let order = focusable_order(&snap, &BTreeMap::new());
+        assert!(order.len() >= 8);
+        let mut cur: Option<QaId> = None;
+        let mut visited = Vec::new();
+        for _ in 0..order.len() {
+            cur = step_focus(&order, cur.as_ref(), false);
+            visited.push(cur.clone().unwrap());
+        }
+        assert_eq!(visited, order);
+        // Wraps forward back to first, then Shift+Tab wraps back to last.
+        assert_eq!(
+            step_focus(&order, cur.as_ref(), false),
+            Some(order[0].clone())
+        );
+        assert_eq!(
+            step_focus(&order, Some(&order[0]), true),
+            Some(order[order.len() - 1].clone())
+        );
+
+        // Open Settings modal -> focusable_order only includes modal controls (not title buttons).
+        core.act(UiAction::Click(ui::ids::BTN_TITLE_SETTINGS.id()));
+        let modal_snap = core.shell.snapshot();
+        let modal_order = focusable_order(&modal_snap, &BTreeMap::new());
+        assert!(modal_order.contains(&ui::ids::TAB_SETTINGS_AUDIO.id()));
+        assert!(modal_order.contains(&ui::ids::SLIDER_SETTINGS_MASTER.id()));
+        assert!(modal_order.contains(&ui::ids::BTN_SETTINGS_CLOSE.id()));
+        assert!(!modal_order.contains(&ui::ids::BTN_TITLE_QUICK_DUEL.id()));
+    }
+
+    #[test]
+    fn slider_scrubbing_and_keyboard_stepping_clamp_cleanly() {
+        let slider = ui::ids::SLIDER_SETTINGS_MASTER.id();
+        let hl = HitList(
+            (0..=10)
+                .map(|i| {
+                    let x0 = 100.0 + (i as f32) * 20.0;
+                    (
+                        Rect::new(x0, 200.0, x0 + 18.0, 218.0),
+                        2,
+                        Hit::Segment {
+                            slider: slider.clone(),
+                            option: (i * 10).to_string(),
+                        },
+                    )
+                })
+                .collect(),
+        );
+        // Dragging past left/right edges clamps to 0 and 100; mid-track resolves exact step.
+        assert_eq!(slider_option_at_x(&hl, &slider, 20.0).as_deref(), Some("0"));
+        assert_eq!(
+            slider_option_at_x(&hl, &slider, 205.0).as_deref(),
+            Some("50")
+        );
+        assert_eq!(
+            slider_option_at_x(&hl, &slider, 500.0).as_deref(),
+            Some("100")
+        );
+
+        let opts: Vec<(String, bool)> = (0..=10).map(|i| ((i * 10).to_string(), true)).collect();
+        assert_eq!(
+            step_option(&opts, Some("50"), -1, false).as_deref(),
+            Some("40")
+        );
+        assert_eq!(
+            step_option(&opts, Some("0"), -1, false).as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            step_option(&opts, Some("100"), 1, false).as_deref(),
+            Some("100")
+        );
+        assert_eq!(
+            step_option(&opts, Some("100"), 1, true).as_deref(),
+            Some("0")
+        );
+    }
+
+    #[test]
+    fn editor_canvas_guard_blocks_double_click_bleed_through() {
+        let title = ui::ids::SCREEN_TITLE.id();
+        let wc = ui::ids::SCREEN_WORLD_CANVAS.id();
+        let level_canvas = ui::ids::CANVAS_CANVAS_LEVEL.id();
+        let exit_btn = ui::ids::BTN_CANVAS_EXIT.id();
+
+        let mut guard = EditorCanvasGuard::default();
+        assert!(guard.observe(&title, 1.0));
+        assert!(!guard.blocks_canvas(&level_canvas, 1.0));
+
+        // Transitioning Title -> World Canvas arms the guard against rapid 2nd clicks (15ms gap).
+        assert!(guard.observe(&wc, 1.0));
+        assert!(guard.blocks_canvas(&level_canvas, 1.015));
+        assert!(!guard.blocks_canvas(&exit_btn, 1.015));
+
+        // Still blocked 100ms later on the next frame.
+        assert!(!guard.observe(&wc, 1.10));
+        assert!(guard.blocks_canvas(&level_canvas, 1.10));
+
+        // Once the guard window elapses (>250ms and >=2 frames), canvas clicks work normally.
+        assert!(!guard.observe(&wc, 1.30));
+        assert!(!guard.blocks_canvas(&level_canvas, 1.30));
+
+        // Re-entering and clicking a non-canvas editor widget (e.g. tool) disarms immediately.
+        assert!(guard.observe(&title, 2.0));
+        assert!(guard.observe(&wc, 2.0));
+        assert!(guard.blocks_canvas(&level_canvas, 2.01));
+        guard.disarm();
+        assert!(!guard.blocks_canvas(&level_canvas, 2.01));
+    }
+
+    #[test]
+    fn trial_lab_shift_click_and_drag_paint_cells_without_casting() {
+        let mut c = core::Core::with_mode(crate::play::Mode::Real);
+        c.act(UiAction::Click(ui::ids::BTN_TITLE_SANDBOX.id()));
+        c.tick(32);
+        assert!(crate::play::match_running());
+        assert!(is_sandbox_screen(&c.shell.model));
+
+        // Select Gunpowder in Live Paint Material.
+        c.act(UiAction::Select {
+            id: ui::ids::SELECT_SANDBOX_PAINT_MAT.id(),
+            option: "Gunpowder".into(),
+        });
+        c.tick(32);
+
+        let gp = crate::play::real_catalog()
+            .mat("Gunpowder")
+            .expect("Gunpowder material");
+        let count_gp = || {
+            crate::play::with_net(|n| {
+                n.sim()
+                    .unwrap()
+                    .cells()
+                    .iter()
+                    .filter(|cell| cell.mat == gp)
+                    .count()
+            })
+            .unwrap_or(0)
+        };
+        let cast_seq = || {
+            serde_json::from_str::<serde_json::Value>(&crate::play::bridge_call("state", ""))
+                .unwrap()["cast_seq"]
+                .as_u64()
+                .unwrap_or(0)
+        };
+
+        let gp_before = count_gp();
+        let casts_before = cast_seq();
+        let world_id = ui::ids::CANVAS_HUD_WORLD.id();
+        let snap = c.shell.snapshot();
+
+        // 1. Non-Shift click on canvas.hud.world in real Trial Lab still defers to C2 cast input.
+        let normal_press = Press {
+            hit: Some(Hit::Node(world_id.clone())),
+            path: vec![(220, 80)],
+            shift: false,
+            ..Press::default()
+        };
+        assert!(
+            release_action(
+                &mut c,
+                Some(Hit::Node(world_id.clone())),
+                Some(Hit::Node(world_id.clone())),
+                false,
+                &normal_press,
+                &snap,
+            )
+            .is_none(),
+            "non-Shift click must stay owned by C2 cast input"
+        );
+
+        // 2. Shift+Click emits CanvasOp::Paint and paints Gunpowder cells WITHOUT firing any spell.
+        let shift_click = Press {
+            hit: Some(Hit::Node(world_id.clone())),
+            path: vec![(220, 80)],
+            shift: true,
+            ..Press::default()
+        };
+        let click_action = release_action(
+            &mut c,
+            Some(Hit::Node(world_id.clone())),
+            Some(Hit::Node(world_id.clone())),
+            false,
+            &shift_click,
+            &snap,
+        )
+        .expect("Trial Lab Shift+Click must emit CanvasOp::Paint");
+        assert!(matches!(
+            click_action,
+            UiAction::Canvas {
+                op: CanvasOp::Paint { x: 220, y: 80 },
+                ..
+            }
+        ));
+        c.act(click_action);
+        c.tick(32);
+
+        let gp_after_click = count_gp();
+        assert!(
+            gp_after_click > gp_before,
+            "Shift+Click must paint Gunpowder cells ({gp_before} -> {gp_after_click})"
+        );
+        assert_eq!(
+            cast_seq(),
+            casts_before,
+            "Shift+Click paint must NOT fire any spell"
+        );
+
+        // 3. Shift+Drag emits CanvasOp::DragPath and paints additional Gunpowder cells WITHOUT casting.
+        let shift_drag = Press {
+            hit: Some(Hit::Node(world_id.clone())),
+            path: vec![(240, 80), (250, 80), (260, 80), (270, 80)],
+            shift: true,
+            ..Press::default()
+        };
+        let drag_action = release_action(
+            &mut c,
+            Some(Hit::Node(world_id.clone())),
+            Some(Hit::Node(world_id.clone())),
+            true,
+            &shift_drag,
+            &snap,
+        )
+        .expect("Trial Lab Shift+Drag must emit CanvasOp::DragPath");
+        assert!(matches!(
+            drag_action,
+            UiAction::Canvas {
+                op: CanvasOp::DragPath(_),
+                ..
+            }
+        ));
+        c.act(drag_action);
+        for _ in 0..8 {
+            c.tick(32);
+        }
+
+        let gp_after_drag = count_gp();
+        assert!(
+            gp_after_drag > gp_after_click,
+            "Shift+Drag must paint additional Gunpowder cells ({gp_after_click} -> {gp_after_drag})"
+        );
+        assert_eq!(
+            cast_seq(),
+            casts_before,
+            "Shift+Drag paint must NOT fire any spell"
+        );
+
+        // Clean up Trial Lab thread-local state so other tests start clean.
+        c.act(UiAction::Click(ui::ids::BTN_HUD_PAUSE.id()));
+        c.act(UiAction::Click(ui::ids::BTN_PAUSE_FORFEIT.id()));
+        c.act(UiAction::Click(ui::ids::BTN_FORFEIT_CONFIRM.id()));
+        c.tick(32);
+        assert!(!crate::play::match_running());
     }
 
     #[test]

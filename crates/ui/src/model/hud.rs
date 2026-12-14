@@ -341,9 +341,23 @@ impl UiModel {
         me.is_some() && self.hud.facts.active_seat == me
     }
 
-    /// "Your Turn"; otherwise "<ActiveName>'s Turn" (falling back to "Enemy Turn" when the active
-    /// seat has no name). While replaying historical ticks on reconnect, shows "Catching up...".
-    /// The Sandbox has no turns.
+    /// Bots can share their host's connection. Only another human on that connection
+    /// makes "Your Turn" ambiguous, including when sharing a keyboard in an online room.
+    fn shared_keyboard(&self) -> bool {
+        let Some(room) = &self.room else {
+            return false;
+        };
+        let seats = &room.lobby.seats;
+        let Some(owner) = room.seat.and_then(|me| seats.get(usize::from(me.0))?.owner) else {
+            return false;
+        };
+        seats
+            .iter()
+            .filter(|s| s.kind == proto::SeatKind::Human && s.owner == Some(owner))
+            .nth(1)
+            .is_some()
+    }
+
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if phase == Some(TurnPhase::Sandbox) {
             return "Trial Lab".into();
@@ -351,30 +365,30 @@ impl UiModel {
         if self.hud.facts.catching_up {
             return "Catching up...".into();
         }
-        if mine {
+        if mine && !self.shared_keyboard() {
             return "Your Turn".into();
         }
-        let active_name = self
-            .hud
-            .facts
-            .active_seat
-            .and_then(|s| {
-                self.room
-                    .as_ref()
-                    .and_then(|r| r.lobby.seats.get(usize::from(s.0)))
-                    .map(|seat| seat.name.as_str())
-                    .or_else(|| {
-                        self.hud
-                            .facts
-                            .artificers
-                            .iter()
-                            .find(|w| w.seat == Some(s))
-                            .map(|w| w.name.as_str())
-                    })
-            })
-            .filter(|n| !n.is_empty());
-        match active_name {
+        let Some(active) = self.hud.facts.active_seat else {
+            return "Enemy Turn".into();
+        };
+        let name = self
+            .room
+            .as_ref()
+            .and_then(|r| r.lobby.seats.get(usize::from(active.0)))
+            .map(|seat| seat.name.trim())
+            .filter(|name| !name.is_empty())
+            .or_else(|| {
+                self.hud
+                    .facts
+                    .artificers
+                    .iter()
+                    .find(|w| w.seat == Some(active))
+                    .map(|w| w.name.trim())
+                    .filter(|name| !name.is_empty())
+            });
+        match name {
             Some(name) => format!("{name}'s Turn"),
+            None if mine => format!("Player {}'s Turn", usize::from(active.0) + 1),
             None => "Enemy Turn".into(),
         }
     }
@@ -468,7 +482,15 @@ impl UiModel {
     }
 
     pub(super) fn sandbox_select(&mut self, option: &str) -> Vec<UiEffect> {
-        match self.cat.mat(option) {
+        let mat = self.cat.mat(option).or_else(|| {
+            (1..self.cat.material_count()).map(sim::MatId).find(|&id| {
+                self.cat
+                    .tables
+                    .mat(id)
+                    .is_some_and(|p| crate::keywords::material_display(&p.name) == option)
+            })
+        });
+        match mat {
             Some(m) => {
                 self.hud.paint_mat = m.0;
                 vec![UiEffect::Sandbox(SandboxOp::PaintMaterial(m))]
@@ -721,10 +743,26 @@ impl UiModel {
             UiNode::new(Role::Hud, "Phase").val(phase_name(phase)),
         );
         let mine = self.my_turn();
-        // Whose turn it is, in every phase; `hud.phase` owns the phase label.
+        // Resolve the incoming seat once for both the persistent banner and the intro flash.
+        let banner = self.turn_banner(phase, mine);
+        if !f.catching_up
+            && let Some(c) = &f.callout
+        {
+            if c.eq_ignore_ascii_case("Your Turn!") {
+                // A short turn can end before the callout expires.
+                if mine && !sandbox {
+                    v.put(
+                        ids::HUD_TOAST_CALLOUT,
+                        UiNode::new(Role::Toast, format!("{banner}!")),
+                    );
+                }
+            } else {
+                v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
+            }
+        }
         v.put(
             ids::HUD_BANNER_TURN,
-            UiNode::new(Role::Hud, "Turn").val(self.turn_banner(phase, mine)),
+            UiNode::new(Role::Hud, "Turn").val(banner),
         );
         let unlimited_turn = self
             .room
@@ -875,11 +913,6 @@ impl UiModel {
                 );
             }
         }
-        if !f.catching_up
-            && let Some(c) = &f.callout
-        {
-            v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
-        }
         match phase {
             Some(TurnPhase::Action | TurnPhase::Sandbox) => {
                 v.put(ids::HUD_WORLD_AIM_ARC, UiNode::new(Role::Hud, "Aim Arc"));
@@ -941,7 +974,9 @@ impl UiModel {
                     .filter(|n| !n.is_empty())
                     .unwrap_or("")
             };
-            let label = if base_name.is_empty() || (sandbox && base_name == "Sandbox") {
+            let label = if base_name.is_empty()
+                || (sandbox && matches!(base_name, "Sandbox" | "Trial Lab"))
+            {
                 if wz.is_local {
                     "Artificer (You)".to_owned()
                 } else {
@@ -1008,7 +1043,14 @@ impl UiModel {
                 .map_or(String::new(), |p| p.name.clone());
             v.put(
                 ids::SELECT_SANDBOX_PAINT_MAT,
-                UiNode::new(Role::Select, "Live Paint Material").val(mat),
+                UiNode::new(Role::Select, "Live Paint Material")
+                    .val(mat)
+                    .tip_full(
+                        "Live Paint Material",
+                        "Choose a material, then Shift+Click or Shift+Drag on the arena to paint cells live without casting.",
+                        ["Shift+Click / Shift+Drag"],
+                        std::iter::empty::<&str>(),
+                    ),
             );
             v.put(
                 ids::BTN_SANDBOX_SPAWN_DUMMY,
@@ -1217,6 +1259,88 @@ mod tests {
                 },
             ],
             started: true,
+        }
+    }
+
+    #[test]
+    fn hot_seat_handoff_names_and_colours_follow_each_local_human() {
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.set_layout(layout);
+            let mut lobby = two_player_lobby();
+            lobby.seats[1].owner = lobby.seats[0].owner;
+            lobby.seats[0].name = "Artificer-1234".into();
+            lobby.seats[1].name = "Artificer-123 2".into();
+            let _ = m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            for (seat, name) in [(0, "Artificer-1234"), (1, "Artificer-123 2")] {
+                let mut facts = HudFacts {
+                    active_seat: Some(SeatId(seat)),
+                    phase: Some(TurnPhase::TurnIntro),
+                    callout: Some("Your Turn!".into()),
+                    ..HudFacts::default()
+                };
+                let _ = m.update(UiAction::HudFacts(Box::new(facts.clone())));
+                assert!(m.my_turn());
+                assert_eq!(m.hud_seat(), facts.active_seat); // player_color index
+                let intro = m.view();
+                assert_eq!(
+                    intro.nodes[&ids::HUD_TOAST_CALLOUT.id()].label,
+                    format!("{name}'s Turn!")
+                );
+                facts.phase = Some(TurnPhase::Action);
+                facts.callout = Some("SUDDEN DEATH!".into());
+                let _ = m.update(UiAction::HudFacts(Box::new(facts)));
+                let action = m.view();
+                assert_eq!(
+                    action.nodes[&ids::HUD_BANNER_TURN.id()].value,
+                    Some(format!("{name}'s Turn"))
+                );
+                assert_eq!(
+                    action.nodes[&ids::HUD_TOAST_CALLOUT.id()].label,
+                    "SUDDEN DEATH!"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn owned_bot_and_remote_human_do_not_share_the_keyboard() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        let mut lobby = two_player_lobby();
+        let mut bot = lobby.seats[0].clone();
+        bot.kind = SeatKind::Bot(proto::BotKind::Easy);
+        bot.name = "Easy Bot".into();
+        lobby.seats.push(bot);
+        let _ = m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+        for (seat, banner) in [
+            (0, "Your Turn"),
+            (1, "Hecate's Turn"),
+            (2, "Easy Bot's Turn"),
+        ] {
+            let _ = m.update(UiAction::HudFacts(Box::new(HudFacts {
+                active_seat: Some(SeatId(seat)),
+                phase: Some(TurnPhase::Action),
+                callout: Some("Your Turn!".into()),
+                ..HudFacts::default()
+            })));
+            let s = m.view();
+            assert_eq!(m.my_turn(), seat == 0);
+            assert_eq!(
+                s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+                Some(banner)
+            );
+            assert_eq!(
+                s.nodes
+                    .get(&ids::HUD_TOAST_CALLOUT.id())
+                    .map(|n| n.label.as_str()),
+                (seat == 0).then_some("Your Turn!")
+            );
         }
     }
 
@@ -1726,6 +1850,50 @@ mod tests {
             )),
             "refresh must preserve current no_cooldowns toggle"
         );
+    }
+
+    #[test]
+    fn trial_lab_roster_normalizes_trial_lab_name_and_material_display_spaces_pascal_case() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
+        m.update(UiAction::HudFacts(Box::new(HudFacts {
+            phase: Some(TurnPhase::Sandbox),
+            round: 1,
+            artificers: vec![HudArtificer {
+                id: ArtificerId(0),
+                team: TeamId(0),
+                hp: 120,
+                hover: 100,
+                stain: None,
+                danger: false,
+                name: "Trial Lab".into(),
+                seat: Some(SeatId(0)),
+                is_local: true,
+                is_active: true,
+            }],
+            ..HudFacts::default()
+        })));
+        let s = m.view();
+        assert_eq!(
+            s.nodes[&ids::HUD_ARTIFICER_HP.at(0).unwrap()].label,
+            "Artificer (You)"
+        );
+        assert!(
+            s.nodes[&ids::SELECT_SANDBOX_PAINT_MAT.id()]
+                .tooltip
+                .is_some()
+        );
+        for (raw, expected) in [
+            ("BouncyShroom", "Bouncy Shroom"),
+            ("ArcaneFlux", "Arcane Flux"),
+            ("HexOoze", "Hex Ooze"),
+            ("ToxicGas", "Toxic Gas"),
+            ("OilVapor", "Oil Vapor"),
+            ("Stone", "Stone"),
+        ] {
+            assert_eq!(crate::keywords::material_display(raw), expected);
+        }
     }
 
     #[test]

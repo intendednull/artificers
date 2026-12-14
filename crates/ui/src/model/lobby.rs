@@ -240,6 +240,9 @@ impl UiModel {
                 let raw = extract_room_code_input(text.trim());
                 f.join_code = raw.chars().take(12).collect::<String>().to_uppercase();
                 self.errs.remove(&ids::ERR_JOIN_INVALID_FORMAT.id());
+                self.errs.remove(&ids::ERR_JOIN_NOT_FOUND.id());
+                self.errs.remove(&ids::ERR_JOIN_ROOM_FULL.id());
+                self.errs.remove(&ids::ERR_JOIN_IN_PROGRESS.id());
             }
             "input.join.player_name" => {
                 f.join_name = text.chars().take(NAME_MAX).collect();
@@ -341,6 +344,7 @@ impl UiModel {
                 Vec::new()
             }
             "btn.join.confirm" => {
+                self.clear_errs("err.join.");
                 let code = normalise_room_code(&self.lobby.join_code);
                 let name = self.lobby.join_name.trim().to_owned();
                 if name.is_empty() {
@@ -355,7 +359,6 @@ impl UiModel {
                 match code {
                     Some(code) if !name.is_empty() => {
                         self.lobby.join_code = code.clone();
-                        self.clear_errs("err.join.");
                         self.set_pending(Pending::Join);
                         vec![UiEffect::JoinRoom {
                             code: proto::RoomCode(code),
@@ -475,6 +478,7 @@ impl UiModel {
         let was_starting = matches!(self.pending(), Some(Pending::Start));
         self.pending = None;
         if was_joining || self.modals.last() == Some(&Modal::LobbyJoin) {
+            self.clear_errs("err.join.");
             let (err, msg) = match code {
                 E::RoomFull => (ids::ERR_JOIN_ROOM_FULL, "That room is full"),
                 E::InProgress => (ids::ERR_JOIN_IN_PROGRESS, "That match already started"),
@@ -776,26 +780,20 @@ impl UiModel {
         Vec::new()
     }
 
-    /// Why the host cannot start yet, if they cannot.
-    fn cannot_start(&self, r: &RoomState) -> Option<String> {
+    /// Ordinary preparation is shown on the seats and Ready toggle, outside the error channel.
+    fn start_error(r: &RoomState) -> Option<String> {
         let seats = &r.lobby.seats;
-        if seats.len() < 2 {
-            return Some("Needs at least 2 artificers".into());
-        }
-        if let Some(s) = seats.iter().find(|s| !s.ready) {
-            if s.kind == SeatKind::Bot(BotKind::LlmHarness) && s.owner.is_none() {
-                return Some(format!("{} is not ready (unclaimed)", s.name));
-            }
-            return Some(format!("{} is not ready", s.name));
-        }
-        if r.lobby.level.is_none() {
-            return Some("Choose a map".into());
-        }
         if let Some(s) = seats.iter().find(|s| s.level_ack == LevelAck::Bad) {
             return Some(format!("{} cannot load this map", s.name));
         }
-        if seats.iter().any(|s| s.level_ack == LevelAck::Pending) {
-            return Some("Map still syncing to peers".into());
+        if let Some(s) = seats
+            .iter()
+            .find(|s| !s.ready && s.kind == SeatKind::Bot(BotKind::LlmHarness) && s.owner.is_none())
+        {
+            return Some(format!("{} is not ready (unclaimed)", s.name));
+        }
+        if r.lobby.level.is_none() {
+            return Some("Choose a map".into());
         }
         None
     }
@@ -988,12 +986,11 @@ impl UiModel {
                     .on(mine)
                     .val(book_label),
             );
+            let status = if s.ready { "Ready" } else { "Preparing" };
             v.fam(
                 ids::BADGE_LOBBY_READY,
                 i,
-                UiNode::new(Role::Badge, "Ready")
-                    .sel(s.ready)
-                    .val(if s.ready { "Ready" } else { "Not Ready" }),
+                UiNode::new(Role::Badge, status).sel(s.ready).val(status),
             );
             if admin && !mine {
                 v.fam(ids::BTN_LOBBY_KICK, i, UiNode::new(Role::Button, "Kick"));
@@ -1137,7 +1134,8 @@ impl UiModel {
             UiNode::new(Role::Toggle, "Ready")
                 .on(book_ok && r.seat.is_some())
                 .sel(ready)
-                .val(if ready { "Ready" } else { "Not Ready" }),
+                .val(if ready { "Ready" } else { "Mark Ready" })
+                .tip("Choose your spellbook, then mark Ready. Select again to make changes."),
         );
         if !book_ok {
             v.error(
@@ -1146,11 +1144,14 @@ impl UiModel {
             );
         }
         if admin {
-            let reason = self.cannot_start(r);
+            let reason = Self::start_error(r);
+            let prepared =
+                seats.len() >= 2 && seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok);
             v.put(
                 ids::BTN_LOBBY_START_MATCH,
                 UiNode::new(Role::Button, "Start Match")
-                    .on(reason.is_none() && self.pending.is_none()),
+                    .on(prepared && reason.is_none() && self.pending.is_none())
+                    .tip("Start with at least two artificers once everyone is Ready and the map has loaded."),
             );
             if let Some(reason) = reason
                 && !self.errs.contains_key(&ids::ERR_LOBBY_CANNOT_START.id())
@@ -1351,6 +1352,39 @@ mod tests {
                 .value
                 .as_deref(),
             Some("rbp1-answer-7")
+        );
+    }
+
+    #[test]
+    fn quick_duel_prompts_ready_but_keeps_map_and_room_errors() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        let s = sh.snapshot();
+        let error = ids::ERR_LOBBY_CANNOT_START.id();
+        assert!(!s.nodes.contains_key(&error));
+        assert_eq!(
+            s.nodes[&ids::BTN_LOBBY_TOGGLE_READY.id()].value.as_deref(),
+            Some("Mark Ready")
+        );
+        assert!(!s.nodes[&ids::BTN_LOBBY_START_MATCH.id()].enabled);
+
+        let mut lobby = sh.model.room.as_ref().unwrap().lobby.clone();
+        lobby.seats[0].level_ack = LevelAck::Bad;
+        sh.act(UiAction::LobbyChanged(Box::new(lobby)));
+        assert!(
+            sh.snapshot().nodes[&error]
+                .error_text
+                .as_deref()
+                .unwrap()
+                .contains("cannot load")
+        );
+        sh.act(UiAction::JoinFailed(proto::ErrorCode::CannotStart));
+        assert!(
+            sh.snapshot().nodes[&error]
+                .error_text
+                .as_deref()
+                .unwrap()
+                .contains("refused")
         );
     }
 
@@ -1557,6 +1591,68 @@ mod tests {
             s.nodes
                 .contains_key(&crate::ids::SELECT_LOBBY_SD_ROUND.id())
         );
+    }
+
+    #[test]
+    fn join_modal_clears_stale_not_found_on_edit_and_invalid_submit() {
+        let cat = std::sync::Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(crate::ids::BTN_TITLE_JOIN_ROOM.id()));
+        m.update(UiAction::Type {
+            id: crate::ids::INPUT_JOIN_PLAYER_NAME.id(),
+            text: "Morgana".into(),
+        });
+        m.update(UiAction::Type {
+            id: crate::ids::INPUT_JOIN_ROOM_CODE.id(),
+            text: "ZZZZZZ".into(),
+        });
+        m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        m.update(UiAction::JoinFailed(proto::ErrorCode::RoomNotFound));
+        assert!(
+            m.view()
+                .nodes
+                .contains_key(&crate::ids::ERR_JOIN_NOT_FOUND.id())
+        );
+
+        // Editing the room code clears stale err.join.not_found immediately.
+        m.update(UiAction::Type {
+            id: crate::ids::INPUT_JOIN_ROOM_CODE.id(),
+            text: "<script>alert(1)</script>".into(),
+        });
+        assert!(
+            !m.view()
+                .nodes
+                .contains_key(&crate::ids::ERR_JOIN_NOT_FOUND.id()),
+            "editing room code must clear stale err.join.not_found"
+        );
+
+        // Submitting invalid format shows ONLY err.join.invalid_format (never stacked with not_found).
+        m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        let errs: Vec<String> = m
+            .view()
+            .nodes
+            .keys()
+            .filter(|id| id.as_str().starts_with("err.join."))
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(errs, vec!["err.join.invalid_format"]);
+
+        // Even if JoinFailed arrived without a subsequent edit, re-submitting invalid code still clears it.
+        m.update(UiAction::JoinFailed(proto::ErrorCode::RoomNotFound));
+        assert!(
+            m.view()
+                .nodes
+                .contains_key(&crate::ids::ERR_JOIN_NOT_FOUND.id())
+        );
+        m.update(UiAction::Click(crate::ids::BTN_JOIN_CONFIRM.id()));
+        let errs: Vec<String> = m
+            .view()
+            .nodes
+            .keys()
+            .filter(|id| id.as_str().starts_with("err.join."))
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(errs, vec!["err.join.invalid_format"]);
     }
 
     #[test]

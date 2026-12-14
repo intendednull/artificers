@@ -973,7 +973,26 @@ impl UiModel {
                 "Place or remove Artificer spawn pedestals (V). Needs 2–6 on solid footing.",
             ),
         ];
+        let mut active = String::new();
         for (id, t, label, tip) in tools {
+            if c.tool == t {
+                active = match t {
+                    CanvasTool::Eraser => "Eraser · Air".into(),
+                    CanvasTool::Spawn if c.physics => "Spawn · Preview only".into(),
+                    CanvasTool::Spawn if !self.level_spawn_hints().is_empty() => {
+                        "Spawn · Try the cyan markers".into()
+                    }
+                    CanvasTool::Spawn => "Spawn · Use flat ground with headroom".into(),
+                    _ => {
+                        let mat = self
+                            .cat
+                            .tables
+                            .mat(sim::MatId(c.mat))
+                            .map_or("?", |p| crate::keywords::material_display(&p.name));
+                        format!("{label} · {mat}")
+                    }
+                };
+            }
             v.put(id, UiNode::new(Role::Tool, label).sel(c.tool == t).tip(tip));
         }
         v.put(
@@ -991,8 +1010,10 @@ impl UiModel {
         let n = self.cat.material_count().min(28);
         for m in 1..n {
             let props = self.cat.tables.mat(sim::MatId(m));
-            let name = props.map_or(String::new(), |p| p.name.clone());
-            let mut swatch = UiNode::new(Role::Swatch, name.clone()).sel(c.mat == m);
+            let name = props.map_or(String::new(), |p| {
+                crate::keywords::material_display(&p.name).to_owned()
+            });
+            let mut swatch = UiNode::new(Role::Swatch, name).sel(c.mat == m);
             if let Some(p) = props {
                 swatch.tooltip = Some(material_tooltip(p));
             }
@@ -1000,6 +1021,9 @@ impl UiModel {
         }
         for (i, name) in STAMPS.iter().enumerate() {
             let title = crate::human_id(name);
+            if c.tool == CanvasTool::Stamp(i as u8) {
+                active = format!("Stamp · {title}");
+            }
             let tip = match *name {
                 "gunpowder_keg" => "Stamp a wooden keg packed with explosive Gunpowder.",
                 "oil_lantern" => "Stamp a metal lantern filled with flammable Oil.",
@@ -1072,8 +1096,54 @@ impl UiModel {
         });
         v.put(
             ids::CANVAS_CANVAS_LEVEL,
-            UiNode::new(Role::Canvas, format!("Level {}×{}", c.doc.w, c.doc.h)).val(readout),
+            UiNode::new(Role::Canvas, format!("Level {}×{}", c.doc.w, c.doc.h))
+                .val(format!("{active} · {readout}")),
         );
+    }
+
+    /// Suggest the first pair of pedestals without touching the blueprint. Probe a few
+    /// columns per side, keeping mirrored suggestions at exactly the same height so either
+    /// marker can be clicked without snapping its partner to a different surface.
+    pub fn level_spawn_hints(&self) -> Vec<(u16, u16)> {
+        let c = &self.canvas;
+        let doc = &c.doc;
+        if c.tool != CanvasTool::Spawn
+            || c.physics
+            || doc.spawns.len() >= 2
+            || (c.mirror && !doc.spawns.is_empty())
+        {
+            return Vec::new();
+        }
+        let safe = |x, y| {
+            doc.get(x, y) == 0
+                && doc.get(x, y + 1) != 0
+                && doc.has_safe_footing(x, y, &self.cat.tables)
+                && doc.has_clear_headroom(x, y)
+        };
+        let mut hints = Vec::new();
+        for right in [false, true] {
+            if right && c.mirror {
+                break; // The left-side search already checked both halves.
+            }
+            if doc.spawns.iter().any(|&(x, _)| (x >= doc.w / 2) == right) {
+                continue;
+            }
+            for offset in [doc.w / 4, doc.w / 3, doc.w / 6] {
+                let opposite = doc.w.saturating_sub(offset + 1);
+                let x = if right { opposite } else { offset };
+                if let Some(y) = (docs::SPAWN_CLEAR_H - 1..doc.h.saturating_sub(1))
+                    .find(|&y| safe(x, y) && (!c.mirror || safe(opposite, y)))
+                {
+                    hints.push((x, y));
+                    if c.mirror {
+                        hints.push((opposite, y));
+                        return hints;
+                    }
+                    break;
+                }
+            }
+        }
+        hints
     }
 
     /// Cell material at a point of the blueprint, for suite assertions.
@@ -1477,7 +1547,7 @@ mod tests {
     use super::*;
     use crate::catalog::Catalog;
     use crate::docs::LevelDoc;
-    use crate::{CanvasOp, UiAction};
+    use crate::{CanvasOp, UiAction, UiModel, ids};
     use std::sync::Arc;
 
     #[test]
@@ -1487,6 +1557,33 @@ mod tests {
         assert_eq!(l.last(), Some(&(5, 2)));
         assert_eq!(l.len(), 6);
         assert_eq!(line((3, 3), (3, 3)), vec![(3, 3)]);
+    }
+
+    #[test]
+    fn material_swatches_and_stamps_avoid_unspaced_pascal_case() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        let s = m.view();
+        for (id, n) in &s.nodes {
+            if id.as_str().starts_with("palette.canvas.mat.")
+                || id.as_str().starts_with("stamp.canvas.prefab.")
+            {
+                let has_internal_camel = n
+                    .label
+                    .as_bytes()
+                    .windows(2)
+                    .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+                assert!(
+                    !has_internal_camel,
+                    "unspaced PascalCase label on {id}: {:?}",
+                    n.label
+                );
+            }
+        }
+        assert_eq!(
+            s.nodes[&ids::STAMP_CANVAS_PREFAB.named("shroom_cluster").unwrap()].label,
+            "Shroom Cluster"
+        );
     }
 
     fn bbox(cells: &[(i32, i32, &str)]) -> (i32, i32) {
@@ -1601,6 +1698,47 @@ mod tests {
             snapshot,
             "Reset Blueprint must restore exact pre-physics blueprint"
         );
+    }
+
+    #[test]
+    fn spawn_hints_are_safe_clickable_and_never_painted() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::Click(ids::BTN_TITLE_WORLD_CANVAS.id()));
+        m.update(UiAction::Click(ids::TOOL_CANVAS_SPAWN.id()));
+        let stone = m.cat.mat("Stone").unwrap().0;
+        let lava = m.cat.mat("Lava").unwrap().0;
+        for x in 379..387 {
+            m.canvas.doc.set(x, 224, stone);
+        }
+        for x in 124..132 {
+            m.canvas.doc.set(x, 224, lava);
+        }
+        assert_eq!(m.level_spawn_hints(), [(383, 223)]);
+        m.update(UiAction::Click(ids::TOGGLE_CANVAS_MIRROR_X.id()));
+        assert!(m.level_spawn_hints().is_empty(), "unsafe mirrored footing");
+
+        for x in 124..132 {
+            m.canvas.doc.set(x, 224, stone);
+        }
+        m.canvas.doc.set(385, 205, stone);
+        assert!(m.level_spawn_hints().is_empty(), "blocked headroom");
+        m.canvas.doc.set(385, 205, 0);
+        let before = m.level_doc().to_bytes();
+        let pair = m.level_spawn_hints();
+        assert_eq!(pair, [(128, 223), (383, 223)]);
+        assert_eq!(m.level_doc().to_bytes(), before);
+        m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        assert!(m.level_spawn_hints().is_empty());
+        m.update(UiAction::Click(ids::BTN_CANVAS_TEST_PHYSICS.id()));
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_CANVAS_LEVEL.id(),
+            op: CanvasOp::ClickAt { x: 128, y: 223 },
+        });
+        assert_eq!(m.level_doc().spawns, pair);
+        assert!(m.level_spawn_hints().is_empty());
+        m.update(UiAction::Click(ids::BTN_CANVAS_UNDO.id()));
+        assert_eq!(m.level_doc().to_bytes(), before);
+        assert_eq!(m.level_spawn_hints(), pair);
     }
 
     #[test]

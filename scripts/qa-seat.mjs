@@ -255,6 +255,32 @@ function normalizeKeyCode(raw) {
   return raw;
 }
 
+const CHAR_KEYS = {
+  '.': ['Period', 190], '>': ['Period', 190],
+  ',': ['Comma', 188], '<': ['Comma', 188],
+  '/': ['Slash', 191], '?': ['Slash', 191],
+  ';': ['Semicolon', 186], ':': ['Semicolon', 186],
+  "'": ['Quote', 222], '"': ['Quote', 222],
+  '[': ['BracketLeft', 219], '{': ['BracketLeft', 219],
+  ']': ['BracketRight', 221], '}': ['BracketRight', 221],
+  '\\': ['Backslash', 220], '|': ['Backslash', 220],
+  '-': ['Minus', 189], '_': ['Minus', 189],
+  '=': ['Equal', 187], '+': ['Equal', 187],
+  '`': ['Backquote', 192], '~': ['Backquote', 192],
+  '!': ['Digit1', 49], '@': ['Digit2', 50], '#': ['Digit3', 51],
+  '$': ['Digit4', 52], '%': ['Digit5', 53], '^': ['Digit6', 54],
+  '&': ['Digit7', 55], '*': ['Digit8', 56], '(': ['Digit9', 57],
+  ')': ['Digit0', 48],
+};
+
+function charKeyInfo(ch) {
+  if (/^[a-z]$/i.test(ch)) return { code: `Key${ch.toUpperCase()}`, vk: ch.toUpperCase().charCodeAt(0) };
+  if (/^[0-9]$/.test(ch)) return { code: `Digit${ch}`, vk: ch.charCodeAt(0) };
+  if (ch === ' ') return { code: 'Space', vk: 32 };
+  if (CHAR_KEYS[ch]) return { code: CHAR_KEYS[ch][0], vk: CHAR_KEYS[ch][1] };
+  return { code: '', vk: 0 };
+}
+
 function keyInfo(code) {
   if (KEYS[code]) {
     const [key, vk, text] = KEYS[code];
@@ -472,7 +498,7 @@ class QaSeat {
       if (id.startsWith('err.')) {
         errs.set(id, n.error_text ?? n.label);
       }
-      if (/^hud\.wizard\.\d+\.hp$/.test(id)) {
+      if (/^hud\.artificer\.\d+\.hp$/.test(id)) {
         hps.set(id, { label: n.label, hp: n.value ?? '' });
       }
     }
@@ -748,8 +774,7 @@ class QaSeat {
   }
 
   async typeChar(ch) {
-    const code = /[a-z]/i.test(ch) ? `Key${ch.toUpperCase()}` : /[0-9]/.test(ch) ? `Digit${ch}` : ch === ' ' ? 'Space' : '';
-    const vk = ch.length === 1 ? ch.toUpperCase().charCodeAt(0) : 0;
+    const { code, vk } = charKeyInfo(ch);
     await this.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, code, text: ch, windowsVirtualKeyCode: vk }, this.sid);
     await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, code, windowsVirtualKeyCode: vk }, this.sid);
   }
