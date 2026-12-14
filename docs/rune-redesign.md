@@ -27,6 +27,29 @@ Large dots track the lead shot. Small cyan dashes show companions. White corners
 
 A timed shot carries a wick in both the cavern and the arena. Its orange length and ivory tip follow the ticks remaining. The wick keeps burning after landing, stops while paused and disappears on release. Proximity mines have no fixed countdown.
 
+## Try the same runes in two orders
+
+**Try combos** opens a practice page inside Spellcraft. Select A or B to fire
+on fresh ground. Both rows use the same ingredients, angle and power. The
+regular practice cavern handles the flight, trigger and terrain changes.
+Tap inside it to choose another aim point. Reduced Flash waits for an
+explicit cast. Back or Escape leaves the original draft untouched.
+
+| Pair | What to watch |
+| --- | --- |
+| Split the shot | Triple Cast before Bolt and Bomb gives two bolts and one bomb. Moving it after Bolt gives one bolt and three bombs. |
+| Move the fork | Before the carrier, the fork makes three bolts that each carry a bomb. After On Impact, one bolt carries the three bombs. |
+| Raise the ruins | Earth Pillar can launch a bomb from the top of rising crystal, or grow from a bomb crater. |
+| Light the fuse | Move Brimstone Wake across a short fuse to paint lava with the canister or the delayed bomb. |
+
+**Use** names the destination book and spell. Taking a recipe from an
+example changes only that shortcut in the editable book. It preserves the
+other six spells and the Swift choice, even if a preset was selected.
+**Undo combo** restores the prior draft. **Save** commits the edit.
+
+The **Fork** tab groups all multi-shot fans by ray count and shows the spread angle. The ordinary modifier tab
+uses the open-corner mark. A fork shows three prongs.
+
 ## What it costs
 
 No book budget. No per-spell budget. No mandatory cheap spell. No locked rune palette, promotion, demotion or stripping. Adding a rune changes only this spell. Show the actual wait next to the result, with the arithmetic available on inspection.

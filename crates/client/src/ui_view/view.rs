@@ -5,6 +5,8 @@
 //! selected / error state, focus, open dropdown) and updated in place otherwise (labels, values,
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
+mod combos;
+
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
@@ -94,6 +96,7 @@ impl BaseBorder {
 /// Everything the builder needs besides the snapshot.
 pub struct BuildCtx<'a> {
     pub theme: &'a Theme,
+    pub combo: Option<&'static ui::model::Combo>,
     pub layout: LayoutMode,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
@@ -300,6 +303,7 @@ pub fn structure_key(
         ) || matches!(id.as_str(), "hud.banner.turn" | "hud.toast.callout")
             || (!catching_up && id.as_str() == "hud.phase")
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
+            || id.as_str() == "readout.combo.rule"
             || id.as_str().starts_with("btn.lobby.team.")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
@@ -782,11 +786,28 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         let pl = layout::place_screen(sl, id);
         buckets.entry(pl.region).or_default().push((pl, id, n));
     }
+    let forks = snap
+        .nodes
+        .get(&ui::ids::FILTER_CRAFT_CATEGORY.named("fork").unwrap())
+        .is_some_and(|n| n.selected);
     // Stable library order keeps the same rune under the pointer across spell changes.
     for v in buckets.values_mut() {
         v.sort_by(|a, b| {
             a.0.order
                 .cmp(&b.0.order)
+                .then_with(|| {
+                    if forks && a.2.role == Role::Card && b.2.role == Role::Card {
+                        let key = |n: &UiNode| {
+                            n.value
+                                .as_deref()
+                                .and_then(|s| s.split_whitespace().next()?.parse::<u16>().ok())
+                                .unwrap_or_default()
+                        };
+                        key(a.2).cmp(&key(b.2))
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
                 .then_with(|| layout::id_order(a.1.as_str(), b.1.as_str()))
         });
     }
@@ -822,7 +843,14 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
         if is_match && live {
             spawn_simulator_aperture(s, t);
         }
+        let comparing = is_forge && snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
+        if comparing && let Some(pair) = ctx.combo {
+            combos::render(s, ctx, snap, pair, lay);
+        }
         for r in regions {
+            if comparing && r.name != "party_follow" {
+                continue;
+            }
             let items = buckets.remove(r.name).unwrap_or_default();
             let is_header = sl.header.is_some_and(|(h, _)| h == r.name);
             if items.is_empty() && !is_header {
@@ -2169,6 +2197,7 @@ fn spawn_forge_top_compact(
                 .to_owned(),
             ),
             "btn.craft.testbox_reset" => Some("Reset".to_owned()),
+            "btn.craft.combos" => Some("Combos".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
             "btn.party.open" => Some("Party".to_owned()),
@@ -2795,6 +2824,7 @@ fn spawn_forge_right_compact(
                     "delivery" => "Shot",
                     "trigger" => "Trig",
                     "modifier" => "Mod",
+                    "fork" => "Fork",
                     "ultimate" => "Apex",
                     _ => "All",
                 };
@@ -4171,6 +4201,7 @@ fn filter_icon(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId) {
     let (icon, tint) = match id.as_str() {
         "filter.craft.category.delivery" => (&t.rune_delivery, t.cyan),
         "filter.craft.category.modifier" => (&t.rune_modifier, t.brass_bright),
+        "filter.craft.category.fork" => (&t.rune_fork, t.amber),
         "filter.craft.category.trigger" => (&t.rune_trigger, t.amber),
         "filter.craft.category.ultimate" => (&t.rune_apex, t.brass_bright),
         _ => return,
@@ -4187,6 +4218,9 @@ fn filter_icon(parent: &mut ChildSpawnerCommands, t: &Theme, id: &QaId) {
 }
 
 fn rune_details(n: &UiNode, compact: bool) -> String {
+    if let Some(fan) = n.value.as_deref().filter(|v| v.contains(" rays · ")) {
+        return fan.to_owned();
+    }
     let role = match rune_role(n) {
         "TRIGGER" => "Trigger",
         "DELIVERY" => "Shot",
@@ -5770,6 +5804,8 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     let primary = matches!(
         s,
         "btn.title.quick_duel"
+            | "btn.craft.combos"
+            | "btn.combo.use"
             | "btn.lobby.start_match"
             | "btn.create.confirm"
             | "btn.join.confirm"

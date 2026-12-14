@@ -680,6 +680,11 @@ pub enum SandboxOp {
 /// Spellforge testbox requests.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TestboxOp {
+    /// Explicitly fire the selected example in a clean cavern.
+    Retry,
+    /// Rebuild the regular editor preview on taking a sample. Retain the
+    /// comparison launch and observe the normal reduced-flash preference.
+    Adopt,
     /// Fire spell slot `slot` (`0..=6`) of `spellbook` at `(x, y)` in the 160×120 testbox.
     Fire {
         spellbook: Box<sim::Spellbook>,

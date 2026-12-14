@@ -52,6 +52,7 @@ pub struct LiveTestbox {
     reduced_flash: bool,
     last_aim: u16,
     last_power: u8,
+    comparing: bool,
     /// Rolling trail history per live body id.
     trails: BTreeMap<BodyId, VecDeque<(i32, i32)>>,
     rings: Vec<FxRing>,
@@ -92,15 +93,30 @@ impl LiveTestbox {
         let tables = &model.catalog().tables;
         let (book, slot) = model.forge_preview();
         self.reduced_flash = model.settings().reduced_flash;
-        let changed = self.spell_key.as_ref().is_none_or(|(old_slot, old)| {
-            *old_slot != slot || book.slot(slot).is_none_or(|(spell, _)| spell != old)
-        }) || self
-            .tables
-            .as_ref()
-            .is_none_or(|prev| !Arc::ptr_eq(prev, tables));
-        if changed || matches!(op, Some(ui::TestboxOp::Reset)) {
+        let entering = model.combo().is_some() != self.comparing;
+        self.comparing = model.combo().is_some();
+        let changed = entering
+            || self.spell_key.as_ref().is_none_or(|(old_slot, old)| {
+                *old_slot != slot || book.slot(slot).is_none_or(|(spell, _)| spell != old)
+            })
+            || self
+                .tables
+                .as_ref()
+                .is_none_or(|prev| !Arc::ptr_eq(prev, tables));
+        let retry = matches!(op, Some(ui::TestboxOp::Retry));
+        let adopt = matches!(op, Some(ui::TestboxOp::Adopt));
+        let previous = (self.last_aim, self.last_power);
+        if changed || retry || adopt || matches!(op, Some(ui::TestboxOp::Reset)) {
             self.reset(tables, book, slot);
-            if changed && op.is_none() && !self.reduced_flash && self.spell_valid {
+            if let Some(pair) = model.combo() {
+                let (degrees, power) = pair.launch;
+                self.last_aim = ((u32::from(degrees) * 65536 + 180) / 360) as u16;
+                self.last_power = power;
+            } else if adopt && previous.1 > 0 {
+                (self.last_aim, self.last_power) = previous;
+            }
+            let automatic = adopt || (changed && op.is_none());
+            if self.spell_valid && (retry || (automatic && !self.reduced_flash)) {
                 self.cast_now(self.last_aim, self.last_power);
             }
         }
@@ -384,23 +400,16 @@ impl LiveTestbox {
         }
     }
 
+    /// Screen Y grows downwards but world angles are positive upwards.
+    /// A shallow rise keeps the default shot out of the caster's footing.
     fn default_aim(&self, tables: &Tables, book: &Spellbook, slot: u8) -> (u16, u8) {
-        let kind = primary_delivery_kind(tables, book, slot);
-        match kind {
-            Some(DeliveryKind::Lob | DeliveryKind::Flask | DeliveryKind::Mine) => {
-                // High graceful arc that lands squarely on the target dummy at x=118.
-                (crate::input::angle_of(Vec2::new(1.0, -0.46)), 74)
-            }
-            Some(DeliveryKind::Brush | DeliveryKind::Drill) => {
-                // Direct horizontal stream / borehole straight into the target wall & dummy.
-                (crate::input::angle_of(Vec2::new(1.0, -0.05)), 92)
-            }
-            Some(DeliveryKind::Transmute) => (crate::input::angle_of(Vec2::new(1.0, -0.34)), 76),
-            _ => {
-                // Bolts, Saws, Lightning Arc: crisp direct line toward dummy center.
-                (crate::input::angle_of(Vec2::new(1.0, -0.10)), 88)
-            }
-        }
+        let (rise, power) = match primary_delivery_kind(tables, book, slot) {
+            Some(DeliveryKind::Lob | DeliveryKind::Flask | DeliveryKind::Mine) => (0.28, 79),
+            Some(DeliveryKind::Brush | DeliveryKind::Drill) => (0.0, 92),
+            Some(DeliveryKind::Transmute) => (0.26, 84),
+            _ => (0.026, 88),
+        };
+        (crate::input::angle_of(Vec2::new(1.0, rise)), power)
     }
 
     fn aim_toward_point(&self, tx: i32, ty: i32) -> (u16, u8) {
@@ -415,9 +424,9 @@ impl LiveTestbox {
                 },
                 |a| a.pos,
             );
-        let delta = Vec2::new((tx - origin.x) as f32, (ty - origin.y) as f32);
+        let delta = Vec2::new((tx - origin.x) as f32, (origin.y - ty) as f32);
         if delta.length_squared() < 16.0 {
-            return (crate::input::angle_of(Vec2::new(1.0, -0.18)), 80);
+            return (crate::input::angle_of(Vec2::new(1.0, 0.18)), 80);
         }
         let aim = crate::input::angle_of(delta);
         let power = ((delta.length() / 108.0) * 100.0).clamp(38.0, 100.0) as u8;
@@ -651,8 +660,8 @@ impl LiveTestbox {
 }
 
 /// Builds a valid spellbook containing the player's currently edited spell in `slot` and safe
-/// 1-pt fallback bolts in all other slots so the testbox still fires even when ANOTHER slot in the
-/// book has validation errors or the 35-pt total book budget is exceeded.
+/// fallback bolts in the other slots so a half-edited recipe elsewhere in
+/// the book does not prevent an otherwise valid preview.
 fn build_isolated_testbook(tables: &Tables, book: &Spellbook, slot: u8) -> Option<Spellbook> {
     let active = book.slot(slot)?.0.clone();
     let mut tb = tables.default_spellbook.clone();
@@ -963,6 +972,168 @@ mod tests {
             [(ids[0].id, oil), (ids[1].id, water)]
         );
         assert_eq!(sim.state_hash(), before);
+    }
+
+    #[test]
+    fn practice_taps_follow_the_same_vertical_axis_as_the_match() {
+        let cat = crate::play::real_catalog();
+        let tables = &cat.tables;
+        let mut book = tables.default_spellbook.clone();
+        let mut tb = LiveTestbox::default();
+        for name in ["spark_bolt", "lobbed_bomb", "canister"] {
+            let module = tables.modules.iter().position(|m| m.id == name).unwrap() as u8;
+            book.spells[0] = SpellRef(vec![ModuleRef {
+                module,
+                material: None,
+            }]);
+            tb.reset(tables, &book, 0);
+            let y = tb.sim.as_ref().unwrap().artificers()[0].pos.y;
+            for target in [y - 46, y + 28] {
+                let (aim, power) = tb.aim_toward_point(118, target);
+                let mut preview = ShotPreview::default();
+                tb.sim
+                    .as_ref()
+                    .unwrap()
+                    .preview_shot(ArtificerId(0), 0, aim, power, 20, &mut preview)
+                    .unwrap();
+                let dy = preview.path.first().unwrap().y - y;
+                assert_eq!(dy.signum(), (target - y).signum(), "{name} toward {target}");
+            }
+            tb.cast_now(tb.last_aim, tb.last_power);
+            for _ in 0..70 {
+                tb.step_one_tick();
+            }
+            println!("{name} at rest, dummy hp {}", tb.dummy_hp);
+            if name != "canister" {
+                assert!(tb.dummy_hp < DUMMY_HP, "default {name} missed the dummy");
+            }
+        }
+    }
+
+    #[test]
+    fn examples_respect_reduced_flash_and_run_only_the_chosen_row() {
+        use ui::{UiAction, ids};
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        for id in [
+            ids::BTN_TITLE_SETTINGS,
+            ids::TAB_SETTINGS_A11Y,
+            ids::TOGGLE_SETTINGS_REDUCED_FLASH,
+            ids::BTN_SETTINGS_CLOSE,
+            ids::BTN_TITLE_SPELLCRAFT,
+            ids::BTN_CRAFT_COMBOS,
+        ] {
+            shell.act(UiAction::Click(id.id()));
+        }
+        let mut tb = LiveTestbox::default();
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        tb.update(&shell.model, None, 0.01, &theme, &mut images);
+        assert_eq!(tb.ticks_since_fire, SETTLE_TICKS);
+        shell.act(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+        tb.update(&shell.model, None, 0.01, &theme, &mut images);
+        assert_eq!(tb.ticks_since_fire, SETTLE_TICKS);
+        for _ in 0..2 {
+            shell.act(UiAction::Click(ids::BTN_COMBO_B.id()));
+            tb.update(
+                &shell.model,
+                shell.sim.preview_op.take(),
+                0.,
+                &theme,
+                &mut images,
+            );
+            assert_eq!(tb.ticks_since_fire, 0);
+            assert_eq!(tb.sim.as_ref().unwrap().bodies().len(), 1);
+            for _ in 0..90 {
+                tb.step_one_tick();
+                assert!(tb.rings.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn pair_courses_fire_the_same_ingredients_in_two_distinct_orders() {
+        use ui::{UiAction, ids};
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        shell.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
+        let original = shell.model.forge_preview().0.clone();
+        shell.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        let mut tb = LiveTestbox::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, counts) in [[3, 4], [3, 1], [1, 1], [1, 1]].into_iter().enumerate() {
+            let pair = shell.model.combo().unwrap();
+            assert!(seen.insert(pair.title), "expected four playable pairs");
+            let mut bag = Vec::new();
+            let mut traces = Vec::new();
+            let mut launches = Vec::new();
+            for (side, id) in [ids::BTN_COMBO_A, ids::BTN_COMBO_B].into_iter().enumerate() {
+                shell.act(UiAction::Click(id.id()));
+                let (book, slot) = shell.model.forge_preview();
+                assert_eq!(slot, 6);
+                let rail = &book.slot(slot).unwrap().0.0;
+                let mut ingredients = rail
+                    .iter()
+                    .map(|r| (r.module, r.material.map(|m| m.0)))
+                    .collect::<Vec<_>>();
+                ingredients.sort();
+                let targets = sim::rune_targets(t, rail);
+                assert!(targets.iter().take(rail.len()).all(Option::is_some));
+                if side == 0 {
+                    bag = ingredients;
+                } else {
+                    assert_eq!(ingredients, bag);
+                }
+                assert_eq!(shell.sim.preview_op, Some(ui::TestboxOp::Retry));
+                tb.update(
+                    &shell.model,
+                    shell.sim.preview_op.take(),
+                    0.,
+                    &theme,
+                    &mut images,
+                );
+                launches.push((tb.last_aim, tb.last_power));
+                assert!(tb.spell_valid);
+                assert!(tb.events.iter().any(|e| matches!(e, SimEvent::Cast { .. })));
+                assert_eq!(
+                    tb.sim.as_ref().unwrap().bodies().len(),
+                    counts[side],
+                    "{} {}",
+                    pair.title,
+                    side
+                );
+                let mut frames = Vec::new();
+                let mut max_material = 0;
+                let material = mat_id(t, if index == 2 { "Crystal" } else { "Lava" }, MatId::AIR);
+                for tick in 1..=140 {
+                    tb.step_one_tick();
+                    if [4, 12, 25, 34, 52, 90, 140].contains(&tick) {
+                        frames.push(tb.render_rgba(&theme));
+                        let cells = tb.sim.as_ref().unwrap().cells();
+                        max_material =
+                            max_material.max(cells.iter().filter(|c| c.mat == material).count());
+                    }
+                }
+                println!(
+                    "{} {side}   peak material cells {max_material}   dummy hp {}",
+                    pair.title, tb.dummy_hp
+                );
+                if index >= 2 {
+                    assert!(max_material > 0, "{} {side} lacks its material", pair.title);
+                }
+                traces.push(frames);
+            }
+            assert_eq!(launches[0], launches[1]);
+            assert!(traces[0] != traces[1], "{} looks identical", pair.title);
+            shell.act(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+        }
+        shell.act(UiAction::Click(ids::BTN_COMBO_BACK.id()));
+        assert_eq!(shell.model.forge_preview().0, &original);
     }
 
     #[test]

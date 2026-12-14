@@ -1,6 +1,9 @@
 //! Spellcraft presets, seven equal spell tabs, the rune rail, live testbox and share codes.
 //! The simulator determines active runes, weight, cooldown and validity.
 
+mod combos;
+pub use combos::{Combo, Ingredient};
+
 use sim::tables::ModuleKind;
 use sim::{ModuleRef, SLOTS, SPELL_MAX_MODULES, Spellbook, SpellbookError};
 
@@ -13,7 +16,7 @@ use crate::{CanvasOp, Role, TestboxOp, UiEffect, UiNode};
 pub const TESTBOX_W: i32 = 160;
 pub const TESTBOX_H: i32 = 120;
 const BOOK_NAME_MAX: usize = 20;
-const FILTERS: &[&str] = &["all", "delivery", "trigger", "modifier", "ultimate"];
+const FILTERS: &[&str] = &["all", "delivery", "trigger", "modifier", "ultimate", "fork"];
 
 /// Which book Spellcraft shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +31,7 @@ pub struct ForgeState {
     pub sel: BookSel,
     pub spell: u8,
     undo_clear: Option<ClearSnapshot>,
+    trial: Option<combos::Trial>,
     util_open: bool,
     filter: u8,
     slot: Option<u8>,
@@ -43,6 +47,7 @@ impl Default for ForgeState {
             sel: BookSel::Custom(0),
             spell: 0,
             undo_clear: None,
+            trial: None,
             util_open: false,
             filter: 0,
             slot: None,
@@ -62,6 +67,7 @@ struct ClearSnapshot {
     spell: u8,
     book: Spellbook,
     dirty: bool,
+    combo: bool,
 }
 
 impl ForgeState {
@@ -262,6 +268,7 @@ impl UiModel {
     pub(super) fn open_forge(&mut self, back: Screen) -> Vec<UiEffect> {
         self.screen = Screen::Spellcraft;
         self.return_to = back;
+        self.forge.trial = None;
         self.forge.work = Some(self.books.clone());
         self.forge.dirty = [false; 3];
         self.forge.slot = None;
@@ -273,6 +280,9 @@ impl UiModel {
 
     /// The unsaved book and slot currently shown on the Spellcraft rail.
     pub fn forge_preview(&self) -> (&Spellbook, u8) {
+        if let Some(trial) = &self.forge.trial {
+            return (trial.book(), self.forge.spell);
+        }
         let book = match self.forge.sel {
             BookSel::Preset(i) => self.cat.presets.get(usize::from(i)),
             BookSel::Custom(i) => self
@@ -459,6 +469,7 @@ impl UiModel {
             spell: self.forge.spell,
             book: book.clone(),
             dirty: self.forge.dirty[i],
+            combo: false,
         };
         if let Some((spell, _)) = self.edit_book().slot_mut(undo.spell) {
             spell.0.clear();
@@ -468,6 +479,9 @@ impl UiModel {
 
     pub(super) fn forge_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
+        if s == "btn.craft.combos" || self.forge.trial.is_some() {
+            return self.combo_click(s);
+        }
         let idx = |p: &str| s.strip_prefix(p).and_then(|i| i.parse::<u8>().ok());
         if let Some(i) = idx("tab.craft.preset.") {
             self.forge.sel = BookSel::Preset(i);
@@ -583,6 +597,7 @@ impl UiModel {
     }
 
     pub(super) fn forge_discard(&mut self) {
+        self.forge.trial = None;
         self.forge.work = None;
         self.forge.dirty = [false; 3];
         self.forge.undo_clear = None;
@@ -818,14 +833,24 @@ impl UiModel {
             .slot(f.spell.min((SLOTS - 1) as u8))
             .map_or(&[][..], |(s, _)| &s.0[..]);
         let undo = f.can_undo_clear();
+        let undo_example = undo && f.undo_clear.as_ref().is_some_and(|x| x.combo);
+        v.put(ids::BTN_CRAFT_COMBOS,UiNode::new(Role::Button,"Try combos").tip("Compare two orders of the same runes in the practice cavern. Your book stays untouched until you choose a spell."));
         v.put(
             ids::BTN_CRAFT_CLEAR_SPELL,
             UiNode::new(
                 Role::Button,
-                if undo { "Undo clear" } else { "Clear spell" },
+                if undo_example {
+                    "Undo combo"
+                } else if undo {
+                    "Undo clear"
+                } else {
+                    "Clear spell"
+                },
             )
             .on(undo || !rail.is_empty())
-            .tip(if undo {
+            .tip(if undo_example {
+                "Restore your spell from before the example."
+            } else if undo {
                 "Restore the spell you cleared."
             } else {
                 "Remove all runes from this spell. Undo before the next edit."
@@ -868,14 +893,16 @@ impl UiModel {
                     .sel(usize::from(f.filter) == i),
             );
         }
+        let show_fans = FILTERS.get(usize::from(f.filter)) == Some(&"fork");
         let full = rail.len() >= SPELL_MAX_MODULES;
         for m in &self.cat.tables.modules {
             let cat_ok = match f.filter {
                 0 => true,
                 1 => matches!(m.kind, ModuleKind::Delivery(_)),
                 2 => matches!(m.kind, ModuleKind::Trigger(_)),
-                3 => matches!(m.kind, ModuleKind::Modifier),
+                3 => matches!(m.kind, ModuleKind::Modifier) && !is_fork(m),
                 4 => m.ultimate_only,
+                5 => is_fork(m),
                 _ => true,
             };
             if !cat_ok {
@@ -884,6 +911,9 @@ impl UiModel {
             let mut card = UiNode::new(Role::Card, m.id.clone())
                 .on(!full)
                 .val(m.pts.to_string());
+            if show_fans && let Some(fan) = fan_label(m) {
+                card = card.val(fan);
+            }
             card.tooltip = Some(rune_tooltip(m, false));
             v.named(ids::CARD_CRAFT_RUNE, &slug(&m.id), card);
         }
@@ -963,6 +993,25 @@ impl UiModel {
     }
 }
 
+fn fan_label(m: &sim::tables::ModuleProps) -> Option<String> {
+    use sim::tables::StatMod;
+    let rays = m.mods.iter().find_map(|x| match x {
+        StatMod::Copies(n) if *n > 1 => Some(n),
+        _ => None,
+    })?;
+    let arc = m
+        .mods
+        .iter()
+        .find_map(|x| match x {
+            StatMod::Spread(n) => Some(n),
+            _ => None,
+        })
+        .copied()
+        .unwrap_or(0);
+    let degrees = (u32::from(arc) * 360 + 32768) / 65536;
+    Some(format!("{rays} rays · {degrees} deg"))
+}
+
 /// Builds a rich two-tier tooltip for a Spellcraft rune card or placed rune slot.
 fn rune_tooltip(m: &sim::tables::ModuleProps, idle: bool) -> crate::Tooltip {
     let role_badge = match m.kind {
@@ -974,6 +1023,9 @@ fn rune_tooltip(m: &sim::tables::ModuleProps, idle: bool) -> crate::Tooltip {
     let (summary, kws) = crate::keywords::module_summary(&m.id);
     let weight = if idle { 0 } else { m.pts };
     let mut chips = vec![role_badge.to_owned(), format!("Weight {weight}")];
+    if let Some(fan) = fan_label(m) {
+        chips.push(fan);
+    }
     if m.ultimate_only {
         chips.push("Apex".to_owned());
         if !idle {

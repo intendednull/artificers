@@ -205,6 +205,7 @@ const FORGE: ScreenLayout = ScreenLayout {
     ],
     rules: &[
         p("input.craft.book_name", "top"),
+        p("btn.craft.combos", "top"),
         p("btn.craft.export", "top"),
         p("btn.craft.import", "top"),
         p("btn.party.open", "top"),
@@ -500,6 +501,7 @@ const FORGE_COMPACT: ScreenLayout = ScreenLayout {
         p("tab.craft.utility", "top"),
         p("btn.craft.clear_spell", "top"),
         p("btn.craft.testbox_reset", "top"),
+        p("btn.craft.combos", "top"),
         p("btn.craft.export", "top"),
         p("btn.craft.import", "top"),
         p("btn.party.open", "top"),
