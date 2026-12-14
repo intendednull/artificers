@@ -34,7 +34,9 @@ State as of main `5c21a63` (2026-12-12).
   post-match stats gap below (alchemical, self and Lava Tide damage read 0); Q5-3 desktop Spellforge clips row 5 of
   the `All` module cards past y = 720 and the testbox is a static mock (re-check after SB-3's Spellcraft); Q5-4
   World Canvas spawn pedestals have a 1 CSS px vertical sweet spot (needs surface snap + headroom ghost); Q5-5
-  Wardrobe presets render as 4×3 checkerboards and saved Wardrobe edits don't reach live matches. P2s Q5-6…Q5-11
+  Wardrobe presets render as 4×3 checkerboards and saved Wardrobe edits don't reach live matches (the
+  missing live preview part is fixed by `canvas.wardrobe.preview`, Suite E + G; presets and in-match skins
+  remain open). P2s Q5-6…Q5-11
   in the report (floating 1×1 debris holding a wizard mid-air, no Sudden Death HUD banner, mobile roster clips
   "(You)", unlimited timer flashing crimson `1s` during intro/resolve).
 - **QA-Driver findings (2026-12-12), for QA5 to confirm:** at 844×390 the roster label `Morgana (You)` truncates to

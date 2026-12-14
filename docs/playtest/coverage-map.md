@@ -52,7 +52,7 @@ flow end to end.
 | :--- | :--- | :--- | :--- |
 | Spellforge / Spellcraft (4 wands now; 5+2 with Ultimates after SB) | Suite C (headless + browser) | **yes (QA5)** — desktop + mobile `844×390`; crafted `ChaosPyre` & played in 4p Relay (`Q5-3`, `Q5-8`) | "Craft a chaotic Ultimate and win a duel with it" |
 | World Canvas (S/M/L + custom sizes after Map-0/2) | Suite D | **yes (QA5)** — desktop paint/stamp/spawn/save + mobile Play-First gate (`Q5-4`, `Q5-9`) | "Paint a map with a chain-reaction trap and play it" |
-| Pixel Wardrobe / Artificer look | Suite E | **yes (QA5)** — desktop preset/paint/epitaph/save + mobile Play-First gate (`Q5-5`, `Q5-13`) | "Make an Artificer look and share it with a friend" |
+| Pixel Wardrobe / Artificer look | Suite E; assembled preview `canvas.wardrobe.preview` (Suite E desktop, Suite G mobile gate; `Q5-5` preview part → `ui::docs` preview tests) | **yes (QA5)** — desktop preset/paint/epitaph/save + mobile Play-First gate (`Q5-5`, `Q5-13`) | "Make an Artificer look and share it with a friend" |
 | Profiles: export / import / merge / sync (Prof-1/2) | not built | no | "Import a friend's profile without losing your own" |
 | Unified Library Browser, search and filters | not built | no | "Find a Medium map someone shared in your party" |
 | 1-click Share, Party Auto-Share | not built (share codes: Suite C/D/E export) | no | "Share your spellbook link; the friend equips it" |
