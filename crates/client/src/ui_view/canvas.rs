@@ -1,5 +1,5 @@
 //! Images for the editor canvas nodes: the World Canvas blueprint, the wardrobe pixel grid and
-//! the Spellforge testbox. Each is redrawn only when its document changes.
+//! the Spellcraft practice cavern.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -14,7 +14,7 @@ use super::theme::Theme;
 pub struct CanvasImages {
     level: Option<Handle<Image>>,
     skin: Option<Handle<Image>>,
-    testbox: Option<Handle<Image>>,
+    pub(super) testbox: super::testbox::LiveTestbox,
     /// Fingerprints of what each image shows:
     /// `(live_physics, cells_ptr, hash_or_gen, spawns, live_line_preview)`.
     level_key: Option<(bool, usize, u64, usize, Option<ui::model::LevelLinePreview>)>,
@@ -29,7 +29,7 @@ impl CanvasImages {
             "canvas.canvas.level" => self.level.clone(),
             "canvas.wardrobe.grid" => self.skin.clone(),
             "canvas.wardrobe.preview" => self.preview.frame(0),
-            "canvas.craft.testbox" => self.testbox.clone(),
+            "canvas.craft.testbox" => self.testbox.image(),
             _ => None,
         }
     }
@@ -172,37 +172,8 @@ impl CanvasImages {
             }
         }
         created |= self.preview.update(model, snap, theme, images);
-        if has("canvas.craft.testbox") && self.testbox.is_none() {
-            created |= put(&mut self.testbox, images, 160, 120, testbox_cavern(theme));
-        }
         created
     }
-}
-
-/// The testbox backdrop: a dummy cavern (stone shell, floor, a target dummy) until the real sim
-/// testbox lands at integration.
-fn testbox_cavern(theme: &Theme) -> Vec<u8> {
-    let stone = rgba(theme.material("Stone"), 1.0);
-    let bed = rgba(theme.material("Bedrock"), 1.0);
-    let air = rgba(theme.void, 1.0);
-    let dummy = rgba(theme.ash, 1.0);
-    let mut px = Vec::with_capacity(160 * 120 * 4);
-    for y in 0..120i32 {
-        for x in 0..160i32 {
-            let floor = 100 - ((x - 80).abs() / 12);
-            let c = if !(3..=156).contains(&x) || y < 3 {
-                bed
-            } else if y >= floor {
-                stone
-            } else if (118..124).contains(&x) && (floor - 20..floor).contains(&y) {
-                dummy
-            } else {
-                air
-            };
-            px.extend_from_slice(&c);
-        }
-    }
-    px
 }
 
 pub(super) fn put(

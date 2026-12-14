@@ -13,8 +13,8 @@
 //! - [`ClientSim`]: HUD facts from `sim::view`, local seats driven tick by tick: the active human
 //!   seat from C2's input ([`HumanFrame`]), bot seats by [`agent::Bot`] through
 //!   [`agent::Controller`], and any seat an LLM has given a plan through the game bridge
-//!   ([`bridge_call`], `window.__brimstroke_game`). Sandbox, testbox and level physics stay
-//!   scripted (backlog).
+//!   ([`bridge_call`], `window.__brimstroke_game`). Spellcraft sends gestures to a separate
+//!   practice simulation in the UI. Its casts never reach the live session.
 //!
 //! The room, session and lockstep use `Rc` and boxed closures, so they live in a thread-local
 //! [`Net`]; every Bevy system that reaches it (through the UI core or directly) runs on the main
@@ -3064,6 +3064,8 @@ pub struct ClientSim {
     pub stub: ScriptedSim,
     real: bool,
     level_physics: LevelPhysicsSlot,
+    /// Latest pointer gesture for the independent Spellcraft preview.
+    pub(crate) preview_op: Option<TestboxOp>,
 }
 
 impl ClientSim {
@@ -3221,6 +3223,7 @@ impl ClientSim {
             stub: ScriptedSim::default(),
             real: false,
             level_physics: LevelPhysicsSlot::default(),
+            preview_op: None,
         }
     }
 }
@@ -3324,7 +3327,11 @@ impl SimService for ClientSim {
     }
 
     fn testbox(&mut self, op: &TestboxOp) -> Vec<UiAction> {
-        self.stub.testbox(op)
+        if self.mode == Mode::Stub {
+            return self.stub.testbox(op);
+        }
+        self.preview_op = Some(op.clone());
+        Vec::new()
     }
 
     fn level_physics(&mut self, running: bool) {
@@ -3348,7 +3355,6 @@ impl SimService for ClientSim {
             out.extend(self.stub.tick(dt_ms));
             return out;
         }
-        out.extend(self.stub.tick(dt_ms)); // testbox read-outs
         let human = HUMAN.with(|h| *h.borrow());
         let r = with_net(|n| {
             if n.m.is_none() && n.session.lockstep().is_some() {

@@ -2919,7 +2919,7 @@ fn spawn_forge_right_compact(
                 n.value.as_deref().unwrap_or("")
             )
         })
-        .unwrap_or_else(|| "Tap a rune to add · Tap a slot twice to remove".to_owned());
+        .unwrap_or_else(|| "Tap a rune to add · Tap the cavern to fire".to_owned());
     rg.spawn((
         Node {
             width: Val::Percent(100.0),

@@ -194,23 +194,23 @@ impl UiModel {
         Vec::new()
     }
 
-    pub(super) fn active_book(&self) -> Spellbook {
-        match self.forge.sel {
-            BookSel::Preset(i) => self
-                .cat
-                .presets
-                .get(usize::from(i))
-                .cloned()
-                .unwrap_or_else(|| self.cat.tables.default_spellbook.clone()),
+    /// The unsaved book and slot currently shown on the Spellcraft rail.
+    pub fn forge_preview(&self) -> (&Spellbook, u8) {
+        let book = match self.forge.sel {
+            BookSel::Preset(i) => self.cat.presets.get(usize::from(i)),
             BookSel::Custom(i) => self
                 .forge
                 .work
                 .as_ref()
                 .unwrap_or(&self.books)
-                .get(usize::from(i))
-                .cloned()
-                .unwrap_or_else(|| self.cat.tables.default_spellbook.clone()),
+                .get(usize::from(i)),
         }
+        .unwrap_or(&self.cat.tables.default_spellbook);
+        (book, self.forge.spell)
+    }
+
+    pub(super) fn active_book(&self) -> Spellbook {
+        self.forge_preview().0.clone()
     }
 
     /// The book to edit, auto-cloning a preset into the last custom slot (UA §3.5).

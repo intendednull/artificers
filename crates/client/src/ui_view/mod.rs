@@ -17,6 +17,7 @@ pub mod input;
 pub mod joystick;
 pub mod layout;
 pub mod party;
+mod testbox;
 pub mod theme;
 pub mod tooltip;
 pub mod view;
@@ -266,6 +267,7 @@ fn clock(
 
 #[allow(clippy::too_many_arguments)]
 fn sync(
+    time: Res<Time>,
     mut commands: Commands,
     window: Single<&Window, With<PrimaryWindow>>,
     theme: Res<Theme>,
@@ -281,7 +283,28 @@ fn sync(
 ) {
     let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
-        let snap = c.shell.snapshot();
+        let mut snap = c.shell.snapshot();
+        let op = c.shell.sim.preview_op.take();
+        let mut preview_created = false;
+        if c.mode == crate::play::Mode::Real && snap.active_screen.as_str() == "screen.spellcraft" {
+            if snap.open_modals.is_empty() {
+                let dt = if c.manual_clock {
+                    0.0
+                } else {
+                    time.delta_secs()
+                };
+                preview_created =
+                    canvases
+                        .testbox
+                        .update(&c.shell.model, op, dt, &theme, &mut images);
+                if let Some(node) = snap.nodes.get_mut(&ui::ids::CANVAS_CRAFT_TESTBOX.id()) {
+                    node.label = "Practice".into();
+                    node.value = Some(canvases.testbox.status().into());
+                }
+            }
+        } else if canvases.testbox.image().is_some() {
+            canvases.testbox = default();
+        }
         // Always derive the dimmed backdrop directly from the latest model state so match-ending
         // HP (`0 HP` on KO) and post-match timer state never freeze on a stale pre-modal frame.
         let behind = (!snap.open_modals.is_empty()).then(|| c.shell.model.view_screen());
@@ -290,7 +313,8 @@ fn sync(
             .iter()
             .any(|m| m.as_str() == "modal.post_match");
         let sudden_death = crate::play::sudden_death_active();
-        let new_image = canvases.update(&c.shell.model, &c.shell.sim, &snap, &theme, &mut images)
+        let new_image = preview_created
+            | canvases.update(&c.shell.model, &c.shell.sim, &snap, &theme, &mut images)
             | anvil_textures.update(&c.shell.model, &snap, &mut images);
         let model = &c.shell.model;
         let hud = model.hud_facts();
