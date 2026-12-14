@@ -52,8 +52,15 @@ pub struct ItemLook     { pub kind: u8, pub pixels: Option<Vec<u8>> }           
   known template; a painted item has exactly 256 values, each at most 31, with at least 16 not
   transparent. No decompression happens inside an item.
 - **A `looks` that fails validation is dropped and the book is kept**, with a note in the import
-  report. Bad art must not cost a player the build. A `kind` from a newer build counts as
-  unknown.
+  report. Bad art must not cost a player the build. "Fails" here means broken pixels: a painted
+  item without exactly 256 values, a value above 31, or fewer than 16 opaque pixels.
+- **An unknown `kind` is not a failure in a stored profile** (Fable, 2026-12-14). It means a newer
+  build made the book. The reader keeps the item's bytes exactly as they are and draws the slot's
+  default template for that item; it never rewrites or strips them, or an old tab would erase art
+  saved by a new one (profiles-spec §2.2: a reader writes back what it does not know). The other
+  six items are still checked, and broken pixels in any of them still drop the `looks`.
+  In a share bundle or share code, which is a one-time import, an unknown `kind` drops the
+  `looks` and keeps the book, as above.
 - Sizes: a painted item is 256 bytes; a fully painted book is about 2 KB, inside the 4 KiB cap of
   a profile spellbook item. A book with more than one or two painted items no longer fits an
   inline `#share=` link and goes by short link or file (profiles-spec §10.2).
