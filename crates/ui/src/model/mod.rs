@@ -1039,6 +1039,7 @@ impl UiModel {
             "canvas.craft.testbox" => self.testbox_op(op),
             "canvas.canvas.level" => self.level_op(op),
             "canvas.wardrobe.grid" => self.wardrobe_op(op),
+            "canvas.wardrobe.preview" => self.wardrobe_turn(&op),
             "canvas.anvil.grid" => self.anvil_op(op),
             "canvas.hud.world" => self.world_op(op),
             _ => Vec::new(),

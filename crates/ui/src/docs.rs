@@ -581,6 +581,89 @@ impl SkinDoc {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Assembled-Artificer preview (`canvas.wardrobe.preview`, UA §3.7 "Live animated preview")
+
+/// Preview scene size in pixels: the whole Artificer (hat over robe, Focus in hand) standing on a
+/// 4-row strip of ground, with headroom for the cast spark.
+pub const PREVIEW_W: u16 = 32;
+pub const PREVIEW_H: u16 = 32;
+/// First ground row of the preview scene (rows `PREVIEW_GROUND..PREVIEW_H`).
+pub const PREVIEW_GROUND: u16 = 28;
+/// Preview pixel value for the cast spark's hot core (not a palette index).
+pub const PREVIEW_SPARK_CORE: u8 = 255;
+/// Preview pixel value for the cast spark's glow.
+pub const PREVIEW_SPARK_GLOW: u8 = 254;
+
+/// One frame of the preview loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewFrame {
+    /// Rest pose.
+    Idle0,
+    /// Breath: hat and Focus 1 px lower.
+    Idle1,
+    /// Cast: Focus raised and thrust forward, hat trails, a spark at the tip.
+    Cast,
+}
+
+impl PreviewFrame {
+    pub const ALL: [PreviewFrame; 3] =
+        [PreviewFrame::Idle0, PreviewFrame::Idle1, PreviewFrame::Cast];
+}
+
+/// Top-left of the 16×20 Artificer composite inside the preview scene: feet on the ground.
+const PREVIEW_ORIGIN: (i32, i32) = (6, PREVIEW_GROUND as i32 - 20);
+
+impl SkinDoc {
+    /// The assembled Artificer as one `PREVIEW_W × PREVIEW_H` row-major frame, facing right
+    /// unless `facing_left`. Values: `0` empty (scene background shows), `1..=25` skin pixels as
+    /// in the layers, [`PREVIEW_SPARK_CORE`] / [`PREVIEW_SPARK_GLOW`] for the cast spark.
+    ///
+    /// Composite as `content::skin` defines it (16×20 canvas: robe at `(2,8)`, hat at `(0,0)`
+    /// drawn over it), plus the Focus held in front of the body at the right hand. The tombstone
+    /// is not part of the standing Artificer.
+    pub fn preview_frame(&self, frame: PreviewFrame, facing_left: bool) -> Vec<u8> {
+        let (w, h) = (i32::from(PREVIEW_W), i32::from(PREVIEW_H));
+        let mut out = vec![0u8; (w * h) as usize];
+        let (ox, oy) = PREVIEW_ORIGIN;
+        let mut put = |x: i32, y: i32, v: u8| {
+            let x = if facing_left { w - 1 - x } else { x };
+            if v != 0 && (0..w).contains(&x) && (0..h).contains(&y) {
+                out[(y * w + x) as usize] = v;
+            }
+        };
+        let blit = |layer: usize, at: (i32, i32), put: &mut dyn FnMut(i32, i32, u8)| {
+            let (lw, lh) = SKIN_SIZES[layer];
+            let (lw, lh) = (i32::from(lw), i32::from(lh));
+            for (i, &v) in self.layers[layer]
+                .iter()
+                .enumerate()
+                .take((lw * lh) as usize)
+            {
+                let i = i as i32;
+                put(ox + at.0 + i % lw, oy + at.1 + i / lw, v);
+            }
+        };
+        let (hat, focus) = match frame {
+            PreviewFrame::Idle0 => ((0, 0), (11, 10)),
+            PreviewFrame::Idle1 => ((0, 1), (11, 11)),
+            PreviewFrame::Cast => ((-1, 0), (12, 8)),
+        };
+        blit(1, (2, 8), &mut put);
+        blit(0, hat, &mut put);
+        blit(2, focus, &mut put);
+        if frame == PreviewFrame::Cast {
+            let (sx, sy) = (ox + focus.0 + 11, oy + focus.1 + 1);
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                put(sx + dx, sy + dy, PREVIEW_SPARK_GLOW);
+            }
+            put(sx + 2, sy, PREVIEW_SPARK_GLOW);
+            put(sx, sy, PREVIEW_SPARK_CORE);
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Settings
 
 pub const SCALE_OPTIONS: &[&str] = &["Integer Crisp", "Smooth Fit"];
@@ -916,6 +999,74 @@ pub fn parse_book_code(code: &str) -> Option<Spellbook> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn px(f: &[u8], x: u16, y: u16) -> u8 {
+        f[usize::from(y) * usize::from(PREVIEW_W) + usize::from(x)]
+    }
+
+    /// A skin with one distinct colour per layer, so the preview shows which layer won a pixel.
+    fn layered_skin() -> SkinDoc {
+        let mut d = SkinDoc::preset(0);
+        for (l, v) in [(0usize, 1u8), (1, 2), (2, 3), (3, 4)] {
+            d.layers[l].iter_mut().for_each(|p| *p = v);
+        }
+        d
+    }
+
+    #[test]
+    fn preview_assembles_hat_over_robe_with_focus_in_hand() {
+        let d = layered_skin();
+        let f = d.preview_frame(PreviewFrame::Idle0, false);
+        assert_eq!(f.len(), usize::from(PREVIEW_W) * usize::from(PREVIEW_H));
+        // Composite origin (6, 8): hat rows 8..18, robe rows 16..28 at x 8..20.
+        assert_eq!(px(&f, 6, 8), 1, "hat top-left");
+        assert_eq!(px(&f, 8, 16), 1, "hat drawn over robe where they overlap");
+        assert_eq!(px(&f, 8, 18), 2, "robe below the hat");
+        assert_eq!(
+            px(&f, 19, 27),
+            2,
+            "robe bottom-right, feet on the ground row above"
+        );
+        assert_eq!(px(&f, 8, PREVIEW_GROUND), 0, "nothing under the feet");
+        // Focus 10×4 at (17, 18), in front of the robe and reaching past it.
+        assert_eq!(px(&f, 17, 18), 3);
+        assert_eq!(px(&f, 26, 21), 3);
+        // Tombstone colour never appears on the standing Artificer.
+        assert!(!f.contains(&4));
+        assert!(!f.contains(&PREVIEW_SPARK_CORE));
+    }
+
+    #[test]
+    fn preview_shows_every_painted_layer_pixel_except_the_tombstone() {
+        // Any opaque pixel in hat, robe or focus is visible somewhere in the frame.
+        let d = layered_skin();
+        let f = d.preview_frame(PreviewFrame::Idle0, false);
+        for v in [1u8, 2, 3] {
+            assert!(f.contains(&v), "layer colour {v} missing");
+        }
+        let mut blank = d.clone();
+        blank.layers[0].iter_mut().for_each(|p| *p = 0);
+        assert!(!blank.preview_frame(PreviewFrame::Idle0, false).contains(&1));
+    }
+
+    #[test]
+    fn preview_frames_animate_and_facing_mirrors() {
+        let d = layered_skin();
+        let i0 = d.preview_frame(PreviewFrame::Idle0, false);
+        let i1 = d.preview_frame(PreviewFrame::Idle1, false);
+        let cast = d.preview_frame(PreviewFrame::Cast, false);
+        assert_ne!(i0, i1);
+        assert_ne!(i0, cast);
+        assert!(cast.contains(&PREVIEW_SPARK_CORE) && cast.contains(&PREVIEW_SPARK_GLOW));
+        // The spark sits past the Focus tip and stays inside the scene.
+        assert_eq!(px(&cast, 29, 17), PREVIEW_SPARK_CORE);
+        let left = d.preview_frame(PreviewFrame::Cast, true);
+        for y in 0..PREVIEW_H {
+            for x in 0..PREVIEW_W {
+                assert_eq!(px(&left, x, y), px(&cast, PREVIEW_W - 1 - x, y));
+            }
+        }
+    }
 
     #[test]
     fn level_round_trips_and_starter_is_valid() {

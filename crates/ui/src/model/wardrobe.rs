@@ -28,6 +28,8 @@ pub struct WardrobeState {
     preview_bg: u8,
     /// The preset last applied, until the next edit.
     preset: Option<String>,
+    /// The assembled preview faces left (tap the preview to turn).
+    pub facing_left: bool,
     undo: Vec<SkinDoc>,
     redo: Vec<SkinDoc>,
     active_stroke: Option<ActiveWardrobeStroke>,
@@ -42,6 +44,7 @@ impl WardrobeState {
             hex: String::new(),
             preview_bg: 0,
             preset: None,
+            facing_left: false,
             undo: Vec::new(),
             redo: Vec::new(),
             active_stroke: None,
@@ -182,6 +185,32 @@ impl UiModel {
             }
             None => false,
         }
+    }
+
+    /// A tap (click, paint or finished drag) on `canvas.wardrobe.preview` turns the Artificer
+    /// around; live-stroke events never do, so a drag can't flip it back and forth.
+    pub(super) fn wardrobe_turn(&mut self, op: &CanvasOp) -> Vec<UiEffect> {
+        let tap = matches!(
+            op,
+            CanvasOp::ClickAt { .. } | CanvasOp::Paint { .. } | CanvasOp::DragPath(_)
+        );
+        if tap && self.screen == Screen::PixelWardrobe {
+            self.wardrobe.facing_left = !self.wardrobe.facing_left;
+        }
+        Vec::new()
+    }
+
+    /// The assembled Artificer: hat, robe and Focus together, live as you paint.
+    fn view_wardrobe_preview(&self, v: &mut View) {
+        let w = &self.wardrobe;
+        v.put(
+            ids::CANVAS_WARDROBE_PREVIEW,
+            UiNode::new(Role::Canvas, "Your Artificer").val(if w.facing_left {
+                "facing left"
+            } else {
+                "facing right"
+            }),
+        );
     }
 
     pub(super) fn wardrobe_undo(&mut self) -> bool {
@@ -371,6 +400,7 @@ impl UiModel {
                 UiNode::new(Role::Panel, "Pixel Wardrobe")
                     .val("Editors work best on desktop or tablet."),
             );
+            self.view_wardrobe_preview(v);
             v.put(
                 ids::BTN_WARDROBE_SAVE_BACK,
                 UiNode::new(Role::Button, "Back"),
@@ -399,6 +429,7 @@ impl UiModel {
                 UiNode::new(Role::Card, label).sel(w.preset.as_deref() == Some(name)),
             );
         }
+        self.view_wardrobe_preview(v);
         let l = usize::from(w.layer.min(3));
         let (lw, lh) = docs::SKIN_SIZES[l];
         let filled = w.doc.layers[l].iter().filter(|&&p| p != 0).count();
@@ -477,9 +508,70 @@ mod tests {
     use std::sync::Arc;
 
     use super::parse_hex;
-    use crate::catalog::Catalog;
-    use crate::ids;
-    use crate::{CanvasOp, UiAction, UiModel};
+    use crate::{CanvasOp, Catalog, LayoutMode, UiAction, UiModel, ids};
+
+    fn preview_value(m: &UiModel) -> Option<String> {
+        m.view()
+            .nodes
+            .get(&ids::CANVAS_WARDROBE_PREVIEW.id())
+            .and_then(|n| n.value.clone())
+    }
+
+    #[test]
+    fn assembled_preview_shows_on_desktop_and_mobile_and_turns_on_tap() {
+        for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.set_layout(layout);
+            assert_eq!(preview_value(&m), None, "{layout:?}: only in the wardrobe");
+            m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+            assert_eq!(
+                preview_value(&m).as_deref(),
+                Some("facing right"),
+                "{layout:?}"
+            );
+            m.update(UiAction::Canvas {
+                id: ids::CANVAS_WARDROBE_PREVIEW.id(),
+                op: CanvasOp::ClickAt { x: 3, y: 4 },
+            });
+            assert_eq!(
+                preview_value(&m).as_deref(),
+                Some("facing left"),
+                "{layout:?}"
+            );
+            // Turning is a view choice: the skin is untouched and still saves.
+            assert_eq!(m.skin_doc(), &m.wardrobe.doc);
+            m.update(UiAction::Canvas {
+                id: ids::CANVAS_WARDROBE_PREVIEW.id(),
+                op: CanvasOp::DragPath(vec![(0, 0), (5, 5)]),
+            });
+            assert_eq!(
+                preview_value(&m).as_deref(),
+                Some("facing right"),
+                "{layout:?}"
+            );
+            for op in [
+                CanvasOp::StrokeStart { x: 1, y: 1 },
+                CanvasOp::StrokeMove { x: 2, y: 2 },
+                CanvasOp::StrokeEnd { x: 3, y: 3 },
+            ] {
+                m.update(UiAction::Canvas {
+                    id: ids::CANVAS_WARDROBE_PREVIEW.id(),
+                    op,
+                });
+            }
+            assert_eq!(
+                preview_value(&m).as_deref(),
+                Some("facing right"),
+                "{layout:?}: live-stroke events never turn it"
+            );
+        }
+    }
+
+    #[test]
+    fn preview_id_is_owed_on_both_layouts() {
+        assert_eq!(ids::CANVAS_WARDROBE_PREVIEW.scope(), crate::Scope::Both);
+        assert_eq!(ids::CANVAS_WARDROBE_GRID.scope(), crate::Scope::Desktop);
+    }
 
     #[test]
     fn hex_parses() {

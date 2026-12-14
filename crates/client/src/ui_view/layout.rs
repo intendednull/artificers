@@ -286,8 +286,9 @@ const WARDROBE: ScreenLayout = ScreenLayout {
     regions: &[
         r("top", [1.5, 1.5, 97.0, -1.0], Flow::Row, true),
         r("slots", [1.5, 13.0, 21.0, -1.0], Flow::Column, true),
-        rc("grid", [24.0, 13.0, 46.0, 72.0], Flow::Column, false),
-        r("errors", [24.0, 87.0, 46.0, -1.0], Flow::Column, false),
+        rc("grid", [24.0, 13.0, 26.0, 72.0], Flow::Column, false),
+        r("preview", [51.0, 13.0, 19.5, 72.0], Flow::Column, true),
+        r("errors", [24.0, 87.0, 46.5, -1.0], Flow::Column, false),
         r("side", [71.5, 13.0, 27.0, -1.0], Flow::Column, true),
         r("palette", [71.5, 52.0, 27.0, -1.0], Flow::Wrap, true),
         r(
@@ -308,6 +309,7 @@ const WARDROBE: ScreenLayout = ScreenLayout {
         p("tab.wardrobe.slot.", "slots"),
         p("list.wardrobe.preset.", "slots"),
         p("canvas.wardrobe.grid", "grid"),
+        p("canvas.wardrobe.preview", "preview"),
         p("err.wardrobe.", "errors"),
         p("toggle.wardrobe.preview_bg", "side"),
         p("badge.wardrobe.validator", "side"),
@@ -528,6 +530,7 @@ const EDITOR_GATE_COMPACT: ScreenLayout = ScreenLayout {
     ],
     rules: &[
         p("panel.mobile.editor_gate", "gate"),
+        p("canvas.wardrobe.preview", "gate"),
         p("btn.party.open", "gate"),
         p("btn.canvas.exit", "gate"),
         p("btn.wardrobe.save_back", "gate"),
