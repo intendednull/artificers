@@ -302,7 +302,7 @@ fn tf2_runes_52_53_and_geoclast_validation() {
         .expect("Geoclast");
     let costs = validate_spellbook(&t, geo).unwrap();
     let std_pts: u16 = costs[..sim::STANDARD_SLOTS].iter().map(|c| c.pts).sum();
-    assert_eq!(std_pts, 23, "Geoclast standard total must be 23/35");
+    assert_eq!(std_pts, 28, "Geoclast standard total must be 28/35");
     assert_eq!(costs[5].pts, 9, "Worldforge Citadel Ultimate must be 9 pts");
     assert_eq!(
         costs[6].pts, 12,
@@ -914,16 +914,16 @@ fn geoclast_all_7_slots_cast_cleanly() {
     lab.ticks(20);
     lab.cast(1, 10_000, 85); // 1: bastion_dome[Stone] arcing over the painted bar
     lab.ticks(70);
-    lab.cast(2, 10_000, 75); // 2: Avalanche Drop (heavy_mortar + boulder_drop[Sand])
+    lab.cast(2, 10_000, 75); // 2: Avalanche Drop (triple_cast + boulder_drop[Sand])
     lab.ticks(75);
     let sand_boulder = lab.count("Sand");
     assert!(
         sand_boulder > 300,
         "Avalanche Drop (boulder_drop[Sand]) deposited Sand ({sand_boulder})"
     );
-    lab.cast(3, 2_000, 85); // 3: burrow_mole + crumble_wave
+    lab.cast(3, 2_000, 85); // 3: burrow_mole + heavy_mortar + crumble_wave
     lab.ticks(80);
-    lab.cast(4, RIGHT, 100); // 4: carving_lance + on_impact + petrify_wave[Metal]
+    lab.cast(4, RIGHT, 100); // 4: heavy_mortar + carving_lance + on_impact + petrify_wave[Metal]
     lab.ticks(20);
     lab.cast_stroke(5, &[(155, 210), (155, 165)]); // 5 (Ult): cataclysm_charge + world_brush[Metal]
     lab.ticks(25);

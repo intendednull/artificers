@@ -232,6 +232,32 @@ pub const BTN_HUD_TOUCH_CANCEL_CAST: FixedId = FixedId("btn.hud.touch.cancel_cas
 pub const PANEL_MOBILE_EDITOR_GATE: FixedId = FixedId("panel.mobile.editor_gate");
 pub const BTN_SETTINGS_TOUCH_CONTROLS: FixedId = FixedId("btn.settings.touch_controls");
 
+// --- Global persistent Party layer (`Party-2`, hub-spec §4).
+pub const MODAL_PARTY: FixedId = FixedId("modal.party");
+pub const BTN_PARTY_OPEN: FixedId = FixedId("btn.party.open");
+pub const BADGE_PARTY_CODE: FixedId = FixedId("badge.party.code");
+pub const BTN_PARTY_COPY_LINK: FixedId = FixedId("btn.party.copy_link");
+pub const TOAST_PARTY_COPIED: FixedId = FixedId("toast.party.copied");
+pub const TOAST_PARTY_NOTICE: FixedId = FixedId("toast.party.notice");
+pub const INPUT_PARTY_NAME: FixedId = FixedId("input.party.name");
+pub const BTN_PARTY_CREATE: FixedId = FixedId("btn.party.create");
+pub const INPUT_PARTY_CODE: FixedId = FixedId("input.party.code");
+pub const BTN_PARTY_PASTE_CODE: FixedId = FixedId("btn.party.paste_code");
+pub const BTN_PARTY_JOIN: FixedId = FixedId("btn.party.join");
+pub const ERR_PARTY_EMPTY_NAME: FixedId = FixedId("err.party.empty_name");
+pub const ERR_PARTY_INVALID_CODE: FixedId = FixedId("err.party.invalid_code");
+pub const ERR_PARTY_FAILED: FixedId = FixedId("err.party.failed");
+pub const BADGE_PARTY_STATUS: FixedId = FixedId("badge.party.status");
+pub const READOUT_PARTY_CODE: FixedId = FixedId("readout.party.code");
+pub const LIST_PARTY_MEMBERS: FixedId = FixedId("list.party.members");
+pub const TOGGLE_PARTY_OPEN: FixedId = FixedId("toggle.party.open");
+pub const TOGGLE_PARTY_MEMBERS_LAUNCH: FixedId = FixedId("toggle.party.members_launch");
+pub const BTN_PARTY_LEAVE: FixedId = FixedId("btn.party.leave");
+pub const BTN_PARTY_CLOSE: FixedId = FixedId("btn.party.close");
+pub const PANEL_PARTY_FOLLOW: FixedId = FixedId("panel.party.follow");
+pub const BTN_PARTY_FOLLOW_NOW: FixedId = FixedId("btn.party.follow_now");
+pub const BTN_PARTY_FOLLOW_CANCEL: FixedId = FixedId("btn.party.follow_cancel");
+
 // --- Items-2: 16×16 Anvil Item Painter modal (`items-spec.md` §5, Desktop pixel editor).
 pub const MODAL_ANVIL: FixedId = FixedId("modal.anvil");
 pub const CANVAS_ANVIL_GRID: FixedId = FixedId("canvas.anvil.grid");
@@ -417,6 +443,18 @@ pub const BTN_CONTROLS_BIND_1: FamilyId = FamilyId {
     prefix: "btn.controls.bind",
     suffix: "1",
     family: Family::Named(crate::keys::REBINDABLE_ACTION_IDS),
+};
+/// Leader-only promote button for party member slot `<0..8>` (`Party-2`).
+pub const BTN_PARTY_PROMOTE: FamilyId = FamilyId {
+    prefix: "btn.party.promote",
+    suffix: "",
+    family: Family::Indexed(0, 8),
+};
+/// Leader-only kick button for party member slot `<0..8>` (`Party-2`).
+pub const BTN_PARTY_KICK: FamilyId = FamilyId {
+    prefix: "btn.party.kick",
+    suffix: "",
+    family: Family::Indexed(0, 8),
 };
 /// Curated 24-color Runic Artifice palette in the 16×16 Anvil painter (`1..=24`).
 pub const PALETTE_ANVIL_COLOR: FamilyId = FamilyId {
@@ -667,6 +705,30 @@ pub const FIXED: &[FixedId] = &[
     BTN_HUD_TOUCH_CANCEL_CAST,
     PANEL_MOBILE_EDITOR_GATE,
     BTN_SETTINGS_TOUCH_CONTROLS,
+    MODAL_PARTY,
+    BTN_PARTY_OPEN,
+    BADGE_PARTY_CODE,
+    BTN_PARTY_COPY_LINK,
+    TOAST_PARTY_COPIED,
+    TOAST_PARTY_NOTICE,
+    INPUT_PARTY_NAME,
+    BTN_PARTY_CREATE,
+    INPUT_PARTY_CODE,
+    BTN_PARTY_PASTE_CODE,
+    BTN_PARTY_JOIN,
+    ERR_PARTY_EMPTY_NAME,
+    ERR_PARTY_INVALID_CODE,
+    ERR_PARTY_FAILED,
+    BADGE_PARTY_STATUS,
+    READOUT_PARTY_CODE,
+    LIST_PARTY_MEMBERS,
+    TOGGLE_PARTY_OPEN,
+    TOGGLE_PARTY_MEMBERS_LAUNCH,
+    BTN_PARTY_LEAVE,
+    BTN_PARTY_CLOSE,
+    PANEL_PARTY_FOLLOW,
+    BTN_PARTY_FOLLOW_NOW,
+    BTN_PARTY_FOLLOW_CANCEL,
     MODAL_ANVIL,
     CANVAS_ANVIL_GRID,
     TOOL_ANVIL_PENCIL,
@@ -714,6 +776,8 @@ pub const FAMILIES: &[FamilyId] = &[
     HUD_ARTIFICER_DANGER,
     BTN_CONTROLS_BIND_0,
     BTN_CONTROLS_BIND_1,
+    BTN_PARTY_PROMOTE,
+    BTN_PARTY_KICK,
     PALETTE_ANVIL_COLOR,
     PALETTE_ANVIL_CUSTOM,
     LIST_ANVIL_PRESET,

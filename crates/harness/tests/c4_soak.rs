@@ -350,12 +350,12 @@ fn c4_100_match_bot_soak() {
         // Terrain-remove / carve / shatter / melt slots per TF-Sim-v15 starter book:
         // Ignis: S3(Brimstone Boulder), S4(Magma Lance), S5(Brimstone Mortar), U1(Hellfire Deluge), U2(Volcanic Monolith)
         // Volta: S4(Thunder Cleaver), U2(Stormbreaker Beam)
-        // Vial:  S2(Acid Geyser), S5(Mole Acid), U1(Acid Monsoon), U2(Alchemical Singularity)
+        // Vial:  S2(Acid Geyser), S4(Mole Acid), U1(Acid Monsoon), U2(Alchemical Singularity)
         // Geoclast: S4(Mole Shatter), S5(Forge Lance), U2(Tectonic Obliteration)
         let remove_casts = match bi {
             0 => sc[2] + sc[3] + sc[4] + sc[5] + sc[6],
             1 => sc[3] + sc[6],
-            2 => sc[1] + sc[4] + sc[5] + sc[6],
+            2 => sc[1] + sc[3] + sc[5] + sc[6],
             3 => sc[3] + sc[4] + sc[6],
             _ => 0,
         };

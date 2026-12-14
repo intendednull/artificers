@@ -22,14 +22,19 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use proto::{BotKind, ConnId, LevelAck, LobbyOp, LobbySeat, LobbyState, RoomCode, SeatKind};
+use proto::{
+    ActivityKind, BotKind, ConnId, LevelAck, LobbyOp, LobbySeat, LobbyState, PartyClientMsg,
+    PartyConfig, PartyCore, PartyErrorCode, PartyOut, PartySecret, PartyServerMsg, Presence,
+    RoomCode, SeatKind,
+};
 use sim::{Act, ArtificerId, MatchConfig, MatchMode, Outcome, SeatId, TeamId, TurnPhase};
 
 use crate::catalog::Catalog;
 use crate::model::Screen;
 use crate::{
-    HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PostMatchFacts, PostMatchRow, RoomTransport,
-    StorageOp, TestboxOp, TransportState, UiAction, UiEffect, UiModel, UiSnapshot, ids,
+    HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PartyOp, PartyUiEvent, PostMatchFacts,
+    PostMatchRow, RoomTransport, StorageOp, TestboxOp, TransportState, UiAction, UiEffect, UiModel,
+    UiSnapshot, ids,
 };
 
 /// Upper bound on actions processed per [`HeadlessShell::act`], so a feedback loop between the
@@ -81,6 +86,236 @@ pub trait SimService {
     fn level_physics(&mut self, running: bool);
     fn stop(&mut self);
     fn tick(&mut self, dt_ms: u32) -> Vec<UiAction>;
+}
+
+/// Global persistent party service (`Party-2`, hub-spec §4).
+pub trait PartyService {
+    fn op(&mut self, op: &PartyOp) -> Vec<UiAction>;
+    fn tick(&mut self) -> Vec<UiAction>;
+    fn busy(&self) -> bool;
+}
+
+/// Deterministic in-memory party service backed by a real `proto::PartyCore` (for headless suites
+/// and the browser stub walker).
+///
+/// Scripted join codes:
+/// - `0000000000002`: joins a 2-member party (you as leader + `Hecate` crafting + room `234567`).
+/// - `000000000000F`: `PartyFull`.
+/// - `000000000000C`: `PartyClosed`.
+/// - anything else: `PartyNotFound`.
+#[derive(Clone, Debug)]
+pub struct LoopbackParty {
+    core: Option<PartyCore>,
+    me: ConnId,
+    nonce: u8,
+    now: u64,
+}
+
+impl Default for LoopbackParty {
+    fn default() -> Self {
+        Self {
+            core: None,
+            me: ConnId(0),
+            nonce: 0,
+            now: 0,
+        }
+    }
+}
+
+impl LoopbackParty {
+    fn fresh(&mut self) -> [u8; 16] {
+        self.nonce = self.nonce.wrapping_add(1);
+        let mut b = [0u8; 16];
+        for (i, slot) in b.iter_mut().enumerate() {
+            *slot = self.nonce.wrapping_mul(29).wrapping_add(i as u8 + 1);
+        }
+        b
+    }
+
+    fn map_outs(&self, outs: Vec<PartyOut>) -> Vec<UiAction> {
+        let mut actions = Vec::new();
+        for o in outs {
+            if let PartyOut::Send(to, msg) = o
+                && to == self.me
+            {
+                match msg {
+                    PartyServerMsg::Welcome {
+                        member_id, state, ..
+                    } => {
+                        actions.push(UiAction::Party(PartyUiEvent::Welcome {
+                            member_id,
+                            state: Box::new(state),
+                        }));
+                    }
+                    PartyServerMsg::State(state) => {
+                        actions.push(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+                    }
+                    PartyServerMsg::CodeRotated { code, .. } => {
+                        actions.push(UiAction::Party(PartyUiEvent::CodeRotated { code }));
+                    }
+                    PartyServerMsg::Kicked => {
+                        actions.push(UiAction::Party(PartyUiEvent::Kicked));
+                    }
+                    PartyServerMsg::Error { code } => {
+                        actions.push(UiAction::Party(PartyUiEvent::Error(code)));
+                    }
+                    PartyServerMsg::ActivityResolved { .. }
+                    | PartyServerMsg::Draining
+                    | PartyServerMsg::Pong => {}
+                }
+            }
+        }
+        actions
+    }
+
+    pub fn leave(&mut self) {
+        self.core = None;
+    }
+}
+
+impl PartyService for LoopbackParty {
+    fn op(&mut self, op: &PartyOp) -> Vec<UiAction> {
+        self.now = self.now.saturating_add(50);
+        match op {
+            PartyOp::Create { name } => {
+                let secret = PartySecret(self.fresh());
+                let cfg = PartyConfig::from_secret(secret.clone());
+                let code = cfg.code.clone();
+                let mut core = PartyCore::new(cfg);
+                self.me = ConnId(1);
+                let fresh = self.fresh();
+                let outs = core.handle(
+                    self.now,
+                    self.me,
+                    PartyClientMsg::Hello {
+                        proto: proto::PARTY_PROTO_VERSION,
+                        code,
+                        token: None,
+                        secret: Some(secret),
+                        name: name.clone(),
+                    },
+                    fresh,
+                );
+                self.core = Some(core);
+                self.map_outs(outs)
+            }
+            PartyOp::Join { code, name, .. } => match code.0.as_str() {
+                "0000000000002" => {
+                    let secret = PartySecret([0x22; 16]);
+                    let cfg = PartyConfig::from_secret(secret.clone());
+                    let actual_code = cfg.code.clone();
+                    let mut core = PartyCore::new(cfg);
+                    self.me = ConnId(1);
+                    let f1 = self.fresh();
+                    let _ = core.handle(
+                        self.now,
+                        self.me,
+                        PartyClientMsg::Hello {
+                            proto: proto::PARTY_PROTO_VERSION,
+                            code: actual_code.clone(),
+                            token: None,
+                            secret: Some(secret),
+                            name: name.clone(),
+                        },
+                        f1,
+                    );
+                    let f2 = self.fresh();
+                    let _ = core.handle(
+                        self.now,
+                        ConnId(2),
+                        PartyClientMsg::Hello {
+                            proto: proto::PARTY_PROTO_VERSION,
+                            code: actual_code,
+                            token: None,
+                            secret: None,
+                            name: "Hecate".into(),
+                        },
+                        f2,
+                    );
+                    let f3 = self.fresh();
+                    let _ = core.handle(
+                        self.now,
+                        ConnId(2),
+                        PartyClientMsg::SetPresence(Presence::AtStation(
+                            Presence::STATION_CRAFTING,
+                        )),
+                        f3,
+                    );
+                    let f4 = self.fresh();
+                    let _ = core.handle(
+                        self.now,
+                        ConnId(2),
+                        PartyClientMsg::AnnounceActivity {
+                            kind: ActivityKind::Game,
+                            room: RoomCode("234567".into()),
+                            replacing: None,
+                        },
+                        f4,
+                    );
+                    let state = core.state();
+                    let member_id = state.leader;
+                    self.core = Some(core);
+                    vec![UiAction::Party(PartyUiEvent::Welcome {
+                        member_id,
+                        state: Box::new(state),
+                    })]
+                }
+                "000000000000F" => vec![UiAction::Party(PartyUiEvent::Error(
+                    PartyErrorCode::PartyFull,
+                ))],
+                "000000000000C" => vec![UiAction::Party(PartyUiEvent::Error(
+                    PartyErrorCode::PartyClosed,
+                ))],
+                _ => vec![UiAction::Party(PartyUiEvent::Error(
+                    PartyErrorCode::PartyNotFound,
+                ))],
+            },
+            PartyOp::Leave => {
+                self.core = None;
+                Vec::new()
+            }
+            _ => {
+                let msg = match op {
+                    PartyOp::SetName(n) => PartyClientMsg::SetName(n.clone()),
+                    PartyOp::SetPresence(p) => PartyClientMsg::SetPresence(*p),
+                    PartyOp::AnnounceGame { room, replacing } => PartyClientMsg::AnnounceActivity {
+                        kind: ActivityKind::Game,
+                        room: room.clone(),
+                        replacing: replacing.clone(),
+                    },
+                    PartyOp::ClearGame { room } => PartyClientMsg::ClearActivity {
+                        kind: ActivityKind::Game,
+                        room: room.clone(),
+                    },
+                    PartyOp::Kick(id) => PartyClientMsg::Kick(*id),
+                    PartyOp::TransferLeader(id) => PartyClientMsg::TransferLeader(*id),
+                    PartyOp::SetOpen(open) => PartyClientMsg::SetOpen(*open),
+                    PartyOp::SetMembersCanLaunch(allow) => {
+                        PartyClientMsg::SetMembersCanLaunch(*allow)
+                    }
+                    PartyOp::Create { .. } | PartyOp::Join { .. } | PartyOp::Leave => {
+                        unreachable!()
+                    }
+                };
+                let fresh = self.fresh();
+                let now = self.now;
+                let me = self.me;
+                let Some(core) = &mut self.core else {
+                    return Vec::new();
+                };
+                let outs = core.handle(now, me, msg, fresh);
+                self.map_outs(outs)
+            }
+        }
+    }
+
+    fn tick(&mut self) -> Vec<UiAction> {
+        Vec::new()
+    }
+
+    fn busy(&self) -> bool {
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -745,11 +980,12 @@ impl SimService for ScriptedSim {
 
 /// Model + services. `Clone` (with clonable services) so the crawler can explore from a state.
 #[derive(Clone, Debug)]
-pub struct HeadlessShell<R = LoopbackRooms, S = MemStorage, M = ScriptedSim> {
+pub struct HeadlessShell<R = LoopbackRooms, S = MemStorage, M = ScriptedSim, P = LoopbackParty> {
     pub model: UiModel,
     pub rooms: R,
     pub storage: S,
     pub sim: M,
+    pub party: P,
     /// Every effect the model emitted, in order (for tests).
     pub effects: Vec<UiEffect>,
     pub clipboard: Option<String>,
@@ -774,6 +1010,7 @@ impl HeadlessShell {
             rooms: LoopbackRooms::new(level),
             storage: MemStorage::default(),
             sim: ScriptedSim::default(),
+            party: LoopbackParty::default(),
             effects: Vec::new(),
             clipboard: None,
             external_clipboard: false,
@@ -791,6 +1028,7 @@ impl HeadlessShell {
             rooms,
             storage: self.storage.clone(),
             sim: ScriptedSim::default(),
+            party: LoopbackParty::default(),
             effects: Vec::new(),
             clipboard: None,
             external_clipboard: self.external_clipboard,
@@ -800,7 +1038,7 @@ impl HeadlessShell {
     }
 }
 
-impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
+impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R, S, M, P> {
     /// Runs the model's startup loads.
     pub fn boot(&mut self) {
         let mut q = VecDeque::new();
@@ -836,13 +1074,14 @@ impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
         let mut q = VecDeque::new();
         q.push_back(UiAction::Tick { dt_ms });
         q.extend(self.rooms.tick());
+        q.extend(self.party.tick());
         q.extend(self.sim.tick(dt_ms));
         self.drain(q);
     }
 
     /// Nothing outstanding in the model or the services.
     pub fn settled(&self) -> bool {
-        self.model.view().settled && !self.rooms.busy()
+        self.model.view().settled && !self.rooms.busy() && !self.party.busy()
     }
 
     fn drain(&mut self, mut q: VecDeque<UiAction>) {
@@ -940,6 +1179,7 @@ impl<R: RoomService, S: Storage, M: SimService> HeadlessShell<R, S, M> {
                 }
             }
             UiEffect::Sfx(_) | UiEffect::ApplySettings => {}
+            UiEffect::Party(op) => q.extend(self.party.op(&op)),
         }
     }
 }

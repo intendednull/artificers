@@ -20,6 +20,7 @@ mod lifecycle;
 mod p2p_link;
 mod paint;
 mod palette;
+mod party;
 mod play;
 mod pointer;
 mod post;
@@ -59,6 +60,7 @@ fn main() {
         game::GamePlugin,
         audio::AudioPlugin,
         play::PlayPlugin,
+        party::PartyPlugin,
         paint::PaintPlugin,
         shell::ShellPlugin,
         lifecycle::LifecyclePlugin,
