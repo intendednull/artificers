@@ -369,6 +369,15 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **GATE for any unit that adds an item template beyond `kind` 11** (Fable, items-spec §2, 2026-12-14): before the
+  first new template ships, the Anvil must visibly mark an item made in a newer version (unknown `kind`, kept raw by
+  `content::profile::decode_stored_book`), so a player on a stale tab does not repaint over art they cannot see.
+  Today the only hint is "newer art preserved" in Settings -> Profile.
+- **Guest saves follow-ups (Fable review of astra-backup, 2026-12-14):** M1 no way out of "Stored copy unreadable"
+  (add "Download stored copy" raw bytes and "Start fresh here" with confirmation); L1 `navigator.storage.persist()`
+  is called outside a user gesture (Firefox may prompt at an odd moment); optional one-liner: `strict()` refuses a
+  stored copy with non-empty `cleared_looks`, matching `cleared_provenance`; known-issue: an older tab moves a
+  needs-attention book to "Extra copies" (intact, one tap restores).
 - **Replay follow-ups (Fable, replay release review, 2026-12-14):** (1) box `MatchStart` inside `LogEntry::Start` and
   `OpenStart` (PM contract work; Fable approved the semantics in advance) to roughly halve honest and hostile replay
   decode memory, then drop `MAX_REPLAY_DECODE_BYTES` from 64 to 32 MiB with the tick cap untouched; needs a wire
