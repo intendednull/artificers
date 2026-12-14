@@ -11,6 +11,7 @@
 //! - While a modal is open, only its nodes (plus toasts) are visible: the screen beneath does
 //!   not take input.
 
+pub mod anvil;
 mod canvas;
 mod forge;
 mod hud;
@@ -29,6 +30,9 @@ use crate::keys::{
 };
 use crate::{Role, UiAction, UiEffect, UiNode, UiSnapshot};
 
+pub use anvil::{
+    AnvilState, AnvilTool, ItemArt, ItemArtCodeError, decode_item_art_code, encode_item_art_code,
+};
 pub use canvas::{CanvasState, CanvasTool};
 pub use forge::ForgeState;
 pub use hud::HudState;
@@ -47,6 +51,8 @@ pub mod keys {
     pub const AUDIO: &str = "audio";
     /// `book.0` … `book.2`: custom spellbook slots.
     pub const BOOK_PREFIX: &str = "book.";
+    /// `looks.0` … `looks.2`: custom crafted-item looks blobs (`items-spec.md` §4).
+    pub const LOOKS_PREFIX: &str = "looks.";
     /// `map.0` …: saved World Canvas maps.
     pub const MAP_PREFIX: &str = "map.";
     pub const SKIN: &str = "skin";
@@ -96,6 +102,7 @@ pub enum Modal {
     ConfirmDiscard,
     ConfirmForfeit,
     Party,
+    Anvil,
 }
 
 impl Modal {
@@ -113,6 +120,7 @@ impl Modal {
             Modal::ConfirmDiscard => ids::MODAL_CONFIRM_DISCARD,
             Modal::ConfirmForfeit => ids::MODAL_CONFIRM_FORFEIT,
             Modal::Party => ids::MODAL_PARTY,
+            Modal::Anvil => ids::MODAL_ANVIL,
         }
     }
 
@@ -131,6 +139,7 @@ impl Modal {
             Modal::ConfirmDiscard => ids::BTN_DISCARD_CANCEL,
             Modal::ConfirmForfeit => ids::BTN_FORFEIT_CANCEL,
             Modal::Party => ids::BTN_PARTY_CLOSE,
+            Modal::Anvil => ids::BTN_ANVIL_CANCEL,
         }
     }
 }
@@ -156,6 +165,7 @@ pub enum DocKind {
     Spellbook,
     Level,
     Skin,
+    ItemArt,
 }
 
 /// The last clipboard operation requested, so `UiAction::ClipboardFailed` gives honest feedback.
@@ -191,6 +201,7 @@ pub struct UiModel {
     lobby: lobby::LobbyForms,
     room: Option<RoomState>,
     forge: ForgeState,
+    anvil: AnvilState,
     canvas: CanvasState,
     wardrobe: WardrobeState,
     hud: HudState,
@@ -202,8 +213,17 @@ pub struct UiModel {
     return_to: Screen,
     /// Custom spellbook slots (persisted).
     books: [sim::Spellbook; 3],
+    /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
+    item_looks: [content::items::ItemLooks; 3],
+    /// Per-preset session item looks preview (not persisted).
+    preset_looks: [content::items::ItemLooks; 6],
     /// Saved World Canvas maps (persisted).
     maps: Vec<docs::LevelDoc>,
+    /// Index into `self.maps` of the most recently saved/selected custom map, auto-equipped when
+    /// creating a new room.
+    preferred_map: Option<usize>,
+    /// Decoded titles of remote custom levels received over the wire (guest lobby display).
+    remote_level_names: BTreeMap<sim::BlobHash, String>,
     /// The saved skin (persisted).
     skin: SkinDoc,
     /// Last clipboard operation, for honest `ClipboardFailed` feedback.
@@ -245,6 +265,7 @@ impl UiModel {
             lobby: lobby::LobbyForms::default(),
             room: None,
             forge: ForgeState::default(),
+            anvil: AnvilState::default(),
             canvas: CanvasState::new(),
             wardrobe: WardrobeState::new(skin.clone()),
             hud: HudState::default(),
@@ -252,7 +273,11 @@ impl UiModel {
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
             books,
+            item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
+            preset_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             maps: Vec::new(),
+            preferred_map: None,
+            remote_level_names: BTreeMap::new(),
             skin,
             last_clipboard: None,
             party: PartyUiState::default(),
@@ -270,6 +295,7 @@ impl UiModel {
             keys::SKIN.to_owned(),
         ];
         keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
+        keys.extend((0..3).map(|i| format!("{}{i}", keys::LOOKS_PREFIX)));
         keys.extend((0..8).map(|i| format!("{}{i}", keys::MAP_PREFIX)));
         keys.into_iter()
             .map(|key| UiEffect::Storage(crate::StorageOp::Load { key }))
@@ -335,6 +361,15 @@ impl UiModel {
     pub fn saved_maps(&self) -> &[docs::LevelDoc] {
         &self.maps
     }
+    /// Looks up a starter arena or saved custom map by its `LevelDoc::to_bytes()` hash.
+    pub fn level_doc_by_hash(&self, hash: sim::BlobHash) -> Option<&docs::LevelDoc> {
+        self.cat
+            .arenas
+            .iter()
+            .map(|(_, d)| d)
+            .chain(self.maps.iter())
+            .find(|d| sim::BlobHash::of(&d.to_bytes()) == hash)
+    }
     pub fn pending(&self) -> Option<Pending> {
         self.pending.map(|p| p.0)
     }
@@ -397,6 +432,7 @@ impl UiModel {
             _ => self
                 .lobby_options(id)
                 .or_else(|| self.forge_options(id))
+                .or_else(|| self.anvil_options(id))
                 .or_else(|| self.canvas_options(id))
                 .or_else(|| self.hud_options(id))
                 .unwrap_or_default(),
@@ -499,6 +535,10 @@ impl UiModel {
                 if let Some(r) = &mut self.room {
                     r.claim_tokens = t;
                 }
+                Vec::new()
+            }
+            UiAction::LevelName { hash, name } => {
+                self.level_name_received(hash, name);
                 Vec::new()
             }
             UiAction::P2p(ev) => self.p2p_event(ev),
@@ -656,6 +696,7 @@ impl UiModel {
                         DocKind::Spellbook => ids::ERR_IMPORT_INVALID_SPELLBOOK,
                         DocKind::Level => ids::ERR_CANVAS_IMPORT_FAILED,
                         DocKind::Skin => ids::ERR_WARDROBE_IMPORT_FAILED,
+                        DocKind::ItemArt => ids::ERR_ANVIL_IMPORT_FAILED,
                     };
                     self.reject(err, PASTE_ERR);
                 }
@@ -736,6 +777,7 @@ impl UiModel {
             Some(Modal::Pause | Modal::ConfirmForfeit | Modal::PostMatch) => {
                 return self.hud_modal_click(id);
             }
+            Some(Modal::Anvil) => return self.anvil_click(id),
             None => {}
         }
         if s.starts_with("btn.party.") || s.starts_with("toggle.party.") {
@@ -744,7 +786,13 @@ impl UiModel {
         match self.screen {
             Screen::Title => self.title_click(s),
             Screen::LobbyRoom => self.lobby_click(id),
-            Screen::Spellcraft => self.forge_click(id),
+            Screen::Spellcraft => {
+                if *id == ids::BTN_CRAFT_PAINT_ITEM.id() {
+                    self.open_anvil()
+                } else {
+                    self.forge_click(id)
+                }
+            }
             Screen::WorldCanvas => self.canvas_click(id),
             Screen::PixelWardrobe => self.wardrobe_click(id),
             Screen::Match { .. } => self.hud_click(id),
@@ -808,6 +856,7 @@ impl UiModel {
                 self.clear_errs("err.import.");
                 self.errs.remove(&ids::ERR_CANVAS_IMPORT_FAILED.id());
                 self.errs.remove(&ids::ERR_WARDROBE_IMPORT_FAILED.id());
+                self.errs.remove(&ids::ERR_ANVIL_IMPORT_FAILED.id());
             }
             s if s.starts_with("input.create.")
                 || s.starts_with("input.join.")
@@ -818,6 +867,7 @@ impl UiModel {
             "input.craft.book_name" => self.forge_rename(text),
             "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),
             s if s.starts_with("input.party.") => self.party_type(id, text),
+            "input.anvil.hex" => self.anvil_type(id, text),
             _ => {}
         }
     }
@@ -856,6 +906,7 @@ impl UiModel {
                 return self.lobby_select(id, option);
             }
             s if s.starts_with("select.craft.") => return self.forge_select(option),
+            s if s.starts_with("select.anvil.") => return self.anvil_select(id, option),
             s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {
                 return self.canvas_select(id, option);
             }
@@ -924,6 +975,7 @@ impl UiModel {
                         Some(ids::BTN_PARTY_CREATE.id())
                     }
                 }
+                (Some(Modal::Anvil), k) => self.anvil_key(k),
                 _ => None,
             };
         }
@@ -961,6 +1013,7 @@ impl UiModel {
             "canvas.craft.testbox" => self.testbox_op(op),
             "canvas.canvas.level" => self.level_op(op),
             "canvas.wardrobe.grid" => self.wardrobe_op(op),
+            "canvas.anvil.grid" => self.anvil_op(op),
             "canvas.hud.world" => self.world_op(op),
             _ => Vec::new(),
         }
@@ -1007,6 +1060,13 @@ impl UiModel {
                     fallback.name = format!("Codex {}", i + 1);
                     *slot = fallback;
                 }
+            }
+        } else if let Some(i) = key.strip_prefix(keys::LOOKS_PREFIX) {
+            if let (Ok(i), Ok(looks)) =
+                (i.parse::<usize>(), content::items::decode_looks_blob(bytes))
+                && let Some(slot) = self.item_looks.get_mut(i)
+            {
+                *slot = looks;
             }
         } else if let Some(i) = key.strip_prefix(keys::MAP_PREFIX)
             && let (Ok(i), Some(d)) = (i.parse::<usize>(), docs::LevelDoc::from_bytes(bytes))
@@ -1239,11 +1299,26 @@ impl UiModel {
                         ids::ERR_WARDROBE_IMPORT_FAILED,
                         "Not a valid skin code (corrupt payload)",
                     )),
+                    DocKind::ItemArt => self.anvil_import(&text).map_err(|e| match e {
+                        ItemArtCodeError::OldCode => (
+                            ids::ERR_ANVIL_IMPORT_FAILED,
+                            "Legacy bs* item code is unsupported — use an rbi1. item code",
+                        ),
+                        ItemArtCodeError::Malformed | ItemArtCodeError::InvalidArt => (
+                            ids::ERR_ANVIL_IMPORT_FAILED,
+                            "Not a valid item icon code (needs 16×16 rbi1. with at least 16 opaque pixels)",
+                        ),
+                    }),
                 };
                 match res {
                     Ok(()) => {
+                        let reopen_anvil = self.import.0 == DocKind::ItemArt
+                            && !self.modals.contains(&Modal::Anvil);
                         self.close(Modal::ImportCode);
                         self.clear_import_errs();
+                        if reopen_anvil {
+                            self.open(Modal::Anvil);
+                        }
                     }
                     Err((err, msg)) => {
                         self.clear_import_errs();
@@ -1260,6 +1335,7 @@ impl UiModel {
         self.clear_errs("err.import.");
         self.errs.remove(&ids::ERR_CANVAS_IMPORT_FAILED.id());
         self.errs.remove(&ids::ERR_WARDROBE_IMPORT_FAILED.id());
+        self.errs.remove(&ids::ERR_ANVIL_IMPORT_FAILED.id());
     }
 
     fn discard_click(&mut self, id: &QaId) -> Vec<UiEffect> {
@@ -1302,6 +1378,17 @@ impl UiModel {
 
     /// The snapshot (tech §10.1). Pure.
     pub fn view(&self) -> UiSnapshot {
+        self.build_view(self.modals.last().copied())
+    }
+
+    /// Snapshot of the underlying screen without any modal overlay, always derived from the
+    /// latest state (used as the dimmed backdrop behind modals so HUD HP and timer stay fresh
+    /// on the match-ending tick).
+    pub fn view_screen(&self) -> UiSnapshot {
+        self.build_view(None)
+    }
+
+    fn build_view(&self, modal: Option<Modal>) -> UiSnapshot {
         let mut v = View::default();
         let mut screen_node = UiNode::new(Role::Screen, screen_label(self.screen));
         if self.screen == Screen::LobbyRoom
@@ -1313,12 +1400,15 @@ impl UiModel {
             screen_node = screen_node.val("Keep this tab visible while hosting");
         }
         v.put(self.screen.id(), screen_node);
-        match self.modals.last() {
+        match modal {
             None => {
                 match self.screen {
                     Screen::Title => self.view_title(&mut v),
                     Screen::LobbyRoom => self.view_lobby(&mut v),
-                    Screen::Spellcraft => self.view_forge(&mut v),
+                    Screen::Spellcraft => {
+                        self.view_forge(&mut v);
+                        self.view_anvil_entry(&mut v);
+                    }
                     Screen::WorldCanvas => self.view_canvas(&mut v),
                     Screen::PixelWardrobe => self.view_wardrobe(&mut v),
                     Screen::Match { sandbox } => self.view_hud(&mut v, sandbox),
@@ -1326,7 +1416,7 @@ impl UiModel {
                 self.view_party_banner(&mut v);
                 self.view_party_follow(&mut v);
             }
-            Some(&m) => {
+            Some(m) => {
                 let mut modal_node = UiNode::new(Role::Modal, modal_label(m));
                 if let Some(sub) = modal_subtitle(m) {
                     modal_node = modal_node.val(sub);
@@ -1344,6 +1434,7 @@ impl UiModel {
                     Modal::ImportCode => self.view_import(&mut v),
                     Modal::ConfirmDiscard => self.view_discard(&mut v),
                     Modal::Party => self.view_party_modal(&mut v),
+                    Modal::Anvil => self.view_anvil(&mut v),
                 }
             }
         }
@@ -1358,7 +1449,11 @@ impl UiModel {
         }
         UiSnapshot {
             active_screen: self.screen.id().id(),
-            open_modals: self.modals.iter().map(|m| m.id().id()).collect(),
+            open_modals: if modal.is_some() {
+                self.modals.iter().map(|m| m.id().id()).collect()
+            } else {
+                Vec::new()
+            },
             nodes: v.nodes,
             settled: self.pending.is_none() && self.toasts.is_empty(),
             layout: self.layout,
@@ -1414,6 +1509,8 @@ impl UiModel {
             "canvas" => ids::SCREEN_WORLD_CANVAS,
             "wardrobe" if id.as_str() == "err.wardrobe.import_failed" => ids::MODAL_IMPORT_CODE,
             "wardrobe" => ids::SCREEN_PIXEL_WARDROBE,
+            "anvil" if id.as_str() == "err.anvil.import_failed" => ids::MODAL_IMPORT_CODE,
+            "anvil" => ids::MODAL_ANVIL,
             "craft" => ids::SCREEN_SPELLCRAFT,
             "party" => ids::MODAL_PARTY,
             "controls" => {
@@ -1664,6 +1761,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::ConfirmDiscard => "Discard Changes?",
         Modal::ConfirmForfeit => "Forfeit the Match?",
         Modal::Party => "Party",
+        Modal::Anvil => "Item Anvil — 16×16 Painter",
     }
 }
 

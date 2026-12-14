@@ -24,7 +24,9 @@
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::relay_link::{AnyTransport, with_endpoint};
@@ -51,8 +53,8 @@ use ui::catalog::Catalog;
 use ui::docs::LevelDoc;
 use ui::shell::{LoopbackRooms, RoomService, ScriptedSim, SimService};
 use ui::{
-    HudAim, HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PostMatchFacts, PostMatchRow,
-    RoomTransport, TestboxOp, TransportState, UiAction,
+    HudAim, HudArtificer, HudFacts, P2pError, P2pEvent, P2pOp, PaintedCell, PostMatchFacts,
+    PostMatchRow, RoomTransport, SandboxOp as UiSandboxOp, TestboxOp, TransportState, UiAction,
 };
 
 /// Real (local rooms + real sim) or the D1 stubs (scripted suites).
@@ -73,7 +75,40 @@ const CATCHUP_SLICE_MS: u64 = 10;
 const MAX_PUMPS: u32 = 4;
 /// Retained per-tick records for the renderer / audio (drained every frame).
 const MAX_RECORDS: usize = 240;
+/// Retained recent casts for browser CI verification (`window.__runebreak_game.state()`).
+const MAX_RECENT_CASTS: usize = 32;
+/// Delay (ms) before Trial Lab auto-respawns a dead player so the KO beat reads.
+const SANDBOX_RESPAWN_MS: u32 = 400;
+/// Real-time cooldown preview duration per cooldown turn when `No Cooldowns` is toggled OFF in Trial Lab.
+const SANDBOX_CD_TURN_MS: u32 = 2_000;
 const ROOM: &str = "LOCAL";
+
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Recent cast or swift event observed on the real sim (for bridge inspection / CI assertions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CastRecord {
+    pub tick: u32,
+    pub artificer: ArtificerId,
+    pub is_swift: bool,
+    pub slot: u8,
+    pub aim: u16,
+    pub power: u8,
+}
+
+/// Latest rendered facing and staff angle per artificer (published by `sprites.rs` for CI checks).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderedWand {
+    pub id: ArtificerId,
+    pub seat: Option<SeatId>,
+    pub facing_left: bool,
+    pub staff_angle_deg: f32,
+    pub local_controlled: bool,
+}
 
 // ---------------------------------------------------------------------------------------------
 // The real content catalog
@@ -110,6 +145,14 @@ fn build_catalog() -> Result<Catalog, String> {
                 )
         })
         .collect();
+    // Canonical starter order: Ignis (1st / default), Volta (2nd), Vial (3rd), Geoclast (4th).
+    c.presets.sort_by_key(|b| match b.name.as_str() {
+        "Ignis" => (0u8, b.name.clone()),
+        "Volta" => (1, b.name.clone()),
+        "Vial" => (2, b.name.clone()),
+        "Geoclast" => (3, b.name.clone()),
+        _ => (4, b.name.clone()),
+    });
     let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
     c.arenas = levels
         .iter()
@@ -144,15 +187,22 @@ fn highlight(rows: &[PostMatchRow]) -> String {
         )
 }
 
+/// Maximum cached custom level blobs kept per client session for lobby upload & rematch.
+const MAX_CUSTOM_LEVELS: usize = 16;
+
 fn level_doc(l: &content::LevelData) -> LevelDoc {
-    LevelDoc {
-        name: l.meta.title.clone(),
-        w: l.w,
-        h: l.h,
-        cells: Arc::new(l.cells.iter().map(|m| m.0).collect()),
-        spawns: l.meta.spawns.iter().map(|&[x, y]| (x, y)).collect(),
-        ..LevelDoc::empty()
+    LevelDoc::from_level_data(l)
+}
+
+fn cache_custom_level(cache: &mut Vec<(BlobHash, Vec<u8>)>, doc_hash: BlobHash, blob: Vec<u8>) {
+    if let Some((_, existing)) = cache.iter_mut().find(|(h, _)| *h == doc_hash) {
+        *existing = blob;
+        return;
     }
+    if cache.len() >= MAX_CUSTOM_LEVELS {
+        cache.remove(0);
+    }
+    cache.push((doc_hash, blob));
 }
 
 /// `(doc hash the UI model knows, content level blob the room needs)` per starter arena.
@@ -177,9 +227,15 @@ fn level_table() -> &'static [(BlobHash, Vec<u8>)] {
 thread_local! {
     static NET: RefCell<Option<Net>> = const { RefCell::new(None) };
     static HUMAN: RefCell<HumanFrame> = RefCell::new(HumanFrame::default());
+    static RENDERED_WANDS: RefCell<Vec<RenderedWand>> = const { RefCell::new(Vec::new()) };
     #[cfg(target_arch = "wasm32")]
     static GUEST_HANDSHAKE: RefCell<Option<crate::p2p_link::GuestHandshake>> =
         const { RefCell::new(None) };
+}
+
+/// Records the latest rendered artificer facing/staff angles from `sprites.rs`.
+pub fn set_rendered_wands(wands: Vec<RenderedWand>) {
+    RENDERED_WANDS.with(|r| *r.borrow_mut() = wands);
 }
 
 /// Called by the P2P host's 50 ms `setInterval` timer so a hidden host tab keeps pumping both
@@ -230,6 +286,8 @@ pub struct HumanFrame {
     pub power: Option<u8>,
     /// Charge fraction while charging, for the HUD aim readout.
     pub charge: Option<u8>,
+    /// Freehand painted stroke ready to submit as `Act::CastStroke` (TF-2-ui).
+    pub stroke: Option<(u8, sim::Stroke)>,
 }
 
 pub fn set_human(f: impl FnOnce(&mut HumanFrame)) {
@@ -239,6 +297,12 @@ pub fn set_human(f: impl FnOnce(&mut HumanFrame)) {
 /// A local match is running (the world shows it; C2's mouse cast goes through the model).
 pub fn match_running() -> bool {
     with_net(|n| n.m.as_ref().is_some_and(|m| !m.over_sent)).unwrap_or(false)
+}
+
+/// Whether Sudden Death is currently active in the running match (for persistent HUD alerts).
+pub fn sudden_death_active() -> bool {
+    with_net(|n| n.sandbox.is_none() && n.sim().is_some_and(|s| s.turn().sudden_death))
+        .unwrap_or(false)
 }
 
 /// Snapshot of the current room/match lifecycle state for `lifecycle.rs` (wake lock, context-lost
@@ -286,8 +350,15 @@ struct Factory {
 }
 
 impl MatchFactory<Sim> for Factory {
-    fn check_level(&mut self, _hash: BlobHash, bytes: &[u8]) -> bool {
-        content::LevelData::from_blob(bytes).is_ok()
+    fn check_level(&mut self, hash: BlobHash, bytes: &[u8]) -> bool {
+        if BlobHash::of(bytes) != hash {
+            return false;
+        }
+        let Ok(level) = content::LevelData::from_blob(bytes) else {
+            return false;
+        };
+        level.cells.iter().all(|m| self.tables.mat(*m).is_some())
+            && level.validate(&self.tables).ok()
     }
 
     fn build(&mut self, start: &MatchStart, blobs: &BlobStore) -> Result<Sim, String> {
@@ -316,11 +387,25 @@ enum Link {
         host: Box<RoomHost<Loopback>>,
         pending: Rc<RefCell<Vec<Loopback>>>,
     },
+    /// Real-time local Trial Lab sandbox (`MatchMode::Sandbox`, direct `Sim` without lockstep).
+    Sandbox,
     /// P2P host tab: `net::P2pHost` runs `RoomCore` over our loopback seat + guests' `RtcWeb`.
     #[cfg(target_arch = "wasm32")]
     P2pHost(crate::p2p_link::HostHandle),
     /// Elsewhere (the relay or a P2P host): only our session's transport.
     Remote,
+}
+
+/// Real-time Trial Lab sandbox runtime (zero network, no turns, instant respawn & reset).
+struct SandboxRuntime {
+    init: MatchInit,
+    sim: Sim,
+    no_cooldowns: bool,
+    paint_mat: sim::MatId,
+    queue: VecDeque<Act>,
+    respawn_ms: Option<u32>,
+    cooldown_reset_ms: Option<u32>,
+    dummy_seq: u32,
 }
 
 /// Session events kept for [`ClientRooms`] between ticks (bounded).
@@ -344,6 +429,12 @@ pub struct Net {
     sub_ms: u32,
     /// The lobby as last reported to the model (doc level hash).
     pub m: Option<Match>,
+    /// Live real-time Trial Lab sandbox runtime (when `link == Link::Sandbox`).
+    sandbox: Option<SandboxRuntime>,
+    /// Recent cast & swift events (for browser CI / game bridge inspection).
+    recent_casts: VecDeque<CastRecord>,
+    /// Monotonic count of recorded cast & swift events (never saturates at `MAX_RECENT_CASTS`).
+    cast_seq: u64,
     /// Per-tick records since the renderer last drained them.
     pub records: Vec<(TickStats, Vec<SimEvent>)>,
     /// A world rebuild is needed (new match sim): the renderer re-uploads everything.
@@ -354,6 +445,8 @@ pub struct Net {
     callout_ms: u32,
     /// Peak single-tick sim duration (ns) observed since `take_max_tick_ns` was last drained.
     max_tick_ns: u64,
+    /// Custom levels registered by the UI model: `(LevelDoc hash, canonical LevelBlob)`.
+    custom_levels: Vec<(BlobHash, Vec<u8>)>,
 }
 
 /// Drivers of a running (or just finished) match.
@@ -371,9 +464,178 @@ pub struct Match {
     /// Per-seat event-log cursor for "since your last observation".
     cursors: Vec<usize>,
     stats: Vec<RowStats>,
+    /// Active seat for the currently resolving turn (updated on `TurnBegan` / `Cast`).
+    turn_seat: Option<usize>,
+    /// Whether the active seat has cast a spell or swift utility this turn.
+    turn_cast: bool,
+    /// Last known HP per `ArtificerId` (used to attribute remaining HP on `RingOut`).
+    artificer_hp: Vec<u16>,
+    /// Configured Sudden Death calamity for callout copy.
+    calamity: Option<sim::Calamity>,
     pub over_sent: bool,
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
+}
+
+/// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RecordedTickFlags {
+    local_turn_began: bool,
+    sudden_death_began: bool,
+}
+
+/// Applies one tick's `SimEvent`s to `Match` combat stats (`dealt`, `env`, `self_dmg`, `kos`,
+/// `out_at`) and turn-attribution state (`turn_seat`, `turn_cast`, `artificer_hp`).
+fn apply_match_events(
+    m: &mut Match,
+    ev: &[SimEvent],
+    artificer_seats: &[Option<usize>],
+    fallback_active_seat: Option<usize>,
+    tick: u32,
+) -> RecordedTickFlags {
+    let mut flags = RecordedTickFlags::default();
+    let n_seats = m.stats.len();
+    let seat_of = |w: ArtificerId| {
+        artificer_seats
+            .get(usize::from(w.0))
+            .copied()
+            .flatten()
+            .filter(|&s| s < n_seats)
+    };
+    let take_hp = |hp: &mut Vec<u16>, id: ArtificerId| -> u16 {
+        let i = usize::from(id.0);
+        if i < hp.len() {
+            std::mem::take(&mut hp[i])
+        } else {
+            0
+        }
+    };
+    for e in ev {
+        match *e {
+            SimEvent::TurnBegan { seat, .. } => {
+                let s = usize::from(seat.0);
+                if s < m.stats.len() {
+                    m.turn_seat = Some(s);
+                }
+                m.turn_cast = false;
+                if m.local.contains(&seat) && m.kinds.get(s) == Some(&SeatKind::Human) {
+                    flags.local_turn_began = true;
+                }
+            }
+            SimEvent::Cast { artificer, .. } | SimEvent::SwiftCast { artificer, .. } => {
+                if let Some(s) = seat_of(artificer) {
+                    m.turn_seat = Some(s);
+                    m.turn_cast = true;
+                }
+            }
+            SimEvent::SuddenDeath { .. } => {
+                flags.sudden_death_began = true;
+            }
+            SimEvent::Damage {
+                artificer,
+                amount,
+                cause,
+                by,
+                ..
+            } => {
+                let ai = usize::from(artificer.0);
+                if ai < m.artificer_hp.len() {
+                    m.artificer_hp[ai] = m.artificer_hp[ai].saturating_sub(amount);
+                }
+                let victim = seat_of(artificer);
+                let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
+                let active = m
+                    .turn_seat
+                    .or(fallback_active_seat)
+                    .filter(|&b| b < m.stats.len());
+                let last_attacker = victim
+                    .and_then(|v| m.stats[v].last_by)
+                    .filter(|&b| b < m.stats.len());
+                let is_env_cause = !matches!(
+                    cause,
+                    sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
+                );
+                let dmg = u32::from(amount);
+                if let Some(b) = explicit_by {
+                    if victim == Some(b) {
+                        m.stats[b].self_dmg += dmg;
+                    } else {
+                        if let Some(v) = victim {
+                            m.stats[v].last_by = Some(b);
+                        }
+                        if is_env_cause {
+                            m.stats[b].env += dmg;
+                        } else {
+                            m.stats[b].dealt += dmg;
+                        }
+                    }
+                } else {
+                    // Environmental, chain-reaction blast, status DoT, Inferno, contact hazard,
+                    // fall/slam, or Rising Lava Tide (`by: None`).
+                    let attributed_opponent = match cause {
+                        sim::DamageCause::Status { .. } => last_attacker
+                            .filter(|&b| Some(b) != victim)
+                            .or_else(|| active.filter(|&a| Some(a) != victim)),
+                        sim::DamageCause::Tide => active
+                            .filter(|&a| Some(a) != victim)
+                            .or_else(|| last_attacker.filter(|&b| Some(b) != victim)),
+                        _ => active.filter(|&a| Some(a) != victim).or_else(|| {
+                            (!m.turn_cast)
+                                .then_some(last_attacker)
+                                .flatten()
+                                .filter(|&b| Some(b) != victim)
+                        }),
+                    };
+                    if let Some(b) = attributed_opponent {
+                        m.stats[b].env += dmg;
+                        if let Some(v) = victim {
+                            m.stats[v].last_by = Some(b);
+                        }
+                    } else if let Some(v) = victim {
+                        m.stats[v].self_dmg += dmg;
+                    }
+                }
+            }
+            SimEvent::Knockout { artificer, .. } => {
+                let _ = take_hp(&mut m.artificer_hp, artificer);
+                if let Some(v) = seat_of(artificer) {
+                    m.stats[v].out_at.get_or_insert(tick);
+                    let active = m
+                        .turn_seat
+                        .or(fallback_active_seat)
+                        .filter(|&b| b < m.stats.len());
+                    let killer = m.stats[v]
+                        .last_by
+                        .filter(|&b| b != v && b < m.stats.len())
+                        .or_else(|| active.filter(|&a| a != v));
+                    if let Some(by) = killer {
+                        m.stats[by].kos = m.stats[by].kos.saturating_add(1);
+                    }
+                }
+            }
+            SimEvent::RingOut { artificer, .. } => {
+                let lost = take_hp(&mut m.artificer_hp, artificer);
+                if let Some(v) = seat_of(artificer) {
+                    m.stats[v].out_at.get_or_insert(tick);
+                    let active = m
+                        .turn_seat
+                        .or(fallback_active_seat)
+                        .filter(|&b| b < m.stats.len());
+                    let killer = active
+                        .filter(|&a| a != v)
+                        .or_else(|| m.stats[v].last_by.filter(|&b| b != v && b < m.stats.len()));
+                    if let Some(by) = killer {
+                        m.stats[by].env += u32::from(lost);
+                        m.stats[by].kos = m.stats[by].kos.saturating_add(1);
+                    } else if lost > 0 {
+                        m.stats[v].self_dmg += u32::from(lost);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    flags
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -389,8 +651,11 @@ struct RowStats {
 
 fn entropy() -> Box<dyn FnMut() -> [u8; 16]> {
     static START: OnceLock<Instant> = OnceLock::new();
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
     let start = *START.get_or_init(Instant::now);
-    let mut n: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut n: u64 = COUNTER
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15);
     Box::new(move || {
         n = n
             .wrapping_add(start.elapsed().as_nanos() as u64)
@@ -467,12 +732,250 @@ impl Net {
             now: 0,
             sub_ms: 0,
             m: None,
+            sandbox: None,
+            recent_casts: VecDeque::new(),
+            cast_seq: 0,
             records: Vec::new(),
             generation: 0,
             paused: false,
             callout: None,
             callout_ms: 0,
             max_tick_ns: 0,
+            custom_levels: Vec::new(),
+        }
+    }
+
+    /// Opens a real-time local Trial Lab sandbox (`MatchMode::Sandbox`) running directly on `Sim`
+    /// with cooldowns OFF by default, instant respawn on death, and an initial target dummy.
+    fn open_sandbox(start: &sim::MatchStart, blobs: &[Vec<u8>]) -> Result<Net, String> {
+        let tables = real_catalog().tables.clone();
+        let level_blob = level_table()
+            .iter()
+            .find(|(doc_hash, _)| *doc_hash == start.level)
+            .map(|(_, b)| b.as_slice())
+            .or_else(|| {
+                blobs
+                    .iter()
+                    .find(|b| {
+                        BlobHash::of(b) == start.level && content::LevelData::from_blob(b).is_ok()
+                    })
+                    .map(Vec::as_slice)
+            })
+            .or_else(|| level_table().first().map(|(_, b)| b.as_slice()))
+            .ok_or_else(|| "no built-in arena for Trial Lab".to_owned())?;
+        let level_hash = BlobHash::of(level_blob);
+        let mut resolved_start = start.clone();
+        resolved_start.config.mode = MatchMode::Sandbox;
+        resolved_start.level = level_hash;
+        if resolved_start.seats.is_empty() {
+            resolved_start.seats.push(sim::SeatStart {
+                team: sim::TeamId(0),
+                artificers: 1,
+                spellbook: tables.default_spellbook.clone(),
+                tombstone: sim::TombstoneMask::SOLID,
+                skin: None,
+            });
+        }
+        let mut map = content::Blobs::new();
+        map.insert(level_hash, level_blob.to_vec());
+        for b in blobs {
+            map.insert(BlobHash::of(b), b.clone());
+        }
+        let init = content::resolve(&resolved_start, &map, &tables)
+            .map_err(|e| format!("sandbox resolve: {e:?}"))?;
+        let sim = Self::build_sandbox_sim(&tables, &init, true)?;
+        let dummy_connect = Box::new(|| {
+            let (mut a, _b) = Loopback::pair();
+            net::Transport::close(&mut a);
+            AnyTransport(Box::new(a))
+        });
+        let mut net = Net::new(
+            Link::Sandbox,
+            "SANDBOX",
+            "Trial Lab",
+            TransportKind::Local,
+            dummy_connect,
+        );
+        net.generation = next_generation();
+        net.m = Some(Match {
+            info: MatchInfo::from_init(&init),
+            names: vec!["Trial Lab".into()],
+            kinds: vec![SeatKind::Human],
+            local: vec![SeatId(0)],
+            ctls: vec![Controller::new(SeatId(0))],
+            bots: vec![None],
+            llm: vec![None],
+            pending: None,
+            log: EventLog::new(),
+            cursors: vec![0],
+            stats: vec![RowStats::default()],
+            turn_seat: Some(0),
+            turn_cast: false,
+            artificer_hp: Vec::new(),
+            calamity: None,
+            over_sent: false,
+            leaving_concede: None,
+        });
+        net.sandbox = Some(SandboxRuntime {
+            init,
+            sim,
+            no_cooldowns: true,
+            paint_mat: sim::MatId(2),
+            queue: VecDeque::new(),
+            respawn_ms: None,
+            cooldown_reset_ms: None,
+            dummy_seq: 0,
+        });
+        Ok(net)
+    }
+
+    fn build_sandbox_sim(
+        tables: &Arc<Tables>,
+        init: &MatchInit,
+        no_cooldowns: bool,
+    ) -> Result<Sim, String> {
+        let mut sim = Sim::new(tables.clone(), init).map_err(|e| format!("Sim::new: {e:?}"))?;
+        let mut ev = Vec::new();
+        sim.tick(
+            TickInput {
+                act: Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(no_cooldowns))),
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+        if let Some(&(dx, dy)) = init.level.spawns.get(1) {
+            ev.clear();
+            sim.tick(
+                TickInput {
+                    act: Some(Act::Sandbox(sim::SandboxOp::SpawnDummy { x: dx, y: dy })),
+                    ..TickInput::default()
+                },
+                &mut ev,
+            );
+        }
+        Ok(sim)
+    }
+
+    fn reset_sandbox_sim(&mut self, callout: Option<&str>) {
+        let Some(sb) = &mut self.sandbox else {
+            return;
+        };
+        if let Ok(fresh) = Self::build_sandbox_sim(&self.tables, &sb.init, sb.no_cooldowns) {
+            sb.sim = fresh;
+            sb.queue.clear();
+            sb.respawn_ms = None;
+            sb.cooldown_reset_ms = None;
+            sb.dummy_seq = 0;
+            self.records.clear();
+            self.generation = next_generation();
+            if let Some(msg) = callout {
+                self.show_callout(msg, 900);
+            }
+        }
+    }
+
+    fn sandbox_op(&mut self, op: UiSandboxOp) {
+        match op {
+            UiSandboxOp::NoCooldowns(on) => {
+                if let Some(sb) = &mut self.sandbox {
+                    sb.no_cooldowns = on;
+                    sb.cooldown_reset_ms = None;
+                    sb.queue
+                        .push_back(Act::Sandbox(sim::SandboxOp::NoCooldowns(on)));
+                }
+            }
+            UiSandboxOp::PaintMaterial(mat) => {
+                if let Some(sb) = &mut self.sandbox {
+                    sb.paint_mat = mat;
+                }
+            }
+            UiSandboxOp::SpawnDummy => {
+                if let Some(sb) = &mut self.sandbox {
+                    let (w, h) = sb.sim.size();
+                    let seq = sb.dummy_seq;
+                    sb.dummy_seq = sb.dummy_seq.wrapping_add(1);
+                    let (bx, by) = sb
+                        .init
+                        .level
+                        .spawns
+                        .get(
+                            1 + (seq as usize
+                                % sb.init.level.spawns.len().saturating_sub(1).max(1)),
+                        )
+                        .copied()
+                        .unwrap_or((w / 2, h / 2));
+                    let jitter: i32 = match seq % 3 {
+                        0 => 0,
+                        1 => -18,
+                        _ => 18,
+                    };
+                    let x =
+                        (i32::from(bx) + jitter).clamp(16, i32::from(w.saturating_sub(16))) as u16;
+                    let y = by.min(h.saturating_sub(16));
+                    sb.queue
+                        .push_back(Act::Sandbox(sim::SandboxOp::SpawnDummy { x, y }));
+                }
+            }
+            UiSandboxOp::Reset => {
+                self.reset_sandbox_sim(Some("Terrain Reset"));
+            }
+        }
+    }
+
+    fn paint_world(&mut self, cells: &[PaintedCell]) {
+        let Some(sb) = &mut self.sandbox else {
+            return;
+        };
+        if cells.is_empty() {
+            return;
+        }
+        let (w, h) = sb.sim.size();
+        let stride = (cells.len() / 8).max(1);
+        for c in cells.iter().step_by(stride).take(8) {
+            if c.x < w && c.y < h {
+                sb.queue.push_back(Act::Sandbox(sim::SandboxOp::Paint {
+                    x: c.x,
+                    y: c.y,
+                    mat: sb.paint_mat,
+                    radius: 4,
+                }));
+            }
+        }
+    }
+
+    fn record_casts(&mut self, tick: u32, ev: &[SimEvent]) {
+        for e in ev {
+            let rec = match *e {
+                SimEvent::Cast {
+                    artificer,
+                    slot,
+                    aim,
+                    power,
+                } => Some(CastRecord {
+                    tick,
+                    artificer,
+                    is_swift: false,
+                    slot,
+                    aim,
+                    power,
+                }),
+                SimEvent::SwiftCast { artificer, utility } => Some(CastRecord {
+                    tick,
+                    artificer,
+                    is_swift: true,
+                    slot: utility,
+                    aim: 0,
+                    power: 100,
+                }),
+                _ => None,
+            };
+            if let Some(r) = rec {
+                self.cast_seq = self.cast_seq.saturating_add(1);
+                if self.recent_casts.len() >= MAX_RECENT_CASTS {
+                    self.recent_casts.pop_front();
+                }
+                self.recent_casts.push_back(r);
+            }
         }
     }
 
@@ -590,14 +1093,14 @@ impl Net {
     /// Online multiplayer room (relay, P2P host, or P2P guest): runs on wall clock, never pauses
     /// on modal open, and uses asynchronous lobby ops.
     pub fn is_remote(&self) -> bool {
-        !matches!(self.link, Link::Local { .. })
+        !matches!(self.link, Link::Local { .. } | Link::Sandbox)
     }
 
     /// The session's clock: the UI clock for a local room (deterministic tests), the wall clock
     /// for online rooms (relay and P2P).
     fn clock(&self) -> u64 {
         match self.link {
-            Link::Local { .. } => self.now,
+            Link::Local { .. } | Link::Sandbox => self.now,
             _ => wall_ms(),
         }
     }
@@ -605,6 +1108,9 @@ impl Net {
     /// One round trip between our session and the room (for a remote room: read what has
     /// arrived and send what is queued).
     fn pump(&mut self) {
+        if matches!(self.link, Link::Sandbox) {
+            return;
+        }
         let now = self.clock();
         self.session.flush();
         match &mut self.link {
@@ -614,6 +1120,7 @@ impl Net {
                 }
                 host.pump(now);
             }
+            Link::Sandbox => return,
             #[cfg(target_arch = "wasm32")]
             Link::P2pHost(h) => {
                 h.pump(now);
@@ -767,14 +1274,33 @@ impl Net {
         }
     }
 
-    /// The lobby as the model knows it: the level as its doc hash.
+    fn register_level(&mut self, doc_hash: BlobHash, blob: Vec<u8>) {
+        cache_custom_level(&mut self.custom_levels, doc_hash, blob);
+    }
+
+    fn level_blob(&self, doc_hash: BlobHash) -> Option<&[u8]> {
+        level_table()
+            .iter()
+            .find(|(d, _)| *d == doc_hash)
+            .or_else(|| self.custom_levels.iter().find(|(d, _)| *d == doc_hash))
+            .map(|(_, b)| b.as_slice())
+    }
+
+    /// Translates a wire `LevelBlob` hash back to the `LevelDoc` hash the local UI model knows,
+    /// or preserves the wire hash for remote custom maps the local model did not author.
+    fn model_level_hash(&self, blob_hash: BlobHash) -> BlobHash {
+        level_table()
+            .iter()
+            .chain(self.custom_levels.iter())
+            .find(|(_, b)| BlobHash::of(b) == blob_hash)
+            .map_or(blob_hash, |(d, _)| *d)
+    }
+
+    /// The lobby as the model knows it: the level as its doc hash when known locally.
     fn lobby_for_model(&self) -> Option<LobbyState> {
         let mut l = self.session.lobby()?.clone();
         if let Some(h) = l.level {
-            l.level = level_table()
-                .iter()
-                .find(|(_, b)| BlobHash::of(b) == h)
-                .map_or(Some(h), |(d, _)| Some(*d));
+            l.level = Some(self.model_level_hash(h));
         }
         Some(l)
     }
@@ -782,19 +1308,23 @@ impl Net {
     fn op(&mut self, op: &LobbyOp) {
         let op = match op {
             LobbyOp::SetLevel(doc) => {
-                match level_table().iter().find(|(d, _)| d == doc) {
+                match self.level_blob(*doc).map(<[u8]>::to_vec) {
                     // Re-selecting the current level would reset its acks, and the session
                     // acknowledges a hash only once (net backlog).
-                    Some((_, blob))
+                    Some(blob)
                         if self.session.lobby().and_then(|l| l.level)
-                            == Some(BlobHash::of(blob)) => {}
-                    Some((_, blob)) => {
-                        let _ = self.session.set_level(blob.clone());
+                            == Some(BlobHash::of(&blob)) => {}
+                    Some(blob) => {
+                        let _ = self.session.set_level(blob);
                         if !self.is_remote() {
                             self.pump_level();
+                        } else {
+                            self.session.flush();
                         }
                     }
-                    None => bevy::log::warn!("custom levels are not uploaded yet (backlog)"),
+                    None => {
+                        bevy::log::warn!("SetLevel for unknown level hash {doc:?}");
+                    }
                 }
                 return;
             }
@@ -840,6 +1370,21 @@ impl Net {
                 _ => None,
             })
             .collect();
+        let (turn_seat, artificer_hp) = self.session.lockstep().map_or((None, Vec::new()), |ls| {
+            let sim = ls.sim();
+            let arts = sim.artificers();
+            let max_id = arts
+                .iter()
+                .map(|w| usize::from(w.id.0) + 1)
+                .max()
+                .unwrap_or(0);
+            let mut hp = vec![0u16; max_id];
+            for w in &arts {
+                hp[usize::from(w.id.0)] = w.hp;
+            }
+            (sim.turn().active_seat.map(|s| usize::from(s.0)), hp)
+        });
+        let calamity = init.config.sudden_death.calamity;
         self.m = Some(Match {
             info: MatchInfo::from_init(&init),
             names: l.seats.iter().map(|s| s.name.clone()).collect(),
@@ -852,12 +1397,23 @@ impl Net {
             log: EventLog::new(),
             cursors: vec![0; n],
             stats: vec![RowStats::default(); n],
+            turn_seat,
+            turn_cast: false,
+            artificer_hp,
+            calamity,
             over_sent: false,
             leaving_concede: None,
         });
         self.records.clear();
-        self.generation += 1;
+        self.recent_casts.clear();
+        self.cast_seq = 0;
+        self.generation = next_generation();
         self.callout = None;
+        set_human(|h| {
+            h.end_turn = false;
+            h.power = None;
+            h.charge = None;
+        });
     }
 
     /// The one local human team in a match against bots (victory/defeat stings); `None` for
@@ -876,6 +1432,9 @@ impl Net {
     /// The local human seat this client currently speaks for: the active seat when it is one of
     /// our owned human seats (hot-seat), else our first owned human seat (`None` for spectators).
     pub fn local_human_seat(&self) -> Option<SeatId> {
+        if self.sandbox.is_some() {
+            return Some(SeatId(0));
+        }
         let m = self.m.as_ref()?;
         let is_local_human = |s: SeatId| {
             m.local.contains(&s) && m.kinds.get(usize::from(s.0)) == Some(&SeatKind::Human)
@@ -888,17 +1447,26 @@ impl Net {
 
     /// The active seat is a local human's (aim arc, mouse casts).
     pub fn human_turn(&self) -> bool {
+        if self.sandbox.is_some() {
+            return true;
+        }
         self.sim()
             .and_then(|s| s.turn().active_seat)
             .is_some_and(|s| self.human_seat(s))
     }
 
     pub fn sim(&self) -> Option<&Sim> {
-        self.session.lockstep().map(|l| l.sim())
+        self.sandbox
+            .as_ref()
+            .map(|s| &s.sim)
+            .or_else(|| self.session.lockstep().map(|l| l.sim()))
     }
 
     /// Resolved spellbooks of the current match's seats (for spell-tip and projectile colours).
     pub fn books(&self) -> Vec<sim::Spellbook> {
+        if let Some(sb) = &self.sandbox {
+            return sb.init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        }
         self.init
             .borrow()
             .as_ref()
@@ -917,6 +1485,16 @@ impl Net {
     /// Advances the match by `dt_ms` of (possibly manual) time.
     /// Shows a C3 highlight callout in `hud.toast.callout` for `ms`.
     pub fn show_callout(&mut self, text: &str, ms: u32) {
+        // Never let a routine turn banner clobber an active Sudden Death alert.
+        if self.callout_ms > 0
+            && text.eq_ignore_ascii_case("Your Turn!")
+            && self
+                .callout
+                .as_deref()
+                .is_some_and(|c| c.to_ascii_lowercase().contains("sudden death"))
+        {
+            return;
+        }
         self.callout = Some(text.to_owned());
         self.callout_ms = ms;
     }
@@ -934,6 +1512,10 @@ impl Net {
         // Only a room in this tab can hold still; a remote match runs on the room's clock.
         if self.paused && !self.is_remote() {
             self.pump();
+            return;
+        }
+        if self.sandbox.is_some() {
+            self.step_sandbox(dt_ms, human);
             return;
         }
         let catchup = self
@@ -1002,11 +1584,115 @@ impl Net {
         self.pump();
     }
 
+    fn step_sandbox(&mut self, dt_ms: u32, human: &mut HumanFrame) {
+        // Auto-respawn cleanly after a brief beat if the player's Artificer died (self-own / drown).
+        let player_dead = self
+            .sandbox
+            .as_ref()
+            .and_then(|sb| {
+                sb.sim
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(SeatId(0)))
+            })
+            .is_none_or(|w| !w.alive || w.hp == 0);
+        if player_dead {
+            let should_respawn = if let Some(sb) = &mut self.sandbox {
+                let left = sb.respawn_ms.get_or_insert(SANDBOX_RESPAWN_MS);
+                *left = left.saturating_sub(dt_ms);
+                *left == 0
+            } else {
+                false
+            };
+            if should_respawn {
+                self.reset_sandbox_sim(Some("Respawned!"));
+                return;
+            }
+        } else if let Some(sb) = &mut self.sandbox {
+            sb.respawn_ms = None;
+            // When testing real cooldowns (`no_cooldowns == false`), preview the real cooldown
+            // numbers then auto-refresh after `cd * SANDBOX_CD_TURN_MS` so Trial Lab never softlocks.
+            if !sb.no_cooldowns {
+                let max_cd = sb
+                    .sim
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(SeatId(0)))
+                    .map_or(0, |w| {
+                        w.cooldowns
+                            .iter()
+                            .copied()
+                            .max()
+                            .unwrap_or(0)
+                            .max(w.swift_cooldown)
+                    });
+                if max_cd > 0 {
+                    let target = (u32::from(max_cd) * SANDBOX_CD_TURN_MS).min(6_000);
+                    let left = sb.cooldown_reset_ms.get_or_insert(target);
+                    *left = left.saturating_sub(dt_ms);
+                    if *left == 0 {
+                        sb.cooldown_reset_ms = None;
+                        sb.queue
+                            .push_back(Act::Sandbox(sim::SandboxOp::NoCooldowns(true)));
+                        sb.queue
+                            .push_back(Act::Sandbox(sim::SandboxOp::NoCooldowns(false)));
+                    }
+                } else {
+                    sb.cooldown_reset_ms = None;
+                }
+            } else {
+                sb.cooldown_reset_ms = None;
+            }
+        }
+
+        let total = self.sub_ms + dt_ms.min(1_000) * sim::TICKS_PER_SECOND;
+        let ticks = (total / 1000).min(MAX_TICKS_PER_CALL);
+        self.sub_ms = total % 1000;
+        for _ in 0..ticks {
+            let mut act = self
+                .sandbox
+                .as_mut()
+                .and_then(|sb| sb.queue.pop_front())
+                .or_else(|| self.m.as_mut().and_then(|m| m.pending.take()));
+            if let (Some(Act::Cast { power, .. }), Some(p)) = (&mut act, human.power.take()) {
+                *power = p;
+            }
+            let input = TickInput {
+                buttons: human.buttons,
+                aim: human.aim,
+                act,
+            };
+            let tick_t0 = Instant::now();
+            let mut ev = Vec::new();
+            let (stats, tick_num) = {
+                let Some(sb) = &mut self.sandbox else {
+                    break;
+                };
+                sb.sim.tick(input, &mut ev);
+                (*sb.sim.stats(), sb.sim.tick_count())
+            };
+            let tick_ns = tick_t0.elapsed().as_nanos() as u64;
+            self.max_tick_ns = self.max_tick_ns.max(tick_ns);
+            self.record_casts(tick_num, &ev);
+            if let Some(m) = &mut self.m {
+                m.log.push(&self.tables, 0, &ev);
+            }
+            if self.records.len() < MAX_RECORDS {
+                self.records.push((stats, ev));
+            }
+        }
+    }
+
     fn input_for(&mut self, seat: SeatId, human: &mut HumanFrame) -> TickInput {
         let i = usize::from(seat.0);
         if self.human_seat(seat) {
             let m = self.m.as_mut().expect("checked");
             let mut act = m.pending.take();
+            if act.is_none()
+                && let Some((slot, stroke)) = human.stroke.take()
+            {
+                act = Some(Act::CastStroke { slot, stroke });
+            }
             if act.is_none() && std::mem::take(&mut human.end_turn) {
                 act = Some(Act::EndTurn);
             }
@@ -1045,7 +1731,7 @@ impl Net {
         };
         let sim = ls.sim();
         let t = sim.turn();
-        let mut local_turn_began = false;
+        let mut flags = RecordedTickFlags::default();
         if let Some(m) = &mut self.m {
             m.log.push(&self.tables, turn_before, &ev);
             if t.turn != turn_before {
@@ -1057,72 +1743,44 @@ impl Net {
                 }
             }
             let artificers = sim.artificers();
-            let seat_of = |w: ArtificerId| {
-                artificers
-                    .iter()
-                    .find(|v| v.id == w)
-                    .and_then(|v| v.seat)
-                    .map(|s| usize::from(s.0))
-            };
-            for e in &ev {
-                match *e {
-                    SimEvent::TurnBegan { seat, .. } => {
-                        if m.local.contains(&seat)
-                            && m.kinds.get(usize::from(seat.0)) == Some(&SeatKind::Human)
-                        {
-                            local_turn_began = true;
-                        }
-                    }
-                    SimEvent::Damage {
-                        artificer,
-                        amount,
-                        cause,
-                        by,
-                        ..
-                    } => {
-                        // Credit the seat the sim names; hazards, the tide, reaction chains and
-                        // falls (`by: None`) are nobody's.
-                        let victim = seat_of(artificer);
-                        let by = by.map(|s| usize::from(s.0));
-                        let env = !matches!(
-                            cause,
-                            sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
-                        );
-                        if let Some(v) = victim.filter(|v| *v < m.stats.len())
-                            && by.is_some_and(|b| b != v)
-                        {
-                            m.stats[v].last_by = by;
-                        }
-                        if let Some(by) = by.filter(|b| *b < m.stats.len()) {
-                            if victim == Some(by) {
-                                m.stats[by].self_dmg += u32::from(amount);
-                            } else if env {
-                                m.stats[by].env += u32::from(amount);
-                            } else {
-                                m.stats[by].dealt += u32::from(amount);
-                            }
-                        }
-                    }
-                    SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
-                        if let Some(v) = seat_of(artificer).filter(|v| *v < m.stats.len()) {
-                            m.stats[v].out_at.get_or_insert(sim.tick_count());
-                            if let Some(by) = m.stats[v].last_by
-                                && by != v
-                                && by < m.stats.len()
-                            {
-                                m.stats[by].kos = m.stats[by].kos.saturating_add(1);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+            let max_id = artificers
+                .iter()
+                .map(|w| usize::from(w.id.0) + 1)
+                .max()
+                .unwrap_or(0);
+            let mut artificer_seats = vec![None; max_id];
+            if m.artificer_hp.len() < max_id {
+                m.artificer_hp.resize(max_id, 0);
+            }
+            for w in &artificers {
+                artificer_seats[usize::from(w.id.0)] = w.seat.map(|s| usize::from(s.0));
+            }
+            flags = apply_match_events(
+                m,
+                &ev,
+                &artificer_seats,
+                t.active_seat.map(|s| usize::from(s.0)),
+                sim.tick_count(),
+            );
+            // Keep tracked HP synced with the sim after processing this tick's events.
+            for w in &artificers {
+                m.artificer_hp[usize::from(w.id.0)] = if w.alive { w.hp } else { 0 };
             }
         }
         if !catching_up {
+            let tick_num = sim.tick_count();
+            let stats = *sim.stats();
+            self.record_casts(tick_num, &ev);
             if self.records.len() < MAX_RECORDS {
-                self.records.push((*sim.stats(), ev));
+                self.records.push((stats, ev));
             }
-            if local_turn_began {
+            if flags.sudden_death_began {
+                let banner = match self.m.as_ref().and_then(|m| m.calamity) {
+                    Some(sim::Calamity::LavaTide) => "SUDDEN DEATH — LAVA TIDE RISING!",
+                    _ => "SUDDEN DEATH!",
+                };
+                self.show_callout(banner, 3_000);
+            } else if flags.local_turn_began {
                 self.show_callout("Your Turn!", 900);
             }
         }
@@ -1131,18 +1789,31 @@ impl Net {
     fn facts(&self, human: &HumanFrame) -> Option<HudFacts> {
         let sim = self.sim()?;
         let t = sim.turn();
+        let finished = self.finished();
         let artificers = sim.artificers();
         let active = t
             .active_artificer
             .and_then(|id| artificers.iter().find(|w| w.id == id));
-        let human_turn = t.active_seat.is_some_and(|s| self.human_seat(s));
+        let human_turn = self.human_turn();
         let local_seat = self.local_human_seat();
+        // QM-2: the spell dock always reflects the local seat's own cooldowns (and never stamps
+        // the active opponent's cooldowns or `swift_used` onto the local player's buttons).
+        // Spectators (`local_seat == None`) follow the active artificer.
+        let dock_artificer = match local_seat {
+            Some(seat) => active
+                .filter(|w| w.seat == Some(seat))
+                .or_else(|| artificers.iter().find(|w| w.seat == Some(seat) && w.alive))
+                .or_else(|| artificers.iter().find(|w| w.seat == Some(seat))),
+            None => active,
+        };
+        let dock_turn = local_seat.is_none() || t.active_seat == local_seat;
         let names = self.m.as_ref().map(|m| m.names.as_slice()).unwrap_or(&[]);
+        let is_sandbox = self.sandbox.is_some();
         Some(HudFacts {
             phase: Some(t.phase),
             turn: t.turn,
             round: t.round,
-            ticks_left: t.ticks_left,
+            ticks_left: if finished { None } else { t.ticks_left },
             wind_pct: t.wind,
             active_seat: t.active_seat,
             active_artificer: t.active_artificer,
@@ -1151,7 +1822,7 @@ impl Net {
                 .map(|w| HudArtificer {
                     id: w.id,
                     team: w.team,
-                    hp: w.hp,
+                    hp: if w.alive { w.hp } else { 0 },
                     hover: w.hover,
                     stain: top_stain(&w.stains),
                     danger: agent::world::danger(sim, w).is_some(),
@@ -1159,16 +1830,25 @@ impl Net {
                         .seat
                         .and_then(|s| names.get(usize::from(s.0)))
                         .cloned()
-                        .unwrap_or_default(),
+                        .unwrap_or_else(|| {
+                            if is_sandbox {
+                                "Dummy".to_owned()
+                            } else {
+                                String::new()
+                            }
+                        }),
                     seat: w.seat,
                     is_local: local_seat.is_some() && w.seat == local_seat,
                     is_active: t.active_artificer == Some(w.id),
                 })
                 .collect(),
-            spell_cooldowns: active.map_or([0; sim::SLOTS], |w| w.cooldowns),
-            swift_cooldown: active.map_or(0, |w| w.swift_cooldown),
-            swift_used: t.swift_used,
-            aim: (human_turn && matches!(t.phase, TurnPhase::Action)).then_some(HudAim {
+            spell_cooldowns: dock_artificer.map_or([0; sim::SLOTS], |w| w.cooldowns),
+            swift_cooldown: dock_artificer.map_or(0, |w| w.swift_cooldown),
+            swift_used: dock_turn && t.swift_used && t.phase != TurnPhase::Sandbox,
+            aim: (!finished
+                && human_turn
+                && matches!(t.phase, TurnPhase::Action | TurnPhase::Sandbox))
+            .then_some(HudAim {
                 angle: human.aim,
                 power: human.charge.unwrap_or(0),
             }),
@@ -1336,8 +2016,48 @@ impl Net {
         let reports = seat
             .and_then(|s| m.map(|m| m.ctls[usize::from(s.0)].reports().to_vec()))
             .unwrap_or_default();
+        let level_hash = self.session.lobby().and_then(|l| l.level);
+        let level_title = level_hash
+            .and_then(|h| self.session.blobs().get(h))
+            .and_then(|b| content::LevelData::from_blob(b).ok())
+            .map(|l| l.meta.title);
+        let recent_casts: Vec<Value> = self
+            .recent_casts
+            .iter()
+            .map(|c| {
+                json!({
+                    "tick": c.tick,
+                    "artificer": c.artificer.0,
+                    "kind": if c.is_swift { "swift" } else { "cast" },
+                    "slot": c.slot,
+                    "aim": c.aim,
+                    "power": c.power,
+                })
+            })
+            .collect();
+        let rendered_wands: Vec<Value> = RENDERED_WANDS.with(|r| {
+            r.borrow()
+                .iter()
+                .map(|w| {
+                    json!({
+                        "id": w.id.0,
+                        "seat": w.seat.map(|s| s.0),
+                        "facing_left": w.facing_left,
+                        "staff_angle_deg": (w.staff_angle_deg * 10.0).round() / 10.0,
+                        "local_controlled": w.local_controlled,
+                    })
+                })
+                .collect()
+        });
+        let player_alive = t
+            .active_artificer
+            .and_then(|id| sim.artificers().into_iter().find(|w| w.id == id))
+            .is_some_and(|w| w.alive && w.hp > 0);
         json!({
             "running": true,
+            "sandbox": self.sandbox.is_some(),
+            "no_cooldowns": self.sandbox.as_ref().map(|s| s.no_cooldowns),
+            "player_alive": player_alive,
             "tick": sim.tick_count(),
             "phase": format!("{:?}", t.phase),
             "turn": t.turn,
@@ -1352,9 +2072,15 @@ impl Net {
                 Outcome::Draw => json!("draw"),
             }),
             "reports": reports,
+            "cast_seq": self.cast_seq,
+            "recent_casts": recent_casts,
+            "rendered_wands": rendered_wands,
             // Lockstep agreement (two-tab e2e): the last confirmed turn hash and its count.
             "hash": self.session.lockstep().and_then(|l| l.hash_trail().last()).map(|h| format!("{:016x}", h.hash)),
             "hashes": self.session.lockstep().map_or(0, |l| l.hash_trail().len()),
+            "state_hash": format!("{:016x}", sim.clone().state_hash()),
+            "level_hash": level_hash.map(|h| format!("{:032x}", h.0)),
+            "level_title": level_title,
             "transport": format!("{:?}", self.session.badge()),
             "reconnects": self.reconnects,
         })
@@ -1434,6 +2160,10 @@ pub struct ClientRooms {
     /// Replays a finished room's seats into a fresh one before the next lobby action.
     rematch: Option<(String, LobbyState)>,
     name: String,
+    /// Cached custom levels (`doc_hash` → canonical `LevelBlob`) for uploads and local rematches.
+    custom_levels: Vec<(BlobHash, Vec<u8>)>,
+    /// Last remote custom level title announced to the UI model.
+    announced_level_name: Option<(BlobHash, String)>,
 }
 
 /// Which online transport backs an [`OnlineRoom`].
@@ -1513,7 +2243,37 @@ impl ClientRooms {
             lobby: None,
             rematch: None,
             name: String::new(),
+            custom_levels: Vec::new(),
+            announced_level_name: None,
         }
+    }
+
+    fn install_net(&self, mut net: Net) {
+        net.custom_levels = self.custom_levels.clone();
+        NET.with(|n| *n.borrow_mut() = Some(net));
+    }
+
+    /// Emits `UiAction::LevelName` once a non-starter custom level blob has arrived so guests see
+    /// the host's custom map title in `select.lobby.map`.
+    fn level_name_action(&mut self) -> Option<UiAction> {
+        let info = with_net(|n| {
+            let raw = n.session.lobby()?.level?;
+            if level_table().iter().any(|(_, b)| BlobHash::of(b) == raw) {
+                return None;
+            }
+            let bytes = n.session.blobs().get(raw)?;
+            let level = content::LevelData::from_blob(bytes).ok()?;
+            Some((n.model_level_hash(raw), level.meta.title))
+        })
+        .flatten()?;
+        if self.announced_level_name.as_ref() == Some(&info) {
+            return None;
+        }
+        self.announced_level_name = Some(info.clone());
+        Some(UiAction::LevelName {
+            hash: info.0,
+            name: info.1,
+        })
     }
 
     fn changed(&mut self) -> Vec<UiAction> {
@@ -1524,6 +2284,9 @@ impl ClientRooms {
                 out.push(UiAction::LobbyChanged(Box::new(l.clone())));
             }
             self.lobby = now;
+        }
+        if let Some(a) = self.level_name_action() {
+            out.push(a);
         }
         out
     }
@@ -1548,7 +2311,7 @@ impl ClientRooms {
             return;
         };
         let net = Net::open(&name, old.config.mode);
-        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.install_net(net);
         with_net(|n| {
             let me = n.me();
             for s in old.seats.iter().skip(1) {
@@ -1603,6 +2366,7 @@ impl ClientRooms {
         self.online = None;
         self.lobby = None;
         self.rematch = None;
+        self.announced_level_name = None;
     }
 
     /// Rejoins a relay room using a stored seat token (reloaded tab). Never opens a modal on
@@ -1620,7 +2384,7 @@ impl ClientRooms {
             NET.with(|n| *n.borrow_mut() = None);
         }
         let net = Net::connect_with_token(code, "Player", Some(token));
-        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.install_net(net);
         self.local = true;
         self.lobby = None;
         self.rematch = None;
@@ -1666,7 +2430,7 @@ impl ClientRooms {
                 };
                 let (link, room, name) = hs.into_open();
                 let net = Net::connect_p2p_guest(&room, &name, link);
-                NET.with(|n| *n.borrow_mut() = Some(net));
+                self.install_net(net);
                 self.local = true;
                 self.online = Some(OnlineRoom {
                     kind: OnlineKind::P2pGuest,
@@ -1696,7 +2460,7 @@ impl ClientRooms {
                 }
                 Some(Ok(code)) => {
                     let net = Net::connect(&code, &self.name);
-                    NET.with(|n| *n.borrow_mut() = Some(net));
+                    self.install_net(net);
                     self.local = true;
                     r.phase = OnlinePhase::Joining { create: Some(mode) };
                 }
@@ -1783,6 +2547,9 @@ impl ClientRooms {
                         lobby: Box::new(l),
                         seat,
                     });
+                    if let Some(a) = self.level_name_action() {
+                        out.push(a);
+                    }
                     let ts = transport_state(r.kind, rtt);
                     r.shown = Some(ts);
                     out.push(UiAction::Transport(ts));
@@ -1914,7 +2681,7 @@ impl RoomService for ClientRooms {
             {
                 let net = Net::open_p2p_host(name, mode);
                 let seat = net.session.owned_seats().first().copied();
-                NET.with(|n| *n.borrow_mut() = Some(net));
+                self.install_net(net);
                 self.local = true;
                 self.lobby = with_net(|n| n.lobby_for_model()).flatten();
                 return match self.lobby.clone() {
@@ -1950,7 +2717,7 @@ impl RoomService for ClientRooms {
         }
         let net = Net::open(name, mode);
         let seat = net.session.owned_seats().first().copied();
-        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.install_net(net);
         self.local = true;
         self.lobby = with_net(|n| n.lobby_for_model()).flatten();
         match &self.lobby {
@@ -1972,7 +2739,7 @@ impl RoomService for ClientRooms {
         }
         self.name = name.to_owned();
         let net = Net::connect(&code.0, name);
-        NET.with(|n| *n.borrow_mut() = Some(net));
+        self.install_net(net);
         self.local = true;
         self.online = Some(OnlineRoom {
             kind: OnlineKind::Relay,
@@ -2015,6 +2782,11 @@ impl RoomService for ClientRooms {
             }
         }
         out
+    }
+
+    fn register_level(&mut self, doc_hash: BlobHash, blob: Vec<u8>) {
+        cache_custom_level(&mut self.custom_levels, doc_hash, blob.clone());
+        with_net(|n| n.register_level(doc_hash, blob));
     }
 
     fn leave(&mut self) {
@@ -2176,11 +2948,29 @@ impl RoomService for ClientRooms {
     }
 }
 
-/// The match: the real lockstep sim for local rooms, the scripted sim otherwise.
-#[derive(Clone, Debug, Default)]
+/// The match: the real lockstep sim for local/online rooms, real-time `Sim` for Trial Lab in
+/// [`Mode::Real`], and the scripted sim in [`Mode::Stub`].
+#[derive(Clone, Debug)]
 pub struct ClientSim {
+    pub mode: Mode,
     pub stub: ScriptedSim,
     real: bool,
+}
+
+impl Default for ClientSim {
+    fn default() -> Self {
+        Self::new(Mode::Stub)
+    }
+}
+
+impl ClientSim {
+    pub fn new(mode: Mode) -> Self {
+        Self {
+            mode,
+            stub: ScriptedSim::default(),
+            real: false,
+        }
+    }
 }
 
 impl SimService for ClientSim {
@@ -2203,12 +2993,47 @@ impl SimService for ClientSim {
         self.stub.start_sandbox();
     }
 
+    fn start_sandbox_local(&mut self, start: &sim::MatchStart, blobs: &[Vec<u8>]) {
+        if self.mode == Mode::Stub {
+            self.real = false;
+            self.stub.start_sandbox();
+            return;
+        }
+        match Net::open_sandbox(start, blobs) {
+            Ok(net) => {
+                NET.with(|n| *n.borrow_mut() = Some(net));
+                self.real = true;
+            }
+            Err(e) => {
+                bevy::log::warn!("sandbox start failed, falling back to stub: {e}");
+                self.real = false;
+                self.stub.start_sandbox();
+            }
+        }
+    }
+
+    fn sandbox_op(&mut self, op: UiSandboxOp) {
+        if !self.real {
+            return;
+        }
+        with_net(|n| n.sandbox_op(op));
+    }
+
+    fn paint_world(&mut self, cells: &[PaintedCell]) {
+        if !self.real {
+            return;
+        }
+        with_net(|n| n.paint_world(cells));
+    }
+
     fn act(&mut self, act: Act) {
         if !self.real {
             return self.stub.act(act);
         }
         with_net(|n| {
-            if let Some(m) = &mut n.m {
+            if let Some(sb) = &mut n.sandbox {
+                sb.queue.push_back(act);
+            } else if let Some(m) = &mut n.m {
                 m.pending = Some(act);
             }
         });
@@ -2252,6 +3077,9 @@ impl SimService for ClientSim {
     }
 
     fn stop(&mut self) {
+        if with_net(|n| n.sandbox.is_some()).unwrap_or(false) {
+            NET.with(|n| *n.borrow_mut() = None);
+        }
         self.real = false;
         self.stub.stop();
     }
@@ -2272,6 +3100,7 @@ impl SimService for ClientSim {
                 let mut x = x.borrow_mut();
                 x.end_turn = h.end_turn;
                 x.power = h.power;
+                x.stroke = h.stroke;
             });
             let mut out = Vec::new();
             if let Some(f) = n.facts(&h) {
@@ -2282,8 +3111,12 @@ impl SimService for ClientSim {
                 if let Some(p) = n.post_match() {
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
-                // The rematch screen's lobby, before any click can reach the finished room.
-                if let Some(l) = n.lobby_for_model() {
+                // Local rooms rebuild on rematch; online rooms stay finished (`Phase::Over`) and
+                // spin up a fresh room on `btn.post.rematch` ("New Room") rather than faking a
+                // zombie unstarted lobby (QM-3).
+                if !n.is_remote()
+                    && let Some(l) = n.lobby_for_model()
+                {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
                 if let Some(m) = &mut n.m {
@@ -2301,9 +3134,6 @@ impl SimService for ClientSim {
                         p.highlight = Some("Forfeited — match continues without you".into());
                     }
                     out.push(UiAction::MatchOver(Box::new(p)));
-                }
-                if let Some(l) = n.lobby_for_model() {
-                    out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
@@ -2348,10 +3178,12 @@ impl Plugin for PlayPlugin {
 }
 
 /// C2's controls → [`HumanFrame`]; a released charge becomes a world click through the UI
-/// model (which validates cooldown and owns the cast warning), aimed by C2 and
-/// powered by the charge. Q / 1–4 reach the model as keys already.
+/// model (which validates cooldown and owns the cast warning), aimed by C2 and powered by the
+/// charge. `hud.selected_spell` and `input.wand` stay in strict lockstep so every slot `0..=6`
+/// and `Swift` casts the exact selected spell.
 fn forward_input(
     mut input: ResMut<crate::input::LocalInput>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
     windows: Query<&Window>,
     rig: Option<Res<crate::camera::CameraRig>>,
     actors: Res<crate::game::Actors>,
@@ -2360,29 +3192,53 @@ fn forward_input(
     if !match_running() {
         return;
     }
-    // The dock's selected spell (button or 1–4) is the one C2 previews and casts.
+    // Keep `input.wand` synced with the HUD dock's selected spell.
     if let Some(w) = crate::ui_view::selected_spell() {
         input.wand = w;
     }
     let pending = input.pending_take();
-    let charge = input
-        .charge()
-        .map(|c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
-    let mut click = None;
+    let paint_commit = paint.as_mut().and_then(|p| p.take_commit());
+    let paint_charge = paint
+        .as_ref()
+        .filter(|p| p.drawing)
+        .map(|p| p.ink_used_pct.max(1));
+    let charge = paint_charge.or_else(|| {
+        input
+            .charge()
+            .map(|c| (c * 100.0).round().clamp(1.0, 100.0) as u8)
+    });
+    let mut cast_slot = None;
+    let mut swift = false;
     set_human(|h| {
         h.buttons = input.buttons;
         h.aim = input.aim;
         h.charge = charge;
+        if let Some(commit) = paint_commit {
+            h.stroke = Some(commit);
+        }
         match pending {
             Some(Act::EndTurn) => h.end_turn = true,
-            Some(Act::Cast { power, .. }) => {
+            Some(Act::Cast { slot, power }) => {
                 h.power = Some(power);
-                click = Some(());
+                cast_slot = Some(slot);
             }
-            _ => {}
+            Some(Act::Swift { power }) => {
+                h.power = Some(power);
+                swift = true;
+            }
+            Some(Act::CastStroke { slot, stroke }) => {
+                h.stroke = Some((slot, stroke));
+            }
+            Some(Act::Sandbox(_)) | None => {}
         }
     });
-    if click.is_some() {
+    if let Some(slot) = cast_slot {
+        // Honour explicit slot requests (e.g. scripted cast / rebound input) so `UiModel` and
+        // `LocalInput` never disagree on which slot fires.
+        if crate::ui_view::selected_spell() != Some(slot) {
+            crate::ui_view::select_spell(slot);
+            input.wand = slot;
+        }
         let cell = windows
             .iter()
             .next()
@@ -2391,6 +3247,9 @@ fn forward_input(
             .and_then(|(c, rig)| rig.screen_to_cell(c, actors.size));
         let (x, y) = cell.map_or((0, 0), |c| (c.x, c.y));
         crate::ui_view::world_click(x, y);
+    }
+    if swift {
+        crate::ui_view::trigger_swift();
     }
 }
 
@@ -2611,15 +3470,27 @@ mod tests {
                 "post-match winner readout"
             );
             if map == 0 {
-                // Rematch: a fresh room with the same seats, a second match starts.
+                // Rematch (MF-P1-3): 1 click launches a fresh match immediately (same seats/map,
+                // new seed, bumped generation, fresh 120 HP, zero Not-Ready lobby detour).
+                let gen_before = with_net(|n| n.generation).unwrap_or(0);
+                let seed_before = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
                 click(&mut c, "btn.post.rematch");
                 c.tick(16);
-                assert_eq!(screen(&c), "screen.lobby_room");
-                click(&mut c, "btn.lobby.toggle_ready");
-                click(&mut c, "btn.lobby.start_match");
-                c.tick(16);
                 assert_eq!(screen(&c), "screen.match_hud", "rematch: {:?}", modals(&c));
+                assert!(modals(&c).is_empty(), "rematch modals: {:?}", modals(&c));
                 assert_eq!(state()["turn"], 0);
+                assert_eq!(val(&c, "hud.artificer.0.hp").as_deref(), Some("120"));
+                assert_eq!(val(&c, "hud.artificer.1.hp").as_deref(), Some("120"));
+                let gen_after = with_net(|n| n.generation).unwrap_or(0);
+                let seed_after = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
+                assert!(
+                    gen_after > gen_before,
+                    "rematch must bump generation ({gen_before} -> {gen_after})"
+                );
+                assert_ne!(
+                    seed_before, seed_after,
+                    "rematch must generate a fresh seed"
+                );
                 // Forfeit ends it for the bot's team.
                 click(&mut c, "btn.hud.pause");
                 click(&mut c, "btn.pause.forfeit");
@@ -3014,6 +3885,26 @@ mod tests {
             hl.as_deref().is_some_and(|s| s.contains("Forfeited")),
             "unexpected post-match highlight: {hl:?}"
         );
+        // QM-8: "Forfeited — match continues without you" disables Rematch and labels Main Menu
+        // "Return to Title", so clicking Rematch never drops Host into a dead zombie lobby.
+        {
+            let snap = c.shell.snapshot();
+            let rematch_btn = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
+            assert!(
+                !rematch_btn.enabled,
+                "Rematch must be disabled after continuing-match forfeit: {rematch_btn:?}"
+            );
+            let menu_btn = &snap.nodes[&QaId::parse("btn.post.main_menu").unwrap()];
+            assert_eq!(menu_btn.label, "Return to Title");
+        }
+        click(&mut c, "btn.post.rematch");
+        c.tick(16);
+        assert_eq!(
+            modals(&c),
+            vec!["modal.post_match"],
+            "disabled Rematch must not leave modal.post_match"
+        );
+
         // Guest immediately inherited admin + both bots.
         assert!(guest_net.session.is_admin());
         assert!(guest_net.m.as_ref().unwrap().bots[2].is_some());
@@ -3062,5 +3953,918 @@ mod tests {
         click(&mut c2, "btn.post.main_menu");
         c2.tick(16);
         assert_eq!(screen(&c2), "screen.title");
+    }
+
+    #[test]
+    fn hud_spell_cooldowns_reflect_local_seat_not_active_opponent() {
+        // QM-2 regression: in a 2-seat Relay match, casting a cooldown spell & swift utility on
+        // the active seat must NEVER stamp those cooldowns or `USED` onto the non-active local
+        // seat's HUD dock, while the local seat's own cooldowns must remain visible during the
+        // opponent's turn.
+        let mut room_host = RoomHost::new(
+            RoomConfig::new(RoomCode("QM2CDS".into()), RoomKind::Relay),
+            entropy(),
+        );
+        let mut seat0 = connect_relay_peer(&mut room_host, "QM2CDS", "Morgana");
+        let mut seat1 = connect_relay_peer(&mut room_host, "QM2CDS", "Hecate");
+        pump_relay(&mut room_host, &mut [&mut seat0, &mut seat1], 12);
+
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        seat0.session.set_level(blob).unwrap();
+        pump_relay(&mut room_host, &mut [&mut seat0, &mut seat1], 16);
+
+        seat0.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        seat1.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room_host, &mut [&mut seat0, &mut seat1], 8);
+
+        seat0.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room_host, &mut [&mut seat0, &mut seat1], 16);
+        seat0.begin_match();
+        seat1.begin_match();
+
+        let mut h0 = HumanFrame::default();
+        let mut h1 = HumanFrame::default();
+        let step_both = |host: &mut RoomHost<Loopback>,
+                         a: &mut Net,
+                         b: &mut Net,
+                         ha: &mut HumanFrame,
+                         hb: &mut HumanFrame| {
+            host.pump(wall_ms());
+            a.step(16, ha);
+            b.step(16, hb);
+        };
+
+        // Wait until Turn 0 enters Action phase so we know which seat opens.
+        for _ in 0..300 {
+            step_both(&mut room_host, &mut seat0, &mut seat1, &mut h0, &mut h1);
+            if seat0
+                .sim()
+                .is_some_and(|s| s.turn().phase == TurnPhase::Action)
+                && seat1
+                    .sim()
+                    .is_some_and(|s| s.turn().phase == TurnPhase::Action)
+            {
+                break;
+            }
+        }
+        let opener = seat0.sim().unwrap().turn().active_seat.expect("opener");
+        let (first, second) = if opener == SeatId(0) {
+            (&mut seat0, &mut seat1)
+        } else {
+            (&mut seat1, &mut seat0)
+        };
+        let second_seat = if opener == SeatId(0) {
+            SeatId(1)
+        } else {
+            SeatId(0)
+        };
+
+        // Pick a spell slot that puts the opener on a multi-turn cooldown (a Round-1 ready slot
+        // whose derived cooldown > 0).
+        let first_book = first.books()[usize::from(opener.0)].clone();
+        let costs = sim::validate_spellbook(&first.tables, &first_book).expect("valid preset book");
+        let cd_slot = (0..sim::SLOTS as u8)
+            .find(|&slot| {
+                let Some(art) = first
+                    .sim()
+                    .unwrap()
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(opener))
+                else {
+                    return false;
+                };
+                let is_ult = usize::from(slot) >= sim::STANDARD_SLOTS;
+                art.cooldowns[usize::from(slot)] == 0
+                    && sim::spell_cooldown(costs[usize::from(slot)].pts, is_ult) > 0
+            })
+            .expect("starter preset has a Round-1 ready spell with cooldown > 0");
+
+        // Opener casts Swift utility first, then casts `cd_slot`.
+        let second_cds_before = second
+            .sim()
+            .unwrap()
+            .artificers()
+            .into_iter()
+            .find(|w| w.seat == Some(second_seat))
+            .unwrap()
+            .cooldowns;
+        let second_swift_before = second
+            .sim()
+            .unwrap()
+            .artificers()
+            .into_iter()
+            .find(|w| w.seat == Some(second_seat))
+            .unwrap()
+            .swift_cooldown;
+
+        first.m.as_mut().unwrap().pending = Some(Act::Swift { power: 100 });
+        for _ in 0..40 {
+            step_both(&mut room_host, first, second, &mut h0, &mut h1);
+            if first.sim().unwrap().turn().swift_used && second.sim().unwrap().turn().swift_used {
+                break;
+            }
+        }
+        assert!(
+            first.sim().unwrap().turn().swift_used,
+            "opener swift cast should succeed"
+        );
+        // On opener's turn after casting Swift:
+        // - opener sees `swift_used == true`
+        // - waiting seat MUST see `swift_used == false` and its own `swift_cooldown`!
+        let f_first = first.facts(&h0).unwrap();
+        let f_second = second.facts(&h1).unwrap();
+        assert!(
+            f_first.swift_used,
+            "active seat must see its own swift USED"
+        );
+        assert!(
+            !f_second.swift_used,
+            "QM-2: waiting seat must NOT see opponent's swift USED"
+        );
+        assert_eq!(f_second.swift_cooldown, second_swift_before);
+
+        // Now opener casts `cd_slot`, putting opener on cooldown on `cd_slot`.
+        first.m.as_mut().unwrap().pending = Some(Act::Cast {
+            slot: cd_slot,
+            power: 60,
+        });
+        for _ in 0..60 {
+            step_both(&mut room_host, first, second, &mut h0, &mut h1);
+            if first.sim().unwrap().turn().phase == TurnPhase::Retreat
+                && second.sim().unwrap().turn().phase == TurnPhase::Retreat
+            {
+                break;
+            }
+        }
+        let f_first = first.facts(&h0).unwrap();
+        let f_second = second.facts(&h1).unwrap();
+        assert!(
+            f_first.spell_cooldowns[usize::from(cd_slot)] > 0,
+            "opener's slot {cd_slot} should be on cooldown: {:?}",
+            f_first.spell_cooldowns
+        );
+        assert_eq!(
+            f_second.spell_cooldowns, second_cds_before,
+            "QM-2: waiting seat's dock cooldowns must match its own artificer, not active opponent's ({:?})",
+            f_first.spell_cooldowns
+        );
+
+        // Advance until the second seat's turn begins (`Action`), and verify the FIRST seat
+        // STILL sees its own cooldown on `cd_slot` during the second seat's turn (and still has
+        // casting disabled via `UiModel`)!
+        for _ in 0..1200 {
+            step_both(&mut room_host, first, second, &mut h0, &mut h1);
+            if first.sim().unwrap().turn().active_seat == Some(second_seat)
+                && first.sim().unwrap().turn().phase == TurnPhase::Action
+            {
+                break;
+            }
+        }
+        assert_eq!(first.sim().unwrap().turn().active_seat, Some(second_seat));
+        let f_first_during_opp = first.facts(&h0).unwrap();
+        let opener_real_cd = first
+            .sim()
+            .unwrap()
+            .artificers()
+            .into_iter()
+            .find(|w| w.seat == Some(opener))
+            .unwrap()
+            .cooldowns;
+        assert_eq!(
+            f_first_during_opp.spell_cooldowns, opener_real_cd,
+            "QM-2: local seat must keep seeing its own cooldowns during opponent's turn"
+        );
+        assert!(
+            f_first_during_opp.spell_cooldowns[usize::from(cd_slot)] > 0,
+            "opener's slot {cd_slot} must remain visibly on cooldown during opponent's turn"
+        );
+
+        // Verify UiModel stamps the local cooldown onto btn.hud.spell.<cd_slot> while disabling it.
+        let mut model = ui::UiModel::new(real_catalog(), 1);
+        model.update(UiAction::RoomJoined {
+            lobby: Box::new(first.lobby_for_model().unwrap()),
+            seat: Some(opener),
+        });
+        model.update(UiAction::HudFacts(Box::new(f_first_during_opp)));
+        let snap = model.view();
+        let slot_node = &snap.nodes[&QaId::parse(&format!("btn.hud.spell.{cd_slot}")).unwrap()];
+        assert!(
+            !slot_node.enabled,
+            "spell buttons must remain disabled on opponent's turn"
+        );
+        assert_eq!(
+            slot_node.value.as_deref(),
+            Some(format!("CD: {}", opener_real_cd[usize::from(cd_slot)]).as_str()),
+            "local dock must display local seat's real cooldown"
+        );
+    }
+
+    #[test]
+    fn local_quick_duel_rematch_starts_fresh_match_in_one_click() {
+        // MF-P1-3 regression: Quick Duel with custom rules (Unlimited timer) & non-default map
+        // (Gallows Bridges) -> forfeit -> 1 click on btn.post.rematch immediately launches a fresh
+        // match with 120/120 HP, new seed, preserved Unlimited timer & map, and zero Not-Ready
+        // lobby detour or red error.
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.lobby_room");
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.map").unwrap(),
+            option: "Gallows Bridges".into(),
+        });
+        click(&mut c, "btn.lobby.toggle_rules");
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.turn_timer").unwrap(),
+            option: "Unlimited".into(),
+        });
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.match_hud");
+        let seed_1 = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
+        let gen_1 = with_net(|n| n.generation).unwrap();
+
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        for _ in 0..200 {
+            c.tick(16);
+            if modals(&c).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        assert!(modals(&c).iter().any(|m| m == "modal.post_match"));
+
+        // Single click on Rematch must immediately launch Match 2!
+        click(&mut c, "btn.post.rematch");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.match_hud");
+        assert!(modals(&c).is_empty());
+        assert!(
+            !c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&QaId::parse("err.lobby.cannot_start").unwrap()),
+            "must never show red Not Ready error on Quick Duel rematch"
+        );
+        assert_eq!(state()["turn"], 0);
+        assert_eq!(val(&c, "hud.artificer.0.hp").as_deref(), Some("120"));
+        assert_eq!(val(&c, "hud.artificer.1.hp").as_deref(), Some("120"));
+        assert_eq!(
+            c.shell
+                .model
+                .room()
+                .and_then(|r| r.lobby.config.phase_ticks.action),
+            None,
+            "rematch must preserve Unlimited turn timer config"
+        );
+        // Advance past the 1s TurnIntro banner into Action phase and verify the HUD renders ∞.
+        for _ in 0..120 {
+            c.tick(16);
+            if val(&c, "hud.phase").as_deref() == Some("action") {
+                break;
+            }
+        }
+        assert_eq!(val(&c, "hud.phase").as_deref(), Some("action"));
+        assert_eq!(
+            val(&c, "hud.timer.turn").as_deref(),
+            Some("∞"),
+            "rematch must preserve Unlimited turn timer in Action phase"
+        );
+        assert_eq!(
+            c.shell.model.room().map(|r| r.map_name.as_str()),
+            Some("Gallows Bridges"),
+            "rematch must preserve selected map"
+        );
+        let seed_2 = with_net(|n| n.init.borrow().as_ref().map(|i| i.seed)).flatten();
+        let gen_2 = with_net(|n| n.generation).unwrap();
+        assert_ne!(seed_1, seed_2, "rematch must use a fresh seed");
+        assert!(gen_2 > gen_1, "rematch must increment world generation");
+
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        for _ in 0..200 {
+            c.tick(16);
+            if modals(&c).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        click(&mut c, "btn.post.main_menu");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.title");
+        assert!(c.shell.model.leaks().is_empty());
+    }
+
+    #[test]
+    fn trial_lab_realtime_7_slots_swift_respawn_reset_pause_and_exit() {
+        let mut c = Core::with_mode(Mode::Real);
+
+        // Swap Spell 1 (slot 0) with ★ Ult 2 (slot 6) in Spellcraft + strip Apex rune so the
+        // demoted spell is valid, then save before entering Trial Lab.
+        click(&mut c, "btn.title.spellcraft");
+        let before_slot0 = c.shell.model.hud_book().spells[0].clone();
+        let before_ult1 = c.shell.model.hud_book().ultimates[1].clone();
+        click(&mut c, "btn.craft.toggle_legendary");
+        click(&mut c, "tab.craft.spell.6");
+        click(&mut c, "tab.craft.spell.0");
+        click(&mut c, "btn.craft.strip_apex");
+        // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes (worldforge_monolith,
+        // meteor_orb), so stripping leaves a trigger with no delivery; lead with a standard
+        // delivery so the demoted spell is valid (spark_bolt, timed_fuse, lobbed_bomb).
+        c.act(UiAction::Drag {
+            from: QaId::parse("card.craft.rune.spark_bolt").unwrap(),
+            to: QaId::parse("slot.craft.rune.0").unwrap(),
+        });
+        click(&mut c, "btn.craft.save_back");
+        assert_eq!(screen(&c), "screen.title");
+
+        // Enter Trial Lab: starts real-time (`TurnPhase::Sandbox`), no_cooldowns = true, active book.
+        click(&mut c, "btn.title.sandbox");
+        c.tick(32);
+        assert_eq!(screen(&c), "screen.match_hud");
+        assert!(match_running(), "Trial Lab must run a real Sim");
+        assert_eq!(val(&c, "hud.phase").as_deref(), Some("sandbox"));
+        assert!(
+            c.shell.snapshot().nodes[&QaId::parse("toggle.sandbox.no_cooldowns").unwrap()].selected,
+            "No Cooldowns must default ON"
+        );
+        let books = with_net(|n| n.books()).unwrap();
+        assert_ne!(books[0].spells[0], before_slot0);
+        assert_eq!(books[0].ultimates[1], before_slot0);
+        assert_ne!(books[0].ultimates[1], before_ult1);
+
+        // Cast all 7 spell slots (0..=6) + Swift in exact order and assert exact SimEvent slots.
+        set_human(|h| {
+            h.aim = 4096; // up-right
+            h.power = Some(75);
+        });
+        for slot in 0..sim::SLOTS as u8 {
+            click(&mut c, &format!("btn.hud.spell.{slot}"));
+            c.act(UiAction::Canvas {
+                id: QaId::parse("canvas.hud.world").unwrap(),
+                op: ui::CanvasOp::ClickAt { x: 260, y: 120 },
+            });
+            c.tick(32);
+        }
+        click(&mut c, "btn.hud.utility");
+        c.tick(32);
+        // Swift stays enabled and ready in Trial Lab so repeated KeyQ casts never lock on USED.
+        let util_after_1 =
+            c.shell.snapshot().nodes[&QaId::parse("btn.hud.utility").unwrap()].clone();
+        assert!(
+            util_after_1.enabled && util_after_1.value.as_deref() == Some("ready"),
+            "Trial Lab Swift must stay enabled & ready after casting: {util_after_1:?}"
+        );
+        c.act(UiAction::Key("KeyQ".into()));
+        c.tick(32);
+
+        let st = state();
+        let casts = st["recent_casts"].as_array().expect("recent_casts array");
+        let spell_slots: Vec<u64> = casts
+            .iter()
+            .filter(|r| r["kind"] == "cast")
+            .map(|r| r["slot"].as_u64().unwrap())
+            .collect();
+        assert_eq!(
+            spell_slots,
+            vec![0, 1, 2, 3, 4, 5, 6],
+            "every slot 0..=6 must emit its exact SimEvent::Cast slot: {casts:?}"
+        );
+        let swift_count = casts.iter().filter(|r| r["kind"] == "swift").count();
+        assert_eq!(
+            swift_count, 2,
+            "repeated Swift (click + KeyQ) must emit 2 SimEvent::SwiftCast events: {casts:?}"
+        );
+
+        // Pause freezes Trial Lab ticks completely while modal.pause is open.
+        click(&mut c, "btn.hud.pause");
+        assert!(modals(&c).iter().any(|m| m == "modal.pause"));
+        let tick_paused = state()["tick"].as_u64().unwrap();
+        for _ in 0..10 {
+            c.tick(32);
+        }
+        assert_eq!(
+            state()["tick"].as_u64().unwrap(),
+            tick_paused,
+            "Trial Lab must not tick while modal.pause is open"
+        );
+        click(&mut c, "btn.pause.resume");
+        c.tick(32);
+        assert!(
+            state()["tick"].as_u64().unwrap() > tick_paused,
+            "Trial Lab must resume ticking after Resume"
+        );
+
+        // Reset Terrain rebuilds cleanly with a bumped generation and full HP.
+        let gen_before = with_net(|n| n.generation).unwrap();
+        click(&mut c, "btn.sandbox.reset");
+        c.tick(32);
+        let gen_after = with_net(|n| n.generation).unwrap();
+        assert!(gen_after > gen_before, "Reset Terrain must bump generation");
+
+        // Exiting Trial Lab stops the sim cleanly so nothing ticks in the background.
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        c.tick(32);
+        assert_eq!(screen(&c), "screen.title");
+        assert!(
+            !match_running(),
+            "leaving Trial Lab must tear down the Sandbox sim immediately"
+        );
+        assert!(
+            c.shell.model.leaks().is_empty(),
+            "leaks after Trial Lab exit: {:?}",
+            c.shell.model.leaks()
+        );
+    }
+
+    #[test]
+    fn trial_lab_cooldown_preview_auto_refreshes_and_respawns_on_death() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.title.sandbox");
+        c.tick(32);
+        assert!(match_running());
+
+        // Toggle No Cooldowns OFF, cast Ultimate 1 (slot 5, CD >= 2) -> cooldown shows, then auto-refreshes.
+        click(&mut c, "toggle.sandbox.no_cooldowns");
+        c.tick(32);
+        click(&mut c, "btn.hud.spell.5");
+        set_human(|h| {
+            h.aim = 4096;
+            h.power = Some(80);
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.hud.world").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 260, y: 120 },
+        });
+        c.tick(32);
+        assert!(
+            c.shell.model.hud_facts().spell_cooldowns[5] > 0,
+            "toggling No Cooldowns OFF must show real cooldown on Ultimate 1"
+        );
+        for _ in 0..420 {
+            c.tick(16);
+            if c.shell.model.hud_facts().spell_cooldowns[5] == 0 {
+                break;
+            }
+        }
+        assert_eq!(
+            c.shell.model.hud_facts().spell_cooldowns[5],
+            0,
+            "Trial Lab preview cooldown must auto-refresh so players never softlock"
+        );
+
+        // Self-own death in Lava triggers automatic respawn at full HP within ~0.4 s.
+        let lava = real_catalog().mat("Lava").expect("Lava material");
+        let (px, py) = with_net(|n| {
+            let w = n
+                .sim()
+                .unwrap()
+                .artificers()
+                .into_iter()
+                .find(|w| w.seat == Some(SeatId(0)))
+                .unwrap();
+            (w.pos.x as u16, w.pos.y as u16)
+        })
+        .unwrap();
+        let gen_before_death = with_net(|n| n.generation).unwrap();
+        with_net(|n| {
+            if let Some(sb) = &mut n.sandbox {
+                sb.queue.push_back(Act::Sandbox(sim::SandboxOp::Paint {
+                    x: px,
+                    y: py,
+                    mat: lava,
+                    radius: 8,
+                }));
+            }
+        });
+        let mut saw_respawn = false;
+        for _ in 0..500 {
+            c.tick(32);
+            let cur_gen = with_net(|n| n.generation).unwrap_or(0);
+            if cur_gen > gen_before_death {
+                saw_respawn = true;
+                break;
+            }
+        }
+        assert!(
+            saw_respawn,
+            "player dying in Trial Lab Lava must auto-respawn cleanly"
+        );
+        c.tick(32);
+        let hp = with_net(|n| {
+            n.sim()
+                .unwrap()
+                .artificers()
+                .into_iter()
+                .find(|w| w.seat == Some(SeatId(0)))
+                .map(|w| (w.alive, w.hp))
+        })
+        .flatten();
+        assert_eq!(hp, Some((true, 120)), "respawned player must have full HP");
+
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        c.tick(32);
+        assert!(!match_running());
+    }
+
+    fn test_match(names: &[&str], hp: u16) -> Match {
+        let n = names.len();
+        let seats = (0..n)
+            .map(|i| agent::SeatInfo {
+                team: sim::TeamId(i as u8),
+                spellbook: real_catalog().tables.default_spellbook.clone(),
+            })
+            .collect();
+        Match {
+            info: MatchInfo {
+                seed: 1,
+                config: sim::MatchConfig::duel(),
+                seats,
+            },
+            names: names.iter().map(|s| (*s).to_owned()).collect(),
+            kinds: vec![SeatKind::Human; n],
+            local: vec![SeatId(0)],
+            ctls: (0..n).map(|i| Controller::new(SeatId(i as u8))).collect(),
+            bots: vec![None; n],
+            llm: vec![None; n],
+            pending: None,
+            log: EventLog::new(),
+            cursors: vec![0; n],
+            stats: vec![RowStats::default(); n],
+            turn_seat: Some(0),
+            turn_cast: false,
+            artificer_hp: vec![hp; n],
+            calamity: Some(sim::Calamity::LavaTide),
+            over_sent: false,
+            leaving_concede: None,
+        }
+    }
+
+    fn rows_of(m: &Match, end_tick: u32) -> Vec<PostMatchRow> {
+        m.names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let s = m.stats[i];
+                PostMatchRow {
+                    name: name.clone(),
+                    team: sim::TeamId(i as u8),
+                    survived_ticks: s.out_at.unwrap_or(end_tick),
+                    damage_dealt: s.dealt,
+                    env_damage: s.env,
+                    self_damage: s.self_dmg,
+                    kos: s.kos,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn env_chain_blast_lava_tide_and_ringout_credit_stats_and_kos() {
+        let seat_map = [Some(0usize), Some(1usize)];
+        let px = sim::Px { x: 100, y: 100 };
+
+        // (a) CT-4: 120-HP gunpowder-shelf chain blast (`by: None`) on Easy Bot's turn.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(1),
+                artificer: ArtificerId(1),
+            },
+            SimEvent::Cast {
+                artificer: ArtificerId(1),
+                slot: 0,
+                aim: 0,
+                power: 80,
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(0),
+                amount: 120,
+                kind: sim::DamageKind::Blast,
+                at: px,
+                cause: sim::DamageCause::Blast,
+                by: None,
+            },
+            SimEvent::Knockout {
+                artificer: ArtificerId(0),
+                at: px,
+            },
+        ];
+        apply_match_events(&mut m, &ev, &seat_map, Some(1), 240);
+        assert_eq!(m.stats[1].env, 120);
+        assert_eq!(m.stats[1].kos, 1);
+        assert_eq!(m.stats[0].out_at, Some(240));
+        let hl = highlight(&rows_of(&m, 240));
+        assert!(
+            !hl.contains("Cold Feet") && hl.contains("Easy Bot") && hl.contains("120"),
+            "chain-blast KO must celebrate the killer, got: {hl}"
+        );
+
+        // (b) Direct hit + Rising Lava Tide KO (`DamageCause::Tide, by: None`).
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(0),
+                artificer: ArtificerId(0),
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 35,
+                kind: sim::DamageKind::Impact,
+                at: px,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(0)),
+            },
+            SimEvent::SuddenDeath { round: 6 },
+            SimEvent::TurnBegan {
+                seat: SeatId(1),
+                artificer: ArtificerId(1),
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount: 85,
+                kind: sim::DamageKind::Burn,
+                at: px,
+                cause: sim::DamageCause::Tide,
+                by: None,
+            },
+            SimEvent::Knockout {
+                artificer: ArtificerId(1),
+                at: px,
+            },
+        ];
+        let flags = apply_match_events(&mut m, &ev, &seat_map, Some(1), 600);
+        assert!(flags.sudden_death_began);
+        assert_eq!(m.stats[0].dealt, 35);
+        assert_eq!(m.stats[0].env, 85);
+        assert_eq!(m.stats[0].kos, 1);
+        let hl = highlight(&rows_of(&m, 600));
+        assert_eq!(hl, "Heaviest Hand: Player · 120 damage");
+
+        // (c) Self-plunge into Rising Lava Tide with zero prior opponent hits -> self_dmg (not Cold Feet).
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(0),
+                artificer: ArtificerId(0),
+            },
+            SimEvent::Damage {
+                artificer: ArtificerId(0),
+                amount: 120,
+                kind: sim::DamageKind::Burn,
+                at: px,
+                cause: sim::DamageCause::Tide,
+                by: None,
+            },
+            SimEvent::Knockout {
+                artificer: ArtificerId(0),
+                at: px,
+            },
+        ];
+        apply_match_events(&mut m, &ev, &seat_map, Some(0), 700);
+        assert_eq!(m.stats[0].self_dmg, 120);
+        assert_eq!(m.stats[1].kos, 0);
+        let hl = highlight(&rows_of(&m, 700));
+        assert!(
+            !hl.contains("Cold Feet") && hl.contains("120 self-damage"),
+            "lava self-plunge must not report Cold Feet, got: {hl}"
+        );
+
+        // (d) Ring-out KO with zero prior damage credits env damage + KO to the active opponent.
+        let mut m = test_match(&["Player", "Easy Bot"], 120);
+        let ev = vec![
+            SimEvent::TurnBegan {
+                seat: SeatId(0),
+                artificer: ArtificerId(0),
+            },
+            SimEvent::RingOut {
+                artificer: ArtificerId(1),
+                at: px,
+            },
+        ];
+        apply_match_events(&mut m, &ev, &seat_map, Some(0), 300);
+        assert_eq!(m.stats[0].env, 120);
+        assert_eq!(m.stats[0].kos, 1);
+        assert_eq!(
+            highlight(&rows_of(&m, 300)),
+            "Heaviest Hand: Player · 120 damage"
+        );
+    }
+
+    #[test]
+    fn sudden_death_callout_is_not_clobbered_by_your_turn() {
+        let mut c = Core::with_mode(Mode::Real);
+        quick_duel(&mut c, 0);
+        c.tick(100);
+        with_net(|n| {
+            n.show_callout("SUDDEN DEATH — LAVA TIDE RISING!", 3_000);
+            n.show_callout("Your Turn!", 900);
+        });
+        let callout = with_net(|n| n.callout.clone()).flatten();
+        assert_eq!(
+            callout.as_deref(),
+            Some("SUDDEN DEATH — LAVA TIDE RISING!"),
+            "Sudden Death banner must survive same-tick Your Turn! callout"
+        );
+    }
+
+    #[test]
+    fn unlimited_quick_duel_ko_flushes_zero_hp_and_never_shows_crimson_1s() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        click(&mut c, "btn.lobby.toggle_rules");
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.turn_timer").unwrap(),
+            option: "Unlimited".into(),
+        });
+        c.tick(16);
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+
+        // Unlimited match must show ∞ (never 1s) even during TurnIntro and never trigger crimson.
+        let hud_now = c.shell.model.view_screen();
+        assert_eq!(
+            hud_now.nodes[&ui::ids::HUD_TIMER_TURN.id()]
+                .value
+                .as_deref(),
+            Some("∞"),
+            "Unlimited turn timer must show ∞ even in TurnIntro"
+        );
+        assert!(!crate::ui_view::view::hud_timer_low(
+            c.shell.model.hud_facts(),
+            false
+        ));
+
+        // Play the real match to a natural KO.
+        let _ = play_out(&mut c, 600_000);
+
+        // Backdrop HUD behind modal.post_match must have flushed 0 HP for the KO'd artificer
+        // and show ∞ (never crimson 1s).
+        let backdrop = c.shell.model.view_screen();
+        let hps: Vec<u16> = (0..2)
+            .filter_map(|i| {
+                backdrop
+                    .nodes
+                    .get(&ui::ids::HUD_ARTIFICER_HP.at(i).unwrap())
+                    .and_then(|n| n.value.as_deref()?.parse::<u16>().ok())
+            })
+            .collect();
+        assert!(
+            hps.contains(&0),
+            "dead artificer's HUD HP behind modal.post_match must be flushed to 0, got: {hps:?}"
+        );
+        assert_eq!(
+            backdrop.nodes[&ui::ids::HUD_TIMER_TURN.id()]
+                .value
+                .as_deref(),
+            Some("∞"),
+            "Unlimited match behind modal.post_match must render ∞, never 1s"
+        );
+        assert!(
+            !crate::ui_view::view::hud_timer_low(c.shell.model.hud_facts(), true),
+            "post-match timer must never trigger crimson low-time styling"
+        );
+        let hl = c
+            .snapshot()
+            .nodes
+            .get(&ui::ids::BADGE_POST_HIGHLIGHT.id())
+            .map(|n| n.label.clone())
+            .unwrap_or_default();
+        assert!(
+            !hl.contains("Cold Feet"),
+            "KO match must never claim Cold Feet, got: {hl}"
+        );
+    }
+
+    #[test]
+    fn custom_world_canvas_map_loads_in_local_quick_duel_and_rematch() {
+        let mut c = Core::with_mode(Mode::Real);
+        let cat = real_catalog();
+        let stone = cat.mat("Stone").expect("Stone");
+        let gunpowder = cat.mat("Gunpowder").expect("Gunpowder");
+
+        // Build a distinctive custom arena in World Canvas.
+        click(&mut c, "btn.title.world_canvas");
+        assert_eq!(screen(&c), "screen.world_canvas");
+        click(&mut c, "toggle.canvas.mirror_x");
+        click(&mut c, &format!("palette.canvas.mat.{}", stone.0));
+        click(&mut c, "tool.canvas.line");
+        c.act(UiAction::Select {
+            id: QaId::parse("slider.canvas.brush_size").unwrap(),
+            option: "32".into(),
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::DragPath(vec![(0, 240), (255, 240)]),
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::DragPath(vec![(0, 272), (255, 272)]),
+        });
+        // Stamp a Gunpowder Keg centered at (256, 223).
+        click(&mut c, "toggle.canvas.mirror_x");
+        click(&mut c, "stamp.canvas.prefab.gunpowder_keg");
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 256, y: 223 },
+        });
+        // Place two Spawn Pedestals using Q5-4 vertical surface snapping:
+        // (100, 211) is 12 px above the y=224 floor; (411, 231) is 7 px inside the floor.
+        click(&mut c, "tool.canvas.spawn");
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 100, y: 211 },
+        });
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op: ui::CanvasOp::ClickAt { x: 411, y: 231 },
+        });
+        assert_eq!(
+            val(&c, "badge.canvas.validator").as_deref(),
+            Some("pass"),
+            "snapped spawns must pass canonical validation: {:?}",
+            c.shell.model.level_doc().spawns
+        );
+        assert_eq!(
+            c.shell.model.level_doc().spawns,
+            vec![(100, 223), (411, 223)]
+        );
+        c.act(UiAction::Select {
+            id: QaId::parse("select.canvas.gravity").unwrap(),
+            option: "Low-G (0.65×)".into(),
+        });
+        c.act(UiAction::Select {
+            id: QaId::parse("select.canvas.wind").unwrap(),
+            option: "Gale".into(),
+        });
+        click(&mut c, "btn.canvas.save");
+        assert_eq!(c.shell.model.last_rejection(), None);
+        click(&mut c, "btn.canvas.exit");
+        assert_eq!(screen(&c), "screen.title");
+
+        // Quick Duel must auto-equip the newly saved custom map and boot Sim with it.
+        click(&mut c, "btn.title.quick_duel");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.lobby_room");
+        assert_eq!(
+            val(&c, "select.lobby.map").as_deref(),
+            Some("Custom 1: Custom Map 1")
+        );
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.match_hud");
+        assert!(match_running());
+
+        let st = state();
+        assert_eq!(st["level_title"], "Custom Map 1", "state: {st}");
+        let (cell_stone, cell_keg, cell_sky, cfg) = with_net(|n| {
+            let sim = n.sim().expect("running sim");
+            let (w, _) = sim.size();
+            let at =
+                |x: u16, y: u16| sim.cells()[usize::from(y) * usize::from(w) + usize::from(x)].mat;
+            let cfg = n.init.borrow().as_ref().expect("init").config.clone();
+            (at(100, 250), at(256, 220), at(256, 150), cfg)
+        })
+        .expect("live net");
+        assert_eq!(cell_stone, stone, "custom stone slab must be in Sim");
+        assert_eq!(cell_keg, gunpowder, "custom gunpowder keg must be in Sim");
+        assert_eq!(cell_sky, sim::MatId::AIR, "sky above slab must be Air");
+        assert_eq!(cfg.gravity, sim::GravityPreset::Low);
+        assert_eq!(cfg.wind, sim::WindPreset::Gale);
+
+        // Forfeit and Rematch must preserve the custom map too.
+        click(&mut c, "btn.hud.pause");
+        click(&mut c, "btn.pause.forfeit");
+        click(&mut c, "btn.forfeit.confirm");
+        for _ in 0..200 {
+            c.tick(16);
+            if modals(&c).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        assert!(modals(&c).iter().any(|m| m == "modal.post_match"));
+        // Fix-RematchCD: local Quick Duel Rematch launches Match 2 in one click (no lobby stop);
+        // the custom map must carry over into it.
+        click(&mut c, "btn.post.rematch");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.match_hud");
+        assert_eq!(state()["level_title"], "Custom Map 1");
+        let rematch_keg = with_net(|n| {
+            let sim = n.sim().expect("rematch sim");
+            let (w, _) = sim.size();
+            sim.cells()[220 * usize::from(w) + 256].mat
+        })
+        .expect("live net");
+        assert_eq!(rematch_keg, gunpowder);
     }
 }

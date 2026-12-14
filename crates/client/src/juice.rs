@@ -30,7 +30,9 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use bevy::text::FontSize;
 use content::present::{Juice as JuiceTuning, Lighting};
-use sim::{ArtificerId, ArtificerView, DamageKind, Px, ShotPreview, SimEvent, TurnPhase};
+use sim::{
+    ArtificerId, ArtificerView, DamageKind, Px, ShotPreview, SimEvent, StampKind, TurnPhase,
+};
 
 use crate::camera::{CameraKick, CameraRig, SCREEN_LAYER, ScreenCamera};
 use crate::config::Config;
@@ -377,6 +379,7 @@ const SHOWN_FLOOR: u8 = 4;
 const SHOWN_MASTER: u8 = 8;
 const SHOWN_DOUBLE_KO: u8 = 16;
 const SHOWN_ULTIMATE: u8 = 32;
+const SHOWN_TERRAIN: u8 = 64;
 
 #[derive(Resource)]
 struct Juice {
@@ -2029,6 +2032,597 @@ fn events(
                 j.kick(k, None, center_cell);
                 cam_kick.impulse(Vec2::NEG_Y, 6.0, fx.shake, fx.reduced_flash);
             }
+            SimEvent::Stamp {
+                kind,
+                at,
+                to,
+                size,
+                mat,
+            } => {
+                let at_v = px(at);
+                let to_v = px(to);
+                let mid = (at_v + to_v) * 0.5;
+                let span = at_v.distance(to_v);
+                let sz = f32::from(size).max(4.0);
+                let is_ult = j.turn.last_cast_ultimate;
+                let mat_tones = j.material_tones(mat.0);
+                let mat_accent = data
+                    .tables
+                    .mat(mat)
+                    .map(|m| crate::elements::material_colors(&m.name).tip_color())
+                    .unwrap_or_else(|| color_of(GOLD_HOT));
+                let rune_cols = [
+                    Color::WHITE,
+                    color_of(GOLD_HOT),
+                    color_of("#46E0D8"),
+                    mat_accent,
+                ];
+                let dust_cols = [mat_tones[0], mat_tones[1], color_of(ASH), color_of(BONE)];
+
+                match kind {
+                    StampKind::Shatter => {
+                        // LOUDEST SEISMIC SPECTACLE: tectonic fractures, landslides & collapses.
+                        let huge = sz >= 44.0 || span >= 100.0 || is_ult;
+                        if fx.juice {
+                            if span >= 12.0 {
+                                // Fault Cleaver jagged fissure along `at -> to`.
+                                let steps = ((span / 12.0).ceil() as usize).clamp(6, 16);
+                                for k in 0..steps {
+                                    let f = k as f32 / (steps - 1).max(1) as f32;
+                                    let pt = at_v.lerp(to_v, f);
+                                    j.burst_sized(
+                                        pt,
+                                        6,
+                                        (34.0, 125.0),
+                                        0.75,
+                                        (0.65, 1.55),
+                                        &dust_cols,
+                                        false,
+                                        240.0,
+                                        (3.0, 1.6),
+                                        0.8,
+                                        0.0,
+                                    );
+                                    j.burst_sized(
+                                        pt,
+                                        4,
+                                        (40.0, 115.0),
+                                        0.5,
+                                        (0.24, 0.58),
+                                        &[Color::WHITE, color_of(GOLD_HOT), color_of(CRIMSON_HOT)],
+                                        true,
+                                        65.0,
+                                        (2.5, 1.0),
+                                        1.7,
+                                        0.0,
+                                    );
+                                    if k % 3 == 0 {
+                                        j.rings.push(Ring {
+                                            cell: pt,
+                                            from: 3.0,
+                                            to: sz * 2.1 + 14.0,
+                                            age: 0.0,
+                                            max: 0.28,
+                                            color: color_of(GOLD_HOT),
+                                            alpha_from: 0.92,
+                                            alpha_to: 0.0,
+                                            thickness: 3.0,
+                                            ease_out: true,
+                                            follow: None,
+                                        });
+                                    }
+                                }
+                            } else {
+                                // Expanding shatter shockwave (`crumble_wave` / `tectonic_quake`).
+                                let rock_n = ((34 + usize::from(size)) / 2).clamp(26, 72);
+                                j.burst_sized(
+                                    at_v,
+                                    rock_n,
+                                    (42.0, sz * 3.4 + 95.0),
+                                    0.95,
+                                    (0.85, 2.0),
+                                    &dust_cols,
+                                    false,
+                                    250.0,
+                                    (3.6, 1.8),
+                                    0.7,
+                                    0.0,
+                                );
+                                let spark_n = if huge { 48 } else { 28 };
+                                j.burst_sized(
+                                    at_v,
+                                    spark_n,
+                                    (55.0, sz * 3.8 + 115.0),
+                                    0.45,
+                                    (0.32, 0.78),
+                                    &[
+                                        Color::WHITE,
+                                        color_of(GOLD_HOT),
+                                        color_of("#FF8C24"),
+                                        color_of(CRIMSON_HOT),
+                                    ],
+                                    true,
+                                    80.0,
+                                    (2.8, 1.0),
+                                    1.6,
+                                    0.0,
+                                );
+                                j.burst_sized(
+                                    at_v,
+                                    if huge { 28 } else { 18 },
+                                    (16.0, 52.0),
+                                    1.1,
+                                    (1.1, 2.3),
+                                    &[color_of(CHARCOAL), color_of(ASH), color_of(BONE)],
+                                    false,
+                                    -28.0,
+                                    (4.0, 8.2),
+                                    1.8,
+                                    12.0,
+                                );
+                                let flash_rot = j.rand() * std::f32::consts::TAU;
+                                j.push_core_flash(CoreFlash {
+                                    cell: at_v,
+                                    size_from: (sz * 1.4 + 14.0).clamp(22.0, 62.0),
+                                    size_to: (sz * 2.6 + 26.0).clamp(40.0, 108.0),
+                                    age: 0.0,
+                                    max: if huge { 0.28 } else { 0.20 },
+                                    color_hot: Color::WHITE,
+                                    color_cool: color_of(GOLD_HOT),
+                                    rot: flash_rot,
+                                });
+                                j.rings.push(Ring {
+                                    cell: at_v,
+                                    from: 4.0,
+                                    to: sz * 1.45 + 14.0,
+                                    age: 0.0,
+                                    max: 0.22,
+                                    color: Color::WHITE,
+                                    alpha_from: 1.0,
+                                    alpha_to: 0.0,
+                                    thickness: if huge { 4.5 } else { 3.2 },
+                                    ease_out: true,
+                                    follow: None,
+                                });
+                                j.rings.push(Ring {
+                                    cell: at_v,
+                                    from: 8.0,
+                                    to: sz * 2.15 + 22.0,
+                                    age: 0.0,
+                                    max: 0.34,
+                                    color: color_of(GOLD_HOT),
+                                    alpha_from: 0.96,
+                                    alpha_to: 0.0,
+                                    thickness: if huge { 3.8 } else { 2.8 },
+                                    ease_out: true,
+                                    follow: None,
+                                });
+                                j.rings.push(Ring {
+                                    cell: at_v,
+                                    from: 12.0,
+                                    to: sz * 2.8 + 30.0,
+                                    age: 0.0,
+                                    max: 0.46,
+                                    color: color_of(CRIMSON_HOT),
+                                    alpha_from: 0.78,
+                                    alpha_to: 0.0,
+                                    thickness: 3.0,
+                                    ease_out: true,
+                                    follow: None,
+                                });
+                                let rot_steps =
+                                    (j.rand() * 4.0).floor() * std::f32::consts::FRAC_PI_2;
+                                j.push_scorch(ScorchDecal {
+                                    cell: at_v,
+                                    size: (sz * 2.2 + 12.0).clamp(26.0, 82.0),
+                                    age: 0.0,
+                                    max: 45.0,
+                                    rot: rot_steps,
+                                });
+                            }
+                            if sz >= 48.0 && j.turn.shown & SHOWN_TERRAIN == 0 {
+                                j.turn.shown |= SHOWN_TERRAIN;
+                                callout(
+                                    &mut commands,
+                                    j,
+                                    &mut out,
+                                    "Tectonic Shatter!",
+                                    mid,
+                                    false,
+                                );
+                            }
+                        }
+                        if fx.light {
+                            j.flash_secs(
+                                mid,
+                                Vec3::new(1.0, 0.70, 0.24),
+                                if huge { 5.2 } else { 3.4 },
+                                (sz * 2.2 + 32.0).clamp(52.0, 132.0),
+                                if huge { 0.34 } else { 0.22 },
+                                fx.reduced_flash,
+                            );
+                        }
+                        j.spike_impact(
+                            Vec3::new(0.28, 0.18, 0.06) * if huge { 1.35 } else { 0.85 },
+                            if huge { 1.55 } else { 0.90 },
+                            if huge { 0.65 } else { 0.38 },
+                            fx.reduced_flash,
+                        );
+                        j.kick(if huge { 0.96 } else { 0.68 }, Some(mid), center_cell);
+                        cam_kick.impulse(
+                            Vec2::NEG_Y,
+                            if huge { 17.0 } else { 10.5 },
+                            fx.shake,
+                            fx.reduced_flash,
+                        );
+                        let hs = if huge { 64 } else { 42 };
+                        hold_ms = hold_ms.max(if fx.reduced_flash { hs.min(28) } else { hs });
+                        urgent_hold = true;
+                        if huge {
+                            time_scale.trigger(0.46, 0.38, slow_mo_enabled);
+                        }
+                    }
+                    StampKind::Erase => {
+                        // Excavate beams, drills & burrow tunnels.
+                        if span >= 16.0 {
+                            let beam_ult = sz >= 20.0 || span >= 240.0 || is_ult;
+                            let dir = (to_v - at_v).normalize_or(Vec2::X);
+                            if fx.juice {
+                                let steps = ((span / 16.0).ceil() as usize).clamp(5, 18);
+                                for k in 0..steps {
+                                    let f = k as f32 / (steps - 1).max(1) as f32;
+                                    let pt = at_v.lerp(to_v, f);
+                                    j.burst_sized(
+                                        pt,
+                                        if beam_ult { 6 } else { 3 },
+                                        (36.0, 125.0),
+                                        0.55,
+                                        (0.32, 0.85),
+                                        &[
+                                            Color::WHITE,
+                                            color_of(GOLD_HOT),
+                                            color_of("#FF8C24"),
+                                            color_of(CRIMSON_HOT),
+                                        ],
+                                        true,
+                                        90.0,
+                                        (if beam_ult { 3.2 } else { 2.2 }, 0.9),
+                                        1.6,
+                                        0.0,
+                                    );
+                                    j.burst_sized(
+                                        pt,
+                                        if beam_ult { 4 } else { 2 },
+                                        (24.0, 82.0),
+                                        0.85,
+                                        (0.65, 1.45),
+                                        &dust_cols,
+                                        false,
+                                        230.0,
+                                        (2.8, 1.5),
+                                        0.8,
+                                        0.0,
+                                    );
+                                    if beam_ult && k % 4 == 0 {
+                                        let flash_rot = j.rand() * std::f32::consts::TAU;
+                                        j.push_core_flash(CoreFlash {
+                                            cell: pt,
+                                            size_from: sz * 0.9 + 8.0,
+                                            size_to: sz * 1.9 + 18.0,
+                                            age: 0.0,
+                                            max: 0.18,
+                                            color_hot: Color::WHITE,
+                                            color_cool: color_of("#FF8C24"),
+                                            rot: flash_rot,
+                                        });
+                                    }
+                                }
+                                for end_pt in [at_v, to_v] {
+                                    j.rings.push(Ring {
+                                        cell: end_pt,
+                                        from: 3.0,
+                                        to: sz * 1.9 + 16.0,
+                                        age: 0.0,
+                                        max: if beam_ult { 0.30 } else { 0.20 },
+                                        color: if beam_ult {
+                                            color_of(GOLD_HOT)
+                                        } else {
+                                            color_of("#FF8C24")
+                                        },
+                                        alpha_from: 0.98,
+                                        alpha_to: 0.0,
+                                        thickness: if beam_ult { 3.8 } else { 2.6 },
+                                        ease_out: true,
+                                        follow: None,
+                                    });
+                                }
+                                if beam_ult && sz >= 24.0 && j.turn.shown & SHOWN_TERRAIN == 0 {
+                                    j.turn.shown |= SHOWN_TERRAIN;
+                                    callout(&mut commands, j, &mut out, "Obliterated!", mid, false);
+                                }
+                            }
+                            if fx.light {
+                                j.flash_secs(
+                                    mid,
+                                    Vec3::new(1.0, 0.58, 0.18),
+                                    if beam_ult { 5.0 } else { 3.0 },
+                                    if beam_ult { 112.0 } else { 64.0 },
+                                    if beam_ult { 0.28 } else { 0.16 },
+                                    fx.reduced_flash,
+                                );
+                            }
+                            j.spike_impact(
+                                Vec3::new(0.24, 0.13, 0.04) * if beam_ult { 1.35 } else { 0.65 },
+                                if beam_ult { 1.55 } else { 0.65 },
+                                if beam_ult { 0.62 } else { 0.26 },
+                                fx.reduced_flash,
+                            );
+                            j.kick(if beam_ult { 0.90 } else { 0.48 }, Some(mid), center_cell);
+                            cam_kick.impulse(
+                                Vec2::new(-dir.x, dir.y),
+                                if beam_ult { 16.5 } else { 7.5 },
+                                fx.shake,
+                                fx.reduced_flash,
+                            );
+                            if beam_ult {
+                                hold_ms = hold_ms.max(if fx.reduced_flash { 28 } else { 60 });
+                                urgent_hold = true;
+                                time_scale.trigger(0.48, 0.34, slow_mo_enabled);
+                            }
+                        } else if fx.juice {
+                            // Burrow mole tunneling step: rock chips + bright tracking spark.
+                            j.burst_sized(
+                                at_v,
+                                5,
+                                (18.0, 56.0),
+                                0.6,
+                                (0.30, 0.70),
+                                &dust_cols,
+                                false,
+                                200.0,
+                                (2.2, 1.1),
+                                1.0,
+                                0.0,
+                            );
+                            j.burst_sized(
+                                at_v,
+                                3,
+                                (22.0, 62.0),
+                                0.3,
+                                (0.14, 0.30),
+                                &[Color::WHITE, color_of(GOLD_HOT)],
+                                true,
+                                40.0,
+                                (2.0, 0.8),
+                                1.8,
+                                0.0,
+                            );
+                        }
+                    }
+                    StampKind::Fill => {
+                        // Creation spectacles: pillars, monoliths, domes, boulders, bridges, paint strokes!
+                        let huge = sz >= 22.0 || span >= 110.0 || is_ult;
+                        if fx.juice {
+                            if span >= 12.0 {
+                                // Pillar / Monolith / Bridge / Painted Stroke.
+                                let steps = ((span / 14.0).ceil() as usize).clamp(4, 16);
+                                for k in 0..steps {
+                                    let f = k as f32 / (steps - 1).max(1) as f32;
+                                    let pt = at_v.lerp(to_v, f);
+                                    j.burst_sized(
+                                        pt,
+                                        if huge { 5 } else { 3 },
+                                        (22.0, 86.0),
+                                        0.7,
+                                        (0.28, 0.72),
+                                        &rune_cols,
+                                        true,
+                                        45.0,
+                                        (if huge { 2.8 } else { 2.2 }, 0.9),
+                                        1.5,
+                                        6.0,
+                                    );
+                                    j.burst_sized(
+                                        pt,
+                                        if huge { 4 } else { 2 },
+                                        (16.0, 58.0),
+                                        0.95,
+                                        (0.55, 1.30),
+                                        &dust_cols,
+                                        false,
+                                        180.0,
+                                        (2.6, 1.4),
+                                        0.9,
+                                        0.0,
+                                    );
+                                }
+                                for end_pt in [at_v, to_v] {
+                                    j.rings.push(Ring {
+                                        cell: end_pt,
+                                        from: 3.0,
+                                        to: sz * 1.45 + 14.0,
+                                        age: 0.0,
+                                        max: if huge { 0.30 } else { 0.20 },
+                                        color: mat_accent,
+                                        alpha_from: 0.95,
+                                        alpha_to: 0.0,
+                                        thickness: if huge { 3.4 } else { 2.2 },
+                                        ease_out: true,
+                                        follow: None,
+                                    });
+                                }
+                                if huge {
+                                    j.rings.push(Ring {
+                                        cell: at_v,
+                                        from: 6.0,
+                                        to: sz * 2.2 + 24.0,
+                                        age: 0.0,
+                                        max: 0.38,
+                                        color: color_of(GOLD_HOT),
+                                        alpha_from: 0.85,
+                                        alpha_to: 0.0,
+                                        thickness: 3.0,
+                                        ease_out: true,
+                                        follow: None,
+                                    });
+                                }
+                            } else {
+                                // Boulder drop / Bastion dome / Landslide disc.
+                                let chunks = ((18 + usize::from(size)) / 2).clamp(16, 48);
+                                j.burst_sized(
+                                    at_v,
+                                    chunks,
+                                    (34.0, sz * 3.0 + 75.0),
+                                    0.95,
+                                    (0.65, 1.65),
+                                    &dust_cols,
+                                    false,
+                                    240.0,
+                                    (3.2, 1.6),
+                                    0.8,
+                                    0.0,
+                                );
+                                j.burst_sized(
+                                    at_v,
+                                    if huge { 34 } else { 20 },
+                                    (42.0, sz * 3.2 + 88.0),
+                                    0.45,
+                                    (0.28, 0.74),
+                                    &rune_cols,
+                                    true,
+                                    55.0,
+                                    (2.6, 0.9),
+                                    1.6,
+                                    5.0,
+                                );
+                                let flash_rot = j.rand() * std::f32::consts::TAU;
+                                j.push_core_flash(CoreFlash {
+                                    cell: at_v,
+                                    size_from: (sz * 1.1 + 10.0).clamp(18.0, 48.0),
+                                    size_to: (sz * 2.2 + 22.0).clamp(32.0, 86.0),
+                                    age: 0.0,
+                                    max: if huge { 0.22 } else { 0.16 },
+                                    color_hot: Color::WHITE,
+                                    color_cool: mat_accent,
+                                    rot: flash_rot,
+                                });
+                                j.rings.push(Ring {
+                                    cell: at_v,
+                                    from: 4.0,
+                                    to: sz * 1.35 + 12.0,
+                                    age: 0.0,
+                                    max: 0.22,
+                                    color: Color::WHITE,
+                                    alpha_from: 0.96,
+                                    alpha_to: 0.0,
+                                    thickness: if huge { 3.8 } else { 2.6 },
+                                    ease_out: true,
+                                    follow: None,
+                                });
+                                j.rings.push(Ring {
+                                    cell: at_v,
+                                    from: 6.0,
+                                    to: sz * 2.1 + 18.0,
+                                    age: 0.0,
+                                    max: 0.34,
+                                    color: mat_accent,
+                                    alpha_from: 0.92,
+                                    alpha_to: 0.0,
+                                    thickness: if huge { 3.2 } else { 2.4 },
+                                    ease_out: true,
+                                    follow: None,
+                                });
+                            }
+                        }
+                        if fx.light {
+                            j.flash_secs(
+                                mid,
+                                linear(mat_accent) * 0.75 + Vec3::splat(0.25),
+                                if huge { 3.8 } else { 2.2 },
+                                (sz * 2.0 + 28.0).clamp(40.0, 104.0),
+                                if huge { 0.26 } else { 0.16 },
+                                fx.reduced_flash,
+                            );
+                        }
+                        if huge {
+                            j.spike_impact(
+                                Vec3::new(0.18, 0.14, 0.06),
+                                0.95,
+                                0.40,
+                                fx.reduced_flash,
+                            );
+                            j.kick(0.72, Some(mid), center_cell);
+                            let kick_dir = if (to_v.y - at_v.y).abs() > 20.0 {
+                                Vec2::Y
+                            } else {
+                                Vec2::NEG_Y
+                            };
+                            cam_kick.impulse(kick_dir, 11.5, fx.shake, fx.reduced_flash);
+                            hold_ms = hold_ms.max(if fx.reduced_flash { 24 } else { 42 });
+                        } else {
+                            j.kick(0.26, Some(mid), center_cell);
+                            cam_kick.impulse(Vec2::NEG_Y, 3.8, fx.shake, fx.reduced_flash);
+                        }
+                    }
+                    StampKind::Transmute => {
+                        // Petrify Wave / Transmute Orb alchemical crystalline surge.
+                        if fx.juice {
+                            j.burst_sized(
+                                at_v,
+                                28,
+                                (28.0, sz * 2.8 + 60.0),
+                                0.4,
+                                (0.35, 0.85),
+                                &rune_cols,
+                                true,
+                                -12.0,
+                                (2.6, 0.9),
+                                1.5,
+                                14.0,
+                            );
+                            j.rings.push(Ring {
+                                cell: at_v,
+                                from: 3.0,
+                                to: sz * 1.25 + 10.0,
+                                age: 0.0,
+                                max: 0.24,
+                                color: Color::WHITE,
+                                alpha_from: 0.96,
+                                alpha_to: 0.0,
+                                thickness: 3.2,
+                                ease_out: true,
+                                follow: None,
+                            });
+                            j.rings.push(Ring {
+                                cell: at_v,
+                                from: 5.0,
+                                to: sz * 1.9 + 16.0,
+                                age: 0.0,
+                                max: 0.36,
+                                color: mat_accent,
+                                alpha_from: 0.90,
+                                alpha_to: 0.0,
+                                thickness: 2.6,
+                                ease_out: true,
+                                follow: None,
+                            });
+                        }
+                        if fx.light {
+                            j.flash_secs(
+                                at_v,
+                                linear(mat_accent) * 0.65 + Vec3::new(0.2, 0.35, 0.35),
+                                3.4,
+                                (sz * 2.2 + 28.0).clamp(44.0, 96.0),
+                                0.24,
+                                fx.reduced_flash,
+                            );
+                        }
+                        j.spike_impact(Vec3::new(0.10, 0.16, 0.18), 0.72, 0.30, fx.reduced_flash);
+                        j.kick(0.46, Some(at_v), center_cell);
+                        cam_kick.impulse(Vec2::Y, 5.5, fx.shake, fx.reduced_flash);
+                    }
+                }
+            }
             SimEvent::Footstep { mat, at, .. } if fx.juice => {
                 let tones = j.material_tones(mat.0);
                 j.burst(
@@ -2202,6 +2796,36 @@ fn emit(j: &mut Juice, actors: &Actors, tables: &sim::Tables, retreat: bool) {
                 sway: 6.0,
             });
         }
+        // Burrowing projectiles emit a high-contrast tracking spark + rock chips so they stay
+        // unmistakably legible while tunneling underground (`terrain-flux-spec.md` §4.3).
+        if b.burrowing {
+            j.burst_sized(
+                p,
+                3,
+                (16.0, 52.0),
+                0.5,
+                (0.18, 0.36),
+                &[Color::WHITE, color_of(GOLD_HOT), color_of("#46E0D8")],
+                true,
+                30.0,
+                (2.6, 1.0),
+                1.8,
+                0.0,
+            );
+            j.burst_sized(
+                p,
+                2,
+                (12.0, 38.0),
+                0.7,
+                (0.30, 0.65),
+                &[color_of(ASH), color_of(BONE)],
+                false,
+                190.0,
+                (2.0, 1.0),
+                1.0,
+                0.0,
+            );
+        }
         j.trail.push((b.id, p));
     }
     for wz in actors.artificers.iter().filter(|w| w.alive) {
@@ -2260,12 +2884,14 @@ fn simulate(
     actors: Res<Actors>,
     input: Res<LocalInput>,
     pointer: Res<Pointer>,
+    paint: Option<Res<crate::paint::PaintState>>,
     source: Res<WorldSource>,
     rig: Res<CameraRig>,
     mut sim_fx: SimFx,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
     mut roots: Query<(&mut Transform, &mut Visibility), (Without<Sprite>, Without<Text2d>)>,
     mut texts: TextQuery,
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     let fx = cfg.fx;
     let j = &mut *sim_fx.juice;
@@ -2750,7 +3376,10 @@ fn simulate(
 
     // Touch pull-back slingshot HUD: 16 px ash deadzone ring + `Cancel` caption at anchor, and
     // brass power readout (`68%`) 24 CSS px above the active artificer (mobile spec §3.3).
+    // Suppressed during freehand terrain paint mode (`paint.rs` renders Reach Ring + Ink Gauge).
+    let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
     if fx.juice
+        && !in_paint_mode
         && let Some(sling) = pointer.slingshot
     {
         let ring_e = *j.slingshot_ring.get_or_insert_with(|| {
@@ -2908,12 +3537,35 @@ fn push_lights(
     let (tr, ts) = l.wand_tip;
     let (er, es) = l.eyes;
     let mut eyes = Vec::new();
+    let live_human_turn = if actors.match_generation > 0 {
+        crate::play::with_net(|n| n.human_turn()).unwrap_or(false)
+    } else {
+        true
+    };
+    let local_human_turn = crate::sprites::is_local_human_turn(actors, live_human_turn);
     for wz in actors.artificers.iter().filter(|w| w.alive) {
         if active == Some(wz.id) {
-            let charge = input.charge().unwrap_or(0.0);
-            let c = actors.spell_element(wz, input.wand, tables).tip_color();
+            let is_local_active = local_human_turn;
+            let charge = if is_local_active {
+                input.charge().unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let wand_slot = if is_local_active {
+                input.wand
+            } else {
+                actors.cast_spell[usize::from(wz.id.0 % 64)]
+            };
+            let tip_dir = if is_local_active {
+                input.aim_dir
+            } else if wz.facing == sim::Facing::Left {
+                Vec2::from_angle((-145.0f32).to_radians())
+            } else {
+                Vec2::from_angle((-35.0f32).to_radians())
+            };
+            let c = actors.spell_element(wz, wand_slot, tables).tip_color();
             lights.0.push(Light {
-                cell: focus_tip(wz, input.aim_dir),
+                cell: focus_tip(wz, tip_dir),
                 color: linear(c) * ts * 1.6 * (1.0 + charge),
                 radius: f32::from(tr),
             });
@@ -2958,6 +3610,7 @@ fn aim_arc(
     actors: Res<Actors>,
     input: Res<LocalInput>,
     pointer: Res<Pointer>,
+    paint: Option<Res<crate::paint::PaintState>>,
     source: Res<WorldSource>,
     mut juice: ResMut<Juice>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
@@ -2968,14 +3621,16 @@ fn aim_arc(
     let mut dots: Vec<(Vec2, bool)> = Vec::new();
     let in_match = matches!(&*source, WorldSource::Match(_));
     let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
+    let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
     let aiming = cfg.fx.juice
         && cfg.local_input
         && !actors.stand_in
         && !deadzone_cancel
+        && !in_paint_mode
         && (!in_match || crate::play::with_net(|n| n.human_turn()).unwrap_or(false))
-        && actors
-            .turn
-            .is_some_and(|t| t.phase == TurnPhase::Action && !t.cast_this_turn);
+        && actors.turn.is_some_and(|t| {
+            t.phase == TurnPhase::Sandbox || (t.phase == TurnPhase::Action && !t.cast_this_turn)
+        });
     let mut arc = |sim: &sim::Sim, w: &sim::ArtificerView| {
         let power = input
             .charge()

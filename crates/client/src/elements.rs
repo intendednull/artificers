@@ -5,7 +5,7 @@
 //! projectiles. Never feeds back into the sim.
 
 use bevy::prelude::Color;
-use sim::tables::{Behaviour, DeliveryKind, ModuleKind, ModuleProps};
+use sim::tables::{Behaviour, ConstructShape, DeliveryKind, ModuleKind, ModuleProps};
 use sim::{ModuleRef, Spellbook, Tables};
 
 use crate::palette::hex;
@@ -135,7 +135,9 @@ pub fn module_fallback_colors(m: &ModuleProps) -> ElementColors {
         ModuleKind::Delivery(DeliveryKind::Arc) => c_electric(),
         ModuleKind::Delivery(DeliveryKind::Lob) => c_gunpowder(),
         ModuleKind::Delivery(DeliveryKind::Saw) => c_saw(),
-        ModuleKind::Delivery(DeliveryKind::Drill) => c_earth_brass(),
+        ModuleKind::Delivery(DeliveryKind::Drill | DeliveryKind::Fault) => c_earth_brass(),
+        ModuleKind::Delivery(DeliveryKind::Construct(_)) => c_earth_brass(),
+        ModuleKind::Delivery(DeliveryKind::Transmute | DeliveryKind::Paint) => c_arcane(),
         ModuleKind::Delivery(DeliveryKind::Bolt | DeliveryKind::Mine) => c_generic_bolt(),
         ModuleKind::Delivery(DeliveryKind::Flask | DeliveryKind::Brush) => c_arcane(),
         _ => c_generic_bolt(),
@@ -148,7 +150,9 @@ pub fn shape_for_module(tables: &Tables, module: u8) -> ProjectileShape {
         return ProjectileShape::Bolt;
     };
     match m.kind {
-        ModuleKind::Delivery(DeliveryKind::Flask) => ProjectileShape::Flask,
+        ModuleKind::Delivery(DeliveryKind::Flask | DeliveryKind::Transmute) => {
+            ProjectileShape::Flask
+        }
         ModuleKind::Delivery(DeliveryKind::Lob) => {
             if m.id == "canister" {
                 ProjectileShape::Canister
@@ -156,6 +160,9 @@ pub fn shape_for_module(tables: &Tables, module: u8) -> ProjectileShape {
                 ProjectileShape::Bomb
             }
         }
+        ModuleKind::Delivery(DeliveryKind::Construct(
+            ConstructShape::Boulder | ConstructShape::Dome,
+        )) => ProjectileShape::Bomb,
         ModuleKind::Delivery(DeliveryKind::Saw) => ProjectileShape::Saw,
         ModuleKind::Delivery(DeliveryKind::Mine) => ProjectileShape::Mine,
         _ => ProjectileShape::Bolt,
@@ -334,39 +341,39 @@ mod tests {
         let (t, books) = shipped();
         let by_name = |name: &str| books.iter().find(|b| b.name == name).expect(name);
 
-        // Ignis (5+2 starter book: Ember Dart, Oil Pitcher, Powder Brush, Cinder Mine, Brimstone Mortar)
+        // Ignis (TF-Sim-v15 Terrain-Churn 5+2 starter book)
         let ignis = by_name("Ignis");
         assert_eq!(spell_element(&t, ignis, 0), c_fire(), "Ember Dart");
-        assert_eq!(spell_element(&t, ignis, 1), c_oil(), "Oil Pitcher");
+        assert_eq!(spell_element(&t, ignis, 1), c_earth_brass(), "Slag Bastion");
         assert_eq!(
             spell_element(&t, ignis, 2),
-            c_gunpowder(),
-            "Powder Brush (Gunpowder brush, Q4-5)"
+            c_brimstone(),
+            "Brimstone Boulder"
         );
-        assert_eq!(spell_element(&t, ignis, 3), c_generic_bolt(), "Cinder Mine");
+        assert_eq!(spell_element(&t, ignis, 3), c_earth_brass(), "Magma Lance");
         assert_eq!(
             spell_element(&t, ignis, 4),
             c_gunpowder(),
             "Brimstone Mortar"
         );
-
-        // Brimstone Mortar child flask bursts in Brimstone yellow, root bomb in Bomb amber.
         assert_eq!(
             body_element(&t, ignis, 4, mod_id(&t, "lobbed_bomb"), 0),
             c_gunpowder()
         );
+        assert_eq!(body_element(&t, ignis, 4, mod_id(&t, "flask"), 0), c_oil());
         assert_eq!(
-            body_element(&t, ignis, 4, mod_id(&t, "flask"), 0),
-            c_brimstone()
+            spell_element(&t, ignis, 6),
+            c_gunpowder(),
+            "Volcanic Monolith"
         );
 
-        // Vial (5+2 starter book: Floor-Eater, Pilot Light, Miasma Canister, Volatile Gel, Burrow Acid)
+        // Vial (TF-Sim-v15 Terrain-Churn 5+2 starter book)
         let vial = by_name("Vial");
-        assert_eq!(spell_element(&t, vial, 0), c_acid(), "Floor-Eater");
-        assert_eq!(spell_element(&t, vial, 1), c_generic_bolt(), "Pilot Light");
-        assert_eq!(spell_element(&t, vial, 2), c_toxic(), "Miasma Canister");
+        assert_eq!(spell_element(&t, vial, 0), c_shroom(), "Spore Dome");
+        assert_eq!(spell_element(&t, vial, 1), c_acid(), "Acid Geyser");
+        assert_eq!(spell_element(&t, vial, 2), c_shroom(), "Shroom Trampoline");
         assert_eq!(spell_element(&t, vial, 3), c_slime(), "Volatile Gel");
-        assert_eq!(spell_element(&t, vial, 4), c_gunpowder(), "Burrow Acid");
+        assert_eq!(spell_element(&t, vial, 4), c_gunpowder(), "Mole Acid");
 
         // Volatile Gel: stage 0 is Slime, triggered stage 1 is ArcaneFlux.
         let flask = mod_id(&t, "flask");
@@ -374,13 +381,51 @@ mod tests {
         assert_eq!(body_element(&t, vial, 3, flask, 1), c_arcane());
         assert_eq!(body_element(&t, vial, 4, flask, 0), c_acid());
 
-        // Volta (5+2 starter book: Frost Prism, Rainmaker, Chain Bolt, Gale Saw, Thunderhead)
+        // Volta (TF-Sim-v15 Terrain-Churn 5+2 starter book)
         let volta = by_name("Volta");
-        assert_eq!(spell_element(&t, volta, 0), c_ice(), "Frost Prism");
-        assert_eq!(spell_element(&t, volta, 1), c_water(), "Rainmaker");
-        assert_eq!(spell_element(&t, volta, 2), c_electric(), "Chain Bolt");
-        assert_eq!(spell_element(&t, volta, 3), c_saw(), "Gale Saw");
+        assert_eq!(spell_element(&t, volta, 0), c_crystal(), "Cryo Bridge");
+        assert_eq!(spell_element(&t, volta, 1), c_ice(), "Storm Pillar");
+        assert_eq!(spell_element(&t, volta, 2), c_saw(), "Gale Saw");
+        assert_eq!(spell_element(&t, volta, 3), c_electric(), "Thunder Cleaver");
         assert_eq!(spell_element(&t, volta, 4), c_water(), "Thunderhead");
+
+        // Geoclast (TF-Sim-v15 4th starter book)
+        let geoclast = by_name("Geoclast");
+        assert_eq!(
+            spell_element(&t, geoclast, 0),
+            c_earth_brass(),
+            "Runic Painter"
+        );
+        assert_eq!(
+            spell_element(&t, geoclast, 1),
+            c_earth_brass(),
+            "Bastion Dome"
+        );
+        assert_eq!(
+            spell_element(&t, geoclast, 2),
+            c_earth_brass(),
+            "Avalanche Drop"
+        );
+        assert_eq!(
+            spell_element(&t, geoclast, 3),
+            c_gunpowder(),
+            "Mole Shatter"
+        );
+        assert_eq!(
+            spell_element(&t, geoclast, 4),
+            c_earth_brass(),
+            "Forge Lance"
+        );
+        assert_eq!(
+            spell_element(&t, geoclast, 5),
+            c_earth_brass(),
+            "Worldforge Citadel"
+        );
+        assert_eq!(
+            spell_element(&t, geoclast, 6),
+            c_gunpowder(),
+            "Tectonic Obliteration"
+        );
     }
 
     #[test]

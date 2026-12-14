@@ -448,8 +448,7 @@ mod tests {
             "btn.inspect.save_skin",
             "panel.hud.inspect",
             "panel.post.cast_log",
-            // Items (item painting) and lobby guidance
-            "btn.craft.paint_item",
+            // Lobby guidance
             "badge.lobby.guidance",
         ];
         const ROLES: &[&str] = &[

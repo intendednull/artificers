@@ -188,7 +188,7 @@ fn tier1_indices_definitions_and_ultimate_rules_match_spec() {
             StatMod::Copies(2),
             StatMod::Spread(8010),
             StatMod::DamagePct(75),
-            StatMod::CellsPct(75),
+            StatMod::CellsPct(85),
         ]
     );
 
@@ -225,7 +225,7 @@ fn tier1_indices_definitions_and_ultimate_rules_match_spec() {
             StatMod::Copies(5),
             StatMod::Spread(52429),
             StatMod::DamagePct(60),
-            StatMod::CellsPct(70),
+            StatMod::CellsPct(80),
         ]
     );
 
