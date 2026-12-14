@@ -1392,7 +1392,7 @@ fn spawn_editor_gate(
     let mut card = rg.spawn((
         Node {
             width: Val::Px(
-                if preview_item.is_some() { 600.0 } else { 380.0 }
+                if preview_item.is_some() { 600.0_f32 } else { 380.0 }
                     .min(ctx.usable_viewport().x - 32.0),
             ),
             flex_direction: if preview_item.is_some() {
