@@ -186,7 +186,7 @@ entries it does not know and writes them back unchanged. Anything else (a new st
 | 3 | active title | `FeatId` as `u16` LE; 0 = none |
 | 4 | default spellbook | item id, 16 bytes |
 | 5 | equipped skin | item id, 16 bytes |
-| 6+ | reserved for Neon (§6) | |
+| 6+ | unassigned | Keys are permanent once a build writes them. A new key is added to this table, with Fable's approval of its semantics, before any code uses it. §6 claims none. A field holds one value for the whole profile; data that belongs to a creation goes in that item (§1) |
 
 ### 2.4 Synced and device-local settings
 
