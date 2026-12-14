@@ -395,6 +395,8 @@ pub enum UiAction {
     ReplayImportFailed(String),
     /// Global persistent party session events (`Party-2`, hub-spec §4).
     Party(PartyUiEvent),
+    /// Bounded recipe fragment. Opens a read-only comparison from an idle title.
+    TrySpell(String),
 }
 
 /// Connection lifecycle of the global persistent party socket, surfaced in the Party Banner/Panel.

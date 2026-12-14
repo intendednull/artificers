@@ -25,6 +25,8 @@
             if (sp.has(k)) { sp.delete(k); touched = true; }
             if (hp.has(k)) { hp.delete(k); touched = true; }
           }
+          // A party invite takes precedence over a bundled practice link.
+          if (code && hp.has('spell')) hp.delete('spell');
           if (touched && window.history && typeof window.history.replaceState === 'function') {
             var nextSearch = sp.toString();
             var nextHash = hp.toString();

@@ -160,8 +160,9 @@ impl UiModel {
 
     /// Display name of spell `w` in the HUD seat's spellbook: its first delivery module (else its
     /// first module), prettified (`ember_dart` becomes "Ember Dart").
-    fn spell_name(&self, wand: &sim::SpellRef) -> Option<String> {
-        if let Some(name) = self.cat.spell_name(wand) {
+    fn spell_name(&self, book: &sim::Spellbook, slot: u8) -> Option<String> {
+        let (wand, _) = book.slot(slot)?;
+        if let Some(name) = self.cat.spell_name_at(book, slot) {
             return Some(name.to_owned());
         }
         let mods = &self.cat.tables.modules;
@@ -233,10 +234,7 @@ impl UiModel {
         }
         let base_cd = sim::spell_cooldown(pts);
         let round1_locked = cd == 1 && self.hud.facts.round <= 1 && is_ult;
-        let breach = self
-            .cat
-            .spell_name(spell)
-            .and_then(crate::keywords::breach_hint);
+        let breach = crate::keywords::breach_hint(name);
         let summary = if let Some(hint) = breach {
             format!(
                 "{hint} {}",
@@ -840,7 +838,7 @@ impl UiModel {
                 .map(|a| self.keybinds.hint(a))
                 .unwrap_or_else(|| (w + 1).to_string());
             let name = self
-                .spell_name(spell)
+                .spell_name(book, w)
                 .unwrap_or_else(|| format!("Spell {}", w + 1));
             // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
             // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.

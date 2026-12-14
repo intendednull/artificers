@@ -39,6 +39,35 @@ struct FxRing {
     color: [u8; 4],
 }
 
+/// Hold these conditions constant when switching rows. A single shared
+/// recipe and the destination need not contain the same ingredients.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Comparison {
+    launch: (u8, u8),
+    short_range: bool,
+}
+
+impl Comparison {
+    fn for_model(model: &ui::UiModel) -> Option<Self> {
+        let launch = model.combo()?.launch;
+        let tables = &model.catalog().tables;
+        let short_range = model
+            .comparison_spells()?
+            .iter()
+            .flat_map(|spell| &spell.0)
+            .any(|r| {
+                tables
+                    .modules
+                    .get(usize::from(r.module))
+                    .is_some_and(|m| m.kind == ModuleKind::Delivery(DeliveryKind::Drill))
+            });
+        Some(Self {
+            launch,
+            short_range,
+        })
+    }
+}
+
 /// Active live testbox simulation and CPU pixel renderer.
 #[derive(Default)]
 pub struct LiveTestbox {
@@ -56,7 +85,7 @@ pub struct LiveTestbox {
     last_power: u8,
     /// Course identity. A manual aim should persist while flipping A/B or
     /// stepping through the orders of a custom spell.
-    comparison: Option<(bool, (u8, u8))>,
+    comparison: Option<Comparison>,
     caster: Option<stage::Caster>,
     /// Rolling trail history per live body id.
     trails: BTreeMap<BodyId, VecDeque<(i32, i32)>>,
@@ -103,7 +132,7 @@ impl LiveTestbox {
             self.caster = Some(stage::Caster::new(skin));
             self.dirty_image = true;
         }
-        let course = model.combo().map(|c| (c.personal, c.launch));
+        let course = Comparison::for_model(model);
         let entering = course != self.comparison;
         self.comparison = course;
         let changed = entering
@@ -121,7 +150,11 @@ impl LiveTestbox {
             self.reset(tables, book, slot);
             if (adopt || (course.is_some() && !entering)) && previous.1 > 0 {
                 (self.last_aim, self.last_power) = previous;
-            } else if let Some((_, (degrees, power))) = course {
+            } else if let Some(Comparison {
+                launch: (degrees, power),
+                ..
+            }) = course
+            {
                 self.last_aim = ((u32::from(degrees) * 65536 + 180) / 360) as u16;
                 self.last_power = power;
             }
@@ -202,18 +235,10 @@ impl LiveTestbox {
         };
 
         // A mixed pair must not move the target when the drill moves.
-        let is_drill = if self.comparison.is_some() {
-            test_book.slot(slot).is_some_and(|(s, _)| {
-                s.0.iter().any(|r| {
-                    tables
-                        .modules
-                        .get(usize::from(r.module))
-                        .is_some_and(|m| m.kind == ModuleKind::Delivery(DeliveryKind::Drill))
-                })
-            })
-        } else {
-            primary_delivery_kind(tables, &test_book, slot) == Some(DeliveryKind::Drill)
-        };
+        let is_drill = self.comparison.map_or_else(
+            || primary_delivery_kind(tables, &test_book, slot) == Some(DeliveryKind::Drill),
+            |course| course.short_range,
+        );
         let level = build_testbox_level(tables, is_drill);
         let init = MatchInit {
             seed: 0x5EED_0000,
@@ -1101,7 +1126,10 @@ mod tests {
         };
         book.spells[0] = SpellRef(vec![module("spark_bolt"), module("tunnel_drill")]);
         let mut tb = LiveTestbox {
-            comparison: Some((true, (4, 90))),
+            comparison: Some(Comparison {
+                launch: (4, 90),
+                short_range: true,
+            }),
             ..default()
         };
         let stone = mat_id(tables, "Stone", MatId::AIR);
@@ -1118,6 +1146,22 @@ mod tests {
         let sim = tb.sim.as_ref().unwrap();
         assert_eq!(sim.artificers()[1].pos.x, i32::from(DUMMY_X));
         assert_eq!(sim.cells()[80 * usize::from(W) + 49].mat, MatId::AIR);
+    }
+
+    #[test]
+    fn linked_drill_uses_one_range_for_both_rows() {
+        use ui::{UiAction, ids};
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(UiAction::TrySpell("#spell=1.tunnel_drill".into()));
+        let start = Comparison::for_model(&shell.model).unwrap();
+        assert!(start.short_range);
+        shell.act(UiAction::Click(ids::BTN_COMBO_B.id()));
+        assert_eq!(Comparison::for_model(&shell.model), Some(start));
+        let (local, slot) = shell.model.forge_preview();
+        assert_ne!(
+            primary_delivery_kind(&shell.model.catalog().tables, local, slot),
+            Some(DeliveryKind::Drill)
+        );
     }
 
     #[test]

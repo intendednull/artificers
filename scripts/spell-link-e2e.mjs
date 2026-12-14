@@ -1,0 +1,138 @@
+// Single-spell links in the real client, using only the walker's
+// temporary browser profile, mock clipboard and local static server.
+export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayout, sleep, pageUrl, checkpoint, safeArea}) {
+  const page = new URL(pageUrl);
+  if (page.hostname !== '127.0.0.1') throw Error('Spell checks require the local walker');
+  const recipe = '#spell=1.lobbed_bomb.on_impact.earth_pillar-Crystal';
+  const assert = (ok, message) => { if (!ok) throw Error(message); };
+  const state = async () => {
+    await synced();
+    const snapshot = await ui('snapshot');
+    checkLayout(snapshot);
+    return snapshot;
+  };
+  const tap = async id => {
+    await runStep({do:'click', id});
+    return (await state()).nodes;
+  };
+  const waitFor = async (what, condition) => {
+    for (let i=0; i<100; i++) {
+      if (await condition()) return;
+      await sleep(80);
+    }
+    throw Error('Did not see ' + what);
+  };
+  const afterNavigation = async () => {
+    const start = Date.now();
+    while (!await evaluate('!!window.__runebreak_ui && !window.__previousSpellPage').catch(() => false)) {
+      if (Date.now() - start > 60000) throw Error('Could not load a new document');
+      await sleep(150);
+    }
+    await ui('cmd',{manual_clock:true});
+    if (safeArea) await ui('cmd',{safe_area:safeArea});
+    return state();
+  };
+  const fresh = async fragment => {
+    const url = new URL(page);
+    url.searchParams.set('sample','1');
+    url.hash = fragment;
+    await evaluate('window.__previousSpellPage = true');
+    await send('Page.navigate',{url:url.href});
+    return afterNavigation();
+  };
+  const pasted = async fragment => {
+    await evaluate('location.hash = ' + JSON.stringify(fragment));
+    await waitFor('fragment consumption',()=>evaluate('location.hash === ""'));
+    return state();
+  };
+  const book = async () => {
+    const snapshot = await state();
+    return JSON.stringify(Object.entries(snapshot.nodes).filter(([key])=>key.startsWith('slot.craft.rune.'))
+      .map(([key,n])=>[key,n.label,n.value]));
+  };
+  const copy = async () => {
+    // Never request clipboard access, including in a failure path.
+    await evaluate('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async s=>{window.__copiedSpell=s;}}});window.__copiedSpell=null');
+    await tap('btn.craft.export');
+    await checkpoint?.('export');
+    await tap('btn.share.spell');
+    const value = await evaluate('window.__copiedSpell');
+    await tap('btn.share.close');
+    return value;
+  };
+  // Baseline the shortcut that would be replaced. Probe a fragment
+  // arriving over an open draft before testing the boot route.
+  await tap('btn.title.spellcraft');
+  await tap('tab.craft.custom.1');
+  await tap('tab.craft.spell.6');
+  const before = await book();
+  let snap = await pasted(recipe);
+  assert(!snap.nodes['btn.combo.use'] && await book() === before,'A link interrupted editing');
+  await tap('btn.craft.save_back');
+  snap = await fresh(recipe);
+  assert(snap.nodes['btn.combo.a']?.selected && snap.nodes['btn.combo.mine']?.label === 'Next book','Boot comparison');
+  assert(await evaluate('!location.hash && new URL(location.href).searchParams.has("sample")'),'Query not preserved');
+  await checkpoint?.('preview');
+  await evaluate('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async s=>{window.__copiedSpell=s;}}})');
+  await tap('btn.share.spell');
+  assert(await evaluate('window.__copiedSpell') === page.origin+'/'+recipe,'Link A copied the wrong row');
+  await tap('btn.combo.b');
+  await tap('btn.share.spell');
+  const localLink=await evaluate('window.__copiedSpell');
+  assert(localLink.startsWith(page.origin+'/#spell=1.') && localLink!==page.origin+'/'+recipe,'Link B did not switch to the local spell');
+  await tap('btn.combo.back');
+  assert((await state()).active_screen === 'screen.title','Back did not return to Title');
+  await tap('btn.title.spellcraft');
+  await tap('tab.craft.custom.1');
+  await tap('tab.craft.spell.6');
+  assert(await book() === before,'Back replaced a recipe');
+  await tap('btn.craft.save_back');
+  for (const bad of ['#spell=1.lobbed_bomb.unknown','#spell=1.earth_pillar-Air','#spell=1.'+'x'.repeat(500)]) {
+    snap=await pasted(bad);
+    assert(snap.active_screen==='screen.title' && !snap.open_modals.length,'Invalid spell activated');
+  }
+  const again = await pasted(recipe);
+  const title = 'readout.combo.rule';
+  assert(again.nodes[title]?.label === 'Book 2 · Spell 7', 'Lost the previous local selection');
+  assert(!again.nodes['toast.profile.notice']?.label.includes('Cannot open'), 'Old link error still shown');
+  for (const n of [3,1,2]) {
+    const next = await tap('btn.combo.mine');
+    assert(next[title]?.label === 'Book ' + n + ' · Spell 7', 'Book change moved the shortcut');
+  }
+  assert((await tap('btn.combo.next'))[title]?.label === 'Book 2 · Spell 1','Slot 7 did not wrap to 1');
+  const dest=await tap('btn.combo.prev');
+  assert(dest['readout.combo.rule']?.label==='Book 2 · Spell 7','Wrong destination');
+  await tap('btn.combo.b');
+  await checkpoint?.('destination');
+  await tap('btn.combo.use');
+  const changed = await book();
+  assert(changed!==before && changed.includes('earth_pillar'),'Link did not enter the draft');
+  assert(await copy()===page.origin+'/'+recipe,'Link is not the canonical single recipe on this origin');
+  await tap('btn.craft.clear_spell');
+  assert(await book()===before,'Undo did not restore the original shortcut');
+  await runStep({do:'key',key:'Escape'});
+  const confirm=await state();
+  if (confirm.nodes['btn.discard.confirm']) await tap('btn.discard.confirm');
+  assert((await state()).active_screen==='screen.title','Could not discard the trial');
+  // Verify a pasted URL and explicit save independently of the boot path.
+  await tap('btn.title.spellcraft');
+  await tap('tab.craft.custom.1');
+  await tap('tab.craft.spell.6');
+  await tap('btn.craft.import');
+  await runStep({do:'type',id:'input.import.code',text:page.origin+'/'+recipe});
+  await tap('btn.import.confirm');
+  await tap('btn.combo.use');
+  assert(await book()===changed,'Paste changed the shared recipe');
+  await checkpoint?.('draft');
+  await tap('btn.craft.save_back');
+  await sleep(500);
+  await evaluate('window.__previousSpellPage = true');
+  await send('Page.reload',{ignoreCache:true});
+  await afterNavigation();
+  assert((await state()).active_screen==='screen.title','Reload reopened a consumed link');
+  await tap('btn.title.spellcraft');
+  await tap('tab.craft.custom.1');
+  await tap('tab.craft.spell.6');
+  assert(await copy()===page.origin+'/'+recipe,'Saved order or material changed on reload');
+  await tap('btn.craft.save_back');
+}

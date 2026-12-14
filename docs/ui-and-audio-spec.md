@@ -267,6 +267,8 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `badge.lobby.guidance` | Info Banner | Non-blocking guidance for player count vs map suggestion (`S 2–4 / M 4–8 / L 7–14`), Turn-Based `≥ 7` seats, P2P `> 6` seats, `CompactTouch ≥ 10` seats, or P2P Simultaneous host-trust caveat (`seats-and-keys-spec.md` §1.4) | Never blocks `Start Match` |
 | `list.lobby.players` | Scrollable List | Uncapped seats (up to 32-seat relay ceiling; local player pinned): Artificer miniature, Name, Team Color (`btn.lobby.team.<idx>`), Spellbook (`select.lobby.spellbook.<idx>`), Ready (`badge.lobby.ready.<idx>`), Kick (`btn.lobby.kick.<idx>`), LLM claim token (`readout.lobby.llm_token.<idx>`, `btn.lobby.copy_llm_token.<idx>`) | Disconnected peer shows `badge.lobby.peer_dropped` / Away during `120 s` grace |
 | `btn.lobby.add_bot` | Button (Host) | Adds `Easy Bot` / `Tactical Bot` / `LLM Harness Slot` (LLM slots refused in Live Trial) | Disabled at relay ceiling |
+| `readout.lobby.opening` | Readout | The local starter’s attack, construction and breach with spell numbers and sample aim settings, or all seven custom shortcuts | Folds away when more seats need the room |
+| `panel.lobby.arena` | Panel | Initial map with outlined spawn locations from the selected level | Collapses for Match Rules. Unavailable remote terrain is never guessed. |
 | `select.lobby.map` | Select (Host) | Starter arenas or saved `World Canvas` maps (displays size `S/M/L` & suggested players) | Broadcasts custom map blob (`badge.lobby.map_syncing`) |
 | `select.lobby.play_style` | Select (Host) | `Turn-Based` / `Live Trial` / `Simultaneous` (`live-and-wego-spec.md` §0) | — |
 | `btn.lobby.toggle_rules` | Toggle | Expands/collapses `Match Rules ▸` drawer (collapsed by default with live 1-line summary e.g. `4 Lives · 20s · 3s · Lava Rd 10`) | — |
@@ -276,7 +278,7 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `select.lobby.llm_think` | Select | Shown when an LLM Harness Slot is present: `45s` / `120s (Default)` / `300s` / `600s` | — |
 | `select.lobby.sudden_death` | Select (Host) | `Rising Lava Tide` / `Alchemical Storm` / `Ceiling Collapse` / `Runic Meltdown` / `Off` | — |
 | `select.lobby.sd_round` | Select (Host) | `Round 6` / `Round 8` / `Round 10` / `Round 12` (defaults scale with `lives`) | Disabled when `Off` |
-| `btn.lobby.open_craft` | Button | Opens `screen.spellcraft` (return-to-lobby breadcrumb) | Unreadies player while editing |
+| `btn.lobby.open_craft` | Button | Opens the equipped book in `screen.spellcraft`. Back leaves the previous seat choice intact. | Unreadies player while editing |
 | `btn.lobby.open_wardrobe` | Button | Opens `screen.pixel_wardrobe` (return-to-lobby breadcrumb) | Unreadies player while editing |
 | `btn.lobby.toggle_ready` | Toggle | Marks local seat Ready / Not Ready | Disabled on invalid book (`err.lobby.invalid_spellbook`) |
 | `btn.lobby.start_match` | Button (Host) | Launches `screen.match_hud` | Disabled with `err.lobby.cannot_start` if `< 2` Artificers, unready seats, or map syncing |
@@ -298,6 +300,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.paint_item` | Toggle | — | Switches right pane to the `16×16` Crafted Item Painter (`items-spec.md` §5; reuses Wardrobe tools & `Codec-1` `0..=31` palette) | — |
 | `slot.craft.rune.<0..4>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
+| `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two orders | Both use the same ingredients and launch settings |
 | `btn.combo.mine` | Button | — | My spell / Examples | Keep A fixed and cycle alternative orders in B. Needs a shot and at least two different runes. |
@@ -314,7 +317,8 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.import` | Button | — | Opens `modal.import_code` to paste a Spellbook share code | Malformed → `err.import.invalid_spellbook`; legacy `bsb1.` → `err.import.old_spellbook` |
 | Painted items | Spell tabs and dock | — | Custom 16×16 icons appear beside the spell number or lead glyph | Local to the selected book. Only explicit painted-book codes include the artwork |
 | `btn.craft.duel` | Save + Duel | — | Saves the draft and equips the chosen book in a local lobby against a bot | Only from the title screen. The player still chooses the arena and marks Ready |
-| `btn.craft.save_back` | Button | `Esc` | Saves valid Spellbook (firing `anvil_strike`) and returns to Lobby or Title | Invalid unsaved state → `modal.confirm_discard` |
+| `btn.craft.cancel` | Button | `Esc` | Back returns to the previous screen without equipping a book | Unsaved changes prompt for confirmation |
+| `btn.craft.save_back` | Button | — | Saves valid Spellbook (firing `anvil_strike`) and returns to Lobby or Title | Invalid unsaved state → `modal.confirm_discard` |
 
 ---
 

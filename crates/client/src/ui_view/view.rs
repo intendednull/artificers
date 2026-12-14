@@ -6,7 +6,9 @@
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
 mod combos;
+mod lobby;
 mod pocket;
+pub(super) use lobby::LobbyGuide;
 
 use std::collections::BTreeMap;
 
@@ -98,6 +100,7 @@ impl BaseBorder {
 pub struct BuildCtx<'a> {
     pub theme: &'a Theme,
     pub combo: Option<&'a ui::model::Combo>,
+    pub(super) opening: Option<LobbyGuide>,
     pub layout: LayoutMode,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
@@ -304,7 +307,11 @@ pub fn structure_key(
         ) || matches!(id.as_str(), "hud.banner.turn" | "hud.toast.callout")
             || (!catching_up && id.as_str() == "hud.phase")
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
-            || id.as_str() == "readout.combo.rule"
+            || matches!(
+                id.as_str(),
+                "readout.combo.rule" | "panel.lobby.arena" | "readout.lobby.opening"
+            )
+            || id.as_str().starts_with("select.lobby.spellbook.")
             || id.as_str().starts_with("btn.lobby.team.")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
@@ -1102,7 +1109,13 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                         spawn_rows(rg, ctx, &rows, lay);
                         rows_done = true;
                     }
-                    widget_styled(rg, ctx, id, n, lay, dock_dim);
+                    if id.as_str() == "readout.lobby.opening" {
+                        lobby::opening(rg, ctx, id, lay);
+                    } else if id.as_str() == "panel.lobby.arena" {
+                        lobby::map(rg, ctx, id, lay);
+                    } else {
+                        widget_styled(rg, ctx, id, n, lay, dock_dim);
+                    }
                 }
                 if !rows_done {
                     spawn_rows(rg, ctx, &rows, lay);
@@ -1763,7 +1776,7 @@ fn spawn_lobby_players_compact(
                     },
                 ));
             });
-        } else {
+        } else if id.as_str() != "readout.lobby.opening" {
             widget(rg, ctx, id, n, live);
         }
     }
@@ -1923,6 +1936,12 @@ fn spawn_lobby_players_compact(
         for (seat_idx, row_items) in &groups {
             spawn_seat(rg, *seat_idx, row_items);
         }
+    }
+    if let Some((id, _)) = singles
+        .iter()
+        .find(|(id, _)| id.as_str() == "readout.lobby.opening")
+    {
+        lobby::opening(rg, ctx, id, live);
     }
 }
 
@@ -2119,6 +2138,9 @@ fn spawn_lobby_settings_compact(
             widget(rg, ctx, id, n, live);
         }
     }
+    if let Some((id, _)) = find("panel.lobby.arena") {
+        lobby::map(rg, ctx, id, live);
+    }
     let pairs = [
         ("select.lobby.turn_timer", "select.lobby.retreat_timer"),
         ("select.lobby.sudden_death", "select.lobby.sd_round"),
@@ -2216,6 +2238,7 @@ fn spawn_forge_top_compact(
                 }
                 .to_owned(),
             ),
+            "btn.craft.cancel" => Some("Back".to_owned()),
             "btn.craft.testbox_reset" => Some("Reset".to_owned()),
             "btn.craft.combos" => Some("Combos".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
@@ -2246,7 +2269,14 @@ fn spawn_forge_top_compact(
                     column_gap: Val::Px(3.0),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
-                    padding: UiRect::axes(Val::Px(7.0), Val::Px(4.0)),
+                    padding: UiRect::axes(
+                        Val::Px(if ctx.usable_viewport().x < 780. {
+                            4.
+                        } else {
+                            7.
+                        }),
+                        Val::Px(4.0),
+                    ),
                     border: UiRect::all(Val::Px(if is_save { 2.0 } else { 1.0 })),
                     flex_shrink: 0.0,
                     ..default()
