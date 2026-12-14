@@ -67,3 +67,29 @@ All heavy builds, CI gates, browser walks, and visual captures ran on a dedicate
     - `Short Fuse`, `Heavy Mortar` (`+50% crater`, `+75% knockback`), and `Vortex Core` (`88 px`) render crisp 2-tier tooltips with zero fallback copy.
     - World Canvas `Acid Vat` tooltip over red `Validator` badge and Spellcraft tooltips over rune cards are 100% opaque with zero bleed-through.
     - Mobile (`844×390`, touch) long-press on enabled `Bouncy` opens the bottom inspect strip cleanly without adding `Bouncy` to slot 3 (`(empty)` before and after release), while a subsequent short tap adds `bouncy` as expected. Zero console errors.
+
+---
+
+## Post-Merge Verification on `main` (`0d1d065`)
+
+Merged `main` (`0d1d065`) into `fix-tooltip-lp` (`cf290aa`), resolving the `crates/ui/src/keywords.rs` conflict per hunk:
+- Kept `TF-2-ui` / `TF-Sim-v15` rune tooltips (`alchemical_deluge` `640-cell flood`, `transmute_orb` `28 px`, `phase_step` Paint reach, `abyssal_drill` Metal stop, `on_bounce` burrow emerge, and Terrain-Flux runes `38..=53`) alongside the `"float"` alias and refreshed stat numbers for `heavy_mortar`, `knockback_surge`, `cataclysm_charge`, and `abyssal_homing`.
+- Kept both `every_builtin_module_has_bespoke_tooltip_summary` (updated to `>= 54` modules and `640-cell flood`) and `all_juice2_and_terrain_flux_runes_have_rich_summaries`.
+
+All post-merge CI and browser walk gates ran on a dedicated Fly Sprite (`tooltip-lp-gate`, torn down and verified absent):
+
+- **Toolchain:** `rustc 1.97.1 (8bab26f4f 2026-07-14)`
+- **Full CI (`scripts/ci.sh`, `CI_JOBS=4`, `RUNEBREAK_NO_AUDIO=1`):** `=== ci: all green`
+  - `cargo fmt --all --check`, `scripts/check-deps.sh` (`10 crates`), `scripts/license-audit.sh` (`643/643` crates, `0` drift, hygiene ok), `scripts/check-wasm-bindgen.sh`
+  - `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy -p harness -p net --all-features --all-targets -- -D warnings`, `cargo clippy -p net --target wasm32-unknown-unknown --all-targets -- -D warnings`
+  - Headless `nextest`: `605/605` passed (`6` skipped) + doctests (`2` passed) + `net --features wss` (`40/40` passed, `1` skipped) + `harness::join_e2e` (`3/3` passed)
+  - Native `client` `nextest`: `109/109` passed (`0` skipped, including `ui_view::tooltip::tests::mobile_long_press_suppresses_release_click_while_short_tap_still_clicks`)
+  - `trunk build`, `scripts/p2p-proof.sh` (`p2p-proof: all green`), and INV-2 native vs `wasm32-wasip1` determinism (`seed 1/7/42` + 3 golden replays) all passed.
+- **Desktop Browser Walk (`node scripts/ui-walk.mjs`, `1280×720`):**
+  - All 9 suites (`A`, `B`, `C`, `D`, `E`, `F`, `K`, `D real`, `F real`) + `Music-1` + `Keys-1` + `P0B Trial Lab` passed.
+  - UI-2 coverage: `448/448` visible (100%), `339/339` activated (100%), `29` exempt.
+  - UI-8 layout findings at `1280×720`: `0`; UI-10 console errors: `0`.
+- **Mobile Browser Walk (`node scripts/ui-walk.mjs --mobile --size 844x390`, `844×390`):**
+  - `Suite G` (462 steps) + `Music-1` + `Mobile DOM & Multi-Touch Real Checks` passed.
+  - UI-2 coverage: `272/272` visible (100%), `174/174` activated (100%), `19` exempt.
+  - UI-8 layout findings at `844×390`: `0`; UI-10 console errors: `0`.
