@@ -1,18 +1,13 @@
-//! The spell compiler and runtime (tech §3.4, CD §3.3): spells compile to a cast tree
-//! (`Cast := Modifier* Delivery (Trigger Cast)?`, at most 3 casts deep), casts instantiate
-//! bodies, bodies fly, and triggers instantiate the next cast where they fire.
-//!
-//! **Compile.** [`compile`] turns a spell into up to three [`Node`]s, one per cast. A node holds
-//! the delivery's stats with the stat modifiers before it applied, its behaviour modifiers, and
-//! the trigger after it (which fires node `stage + 1`). It is recompiled from the spellbook when
-//! a trigger fires, so a body carries only its own node and `(book, wand, stage)`.
+//! The spell compiler and runtime. Deliveries in a group launch together in rail order.
+//! The last delivery can carry a trigger that fires the next group. Stage indexes groups,
+//! so bodies still carry one node and (book, slot, stage), at most two links deep.
 //!
 //! **Bodies.** [`Sim::advance`] moves one flying body one tick against a read-only world and
 //! returns what happened plus the grid writes it wants (trail cells, dug cells, ignitions). The
 //! tick pipeline applies those writes; [`Sim::preview_shot`] discards them. Both run the same
 //! function, so the aim preview cannot drift from the real flight (Fable's ruling).
 //!
-//! **Bounded work.** At most 3 casts per spell, 5 copies per cast (up to 125 bodies), 256 bodies
+//! **Bounded work.** Five rune slots, at most five rays per fan, 256 bodies
 //! total, 12 px of sweep per body per tick, fixed caps on every cell write (trail, brush, flask,
 //! drill, cryo), at most two `Conduct` effects per arc.
 
@@ -185,7 +180,7 @@ pub(super) struct Node {
 /// `ultimate` selects the per-cast direct-damage cap ([`ULTIMATE_DIRECT_CAP`] vs [`DIRECT_CAP`]),
 /// applied to every stage of the spell (root and triggered payloads alike).
 pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<Vec<Node>> {
-    let mut nodes: Vec<Node> = Vec::with_capacity(3);
+    let mut nodes: Vec<Node> = Vec::with_capacity(crate::SPELL_MAX_MODULES);
     let (mut dmg, mut imp, mut grav, mut crater, mut cells) =
         (100u32, 100u32, 100u32, 100u32, 100u32);
     let (mut bounces, mut copies, mut spread) = (0u8, 1u8, 0u16);
@@ -199,11 +194,17 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
     } else {
         DIRECT_CAP
     };
-    let mut open = true; // before this cast's delivery
-    for mref in wand {
+    if wand.len() > crate::SPELL_MAX_MODULES {
+        return None;
+    }
+    let targets = crate::rune_targets(t, wand);
+    for (i, mref) in wand.iter().enumerate() {
         let m = t.modules.get(usize::from(mref.module))?;
-        match (m.kind, open) {
-            (ModuleKind::Modifier, true) => {
+        if targets[i].is_none() {
+            continue;
+        }
+        match m.kind {
+            ModuleKind::Modifier => {
                 for md in &m.mods {
                     match *md {
                         StatMod::Copies(n) => copies = n.clamp(1, MAX_COPIES),
@@ -249,7 +250,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     }
                 }
             }
-            (ModuleKind::Delivery(kind), true) => {
+            ModuleKind::Delivery(kind) => {
                 // Apply innate behaviours carried by the delivery itself (e.g. `singularity_collapse`
                 // innate `Vortex`, terrain-flux-spec §4.5).
                 for b in &m.behaviours {
@@ -334,10 +335,6 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     burrow_power,
                     trigger: None,
                 });
-                open = false;
-            }
-            (ModuleKind::Trigger(k), false) => {
-                nodes.last_mut()?.trigger = Some(k);
                 (dmg, imp, grav, crater, cells) = (100, 100, 100, 100, 100);
                 (bounces, copies, spread) = (0, 1, 0);
                 (trail, trail_radius, cryo, dig, homing) = (None, 0, false, false, 0);
@@ -349,15 +346,60 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     vortex_strength,
                 ) = (0, false, false, 0, 0);
                 (burrow_distance, burrow_width, burrow_power) = (0, 0, 0);
-                open = true;
             }
-            _ => return None,
+            ModuleKind::Trigger(k) => nodes.last_mut()?.trigger = Some(k),
         }
     }
-    if open || nodes.len() > 3 {
-        return None;
+    (!nodes.is_empty()).then_some(nodes)
+}
+
+/// Expand only one stage. Without a fork the first shot follows the aim and later
+/// shots alternate above and below it. A fork deals its rays across the following
+/// deliveries in order, wrapping within its group. Another fork starts a new fan.
+/// Single-delivery fans keep the original copy logic (including paint and echoes).
+fn volley(nodes: &[Node], stage: u8, ultimate: bool) -> Vec<(Node, i32)> {
+    let mut shots = Vec::with_capacity(nodes.len());
+    let Some(mut group) = nodes
+        .split_inclusive(|n| n.trigger.is_some())
+        .nth(usize::from(stage))
+    else {
+        return shots;
+    };
+    let mut lane = 0i32;
+    while let Some(first) = group.first() {
+        let count = usize::from(first.copies);
+        let width = 1 + group[1..]
+            .iter()
+            .take(count.saturating_sub(1))
+            .take_while(|n| n.copies == 1)
+            .count();
+        // Roughly three degrees between ordinary shots, in Q16 turns.
+        let center = if lane % 2 == 0 {
+            -(lane / 2)
+        } else {
+            (lane + 1) / 2
+        } * 546;
+        if width == 1 {
+            shots.push((*first, center));
+        } else {
+            for ray in 0..first.copies {
+                let mut shot = group[usize::from(ray) % width];
+                // Other deliveries were compiled on their own. Apply the same
+                // per-ray direct cap as a single-delivery fan to every participant.
+                let cap = if ultimate {
+                    ULTIMATE_DIRECT_CAP
+                } else {
+                    DIRECT_CAP
+                };
+                shot.damage = shot.damage.min(cap / u16::from(first.copies));
+                shot.copies = 1;
+                shots.push((shot, center + copy_angle_offset(first, ray)));
+            }
+        }
+        group = &group[width..];
+        lane += 1;
     }
-    Some(nodes)
+    shots
 }
 
 /// The largest blast radius a spell can detonate with (after `CraterPct` modifiers and the sim's
@@ -598,18 +640,62 @@ impl Sim {
         }
     }
 
-    /// The compiled cast `stage` of a spell slot `0..=6`, or `None` past its last trigger.
-    pub(super) fn node_of(&self, book: u8, slot: u8, stage: u8) -> Option<Node> {
-        let b = self.book(book)?;
-        let (spell, ultimate) = b.slot(slot)?;
-        compile(&self.tables, &spell.0, ultimate)?
-            .get(usize::from(stage))
-            .copied()
+    /// A stage is a bounded volley. Child stages are recompiled from the same book.
+    pub(super) fn cast_group(&self, book: u8, slot: u8, stage: u8) -> Option<Vec<(Node, i32)>> {
+        let (spell, ultimate) = self.book(book)?.slot(slot)?;
+        let shots = volley(&compile(&self.tables, &spell.0, ultimate)?, stage, ultimate);
+        (!shots.is_empty()).then_some(shots)
     }
 
-    /// The root cast of artificer `w`'s spell slot `0..=6` (its seat's book, or the default for a dummy).
-    pub(super) fn root_node(&self, w: &Artificer, slot: u8) -> Option<Node> {
-        self.node_of(if w.seat == NO_SEAT { NO_SEAT } else { w.seat }, slot, 0)
+    #[cfg(test)]
+    pub(super) fn node_of(&self, book: u8, slot: u8, stage: u8) -> Option<Node> {
+        Some(self.cast_group(book, slot, stage)?.first()?.0)
+    }
+
+    pub(super) fn root_group(&self, w: &Artificer, slot: u8) -> Option<Vec<(Node, i32)>> {
+        self.cast_group(w.seat, slot, 0)
+    }
+
+    pub(super) fn launch_group(
+        &mut self,
+        o: Origin,
+        stage: u8,
+        shots: &[(Node, i32)],
+        dir: (i32, i32),
+        power: u8,
+        out: &mut Vec<SimEvent>,
+    ) {
+        for (node, offset) in shots {
+            self.launch(o, stage, node, rotate(dir, *offset), power, out);
+        }
+    }
+
+    /// The first paint node follows the freehand gesture. Companion shots use the
+    /// caster's aim, just as for a normal cast.
+    pub(super) fn launch_stroke_group(
+        &mut self,
+        o: Origin,
+        shots: &[(Node, i32)],
+        stroke: &Stroke,
+        aim: Angle,
+        out: &mut Vec<SimEvent>,
+    ) {
+        if let Some(((node, off), rest)) = shots.split_first() {
+            if *off == 0 {
+                self.launch_paint(o, 0, node, stroke, out);
+            } else {
+                let turned = rotate_stroke(
+                    self.state.w,
+                    self.state.h,
+                    Px { x: o.x, y: o.y },
+                    node.range.saturating_add(node.phase_step),
+                    stroke,
+                    *off,
+                );
+                self.launch_paint(o, 0, node, &turned, out);
+            }
+            self.launch_group(o, 0, rest, aim_dir(aim), 100, out);
+        }
     }
 
     fn info_tags(&self, m: MatId) -> MatTags {
@@ -902,7 +988,7 @@ impl Sim {
             return;
         }
         let stage = b.stage + 1;
-        let Some(child) = self.node_of(b.book, b.slot, stage) else {
+        let Some(child) = self.cast_group(b.book, b.slot, stage) else {
             return;
         };
         let o = Origin {
@@ -912,7 +998,7 @@ impl Sim {
             x,
             y,
         };
-        self.launch(o, stage, &child, normalise(dir), TRIGGER_POWER, out);
+        self.launch_group(o, stage, &child, normalise(dir), TRIGGER_POWER, out);
     }
 
     // -------------------------------------------------------------------- flight (pure)
@@ -3082,35 +3168,44 @@ impl Sim {
             .book(book)
             .and_then(|b| crate::validate_spellbook(&self.tables, b).ok())
             .ok_or(RejectReason::BadSpell)?;
-        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
+        let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         let c = w.centre();
-        let aim_d = aim_dir(aim);
-        let (ox, oy) = if node.phase_step > 0 && node.kind != DeliveryKind::Paint {
-            self.phase_step_origin((c.x, c.y), aim_d, node.phase_step)
-        } else {
-            (c.x, c.y)
-        };
-        let o = Origin {
-            owner: w.id,
-            book,
-            slot,
-            x: ox,
-            y: oy,
-        };
-        let lead = lead_copy(&node);
-        let lead_dir = copy_dir(aim_d, &node, lead);
-        let (instant, impact) =
-            self.trace_preview_copy(&o, &node, lead_dir, power, max_ticks, &mut out.path);
-        out.instant = instant;
-        out.impact = impact;
-        // Even-copy fans (e.g. `twin_fork`, 2 copies): expose the companion prong in `extra_paths`
-        // so the aim arc draws both prongs (`artificer-spec.md` §14.2).
-        if node.copies >= 2 && node.copies.is_multiple_of(2) {
-            let companion = lead - 1;
-            let comp_dir = copy_dir(aim_d, &node, companion);
-            let mut comp_path = Vec::new();
-            self.trace_preview_copy(&o, &node, comp_dir, power, max_ticks, &mut comp_path);
-            out.extra_paths.push(comp_path);
+        for (index, (node, offset)) in shots.iter().enumerate() {
+            let aim_d = rotate(aim_dir(aim), *offset);
+            let (x, y) = if node.phase_step > 0 && node.kind != DeliveryKind::Paint {
+                self.phase_step_origin((c.x, c.y), aim_d, node.phase_step)
+            } else {
+                (c.x, c.y)
+            };
+            let o = Origin {
+                owner: w.id,
+                book,
+                slot,
+                x,
+                y,
+            };
+            let lead = lead_copy(node);
+            let dir = copy_dir(aim_d, node, lead);
+            if index == 0 {
+                (out.instant, out.impact) =
+                    self.trace_preview_copy(&o, node, dir, power, max_ticks, &mut out.path);
+            } else {
+                let mut path = Vec::new();
+                self.trace_preview_copy(&o, node, dir, power, max_ticks, &mut path);
+                out.extra_paths.push(path);
+            }
+            if node.copies >= 2 && node.copies.is_multiple_of(2) {
+                let mut path = Vec::new();
+                self.trace_preview_copy(
+                    &o,
+                    node,
+                    copy_dir(aim_d, node, lead - 1),
+                    power,
+                    max_ticks,
+                    &mut path,
+                );
+                out.extra_paths.push(path);
+            }
         }
         Ok(())
     }
@@ -3355,24 +3450,63 @@ mod tests {
     #[test]
     fn grammar_compiles_to_a_cast_tree() {
         let t = tables();
-        let n = compile(
-            &t,
-            &wand(&[MOD, BOLT, IMPACT, CRYO, BOLT, FUSE, BOLT]),
-            false,
-        )
-        .unwrap();
-        assert_eq!(n.len(), 3);
+        let n = compile(&t, &wand(&[MOD, BOLT, IMPACT, CRYO, BOLT]), false).unwrap();
+        assert_eq!(n.len(), 2);
         // Modifiers apply only to the cast they precede.
         assert_eq!((n[0].damage, n[0].bounces, n[0].cryo), (15, 2, false));
         assert_eq!((n[1].damage, n[1].bounces, n[1].cryo), (30, 0, true));
         assert_eq!(n[0].trigger, Some(TriggerKind::OnImpact));
-        assert_eq!(n[1].trigger, Some(TriggerKind::Timer { ticks: 90 }));
-        assert_eq!(n[2].trigger, None);
-        // Out of grammar.
-        assert!(compile(&t, &wand(&[BOLT, MOD]), false).is_none());
-        assert!(compile(&t, &wand(&[BOLT, IMPACT]), false).is_none());
-        assert!(compile(&t, &wand(&[IMPACT, BOLT]), false).is_none());
+        assert_eq!(n[1].trigger, None);
+        let chain = compile(&t, &wand(&[BOLT, IMPACT, BOLT, FUSE, BOLT]), false).unwrap();
+        assert_eq!(chain[1].trigger, Some(TriggerKind::Timer { ticks: 90 }));
+        assert_eq!(volley(&chain, 2, false).len(), 1);
+        for rail in [[BOLT, MOD], [BOLT, IMPACT], [IMPACT, BOLT]] {
+            let plain = compile(&t, &wand(&rail), false).unwrap();
+            assert_eq!(plain[0].damage, 30);
+            assert_eq!(plain[0].trigger, None);
+        }
         assert!(compile(&t, &wand(&[MOD]), false).is_none());
+    }
+
+    #[test]
+    fn every_short_rail_has_consistent_targets_and_bounded_groups() {
+        let t = tables();
+        let alphabet = [MOD, TRIPLE, IMPACT, FUSE, BOLT];
+        for len in 1..=crate::SPELL_MAX_MODULES {
+            for mut code in 0..alphabet.len().pow(len as u32) {
+                let ids: Vec<_> = (0..len)
+                    .map(|_| {
+                        let m = alphabet[code % alphabet.len()];
+                        code /= alphabet.len();
+                        m
+                    })
+                    .collect();
+                let rail = wand(&ids);
+                let targets = crate::rune_targets(&t, &rail);
+                let nodes = compile(&t, &rail, false);
+                assert_eq!(nodes.is_some(), ids.contains(&BOLT));
+                let Some(nodes) = nodes else { continue };
+                let links = ids
+                    .iter()
+                    .zip(targets)
+                    .filter(|(id, target)| matches!(**id, IMPACT | FUSE) && target.is_some())
+                    .count();
+                assert_eq!(links, nodes.iter().filter(|n| n.trigger.is_some()).count());
+                assert!(links <= usize::from(crate::MAX_TRIGGERS));
+                for stage in 0..=links as u8 {
+                    let group = volley(&nodes, stage, false);
+                    assert!(!group.is_empty());
+                    assert!(
+                        group
+                            .iter()
+                            .map(|(n, _)| usize::from(n.copies))
+                            .sum::<usize>()
+                            <= 11
+                    );
+                }
+                assert!(volley(&nodes, links as u8 + 1, false).is_empty());
+            }
+        }
     }
 
     #[test]
@@ -3395,6 +3529,10 @@ mod tests {
             vec![StatMod::Copies(9)],
             vec![],
         ));
+        let mixed = compile(&t, &wand(&[TRIPLE, BOLT, BOLT]), false).unwrap();
+        let rays = volley(&mixed, 0, false);
+        assert_eq!(rays.len(), 3);
+        assert_eq!(rays.iter().map(|(n, _)| n.damage).sum::<u16>(), DIRECT_CAP);
         let one = compile(&t, &wand(&[BOLT]), false).unwrap();
         assert_eq!(one[0].damage, DIRECT_CAP);
         let one_ult = compile(&t, &wand(&[BOLT]), true).unwrap();

@@ -3853,15 +3853,18 @@ mod tests {
         click(&mut c, "btn.lobby.start_match");
         c.tick(16);
         assert_eq!(screen(&c), "screen.match_hud");
-        // Each human turn: "Your Turn" for whichever seat is active; end it with Enter.
+        // Each human turn names the seat whose colour frames the HUD. End it with Enter.
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..4000 {
             c.tick(16);
             let s = state();
             if s["phase"] == "Action" {
                 assert_eq!(s["driver"], "human", "{s}");
-                assert_eq!(val(&c, "hud.banner.turn").as_deref(), Some("Your Turn"));
-                seen.insert(s["active_seat"].as_u64().unwrap());
+                let active = s["active_seat"].as_u64().unwrap();
+                let name = &l.seats[active as usize].name;
+                assert_eq!(val(&c, "hud.banner.turn"), Some(format!("{name}'s Turn")));
+                assert_eq!(c.shell.model.hud_seat(), Some(SeatId(active as u8)));
+                seen.insert(active);
                 set_human(|h| h.end_turn = true);
             }
             if seen.len() == 2 {

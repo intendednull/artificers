@@ -92,15 +92,85 @@ fn spell_numbers(m: &UiModel, book: &Spellbook, slot: u8) -> (u16, u8) {
     let mods = book.slot(slot).map_or(&[][..], |(x, _)| &x.0[..]);
     let mut pts = 0u16;
     let mut triggers = 0u8;
-    for r in mods {
+    let targets = sim::rune_targets(&m.cat.tables, mods);
+    for (r, target) in mods.iter().zip(targets) {
         if let Some(p) = m.cat.tables.modules.get(usize::from(r.module)) {
             pts = pts.saturating_add(u16::from(p.pts));
-            if matches!(p.kind, ModuleKind::Trigger(_)) {
+            if target.is_some() && matches!(p.kind, ModuleKind::Trigger(_)) {
                 triggers += 1;
             }
         }
     }
     (pts, triggers)
+}
+
+/// Use the same target decisions as the runtime. An unpaired rune offers a next step
+/// while the rest of the spell remains playable.
+fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
+    let mut parts = Vec::new();
+    let mut prefix = String::from("Cast ");
+    for (i, r) in rail.iter().enumerate() {
+        let Some(m) = t.modules.get(usize::from(r.module)) else {
+            continue;
+        };
+        let name = crate::human_id(&m.id);
+        if targets.get(i).is_none_or(Option::is_none) {
+            return match m.kind {
+                ModuleKind::Trigger(_) => format!("{name} is idle. Put it between two shots."),
+                _ => format!("{name} is idle. Move it before a shot."),
+            };
+        }
+        match m.kind {
+            ModuleKind::Trigger(kind) => {
+                use sim::tables::TriggerKind;
+                prefix = match kind {
+                    TriggerKind::Timer { ticks: 30 } => ". After 0.5s, cast ".into(),
+                    TriggerKind::Timer { ticks: 90 } => ". After 1.5s, cast ".into(),
+                    TriggerKind::Apex => ". At the peak, cast ".into(),
+                    TriggerKind::OnImpact => ". On impact, cast ".into(),
+                    TriggerKind::OnBounce => ". On bounce, cast ".into(),
+                    TriggerKind::Timer { ticks } => format!(". After {ticks} ticks, cast "),
+                };
+            }
+            ModuleKind::Delivery(_) => {
+                let mut shot = prefix;
+                let mut trail = None;
+                for (j, modifier) in rail.iter().enumerate().take(i) {
+                    if targets.get(j) == Some(&Some(i as u8))
+                        && let Some(p) = t.modules.get(usize::from(modifier.module))
+                        && p.kind == ModuleKind::Modifier
+                    {
+                        if p.id == "material_trail" {
+                            trail = modifier.material.and_then(|id| t.mat(id));
+                            continue;
+                        }
+                        if let Some(mat) = modifier.material.and_then(|id| t.mat(id)) {
+                            shot.push_str(&mat.name);
+                            shot.push(' ');
+                        }
+                        shot.push_str(&crate::human_id(&p.id));
+                        shot.push(' ');
+                    }
+                }
+                if let Some(mat) = r.material.and_then(|id| t.mat(id)) {
+                    shot.push_str(&mat.name);
+                    shot.push(' ');
+                }
+                shot.push_str(&name);
+                if let Some(mat) = trail {
+                    shot.push_str(&format!(" with a {} trail", mat.name));
+                }
+                parts.push(shot);
+                prefix = " + ".into();
+            }
+            ModuleKind::Modifier => {}
+        }
+    }
+    if parts.is_empty() {
+        "Choose a shot to start".into()
+    } else {
+        parts.concat()
+    }
 }
 
 /// The `err.craft.*` id and message for one validation error, and the slot it belongs to
@@ -145,7 +215,7 @@ fn err_for(e: &SpellbookError) -> (Option<u8>, ids::FixedId, String) {
             Some(slot),
             ids::ERR_CRAFT_BAD_ORDER,
             format!(
-                "{} slot {}: modifiers go before the delivery; only a trigger may follow it",
+                "{} slot {}: check this rune and its target",
                 spell_error_label(slot),
                 pos + 1
             ),
@@ -635,22 +705,19 @@ impl UiModel {
         let book = self.active_book();
         if let Err(errs) = sim::validate_spellbook(&self.cat.tables, &book) {
             for e in &errs {
-                let (w, id, mut msg) = err_for(e);
-                if let SpellbookError::Grammar { slot, pos } = *e
+                let (w, mut id, mut msg) = err_for(e);
+                if let SpellbookError::MissingDelivery { slot } = *e
                     && let Some((spell, _)) = book.slot(slot)
-                    && let Some(r) = spell.0.get(usize::from(pos))
-                    && let Some(m) = self.cat.tables.modules.get(usize::from(r.module))
+                    && spell.0.iter().any(|r| {
+                        self.cat
+                            .tables
+                            .modules
+                            .get(usize::from(r.module))
+                            .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+                    })
                 {
-                    let name = crate::human_id(&m.id);
-                    msg = match m.kind {
-                        ModuleKind::Delivery(_) if spell.0.len() < SPELL_MAX_MODULES => {
-                            format!("Choose a trigger to connect {name} to the previous shot.")
-                        }
-                        ModuleKind::Delivery(_) => {
-                            format!("Remove a rune to fit a trigger before {name}.")
-                        }
-                        _ => format!("Drag {name} before the shot it should change."),
-                    };
+                    id = ids::ERR_CRAFT_BAD_ORDER;
+                    msg = "Add a shot. A trigger connects two shots.".into();
                 }
                 if (w.is_none() || w == Some(self.forge.spell)) && !v.nodes.contains_key(&id.id()) {
                     v.error(id, &msg);
@@ -777,7 +844,8 @@ impl UiModel {
         let rail = book
             .slot(f.spell.min((SLOTS - 1) as u8))
             .map_or(&[][..], |(s, _)| &s.0[..]);
-        for s in 0..SPELL_MAX_MODULES {
+        let targets = sim::rune_targets(&self.cat.tables, rail);
+        for (s, target) in targets.iter().enumerate() {
             let r = rail.get(s);
             let mod_props = r.and_then(|r| self.cat.tables.modules.get(usize::from(r.module)));
             let label = mod_props.map_or("(empty)".to_owned(), |m| m.id.clone());
@@ -796,7 +864,9 @@ impl UiModel {
                 .on(r.is_some())
                 .sel(f.slot == Some(s as u8))
                 .err(bad_here.then(|| "invalid placement".to_owned()));
-            if let Some(mat) = mat {
+            if r.is_some() && target.is_none() {
+                n = n.val("Idle");
+            } else if let Some(mat) = mat {
                 n = n.val(mat);
             }
             if let Some(m) = mod_props {
@@ -886,7 +956,11 @@ impl UiModel {
         );
         v.put(
             ids::READOUT_CRAFT_SPELL_STATS,
-            UiNode::new(Role::Readout, "Spell Stats").val(format!(
+            UiNode::new(
+                Role::Readout,
+                cast_summary(&self.cat.tables, rail, &targets),
+            )
+            .val(format!(
                 "cooldown {} · trigger depth {triggers}",
                 sim::spell_cooldown(pts, ultimate)
             )),
@@ -972,7 +1046,12 @@ mod tests {
         let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
         let bad = ids::ERR_CRAFT_BAD_ORDER.id();
         m.update(UiAction::Click(card("lobbed_bomb")));
-        assert!(m.view().nodes[&bad].label.contains("trigger"));
+        assert!(!m.view().nodes.contains_key(&bad));
+        assert!(
+            m.view().nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()]
+                .label
+                .contains("Spark Bolt + Lobbed Bomb")
+        );
         m.update(UiAction::Click(card("on_impact")));
         m.update(UiAction::Click(card("bouncy")));
         let view = m.view();
@@ -984,9 +1063,14 @@ mod tests {
             assert_eq!(view.nodes[&slot(i as u16)].label, *name);
         }
         assert!(view.nodes[&slot(2)].selected);
+        assert_eq!(
+            view.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()].label,
+            "Cast Spark Bolt. On impact, cast Bouncy Lobbed Bomb"
+        );
         m.forge_drag(&card("bouncy"), &slot(4));
         assert_eq!(m.view().nodes[&slot(4)].label, "bouncy");
-        assert!(m.view().nodes[&bad].label.contains("Drag"));
+        assert!(!m.view().nodes.contains_key(&bad));
+        assert_eq!(m.view().nodes[&slot(4)].value.as_deref(), Some("Idle"));
     }
 
     #[test]

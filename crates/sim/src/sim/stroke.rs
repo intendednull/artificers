@@ -258,19 +258,28 @@ impl Sim {
             return Err(RejectReason::BadTarget);
         }
         let w = self.state.artificers[wi];
-        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
+        let group = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
+        let (node, offset) = group.first().ok_or(RejectReason::BadSpell)?;
         if node.kind != DeliveryKind::Paint {
             return Err(RejectReason::BadSpell);
         }
         let eff_range = node.range.saturating_add(node.phase_step);
         let eff_ink = node.cells.min(STROKE_MAX_INK);
+        let turned = rotate_stroke(
+            self.state.w,
+            self.state.h,
+            w.centre(),
+            eff_range,
+            stroke,
+            *offset,
+        );
         Ok(plan_stroke(
             self.state.w,
             self.state.h,
             w.centre(),
             eff_range,
             eff_ink,
-            stroke,
+            &turned,
         ))
     }
 }

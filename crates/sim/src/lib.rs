@@ -56,7 +56,7 @@ pub use sim::{
 };
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost,
-    SpellbookError, ULTIMATE_MAX_PTS, spell_cooldown, validate_spellbook,
+    SpellbookError, ULTIMATE_MAX_PTS, rune_targets, spell_cooldown, validate_spellbook,
 };
 pub use start::{BlobHash, MatchStart, SeatStart, first_seat};
 pub use tables::{Burn, FlagRules, Tables};
@@ -70,7 +70,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 17;
+pub const SIM_VERSION: u32 = 18;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

@@ -671,7 +671,7 @@ impl Sim {
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
         let ultimate = usize::from(slot) >= STANDARD_SLOTS;
-        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
+        let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if self.state.bodies.len() >= MAX_BODIES
             || self.seat_live_bodies(seat) >= self.seat_body_cap()
         {
@@ -712,7 +712,7 @@ impl Sim {
             y: c.y,
         };
         let dir = (cos(aim), -sin(aim));
-        self.launch(origin, 0, &node, dir, power, out);
+        self.launch_group(origin, 0, &shots, dir, power, out);
         Ok(())
     }
 
@@ -761,8 +761,11 @@ impl Sim {
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
         let ultimate = usize::from(slot) >= STANDARD_SLOTS;
-        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
-        if node.kind != DeliveryKind::Paint {
+        let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
+        if shots
+            .first()
+            .is_none_or(|(node, _)| node.kind != DeliveryKind::Paint)
+        {
             return Err(RejectReason::BadSpell);
         }
         if self.state.bodies.len() >= MAX_BODIES
@@ -807,7 +810,7 @@ impl Sim {
             x: c.x,
             y: c.y,
         };
-        self.launch_paint(origin, 0, &node, &stroke, out);
+        self.launch_stroke_group(origin, &shots, &stroke, aim, out);
         Ok(())
     }
 
