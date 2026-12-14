@@ -159,9 +159,11 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
       await choose(path);
       return waitFor(s=>s['btn.profile.merge'],'No preview');
     };
-    await pick();
+    const firstTap = (await pick())['btn.profile.replace'].bounds;
     await picture('preview');
-    await click('btn.profile.replace');
+    const confirmation = await click('btn.profile.replace');
+    const lastTap = confirmation['btn.profile.confirm_replace'].bounds;
+    assert(lastTap.x >= firstTap.x + firstTap.w + 44, 'Double tap could replace all creations');
     await picture('confirm');
     const cancelled=await click('btn.profile.cancel');
     assert(cancelled[state].value.includes('2 books'),'Cancel changed the profile');
@@ -186,6 +188,10 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     assert(fallback[state].label.includes('Session only'),'Missing storage-denied warning');
     await picture('temporary');
     await change('Temp');
+    await close();
+    await book('Temporary');
+    await waitFor(s=>s['toast.profile.notice'], 'No save warning outside Settings');
+    await picture('session-notice');
     await sleep(650);
     await send('Page.removeScriptToEvaluateOnNewDocument',{identifier:deny.identifier});
     await reload();

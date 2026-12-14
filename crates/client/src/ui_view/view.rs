@@ -5198,9 +5198,17 @@ fn spawn_profile_body(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSna
                 ..default()
             },
         ));
+        // Do not put the destructive second tap under the first. A quick
+        // double tap on Replace must never commit an import by accident.
+        let confirming = snap.nodes.contains_key(&BTN_PROFILE_CONFIRM_REPLACE.id());
         body.spawn(Node {
             width: Val::Percent(100.0),
             column_gap: Val::Px(gap),
+            justify_content: if confirming {
+                JustifyContent::SpaceBetween
+            } else {
+                JustifyContent::FlexStart
+            },
             flex_wrap: FlexWrap::Wrap,
             row_gap: Val::Px(gap),
             ..default()
