@@ -347,8 +347,11 @@ impl Storage for MemStorage {
                 state: "Practice profile".into(),
                 counts: "1 book · 1 outfit · 2 maps".into(),
                 spare: true,
+                recoverable: true,
                 files: true,
             },
+            P::DownloadOriginal => E::Message("Original download started.".into()),
+            P::Recover => E::Message("Session saved.".into()),
             P::Pick => E::Preview("1 book · 1 outfit · 1 map · 0 skipped".into()),
             P::Browse(_) => E::Library {
                 entry: "1 / 2   ·   Aqueduct".into(),

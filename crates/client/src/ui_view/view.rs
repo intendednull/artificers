@@ -5200,7 +5200,8 @@ fn spawn_profile_body(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSna
         ));
         // Do not put the destructive second tap under the first. A quick
         // double tap on Replace must never commit an import by accident.
-        let confirming = snap.nodes.contains_key(&BTN_PROFILE_CONFIRM_REPLACE.id());
+        let confirming = snap.nodes.contains_key(&BTN_PROFILE_CONFIRM_REPLACE.id())
+            || snap.nodes.contains_key(&BTN_PROFILE_CONFIRM_FRESH.id());
         body.spawn(Node {
             width: Val::Percent(100.0),
             column_gap: Val::Px(gap),
@@ -5218,6 +5219,9 @@ fn spawn_profile_body(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSna
                 BTN_PROFILE_EXPORT,
                 BTN_PROFILE_IMPORT,
                 BTN_PROFILE_LIBRARY,
+                BTN_PROFILE_RECOVERY,
+                BTN_PROFILE_DOWNLOAD_ORIGINAL,
+                BTN_PROFILE_START_FRESH,
                 BTN_PROFILE_MERGE,
                 BTN_PROFILE_REPLACE,
                 BTN_PROFILE_PREV,
@@ -5225,6 +5229,7 @@ fn spawn_profile_body(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSna
                 BTN_PROFILE_RESTORE,
                 BTN_PROFILE_CANCEL,
                 BTN_PROFILE_CONFIRM_REPLACE,
+                BTN_PROFILE_CONFIRM_FRESH,
             ] {
                 if let Some(n) = snap.nodes.get(&key.id()) {
                     widget(row, ctx, &key.id(), n, Some(LAYER_MODAL));
@@ -5756,6 +5761,8 @@ fn is_danger(s: &str) -> bool {
         "kick",
         "discard.confirm",
         "profile.confirm_replace",
+        "profile.confirm_fresh",
+        "profile.start_fresh",
         "profile.replace",
         "exit",
     ]

@@ -8,7 +8,7 @@ const valid = data => data instanceof Uint8Array && data.length > 0 && data.leng
 
 let db, rev, base;
 let writing = false, waiting = false, dirty, timer, collision, attempts = 0;
-let durable = false, creation = false, signal = 0;
+let requested = false, signal = 0;
 let picker, generation = 0, result = null;
 
 function disable() {
@@ -58,10 +58,6 @@ function flush() {
       rev++;
       base = next;
       attempts = 0;
-      if (creation && !durable) {
-        durable = true;
-        try { navigator.storage?.persist?.().catch(() => {}); } catch { /* optional */ }
-      }
       if (dirty) {
         if (document.hidden || waiting) flush();
       } else signal = 1;
@@ -138,7 +134,12 @@ export function save_profile(bytes, isCreation) {
   if (!db || !valid(bytes)) { disable(); return; }
   if (signal === 1) signal = 0;
   dirty = bytes.slice(); // WASM memory may grow before the write fires.
-  creation ||= isCreation;
+  // Request persistent storage only while a creation gesture is active.
+  // A delayed IDB completion, background flush or tab merge cannot prompt.
+  if (isCreation && !requested && navigator.userActivation?.isActive) {
+    requested = true;
+    try { navigator.storage?.persist?.().catch(() => {}); } catch { /* optional */ }
+  }
   clearTimeout(timer);
   waiting = false;
   if (document.hidden) { waiting = true; flush(); }
@@ -147,6 +148,62 @@ export function save_profile(bytes, isCreation) {
 function finishSaving() { waiting = true; flush(); }
 addEventListener('pagehide', finishSaving);
 document.addEventListener('visibilitychange', () => { if (document.hidden) finishSaving(); });
+
+// An explicit fresh start may replace only the unreadable bytes shown at
+// boot. If another tab changed either key, leave them alone.
+export function recover_profile(data) {
+  if (!db || !valid(base) || !valid(data) || rev >= Number.MAX_SAFE_INTEGER ||
+      writing || dirty || collision) return false;
+  const next = data.slice();
+  try {
+    const tx = db.transaction(STORE, 'readwrite');
+    const kv = tx.objectStore(STORE);
+    const revision = kv.get(REV);
+    const snapshot = kv.get(PROFILE);
+    let changed = false;
+    writing = true;
+    snapshot.onsuccess = () => {
+      const stored = snapshot.result;
+      if (revision.result !== rev || !valid(stored) || stored.length !== base.length ||
+          !stored.every((v, i) => v === base[i])) {
+        changed = true;
+        tx.abort();
+        return;
+      }
+      kv.put(next, PROFILE);
+      kv.put(rev + 1, REV);
+    };
+    tx.onabort = () => { writing = false; signal = changed ? 7 : 8; };
+    tx.oncomplete = () => {
+      writing = false;
+      rev++;
+      base = next;
+      signal = 6;
+    };
+    return true;
+  } catch { writing = false; return false; }
+}
+
+function download(file) {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  a.hidden = true;
+  document.body.append(a);
+  try { a.click(); }
+  finally { a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
+}
+
+// Never use the picker, share sheet or an imported filename for a raw record.
+export function download_original() {
+  if (!valid(base)) return false;
+  try {
+    const name = 'Workshop-original-' + new Date().toISOString().slice(0,10) + '.bin';
+    download(new File([base.slice()], name, {type: 'application/octet-stream'}));
+    return true;
+  } catch { return false; }
+}
 
 export function previous_profile() { return base; }
 export function newer_profile() { return collision.data; }
@@ -225,13 +282,7 @@ export async function export_profile(data, name, ext) {
     } catch (err) {
       if (err.name === 'AbortError') { report('Save cancelled.'); return; }
     }
-    const url = URL.createObjectURL(file);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.hidden = true;
-    document.body.append(a);
-    try { a.click(); report('Backup download started.'); }
-    finally { a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
+    download(file);
+    report('Backup download started.');
   } catch { report('Could not save the backup. Try another browser.'); }
 }

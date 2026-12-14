@@ -905,6 +905,17 @@ impl UiModel {
         }
     }
 
+    pub(super) fn newer_icon(&self, sel: BookSel, slot: u8) -> bool {
+        let BookSel::Custom(i) = sel else {
+            return false;
+        };
+        slot < sim::SLOTS as u8
+            && self
+                .newer_art
+                .get(usize::from(i))
+                .is_some_and(|mask| mask & (1 << slot) != 0)
+    }
+
     /// Entry button on Desktop `screen.spellcraft` (`btn.craft.paint_item`).
     pub(super) fn view_anvil_entry(&self, v: &mut View) {
         if self.layout != crate::LayoutMode::Desktop {
@@ -918,7 +929,9 @@ impl UiModel {
         v.put(
             ids::BTN_CRAFT_PAINT_ITEM,
             UiNode::new(Role::Button, "Paint Icon")
-                .val(if painted {
+                .val(if self.newer_icon(self.forge.sel,slot) {
+                    "Newer art hidden".to_string()
+                } else if painted {
                     format!("{kind_name} (Custom)")
                 } else {
                     kind_name.to_owned()
@@ -1138,6 +1151,9 @@ impl UiModel {
             BookSel::Custom(i) => {
                 let idx = usize::from(i).min(2);
                 self.item_looks[idx].custom = self.anvil.custom;
+                if look != ItemLook::template(ItemKind::SLOT_DEFAULTS[slot]) {
+                    self.newer_art[idx] &= !(1 << slot);
+                }
                 self.item_looks[idx].items[slot] = look;
                 if let Ok(bytes) = self.item_looks[idx].to_blob() {
                     effects.push(UiEffect::Storage(crate::StorageOp::Save {
@@ -1275,7 +1291,17 @@ impl UiModel {
             ids::BTN_ANVIL_SAVE,
             UiNode::new(
                 Role::Button,
-                format!("Save {} Icon", slot_display_name(a.slot)),
+                if self.newer_icon(a.book_sel, a.slot) {
+                    if a.kind == ItemKind::SLOT_DEFAULTS[usize::from(a.slot)]
+                        && a.pixels == *a.kind.template_pixels()
+                    {
+                        "Keep newer art".into()
+                    } else {
+                        "Replace newer art".into()
+                    }
+                } else {
+                    format!("Save {} Icon", slot_display_name(a.slot))
+                },
             ),
         );
     }
@@ -1466,6 +1492,48 @@ mod tests {
             encode_item_art_code(&bad_kind),
             Err(ItemArtCodeError::InvalidArt)
         );
+    }
+
+    #[test]
+    fn newer_template_is_marked_only_on_its_slot_until_repainted() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Loaded {
+            key: crate::model::keys::NEWER_ART.into(),
+            bytes: Some(vec![2, 0, 0]),
+        });
+        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        assert!(!sh.model.newer_icon(BookSel::Custom(0), 0));
+        assert!(!sh.model.newer_icon(BookSel::Preset(0), 1));
+        sh.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
+        assert_eq!(
+            sh.snapshot().nodes[&ids::BTN_CRAFT_PAINT_ITEM.id()]
+                .value
+                .as_deref(),
+            Some("Newer art hidden")
+        );
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        assert!(
+            sh.snapshot().nodes[&ids::MODAL_ANVIL.id()]
+                .label
+                .contains("Newer art hidden")
+        );
+        assert_eq!(
+            sh.snapshot().nodes[&ids::BTN_ANVIL_SAVE.id()].label,
+            "Keep newer art"
+        );
+        sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        assert!(sh.model.newer_icon(BookSel::Custom(0), 1));
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        sh.act(UiAction::Select {
+            id: ids::SELECT_ANVIL_TEMPLATE.id(),
+            option: ItemKind::Brooch.display_name().to_owned(),
+        });
+        assert_eq!(
+            sh.snapshot().nodes[&ids::BTN_ANVIL_SAVE.id()].label,
+            "Replace newer art"
+        );
+        sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+        assert!(!sh.model.newer_icon(BookSel::Custom(0), 1));
     }
 
     #[test]

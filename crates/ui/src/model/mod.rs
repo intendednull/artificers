@@ -63,6 +63,8 @@ pub mod keys {
     pub const BOOK_PREFIX: &str = "book.";
     /// `looks.0` … `looks.2`: custom crafted-item looks blobs (`items-spec.md` §4).
     pub const LOOKS_PREFIX: &str = "looks.";
+    /// A local display mask derived from validated books, never a profile field.
+    pub const NEWER_ART: &str = "newer_art";
     /// `map.0` …: saved World Canvas maps.
     pub const MAP_PREFIX: &str = "map.";
     pub const SKIN: &str = "skin";
@@ -230,6 +232,7 @@ pub struct UiModel {
     books: [sim::Spellbook; 3],
     /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
     item_looks: [content::items::ItemLooks; 3],
+    newer_art: [u8; 3],
     /// Per-preset session item looks preview (not persisted).
     preset_looks: [content::items::ItemLooks; 6],
     /// Saved World Canvas maps (persisted).
@@ -290,6 +293,7 @@ impl UiModel {
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
             books,
+            newer_art: [0; 3],
             item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             preset_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             maps: Vec::new(),
@@ -313,6 +317,7 @@ impl UiModel {
             keys::KEYBINDS.to_owned(),
             keys::SKIN.to_owned(),
             keys::PORTABLE_SETTINGS.to_owned(),
+            keys::NEWER_ART.to_owned(),
         ];
         keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
         keys.extend((0..3).map(|i| format!("{}{i}", keys::LOOKS_PREFIX)));
@@ -1157,7 +1162,9 @@ impl UiModel {
 
     fn loaded(&mut self, key: &str, bytes: Option<&[u8]>) {
         let Some(bytes) = bytes else { return };
-        if key == keys::PORTABLE_SETTINGS {
+        if key == keys::NEWER_ART {
+            self.newer_art = bytes.try_into().unwrap_or_default();
+        } else if key == keys::PORTABLE_SETTINGS {
             if let Some(s) = content::profile::SyncedSettings::from_bytes(bytes) {
                 // Only the seven declared settings can ever come from an imported file.
                 self.settings.master = s.master;
@@ -1650,6 +1657,9 @@ impl UiModel {
             }
             Some(m) => {
                 let label = match m {
+                    Modal::Anvil if self.newer_icon(self.anvil.book_sel, self.anvil.slot) => {
+                        "Item Anvil · Newer art hidden. Repainting replaces it."
+                    }
                     Modal::ImportCode if self.importing_replay() => "Replays",
                     Modal::ShareCode if self.share.starts_with("rbrp1.") => "Export Replay",
                     _ => modal_label(m),

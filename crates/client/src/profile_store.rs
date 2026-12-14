@@ -201,6 +201,13 @@ pub struct Workshop {
     browsing: Option<Id>,
     state: &'static str,
     writable: bool,
+    // Available only when the initial read succeeded but the full record
+    // cannot be opened losslessly. A blocked or timed-out read never qualifies.
+    recoverable: bool,
+    #[cfg(target_arch = "wasm32")]
+    replacing: bool,
+    #[cfg(target_arch = "wasm32")]
+    edited_during_recovery: bool,
     #[cfg(target_arch = "wasm32")]
     notice: Option<&'static str>,
     #[cfg(target_arch = "wasm32")]
@@ -244,7 +251,10 @@ fn read_backup(bytes: &[u8], at: u64) -> Result<(Profile, file::ImportReport), S
 
 fn strict(bytes: &[u8], at: u64) -> Result<(Profile, BTreeSet<Id>), String> {
     let (doc, report) = read_backup(bytes, at)?;
-    if !report.skipped.is_empty() || !report.cleared_provenance.is_empty() {
+    if !report.skipped.is_empty()
+        || !report.cleared_provenance.is_empty()
+        || !report.cleared_looks.is_empty()
+    {
         return Err("Some stored entries could not be read.".into());
     }
     Ok((doc, report.needs_attention.into_iter().collect()))
@@ -269,6 +279,11 @@ impl Workshop {
             browsing: None,
             state: MEMORY,
             writable: false,
+            recoverable: false,
+            #[cfg(target_arch = "wasm32")]
+            replacing: false,
+            #[cfg(target_arch = "wasm32")]
+            edited_during_recovery: false,
             #[cfg(target_arch = "wasm32")]
             notice: None,
             #[cfg(target_arch = "wasm32")]
@@ -284,6 +299,7 @@ impl Workshop {
             if !bytes.is_empty() {
                 let Ok((doc, attention)) = strict(bytes, now()) else {
                     w.state = BLOCKED;
+                    w.recoverable = bytes.len() <= file::PROFILE_MAX_BYTES;
                     return w;
                 };
                 w.doc = doc;
@@ -374,6 +390,19 @@ impl Workshop {
             }
             self.bindings.insert((i.kind, n), Binding::read(i));
         }
+        self.mark_newer_art(store);
+    }
+
+    fn mark_newer_art(&self, store: &mut MemStorage) {
+        let mut marks = [0u8; 3];
+        for (index, mask) in marks.iter_mut().enumerate() {
+            if let Some(source) = self.bindings.get(&(ItemKind::Spellbook, index as u8)) {
+                for (slot, _) in &source.future {
+                    *mask |= 1 << slot;
+                }
+            }
+        }
+        store.save(keys::NEWER_ART, &marks);
     }
 
     fn make_item(&self, store: &MemStorage, (kind, n): Slot) -> Option<(String, Vec<u8>)> {
@@ -486,6 +515,9 @@ impl Workshop {
             false
         };
         if changed {
+            if matches!(slot, Some((ItemKind::Spellbook, _))) {
+                self.mark_newer_art(store);
+            }
             self.queue(at, slot.is_some());
         }
     }
@@ -493,6 +525,11 @@ impl Workshop {
     fn queue(&mut self, at: u64, creation: bool) {
         self.doc.written_ms = at;
         self.doc.stamp = ContentStamp::current(&tables());
+        #[cfg(target_arch = "wasm32")]
+        if self.replacing {
+            self.edited_during_recovery = true;
+            return;
+        }
         if !self.writable {
             #[cfg(target_arch = "wasm32")]
             if creation && !self.session_warned {
@@ -535,6 +572,7 @@ impl Workshop {
             state: self.state.into(),
             counts,
             spare: self.extras().next().is_some(),
+            recoverable: self.recoverable && cfg!(target_arch = "wasm32"),
             files: cfg!(target_arch = "wasm32"),
         }
     }
@@ -651,6 +689,38 @@ impl Workshop {
         let at = now();
         Ok(match op {
             Op::Inspect => vec![self.status()],
+            Op::DownloadOriginal | Op::Recover if !self.recoverable => {
+                return Err("Recovery is unavailable for this session.".into());
+            }
+            Op::DownloadOriginal => {
+                #[cfg(target_arch = "wasm32")]
+                if web::download_original() {
+                    return Ok(vec![Event::Message(
+                        "Original download started. Keep the file private.".into(),
+                    )]);
+                }
+                return Err("The original could not be downloaded.".into());
+            }
+            Op::Recover => {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let bytes = file::encode(&self.doc, at)
+                        .map_err(|_| "The current session is too large.")?;
+                    // This operation is only reachable from the explicit
+                    // second confirmation, and cannot run on a failed read.
+                    strict(&bytes, at)?;
+                    if !web::recover_profile(&bytes) {
+                        return Err("Could not save. The original is unchanged.".into());
+                    }
+                    self.recoverable = false;
+                    self.replacing = true;
+                    self.edited_during_recovery = false;
+                    self.state = "Saving this session…";
+                    vec![self.status()]
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                return Err("Browser storage is unavailable.".into());
+            }
             Op::Cancel => {
                 self.import = None;
                 self.browsing = None;
@@ -745,6 +815,8 @@ impl Workshop {
                 }
             }
             2 => {
+                self.replacing = false;
+                self.recoverable = false;
                 self.writable = false;
                 self.state = "Save failed · download a backup";
                 self.notice = Some("Save failed · back up in Settings / Profile");
@@ -760,6 +832,19 @@ impl Workshop {
                         self.notice = Some(self.state);
                     }
                 }
+            }
+            6 if self.replacing => {
+                self.replacing = false;
+                self.writable = true;
+                self.state = SAVED;
+                if self.edited_during_recovery {
+                    self.queue(now(), false);
+                }
+            }
+            7 | 8 if self.replacing => {
+                self.replacing = false;
+                self.state = "Could not replace · reload before retrying";
+                self.notice = Some("Stored copy unchanged · save a backup");
             }
             _ => {
                 let value = web::take_profile_result();
@@ -790,6 +875,8 @@ mod web {
         pub fn profile_signal() -> u8;
         pub fn take_profile_result() -> JsValue;
         pub fn previous_profile() -> Vec<u8>;
+        pub fn download_original() -> bool;
+        pub fn recover_profile(data: &[u8]) -> bool;
         pub fn newer_profile() -> Vec<u8>;
         pub fn retry_profile(data: &[u8]);
     }
@@ -956,6 +1043,48 @@ mod tests {
     }
 
     #[test]
+    fn only_an_actual_unreadable_record_offers_recovery() {
+        for bytes in [None, Some(&[][..])] {
+            let mut w = Workshop::load(bytes);
+            assert!(!w.recoverable);
+            assert!(w.handle(Op::DownloadOriginal).is_err());
+            assert!(w.handle(Op::Recover).is_err());
+        }
+        let mut bad = Workshop::load(Some(b"broken"));
+        assert!(!bad.writable && bad.recoverable);
+        let mut mem = MemStorage::default();
+        save(&mut bad, &mut mem, "book.0", &book("Temporary"));
+        assert!(!bad.writable && bad.recoverable);
+        assert!(strict(&backup(&bad), now()).is_ok());
+        let clean = Workshop::load(Some(&backup(&bad)));
+        assert!(clean.writable && !clean.recoverable);
+    }
+
+    #[test]
+    fn a_stored_book_that_would_lose_pixels_requires_recovery_but_manual_import_keeps_the_book() {
+        let (mut saved, mut mem) = load(&[]);
+        save(&mut saved, &mut mem, "book.0", &book("Ember"));
+        let mut looks = content::ItemLooks::default_templates();
+        looks.items[0].pixels = Some(vec![0; 256]);
+        let malformed =
+            content::SpellbookDoc::with_looks(proto::decode(&book("Ember")).unwrap(), looks);
+        let mut raw = vec![content::SPELLBOOK_FORMAT_ITEMS];
+        raw.extend_from_slice(&proto::encode(&malformed));
+        saved.doc.items[0].bytes = raw;
+        let bytes = backup(&saved);
+        let mut failed = Workshop::load(Some(&bytes));
+        assert!(!failed.writable && failed.recoverable);
+        let Event::Preview(summary) = failed.preview(&bytes, now()).unwrap() else {
+            panic!()
+        };
+        assert!(summary.contains("1 art reset"));
+        failed.apply(false, now()).unwrap();
+        failed.populate(&mut mem);
+        assert_eq!(mem.load("book.0"), Some(book("Ember")));
+        assert!(!failed.writable);
+    }
+
+    #[test]
     fn malformed_storage_is_never_replaced_and_preview_is_reversible() {
         assert!(!Workshop::load(None).writable);
         assert!(!Workshop::load(Some(b"broken")).writable);
@@ -1048,6 +1177,7 @@ mod tests {
         let original = item.bytes.clone();
         let (mut w, mut mem) = load(&backup(&authored));
         assert_eq!(w.doc.items[0].bytes, original);
+        assert_eq!(mem.load(keys::NEWER_ART), Some(vec![2, 0, 0]));
         let mut shown = content::decode_looks_blob(&mem.load("looks.0").unwrap()).unwrap();
         assert_eq!(
             shown.items[1],
@@ -1072,6 +1202,7 @@ mod tests {
         shown.items[1] = content::ItemLook::template(content::ItemKind::Brooch);
         save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
         assert_eq!(stored(&w), shown);
+        assert_eq!(mem.load(keys::NEWER_ART), Some(vec![0; 3]));
         shown.items[1] = content::ItemLook::template(content::ItemKind::Amulet);
         save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
         assert_eq!(stored(&w), shown);
