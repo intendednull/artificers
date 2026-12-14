@@ -88,6 +88,48 @@ fn step(sim: &mut Sim, input: TickInput) -> Vec<SimEvent> {
     events
 }
 
+#[test]
+fn ignis_fuse_keeps_counting_after_landing_and_restores_mid_wait() {
+    let (tables, books) = starters();
+    let book = books.iter().find(|b| b.name == "Ignis").unwrap();
+    let mut sim = arena(&tables, book, Lane::Target);
+    let mut resting = None;
+    for elapsed in 1..=90 {
+        step(
+            &mut sim,
+            TickInput {
+                aim: 0,
+                act: (elapsed == 1).then_some(Act::Cast {
+                    slot: 2,
+                    power: 100,
+                }),
+                ..TickInput::default()
+            },
+        );
+        let hash = sim.state_hash();
+        let fuses: Vec<_> = sim.pending_fuses().collect();
+        assert_eq!(
+            sim.state_hash(),
+            hash,
+            "reading a timer cannot affect state"
+        );
+        if elapsed == 90 {
+            assert!(fuses.is_empty());
+            break;
+        }
+        assert_eq!(fuses.len(), 1);
+        let (at, left, total) = fuses[0];
+        assert_eq!((left, total), (90 - elapsed, 90));
+        if elapsed >= 20 {
+            assert_eq!(at, *resting.get_or_insert(at));
+        }
+        if elapsed == 45 {
+            sim = Sim::restore(tables.clone(), &sim.snapshot()).unwrap();
+            assert_eq!(sim.pending_fuses().next(), Some((at, left, total)));
+        }
+    }
+}
+
 // A frozen-world preview describes the opening flight. Later copies can
 // hit fresh terrain and trigger payloads aren't part of the lead path.
 fn shoot(sim: &mut Sim, number: u8, degrees: u16) -> Vec<(u16, DamageCause)> {

@@ -127,6 +127,8 @@ pub struct MatchView {
     pub artificers: Vec<ArtificerView>,
     pub bodies: Vec<BodyView>,
     body_materials: Vec<(sim::BodyId, MatId)>,
+    // Replace on each sync, including rollback, reconnect and replay seeks.
+    fuses: Vec<(sim::Px, u16, u16)>,
     pub turn: Option<TurnView>,
     pub books: Vec<Spellbook>,
     pub local_seat: Option<SeatId>,
@@ -164,6 +166,8 @@ impl MatchView {
         self.bodies = sim.bodies();
         self.body_materials.clear();
         self.body_materials.extend(sim.body_materials());
+        self.fuses.clear();
+        self.fuses.extend(sim.pending_fuses());
         self.turn = Some(sim.turn());
     }
 
@@ -274,6 +278,22 @@ impl WorldSource {
                 .ok()
                 .map(|i| m.body_materials[i].1),
             WorldSource::Synthetic { .. } => None,
+        }
+    }
+
+    pub fn for_each_fuse(&self, mut draw: impl FnMut(sim::Px, u16, u16)) {
+        match self {
+            Self::Sim { sim, .. } => {
+                for (at, left, total) in sim.pending_fuses() {
+                    draw(at, left, total);
+                }
+            }
+            Self::Match(m) => {
+                for &(at, left, total) in &m.fuses {
+                    draw(at, left, total);
+                }
+            }
+            Self::Synthetic { .. } => {}
         }
     }
 

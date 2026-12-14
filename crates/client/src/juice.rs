@@ -3779,6 +3779,19 @@ fn aim_arc(
             arc.push(c, sz, 0.0, col);
         }
     }
+    // This stays visible for the owner and spectators after the aim arc disappears.
+    source.for_each_fuse(|at, left, total| {
+        crate::fuse::draw(at, left, total, actors.size, |x, y, w, h, rgb| {
+            let size = Vec2::new(w as f32, h as f32);
+            let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
+            arc.push(
+                cell_to_world(centre, actors.size),
+                size,
+                0.,
+                Color::srgb_u8(rgb[0], rgb[1], rgb[2]),
+            );
+        });
+    });
     arc.commit(&mut meshes);
 }
 

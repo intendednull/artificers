@@ -25,6 +25,8 @@ The workshop and dock count the opening shots. Each later number is for one acti
 
 Large dots track the lead shot. Small cyan dashes show companions. White corners mark the first predicted contact and orange chevrons mark a predicted exit. Guides stop at the short preview horizon. The prediction holds the world still, so a blast, a moving player or newly falling sand can change the landing. It never claims the payload has already fired.
 
+A timed shot carries a wick in both the cavern and the arena. Its orange length and ivory tip follow the ticks remaining. The wick keeps burning after landing, stops while paused and disappears on release. Proximity mines have no fixed countdown.
+
 ## What it costs
 
 No book budget. No per-spell budget. No mandatory cheap spell. No locked rune palette, promotion, demotion or stripping. Adding a rune changes only this spell. Show the actual wait next to the result, with the arithmetic available on inspection.

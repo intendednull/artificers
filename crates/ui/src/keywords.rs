@@ -69,7 +69,11 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Modifier",
-        summary: "Alters the next Delivery rune in the chain (copies, bounce, burrow, trail, crater).",
+        summary: "Changes the next shot. Try a bounce, a trail or a bigger crater.",
+    },
+    KeywordEntry {
+        key: "Fork",
+        summary: "Spreads the following shots across its rays. Repeats them in order to fill spare rays.",
     },
     KeywordEntry {
         key: "Trigger",
@@ -80,7 +84,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
         summary: "Instant free utility cast that does not end your turn.",
     },
     KeywordEntry {
-        key: "Legendary",
+        key: "Ultimate",
         summary: "A spell with weight 9 or more. Greater direct impact, longer recovery.",
     },
     // Terrain-Flux core verbs & durability
@@ -282,7 +286,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         // Modifiers
         "triple_cast" => (
             "Fans the next shots across 3 rays. With one shot, fires it three times.",
-            &["Modifier", "Delivery"],
+            &["Fork"],
         ),
         "bouncy" => (
             "Adds 3 lively bounces to the next delivery before it detonates.",
@@ -315,40 +319,37 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         // Apex runes (weight floor 9)
         "cluster_nova" | "apex_nova" => (
             "Fans the next shots across 5 rays in a 36-degree barrage.",
-            &["Apex", "Modifier", "Legendary"],
+            &["Apex", "Fork", "Ultimate"],
         ),
         "cataclysm_charge" => (
             "Apex blast: +100% crater, +160% knockback, and +50% damage. Hazard: extreme self-blast risk.",
-            &["Apex", "Modifier", "Legendary"],
+            &["Apex", "Modifier", "Ultimate"],
         ),
         "abyssal_homing" => (
             "Apex seeker: +5 bounces, +30% damage, and aggressive 190 px target tracking.",
-            &["Apex", "Modifier", "Legendary"],
+            &["Apex", "Modifier", "Ultimate"],
         ),
         "brimstone_wake" => (
             "Apex drill-trail: burrows through rock while pouring bound Lava, Acid, or fuel. Hazard: burns ground behind cast.",
-            &["Apex", "Modifier", "Legendary"],
+            &["Apex", "Modifier", "Ultimate"],
         ),
         "meteor_orb" | "apex_meteor" => (
             "Apex delivery: colossal falling meteor that obliterates terrain in a massive blast. Hazard: extreme crater.",
-            &["Apex", "Delivery", "Legendary"],
+            &["Apex", "Delivery", "Ultimate"],
         ),
         "alchemical_deluge" => (
             "Apex flask: unleashes a torrential 640-cell flood of your bound material across the arena.",
-            &["Apex", "Delivery", "Legendary"],
+            &["Apex", "Delivery", "Ultimate"],
         ),
         // Tier 1 Noita Runes (`Juice-2` / `SB-4`, indices 26..=31)
-        "short_fuse" => (
-            "Quick 0.5s fuse trigger that fires the next rune shortly after launch.",
-            &["Trigger"],
-        ),
+        "short_fuse" => ("Fires the next group of shots after 0.5s.", &["Trigger"]),
         "rail_lens" => (
             "Flattens gravity to 10% and boosts direct damage (+20%) for laser-straight snipes.",
             &["Modifier"],
         ),
         "twin_fork" => (
             "Fires two different shots in a wide V. With one shot, fires it twice.",
-            &["Modifier", "Delivery"],
+            &["Fork"],
         ),
         "float_rune" | "float" => (
             "Removes gravity and adds 2 wall bounces so shots glide cleanly through tunnels.",
@@ -360,7 +361,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         "starburst_ring" => (
             "Fires the next shots in a 5-ray ring around the cast point.",
-            &["Apex", "Modifier", "Legendary"],
+            &["Apex", "Fork", "Ultimate"],
         ),
         // Tier 2 Noita Runes (`Juice-2` / `SB-5`, indices 32..=37)
         "on_bounce" => (
@@ -381,11 +382,11 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
         ),
         "vortex_core" => (
             "Apex gravity well that yanks nearby artificers and loose terrain inward in an 88 px radius.",
-            &["Apex", "Modifier", "Legendary"],
+            &["Apex", "Modifier", "Ultimate"],
         ),
         "shed_echo" => (
             "Apex phantom wake that drops copies of the delivery along its flight path.",
-            &["Apex", "Modifier", "Legendary"],
+            &["Apex", "Modifier", "Ultimate"],
         ),
         // Terrain-Flux Runes (indices 38..=51)
         "runic_bridge" => (
@@ -512,10 +513,11 @@ mod tests {
             "Apex",
             "Delivery",
             "Modifier",
+            "Fork",
             "Trigger",
             "Swift",
             "Lava Tide",
-            "Legendary",
+            "Ultimate",
             "Solid",
             "Powder",
             "Liquid",
@@ -553,6 +555,11 @@ mod tests {
             );
             assert!(!summary.is_empty(), "module {:?} has empty summary", m.id);
             assert!(!kws.is_empty(), "module {:?} has no tooltip keywords", m.id);
+            let is_fork = m
+                .mods
+                .iter()
+                .any(|m| matches!(m, sim::tables::StatMod::Copies(n) if *n > 1));
+            assert_eq!(kws.contains(&"Fork"), is_fork, "{}", m.id);
             for k in kws {
                 assert!(
                     lookup(k).is_some(),

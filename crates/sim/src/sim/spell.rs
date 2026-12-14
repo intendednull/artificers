@@ -665,6 +665,24 @@ pub(super) struct Origin {
 }
 
 impl Sim {
+    /// Active fuse positions, ticks remaining and original duration. A projectile
+    /// resting on terrain continues counting down. A stuck mine is waiting for a
+    /// victim, and a moving brush/pen waits for its stroke to end, so neither is
+    /// shown as having a known release time until it actually becomes a marker.
+    pub fn pending_fuses(&self) -> impl Iterator<Item = (Px, u16, u16)> + '_ {
+        self.state.bodies.iter().filter_map(|b| {
+            if !matches!(b.mode, Mode::Fly | Mode::Marker) {
+                return None;
+            }
+            let TriggerKind::Timer { ticks } = b.node.trigger? else {
+                return None;
+            };
+            let left = ticks.saturating_sub(b.age);
+            let (x, y) = b.px();
+            (left > 0).then_some((Px { x, y }, left, ticks))
+        })
+    }
+
     fn book(&self, book: u8) -> Option<&Spellbook> {
         if book == NO_SEAT {
             Some(&self.tables.default_spellbook)

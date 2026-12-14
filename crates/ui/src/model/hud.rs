@@ -151,6 +151,13 @@ impl UiModel {
             .unwrap_or_else(|| self.forge_preview().0)
     }
 
+    /// A short, playable version of the cast for narrow docks. The full tooltip
+    /// stays available. Only the selected recipe needs this when the dock changes.
+    pub fn hud_short_cast(&self, limit: usize) -> Option<String> {
+        let (spell, _) = self.hud_book_ref().slot(self.hud.selected_spell)?;
+        short_cast(&self.cat.tables, spell, limit)
+    }
+
     /// Display name of spell `w` in the HUD seat's spellbook: its first delivery module (else its
     /// first module), prettified (`ember_dart` becomes "Ember Dart").
     fn spell_name(&self, wand: &sim::SpellRef) -> Option<String> {
@@ -191,7 +198,7 @@ impl UiModel {
             }
         };
         if is_ult {
-            push_kw("Legendary");
+            push_kw("Ultimate");
         }
         for (r, target) in spell.0.iter().zip(targets) {
             if target.is_none() {
@@ -1209,6 +1216,65 @@ impl UiModel {
     }
 }
 
+/// Prefer the names of the emitted shots and their timing over a clipped list
+/// of modifiers. Drop the material names first if space runs out.
+fn short_cast(t: &sim::Tables, spell: &sim::SpellRef, limit: usize) -> Option<String> {
+    use sim::tables::{ModuleKind, TriggerKind};
+    let rail = &spell.0;
+    let counts = sim::spell_shot_counts(t, rail);
+    if counts.iter().filter(|&&n| n > 0).count() < 2 {
+        return None;
+    }
+    let targets = sim::rune_targets(t, rail);
+    let render = |materials: bool| {
+        let mut text = String::new();
+        let mut first = true;
+        for (i, r) in rail.iter().enumerate() {
+            let Some(&Some(shot)) = targets.get(i) else {
+                continue;
+            };
+            let m = t.modules.get(usize::from(r.module))?;
+            if let ModuleKind::Trigger(kind) = m.kind {
+                let cue = match kind {
+                    TriggerKind::Timer { ticks: 30 } => "0.5s".to_owned(),
+                    TriggerKind::Timer { ticks: 90 } => "1.5s".to_owned(),
+                    TriggerKind::Timer { ticks } => format!("{ticks} ticks"),
+                    TriggerKind::Apex => "peak".to_owned(),
+                    TriggerKind::OnImpact => "impact".to_owned(),
+                    TriggerKind::OnBounce => "bounce".to_owned(),
+                };
+                let each = if counts[usize::from(shot)] > 1 {
+                    " each"
+                } else {
+                    ""
+                };
+                text.push_str(&format!(" · {cue}{each} · "));
+                first = true;
+            } else if counts[i] > 0 {
+                if !first {
+                    text.push_str(" + ");
+                }
+                first = false;
+                if counts[i] > 1 {
+                    text.push_str(&format!("{}x ", counts[i]));
+                }
+                if materials && let Some(mat) = r.material.and_then(|id| t.mat(id)) {
+                    text.push_str(crate::keywords::material_display(&mat.name));
+                    text.push(' ');
+                }
+                text.push_str(&crate::human_id(&m.id));
+            }
+        }
+        Some(text)
+    };
+    let named = render(true)?;
+    if named.chars().count() <= limit {
+        Some(named)
+    } else {
+        render(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1273,6 +1339,21 @@ mod tests {
             rune("spark_bolt"),
             rune("lobbed_bomb"),
         ]);
+        let delayed = sim::SpellRef(vec![
+            rune("triple_cast"),
+            rune("spark_bolt"),
+            rune("on_impact"),
+            rune("lobbed_bomb"),
+        ]);
+        assert_eq!(super::short_cast(t, &idle, 45), None);
+        assert_eq!(
+            super::short_cast(t, &mixed, 45).as_deref(),
+            Some("2x Spark Bolt + Lobbed Bomb")
+        );
+        assert_eq!(
+            super::short_cast(t, &delayed, 45).as_deref(),
+            Some("3x Spark Bolt · impact each · Lobbed Bomb")
+        );
         let model = UiModel::new(Arc::new(cat), 7);
         let first = model.spell_tooltip(&idle, "Spark Bolt", 0);
         assert!(first.summary.contains("Fast low-gravity bolt"));

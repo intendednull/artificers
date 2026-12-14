@@ -641,6 +641,11 @@ impl LiveTestbox {
             draw_ring(&mut px, r.x, r.y, rad.max(2), c);
         }
 
+        for (at, left, total) in sim.pending_fuses() {
+            crate::fuse::draw(at, left, total, (W, H), |x, y, w, h, [r, g, b]| {
+                fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
+            });
+        }
         px
     }
 }

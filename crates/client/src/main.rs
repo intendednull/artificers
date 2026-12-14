@@ -13,6 +13,7 @@ mod clipboard;
 mod config;
 mod elements;
 mod fonts;
+mod fuse;
 mod game;
 mod input;
 mod juice;

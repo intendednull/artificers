@@ -393,6 +393,11 @@ fn sync(
             my_turn,
             local_seat,
             spell_colors,
+            short_cast: if my_turn {
+                model.hud_short_cast(view::caption_limit(snap.layout))
+            } else {
+                None
+            },
             spell_icons: std::array::from_fn(|i| {
                 theme.spell_icon(&model.catalog().tables, hud_book, i as u8)
             }),

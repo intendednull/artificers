@@ -111,6 +111,8 @@ pub struct BuildCtx<'a> {
     pub spell_colors: [Color; sim::SLOTS],
     /// Lead shot artwork for each spell, including its bound material.
     pub spell_icons: [Option<Handle<Image>>; sim::SLOTS],
+    /// Fallback when the selected recipe's description would hide the payload.
+    pub short_cast: Option<String>,
     /// Window viewport in CSS px.
     pub viewport: Vec2,
     /// Active safe-area insets in CSS px (applied on `UiRoot` in `CompactTouch`).
@@ -3028,22 +3030,34 @@ fn spawn_hud_touch_pad(
 
 /// Keep the count and payload visible. A custom spell is named after its
 /// first delivery, which is normally already part of the cast description.
-fn spell_caption(spell: &UiNode, limit: usize) -> String {
+fn spell_caption(spell: &UiNode, short: Option<&str>, limit: usize) -> String {
     let name = strip_key_prefix(&spell.label);
     let Some(tip) = &spell.tooltip else {
         return truncate_chars(name, limit);
     };
     let effect = tip.summary.strip_prefix("Cast ").unwrap_or(&tip.summary);
-    if effect.contains(name) {
+    if effect.chars().count() > limit
+        && let Some(short) = short
+    {
+        truncate_chars(short, limit)
+    } else if effect.contains(name) {
         truncate_chars(effect, limit)
     } else {
         truncate_chars(&format!("{name} · {effect}"), limit)
     }
 }
 
+pub(super) fn caption_limit(layout: LayoutMode) -> usize {
+    if layout == LayoutMode::CompactTouch {
+        45
+    } else {
+        68
+    }
+}
+
 fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
     let t = ctx.theme;
-    let caption = spell_caption(spell, if ctx.compact() { 45 } else { 68 });
+    let caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
     rg.spawn((
         Node {
             padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
@@ -7413,17 +7427,21 @@ mod tests {
     #[test]
     fn dock_caption_keeps_counts_without_repeating_a_generic_name() {
         let spell = UiNode::new(Role::Button, "[1] Spark Bolt").tip("Cast 3x Spark Bolt");
-        assert_eq!(spell_caption(&spell, 45), "3x Spark Bolt");
+        assert_eq!(spell_caption(&spell, None, 45), "3x Spark Bolt");
         let mixed =
             UiNode::new(Role::Button, "[2] Spark Bolt").tip("3 shots · Spark Bolt + 2x Canister");
         assert_eq!(
-            spell_caption(&mixed, 45),
+            spell_caption(&mixed, None, 45),
             "3 shots · Spark Bolt + 2x Canister"
         );
+        let fuse = UiNode::new(Role::Button, "[3] Brimstone Boulder")
+            .tip("Cast Brimstone Boulder Drop. After 1.5s, cast Spark Bolt");
+        let cue = "Brimstone Boulder Drop · 1.5s · Spark Bolt";
+        assert_eq!(spell_caption(&fuse, Some(cue), 45), cue);
         let starter =
             UiNode::new(Role::Button, "[1] Ember Dart").tip("Cast Spark Bolt with a Fire trail");
         assert_eq!(
-            spell_caption(&starter, 45),
+            spell_caption(&starter, None, 45),
             "Ember Dart · Spark Bolt with a Fire trail"
         );
     }
