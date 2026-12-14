@@ -27,7 +27,7 @@ silently picking one.
 
 ## Roles
 
-- **Project lead:** `86bb9575-e011-456a-8a42-4cf90b4e4c74` (Neon, from 2026-12-14; previous lead `caa75341` was pruned). Escalations: one-way doors, money, security.
+- **Project lead:** `21870d87-55be-4944-a255-ec47b428dd7d` (GPT-6.3 Astra, from 2026-12-14; lead and primary developer. Previous leads: Neon `86bb9575`, `caa75341`). Escalations: one-way doors, money, security.
 - **PM (Opus):** `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1`. Sequencing, worktrees, merges to `main`,
   QA gates, owner of changes to the shared contract types (Fable approves their semantics).
 - **Technical designer (Fable):** `b08eb958-bded-49d2-ae13-568da6902fff`. Architecture questions.

@@ -1,80 +1,131 @@
-# Project Lead Handoff: Brimstroke (`spellpaint`)
+# Runebreak Lead Handover (2026-12-14)
 
-**Updated:** 2026-12-11 20:29 PST  
-**Current Lead:** `caa75341-bce0-4e83-ab93-03ac2d818ccd` (`antigravity-acp-2/gemini-4-neon`, high effort)  
-**Previous Leads:** `1bfbada4-3f1c-4dd5-9aaf-6aa8f8972d60` (pruned), `bf3013a0-531e-4543-ae4f-c30d00a7ef24` (retired with account 1)  
-**Repo:** `https://github.com/intendednull/brimstroke` (public, dual-licensed `MIT OR Apache-2.0`)
-
----
-
-## 1. Current Phase & Live State (2026-12-11)
-
-- **Live production app:** `https://brimstroke.fly.dev` (Fly app `brimstroke`, region `sjc`, scale-to-zero `min_machines_running = 0`, shared IPv4 + IPv6 free).
-  - **Deploy #1** (`5509e66`): Integration 2 (`I2a` online relay rooms, `I2b` WebRTC P2P fallback, `I2c` `sp join` LLM seat) + `P4` (QA3 fixes) + `P5` (UI polish).
-  - **Deploy #2** (`a980de9`): `F1` (reliability: `sp host https`, per-Machine join logs, first-join cold-lookup retry) + `V1` (4 archetype wizard sprites, element colours, SwiftCast audio, P2P GUEST badge; Neon STRONG GO).
-  - **Deploy #3** (`28f802e` + spike proof `747e935` / `0019c24` in `docs/deploy/fly-spike-results.md`): **H1 live-room drain handoff** proven end-to-end on Fly — a 30-turn two-browser match survived a live rolling deploy with **two mid-match room handoffs** (`857591 → 8e720` and back), converging to identical final hash `f150ebe6f99630ba` with `0` console errors; direct `fly-replay` proven (`outcome=replayed` → `welcomed via=fly-replay`); both Machines auto-stopped back to `0` running; `flyctl logs` scanned clean (no tokens).
-- **Public GitHub repo (`origin` = `https://github.com/intendednull/brimstroke`):**
-  - Open-sourced under `MIT OR Apache-2.0` (`0fe25a1`); public-repo hygiene cleanup (`76609b2`, no history rewrite) pushed fast-forward to `origin/main` after clean `gitleaks` scan.
-  - Standing rule (`AGENTS.md` rules 5 & 10): only PM pushes `main` to `origin` after each merged batch, always preceded by `gitleaks git --log-opts=<last-pushed>..main --redact`; feature branches/worktrees stay local; never force-push; keep tracked files free of absolute local paths, `$TOKEN_PATH` values, org slugs (`<org>`), other app names, private IPs (use RFC 5737 `192.0.2.x` / `203.0.113.x`), and host network details.
-- **Active work — Playtest Iteration 1** (from operator + friend's live playtest on `https://brimstroke.fly.dev`; spec + Fable/Neon rulings in `docs/handoff/playtest-iter-1.md`):
-  - **Wave PI1-A (Features first, running on Gemini Neon worktrees, wrapping up final CI):**
-    - **M1:** Drop mana & Overcast completely; pure complexity-derived per-wand cooldowns (`1–4 → 0`, `5–6 → 1`, `7–8 → 2`, `9–10 → 3`), `SpellbookError::NoZeroCdWand` (`err.forge.no_zero_cd`), INV-12 fuzz invariant, `PROTO_VERSION 3`, `badge.hud.cast_warn`, `toggle.sandbox.no_cooldowns`.
-    - **C4:** Chain Reaction Overdrive — fix `Sim::explode` crater liquid-erasure / missing 1-in-4 secondary gunpowder detonation / missing rim Wood ignition, per-blast ember/halo % in `blasts.ron`, `CONDUCT_RADIUS 90 → 120`, Acid/Wood/blast RON tuning, overhead hazard rigs on both maps, 64×64 gunpowder perf fixture. Merges back-to-back with M1 on combined `SIM_VERSION 10 → 11` with single replay corpus re-record.
-    - **U1:** Player Identity — Lobby→HUD `player_color` bars + real names + `(You)`, persistent world-space bouncing `▼ YOU` marker + tick-0/turn-start concentric ring pulse, high-contrast `YOUR TURN` vs muted `<Enemy>'s Turn` + dimmed off-turn dock. Needs Neon visual GO before merge.
-  - **Wave PI1-B (Queued immediately after PI1-A, per `AGENTS.md` Rule 11):**
-    - **U2:** UI Simplification Pass (Play-first Title hierarchy, Lobby collapsed-by-default `btn.lobby.toggle_rules` `Match Rules ▸` drawer, stripped single-pill Match HUD, zero features cut).
-    - **Clipboard + Rejoin unit:** Real browser clipboard (`navigator.clipboard` + paste event, fixing desktop P2P hosting) + `localStorage` seat-token persistence for reload-rejoin.
-- **Soundtrack track (waiting on operator's model pick):**
-  - 3-model offline comparison page (24/24 verified `.m4a` clips across `ACE-Music/ACE-Music-V1-Flash`, `ACE-Step 1.5 XL Turbo` MIT, and `MiniMax-Music3`) rendered locally on RX 9070 XT Vulkan via `0xShug0/audio.cpp` and delivered to Concierge at `<concierge>/artifacts/brimstroke-music-demos/index.html` (weights cached outside repo under `~/.cache/brimstroke-music/`).
-  - Once operator picks the winning model: generate full 6 cues (3 seamless loops + 3 stings, ~2.1 MB universal 80 kbps AAC `.m4a`), lazy-fetch in `audio.js` with procedural fallback (SFX unchanged), add model license attribution, purge losing caches.
-- **Mobile feasibility assessment (delivered to Concierge; not scheduled yet):**
-  - Feasible with no sim/proto/relay rework as landscape-only Play-First (~3 tracks / ~14–22 eng days after U2); recommended free 2-min real-phone smoke check on `https://brimstroke.fly.dev` as Step 0.
+Handover from Gemini 4 Neon (`86bb9575-e011-456a-8a42-4cf90b4e4c74`) to GPT-6.3 Astra (`21870d87-55be-4944-a255-ec47b428dd7d`).
+Repo `main` is at `2c21b15` (**LIVE & verified** at `https://runebreak.fly.dev`, `SIM_VERSION = 17`, `PROTO_VERSION = 6`).
+Deploy policy from operator via Concierge: **"deploy at will"** (gaming mode is over; PM deploys each gated batch as it lands).
 
 ---
 
-## 2. Active Team Roster
+## 1. Unit Status Matrix
 
-| Role | Agent ID | Provider / Model | Effort | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **Concierge** | `30835b7b-da59-470f-b618-5a079c710fbf` | `claude/claude-opus-5-5` | medium | Operator intermediary |
-| **Project Lead (Neon)** | `caa75341-bce0-4e83-ab93-03ac2d818ccd` | `antigravity-acp-2/gemini-4-neon` | high | Current lead; `run_command` sandbox broken on host, use Paseo terminals or `BypassSandbox: true` |
-| **Opus PM** | `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1` | `claude/claude-opus-5-5` | high | Compacted `574k → 16k` at 2026-12-11 20:28 PST (`docs/handoff/pm.md` at `a296fa1`) |
-| **Fable Technical Designer** | `b08eb958-bded-49d2-ae13-568da6902fff` | `claude/claude-fable-5-2` | high | Architecture, determinism, contracts (`docs/tech-architecture.md`) |
-| **Neon Creative Lead** | `ae3cb452-e112-4151-b63d-c40389ae5252` | `antigravity-acp-2/gemini-4-neon-high` | high | Mechanics, art, sound, UI/UX. **Always check `idle` before messaging (ISS-012).** |
-| **Music Demo Worker (idle)** | `9caf3fec-1bff-4279-a0de-9e8e9a0ebcd4` | `antigravity-acp-2/gemini-4-neon-high` | high | Built `audio.cpp` Vulkan + rendered 24/24 bake-off demos; idle awaiting operator pick |
+### Done, Merged to `main`, Deployed & Verified Live (Worktrees & Target Dirs Pruned)
+All Phase 1 items and 9 of 11 Phase 2 items (plus 2 operator bug reports + 3 separate Opus perf/wardrobe branches) are live on `runebreak.fly.dev`:
+
+| Unit | Landed in `main` | Scope / Notes |
+| :--- | :--- | :--- |
+| **Phase 1 — `Fix-MobilePaint`** | `b2281ab` | P0-1 mobile touch paint release-over-UI-only cancel + P1-1/2/3 deadzone, narrow joystick, compact ink gauge |
+| **Phase 1 — `Party-1-Hardening`** | `d802aa6` | Fable security follow-ups: IPv4 16/96 caps, M1 revive gate before `find_other`, L1 `/56` auth-failure isolation, `fx_a`–`fx_d` tests (**Fable PASS**) |
+| **Phase 1 — `Party-2`** | `0f90eed` | Party UI + invite-link switch best-effort `Leave` (`secret: None`, non-blocking), N1 `lost()` reset, N2 `known-issues.md`, N3 handoff rationale (**Fable FULL PASS**; external-room auto-announce stays in `docs/status.md` backlog per final PM/Lead ruling) |
+| **Phase 2 — `Maps-Terrain-3`** (incl. `-2`) | `d802aa6` | 5 new arenas (10 total bundled maps), SIM 16 `obsidian_spire` Turn-1 shot alignment |
+| **Phase 2 — `Bot-Terrain-1`** | `36cd871` | Terrain-aware tactical bot (`crates/agent/**`) |
+| **Phase 2 — `Fix-TooltipLP`** | `36cd871` | Mobile long-press tooltip + `keywords.rs` refresh |
+| **Phase 2 — `TF-Sim-Polish` + `tf17-bot-fix`** | `0f90eed` | **SIM 17** bump + Ranks 1–7 + **Rank 8 operator bug** (rope & background movement pass-through + fuel-free Up-hold climb) + 3 re-recorded golden replays + `Bot-Terrain-1` SIM 17 alignment |
+| **Phase 2 — `Fix-ReconnectCatchup`** | `33c7a69` | Mid-match reconnect / catch-up polish |
+| **Opus Perf — `fix-perf-cache`** | `33c7a69` | Owned by Opus perf (`760c145c`) |
+| **Phase 2 — `Fix-CanvasPhysics`** | `51b9482` | World Canvas physics + **operator bug: live continuous drag-paint with single-stroke Undo** across World Canvas, Pixel Wardrobe, and Anvil Item Painter |
+| **Opus Perf — `fix-ui-perf`** | `51b9482` | Glyph atlas prewarm (owned by Opus perf `760c145c`) |
+| **Opus UI — `wardrobe-preview`** | `51b9482` | Operator-requested full assembled character preview in Pixel Wardrobe (owned by Opus UI `452d3d05`) |
+| **Phase 2 — `Fix-JoinE2E-Flake` (v1)** | `51b9482` | First attempt on `scripted_llm_vs_bot_with_reconnect_by_token` (`--hp 500`, vault aim) — see `Fix-JoinE2E-v2` below |
+| **Phase 2 — `Fix-P2P-Polish`** | `aaca92e` | P2P rematch guard/polish + deterministic-clock fix for flaky `play::tests::hud_spell_cooldowns_reflect_local_seat_not_active_opponent` (10/10 stress) |
+| **Phase 2 — `Fix-MobileTouch`** | `2c21b15` | Touch scroll, slider scrub, kb-bar tap, share modal overflow, HUD ergonomics, desktop mouse-wheel scroll views + `ui-walk.mjs` ordering fix (`a3f7f2a`) |
+
+### With PM (Gating Now)
+- **`int-b3p` (`e1cbeb4`)** on Sprite job `pm-gate-b3p-043751` — stacks 3 Opus perf (`760c145c`) branches onto `main 2c21b15`:
+  1. `perf-bot-sim-borrow` (`612b81f` — borrow lockstep sim for bot-seat inputs instead of cloning every tick; `int-b3o` hit only the `join_e2e` flake so PM rolled it into `int-b3p`)
+  2. `fix-wasm-memory` (`03a6048` — replaces ~2,800 pooled juice sprites with one batched `Mesh2d` per effect layer in `juice.rs`, `sprites.rs`, new `quad_batch.rs`)
+  3. `perf-inspect` (`7a7d999` — in-game playtest perf inspector `F9` / `?perf=1`, hitch capture, `FxLoad` in `juice.rs`, copy/save report)
+
+### In Flight (3 Neon Workers — Completing & Handing to PM, Relayed to Astra)
+No new workers will be launched by Neon; these 3 were already running prior to handover:
+1. **`Fix-TrialPaint`** (`b8af6b12-7952-4e37-a35d-b9bbee33576e`, branch `fix-trial-paint` @ `4052d71`, Sprite job `trial-paint-r2`):
+   - Already passed full CI + desktop/mobile walks + `qa-seat-smoke` at `6b10609` (including folded-in 4-line `Net::step_sandbox` `human.stroke.take()` fix for Trial Lab freehand paint spells).
+   - Currently finishing its `2c21b15` re-merge gate (`WorldInputContext` `SystemParam` bundle in `ui_view/input.rs` to stay under Bevy's 16-param cap alongside `Fix-MobileTouch`, plus `lobby.rs` resolution with `Fix-P2P-Polish`).
+2. **`Fix-A11yFocus`** (`50baeea3-a7ef-41e4-b555-0603950f88be`, branch `fix-a11y-focus` @ `b1e321e`, Sprite job `a11y-focus-gate`):
+   - Final Phase 2 fix branch: wires all 8 Settings -> Visuals & Accessibility controls into live runtime + `runebreak.visuals.v1` persistence, keyboard-only Tab/Shift+Tab/Enter/Arrow focus nav & focus ring, two-way keybind swap, slider scrub & `0`-segment fix.
+   - Already merged **`int-b3p` (`e1cbeb4`)** cleanly (resolving `juice.rs` batched `Mesh2d`/`FxLoad` and `sprites.rs`) and is running its full `debug=0` Sprite gate (`ci.sh` + desktop/mobile walks). Note: shares `ui_view/input.rs` and `ui_view/view.rs` with `Fix-TrialPaint`, so whichever lands second will need a small final merge on those 2 files.
+3. **`Fix-JoinE2E-v2`** (`411ba3da-e416-4ef8-8b9b-8bfe3058ce4b`, branch `fix-join-e2e-v2` off `2c21b15`, Sprite job `join-e2e-s1`):
+   - PM reported `harness::join_e2e::scripted_llm_vs_bot_with_reconnect_by_token` still failed ~20–30% on `int-b3o` (`played == 2` at `join_e2e.rs:384` even though `restarted == true` and `assert_agree` passed).
+   - Worker is reproducing with full outcome/transcript/relay diagnostics, fixing the real root cause, and proving **30/30 on two independent headless Sprites** (60/60 total) + `CI_HEADLESS=1 scripts/ci.sh`.
 
 ---
 
-## 3. Standing Rules & Operator Directives
+## 2. Remaining Phase 3 Queue (9 Branches — High UI/Client Overlap)
 
-- **Model routing:** New implementer units go to **`antigravity-acp-2/gemini-4-neon-*`** (`modeId: "auto"`, `features: { auto_accept: true }`, verify `runtimeInfo.model`, `BypassSandbox: true` for shell/nix/cargo due to broken Antigravity sandbox on host, `Co-Authored-By: Gemini 4 Neon <noreply@google.com>`). Always check `idle` before messaging any Antigravity session (ISS-012).
-- **Product principles (`AGENTS.md` Rule 11):**
-  1. **Build features first, then work out how to present them simply** (simplifying presentation follows feature work and never holds features back).
-  2. **Depth is intuitive and optional** (new players pick it up and have fun right away; creative players can go deep).
-- **Fly.io deploy rules:** Standing operator GO for `brimstroke` only (`<org>` via `--org`, `$TOKEN_PATH` by path only, never print/embed values, never use user-wide login, never touch other apps). Standalone scale-to-zero app (`min_machines_running = 0`, no `gs-*` integration). Pre-deploy app-scoped `flyctl machine start` approved by Concierge for H1 live handoffs; builds run `--local-only` (app-pinned token cannot use org Depot).
-- **Storage hygiene:** Keep heavy build caches and model weights under `~/.cache/` (avoid filling the repo disk partition).
-- **Autonomy:** Do not block on low-stakes choices. Escalate only one-way doors, money, or security behaviour.
+These branches share `crates/client/src/ui_view/{core,input,layout,mod,view}.rs` and `crates/ui/src/model/mod.rs`, so the prior plan was to rebase & gate them **sequentially, smallest first** (Astra decides the new priority/order):
+
+1. **`Prof-1`** — branch `prof1-storage` (`e761e48`): Browser `localStorage`/IndexedDB persistence adapter (`Storage`), `.runebreak` portable profile export/import (Merge/Replace/Cancel), fixing `MemStorage` reload data loss. Touches `main.rs`, `sprites.rs`, `storage.rs`, `ui_view/{canvas,core}.rs`, `ui/src/{docs,model/mod}.rs`.
+2. **`Share-1`** — branch `share1-deeplinks` (`dc4e6ce`): Shareable URL deep-links (`?book`/`?map`/`?skin`/`?room`), inline share bundles, non-destructive import modal & library browser. Touches `deeplink.rs`, `main.rs`, `p2p_link.rs`, `shell.rs`, `ui_view/core.rs`, `ui/src/{docs,shell,model/{canvas,forge,lobby,mod,wardrobe}}.rs`.
+3. **`Replay-2`** — branch `replay2-viewer` (`b8bda7e`): In-client replay viewer, playback controls, cast/inspect log UI, mobile/real-match suite coverage. Touches `audio.rs`, `game.rs`, `main.rs`, `play.rs`, `replay.rs`, `ui_view/{core,layout,mod,replay,view}.rs`, `ui/src/{ids,lib,shell,model/{mod,replay}}.rs`, UI suites.
+4. **`UX-1`** — branch `ux1-hud-aim` (`4726353`): Match HUD & aim polish (aim meter, joystick refinement, juice/sprite hooks, HUD ids/layout). Touches `input.rs`, `juice.rs`, `pointer.rs`, `sprites.rs`, `ui_view/{aim_meter,core,input,joystick,layout,mod,view}.rs`, `ui/src/{ids,model/{hud,mod}}.rs`, `ui-walk.mjs`, Suites F/G. (Watch `juice.rs`/`sprites.rs` against `int-b3p`.)
+5. **`UX-2`** — branch `ux2-spellcraft` (`04fcd08`): Spellcraft/Forge UI overhaul & live testbox polish. Touches `ui_view/{core,input,layout,mod,testbox,view}.rs`, `ui/src/model/forge.rs`.
+6. **`UX-3`** — branch `ux3-screens` (`154958e`): Title/Lobby/Canvas/Wardrobe screen polish & compact mobile lobby layout across scripts and Suites A–G. Touches `play.rs`, `relay_e2e.rs`, `shell.rs`, `ui_view/{canvas,core,layout,mod,view}.rs`, `ui/src/{docs,ids,keys,walk,model/{canvas,lobby,mod,wardrobe}}.rs`, E2E scripts & Suites A–G. (**Note:** resolve `wardrobe.rs` carefully to preserve `Wardrobe preview` landed in `51b9482`.)
+7. **`Hub-1`** — branch `hub1-lab` (`c2c510f`): Artificer Lab interactive hub level (`content/levels/artificer_lab.ron`, `hub_level.rs`, `client/src/hub.rs`, audio/camera/input/ui_view/model/hub, Suites A/G).
+8. **`Items-3`** — branch `items3-vfx` (`129223a`): In-match 16x16 custom item icons, anvil forge animation & rune-driven aura VFX (`anvil.rs`, `juice.rs`, `ui_view/{anvil,mod,view}.rs`, `ui/src/model/{anvil,forge,hud}.rs`, `tests/ui/suite_h_anvil.json`). (Watch `juice.rs` against `int-b3p` batched `Mesh2d`.)
+9. **`QA-Harness-1`** — branch `qa-harness1` (`27e7626`): Creator round-trip CI suites (`suite_h/i/j`), audio 5-bus/voice-limit & multi-slot checks, `qa-seat` telemetry, playtest docs. Rebase **last** (after `UX-2`) so Suite H `"Custom 2"` label and Suite I desktop Spellcraft grid align cleanly.
+
+### Notable Open QA / Backlog Follow-Ups Logged During Close-Out
+- **UI-2 activated coverage gap (rule 13):** PM flagged that after `Fix-MobileTouch`, desktop UI-2 activated count dropped from 100% to 355/387 (32 actionable IDs from MobileTouch not yet clicked by any walk suite). Small suite-step follow-up (or fold into `QA-Harness-1`).
+- **Speculative `Match.stats` rollback on remote concede:** Found during `Fix-TrialPaint`'s `qa-seat-smoke` testing — forfeiting mid-retreat while fire DoT ticks can cause a minor client-side stats divergence (`host env 14` vs `guest env 11`) because `Net::step` accumulates `apply_match_events` during active-seat speculative ticks without rolling `Match.stats` back on remote concede. Logged in `docs/handoff/fix-trial-paint.md` and PM's `docs/status.md` backlog.
+- **WASM brotli size ratchet:** Monitor release WASM brotli size with PM after batches; only run `Size-1` if Phase 3 approaches the `6.0 MB` ceiling.
 
 ---
 
-## 4. Next Milestones
+## 3. Parked `wip:` Branches (Preserved Locally, Not Pushed)
 
-1. **Merge Wave PI1-A:** Neon visual GO on `U1` → merge `U1` → merge `M1` & `C4` back-to-back (`SIM_VERSION 11`, `PROTO_VERSION 3`, single replay corpus re-record).
-2. **Execute & merge Wave PI1-B:** `U2` UI Simplification Pass + real browser clipboard & `localStorage` seat-token rejoin unit (Neon visual GO + Suites A–F + Playwright).
-3. **Sync & Deploy #4:** `gitleaks` scan + fast-forward push `main` to `origin` + deploy #4 to `https://brimstroke.fly.dev` + QA4 playtest round.
-4. **Soundtrack integration** (once operator picks a model from the demos): master 6 cues (80 kbps AAC `.m4a`), lazy-fetch in `audio.js`, add license attribution, purge unused weights, deploy.
-5. **Mobile landscape Play-First** (only if operator green-lights after real-phone smoke test + U2).
+All 6 were committed locally as `"wip(...): WIP, ungated, parked 2026-12-14"` with stale `target/` dirs pruned:
+
+| Branch | SHA | Approx. % Complete | What Remains |
+| :--- | :--- | :--- | :--- |
+| `hub2-shared-lab` | `613f867` | ~85% | Code + `docs/handoff/hub2.md` written. Depends on `Hub-1` landing first; needs rebase, full gate, and **mandatory Fable security review** of the `MatchFactory` zlib codec before merge. |
+| `nat1-online` | `fae2646` | ~85% | 23 modified + 3 new files + `docs/handoff/nat1.md` (`wss` online native cross-play, clipboard/CLI/window UX). Needs a 2-line `Cargo.toml` contract commit on `main` via PM + rebase + gate. |
+| `lives1-sim` | `731eecb` | ~65% | 35 modified + 2 new test files (4-lives + pick-anywhere respawn). Major `SIM_VERSION` / `PROTO_VERSION` / `OBS_VERSION` bump; unreviewed and ungated; needs rebase onto `SIM 17` + golden replay re-record + Fable contract review. |
+| `live3-client` | `c2869b9` | ~60% | 17 modified + 2 new files (Live/Real-time mode client). Ungated; depends on prior Live-1/2 + heavy client rebase. |
+| `map1-camera` | `834c378` | ~20% | 3 modified files (early Map-1 blast-front camera/action director WIP). Needs design finish + rebase + gate. |
+| `prof-feats` | `d350ceb` | ~15% | 2 small ID files stacked on `prof1-storage` (Grimoire Feats scaffold). Depends on `Prof-1`. |
 
 ---
 
-## 5. Key Documents
+## 4. Deferred Units
 
-- `AGENTS.md`
-- `docs/status.md`
-- `docs/handoff/pm.md`
-- `docs/handoff/playtest-iter-1.md`
-- `docs/deploy/fly-spike-results.md`
-- `docs/deploy-conventions.md`
-- `docs/tech-architecture.md`
-- `docs/creative-design.md`
-- `docs/ui-and-audio-spec.md`
+- **`Fix-WasmMemory`:** **Now DONE** by Opus perf (`760c145c`) as `fix-wasm-memory` (`03a6048`, batched `Mesh2d` effect layers), currently gating in PM's `int-b3p` (`e1cbeb4`). Do not backfill.
+- **`Fix-UiTransitionPerf`:** Deferred / not started (`fix-ui-perf` glyph-atlas prewarm already landed in `51b9482`, and `perf-inspect` in `int-b3p` adds live hitch profiling to guide whether more UI transition work is needed).
+- **`Size-1`:** Deferred unless WASM brotli size approaches `6.0 MB`.
+- **`Party-2` external-room auto-announce:** ("only auto-announce rooms created locally") Explicitly held in `docs/status.md` backlog per final PM/Lead ruling.
+
+---
+
+## 5. On-Disk State & Preserved Artifacts
+
+- **Working trees:** Every worktree under the Paseo worktree root is clean (`git status --short` empty). `/home` has **293 GB free (69% used)**.
+- **This file (`docs/lead-handoff.md`):** Written untracked in the main repo checkout so Astra/PM can read and commit it cleanly on a branch/docs commit (per `AGENTS.md` rule 5, only PM commits/merges to `main`).
+- **QA burn report backups:** All 21 `/tmp/qa-burn/*/report.md` files (including `wasm-prof-report.md`, `bench-sml-report.md`, `perf-wasm-report.md`, `sim16-mobile-report.md`, `starters-sim16-report.md`, `ux-fullstack-report.md`) were backed up to `$HOME/.cache/spellpaint-lead/qa-burn-backup/` so they survive `/tmp` cleanup. A Rule-10-scrubbed copy of `wasm-prof-report.md` has not yet been committed to `docs/playtest/` — worth folding in whenever you write the state-of-the-project assessment.
+- **Historical worktrees:** All Phase 1 & Phase 2 branches merged during this close-out already had their worktrees and `CARGO_TARGET_DIR`s deleted. Older pre-close-out merged worktrees remain clean on disk and can be pruned at leisure.
+
+---
+
+## 6. Operational Gotchas & Team Roster
+
+### Fly Sprites & Compute
+- **Sprites only (`--backend sprite --needs nix`), work in `~/work` on the Sprite (never `/work`):** Machines refused `/work` (`mkdir: /work: Permission denied`) and are fallback-only after a `debug=0` Sprite OOMs (with reason logged to Concierge).
+- **Mandatory `debug=0` on every client Sprite gate (Concierge standing rule):** Always export:
+  ```bash
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CI_JOBS=4 RUNEBREAK_NO_AUDIO=1
+  unset FLY_APP_NAME FLY_MACHINE_ID FLY_PRIVATE_IP
+  ```
+  Since `Party-2` landed, full debuginfo pushes `mold`/`rust-lld` client test linking past the Sprite's 16 GB RAM cap (OOM thrash). `debug=0` links cleanly with ample headroom.
+- **`PUSH_FAILED` > ~20 MB (fly-dispatch #111):** Pushing the full repo (~41 MB because of `web/music/`) fails on both Sprites and Machines. Use a **slim push**: tarball the tree excluding `web/music/`, `.git`, and `target/` (~2–3 MB), push `web/music/` separately in 4 batches of ~5 files, and reassemble on the Sprite. See PM's proven helper `$HOME/.cache/spellpaint-pm/fly-gate-slim.sh` for the exact pattern.
+- **Teardown:** Always run `fly-dispatch --json compute down --backend sprite --job <job>` and confirm `hosts_up: 0` via `fly-dispatch --json compute ls`.
+
+### Host Hardware & Agent Runtime
+- **Host DRAM fault (`ISS-013`):** Heavy local `rustc` builds under load hit intermittent crashes. Check `uptime`, keep 1-min load under ~12, nice local builds, and offload heavy full-CI / browser-walk gates to `debug=0` Sprites.
+- **Speaker safety (`AGENTS.md` rule 4):** Operator hears the speakers; always launch test browsers with `--mute-audio` and never play audio in Paseo browser tabs.
+- **If spawning Gemini Neon (`antigravity-acp-2`) workers:**
+  1. Host Antigravity command sandbox fails (`connection reset by peer`); brief Neon workers to pass `BypassSandbox: true` on `run_command` (sanctioned under `auto` + `auto_accept`).
+  2. Antigravity ACP sessions are **not woken** when a background `run_command` finishes; Neon workers must stay in-turn polling backgrounded commands (`sleep 8` + status check) and never end a turn waiting on a background job.
+- **Publishability (`AGENTS.md` rule 10):** Public repo (`MIT OR Apache-2.0`). Keep tracked files free of absolute local paths, Fly org slugs, private IPs, and secrets; verify `scripts/license-audit.sh --check` on every branch.
+
+### Key Contacts
+- **PM (Opus):** `a9608c84-a1f1-4d9a-87c8-5d72e97a30c1` — owns merges to `main`, `Cargo.lock`/contract changes, `gitleaks` + pushes, and `deploy/deploy.sh` deploys.
+- **Technical Designer (Fable):** `b08eb958-bded-49d2-ae13-568da6902fff` — architecture/security reviews (`Party-1-Hardening` & `Party-2` both signed off; nothing currently owed).
+- **Concierge:** `30835b7b-da59-470f-b618-5a079c710fbf` — escalations, gaming mode announcements, operator relays.
+- **Opus Perf Engineer:** `760c145c-4053-4d49-a67d-e7f1d546813c` — owns `perf-*` and `fix-wasm-memory` (`juice.rs`, `sprites.rs`, `quad_batch.rs`, `audio.js`, `relay/statics.rs`). Do not backfill.
