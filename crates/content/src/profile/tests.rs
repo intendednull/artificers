@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 
 use sim::{MatId, SpellRef, Spellbook, Tables};
 
-use crate::items::{ItemLooks, SPELLBOOK_FORMAT_ITEMS, SpellbookDoc, validate_item_looks};
+use crate::items::{
+    ITEM_KIND_COUNT, ItemCodecError, ItemLooks, ItemLooksError, SPELLBOOK_FORMAT_ITEMS,
+    SpellbookDoc, encode_spellbook_doc, validate_item_looks,
+};
 use crate::level::{
     LEVEL_FORMAT, LevelData, LevelMeta, LevelTheme, SuddenDeathDefault, WindProfile,
 };
@@ -2299,8 +2302,10 @@ fn format3_invalid_looks_are_cleared_and_the_book_kept_as_format2() {
     let book = valid_spellbook(&tables, "Bad Art Book");
     let format2 = spellbook_item_bytes(&book);
 
+    // A future template kind does not shield broken pixels in the same slot.
     let mut unknown_kind = painted_looks();
-    unknown_kind.items[2].kind = 12; // a template kind from a newer build
+    unknown_kind.items[2].kind = 12;
+    unknown_kind.items[2].pixels = Some(vec![40u8; 256]);
     let mut big_index = painted_looks();
     big_index.items[0].pixels.as_mut().unwrap()[0] = 32; // pixel index > 31
     let mut too_few_opaque = painted_looks();
@@ -2376,7 +2381,7 @@ fn format3_rules_invalid_book_gets_the_format2_verdict() {
         .to_bytes()
         .unwrap();
     let mut bad_looks = painted_looks();
-    bad_looks.items[0].kind = 200;
+    bad_looks.items[0].pixels = Some(vec![1u8; 300]);
     let f3_bad_looks = raw_format3(&SpellbookDoc::with_looks(bad_book.clone(), bad_looks));
     for bytes in [&f2, &f3_painted, &f3_bad_looks] {
         assert_eq!(
@@ -2609,7 +2614,7 @@ fn repaired_format3_item_converges_in_merge_and_repeats_as_a_no_op() {
     let book = valid_spellbook(&tables, "Synced Book");
     let f2 = spellbook_item_bytes(&book);
     let mut bad_looks = painted_looks();
-    bad_looks.items[5].kind = 99;
+    bad_looks.items[5].pixels = Some(vec![0u8; 256]);
     let bad_f3 = raw_format3(&SpellbookDoc::with_looks(book, bad_looks));
 
     let raw_bad = Profile {
@@ -2797,4 +2802,222 @@ fn format3_items_survive_bundle_inline_share_and_file_import() {
     );
     assert_eq!(merged.items.len(), 1);
     assert_eq!(merged.items[0].bytes, painted_bytes);
+}
+
+// ------------------------------------------- future template kinds (items-spec §2, Fable 12-14)
+
+/// Valid painted looks plus one slot whose template `kind` comes from a newer build.
+fn future_kind_looks() -> ItemLooks {
+    let mut looks = painted_looks();
+    looks.items[3].kind = ITEM_KIND_COUNT as u8; // 12: first kind this build does not know
+    looks.items[4].kind = 200;
+    looks.items[4].pixels = Some(vec![2u8; 256]); // painted art on a future kind is kept too
+    assert!(matches!(
+        validate_item_looks(&looks),
+        Err(ItemLooksError::UnknownKind { .. })
+    ));
+    looks
+}
+
+#[test]
+fn stored_future_template_kind_is_kept_byte_for_byte() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let book = valid_spellbook(&tables, "Future Book");
+    let raw = raw_format3(&SpellbookDoc::with_looks(book.clone(), future_kind_looks()));
+
+    let (got, report) = decode_raw_profile(
+        &tables,
+        stamp,
+        vec![book_item(1, "Future", stamp, now, raw.clone())],
+        now,
+    );
+    assert_eq!(report.kept, 1);
+    assert!(report.skipped.is_empty());
+    assert!(report.cleared_looks.is_empty());
+    // Flagged so a client whose strict decoder refuses it archives rather than overwrites it.
+    assert_eq!(report.needs_attention, vec![make_id(1)]);
+    assert_eq!(got.items[0].bytes, raw);
+
+    // A rules-invalid future-kind book under a stale stamp is listed exactly once.
+    let stale_stamp = ContentStamp {
+        sim_version: stamp.sim_version,
+        content_hash: stamp.content_hash ^ 0xFFFF,
+    };
+    let mut bad_book = book.clone();
+    bad_book.spells[0] = SpellRef(Vec::new());
+    let bad_raw = raw_format3(&SpellbookDoc::with_looks(bad_book, future_kind_looks()));
+    let (stale, stale_report) = decode_raw_profile(
+        &tables,
+        stamp,
+        vec![book_item(
+            2,
+            "Stale Future",
+            stale_stamp,
+            now,
+            bad_raw.clone(),
+        )],
+        now,
+    );
+    assert_eq!(stale_report.needs_attention, vec![make_id(2)]);
+    assert!(stale_report.cleared_looks.is_empty());
+    assert_eq!(stale.items[0].bytes, bad_raw);
+
+    // Stable across re-encode.
+    let (Decoded::Profile(again), again_report) =
+        decode(&encode(&got, now).unwrap(), &tables, now).unwrap()
+    else {
+        panic!("expected Profile");
+    };
+    assert_eq!(again.items, got.items);
+    assert!(again_report.cleared_looks.is_empty());
+    assert_eq!(again_report.needs_attention, vec![make_id(1)]);
+}
+
+#[test]
+fn bundled_future_template_kind_is_cleared_to_format2() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let book = valid_spellbook(&tables, "Future Book");
+    let raw = raw_format3(&SpellbookDoc::with_looks(book.clone(), future_kind_looks()));
+
+    let bundle = encode_bundle(&[book_item(9, "Future", stamp, now, raw)], stamp, now).unwrap();
+    let (Decoded::Bundle(items), report) = decode(&bundle, &tables, now).unwrap() else {
+        panic!("expected Bundle");
+    };
+    assert_eq!(report.kept, 1);
+    assert_eq!(report.cleared_looks, vec![make_id(0)]);
+    assert!(report.needs_attention.is_empty());
+    assert_eq!(items[0].bytes, spellbook_item_bytes(&book));
+}
+
+#[test]
+fn stored_future_template_kind_with_broken_pixels_elsewhere_is_cleared() {
+    let tables = test_tables();
+    let stamp = ContentStamp::current(&tables);
+    let now = 1_800_000_000_000u64;
+    let book = valid_spellbook(&tables, "Future Book");
+    let mut looks = future_kind_looks();
+    looks.items[0].pixels.as_mut().unwrap()[9] = 32; // broken pixel in another slot
+    let raw = raw_format3(&SpellbookDoc::with_looks(book.clone(), looks));
+
+    let (got, report) = decode_raw_profile(
+        &tables,
+        stamp,
+        vec![book_item(1, "Future", stamp, now, raw)],
+        now,
+    );
+    assert_eq!(report.kept, 1);
+    assert_eq!(report.cleared_looks, vec![make_id(1)]);
+    assert!(report.needs_attention.is_empty());
+    assert_eq!(got.items[0].bytes, spellbook_item_bytes(&book));
+}
+
+#[test]
+fn stored_book_helpers_round_trip_future_kinds_and_refuse_broken_pixels() {
+    let tables = test_tables();
+    let book = valid_spellbook(&tables, "Future Book");
+    let looks = future_kind_looks();
+    let raw = raw_format3(&SpellbookDoc::with_looks(book.clone(), looks.clone()));
+
+    // Future kinds decode with their raw kind and pixels and re-encode byte for byte.
+    let doc = decode_stored_book(&raw, &tables).unwrap();
+    let got_looks = doc.looks.as_ref().unwrap();
+    assert_eq!(got_looks, &looks);
+    assert!(usize::from(got_looks.items[3].kind) >= ITEM_KIND_COUNT);
+    assert_eq!(got_looks.items[4].pixels.as_deref(), Some(&[2u8; 256][..]));
+    assert_eq!(encode_stored_book(&doc).unwrap(), raw);
+
+    // The strict codec is unchanged: it refuses unknown kinds both ways.
+    assert!(matches!(
+        encode_spellbook_doc(&doc),
+        Err(ItemCodecError::InvalidLooks(ItemLooksError::UnknownKind {
+            slot: 3,
+            kind: 12
+        }))
+    ));
+    assert!(matches!(
+        SpellbookDoc::from_bytes(&raw, &tables),
+        Err(ItemCodecError::InvalidLooks(
+            ItemLooksError::UnknownKind { .. }
+        ))
+    ));
+
+    // Broken pixels are refused by both helpers, in a known or a future-kind slot.
+    for slot in [0usize, 4] {
+        let mut broken = looks.clone();
+        broken.items[slot].pixels = Some(vec![1u8; 255]);
+        let broken_doc = SpellbookDoc::with_looks(book.clone(), broken);
+        let expected = ItemCodecError::InvalidLooks(ItemLooksError::InvalidPixels {
+            slot: slot as u8,
+            error: crate::pixel::PixelError::LengthMismatch {
+                expected: 256,
+                actual: 255,
+            },
+        });
+        assert_eq!(
+            decode_stored_book(&raw_format3(&broken_doc), &tables),
+            Err(expected.clone())
+        );
+        assert_eq!(encode_stored_book(&broken_doc), Err(expected));
+    }
+
+    // A normal painted book behaves exactly as the strict codec; unpainted stays Format 2.
+    let painted = SpellbookDoc::with_looks(book.clone(), painted_looks());
+    let painted_bytes = painted.to_bytes().unwrap();
+    assert_eq!(
+        decode_stored_book(&painted_bytes, &tables).unwrap(),
+        SpellbookDoc::from_bytes(&painted_bytes, &tables).unwrap()
+    );
+    assert_eq!(encode_stored_book(&painted).unwrap(), painted_bytes);
+    let f2 = spellbook_item_bytes(&book);
+    assert_eq!(
+        decode_stored_book(&f2, &tables).unwrap(),
+        SpellbookDoc::unpainted(book.clone())
+    );
+    assert_eq!(
+        encode_stored_book(&SpellbookDoc::unpainted(book.clone())).unwrap(),
+        f2
+    );
+
+    // Strict caps and rules.
+    let mut trailing = raw.clone();
+    trailing.push(0);
+    let mut wrong_tag = raw.clone();
+    wrong_tag[0] = 4;
+    for bad in [
+        &trailing,
+        &wrong_tag,
+        &raw[..raw.len() - 1].to_vec(),
+        &Vec::new(),
+    ] {
+        assert_eq!(
+            decode_stored_book(bad, &tables),
+            Err(ItemCodecError::Malformed)
+        );
+    }
+    assert_eq!(
+        decode_stored_book(
+            &vec![SPELLBOOK_FORMAT_ITEMS; MAX_SPELLBOOK_BYTES + 1],
+            &tables
+        ),
+        Err(ItemCodecError::Malformed)
+    );
+    let mut bad_name = doc.clone();
+    bad_name.book.name = String::new();
+    assert_eq!(
+        encode_stored_book(&bad_name),
+        Err(ItemCodecError::Malformed)
+    );
+    let mut bad_rules = book.clone();
+    bad_rules.spells[0] = SpellRef(Vec::new());
+    assert!(matches!(
+        decode_stored_book(
+            &raw_format3(&SpellbookDoc::with_looks(bad_rules, looks)),
+            &tables
+        ),
+        Err(ItemCodecError::InvalidBook(_))
+    ));
 }
