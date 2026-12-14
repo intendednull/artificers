@@ -9,6 +9,8 @@
 //! - **Zero UI tree rebuilds on hover:** one persistent [`TooltipRoot`] entity lives outside
 //!   `UiRoot` and updates in place.
 
+use std::collections::BTreeSet;
+
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiScale};
@@ -90,7 +92,28 @@ pub struct TooltipState {
     warm_ms: f32,
     touch_hold: Option<TouchHold>,
     mobile_active: Option<MobileInspect>,
+    /// Touch finger IDs that triggered a mobile long-press inspect strip; consumed on finger
+    /// release/cancel by `input::pointer_and_keys` so lifting the finger never fires `UiAction::Click`.
+    suppressed_touch_fingers: BTreeSet<u64>,
     shown_key: Option<(QaId, Tooltip, LayoutMode)>,
+}
+
+impl TooltipState {
+    /// Returns `true` and clears suppression if `finger` already triggered a mobile long-press.
+    pub fn take_suppressed_touch(&mut self, finger: u64) -> bool {
+        self.suppressed_touch_fingers.remove(&finger)
+    }
+
+    /// Clears any stale suppression entry when a new touch starts with `finger`.
+    pub fn clear_suppressed_touch(&mut self, finger: u64) {
+        self.suppressed_touch_fingers.remove(&finger);
+    }
+
+    /// Whether `finger` is currently marked as consumed by a mobile long-press.
+    #[cfg(test)]
+    pub fn is_touch_suppressed(&self, finger: u64) -> bool {
+        self.suppressed_touch_fingers.contains(&finger)
+    }
 }
 
 /// Spawns the single persistent `TooltipRoot` entity once at startup.
@@ -111,7 +134,7 @@ pub fn setup(mut commands: Commands) {
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
-        BackgroundColor(Color::srgba_u8(12, 15, 21, 248)),
+        BackgroundColor(Color::srgba_u8(12, 15, 21, 255)),
         BorderColor::all(Color::srgb_u8(0xC4, 0x9A, 0x54)),
         GlobalZIndex(25),
         Pickable::IGNORE,
@@ -162,6 +185,9 @@ pub fn update(
         let layout = snap.layout;
         let safe_area = c.safe_area;
         let open_select = c.open_select.is_some();
+        // Under walker `manual_clock` (deterministic UI suites on slow SwiftShader), treat each
+        // frame as one nominal 60 Hz step so a 2-frame tap never exceeds `MOBILE_LONG_PRESS_MS`.
+        let step_dt_ms = if c.manual_clock { 16.0 } else { dt_ms };
 
         let desired: Option<(QaId, Tooltip, Rect)> = match layout {
             LayoutMode::Desktop => {
@@ -210,7 +236,7 @@ pub fn update(
                 if touches.any_just_pressed() {
                     state.mobile_active = None;
                     if let Some(t) = touches.iter_just_pressed().next() {
-                        let pos = t.position();
+                        let pos = super::input::touch_logical_pos(t.position(), &window);
                         if let Some((rect, id)) = targets.at(pos)
                             && snap.nodes.get(&id).is_some_and(|n| n.tooltip.is_some())
                         {
@@ -226,25 +252,29 @@ pub fn update(
                             state.touch_hold = None;
                         }
                     }
-                }
-
-                // Advance long-press timer while the same finger stays still.
-                if let Some(hold) = &mut state.touch_hold {
+                } else if let Some(hold) = &mut state.touch_hold {
+                    // Advance long-press timer on frames after the initial touch-down while
+                    // the same finger stays still (never count the pre-touch frame's dt).
                     if let Some(t) = touches.get_pressed(hold.finger) {
-                        if t.position().distance(hold.start) > MOBILE_MOVE_SLOP_PX {
+                        let pos = super::input::touch_logical_pos(t.position(), &window);
+                        if pos.distance(hold.start) > MOBILE_MOVE_SLOP_PX {
                             state.touch_hold = None;
                         } else {
-                            hold.elapsed_ms += dt_ms;
+                            hold.elapsed_ms += step_dt_ms;
                             if !hold.triggered
                                 && hold.elapsed_ms >= MOBILE_LONG_PRESS_MS
                                 && let Some(tip) =
                                     snap.nodes.get(&hold.id).and_then(|n| n.tooltip.clone())
                             {
                                 hold.triggered = true;
+                                let finger = hold.finger;
+                                let id = hold.id.clone();
+                                let rect = hold.rect;
+                                state.suppressed_touch_fingers.insert(finger);
                                 state.mobile_active = Some(MobileInspect {
-                                    id: hold.id.clone(),
+                                    id,
                                     tooltip: tip,
-                                    rect: hold.rect,
+                                    rect,
                                     remaining_ms: MOBILE_DISMISS_MS,
                                 });
                             }
@@ -255,7 +285,7 @@ pub fn update(
                 }
 
                 if let Some(active) = &mut state.mobile_active {
-                    active.remaining_ms = (active.remaining_ms - dt_ms).max(0.0);
+                    active.remaining_ms = (active.remaining_ms - step_dt_ms).max(0.0);
                     if active.remaining_ms <= 0.0 || !snap.nodes.contains_key(&active.id) {
                         state.mobile_active = None;
                     }
@@ -287,7 +317,7 @@ pub fn update(
     let content_changed = state.shown_key.as_ref() != Some(&key);
     if content_changed {
         state.shown_key = Some(key);
-        *bg = BackgroundColor(theme.void.mix(&theme.slate_bg, 0.85).with_alpha(0.97));
+        *bg = BackgroundColor(theme.void.mix(&theme.slate_bg, 0.85).with_alpha(1.0));
         *border = BorderColor::all(theme.brass);
         let card_w = if compact {
             (ui_vp.x - safe_area.left - safe_area.right - 24.0).clamp(240.0, 560.0)
@@ -575,5 +605,196 @@ mod tests {
         let p = clamp_mobile_strip_pos(high_target, card, vp, safe);
         assert!(p.y + card.y <= vp.y - safe.bottom - EDGE_MARGIN);
         assert!(p.y > 200.0);
+    }
+
+    #[test]
+    fn mobile_long_press_suppresses_release_click_while_short_tap_still_clicks() {
+        use std::time::Duration;
+
+        use bevy::input::InputSystems;
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        use super::super::input::{self, HitList};
+        use super::super::view::Hit;
+
+        // Reset shared UI core to CompactTouch on Spellcraft, where `card.craft.rune.bouncy` is
+        // enabled, carries a tooltip, and adds a rune to the first empty slot (`slot.craft.rune.1`
+        // in the stub catalog) when clicked.
+        let target_id = ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap();
+        let next_slot_id = ui::ids::SLOT_CRAFT_RUNE.at(1).unwrap();
+        core::with(|c| {
+            *c = core::Core::with_mode(crate::play::Mode::Stub);
+            c.shell.set_layout(LayoutMode::CompactTouch);
+            c.act(ui::UiAction::Click(ui::ids::BTN_TITLE_SPELLCRAFT.id()));
+            let snap = c.shell.snapshot();
+            assert!(
+                snap.nodes
+                    .get(&target_id)
+                    .is_some_and(|n| n.enabled && n.tooltip.is_some()),
+                "expected enabled tooltipped card.craft.rune.bouncy"
+            );
+            assert_eq!(
+                snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
+                Some("(empty)")
+            );
+        });
+
+        let mut app = App::new();
+        app.add_plugins(bevy::input::InputPlugin);
+        app.init_resource::<Time>()
+            .init_resource::<UiScale>()
+            .init_resource::<HitList>()
+            .init_resource::<TooltipTargets>()
+            .init_resource::<TooltipState>()
+            .init_resource::<crate::pointer::Pointer>()
+            .init_resource::<crate::input::InputGate>();
+
+        let mut fonts = Assets::<Font>::default();
+        let mut images = Assets::<Image>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        app.insert_resource(theme);
+
+        let mut win = Window::default();
+        win.resolution.set(844.0, 390.0);
+        let win_entity = app.world_mut().spawn((win, PrimaryWindow)).id();
+
+        let rect = Rect::from_corners(Vec2::new(200.0, 260.0), Vec2::new(320.0, 320.0));
+        let tap_pos = rect.center();
+        app.world_mut()
+            .resource_mut::<HitList>()
+            .0
+            .push((rect, 1, Hit::Node(target_id.clone())));
+        app.world_mut()
+            .resource_mut::<TooltipTargets>()
+            .0
+            .push((rect, 1, target_id.clone()));
+
+        app.add_systems(Startup, setup)
+            .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
+            .add_systems(Update, update);
+
+        // Startup frame.
+        app.update();
+
+        // 1) Long-press (>= 350 ms) opens the mobile inspect strip and suppresses release click.
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: tap_pos,
+            window: win_entity,
+            force: None,
+            id: 1,
+        });
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(16));
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<TooltipState>()
+                .is_touch_suppressed(1)
+        );
+
+        for _ in 0..5 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(80));
+            app.update();
+        }
+        {
+            let st = app.world().resource::<TooltipState>();
+            assert!(
+                st.mobile_active.is_some(),
+                "long-press >= 350 ms must open mobile inspect strip"
+            );
+            assert!(
+                st.is_touch_suppressed(1),
+                "triggered long-press finger must be marked suppressed"
+            );
+        }
+        // Verify P2 opaque background (alpha == 1.0, no linear-space bleed-through).
+        let bg_alpha = app
+            .world_mut()
+            .query_filtered::<&BackgroundColor, With<TooltipRoot>>()
+            .single(app.world())
+            .expect("TooltipRoot exists")
+            .0
+            .alpha();
+        assert_eq!(bg_alpha, 1.0, "tooltip background must be fully opaque");
+
+        // Release finger 1: must NOT emit UiAction::Click (slot 2 stays empty).
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Ended,
+            position: tap_pos,
+            window: win_entity,
+            force: None,
+            id: 1,
+        });
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(16));
+        app.update();
+
+        assert!(
+            !app.world()
+                .resource::<TooltipState>()
+                .is_touch_suppressed(1),
+            "suppression entry must clear after finger release"
+        );
+        assert!(
+            app.world()
+                .resource::<TooltipState>()
+                .mobile_active
+                .is_some(),
+            "inspect strip stays visible after releasing the long-press finger"
+        );
+        core::with(|c| {
+            let snap = c.shell.snapshot();
+            assert_eq!(
+                snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
+                Some("(empty)"),
+                "long-press release must NOT click card.craft.rune.bouncy"
+            );
+        });
+
+        // 2) Normal short tap (< 350 ms) dismisses strip and STILL emits UiAction::Click.
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: tap_pos,
+            window: win_entity,
+            force: None,
+            id: 2,
+        });
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        app.update();
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        app.update();
+
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Ended,
+            position: tap_pos,
+            window: win_entity,
+            force: None,
+            id: 2,
+        });
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(16));
+        app.update();
+
+        core::with(|c| {
+            let snap = c.shell.snapshot();
+            assert_eq!(
+                snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
+                Some("bouncy"),
+                "short tap (< 350 ms) must still fire UiAction::Click"
+            );
+            // Restore clean default core state for any other tests in the process.
+            *c = core::Core::new();
+        });
     }
 }

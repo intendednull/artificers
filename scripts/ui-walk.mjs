@@ -51,7 +51,8 @@ const WAIT_TIMEOUT_MS = 5000;
 const mobile = !!opt.mobile;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
-const relay = !!opt.relay || e2e;
+const party = !!opt.party;
+const relay = !!opt.relay || e2e || party;
 const safeArea = opt['safe-area']
   ? (() => {
       const [top = 0, right = 0, bottom = 0, left = 0] = opt['safe-area'].split(',').map(Number);
@@ -59,7 +60,7 @@ const safeArea = opt['safe-area']
     })()
   : { top: 0, right: 0, bottom: 0, left: 0 };
 // RELAY_ORIGIN points --relay/--e2e at an already-running relay (e.g. https://<app>.fly.dev for the post-deploy
-// check); CHROME_HOST_RULES (e.g. "MAP <app>.fly.dev 1.2.3.4") pins DNS for Chromium when the local resolver lags.
+// check); CHROME_HOST_RULES (e.g. "MAP <app>.fly.dev 192.0.2.10") pins DNS for Chromium when the local resolver lags.
 const RELAY = process.env.RELAY_ORIGIN ?? 'http://127.0.0.1:18080';
 const external = !!process.env.RELAY_ORIGIN;
 
@@ -86,6 +87,8 @@ const mime = {
   '.css': 'text/css',
   '.json': 'application/json',
   '.m4a': 'audio/mp4',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
 };
 const server = createServer(async (req, res) => {
   const path = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -189,7 +192,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceSc
 if (mobile) {
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 }
-if (!e2e && !p2p) await send('Page.navigate', { url: pageUrl });
+if (!e2e && !p2p && !party) await send('Page.navigate', { url: pageUrl });
 
 const evaluate = async (expr, sid = session) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sid);
@@ -205,6 +208,19 @@ if (e2e) {
   let code = 1;
   try {
     code = await runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
+  } finally {
+    ws.close();
+    proc.kill();
+    server.close();
+    stopRelay();
+  }
+  process.exit(code);
+}
+if (party) {
+  const { runPartyE2e } = await import('./party-e2e.mjs');
+  let code = 1;
+  try {
+    code = await runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, W, H });
   } finally {
     ws.close();
     proc.kill();
@@ -379,7 +395,9 @@ async function press(combo) {
     mods |= m === 'Ctrl' ? 2 : 8;
     await keyEvent('rawKeyDown', mc);
   }
+  if (parts.length) await synced();
   await keyEvent('keyDown', code);
+  if (parts.length) await synced();
   await keyEvent('keyUp', code);
   for (const m of parts.reverse()) {
     await keyEvent('keyUp', m === 'Ctrl' ? 'ControlLeft' : 'ShiftLeft');
@@ -668,6 +686,10 @@ const musicObs = {
   lobbyTrack: null,
   manifest: null,
   decoded: 0,
+  cacheSize: 0,
+  cacheMax: 0,
+  cacheHits: 0,
+  audioErrors: 0,
   track: null,
   fallback: null,
   bootResumeAttempted: false,
@@ -719,6 +741,10 @@ async function sampleAudio(snap, isReal) {
   const a = JSON.parse(raw);
   musicObs.manifest = a.musicManifest ?? musicObs.manifest;
   musicObs.decoded = Math.max(musicObs.decoded, a.musicDecoded ?? 0);
+  musicObs.cacheSize = a.musicCacheSize ?? musicObs.cacheSize;
+  musicObs.cacheMax = a.musicCacheMax ?? musicObs.cacheMax;
+  musicObs.cacheHits = Math.max(musicObs.cacheHits, a.musicCacheHits ?? 0);
+  musicObs.audioErrors = Math.max(musicObs.audioErrors, a.errors ?? 0);
   musicObs.immediateStarts = Math.max(musicObs.immediateStarts, a.immediateStarts ?? 0);
   if (a.musicTrack) musicObs.track = a.musicTrack;
   musicObs.fallback = a.musicFallback ?? musicObs.fallback;
@@ -822,6 +848,20 @@ if (checkAudioPolish) {
     if (musicObs.postMatch !== 'victory' && musicObs.postMatch !== 'defeat') {
       errs.push(`post_match slot=${musicObs.postMatch} (want victory or defeat)`);
     }
+    if (musicObs.cacheMax > 0 && musicObs.cacheSize > musicObs.cacheMax) {
+      errs.push(`musicCacheSize=${musicObs.cacheSize} exceeded cap ${musicObs.cacheMax}`);
+    }
+    if (files.some((f) => /suite_[bcde]_/.test(basename(f))) && musicObs.cacheHits < 1) {
+      errs.push(`musicCacheHits=${musicObs.cacheHits} (want >=1 LRU cache hit across Menu<->Crafting<->Match transitions)`);
+    }
+    if (musicObs.audioErrors > 0) {
+      errs.push(`audioErrors=${musicObs.audioErrors} (want 0)`);
+    }
+    const favUrl = new URL('favicon.ico', pageUrl).href;
+    const favRes = await fetch(favUrl).catch(() => null);
+    if (!favRes || favRes.status !== 200) {
+      errs.push(`GET /favicon.ico returned ${favRes ? favRes.status : 'network error'} (want 200)`);
+    }
   }
   if (errs.length > 0) {
     failed++;
@@ -829,7 +869,7 @@ if (checkAudioPolish) {
   } else {
     console.log(
       `pass Music-1 / Audio-Polish soundtrack (manifest=${musicObs.manifest}, bootResume=${musicObs.bootResumeAttempted}, ` +
-      `bootDecoded=${musicObs.bootDecoded}, decoded=${musicObs.decoded}, immediateStarts=${musicObs.immediateStarts}, ` +
+      `bootDecoded=${musicObs.bootDecoded}, decoded=${musicObs.decoded}, cache=${musicObs.cacheSize}/${musicObs.cacheMax} hits=${musicObs.cacheHits}, immediateStarts=${musicObs.immediateStarts}, ` +
       `suppressedBeds=0, credits=${musicObs.creditsRendered ? `${musicObs.creditsBounds.w}x${musicObs.creditsBounds.h}` : 'n/a'}, ` +
       `slots=title:${musicObs.title} -> lobby:${musicObs.lobby}` +
       `${musicObs.crafting ? ` -> crafting:${musicObs.crafting}` : ''}` +
@@ -1182,6 +1222,19 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     if ((await ui('snapshot')).nodes['btn.craft.strip_apex']?.bounds) {
       await mouseClick(center((await node('btn.craft.strip_apex')).bounds));
     }
+    // TF-Sim-v15's Ignis Ultimates deliver only through Ultimate-only runes, so stripping can leave
+    // a leading trigger with no delivery before it (timed_fuse, lobbed_bomb). Remove leading runes
+    // (select slot 0, click it again) until the spell validates, so Save is accepted.
+    // Exactly one removal: the error node can lag a frame, and a loop would strip the spell empty.
+    if ((await ui('snapshot')).nodes['err.craft.missing_delivery']) {
+      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
+      await mouseClick(center((await node('slot.craft.rune.0')).bounds));
+      await waitLive(
+        (s) => !s.nodes['err.craft.missing_delivery'] && !!s.nodes['slot.craft.rune.0'],
+        'demoted Ultimate valid after dropping its leading trigger',
+        8000,
+      );
+    }
     await mouseClick(center((await node('btn.craft.save_back')).bounds));
     await waitLive(
       (s) => s.active_screen === 'screen.match_hud' && s.nodes['hud.phase']?.value === 'sandbox',
@@ -1271,6 +1324,168 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     console.log(`pass P0B Trial Lab 7-Slot + Keys-1 + Make Legendary + Bot Wand Isolation (${secs}s)`);
   }
   results.push({ suite: 'p0b_trial_lab_and_wand_isolation', pass: !p0bFailure, failure: p0bFailure });
+}
+if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
+  const t0 = Date.now();
+  let dragFailure = null;
+  try {
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: true });
+    await synced();
+
+    // 1. World Canvas (canvas.canvas.level): freehand Pencil drag WITHOUT mouseReleased yet.
+    await mouseClick(center((await node('btn.title.world_canvas')).bounds));
+    await mouseClick(center((await node('tool.canvas.pencil')).bounds));
+    await mouseClick(center((await node('palette.canvas.mat.2')).bounds));
+    await runStep({ do: 'select', id: 'slider.canvas.brush_size', option: '32' });
+    const blankShot = (await send('Page.captureScreenshot', { format: 'png' })).data;
+    const wcPts = [
+      await canvasPoint('canvas.canvas.level', 80, 140),
+      await canvasPoint('canvas.canvas.level', 160, 140),
+      await canvasPoint('canvas.canvas.level', 240, 140),
+      await canvasPoint('canvas.canvas.level', 320, 140),
+    ];
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: wcPts[0].x, y: wcPts[0].y });
+    await synced();
+    await mouse('mousePressed', wcPts[0]);
+    await synced();
+    for (const p of wcPts.slice(1)) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'left', buttons: 1 });
+      await synced();
+    }
+    // Check BEFORE mouseReleased!
+    const midSnap = await ui('snapshot');
+    const midDensity = midSnap.nodes['canvas.canvas.level']?.value ?? '';
+    if (midDensity.includes('density 0%')) {
+      throw new Error(`World Canvas freehand drag did not paint before mouseReleased (${midDensity})`);
+    }
+    if (!midSnap.nodes['btn.canvas.undo']?.enabled) {
+      throw new Error('World Canvas Undo button did not enable during live drag before mouseReleased');
+    }
+    const midShot = (await send('Page.captureScreenshot', { format: 'png' })).data;
+    if (midShot === blankShot) {
+      throw new Error('World Canvas rendered frame did not visibly update before mouseReleased');
+    }
+    await mouse('mouseReleased', wcPts.at(-1));
+    await synced();
+    // Single Undo must revert the entire continuous drag back to density 0%.
+    await mouseClick(center((await node('btn.canvas.undo')).bounds));
+    const afterUndoSnap = await ui('snapshot');
+    if (!(afterUndoSnap.nodes['canvas.canvas.level']?.value ?? '').includes('density 0%')) {
+      throw new Error(`single Undo did not revert World Canvas drag (${afterUndoSnap.nodes['canvas.canvas.level']?.value})`);
+    }
+    if (afterUndoSnap.nodes['btn.canvas.undo']?.enabled) {
+      throw new Error('World Canvas drag pushed more than 1 Undo entry');
+    }
+
+    // 2. World Canvas Line tool: rubber-band line appears BEFORE mouseReleased and commits cleanly.
+    await mouseClick(center((await node('tool.canvas.line')).bounds));
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: wcPts[0].x, y: wcPts[0].y });
+    await synced();
+    await mouse('mousePressed', wcPts[0]);
+    await synced();
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: wcPts[3].x, y: wcPts[3].y, button: 'left', buttons: 1 });
+    await synced();
+    const midLineSnap = await ui('snapshot');
+    if ((midLineSnap.nodes['canvas.canvas.level']?.value ?? '').includes('density 0%')) {
+      throw new Error(`World Canvas Line drag did not preview before mouseReleased (${midLineSnap.nodes['canvas.canvas.level']?.value})`);
+    }
+    await mouse('mouseReleased', wcPts[3]);
+    await synced();
+    await mouseClick(center((await node('btn.canvas.undo')).bounds));
+    const afterLineUndo = await ui('snapshot');
+    if (!(afterLineUndo.nodes['canvas.canvas.level']?.value ?? '').includes('density 0%')) {
+      throw new Error(`single Undo did not revert World Canvas Line drag (${afterLineUndo.nodes['canvas.canvas.level']?.value})`);
+    }
+
+    // 3. Pixel Wardrobe (canvas.wardrobe.grid): drag WITHOUT mouseReleased mutates pixels + Ctrl+Z reverts.
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: true });
+    await synced();
+    await mouseClick(center((await node('btn.title.wardrobe')).bounds));
+    await mouseClick(center((await node('tab.wardrobe.slot.hat')).bounds));
+    await mouseClick(center((await node('palette.wardrobe.color.12')).bounds));
+    const wardBeforeVal = (await node('canvas.wardrobe.grid')).value;
+    const wardBeforeShot = (await send('Page.captureScreenshot', { format: 'png' })).data;
+    const wardPts = [
+      await canvasPoint('canvas.wardrobe.grid', 0, 0),
+      await canvasPoint('canvas.wardrobe.grid', 2, 0),
+      await canvasPoint('canvas.wardrobe.grid', 5, 0),
+    ];
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: wardPts[0].x, y: wardPts[0].y });
+    await synced();
+    await mouse('mousePressed', wardPts[0]);
+    await synced();
+    for (const p of wardPts.slice(1)) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'left', buttons: 1 });
+      await synced();
+    }
+    const wardMidVal = (await node('canvas.wardrobe.grid')).value;
+    if (wardMidVal === wardBeforeVal) {
+      throw new Error(`Wardrobe drag did not paint before mouseReleased (${wardBeforeVal} -> ${wardMidVal})`);
+    }
+    const wardMidShot = (await send('Page.captureScreenshot', { format: 'png' })).data;
+    if (wardMidShot === wardBeforeShot) {
+      throw new Error('Wardrobe rendered frame did not visibly update before mouseReleased');
+    }
+    await mouse('mouseReleased', wardPts.at(-1));
+    await synced();
+    await press('Ctrl+KeyZ');
+    const wardAfterUndo = (await node('canvas.wardrobe.grid')).value;
+    if (wardAfterUndo !== wardBeforeVal) {
+      throw new Error(`single Ctrl+Z did not revert Wardrobe drag (${wardBeforeVal} vs ${wardAfterUndo})`);
+    }
+
+    // 4. Anvil Item Painter (canvas.anvil.grid): drag WITHOUT mouseReleased mutates pixels + single Undo reverts.
+    await ui('cmd', { reset: { relay_down: false, real: true, layout: 'desktop' } });
+    await ui('cmd', { manual_clock: true });
+    await synced();
+    await mouseClick(center((await node('btn.title.spellcraft')).bounds));
+    await mouseClick(center((await node('btn.craft.paint_item')).bounds));
+    await mouseClick(center((await node('btn.anvil.clear')).bounds));
+    await mouseClick(center((await node('tool.anvil.pencil')).bounds));
+    await mouseClick(center((await node('palette.anvil.color.15')).bounds));
+    const anvilUndoBefore = Number((await node('btn.anvil.undo')).value ?? '0');
+    const anvilPts = [
+      await canvasPoint('canvas.anvil.grid', 2, 6),
+      await canvasPoint('canvas.anvil.grid', 5, 6),
+      await canvasPoint('canvas.anvil.grid', 10, 6),
+    ];
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: anvilPts[0].x, y: anvilPts[0].y });
+    await synced();
+    await mouse('mousePressed', anvilPts[0]);
+    await synced();
+    for (const p of anvilPts.slice(1)) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'left', buttons: 1 });
+      await synced();
+    }
+    const anvilMidSnap = await ui('snapshot');
+    const anvilMidVal = anvilMidSnap.nodes['canvas.anvil.grid']?.value ?? '';
+    const anvilMidUndo = Number(anvilMidSnap.nodes['btn.anvil.undo']?.value ?? '0');
+    if (anvilMidVal.startsWith('0/256')) {
+      throw new Error(`Anvil drag did not paint before mouseReleased (${anvilMidVal})`);
+    }
+    if (anvilMidUndo !== anvilUndoBefore + 1) {
+      throw new Error(`Anvil drag expected undo=${anvilUndoBefore + 1} before release, got ${anvilMidUndo}`);
+    }
+    await mouse('mouseReleased', anvilPts.at(-1));
+    await synced();
+    await mouseClick(center((await node('btn.anvil.undo')).bounds));
+    const anvilUndoVal = (await node('canvas.anvil.grid')).value ?? '';
+    if (!anvilUndoVal.startsWith('0/256')) {
+      throw new Error(`single Undo did not revert Anvil drag (${anvilUndoVal})`);
+    }
+  } catch (e) {
+    dragFailure = e.message;
+  }
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (dragFailure) {
+    failed++;
+    console.log(`FAIL Live Continuous Drag-Paint Before Release (${secs}s): ${dragFailure}`);
+  } else {
+    console.log(`pass Live Continuous Drag-Paint Before Release (World Canvas Pencil+Line, Pixel Wardrobe, Anvil Item Painter + single-stroke Undo, ${secs}s)`);
+  }
+  results.push({ suite: 'live_drag_paint_before_release', pass: !dragFailure, failure: dragFailure });
 }
 if (mobile) {
   const t0 = Date.now();

@@ -260,7 +260,7 @@ pub const ACTION_REGISTRY: &[ActionSpec] = &[
     ActionSpec {
         action: KeyAction::CenterCamera,
         id: "camera.center",
-        label: "Centre Camera",
+        label: "Center Camera",
         context: KeyContext::CameraUi,
         defaults: [Some("key:KeyF"), None],
         rebindable: true,

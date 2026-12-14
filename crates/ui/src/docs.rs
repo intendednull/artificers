@@ -89,18 +89,120 @@ impl LevelDoc {
         }
         let top_at = |d: &LevelDoc, x: u16| (0..d.h).find(|&y| d.get(x, y) != 0).unwrap_or(d.h);
         for sx in [96u16, 416] {
-            // Stand on the highest ground under the 16 px headroom box, with a stone pedestal
-            // column so the footing is solid.
+            // Stand on the highest ground under the 16 px headroom box, with an 8 px stone
+            // pedestal column so the full footing width (`content::level::FOOTING_W`) is solid.
             let top = (sx - SPAWN_CLEAR_W / 2..sx + SPAWN_CLEAR_W / 2)
                 .map(|x| top_at(&d, x))
                 .min()
                 .unwrap_or(d.h);
-            for y in top..top_at(&d, sx) {
-                d.set(sx, y, stone.0);
+            for fx in sx.saturating_sub(4)..(sx + 4).min(d.w) {
+                for y in top..top_at(&d, fx) {
+                    d.set(fx, y, stone.0);
+                }
             }
             d.spawns.push((sx, top.saturating_sub(1)));
         }
         d
+    }
+
+    /// Gravity preset selected in World Canvas (`select.canvas.gravity`).
+    pub fn gravity_preset(&self) -> sim::GravityPreset {
+        match self.gravity {
+            1 => sim::GravityPreset::Low,
+            2 => sim::GravityPreset::Heavy,
+            _ => sim::GravityPreset::Normal,
+        }
+    }
+
+    /// Wind preset selected in World Canvas (`select.canvas.wind`).
+    pub fn wind_preset(&self) -> sim::WindPreset {
+        match self.wind {
+            0 => sim::WindPreset::Calm,
+            2 => sim::WindPreset::Gale,
+            _ => sim::WindPreset::Gusty,
+        }
+    }
+
+    /// Converts this blueprint into the canonical [`content::LevelData`] used on the wire and by
+    /// `content::resolve` → `Sim::new`.
+    pub fn to_level_data(&self) -> content::LevelData {
+        use content::level::{
+            LEVEL_FORMAT, LevelMeta, LevelTheme, SuddenDeathDefault, TITLE_MAX, WindProfile,
+        };
+        let trimmed = self.name.trim();
+        let title: String = if trimmed.is_empty() {
+            "Custom Map".into()
+        } else {
+            trimmed.chars().take(TITLE_MAX).collect()
+        };
+        let theme = match self.theme {
+            1 => LevelTheme::CopperFoundry,
+            2 => LevelTheme::ObsidianReliquary,
+            3 => LevelTheme::GallowsBridges,
+            4 => LevelTheme::FrozenCaldera,
+            5 => LevelTheme::GaslampSpires,
+            _ => LevelTheme::DrownedApothecary,
+        };
+        let gravity_pct = self.gravity_preset().pct();
+        let wind_profile = match self.wind {
+            0 => WindProfile::Calm,
+            2 => WindProfile::Gale,
+            _ => WindProfile::Gusty,
+        };
+        content::LevelData {
+            meta: LevelMeta {
+                format: LEVEL_FORMAT,
+                title,
+                author: String::new(),
+                theme,
+                gravity_pct,
+                wind_profile,
+                sudden_death: SuddenDeathDefault::LavaTide,
+                spawns: self.spawns.iter().map(|&(x, y)| [x, y]).collect(),
+            },
+            w: self.w,
+            h: self.h,
+            cells: self.cells.iter().copied().map(MatId).collect(),
+        }
+    }
+
+    /// Converts a canonical [`content::LevelData`] (starter arena or imported `rbl1.` level) into
+    /// a [`LevelDoc`], preserving terrain, spawns, theme, gravity and wind.
+    pub fn from_level_data(l: &content::LevelData) -> LevelDoc {
+        use content::level::{LevelTheme, WindProfile};
+        let theme = match l.meta.theme {
+            LevelTheme::DrownedApothecary => 0,
+            LevelTheme::CopperFoundry => 1,
+            LevelTheme::ObsidianReliquary => 2,
+            LevelTheme::GallowsBridges => 3,
+            LevelTheme::FrozenCaldera => 4,
+            LevelTheme::GaslampSpires => 5,
+        };
+        let gravity = match l.meta.gravity_pct {
+            65 => 1,
+            135 => 2,
+            _ => 0,
+        };
+        let wind = match l.meta.wind_profile {
+            WindProfile::Calm => 0,
+            WindProfile::Gusty => 1,
+            WindProfile::Gale => 2,
+        };
+        LevelDoc {
+            name: l.meta.title.clone(),
+            w: l.w,
+            h: l.h,
+            cells: Arc::new(l.cells.iter().map(|m| m.0).collect()),
+            spawns: l.meta.spawns.iter().map(|&[x, y]| (x, y)).collect(),
+            theme,
+            gravity,
+            wind,
+        }
+    }
+
+    /// Canonical `LevelBlob` bytes suitable for `Session::set_level` / `content::resolve`.
+    pub fn to_level_blob(&self) -> Option<Vec<u8>> {
+        self.to_level_data().to_blob().ok()
     }
 
     pub fn get(&self, x: u16, y: u16) -> u8 {
@@ -129,6 +231,120 @@ impl LevelDoc {
         let total = self.cells.len().max(1) as u64;
         let filled = self.cells.iter().filter(|&&c| c != 0).count() as u64;
         (filled * 100 / total) as u32
+    }
+
+    /// Solid + powder cells as a percentage of all cells (matches `content::LevelData::validate`).
+    pub fn density_pct_tables(&self, tables: &sim::Tables) -> u32 {
+        let total = self.cells.len().max(1) as u64;
+        let dense = self
+            .cells
+            .iter()
+            .filter(|&&c| {
+                tables
+                    .mat(MatId(c))
+                    .is_some_and(|p| matches!(p.phase, sim::Phase::Solid | sim::Phase::Powder))
+            })
+            .count() as u64;
+        (dense * 100 / total) as u32
+    }
+
+    /// Whether cell `(x, y)` is safe solid/powder footing (not Air, Liquid, Gas, Hazard or Explosive).
+    pub fn is_safe_footing_cell(&self, x: u16, y: u16, tables: &sim::Tables) -> bool {
+        if x >= self.w || y >= self.h {
+            return false;
+        }
+        let m = MatId(self.get(x, y));
+        tables.mat(m).is_some_and(|p| {
+            matches!(p.phase, sim::Phase::Solid | sim::Phase::Powder)
+                && !p
+                    .tags
+                    .intersects(sim::tables::MatTags::HAZARD | sim::tables::MatTags::EXPLOSIVE)
+        })
+    }
+
+    /// Whether `(x, y)` has the full 8 px safe footing strip at row `y + 1` (`content::level::FOOTING_W`).
+    pub fn has_safe_footing(&self, x: u16, y: u16, tables: &sim::Tables) -> bool {
+        let fy = i32::from(y) + 1;
+        let half = i32::from(content::level::FOOTING_W / 2);
+        let xi = i32::from(x);
+        if fy >= i32::from(self.h) || xi - half < 0 || xi + half > i32::from(self.w) {
+            return false;
+        }
+        (xi - half..xi + half).all(|cx| self.is_safe_footing_cell(cx as u16, fy as u16, tables))
+    }
+
+    /// Whether `(x, y)` has the full 16×22 Air headroom box inside the grid (`content::level::CLEAR_W/H`).
+    pub fn has_clear_headroom(&self, x: u16, y: u16) -> bool {
+        let half = i32::from(SPAWN_CLEAR_W / 2);
+        let xi = i32::from(x);
+        let yi = i32::from(y);
+        let x0 = xi - half;
+        let x1 = xi + half - 1;
+        let y0 = yi - i32::from(SPAWN_CLEAR_H) + 1;
+        if x0 < 0 || x1 >= i32::from(self.w) || y0 < 0 || yi >= i32::from(self.h) {
+            return false;
+        }
+        (y0..=yi).all(|cy| (x0..=x1).all(|cx| self.get(cx as u16, cy as u16) == 0))
+    }
+
+    /// Canonical level validator (CD §4.2, identical to `content::LevelData::validate` /
+    /// `content::resolve`). Ensures any map that passes World Canvas Save also loads in `Sim`.
+    pub fn validate_tables(&self, tables: &sim::Tables) -> Vec<RuleFailure> {
+        use content::level::LevelRule;
+        let report = self.to_level_data().validate(tables);
+        let mut out = Vec::new();
+        if report.failures.iter().any(|f| f.rule == LevelRule::Spawns) {
+            out.push(RuleFailure {
+                rule: "spawns",
+                message: format!("Needs 2–6 spawn pedestals (has {})", self.spawns.len()),
+            });
+        }
+        let crowded: Vec<String> = report
+            .failures
+            .iter()
+            .filter(|f| f.rule == LevelRule::SpawnClearance)
+            .filter_map(|f| f.spawn.map(|i| format!("#{}", usize::from(i) + 1)))
+            .collect();
+        if !crowded.is_empty() {
+            out.push(RuleFailure {
+                rule: "spawn_clearance",
+                message: format!(
+                    "Spawn {} lacks {SPAWN_CLEAR_W}×{SPAWN_CLEAR_H} headroom",
+                    crowded.join(", ")
+                ),
+            });
+        }
+        let unsafe_: Vec<String> = report
+            .failures
+            .iter()
+            .filter(|f| f.rule == LevelRule::SafeFooting)
+            .filter_map(|f| f.spawn.map(|i| format!("#{}", usize::from(i) + 1)))
+            .collect();
+        if !unsafe_.is_empty() {
+            out.push(RuleFailure {
+                rule: "safe_footing",
+                message: format!(
+                    "Spawn {} has no safe footing (needs 8 px solid/powder below, no Lava/Acid/Gunpowder)",
+                    unsafe_.join(", ")
+                ),
+            });
+        }
+        if report
+            .failures
+            .iter()
+            .any(|f| f.rule == LevelRule::TerrainDensity)
+        {
+            let d = if report.area == 0 {
+                0
+            } else {
+                (u64::from(report.dense_cells) * 100 / u64::from(report.area)) as u32
+            };
+            out.push(RuleFailure {
+                rule: "terrain_density",
+                message: format!("Terrain density {d}% is outside 12–72%"),
+            });
+        }
+        out
     }
 
     /// The level validator (UA §3.6 `badge.canvas.validator`, CD §4.2).
@@ -361,6 +577,89 @@ impl SkinDoc {
             }
         }
         sim::TombstoneMask(m)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assembled-Artificer preview (`canvas.wardrobe.preview`, UA §3.7 "Live animated preview")
+
+/// Preview scene size in pixels: the whole Artificer (hat over robe, Focus in hand) standing on a
+/// 4-row strip of ground, with headroom for the cast spark.
+pub const PREVIEW_W: u16 = 32;
+pub const PREVIEW_H: u16 = 32;
+/// First ground row of the preview scene (rows `PREVIEW_GROUND..PREVIEW_H`).
+pub const PREVIEW_GROUND: u16 = 28;
+/// Preview pixel value for the cast spark's hot core (not a palette index).
+pub const PREVIEW_SPARK_CORE: u8 = 255;
+/// Preview pixel value for the cast spark's glow.
+pub const PREVIEW_SPARK_GLOW: u8 = 254;
+
+/// One frame of the preview loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewFrame {
+    /// Rest pose.
+    Idle0,
+    /// Breath: hat and Focus 1 px lower.
+    Idle1,
+    /// Cast: Focus raised and thrust forward, hat trails, a spark at the tip.
+    Cast,
+}
+
+impl PreviewFrame {
+    pub const ALL: [PreviewFrame; 3] =
+        [PreviewFrame::Idle0, PreviewFrame::Idle1, PreviewFrame::Cast];
+}
+
+/// Top-left of the 16×20 Artificer composite inside the preview scene: feet on the ground.
+const PREVIEW_ORIGIN: (i32, i32) = (6, PREVIEW_GROUND as i32 - 20);
+
+impl SkinDoc {
+    /// The assembled Artificer as one `PREVIEW_W × PREVIEW_H` row-major frame, facing right
+    /// unless `facing_left`. Values: `0` empty (scene background shows), `1..=25` skin pixels as
+    /// in the layers, [`PREVIEW_SPARK_CORE`] / [`PREVIEW_SPARK_GLOW`] for the cast spark.
+    ///
+    /// Composite as `content::skin` defines it (16×20 canvas: robe at `(2,8)`, hat at `(0,0)`
+    /// drawn over it), plus the Focus held in front of the body at the right hand. The tombstone
+    /// is not part of the standing Artificer.
+    pub fn preview_frame(&self, frame: PreviewFrame, facing_left: bool) -> Vec<u8> {
+        let (w, h) = (i32::from(PREVIEW_W), i32::from(PREVIEW_H));
+        let mut out = vec![0u8; (w * h) as usize];
+        let (ox, oy) = PREVIEW_ORIGIN;
+        let mut put = |x: i32, y: i32, v: u8| {
+            let x = if facing_left { w - 1 - x } else { x };
+            if v != 0 && (0..w).contains(&x) && (0..h).contains(&y) {
+                out[(y * w + x) as usize] = v;
+            }
+        };
+        let blit = |layer: usize, at: (i32, i32), put: &mut dyn FnMut(i32, i32, u8)| {
+            let (lw, lh) = SKIN_SIZES[layer];
+            let (lw, lh) = (i32::from(lw), i32::from(lh));
+            for (i, &v) in self.layers[layer]
+                .iter()
+                .enumerate()
+                .take((lw * lh) as usize)
+            {
+                let i = i as i32;
+                put(ox + at.0 + i % lw, oy + at.1 + i / lw, v);
+            }
+        };
+        let (hat, focus) = match frame {
+            PreviewFrame::Idle0 => ((0, 0), (11, 10)),
+            PreviewFrame::Idle1 => ((0, 1), (11, 11)),
+            PreviewFrame::Cast => ((-1, 0), (12, 8)),
+        };
+        blit(1, (2, 8), &mut put);
+        blit(0, hat, &mut put);
+        blit(2, focus, &mut put);
+        if frame == PreviewFrame::Cast {
+            let (sx, sy) = (ox + focus.0 + 11, oy + focus.1 + 1);
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                put(sx + dx, sy + dy, PREVIEW_SPARK_GLOW);
+            }
+            put(sx + 2, sy, PREVIEW_SPARK_GLOW);
+            put(sx, sy, PREVIEW_SPARK_CORE);
+        }
+        out
     }
 }
 
@@ -701,6 +1000,74 @@ pub fn parse_book_code(code: &str) -> Option<Spellbook> {
 mod tests {
     use super::*;
 
+    fn px(f: &[u8], x: u16, y: u16) -> u8 {
+        f[usize::from(y) * usize::from(PREVIEW_W) + usize::from(x)]
+    }
+
+    /// A skin with one distinct colour per layer, so the preview shows which layer won a pixel.
+    fn layered_skin() -> SkinDoc {
+        let mut d = SkinDoc::preset(0);
+        for (l, v) in [(0usize, 1u8), (1, 2), (2, 3), (3, 4)] {
+            d.layers[l].iter_mut().for_each(|p| *p = v);
+        }
+        d
+    }
+
+    #[test]
+    fn preview_assembles_hat_over_robe_with_focus_in_hand() {
+        let d = layered_skin();
+        let f = d.preview_frame(PreviewFrame::Idle0, false);
+        assert_eq!(f.len(), usize::from(PREVIEW_W) * usize::from(PREVIEW_H));
+        // Composite origin (6, 8): hat rows 8..18, robe rows 16..28 at x 8..20.
+        assert_eq!(px(&f, 6, 8), 1, "hat top-left");
+        assert_eq!(px(&f, 8, 16), 1, "hat drawn over robe where they overlap");
+        assert_eq!(px(&f, 8, 18), 2, "robe below the hat");
+        assert_eq!(
+            px(&f, 19, 27),
+            2,
+            "robe bottom-right, feet on the ground row above"
+        );
+        assert_eq!(px(&f, 8, PREVIEW_GROUND), 0, "nothing under the feet");
+        // Focus 10×4 at (17, 18), in front of the robe and reaching past it.
+        assert_eq!(px(&f, 17, 18), 3);
+        assert_eq!(px(&f, 26, 21), 3);
+        // Tombstone colour never appears on the standing Artificer.
+        assert!(!f.contains(&4));
+        assert!(!f.contains(&PREVIEW_SPARK_CORE));
+    }
+
+    #[test]
+    fn preview_shows_every_painted_layer_pixel_except_the_tombstone() {
+        // Any opaque pixel in hat, robe or focus is visible somewhere in the frame.
+        let d = layered_skin();
+        let f = d.preview_frame(PreviewFrame::Idle0, false);
+        for v in [1u8, 2, 3] {
+            assert!(f.contains(&v), "layer colour {v} missing");
+        }
+        let mut blank = d.clone();
+        blank.layers[0].iter_mut().for_each(|p| *p = 0);
+        assert!(!blank.preview_frame(PreviewFrame::Idle0, false).contains(&1));
+    }
+
+    #[test]
+    fn preview_frames_animate_and_facing_mirrors() {
+        let d = layered_skin();
+        let i0 = d.preview_frame(PreviewFrame::Idle0, false);
+        let i1 = d.preview_frame(PreviewFrame::Idle1, false);
+        let cast = d.preview_frame(PreviewFrame::Cast, false);
+        assert_ne!(i0, i1);
+        assert_ne!(i0, cast);
+        assert!(cast.contains(&PREVIEW_SPARK_CORE) && cast.contains(&PREVIEW_SPARK_GLOW));
+        // The spark sits past the Focus tip and stays inside the scene.
+        assert_eq!(px(&cast, 29, 17), PREVIEW_SPARK_CORE);
+        let left = d.preview_frame(PreviewFrame::Cast, true);
+        for y in 0..PREVIEW_H {
+            for x in 0..PREVIEW_W {
+                assert_eq!(px(&left, x, y), px(&cast, PREVIEW_W - 1 - x, y));
+            }
+        }
+    }
+
     #[test]
     fn level_round_trips_and_starter_is_valid() {
         let stone = MatId(2);
@@ -709,6 +1076,26 @@ mod tests {
         let back = LevelDoc::from_bytes(&d.to_bytes()).unwrap();
         assert_eq!(back, d);
         assert!(LevelDoc::from_bytes(&[1, 2, 3]).is_none());
+    }
+
+    #[test]
+    fn level_doc_converts_to_canonical_level_blob_and_validates() {
+        let cat = crate::catalog::Catalog::stub();
+        let stone = cat.mat("Stone").unwrap();
+        let mut d = LevelDoc::starter(stone, 2);
+        d.name = "Volcano Pit".into();
+        d.theme = 1; // Copper Foundry
+        d.gravity = 1; // Low-G (65%)
+        d.wind = 2; // Gale
+        assert_eq!(d.validate_tables(&cat.tables), vec![]);
+        let blob = d.to_level_blob().expect("canonical LevelBlob");
+        let decoded = content::LevelData::from_blob(&blob).expect("decode blob");
+        assert!(decoded.validate(&cat.tables).ok());
+        assert_eq!(decoded.meta.title, "Volcano Pit");
+        assert_eq!(decoded.meta.gravity_pct, 65);
+        assert_eq!(decoded.meta.wind(), sim::WindPreset::Gale);
+        let round = LevelDoc::from_level_data(&decoded);
+        assert_eq!(round, d);
     }
 
     #[test]

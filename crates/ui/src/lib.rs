@@ -313,6 +313,9 @@ pub enum UiAction {
     },
     LobbyChanged(Box<proto::LobbyState>),
     JoinFailed(proto::ErrorCode),
+    /// Room session halted after repeated rapid post-welcome drops (duplicate tab with the same
+    /// seat token): return to the title screen with `"Room is open in another tab"`.
+    RoomReplacedInAnotherTab,
     /// Room creation failed (relay unreachable, timeout, 5xx): `err.create.server_failed`.
     CreateFailed,
     /// Serverless P2P signalling results (UA §3.4 C).
@@ -331,6 +334,11 @@ pub enum UiAction {
     /// (Admin) the claim token of each LLM Harness Slot seat, display form (32 hex digits,
     /// `SeatToken::to_hex`): `readout.lobby.llm_token.<idx>` while the slot is unclaimed.
     ClaimTokens(Vec<(sim::SeatId, String)>),
+    /// Decoded title of a room's custom level blob once it has arrived over the wire.
+    LevelName {
+        hash: sim::BlobHash,
+        name: String,
+    },
     Saved {
         key: String,
     },
@@ -341,14 +349,102 @@ pub enum UiAction {
     ClipboardFailed,
     /// Facts derived from the sim each frame, so the HUD is walked like a menu.
     HudFacts(Box<HudFacts>),
+    /// Global persistent party session events (`Party-2`, hub-spec §4).
+    Party(PartyUiEvent),
+}
+
+/// Connection lifecycle of the global persistent party socket, surfaced in the Party Banner/Panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartyConnStatus {
+    #[default]
+    Disconnected,
+    Creating,
+    Connecting,
+    Connected,
+    Reconnecting,
+    IdleHidden,
+}
+
+/// Outbound commands from `UiModel` to the party service (`ClientParty` / `LoopbackParty`).
+///
+/// `PartySecret` inside `Join` redacts itself in `Debug` (`PartySecret([REDACTED])`) and is never
+/// surfaced in `UiSnapshot`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartyOp {
+    Create {
+        name: String,
+    },
+    Join {
+        code: proto::PartyCode,
+        name: String,
+        secret: Option<proto::PartySecret>,
+    },
+    Leave,
+    SetName(String),
+    SetPresence(proto::Presence),
+    AnnounceGame {
+        room: proto::RoomCode,
+        replacing: Option<proto::RoomCode>,
+    },
+    ClearGame {
+        room: proto::RoomCode,
+    },
+    Kick(proto::MemberId),
+    TransferLeader(proto::MemberId),
+    SetOpen(bool),
+    SetMembersCanLaunch(bool),
+}
+
+/// Inbound events from the party service into `UiModel`. Never contains tokens or secrets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartyUiEvent {
+    Welcome {
+        member_id: proto::MemberId,
+        state: Box<proto::PartyState>,
+    },
+    State(Box<proto::PartyState>),
+    CodeRotated {
+        code: proto::PartyCode,
+    },
+    IdleDisconnected,
+    Reconnecting,
+    Reconnected,
+    Kicked,
+    Left,
+    Error(proto::PartyErrorCode),
+    Failed(String),
 }
 
 /// Coordinate-addressed canvas operations (tech §10.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CanvasOp {
-    Paint { x: i32, y: i32 },
-    ClickAt { x: i32, y: i32 },
+    Paint {
+        x: i32,
+        y: i32,
+    },
+    ClickAt {
+        x: i32,
+        y: i32,
+    },
     DragPath(Vec<(i32, i32)>),
+    /// Pointer pressed down on an editor canvas: starts a live continuous stroke (capturing a
+    /// single pre-stroke Undo snapshot) and paints/previews immediately at `(x, y)`.
+    StrokeStart {
+        x: i32,
+        y: i32,
+    },
+    /// Pointer moved while held down during a live stroke: paints/updates continuously through
+    /// `(x, y)` without pushing another Undo snapshot.
+    StrokeMove {
+        x: i32,
+        y: i32,
+    },
+    /// Pointer released at the end of a live stroke: finalizes/commits the stroke cleanly.
+    StrokeEnd {
+        x: i32,
+        y: i32,
+    },
 }
 
 /// Network transport state for the badges (tech §4.6: relay first, P2P as fallback).
@@ -374,16 +470,22 @@ pub struct HudFacts {
     /// The artificer whose turn it is; its hover fills the dock bar.
     pub active_artificer: Option<sim::ArtificerId>,
     pub artificers: Vec<HudArtificer>,
-    /// Turns of cooldown left per spell slot `0..=6` of the active seat (0 = ready).
+    /// Turns of cooldown left per spell slot `0..=6` of the local HUD seat (or active seat for
+    /// spectators; 0 = ready).
     pub spell_cooldowns: [u8; sim::SLOTS],
-    /// Turns of cooldown left on the swift utility.
+    /// Turns of cooldown left on the local HUD seat's swift utility (or active seat for spectators).
     pub swift_cooldown: u8,
-    /// The swift utility was already cast this turn (`USED` dim state).
+    /// The swift utility was already cast this turn (`USED` dim state; false on opponents' turns).
     pub swift_used: bool,
     /// Current aim of the active seat, when aiming (`hud.aim.angle`, `hud.aim.power`).
     pub aim: Option<HudAim>,
     /// Highlight callout text for `hud.toast.callout` (`SELF-OWN!` …), while shown.
     pub callout: Option<String>,
+    /// `true` while fast-forwarding queued historical ticks after a mid-match reconnect:
+    /// suppresses local match input and the `"Your Turn"` banner/callout, showing a non-intrusive
+    /// `"Catching up..."` / `"Syncing..."` status until caught up to live.
+    #[serde(default)]
+    pub catching_up: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,6 +577,8 @@ pub enum UiEffect {
     Sfx(String),
     /// Apply settings (volumes, toggles, scale) to the shell.
     ApplySettings,
+    /// Global persistent party session command (`Party-2`, hub-spec §4).
+    Party(PartyOp),
 }
 
 /// Where a created room lives (UA §3.4).

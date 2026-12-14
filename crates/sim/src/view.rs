@@ -74,6 +74,9 @@ pub struct BodyView {
     pub pos: Px,
     pub vx: Fx,
     pub vy: Fx,
+    /// True while tunnelling through terrain (`Behaviour::Burrow`, terrain-flux-spec §4.3).
+    #[serde(default)]
+    pub burrowing: bool,
 }
 
 /// The turn machine as HUD, audio and agent see it (tech §3.5).

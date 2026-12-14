@@ -200,22 +200,27 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
     let set = shipped();
     let t = compile(&set).unwrap();
     let books = spellbooks(&set, &t).unwrap_or_else(|e| panic!("{e:#?}"));
-    // `artificer-spec.md` §3: (book, standard total pts, [(pts, cooldown); 7]).
+    // TF-Sim-v15 terrain-churn 5+2 starter books: (book, standard total pts, [(pts, cooldown); 7]).
     let expected = [
         (
-            "Ignis",
+            "Geoclast",
             28,
-            [(3, 0), (3, 0), (7, 2), (6, 1), (9, 3), (14, 4), (11, 4)],
+            [(3, 0), (3, 0), (6, 1), (7, 2), (9, 3), (9, 3), (12, 4)],
+        ),
+        (
+            "Ignis",
+            25,
+            [(3, 0), (3, 0), (5, 1), (5, 1), (9, 3), (14, 4), (12, 4)],
         ),
         (
             "Vial",
-            24,
-            [(2, 0), (2, 0), (5, 1), (6, 1), (9, 3), (12, 4), (14, 4)],
+            27,
+            [(3, 0), (3, 0), (5, 1), (7, 2), (9, 3), (12, 4), (15, 4)],
         ),
         (
             "Volta",
-            27,
-            [(3, 0), (5, 1), (5, 1), (4, 0), (10, 3), (17, 5), (14, 4)],
+            29,
+            [(4, 0), (3, 0), (4, 0), (8, 2), (10, 3), (13, 4), (14, 4)],
         ),
     ];
     assert_eq!(books.len(), expected.len());
@@ -249,7 +254,10 @@ fn every_shipped_spellbook_validates_with_cd_costs() {
         );
     }
     assert_eq!(t.default_spellbook.name, "Ignis");
-    assert_eq!(t.default_spellbook, books[0]);
+    assert_eq!(
+        &t.default_spellbook,
+        books.iter().find(|b| b.name == "Ignis").unwrap()
+    );
 }
 
 #[test]
@@ -258,8 +266,8 @@ fn apex_runes_and_meteor_blast_match_artificer_spec() {
     let t = compile(&set).unwrap();
     assert_eq!(
         t.modules.len(),
-        38,
-        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 Noita Runes"
+        54,
+        "20 standard + 6 Apex + 6 Tier 1 + 6 Tier 2 + 14 TF-1 + 2 TF-2 Paint Runes"
     );
     for (i, m) in t.modules[..20].iter().enumerate() {
         assert!(
@@ -525,7 +533,12 @@ fn material_ids_must_be_dense_and_unique() {
 fn invalid_spellbooks_are_rejected_with_their_name() {
     // Over budget: five lightning arcs (15 pts).
     let mut set = shipped();
-    set.spellbooks[1].spells[0].slots = vec![crate::schema::Slot::Plain("lightning_arc".into()); 5];
+    set.spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Vial")
+        .unwrap()
+        .spells[0]
+        .slots = vec![crate::schema::Slot::Plain("lightning_arc".into()); 5];
     let e = errors_of(&set);
     assert!(has(&e, |e| matches!(e,
         ContentError::Invalid { file, message, .. }
@@ -533,19 +546,31 @@ fn invalid_spellbooks_are_rejected_with_their_name() {
 
     // A material the module does not allow.
     let mut set = shipped();
-    set.spellbooks[0].spells[0].slots[0] =
-        crate::schema::Slot::Bound("material_trail".into(), Name("Lava".into()));
+    set.spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Ignis")
+        .unwrap()
+        .spells[0]
+        .slots[0] = crate::schema::Slot::Bound("material_trail".into(), Name("Lava".into()));
     assert!(has(&errors_of(&set), |e| matches!(e,
         ContentError::Invalid { file, message, .. }
             if file == "spellbooks/Ignis" && message.contains("BadMaterial"))));
 
     // No default, or two.
     let mut set = shipped();
-    set.spellbooks[0].default = false;
+    set.spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Ignis")
+        .unwrap()
+        .default = false;
     assert!(has(&errors_of(&set), |e| matches!(e,
         ContentError::Invalid { item, .. } if item == "default")));
     let mut set = shipped();
-    set.spellbooks[1].default = true;
+    set.spellbooks
+        .iter_mut()
+        .find(|b| b.name == "Vial")
+        .unwrap()
+        .default = true;
     assert!(has(&errors_of(&set), |e| matches!(e,
         ContentError::Invalid { item, .. } if item == "default")));
 }
@@ -619,4 +644,41 @@ fn blast_halo_and_chain_blast_validation() {
         .position(|b| b.name == "gunpowder_cell")
         .unwrap() as u8;
     assert_eq!(t.flags.chain_blast, Some(gp_idx));
+}
+
+#[test]
+fn terrain_flux_schema_and_validation() {
+    let t = compile(&shipped()).unwrap();
+    // Material durability & rubble & keep_out (§3).
+    assert_eq!(
+        t.materials[usize::from(mat_id(&t, "Stone").0)].hardness,
+        130
+    );
+    assert_eq!(
+        t.materials[usize::from(mat_id(&t, "Stone").0)].rubble,
+        Some(mat_id(&t, "Sand"))
+    );
+    assert_eq!(t.materials[usize::from(mat_id(&t, "Metal").0)].keep_out, 18);
+    assert_eq!(t.flags.graded_band, 40);
+
+    // Reject non-Powder rubble (§3.1).
+    let mut bad_rubble = shipped();
+    bad_rubble.materials[2].rubble = Some(Name("Water".into()));
+    assert!(has(&errors_of(&bad_rubble), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "materials.ron" && item == "Stone" && message.contains("Powder"))));
+
+    // Reject Construct without material list.
+    let mut bad_construct = shipped();
+    bad_construct.modules[38].param = None;
+    assert!(has(&errors_of(&bad_construct), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "modules.ron" && item == "runic_bridge" && message.contains("Material"))));
+
+    // Reject Explosive edge_spawn on Drill/Beam.
+    let mut bad_edge = shipped();
+    bad_edge.modules[43].stats.as_mut().unwrap().edge_spawn = Some((Name("Gunpowder".into()), 6));
+    assert!(has(&errors_of(&bad_edge), |e| matches!(e,
+        ContentError::Invalid { file, item, message }
+            if file == "modules.ron" && item == "carving_lance" && message.contains("Explosive"))));
 }

@@ -1,0 +1,303 @@
+// Browser Party-2 runtime bridge (hub-spec §4, Fable security requirements):
+// - Early & dynamic URL invite extraction (`#p=<code>`, `?party=<code>`) with immediate
+//   `history.replaceState` scrubbing (absolute same-origin `url.href`), defensively stripping any
+//   stray `secret` parameter without ever accepting it from links.
+// - Device-local `sessionStorage` (`runebreak.party.v1`) persistence (tab-scoped; survives reloads,
+//   never persists across days, never logs tokens or secrets).
+// - `POST /api/parties` fetch with 8 s AbortController timeout (never logs response body).
+// - Mandatory 5-minute hidden-tab idle disconnect driven by `visibilitychange` + `pageshow`
+//   (bfcache) + wall-clock `Date.now()` + inline Blob Web Worker heartbeat (with `setInterval`
+//   fallback) so hidden tabs reliably disconnect even when browsers pause `requestAnimationFrame`
+//   / Bevy `Update`, and silently auto-rejoin on visibility return.
+
+const STORAGE_KEY = 'runebreak.party.v1';
+const MAX_IDLE_MS = 5 * 60 * 1000; // 5 minutes (hard ceiling; never extendable)
+const MIN_IDLE_MS = 200;
+
+let installed = false;
+let onHiddenFn = null;
+let onVisibleFn = null;
+let onTimerTickFn = null;
+let onPageHideFn = null;
+
+let createdResult = '';
+let createSeq = 0;
+let worker = null;
+let workerUrl = null;
+let fallbackInterval = null;
+let workerPeriodMs = 1500;
+let idleOverrideMs = MAX_IDLE_MS;
+
+// Safe read-only telemetry (NEVER stores tokens, secrets, or clear invite codes).
+const dbg = {
+  state: 'disconnected',
+  in_party: false,
+  member_count: 0,
+  hidden_since_ms: null,
+  hidden_idle_ms: MAX_IDLE_MS,
+  idle_disconnects: 0,
+  rejoins: 0,
+  worker_active: false,
+  visibility: typeof document !== 'undefined' ? document.visibilityState : 'visible',
+};
+
+function computeIdleOverrideMs() {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('party_idle_ms');
+    if (!raw) return MAX_IDLE_MS;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return MAX_IDLE_MS;
+    // Security invariant: `?party_idle_ms=` can ONLY shorten the idle timer for tests, NEVER
+    // extend it past the 5-minute ceiling!
+    return Math.max(MIN_IDLE_MS, Math.min(MAX_IDLE_MS, Math.floor(parsed)));
+  } catch {
+    return MAX_IDLE_MS;
+  }
+}
+
+function stopHiddenHeartbeat() {
+  if (worker) {
+    try {
+      worker.postMessage({ cmd: 'stop' });
+      worker.terminate();
+    } catch {}
+    worker = null;
+  }
+  if (workerUrl) {
+    try {
+      URL.revokeObjectURL(workerUrl);
+    } catch {}
+    workerUrl = null;
+  }
+  if (fallbackInterval !== null) {
+    clearInterval(fallbackInterval);
+    fallbackInterval = null;
+  }
+  dbg.worker_active = false;
+}
+
+function fireHeartbeatTick() {
+  if (!onTimerTickFn) return;
+  try {
+    const shouldStop = !!onTimerTickFn(Date.now());
+    if (shouldStop) {
+      stopHiddenHeartbeat();
+    }
+  } catch {
+    // Never leak exceptions from background timer.
+  }
+}
+
+function startHiddenHeartbeat() {
+  if (dbg.worker_active) return;
+  const period = idleOverrideMs < 3000 ? Math.max(100, Math.floor(idleOverrideMs / 4)) : 1500;
+  workerPeriodMs = period;
+
+  // Prefer a dedicated inline Blob Web Worker so background-tab rAF suspension and main-thread
+  // timer throttling cannot stall the 5-minute idle disconnect.
+  if (typeof Worker === 'function' && typeof Blob === 'function' && typeof URL !== 'undefined') {
+    try {
+      const src =
+        'let t=null;' +
+        'self.onmessage=function(e){' +
+        'if(e.data&&e.data.cmd==="start"){if(t)clearInterval(t);t=setInterval(function(){self.postMessage(1);},e.data.ms||1500);}' +
+        'else if(e.data&&e.data.cmd==="stop"){if(t){clearInterval(t);t=null;}}' +
+        '};';
+      workerUrl = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+      worker = new Worker(workerUrl);
+      worker.onmessage = () => fireHeartbeatTick();
+      worker.onerror = () => {
+        // Fallback to setInterval if worker fails under strict CSP.
+        stopHiddenHeartbeat();
+        fallbackInterval = setInterval(fireHeartbeatTick, workerPeriodMs);
+        dbg.worker_active = true;
+      };
+      worker.postMessage({ cmd: 'start', ms: workerPeriodMs });
+      dbg.worker_active = true;
+      return;
+    } catch {
+      stopHiddenHeartbeat();
+    }
+  }
+
+  fallbackInterval = setInterval(fireHeartbeatTick, workerPeriodMs);
+  dbg.worker_active = true;
+}
+
+export function party_init(onHidden, onVisible, onTimerTick, onPageHide) {
+  idleOverrideMs = computeIdleOverrideMs();
+  dbg.hidden_idle_ms = idleOverrideMs;
+  window.__runebreak_party = dbg;
+  onHiddenFn = onHidden;
+  onVisibleFn = onVisible;
+  onTimerTickFn = onTimerTick;
+  onPageHideFn = onPageHide;
+  if (installed) return;
+  installed = true;
+
+  document.addEventListener('visibilitychange', () => {
+    const vis = document.visibilityState;
+    dbg.visibility = vis;
+    const now = Date.now();
+    if (vis === 'hidden') {
+      if (dbg.hidden_since_ms === null) {
+        dbg.hidden_since_ms = now;
+      }
+      try {
+        if (onHiddenFn) {
+          const needWorker = !!onHiddenFn(now);
+          if (needWorker) {
+            startHiddenHeartbeat();
+          }
+        }
+      } catch {}
+    } else if (vis === 'visible') {
+      dbg.hidden_since_ms = null;
+      stopHiddenHeartbeat();
+      try {
+        if (onVisibleFn) onVisibleFn(now);
+      } catch {}
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    stopHiddenHeartbeat();
+    try {
+      if (onPageHideFn) onPageHideFn(Date.now());
+    } catch {}
+  });
+
+  window.addEventListener('pageshow', (e) => {
+    if (e && e.persisted) {
+      dbg.visibility = document.visibilityState;
+      dbg.hidden_since_ms = null;
+      stopHiddenHeartbeat();
+      try {
+        if (onVisibleFn) onVisibleFn(Date.now());
+      } catch {}
+    }
+  });
+}
+
+export function party_set_worker_active(active) {
+  if (active && document.visibilityState === 'hidden') {
+    startHiddenHeartbeat();
+  } else if (!active) {
+    stopHiddenHeartbeat();
+  }
+}
+
+export function party_update_telemetry(state, inParty, memberCount, idleDisconnects, rejoins) {
+  dbg.state = state;
+  dbg.in_party = !!inParty;
+  dbg.member_count = memberCount | 0;
+  dbg.idle_disconnects = idleDisconnects | 0;
+  dbg.rejoins = rejoins | 0;
+}
+
+export function party_now_ms() {
+  return Date.now();
+}
+
+export function party_idle_ms() {
+  idleOverrideMs = computeIdleOverrideMs();
+  dbg.hidden_idle_ms = idleOverrideMs;
+  return idleOverrideMs;
+}
+
+export function party_is_hidden() {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+export function party_origin() {
+  try {
+    const o = window.location.origin;
+    return o && o !== 'null' ? o : '';
+  } catch {
+    return '';
+  }
+}
+
+// Consumes any staged invite from `web/index.html` or reads & immediately scrubs the current URL.
+// Invite links carry `#p=<code>` (or `?party=<code>`) only (hub-spec §4.3); any stray `secret`
+// query/fragment parameter is defensively scrubbed from the URL bar and never accepted.
+export function party_take_url_invite() {
+  try {
+    if (typeof window.__runebreak_take_party_invite === 'function') {
+      const staged = window.__runebreak_take_party_invite();
+      if (staged) return staged;
+    }
+    const url = new URL(window.location.href);
+    const sp = url.searchParams;
+    const hp = new URLSearchParams((url.hash || '').replace(/^#/, ''));
+    const code = sp.get('party') || sp.get('p') || hp.get('party') || hp.get('p') || '';
+    let touched = false;
+    for (const k of ['party', 'p', 'secret']) {
+      if (sp.has(k)) {
+        sp.delete(k);
+        touched = true;
+      }
+      if (hp.has(k)) {
+        hp.delete(k);
+        touched = true;
+      }
+    }
+    if (touched && window.history && typeof window.history.replaceState === 'function') {
+      const nextSearch = sp.toString();
+      const nextHash = hp.toString();
+      url.search = nextSearch ? `?${nextSearch}` : '';
+      url.hash = nextHash ? `#${nextHash}` : '';
+      window.history.replaceState(null, '', url.href);
+    }
+    if (!code) return '';
+    return JSON.stringify({ party: code });
+  } catch {
+    return '';
+  }
+}
+
+export function party_storage_save(raw) {
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY, raw);
+  } catch {
+    // Ignore privacy-mode or quota errors.
+  }
+}
+
+export function party_storage_load() {
+  try {
+    return window.sessionStorage.getItem(STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function party_storage_clear() {
+  try {
+    window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {}
+}
+
+export function party_create_fetch(url) {
+  createdResult = '';
+  const seq = ++createSeq;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  fetch(url, { method: 'POST', cache: 'no-store', credentials: 'omit', signal: ctl.signal })
+    .then(async (r) => {
+      const t = await r.text();
+      if (seq !== createSeq) return;
+      createdResult = r.status === 201 ? `ok:${t}` : `http ${r.status}`;
+    })
+    .catch((e) => {
+      if (seq !== createSeq) return;
+      createdResult = `fetch failed: ${e && e.name ? e.name : 'network'}`;
+    })
+    .finally(() => clearTimeout(timer));
+}
+
+export function party_take_create() {
+  const r = createdResult;
+  createdResult = '';
+  return r;
+}

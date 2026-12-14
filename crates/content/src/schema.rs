@@ -99,6 +99,9 @@ pub struct Material {
     pub rubble: Option<Name>,
     #[serde(default)]
     pub collapses: bool,
+    /// Extra `Fill` keep-out margin in px around rival-team Artificers (terrain-flux-spec §3.3).
+    #[serde(default)]
+    pub keep_out: u8,
     pub render: Render,
     pub obs: Obs,
 }
@@ -160,6 +163,13 @@ pub struct FlagsDef {
     pub charge_ticks: u8,
     #[serde(default)]
     pub chain_blast: Option<String>,
+    /// Graded carving shortfall band (terrain-flux-spec §3.2; default 40).
+    #[serde(default = "default_graded_band")]
+    pub graded_band: u8,
+}
+
+fn default_graded_band() -> u8 {
+    40
 }
 
 impl Default for FlagsDef {
@@ -169,6 +179,7 @@ impl Default for FlagsDef {
             charged_as: Name("Air".into()),
             charge_ticks: 0,
             chain_blast: None,
+            graded_band: 40,
         }
     }
 }
@@ -322,6 +333,9 @@ pub struct Blast {
     /// Optional `(material, one_in)` spawned in `1 / one_in` air cells in the halo.
     #[serde(default)]
     pub halo_spawn: Option<(Name, u8)>,
+    /// Shatter blast mode (expands 8 px/tick, turns solids with `rubble` into 30% Air + 70% rubble).
+    #[serde(default)]
+    pub shatter: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -383,6 +397,14 @@ pub struct Stats {
     pub bounces: u8,
     pub cells: u16,
     pub range: u16,
+    /// Width or thickness in pixels (Drill/Beam, Construct, Fault).
+    pub width: u16,
+    /// Terrain-removal power compared against material `hardness`.
+    pub power: u8,
+    /// Direct knockback or pillar launch impulse in px/tick; converted to `Fx`.
+    pub impulse: f64,
+    /// Optional `(material, one_in)` spawned in `1 / one_in` Air cells near a Drill/Beam corridor.
+    pub edge_spawn: Option<(Name, u8)>,
 }
 
 /// Stat modifiers as authored (tech §3.4). `SpreadDeg` is converted to a binary angle.
@@ -416,6 +438,11 @@ pub enum Behaviour {
     Vortex {
         radius: u16,
         strength: u16,
+    },
+    Burrow {
+        distance: u16,
+        width: u16,
+        power: u8,
     },
 }
 

@@ -40,27 +40,46 @@ fn content_type(p: &Path) -> &'static str {
     }
 }
 
-/// Trunk names hashed assets `<name>-<16+ hex>.<ext>`; those never change, so cache forever.
-fn is_hashed(p: &Path) -> bool {
-    let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    let stem = stem.trim_end_matches("_bg");
-    stem.rsplit_once('-')
-        .is_some_and(|(_, h)| h.len() >= 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+/// Returns `true` when `name` ends with `-<6+ hex digits>` (ignoring an optional `_bg` suffix),
+/// matching Trunk's unpadded 64-bit hex hashes (e.g. `client-77b8c06c70e3f4e_bg.wasm`, which has
+/// 15 hex chars when the leading nibble is 0, or shorter test hashes like `client-abc123.js`) and
+/// wasm-bindgen's snippet directory names (`client-cda1b8d006d10648`).
+fn has_hex_hash_suffix(name: &str) -> bool {
+    let name = name.trim_end_matches("_bg");
+    name.rsplit_once('-').is_some_and(|(prefix, h)| {
+        !prefix.is_empty() && h.len() >= 6 && h.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// Trunk names hashed assets `<name>-<hex>[_bg].<ext>` and wasm-bindgen places JS snippets under
+/// `snippets/<crate>-<hex>/...`; those never change at a given URL, so cache forever.
+fn is_hashed(rel: &Path) -> bool {
+    if rel
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(has_hex_hash_suffix)
+    {
+        return true;
+    }
+    let mut comps = rel.components().filter_map(|c| match c {
+        std::path::Component::Normal(s) => s.to_str(),
+        _ => None,
+    });
+    comps.next() == Some("snippets") && comps.next().is_some_and(has_hex_hash_suffix)
 }
 
 fn cache_control(root: &Path, path: &Path) -> &'static str {
-    if path.file_name().is_some_and(|n| n == "index.html") {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let file_name = rel.file_name().and_then(|n| n.to_str());
+    let is_music_audio =
+        rel.starts_with("music") && rel.extension().and_then(|e| e.to_str()) == Some("m4a");
+    if matches!(file_name, Some("index.html" | "version.json")) {
         "no-cache"
-    } else if is_hashed(path) {
+    } else if matches!(file_name, Some("manifest.json")) {
+        "public, max-age=300"
+    } else if is_hashed(rel) || is_music_audio {
         "public, max-age=31536000, immutable"
-    } else if path
-        .strip_prefix(root)
-        .ok()
-        .is_some_and(|rel| rel.starts_with("music"))
-        && path.extension().and_then(|e| e.to_str()) == Some("m4a")
-    {
+    } else if matches!(file_name, Some("favicon.ico" | "favicon.svg")) {
         "public, max-age=86400"
     } else {
         "public, max-age=300"
@@ -136,9 +155,20 @@ mod tests {
     #[test]
     fn hashed_assets_are_recognised() {
         assert!(is_hashed(Path::new("client-1a2b3c4d5e6f7a8b_bg.wasm")));
+        assert!(is_hashed(Path::new("client-77b8c06c70e3f4e_bg.wasm")));
+        assert!(is_hashed(Path::new("client-abc123_bg.wasm")));
         assert!(is_hashed(Path::new("client-1a2b3c4d5e6f7a8b.js")));
+        assert!(is_hashed(Path::new("client-abc123.js")));
+        assert!(is_hashed(Path::new(
+            "snippets/client-cda1b8d006d10648/src/audio.js"
+        )));
+        assert!(is_hashed(Path::new("favicon-abc123.svg")));
         assert!(!is_hashed(Path::new("favicon.ico")));
         assert!(!is_hashed(Path::new("my-icon.png")));
+        assert!(!is_hashed(Path::new("index.html")));
+        assert!(!is_hashed(Path::new("version.json")));
+        assert!(!is_hashed(Path::new("music/manifest.json")));
+        assert!(!is_hashed(Path::new("snippets/plain/audio.js")));
     }
 
     #[tokio::test]
@@ -165,7 +195,7 @@ mod tests {
         );
         assert_eq!(
             track_res.headers().get(header::CACHE_CONTROL).unwrap(),
-            "public, max-age=86400"
+            "public, max-age=31536000, immutable"
         );
 
         let manifest_uri: Uri = "/music/manifest.json".parse().unwrap();
@@ -178,6 +208,126 @@ mod tests {
         assert_eq!(
             manifest_res.headers().get(header::CACHE_CONTROL).unwrap(),
             "public, max-age=300"
+        );
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn cache_control_headers_for_entry_hashed_snippets_music_and_favicon() {
+        let dir = std::env::temp_dir().join(format!(
+            "spellpaint-relay-cache-headers-test-{}",
+            std::process::id()
+        ));
+        let snippets = dir.join("snippets/client-cda1b8d006d10648/src");
+        let music = dir.join("music");
+        tokio::fs::create_dir_all(&snippets).await.unwrap();
+        tokio::fs::create_dir_all(&music).await.unwrap();
+
+        tokio::fs::write(dir.join("index.html"), b"<!doctype html>")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("version.json"), b"{\"sim\":1}")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("manifest.json"), b"{}")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("client-abc123_bg.wasm"), b"\0asm")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("client-77b8c06c70e3f4e_bg.wasm"), b"\0asm")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("client-77b8c06c70e3f4e_bg.wasm.br"), b"br-bytes")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("client-abc123.js"), b"export {};")
+            .await
+            .unwrap();
+        tokio::fs::write(snippets.join("audio.js"), b"export {};")
+            .await
+            .unwrap();
+        tokio::fs::write(music.join("track.m4a"), b"m4a-bytes")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("favicon.ico"), b"\0\0\x01\0")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("favicon-abc123.svg"), b"<svg/>")
+            .await
+            .unwrap();
+
+        let cases = [
+            ("/", "text/html; charset=utf-8", "no-cache"),
+            ("/index.html", "text/html; charset=utf-8", "no-cache"),
+            ("/version.json", "application/json", "no-cache"),
+            ("/manifest.json", "application/json", "public, max-age=300"),
+            (
+                "/client-abc123_bg.wasm",
+                "application/wasm",
+                "public, max-age=31536000, immutable",
+            ),
+            (
+                "/client-77b8c06c70e3f4e_bg.wasm",
+                "application/wasm",
+                "public, max-age=31536000, immutable",
+            ),
+            (
+                "/client-abc123.js",
+                "text/javascript; charset=utf-8",
+                "public, max-age=31536000, immutable",
+            ),
+            (
+                "/snippets/client-cda1b8d006d10648/src/audio.js",
+                "text/javascript; charset=utf-8",
+                "public, max-age=31536000, immutable",
+            ),
+            (
+                "/music/track.m4a",
+                "audio/mp4",
+                "public, max-age=31536000, immutable",
+            ),
+            ("/favicon.ico", "image/x-icon", "public, max-age=86400"),
+            (
+                "/favicon-abc123.svg",
+                "image/svg+xml",
+                "public, max-age=31536000, immutable",
+            ),
+        ];
+
+        for (path, want_ct, want_cc) in cases {
+            let uri: Uri = path.parse().unwrap();
+            let res = serve(&dir, &Method::GET, &uri, &HeaderMap::new()).await;
+            assert_eq!(res.status(), StatusCode::OK, "path={path}");
+            assert_eq!(
+                res.headers().get(header::CONTENT_TYPE).unwrap(),
+                want_ct,
+                "content-type for {path}"
+            );
+            assert_eq!(
+                res.headers().get(header::CACHE_CONTROL).unwrap(),
+                want_cc,
+                "cache-control for {path}"
+            );
+        }
+
+        // Brotli sibling of a 15-hex-char Trunk WASM hash also serves immutable + Content-Encoding: br.
+        let mut br_headers = HeaderMap::new();
+        br_headers.insert(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_static("gzip, br"),
+        );
+        let br_uri: Uri = "/client-77b8c06c70e3f4e_bg.wasm".parse().unwrap();
+        let br_res = serve(&dir, &Method::GET, &br_uri, &br_headers).await;
+        assert_eq!(br_res.status(), StatusCode::OK);
+        assert_eq!(
+            br_res.headers().get(header::CONTENT_ENCODING).unwrap(),
+            "br"
+        );
+        assert_eq!(
+            br_res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "public, max-age=31536000, immutable"
         );
 
         let _ = tokio::fs::remove_dir_all(&dir).await;

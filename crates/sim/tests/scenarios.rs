@@ -35,6 +35,7 @@ fn tables() -> Arc<Tables> {
         debris: None,
         ignite_pct: 0,
         halo_spawn: None,
+        shatter: false,
     });
     t.modules.push(ModuleProps {
         id: "lobbed_bomb".into(),
@@ -157,7 +158,7 @@ fn run(
     for _ in 0..max {
         let i = match sim.needs() {
             Needs::Input(_) => input(sim),
-            Needs::Nothing => TickInput::default(),
+            Needs::Nothing | Needs::All => TickInput::default(),
             Needs::Finished(_) => break,
         };
         let mut out = Vec::new();

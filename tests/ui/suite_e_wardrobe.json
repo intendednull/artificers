@@ -13,6 +13,13 @@
     {"do": "click", "id": "tab.wardrobe.slot.robe"},
     {"expect": {"node": "badge.wardrobe.validator", "value": "pass"}},
 
+    {"note": "The assembled preview: every layer together, live; a click turns it around."},
+    {"expect": {"node": "canvas.wardrobe.preview", "label_contains": "Your Artificer", "value": "facing right"}},
+    {"do": "canvas", "id": "canvas.wardrobe.preview", "op": "click_at", "x": 4, "y": 4},
+    {"expect": {"node": "canvas.wardrobe.preview", "value": "facing left"}},
+    {"do": "canvas", "id": "canvas.wardrobe.preview", "op": "click_at", "x": 4, "y": 4},
+    {"expect": {"node": "canvas.wardrobe.preview", "value": "facing right"}},
+
     {"note": "Erase the robe: a fully transparent custom colour, painted over every pixel."},
     {"do": "type", "id": "input.wardrobe.hex", "text": "#00000000"},
     {"do": "canvas", "id": "canvas.wardrobe.grid", "op": "drag_path", "path": [

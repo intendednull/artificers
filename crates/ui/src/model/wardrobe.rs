@@ -7,6 +7,15 @@ use crate::ids::{self, QaId};
 use crate::{CanvasOp, PaintedCell, Role, UiEffect, UiNode};
 
 const PREVIEW_BGS: &[&str] = &["Dark Slate", "Glowing Lava", "Bright Ice"];
+const WARDROBE_HISTORY: usize = 30;
+
+#[derive(Clone, Debug)]
+struct ActiveWardrobeStroke {
+    layer: usize,
+    last: (i32, i32),
+    before: Option<SkinDoc>,
+    undo_pushed: bool,
+}
 
 #[derive(Clone, Debug)]
 pub struct WardrobeState {
@@ -19,6 +28,11 @@ pub struct WardrobeState {
     preview_bg: u8,
     /// The preset last applied, until the next edit.
     preset: Option<String>,
+    /// The assembled preview faces left (tap the preview to turn).
+    pub facing_left: bool,
+    undo: Vec<SkinDoc>,
+    redo: Vec<SkinDoc>,
+    active_stroke: Option<ActiveWardrobeStroke>,
 }
 
 impl WardrobeState {
@@ -30,6 +44,10 @@ impl WardrobeState {
             hex: String::new(),
             preview_bg: 0,
             preset: None,
+            facing_left: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            active_stroke: None,
         }
     }
 }
@@ -79,10 +97,18 @@ impl UiModel {
         let w = &mut self.wardrobe;
         if let Some(name) = s.strip_prefix("tab.wardrobe.slot.") {
             if let Some(i) = docs::SKIN_LAYERS.iter().position(|l| *l == name) {
+                w.active_stroke = None;
                 w.layer = i as u8;
             }
         } else if let Some(name) = s.strip_prefix("list.wardrobe.preset.") {
             if let Some((_, skin)) = self.cat.skins.iter().find(|(n, _)| n == name) {
+                w.active_stroke = None;
+                let before = w.doc.clone();
+                if w.undo.len() >= WARDROBE_HISTORY {
+                    w.undo.remove(0);
+                }
+                w.undo.push(before);
+                w.redo.clear();
                 let epitaph = std::mem::take(&mut w.doc.epitaph);
                 w.doc = skin.clone();
                 w.doc.epitaph = epitaph;
@@ -146,42 +172,84 @@ impl UiModel {
     pub(super) fn wardrobe_import(&mut self, text: &str) -> bool {
         match docs::parse_share_code(docs::SKIN_CODE, text).and_then(|b| SkinDoc::from_bytes(&b)) {
             Some(s) => {
-                self.wardrobe.doc = s;
-                self.wardrobe.preset = None;
+                let w = &mut self.wardrobe;
+                w.active_stroke = None;
+                let before = std::mem::replace(&mut w.doc, s);
+                if w.undo.len() >= WARDROBE_HISTORY {
+                    w.undo.remove(0);
+                }
+                w.undo.push(before);
+                w.redo.clear();
+                w.preset = None;
                 true
             }
             None => false,
         }
     }
 
-    pub(super) fn wardrobe_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
+    /// A tap (click, paint or finished drag) on `canvas.wardrobe.preview` turns the Artificer
+    /// around; live-stroke events never do, so a drag can't flip it back and forth.
+    pub(super) fn wardrobe_turn(&mut self, op: &CanvasOp) -> Vec<UiEffect> {
+        let tap = matches!(
+            op,
+            CanvasOp::ClickAt { .. } | CanvasOp::Paint { .. } | CanvasOp::DragPath(_)
+        );
+        if tap && self.screen == Screen::PixelWardrobe {
+            self.wardrobe.facing_left = !self.wardrobe.facing_left;
+        }
+        Vec::new()
+    }
+
+    /// The assembled Artificer: hat, robe and Focus together, live as you paint.
+    fn view_wardrobe_preview(&self, v: &mut View) {
+        let w = &self.wardrobe;
+        v.put(
+            ids::CANVAS_WARDROBE_PREVIEW,
+            UiNode::new(Role::Canvas, "Your Artificer").val(if w.facing_left {
+                "facing left"
+            } else {
+                "facing right"
+            }),
+        );
+    }
+
+    pub(super) fn wardrobe_undo(&mut self) -> bool {
         let w = &mut self.wardrobe;
-        let l = usize::from(w.layer.min(3));
-        let (lw, lh) = docs::SKIN_SIZES[l];
-        let pts: Vec<(i32, i32)> = match op {
-            CanvasOp::Paint { x, y } | CanvasOp::ClickAt { x, y } => vec![(x, y)],
-            CanvasOp::DragPath(p) => {
-                let p: Vec<(i32, i32)> = p.into_iter().take(1024).collect();
-                if p.len() < 2 {
-                    p
-                } else {
-                    // Every pixel on the polyline; segments are short on a ≤16 px grid.
-                    p.windows(2)
-                        .flat_map(|s| {
-                            let n = (s[1].0 - s[0].0).abs().max((s[1].1 - s[0].1).abs()).max(1);
-                            (0..=n).map(move |k| {
-                                (
-                                    s[0].0 + (s[1].0 - s[0].0) * k / n,
-                                    s[0].1 + (s[1].1 - s[0].1) * k / n,
-                                )
-                            })
-                        })
-                        .collect()
-                }
-            }
+        w.active_stroke = None;
+        let Some(prev) = w.undo.pop() else {
+            return false;
         };
+        if w.redo.len() >= WARDROBE_HISTORY {
+            w.redo.remove(0);
+        }
+        w.redo.push(std::mem::replace(&mut w.doc, prev));
+        w.preset = None;
+        true
+    }
+
+    pub(super) fn wardrobe_redo(&mut self) -> bool {
+        let w = &mut self.wardrobe;
+        w.active_stroke = None;
+        let Some(next) = w.redo.pop() else {
+            return false;
+        };
+        if w.undo.len() >= WARDROBE_HISTORY {
+            w.undo.remove(0);
+        }
+        w.undo.push(std::mem::replace(&mut w.doc, next));
+        w.preset = None;
+        true
+    }
+
+    /// Number of undo snapshots currently stored on the Pixel Wardrobe stack.
+    pub fn wardrobe_undo_len(&self) -> usize {
+        self.wardrobe.undo.len()
+    }
+
+    fn wardrobe_paint_pts(w: &mut WardrobeState, l: usize, pts: &[(i32, i32)]) -> Vec<PaintedCell> {
+        let (lw, lh) = docs::SKIN_SIZES[l];
         let mut cells = Vec::new();
-        for (x, y) in pts {
+        for &(x, y) in pts {
             let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
                 continue;
             };
@@ -196,10 +264,129 @@ impl UiModel {
                 cells.push(PaintedCell { x, y, v: w.colour });
             }
         }
+        cells
+    }
+
+    fn wardrobe_push_undo(w: &mut WardrobeState, before: SkinDoc) {
+        if w.undo.len() >= WARDROBE_HISTORY {
+            w.undo.remove(0);
+        }
+        w.undo.push(before);
+        w.redo.clear();
+        w.preset = None;
+    }
+
+    pub(super) fn wardrobe_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
+        let w = &mut self.wardrobe;
+        let l = usize::from(w.layer.min(3));
+        match op {
+            CanvasOp::StrokeStart { x, y } => {
+                w.active_stroke = None;
+                let before = w.doc.clone();
+                let cells = Self::wardrobe_paint_pts(w, l, &[(x, y)]);
+                let undo_pushed = !cells.is_empty();
+                let saved_before = if undo_pushed {
+                    Self::wardrobe_push_undo(w, before);
+                    None
+                } else {
+                    Some(before)
+                };
+                w.active_stroke = Some(ActiveWardrobeStroke {
+                    layer: l,
+                    last: (x, y),
+                    before: saved_before,
+                    undo_pushed,
+                });
+                return if cells.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_WARDROBE_GRID.id(),
+                        cells,
+                    }]
+                };
+            }
+            CanvasOp::StrokeMove { x, y } => {
+                let Some(mut stroke) = w.active_stroke.take() else {
+                    return self.wardrobe_op(CanvasOp::StrokeStart { x, y });
+                };
+                if stroke.layer != l {
+                    return self.wardrobe_op(CanvasOp::StrokeStart { x, y });
+                }
+                if (x, y) == stroke.last {
+                    w.active_stroke = Some(stroke);
+                    return Vec::new();
+                }
+                let seg = interpolate_segment(stroke.last, (x, y));
+                let cells = Self::wardrobe_paint_pts(w, l, &seg);
+                if !cells.is_empty()
+                    && !stroke.undo_pushed
+                    && let Some(b) = stroke.before.take()
+                {
+                    Self::wardrobe_push_undo(w, b);
+                    stroke.undo_pushed = true;
+                }
+                stroke.last = (x, y);
+                w.active_stroke = Some(stroke);
+                return if cells.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_WARDROBE_GRID.id(),
+                        cells,
+                    }]
+                };
+            }
+            CanvasOp::StrokeEnd { x, y } => {
+                let Some(mut stroke) = w.active_stroke.take() else {
+                    return Vec::new();
+                };
+                if stroke.layer != l || (x, y) == stroke.last {
+                    return Vec::new();
+                }
+                let seg = interpolate_segment(stroke.last, (x, y));
+                let cells = Self::wardrobe_paint_pts(w, l, &seg);
+                if !cells.is_empty()
+                    && !stroke.undo_pushed
+                    && let Some(b) = stroke.before.take()
+                {
+                    Self::wardrobe_push_undo(w, b);
+                }
+                return if cells.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![UiEffect::Painted {
+                        canvas: ids::CANVAS_WARDROBE_GRID.id(),
+                        cells,
+                    }]
+                };
+            }
+            _ => {}
+        }
+        w.active_stroke = None;
+        let pts: Vec<(i32, i32)> = match op {
+            CanvasOp::Paint { x, y } | CanvasOp::ClickAt { x, y } => vec![(x, y)],
+            CanvasOp::DragPath(p) => {
+                let p: Vec<(i32, i32)> = p.into_iter().take(1024).collect();
+                if p.len() < 2 {
+                    p
+                } else {
+                    // Every pixel on the polyline; segments are short on a ≤16 px grid.
+                    p.windows(2)
+                        .flat_map(|s| interpolate_segment(s[0], s[1]))
+                        .collect()
+                }
+            }
+            CanvasOp::StrokeStart { .. }
+            | CanvasOp::StrokeMove { .. }
+            | CanvasOp::StrokeEnd { .. } => unreachable!(),
+        };
+        let before = w.doc.clone();
+        let cells = Self::wardrobe_paint_pts(w, l, &pts);
         if cells.is_empty() {
             return Vec::new();
         }
-        w.preset = None;
+        Self::wardrobe_push_undo(w, before);
         vec![UiEffect::Painted {
             canvas: ids::CANVAS_WARDROBE_GRID.id(),
             cells,
@@ -213,6 +400,7 @@ impl UiModel {
                 UiNode::new(Role::Panel, "Pixel Wardrobe")
                     .val("Editors work best on desktop or tablet."),
             );
+            self.view_wardrobe_preview(v);
             v.put(
                 ids::BTN_WARDROBE_SAVE_BACK,
                 UiNode::new(Role::Button, "Back"),
@@ -241,6 +429,7 @@ impl UiModel {
                 UiNode::new(Role::Card, label).sel(w.preset.as_deref() == Some(name)),
             );
         }
+        self.view_wardrobe_preview(v);
         let l = usize::from(w.layer.min(3));
         let (lw, lh) = docs::SKIN_SIZES[l];
         let filled = w.doc.layers[l].iter().filter(|&&p| p != 0).count();
@@ -307,9 +496,82 @@ impl UiModel {
     }
 }
 
+fn interpolate_segment(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+    (0..=n)
+        .map(|k| (a.0 + (b.0 - a.0) * k / n, a.1 + (b.1 - a.1) * k / n))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::parse_hex;
+    use crate::{CanvasOp, Catalog, LayoutMode, UiAction, UiModel, ids};
+
+    fn preview_value(m: &UiModel) -> Option<String> {
+        m.view()
+            .nodes
+            .get(&ids::CANVAS_WARDROBE_PREVIEW.id())
+            .and_then(|n| n.value.clone())
+    }
+
+    #[test]
+    fn assembled_preview_shows_on_desktop_and_mobile_and_turns_on_tap() {
+        for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.set_layout(layout);
+            assert_eq!(preview_value(&m), None, "{layout:?}: only in the wardrobe");
+            m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+            assert_eq!(
+                preview_value(&m).as_deref(),
+                Some("facing right"),
+                "{layout:?}"
+            );
+            m.update(UiAction::Canvas {
+                id: ids::CANVAS_WARDROBE_PREVIEW.id(),
+                op: CanvasOp::ClickAt { x: 3, y: 4 },
+            });
+            assert_eq!(
+                preview_value(&m).as_deref(),
+                Some("facing left"),
+                "{layout:?}"
+            );
+            // Turning is a view choice: the skin is untouched and still saves.
+            assert_eq!(m.skin_doc(), &m.wardrobe.doc);
+            m.update(UiAction::Canvas {
+                id: ids::CANVAS_WARDROBE_PREVIEW.id(),
+                op: CanvasOp::DragPath(vec![(0, 0), (5, 5)]),
+            });
+            assert_eq!(
+                preview_value(&m).as_deref(),
+                Some("facing right"),
+                "{layout:?}"
+            );
+            for op in [
+                CanvasOp::StrokeStart { x: 1, y: 1 },
+                CanvasOp::StrokeMove { x: 2, y: 2 },
+                CanvasOp::StrokeEnd { x: 3, y: 3 },
+            ] {
+                m.update(UiAction::Canvas {
+                    id: ids::CANVAS_WARDROBE_PREVIEW.id(),
+                    op,
+                });
+            }
+            assert_eq!(
+                preview_value(&m).as_deref(),
+                Some("facing right"),
+                "{layout:?}: live-stroke events never turn it"
+            );
+        }
+    }
+
+    #[test]
+    fn preview_id_is_owed_on_both_layouts() {
+        assert_eq!(ids::CANVAS_WARDROBE_PREVIEW.scope(), crate::Scope::Both);
+        assert_eq!(ids::CANVAS_WARDROBE_GRID.scope(), crate::Scope::Desktop);
+    }
 
     #[test]
     fn hex_parses() {
@@ -317,5 +579,54 @@ mod tests {
         assert_eq!(parse_hex("00000000"), Some([0, 0, 0, 0]));
         assert_eq!(parse_hex("#fff"), None);
         assert_eq!(parse_hex("#gg0000"), None);
+    }
+
+    #[test]
+    fn live_drag_paint_mutates_wardrobe_before_release_with_single_undo() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_WARDROBE.id()));
+        m.update(UiAction::Click(ids::PALETTE_WARDROBE_COLOR.at(5).unwrap()));
+        let before = m.skin_doc().clone();
+        assert_eq!(m.wardrobe_undo_len(), 0);
+
+        // Press and drag across the robe 12×12 grid WITHOUT releasing (no StrokeEnd yet).
+        let eff_start = m.update(UiAction::Canvas {
+            id: ids::CANVAS_WARDROBE_GRID.id(),
+            op: CanvasOp::StrokeStart { x: 1, y: 1 },
+        });
+        assert!(!eff_start.is_empty(), "StrokeStart must paint live");
+        let eff_move = m.update(UiAction::Canvas {
+            id: ids::CANVAS_WARDROBE_GRID.id(),
+            op: CanvasOp::StrokeMove { x: 5, y: 1 },
+        });
+        assert!(!eff_move.is_empty(), "StrokeMove must paint live");
+        // Verify interpolated pixels mutated BEFORE StrokeEnd!
+        for x in 1..=5usize {
+            assert_eq!(
+                m.skin_doc().layers[1][12 + x],
+                6,
+                "pixel ({x}, 1) must already be painted before mouse release"
+            );
+        }
+        assert_eq!(
+            m.wardrobe_undo_len(),
+            1,
+            "continuous drag must push exactly 1 Undo snapshot"
+        );
+
+        m.update(UiAction::Canvas {
+            id: ids::CANVAS_WARDROBE_GRID.id(),
+            op: CanvasOp::StrokeEnd { x: 5, y: 1 },
+        });
+        assert_eq!(m.wardrobe_undo_len(), 1);
+
+        // A single Ctrl+Z reverts the entire continuous drag cleanly.
+        m.update(UiAction::Key("Ctrl+KeyZ".into()));
+        assert_eq!(
+            m.skin_doc(),
+            &before,
+            "single Undo must revert entire continuous Wardrobe drag"
+        );
+        assert_eq!(m.wardrobe_undo_len(), 0);
     }
 }
