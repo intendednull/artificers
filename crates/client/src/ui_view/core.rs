@@ -12,11 +12,12 @@ use std::sync::{Mutex, MutexGuard};
 use serde_json::{Value, json};
 use ui::shell::{HeadlessShell, MemStorage, RoomService};
 
+use crate::party::ClientParty;
 use crate::play::{ClientRooms, ClientSim, Mode};
 pub use crate::shell::SafeAreaInsets;
 
-/// The shell over the client's services (real local rooms + sim, or the D1 stubs).
-pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim>;
+/// The shell over the client's services (real local rooms + sim + party, or the D1 stubs).
+pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim, ClientParty>;
 
 /// A booted shell in `mode`; `relay_up` drives the scripted relay.
 pub fn new_shell(mode: Mode, relay_up: bool) -> Shell {
@@ -39,6 +40,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         rooms,
         storage,
         sim: ClientSim::new(mode),
+        party: ClientParty::new(mode),
         effects: Vec::new(),
         clipboard: None,
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
@@ -238,7 +240,12 @@ impl Core {
             for eff in &self.shell.effects[self.effects_seen..] {
                 match eff {
                     ui::UiEffect::CopyToClipboard(text) if self.shell.external_clipboard => {
-                        crate::clipboard::write_text(text);
+                        if let Some(code) = text.strip_prefix("#p=") {
+                            let full = crate::party::invite_link(code);
+                            crate::clipboard::write_text(&full);
+                        } else {
+                            crate::clipboard::write_text(text);
+                        }
                     }
                     ui::UiEffect::PasteFromClipboard(id) if self.shell.external_clipboard => {
                         crate::clipboard::read_text_into(id.clone());
@@ -357,6 +364,7 @@ impl Core {
     fn reset(&mut self, relay_down: bool, mode: Mode, layout: Option<ui::LayoutMode>) {
         let prev_layout = layout.unwrap_or_else(|| self.shell.model.layout());
         self.shell.rooms.leave();
+        self.shell.party.leave();
         self.mode = mode;
         self.shell = new_shell(mode, !relay_down);
         self.shell.set_layout(prev_layout);
@@ -372,6 +380,7 @@ impl Core {
         let relay_up = self.shell.rooms.stub.relay_up;
         let layout = self.shell.model.layout();
         self.shell.rooms.leave();
+        self.shell.party.leave();
         self.shell = build_shell(self.mode, relay_up, storage);
         self.shell.set_layout(layout);
         self.after_swap();

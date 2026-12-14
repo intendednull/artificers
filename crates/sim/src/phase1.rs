@@ -411,12 +411,14 @@ impl Tables {
                 debris: None,
                 ignite_pct: 0,
                 halo_spawn: None,
+                shatter: false,
             }],
             flags: FlagRules {
                 burning_as: FIRE,
                 charged_as: ELECTRICITY,
                 charge_ticks: 20,
                 chain_blast: Some(BLAST_GUNPOWDER),
+                graded_band: 40,
             },
             ..base
         }

@@ -22,6 +22,9 @@ use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 /// and a finished one everybody left). Above the 120 s `away_grace_ms` and 130 s client
 /// `give_up_ms` so an all-away room survives mobile backgrounding.
 pub const ROOM_IDLE_TTL_MS: u64 = 150_000;
+/// An open session (shared Lab / Practice) has no away grace and auto-closes promptly once
+/// every client leaves so Fly Machines scale to zero cleanly (`hub-spec.md` §5.3).
+pub const OPEN_SESSION_EMPTY_TTL_MS: u64 = 5_000;
 /// Maximum wait after SIGTERM before a room in play is handed off without waiting for the next
 /// turn-hash quorum (tech §4.5).
 pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
@@ -161,6 +164,11 @@ pub struct Rooms {
     machine_id: String,
     handoff_deadline_ms: AtomicU64,
     adopt_timeout_ms: AtomicU64,
+    open_session_empty_ttl_ms: AtomicU64,
+    fast_forward_max_ticks: AtomicU64,
+    donor_begin_timeout_ms: AtomicU64,
+    donor_finish_timeout_ms: AtomicU64,
+    hidden_tab_leave_ms: AtomicU64,
     pub entropy: Entropy,
     pub clock: Clock,
 }
@@ -182,6 +190,11 @@ impl Rooms {
             machine_id,
             handoff_deadline_ms: AtomicU64::new(HANDOFF_DEADLINE_MS),
             adopt_timeout_ms: AtomicU64::new(ADOPT_TIMEOUT.as_millis() as u64),
+            open_session_empty_ttl_ms: AtomicU64::new(OPEN_SESSION_EMPTY_TTL_MS),
+            fast_forward_max_ticks: AtomicU64::new(u64::from(proto::FAST_FORWARD_LOG_TICKS)),
+            donor_begin_timeout_ms: AtomicU64::new(proto::DONOR_BEGIN_TIMEOUT_MS),
+            donor_finish_timeout_ms: AtomicU64::new(proto::DONOR_FINISH_TIMEOUT_MS),
+            hidden_tab_leave_ms: AtomicU64::new(proto::HIDDEN_TAB_LEAVE_MS),
             entropy,
             clock,
         });
@@ -209,6 +222,36 @@ impl Rooms {
 
     pub fn set_adopt_timeout_ms(&self, ms: u64) {
         self.adopt_timeout_ms.store(ms, Ordering::Relaxed);
+    }
+
+    pub fn set_open_session_empty_ttl_ms(&self, ms: u64) {
+        self.open_session_empty_ttl_ms.store(ms, Ordering::Relaxed);
+    }
+
+    pub fn set_live_timings(
+        &self,
+        fast_forward_max_ticks: u32,
+        donor_begin_timeout_ms: u64,
+        donor_finish_timeout_ms: u64,
+        hidden_tab_leave_ms: u64,
+    ) {
+        self.fast_forward_max_ticks
+            .store(u64::from(fast_forward_max_ticks), Ordering::Relaxed);
+        self.donor_begin_timeout_ms
+            .store(donor_begin_timeout_ms, Ordering::Relaxed);
+        self.donor_finish_timeout_ms
+            .store(donor_finish_timeout_ms, Ordering::Relaxed);
+        self.hidden_tab_leave_ms
+            .store(hidden_tab_leave_ms, Ordering::Relaxed);
+    }
+
+    pub(crate) fn room_config(&self, code: String) -> RoomConfig {
+        let mut cfg = RoomConfig::new(RoomCode(code), RoomKind::Relay);
+        cfg.fast_forward_max_ticks = self.fast_forward_max_ticks.load(Ordering::Relaxed) as u32;
+        cfg.donor_begin_timeout_ms = self.donor_begin_timeout_ms.load(Ordering::Relaxed);
+        cfg.donor_finish_timeout_ms = self.donor_finish_timeout_ms.load(Ordering::Relaxed);
+        cfg.hidden_tab_leave_ms = self.hidden_tab_leave_ms.load(Ordering::Relaxed);
+        cfg
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Handle>> {
@@ -300,7 +343,10 @@ impl Rooms {
         if map.contains_key(code) {
             return Err(AdoptRefuse::AlreadyOwned);
         }
-        let is_playing = matches!(room.phase(), RoomPhase::Playing { .. });
+        let is_playing = matches!(
+            room.phase(),
+            RoomPhase::Playing { .. } | RoomPhase::Live { .. }
+        );
         let (joins_tx, joins_rx) = mpsc::unbounded_channel();
         let wake = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(is_playing));
@@ -422,14 +468,15 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let entropy = Box::new(move || entropy_rooms.entropy.bytes16());
     let mut host: RoomHost<ChanTransport> = match adopted {
         Some(room) => RoomHost::from_room(room, entropy),
-        None => RoomHost::new(
-            RoomConfig::new(RoomCode(code.clone()), RoomKind::Relay),
-            entropy,
-        ),
+        None => RoomHost::new(rooms.room_config(code.clone()), entropy),
     };
     let mut empty_since = rooms.clock.now();
     let mut drain_state: Option<DrainState> = None;
     loop {
+        let sleep_dur = match host.room().next_wake_ms(rooms.clock.now()) {
+            Some(ms) => Duration::from_millis(ms.max(1)).min(TICK),
+            None => TICK,
+        };
         tokio::select! {
             j = joins.recv() => {
                 if let Some(t) = j {
@@ -437,7 +484,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                 }
             }
             _ = wake.notified() => {}
-            _ = tokio::time::sleep(TICK) => {}
+            _ = tokio::time::sleep(sleep_dur) => {}
         }
         while let Ok(t) = joins.try_recv() {
             host.accept(t);
@@ -445,6 +492,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         let now = rooms.clock.now();
         let turn_before = match host.room().phase() {
             RoomPhase::Playing { turn, .. } => Some(turn),
+            RoomPhase::Live { tick, .. } => Some(tick / proto::LIVE_HASH_INTERVAL_TICKS),
             _ => None,
         };
         if rooms.draining() {
@@ -452,13 +500,17 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         }
         host.pump(now);
         let phase = host.room().phase();
-        playing.store(matches!(phase, RoomPhase::Playing { .. }), Ordering::SeqCst);
+        playing.store(
+            matches!(phase, RoomPhase::Playing { .. } | RoomPhase::Live { .. }),
+            Ordering::SeqCst,
+        );
 
         if rooms.draining() {
             let ds = drain_state.get_or_insert_with(|| DrainState {
                 since: now,
                 start_turn: turn_before.or(match phase {
                     RoomPhase::Playing { turn, .. } => Some(turn),
+                    RoomPhase::Live { tick, .. } => Some(tick / proto::LIVE_HASH_INTERVAL_TICKS),
                     _ => None,
                 }),
                 fallback: false,
@@ -492,6 +544,20 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                             handoff_pending.store(false, Ordering::SeqCst);
                         }
                     }
+                    RoomPhase::Live { tick, .. } => {
+                        let checkpoint_reached = ds
+                            .start_turn
+                            .is_some_and(|t0| tick / proto::LIVE_HASH_INTERVAL_TICKS != t0);
+                        let deadline_hit = now.saturating_sub(ds.since)
+                            >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
+                        if checkpoint_reached || deadline_hit || host.connections() == 0 {
+                            if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
+                                return;
+                            }
+                            ds.fallback = true;
+                            handoff_pending.store(false, Ordering::SeqCst);
+                        }
+                    }
                 }
             }
         }
@@ -501,9 +567,14 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             continue;
         }
         let idle = now.saturating_sub(empty_since);
+        let idle_ttl = if host.room().is_open_session() {
+            rooms.open_session_empty_ttl_ms.load(Ordering::Relaxed)
+        } else {
+            ROOM_IDLE_TTL_MS
+        };
         // Draining: rooms nobody is connected to go at once (once any handoff resolved).
         let can_retire_draining = rooms.draining() && !handoff_pending.load(Ordering::SeqCst);
-        if idle >= ROOM_IDLE_TTL_MS || can_retire_draining {
+        if idle >= idle_ttl || can_retire_draining {
             match rooms.retire(&code, &mut joins) {
                 Some(t) => {
                     host.accept(t);

@@ -52,7 +52,7 @@ pub struct Press {
 /// `window.devicePixelRatio`, and `bevy_winit` divides by `Window::scale_factor()`. Whenever the
 /// canvas CSS size disagrees with `Window::width()/height()` (e.g. headless Chromium mobile
 /// emulation, browser zoom, or DPR capping), rescale into `Window` logical coordinates.
-fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
+pub(super) fn touch_logical_pos(raw: Vec2, window: &Window) -> Vec2 {
     #[cfg(target_arch = "wasm32")]
     {
         if let Some(win) = web_sys::window() {
@@ -135,7 +135,9 @@ pub fn pointer_and_keys(
     mut kb: MessageReader<KeyboardInput>,
     hits: Res<HitList>,
     mut pointer: ResMut<Pointer>,
+    mut tooltip: ResMut<super::tooltip::TooltipState>,
     mut gate: ResMut<crate::input::InputGate>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
     mut press: Local<Press>,
     mut mouse_hold: Local<Option<QaId>>,
     mut touch_presses: Local<BTreeMap<u64, Press>>,
@@ -217,6 +219,7 @@ pub fn pointer_and_keys(
             // 1. Newly pressed fingers.
             for t in touches.iter_just_pressed() {
                 let tid = t.id();
+                tooltip.clear_suppressed_touch(tid);
                 let pos = touch_logical_pos(t.position(), &window);
                 let hit_under = hits.at(pos).map(|(r, h)| (*r, h.clone()));
                 if let Some((_, Hit::Node(id))) = &hit_under
@@ -372,6 +375,7 @@ pub fn pointer_and_keys(
                 let tid = t.id();
                 pointer.touches.remove(&tid);
                 touch_presses.remove(&tid);
+                tooltip.take_suppressed_touch(tid);
             }
 
             // 4. Released fingers.
@@ -380,6 +384,7 @@ pub fn pointer_and_keys(
                 let pos = touch_logical_pos(t.position(), &window);
                 let role = pointer.touches.remove(&tid);
                 let tp = touch_presses.remove(&tid);
+                let long_press_consumed = tooltip.take_suppressed_touch(tid);
                 match role {
                     Some(TouchRole::Slingshot { anchor, .. }) => {
                         let st = eval_slingshot(anchor, pos);
@@ -393,7 +398,7 @@ pub fn pointer_and_keys(
                             });
                         }
                     }
-                    Some(TouchRole::UiWidget) => {
+                    Some(TouchRole::UiWidget) if !long_press_consumed => {
                         if let Some(mut p) = tp {
                             let mut release = hits.at(pos).map(|(_, h)| h.clone());
                             // Mobile touch-release slop (10 px) for buttons/toggles/tabs so slight
@@ -733,6 +738,14 @@ pub fn pointer_and_keys(
             let Some(name) = code_name(ev.key_code) else {
                 continue;
             };
+            if name == "Escape"
+                && let Some(p) = paint.as_deref_mut()
+                && p.drawing
+            {
+                p.cancel();
+                p.cancelled_mouse = true;
+                continue;
+            }
             if name == "Escape" && c.open_select.take().is_some() {
                 c.synced = false;
                 continue;

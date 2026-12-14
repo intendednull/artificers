@@ -35,6 +35,39 @@ pub struct TickInput {
     pub act: Option<Act>,
 }
 
+/// Maximum waypoints in a [`Stroke`] (`terrain-flux-spec.md` §5.1).
+pub const STROKE_MAX_PTS: usize = 16;
+/// Maximum brush radius for `DeliveryKind::Paint`, in pixels (`terrain-flux-spec.md` §5.3).
+pub const STROKE_MAX_RADIUS: u16 = 16;
+/// Maximum ink budget for `DeliveryKind::Paint`, in pixels (`terrain-flux-spec.md` §5.3).
+pub const STROKE_MAX_INK: u16 = 600;
+/// Maximum simultaneously live pen strokes in sim state (INV-8, `terrain-flux-spec.md` §5.3, §7).
+pub const MAX_LIVE_STROKES: usize = 32;
+
+/// A player- or agent-drawn polyline for [`Act::CastStroke`] (`terrain-flux-spec.md` §5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Stroke {
+    /// Number of waypoints in use (`1..=16`).
+    pub n: u8,
+    /// Map-pixel waypoints `(x, y)` (the [`SandboxOp::Paint`] convention).
+    pub pts: [(u16, u16); STROKE_MAX_PTS],
+}
+
+impl Stroke {
+    /// Builds a stroke from `1..=16` waypoints; returns `None` if empty or longer than 16.
+    pub fn from_slice(slice: &[(u16, u16)]) -> Option<Stroke> {
+        if slice.is_empty() || slice.len() > STROKE_MAX_PTS {
+            return None;
+        }
+        let mut pts = [(0u16, 0u16); STROKE_MAX_PTS];
+        pts[..slice.len()].copy_from_slice(slice);
+        Some(Stroke {
+            n: slice.len() as u8, // checked <= STROKE_MAX_PTS (16)
+            pts,
+        })
+    }
+}
+
 /// A discrete action. `power` is `1..=100` (percent of full charge).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Act {
@@ -47,6 +80,9 @@ pub enum Act {
     /// Alchemy Lab tools. Accepted only in `MatchMode::Sandbox`; rejected with
     /// [`crate::RejectReason::NotSandbox`] otherwise.
     Sandbox(SandboxOp),
+    /// A painted cast (`terrain-flux-spec.md` §5.1). Accepted only for a slot whose root delivery
+    /// is `Paint`. Appended LAST so older replay logs still decode for the version-mismatch view.
+    CastStroke { slot: u8, stroke: Stroke },
 }
 
 /// Sandbox-only tools (CD §1.1 Alchemy Lab, tech §3.5).

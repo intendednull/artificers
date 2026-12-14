@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{self, Family, QaId};
-use crate::shell::{HeadlessShell, RoomService, SimService, Storage};
+use crate::shell::{HeadlessShell, PartyService, RoomService, SimService, Storage};
 use crate::{CanvasOp, Role, UiAction, UiSnapshot};
 
 /// Default wait timeout, in simulated milliseconds.
@@ -406,6 +406,62 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "btn.hud.touch.cancel_cast",
         "needs live slingshot charging in HudFacts (Mob-1)",
     ),
+    (
+        "btn.party.kick.0",
+        "slot 0 is the leader's own party slot in stub parties (CannotKickSelf)",
+    ),
+    (
+        "btn.party.promote.0",
+        "slot 0 is the leader's own party slot in stub parties",
+    ),
+    (
+        "btn.party.kick.2",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.kick.3",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.kick.4",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.kick.5",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.kick.6",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.kick.7",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.promote.2",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.promote.3",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.promote.4",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.promote.5",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.promote.6",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
+    (
+        "btn.party.promote.7",
+        "stub 2-member party has slots 0..2; slots 2..8 require 3+ live relay peers",
+    ),
 ];
 
 /// Roles a walker activates (plus two clickable badges).
@@ -646,8 +702,8 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
 }
 
 /// Checks an expectation against the current state.
-pub fn check<R: RoomService, S: Storage, M: SimService>(
-    shell: &HeadlessShell<R, S, M>,
+pub fn check<R: RoomService, S: Storage, M: SimService, P: PartyService>(
+    shell: &HeadlessShell<R, S, M, P>,
     e: &Expect,
 ) -> Result<(), String> {
     let snap = shell.snapshot();

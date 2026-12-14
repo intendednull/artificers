@@ -7,9 +7,14 @@
 # temporary copy so the caller's dist/ stays clean.
 set -euo pipefail
 
-# Budget set just above the release brotli build (~4.79 MB / 4.57 MiB; ~208 KB headroom,
-# within tech §2.9 <= 5 MB target). Override with WASM_BR_BUDGET_BYTES if needed.
-BUDGET_BYTES=${WASM_BR_BUDGET_BYTES:-5000000}
+# Budget is a ratchet set just above the release brotli build (mobile-spec §7.6 item 5): raise it
+# when named features explain the growth, and record old size, new size and cause here. The PM may
+# raise it up to 6,000,000 B; above that a size unit reports first; 8 MB is the hard limit (tech §2.9).
+# History:
+#   5,000,000 B  first budget (~4.79 MB build, ~208 KB headroom).
+#   5,250,000 B  2026-12-13: 4,940,662 B at SIM 16 -> 5,020,306 B at batch 2 (Items-2 Anvil painter,
+#                Fix-CombatStats / Fix-RematchCD / Fix-CustomMap UI); ~230 KB headroom (Fable ruling).
+BUDGET_BYTES=${WASM_BR_BUDGET_BYTES:-5250000}
 
 if [[ $# -ne 1 || ! -f $1 ]]; then
   echo "usage: $0 <path-to-release.wasm>" >&2

@@ -3,30 +3,41 @@
 //! the one input path (tech §5.1). Deterministic given the match seed: all noise comes from
 //! `sim::rng::rng(seed, turn, artificer, ..)`.
 //!
-//! - **Easy:** a random ready spell, the angle/power whose previewed impact (`Sim::preview_shot`)
-//!   lands closest to the nearest enemy but not within 40 px of itself, then ±6° and ±12 % of
-//!   noise. Flees after casting.
-//! - **Tactical:** every ready spell × a symmetric angle grid × 6 powers through
-//!   `Sim::preview_shot` (capped at 1 104 previews per position: 46 angles for ≤ 4 ready slots,
-//!   thinned evenly above 4 — e.g. 26 angles when all 7 slots are ready), scored by estimated hit
-//!   and blast damage (the spell's largest blast, payloads included) to enemies minus twice the
-//!   damage to itself (and allies); up to six shortlisted shots (every ready Ultimate's best shot
-//!   always kept, then the highest-scoring remaining ready slots' best shots, then the next best
-//!   overall) are replayed on a cloned sim through the end of the turn, as is a pass, and the best
-//!   real outcome is cast unless passing scores better (status damage, burning terrain and sudden
-//!   death count for both).
-//!   Shots that hit terrain within 24 px of the caster are discarded. When no shot really
-//!   beats passing (QA2 N6: it parked in a pocket and shot its own cover every turn), it tries
-//!   up to four spots (a walk of up to 48 px either way, then `move_to` 32/64/96 px towards the
-//!   enemy, hovering as needed) that end on safe footing with walking room, and casts from the
-//!   first whose best shot beats passing there.
+//! - **Easy:** a random ready spell across all 5+2 slots, the angle/power whose previewed impact
+//!   (`Sim::preview_shot`) lands closest to the nearest enemy but not within 40 px of itself, then
+//!   ±6° and ±12 % of noise. Flees after casting.
+//! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
+//!   - Precomputes battlefield terrain & elemental intel once per position: enemy bridge/ledge
+//!     undercut vulnerability (abyss, lava, acid, oil, water, deep drops), nearby reactive clusters
+//!     (gunpowder, oil, toxic gas, brimstone, slime, conductive water/metal), enemy stains, and
+//!     rising Lava Tide.
+//!   - Scores every ready spell across an angle/power grid (strictly within the 1 104 preview budget
+//!     per position; instant deliveries `Arc`/`Drill`/`Brush` sample 360° + targeted bearings at 1
+//!     power, while ballistic slots blend the symmetric arc grid with downward/undercut/reactive
+//!     bearings) by direct/blast damage PLUS undercut carving/burning/acid, elemental ignition,
+//!     conductive shock, knockback hazard-dunk, and setup/combo bonuses.
+//!   - Replays up to six shortlisted shots (always keeping every ready Ultimate's best shot, then
+//!     top standard slots) on a cloned sim through the end of the turn, scoring real HP loss, KOs,
+//!     terrain drops, newly applied statuses/hazards, and caster self-preservation.
+//!   - Uses Swift utilities (`cleanse_splash`, `gust_wave`, `blink_step`, `vine_grapple`,
+//!     `bridge_wood`/`bridge_ice`) and proactive escape/repositioning when in danger (burning wood,
+//!     acid, lava tide, thin overhangs) or pocketed.
 
-use sim::{ArtificerId, ArtificerView, Needs, PreviewHit, PreviewImpact, SeatId, Sim, TickInput};
+use sim::tables::{ConstructShape, DeliveryKind, StatusKind, UtilityKind, UtilityProps};
+use sim::{
+    ArtificerId, ArtificerView, Needs, PreviewHit, PreviewImpact, Px, SeatId, Sim, Stroke,
+    TickInput,
+};
 
-use crate::action::{Retreat, Step, TurnPlan, check_cast};
+use crate::action::{Dir, Retreat, Step, TurnPlan, check_cast, check_cast_stroke, check_swift};
 use crate::aim::ShotParams;
-use crate::world::dist;
-use crate::{Controller, MatchInfo, angle_from_decideg};
+use crate::terrain::{
+    BookCapabilities, MaterialRoles, SpellProfile, TacticalIntel, analyze_footing, angle_diff,
+    angles_for_slot, build_intel, candidate_terrain_bonus, lava_tide_y, nearby_liquid_hazard,
+    nearest_igniter_near, path_passes_near, self_in_urgent_danger, volatile_cells_near,
+};
+use crate::world::{self, Danger, blocks, dist, line_of_sight, walk_room};
+use crate::{Controller, MatchInfo, angle_from_decideg, decideg_from_angle};
 
 /// Preview horizon for bots: 5 s of flight.
 const HORIZON: u16 = 300;
@@ -46,12 +57,17 @@ const MAX_SPOTS: usize = 4;
 /// Maximum `Sim::preview_shot` calls per position for Tactical (`4 * 46 * 6 = 1 104`,
 /// `artificer-spec.md` §6).
 const TACTICAL_PREVIEW_BUDGET: usize = 1_104;
-/// Power fractions (%) sampled per angle by Tactical.
+/// Power fractions (%) sampled per angle by Tactical for ballistic deliveries.
 const TACTICAL_POWERS: [u8; 6] = [35, 50, 65, 80, 90, 100];
+/// Instant deliveries (`Arc`, `Drill`, `Brush`) ignore power, so one power suffices.
+const INSTANT_POWERS: [u8; 1] = [100];
 /// Half-grid angle count for `<= 4` ready slots (`23 * 2 = 46` angles, 4° step across `0..=88°`).
 const TACTICAL_MAX_ANGLE_PAIRS: usize = 23;
 /// Maximum verification replays per position (`artificer-spec.md` §6).
 const SHORTLIST_MAX: usize = 6;
+/// Minimum non-damage tactical advantage (e.g. Oiled/Burning/Corroding/Hot-danger/drop) that
+/// justifies firing a setup or undercut cast instead of repositioning.
+const MIN_SETUP_GAIN: i32 = 70;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BotKind {
@@ -80,11 +96,25 @@ pub struct Bot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Candidate {
     slot: u8,
-    /// Tenths of a degree.
+    /// Tenths of a degree (`0..3600`).
     aim: i32,
     power: u8,
     /// Heuristic score (higher is better).
     score: i32,
+}
+
+/// Verified end-of-turn outcome of a candidate plan replayed on a cloned sim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VerifyOutcome {
+    score: i32,
+    /// Real enemy HP lost.
+    dealt: i32,
+    /// Real caster HP lost.
+    self_hurt: i32,
+    /// Real non-HP terrain/status advantage gained against enemies.
+    tactical_gain: i32,
+    /// True if all steps succeeded with zero sim rejections.
+    clean: bool,
 }
 
 impl Bot {
@@ -108,45 +138,217 @@ impl Bot {
         else {
             return pass;
         };
-        let cands = candidates(sim, info, &me, self.kind, max_slots);
-        let chosen = match self.kind {
-            BotKind::Easy => easy(sim, info, &me, &cands),
-            BotKind::Tactical => {
-                let best = if cands.first().is_some_and(|c| c.score > 0) {
-                    tactical(sim, info, self.seat, &cands)
-                } else {
-                    None
-                };
-                // QA2 N6: no shot from here does better than passing (it parked in a pocket
-                // and fired into its own cover every turn): move somewhere with a real shot.
-                // The estimate here was wrong if the replay hurt no one: count it as nothing.
-                let here = 0;
-                if best.is_none_or(|(_, hurt)| hurt <= 0)
-                    && let Some(p) = reposition(sim, info, self.seat, &me, here, max_slots)
-                {
-                    return p;
-                }
-                // Nowhere better to go: the best shot unless passing beats it.
-                match best {
-                    Some((c, _)) => Some(c),
-                    None => tactical(sim, info, self.seat, &cands).map(|(c, _)| c),
+        match self.kind {
+            BotKind::Easy => {
+                let cands = candidates(sim, info, &me, BotKind::Easy, max_slots);
+                match easy(sim, info, &me, &cands) {
+                    Some(c) => TurnPlan {
+                        steps: vec![Step::Cast {
+                            slot: c.slot,
+                            aim: c.aim,
+                            power: c.power,
+                            retreat: Retreat::Flee,
+                            only_if_arrived: false,
+                            allow_self_blast: true,
+                        }],
+                    },
+                    None => pass,
                 }
             }
+            BotKind::Tactical => self.plan_tactical(sim, info, &me, max_slots),
+        }
+    }
+
+    fn plan_tactical(
+        &self,
+        sim: &Sim,
+        info: &MatchInfo,
+        me: &ArtificerView,
+        max_slots: u8,
+    ) -> TurnPlan {
+        let roles = MaterialRoles::from_tables(sim.tables());
+        let mut prefix: Vec<Step> = Vec::new();
+        let mut cur_sim = sim.clone();
+        let mut cur_me = *me;
+
+        // 1. Immediate self-cleanse when coated in Burning, Corroding, Slimed, or endangered Oiled.
+        if let Some(cleanse) = maybe_cleanse(&cur_sim, info, &roles, &cur_me)
+            && let Some(r) = crate::control::rehearse(&cur_sim, info, self.seat, &[cleanse])
+            && r.reports.len() == 1
+            && r.reports[0].ok
+            && let Some(after_me) = active_view(&r.sim)
+            && after_me.alive
+        {
+            prefix.push(cleanse);
+            cur_sim = r.sim;
+            cur_me = after_me;
+        }
+
+        let with_prefix = |tail: Vec<Step>| -> TurnPlan {
+            let mut steps = prefix.clone();
+            steps.extend(tail);
+            TurnPlan { steps }
         };
-        match chosen {
-            Some(c) => TurnPlan {
-                steps: vec![Step::Cast {
+
+        // 2. Self-preservation escape when standing on hot terrain, burning wood, razor overhang,
+        //    or threatened by rising Lava Tide.
+        if self_in_urgent_danger(&cur_sim, info, &roles, &cur_me)
+            && let Some(escaped) = escape_danger(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                prefix.is_empty(),
+                max_slots,
+            )
+        {
+            return with_prefix(escaped);
+        }
+
+        // 3. Evaluate all non-Paint shots AND freehand offensive/reactive Paint strokes (`CastStroke`)
+        //    from the current position on the same verified end-of-turn score scale.
+        let cands = candidates(&cur_sim, info, &cur_me, BotKind::Tactical, max_slots);
+        let (best_cast, baseline) = if cands.first().is_some_and(|c| c.score > 0) {
+            tactical(&cur_sim, info, self.seat, &roles, &cur_me, &cands)
+        } else {
+            let base = verify_plan(&cur_sim, info, self.seat, &roles, &[Step::EndTurn], None);
+            (None, base)
+        };
+        let best_paint = tactical_offensive_paint(
+            &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
+        );
+        let best_step_and_out: Option<(Step, VerifyOutcome)> = match (best_cast, best_paint) {
+            (Some((c, retreat, co)), Some((pstep, po))) => {
+                if po.score > co.score {
+                    Some((pstep, po))
+                } else {
+                    Some((
+                        Step::Cast {
+                            slot: c.slot,
+                            aim: c.aim,
+                            power: c.power,
+                            retreat,
+                            only_if_arrived: false,
+                            allow_self_blast: true,
+                        },
+                        co,
+                    ))
+                }
+            }
+            (Some((c, retreat, co)), None) => Some((
+                Step::Cast {
                     slot: c.slot,
                     aim: c.aim,
                     power: c.power,
-                    retreat: Retreat::Flee,
+                    retreat,
                     only_if_arrived: false,
                     allow_self_blast: true,
-                }],
-            },
-            None => pass,
+                },
+                co,
+            )),
+            (None, Some((pstep, po))) => Some((pstep, po)),
+            (None, None) => None,
+        };
+
+        // 4. Offensive / gas-clearing Gust Wave check when an enemy is within cone reach or
+        //    caster is choking in gas.
+        if prefix.is_empty()
+            && let Some(gust_plan) = maybe_gust(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                best_cast.as_ref(),
+                baseline,
+            )
+        {
+            return gust_plan;
         }
+
+        // 5. Terrain-Flux `CastStroke` bridges, hazard dams, bastion shield walls, `Bastion Dome`,
+        //    or `Runic Bridge` when facing a gap/hazard or exposed without a strong punish.
+        let best_out = best_step_and_out.map(|(_, o)| o);
+        let best_slot = best_step_and_out.and_then(|(s, _)| match s {
+            Step::Cast { slot, .. } | Step::CastStroke { slot, .. } => Some(slot),
+            _ => None,
+        });
+        if let Some(def_steps) = tactical_paint_or_defense(
+            &cur_sim, info, self.seat, &roles, &cur_me, best_out, best_slot, baseline, max_slots,
+        ) {
+            return with_prefix(def_steps);
+        }
+
+        // 6. Reposition or drill out of an enclosure if no shot/stroke from here achieves
+        //    meaningful damage or terrain/status setup (QA2 N6).
+        let best_effective =
+            best_out.is_some_and(|o| o.dealt > 0 || o.tactical_gain >= MIN_SETUP_GAIN);
+        let here_score = cands.first().map_or(0, |c| c.score);
+        if !best_effective {
+            if let Some(moved) = reposition(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                prefix.is_empty(),
+                here_score,
+                max_slots,
+            ) {
+                if !matches!(moved.last(), Some(Step::EndTurn)) {
+                    return with_prefix(moved);
+                }
+                if let Some(escape) = tactical_drill_escape(
+                    &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
+                ) {
+                    return with_prefix(escape);
+                }
+                return with_prefix(moved);
+            }
+            if let Some(escape) = tactical_drill_escape(
+                &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
+            ) {
+                return with_prefix(escape);
+            }
+        }
+
+        // 7. Emit the best verified shot or stroke, or pass if passing scores better.
+        if let Some((step, _)) = best_step_and_out {
+            return with_prefix(vec![step]);
+        }
+        if !cands.is_empty()
+            && let Some((c, retreat, _)) =
+                tactical(&cur_sim, info, self.seat, &roles, &cur_me, &cands).0
+        {
+            return with_prefix(vec![Step::Cast {
+                slot: c.slot,
+                aim: c.aim,
+                power: c.power,
+                retreat,
+                only_if_arrived: false,
+                allow_self_blast: true,
+            }]);
+        }
+        with_prefix(vec![Step::EndTurn])
     }
+}
+
+fn active_view(sim: &Sim) -> Option<ArtificerView> {
+    let id = sim.turn().active_artificer?;
+    sim.artificers().into_iter().find(|w| w.id == id)
+}
+
+fn swift_utility<'a>(
+    sim: &'a Sim,
+    info: &'a MatchInfo,
+    me: &ArtificerView,
+) -> Option<&'a UtilityProps> {
+    let book = me
+        .seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&sim.tables().default_spellbook);
+    sim.tables().utilities.get(usize::from(book.swift.0))
 }
 
 fn rand(info: &MatchInfo, sim: &Sim, me: &ArtificerView, stream: u8) -> u32 {
@@ -167,7 +369,14 @@ fn enemies(sim: &Sim, me: &ArtificerView) -> Vec<ArtificerView> {
 }
 
 /// Estimated HP loss of `w` from a shot ending at `end`.
-fn estimate(sim: &Sim, shot: &ShotParams, end: Option<PreviewImpact>, w: &ArtificerView) -> i32 {
+fn estimate(
+    sim: &Sim,
+    me_id: ArtificerId,
+    shot: &ShotParams,
+    end: Option<PreviewImpact>,
+    path: &[Px],
+    w: &ArtificerView,
+) -> i32 {
     let mut dmg = 0;
     if let Some(PreviewImpact {
         hit: PreviewHit::Artificer(id),
@@ -176,13 +385,21 @@ fn estimate(sim: &Sim, shot: &ShotParams, end: Option<PreviewImpact>, w: &Artifi
         && id == w.id
     {
         dmg += i32::from(shot.damage);
+    } else if shot.kind == DeliveryKind::Drill && w.id != me_id {
+        let hit_r = (i32::from(shot.width) / 2 + 8).max(9);
+        if path_passes_near(path, w.pos, hit_r) {
+            dmg += i32::from(shot.damage);
+        }
     }
+    // Include trigger payload / airburst / fuse blasts (e.g. obliteration_beam + tectonic_quake,
+    // singularity_collapse + short_fuse).
+    let blast_at = effective_landing(shot, end, path);
     if let (Some(at), Some(b)) = (
-        landing(end),
+        blast_at,
         shot.blast
             .and_then(|b| sim.tables().blasts.get(usize::from(b))),
     ) {
-        let reach = i32::from(shot.blast_radius.unwrap_or(b.radius).min(64)) + 12;
+        let reach = i32::from(shot.blast_radius.unwrap_or(b.radius).min(88)) + 12;
         let d = dist(w.pos.x - at.x, w.pos.y - at.y);
         if d < reach {
             dmg += (i32::from(b.damage) * (reach - d) + reach - 1) / reach;
@@ -192,9 +409,38 @@ fn estimate(sim: &Sim, shot: &ShotParams, end: Option<PreviewImpact>, w: &Artifi
 }
 
 /// Where a previewed shot takes effect (not when it leaves the map or is still flying).
-fn landing(end: Option<PreviewImpact>) -> Option<sim::Px> {
+fn landing(end: Option<PreviewImpact>) -> Option<Px> {
     end.filter(|i| i.hit != PreviewHit::OutOfBounds)
         .map(|i| i.at)
+}
+
+/// Effective target point for scoring: `landing(end)`, falling back to `path.last()` for instant
+/// deliveries (`Drill`, `Arc`, `Brush`, `Construct(Bridge)`) and mid-air fuse/apex trigger
+/// detonations (`Timer` / `Apex`, which return `end = None` before `HORIZON`).
+fn effective_landing(shot: &ShotParams, end: Option<PreviewImpact>, path: &[Px]) -> Option<Px> {
+    if matches!(
+        end,
+        Some(PreviewImpact {
+            hit: PreviewHit::OutOfBounds,
+            ..
+        })
+    ) {
+        return None;
+    }
+    landing(end).or_else(|| {
+        let trigger_detonation =
+            shot.has_trigger && !path.is_empty() && path.len() < usize::from(HORIZON);
+        let instant_end = matches!(
+            shot.kind,
+            DeliveryKind::Arc
+                | DeliveryKind::Drill
+                | DeliveryKind::Brush
+                | DeliveryKind::Construct(ConstructShape::Bridge)
+        );
+        (instant_end || trigger_detonation)
+            .then(|| path.last().copied())
+            .flatten()
+    })
 }
 
 /// Symmetric Tactical angle grid (tenths of a degree) keeping total previews per position within
@@ -238,7 +484,11 @@ fn candidates(
         .seat
         .and_then(|s| info.book(s))
         .unwrap_or(&sim.tables().default_spellbook);
-    let mut ready: Vec<(u8, ShotParams)> = Vec::new();
+    let intel: Option<TacticalIntel> =
+        (kind == BotKind::Tactical).then(|| build_intel(sim, info, me, &foes));
+
+    let mut ready_easy: Vec<(u8, ShotParams)> = Vec::new();
+    let mut ready_tactical: Vec<SpellProfile> = Vec::new();
     for slot in 0..max_slots.min(sim::SLOTS as u8) {
         if check_cast(sim, info, me.id, slot).is_err() {
             continue;
@@ -246,92 +496,194 @@ fn candidates(
         let Some((spell, _)) = book.slot(slot) else {
             continue;
         };
-        if let Some(shot) = ShotParams::of_spell(sim.tables(), &spell.0) {
-            ready.push((slot, shot));
+        if let Some(ref ti) = intel {
+            if let Some(prof) = SpellProfile::of_spell(sim.tables(), &ti.roles, slot, &spell.0) {
+                // Tactical handles `DeliveryKind::Paint` with dedicated freehand `CastStroke`
+                // planning (`tactical_offensive_paint` & `tactical_paint_or_defense`).
+                if !prof.is_paint {
+                    ready_tactical.push(prof);
+                }
+            }
+        } else if let Some(shot) = ShotParams::of_spell(sim.tables(), &spell.0) {
+            ready_easy.push((slot, shot));
         }
     }
-    if ready.is_empty() {
-        return Vec::new();
-    }
-    let all = sim.artificers();
-    let (angles, powers): (Vec<i32>, &[u8]) = match kind {
-        // Toward the nearest enemy only.
-        BotKind::Easy => (
-            (0..=17)
-                .map(|k| if side > 0 { 50 * k } else { 1800 - 50 * k })
-                .collect(),
-            &[45, 60, 75, 90, 100],
-        ),
-        // Both sides, so a bank shot or an overhead lob can win; thinned evenly above 4 ready
-        // slots to keep previews per position <= 1 104.
-        BotKind::Tactical => (tactical_angles(ready.len()), &TACTICAL_POWERS),
-    };
+
     let mut out = Vec::new();
-    for (slot, shot) in ready {
-        for &aim in &angles {
-            for &power in powers {
-                let aim_a = angle_from_decideg(aim);
-                if sim
-                    .preview_shot(me.id, slot, aim_a, power, HORIZON, &mut pv)
-                    .is_err()
-                {
-                    continue;
+
+    match kind {
+        BotKind::Easy => {
+            if ready_easy.is_empty() {
+                return Vec::new();
+            }
+            let mut angles: Vec<i32> = (0..=17)
+                .map(|k| if side > 0 { 50 * k } else { 1800 - 50 * k })
+                .collect();
+            // Let Easy aim slightly downward when its target sits below it.
+            if target.pos.y > me.pos.y + 20 {
+                if side > 0 {
+                    angles.extend([3450, 3300]);
+                } else {
+                    angles.extend([1950, 2100]);
                 }
-                let end = pv.impact;
-                let score = match kind {
-                    BotKind::Easy => match landing(end) {
-                        // Even an Easy bot does not aim at its own feet.
-                        Some(at) if dist(at.x - me.pos.x, at.y - me.pos.y) < SELF_CLEARANCE => {
-                            i32::MIN / 4
+            }
+            let powers: &[u8] = &[45, 60, 75, 90, 100];
+            for (slot, shot) in ready_easy {
+                let slot_powers: &[u8] = if matches!(
+                    shot.kind,
+                    DeliveryKind::Drill
+                        | DeliveryKind::Arc
+                        | DeliveryKind::Brush
+                        | DeliveryKind::Construct(ConstructShape::Bridge)
+                ) {
+                    &INSTANT_POWERS
+                } else {
+                    powers
+                };
+                for &aim in &angles {
+                    for &power in slot_powers {
+                        let aim_a = angle_from_decideg(aim);
+                        if sim
+                            .preview_shot(me.id, slot, aim_a, power, HORIZON, &mut pv)
+                            .is_err()
+                        {
+                            continue;
                         }
-                        Some(at) => -dist(at.x - target.pos.x, at.y - target.pos.y),
-                        None => i32::MIN / 2,
-                    },
-                    BotKind::Tactical
-                        if matches!(end, Some(PreviewImpact { hit: PreviewHit::Terrain(_), at, .. })
-                            if dist(at.x - me.pos.x, at.y - me.pos.y) < MUZZLE_CLEARANCE) =>
-                    {
-                        i32::MIN / 4
+                        let end = pv.impact;
+                        let at = match shot.kind {
+                            DeliveryKind::Drill
+                            | DeliveryKind::Paint
+                            | DeliveryKind::Construct(ConstructShape::Bridge) => {
+                                pv.path.last().copied()
+                            }
+                            _ => landing(end),
+                        };
+                        let score = match at {
+                            // Even an Easy bot does not aim at its own feet.
+                            Some(at)
+                                if shot.kind != DeliveryKind::Drill
+                                    && dist(at.x - me.pos.x, at.y - me.pos.y) < SELF_CLEARANCE =>
+                            {
+                                i32::MIN / 4
+                            }
+                            Some(at) if shot.kind == DeliveryKind::Drill => {
+                                let closest = pv
+                                    .path
+                                    .iter()
+                                    .step_by(4)
+                                    .map(|p| dist(p.x - target.pos.x, p.y - target.pos.y))
+                                    .min()
+                                    .unwrap_or_else(|| {
+                                        dist(at.x - target.pos.x, at.y - target.pos.y)
+                                    });
+                                -closest
+                            }
+                            Some(at) => -dist(at.x - target.pos.x, at.y - target.pos.y),
+                            None => i32::MIN / 2,
+                        };
+                        out.push(Candidate {
+                            slot,
+                            aim,
+                            power,
+                            score,
+                        });
                     }
-                    BotKind::Tactical => {
-                        let mut s = 0;
-                        for w in all.iter().filter(|w| w.alive && w.hp > 0) {
-                            let d = estimate(sim, &shot, end, w);
-                            if w.id == me.id {
-                                s -= 2 * d;
-                            } else if w.team == me.team {
-                                s -= 3 * d / 2;
-                            } else {
-                                s += 10 * d / 9;
-                                if d >= i32::from(w.hp) {
-                                    s += 40;
+                }
+            }
+        }
+        BotKind::Tactical => {
+            let Some(ref intel) = intel else {
+                return Vec::new();
+            };
+            if ready_tactical.is_empty() {
+                return Vec::new();
+            }
+            let all = sim.artificers();
+            let base_grid = tactical_angles(ready_tactical.len());
+            for prof in ready_tactical {
+                let angles = angles_for_slot(me, intel, &prof, &base_grid);
+                let powers: &[u8] = if prof.is_instant {
+                    &INSTANT_POWERS
+                } else {
+                    &TACTICAL_POWERS
+                };
+                for &aim in &angles {
+                    for &power in powers {
+                        let aim_a = angle_from_decideg(aim);
+                        if sim
+                            .preview_shot(me.id, prof.slot, aim_a, power, HORIZON, &mut pv)
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        let end = pv.impact;
+                        let close_wall = matches!(
+                            end,
+                            Some(PreviewImpact {
+                                hit: PreviewHit::Terrain(_),
+                                at,
+                                ..
+                            }) if dist(at.x - me.pos.x, at.y - me.pos.y) < MUZZLE_CLEARANCE
+                        );
+                        // Allow Drill to bore nearby terrain; discard point-blank wall hits for
+                        // other deliveries unless an enemy stands right against that wall.
+                        let enemy_adjacent = foes
+                            .iter()
+                            .any(|w| dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y) < 30);
+                        let score = if close_wall
+                            && prof.shot.kind != DeliveryKind::Drill
+                            && !enemy_adjacent
+                        {
+                            i32::MIN / 4
+                        } else if let Some(at) = effective_landing(&prof.shot, end, &pv.path) {
+                            let mut s = 0;
+                            for w in all.iter().filter(|w| w.alive && w.hp > 0) {
+                                let d = estimate(sim, me.id, &prof.shot, end, &pv.path, w);
+                                if w.id == me.id {
+                                    s -= 2 * d;
+                                } else if w.team == me.team {
+                                    s -= 3 * d / 2;
+                                } else {
+                                    s += 10 * d / 9;
+                                    if d >= i32::from(w.hp) {
+                                        s += 40;
+                                    }
                                 }
                             }
-                        }
-                        // Tie-break towards landing near an enemy across the whole map (payload
-                        // arcs reach 140 px, homing 170 px, cluster fans spread 36°).
-                        match landing(end) {
-                            Some(at) => {
-                                let near = foes
-                                    .iter()
+                            s += candidate_terrain_bonus(sim, me, &prof, intel, at, &pv.path);
+                            let near = if prof.shot.kind == DeliveryKind::Drill {
+                                foes.iter()
+                                    .filter_map(|w| {
+                                        pv.path
+                                            .iter()
+                                            .step_by(6)
+                                            .map(|p| dist(p.x - w.pos.x, p.y - w.pos.y))
+                                            .min()
+                                    })
+                                    .min()
+                                    .unwrap_or(999)
+                            } else {
+                                foes.iter()
                                     .map(|w| dist(at.x - w.pos.x, at.y - w.pos.y))
                                     .min()
-                                    .unwrap_or(999);
-                                s * 128 + (512 - near).max(0) / 8
-                            }
-                            None => i32::MIN / 2,
-                        }
+                                    .unwrap_or(999)
+                            };
+                            s * 128 + (512 - near).max(0) / 8
+                        } else {
+                            i32::MIN / 2
+                        };
+                        out.push(Candidate {
+                            slot: prof.slot,
+                            aim,
+                            power,
+                            score,
+                        });
                     }
-                };
-                out.push(Candidate {
-                    slot,
-                    aim,
-                    power,
-                    score,
-                });
+                }
             }
         }
     }
+
     // Best first; ties by spell, angle, power for determinism.
     out.sort_by(|a, b| {
         b.score
@@ -365,29 +717,126 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
     })
 }
 
-/// Real outcome of casting `c` (or passing, for `None`) now, replayed on a clone through the end
-/// of the turn: enemy HP lost (plus 60 per knockout) minus twice own HP lost (plus 200 for a
-/// self-knockout) minus 1.5× ally HP lost.
-/// Also returns the enemy HP lost alone.
-fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> (i32, i32) {
+/// Chooses a smart retreat policy for a cast: climbs/hovers away from rising Lava Tide or hot
+/// terrain, avoids backing into dead-end corners, and otherwise flees away from the shot.
+fn choose_retreat(
+    sim: &Sim,
+    info: &MatchInfo,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    c: &Candidate,
+) -> Retreat {
+    let room_l = world::walk_room(sim, me, -1, 32);
+    let room_r = world::walk_room(sim, me, 1, 32);
+
+    // Rising Lava Tide: hover upward toward whichever side has more open footing, and if already
+    // on an elevated perch with a drop-off behind us, never step off the ledge back toward the lava!
+    let tide = lava_tide_y(sim, info, roles);
+    if let Some(ty) = tide
+        && me.pos.y + 56 >= ty
+    {
+        return if room_r > room_l {
+            Retreat::HoverRight
+        } else {
+            Retreat::HoverLeft
+        };
+    }
+
+    // Standing in hot terrain: retreat briskly toward whichever side has walking room.
+    if matches!(world::danger(sim, me), Some(Danger::Hot { .. })) {
+        if room_l >= 16 && room_l >= room_r {
+            return Retreat::Left;
+        }
+        if room_r >= 16 {
+            return Retreat::Right;
+        }
+        return if room_r > room_l {
+            Retreat::HoverRight
+        } else {
+            Retreat::HoverLeft
+        };
+    }
+
+    // Default: flee away from the horizontal aim direction, switching sides or holding position if
+    // fleeing would step off a ledge or back into a dead-end wall.
+    let aim_a = angle_from_decideg(c.aim);
+    let shot_right = sim::trig::cos(aim_a) >= 0;
+    let flee_room = if shot_right { room_l } else { room_r };
+    let opp_room = if shot_right { room_r } else { room_l };
+    let min_safe_flee = if tide.is_some() { 18 } else { 10 };
+    if flee_room < min_safe_flee {
+        if opp_room >= 20 && c.power >= 50 {
+            if shot_right {
+                Retreat::Right
+            } else {
+                Retreat::Left
+            }
+        } else {
+            Retreat::Stay
+        }
+    } else {
+        Retreat::Flee
+    }
+}
+
+/// Real outcome of running `steps` from `sim`, replayed on a clone through the end of the turn,
+/// returning both the scored [`VerifyOutcome`] and the post-turn [`Sim`] for structural checks
+/// (LOS shielding, painted bridges, hazard dams, drill exits):
+/// - Enemy HP lost (10 pts/HP + 650 per KO) minus 20 pts/HP own loss (+ 2 200 self KO) minus
+///   15 pts/HP ally loss (+ 1 200 ally KO).
+/// - Post-turn terrain & status delta: enemy newly in hot danger, enemy vertical drop, footing
+///   degradation / burning underfoot, newly applied stains (`Burning`, `Corroding`, `Oiled`, `Wet`,
+///   `Slimed`, `Polymorphed`, `Choking`, `Chilled`), and newly placed volatile hazards near enemy.
+/// - Self-preservation penalty: ending in hot terrain, burning/corroding, thin overhang, or near
+///   rising Lava Tide.
+fn verify_plan_with_sim(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    roles: &MaterialRoles,
+    steps: &[Step],
+    cast_slot: Option<u8>,
+) -> (VerifyOutcome, Sim) {
     let mut s = sim.clone();
     let before = s.artificers();
-    let me = s.turn().active_artificer;
+    let me_id = s.turn().active_artificer;
     let turn = s.turn().turn;
+    let my_team = before.iter().find(|w| Some(w.id) == me_id).map(|w| w.team);
+    let book = me_id
+        .and_then(|id| before.iter().find(|w| w.id == id))
+        .and_then(|w| w.seat)
+        .and_then(|seat_id| info.book(seat_id))
+        .unwrap_or(&sim.tables().default_spellbook);
+    let book_caps = BookCapabilities::of_book(sim.tables(), roles, book);
+
+    // Pre-turn enemy terrain baseline (only for living enemies).
+    let before_enemy_meta: Vec<(ArtificerId, bool, i32, i32, bool, i32)> = before
+        .iter()
+        .filter(|w| w.alive && w.hp > 0 && Some(w.team) != my_team)
+        .map(|w| {
+            let hot = matches!(world::danger(&s, w), Some(Danger::Hot { .. }));
+            let foot = analyze_footing(&s, roles, w);
+            let vol = volatile_cells_near(&s, roles, w.pos);
+            (
+                w.id,
+                hot,
+                foot.undercut_value,
+                foot.thickness,
+                foot.burning_underfoot,
+                vol,
+            )
+        })
+        .collect();
+
     let mut ctl = Controller::new(seat);
-    let step = match c {
-        Some(c) => Step::Cast {
-            slot: c.slot,
-            aim: c.aim,
-            power: c.power,
-            retreat: Retreat::Flee,
-            only_if_arrived: false,
-            allow_self_blast: true,
+    ctl.set_plan(
+        &s,
+        &TurnPlan {
+            steps: steps.to_vec(),
         },
-        None => Step::EndTurn,
-    };
-    ctl.set_plan(&s, &TurnPlan { steps: vec![step] });
+    );
     let mut ev = Vec::new();
+    let mut rejected = false;
     for _ in 0..VERIFY_TICKS {
         if s.turn().turn != turn {
             break;
@@ -398,144 +847,1214 @@ fn verify(sim: &Sim, info: &MatchInfo, seat: SeatId, c: Option<&Candidate>) -> (
             _ => TickInput::default(),
         };
         s.tick(input, &mut ev);
+        ctl.observe(&ev);
+        if ev.iter().any(|e| {
+            matches!(
+                e,
+                sim::SimEvent::InputRejected { seat: rs, .. } if *rs == seat
+            )
+        }) {
+            rejected = true;
+        }
         ev.clear();
     }
+    let clean = !rejected && ctl.reports().iter().all(|r| r.ok);
+
     let after = s.artificers();
-    let my_team = before.iter().find(|w| Some(w.id) == me).map(|w| w.team);
-    let mut score = 0;
-    let mut dealt = 0;
+    let mut score = 0i32;
+    let mut dealt = 0i32;
+    let mut self_hurt = 0i32;
+    let mut tactical_gain = 0i32;
+
     for (b, a) in before.iter().zip(&after) {
         if !b.alive || b.hp == 0 {
             continue;
         }
         let lost = i32::from(b.hp) - i32::from(if a.alive { a.hp } else { 0 });
         let ko = !a.alive || a.hp == 0;
-        if Some(b.id) == me {
-            score -= 2 * lost + if ko { 200 } else { 0 };
+        if Some(b.id) == me_id {
+            self_hurt += lost;
+            score -= 20 * lost + if ko { 2_200 } else { 0 };
+            if !ko {
+                if matches!(world::danger(&s, a), Some(Danger::Hot { .. })) {
+                    score -= 150;
+                }
+                if a.stains[StatusKind::Burning as usize] >= 25
+                    || a.stains[StatusKind::Corroding as usize] >= 25
+                {
+                    score -= 60;
+                }
+                let my_foot = analyze_footing(&s, roles, a);
+                if my_foot.burning_underfoot {
+                    score -= 80;
+                } else if my_foot.undercut_value >= 80 && my_foot.thickness <= 8 {
+                    score -= 35;
+                }
+                if let Some(ty) = lava_tide_y(&s, info, roles)
+                    && a.pos.y + 48 > ty
+                {
+                    score -= 3 * (a.pos.y + 48 - ty).min(80);
+                }
+            }
         } else if Some(b.team) == my_team {
-            score -= 3 * lost / 2;
+            score -= 15 * lost + if ko { 1_200 } else { 0 };
         } else {
-            score += lost + if ko { 60 } else { 0 };
+            score += 10 * lost + if ko { 650 } else { 0 };
             dealt += lost;
+
+            if !ko {
+                let mut gain = 0i32;
+                let meta = before_enemy_meta.iter().find(|m| m.0 == b.id);
+                let after_hot = matches!(world::danger(&s, a), Some(Danger::Hot { .. }));
+                let after_foot = analyze_footing(&s, roles, a);
+                let after_vol = volatile_cells_near(&s, roles, a.pos);
+
+                if let Some(&(_, b_hot, b_undercut, b_thick, b_burn_foot, b_vol)) = meta {
+                    if after_hot && !b_hot {
+                        gain += 95;
+                    }
+                    if after_foot.burning_underfoot && !b_burn_foot {
+                        gain += 75;
+                    }
+                    if (after_foot.undercut_value > b_undercut + 15)
+                        || (b_thick - after_foot.thickness >= 4 && after_foot.drop_severity >= 40)
+                    {
+                        gain += 65;
+                    }
+                    if after_vol > b_vol + 2 {
+                        let mult = if book_caps.has_fire_igniter { 10 } else { 8 };
+                        let cap = if book_caps.has_fire_igniter { 75 } else { 50 };
+                        gain += ((after_vol - b_vol) * mult).min(cap);
+                    }
+                }
+
+                // Vertical drop (knocked off bridge/ledge toward pits or hazards).
+                let drop_y = a.pos.y - b.pos.y;
+                if drop_y >= 14 {
+                    gain += 2 * drop_y.min(60);
+                }
+
+                // Newly applied or substantially increased stains.
+                let new_stain = |k: StatusKind| -> bool {
+                    let prev = b.stains[k as usize];
+                    let cur = a.stains[k as usize];
+                    (cur >= 25 && prev < 25) || cur >= prev.saturating_add(40)
+                };
+                if new_stain(StatusKind::Burning) {
+                    gain += 90;
+                }
+                if new_stain(StatusKind::Corroding) {
+                    gain += 80;
+                }
+                if new_stain(StatusKind::Polymorphed) {
+                    gain += 75;
+                }
+                if new_stain(StatusKind::Oiled) && (book_caps.has_fire_igniter || after_hot) {
+                    gain += 65;
+                }
+                if new_stain(StatusKind::Wet) && book_caps.has_electric {
+                    gain += 65;
+                }
+                if new_stain(StatusKind::Slimed) {
+                    gain += 50;
+                }
+                if new_stain(StatusKind::Choking) || new_stain(StatusKind::Chilled) {
+                    gain += 35;
+                }
+
+                tactical_gain += gain;
+                score += gain;
+            }
         }
     }
-    (score, dealt)
+
+    // Rule 12 party-game spectacle tie-breaker: when a ready Ultimate deals real damage or big
+    // terrain disruption, nudge it ahead of a similar-value standard chip shot so all 5+2 slots
+    // shine in matches.
+    if let Some(slot) = cast_slot
+        && usize::from(slot) >= sim::STANDARD_SLOTS
+        && (dealt > 0 || tactical_gain >= MIN_SETUP_GAIN)
+    {
+        score += 55;
+    }
+
+    (
+        VerifyOutcome {
+            score,
+            dealt,
+            self_hurt,
+            tactical_gain,
+            clean,
+        },
+        s,
+    )
 }
 
-/// Tactical with no shot from here that beats passing: try spots up to [`REPOSITION_PX`] away
-/// (walking first, then `move_to`, which hovers over steps and gaps), towards the nearest enemy
-/// first, and cast from the first one whose best shot really beats passing there. A spot must
-/// end on safe footing with room to walk (never a pocket: QA2 N6) and cost no HP. `None` when no
-/// spot helps.
+fn verify_plan(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    roles: &MaterialRoles,
+    steps: &[Step],
+    cast_slot: Option<u8>,
+) -> VerifyOutcome {
+    verify_plan_with_sim(sim, info, seat, roles, steps, cast_slot).0
+}
+
+/// Clamps waypoints to map bounds, validates with `check_cast_stroke`, and verifies via
+/// `Sim::plan_stroke` that the resulting ink-clamped stroke paints at least `min_px` pixels.
+fn build_stroke(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    slot: u8,
+    raw_pts: &[(i32, i32)],
+    min_px: usize,
+) -> Option<Stroke> {
+    if raw_pts.is_empty() || raw_pts.len() > sim::STROKE_MAX_PTS {
+        return None;
+    }
+    let (w, h) = sim.size();
+    let max_x = i32::from(w.saturating_sub(1));
+    let max_y = i32::from(h.saturating_sub(1));
+    let pts: Vec<(u16, u16)> = raw_pts
+        .iter()
+        .map(|&(x, y)| (x.clamp(0, max_x) as u16, y.clamp(0, max_y) as u16))
+        .collect();
+    let stroke = Stroke::from_slice(&pts)?;
+    check_cast_stroke(sim, info, me.id, slot, stroke).ok()?;
+    let planned = sim.plan_stroke(me.id, slot, &stroke).ok()?;
+    (planned.pixels.len() >= min_px).then_some(stroke)
+}
+
+/// Offensive and reactive-trail freehand `CastStroke` tactics for `DeliveryKind::Paint` slots:
+/// - Triggered Paint spells (`runic_painter[Gunpowder] -> timed_fuse -> spark_bolt`, etc.)
+/// - Direct hazard Paint spells (`Acid`, `Lava`, `HexOoze`) painted right over the enemy
+/// - Gunpowder / Oil / Brimstone / Slime paint trails right beneath/beside an enemy — and instant
+///   fuse-bridging from any nearby active `Fire`/`Ember`/`Lava` cell right onto the enemy!
+#[allow(clippy::too_many_arguments)]
+fn tactical_offensive_paint(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    baseline: VerifyOutcome,
+    max_slots: u8,
+) -> Option<(Step, VerifyOutcome)> {
+    let foe = enemies(sim, me)
+        .into_iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
+    let book = me
+        .seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&sim.tables().default_spellbook);
+    let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
+    let d_foe = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
+
+    let mut best: Option<(Step, VerifyOutcome)> = None;
+    for slot in 0..max_slots.min(sim::SLOTS as u8) {
+        if check_cast(sim, info, me.id, slot).is_err() {
+            continue;
+        }
+        let Some((spell, _)) = book.slot(slot) else {
+            continue;
+        };
+        let Some(prof) = SpellProfile::of_spell(sim.tables(), roles, slot, &spell.0) else {
+            continue;
+        };
+        if !prof.is_paint {
+            continue;
+        }
+        let is_direct_offense =
+            prof.shot.has_trigger || prof.places_hazard || prof.places_lava || prof.corrosive;
+        let is_reactive_trail = prof.places_gunpowder
+            || prof.places_oil
+            || prof.places_brimstone
+            || prof.places_slime
+            || prof.places_flux;
+        if !is_direct_offense && !is_reactive_trail {
+            continue;
+        }
+        let range = i32::from(prof.shot.range);
+        if d_foe > range + 48 {
+            continue;
+        }
+
+        let mut stroke_candidates: Vec<Stroke> = Vec::new();
+        // 1. Auto-fuse bridge from a nearby active Fire/Ember/Lava cell straight to the enemy!
+        if is_reactive_trail
+            && let Some(ig) = nearest_igniter_near(sim, roles, foe.pos, 72)
+            && dist(ig.x - me.pos.x, ig.y - me.pos.y) <= range + 16
+            && let Some(st) = build_stroke(
+                sim,
+                info,
+                me,
+                slot,
+                &[
+                    (ig.x, ig.y),
+                    (foe.pos.x, foe.pos.y + 4),
+                    (foe.pos.x + toward * 10, foe.pos.y + 2),
+                ],
+                6,
+            )
+        {
+            stroke_candidates.push(st);
+        }
+
+        // 2. Direct offensive / triggered Paint stroke onto the enemy.
+        if is_direct_offense {
+            if prof.shot.has_trigger {
+                // Aim the final segment straight into the enemy so trigger payloads fire on target.
+                let start_x = if d_foe > 54 {
+                    foe.pos.x - toward * 36
+                } else {
+                    me.pos.x + toward * 16
+                };
+                if let Some(st) = build_stroke(
+                    sim,
+                    info,
+                    me,
+                    slot,
+                    &[(start_x, foe.pos.y - 4), (foe.pos.x, foe.pos.y)],
+                    6,
+                ) {
+                    stroke_candidates.push(st);
+                }
+            } else if let Some(st) = build_stroke(
+                sim,
+                info,
+                me,
+                slot,
+                &[
+                    (foe.pos.x - 14, foe.pos.y - 6),
+                    (foe.pos.x, foe.pos.y + 2),
+                    (foe.pos.x + 14, foe.pos.y - 6),
+                ],
+                6,
+            ) {
+                stroke_candidates.push(st);
+            }
+        }
+
+        // 3. Underfoot Gunpowder / Oil / Brimstone / Slime paint trail around the enemy.
+        if is_reactive_trail
+            && let Some(st) = build_stroke(
+                sim,
+                info,
+                me,
+                slot,
+                &[
+                    (foe.pos.x - 18, foe.pos.y + 4),
+                    (foe.pos.x, foe.pos.y + 6),
+                    (foe.pos.x + 18, foe.pos.y + 4),
+                ],
+                6,
+            )
+        {
+            stroke_candidates.push(st);
+        }
+
+        let retreat = if d_foe <= 70 {
+            Retreat::Flee
+        } else {
+            Retreat::Stay
+        };
+        for stroke in stroke_candidates {
+            let step = Step::CastStroke {
+                slot,
+                stroke,
+                retreat,
+                only_if_arrived: false,
+            };
+            let out = verify_plan(sim, info, seat, roles, &[step], Some(slot));
+            if !out.clean || out.score <= baseline.score {
+                continue;
+            }
+            let delta = VerifyOutcome {
+                score: out.score,
+                dealt: out.dealt - baseline.dealt,
+                self_hurt: out.self_hurt,
+                tactical_gain: out.tactical_gain - baseline.tactical_gain,
+                clean: out.clean,
+            };
+            if (delta.dealt > 0 || delta.tactical_gain >= MIN_SETUP_GAIN)
+                && best.is_none_or(|(_, bo)| delta.score > bo.score)
+            {
+                best = Some((step, delta));
+            }
+        }
+    }
+    best
+}
+
+/// Terrain-Flux structural `CastStroke`, `Runic Bridge`, and `Bastion Dome` tactics:
+/// 1. **Bridge-building** across water/lava/acid/abyss gaps toward the enemy when no offensive
+///    shot is effective.
+/// 2. **Hazard-plugging / damming** nearby `Lava`/`Acid`/`Oil` threats with a solid Paint stroke.
+/// 3. **Defensive bastion shield wall** (3-point L-wall + roof overhang via `runic_painter` /
+///    `world_brush`) or **`Bastion Dome`** when exposed in direct LOS (especially when low HP or
+///    without a strong offensive punish), verified to actually block LOS!
+#[allow(clippy::too_many_arguments)]
+fn tactical_paint_or_defense(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    best_out: Option<VerifyOutcome>,
+    best_slot: Option<u8>,
+    baseline: VerifyOutcome,
+    max_slots: u8,
+) -> Option<Vec<Step>> {
+    let foe = enemies(sim, me)
+        .into_iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
+    let book = me
+        .seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&sim.tables().default_spellbook);
+    let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
+
+    let mut std_paint: Option<(u8, ShotParams)> = None;
+    let mut ult_paint: Option<(u8, ShotParams)> = None;
+    let mut bridge_slot: Option<u8> = None;
+    let mut dome_slot: Option<u8> = None;
+
+    for slot in 0..max_slots.min(sim::SLOTS as u8) {
+        if check_cast(sim, info, me.id, slot).is_err() {
+            continue;
+        }
+        let Some((spell, _)) = book.slot(slot) else {
+            continue;
+        };
+        let Some(prof) = SpellProfile::of_spell(sim.tables(), roles, slot, &spell.0) else {
+            continue;
+        };
+        if prof.is_paint && prof.places_solid {
+            if prof.is_ultimate {
+                ult_paint.get_or_insert((slot, prof.shot));
+            } else {
+                std_paint.get_or_insert((slot, prof.shot));
+            }
+        } else if prof.is_bridge && prof.places_solid {
+            bridge_slot.get_or_insert(slot);
+        } else if prof.is_dome {
+            dome_slot.get_or_insert(slot);
+        }
+    }
+    if std_paint.is_none() && ult_paint.is_none() && bridge_slot.is_none() && dome_slot.is_none() {
+        return None;
+    }
+
+    let best_dealt = best_out.map_or(0, |o| o.dealt);
+    let best_gain = best_out.map_or(0, |o| o.tactical_gain);
+    let best_effective = best_dealt > 0 || best_gain >= MIN_SETUP_GAIN;
+    let foot_y = me.pos.y + world::H / 2 + 2;
+
+    // 1. Bridge across an immediate gap or liquid/hazard pit toward the enemy when no offensive
+    //    shot is effective.
+    if !best_effective && me.grounded {
+        let room = walk_room(sim, me, toward, 36);
+        let gap_ahead = room < 20 && !blocks(sim, me.pos.x + toward * 24, foot_y);
+        if gap_ahead {
+            if let Some((slot, shot)) = std_paint.or(ult_paint) {
+                let max_span = (i32::from(shot.range) - 12).clamp(48, 108);
+                // Anchor to opposite ledge if visible within reach; else span a clean level bridge.
+                let mut far_pt = (me.pos.x + toward * max_span.min(92), foot_y);
+                for dx in (28..=max_span).step_by(6) {
+                    let cx = me.pos.x + toward * dx;
+                    if let Some(cy) = (foot_y - 12..=foot_y + 12).find(|&y| blocks(sim, cx, y)) {
+                        far_pt = (cx, cy);
+                        break;
+                    }
+                }
+                let start_pt = (me.pos.x + toward * 10, foot_y);
+                if let Some(stroke) = build_stroke(sim, info, me, slot, &[start_pt, far_pt], 10) {
+                    let step = Step::CastStroke {
+                        slot,
+                        stroke,
+                        retreat: Retreat::Stay,
+                        only_if_arrived: false,
+                    };
+                    let (out, after_sim) =
+                        verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+                    let bridged =
+                        (-4..=4).any(|dy| blocks(&after_sim, me.pos.x + toward * 24, foot_y + dy));
+                    if out.clean && out.self_hurt == 0 && out.score >= baseline.score && bridged {
+                        return Some(vec![step]);
+                    }
+                }
+            }
+            if let Some(slot) = bridge_slot {
+                let aim = if toward > 0 { 3550 } else { 1850 };
+                let step = Step::Cast {
+                    slot,
+                    aim,
+                    power: 100,
+                    retreat: Retreat::Stay,
+                    only_if_arrived: false,
+                    allow_self_blast: true,
+                };
+                let (out, after_sim) =
+                    verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+                let bridged =
+                    (-5..=5).any(|dy| blocks(&after_sim, me.pos.x + toward * 24, foot_y + dy));
+                if out.clean && out.self_hurt == 0 && out.score >= baseline.score && bridged {
+                    return Some(vec![step]);
+                }
+            }
+        }
+    }
+
+    // 2. Hazard-plugging / damming nearby Lava / Acid / Oil threats when no offensive shot works.
+    if !best_effective && let Some((hpos, is_hot, is_acid)) = nearby_liquid_hazard(sim, roles, me) {
+        let pick_dam_slot = |cand: Option<(u8, ShotParams)>| -> Option<(u8, ShotParams)> {
+            let (slot, shot) = cand?;
+            let mat = shot.material?;
+            if is_hot && roles.flammable_solid(mat) {
+                return None;
+            }
+            if is_acid && roles.corrodible(mat) {
+                return None;
+            }
+            Some((slot, shot))
+        };
+        let dam_slot = pick_dam_slot(std_paint)
+            .or_else(|| pick_dam_slot(ult_paint))
+            .or(std_paint)
+            .or(ult_paint);
+        if let Some((slot, _)) = dam_slot {
+            let cap_y = hpos.y - 2;
+            let raw_pts = if hpos.y < me.pos.y + 4 {
+                // Hazard sits near/above foot level: paint a vertical dam between caster and hazard.
+                let dx = if hpos.x >= me.pos.x { 1 } else { -1 };
+                let dam_x = (me.pos.x + hpos.x) / 2 + dx * 2;
+                [(dam_x, me.pos.y + 10), (dam_x, hpos.y - 12)]
+            } else {
+                // Hazard pool below/beside us: cap across its surface to plug & create footing.
+                [(hpos.x - 18, cap_y), (hpos.x + 18, cap_y)]
+            };
+            if let Some(stroke) = build_stroke(sim, info, me, slot, &raw_pts, 8) {
+                let step = Step::CastStroke {
+                    slot,
+                    stroke,
+                    retreat: Retreat::Stay,
+                    only_if_arrived: false,
+                };
+                let (out, after_sim) =
+                    verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+                let mid_x = (raw_pts[0].0 + raw_pts[1].0) / 2;
+                let mid_y = (raw_pts[0].1 + raw_pts[1].1) / 2;
+                let plugged = (-4..=4).any(|dy| blocks(&after_sim, mid_x, mid_y + dy));
+                if out.clean && out.self_hurt == 0 && out.score >= baseline.score && plugged {
+                    return Some(vec![step]);
+                }
+            }
+        }
+    }
+
+    // 3. Exposed in direct LOS to the enemy, OR standing under open sky (vulnerable to lobbed
+    //    artillery) with no effective shot: paint a 3-point L-bunker wall + overhead roof
+    //    (Metal `world_brush` or Stone `runic_painter`) or drop a `Bastion Dome`.
+    let open_los = line_of_sight(sim, me.pos, foe.pos).is_none();
+    let open_sky = !(10..=34)
+        .step_by(4)
+        .any(|dy| blocks(sim, me.pos.x, me.pos.y - dy));
+    let exposed = open_los || (open_sky && best_dealt <= 4 && best_gain < MIN_SETUP_GAIN);
+    if !exposed {
+        return None;
+    }
+
+    let check_shielded = |after_sim: &Sim| -> bool {
+        let after_all = after_sim.artificers();
+        let Some(after_me) = after_all.iter().find(|w| w.id == me.id && w.alive) else {
+            return false;
+        };
+        if open_los {
+            let Some(after_foe) = after_all.iter().find(|w| w.id == foe.id && w.alive) else {
+                return true;
+            };
+            line_of_sight(after_sim, after_me.pos, after_foe.pos).is_some()
+        } else {
+            // Artillery shelter check: solid roof now sits overhead above the caster.
+            (8..=44)
+                .step_by(3)
+                .any(|dy| blocks(after_sim, after_me.pos.x, after_me.pos.y - dy))
+        }
+    };
+
+    let elev_extra = (me.pos.y - foe.pos.y).clamp(0, 14);
+    let try_wall = |slot: u8, wall_off: i32, tall: i32| -> Option<Vec<Step>> {
+        let wall_x = me.pos.x + toward * wall_off;
+        let top_y = me.pos.y - (tall + elev_extra);
+        // L-shaped bastion shield (front wall + overhead roof extending over `me.pos.x`), with
+        // 2-point vertical wall fallback when open LOS only needs a front barrier.
+        let roof_end_x = me.pos.x - toward * 10;
+        let shapes: [&[(i32, i32)]; 2] = [
+            &[
+                (wall_x, me.pos.y + 12),
+                (wall_x, top_y),
+                (roof_end_x, top_y - 2),
+            ],
+            &[(wall_x, me.pos.y + 12), (wall_x, top_y)],
+        ];
+        for pts in shapes {
+            let Some(stroke) = build_stroke(sim, info, me, slot, pts, 8) else {
+                continue;
+            };
+            let step = Step::CastStroke {
+                slot,
+                stroke,
+                retreat: Retreat::Stay,
+                only_if_arrived: false,
+            };
+            let (out, after_sim) =
+                verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+            if out.clean
+                && out.self_hurt == 0
+                && out.score >= baseline.score
+                && check_shielded(&after_sim)
+            {
+                return Some(vec![step]);
+            }
+        }
+        None
+    };
+
+    let try_dome = |slot: u8| -> Option<Vec<Step>> {
+        // Aim straight down at our own feet first so the 38-px hollow dome centers right around us
+        // even on narrow bridges/ledges, with a forward lob fallback for tight roofs.
+        let candidates = if toward > 0 {
+            [(2700, 20u8), (650, 25u8)]
+        } else {
+            [(2700, 20u8), (1150, 25u8)]
+        };
+        for (aim, power) in candidates {
+            let step = Step::Cast {
+                slot,
+                aim,
+                power,
+                retreat: Retreat::Stay,
+                only_if_arrived: false,
+                allow_self_blast: true,
+            };
+            let (out, after_sim) =
+                verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot));
+            if out.clean
+                && out.self_hurt == 0
+                && out.score >= baseline.score
+                && check_shielded(&after_sim)
+            {
+                return Some(vec![step]);
+            }
+        }
+        None
+    };
+
+    let can_ko = best_dealt >= i32::from(foe.hp);
+    let best_is_ult = best_slot.is_some_and(|s| usize::from(s) >= sim::STANDARD_SLOTS);
+    let low_hp_defense = open_los && me.hp <= 55 && !can_ko;
+    let is_builder_book = std_paint.is_some() || ult_paint.is_some();
+    let std_thresh = if is_builder_book { 22 } else { 14 };
+    if let Some((slot, _)) = ult_paint
+        && !can_ko
+        && !(best_is_ult && best_effective)
+        && (low_hp_defense || (open_los && best_dealt < 24 && best_gain < 140))
+        && let Some(steps) = try_wall(slot, 26, 26)
+    {
+        return Some(steps);
+    }
+    let want_std_defense = if is_builder_book {
+        low_hp_defense || (best_dealt < std_thresh && best_gain < 140)
+    } else {
+        !best_effective
+    };
+    if !can_ko && !(best_is_ult && best_effective) && want_std_defense {
+        let prefer_dome = (sim.turn().turn / 2).is_multiple_of(2);
+        let paint_slot = if !open_los {
+            ult_paint.or(std_paint)
+        } else {
+            std_paint
+        };
+        if prefer_dome {
+            if let Some(slot) = dome_slot
+                && let Some(steps) = try_dome(slot)
+            {
+                return Some(steps);
+            }
+            if let Some((slot, _)) = paint_slot
+                && let Some(steps) = try_wall(slot, 22, 24)
+            {
+                return Some(steps);
+            }
+        } else {
+            if let Some((slot, _)) = paint_slot
+                && let Some(steps) = try_wall(slot, 22, 24)
+            {
+                return Some(steps);
+            }
+            if let Some(slot) = dome_slot
+                && let Some(steps) = try_dome(slot)
+            {
+                return Some(steps);
+            }
+        }
+    }
+    None
+}
+
+/// When boxed in by close terrain (e.g., sealed inside an enemy `Bastion Dome` or cave pocket)
+/// with no effective shot, carve a walkable exit toward the nearest enemy with a ready `Drill`
+/// spell (`tunnel_drill`, `carving_lance`, `abyssal_drill`, `obliteration_beam`).
+#[allow(clippy::too_many_arguments)]
+fn tactical_drill_escape(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    baseline: VerifyOutcome,
+    max_slots: u8,
+) -> Option<Vec<Step>> {
+    let foe = enemies(sim, me)
+        .into_iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
+    let blocked_close = line_of_sight(sim, me.pos, foe.pos)
+        .is_some_and(|(at, _)| dist(at.x - me.pos.x, at.y - me.pos.y) <= 72);
+    let boxed_in = walk_room(sim, me, -1, 24) + walk_room(sim, me, 1, 24) < 16;
+    if !blocked_close && !boxed_in {
+        return None;
+    }
+    let book = me
+        .seat
+        .and_then(|s| info.book(s))
+        .unwrap_or(&sim.tables().default_spellbook);
+    let mut drill_slot = None;
+    for slot in 0..max_slots.min(sim::SLOTS as u8) {
+        if check_cast(sim, info, me.id, slot).is_err() {
+            continue;
+        }
+        let Some((spell, _)) = book.slot(slot) else {
+            continue;
+        };
+        let Some(shot) = ShotParams::of_spell(sim.tables(), &spell.0) else {
+            continue;
+        };
+        if shot.kind == DeliveryKind::Drill {
+            drill_slot = Some(slot);
+            break;
+        }
+    }
+    let slot = drill_slot?;
+    // Try angled escape corridors toward the enemy first, then steep/skylight angles to punch out
+    // of a dome roof without igniting the floor underneath us; flee clear of any carved embers.
+    let aims = if foe.pos.x >= me.pos.x {
+        [350, 500, 150, 750, 1050, 1250]
+    } else {
+        [1450, 1300, 1650, 1050, 750, 550]
+    };
+    let mut pv = sim::ShotPreview::default();
+    for aim in aims {
+        // Only carve directions that actually pass through blocking terrain.
+        let aim_a = angle_from_decideg(aim);
+        if sim
+            .preview_shot(me.id, slot, aim_a, 100, HORIZON, &mut pv)
+            .is_err()
+        {
+            continue;
+        }
+        let hits_terrain = pv.path.iter().step_by(3).any(|p| blocks(sim, p.x, p.y));
+        if !hits_terrain {
+            continue;
+        }
+        let step = Step::Cast {
+            slot,
+            aim,
+            power: 100,
+            retreat: Retreat::Flee,
+            only_if_arrived: false,
+            allow_self_blast: true,
+        };
+        let out = verify_plan(sim, info, seat, roles, &[step], Some(slot));
+        if out.clean && out.self_hurt == 0 && out.score >= baseline.score - 60 {
+            return Some(vec![step]);
+        }
+    }
+    None
+}
+
+/// `Cleanse Splash` swift utility trigger when coated in damaging or dangerous stains.
+fn maybe_cleanse(
+    sim: &Sim,
+    info: &MatchInfo,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+) -> Option<Step> {
+    if check_swift(sim, info, me.id).is_err() {
+        return None;
+    }
+    let u = swift_utility(sim, info, me)?;
+    if u.kind != UtilityKind::Cleanse {
+        return None;
+    }
+    let burning = me.stains[StatusKind::Burning as usize] >= 25;
+    let corroding = me.stains[StatusKind::Corroding as usize] >= 25;
+    let slimed = me.stains[StatusKind::Slimed as usize] >= 25;
+    let oiled_risk = me.stains[StatusKind::Oiled as usize] >= 25
+        && (matches!(world::danger(sim, me), Some(Danger::Hot { .. }))
+            || volatile_cells_near(sim, roles, me.pos) >= 3);
+    (burning || corroding || slimed || oiled_risk).then_some(Step::Swift {
+        aim: 900,
+        power: 100,
+    })
+}
+
+/// Offensive / gas-clearing `Gust Wave` swift utility: when an enemy stands within cone reach
+/// (especially near a ledge/hazard) or the caster is choking in gas, check whether `[Swift, Cast]`
+/// beats the best cast alone.
+fn maybe_gust(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    best: Option<&(Candidate, Retreat, VerifyOutcome)>,
+    baseline: VerifyOutcome,
+) -> Option<TurnPlan> {
+    if check_swift(sim, info, me.id).is_err() {
+        return None;
+    }
+    let u = swift_utility(sim, info, me)?;
+    if u.kind != UtilityKind::Gust {
+        return None;
+    }
+    let range = i32::from(u.range);
+    let foes = enemies(sim, me);
+    let close_foe = foes
+        .iter()
+        .filter(|w| dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y) <= range.saturating_sub(2))
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))
+        .copied();
+    let choking = me.stains[StatusKind::Choking as usize] >= 25;
+
+    let gust_aim = if let Some(f) = close_foe {
+        decideg_from_angle(crate::obs::bearing(
+            f.pos.x - me.pos.x,
+            -(f.pos.y - me.pos.y),
+        ))
+    } else if choking {
+        // Blow gas away toward the nearest enemy (or right).
+        let dir = foes
+            .first()
+            .map_or(1, |f| if f.pos.x >= me.pos.x { 1 } else { -1 });
+        if dir > 0 { 150 } else { 1650 }
+    } else {
+        return None;
+    };
+
+    let gust = Step::Swift {
+        aim: gust_aim,
+        power: 100,
+    };
+    let tail = match best {
+        Some((c, retreat, _)) => Step::Cast {
+            slot: c.slot,
+            aim: c.aim,
+            power: c.power,
+            retreat: *retreat,
+            only_if_arrived: false,
+            allow_self_blast: true,
+        },
+        None => Step::EndTurn,
+    };
+    let steps = vec![gust, tail];
+    let slot = best.map(|(c, _, _)| c.slot);
+    let out = verify_plan(sim, info, seat, roles, &steps, slot);
+    let ref_score = best.map_or(baseline.score, |(_, _, o)| o.score.max(baseline.score));
+    if out.clean && out.score > ref_score + 15 {
+        Some(TurnPlan { steps })
+    } else {
+        None
+    }
+}
+
+/// Candidate Swift movement plans (`Blink`, `Grapple`, `Bridge`) for escaping danger or breaking
+/// out of a blocked pocket.
+fn swift_movement_candidates(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    toward: i32,
+    climb: bool,
+) -> Vec<Vec<Step>> {
+    if check_swift(sim, info, me.id).is_err() {
+        return Vec::new();
+    }
+    let Some(u) = swift_utility(sim, info, me) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let dir_step = |d: i32| if d > 0 { Dir::Right } else { Dir::Left };
+    match u.kind {
+        UtilityKind::Blink => {
+            let angles: [i32; 8] = if climb {
+                if toward > 0 {
+                    [450, 600, 300, 1350, 1200, 1500, 750, 1050]
+                } else {
+                    [1350, 1200, 1500, 450, 600, 300, 1050, 750]
+                }
+            } else if toward > 0 {
+                [350, 600, 1450, 1200, 200, 1600, 750, 1050]
+            } else {
+                [1450, 1200, 350, 600, 1600, 200, 1050, 750]
+            };
+            let range = i32::from(u.range);
+            for aim in angles {
+                let a = angle_from_decideg(aim);
+                let (cx, sy) = (sim::trig::cos(a), -sim::trig::sin(a));
+                let d = range * 90 / 100;
+                let dest_x = me.pos.x + cx * d / 16_384;
+                let dest_y = me.pos.y + sy * d / 16_384;
+                let blocked = (4..=d).step_by(4).any(|k| {
+                    world::blocks(sim, me.pos.x + cx * k / 16_384, me.pos.y + sy * k / 16_384)
+                });
+                if blocked {
+                    continue;
+                }
+                let Some(land_y) = world::stand_below(sim, dest_x, dest_y) else {
+                    continue;
+                };
+                if climb && land_y > me.pos.y - 8 {
+                    continue;
+                }
+                if land_y - dest_y > 55 {
+                    continue;
+                }
+                out.push(vec![
+                    Step::Swift { aim, power: 90 },
+                    Step::Wait { ticks: 18 },
+                ]);
+                if out.len() >= 2 {
+                    break;
+                }
+            }
+        }
+        UtilityKind::Grapple => {
+            let angles: [i32; 4] = if toward > 0 {
+                [500, 700, 1100, 1300]
+            } else {
+                [1300, 1100, 700, 500]
+            };
+            let range = i32::from(u.range);
+            for aim in angles {
+                let a = angle_from_decideg(aim);
+                let (cx, sy) = (sim::trig::cos(a), -sim::trig::sin(a));
+                let hits_anchor = (24..=range).step_by(4).any(|k| {
+                    world::blocks(sim, me.pos.x + cx * k / 16_384, me.pos.y + sy * k / 16_384)
+                });
+                if hits_anchor {
+                    out.push(vec![
+                        Step::Swift { aim, power: 100 },
+                        Step::Wait { ticks: 55 },
+                    ]);
+                    if out.len() >= 2 {
+                        break;
+                    }
+                }
+            }
+        }
+        UtilityKind::Bridge => {
+            // Paint a bridge across a gap/hazard in our travel direction, then walk onto it.
+            for d in [toward, -toward] {
+                if world::walk_room(sim, me, d, 20) < 12 {
+                    let aim = if d > 0 { 50 } else { 1750 };
+                    out.push(vec![
+                        Step::Swift { aim, power: 100 },
+                        Step::Walk {
+                            dir: dir_step(d),
+                            px: 28,
+                        },
+                    ]);
+                    break;
+                }
+            }
+        }
+        UtilityKind::Gust | UtilityKind::Cleanse => {}
+    }
+    out
+}
+
+/// Checks whether a post-rehearsal position `there` is safe and strictly safer than `me`.
+fn is_safe_spot(
+    sim: &Sim,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    there: &ArtificerView,
+    require_walk_room: bool,
+    max_escape_chip: u16,
+) -> bool {
+    if !there.alive || !there.grounded || there.hp.saturating_add(max_escape_chip) < me.hp {
+        return false;
+    }
+    if matches!(world::danger(sim, there), Some(Danger::Hot { .. })) {
+        return false;
+    }
+    if there.standing_on.is_some_and(|m| world::dangerous(sim, m)) {
+        return false;
+    }
+    let foot = analyze_footing(sim, roles, there);
+    if foot.burning_underfoot {
+        return false;
+    }
+    if require_walk_room {
+        let room_l = world::walk_room(sim, there, -1, 16);
+        let room_r = world::walk_room(sim, there, 1, 16);
+        if room_l + room_r < 8 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Proactive self-preservation escape when `me` starts the turn in hot terrain, on burning wood,
+/// on a razor-thin overhang over lava/abyss, or threatened by rising Lava Tide.
+fn escape_danger(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    allow_swift: bool,
+    max_slots: u8,
+) -> Option<Vec<Step>> {
+    let foes = enemies(sim, me);
+    let toward = foes
+        .iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))
+        .map_or(1, |w| if w.pos.x >= me.pos.x { 1 } else { -1 });
+    let tide_y = lava_tide_y(sim, info, roles);
+    let climbing = tide_y.is_some_and(|ty| me.pos.y + 44 >= ty);
+    let hot_now = matches!(world::danger(sim, me), Some(Danger::Hot { .. }));
+    let dir_of = |d: i32| if d > 0 { Dir::Right } else { Dir::Left };
+
+    let mut plans: Vec<Vec<Step>> = Vec::new();
+    if allow_swift {
+        plans.extend(swift_movement_candidates(sim, info, me, toward, climbing));
+    }
+
+    if climbing {
+        // Rising Lava Tide: prioritize climbing to higher ledges FIRST before walking sideways.
+        for dx in [36, -36, 68, -68] {
+            let x = me.pos.x + toward * dx;
+            let search_top = (me.pos.y - 80).max(16);
+            if let Some(y) = world::stand_below(sim, x, search_top)
+                && y < me.pos.y - 8
+            {
+                plans.push(vec![Step::MoveTo {
+                    x,
+                    y,
+                    max_ticks: 240,
+                }]);
+            }
+        }
+    } else {
+        // Walk away from immediate fire/burning wood/acid/overhang in both directions.
+        // Note: when already standing on hot cells (`hot_now`), `walk_room` stops immediately on
+        // the adjacent hot cell, so also offer a direct walk out of the hazard patch.
+        for dir in [-toward, toward] {
+            let room = world::walk_room(sim, me, dir, REPOSITION_PX);
+            let px = if room >= 12 {
+                room as u16
+            } else if hot_now {
+                36
+            } else {
+                0
+            };
+            if px > 0 {
+                plans.push(vec![Step::Walk {
+                    dir: dir_of(dir),
+                    px,
+                }]);
+            }
+        }
+        // MoveTo higher or clearer ground nearby.
+        for dx in [-44, 44, -72, 72] {
+            let x = me.pos.x + toward * dx;
+            let search_top = (me.pos.y - 60).max(16);
+            if let Some(y) = world::stand_below(sim, x, search_top) {
+                plans.push(vec![Step::MoveTo {
+                    x,
+                    y,
+                    max_ticks: 240,
+                }]);
+            }
+        }
+    }
+
+    let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None);
+    let max_chip = if hot_now { 12 } else { 0 };
+    let mut best_escape_only: Option<(i32, Vec<Step>)> = None;
+
+    for mv in plans.into_iter().take(6) {
+        let Some(r) = crate::control::rehearse(sim, info, seat, &mv) else {
+            continue;
+        };
+        if r.reports.len() != mv.len() || r.reports.iter().any(|x| !x.ok) {
+            continue;
+        }
+        let Some(there) = active_view(&r.sim) else {
+            continue;
+        };
+        if !is_safe_spot(&r.sim, roles, me, &there, false, max_chip) {
+            continue;
+        }
+        if dist(there.pos.x - me.pos.x, there.pos.y - me.pos.y) < 10 {
+            continue;
+        }
+        if climbing && there.pos.y > me.pos.y - 6 {
+            continue;
+        }
+
+        // We found a genuinely safe spot! Try to cast from here.
+        let cands = candidates(&r.sim, info, &there, BotKind::Tactical, max_slots);
+        if cands.first().is_some_and(|c| c.score > 0) {
+            let (best, _) = tactical(&r.sim, info, seat, roles, &there, &cands);
+            if let Some((c, retreat, out)) = best
+                && (out.dealt > 0
+                    || out.tactical_gain >= MIN_SETUP_GAIN
+                    || out.score > baseline.score)
+            {
+                let mut full = mv;
+                full.push(Step::Cast {
+                    slot: c.slot,
+                    aim: c.aim,
+                    power: c.power,
+                    retreat,
+                    only_if_arrived: true,
+                    allow_self_blast: true,
+                });
+                return Some(full);
+            }
+        }
+        // Even without a cast, escaping danger and passing beats burning alive.
+        let mut esc = mv;
+        esc.push(Step::EndTurn);
+        let esc_out = verify_plan(sim, info, seat, roles, &esc, None);
+        if esc_out.clean
+            && esc_out.score > baseline.score
+            && best_escape_only
+                .as_ref()
+                .is_none_or(|b| esc_out.score > b.0)
+        {
+            best_escape_only = Some((esc_out.score, esc));
+        }
+    }
+
+    best_escape_only.map(|(_, steps)| steps)
+}
+
+/// Tactical with no effective shot from here: try up to [`MAX_SPOTS`] moves (walking first, then
+/// `move_to`, plus `Blink`/`Grapple`/`Bridge` if ready), towards the nearest enemy first, and cast
+/// from the first one whose best shot deals damage or achieves a real terrain/status setup.
+#[allow(clippy::too_many_arguments)]
 fn reposition(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
+    roles: &MaterialRoles,
     me: &ArtificerView,
+    allow_swift: bool,
     here: i32,
     max_slots: u8,
-) -> Option<TurnPlan> {
+) -> Option<Vec<Step>> {
     let foe = enemies(sim, me)
         .into_iter()
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
     let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
-    let dir_of = |d: i32| {
-        if d > 0 {
-            crate::action::Dir::Right
-        } else {
-            crate::action::Dir::Left
-        }
-    };
-    let mut moves = Vec::new();
+    let dir_of = |d: i32| if d > 0 { Dir::Right } else { Dir::Left };
+
+    let mut moves: Vec<Vec<Step>> = Vec::new();
     for dir in [toward, -toward] {
-        let room = crate::world::walk_room(sim, me, dir, REPOSITION_PX);
+        let room = world::walk_room(sim, me, dir, REPOSITION_PX);
         if room >= 16 {
-            moves.push(Step::Walk {
+            moves.push(vec![Step::Walk {
                 dir: dir_of(dir),
-                px: room as u16, // ≤ REPOSITION_PX
-            });
+                px: room as u16, // <= REPOSITION_PX
+            }]);
         }
+    }
+    if allow_swift {
+        moves.extend(swift_movement_candidates(sim, info, me, toward, false));
     }
     for dx in MOVE_SPOTS {
         let x = me.pos.x + toward * dx;
         // The first surface at or below 40 px above us at that column.
-        if let Some(y) = crate::world::stand_below(sim, x, me.pos.y - 40) {
-            moves.push(Step::MoveTo {
+        if let Some(y) = world::stand_below(sim, x, me.pos.y - 40) {
+            moves.push(vec![Step::MoveTo {
                 x,
                 y,
                 max_ticks: 240,
-            });
+            }]);
         }
     }
-    let cast = |c: &Candidate| Step::Cast {
-        slot: c.slot,
-        aim: c.aim,
-        power: c.power,
-        retreat: Retreat::Flee,
-        only_if_arrived: true,
-        allow_self_blast: true,
-    };
-    // No spot with a shot that beats passing: the spot whose best estimated shot beats the one
-    // from here, so the bot does not repeat a shot that does nothing (QA2 N6).
-    let mut fallback: Option<(i32, TurnPlan)> = None;
-    // Failing that, the safe spot nearest the enemy: towards open ground and a line or arc.
-    let mut nearer: Option<(i32, TurnPlan)> = None;
+
+    let mut fallback: Option<(i32, Vec<Step>)> = None;
+    let mut nearer: Option<(i32, Vec<Step>)> = None;
     let gap = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
+
     for mv in moves.into_iter().take(MAX_SPOTS) {
-        let Some(r) = crate::control::rehearse(sim, info, seat, &[mv]) else {
+        let Some(r) = crate::control::rehearse(sim, info, seat, &mv) else {
             continue;
         };
-        if r.reports.iter().any(|x| !x.ok) {
+        if r.reports.len() != mv.len() || r.reports.iter().any(|x| !x.ok) {
             continue;
         }
-        let Some(there) = r
-            .sim
-            .turn()
-            .active_artificer
-            .and_then(|id| r.sim.artificers().into_iter().find(|w| w.id == id))
-        else {
+        let Some(there) = active_view(&r.sim) else {
             continue;
         };
-        let room = |d| crate::world::walk_room(&r.sim, &there, d, 16);
-        let safe = there.alive
-            && there.grounded
-            && there.hp >= me.hp
-            && there
-                .standing_on
-                .is_none_or(|m| !crate::world::dangerous(&r.sim, m))
-            && room(-1) + room(1) >= 8;
-        if !safe {
+        if !is_safe_spot(&r.sim, roles, me, &there, true, 0) {
+            continue;
+        }
+        if dist(there.pos.x - me.pos.x, there.pos.y - me.pos.y) < 8 {
             continue;
         }
         let cands = candidates(&r.sim, info, &there, BotKind::Tactical, max_slots);
         let d = dist(foe.pos.x - there.pos.x, foe.pos.y - there.pos.y);
         let Some(top) = cands.first().filter(|c| c.score > 0) else {
-            if d < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
-                nearer = Some((
-                    d,
-                    TurnPlan {
-                        steps: vec![mv, Step::EndTurn],
-                    },
-                ));
+            if d + 12 < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
+                let mut steps = mv;
+                steps.push(Step::EndTurn);
+                nearer = Some((d, steps));
             }
             continue;
         };
-        let best = tactical(&r.sim, info, seat, &cands);
-        if let Some((c, hurt)) = best
-            && hurt > 0
+        let (best, _) = tactical(&r.sim, info, seat, roles, &there, &cands);
+        if let Some((c, retreat, out)) = best
+            && (out.dealt > 0 || out.tactical_gain >= MIN_SETUP_GAIN)
         {
-            return Some(TurnPlan {
-                steps: vec![mv, cast(&c)],
+            let mut steps = mv;
+            steps.push(Step::Cast {
+                slot: c.slot,
+                aim: c.aim,
+                power: c.power,
+                retreat,
+                only_if_arrived: true,
+                allow_self_blast: true,
             });
+            return Some(steps);
         }
-        if top.score > here && fallback.as_ref().is_none_or(|f| top.score > f.0) {
-            // Just the move: a cast that hurts no one, then a flee back, repeats forever.
-            fallback = Some((
-                top.score,
-                TurnPlan {
-                    steps: vec![mv, Step::EndTurn],
-                },
-            ));
+        if top.score > here.max(0) + 128
+            && d <= gap + 12
+            && fallback.as_ref().is_none_or(|f| top.score > f.0)
+        {
+            let mut steps = mv;
+            steps.push(Step::EndTurn);
+            fallback = Some((top.score, steps));
+        } else if d + 12 < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
+            let mut steps = mv;
+            steps.push(Step::EndTurn);
+            nearer = Some((d, steps));
         }
     }
     fallback.or(nearer).map(|f| f.1)
@@ -591,7 +2110,7 @@ fn shortlist_candidates(cands: &[Candidate]) -> Vec<Candidate> {
         }
         // Distinct enough from what is already on the list.
         if shortlist.iter().all(|s| {
-            s.slot != c.slot || (s.aim - c.aim).abs() > 60 || s.power.abs_diff(c.power) > 10
+            s.slot != c.slot || angle_diff(s.aim, c.aim) > 60 || s.power.abs_diff(c.power) > 10
         }) {
             shortlist.push(*c);
         }
@@ -601,33 +2120,53 @@ fn shortlist_candidates(cands: &[Candidate]) -> Vec<Candidate> {
     shortlist
 }
 
-/// The best shortlisted shot by its real outcome, and the enemy HP it takes that passing would
-/// not; `None` when every shot leaves it worse off than passing.
+/// The best shortlisted shot by its real outcome (plus the pass baseline); `None` when every
+/// shortlisted shot leaves the caster worse off than passing.
 fn tactical(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
     cands: &[Candidate],
-) -> Option<(Candidate, i32)> {
-    // The best shot of every ready Ultimate plus the highest-scoring standard slots (the heuristic
-    // cannot see trails, payloads, multi-copy fans or the material under the caster), then the
-    // next best overall, up to six replays.
+) -> (Option<(Candidate, Retreat, VerifyOutcome)>, VerifyOutcome) {
     let shortlist = shortlist_candidates(cands);
-    // What the turn costs anyway (statuses ticking, terrain burning, sudden death): passing.
-    let (baseline, base_dealt) = verify(sim, info, seat, None);
-    let mut best: Option<(i32, i32, Candidate)> = None;
+    let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None);
+    let mut best: Option<(Candidate, Retreat, VerifyOutcome)> = None;
     for c in shortlist {
-        let (v, dealt) = verify(sim, info, seat, Some(&c));
-        if best.is_none_or(|(bv, _, _)| v > bv) {
-            best = Some((v, dealt, c));
+        let retreat = choose_retreat(sim, info, roles, me, &c);
+        let step = Step::Cast {
+            slot: c.slot,
+            aim: c.aim,
+            power: c.power,
+            retreat,
+            only_if_arrived: false,
+            allow_self_blast: true,
+        };
+        let out = verify_plan(sim, info, seat, roles, &[step], Some(c.slot));
+        if !out.clean {
+            continue;
+        }
+        if best.is_none_or(|(_, _, bo)| out.score > bo.score) {
+            best = Some((c, retreat, out));
         }
     }
-    match best {
+    let chosen = match best {
         // Cast only when a shot strictly beats passing (a tied 0-damage wall shot in a pocket
         // would repeat identically every turn: QA2 N6).
-        Some((v, dealt, c)) if v > baseline => Some((c, dealt - base_dealt)),
+        Some((c, retreat, out)) if out.score > baseline.score => {
+            let delta = VerifyOutcome {
+                score: out.score,
+                dealt: out.dealt - baseline.dealt,
+                self_hurt: out.self_hurt,
+                tactical_gain: out.tactical_gain - baseline.tactical_gain,
+                clean: out.clean,
+            };
+            Some((c, retreat, delta))
+        }
         _ => None,
-    }
+    };
+    (chosen, baseline)
 }
 
 /// The artificer a bot plays this turn, if it is the bot's turn.

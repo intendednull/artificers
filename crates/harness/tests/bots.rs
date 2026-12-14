@@ -222,30 +222,38 @@ fn matches_are_reproducible() {
     assert_ne!(a.trail, other.trail);
 }
 
-/// SB-2: Tactical vs Tactical across all starter book pairs completes cleanly with 0 invariant
-/// violations, 0 rejected inputs, matching replay trails, and exercises Ultimate slots (`5..=6` /
-/// 1-based `6..=7`) across all three starter books.
+/// SB-2 / TF-Sim-v15: Tactical vs Tactical across all 4 starter books completes cleanly with 0
+/// invariant violations, 0 rejected inputs, matching replay trails, and exercises Ultimate slots
+/// (`5..=6` / 1-based `6..=7`) across all four starter books.
 #[test]
 fn tactical_plays_all_7_slots_and_uses_ultimates() {
-    let pairs = [("Ignis", "Volta"), ("Volta", "Vial"), ("Vial", "Ignis")];
-    let mut book_ults = [0u32; 3]; // Ignis, Volta, Vial
+    let pairs = [
+        ("Ignis", "Volta"),
+        ("Volta", "Vial"),
+        ("Vial", "Geoclast"),
+        ("Geoclast", "Ignis"),
+    ];
+    let mut book_ults = [0u32; 4]; // Ignis, Volta, Vial, Geoclast
     let book_idx = |name: &str| match name {
         "Ignis" => 0,
         "Volta" => 1,
         "Vial" => 2,
+        "Geoclast" => 3,
         _ => unreachable!(),
     };
     for (b1, b2) in pairs {
         let mut pair_ults = [0u32; 2];
-        // Include seeds that reach Round 2+ (after Ultimates clear their turn-1 cooldown) as well
-        // as chaotic Turn-1/2 chain-KO seeds under Juice-2's wildly-OP blasts.
-        for seed in [2u64, 4, 6] {
-            let mut spec = MatchSpec::duel(
-                "drowned_apothecary",
-                seed,
-                SeatKind::Bot(Tactical),
-                SeatKind::Bot(Tactical),
-            );
+        // Use 240 HP across even & odd seeds so both books get Turn-1 starts and matches reach
+        // Round 2+ where Ultimate slots unlock (Rule 12).
+        for (map, seed) in [
+            ("gallows_bridges", 2u64),
+            ("gallows_bridges", 4),
+            ("gallows_bridges", 5),
+            ("drowned_apothecary", 8),
+        ] {
+            let mut spec =
+                MatchSpec::duel(map, seed, SeatKind::Bot(Tactical), SeatKind::Bot(Tactical));
+            spec.config.hp = 240;
             spec.books = vec![Some(b1.into()), Some(b2.into())];
             let mut ult_casts = [0u32; 2];
             let mut slot_casts = [0u32; sim::SLOTS];
@@ -299,8 +307,8 @@ fn tactical_plays_all_7_slots_and_uses_ultimates() {
             "{b1} vs {b2}: expected Ultimate casts across seeds (got {pair_ults:?})"
         );
     }
-    eprintln!("SB-2 5+2 book Ultimate totals [Ignis, Volta, Vial] = {book_ults:?}");
-    for (i, name) in ["Ignis", "Volta", "Vial"].iter().enumerate() {
+    eprintln!("SB-2 5+2 book Ultimate totals [Ignis, Volta, Vial, Geoclast] = {book_ults:?}");
+    for (i, name) in ["Ignis", "Volta", "Vial", "Geoclast"].iter().enumerate() {
         assert!(
             book_ults[i] >= 1,
             "{name} never cast an Ultimate across Tactical matches ({book_ults:?})"

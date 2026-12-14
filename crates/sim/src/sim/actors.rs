@@ -200,20 +200,124 @@ impl Sim {
             .is_some_and(|m| matches!(self.info(m).phase, Phase::Solid | Phase::Powder))
     }
 
-    /// Solids always block artificers; powders block only when settled on a solid or deep pile
-    /// (never loose/falling embers, ash, or sand raining through the air, Q4-8 / Juice-2).
+    /// Whether `(x, y)` is a `Phase::Solid` cell.
+    fn is_solid(&self, x: i32, y: i32) -> bool {
+        self.cell_mat(x, y)
+            .is_some_and(|m| self.info(m).phase == Phase::Solid)
+    }
+
+    /// Thin non-blocking solid rule (TF-Sim-Polish Rank 8 / Q5-6): returns `true` when `(x, y)`
+    /// is a destructible `Phase::Solid` cell (`hardness < u8::MAX`, so indestructible Bedrock
+    /// boundaries never become pass-through) and its contiguous horizontal run of `Phase::Solid`
+    /// cells on row `y` has width `<= 3` px (such as 2 px ropes, chains, posts, decorative
+    /// braces, and 1–3 px floating blast debris). Two structural shapes stay solid:
+    /// - 1-px vessel/dam walls separating `Liquid`/`Powder` on one side from open space on the
+    ///   other (sealed Crystal flasks and Wood Gunpowder kegs).
+    /// - Walkable sloping/sagging 3-px-thick bridges whose 3-px row continues diagonally across
+    ///   `y - 1` and `y + 1`, so Artificers never slip through bridges.
+    ///
+    /// Bounded O(1): at most 6 horizontal reads plus at most 4 neighbor reads.
+    fn is_thin_nonblocking_solid(&self, x: i32, y: i32) -> bool {
+        let Some(m) = self.cell_mat(x, y) else {
+            return false;
+        };
+        let info = self.info(m);
+        if info.phase != Phase::Solid || info.hardness == u8::MAX {
+            return false;
+        }
+        let mut left = 0;
+        while left < 3 && self.is_solid(x - left - 1, y) {
+            left += 1;
+        }
+        let mut right = 0;
+        while right < 3 && self.is_solid(x + right + 1, y) {
+            right += 1;
+        }
+        let width = 1 + left + right;
+        if width > 3 {
+            return false;
+        }
+        let dense = |cx: i32, cy: i32| {
+            self.cell_mat(cx, cy)
+                .is_some_and(|m| matches!(self.info(m).phase, Phase::Liquid | Phase::Powder))
+        };
+        if width == 1 {
+            if dense(x - 1, y) != dense(x + 1, y) {
+                return false;
+            }
+        } else if width == 3 {
+            let xl = x - left;
+            let xr = x + right;
+            // Keep sealed flask caps (3-px cap directly over an enclosed fluid/powder neck) solid.
+            if dense(xl + 1, y + 1) || dense(xl + 1, y + 2) {
+                return false;
+            }
+            let slopes_up_right = self.is_solid(xl - 1, y + 1) && self.is_solid(xr + 1, y - 1);
+            let slopes_down_right = self.is_solid(xl - 1, y - 1) && self.is_solid(xr + 1, y + 1);
+            if slopes_up_right || slopes_down_right {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether the hitbox at `(px, py)` overlaps a climbable vertical rope/chain/post: any
+    /// [`Self::is_thin_nonblocking_solid`] cell whose contiguous vertical thin-solid span
+    /// (scanning up/down up to 10 px) is at least 10 px tall.
+    fn overlapping_vertical_rope(&self, px: i32, py: i32) -> bool {
+        const MIN_ROPE_H: i32 = 10;
+        for x in px..px + W {
+            let mut y = py;
+            while y < py + H {
+                if !self.is_thin_nonblocking_solid(x, y) {
+                    y += 1;
+                    continue;
+                }
+                let mut span = 1;
+                for dy in 1..MIN_ROPE_H {
+                    if self.is_thin_nonblocking_solid(x, y - dy) {
+                        span += 1;
+                        if span >= MIN_ROPE_H {
+                            return true;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                let mut down = 0;
+                for dy in 1..MIN_ROPE_H {
+                    if self.is_thin_nonblocking_solid(x, y + dy) {
+                        down += 1;
+                        span += 1;
+                        if span >= MIN_ROPE_H {
+                            return true;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                y += down + 2;
+            }
+        }
+        false
+    }
+
+    /// Solids block artificers unless they are thin background/debris solids
+    /// ([`Self::is_thin_nonblocking_solid`]); powders block only when settled on a blocking solid
+    /// or deep pile (never loose/falling embers, ash, or sand raining through the air, Q4-8 /
+    /// Juice-2).
     fn artificer_blocks(&self, x: i32, y: i32) -> bool {
         let Some(m) = self.cell_mat(x, y) else {
             return false;
         };
         match self.info(m).phase {
-            Phase::Solid => true,
+            Phase::Solid => !self.is_thin_nonblocking_solid(x, y),
             Phase::Powder => {
                 let mut depth = 0;
                 for k in 1..=8 {
                     match self.cell_mat(x, y + k) {
                         Some(below) => match self.info(below).phase {
-                            Phase::Solid => return true,
+                            Phase::Solid => return !self.is_thin_nonblocking_solid(x, y + k),
                             Phase::Powder => depth += 1,
                             _ => return false,
                         },
@@ -236,13 +340,10 @@ impl Sim {
         (py..py + H).all(|y| (px..px + W).all(|x| !self.artificer_blocks(x, y)))
     }
 
-    /// The hitbox at top-left `(px, py)` overlaps a `Solid`-phase cell (INV-6).
+    /// The hitbox at top-left `(px, py)` overlaps a blocking `Solid`-phase cell (INV-6).
     fn overlaps_solid(&self, px: i32, py: i32) -> bool {
         (py..py + H).any(|y| {
-            (px..px + W).any(|x| {
-                self.cell_mat(x, y)
-                    .is_some_and(|m| self.info(m).phase == Phase::Solid)
-            })
+            (px..px + W).any(|x| self.is_solid(x, y) && !self.is_thin_nonblocking_solid(x, y))
         })
     }
 
@@ -258,7 +359,9 @@ impl Sim {
         if !self.overlaps_solid(px, py) {
             let feet_top = py + H - STEP_UP;
             let settled_at_feet = (py..py + H).all(|y| {
-                (px..px + W).all(|x| !self.blocks(x, y) || (y >= feet_top && self.blocks(x, y + 1)))
+                (px..px + W).all(|x| {
+                    !self.artificer_blocks(x, y) || (y >= feet_top && self.blocks(x, y + 1))
+                })
             });
             if !settled_at_feet {
                 return None;
@@ -408,6 +511,28 @@ impl Sim {
         }
     }
 
+    /// Moves every living artificer one tick using per-seat movement `intents` (Live / open Sandbox).
+    pub(super) fn step_artificers_multi(
+        &mut self,
+        intents: &[u8; super::MAX_SEATS],
+        out: &mut Vec<SimEvent>,
+    ) {
+        let t = self.tables.clone();
+        for i in 0..self.state.artificers.len() {
+            let mut w = self.state.artificers[i];
+            if !w.alive {
+                continue;
+            }
+            let my_intent = if w.hp > 0 && usize::from(w.seat) < super::MAX_SEATS {
+                intents[usize::from(w.seat)]
+            } else {
+                0
+            };
+            self.step_artificer(&t, &mut w, my_intent, false, out);
+            self.state.artificers[i] = w;
+        }
+    }
+
     fn step_artificer(
         &mut self,
         t: &Tables,
@@ -496,8 +621,15 @@ impl Sim {
                 gravity = 0;
             }
         }
-        w.hovering = intent & HOVER != 0 && w.hover > 0;
-        if w.hovering {
+        // Holding HOVER while overlapping a vertical rope/chain/post climbs upward cleanly
+        // without spending Hover fuel; walking or falling past without HOVER never snags.
+        let rope_climb =
+            w.reel == 0 && intent & HOVER != 0 && self.overlapping_vertical_rope(px, py);
+        w.hovering = !rope_climb && intent & HOVER != 0 && w.hover > 0;
+        if rope_climb {
+            w.vy = (w.vy - HOVER_THRUST).max(-HOVER_MAX_UP);
+            w.fall_top = py;
+        } else if w.hovering {
             w.hover = w.hover.saturating_sub(HOVER_DRAIN);
             w.vy = (w.vy - HOVER_THRUST).max(-HOVER_MAX_UP);
             w.fall_top = py;
@@ -619,7 +751,7 @@ impl Sim {
 
         // Footsteps.
         if grounded && now_grounded && dir != 0 && walked > 0 {
-            w.stride += walked;
+            w.stride = w.stride.saturating_add(walked);
             if w.stride >= FOOTSTEP_PX {
                 w.stride %= FOOTSTEP_PX;
                 out.push(SimEvent::Footstep {
@@ -655,7 +787,7 @@ impl Sim {
             return;
         };
         let imp_pct = i64::from(impulse_pct);
-        let reach = i32::from(super::ca::scaled_radius(b.radius, crater_pct)) + BLAST_REACH;
+        let reach = i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH;
         let reach64 = i64::from(reach);
         let max_mag = i64::from(MAX_SPEED) * 4;
         let (x, y) = (i32::from(x), i32::from(y));
@@ -751,8 +883,9 @@ impl Sim {
             }
             let mut rates = [0u8; STATUS_KINDS];
             // A capped material whose per-turn cap is spent counts as rate 0, so the best
-            // remaining hazard applies (P3c). A sandbox has no turns, so no cap there.
-            let capped = self.state.turn.phase != TurnPhase::Sandbox;
+            // remaining hazard applies (P3c). Solo sandbox has no turns/windows; Live and open
+            // Sandbox reset the cap every 120 ticks (`live-and-wego-spec.md` §2.2).
+            let capped = self.state.turn.phase != TurnPhase::Sandbox || self.state.live.is_some();
             let spent = w.capped_contact;
             let rate = |cd: crate::tables::ContactDamage| match cd.turn_cap {
                 Some(c) if capped && spent >= c => 0,
