@@ -17,8 +17,8 @@ use crate::tables::{CalamityProps, DeliveryKind, StatusKind, UtilityKind, Utilit
 use crate::trig::{cos, sin};
 use crate::{
     ARTIFICER_H, ARTIFICER_W, Act, Angle, ArtificerId, Calamity, MatchMode, Needs, RejectReason,
-    SLOTS, STANDARD_SLOTS, STATUS_KINDS, STROKE_MAX_PTS, SandboxOp, SeatId, SeatStart, SimEvent,
-    Stroke, TickInput, TurnPhase,
+    SLOTS, STATUS_KINDS, STROKE_MAX_PTS, SandboxOp, SeatId, SeatStart, SimEvent, Stroke, TickInput,
+    TurnPhase,
 };
 
 // ------------------------------------------------------------------------ constants (§2.2, §2.3)
@@ -33,8 +33,6 @@ pub(super) const ROTATION_PERIOD_TICKS: u32 = 60;
 pub(super) const GLOBAL_RECOVERY_TICKS: u16 = 36;
 /// Standard spell tick cooldowns for turn-CD 0 / 1 / 2 / 3 (`live-and-wego-spec.md` §2.2).
 pub(super) const STD_CD_TICKS: [u16; 4] = [72, 240, 420, 660];
-/// Opening cooldown in Live Trial for a standard spell with turn-CD 3 (`live-and-wego-spec.md` §2.2).
-pub(super) const STD_OPENING_CD_TICKS: u16 = 360;
 /// Ultimate spell tick cooldowns for turn-CD 3 / 4 / 5 (`live-and-wego-spec.md` §2.2).
 pub(super) const ULT_CD_TICKS: [u16; 3] = [900, 1200, 1500];
 /// Opening cooldown in Live Trial for every Ultimate (`live-and-wego-spec.md` §2.2).
@@ -262,7 +260,7 @@ impl Sim {
         };
 
         if kind == LiveKind::LiveTrial {
-            // §2.2 opening cooldowns: turn-CD 3 standard spells start at 360; all Ultimates at 900.
+            // Heavy recipes warm up on any key. The lightest is always available.
             for w in &mut self.state.artificers {
                 if usize::from(w.id) >= MAX_LIVE_ACTORS {
                     continue;
@@ -272,18 +270,17 @@ impl Sim {
                     && let Ok(costs) = validate_spellbook(&self.tables, book)
                 {
                     for (slot, cost) in costs.iter().enumerate() {
-                        let ultimate = slot >= STANDARD_SLOTS;
-                        let turn_cd = spell_cooldown(cost.pts, ultimate);
-                        let open = if ultimate {
+                        let open = if crate::is_ultimate(cost.pts) {
                             ULT_OPENING_CD_TICKS
-                        } else if turn_cd >= 3 {
-                            STD_OPENING_CD_TICKS
                         } else {
                             0
                         };
                         actor.slot_cd_ticks[slot] = open;
                         w.cooldowns[slot] = cd_display(open);
                     }
+                    let first = crate::spellbook::opener(&costs);
+                    actor.slot_cd_ticks[first] = 0;
+                    w.cooldowns[first] = 0;
                 }
             }
             self.state.turn.phase = TurnPhase::Sandbox;
@@ -670,7 +667,7 @@ impl Sim {
             .ok_or(RejectReason::CannotCast)?;
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
-        let ultimate = usize::from(slot) >= STANDARD_SLOTS;
+        let ultimate = crate::is_ultimate(cost.pts);
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if self.state.bodies.len() >= MAX_BODIES
             || self.seat_live_bodies(seat) >= self.seat_body_cap()
@@ -681,7 +678,7 @@ impl Sim {
         let cd_ticks = if no_cd {
             0
         } else {
-            live_slot_cd(spell_cooldown(cost.pts, ultimate), ultimate)
+            live_slot_cd(spell_cooldown(cost.pts), ultimate)
         };
         let recovery = if no_cd { 0 } else { GLOBAL_RECOVERY_TICKS };
         {
@@ -760,7 +757,7 @@ impl Sim {
             .ok_or(RejectReason::CannotCast)?;
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
-        let ultimate = usize::from(slot) >= STANDARD_SLOTS;
+        let ultimate = crate::is_ultimate(cost.pts);
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if shots
             .first()
@@ -778,7 +775,7 @@ impl Sim {
         let cd_ticks = if no_cd {
             0
         } else {
-            live_slot_cd(spell_cooldown(cost.pts, ultimate), ultimate)
+            live_slot_cd(spell_cooldown(cost.pts), ultimate)
         };
         let recovery = if no_cd { 0 } else { GLOBAL_RECOVERY_TICKS };
         let c = w.centre();
@@ -1122,24 +1119,31 @@ impl Sim {
             w.reel = 0;
             w.reel_x = 0;
             w.reel_y = 0;
-            for s in 0..STANDARD_SLOTS {
-                w.cooldowns[s] = 0;
+            let book = self.state.books.get(usize::from(seat));
+            let reset: [bool; SLOTS] = std::array::from_fn(|s| {
+                no_cd
+                    || book
+                        .and_then(|book| book.slot(s as u8))
+                        .is_none_or(|(spell, _)| {
+                            !crate::is_ultimate(crate::spell_weight(&self.tables, &spell.0))
+                        })
+            });
+            for (cd, clear) in w.cooldowns.iter_mut().zip(reset) {
+                if clear {
+                    *cd = 0;
+                }
             }
             w.swift_cd = 0;
-            if no_cd {
-                w.cooldowns = [0; SLOTS];
-            }
             let centre = w.centre();
             if let Some(live) = &mut self.state.live
                 && usize::from(id) < MAX_LIVE_ACTORS
             {
                 let a = &mut live.actors[usize::from(id)];
                 a.global_recovery = 0;
-                for s in 0..STANDARD_SLOTS {
-                    a.slot_cd_ticks[s] = 0;
-                }
-                if no_cd {
-                    a.slot_cd_ticks = [0; SLOTS];
+                for (cd, clear) in a.slot_cd_ticks.iter_mut().zip(reset) {
+                    if clear {
+                        *cd = 0;
+                    }
                 }
                 a.swift_cd_ticks = 0;
                 a.hover_off_ticks = 0;

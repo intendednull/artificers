@@ -117,12 +117,10 @@ impl Sim {
             if let Some(book) = self.state.books.get(usize::from(w.seat))
                 && let Ok(costs) = validate_spellbook(&self.tables, book)
             {
-                for (i, (cd, cost)) in w.cooldowns.iter_mut().zip(costs.iter()).enumerate() {
-                    let ultimate = i >= crate::STANDARD_SLOTS;
-                    if spell_cooldown(cost.pts, ultimate) >= 3 {
-                        *cd = 1;
-                    }
+                for (cd, cost) in w.cooldowns.iter_mut().zip(costs.iter()) {
+                    *cd = u8::from(crate::is_ultimate(cost.pts));
                 }
+                w.cooldowns[crate::spellbook::opener(&costs)] = 0;
             }
         }
         let first = crate::first_seat(self.state.seed, self.state.seats);
@@ -420,6 +418,12 @@ impl Sim {
                     *cd = cd.saturating_sub(1);
                 }
             }
+            // The only refresh rule. Resolve equal timers left to right.
+            if !w.cooldowns.contains(&0)
+                && let Some(cd) = w.cooldowns.iter_mut().min_by_key(|cd| **cd)
+            {
+                *cd = 0;
+            }
             if !swift_used {
                 w.swift_cd = w.swift_cd.saturating_sub(1);
             }
@@ -634,7 +638,6 @@ impl Sim {
         };
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
-        let ultimate = usize::from(slot) >= crate::STANDARD_SLOTS;
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         let no_cd = self.state.turn.no_cooldowns;
         let cd = w.cooldowns[usize::from(slot)];
@@ -648,7 +651,7 @@ impl Sim {
             let w = &mut self.state.artificers[wi];
             w.facing_left = crate::trig::cos(aim) < 0;
             if !no_cd {
-                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts, ultimate);
+                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts);
             }
         }
         out.push(SimEvent::Cast {
@@ -698,7 +701,6 @@ impl Sim {
         };
         let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
         let cost = costs[usize::from(slot)];
-        let ultimate = usize::from(slot) >= crate::STANDARD_SLOTS;
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         if shots
             .first()
@@ -725,7 +727,7 @@ impl Sim {
             let w = &mut self.state.artificers[wi];
             w.facing_left = facing_left;
             if !no_cd {
-                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts, ultimate);
+                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts);
             }
         }
         out.push(SimEvent::Cast {

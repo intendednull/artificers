@@ -694,9 +694,9 @@ impl Sim {
                 .iter()
                 .find(|w| w.id == self.state.turn.active_artificer && w.standing())
             && !status::active(&self.tables, w, crate::tables::StatusKind::Polymorphed)
-            && !w.cooldowns[..crate::STANDARD_SLOTS].contains(&0)
+            && !w.cooldowns.contains(&0)
         {
-            return Err("INV-12: active artificer in Action has no 0-cooldown standard spell");
+            return Err("INV-12: active artificer in Action has no ready spell");
         }
         Ok(())
     }

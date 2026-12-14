@@ -6,7 +6,7 @@
 //! with `InitError::BadSpellbook` without depending on `content`.
 
 use crate::tables::ModuleKind;
-use crate::{ModuleRef, SLOTS, STANDARD_SLOTS, Spellbook, Tables};
+use crate::{ModuleRef, SLOTS, Spellbook, Tables};
 
 /// At most this many modules per spell (and at least one).
 pub const SPELL_MAX_MODULES: usize = 5;
@@ -25,7 +25,7 @@ pub const MAX_COOLDOWN: u8 = 5;
 pub const MAX_TRIGGERS: u8 = 2;
 const _: () = assert!((SPELL_MAX_MODULES - 1) / 2 <= MAX_TRIGGERS as usize);
 
-/// Derived per-spell cost. Cooldown is derived from `pts` and slot kind via [`spell_cooldown`],
+/// Active weight in pts. Cooldown is derived via [`spell_cooldown`],
 /// never stored (tech §3.4, `artificer-spec.md` §1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpellCost {
@@ -33,25 +33,44 @@ pub struct SpellCost {
     pub triggers: u8,
 }
 
-/// A spell's cooldown in turns, derived from its complexity points and whether it sits in an
-/// Ultimate slot (`artificer-spec.md` §2):
-/// - Standard (`0..=4`): 1–4 → 0, 5–6 → 1, 7–8 → 2, 9–10 → 3.
-/// - Ultimate (`5..=6`): ≤ 10 → 3, 11–15 → 4, 16–20 → 5.
-pub const fn spell_cooldown(pts: u16, ultimate: bool) -> u8 {
-    if ultimate {
-        match pts {
-            0..=10 => 3,
-            11..=15 => 4,
-            _ => 5,
-        }
-    } else {
-        match pts {
-            0..=4 => 0,
-            5..=6 => 1,
-            7..=8 => 2,
-            _ => 3,
+/// Every active Apex ingredient guarantees the top power tier. Idle runes
+/// neither slow the spell down nor increase its direct damage ceiling.
+pub fn spell_weight(tables: &Tables, rail: &[ModuleRef]) -> u16 {
+    let mut weight = 0u16;
+    let mut apex = false;
+    for (r, target) in rail.iter().zip(rune_targets(tables, rail)) {
+        if target.is_some()
+            && let Some(m) = tables.modules.get(usize::from(r.module))
+        {
+            weight += u16::from(m.pts);
+            apex |= m.ultimate_only;
         }
     }
+    if apex { weight.max(9) } else { weight }
+}
+
+pub const fn is_ultimate(weight: u16) -> bool {
+    weight >= 9
+}
+
+pub const fn spell_cooldown(weight: u16) -> u8 {
+    match weight {
+        0..=4 => 0,
+        5..=6 => 1,
+        7..=8 => 2,
+        9..=10 => 3,
+        11..=15 => 4,
+        _ => 5,
+    }
+}
+
+/// All-heavy books still get a first turn. Ties use left-to-right order.
+pub(crate) fn opener(costs: &[SpellCost; SLOTS]) -> usize {
+    costs
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, cost)| cost.pts)
+        .map_or(0, |(i, _)| i)
 }
 
 /// Why a spellbook is invalid. `slot` is the flat spell index `0..=6` (`0..=4` standard,
@@ -136,13 +155,8 @@ pub fn rune_targets(tables: &Tables, rail: &[ModuleRef]) -> [Option<u8>; SPELL_M
     targets
 }
 
-/// Checks a 5+2 spellbook against `tables` (`artificer-spec.md` §1–§2): 1–5 modules per slot,
-/// ≤ `SPELL_MAX_PTS` per standard slot, ≤ `ULTIMATE_MAX_PTS` per Ultimate slot, standard total
-/// ≤ `BOOK_MAX_PTS`, no `ultimate_only` module in standard slots, at least one delivery,
-/// material parameters from each module's allowed list, at least one 0-cooldown standard spell,
-/// and a known swift utility.
-///
-/// Returns every error found (not just the first) so the UI can mark each slot.
+/// Check each independent rail and the Swift selection. The legacy array
+/// boundary carries no rules. Weight affects timing, never validity.
 pub fn validate_spellbook(
     tables: &Tables,
     book: &Spellbook,
@@ -155,7 +169,7 @@ pub fn validate_spellbook(
 
     for (slot_idx, cost) in costs.iter_mut().enumerate() {
         let slot = slot_idx as u8; // 0..=6
-        let Some((spell, ultimate)) = book.slot(slot) else {
+        let Some((spell, _)) = book.slot(slot) else {
             continue;
         };
         let mods = &spell.0;
@@ -174,10 +188,6 @@ pub fn validate_spellbook(
                 errors.push(SpellbookError::UnknownModule { slot, pos });
                 continue;
             };
-            if !ultimate && m.ultimate_only {
-                errors.push(SpellbookError::UltimateOnlyInStandardSlot { slot, pos });
-            }
-            cost.pts = cost.pts.saturating_add(u16::from(m.pts));
             let material_ok = match mref.material {
                 None => m.materials.is_empty(),
                 Some(mat) => m.materials.contains(&mat),
@@ -193,33 +203,9 @@ pub fn validate_spellbook(
         if !has_delivery {
             errors.push(SpellbookError::MissingDelivery { slot });
         }
-        let max_pts = if ultimate {
-            ULTIMATE_MAX_PTS
-        } else {
-            SPELL_MAX_PTS
-        };
-        if cost.pts > max_pts {
-            errors.push(SpellbookError::SpellOverBudget {
-                slot,
-                pts: cost.pts,
-            });
-        }
+        cost.pts = spell_weight(tables, mods);
     }
 
-    let book_pts = costs[..STANDARD_SLOTS]
-        .iter()
-        .map(|c| c.pts)
-        .fold(0u16, u16::saturating_add);
-    if book_pts > BOOK_MAX_PTS {
-        errors.push(SpellbookError::BookOverBudget { pts: book_pts });
-    }
-    if !costs[..STANDARD_SLOTS]
-        .iter()
-        .enumerate()
-        .any(|(i, c)| !book.spells[i].0.is_empty() && spell_cooldown(c.pts, false) == 0)
-    {
-        errors.push(SpellbookError::NoZeroCdSpell);
-    }
     if tables.utilities.get(usize::from(book.swift.0)).is_none() {
         errors.push(SpellbookError::UnknownUtility);
     }
@@ -237,7 +223,7 @@ mod tests {
     use crate::tables::{
         DeliveryKind, ModuleProps, ModuleStats, TriggerKind, UtilityKind, UtilityProps,
     };
-    use crate::{MatId, ModuleRef, SpellRef, ULTIMATE_SLOTS, UtilityId};
+    use crate::{MatId, ModuleRef, STANDARD_SLOTS, SpellRef, ULTIMATE_SLOTS, UtilityId};
 
     const MODIFIER: u8 = 0; // 1 pt
     const DELIVERY: u8 = 1; // 1 pt
@@ -247,14 +233,15 @@ mod tests {
     const ULT_MOD: u8 = 5; // ultimate_only modifier, 4 pts
 
     #[test]
-    fn cooldown_follows_points_and_slot_kind() {
-        let std_cds: Vec<u8> = (1..=10).map(|p| spell_cooldown(p, false)).collect();
-        assert_eq!(std_cds, [0, 0, 0, 0, 1, 1, 2, 2, 3, 3]);
-        let ult_cds: Vec<u8> = [1, 5, 10, 11, 15, 16, 20]
-            .into_iter()
-            .map(|p| spell_cooldown(p, true))
-            .collect();
-        assert_eq!(ult_cds, [3, 3, 3, 4, 4, 5, 5]);
+    fn cooldown_follows_active_weight() {
+        assert_eq!(
+            [0, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 255].map(spell_cooldown),
+            [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+        );
+        let t = tables();
+        assert_eq!(spell_weight(&t, &spell(&[DELIVERY, ULT_MOD]).0), 1);
+        assert_eq!(spell_weight(&t, &spell(&[ULT_MOD, DELIVERY]).0), 9);
+        assert_eq!(spell_weight(&t, &spell(&[TRIGGER, DELIVERY, TRIGGER]).0), 1);
     }
 
     fn module(
@@ -351,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_grammar_budget_and_ultimate_only_violations() {
+    fn rejects_empty_or_shotless_rails() {
         let t = tables();
         let check = |s: SpellRef| {
             validate_spellbook(
@@ -380,52 +367,28 @@ mod tests {
             assert_eq!(validate_spellbook(&t, &b).unwrap()[0].triggers, 0);
         }
         assert_eq!(
-            check(spell(&[BIG, BIG, DELIVERY])),
-            vec![SpellbookError::SpellOverBudget { slot: 0, pts: 13 }]
-        );
-        assert_eq!(
-            check(spell(&[ULT_MOD, DELIVERY])),
-            vec![SpellbookError::UltimateOnlyInStandardSlot { slot: 0, pos: 0 }]
-        );
-        // Ultimate over 20 points: 4 × BIG(6) + DELIVERY(1) = 25 pts.
-        let over_ult = book(
-            [bolt(), bolt(), bolt(), bolt(), bolt()],
-            [spell(&[BIG, BIG, BIG, BIG, DELIVERY]), bolt()],
-        );
-        assert_eq!(
-            validate_spellbook(&t, &over_ult).unwrap_err(),
-            vec![SpellbookError::SpellOverBudget { slot: 5, pts: 25 }]
+            check(spell(&[DELIVERY; 6])),
+            vec![SpellbookError::ModuleCount { slot: 0, count: 6 }]
         );
     }
 
-    /// Standard spells totaling 36 exceed BOOK_MAX_PTS (35); Ultimates (up to 20 each) are not
-    /// counted, so 35 + 20 + 20 = 75 passes.
     #[test]
-    fn rejects_book_over_budget() {
-        let ten = spell(&[BIG, MODIFIER, MODIFIER, MODIFIER, DELIVERY]);
-        let nine = spell(&[BIG, MODIFIER, MODIFIER, DELIVERY]);
-        let eight = spell(&[BIG, MODIFIER, DELIVERY]);
-        let five = spell(&[MODIFIER, MODIFIER, MODIFIER, MODIFIER, DELIVERY]);
-        let twenty = spell(&[BIG, BIG, BIG, MODIFIER, DELIVERY]);
-        // 10 + 10 + 10 + 4 + 1 = 35 standard + 20 + 20 Ultimate = 75 total -> legal.
-        let four = spell(&[MODIFIER, MODIFIER, MODIFIER, DELIVERY]);
-        let at_cap = book(
-            [ten.clone(), ten.clone(), ten.clone(), four, bolt()],
-            [twenty.clone(), twenty.clone()],
+    fn any_recipe_fits_any_slot() {
+        let t = tables();
+        let heavy = spell(&[BIG, BIG, BIG, BIG, DELIVERY]);
+        let mut b = book(
+            std::array::from_fn(|_| heavy.clone()),
+            [heavy.clone(), heavy],
         );
-        let costs = validate_spellbook(&tables(), &at_cap).unwrap();
-        assert_eq!(
-            costs[..STANDARD_SLOTS].iter().map(|c| c.pts).sum::<u16>(),
-            BOOK_MAX_PTS
-        );
-        assert_eq!(costs[5].pts, ULTIMATE_MAX_PTS);
-        assert_eq!(costs[6].pts, ULTIMATE_MAX_PTS);
-        // 10 + 10 + 9 + 5 + 2 (via 8+8+10+9+1 = 36) -> over budget by 1.
-        let over = book([ten, nine, eight.clone(), eight, bolt()], [twenty, five]);
-        assert_eq!(
-            validate_spellbook(&tables(), &over).unwrap_err(),
-            vec![SpellbookError::BookOverBudget { pts: 36 }]
-        );
+        let costs = validate_spellbook(&t, &b).unwrap();
+        assert!(costs.iter().all(|c| c.pts == 25));
+        assert_eq!(opener(&costs), 0);
+        b.spells[0] = spell(&[ULT_MOD, DELIVERY]);
+        b.ultimates[1] = bolt();
+        let costs = validate_spellbook(&t, &b).unwrap();
+        assert_eq!(costs[0].pts, 9);
+        assert_eq!(costs[6].pts, 1);
+        assert_eq!(opener(&costs), 6);
     }
 
     #[test]
@@ -463,21 +426,5 @@ mod tests {
             validate_spellbook(&t, &b).unwrap_err(),
             vec![SpellbookError::UnknownUtility]
         );
-    }
-
-    #[test]
-    fn rejects_book_with_no_zero_cd_spell() {
-        let t = tables();
-        // Five 5-point standard spells: 25 pts total (within 28), each has cooldown 1 (> 0).
-        // Even with 1-pt Ultimates, Ultimates never have 0 cooldown so this must fail.
-        let five = spell(&[MODIFIER, MODIFIER, MODIFIER, MODIFIER, DELIVERY]);
-        let errs = validate_spellbook(
-            &t,
-            &book(
-                [five.clone(), five.clone(), five.clone(), five.clone(), five],
-                [bolt(), bolt()],
-            ),
-        );
-        assert_eq!(errs.unwrap_err(), vec![SpellbookError::NoZeroCdSpell]);
     }
 }
