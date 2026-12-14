@@ -3026,22 +3026,24 @@ fn spawn_hud_touch_pad(
     });
 }
 
-/// Keep the selected name legible even when the narrow dock has to abbreviate it.
+/// Keep the count and payload visible. A custom spell is named after its
+/// first delivery, which is normally already part of the cast description.
+fn spell_caption(spell: &UiNode, limit: usize) -> String {
+    let name = strip_key_prefix(&spell.label);
+    let Some(tip) = &spell.tooltip else {
+        return truncate_chars(name, limit);
+    };
+    let effect = tip.summary.strip_prefix("Cast ").unwrap_or(&tip.summary);
+    if effect.contains(name) {
+        truncate_chars(effect, limit)
+    } else {
+        truncate_chars(&format!("{name} · {effect}"), limit)
+    }
+}
+
 fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
     let t = ctx.theme;
-    let name = strip_key_prefix(&spell.label);
-    let limit = if ctx.compact() { 45 } else { 68 };
-    let caption = if let Some(tip) = &spell.tooltip {
-        // A single shot's tooltip may already start with its name.
-        let effect = tip
-            .summary
-            .strip_prefix(name)
-            .and_then(|s| s.strip_prefix(" — "))
-            .unwrap_or(&tip.summary);
-        truncate_chars(&format!("{name}  ·  {effect}"), limit)
-    } else {
-        name.to_owned()
-    };
+    let caption = spell_caption(spell, if ctx.compact() { 45 } else { 68 });
     rg.spawn((
         Node {
             padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
@@ -4089,6 +4091,7 @@ fn rune_details(n: &UiNode, compact: bool) -> String {
     let role = match rune_role(n) {
         "TRIGGER" => "Trigger",
         "DELIVERY" => "Shot",
+        "FORK" => "Fork",
         _ if compact => "Mod",
         _ => "Modifier",
     };
@@ -7394,7 +7397,8 @@ mod tests {
             ("airburst", "TRIGGER"),
             ("canister", "DELIVERY"),
             ("acid_geyser", "DELIVERY"),
-            ("twin_fork", "MODIFIER"),
+            ("twin_fork", "FORK"),
+            ("bouncy", "MODIFIER"),
         ] {
             assert_eq!(
                 rune_role(&nodes[&ui::ids::CARD_CRAFT_RUNE.named(id).unwrap()]),
@@ -7404,6 +7408,24 @@ mod tests {
         assert_eq!(compact_rune_name("material_trail", 9), "Material\nTrail");
         assert_eq!(compact_rune_name("spark_bolt", 9), "Spark\nBolt");
         assert_eq!(compact_rune_name("earth_pillar", 13), "Earth Pillar");
+    }
+
+    #[test]
+    fn dock_caption_keeps_counts_without_repeating_a_generic_name() {
+        let spell = UiNode::new(Role::Button, "[1] Spark Bolt").tip("Cast 3x Spark Bolt");
+        assert_eq!(spell_caption(&spell, 45), "3x Spark Bolt");
+        let mixed =
+            UiNode::new(Role::Button, "[2] Spark Bolt").tip("3 shots · Spark Bolt + 2x Canister");
+        assert_eq!(
+            spell_caption(&mixed, 45),
+            "3 shots · Spark Bolt + 2x Canister"
+        );
+        let starter =
+            UiNode::new(Role::Button, "[1] Ember Dart").tip("Cast Spark Bolt with a Fire trail");
+        assert_eq!(
+            spell_caption(&starter, 45),
+            "Ember Dart · Spark Bolt with a Fire trail"
+        );
     }
 
     #[test]

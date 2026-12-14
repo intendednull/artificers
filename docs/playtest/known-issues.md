@@ -7,6 +7,8 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 State as of main `5c21a63` (2026-12-12).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Companion paths** — on v27 the HUD drew only the lead even when the simulator supplied companion paths. Watch on touch with a short lob next to a long bolt. The shorter paths must not turn into a cluster of dots at the caster's feet.
+- **Idle prefix** — in a one-shot recipe with an unpaired trigger before the shot, the dock used the trigger description. The dock must describe the active shot and keep its cooldown.
 - **Shipped card coverage** — the SIM 19 desktop browser report counted 48 cards visible but unactivated. The small scripted catalog overlaps only six of the 54 real rune IDs. Watch every card and restore the starter recipe after each tap, especially at scroll boundaries. When checking old replays, retain the archived SIM 18 fixture across golden re-recordings.
 - **SIM 19** — saving a trigger-only rail once pointed to a different error than the editor displayed. Both crawlers now exercise the shared visible error resolver. Watch long spell names, idle ingredients and glyph stamps at 800×360.
 - **Frozen previews** — compare the Geoclast sand fan with early sand deposition, the Vial stream with its aim ray and the Ignis delayed fuse with the landing point. A trajectory does not predict future terrain.

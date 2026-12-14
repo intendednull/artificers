@@ -52,7 +52,7 @@ pub use input::{
 };
 pub use sim::{
     CellViolation, DirtyRect, LIVE_CELL_BUDGET, PlannedStroke, RespawnSpot, Sim, fixture,
-    plan_stroke, spell_blast_radius,
+    plan_stroke, spell_blast_radius, spell_shot_counts,
 };
 pub use spellbook::{
     BOOK_MAX_PTS, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES, SPELL_MAX_PTS, SpellCost,

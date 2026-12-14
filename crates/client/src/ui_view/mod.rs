@@ -327,9 +327,9 @@ fn sync(
             .room()
             .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
             .max(1);
-        let hud_book = model.hud_book();
+        let hud_book = model.hud_book_ref();
         let spell_tips: [[u8; 3]; sim::SLOTS] = std::array::from_fn(|i| {
-            crate::elements::spell_element(&model.catalog().tables, &hud_book, i as u8).tip
+            crate::elements::spell_element(&model.catalog().tables, hud_book, i as u8).tip
         });
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let party_view = party::PartyViewData {
@@ -394,7 +394,7 @@ fn sync(
             local_seat,
             spell_colors,
             spell_icons: std::array::from_fn(|i| {
-                theme.spell_icon(&model.catalog().tables, &hud_book, i as u8)
+                theme.spell_icon(&model.catalog().tables, hud_book, i as u8)
             }),
             viewport,
             safe_area: c.safe_area,

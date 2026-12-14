@@ -135,21 +135,25 @@ impl UiModel {
     /// Active spellbook shown by the match HUD (the owned seat's lobby book in matches, or the
     /// currently active/edited Spellcraft book in Trial Lab).
     pub fn hud_book(&self) -> sim::Spellbook {
+        self.hud_book_ref().clone()
+    }
+
+    /// The dock and its seven tooltips are rebuilt frequently. Read one book
+    /// in place without copying seven rune vectors per lookup.
+    pub fn hud_book_ref(&self) -> &sim::Spellbook {
         self.room
             .as_ref()
             .and_then(|r| {
                 self.hud_seat()
                     .and_then(|s| r.lobby.seats.get(usize::from(s.0)))
             })
-            .and_then(|s| s.spellbook.clone())
-            .unwrap_or_else(|| self.active_book())
+            .and_then(|s| s.spellbook.as_ref())
+            .unwrap_or_else(|| self.forge_preview().0)
     }
 
     /// Display name of spell `w` in the HUD seat's spellbook: its first delivery module (else its
     /// first module), prettified (`ember_dart` becomes "Ember Dart").
-    fn spell_name(&self, w: u8) -> Option<String> {
-        let book = self.hud_book();
-        let (wand, _) = book.slot(w)?;
+    fn spell_name(&self, wand: &sim::SpellRef) -> Option<String> {
         if let Some(name) = self.cat.spell_name(wand) {
             return Some(name.to_owned());
         }
@@ -164,7 +168,7 @@ impl UiModel {
     }
 
     fn swift_name(&self) -> Option<String> {
-        let book = self.hud_book();
+        let book = self.hud_book_ref();
         self.cat
             .tables
             .utilities
@@ -172,14 +176,14 @@ impl UiModel {
             .map(|u| pretty_id(&u.id))
     }
 
-    fn spell_tooltip(&self, w: u8, name: &str, cd: u8, is_ult: bool) -> crate::Tooltip {
-        let book = self.hud_book();
-        let mods = &self.cat.tables.modules;
-        let pts = book.slot(w).map_or(0, |(spell, _)| {
-            sim::spell_weight(&self.cat.tables, &spell.0)
-        });
+    fn spell_tooltip(&self, spell: &sim::SpellRef, name: &str, cd: u8) -> crate::Tooltip {
+        let tables = &self.cat.tables;
+        let pts = sim::spell_weight(tables, &spell.0);
+        let is_ult = sim::is_ultimate(pts);
+        let targets = sim::rune_targets(tables, &spell.0);
         let mut has_apex = false;
-        let mut chain_parts: Vec<String> = Vec::new();
+        let mut active = 0;
+        let mut single = None;
         let mut kws: Vec<String> = Vec::new();
         let mut push_kw = |k: &str| {
             if kws.len() < 3 && !kws.iter().any(|x| x.eq_ignore_ascii_case(k)) {
@@ -189,49 +193,31 @@ impl UiModel {
         if is_ult {
             push_kw("Legendary");
         }
-        if let Some((spell, _)) = book.slot(w) {
-            for (r, target) in spell
-                .0
-                .iter()
-                .zip(sim::rune_targets(&self.cat.tables, &spell.0))
-            {
-                if target.is_none() {
-                    continue;
+        for (r, target) in spell.0.iter().zip(targets) {
+            if target.is_none() {
+                continue;
+            }
+            let Some(m) = tables.modules.get(usize::from(r.module)) else {
+                continue;
+            };
+            has_apex |= m.ultimate_only;
+            active += 1;
+            single = Some((m, r));
+            let (_, mod_kws) = crate::keywords::module_summary(&m.id);
+            for &k in mod_kws {
+                if !matches!(k, "Delivery" | "Modifier") {
+                    push_kw(k);
                 }
-                let Some(m) = mods.get(usize::from(r.module)) else {
-                    continue;
-                };
-                if m.ultimate_only {
-                    has_apex = true;
-                }
-                let mat_name = r
-                    .material
-                    .and_then(|mat| self.cat.tables.mat(mat))
-                    .map(|p| {
-                        let t = crate::keywords::material_title(&p.name);
-                        if t.is_empty() { p.name.as_str() } else { t }
-                    });
-                let part = match mat_name {
-                    Some(mat) => format!("{} ({mat})", pretty_id(&m.id)),
-                    None => pretty_id(&m.id),
-                };
-                chain_parts.push(part);
-                let (_, mod_kws) = crate::keywords::module_summary(&m.id);
-                for &k in mod_kws {
-                    if !matches!(k, "Delivery" | "Modifier") {
-                        push_kw(k);
-                    }
-                }
-                if let Some(mat) = r.material.and_then(|mat| self.cat.tables.mat(mat)) {
-                    match mat.name.as_str() {
-                        "Water" => push_kw("Wet"),
-                        "Oil" => push_kw("Oiled"),
-                        "Acid" => push_kw("Acid"),
-                        "Fire" | "Lava" | "Brimstone" | "Ember" => push_kw("Burning"),
-                        "Ice" | "Snow" => push_kw("Frozen"),
-                        "Electricity" => push_kw("Shocked"),
-                        _ => {}
-                    }
+            }
+            if let Some(mat) = r.material.and_then(|mat| self.cat.tables.mat(mat)) {
+                match mat.name.as_str() {
+                    "Water" => push_kw("Wet"),
+                    "Oil" => push_kw("Oiled"),
+                    "Acid" => push_kw("Acid"),
+                    "Fire" | "Lava" | "Brimstone" | "Ember" => push_kw("Burning"),
+                    "Ice" | "Snow" => push_kw("Frozen"),
+                    "Electricity" => push_kw("Shocked"),
+                    _ => {}
                 }
             }
         }
@@ -239,36 +225,36 @@ impl UiModel {
             push_kw("Apex");
         }
         let base_cd = sim::spell_cooldown(pts);
-        let round1_locked = cd > 0 && self.hud.facts.round <= 1 && base_cd >= 3;
-        let breach = book
-            .slot(w)
-            .and_then(|(spell, _)| self.cat.spell_name(spell))
+        let round1_locked = cd == 1 && self.hud.facts.round <= 1 && is_ult;
+        let breach = self
+            .cat
+            .spell_name(spell)
             .and_then(crate::keywords::breach_hint);
-        let summary = if round1_locked {
-            if chain_parts.is_empty() {
-                "Locked Round 1 — heavy spell. Unlocks next round.".to_owned()
-            } else {
-                format!(
-                    "Locked Round 1 — heavy spell. Chain: {}",
-                    chain_parts.join(" -> ")
-                )
-            }
-        } else if let Some(hint) = breach {
-            format!("{hint} {}", chain_parts.join(" + "))
-        } else if chain_parts.len() == 1 {
-            let single_desc = book
-                .slot(w)
-                .and_then(|(sp, _)| sp.0.first())
-                .and_then(|r| mods.get(usize::from(r.module)))
-                .map(|m| crate::keywords::module_summary(&m.id).0);
-            match single_desc {
-                Some(d) => format!("{} — {d}", chain_parts[0]),
-                None => chain_parts[0].clone(),
-            }
-        } else if !chain_parts.is_empty() {
-            format!("Chain: {}", chain_parts.join(" -> "))
+        let summary = if let Some(hint) = breach {
+            format!(
+                "{hint} {}",
+                super::forge::cast_summary(tables, &spell.0, &targets)
+            )
+        } else if active == 1
+            && let Some((module, rune)) = single
+        {
+            // An idle leading trigger must not replace the actual shot's description.
+            let spell_name = pretty_id(&module.id);
+            let label = rune.material.and_then(|id| tables.mat(id)).map_or_else(
+                || spell_name.clone(),
+                |m| {
+                    format!(
+                        "{spell_name} ({})",
+                        crate::keywords::material_display(&m.name)
+                    )
+                },
+            );
+            format!(
+                "{label} — {}",
+                crate::keywords::module_summary(&module.id).0
+            )
         } else {
-            "Cast this spell into the arena.".to_owned()
+            super::forge::cast_summary(tables, &spell.0, &targets)
         };
         let mut chips = Vec::new();
         chips.push(if is_ult {
@@ -305,7 +291,7 @@ impl UiModel {
     }
 
     fn swift_tooltip(&self, cd: u8, used: bool) -> crate::Tooltip {
-        let book = self.hud_book();
+        let book = self.hud_book_ref();
         let util = self.cat.tables.utilities.get(usize::from(book.swift.0));
         let (title, desc, base_cd, kws): (String, &str, u8, &[&str]) = match util {
             Some(u) => {
@@ -833,21 +819,21 @@ impl UiModel {
         v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
         let act = self.can_act();
         let hover = self.active_hover();
-        let book = self.hud_book();
+        let book = self.hud_book_ref();
         for w in 0..sim::SLOTS as u8 {
             let cd = if h.no_cooldowns {
                 0
             } else {
                 f.spell_cooldowns[usize::from(w)]
             };
-            let is_ult = book.slot(w).is_some_and(|(spell, _)| {
-                sim::is_ultimate(sim::spell_weight(&self.cat.tables, &spell.0))
-            });
+            let Some((spell, _)) = book.slot(w) else {
+                continue;
+            };
             let hint = KeyAction::for_spell_slot(w)
                 .map(|a| self.keybinds.hint(a))
                 .unwrap_or_else(|| (w + 1).to_string());
             let name = self
-                .spell_name(w)
+                .spell_name(spell)
                 .unwrap_or_else(|| format!("Spell {}", w + 1));
             // Keep HUD Ultimate labels free of raw `★` (which triggers glyph fallback in
             // PixelifySans); the view renders a dedicated pixel star icon + gold trim instead.
@@ -860,7 +846,7 @@ impl UiModel {
                 } else {
                     "ready".to_owned()
                 });
-            spell_node.tooltip = Some(self.spell_tooltip(w, &name, cd, is_ult));
+            spell_node.tooltip = Some(self.spell_tooltip(spell, &name, cd));
             v.fam(ids::BTN_HUD_SPELL, usize::from(w), spell_node);
         }
         let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
@@ -1265,6 +1251,34 @@ mod tests {
             ],
             started: true,
         }
+    }
+
+    #[test]
+    fn dock_shows_the_emitted_recipe_and_ignores_a_leading_idle_trigger() {
+        let mut cat = Catalog::stub();
+        let t = Arc::make_mut(&mut cat.tables);
+        let fork = t
+            .modules
+            .iter_mut()
+            .find(|m| m.id == "triple_cast")
+            .unwrap();
+        fork.mods.push(sim::tables::StatMod::Copies(3));
+        let rune = |name: &str| sim::ModuleRef {
+            module: t.modules.iter().position(|m| m.id == name).unwrap() as u8,
+            material: None,
+        };
+        let idle = sim::SpellRef(vec![rune("on_impact"), rune("spark_bolt")]);
+        let mixed = sim::SpellRef(vec![
+            rune("triple_cast"),
+            rune("spark_bolt"),
+            rune("lobbed_bomb"),
+        ]);
+        let model = UiModel::new(Arc::new(cat), 7);
+        let first = model.spell_tooltip(&idle, "Spark Bolt", 0);
+        assert!(first.summary.contains("Fast low-gravity bolt"));
+        assert!(!first.summary.contains("On Impact"));
+        let second = model.spell_tooltip(&mixed, "Spark Bolt", 0);
+        assert_eq!(second.summary, "3 shots · 2x Spark Bolt + Lobbed Bomb");
     }
 
     #[test]

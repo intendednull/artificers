@@ -32,7 +32,7 @@ use crate::{
 
 pub use live::LIVE_CELL_BUDGET;
 pub use respawn::RespawnSpot;
-pub use spell::spell_blast_radius;
+pub use spell::{spell_blast_radius, spell_shot_counts};
 pub use stroke::{PlannedStroke, plan_stroke};
 
 use actors::{Artificer, NO_SEAT};
@@ -632,7 +632,22 @@ impl Sim {
         max_ticks: u16,
         out: &mut crate::ShotPreview,
     ) -> Result<(), crate::RejectReason> {
-        self.preview(artificer, slot, aim, power, max_ticks, out)
+        self.preview::<false>(artificer, slot, aim, power, max_ticks, out)
+    }
+
+    /// The same frozen-world lead path as preview_shot, plus every other ray
+    /// of the opening volley for rendering. Delayed payloads are not traced.
+    /// Bots keep the cheaper preview_shot path and its original result.
+    pub fn preview_volley(
+        &self,
+        artificer: ArtificerId,
+        slot: u8,
+        aim: crate::Angle,
+        power: u8,
+        max_ticks: u16,
+        out: &mut crate::ShotPreview,
+    ) -> Result<(), crate::RejectReason> {
+        self.preview::<true>(artificer, slot, aim, power, max_ticks, out)
     }
 
     /// The turn machine's state.

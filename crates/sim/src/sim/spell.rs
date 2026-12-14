@@ -353,37 +353,72 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
     (!nodes.is_empty()).then_some(nodes)
 }
 
+/// A fork stops at the next fork or the end of its trigger stage. One
+/// delivery fills any remaining rays by itself. A wider fan cycles its shots.
+fn fans(mut group: &[Node]) -> impl Iterator<Item = &[Node]> {
+    std::iter::from_fn(move || {
+        let first = group.first()?;
+        let width = 1 + group[1..]
+            .iter()
+            .take(usize::from(first.copies.saturating_sub(1)))
+            .take_while(|n| n.copies == 1)
+            .count();
+        let (fan, tail) = group.split_at(width);
+        group = tail;
+        Some(fan)
+    })
+}
+
+/// Number of shots each delivery rune contributes *per activation* of its
+/// group. A later group may never activate or may fire repeatedly. Does not
+/// count echoes or terrain reactions. Non-deliveries have zero entries.
+pub fn spell_shot_counts(t: &Tables, rail: &[ModuleRef]) -> [u8; crate::SPELL_MAX_MODULES] {
+    let mut counts = [0; crate::SPELL_MAX_MODULES];
+    let Some(nodes) = compile(t, rail, false) else {
+        return counts;
+    };
+    let mut positions = rail.iter().enumerate().filter_map(|(i, r)| {
+        let m = t.modules.get(usize::from(r.module))?;
+        matches!(m.kind, ModuleKind::Delivery(_)).then_some(i)
+    });
+    for group in nodes.split_inclusive(|n| n.trigger.is_some()) {
+        for fan in fans(group) {
+            let rays = usize::from(fan[0].copies);
+            // Round-robin order, so the first rays receive the remainder.
+            for (rank, i) in positions.by_ref().take(fan.len()).enumerate() {
+                counts[i] = (rays / fan.len() + usize::from(rank < rays % fan.len())) as u8;
+            }
+        }
+    }
+    counts
+}
+
 /// Expand only one stage. Without a fork the first shot follows the aim and later
 /// shots alternate above and below it. A fork deals its rays across the following
 /// deliveries in order, wrapping within its group. Another fork starts a new fan.
 /// Single-delivery fans keep the original copy logic (including paint and echoes).
 fn volley(nodes: &[Node], stage: u8, ultimate: bool) -> Vec<(Node, i32)> {
     let mut shots = Vec::with_capacity(nodes.len());
-    let Some(mut group) = nodes
+    let Some(group) = nodes
         .split_inclusive(|n| n.trigger.is_some())
         .nth(usize::from(stage))
     else {
         return shots;
     };
-    let mut lane = 0i32;
-    while let Some(first) = group.first() {
-        let count = usize::from(first.copies);
-        let width = 1 + group[1..]
-            .iter()
-            .take(count.saturating_sub(1))
-            .take_while(|n| n.copies == 1)
-            .count();
+    for (lane, fan) in fans(group).enumerate() {
+        let first = &fan[0];
+        let lane = lane as i32;
         // Roughly three degrees between ordinary shots, in Q16 turns.
         let center = if lane % 2 == 0 {
             -(lane / 2)
         } else {
             (lane + 1) / 2
         } * 546;
-        if width == 1 {
+        if fan.len() == 1 {
             shots.push((*first, center));
         } else {
             for ray in 0..first.copies {
-                let mut shot = group[usize::from(ray) % width];
+                let mut shot = fan[usize::from(ray) % fan.len()];
                 // Other deliveries were compiled on their own. Apply the same
                 // per-ray direct cap as a single-delivery fan to every participant.
                 let cap = if ultimate {
@@ -396,8 +431,6 @@ fn volley(nodes: &[Node], stage: u8, ultimate: bool) -> Vec<(Node, i32)> {
                 shots.push((shot, center + copy_angle_offset(first, ray)));
             }
         }
-        group = &group[width..];
-        lane += 1;
     }
     shots
 }
@@ -3138,7 +3171,7 @@ impl Sim {
     /// The aim preview (Fable's ruling; tech §2.3, §5.3): where artificer `artificer`'s `wand` would
     /// go at `aim` and `power`, in the world as it is now. Pure: runs the same launch code and
     /// the same per-tick step ([`Sim::advance`]) as the tick pipeline, but writes nothing.
-    pub(super) fn preview(
+    pub(super) fn preview<const ALL_RAYS: bool>(
         &self,
         artificer: ArtificerId,
         slot: u8,
@@ -3148,7 +3181,10 @@ impl Sim {
         out: &mut ShotPreview,
     ) -> Result<(), RejectReason> {
         out.path.clear();
-        out.extra_paths.clear();
+        // Reuse the existing per-ray buffers while aiming. Taking them here
+        // also leaves an empty result on every early rejection.
+        let mut paths = std::mem::take(&mut out.extra_paths);
+        let mut used = 0;
         out.instant = false;
         out.impact = None;
         let wi = self
@@ -3186,28 +3222,27 @@ impl Sim {
                 y,
             };
             let lead = lead_copy(node);
-            let dir = copy_dir(aim_d, node, lead);
-            if index == 0 {
-                (out.instant, out.impact) =
-                    self.trace_preview_copy(&o, node, dir, power, max_ticks, &mut out.path);
-            } else {
-                let mut path = Vec::new();
-                self.trace_preview_copy(&o, node, dir, power, max_ticks, &mut path);
-                out.extra_paths.push(path);
-            }
-            if node.copies >= 2 && node.copies.is_multiple_of(2) {
-                let mut path = Vec::new();
-                self.trace_preview_copy(
-                    &o,
-                    node,
-                    copy_dir(aim_d, node, lead - 1),
-                    power,
-                    max_ticks,
-                    &mut path,
-                );
-                out.extra_paths.push(path);
+            let companions = (0..node.copies).filter(|&k| {
+                k != lead && (ALL_RAYS || (node.copies.is_multiple_of(2) && k + 1 == lead))
+            });
+            for k in std::iter::once(lead).chain(companions) {
+                let dir = copy_dir(aim_d, node, k);
+                if index == 0 && k == lead {
+                    (out.instant, out.impact) =
+                        self.trace_preview_copy(&o, node, dir, power, max_ticks, &mut out.path);
+                } else {
+                    if used == paths.len() {
+                        paths.push(Vec::new());
+                    }
+                    let path = &mut paths[used];
+                    path.clear();
+                    self.trace_preview_copy(&o, node, dir, power, max_ticks, path);
+                    used += 1;
+                }
             }
         }
+        paths.truncate(used);
+        out.extra_paths = paths;
         Ok(())
     }
 
@@ -3494,9 +3529,22 @@ mod tests {
                     .count();
                 assert_eq!(links, nodes.iter().filter(|n| n.trigger.is_some()).count());
                 assert!(links <= usize::from(crate::MAX_TRIGGERS));
+                let counts = spell_shot_counts(&t, &rail);
+                let mut predicted = counts.iter().copied().filter(|&n| n > 0);
                 for stage in 0..=links as u8 {
                     let group = volley(&nodes, stage, false);
                     assert!(!group.is_empty());
+                    let n = nodes
+                        .split_inclusive(|s| s.trigger.is_some())
+                        .nth(usize::from(stage))
+                        .unwrap()
+                        .len();
+                    let actual: u8 = group.iter().map(|(shot, _)| shot.copies).sum();
+                    assert_eq!(
+                        predicted.by_ref().take(n).sum::<u8>(),
+                        actual,
+                        "{ids:?} stage {stage}"
+                    );
                     assert!(
                         group
                             .iter()
@@ -3505,9 +3553,25 @@ mod tests {
                             <= 11
                     );
                 }
+                assert!(predicted.next().is_none());
                 assert!(volley(&nodes, links as u8 + 1, false).is_empty());
             }
         }
+    }
+
+    #[test]
+    fn fan_counts_identify_the_exact_delivery_and_stop_at_each_link() {
+        let t = tables();
+        let counts = |ids: &[u8]| spell_shot_counts(&t, &wand(ids));
+        assert_eq!(counts(&[TRIPLE, BOLT, BOLT]), [0, 2, 1, 0, 0]);
+        assert_eq!(counts(&[BOLT, TRIPLE, BOLT]), [1, 0, 3, 0, 0]);
+        assert_eq!(counts(&[TRIPLE, BOLT, FUSE, BOLT, BOLT]), [0, 3, 0, 1, 1]);
+        assert_eq!(counts(&[BOLT, FUSE, TRIPLE, BOLT, BOLT]), [1, 0, 0, 2, 1]);
+        assert_eq!(counts(&[TRIPLE, BOLT, TRIPLE, BOLT, BOLT]), [0, 3, 0, 2, 1]);
+        assert_eq!(counts(&[TRIPLE, BOLT, MOD]), [0, 3, 0, 0, 0]);
+        assert_eq!(counts(&[TRIPLE]), [0; 5]);
+        assert_eq!(counts(&[BOLT; 6]), [0; 5]);
+        assert_eq!(counts(&[u8::MAX, BOLT]), [0; 5]);
     }
 
     #[test]

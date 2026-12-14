@@ -84,12 +84,48 @@ fn wait_label(weight: u16) -> String {
     }
 }
 
-/// Use the same target decisions as the runtime. An unpaired rune offers a next step
-/// while the rest of the spell remains playable.
-fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
+fn is_fork(m: &sim::tables::ModuleProps) -> bool {
+    m.mods
+        .iter()
+        .any(|stat| matches!(stat, sim::tables::StatMod::Copies(n) if *n > 1))
+}
+
+/// Count one activation at a time. A timer may never fire, a bounce can
+/// fire several times, and a split carrier can release several payloads.
+pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
+    let counts = sim::spell_shot_counts(t, rail);
+    let group = |start: usize| {
+        let mut total = 0;
+        let mut distinct = 0;
+        for (i, r) in rail
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take_while(|(i, _)| *i < counts.len())
+        {
+            let Some(m) = t.modules.get(usize::from(r.module)) else {
+                continue;
+            };
+            if matches!(m.kind, ModuleKind::Trigger(_)) && targets[i].is_some() {
+                break;
+            }
+            if counts[i] > 0 {
+                total += counts[i];
+                distinct += 1;
+            }
+        }
+        if distinct > 1 {
+            format!("{total} shots · ")
+        } else {
+            String::new()
+        }
+    };
     let mut parts = Vec::new();
     let mut idle = None;
-    let mut prefix = String::from("Cast ");
+    let mut prefix = group(0);
+    if prefix.is_empty() {
+        prefix.push_str("Cast ");
+    }
     for (i, r) in rail.iter().enumerate() {
         let Some(m) = t.modules.get(usize::from(r.module)) else {
             continue;
@@ -105,29 +141,40 @@ fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> 
         match m.kind {
             ModuleKind::Trigger(kind) => {
                 use sim::tables::TriggerKind;
-                prefix = match kind {
-                    TriggerKind::Timer { ticks: 30 } => ". After 0.5s, cast ".into(),
-                    TriggerKind::Timer { ticks: 90 } => ". After 1.5s, cast ".into(),
-                    TriggerKind::Apex => ". At the peak, cast ".into(),
-                    TriggerKind::OnImpact => ". On impact, cast ".into(),
-                    TriggerKind::OnBounce => ". On bounce, cast ".into(),
-                    TriggerKind::Timer { ticks } => format!(". After {ticks} ticks, cast "),
+                let each = targets[i].is_some_and(|shot| counts[usize::from(shot)] > 1);
+                let when = match kind {
+                    TriggerKind::Timer { ticks: 30 } => "After 0.5s".into(),
+                    TriggerKind::Timer { ticks: 90 } => "After 1.5s".into(),
+                    TriggerKind::Apex => "At the peak".into(),
+                    TriggerKind::OnImpact => "On impact".into(),
+                    TriggerKind::OnBounce => "On bounce".into(),
+                    TriggerKind::Timer { ticks } => format!("After {ticks} ticks"),
                 };
+                let verb = if each { "each casts" } else { "cast" };
+                prefix = format!(". {when}, {verb} {}", group(i + 1));
             }
             ModuleKind::Delivery(_) => {
                 let mut shot = prefix;
+                if counts[i] > 1 {
+                    shot.push_str(&format!("{}x ", counts[i]));
+                }
                 let mut trail = None;
                 for (j, modifier) in rail.iter().enumerate().take(i) {
                     if targets.get(j) == Some(&Some(i as u8))
                         && let Some(p) = t.modules.get(usize::from(modifier.module))
                         && p.kind == ModuleKind::Modifier
                     {
+                        // The shot quantities already describe the fan. Its name
+                        // stays on the rune itself and in the inspection card.
+                        if is_fork(p) {
+                            continue;
+                        }
                         if p.id == "material_trail" {
                             trail = modifier.material.and_then(|id| t.mat(id));
                             continue;
                         }
                         if let Some(mat) = modifier.material.and_then(|id| t.mat(id)) {
-                            shot.push_str(&mat.name);
+                            shot.push_str(crate::keywords::material_display(&mat.name));
                             shot.push(' ');
                         }
                         shot.push_str(&crate::human_id(&p.id));
@@ -135,12 +182,18 @@ fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> 
                     }
                 }
                 if let Some(mat) = r.material.and_then(|id| t.mat(id)) {
-                    shot.push_str(&mat.name);
+                    shot.push_str(crate::keywords::material_display(&mat.name));
                     shot.push(' ');
                 }
                 shot.push_str(&name);
                 if let Some(mat) = trail {
-                    shot.push_str(&format!(" with a {} trail", mat.name));
+                    let material = crate::keywords::material_display(&mat.name);
+                    let article = if material.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                        "an"
+                    } else {
+                        "a"
+                    };
+                    shot.push_str(&format!(" with {article} {material} trail"));
                 }
                 parts.push(shot);
                 prefix = " + ".into();
@@ -907,6 +960,7 @@ fn rune_tooltip(m: &sim::tables::ModuleProps, idle: bool) -> crate::Tooltip {
     let role_badge = match m.kind {
         ModuleKind::Delivery(_) => "DELIVERY",
         ModuleKind::Trigger(_) => "TRIGGER",
+        ModuleKind::Modifier if is_fork(m) => "FORK",
         ModuleKind::Modifier => "MODIFIER",
     };
     let (summary, kws) = crate::keywords::module_summary(&m.id);
@@ -938,6 +992,49 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{Catalog, UiAction, UiModel, ids};
+
+    #[test]
+    fn cast_text_counts_mixed_shots_per_trigger_and_changes_on_reorder() {
+        let mut cat = Catalog::stub();
+        let t = Arc::make_mut(&mut cat.tables);
+        let fork = t
+            .modules
+            .iter_mut()
+            .find(|m| m.id == "triple_cast")
+            .unwrap();
+        fork.mods = vec![sim::tables::StatMod::Copies(3)];
+        let describe = |names: &[&str]| {
+            let rail: Vec<_> = names
+                .iter()
+                .map(|name| sim::ModuleRef {
+                    module: t.modules.iter().position(|m| m.id == *name).unwrap() as u8,
+                    material: None,
+                })
+                .collect();
+            super::cast_summary(t, &rail, &sim::rune_targets(t, &rail))
+        };
+        let (bolt, bomb, split, hit) = ("spark_bolt", "lobbed_bomb", "triple_cast", "on_impact");
+        assert_eq!(
+            describe(&[split, bolt, bomb]),
+            "3 shots · 2x Spark Bolt + Lobbed Bomb"
+        );
+        assert_eq!(
+            describe(&[bolt, split, bomb]),
+            "4 shots · Spark Bolt + 3x Lobbed Bomb"
+        );
+        assert_eq!(
+            describe(&[split, bolt, hit, bomb]),
+            "Cast 3x Spark Bolt. On impact, each casts Lobbed Bomb"
+        );
+        assert_eq!(
+            describe(&[bolt, hit, split, bomb]),
+            "Cast Spark Bolt. On impact, cast 3x Lobbed Bomb"
+        );
+        assert_eq!(
+            describe(&[bolt, hit, split, bolt, bomb]),
+            "Cast Spark Bolt. On impact, cast 3 shots · 2x Spark Bolt + Lobbed Bomb"
+        );
+    }
 
     #[test]
     fn taps_fit_modifiers_and_connect_shots_but_drag_is_literal() {

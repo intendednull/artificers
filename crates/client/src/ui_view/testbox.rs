@@ -370,7 +370,7 @@ impl LiveTestbox {
 
         // Refresh aim-arc preview when no active projectiles are flying (keeps view crisp).
         if bodies.is_empty() && arts.first().is_some_and(|a| a.alive) {
-            let _ = sim.preview_shot(
+            let _ = sim.preview_volley(
                 ArtificerId(0),
                 self.active_slot,
                 self.last_aim,

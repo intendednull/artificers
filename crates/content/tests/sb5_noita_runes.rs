@@ -1081,6 +1081,59 @@ fn timed_payload_releases_two_different_shots_after_snapshot_restore() {
 }
 
 #[test]
+fn complete_volley_preview_matches_all_flight_paths_and_keeps_the_lead_stable() {
+    let t = tables();
+    let triple = spell(&t, &[("triple_cast", None), ("spark_bolt", None)]);
+    let ring = spell(&t, &[("starburst_ring", None), ("spark_bolt", None)]);
+    let book = one_std_ult_book(&t, triple, ring);
+    let mut preview = ShotPreview::default();
+    // Reuse the same buffer from more to fewer paths to catch stale companions.
+    for (slot, count) in [(5, 5), (0, 3), (1, 1)] {
+        let mut lab = Lab::new(&t, book.clone(), open_level(&t, (250, 144)));
+        for _ in 0..24 {
+            lab.step(TickInput {
+                buttons: sim::buttons::HOVER,
+                ..TickInput::default()
+            });
+        }
+        let hash = lab.sim.state_hash();
+        let mut lead = ShotPreview::default();
+        lab.sim
+            .preview_shot(ArtificerId(0), slot, RIGHT, 100, 12, &mut lead)
+            .unwrap();
+        lab.sim
+            .preview_volley(ArtificerId(0), slot, RIGHT, 100, 12, &mut preview)
+            .unwrap();
+        assert!(lead.extra_paths.is_empty());
+        assert_eq!(preview.path, lead.path);
+        assert_eq!(preview.impact, lead.impact);
+        assert_eq!(preview.extra_paths.len(), count - 1);
+        assert_eq!(lab.sim.state_hash(), hash);
+        lab.cast(slot, RIGHT, 100);
+        let paths: Vec<_> = std::iter::once(&preview.path)
+            .chain(&preview.extra_paths)
+            .collect();
+        for tick in 0..6 {
+            let bodies = lab.sim.bodies();
+            assert_eq!(bodies.len(), count);
+            for body in bodies {
+                assert!(
+                    paths.iter().any(|path| path.get(tick) == Some(&body.pos)),
+                    "slot {slot}, tick {tick}, body {body:?}"
+                );
+            }
+            lab.ticks(1);
+        }
+        assert!(
+            lab.sim
+                .preview_volley(ArtificerId(0), 255, RIGHT, 100, 12, &mut preview)
+                .is_err()
+        );
+        assert!(preview.path.is_empty() && preview.extra_paths.is_empty());
+    }
+}
+
+#[test]
 fn twin_fork_preview_exposes_both_prongs_matching_real_flight() {
     let t = tables();
     let book = one_std_ult_book(

@@ -116,7 +116,8 @@ pub struct ShotPreview {
     /// one entry per pixel step, not one per tick.
     pub instant: bool,
     pub impact: Option<PreviewImpact>,
-    /// Other deliveries in the opening volley and the companion ray of even-copy fans.
+    /// Other deliveries and the companion ray of even-copy fans with preview_shot,
+    /// or all remaining rays of the opening volley with preview_volley.
     /// Triggered groups depend on future impacts and do not appear here.
     #[serde(default)]
     pub extra_paths: Vec<Vec<Px>>,

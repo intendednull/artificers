@@ -13,6 +13,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | Sim invariants under bots | `harness` bot matches; C4 100-match soak (`cargo test -p harness --test c4_soak -- --ignored`) | Soak is manual, not in CI |
 | Cellular automaton / chain reactions | `tests/ca/**` fixtures; `content` C4 tests incl. the 64×64 gunpowder block | |
 | Spellcraft practice cavern | client ui_view::testbox tests | Real catalog and UI gestures, rendered pixels, 28 starter casts, invalid slot isolation, reduced flash, manual reset |
+| Cast guide and aim paths | sim fan_counts and every_short_rail, content complete_volley_preview, UI cast_text_counts and dock_shows_the_emitted_recipe, client aim_marks and exit_chevrons | Trigger groups, all 3,905 short orders over five test runes, live flight of 1/3/5-ray fans, edge and contact markers |
 | SIM 18 replay on newer builds | harness replay_compat | Historical RBRP bytes, old-version notice and summary, highlights and builds available without executing the log |
 | Shipped Spellcraft library | ui-walk --runes and --runes --mobile | Activate each real card with the pointer, check slot and material, remove it and verify the recipe, weight and wait return unchanged |
 | SIM 19 seven equal shortcuts | content starter_roles, live1_lab1, UI C/F/G, agent OBS 6, client glyph tests | Active weight, all-heavy opener, idle Apex, Clear and Undo, seven keys, art for 54 runes and legal material bindings |

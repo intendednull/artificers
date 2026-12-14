@@ -19,6 +19,12 @@ Design direction for SIM 19, following the SIM 18 phone, desktop and starter tri
 | Twin Fork · Canister · Short Fuse · Oil Flask · Spark Bolt | Two carriers each release a pair. |
 | Bouncy · Spark Bolt · On Impact · Bomb | The bolt bounces. Move Bouncy to the right of On Impact to bounce the bomb instead. |
 
+## Read the result
+
+The workshop and dock count the opening shots. Each later number is for one activation of its trigger. For example **Triple Cast · Bolt · Bomb** gives two bolts and one bomb, while **Bolt · Triple Cast · Bomb** gives one bolt and three bombs. **Triple Cast · Bolt · On Impact · Bomb** instead starts three bolts, each carrying a bomb.
+
+Large dots track the lead shot. Small cyan dashes show companions. White corners mark the first predicted contact and orange chevrons mark a predicted exit. Guides stop at the short preview horizon. The prediction holds the world still, so a blast, a moving player or newly falling sand can change the landing. It never claims the payload has already fired.
+
 ## What it costs
 
 No book budget. No per-spell budget. No mandatory cheap spell. No locked rune palette, promotion, demotion or stripping. Adding a rune changes only this spell. Show the actual wait next to the result, with the arithmetic available on inspection.

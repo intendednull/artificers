@@ -343,7 +343,7 @@ pub fn update(
                 {
                     return theme.spell_icon(
                         &c.shell.model.catalog().tables,
-                        &c.shell.model.hud_book(),
+                        c.shell.model.hud_book_ref(),
                         slot,
                     );
                 }
@@ -460,6 +460,8 @@ fn chip_color(t: &Theme, chip: &str) -> Color {
         t.amber
     } else if up.contains("DELIVERY") || up.contains("SWIFT") || up.contains("CONDUCTIVE") {
         t.cyan
+    } else if up == "FORK" {
+        Color::srgb_u8(255, 157, 103)
     } else if up.contains("TRIGGER") {
         t.amber
     } else {

@@ -16,7 +16,7 @@
 //!   [`Callout`] messages, so the HUD can own the toast instead (see the C3 handoff).
 //! - **Retreat countdown** (CD §5.2, diegetic): `Retreat 3` at the active artificer's feet
 //!   (above the head is where damage numbers rise).
-//! - **Aim arc:** `Sim::preview_shot` dots from the spell tip for the local active artificer.
+//! - **Aim guides:** opening volley paths, first contact and arena exits for the local artificer.
 //! - **Shake:** trauma model, offset = trauma² × `shake_px`, kicked away from the blast,
 //!   pixel-aligned, screen camera only; scaled by the `shake` setting (0/50/100).
 //! - **Hitstop, render side only:** sets [`SimClock::hold`]; the views, cell uploads and juice
@@ -3588,9 +3588,97 @@ fn push_lights(
     }
 }
 
-/// The diegetic aim arc (Neon C3 P1): `Sim::preview_shot` for the local active artificer's
-/// current spell, aim and charge, `arc_ms` of flight as 2×2 dots every `arc_every` ticks with
-/// a 1 px ink outline.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AimMark {
+    Lead,
+    Companion { vertical: bool },
+    Contact,
+    Exit,
+}
+
+/// Plot the opening volley in cell coordinates. The larger lead dots remain
+/// legible even in a five-way scatter. No markers are placed for a trigger's
+/// later payload or on a normal end of the short prediction window.
+fn aim_marks(preview: &ShotPreview, size: (u16, u16), every: u8, marks: &mut Vec<(Vec2, AimMark)>) {
+    let every = usize::from(every.max(1));
+    let mut path = |points: &[Px], mark: AimMark, stride: usize, limit: usize| {
+        let stride = stride.max(points.len().div_ceil(limit));
+        let first = stride.min(points.len()).saturating_sub(1);
+        for i in (first..points.len()).step_by(stride) {
+            let p = px(points[i]);
+            let shape = if matches!(mark, AimMark::Companion { .. }) {
+                let delta = (p - px(points[i.saturating_sub(1)])).abs();
+                AimMark::Companion {
+                    vertical: delta.y > delta.x,
+                }
+            } else {
+                mark
+            };
+            marks.push((p, shape));
+        }
+    };
+    path(
+        &preview.path,
+        AimMark::Lead,
+        if preview.instant { every * 4 } else { every },
+        24,
+    );
+    for other in &preview.extra_paths {
+        path(other, AimMark::Companion { vertical: false }, every, 12);
+    }
+    let Some(impact) = preview.impact else { return };
+    if impact.hit != sim::PreviewHit::OutOfBounds {
+        let at = px(impact.at);
+        for dx in [-1.0, 1.0] {
+            for dy in [-1.0, 1.0] {
+                let corner = at + Vec2::new(dx, dy) * 3.0;
+                for offset in [Vec2::ZERO, Vec2::new(dx, 0.), Vec2::new(0., dy)] {
+                    marks.push((corner - offset, AimMark::Contact));
+                }
+            }
+        }
+        return;
+    }
+    // A projectile may still be moving above the sky before the sim culls
+    // it. Anchor the two chevrons at the last visible point of the route.
+    if size.0 < 16 || size.1 < 16 {
+        return;
+    }
+    let max = Vec2::new(f32::from(size.0) - 1., f32::from(size.1) - 1.);
+    let last = preview
+        .path
+        .iter()
+        .rev()
+        .map(|p| px(*p))
+        .find(|p| p.cmpge(Vec2::ZERO).all() && p.cmple(max).all())
+        .unwrap_or_else(|| px(impact.at))
+        .clamp(Vec2::ZERO, max);
+    let mut tip = last.clamp(Vec2::splat(4.), max - Vec2::splat(4.));
+    let horizontal = last.x.min(max.x - last.x) < last.y.min(max.y - last.y);
+    let normal = if horizontal {
+        if last.x < max.x / 2. {
+            tip.x = 1.;
+            Vec2::NEG_X
+        } else {
+            tip.x = max.x - 1.;
+            Vec2::X
+        }
+    } else if last.y < max.y / 2. {
+        tip.y = 1.;
+        Vec2::NEG_Y
+    } else {
+        tip.y = max.y - 1.;
+        Vec2::Y
+    };
+    for inset in [0., 4.] {
+        for row in -3i32..=3 {
+            let delta = normal.perp() * row as f32 - normal * (inset + row.abs() as f32);
+            marks.push((tip + delta, AimMark::Exit));
+        }
+    }
+}
+
+/// Render the same launch angles and flight samples as the practice cavern.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn aim_arc(
     cfg: Res<Config>,
@@ -3607,7 +3695,7 @@ fn aim_arc(
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     let j = &mut *juice;
-    let mut dots: Vec<(Vec2, bool)> = Vec::new();
+    let mut dots = Vec::new();
     let in_match = matches!(&*source, WorldSource::Match(_));
     let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
     let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
@@ -3626,14 +3714,10 @@ fn aim_arc(
             .map_or(100, |c| (c * 100.0).round().clamp(1.0, 100.0) as u8);
         let ticks = (u32::from(j.tune.arc_ms) * 60 / 1000) as u16;
         if sim
-            .preview_shot(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
+            .preview_volley(w.id, input.wand, input.aim, power, ticks, &mut j.preview)
             .is_ok()
         {
-            let every = usize::from(j.tune.arc_every.max(1));
-            let step = if j.preview.instant { every * 4 } else { every };
-            for p in j.preview.path.iter().skip(step).step_by(step) {
-                dots.push((px(*p), false));
-            }
+            aim_marks(&j.preview, actors.size, j.tune.arc_every, &mut dots);
         }
     };
     if aiming && let Some(w) = actors.active() {
@@ -3662,22 +3746,37 @@ fn aim_arc(
     // every face draws over every outline (the sprites used z `Z_ARC` and `Z_ARC + 0.01`).
     let arc = &mut batches.arc;
     arc.clear();
+    let pale = Color::srgb_u8(139, 240, 235);
+    let orange = Color::srgb_u8(255, 147, 73);
     for outline in [true, false] {
-        for &(p, bracket) in &dots {
-            let size = if bracket { 1.0 } else { 2.0 };
-            // 2×2 dots centre on a cell corner, 1×1 brackets on a cell centre.
+        for &(p, mark) in &dots {
+            let small = mark != AimMark::Lead;
+            // A dash stays distinct from the lead square without relying on colour.
+            let size = match mark {
+                AimMark::Lead => Vec2::splat(2.0),
+                AimMark::Companion { vertical: false } => Vec2::new(3.0, 1.0),
+                AimMark::Companion { vertical: true } => Vec2::new(1.0, 3.0),
+                AimMark::Contact | AimMark::Exit => Vec2::ONE,
+            };
+            // Even sizes centre on a pixel corner, odd sizes on a pixel centre.
             let c = cell_to_world(p.round(), actors.size)
-                + if bracket {
+                + if small {
                     Vec2::new(0.5, -0.5)
                 } else {
                     Vec2::ZERO
                 };
             let (sz, col) = if outline {
-                (size + 2.0, ink)
+                (size + Vec2::splat(2.), ink)
             } else {
-                (size, face)
+                let color = match mark {
+                    AimMark::Lead => face,
+                    AimMark::Companion { .. } => pale,
+                    AimMark::Contact => Color::WHITE,
+                    AimMark::Exit => orange,
+                };
+                (size, color)
             };
-            arc.push(c, Vec2::splat(sz), 0.0, col);
+            arc.push(c, sz, 0.0, col);
         }
     }
     arc.commit(&mut meshes);
@@ -3743,6 +3842,74 @@ fn shake(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aim_marks_show_each_companion_and_bound_long_rays() {
+        let mut preview = ShotPreview {
+            path: vec![Px { x: 16, y: 50 }; 1024],
+            extra_paths: vec![vec![Px { x: 30, y: 25 }; 1024], vec![Px { x: 45, y: 80 }]],
+            ..default()
+        };
+        let mut marks = Vec::new();
+        aim_marks(&preview, (512, 288), 4, &mut marks);
+        assert!(marks.len() <= 24 + 12 + 1);
+        for p in [Vec2::new(30., 25.), Vec2::new(45., 80.)] {
+            assert!(marks.contains(&(p, AimMark::Companion { vertical: false })));
+        }
+        assert!(
+            marks
+                .iter()
+                .all(|(_, m)| matches!(m, AimMark::Lead | AimMark::Companion { .. }))
+        );
+        preview.impact = Some(sim::PreviewImpact {
+            tick: 1,
+            at: Px { x: 10, y: 12 },
+            hit: sim::PreviewHit::Terrain(sim::MatId(1)),
+        });
+        marks.clear();
+        aim_marks(&preview, (512, 288), 4, &mut marks);
+        assert_eq!(
+            marks.iter().filter(|(_, m)| *m == AimMark::Contact).count(),
+            12
+        );
+        assert!(marks.iter().all(|(_, m)| *m != AimMark::Exit));
+    }
+
+    #[test]
+    fn exit_chevrons_stay_inside_all_four_bounds_and_follow_the_last_visible_point() {
+        for (last, tip) in [
+            ((3, 40), (1, 40)),
+            ((158, 45), (158, 45)),
+            ((29, 0), (29, 1)),
+            ((104, 118), (104, 118)),
+        ] {
+            let preview = ShotPreview {
+                path: vec![
+                    Px {
+                        x: last.0,
+                        y: last.1,
+                    },
+                    Px { x: 70, y: -50 },
+                ],
+                impact: Some(sim::PreviewImpact {
+                    tick: 5,
+                    at: Px { x: 80, y: -80 },
+                    hit: sim::PreviewHit::OutOfBounds,
+                }),
+                ..default()
+            };
+            let mut marks = Vec::new();
+            aim_marks(&preview, (160, 120), 4, &mut marks);
+            marks.retain(|(_, m)| *m == AimMark::Exit);
+            assert_eq!(marks.len(), 14);
+            assert!(marks.contains(&(Vec2::new(tip.0 as f32, tip.1 as f32), AimMark::Exit)));
+            assert!(
+                marks
+                    .iter()
+                    .all(|(p, _)| (0.0..160.0).contains(&p.x) && (0.0..120.0).contains(&p.y))
+            );
+        }
+    }
 
     #[test]
     fn builtin_juice_defaults_match_render_ron() {
