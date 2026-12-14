@@ -13,6 +13,7 @@ use super::theme::Theme;
 #[derive(Resource, Default)]
 pub struct CanvasImages {
     pub(super) arena: super::lobby_art::Preview,
+    pub(super) shelf: super::lobby_art::Shelf,
     level: Option<Handle<Image>>,
     skin: Option<Handle<Image>>,
     pub(super) testbox: super::testbox::LiveTestbox,
@@ -51,7 +52,8 @@ impl CanvasImages {
         theme: &Theme,
         images: &mut Assets<Image>,
     ) -> bool {
-        let mut created = self.arena.update(model, theme, images);
+        let mut created =
+            self.arena.update(model, theme, images) | self.shelf.update(model, snap, theme, images);
         let has = |id: &str| snap.nodes.keys().any(|k| k.as_str() == id);
         if has("canvas.canvas.level") {
             let doc = model.level_doc();

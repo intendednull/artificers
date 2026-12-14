@@ -118,6 +118,7 @@ pub enum Modal {
     ConfirmForfeit,
     Party,
     Anvil,
+    CanvasReplace,
 }
 
 impl Modal {
@@ -136,6 +137,7 @@ impl Modal {
             Modal::ConfirmForfeit => ids::MODAL_CONFIRM_FORFEIT,
             Modal::Party => ids::MODAL_PARTY,
             Modal::Anvil => ids::MODAL_ANVIL,
+            Modal::CanvasReplace => ids::MODAL_CANVAS_REPLACE,
         }
     }
 
@@ -155,6 +157,7 @@ impl Modal {
             Modal::ConfirmForfeit => ids::BTN_FORFEIT_CANCEL,
             Modal::Party => ids::BTN_PARTY_CLOSE,
             Modal::Anvil => ids::BTN_ANVIL_CANCEL,
+            Modal::CanvasReplace => ids::BTN_CANVAS_REPLACE_CANCEL,
         }
     }
 }
@@ -877,6 +880,7 @@ impl UiModel {
                 return self.hud_modal_click(id);
             }
             Some(Modal::Anvil) => return self.anvil_click(id),
+            Some(Modal::CanvasReplace) => return self.canvas_replace_click(id),
             None => {}
         }
         if s.starts_with("btn.party.") || s.starts_with("toggle.party.") {
@@ -1720,6 +1724,7 @@ impl UiModel {
                     Modal::ConfirmDiscard => self.view_discard(&mut v),
                     Modal::Party => self.view_party_modal(&mut v),
                     Modal::Anvil => self.view_anvil(&mut v),
+                    Modal::CanvasReplace => self.view_canvas_replace(&mut v),
                 }
             }
         }
@@ -2127,6 +2132,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::ConfirmForfeit => "Forfeit the Match?",
         Modal::Party => "Party",
         Modal::Anvil => "Item Anvil — 16×16 Painter",
+        Modal::CanvasReplace => "All eight map slots are full",
     }
 }
 

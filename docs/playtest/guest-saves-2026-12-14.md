@@ -98,3 +98,18 @@ before claiming device coverage.
   browser reload, two documents, an actual download and file picker, oversized
   and damaged input, storage denial, original-byte recovery, an intervening
   edit with an unchanged revision and a confirmed fresh start. It never uses a live room.
+
+### World Canvas at capacity
+
+The editor has eight active map slots. Saving a new or imported map uses
+the next unused slot. If all are occupied, it offers eight named thumbnails.
+Choosing a thumbnail never writes. Only the separate Replace action can
+change that slot. Cancel or Escape keeps the current board and history.
+Export is available even when all eight slots are occupied. Undo and Redo
+across an import both clear the destination. An ordinary brush stroke
+keeps its original slot.
+
+Use `node scripts/ui-walk.mjs --map-slots` against a fresh local build.
+The check creates eight synthetic maps in a fresh browser profile and
+compares their thumbnails before and after cancellation, replacement and
+a full page reload. It refuses external origins.

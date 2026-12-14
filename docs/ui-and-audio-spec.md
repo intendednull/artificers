@@ -329,6 +329,17 @@ On touch devices `panel.mobile.editor_gate` shows the desktop notice for World C
 
 ---
 
+### Map storage
+
+An imported blueprint is always a new draft. A saved document identifies
+its slot on the Save button. With eight maps, Save on a new draft opens
+`modal.canvas.replace`. The eight `btn.canvas.replace.slot.<idx>` tiles show
+the existing map names and terrain. Choosing one enables
+`btn.canvas.replace.confirm` below the tiles. The selection and the
+confirmation are separate actions. Escape or `btn.canvas.replace.cancel`
+keeps the draft open. Cancelling changes no stored maps. Export remains
+available with all eight slots in use.
+
 ### 3.7 Screen 5 — `screen.pixel_wardrobe` (Artificer & Focus Wardrobe)
 On phones, switch among `tab.wardrobe.palette`, `tab.wardrobe.inks` and `tab.wardrobe.outfits`. The grid and portrait stay visible while you work. On both layouts Escape and `btn.wardrobe.cancel` offer to discard a changed draft. An unchanged visit never equips a look. Explicit Save keeps the same coverage checks and sharing notice as desktop.
 
