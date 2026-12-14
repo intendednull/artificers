@@ -23,6 +23,12 @@
     {"expect": {"node": "meter.craft.spell_budget", "value": "1 / 10"}},
 
     {"note": "Stack past the 10-point standard spell cap."},
+    {"note": "A tapped modifier fits before the starter bolt. Tapping the selected rune removes it."},
+    {"do": "click", "id": "card.craft.rune.bouncy"},
+    {"expect": {"node": "slot.craft.rune.0", "label_contains": "bouncy", "selected": true}},
+    {"expect": {"node": "slot.craft.rune.1", "label_contains": "spark_bolt"}},
+    {"expect": {"absent": ["err.craft.bad_order"]}},
+    {"do": "click", "id": "slot.craft.rune.0"},
     {"do": "click", "id": "card.craft.rune.triple_cast"},
     {"do": "click", "id": "card.craft.rune.heavy_payload"},
     {"do": "click", "id": "card.craft.rune.heavy_payload"},

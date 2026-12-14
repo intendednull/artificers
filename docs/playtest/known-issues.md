@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 State as of main `5c21a63` (2026-12-12).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Spellcraft, v22** — tapping Bouncy after Spark Bolt invalidated the spell. Watch the automatic insertion point, especially after a trigger. Explicit drag order remains literal.
 
 | Item | Fixed in | Re-verify by |
 | :--- | :--- | :--- |

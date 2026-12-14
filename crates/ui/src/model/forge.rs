@@ -311,6 +311,29 @@ impl UiModel {
         }
     }
 
+    /// Fit a library tap into the last cast. Dragging always uses the exact drop point.
+    /// No implicit runes, point costs or changes to existing rune order.
+    fn tap_position(&self, kind: ModuleKind) -> Option<usize> {
+        let book = self.active_book();
+        let (spell, _) = book.slot(self.forge.spell)?;
+        let rail = &spell.0;
+        let delivery = |r: &ModuleRef| {
+            self.cat
+                .tables
+                .modules
+                .get(usize::from(r.module))
+                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+        };
+        match kind {
+            ModuleKind::Modifier if delivery(rail.last()?) => Some(rail.len() - 1),
+            ModuleKind::Trigger(_) => rail
+                .windows(2)
+                .rposition(|pair| pair.iter().all(delivery))
+                .map(|i| i + 1),
+            _ => None,
+        }
+    }
+
     fn add_module(&mut self, module: u8, at: Option<usize>) {
         let Some(props) = self.cat.tables.modules.get(usize::from(module)) else {
             return;
@@ -320,6 +343,7 @@ impl UiModel {
             return;
         }
         let material = props.materials.first().copied();
+        let at = at.or_else(|| self.tap_position(props.kind));
         let Some((spell, _)) = self.edit_book().slot_mut(w) else {
             return;
         };
@@ -611,7 +635,23 @@ impl UiModel {
         let book = self.active_book();
         if let Err(errs) = sim::validate_spellbook(&self.cat.tables, &book) {
             for e in &errs {
-                let (w, id, msg) = err_for(e);
+                let (w, id, mut msg) = err_for(e);
+                if let SpellbookError::Grammar { slot, pos } = *e
+                    && let Some((spell, _)) = book.slot(slot)
+                    && let Some(r) = spell.0.get(usize::from(pos))
+                    && let Some(m) = self.cat.tables.modules.get(usize::from(r.module))
+                {
+                    let name = crate::human_id(&m.id);
+                    msg = match m.kind {
+                        ModuleKind::Delivery(_) if spell.0.len() < SPELL_MAX_MODULES => {
+                            format!("Choose a trigger to connect {name} to the previous shot.")
+                        }
+                        ModuleKind::Delivery(_) => {
+                            format!("Remove a rune to fit a trigger before {name}.")
+                        }
+                        _ => format!("Drag {name} before the shot it should change."),
+                    };
+                }
                 if (w.is_none() || w == Some(self.forge.spell)) && !v.nodes.contains_key(&id.id()) {
                     v.error(id, &msg);
                 }
@@ -923,6 +963,31 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{Catalog, UiAction, UiModel, ids};
+
+    #[test]
+    fn taps_fit_modifiers_and_connect_shots_but_drag_is_literal() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        let card = |name| ids::CARD_CRAFT_RUNE.named(name).unwrap();
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        let bad = ids::ERR_CRAFT_BAD_ORDER.id();
+        m.update(UiAction::Click(card("lobbed_bomb")));
+        assert!(m.view().nodes[&bad].label.contains("trigger"));
+        m.update(UiAction::Click(card("on_impact")));
+        m.update(UiAction::Click(card("bouncy")));
+        let view = m.view();
+        assert!(!view.nodes.contains_key(&bad));
+        for (i, name) in ["spark_bolt", "on_impact", "bouncy", "lobbed_bomb"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(view.nodes[&slot(i as u16)].label, *name);
+        }
+        assert!(view.nodes[&slot(2)].selected);
+        m.forge_drag(&card("bouncy"), &slot(4));
+        assert_eq!(m.view().nodes[&slot(4)].label, "bouncy");
+        assert!(m.view().nodes[&bad].label.contains("Drag"));
+    }
 
     #[test]
     fn seven_tabs_ultimate_filter_make_legendary_and_strip_apex() {

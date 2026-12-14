@@ -12,6 +12,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 | Determinism, native vs wasm (INV-2) | `ci.sh` seeds 1/7/42 hash trails; golden corpus `tests/replays/*.json` (3 matches: 2× duel, 1× 3-player) | Corpus re-recorded once per SIM_VERSION bump |
 | Sim invariants under bots | `harness` bot matches; C4 100-match soak (`cargo test -p harness --test c4_soak -- --ignored`) | Soak is manual, not in CI |
 | Cellular automaton / chain reactions | `tests/ca/**` fixtures; `content` C4 tests incl. the 64×64 gunpowder block | |
+| Spellcraft tap order | Suites C and G, taps_fit_modifiers_and_connect_shots_but_drag_is_literal | v22 Bouncy regression, trigger insertion, payload scope, manual drag |
 | UI model (headless) | `crates/ui` walk: suites A–F headless, UI-2 coverage, random crawler (UI-3/4/5) | |
 | Browser UI, desktop | `scripts/ui-walk.mjs` suites A–F at 1280×720 (also run at 1920×1080 for U2); real-sim Suite F | UI-2 100%, UI-8 layout, UI-10 console errors |
 | Relay rooms (browser) | `ui-walk.mjs --relay` (Suite B real relay); `--e2e` two pages: WS drop + reconnect, **page reload rejoin from localStorage** | Also run against the live Fly app after each deploy |

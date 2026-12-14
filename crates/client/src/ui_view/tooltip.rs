@@ -618,8 +618,7 @@ mod tests {
         use super::super::view::Hit;
 
         // Reset shared UI core to CompactTouch on Spellcraft, where `card.craft.rune.bouncy` is
-        // enabled, carries a tooltip, and adds a rune to the first empty slot (`slot.craft.rune.1`
-        // in the stub catalog) when clicked.
+        // enabled, carries a tooltip, and inserts before Spark Bolt on tap.
         let target_id = ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap();
         let next_slot_id = ui::ids::SLOT_CRAFT_RUNE.at(1).unwrap();
         core::with(|c| {
@@ -790,8 +789,12 @@ mod tests {
             let snap = c.shell.snapshot();
             assert_eq!(
                 snap.nodes.get(&next_slot_id).map(|n| n.label.as_str()),
-                Some("bouncy"),
+                Some("spark_bolt"),
                 "short tap (< 350 ms) must still fire UiAction::Click"
+            );
+            assert_eq!(
+                snap.nodes[&ui::ids::SLOT_CRAFT_RUNE.at(0).unwrap()].label,
+                "bouncy"
             );
             // Restore clean default core state for any other tests in the process.
             *c = core::Core::new();
