@@ -1693,7 +1693,9 @@ mod tests {
             .get(&ids::TOAST_LOBBY_HOST_LEFT.id())
             .expect("replaced-in-another-tab toast");
         assert_eq!(toast.label, "Room is open in another tab");
+    }
 
+    #[test]
     fn p2p_post_match_disables_rematch_while_local_and_relay_allow_it() {
         let cat = Arc::new(Catalog::stub());
         let facts = || {
