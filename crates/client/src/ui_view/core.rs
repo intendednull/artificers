@@ -10,21 +10,21 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
-use ui::shell::{HeadlessShell, MemStorage, RoomService};
+use ui::shell::{HeadlessShell, RoomService};
 
 use crate::party::ClientParty;
-use crate::play::{ClientRooms, ClientSim, Mode};
+use crate::play::{ClientRooms, ClientSim, ClientStorage, Mode};
 pub use crate::shell::SafeAreaInsets;
 
 /// The shell over the client's services (real local rooms + sim + party, or the D1 stubs).
-pub type Shell = HeadlessShell<ClientRooms, MemStorage, ClientSim, ClientParty>;
+pub type Shell = HeadlessShell<ClientRooms, ClientStorage, ClientSim, ClientParty>;
 
 /// A booted shell in `mode`; `relay_up` drives the scripted relay.
 pub fn new_shell(mode: Mode, relay_up: bool) -> Shell {
-    build_shell(mode, relay_up, MemStorage::default())
+    build_shell(mode, relay_up, ClientStorage::default())
 }
 
-fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
+fn build_shell(mode: Mode, relay_up: bool, storage: ClientStorage) -> Shell {
     let cat = match mode {
         Mode::Real => crate::play::real_catalog(),
         Mode::Stub => std::sync::Arc::new(ui::catalog::Catalog::stub()),
@@ -35,11 +35,14 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         .map_or(sim::BlobHash(0), |(_, d)| sim::BlobHash::of(&d.to_bytes()));
     let mut rooms = ClientRooms::new(mode, level);
     rooms.stub.relay_up = relay_up;
+    rooms.saved_skin = storage.skin.clone();
+    let mut sim = ClientSim::new(mode);
+    sim.saved_skin = storage.skin.clone();
     let mut s = HeadlessShell {
         model: ui::UiModel::new(cat, 1234),
         rooms,
         storage,
-        sim: ClientSim::new(mode),
+        sim,
         party: ClientParty::new(mode),
         effects: Vec::new(),
         clipboard: None,

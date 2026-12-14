@@ -1,5 +1,6 @@
 //! Artificers and projectiles mirrored from the sim views (tech §2.8 Sprites, UA §1.4, Neon V1 spec).
 //!
+//! - **Wardrobe:** seat-specific painted hat, robe and rotating Focus, baked per match.
 //! - **4 Occult Noir artificer archetypes** (`seat % 4`): *The Lamplighter*, *The Plague Alchemist*,
 //!   *The Cinder Friar*, and *The Wax-Seal Medium* — each `16×20` inside `18×22` with a mandatory
 //!   1 px 4-neighbour `player_colors` rim, darkened 2 px collar sash, visible boots, 3-tone
@@ -15,7 +16,7 @@
 //!   `Canister` 6×6 with flickering fuse spark, `Saw` 7×7 rotating star, `Mine` 5×5 pulsing rune)
 //!   tinted by each spell's resolved [`crate::elements::ElementColors`].
 //!
-//! All art is original procedural pixel data generated at runtime (no external binary assets).
+//! All built-in art is original procedural pixel data generated at runtime (no external binary assets).
 //! Sprites sit on whole cells: one world unit is one cell and positions are integer pixels.
 
 use std::collections::BTreeMap;
@@ -239,11 +240,18 @@ fn pose_spec(pose: Pose) -> PoseSpec {
     }
 }
 
+struct PaintedArt {
+    frames: [Handle<Image>; POSE_COUNT],
+    focus: Option<Handle<Image>>,
+}
+
 #[derive(Resource)]
 struct SpriteArt {
     /// Pre-baked `[seat_slot][pose]` artificer frames (`18×22` at 1 px rim, `20×24` at 2 px rim).
     artificers: Vec<[Handle<Image>; POSE_COUNT]>,
     staff: Handle<Image>,
+    match_generation: u64,
+    painted: Vec<Option<PaintedArt>>,
     tip: Handle<Image>,
     pip: Handle<Image>,
     eye_pair: Handle<Image>,
@@ -296,7 +304,6 @@ impl TumbleState {
 
 #[derive(Component)]
 struct ArtificerAnim {
-    seat: usize,
     clock: f32,
     cast_t: f32,
     cast_dir: Vec2,
@@ -681,6 +688,12 @@ fn artificer_pixels(arch: Archetype, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
         }
     }
 
+    finish_body(px, pose, rim)
+}
+
+/// The same hit feedback and player rim apply to procedural and player-painted art.
+fn finish_body(mut px: Vec<u8>, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
+    let (w, h) = (WIZ_W as i32, WIZ_H as i32);
     // HurtFlash converts every opaque body pixel to crisp white so `Sprite::color` can flash
     // pure white → crimson over dark robes.
     if pose == Pose::HurtFlash {
@@ -716,7 +729,10 @@ fn artificer_pixels(arch: Archetype, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
 /// At 1 px the image stays `18×22`; at 2 px it expands by 1 px per edge (`20×24`, centred on
 /// the same pixel grid) with an extra 4-neighbour rim pass so the silhouette never clips.
 fn artificer_image(arch: Archetype, pose: Pose, rim: [u8; 4], outline_width: u8) -> Image {
-    let base = artificer_pixels(arch, pose, rim);
+    outlined_image(artificer_pixels(arch, pose, rim), rim, outline_width)
+}
+
+fn outlined_image(base: Vec<u8>, rim: [u8; 4], outline_width: u8) -> Image {
     if outline_width <= 1 {
         return image(WIZ_W, WIZ_H, base);
     }
@@ -748,6 +764,104 @@ fn artificer_image(arch: Archetype, pose: Pose, rim: [u8; 4], outline_width: u8)
         }
     }
     image(nw, nh, padded)
+}
+
+/// Wardrobe coordinates: robe at (2,8), hat over it at (0,0). Move whole rows of
+/// cloth so painted motifs survive the shuffle. Keep the outer pixel free for the rim.
+fn painted_body(skin: &content::Skin, pose: Pose, rim: [u8; 4]) -> Vec<u8> {
+    let sp = pose_spec(pose);
+    let mut px = vec![0; (WIZ_W * WIZ_H * 4) as usize];
+    let mut put = |x: i32, y: i32, index| {
+        if let Some(rgb) = content::skin::resolve_pixel(index, &skin.custom) {
+            let i = (((y + 1) * WIZ_W as i32 + x + 1) * 4) as usize;
+            px[i..i + 4].copy_from_slice(&rgb_rgba(rgb));
+        }
+    };
+    for (i, &index) in skin.robe.iter().enumerate() {
+        let (x, y) = ((i % 12) as i32, (i / 12) as i32);
+        let sway = if y < 9 {
+            0
+        } else {
+            match pose {
+                Pose::WalkA | Pose::Hover0 | Pose::Cast | Pose::Hurt | Pose::HurtFlash => -1,
+                Pose::WalkB | Pose::Hover1 => 1,
+                _ => 0,
+            }
+        };
+        put(2 + x + sp.body_dx + sway, 8 + y + sp.body_dy, index);
+    }
+    // A wide brim touching the canvas edge has no room to trail.
+    let dx = if skin.hat.iter().step_by(16).any(|&p| p != 0) {
+        0
+    } else {
+        sp.hat_trail
+    };
+    let dy = if skin.hat[..16].iter().any(|&p| p != 0) {
+        sp.head_dy.max(0)
+    } else {
+        sp.head_dy
+    };
+    for (i, &index) in skin.hat.iter().enumerate() {
+        put((i % 16) as i32 + dx, (i / 16) as i32 + dy, index);
+    }
+    finish_body(px, pose, rim)
+}
+
+fn painted_focus(skin: &content::Skin) -> Option<Image> {
+    // Keep the stock shaft for an erased Focus so aim remains legible.
+    if skin.focus.iter().all(|&p| p == 0) {
+        return None;
+    }
+    let px = skin
+        .focus
+        .iter()
+        .flat_map(|&p| content::skin::resolve_pixel(p, &skin.custom).map_or([0; 4], rgb_rgba))
+        .collect();
+    Some(image(10, 4, px))
+}
+
+fn bake_painted(
+    skins: &[Option<content::Skin>],
+    hexes: &[String],
+    outline_width: u8,
+    images: &mut Assets<Image>,
+) -> Vec<Option<PaintedArt>> {
+    skins
+        .iter()
+        .enumerate()
+        .map(|(seat, skin)| {
+            let skin = skin.as_ref()?;
+            let rim = rgba(hexes.get(seat)?);
+            Some(PaintedArt {
+                frames: ALL_POSES.map(|pose| {
+                    images.add(outlined_image(
+                        painted_body(skin, pose, rim),
+                        rim,
+                        outline_width,
+                    ))
+                }),
+                focus: painted_focus(skin).map(|img| images.add(img)),
+            })
+        })
+        .collect()
+}
+
+impl SpriteArt {
+    /// A dummy has a team colour but no seat. Never use its team as a skin index.
+    fn look(
+        &self,
+        seat: Option<sim::SeatId>,
+        team: sim::TeamId,
+    ) -> (&[Handle<Image>; POSE_COUNT], &Handle<Image>) {
+        if let Some(art) = seat
+            .and_then(|s| self.painted.get(usize::from(s.0)))
+            .and_then(Option::as_ref)
+        {
+            return (&art.frames, art.focus.as_ref().unwrap_or(&self.staff));
+        }
+        let index = usize::from(seat.map_or(team.0, |s| s.0));
+        (&self.artificers[index % self.artificers.len()], &self.staff)
+    }
 }
 
 fn bake_artificers(
@@ -995,6 +1109,8 @@ fn make_art(
     commands.insert_resource(SpriteArt {
         artificers,
         staff: images.add(staff_image()),
+        match_generation: 0,
+        painted: Vec::new(),
         tip: images.add(image(2, 2, [255u8; 4].repeat(4))),
         pip: images.add(pip_image()),
         eye_pair: images.add(eye_pair_image()),
@@ -1112,7 +1228,7 @@ fn sync_artificers(
         &Children,
     )>,
     mut staffs: Query<
-        (&mut Transform, &mut Visibility),
+        (&mut Transform, &mut Visibility, &mut Sprite),
         (
             With<StaffPivot>,
             Without<ArtificerSprite>,
@@ -1180,10 +1296,22 @@ fn sync_artificers(
     let images = &mut res.images;
     let want_outline = cfg.fx.outline_width.clamp(1, 2);
     let want_cb = cfg.fx.colorblind.min(3);
-    if art.outline_width != want_outline || art.colorblind != want_cb {
+    let settings_changed = art.outline_width != want_outline || art.colorblind != want_cb;
+    if settings_changed || art.match_generation != actors.match_generation {
         let hexes =
             crate::palette::colorblind_player_hexes(&data.present.render.player_colors, want_cb);
-        art.artificers = bake_artificers(&hexes, want_outline, images);
+        if settings_changed {
+            art.artificers = bake_artificers(&hexes, want_outline, images);
+        }
+        art.match_generation = actors.match_generation;
+        art.painted = crate::play::with_net(|n| {
+            if n.generation == actors.match_generation && n.generation != 0 {
+                bake_painted(&n.skins, &hexes, want_outline, images)
+            } else {
+                Vec::new()
+            }
+        })
+        .unwrap_or_default();
         art.player_colors = hexes.iter().map(|c| crate::palette::hex_color(c)).collect();
         art.outline_width = want_outline;
         art.colorblind = want_cb;
@@ -1209,12 +1337,11 @@ fn sync_artificers(
             continue;
         }
         let seat = usize::from(w.seat.map_or(w.team.0, |s| s.0));
-        let frames = &art.artificers[seat % art.artificers.len().max(1)];
+        let (frames, focus) = art.look(w.seat, w.team);
         commands
             .spawn((
                 ArtificerSprite(w.id),
                 ArtificerAnim {
-                    seat,
                     clock: f32::from(w.id.0) * 0.37,
                     cast_t: 0.0,
                     cast_dir: Vec2::X,
@@ -1258,14 +1385,12 @@ fn sync_artificers(
                 // Staff from the gloved hand, rotated by aim (active) or held at rest (inactive).
                 p.spawn((
                     StaffPivot,
+                    Sprite::from_image(focus.clone()),
+                    bevy::sprite::Anchor::CENTER_LEFT,
                     Transform::from_xyz(0.0, -2.0, 0.05),
                     Visibility::Inherited,
                 ))
                 .with_children(|s| {
-                    s.spawn((
-                        Sprite::from_image(art.staff.clone()),
-                        Transform::from_xyz(5.0, 0.0, 0.0),
-                    ));
                     s.spawn((
                         StaffTip,
                         Sprite::from_image(art.tip.clone()),
@@ -1418,7 +1543,9 @@ fn sync_artificers(
             (if f == 0 { Pose::Idle0 } else { Pose::Idle1 }, Color::WHITE)
         };
 
-        let frames = &art.artificers[anim.seat % art.artificers.len().max(1)];
+        // Artificer IDs can survive a match change with a different seat or skin.
+        let seat = usize::from(w.seat.map_or(w.team.0, |s| s.0));
+        let (frames, focus) = art.look(w.seat, w.team);
         let frame = &frames[pose as usize];
         if sprite.image != *frame {
             sprite.image = frame.clone();
@@ -1428,7 +1555,7 @@ fn sync_artificers(
         }
 
         // Dynamic eye tint priority: Hurt > Charging > Burning > Corroding > neutral (hidden).
-        let arch = Archetype::from_seat(anim.seat);
+        let arch = Archetype::from_seat(seat);
         let burning = w.stains[StatusKind::Burning as usize] > 0;
         let corroding = w.stains[StatusKind::Corroding as usize] > 0;
         let eye_tint = if anim.hurt_t > 0.0 {
@@ -1475,7 +1602,7 @@ fn sync_artificers(
         for kid in kids.iter() {
             if let Ok((mut fspr, mut fvis)) = footlights.get_mut(kid) {
                 if is_active && acting_phase && !anim.tumble.active {
-                    let next = color(anim.seat).with_alpha(0.25);
+                    let next = color(seat).with_alpha(0.25);
                     if fspr.color != next {
                         fspr.color = next;
                     }
@@ -1514,7 +1641,15 @@ fn sync_artificers(
                 }
                 continue;
             }
-            if let Ok((mut stf, mut svis)) = staffs.get_mut(kid) {
+            if let Ok((mut stf, mut svis, mut shaft)) = staffs.get_mut(kid) {
+                if shaft.image != *focus {
+                    shaft.image = focus.clone();
+                }
+                // Aim already rotates the grip to the left. Undo the resulting vertical
+                // inversion so an asymmetric Focus mirrors along with the body.
+                if shaft.flip_y != facing_left {
+                    shaft.flip_y = facing_left;
+                }
                 *svis = Visibility::Inherited;
                 let base_offset = Vec2::new(if facing_left { -1.0 } else { 1.0 }, -2.0);
                 // Cast punch (+3 px, or +4 px on Ultimates, along cast_dir during the punch).
@@ -1704,6 +1839,103 @@ fn sync_projectiles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn painted_skin_live_sprites_mirror_and_clear_on_generation_change() {
+        use crate::config::Config;
+        use ui::shell::Storage;
+
+        let mut shell = crate::ui_view::core::new_shell(crate::play::Mode::Real, true);
+        shell.storage.save(
+            ui::model::keys::SKIN,
+            &ui::docs::SkinDoc::preset(1).to_bytes(),
+        );
+        shell.act(ui::UiAction::Click(
+            ui::QaId::parse("btn.title.sandbox").unwrap(),
+        ));
+        let mut actors = Actors::default();
+        crate::play::with_net(|n| {
+            actors.match_generation = n.generation;
+            actors.artificers = n.sim().unwrap().artificers();
+        })
+        .unwrap();
+        actors.artificers.retain(|w| w.seat == Some(sim::SeatId(0)));
+        actors.artificers[0].facing = Facing::Left;
+
+        let mut app = App::new();
+        app.insert_resource(GameData::load().unwrap())
+            .insert_resource(Config::defaults())
+            .insert_resource(actors)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<LocalInput>()
+            .init_resource::<SimClock>()
+            .add_plugins(SpritePlugin);
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut bodies = world.query_filtered::<&Sprite, With<ArtificerSprite>>();
+        let mut grips = world.query_filtered::<&Sprite, With<StaffPivot>>();
+        let body = bodies.single(world).unwrap();
+        let grip = grips.single(world).unwrap();
+        let art = world.resource::<SpriteArt>();
+        let painted = art.painted[0].as_ref().unwrap();
+        assert!(painted.frames.contains(&body.image));
+        assert_eq!(painted.focus.as_ref(), Some(&grip.image));
+        assert!(body.flip_x && grip.flip_y);
+
+        world.resource_mut::<Config>().fx.outline_width = 2;
+        app.update();
+        let world = app.world_mut();
+        let body = bodies.single(world).unwrap();
+        let images = world.resource::<Assets<Image>>();
+        assert_eq!(images.get(&body.image).unwrap().size(), UVec2::new(20, 24));
+        world.resource_mut::<Actors>().match_generation = 0;
+        app.update();
+        let world = app.world();
+        let art = world.resource::<SpriteArt>();
+        assert!(art.artificers[0].contains(&bodies.single(world).unwrap().image));
+        assert_eq!(grips.single(world).unwrap().image, art.staff);
+    }
+
+    #[test]
+    fn painted_skin_layers_animation_focus_and_accessible_rims() {
+        let mut skin = content::Skin::blank();
+        skin.robe.fill(25);
+        skin.custom[0] = [11, 22, 33];
+        skin.custom[6] = [44, 55, 66];
+        skin.hat[8 * 16 + 5] = 31;
+        skin.hat[0] = 31;
+        assert!(painted_focus(&skin).is_none());
+        skin.focus[9] = 31;
+        let focus = painted_focus(&skin).unwrap();
+        assert_eq!(focus.size(), UVec2::new(10, 4));
+        assert_eq!(&focus.data.unwrap()[36..40], &[44, 55, 66, 255]);
+
+        let rim = [17, 27, 37, 255];
+        let idle = painted_body(&skin, Pose::Idle0, rim);
+        let at = |x: usize, y: usize| {
+            let i = ((y + 1) * WIZ_W as usize + x + 1) * 4;
+            &idle[i..i + 4]
+        };
+        assert_eq!(at(5, 8), [44, 55, 66, 255]);
+        assert_eq!(at(6, 8), [11, 22, 33, 255]);
+        assert_eq!(at(1, 8), rim);
+        assert_ne!(
+            painted_body(&skin, Pose::WalkA, rim),
+            painted_body(&skin, Pose::WalkB, rim)
+        );
+        for pose in ALL_POSES {
+            let px = painted_body(&skin, pose, rim);
+            // Idle1 lowers the hat by one row.
+            let row = usize::from(pose == Pose::Idle1);
+            let edge = (row * WIZ_W as usize + 1) * 4;
+            assert_eq!(&px[edge..edge + 4], rim);
+            let wide = outlined_image(px, rim, 2);
+            let outer = (row * (WIZ_W + 2) as usize + 2) * 4;
+            assert_eq!(&wide.data.unwrap()[outer..outer + 4], rim);
+        }
+    }
 
     #[test]
     fn all_archetypes_and_poses_render_valid_rim_outlined_sprites() {
