@@ -937,9 +937,7 @@ impl Sim {
                 .artificers
                 .iter()
                 .filter(|w| {
-                    w.standing()
-                        && w.id != b.owner
-                        && caster_team.is_none_or(|t| w.team != t)
+                    w.standing() && w.id != b.owner && caster_team.is_none_or(|t| w.team != t)
                 })
                 .map(|w| {
                     let c = w.centre();
@@ -2244,14 +2242,7 @@ impl Sim {
             let placed = if avoid_owner.is_some_and(|(o, g)| !self.clear_of_owner(o, px, py, g)) {
                 false
             } else {
-                self.place_near(
-                    mat,
-                    px,
-                    py,
-                    solid,
-                    avoid_owner,
-                    cell_rng(key, b.placed, 0),
-                )
+                self.place_near(mat, px, py, solid, avoid_owner, cell_rng(key, b.placed, 0))
             };
             b.placed = b.placed.saturating_add(1);
             if !placed {
@@ -2984,10 +2975,7 @@ impl Sim {
             at: Px { x: end.0, y: end.1 },
             mat: MatId::AIR,
         });
-        let next_p = (
-            o.x + dir.0 * (len + 1) / Q14,
-            o.y + dir.1 * (len + 1) / Q14,
-        );
+        let next_p = (o.x + dir.0 * (len + 1) / Q14, o.y + dir.1 * (len + 1) / Q14);
         let child_dir = if !self.on_grid(next_p.0, next_p.1) || len == 0 {
             let (gx, gy) = (i32::from(self.state.w), i32::from(self.state.h));
             if next_p.1 >= gy {

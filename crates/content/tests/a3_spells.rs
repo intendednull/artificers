@@ -662,10 +662,7 @@ fn vial_mole_acid_burrows_blasts_and_spills_acid() {
         lab.run(1);
         acid = acid.max(lab.count("Acid"));
     }
-    assert!(
-        lab.count("Stone") < stone_before,
-        "burrowed through stone"
-    );
+    assert!(lab.count("Stone") < stone_before, "burrowed through stone");
     assert!(acid >= 100, "on_impact flask spilled acid: {acid}");
 }
 

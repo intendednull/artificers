@@ -137,6 +137,15 @@ impl Lab {
             sim,
             ev: Vec::new(),
         };
+        let mut out = Vec::new();
+        lab.sim.tick(
+            TickInput {
+                act: Some(Act::Sandbox(SandboxOp::NoCooldowns(true))),
+                ..TickInput::default()
+            },
+            &mut out,
+        );
+        lab.ev.extend(out);
         lab.ticks(6);
         lab
     }
@@ -144,7 +153,7 @@ impl Lab {
     fn ticks(&mut self, n: u32) {
         for _ in 0..n {
             let mut out = Vec::new();
-            self.sim.tick(&[TickInput::default()], &mut out);
+            self.sim.tick(TickInput::default(), &mut out);
             self.ev.extend(out);
         }
     }
@@ -152,25 +161,24 @@ impl Lab {
     fn cast(&mut self, slot: u8, aim: u16, power: u8) {
         let mut out = Vec::new();
         self.sim.tick(
-            &[TickInput {
-                act: Some(Act::Cast { slot, aim, power }),
+            TickInput {
+                aim,
+                act: Some(Act::Cast { slot, power }),
                 ..TickInput::default()
-            }],
+            },
             &mut out,
         );
         self.ev.extend(out);
     }
 
     fn cast_stroke(&mut self, slot: u8, pts: &[(u16, u16)]) {
+        let stroke = Stroke::from_slice(pts).expect("1..=16 pts");
         let mut out = Vec::new();
         self.sim.tick(
-            &[TickInput {
-                act: Some(Act::CastStroke {
-                    slot,
-                    stroke: Stroke(pts.to_vec()),
-                }),
+            TickInput {
+                act: Some(Act::CastStroke { slot, stroke }),
                 ..TickInput::default()
-            }],
+            },
             &mut out,
         );
         self.ev.extend(out);
@@ -180,10 +188,10 @@ impl Lab {
         let before = self.sim.artificers().len();
         let mut out = Vec::new();
         self.sim.tick(
-            &[TickInput {
+            TickInput {
                 act: Some(Act::Sandbox(SandboxOp::SpawnDummy { x, y })),
                 ..TickInput::default()
-            }],
+            },
             &mut out,
         );
         self.ev.extend(out);
@@ -315,7 +323,7 @@ fn rank1_ct3_homing_is_team_safe_and_bounced_saw_still_slices_caster() {
     let init = MatchInit {
         seed: 7,
         config: MatchConfig {
-            mode: MatchMode::Turn,
+            mode: MatchMode::Squad,
             hp: 500,
             wind: WindPreset::Calm,
             ..MatchConfig::duel()
@@ -345,20 +353,21 @@ fn rank1_ct3_homing_is_team_safe_and_bounced_saw_still_slices_caster() {
     let mut sim = Sim::new(t.clone(), &init).expect("squad init");
     let mut ev = Vec::new();
     while sim.turn().phase != TurnPhase::Action {
-        sim.tick(&[TickInput::default(); 3], &mut ev);
+        sim.tick(TickInput::default(), &mut ev);
     }
     let active = usize::from(sim.turn().active_seat.expect("active").0);
     assert_eq!(active, 0);
     // Aim high over ally (x=150) toward enemy (x=220).
-    let mut inputs = [TickInput::default(); 3];
-    inputs[0].act = Some(Act::Cast {
-        slot: 0,
-        aim: deg(20),
-        power: 55,
-    });
-    sim.tick(&inputs, &mut ev);
+    sim.tick(
+        TickInput {
+            aim: deg(20),
+            act: Some(Act::Cast { slot: 0, power: 55 }),
+            ..TickInput::default()
+        },
+        &mut ev,
+    );
     for _ in 0..80 {
-        sim.tick(&[TickInput::default(); 3], &mut ev);
+        sim.tick(TickInput::default(), &mut ev);
     }
     let ally_dmg: u32 = ev
         .iter()
@@ -520,7 +529,7 @@ fn rank2_toxic_gas_applies_choking_and_choke_damage() {
     let init = MatchInit {
         seed: 5,
         config: MatchConfig {
-            mode: MatchMode::Turn,
+            mode: MatchMode::Duel,
             hp: 200,
             wind: WindPreset::Calm,
             ..MatchConfig::duel()
@@ -544,7 +553,7 @@ fn rank2_toxic_gas_applies_choking_and_choke_damage() {
     let mut sim = Sim::new(t.clone(), &init).expect("init");
     let mut ev = Vec::new();
     for _ in 0..90 {
-        sim.tick(&[TickInput::default(); 2], &mut ev);
+        sim.tick(TickInput::default(), &mut ev);
     }
     let w0 = sim.artificers()[0];
     assert!(
