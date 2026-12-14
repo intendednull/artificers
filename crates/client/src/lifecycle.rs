@@ -16,6 +16,12 @@
 //!      seconds of a real match exceeds 20 ms, switches to `light=0` and remembers it in
 //!      `localStorage` (`runebreak.quality.v1`). `?fx=` and `?light=` override.
 //!   3. Backing-store DPR cap: caps device-pixel scale at 2× in `CompactTouch` (`?dpr=` overrides).
+//! - **Playtest perf inspector** (docs/perf/2026-12-14-playtest-perf.md): `lifecycle.js` keeps a
+//!   rolling ring of real frame intervals (rAF), flags hitches, and ties each to the game events
+//!   and context this module feeds it (screen, match/turn changes, casts, blasts, particle and
+//!   entity counts). F9 or `?perf=1` shows the overlay with Copy / Save report buttons;
+//!   `window.__runebreak_perf_report()` returns the same JSON. Nothing leaves the device unless
+//!   the player copies or saves it.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -23,6 +29,7 @@ use bevy::window::PrimaryWindow;
 use crate::camera::CameraRig;
 use crate::config::{Config, ShowStage};
 use crate::game::{Actors, SimClock};
+use crate::juice::FxLoad;
 use crate::world_render::Probe;
 
 /// Compact-layout P2P caveat copy (mobile-spec §4.2).
@@ -154,6 +161,17 @@ struct PerfTracker {
     tick_prev_max_ms: f32,
 }
 
+/// Last game state reported to the perf inspector; an event is sent only when it changes.
+#[derive(Resource, Default)]
+struct PerfFeed {
+    screen: String,
+    match_gen: u64,
+    phase: Option<sim::TurnPhase>,
+    cast: bool,
+    blasts: u32,
+    ultimate_blasts: u32,
+}
+
 /// Cached last state pushed to `lifecycle.js` to avoid redundant JS calls each frame.
 #[derive(Resource, Default)]
 struct LifecycleState {
@@ -175,10 +193,16 @@ impl Plugin for LifecyclePlugin {
         app.insert_resource(auto_quality)
             .init_resource::<PerfTracker>()
             .init_resource::<LifecycleState>()
+            .init_resource::<PerfFeed>()
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (handle_visibility, sync_lifecycle, update_perf_and_quality),
+                (
+                    handle_visibility,
+                    sync_lifecycle,
+                    update_perf_and_quality,
+                    feed_perf_events,
+                ),
             );
     }
 }
@@ -242,6 +266,8 @@ fn update_perf_and_quality(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut tracker: ResMut<PerfTracker>,
     mut auto_q: ResMut<AutoQuality>,
+    load: Option<Res<FxLoad>>,
+    all: Query<()>,
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     let dt_s = time.delta_secs();
@@ -317,6 +343,19 @@ fn update_perf_and_quality(
     } else {
         "full"
     };
+    if !cfg.headless && !cfg.bench {
+        let screen = crate::ui_view::core::with(|c| c.shell.model.screen().id().id().to_string());
+        let info = crate::play::lifecycle_info();
+        web::perf_context(
+            u32::try_from(all.iter().count()).unwrap_or(u32::MAX),
+            load.map_or(0, |l| l.particles),
+            &screen,
+            info.in_match,
+            info.is_relay,
+            avg_cpu_ms,
+            max_tick_ms,
+        );
+    }
     let (dpr, cw, ch) = windows.single().ok().map_or((1.0, 0, 0), |w| {
         (w.scale_factor(), w.physical_width(), w.physical_height())
     });
@@ -345,6 +384,65 @@ fn update_perf_and_quality(
             cfg.blit.name(),
             quality_src,
         );
+    }
+}
+
+/// Sends the perf inspector one event per game-state change: screen, match start, turn phase,
+/// casts and blasts. Cheap: a few comparisons per frame, a JS call only on change.
+fn feed_perf_events(
+    cfg: Res<Config>,
+    actors: Res<Actors>,
+    load: Option<Res<FxLoad>>,
+    mut feed: ResMut<PerfFeed>,
+    _main: bevy::ecs::system::NonSendMarker,
+) {
+    if cfg.headless || cfg.bench {
+        return;
+    }
+    let screen_changed = crate::ui_view::core::with(|c| {
+        let id = c.shell.model.screen().id().id();
+        (feed.screen != id.as_str()).then(|| id.to_string())
+    });
+    if let Some(screen) = screen_changed {
+        web::perf_event("screen", &screen);
+        feed.screen = screen;
+    }
+    if actors.match_generation != feed.match_gen {
+        feed.match_gen = actors.match_generation;
+        let seats = actors.artificers.len();
+        web::perf_event(
+            "match",
+            &format!("gen {} · {seats} artificers", feed.match_gen),
+        );
+    }
+    let phase = actors.turn.as_ref().map(|t| t.phase);
+    if phase != feed.phase {
+        feed.phase = phase;
+        if let Some(p) = phase {
+            web::perf_event("phase", &format!("{p:?}"));
+        }
+    }
+    let cast = actors.turn.as_ref().is_some_and(|t| t.cast_this_turn);
+    if cast && !feed.cast {
+        let spell = actors
+            .active()
+            .map_or(String::new(), |w| format!("{:?}", w.id));
+        web::perf_event("cast", &spell);
+    }
+    feed.cast = cast;
+    if let Some(l) = load {
+        let blasts = l.blasts.wrapping_sub(feed.blasts);
+        let ults = l.ultimate_blasts.wrapping_sub(feed.ultimate_blasts);
+        if blasts > 0 {
+            let detail = if ults > 0 {
+                format!("{blasts} ({ults} Ultimate) · {} particles", l.particles)
+            } else {
+                format!("{blasts} · {} particles", l.particles)
+            };
+            web::perf_event("blast", &detail);
+        }
+        feed.blasts = l.blasts;
+        feed.ultimate_blasts = l.ultimate_blasts;
     }
 }
 
@@ -397,6 +495,17 @@ mod web {
             blit_mode: &str,
             quality_tier: &str,
         );
+        fn lifecycle_perf_event(kind: &str, detail: &str);
+        #[allow(clippy::too_many_arguments)]
+        fn lifecycle_perf_context(
+            entities: u32,
+            particles: u32,
+            screen: &str,
+            in_match: bool,
+            relay: bool,
+            frame_cpu_ms: f32,
+            max_tick_ms: f32,
+        );
         fn lifecycle_quality_load() -> i32;
         fn lifecycle_quality_save(light_on: bool);
         fn lifecycle_native_dpr() -> f32;
@@ -435,6 +544,30 @@ mod web {
 
     pub fn take_became_visible() -> bool {
         BECAME_VISIBLE.with(|f| f.replace(false))
+    }
+
+    pub fn perf_event(kind: &str, detail: &str) {
+        lifecycle_perf_event(kind, detail);
+    }
+
+    pub fn perf_context(
+        entities: u32,
+        particles: u32,
+        screen: &str,
+        in_match: bool,
+        relay: bool,
+        frame_cpu_ms: f32,
+        max_tick_ms: f32,
+    ) {
+        lifecycle_perf_context(
+            entities,
+            particles,
+            screen,
+            in_match,
+            relay,
+            frame_cpu_ms,
+            max_tick_ms,
+        );
     }
 
     pub fn set_state(wake_lock: bool, overlay_mode: u8) {
@@ -555,6 +688,17 @@ mod web {
         false
     }
     pub fn set_state(_wake_lock: bool, _overlay_mode: u8) {}
+    pub fn perf_event(_kind: &str, _detail: &str) {}
+    pub fn perf_context(
+        _entities: u32,
+        _particles: u32,
+        _screen: &str,
+        _in_match: bool,
+        _relay: bool,
+        _frame_cpu_ms: f32,
+        _max_tick_ms: f32,
+    ) {
+    }
     pub fn quality_load() -> Option<bool> {
         None
     }

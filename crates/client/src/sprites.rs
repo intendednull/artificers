@@ -1290,7 +1290,9 @@ fn sync_artificers(
         } else {
             Quat::IDENTITY
         };
-        sprite.flip_x = facing_left;
+        if sprite.flip_x != facing_left {
+            sprite.flip_x = facing_left;
+        }
 
         let charge = aim_view.charge;
         let spell_slot = aim_view.spell_slot;
@@ -1337,8 +1339,13 @@ fn sync_artificers(
         };
 
         let frames = &art.artificers[anim.seat % art.artificers.len().max(1)];
-        sprite.image = frames[pose as usize].clone();
-        sprite.color = body_tint;
+        let frame = &frames[pose as usize];
+        if sprite.image != *frame {
+            sprite.image = frame.clone();
+        }
+        if sprite.color != body_tint {
+            sprite.color = body_tint;
+        }
 
         // Dynamic eye tint priority: Hurt > Charging > Burning > Corroding > neutral (hidden).
         let arch = Archetype::from_seat(anim.seat);
@@ -1388,7 +1395,10 @@ fn sync_artificers(
         for kid in kids.iter() {
             if let Ok((mut fspr, mut fvis)) = footlights.get_mut(kid) {
                 if is_active && acting_phase && !anim.tumble.active {
-                    fspr.color = color(anim.seat).with_alpha(0.25);
+                    let next = color(anim.seat).with_alpha(0.25);
+                    if fspr.color != next {
+                        fspr.color = next;
+                    }
                     *fvis = Visibility::Inherited;
                 } else {
                     *fvis = Visibility::Hidden;
@@ -1412,7 +1422,9 @@ fn sync_artificers(
             if let Ok((mut etf, mut espr, mut evis)) = eyes.get_mut(kid) {
                 match eye_tint {
                     Some(c) => {
-                        espr.color = c;
+                        if espr.color != c {
+                            espr.color = c;
+                        }
                         etf.translation =
                             Vec3::new(if facing_left { -eye_x } else { eye_x }, eye_y, 0.15);
                         *evis = Visibility::Inherited;
@@ -1566,7 +1578,10 @@ fn sync_projectiles(
                     ProjectileShape::Mine => ((ps.age * 4.0) as u32 % 2) as u8,
                     _ => 0,
                 };
-                spr.image = handle_for(shape, el, frame);
+                let next = handle_for(shape, el, frame);
+                if spr.image != next {
+                    spr.image = next;
+                }
                 let p = cell_to_world(Vec2::new(b.pos.x as f32, b.pos.y as f32), actors.size);
                 // Align odd-dimensioned sprites onto integer cell boundaries (cell-res target).
                 let (ox, oy) = match shape {

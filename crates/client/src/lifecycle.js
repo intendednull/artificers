@@ -8,7 +8,8 @@
 //   - Re-requests screen wake lock when active.
 //   - Notifies Rust so relay `net::Session` retries at once with backoff reset.
 // - Screen wake lock (`navigator.wakeLock.request('screen')`): feature-detected, silent failure.
-// - `?perf=1` readout (`data-qa="overlay.shell.perf"`) + `window.__runebreak_perf` +
+// - `?perf=1` / F9 playtest perf inspector (`data-qa="overlay.shell.perf"`, Copy / Save report)
+//   + `window.__runebreak_perf`, `window.__runebreak_perf_report()` and
 //   `window.__runebreak_lifecycle` read-only telemetry.
 
 const CTX_RELOAD_KEY = 'runebreak.ctx_reload_at.v1';
@@ -25,6 +26,9 @@ let contextLostCount = 0;
 let installed = false;
 let overlayEl = null;
 let perfEl = null;
+let perfTextEl = null;
+let perfNoteEl = null;
+const PI_NOTE = 'F9 hides · report stays on this device until you copy or save it';
 let gpuDebugEl = null;
 let gpuDebugPre = null;
 let gpuDebugCollapsed = false;
@@ -238,7 +242,34 @@ function ensurePerfEl() {
     'white-space:pre',
     'user-select:none',
   ].join(';');
-  el.textContent = 'PERF  warming up…';
+  perfTextEl = document.createElement('div');
+  perfTextEl.setAttribute('data-qa', 'overlay.shell.perf.text');
+  perfTextEl.textContent = 'PERF  warming up…';
+  el.appendChild(perfTextEl);
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:6px;margin-top:6px;pointer-events:auto';
+  for (const [label, qa, fn] of [
+    ['Copy report', 'btn.shell.perf.copy', piCopy],
+    ['Save report', 'btn.shell.perf.save', piSave],
+  ]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.setAttribute('data-qa', qa);
+    b.style.cssText =
+      'font:600 11px ui-monospace,monospace;color:#EAE3D2;background:#2A2530;border:1px solid #C89B54;padding:3px 8px;cursor:pointer';
+    stopButtonEvents(b);
+    b.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      fn();
+    });
+    row.appendChild(b);
+  }
+  el.appendChild(row);
+  perfNoteEl = document.createElement('div');
+  perfNoteEl.style.cssText = 'margin-top:4px;font-weight:400;font-size:10px;color:#A89F90;white-space:normal;max-width:300px';
+  perfNoteEl.textContent = PI_NOTE;
+  el.appendChild(perfNoteEl);
   document.body.appendChild(el);
   perfEl = el;
   return el;
@@ -532,7 +563,8 @@ export function lifecycle_init(perfEnabled, gpuDebugEnabled, onVisible, onContex
   onVisibleFn = onVisible;
   onContextLostFn = onContextLost;
   onCopyFn = onCopy;
-  if (perfEnabled) ensurePerfEl();
+  piStart();
+  if (perfEnabled) piSetOverlay(true);
   if (gpuDebugEnabled) {
     ensureConsoleCapture();
     ensureGpuDebugEl();
@@ -624,15 +656,10 @@ export function lifecycle_update_perf(
     canvas_h: canvasH | 0,
   };
   window.__runebreak_perf = perf;
-  if (!showOverlay) return;
-  const el = ensurePerfEl();
-  const memMb = (wasmMemBytes / (1024 * 1024)).toFixed(1);
-  const memBytesStr = Math.round(wasmMemBytes).toLocaleString('en-US');
-  el.textContent =
-    `FPS  ${fps.toFixed(1).padStart(5)}  (${frameDtMs.toFixed(1)} ms)\n` +
-    `CPU  ${frameCpuMs.toFixed(2).padStart(5)} ms  TICK ${maxTickMs.toFixed(2)} ms\n` +
-    `MEM  ${memMb.padStart(5)} MB (${memBytesStr} B)\n` +
-    `QUAL light=${lightOn ? 1 : 0} ${qualitySrc}  DPR ${dpr.toFixed(2)} (${canvasW}x${canvasH})`;
+  pi.lastPerf = perf;
+  if (wasmMemBytes > pi.memPeak) pi.memPeak = wasmMemBytes;
+  // `showOverlay` (`?perf=1`) opens the inspector at boot; F9 toggles it any time after.
+  if (pi.overlay) piRenderOverlay();
 }
 
 export function lifecycle_update_gpu_debug(
@@ -842,4 +869,283 @@ export function lifecycle_canvas_w() {
 export function lifecycle_canvas_h() {
   const c = document.getElementById('runebreak');
   return c ? (c.height | 0) : 0;
+}
+
+// ------------------------------------------------------------------- playtest perf inspector
+// Always-on, cheap: one rAF callback writing a typed-array ring, plus the context/events Rust
+// sends on change (lifecycle.rs `feed_perf_events`, 4 Hz `perf_context`). The overlay (F9 or
+// `?perf=1`) and the report are built only on demand. Nothing is sent anywhere: the player copies
+// or saves the report. See docs/perf/2026-12-14-playtest-perf.md.
+
+const PI_FRAMES = 1800; // ~30 s of frame intervals at 60 Hz
+const PI_SPIKE_MS = 50; // a frame this long is a visible hitch (3 frames at 60 Hz)...
+const PI_SPIKE_REL = 2.5; // ...and this many times the device's usual frame, so a slow device's
+// every frame doesn't count (its slowness shows in the percentiles instead).
+const PI_PAUSE_MS = 2000; // longer gaps are a hidden/backgrounded tab, not a hitch
+const PI_EVENTS = 300;
+const PI_CTX = 240; // 60 s of 4 Hz context
+const PI_SPIKES = 60;
+const PI_REPORT_SCHEMA = 'runebreak.perf.v1';
+// URL flags that change rendering cost; only these are copied into a report.
+const PI_FLAGS = ['perf', 'fx', 'light', 'juice', 'dpr', 'blit', 'show', 'shake', 'hitstop'];
+
+const pi = {
+  dt: new Float32Array(PI_FRAMES),
+  at: new Float64Array(PI_FRAMES),
+  head: 0,
+  len: 0,
+  total: 0,
+  lastT: 0,
+  started: false,
+  t0: 0,
+  events: [],
+  ctx: [],
+  lastCtx: null,
+  spikes: [],
+  spikeCount: 0,
+  worst: 0,
+  ema: 0,
+  memPeak: 0,
+  overlay: false,
+  lastPerf: null,
+};
+
+function piNow() {
+  return Math.round(performance.now() - pi.t0);
+}
+
+function piFrame(t) {
+  if (pi.lastT) {
+    const dt = t - pi.lastT;
+    if (dt > 0 && dt < PI_PAUSE_MS && document.visibilityState === 'visible') {
+      pi.dt[pi.head] = dt;
+      pi.at[pi.head] = t - pi.t0;
+      pi.head = (pi.head + 1) % PI_FRAMES;
+      pi.len = Math.min(pi.len + 1, PI_FRAMES);
+      pi.total += 1;
+      if (dt > pi.worst) pi.worst = dt;
+      if (dt >= PI_SPIKE_MS && dt >= PI_SPIKE_REL * pi.ema) piSpike(t - pi.t0, dt);
+      // Running average frame time (~1 s memory at 60 Hz), the "usual frame" for hitch detection.
+      pi.ema = pi.ema ? pi.ema * 0.95 + dt * 0.05 : dt;
+    }
+  }
+  pi.lastT = t;
+  requestAnimationFrame(piFrame);
+}
+
+function piSpike(at, ms) {
+  pi.spikeCount += 1;
+  // Events in the 1.5 s before the hitch are its likely cause.
+  const recent = [];
+  for (let i = pi.events.length - 1; i >= 0 && recent.length < 8; i--) {
+    const e = pi.events[i];
+    if (at - e.t > 1500) break;
+    recent.unshift(e);
+  }
+  pi.spikes.push({ t: Math.round(at), ms: Math.round(ms), recent, ctx: pi.lastCtx });
+  if (pi.spikes.length > PI_SPIKES) pi.spikes.shift();
+}
+
+function piStart() {
+  if (pi.started) return;
+  pi.started = true;
+  pi.t0 = performance.now();
+  requestAnimationFrame(piFrame);
+  window.addEventListener('keydown', (ev) => {
+    if (ev.code === 'F9' && !ev.repeat) {
+      ev.preventDefault();
+      piSetOverlay(!pi.overlay);
+    }
+  });
+  window.__runebreak_perf_report = () => piReport();
+}
+
+// Percentiles over the last `n` frames (sorted copy; only when the overlay or a report asks).
+function piStats(n) {
+  const k = Math.min(n, pi.len);
+  if (!k) return null;
+  const a = new Float32Array(k);
+  for (let i = 0; i < k; i++) a[i] = pi.dt[(pi.head - 1 - i + PI_FRAMES) % PI_FRAMES];
+  a.sort();
+  const q = (p) => a[Math.min(k - 1, Math.floor(p * k))];
+  let sum = 0;
+  let over33 = 0;
+  let over50 = 0;
+  for (let i = 0; i < k; i++) {
+    sum += a[i];
+    if (a[i] > 33.4) over33++;
+    if (a[i] >= PI_SPIKE_MS) over50++;
+  }
+  const r1 = (v) => Math.round(v * 10) / 10;
+  return {
+    frames: k,
+    fps: r1(1000 / (sum / k)),
+    p50_ms: r1(q(0.5)),
+    p95_ms: r1(q(0.95)),
+    p99_ms: r1(q(0.99)),
+    max_ms: r1(a[k - 1]),
+    over_33ms: over33,
+    over_50ms: over50,
+  };
+}
+
+export function lifecycle_perf_event(kind, detail) {
+  piStart();
+  pi.events.push({ t: piNow(), kind, detail });
+  if (pi.events.length > PI_EVENTS) pi.events.shift();
+}
+
+export function lifecycle_perf_context(entities, particles, screen, inMatch, relay, cpuMs, tickMs) {
+  piStart();
+  const mem = pi.lastPerf ? pi.lastPerf.wasm_mem_bytes : 0;
+  if (mem > pi.memPeak) pi.memPeak = mem;
+  const c = {
+    t: piNow(),
+    screen,
+    match: !!inMatch,
+    net: relay ? 'relay' : inMatch ? 'local/p2p' : '-',
+    entities: entities | 0,
+    particles: particles | 0,
+    cpu_ms: Math.round(cpuMs * 10) / 10,
+    tick_ms: Math.round(tickMs * 10) / 10,
+    mem_mib: Math.round((mem / 1048576) * 10) / 10,
+  };
+  pi.lastCtx = c;
+  pi.ctx.push(c);
+  if (pi.ctx.length > PI_CTX) pi.ctx.shift();
+  if (pi.overlay) piRenderOverlay();
+}
+
+function piSetOverlay(on) {
+  pi.overlay = on;
+  const el = ensurePerfEl();
+  el.style.display = on ? 'block' : 'none';
+  if (on) piRenderOverlay();
+}
+
+function piRenderOverlay() {
+  const el = ensurePerfEl();
+  const s = piStats(600);
+  const p = pi.lastPerf;
+  const c = pi.lastCtx;
+  const lines = [];
+  if (s) {
+    lines.push(`FPS  ${String(s.fps).padStart(5)}   worst ${Math.round(pi.worst)} ms`);
+    lines.push(`FRAME p50 ${s.p50_ms}  p95 ${s.p95_ms}  p99 ${s.p99_ms}  max ${s.max_ms} ms`);
+    lines.push(`SLOW  ${s.over_50ms} frames >${PI_SPIKE_MS} ms in 10 s · ${pi.spikeCount} hitches total`);
+  } else {
+    lines.push('FPS  warming up…');
+  }
+  if (p) {
+    lines.push(`CPU  ${p.frame_cpu_ms.toFixed(2)} ms  TICK ${p.max_tick_ms.toFixed(2)} ms`);
+    lines.push(`MEM  ${(p.wasm_mem_bytes / 1048576).toFixed(1)} MiB (peak ${(pi.memPeak / 1048576).toFixed(1)})`);
+    lines.push(`QUAL light=${p.light ? 1 : 0} ${p.quality_source}  DPR ${p.dpr} (${p.canvas_w}x${p.canvas_h})`);
+  }
+  if (c) lines.push(`LOAD ${c.entities} ent · ${c.particles} fx · ${c.net}`);
+  const last = pi.spikes[pi.spikes.length - 1];
+  if (last) {
+    const cause = last.recent.length ? last.recent[last.recent.length - 1] : null;
+    lines.push(`LAST ${last.ms} ms @${(last.t / 1000).toFixed(1)}s${cause ? ` after ${cause.kind} ${cause.detail}` : ''}`);
+  }
+  perfTextEl.textContent = lines.join('\n');
+}
+
+function piBuildId() {
+  try {
+    const w = performance.getEntriesByType('resource').find((e) => /\.wasm(\?|$)/.test(e.name));
+    if (w) return new URL(w.name).pathname.split('/').pop();
+  } catch {}
+  return 'unknown';
+}
+
+function piReport() {
+  const nav = navigator;
+  const gl = probeWebGL2();
+  const params = new URLSearchParams(location.search);
+  const flags = {};
+  for (const k of PI_FLAGS) if (params.has(k)) flags[k] = params.get(k);
+  let audio = null;
+  try {
+    const a = window.__brimstroke_audio && JSON.parse(window.__brimstroke_audio.snapshot());
+    if (a) {
+      audio = {
+        ctx: a.ctx,
+        js_max_us: a.cost ? Math.round(a.cost.js_max) : null,
+        rust_max_us: a.cost ? Math.round(a.cost.rust_max) : null,
+        music_decoded: a.musicDecoded ?? null,
+        music_cache_mib: a.musicCacheBytes != null ? Math.round(a.musicCacheBytes / 1048576) : null,
+      };
+    }
+  } catch {}
+  return {
+    schema: PI_REPORT_SCHEMA,
+    created: new Date().toISOString(),
+    build: piBuildId(),
+    uptime_s: Math.round(piNow() / 1000),
+    // What is in here: browser/OS (user agent), core count, rough device memory, screen size, GPU
+    // name, quality settings, frame timings and game events. No names, room codes, seat tokens,
+    // IP addresses or anything typed into the game.
+    device: {
+      ua: nav.userAgent,
+      platform: nav.userAgentData ? nav.userAgentData.platform : nav.platform,
+      mobile: nav.userAgentData ? nav.userAgentData.mobile : /Mobi|Android/i.test(nav.userAgent),
+      cores: nav.hardwareConcurrency || null,
+      memory_gb: nav.deviceMemory || null,
+      screen: `${screen.width}x${screen.height}`,
+      dpr: window.devicePixelRatio,
+      touch: matchMedia('(pointer: coarse)').matches,
+      gpu: gl.available ? (gl.unmasked_renderer || gl.renderer) : 'no webgl2',
+      gpu_vendor: gl.available ? (gl.unmasked_vendor || gl.vendor) : null,
+    },
+    settings: { flags, quality: pi.lastPerf },
+    frames: {
+      last_10s: piStats(600),
+      last_30s: piStats(PI_FRAMES),
+      worst_ms: Math.round(pi.worst),
+      total: pi.total,
+      hitches: pi.spikeCount,
+    },
+    mem_peak_mib: Math.round((pi.memPeak / 1048576) * 10) / 10,
+    audio,
+    spikes: pi.spikes.slice(),
+    events: pi.events.slice(-120),
+    context: pi.ctx.slice(-120),
+    context_lost: contextLostCount,
+  };
+}
+
+function piCopy() {
+  const text = JSON.stringify(piReport(), null, 1);
+  try {
+    if (onCopyFn) {
+      onCopyFn(text);
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+    }
+    piFlash('Copied: paste it to the dev chat');
+  } catch {
+    piFlash('Copy failed: use Save');
+  }
+}
+
+function piSave() {
+  const text = JSON.stringify(piReport(), null, 1);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = `runebreak-perf-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  }, 0);
+  piFlash('Saved');
+}
+
+function piFlash(msg) {
+  if (!perfNoteEl) return;
+  perfNoteEl.textContent = msg;
+  setTimeout(() => {
+    if (perfNoteEl && perfNoteEl.textContent === msg) perfNoteEl.textContent = PI_NOTE;
+  }, 2500);
 }
