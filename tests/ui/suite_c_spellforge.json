@@ -226,6 +226,20 @@
     {"do": "click", "id": "btn.discard.confirm"},
     {"expect": {"screen": "screen.title", "modals": []}},
     {"wait": {"settled": true}},
-    {"expect": {"no_leaks": true}}
+    {"expect": {"no_leaks": true}},
+    {"do": "click", "id": "btn.title.spellcraft"},
+    {"do": "click", "id": "tab.craft.custom.1"},
+    {"do": "click", "id": "btn.craft.combos"},
+    {"do": "click", "id": "btn.combo.b"},
+    {"do": "click", "id": "btn.combo.use"},
+    {"do": "type", "id": "input.craft.book_name", "text": "Nightbird"},
+    {"do": "click", "id": "btn.craft.duel"},
+    {"wait": {"until": {"screen": "screen.lobby_room"}}},
+    {"expect": {"node": "select.lobby.spellbook.0", "value": "Custom 2: Nightbird", "stored": "book.1"}},
+    {"expect": {"node": "btn.lobby.team.1", "label_contains": "Easy"}},
+    {"expect": {"node": "btn.lobby.start_match", "enabled": false}},
+    {"do": "click", "id": "btn.lobby.leave"},
+    {"wait": {"settled": true}},
+    {"expect": {"screen": "screen.title", "no_leaks": true}}
   ]
 }

@@ -539,6 +539,15 @@ impl UiModel {
                     self.open_share(code);
                 }
                 "btn.craft.import" => self.open_import(DocKind::Spellbook),
+                "btn.craft.duel" if self.return_to == Screen::Title && self.room.is_none() => {
+                    let mut effects = self.forge_save_back();
+                    // A failed save selects its incomplete slot and stays in
+                    // Spellcraft. Never open a room over the recovery dialog.
+                    if self.screen == Screen::Title && self.modals.is_empty() {
+                        effects.extend(self.local_duel(super::Pending::CraftDuel));
+                    }
+                    return effects;
+                }
                 "btn.craft.save_back" => return self.forge_save_back(),
                 _ => {}
             }
@@ -641,8 +650,8 @@ impl UiModel {
             }
         }
         self.books = work;
-        let chosen = self.active_book();
         self.forge_discard();
+        let chosen = self.active_book();
         if self.return_to == Screen::LobbyRoom
             && let Some(seat) = self.room.as_ref().and_then(|r| r.seat)
         {
@@ -979,6 +988,11 @@ impl UiModel {
             UiNode::new(Role::Button, "Export").on(errs.is_empty()),
         );
         v.put(ids::BTN_CRAFT_IMPORT, UiNode::new(Role::Button, "Import"));
+        if self.return_to == Screen::Title && self.room.is_none() {
+            v.put(ids::BTN_CRAFT_DUEL,
+                UiNode::new(Role::Button,"Save + Duel").on(errs.is_empty())
+                    .tip(if errs.is_empty() {"Save and equip this book for a local duel against a bot. Choose a map before starting."}else{"Finish each spell before starting a duel."}));
+        }
         v.put(
             ids::BTN_CRAFT_SAVE_BACK,
             UiNode::new(
@@ -1051,7 +1065,8 @@ fn rune_tooltip(m: &sim::tables::ModuleProps, idle: bool) -> crate::Tooltip {
 mod tests {
     use std::sync::Arc;
 
-    use crate::{Catalog, UiAction, UiModel, ids};
+    use crate::model::{Modal, Screen};
+    use crate::{Catalog, UiAction, UiEffect, UiModel, ids};
 
     #[test]
     fn cast_text_counts_mixed_shots_per_trigger_and_changes_on_reorder() {
@@ -1230,6 +1245,24 @@ mod tests {
         let view = m.view();
         assert_eq!(view.nodes[&weight].value.as_deref(), Some("8"));
         assert!(!has_ultimate_chip(&view.nodes[&tab]));
+    }
+
+    #[test]
+    fn save_and_duel_never_launches_over_an_invalid_draft_or_over_trial() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
+        m.update(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        let duel = ids::BTN_CRAFT_DUEL.id();
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        assert!(!m.view().nodes[&duel].enabled);
+        assert!(m.update(UiAction::Click(duel.clone())).is_empty());
+        m.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
+        let out = m.update(UiAction::Click(duel.clone()));
+        assert!(!out.iter().any(|e| matches!(e, UiEffect::CreateRoom { .. })));
+        assert!(m.room().is_none());
+        assert_eq!(m.modals(), &[Modal::ConfirmDiscard]);
+        m.update(UiAction::Click(ids::BTN_DISCARD_CONFIRM.id()));
+        m.open_forge(Screen::Match { sandbox: true });
+        assert!(!m.view().nodes.contains_key(&duel));
     }
 
     #[test]
