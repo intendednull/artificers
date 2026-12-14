@@ -163,6 +163,7 @@ impl Modal {
 pub enum Pending {
     Create,
     QuickDuel,
+    CraftDuel,
     Join,
     P2pInvite,
     P2pAnswer,
@@ -687,7 +688,7 @@ impl UiModel {
     fn pending_timed_out(&mut self, p: Pending) -> Vec<UiEffect> {
         self.pending = None;
         match p {
-            Pending::Create | Pending::QuickDuel => self.create_failed(),
+            Pending::Create | Pending::QuickDuel | Pending::CraftDuel => self.create_failed(),
             Pending::Join => self.join_failed(proto::ErrorCode::RoomNotFound),
             Pending::P2pInvite | Pending::P2pAnswer | Pending::P2pAccept => {
                 self.p2p_event(crate::P2pEvent::Failed(crate::P2pError::IceFailed))
@@ -893,6 +894,15 @@ impl UiModel {
         }
     }
 
+    fn local_duel(&mut self, pending: Pending) -> Vec<UiEffect> {
+        self.set_pending(pending);
+        vec![UiEffect::CreateRoom {
+            name: self.profile_name.clone(),
+            mode: sim::MatchMode::Duel,
+            transport: crate::RoomTransport::Local,
+        }]
+    }
+
     fn title_click(&mut self, s: &str) -> Vec<UiEffect> {
         match s {
             "btn.title.quick_duel" => {
@@ -904,12 +914,7 @@ impl UiModel {
                         transport: crate::RoomTransport::Relay,
                     }]
                 } else {
-                    self.set_pending(Pending::QuickDuel);
-                    vec![UiEffect::CreateRoom {
-                        name: self.profile_name.clone(),
-                        mode: sim::MatchMode::Duel,
-                        transport: crate::RoomTransport::Local,
-                    }]
+                    self.local_duel(Pending::QuickDuel)
                 }
             }
             "btn.title.create_room" => {

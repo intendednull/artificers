@@ -2201,12 +2201,17 @@ fn spawn_forge_top_compact(
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
             "btn.party.open" => Some("Party".to_owned()),
+            "btn.craft.duel" => Some("Save + Duel".to_owned()),
             "btn.craft.save_back" => Some("Save".to_owned()),
             _ => None,
         };
         if let Some(lbl) = short {
             let s = id.as_str();
-            let is_save = s == "btn.craft.save_back";
+            let is_save = s == "btn.craft.duel"
+                || (s == "btn.craft.save_back"
+                    && !items
+                        .iter()
+                        .any(|(_, id, _)| id.as_str() == "btn.craft.duel"));
             let (fill, border) = frame_colors(t, id, n);
             let mut e = rg.spawn((
                 Node {
@@ -5811,6 +5816,7 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
     let primary = matches!(
         s,
         "btn.title.quick_duel"
+            | "btn.craft.duel"
             | "btn.craft.combos"
             | "btn.combo.use"
             | "btn.lobby.start_match"

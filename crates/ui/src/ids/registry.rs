@@ -119,6 +119,7 @@ pub const BTN_CRAFT_EXPORT: FixedId = FixedId("btn.craft.export");
 pub const BTN_CRAFT_IMPORT: FixedId = FixedId("btn.craft.import");
 pub const ERR_IMPORT_INVALID_SPELLBOOK: FixedId = FixedId("err.import.invalid_spellbook");
 pub const ERR_IMPORT_OLD_SPELLBOOK: FixedId = FixedId("err.import.old_spellbook");
+pub const BTN_CRAFT_DUEL: FixedId = FixedId("btn.craft.duel");
 pub const BTN_CRAFT_SAVE_BACK: FixedId = FixedId("btn.craft.save_back");
 pub const TOOL_CANVAS_PENCIL: FixedId = FixedId("tool.canvas.pencil");
 pub const TOOL_CANVAS_LINE: FixedId = FixedId("tool.canvas.line");
@@ -658,6 +659,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_CRAFT_IMPORT,
     ERR_IMPORT_INVALID_SPELLBOOK,
     ERR_IMPORT_OLD_SPELLBOOK,
+    BTN_CRAFT_DUEL,
     BTN_CRAFT_SAVE_BACK,
     TOOL_CANVAS_PENCIL,
     TOOL_CANVAS_LINE,
