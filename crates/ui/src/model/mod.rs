@@ -33,7 +33,7 @@ use crate::{Role, UiAction, UiEffect, UiNode, UiSnapshot};
 pub use anvil::{
     AnvilState, AnvilTool, ItemArt, ItemArtCodeError, decode_item_art_code, encode_item_art_code,
 };
-pub use canvas::{CanvasState, CanvasTool};
+pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
 pub use forge::ForgeState;
 pub use hud::HudState;
 pub use lobby::RoomState;
@@ -351,6 +351,9 @@ impl UiModel {
     }
     pub fn level_doc(&self) -> &docs::LevelDoc {
         &self.canvas.doc
+    }
+    pub fn level_physics_running(&self) -> bool {
+        self.canvas.physics
     }
     pub fn skin_doc(&self) -> &SkinDoc {
         &self.wardrobe.doc
@@ -742,6 +745,10 @@ impl UiModel {
         out.extend(self.party_on_room_left(old_room));
         if self.canvas.physics {
             self.canvas.physics = false;
+            if let Some(doc) = self.canvas.pre_test.take() {
+                self.canvas.doc = doc;
+            }
+            self.canvas.readout = None;
             out.push(UiEffect::LevelPhysics { running: false });
         }
         self.modals.clear();
@@ -939,6 +946,19 @@ impl UiModel {
         {
             self.canvas_bracket(key == "BracketRight");
             return Vec::new();
+        }
+        if self.modals.is_empty() && self.screen == Screen::PixelWardrobe {
+            match key {
+                "Ctrl+KeyZ" => {
+                    self.wardrobe_undo();
+                    return Vec::new();
+                }
+                "Ctrl+KeyY" | "Ctrl+Shift+KeyZ" => {
+                    self.wardrobe_redo();
+                    return Vec::new();
+                }
+                _ => {}
+            }
         }
         match self.key_target(key) {
             Some(id) if self.actionable(&id) => self.click(&id),
@@ -1286,6 +1306,7 @@ impl UiModel {
             }
             "btn.import.confirm" => {
                 let text = self.import.1.clone();
+                let was_physics = self.import.0 == DocKind::Level && self.canvas.physics;
                 let res: Result<(), (FixedId, &'static str)> = match self.import.0 {
                     DocKind::Spellbook => self.forge_import(&text).map_err(|e| match e {
                         docs::BookCodeError::OldFormat => (
@@ -1324,6 +1345,9 @@ impl UiModel {
                         self.clear_import_errs();
                         if reopen_anvil {
                             self.open(Modal::Anvil);
+                        }
+                        if was_physics {
+                            return vec![UiEffect::LevelPhysics { running: false }];
                         }
                     }
                     Err((err, msg)) => {

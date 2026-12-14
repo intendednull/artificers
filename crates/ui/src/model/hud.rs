@@ -629,7 +629,10 @@ impl UiModel {
                     target: Some((x, y)),
                 }]
             }
-            CanvasOp::Paint { x, y } => self.world_paint(&[(x, y)]),
+            CanvasOp::Paint { x, y }
+            | CanvasOp::StrokeStart { x, y }
+            | CanvasOp::StrokeMove { x, y } => self.world_paint(&[(x, y)]),
+            CanvasOp::StrokeEnd { .. } => Vec::new(),
             CanvasOp::DragPath(p) => {
                 let p: Vec<_> = p.into_iter().take(1024).collect();
                 self.world_paint(&p)

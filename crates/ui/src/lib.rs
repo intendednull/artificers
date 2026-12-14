@@ -419,9 +419,32 @@ pub enum PartyUiEvent {
 /// Coordinate-addressed canvas operations (tech §10.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CanvasOp {
-    Paint { x: i32, y: i32 },
-    ClickAt { x: i32, y: i32 },
+    Paint {
+        x: i32,
+        y: i32,
+    },
+    ClickAt {
+        x: i32,
+        y: i32,
+    },
     DragPath(Vec<(i32, i32)>),
+    /// Pointer pressed down on an editor canvas: starts a live continuous stroke (capturing a
+    /// single pre-stroke Undo snapshot) and paints/previews immediately at `(x, y)`.
+    StrokeStart {
+        x: i32,
+        y: i32,
+    },
+    /// Pointer moved while held down during a live stroke: paints/updates continuously through
+    /// `(x, y)` without pushing another Undo snapshot.
+    StrokeMove {
+        x: i32,
+        y: i32,
+    },
+    /// Pointer released at the end of a live stroke: finalizes/commits the stroke cleanly.
+    StrokeEnd {
+        x: i32,
+        y: i32,
+    },
 }
 
 /// Network transport state for the badges (tech §4.6: relay first, P2P as fallback).
