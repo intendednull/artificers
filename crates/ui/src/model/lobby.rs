@@ -34,24 +34,24 @@ fn first_moves(name: &str) -> Option<[OpeningMove; 3]> {
     };
     Some(match name {
         "Ignis" => [
-            attack(0, "Light an oil trail"),
+            attack(2, "Try 45° · 100%"),
             build(1, "Raise stone cover"),
             breach("Cut through rock"),
         ],
         "Volta" => [
-            attack(2, "Ricochet off walls"),
+            attack(2, "Try 25° · 55%"),
             build(0, "Bridge a gap"),
             breach("Split a shelf"),
         ],
         "Vial" => [
-            attack(1, "Spray acid"),
+            attack(2, "Try 45° · 100%"),
             build(0, "Bounce off cover"),
             breach("Aim a little high"),
         ],
         "Geoclast" => [
-            attack(2, "Lob a sand fan"),
+            attack(2, "Try 45° · 100%"),
             build(0, "Draw a wall"),
-            breach("Shatter stone"),
+            breach("Try 40° · 100%"),
         ],
         _ => return None,
     })
@@ -1498,7 +1498,7 @@ mod tests {
         book.name = "Ignis".into();
         lobby.seats[0].spellbook = Some(book.clone());
         sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));
-        assert_eq!(sh.model.lobby_openers().unwrap()[0].slot, 2);
+        assert_eq!(sh.model.lobby_openers().unwrap()[0].tip, "Try 25° · 55%");
         book.spells.swap(0, 1);
         lobby.seats[0].spellbook = Some(book);
         sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));

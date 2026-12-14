@@ -9,6 +9,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Starter openings | `content` example `opening_study` and [the results](starter-review-2026-12-14.md), juice elevation tests | 16,800 sampled casts, ten authored arenas, both directions and idle controls. All 200 held-out trials for each candidate count opponent and self damage separately. |
 | Lobby book and arena | Suites B and G, lobby model tests, client lobby art | Edit the equipped book, cancel an alternate selection, preserve Ready rules. Check all four first-turn trios against authored names and readiness. Ten distinct maps, one texture allocation, custom aspect ratios and unknown hashes. |
 | Single-spell links | UI links module, real client catalog test, C + G, `scripts/ui-walk.mjs --spell-links` on both layouts | All rune and material choices, malformed and oversized links, full-page and same-page arrivals, clipboard scope, existing drafts and busy sessions, destination selection, discard, save, reload. |
 | Compare your own spell | Suites C and G, UI combo tests and client custom pair test | All 119 alternatives for five distinct runes, repeated materials, idle markers, wrapping at either end, a real three-shot versus four-shot first volley, identical state after re-aim and return, Undo and Back. |

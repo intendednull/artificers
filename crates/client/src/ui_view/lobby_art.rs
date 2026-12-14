@@ -200,7 +200,10 @@ mod tests {
         let mut fonts = Assets::<Font>::default();
         let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
         let before = images.len();
-        for (label, doc) in &cat.arenas {
+        // Optional review sheet. Capture the same RGBA pixels users see,
+        // with the current theme. Never overwrite earlier measurements.
+        let folder = std::env::var_os("LOBBY_MAP_PIXELS_DIR").map(std::path::PathBuf::from);
+        for (index, (label, doc)) in cat.arenas.iter().enumerate() {
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_MAP.id(),
                 option: label.clone(),
@@ -209,6 +212,14 @@ mod tests {
             assert!(!preview.update(&sh.model, &theme, &mut images));
             assert_eq!(preview.spawns, doc.spawns.len(), "{label}");
             assert_eq!(images.len(), before + 1);
+            if let Some(folder) = &folder {
+                use std::io::Write;
+                let img = images.get(preview.image.as_ref().unwrap()).unwrap();
+                let mut raw =
+                    std::fs::File::create_new(folder.join(format!("arena-{index}.rgba"))).unwrap();
+                raw.write_all(img.data.as_ref().unwrap()).unwrap();
+                eprintln!("arena {index} = {label} · {} spawn points", preview.spawns);
+            }
         }
         let mut lobby = sh.model.room().unwrap().lobby.clone();
         lobby.level = Some(sim::BlobHash(8));
@@ -225,9 +236,12 @@ mod tests {
         let mut sh = HeadlessShell::with_catalog(cat.clone());
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         for (name, expected) in [
-            ("Ignis", ["Ember Dart", "Slag Bastion", "Magma Lance"]),
+            (
+                "Ignis",
+                ["Brimstone Boulder", "Slag Bastion", "Magma Lance"],
+            ),
             ("Volta", ["Gale Saw", "Cryo Bridge", "Thunder Cleaver"]),
-            ("Vial", ["Acid Geyser", "Spore Dome", "Mole Acid"]),
+            ("Vial", ["Shroom Trampoline", "Spore Dome", "Mole Acid"]),
             (
                 "Geoclast",
                 ["Avalanche Drop", "Runic Painter", "Mole Shatter"],

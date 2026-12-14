@@ -2,6 +2,69 @@
 
 All four books have a useful first action, a repeatable build, a turn-one breach and at least two ways to attack. **Teach S4 as the common breach slot.** The clearest opportunities are showing how to aim Vial's Mole Acid and making Geoclast's first attack easier to find. Keep the large payloads and chain reactions.
 
+## First-turn range study
+
+The lobby now puts the attack on **3**, the construction move on **1 or
+2**, and the breach on **4**. These are tips for the current starters.
+An edited set of opening spells shows the player's own shortcuts instead.
+The displayed angle is elevation relative to the horizon, so aiming high
+from either side gives the same positive number.
+
+I sampled **16,800 casts** in SIM 19 using rustc 1.97.1. Each test uses an
+unmoved pair of Artificers in Duel, the same book on both sides and
+one cast. I checked the first 180 ticks after launch against an idle copy
+of the same arena. There are three sets of results.
+
+- 960 calm, full-power casts. Seeds 42 and 43 put the first turn on
+  opposite sides of each of ten maps. I tried the four ready shortcuts
+  at 0°, 15° and 35°. From the starting positions, Ember Dart hit
+  scenery and set off reactions but didn't damage the opponent in those
+  60 shots. At 35°, Brimstone Boulder damaged the opponent in 14 of 20.
+- 13,440 casts with the default Duel wind, the same seeds, 14 angles and
+  three power levels. I used these to pick candidate opening shots.
+- 2,400 more with the default wind on **new seeds 100 through 119**.
+  Each of 12 preselected shots was tried 20 times on each map.
+  The table reports this last set only. A hit means a positive damage
+  event for the opponent by tick 180, including delayed collateral damage.
+  The material column is the median number of cells holding a different
+  material from the idle copy at the same tick.
+
+| Build and shortcut | Elevation and power | Opponent hit / 200 | Caster hit / 200 | Material changes |
+| --- | --- | ---: | ---: | ---: |
+| Ignis 3 · Brimstone Boulder | 45° · 100% | 159 | 19 | 1,735.5 |
+| Volta 3 · Gale Saw | 25° · 55% | 180 | 0 | 0 |
+| Vial 3 · Shroom Trampoline | 45° · 100% | 139 | 0 | 1,270 |
+| Geoclast 3 · Avalanche Drop | 45° · 100% | 100 | 0 | 3,809.5 |
+| Geoclast 4 · Mole Shatter | 40° · 100% | 190 | 10 | 2,402 |
+
+All five suggestions dealt damage 20 times in 20 openings on The Drowned
+Apothecary. The maps matter. Geoclast's sand fan blocks routes especially
+well even on a miss. Give Mole Shatter equal billing for distance. Volta's
+saw leaves many materials alone and wants much less charge. For Ignis, a
+fuse is worth waiting for. Vial can hit at range with a bounce and use the
+acid spray up close.
+
+These samples measure stationary opening shots under controlled conditions.
+They do not measure player success or win rates. Movement, gravity changes,
+alternate spawn points and a changing arena all change the answer. Players
+retain full aim control. The tips do not change starter recipes, input,
+projectile behaviour or lockstep.
+
+### Reproduce
+
+Run these inside the project flake. Each command emits CSV on standard output.
+
+```sh
+cargo run --locked -p content --example opening_study
+cargo run --locked -p content --example opening_study -- --sweep
+cargo run --locked -p content --example opening_study -- --confirm
+```
+
+To collect the ten actual lobby images, set `LOBBY_MAP_PIXELS_DIR` to an empty
+directory and run `cargo test -p client a_map_switch_repaints -- --nocapture`.
+Each file is a 480 × 270 RGBA8 image in catalog order. The test prints the
+corresponding names. Existing files are never overwritten.
+
 ## First turn
 
 S1–S4 start ready in Duel. S5–S7 all earn Ultimate status by weight and warm up for one turn. In Live those three now open at 900 ticks, including S5, which used to open at 360. The weights below count active runes. The waits are Duel turns after use. Each row gives one simple shot at a stationary target 80 px away, full power, level aim. Tick 1 includes launch.
