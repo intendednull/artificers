@@ -192,36 +192,31 @@ seat, Suite B real) and the Concierge deploy gate. Served build at :8090 is curr
   `fdx sync NAME <worktree>`, `fdx run NAME -- nix develop -c ./gate.sh`, `fdx down NAME`. A full gate (CI + 4
   walks) took about 45 min on 8 vCPU from a cold store.
 
-## Resume point (2026-12-13 ~12:00 local)
-- **Live on runebreak.fly.dev:** main `12f9cc8`, **SIM 16 / PROTO 6 / OBS 5**: Terrain-Flux (TF-1, TF-2-sim, TF-Sim-v15,
-  TF-2-ui), Live-1 + Lab-1, Live-2 + Lab-2, Map-0, batch 2 (Maps-Terrain-1, License-Audit-1, Items-2, Fix-RematchCD,
-  Fix-CombatStats, Fix-CustomMap), Party-1, P0B, UX-0, P0A audio, everything earlier. Wasm 5,047,714 B brotli (budget
-  5,250,000; PM may ratchet to 6,000,000 for named-feature growth, record it in `scripts/check-wasm-size.sh`).
-  **No release tag** until the first real release (Lives + Nat-4).
-- **Verify before reporting:** a deploy is "live" only after reading its exit status AND confirming the live page serves
-  the smoked wasm hash (`curl -s https://runebreak.fly.dev/ | grep -oE "client-[0-9a-f]+_bg.wasm"`).
-- **Gates:** local is OK again (Concierge, after the Neon burn window): `scripts/ci.sh` + `ui-walk.mjs` + `--mobile`,
-  niced, one walk at a time, per-worktree `CARGO_TARGET_DIR` (`pm-<worktree>`). Wasm size is only checked by
-  `stage-deploy` (CI builds debug), so big UI batches can pass the gate and still fail the deploy smoke.
-  Fly gate (`fly-gate.sh`, `FLY_ROOT`, `WALKS_ONLY`) works on Sprites only intermittently since Sprites 2 (~14:40 UTC):
-  the 41 MB repo bundle (39 MB `web/music`) exceeds the ~10-20 MB push limit. Slim pushes (ship music separately) are
-  the fix if Fly gates are needed again.
-- **Merge queue (Neon resumes 00:46 UTC; all rebase onto 12f9cc8+):** Fix-MobilePaint (hotfix: P0-1 mobile paint
-  cancel + 3 P1s; must only cancel when the release lands on UI), Party-1-Hardening follow-up (IPv4 caps 16/96, M1
-  revive gate, L1 /56 counting, fx_b/fx_c), Party-2 (Fable re-review of the B1/B2/M1/M2 pass; Sit Out = prompt-only
-  until Join Now or leave/rejoin), QA-Harness-1 (adapt suites H/I to SIM 16 + Fix-CustomMap labels; Spellcraft desktop
-  card grid may clip, UX-2), Size-1 (parley boot panic blocking `ui_picking` removal, ~289 KB; opt-level z vs s; twiggy),
-  then batch 3 (Hub-1, UX-1/2/3, Prof-1, Share-1, Replay-2, Maps-Terrain-2, fixes, Bot-Terrain-1-SIM16, ...).
+## Resume point (2026-12-14 ~00:20 local)
+- **Live on runebreak.fly.dev:** main `0f90eed`, **SIM 17 / PROTO 6 / OBS 5** (client-e828cbad2459da39, 5,112,541 B brotli,
+  budget 5,250,000, ~137 KB headroom). Deployed today: `b2281ab` (Party-1-Hardening, Maps-Terrain-2+3, Bot-Terrain-1,
+  Fix-TooltipLP, Fix-MobilePaint) then `0f90eed` (Party-2, TF-Sim-Polish SIM 17 incl. rope/background pass-through,
+  tf17 bot fix). Rollback = redeploy the previous release image (`flyctl releases --image`, token by path).
+- **Operator: "deploy at will"** (via Concierge, 2026-12-14): deploy each gated batch as it is ready; covers the lead's
+  units, the perf engineer (`760c145c`), Wardrobe preview (`452d3d05`) and Fix-CanvasPhysics. After each deploy send
+  the Concierge one line: commit, contents, smoke result. Post-deploy check:
+  `RELAY_ORIGIN=https://runebreak.fly.dev node scripts/ui-walk.mjs --e2e [--mobile]` (browser devShell).
+- **Lead:** `86bb9575` (Neon). Close-out mode: no new features except operator-requested ones; up to 5 Neon workers,
+  their gates on Fly Sprites with `CARGO_PROFILE_{DEV,TEST}_DEBUG=0` (a debug client-test link OOMs a 16 GB Sprite
+  since Party-2).
+- **Gates:** local niced `~/.cache/spellpaint-pm/gate.sh <tree> <log>` (+ `--e2e`, `--party`, unit-specific tests) on
+  the merged tree; or Fly `fly-gate-slim{,2,3}.sh <worktree> <branch> <label>` (slim push: orphan commit without
+  web/music + music in groups of 5, tree-hash check, PARTY=1/E2E=1 options, Sprite torn down at the end). Machines
+  refuse `/work` now; the Machine variant needs another root before use. Never edit a running gate script (copy it).
+- **Queue:** int-b3j (Fix-ReconnectCatchup + fix-perf-cache + favicon license line, `1b044cd` in ../spellpaint-int2)
+  gating (first run hit a transient rustc ICE in wgsl-parse); then Fix-CanvasPhysics `7261819` (clean on b3j; additive
+  Sim::preview_grid/paint_cell); then wardrobe-preview (conflicts with canvas-physics in ui/model/wardrobe.rs, its agent
+  rebases); then Fix-P2P-Polish (lead), perf branches (fix-wasm-memory before perf-inspect; perf-bot-sim-borrow
+  re-checked on SIM 17), the rest of batch 3 as the lead hands them over.
 - **Rules learned:** one CARGO_TARGET_DIR per worktree; delete a unit's target dir when it lands; pushes only via
-  `~/.cache/spellpaint-pm/push.sh` (exit-status gated); never `pkill -f` a pattern in my own command (use TaskStop); state
-  results (hashes, LIVE, green) only after reading them; resolve conflicts per hunk (never `checkout --ours/--theirs` on
-  a file with other side's changes); when two units add tests at the same spot, keep both whole.
-- **Other open items:** relay hardening (unauthenticated `/internal/*`, Fly-Client-IP behaviour, Party-1-Hardening
-  L2/L3, room half of R2), restore M3, Live-2 lows, web caching (`immutable` for hashed assets, favicon 404), 29 legacy
-  `brimstroke.fly.dev` references, flaky `relay_e2e` reconnect under load, SFX rework held for research `ad65cd10`,
-  lives-spec header renumbering (it planned SIM 14).
-- **2026-12-14 ~00:50 UTC:** lead `caa75341` was pruned; new lead `86bb9575` (Neon) is rebuilding context and was
-  sent this queue. Operator direction this week: close out ongoing work only, mostly sequentially, at most 3 Neon
-  workers, no new features, then a state-of-the-project assessment. Uncommitted WIP only: lives1-sim, live3-client,
-  map1-camera (lead decides continue or park). tf1-sim / tf2-ui / sb2-agent-bot stray commits are superseded on main.
+  `~/.cache/spellpaint-pm/push.sh`; never `pkill -f` a pattern in my own command; state results only after reading
+  them; resolve conflicts per hunk; unique fly-dispatch job names and an explicit `--backend` on every compute call.
+- **Other open items:** relay hardening (`/internal/*` secret, Fly-Client-IP, L2/L3, room half of R2), restore M3,
+  Live-2 lows, 29 legacy `brimstroke.fly.dev` references, flaky relay_e2e reconnect under load, join_e2e seed pin,
+  play.rs HUD cooldown entropy flake (Fix-P2P-Polish fixes it), lives-spec renumbering, Lives-1 parked as `wip(lives1)`.
 - Deploy: `deploy/deploy.sh` with the runebreak token by path (private memory `fly-deploy-runebreak`); light rollout.
