@@ -35,9 +35,10 @@ a private, byte-for-byte copy. This uses a direct binary download. If the file
 came from a newer version, keep it for that version. A backup from earlier
 can be opened into the temporary session before starting fresh.
 
-If the format is newer or the writer's simulation version or content hash
-differs, the page says **Reload to update** and keeps the raw download.
-This tab cannot start fresh over another build's save. A partial read with
+A save that validates in full stays editable after a build update. The next
+write records the current build stamp and preserves the original items.
+A newer file format, or a partial read from a different build, shows
+**Reload to update** and offers only the original download. A partial read with
 this build's exact stamp, a failed checksum, a truncated file or other
 unrecognizable data can still be recovered.
 
