@@ -24,12 +24,50 @@ impl Plugin for AnvilPlugin {
 /// Nearest-sampled `16×16` textures for `modal.anvil` (`canvas.anvil.grid` and live previews).
 #[derive(Resource, Default)]
 pub struct AnvilTextures {
+    /// Only non-default item art needs an extra texture. The rune glyph
+    /// and cooldown remain legible even when the artwork is very dark.
+    items: [Option<Handle<Image>>; sim::SLOTS],
+    equipped: Option<content::ItemLooks>,
+    selected: usize,
     grid: Option<Handle<Image>>,
     preview: Option<Handle<Image>>,
     key: Option<(u32, [u8; ITEM_PIXEL_COUNT], CustomPalette)>,
 }
 
 impl AnvilTextures {
+    pub fn item(&self, slot: usize) -> Option<&Handle<Image>> {
+        self.items.get(slot)?.as_ref()
+    }
+
+    pub fn selected_item(&self) -> Option<&Handle<Image>> {
+        self.item(self.selected)
+    }
+
+    fn sync_items(&mut self, model: &UiModel, images: &mut Assets<Image>) -> bool {
+        self.selected = usize::from(model.forge_preview().1);
+        let next = model.visible_item_art();
+        if self.equipped.as_ref() == next {
+            return false;
+        }
+        for (slot, handle) in self.items.iter_mut().enumerate() {
+            let art = next.and_then(|looks| {
+                let look = &looks.items[slot];
+                if *look == content::ItemLook::template(content::ItemKind::SLOT_DEFAULTS[slot]) {
+                    return None;
+                }
+                let pixels = <&[u8; ITEM_PIXEL_COUNT]>::try_from(look.effective_pixels()?).ok()?;
+                Some(rasterize_anvil_rgba(pixels, &looks.custom, false))
+            });
+            if let Some(rgba) = art {
+                put_image(handle, images, ITEM_WIDTH as u32, ITEM_HEIGHT as u32, rgba);
+            } else {
+                *handle = None;
+            }
+        }
+        self.equipped = next.cloned();
+        true
+    }
+
     /// Editable `16×16` canvas texture (subtle checkerboard on transparent pixels).
     pub fn grid_handle(&self) -> Option<Handle<Image>> {
         self.grid.clone()
@@ -48,19 +86,19 @@ impl AnvilTextures {
         snap: &UiSnapshot,
         images: &mut Assets<Image>,
     ) -> bool {
+        let mut created = self.sync_items(model, images);
         let open = snap.open_modals.iter().any(|m| m.as_str() == "modal.anvil");
         if !open {
-            return false;
+            return created;
         }
         let st = model.anvil_state();
         let key = (st.rev, st.pixels, st.custom);
         if self.key.as_ref() == Some(&key) && self.grid.is_some() && self.preview.is_some() {
-            return false;
+            return created;
         }
         self.key = Some(key);
         let grid_rgba = rasterize_anvil_rgba(&st.pixels, &st.custom, true);
         let preview_rgba = rasterize_anvil_rgba(&st.pixels, &st.custom, false);
-        let mut created = false;
         created |= put_image(
             &mut self.grid,
             images,
@@ -141,6 +179,52 @@ fn put_image(
 mod tests {
     use super::*;
     use content::pixel::{CURATED_PALETTE, CUSTOM_SLOT_START};
+
+    #[test]
+    fn painted_item_icons_follow_the_owners_exact_book_into_a_real_duel() {
+        use ui::{UiAction, ids};
+        let mut shell = crate::ui_view::core::new_shell(crate::play::Mode::Real, false);
+        let mut painted = content::ItemLooks::default_templates();
+        painted.custom[0] = [131, 234, 89];
+        painted.items[0] =
+            content::ItemLook::from_pixels(content::ItemKind::Amulet, vec![CUSTOM_SLOT_START; 256])
+                .unwrap();
+        painted.items[6] = content::ItemLook::template(content::ItemKind::Mask);
+        shell.act(UiAction::Loaded {
+            key: "looks.1".to_string(),
+            bytes: Some(painted.to_blob().unwrap()),
+        });
+        let mut textures = AnvilTextures::default();
+        let mut images = Assets::<Image>::default();
+        let mut sync = |shell: &crate::ui_view::core::Shell, textures: &mut AnvilTextures| {
+            let rebuild = textures.update(&shell.model, &shell.snapshot(), &mut images);
+            if let Some(h) = textures.item(0) {
+                assert_eq!(
+                    &images.get(h.id()).unwrap().data.as_ref().unwrap()[..4],
+                    &[131, 234, 89, 255]
+                );
+            }
+            rebuild
+        };
+        shell.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        assert!(!sync(&shell, &mut textures));
+        shell.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        assert!(sync(&shell, &mut textures));
+        assert!(
+            textures.item(0).is_some() && textures.item(6).is_some() && textures.item(3).is_none()
+        );
+        assert!(!sync(&shell, &mut textures));
+        shell.act(UiAction::Click(ids::BTN_CRAFT_DUEL.id()));
+        shell.tick(16);
+        assert!(sync(&shell, &mut textures));
+        assert!(textures.item(0).is_none());
+        shell.act(UiAction::Click(ids::BTN_LOBBY_TOGGLE_READY.id()));
+        shell.act(UiAction::Click(ids::BTN_LOBBY_START_MATCH.id()));
+        shell.tick(16);
+        assert!(sync(&shell, &mut textures));
+        assert!(textures.item(0).is_some() && textures.item(6).is_some());
+        assert_eq!(shell.model.visible_item_art(), Some(&painted));
+    }
 
     #[test]
     fn rasterizer_maps_transparent_curated_and_custom_pixels() {

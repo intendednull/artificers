@@ -311,6 +311,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `rbb2.<hex>` (or `rbb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
 | `btn.craft.import` | Button | — | Opens `modal.import_code` to paste a Spellbook share code | Malformed → `err.import.invalid_spellbook`; legacy `bsb1.` → `err.import.old_spellbook` |
+| Painted items | Spell tabs and dock | — | Custom 16×16 icons appear beside the spell number or lead glyph | Local to the selected book. Only explicit painted-book codes include the artwork |
 | `btn.craft.duel` | Save + Duel | — | Saves the draft and equips the chosen book in a local lobby against a bot | Only from the title screen. The player still chooses the arena and marks Ready |
 | `btn.craft.save_back` | Button | `Esc` | Saves valid Spellbook (firing `anvil_strike`) and returns to Lobby or Title | Invalid unsaved state → `modal.confirm_discard` |
 

@@ -88,6 +88,21 @@ Heavy spells warm up for one turn. If all seven would start locked, the lightest
 
 Keep the existing five-plus-two serialized arrays as storage for indices 0–6. Slot numbers carry no power rules. Keep the existing hotkeys and starter ordering so S4 still teaches breaching. Reassess all 28 starter casts. Verify any-slot Apex, idle costs, full heavy loadouts, preview and actual grouped shots, an old-tab refusal, and native/WASM replay parity. Update version gates when semantics change. No migration requirement.
 
+## Painted items
+
+A player can paint an icon for any shortcut at the Anvil. The local editor
+shows that item beside its number. In the match dock the item and the lead
+rune both remain visible. Returning to the editor or handing off the keyboard
+changes the visible set. This pass never sends item artwork to a room.
+
+Export from Spellcraft for a complete book. Unpainted defaults use `rbb2`.
+Painted or non-default items use `rbb3`. These explicit codes carry only
+palette colours referenced by painted item pixels. The import is a draft
+until saved. A damaged item design can be skipped while the valid spells
+still open. Plain recipe imports leave existing artwork in place. Starter
+art edits live for the session and travel with an explicit export or a copy
+of that preset into a custom book.
+
 ## Reading a glyph
 
 Each original 16×16 sign has three layers. A frame tells you how to read the rune. An ivory drawing tells you what it does. A five-pixel stamp identifies the material, including distinct marks for oil, water, lava, acid, crystal and stone. The frame and stamp remain different in monochrome.
