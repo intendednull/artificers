@@ -1814,8 +1814,8 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
 /// code, corrupt blobs, truncation, trailing bytes, and arbitrary fuzz bytes without panicking.
 #[test]
 fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
-    // PROTO_VERSION must stay unchanged by handoff.
-    assert_eq!(PROTO_VERSION, 4);
+    // PROTO_VERSION bumped to 6 for Live-2 + Lab-2; handoff carries it verbatim.
+    assert_eq!(PROTO_VERSION, 6);
     assert_eq!(HANDOFF_VERSION, 1);
 
     let mut net = Net::new(19);

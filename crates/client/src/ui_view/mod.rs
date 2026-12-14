@@ -10,6 +10,7 @@
 //! sync the entity tree to the snapshot → `PostUpdate` (after layout) measure rects into the
 //! core for `bounds`, hit-testing and the bridge.
 
+pub mod anvil;
 pub mod canvas;
 pub mod core;
 pub mod input;
@@ -49,6 +50,7 @@ impl Plugin for UiViewPlugin {
             .insert_resource(crate::juice::HudOwnsCallouts)
             .init_resource::<crate::input::InputGate>()
             .init_resource::<CanvasImages>()
+            .init_resource::<crate::anvil::AnvilTextures>()
             .init_resource::<Synced>()
             .add_systems(Startup, (setup, joystick::setup, tooltip::setup))
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
@@ -81,8 +83,6 @@ const UI_ONLY_LAYER: usize = 26;
 #[derive(Resource, Default)]
 struct Synced {
     key: String,
-    /// The last modal-free snapshot of the current screen, drawn dimmed behind modals.
-    behind: Option<ui::UiSnapshot>,
     /// Real milliseconds not yet ticked.
     carry_ms: f32,
 }
@@ -154,6 +154,21 @@ pub fn world_click(x: i32, y: i32) {
     });
 }
 
+/// Keeps `UiModel`'s selected spell in sync with an explicit slot request (e.g. scripted cast).
+pub fn select_spell(slot: u8) {
+    core::with(|c| {
+        c.shell.model.set_selected_spell(slot);
+        c.synced = false;
+    });
+}
+
+/// Triggers the HUD's Swift utility button (`btn.hud.utility`) through `UiModel`.
+pub fn trigger_swift() {
+    core::with(|c| {
+        c.act(UiAction::Click(ui::ids::BTN_HUD_UTILITY.id()));
+    });
+}
+
 /// Syncs `UiScale`, native `LayoutMode` fallback, `SafeAreaInsets`, and cancel-cast.
 /// Desktop uses quarter-step scaling from 1280×720; `CompactTouch` uses `UiScale(1.0)` against
 /// the real viewport CSS px (mobile spec §1.3, §7.1). On wasm32, `crate::shell::ShellPlugin` is
@@ -164,6 +179,7 @@ fn scale_to_window(
     mut safe_area: ResMut<SafeAreaInsets>,
     mut local_input: Option<ResMut<crate::input::LocalInput>>,
     mut pointer: Option<ResMut<crate::pointer::Pointer>>,
+    mut paint: Option<ResMut<crate::paint::PaintState>>,
 ) {
     let size = Vec2::new(window.width(), window.height());
     let layout = core::with(|c| {
@@ -176,6 +192,10 @@ fn scale_to_window(
             c.cancel_cast_pending = false;
             if let Some(p) = pointer.as_deref_mut() {
                 p.abort_slingshot();
+            }
+            if let Some(ps) = paint.as_deref_mut() {
+                ps.cancel();
+                ps.cancel_requested = true;
             }
             if let Some(local) = local_input.as_deref_mut() {
                 local.charging = None;
@@ -247,6 +267,7 @@ fn sync(
     theme: Res<Theme>,
     mut synced: ResMut<Synced>,
     mut canvases: ResMut<CanvasImages>,
+    mut anvil_textures: ResMut<crate::anvil::AnvilTextures>,
     mut images: ResMut<Assets<Image>>,
     roots: Query<Entity, With<UiRoot>>,
     tags: Query<(&QaTag, &ComputedNode, &UiGlobalTransform)>,
@@ -257,21 +278,16 @@ fn sync(
     let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
         let snap = c.shell.snapshot();
-        if snap.open_modals.is_empty() {
-            synced.behind = Some(snap.clone());
-        } else if synced
-            .behind
-            .as_ref()
-            .is_some_and(|b| b.active_screen != snap.active_screen)
-        {
-            synced.behind = None;
-        }
-        let behind = if snap.open_modals.is_empty() {
-            None
-        } else {
-            synced.behind.as_ref()
-        };
-        let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images);
+        // Always derive the dimmed backdrop directly from the latest model state so match-ending
+        // HP (`0 HP` on KO) and post-match timer state never freeze on a stale pre-modal frame.
+        let behind = (!snap.open_modals.is_empty()).then(|| c.shell.model.view_screen());
+        let match_over = snap
+            .open_modals
+            .iter()
+            .any(|m| m.as_str() == "modal.post_match");
+        let sudden_death = crate::play::sudden_death_active();
+        let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images)
+            | anvil_textures.update(&c.shell.model, &snap, &mut images);
         let model = &c.shell.model;
         let hud = model.hud_facts();
         let my_turn = model.my_turn();
@@ -281,18 +297,14 @@ fn sync(
             .room()
             .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
             .max(1);
-        let hud_book = model
-            .room()
-            .and_then(|r| local_seat.and_then(|s| r.lobby.seats.get(usize::from(s.0))))
-            .and_then(|s| s.spellbook.as_ref())
-            .unwrap_or(&model.custom_books()[0]);
+        let hud_book = model.hud_book();
         let spell_tips: [[u8; 3]; sim::SLOTS] = std::array::from_fn(|i| {
-            crate::elements::spell_element(&model.catalog().tables, hud_book, i as u8).tip
+            crate::elements::spell_element(&model.catalog().tables, &hud_book, i as u8).tip
         });
         let spell_colors: [Color; sim::SLOTS] = spell_tips.map(|[r, g, b]| Color::srgb_u8(r, g, b));
         let key = view::structure_key(
             &snap,
-            behind,
+            behind.as_ref(),
             c.focus.as_ref(),
             c.open_select.as_ref(),
             c.generation,
@@ -304,6 +316,8 @@ fn sync(
             viewport,
             c.safe_area,
             c.inspected_module.as_ref(),
+            match_over,
+            sudden_death,
         );
         if key == synced.key && !new_image && !roots.is_empty() {
             view::refresh(
@@ -335,6 +349,7 @@ fn sync(
             open_select: c.open_select.as_ref(),
             ui_rects: &ui_rects,
             canvases: &canvases,
+            anvil_textures: &anvil_textures,
             options: &options,
             hud,
             max_hp,
@@ -345,8 +360,10 @@ fn sync(
             viewport,
             safe_area: c.safe_area,
             inspected_module: c.inspected_module.as_ref(),
+            match_over,
+            sudden_death,
         };
-        view::build(&mut commands, &ctx, &snap, behind.cloned().as_ref());
+        view::build(&mut commands, &ctx, &snap, behind.as_ref());
         // The dropdown anchors on last frame's rect; rebuild once more after layout if it was
         // missing.
         let anchored = c
@@ -553,7 +570,7 @@ fn hover_style(
         .cursor_position()
         .and_then(|p| hit_list.at(p).map(|(_, h)| h.clone()));
     for (hit, base, mut border) in &mut q {
-        let hovered = Some(hit) == under.as_ref() && !matches!(hit, Hit::Scrim);
+        let hovered = Some(hit) == under.as_ref() && !matches!(hit, Hit::Scrim | Hit::Blocker);
         let want = if hovered {
             theme.brass_bright
         } else {

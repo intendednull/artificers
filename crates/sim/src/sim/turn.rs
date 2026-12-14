@@ -11,16 +11,18 @@ use super::spell::Origin;
 use super::status;
 use crate::rng::rng;
 use crate::spellbook::{spell_cooldown, validate_spellbook};
-use crate::tables::CalamityProps;
+use crate::tables::{CalamityProps, DeliveryKind};
 use crate::{
-    Act, ArtificerId, Calamity, MatchMode, Needs, Outcome, RejectReason, SandboxOp, SeatId,
-    SimEvent, TeamId, TickInput, TurnPhase, WindPreset,
+    Act, ArtificerId, Calamity, MatchMode, Needs, Outcome, RejectReason, STROKE_MAX_PTS, SandboxOp,
+    SeatId, SimEvent, Stroke, TeamId, TickInput, TurnPhase, WindPreset,
 };
 
 /// Emergency hover burst on entering `Retreat` (CD §1.3: +30 units).
 const RETREAT_HOVER: u16 = 3_000;
 /// Artificers a sandbox may hold, dummies included.
-const SANDBOX_MAX_ARTIFICERS: usize = 16;
+pub(super) const SANDBOX_MAX_ARTIFICERS: usize = 16;
+/// Maximum live dummies in an open Sandbox session so all 6 player seats always fit (`Lab-1`).
+pub(super) const OPEN_SANDBOX_MAX_DUMMIES: usize = SANDBOX_MAX_ARTIFICERS - super::MAX_SEATS;
 const PAINT_MAX_RADIUS: u8 = 16;
 /// rng stream.
 const STREAM_WIND: u8 = 0x57;
@@ -95,9 +97,17 @@ impl Sim {
         teams.dedup();
         let mut t = TurnState::sandbox();
         t.teams_at_start = u8::try_from(teams.len()).unwrap_or(u8::MAX);
+        if self.state.config.mode == MatchMode::Live {
+            self.state.turn = t;
+            self.start_live(super::live::LiveKind::LiveTrial);
+            return;
+        }
         if self.state.config.mode == MatchMode::Sandbox {
             t.active_artificer = self.state.artificers.first().map_or(NONE, |w| w.id);
             self.state.turn = t;
+            if self.state.seats > 1 {
+                self.start_live(super::live::LiveKind::OpenSandbox);
+            }
             return;
         }
         // Q4-1: heavy spells (base cooldown >= 3, which includes every Ultimate) start on cd 1
@@ -129,6 +139,9 @@ impl Sim {
         let t = &self.state.turn;
         if let Some(o) = t.outcome {
             return Needs::Finished(o);
+        }
+        if self.state.live.is_some() {
+            return Needs::All;
         }
         match t.phase {
             TurnPhase::Sandbox => Needs::Input(SeatId(0)),
@@ -280,7 +293,7 @@ impl Sim {
     }
 
     /// Wind shift for a new round (CD §1.3: smooth steps, bounded by the preset).
-    fn draw_wind(&mut self, out: &mut Vec<SimEvent>) {
+    pub(super) fn draw_wind(&mut self, out: &mut Vec<SimEvent>) {
         let (step, cap) = match self.state.config.wind {
             WindPreset::Calm => (10, 30),
             WindPreset::Gusty => (25, 100),
@@ -371,7 +384,7 @@ impl Sim {
     }
 
     /// Artificers at 0 HP are knocked out (the death spectacle; the tombstone prop is A3).
-    fn resolve_deaths(&mut self, out: &mut Vec<SimEvent>) {
+    pub(super) fn resolve_deaths(&mut self, out: &mut Vec<SimEvent>) {
         for w in &mut self.state.artificers {
             if w.alive && w.hp == 0 {
                 w.alive = false;
@@ -383,7 +396,7 @@ impl Sim {
         }
     }
 
-    fn clear_removed_seats(&mut self) {
+    pub(super) fn clear_removed_seats(&mut self) {
         let removed = self.state.turn.removed;
         for w in &mut self.state.artificers {
             if w.alive && w.seat != NO_SEAT && removed & (1 << (w.seat & 7)) != 0 {
@@ -450,7 +463,7 @@ impl Sim {
         })
     }
 
-    fn win_check(&mut self, out: &mut Vec<SimEvent>) -> bool {
+    pub(super) fn win_check(&mut self, out: &mut Vec<SimEvent>) -> bool {
         let mut teams: Vec<u8> = self
             .state
             .artificers
@@ -575,6 +588,20 @@ impl Sim {
                 }
                 _ => reject(out, RejectReason::CannotCast),
             },
+            Act::CastStroke { slot, stroke } => match phase {
+                TurnPhase::Action | TurnPhase::Sandbox => {
+                    match self.cast_stroke(slot, stroke, input.aim, out) {
+                        Ok(()) if phase == TurnPhase::Action => {
+                            self.state.turn.cast = true;
+                            self.state.turn.cast_spell = slot;
+                            self.enter_retreat(out);
+                        }
+                        Ok(()) => {}
+                        Err(r) => reject(out, r),
+                    }
+                }
+                _ => reject(out, RejectReason::CannotCast),
+            },
         }
         input.buttons
     }
@@ -643,7 +670,79 @@ impl Sim {
         Ok(())
     }
 
-    fn sandbox_op(&mut self, op: SandboxOp) -> Result<(), RejectReason> {
+    fn cast_stroke(
+        &mut self,
+        slot: u8,
+        stroke: Stroke,
+        aim: crate::Angle,
+        out: &mut Vec<SimEvent>,
+    ) -> Result<(), RejectReason> {
+        if usize::from(slot) >= crate::SLOTS {
+            return Err(RejectReason::BadSpell);
+        }
+        if stroke.n == 0 || usize::from(stroke.n) > STROKE_MAX_PTS {
+            return Err(RejectReason::BadTarget);
+        }
+        let wi = self.active_index().ok_or(RejectReason::CannotCast)?;
+        let w = self.state.artificers[wi];
+        if !w.standing() {
+            return Err(RejectReason::CannotCast);
+        }
+        let book = if w.seat == NO_SEAT {
+            &self.tables.default_spellbook
+        } else {
+            self.state
+                .books
+                .get(usize::from(w.seat))
+                .ok_or(RejectReason::CannotCast)?
+        };
+        let costs = validate_spellbook(&self.tables, book).map_err(|_| RejectReason::BadSpell)?;
+        let cost = costs[usize::from(slot)];
+        let ultimate = usize::from(slot) >= crate::STANDARD_SLOTS;
+        let node = self.root_node(&w, slot).ok_or(RejectReason::BadSpell)?;
+        if node.kind != DeliveryKind::Paint {
+            return Err(RejectReason::BadSpell);
+        }
+        let no_cd = self.state.turn.no_cooldowns;
+        let cd = w.cooldowns[usize::from(slot)];
+        if cd > 0 && !no_cd {
+            return Err(RejectReason::OnCooldown { turns: cd });
+        }
+        if self.state.bodies.len() >= MAX_BODIES {
+            return Err(RejectReason::CannotCast);
+        }
+        let c = w.centre();
+        let p0x = i32::from(stroke.pts[0].0).clamp(0, i32::from(self.state.w.saturating_sub(1)));
+        let facing_left = if p0x != c.x {
+            p0x < c.x
+        } else {
+            crate::trig::cos(aim) < 0
+        };
+        {
+            let w = &mut self.state.artificers[wi];
+            w.facing_left = facing_left;
+            if !no_cd {
+                w.cooldowns[usize::from(slot)] = spell_cooldown(cost.pts, ultimate);
+            }
+        }
+        out.push(SimEvent::Cast {
+            artificer: ArtificerId(w.id),
+            slot,
+            aim,
+            power: 100,
+        });
+        let origin = Origin {
+            owner: w.id,
+            book: w.seat,
+            slot,
+            x: c.x,
+            y: c.y,
+        };
+        self.launch_paint(origin, 0, &node, &stroke, out);
+        Ok(())
+    }
+
+    pub(super) fn sandbox_op(&mut self, op: SandboxOp) -> Result<(), RejectReason> {
         let (w, h) = (self.state.w, self.state.h);
         match op {
             SandboxOp::Paint { x, y, mat, radius } => {
@@ -675,20 +774,40 @@ impl Sim {
                 Ok(())
             }
             SandboxOp::SpawnDummy { x, y } => {
-                if x >= w || y >= h || self.state.artificers.len() >= SANDBOX_MAX_ARTIFICERS {
+                // Full 8×14 hitbox must fit inside `[0..w, 0..h]` (matches `Sim::restore`).
+                let px = i32::from(x) - i32::from(crate::ARTIFICER_W) / 2;
+                let py = i32::from(y) - (i32::from(crate::ARTIFICER_H) - 1);
+                if px < 0
+                    || px + i32::from(crate::ARTIFICER_W) > i32::from(w)
+                    || py < 0
+                    || py + i32::from(crate::ARTIFICER_H) > i32::from(h)
+                    || self.state.artificers.len() >= SANDBOX_MAX_ARTIFICERS
+                {
                     return Err(RejectReason::BadTarget);
                 }
-                let id = self
-                    .state
-                    .artificers
-                    .iter()
-                    .map(|w| w.id)
-                    .max()
-                    .map_or(0, |m| m.saturating_add(1));
-                let hp = self.state.config.hp;
+                if self.is_open_sandbox() {
+                    let dummies = self
+                        .state
+                        .artificers
+                        .iter()
+                        .filter(|w| w.seat == NO_SEAT)
+                        .count();
+                    if dummies >= OPEN_SANDBOX_MAX_DUMMIES {
+                        return Err(RejectReason::BadTarget);
+                    }
+                }
+                // Allocate the lowest free id in `0..16` and keep `artificers` sorted ascending.
+                let Some(id) = (0..SANDBOX_MAX_ARTIFICERS as u8)
+                    .find(|&cand| self.state.artificers.iter().all(|w| w.id != cand))
+                else {
+                    return Err(RejectReason::BadTarget);
+                };
+                let hp = self.state.config.hp.max(1);
+                let pos = self.state.artificers.partition_point(|w| w.id < id);
                 self.state
                     .artificers
-                    .push(Artificer::new(id, NO_SEAT, NO_SEAT, (x, y), hp));
+                    .insert(pos, Artificer::new(id, NO_SEAT, NO_SEAT, (x, y), hp));
+                self.reset_live_actor(id);
                 if self.state.turn.active_artificer == NONE {
                     self.state.turn.active_artificer = id;
                 }
@@ -714,8 +833,12 @@ impl Sim {
         }
     }
 
-    /// `Sim::remove_seat` (tech §4.3): legal at any tick.
+    /// `Sim::remove_seat` (tech §4.3, `hub-spec.md` §5.3): legal at any tick.
     pub(super) fn remove_seat_now(&mut self, seat: SeatId) {
+        if self.is_open_sandbox() {
+            self.remove_seat_open_sandbox(seat);
+            return;
+        }
         if seat.0 >= self.state.seats {
             return;
         }

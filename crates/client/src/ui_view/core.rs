@@ -38,7 +38,7 @@ fn build_shell(mode: Mode, relay_up: bool, storage: MemStorage) -> Shell {
         model: ui::UiModel::new(cat, 1234),
         rooms,
         storage,
-        sim: ClientSim::default(),
+        sim: ClientSim::new(mode),
         effects: Vec::new(),
         clipboard: None,
         external_clipboard: cfg!(target_arch = "wasm32") && mode == Mode::Real,
@@ -329,8 +329,10 @@ impl Core {
 
     /// Time passes.
     pub fn tick(&mut self, dt_ms: u32) {
-        // A local match holds still while the pause menu (or a modal over it) is open.
-        let paused = !self.shell.model.view().open_modals.is_empty();
+        // A local match or Trial Lab holds still while the pause menu (or any modal, or
+        // Spellcraft opened from Trial Lab) is open.
+        let paused = !self.shell.model.view().open_modals.is_empty()
+            || !matches!(self.shell.model.screen(), ui::model::Screen::Match { .. });
         crate::play::with_net(|n| n.paused = paused);
         self.shell.tick(dt_ms);
         self.flush_effects();

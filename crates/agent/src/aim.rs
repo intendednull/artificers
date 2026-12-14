@@ -5,9 +5,10 @@
 //! - The HUD arc and an LLM's `preview` see [`HUD_TICKS`] (0.6 s), a human's view.
 //! - Bots (and E2's `solve`) may look further, up to the sim's clamp of 600 ticks.
 
-use sim::tables::{DeliveryKind, ModuleKind, StatMod};
+use sim::tables::{Behaviour, DeliveryKind, ModuleKind, StatMod};
 use sim::{
-    Angle, ArtificerId, Fx, ModuleRef, PreviewHit, Px, RejectReason, ShotPreview, Sim, Tables,
+    Angle, ArtificerId, Fx, MatId, ModuleRef, PreviewHit, Px, RejectReason, ShotPreview, Sim,
+    Tables,
 };
 
 /// The HUD arc: 0.6 s at 60 Hz (CD §5.2).
@@ -52,18 +53,34 @@ pub struct ShotParams {
     /// crater cap (computed by `sim::spell_blast_radius`, the same source the sim uses).
     pub blast_radius: Option<u16>,
     pub copies: u8,
+    /// Reach, length or radius of the first delivery (`range + phase_step` for Paint).
+    pub range: u16,
+    /// Width, thickness or brush radius of the first delivery (after `CraterPct` for Paint/Drill).
+    pub width: u16,
+    /// Ink or cell count after `CellsPct` (capped at `STROKE_MAX_INK` for Paint).
+    pub cells: u16,
+    /// Bound material on the first delivery, if any.
+    pub material: Option<MatId>,
+    /// Whether the spell has a trigger + payload stage after the first delivery.
+    pub has_trigger: bool,
 }
 
 impl ShotParams {
     /// `None` when the spell has no delivery module (the sim rejects such a cast as `BadSpell`).
     pub fn of_spell(t: &Tables, spell: &[ModuleRef]) -> Option<ShotParams> {
-        let (mut dmg_pct, mut grav_pct, mut copies) = (100u32, 100u32, 1u8);
+        let (mut dmg_pct, mut grav_pct, mut crater_pct, mut cells_pct, mut copies, mut phase_step) =
+            (100u32, 100u32, 100u32, 100u32, 1u8, 0u16);
         let blast = spell
             .iter()
             .filter_map(|r| t.modules.get(usize::from(r.module)))
             .filter_map(|m| m.stats.blast)
             .max_by_key(|&b| (t.blasts.get(usize::from(b)).map_or(0, |b| b.damage), b));
         let blast_radius = sim::spell_blast_radius(t, spell);
+        let has_trigger = spell.iter().any(|r| {
+            t.modules
+                .get(usize::from(r.module))
+                .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
+        });
         for mref in spell {
             let m = t.modules.get(usize::from(mref.module))?;
             for md in &m.mods {
@@ -73,13 +90,44 @@ impl ShotParams {
                     StatMod::GravityPct(p) => {
                         grav_pct = grav_pct.saturating_mul(u32::from(p)) / 100
                     }
+                    StatMod::CraterPct(p) => {
+                        crater_pct = crater_pct.saturating_mul(u32::from(p)) / 100
+                    }
+                    StatMod::CellsPct(p) => {
+                        cells_pct = cells_pct.saturating_mul(u32::from(p)) / 100
+                    }
                     _ => {}
+                }
+            }
+            for b in &m.behaviours {
+                if let Behaviour::PhaseStep { distance } = *b {
+                    phase_step = phase_step.saturating_add(distance).min(128);
                 }
             }
             if let ModuleKind::Delivery(kind) = m.kind {
                 let s = m.stats;
                 let pct =
                     |v: u32, p: u32| u16::try_from(v.saturating_mul(p) / 100).unwrap_or(u16::MAX);
+                let range = if kind == DeliveryKind::Paint {
+                    s.range.saturating_add(phase_step)
+                } else {
+                    s.range
+                };
+                let cells = if kind == DeliveryKind::Paint {
+                    pct(u32::from(s.cells), cells_pct).min(sim::STROKE_MAX_INK)
+                } else {
+                    pct(u32::from(s.cells), cells_pct)
+                };
+                let width = match kind {
+                    DeliveryKind::Paint => {
+                        pct(u32::from(s.width.max(1)), crater_pct).clamp(1, sim::STROKE_MAX_RADIUS)
+                    }
+                    DeliveryKind::Drill => {
+                        let base = if s.width > 0 { s.width } else { 14 };
+                        pct(u32::from(base), crater_pct).clamp(1, 36)
+                    }
+                    _ => s.width,
+                };
                 return Some(ShotParams {
                     module: mref.module,
                     kind,
@@ -90,6 +138,11 @@ impl ShotParams {
                     blast,
                     blast_radius,
                     copies,
+                    range,
+                    width,
+                    cells,
+                    material: mref.material,
+                    has_trigger,
                 });
             }
         }

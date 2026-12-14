@@ -95,6 +95,23 @@ pub struct RoomConfig {
     /// 10 s on P2P where links cannot reconnect; Fable mobile ruling §2).
     pub away_grace_ms: u64,
     pub rate: RateLimit,
+    /// Bounded Live / Open-Session input log ring length in ticks (default 10,800 = 3 min).
+    pub live_log_ring_ticks: u32,
+    /// Below this tick count, late joiners replay the log instead of requesting a donor snapshot
+    /// (default 1,800 = 30 s, `hub-spec.md` §5.2).
+    pub fast_forward_max_ticks: u32,
+    /// Time a snapshot donor has after `target_tick` to send `SnapshotBegin` (default 3 s).
+    pub donor_begin_timeout_ms: u64,
+    /// Time a snapshot donor has after `SnapshotBegin` to finish streaming chunks (default 15 s).
+    pub donor_finish_timeout_ms: u64,
+    /// Joiners arriving within this window share one pending snapshot transfer (default 5 s).
+    pub snapshot_coalesce_ms: u64,
+    /// Hidden tab duration before leaving a seat in an open session (default 30 s).
+    pub hidden_tab_leave_ms: u64,
+    /// Minimum interval between open-session epoch restarts (default 10 s).
+    pub epoch_restart_cooldown_ms: u64,
+    /// Minimum interval between distinct non-failover snapshot transfers per room (default 2 s).
+    pub snapshot_req_cooldown_ms: u64,
 }
 
 impl RoomConfig {
@@ -117,6 +134,14 @@ impl RoomConfig {
                 per_sec: 60,
                 burst: 120,
             },
+            live_log_ring_ticks: crate::LIVE_LOG_RING_TICKS,
+            fast_forward_max_ticks: crate::FAST_FORWARD_LOG_TICKS,
+            donor_begin_timeout_ms: crate::DONOR_BEGIN_TIMEOUT_MS,
+            donor_finish_timeout_ms: crate::DONOR_FINISH_TIMEOUT_MS,
+            snapshot_coalesce_ms: crate::SNAPSHOT_COALESCE_MS,
+            hidden_tab_leave_ms: crate::HIDDEN_TAB_LEAVE_MS,
+            epoch_restart_cooldown_ms: crate::EPOCH_RESTART_COOLDOWN_MS,
+            snapshot_req_cooldown_ms: crate::SNAPSHOT_REQ_COOLDOWN_MS,
         }
     }
 }
@@ -137,7 +162,13 @@ pub enum RoomPhase {
         turn: Turn,
         active: SeatId,
     },
-    /// Ended by quorum (`next_seat: None`).
+    /// Running on the 60 Hz Live sequencer (`Live Trial` or `Open Session`).
+    Live {
+        tick: u32,
+        epoch: u32,
+        open_session: bool,
+    },
+    /// Ended by quorum (`next_seat: None` or Live `ended: true`).
     Over,
     /// Ended as no-contest.
     Desynced {
@@ -146,31 +177,46 @@ pub enum RoomPhase {
 }
 
 #[derive(Clone, Debug)]
-struct Conn {
-    id: ConnId,
-    role: Role,
+pub(crate) struct Conn {
+    pub(crate) id: ConnId,
+    pub(crate) role: Role,
+    pub(crate) name: String,
     /// The client identity's token (players only).
-    token: Option<SeatToken>,
-    last_heard: u64,
+    pub(crate) token: Option<SeatToken>,
+    pub(crate) last_heard: u64,
     /// Rate-limit bucket in thousandths of a message.
-    bucket: u64,
-    refilled: u64,
-    limited: bool,
+    pub(crate) bucket: u64,
+    pub(crate) refilled: u64,
+    pub(crate) limited: bool,
+    /// `true` while waiting for a donor snapshot (live bundles are held back until snapshot completes).
+    pub(crate) syncing_snapshot: bool,
+    /// Next live-log `Seq` waiting to be paged to this connection (`None` when caught up).
+    pub(crate) replay_next_seq: Option<Seq>,
+    /// When the client reported its tab hidden (`None` while visible).
+    pub(crate) hidden_since: Option<u64>,
+    /// Number of `SnapshotReject`s received from this connection (anti-DoS cap).
+    pub(crate) snapshot_rejects: u8,
+    /// `true` once ejected for hash desync; never eligible as a snapshot donor until epoch reset.
+    pub(crate) ejected: bool,
+    /// `true` once caught violating relay snapshot bounds or timing out as a donor this epoch.
+    pub(crate) bad_donor: bool,
+    /// Donors this joiner has already rejected via `SnapshotReject` (bounded by reject cap).
+    pub(crate) rejected_donors: Vec<ConnId>,
 }
 
 #[derive(Clone, Debug)]
-struct Seat {
-    s: LobbySeat,
+pub(crate) struct Seat {
+    pub(crate) s: LobbySeat,
     /// The owning identity; `None` for an unclaimed `LlmHarness` slot.
-    token: Option<SeatToken>,
+    pub(crate) token: Option<SeatToken>,
     /// When the owner dropped (close or silence).
-    gone_since: Option<u64>,
-    /// Out of the match (`SeatLeft` or `Concede` logged).
-    out: bool,
+    pub(crate) gone_since: Option<u64>,
+    /// Out of the match (`SeatLeft` or `Concede` logged, or vacated in Open Session).
+    pub(crate) out: bool,
 }
 
 #[derive(Clone, Debug)]
-struct Play {
+pub(crate) struct Play {
     turn: Turn,
     active: SeatId,
     deadline: Option<u64>,
@@ -190,9 +236,10 @@ struct Play {
 }
 
 #[derive(Clone, Debug)]
-enum Phase {
+pub(crate) enum Phase {
     Lobby,
     Playing(Play),
+    Live(Box<crate::room_live::LivePlay>),
     Over,
     Desynced(Turn),
 }
@@ -200,21 +247,21 @@ enum Phase {
 /// The pure sequencer of one room (tech §4.3).
 #[derive(Clone, Debug)]
 pub struct RoomCore {
-    cfg: RoomConfig,
+    pub(crate) cfg: RoomConfig,
     /// Helloed connections, ascending by id.
-    conns: Vec<Conn>,
-    seats: Vec<Seat>,
-    config: sim::MatchConfig,
-    level: Option<BlobHash>,
-    admin: SeatId,
+    pub(crate) conns: Vec<Conn>,
+    pub(crate) seats: Vec<Seat>,
+    pub(crate) config: sim::MatchConfig,
+    pub(crate) level: Option<BlobHash>,
+    pub(crate) admin: SeatId,
     /// `LobbyState::llm_think_s`.
-    llm_think_s: u16,
-    phase: Phase,
-    log: Vec<LogEntry>,
-    blobs: Vec<(BlobHash, Vec<u8>)>,
-    uploads: Vec<(BlobHash, Vec<u8>)>,
+    pub(crate) llm_think_s: u16,
+    pub(crate) phase: Phase,
+    pub(crate) log: Vec<LogEntry>,
+    pub(crate) blobs: Vec<(BlobHash, Vec<u8>)>,
+    pub(crate) uploads: Vec<(BlobHash, Vec<u8>)>,
     /// Every recorded desync: `(turn, connection)`.
-    desyncs: Vec<(Turn, ConnId)>,
+    pub(crate) desyncs: Vec<(Turn, ConnId)>,
 }
 
 impl RoomCore {
@@ -256,6 +303,11 @@ impl RoomCore {
             Phase::Playing(p) => RoomPhase::Playing {
                 turn: p.turn,
                 active: p.active,
+            },
+            Phase::Live(l) => RoomPhase::Live {
+                tick: l.next_bundle_tick,
+                epoch: l.epoch,
+                open_session: l.open_session,
             },
             Phase::Over => RoomPhase::Over,
             Phase::Desynced(t) => RoomPhase::Desynced { turn: *t },
@@ -318,6 +370,7 @@ impl RoomCore {
                 hashes: p.hashes.clone(),
                 canon: p.canon.clone(),
             },
+            Phase::Live(l) => HandoffPhase::Live(l.to_handoff(now)),
             Phase::Over => HandoffPhase::Over,
             Phase::Desynced(t) => HandoffPhase::Desynced(*t),
         };
@@ -371,7 +424,14 @@ impl RoomCore {
             return Err(ImportError::Malformed);
         }
         for seat in &body.seats {
-            if !valid_name(&seat.s.name) || seat.s.team.0 >= MAX_SEATS {
+            if !valid_name(&seat.s.name)
+                || seat.s.team.0 >= MAX_SEATS
+                || seat
+                    .s
+                    .spellbook
+                    .as_ref()
+                    .is_some_and(|b| !crate::room_live::valid_spellbook_wire(b))
+            {
                 return Err(ImportError::Malformed);
             }
         }
@@ -443,11 +503,17 @@ impl RoomCore {
                     early: Vec::new(),
                 })
             }
+            HandoffPhase::Live(h) => {
+                let live =
+                    crate::room_live::LivePlay::from_handoff(h, now, cfg.live_log_ring_ticks)
+                        .ok_or(ImportError::Malformed)?;
+                Phase::Live(Box::new(live))
+            }
             HandoffPhase::Over => Phase::Over,
             HandoffPhase::Desynced(t) => Phase::Desynced(t),
         };
 
-        let playing = matches!(phase, Phase::Playing(_));
+        let playing = matches!(phase, Phase::Playing(_) | Phase::Live(_));
         let seats = body
             .seats
             .into_iter()
@@ -554,6 +620,26 @@ impl RoomCore {
                 }
             }
             ClientMsg::Ping => out.push(Out::Send(from, ServerMsg::Pong)),
+            ClientMsg::LiveInput { seat, frames } => self.live_input(from, seat, frames, &mut out),
+            ClientMsg::LiveHash(lh) => self.live_hash(now, from, lh, &mut out),
+            ClientMsg::EnterSeat { start, at } => self.enter_seat(from, *start, at, &mut out),
+            ClientMsg::LeaveSeat(seat) => self.leave_seat_msg(now, from, seat, &mut out),
+            ClientMsg::SnapshotBegin {
+                transfer_id,
+                tick,
+                total_len,
+                hash,
+            } => self.snapshot_begin(now, from, transfer_id, tick, total_len, hash, &mut out),
+            ClientMsg::SnapshotChunk {
+                transfer_id,
+                offset,
+                bytes,
+            } => self.snapshot_chunk(now, from, transfer_id, offset, bytes, &mut out),
+            ClientMsg::SnapshotReject { transfer_id } => {
+                self.snapshot_reject(now, from, transfer_id, &mut out)
+            }
+            ClientMsg::ResetEpoch => self.reset_epoch(now, from, fresh, &mut out),
+            ClientMsg::TabHidden(hidden) => self.tab_hidden(now, from, hidden, &mut out),
         }
         out
     }
@@ -568,8 +654,19 @@ impl RoomCore {
         out
     }
 
-    /// Time passes: silence, leave grace, deadlines.
+    /// Time passes: silence, leave grace, deadlines, and paged live-log catch-up (using the
+    /// default [`crate::LIVE_REPLAY_PAGE_ENTRIES`] per connection per tick).
     pub fn tick(&mut self, now: u64) -> Vec<Out> {
+        self.tick_with_replay_budget(now, |_| crate::LIVE_REPLAY_PAGE_ENTRIES)
+    }
+
+    /// Time passes, using `replay_budget(conn)` to bound how many queued live-log catch-up
+    /// entries are emitted to each replaying connection in this pump.
+    pub fn tick_with_replay_budget(
+        &mut self,
+        now: u64,
+        mut replay_budget: impl FnMut(ConnId) -> usize,
+    ) -> Vec<Out> {
         let mut out = Vec::new();
         // Silent connections are closed and treated as dropped.
         let silent: Vec<(ConnId, u64)> = self
@@ -655,6 +752,8 @@ impl RoomCore {
             }
             // Fewer seated connections may complete a quorum.
             self.check_quorum(now, &mut out);
+        } else if matches!(self.phase, Phase::Live(_)) {
+            self.tick_live(now, &mut replay_budget, &mut out);
         }
         out
     }
@@ -662,7 +761,7 @@ impl RoomCore {
     // -----------------------------------------------------------------------------------------
     // Connections
 
-    fn conn_index(&self, id: ConnId) -> Option<usize> {
+    pub(crate) fn conn_index(&self, id: ConnId) -> Option<usize> {
         self.conns.binary_search_by_key(&id, |c| c.id).ok()
     }
 
@@ -717,14 +816,40 @@ impl RoomCore {
         if !valid_name(&name) {
             return refuse(out, ErrorCode::Malformed);
         }
+        if matches!(self.phase, Phase::Live(_)) {
+            self.hello_live(
+                now,
+                from,
+                ClientMsg::Hello {
+                    proto,
+                    sim_id,
+                    room,
+                    token,
+                    name,
+                    role,
+                    resume_seq,
+                },
+                fresh,
+                out,
+            );
+            return;
+        }
         let mut conn = Conn {
             id: from,
             role,
+            name: name.clone(),
             token: None,
             last_heard: now,
             bucket: u64::from(self.cfg.rate.burst) * 1000,
             refilled: now,
             limited: false,
+            syncing_snapshot: false,
+            replay_next_seq: None,
+            hidden_since: None,
+            snapshot_rejects: 0,
+            ejected: false,
+            bad_donor: false,
+            rejected_donors: Vec::new(),
         };
         match role {
             Role::Spectator => {
@@ -848,12 +973,12 @@ impl RoomCore {
     }
 
     /// The connection that owns the admin seat.
-    fn admin_conn(&self) -> Option<ConnId> {
+    pub(crate) fn admin_conn(&self) -> Option<ConnId> {
         self.seats.get(usize::from(self.admin.0))?.s.owner
     }
 
     /// After anything that may move the admin role: the new admin gets the claim tokens.
-    fn claims_to_new_admin(&self, before: Option<ConnId>, out: &mut Vec<Out>) {
+    pub(crate) fn claims_to_new_admin(&self, before: Option<ConnId>, out: &mut Vec<Out>) {
         let now = self.admin_conn();
         if let Some(to) = now
             && now != before
@@ -863,9 +988,12 @@ impl RoomCore {
     }
 
     /// Forgets a connection: its seats lose their owner (and later leave the match).
-    fn drop_conn(&mut self, gone_at: u64, now: u64, id: ConnId, out: &mut Vec<Out>) {
+    pub(crate) fn drop_conn(&mut self, gone_at: u64, now: u64, id: ConnId, out: &mut Vec<Out>) {
         let Some(i) = self.conn_index(id) else { return };
         self.conns.remove(i);
+        if matches!(self.phase, Phase::Live(_)) {
+            self.on_drop_conn_live(now, id, out);
+        }
         for s in &mut self.seats {
             if s.s.owner == Some(id) {
                 s.s.owner = None;
@@ -884,7 +1012,7 @@ impl RoomCore {
     /// connected human seat (preferring one still in play) becomes admin, and built-in bot seats
     /// (`Easy` / `Tactical`) move to the new admin's connection. Returns `true` if `admin` or any
     /// bot seat's owner changed.
-    fn migrate_admin(&mut self, deadline_now: Option<u64>) -> bool {
+    pub(crate) fn migrate_admin(&mut self, deadline_now: Option<u64>) -> bool {
         let cur_admin = self.seats.get(usize::from(self.admin.0));
         let cur_owner = cur_admin.and_then(|s| s.s.owner);
         let cur_out = cur_admin.is_some_and(|s| s.out);
@@ -941,13 +1069,13 @@ impl RoomCore {
     }
 
     /// Keeps `admin` pointing at a seat.
-    fn fix_admin(&mut self) {
+    pub(crate) fn fix_admin(&mut self) {
         if usize::from(self.admin.0) >= self.seats.len() {
             self.admin = SeatId(0);
         }
     }
 
-    fn owned(&self, conn: ConnId) -> impl Iterator<Item = SeatId> + '_ {
+    pub(crate) fn owned(&self, conn: ConnId) -> impl Iterator<Item = SeatId> + '_ {
         self.seats
             .iter()
             .enumerate()
@@ -955,7 +1083,7 @@ impl RoomCore {
             .map(|(i, _)| SeatId(i as u8)) // < MAX_SEATS
     }
 
-    fn owns(&self, conn: ConnId, seat: SeatId) -> bool {
+    pub(crate) fn owns(&self, conn: ConnId, seat: SeatId) -> bool {
         self.seats
             .get(usize::from(seat.0))
             .is_some_and(|s| s.s.owner == Some(conn))
@@ -965,17 +1093,17 @@ impl RoomCore {
         self.owns(conn, self.admin)
     }
 
-    fn broadcast(&self, msg: &ServerMsg, out: &mut Vec<Out>) {
+    pub(crate) fn broadcast(&self, msg: &ServerMsg, out: &mut Vec<Out>) {
         for c in &self.conns {
             out.push(Out::Send(c.id, msg.clone()));
         }
     }
 
-    fn broadcast_lobby(&self, out: &mut Vec<Out>) {
+    pub(crate) fn broadcast_lobby(&self, out: &mut Vec<Out>) {
         self.broadcast(&ServerMsg::LobbyState(self.lobby()), out);
     }
 
-    fn broadcast_lobby_except(&self, except: ConnId, out: &mut Vec<Out>) {
+    pub(crate) fn broadcast_lobby_except(&self, except: ConnId, out: &mut Vec<Out>) {
         let msg = ServerMsg::LobbyState(self.lobby());
         for c in &self.conns {
             if c.id != except {
@@ -1021,6 +1149,7 @@ impl RoomCore {
                 | LobbyOp::SetLevel(_)
                 | LobbyOp::Start
                 | LobbyOp::SetLlmThink(_)
+                | LobbyOp::StartOpenSession
         );
         if admin_only && !self.is_admin(from) {
             return err(out, from, ErrorCode::NotAdmin);
@@ -1043,6 +1172,9 @@ impl RoomCore {
                 if !valid_name(&name) {
                     return err(out, from, ErrorCode::Malformed);
                 }
+                if let Some(ci) = self.conn_index(from) {
+                    self.conns[ci].name = name.clone();
+                }
                 // The connection's first human seat; hot-seat names need a seat (backlog).
                 if let Some(s) = self
                     .seats
@@ -1055,6 +1187,9 @@ impl RoomCore {
             LobbyOp::SetSpellbook { seat, spellbook } => {
                 if !self.owns(from, seat) {
                     return err(out, from, ErrorCode::NotAdmin);
+                }
+                if !crate::room_live::valid_spellbook_wire(&spellbook) {
+                    return err(out, from, ErrorCode::Malformed);
                 }
                 self.seats[usize::from(seat.0)].s.spellbook = Some(spellbook);
             }
@@ -1080,6 +1215,9 @@ impl RoomCore {
                 s.s.team = team;
             }
             LobbyOp::AddBot(kind) => {
+                if kind == BotKind::LlmHarness && self.config.mode == MatchMode::Live {
+                    return err(out, from, ErrorCode::CannotStart);
+                }
                 if self.seats.len() >= usize::from(MAX_SEATS) {
                     return err(out, from, ErrorCode::RoomFull);
                 }
@@ -1199,6 +1337,7 @@ impl RoomCore {
                 }
             }
             LobbyOp::Start => return self.start(now, from, fresh, out),
+            LobbyOp::StartOpenSession => return self.start_open_session(now, from, fresh, out),
             LobbyOp::BlobOk(hash) | LobbyOp::BlobBad(hash) => {
                 if self.level != Some(hash) {
                     return; // A stale ack for a previous level.
@@ -1219,6 +1358,9 @@ impl RoomCore {
     }
 
     fn start(&mut self, now: u64, from: ConnId, fresh: [u8; 16], out: &mut Vec<Out>) {
+        if self.config.mode == MatchMode::Live {
+            return self.start_live_trial(now, from, fresh, out);
+        }
         let n = self.seats.len();
         let min = if self.config.mode == MatchMode::Sandbox {
             1
@@ -1312,7 +1454,8 @@ impl RoomCore {
         let player = self
             .conn_index(from)
             .is_some_and(|i| self.conns[i].role == Role::Player);
-        if !player || !matches!(self.phase, Phase::Lobby) {
+        let blob_phase_ok = matches!(self.phase, Phase::Lobby) || self.is_open_session();
+        if !player || !blob_phase_ok {
             return err(out, from, ErrorCode::InProgress);
         }
         if self.blobs.iter().any(|(h, _)| *h == hash) {
@@ -1393,6 +1536,27 @@ impl RoomCore {
         if !self.owns(from, seat) {
             return err(out, from, ErrorCode::NotAdmin);
         }
+        if let Phase::Live(l) = &mut self.phase {
+            if l.open_session {
+                self.leave_open_seat(now, seat, out);
+                return;
+            }
+            let idx = usize::from(seat.0);
+            if self.seats[idx].out {
+                return;
+            }
+            self.seats[idx].out = true;
+            l.queues[idx].reset();
+            l.pending_ctl.push(Ctl::Concede(seat));
+            if self.cfg.kind == RoomKind::Relay && seat == self.admin {
+                let before = self.admin_conn();
+                if self.migrate_admin(Some(now)) {
+                    self.claims_to_new_admin(before, out);
+                    self.broadcast_lobby(out);
+                }
+            }
+            return;
+        }
         let Phase::Playing(p) = &mut self.phase else {
             return err(out, from, ErrorCode::InProgress);
         };
@@ -1450,7 +1614,7 @@ impl RoomCore {
     }
 
     /// The identity a connection votes as: its token, if it owns a seat still in the match.
-    fn voter(&self, conn: ConnId) -> Option<SeatToken> {
+    pub(crate) fn voter(&self, conn: ConnId) -> Option<SeatToken> {
         self.seats
             .iter()
             .any(|s| s.s.owner == Some(conn) && !s.out)
@@ -1585,7 +1749,7 @@ impl RoomCore {
     }
 }
 
-fn err(out: &mut Vec<Out>, to: ConnId, code: ErrorCode) {
+pub(crate) fn err(out: &mut Vec<Out>, to: ConnId, code: ErrorCode) {
     out.push(Out::Send(to, ServerMsg::Error { code }));
 }
 
@@ -1594,7 +1758,12 @@ fn valid_name(name: &str) -> bool {
     (1..=16).contains(&n) && !name.chars().any(char::is_control)
 }
 
-fn new_seat(name: String, team: TeamId, kind: SeatKind, owner: Option<ConnId>) -> LobbySeat {
+pub(crate) fn new_seat(
+    name: String,
+    team: TeamId,
+    kind: SeatKind,
+    owner: Option<ConnId>,
+) -> LobbySeat {
     LobbySeat {
         name,
         team,
@@ -1608,7 +1777,7 @@ fn new_seat(name: String, team: TeamId, kind: SeatKind, owner: Option<ConnId>) -
     }
 }
 
-fn empty_spellbook() -> Spellbook {
+pub(crate) fn empty_spellbook() -> Spellbook {
     Spellbook {
         name: String::new(),
         spells: core::array::from_fn(|_| SpellRef(Vec::new())),
@@ -1617,7 +1786,7 @@ fn empty_spellbook() -> Spellbook {
     }
 }
 
-fn send_blob(out: &mut Vec<Out>, to: ConnId, hash: BlobHash, bytes: &[u8]) {
+pub(crate) fn send_blob(out: &mut Vec<Out>, to: ConnId, hash: BlobHash, bytes: &[u8]) {
     let mut offset = 0usize;
     for chunk in bytes.chunks(BLOB_CHUNK) {
         out.push(Out::Send(
@@ -1653,6 +1822,7 @@ enum HandoffPhase {
     },
     Over,
     Desynced(Turn),
+    Live(crate::room_live::HandoffLive),
 }
 
 #[derive(Serialize, Deserialize)]

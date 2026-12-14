@@ -50,7 +50,7 @@ pub fn hash_trail(seed: u64, ticks: u32, every: u32) -> Vec<(u32, u64)> {
     for t in 0..ticks {
         let input = match sim.needs() {
             Needs::Input(_) => synthetic_input(seed, t),
-            Needs::Nothing => TickInput::default(),
+            Needs::Nothing | Needs::All => TickInput::default(),
             Needs::Finished(_) => break,
         };
         sim.tick(input, &mut out);
@@ -113,6 +113,161 @@ pub fn bench(seed: u64, scene: arena::Scene, warmup: u32, ticks: u32) -> Option<
         max_awake_chunks: awake_max,
         chunks: w.div_ceil(32) * h.div_ceil(32),
     })
+}
+
+/// Builds a deterministic match on a validated `w × h` level using the shipped content tables
+/// and `Ignis` vs `Geoclast` spellbooks through `content::local_start` → `content::resolve`.
+pub fn sized_content_sim(w: u16, h: u16, seed: u64, scene: arena::Scene) -> Result<Sim, String> {
+    let (tables, books) = play::content()?;
+    let level = arena::level_data_sized(&tables, w, h, seed, scene)
+        .map_err(|e| format!("arena {w}x{h}: {e:?}"))?;
+    let report = level.validate(&tables);
+    if !report.ok() {
+        return Err(format!("arena {w}x{h} invalid: {:?}", report.failures));
+    }
+    let find_book = |name: &str| {
+        books
+            .iter()
+            .find(|b| b.name == name)
+            .cloned()
+            .unwrap_or_else(|| tables.default_spellbook.clone())
+    };
+    let seats = vec![
+        content::LocalSeat {
+            team: sim::TeamId(0),
+            spellbook: find_book("Ignis"),
+            skin: None,
+        },
+        content::LocalSeat {
+            team: sim::TeamId(1),
+            spellbook: find_book("Geoclast"),
+            skin: None,
+        },
+    ];
+    let (start, blobs) = content::local_start(seed, sim::MatchConfig::duel(), &level, &seats)
+        .map_err(|e| format!("local_start: {e:?}"))?;
+    let init = content::resolve(&start, &blobs, &tables).map_err(|e| format!("resolve: {e:?}"))?;
+    Sim::new(tables, &init).map_err(|e| format!("Sim::new: {e:?}"))
+}
+
+/// Runs a deterministic shipped-content match on a `w × h` arena for `ticks` ticks and returns
+/// `(tick, state_hash)` every `every` ticks (and after the last tick), for `Map-0` S/M/L/Extreme
+/// INV-2 cross-target verification.
+pub fn hash_trail_sized(
+    w: u16,
+    h: u16,
+    seed: u64,
+    ticks: u32,
+    every: u32,
+) -> Result<Vec<(u32, u64)>, String> {
+    let every = every.max(1);
+    let mut sim = sized_content_sim(w, h, seed, arena::Scene::Churn)?;
+    let mut out = Vec::new();
+    let mut trail = Vec::new();
+    for t in 0..ticks {
+        let input = match sim.needs() {
+            Needs::Input(_) => synthetic_input_sized(&sim, seed, t),
+            Needs::Nothing | Needs::All => TickInput::default(),
+            Needs::Finished(_) => break,
+        };
+        sim.tick(input, &mut out);
+        out.clear();
+        let done = sim.tick_count();
+        if done.is_multiple_of(every) || t + 1 == ticks {
+            trail.push((done, sim.state_hash()));
+        }
+    }
+    Ok(trail)
+}
+
+/// Runs `warmup` untimed ticks, then times `ticks` ticks of a `w × h` arena `scene` using the
+/// shipped content tables.
+pub fn bench_sized(
+    w: u16,
+    h: u16,
+    seed: u64,
+    scene: arena::Scene,
+    warmup: u32,
+    ticks: u32,
+) -> Result<BenchReport, String> {
+    let mut sim = sized_content_sim(w, h, seed, scene)?;
+    let mut out = Vec::new();
+    for _ in 0..warmup {
+        sim.tick(TickInput::default(), &mut out);
+        out.clear();
+    }
+    let mut times = Vec::with_capacity(ticks as usize);
+    let (mut awake_sum, mut awake_max) = (0u64, 0u16);
+    for _ in 0..ticks.max(1) {
+        let t0 = std::time::Instant::now();
+        sim.tick(TickInput::default(), &mut out);
+        times.push(t0.elapsed().as_micros() as u64);
+        out.clear();
+        let a = sim.stats().awake_chunks;
+        awake_sum += u64::from(a);
+        awake_max = awake_max.max(a);
+    }
+    let n = times.len() as u64;
+    let mean = times.iter().sum::<u64>() / n;
+    times.sort_unstable();
+    let pct = |p: usize| times[(times.len() * p / 100).min(times.len() - 1)];
+    let (sw, sh) = sim.size();
+    Ok(BenchReport {
+        ticks: n as u32,
+        mean_us: mean,
+        p50_us: pct(50),
+        p95_us: pct(95),
+        p99_us: pct(99),
+        max_us: times[times.len() - 1],
+        mean_awake_chunks: (awake_sum / n) as u32,
+        max_awake_chunks: awake_max,
+        chunks: sw.div_ceil(32) * sh.div_ceil(32),
+    })
+}
+
+fn synthetic_input_sized(sim: &Sim, seed: u64, tick: u32) -> TickInput {
+    let r = sim::rng::rng(seed ^ 0x4D41_5030_5349, tick, 0, 0, 0);
+    let (w, h) = sim.size();
+    let act = match r >> 28 {
+        0 => Some(Act::Cast {
+            slot: (r % sim::SLOTS as u32) as u8,
+            power: ((r >> 8) % 61 + 40) as u8,
+        }),
+        1 => {
+            // Exercise `Act::CastStroke` near the active artificer so Geoclast paints terrain too.
+            let me = sim
+                .turn()
+                .active_artificer
+                .and_then(|id| sim.artificers().into_iter().find(|a| a.id == id));
+            if let Some(a) = me {
+                let x0 = (a.pos.x + 18).clamp(8, i32::from(w) - 8) as u16;
+                let y0 = (a.pos.y - 4).clamp(8, i32::from(h) - 8) as u16;
+                let x1 = (a.pos.x + 36).clamp(8, i32::from(w) - 8) as u16;
+                let y1 = (a.pos.y - 22).clamp(8, i32::from(h) - 8) as u16;
+                let mut pts = [(0u16, 0u16); sim::STROKE_MAX_PTS];
+                pts[0] = (x0, y0);
+                pts[1] = (x1, y1);
+                Some(Act::CastStroke {
+                    slot: 0,
+                    stroke: sim::Stroke { n: 2, pts },
+                })
+            } else {
+                Some(Act::Swift {
+                    power: ((r >> 8) % 100 + 1) as u8,
+                })
+            }
+        }
+        2 => Some(Act::Swift {
+            power: ((r >> 8) % 100 + 1) as u8,
+        }),
+        3 => Some(Act::EndTurn),
+        _ => None,
+    };
+    TickInput {
+        buttons: (r & 0x07) as u8,
+        aim: ((r >> 12) % 28_000 + 2_000) as u16,
+        act,
+    }
 }
 
 fn synthetic_input(seed: u64, tick: u32) -> TickInput {
