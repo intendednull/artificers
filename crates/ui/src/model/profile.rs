@@ -10,6 +10,8 @@ enum Page {
     Home,
     Preview(String),
     Confirm,
+    Recovery,
+    ConfirmFresh,
     Library {
         entry: String,
         action: String,
@@ -25,6 +27,7 @@ pub(super) struct Panel {
     counts: String,
     message: String,
     spare: bool,
+    recoverable: bool,
     files: bool,
 }
 
@@ -85,6 +88,19 @@ impl UiModel {
             }
             "btn.profile.export" => Op::Export,
             "btn.profile.import" => Op::Pick,
+            "btn.profile.recovery" => {
+                p.page = Page::Recovery;
+                return vec![];
+            }
+            "btn.profile.download_original" => Op::DownloadOriginal,
+            "btn.profile.start_fresh" => {
+                p.page = Page::ConfirmFresh;
+                return vec![];
+            }
+            "btn.profile.confirm_fresh" => {
+                p.page = Page::Home;
+                Op::Recover
+            }
             "btn.profile.library" => Op::Browse(0),
             "btn.profile.prev" => Op::Browse(-1),
             "btn.profile.next" => Op::Browse(1),
@@ -119,11 +135,17 @@ impl UiModel {
                 state,
                 counts,
                 spare,
+                recoverable,
                 files,
             } => {
                 self.profile.state = state;
                 self.profile.counts = counts;
                 self.profile.spare = spare;
+                self.profile.recoverable = recoverable;
+                if !recoverable && matches!(self.profile.page, Page::Recovery | Page::ConfirmFresh)
+                {
+                    self.profile.page = Page::Home;
+                }
                 self.profile.files = files;
             }
             Event::Notice(text) => {
@@ -146,6 +168,7 @@ impl UiModel {
                 self.wardrobe = defaults.wardrobe;
                 self.books = defaults.books;
                 self.item_looks = defaults.item_looks;
+                self.newer_art = defaults.newer_art;
                 self.forge = defaults.forge;
                 self.anvil = defaults.anvil;
                 self.maps.clear();
@@ -178,6 +201,9 @@ impl UiModel {
                     v.put(ids::BTN_PROFILE_EXPORT, button("Save backup"));
                     v.put(ids::BTN_PROFILE_IMPORT, button("Open backup"));
                 }
+                if p.recoverable {
+                    v.put(ids::BTN_PROFILE_RECOVERY, button("Recovery"));
+                }
                 if p.spare {
                     v.put(ids::BTN_PROFILE_LIBRARY, button("Extra copies"));
                 }
@@ -185,6 +211,28 @@ impl UiModel {
                     p.state.as_str(),
                     p.counts.as_str(),
                     "Backups include your name, art and epitaph. Keep them private.",
+                )
+            }
+            Page::Recovery => {
+                v.put(
+                    ids::BTN_PROFILE_DOWNLOAD_ORIGINAL,
+                    button("Download original").sel(true),
+                );
+                v.put(ids::BTN_PROFILE_START_FRESH, button("Start fresh…"));
+                v.put(ids::BTN_PROFILE_CANCEL, button("Cancel"));
+                (
+                    "Unreadable save",
+                    "The original is still here.",
+                    "Keep a private copy first. A newer version may be able to read it.",
+                )
+            }
+            Page::ConfirmFresh => {
+                v.put(ids::BTN_PROFILE_CONFIRM_FRESH, button("Replace original"));
+                v.put(ids::BTN_PROFILE_CANCEL, button("Cancel").sel(true));
+                (
+                    "Replace the unreadable save?",
+                    p.counts.as_str(),
+                    "Only this session will remain on this device. This cannot be undone.",
                 )
             }
             Page::Preview(report) => {

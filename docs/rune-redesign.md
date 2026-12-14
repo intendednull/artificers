@@ -50,6 +50,15 @@ other six spells and the Swift choice, even if a preset was selected.
 The **Fork** tab groups all multi-shot fans by ray count and shows the spread angle. The ordinary modifier tab
 uses the open-corner mark. A fork shows three prongs.
 
+### Comparing a frame
+
+Set `SPELL_PAIR_FRAMES` to an empty directory and run
+`cargo test -p client pair_courses_fire_the_same_ingredients_in_two_distinct_orders`.
+The test writes eight files named `pair-N-S.rgba`, where N is the zero-based
+pair number and S is 0 for A or 1 for B. Each contains 141 frames of 160 × 120
+RGBA8 pixels. Frame 0 is the launch tick. Subsequent frames are one simulation
+tick apart. Existing files are never overwritten.
+
 ## What it costs
 
 No book budget. No per-spell budget. No mandatory cheap spell. No locked rune palette, promotion, demotion or stripping. Adding a rune changes only this spell. Show the actual wait next to the result, with the arithmetic available on inspection.

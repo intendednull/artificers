@@ -1065,6 +1065,11 @@ mod tests {
         let mut fonts = Assets::<Font>::default();
         let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
         let mut tb = LiveTestbox::default();
+        // Optional visual QA. Capture the real cavern framebuffer, one
+        // RGBA frame per tick, for side-by-side scrubbing of both orders.
+        // The directory must already exist. Never overwrite an older run.
+        use std::io::Write;
+        let capture = std::env::var_os("SPELL_PAIR_FRAMES").map(std::path::PathBuf::from);
         let mut seen = std::collections::BTreeSet::new();
         for (index, counts) in [[3, 4], [3, 1], [1, 1], [1, 1]].into_iter().enumerate() {
             let pair = shell.model.combo().unwrap();
@@ -1108,10 +1113,21 @@ mod tests {
                     side
                 );
                 let mut frames = Vec::new();
+                let mut stream = capture.as_ref().map(|dir| {
+                    let file =
+                        std::fs::File::create_new(dir.join(format!("pair-{index}-{side}.rgba")))
+                            .unwrap();
+                    let mut stream = std::io::BufWriter::new(file);
+                    stream.write_all(&tb.render_rgba(&theme)).unwrap();
+                    stream
+                });
                 let mut max_material = 0;
                 let material = mat_id(t, if index == 2 { "Crystal" } else { "Lava" }, MatId::AIR);
                 for tick in 1..=140 {
                     tb.step_one_tick();
+                    if let Some(writer) = &mut stream {
+                        writer.write_all(&tb.render_rgba(&theme)).unwrap();
+                    }
                     if [4, 12, 25, 34, 52, 90, 140].contains(&tick) {
                         frames.push(tb.render_rgba(&theme));
                         let cells = tb.sim.as_ref().unwrap().cells();
@@ -1125,6 +1141,9 @@ mod tests {
                 );
                 if index >= 2 {
                     assert!(max_material > 0, "{} {side} lacks its material", pair.title);
+                }
+                if let Some(mut writer) = stream {
+                    writer.flush().unwrap();
                 }
                 traces.push(frames);
             }

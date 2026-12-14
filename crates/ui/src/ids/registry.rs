@@ -216,6 +216,10 @@ pub const BTN_PROFILE_IMPORT: FixedId = FixedId("btn.profile.import");
 pub const BTN_PROFILE_MERGE: FixedId = FixedId("btn.profile.merge");
 pub const BTN_PROFILE_REPLACE: FixedId = FixedId("btn.profile.replace");
 pub const BTN_PROFILE_CONFIRM_REPLACE: FixedId = FixedId("btn.profile.confirm_replace");
+pub const BTN_PROFILE_RECOVERY: FixedId = FixedId("btn.profile.recovery");
+pub const BTN_PROFILE_DOWNLOAD_ORIGINAL: FixedId = FixedId("btn.profile.download_original");
+pub const BTN_PROFILE_START_FRESH: FixedId = FixedId("btn.profile.start_fresh");
+pub const BTN_PROFILE_CONFIRM_FRESH: FixedId = FixedId("btn.profile.confirm_fresh");
 pub const BTN_PROFILE_CANCEL: FixedId = FixedId("btn.profile.cancel");
 pub const BTN_PROFILE_LIBRARY: FixedId = FixedId("btn.profile.library");
 pub const BTN_PROFILE_PREV: FixedId = FixedId("btn.profile.prev");
@@ -752,6 +756,10 @@ pub const FIXED: &[FixedId] = &[
     BTN_PROFILE_MERGE,
     BTN_PROFILE_REPLACE,
     BTN_PROFILE_CONFIRM_REPLACE,
+    BTN_PROFILE_RECOVERY,
+    BTN_PROFILE_DOWNLOAD_ORIGINAL,
+    BTN_PROFILE_START_FRESH,
+    BTN_PROFILE_CONFIRM_FRESH,
     BTN_PROFILE_CANCEL,
     BTN_PROFILE_LIBRARY,
     BTN_PROFILE_PREV,

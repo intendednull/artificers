@@ -24,6 +24,8 @@ pub mod shell;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProfileOp {
     Inspect,
+    DownloadOriginal,
+    Recover,
     Export,
     Pick,
     Cancel,
@@ -41,6 +43,7 @@ pub enum ProfileEvent {
         state: String,
         counts: String,
         spare: bool,
+        recoverable: bool,
         files: bool,
     },
     Preview(String),
