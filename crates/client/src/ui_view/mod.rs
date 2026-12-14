@@ -20,6 +20,7 @@ pub mod party;
 pub mod theme;
 pub mod tooltip;
 pub mod view;
+pub mod wardrobe_preview;
 
 use std::collections::BTreeMap;
 
@@ -73,7 +74,8 @@ impl Plugin for UiViewPlugin {
             .add_systems(
                 PostUpdate,
                 (measure, hover_style).chain().after(UiSystems::PostLayout),
-            );
+            )
+            .add_systems(Update, wardrobe_preview::animate.after(sync));
     }
 }
 
@@ -287,7 +289,7 @@ fn sync(
             .iter()
             .any(|m| m.as_str() == "modal.post_match");
         let sudden_death = crate::play::sudden_death_active();
-        let new_image = canvases.update(&c.shell.model, &snap, &theme, &mut images)
+        let new_image = canvases.update(&c.shell.model, &c.shell.sim, &snap, &theme, &mut images)
             | anvil_textures.update(&c.shell.model, &snap, &mut images);
         let model = &c.shell.model;
         let hud = model.hud_facts();

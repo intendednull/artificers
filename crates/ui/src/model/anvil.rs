@@ -147,6 +147,14 @@ struct AnvilSnapshot {
     custom: CustomPalette,
 }
 
+#[derive(Clone, Debug)]
+struct ActiveAnvilStroke {
+    tool: AnvilTool,
+    last: (i32, i32),
+    before: Option<AnvilSnapshot>,
+    undo_pushed: bool,
+}
+
 /// State of the 16×16 Anvil Item Painter modal.
 #[derive(Clone, Debug)]
 pub struct AnvilState {
@@ -166,6 +174,7 @@ pub struct AnvilState {
     pub rev: u32,
     undo: Vec<AnvilSnapshot>,
     redo: Vec<AnvilSnapshot>,
+    active_stroke: Option<ActiveAnvilStroke>,
 }
 
 impl Default for AnvilState {
@@ -187,6 +196,7 @@ impl Default for AnvilState {
             rev: 0,
             undo: Vec::new(),
             redo: Vec::new(),
+            active_stroke: None,
         }
     }
 }
@@ -226,6 +236,7 @@ impl AnvilState {
             rev: 1,
             undo: Vec::new(),
             redo: Vec::new(),
+            active_stroke: None,
         }
     }
 
@@ -264,12 +275,145 @@ impl AnvilState {
         }
     }
 
-    fn push_undo(&mut self) {
+    fn push_undo_snapshot(&mut self, snap: AnvilSnapshot) {
         if self.undo.len() >= HISTORY_CAP {
             self.undo.remove(0);
         }
-        self.undo.push(self.snapshot());
+        self.undo.push(snap);
         self.redo.clear();
+    }
+
+    fn push_undo(&mut self) {
+        let snap = self.snapshot();
+        self.push_undo_snapshot(snap);
+    }
+
+    fn paint_points_raw(&mut self, tool: AnvilTool, pts: &[(i32, i32)]) -> Vec<PaintedCell> {
+        let value = if tool == AnvilTool::Eraser {
+            TRANSPARENT
+        } else {
+            self.color.clamp(1, MAX_PIXEL_INDEX)
+        };
+        let mut changed = Vec::new();
+        for &(x, y) in pts {
+            let (Ok(ux), Ok(uy)) = (usize::try_from(x), usize::try_from(y)) else {
+                continue;
+            };
+            if ux >= ITEM_WIDTH || uy >= ITEM_HEIGHT {
+                continue;
+            }
+            let idx = uy * ITEM_WIDTH + ux;
+            if self.pixels[idx] != value {
+                self.pixels[idx] = value;
+                changed.push(PaintedCell {
+                    x: ux as u16,
+                    y: uy as u16,
+                    v: value,
+                });
+            }
+            if self.mirror_x {
+                let mx = ITEM_WIDTH - 1 - ux;
+                if mx != ux {
+                    let midx = uy * ITEM_WIDTH + mx;
+                    if self.pixels[midx] != value {
+                        self.pixels[midx] = value;
+                        changed.push(PaintedCell {
+                            x: mx as u16,
+                            y: uy as u16,
+                            v: value,
+                        });
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Starts a live continuous stroke on pointer press (paints immediately and captures at most
+    /// one Undo snapshot for the entire drag).
+    pub fn stroke_start(&mut self, x: i32, y: i32) -> Vec<PaintedCell> {
+        self.active_stroke = None;
+        let tool = self.tool;
+        if tool == AnvilTool::Fill {
+            let changed = self.apply_stroke(&[(x, y)]);
+            self.active_stroke = Some(ActiveAnvilStroke {
+                tool,
+                last: (x, y),
+                before: None,
+                undo_pushed: true,
+            });
+            return changed;
+        }
+        let before = self.snapshot();
+        let changed = self.paint_points_raw(tool, &[(x, y)]);
+        let undo_pushed = !changed.is_empty();
+        let saved_before = if undo_pushed {
+            self.push_undo_snapshot(before);
+            self.preset = None;
+            self.bump_rev();
+            None
+        } else {
+            Some(before)
+        };
+        self.active_stroke = Some(ActiveAnvilStroke {
+            tool,
+            last: (x, y),
+            before: saved_before,
+            undo_pushed,
+        });
+        changed
+    }
+
+    /// Continues a live stroke as the pointer drags to `(x, y)` without pushing another Undo entry.
+    pub fn stroke_move(&mut self, x: i32, y: i32) -> Vec<PaintedCell> {
+        let Some(mut stroke) = self.active_stroke.take() else {
+            return self.stroke_start(x, y);
+        };
+        if stroke.tool == AnvilTool::Fill {
+            self.active_stroke = Some(stroke);
+            return Vec::new();
+        }
+        if (x, y) == stroke.last {
+            self.active_stroke = Some(stroke);
+            return Vec::new();
+        }
+        let seg = interpolate_anvil_segment(stroke.last, (x, y));
+        let changed = self.paint_points_raw(stroke.tool, &seg);
+        if !changed.is_empty() {
+            if !stroke.undo_pushed
+                && let Some(b) = stroke.before.take()
+            {
+                self.push_undo_snapshot(b);
+                stroke.undo_pushed = true;
+            }
+            self.preset = None;
+            self.bump_rev();
+        }
+        stroke.last = (x, y);
+        self.active_stroke = Some(stroke);
+        changed
+    }
+
+    /// Finalizes a live stroke on pointer release.
+    pub fn stroke_end(&mut self, x: i32, y: i32) -> Vec<PaintedCell> {
+        let Some(mut stroke) = self.active_stroke.take() else {
+            return Vec::new();
+        };
+        if stroke.tool == AnvilTool::Fill || (x, y) == stroke.last {
+            return Vec::new();
+        }
+        let seg = interpolate_anvil_segment(stroke.last, (x, y));
+        let changed = self.paint_points_raw(stroke.tool, &seg);
+        if !changed.is_empty() {
+            if !stroke.undo_pushed
+                && let Some(b) = stroke.before.take()
+            {
+                self.push_undo_snapshot(b);
+            }
+            self.preset = None;
+            self.bump_rev();
+        }
+        changed
     }
 
     fn bump_rev(&mut self) {
@@ -288,6 +432,7 @@ impl AnvilState {
     /// Applies an [`AnvilTool`] action across one or more canvas coordinates.
     /// Returns every modified cell `(x, y, new_index)`.
     pub fn apply_stroke(&mut self, pts: &[(i32, i32)]) -> Vec<PaintedCell> {
+        self.active_stroke = None;
         match self.tool {
             AnvilTool::Pencil | AnvilTool::Eraser => {
                 let value = if self.tool == AnvilTool::Eraser {
@@ -378,6 +523,7 @@ impl AnvilState {
 
     /// Undoes the last edit, returning `true` if state changed.
     pub fn undo(&mut self) -> bool {
+        self.active_stroke = None;
         let Some(prev) = self.undo.pop() else {
             return false;
         };
@@ -396,6 +542,7 @@ impl AnvilState {
 
     /// Redoes the last undone edit, returning `true` if state changed.
     pub fn redo(&mut self) -> bool {
+        self.active_stroke = None;
         let Some(next) = self.redo.pop() else {
             return false;
         };
@@ -414,6 +561,7 @@ impl AnvilState {
 
     /// Clears all 256 pixels to transparent (`0`). Returns `true` if any pixel was opaque.
     pub fn clear(&mut self) -> bool {
+        self.active_stroke = None;
         if self.opaque_count() == 0 {
             return false;
         }
@@ -426,6 +574,7 @@ impl AnvilState {
 
     /// Loads one of the 12 built-in [`ItemKind`] templates onto the 16×16 canvas.
     pub fn load_template(&mut self, kind: ItemKind) {
+        self.active_stroke = None;
         let tpl = *kind.template_pixels();
         if self.kind == kind && self.pixels == tpl && self.preset.is_none() {
             return;
@@ -439,6 +588,7 @@ impl AnvilState {
 
     /// Loads one of the 5 curated starter presets by id.
     pub fn load_preset(&mut self, id: &str) -> bool {
+        self.active_stroke = None;
         let Some(preset) = STARTER_PRESETS.iter().find(|p| p.id == id) else {
             return false;
         };
@@ -452,6 +602,7 @@ impl AnvilState {
 
     /// Loads an imported validated [`ItemArt`] onto the canvas (preserving undo).
     pub fn apply_imported(&mut self, art: ItemArt) -> Result<(), ItemArtCodeError> {
+        self.active_stroke = None;
         art.validate()?;
         let kind = ItemKind::from_u8(art.kind).ok_or(ItemArtCodeError::InvalidArt)?;
         if art.pixels.len() != ITEM_PIXEL_COUNT {
@@ -526,25 +677,28 @@ pub fn parse_rgb_hex(s: &str) -> Option<[u8; 3]> {
     Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
+fn interpolate_anvil_segment(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+    (0..=n)
+        .map(|k| (a.0 + (b.0 - a.0) * k / n, a.1 + (b.1 - a.1) * k / n))
+        .collect()
+}
+
 /// Interpolates a canvas drag polyline into discrete grid coordinates.
 fn rasterize_drag(op: CanvasOp) -> Vec<(i32, i32)> {
     match op {
-        CanvasOp::ClickAt { x, y } | CanvasOp::Paint { x, y } => vec![(x, y)],
+        CanvasOp::ClickAt { x, y }
+        | CanvasOp::Paint { x, y }
+        | CanvasOp::StrokeStart { x, y }
+        | CanvasOp::StrokeMove { x, y }
+        | CanvasOp::StrokeEnd { x, y } => vec![(x, y)],
         CanvasOp::DragPath(p) => {
             let p: Vec<(i32, i32)> = p.into_iter().take(1024).collect();
             if p.len() < 2 {
                 p
             } else {
                 p.windows(2)
-                    .flat_map(|s| {
-                        let n = (s[1].0 - s[0].0).abs().max((s[1].1 - s[0].1).abs()).max(1);
-                        (0..=n).map(move |k| {
-                            (
-                                s[0].0 + (s[1].0 - s[0].0) * k / n,
-                                s[0].1 + (s[1].1 - s[0].1) * k / n,
-                            )
-                        })
-                    })
+                    .flat_map(|s| interpolate_anvil_segment(s[0], s[1]))
                     .collect()
             }
         }
@@ -920,8 +1074,15 @@ impl UiModel {
     }
 
     pub(super) fn anvil_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
-        let pts = rasterize_drag(op);
-        let cells = self.anvil.apply_stroke(&pts);
+        let cells = match op {
+            CanvasOp::StrokeStart { x, y } => self.anvil.stroke_start(x, y),
+            CanvasOp::StrokeMove { x, y } => self.anvil.stroke_move(x, y),
+            CanvasOp::StrokeEnd { x, y } => self.anvil.stroke_end(x, y),
+            other => {
+                let pts = rasterize_drag(other);
+                self.anvil.apply_stroke(&pts)
+            }
+        };
         if cells.is_empty() {
             Vec::new()
         } else {
@@ -1423,5 +1584,55 @@ mod tests {
             reloaded.model.custom_item_looks()[0],
             ItemLooks::default_templates()
         );
+    }
+
+    #[test]
+    fn live_drag_paint_mutates_anvil_before_release_with_single_undo() {
+        let mut sh = HeadlessShell::stub();
+        sh.boot();
+        sh.act(UiAction::Click(ids::BTN_TITLE_SPELLCRAFT.id()));
+        sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
+        sh.act(UiAction::Click(ids::BTN_ANVIL_CLEAR.id()));
+        let cleared_pixels = sh.model.anvil_state().pixels;
+        let undo_before = sh.model.anvil_state().undo.len();
+        let rev_before = sh.model.anvil_state().rev;
+
+        sh.act(UiAction::Click(ids::TOOL_ANVIL_PENCIL.id()));
+        sh.act(UiAction::Click(ids::PALETTE_ANVIL_COLOR.at(19).unwrap())); // index 20
+
+        // Drag across row y=4 from x=2 to x=7 WITHOUT StrokeEnd.
+        sh.act(UiAction::Canvas {
+            id: ids::CANVAS_ANVIL_GRID.id(),
+            op: CanvasOp::StrokeStart { x: 2, y: 4 },
+        });
+        assert_eq!(sh.model.anvil_state().get(2, 4), Some(20));
+        sh.act(UiAction::Canvas {
+            id: ids::CANVAS_ANVIL_GRID.id(),
+            op: CanvasOp::StrokeMove { x: 7, y: 4 },
+        });
+        for x in 2..=7 {
+            assert_eq!(
+                sh.model.anvil_state().get(x, 4),
+                Some(20),
+                "Anvil pixel ({x},4) must visibly mutate before mouse release"
+            );
+        }
+        assert!(sh.model.anvil_state().rev > rev_before);
+        assert_eq!(
+            sh.model.anvil_state().undo.len(),
+            undo_before + 1,
+            "entire continuous Anvil drag must push exactly 1 Undo snapshot"
+        );
+
+        sh.act(UiAction::Canvas {
+            id: ids::CANVAS_ANVIL_GRID.id(),
+            op: CanvasOp::StrokeEnd { x: 7, y: 4 },
+        });
+        assert_eq!(sh.model.anvil_state().undo.len(), undo_before + 1);
+
+        // Single Undo reverts the entire continuous drag cleanly back to cleared state.
+        sh.act(UiAction::Click(ids::BTN_ANVIL_UNDO.id()));
+        assert_eq!(sh.model.anvil_state().pixels, cleared_pixels);
+        assert_eq!(sh.model.anvil_state().undo.len(), undo_before);
     }
 }

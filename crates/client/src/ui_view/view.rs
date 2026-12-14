@@ -1441,14 +1441,30 @@ fn spawn_editor_gate(
     let body = gate_item
         .and_then(|(_, _, n)| n.value.as_deref())
         .unwrap_or("Editors work best on desktop or tablet.");
+    // Pixel Wardrobe: the assembled Artificer sits beside the gate text.
+    let preview_item = items
+        .iter()
+        .find(|(_, id, _)| id.as_str() == "canvas.wardrobe.preview");
     let fill = t.void.mix(&t.slate_bg, 0.45);
     let mut card = rg.spawn((
         Node {
-            width: Val::Px(380.0_f32.min(ctx.usable_viewport().x - 32.0)),
-            flex_direction: FlexDirection::Column,
+            width: Val::Px(
+                if preview_item.is_some() {
+                    600.0_f32
+                } else {
+                    380.0
+                }
+                .min(ctx.usable_viewport().x - 32.0),
+            ),
+            flex_direction: if preview_item.is_some() {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
             align_items: AlignItems::Center,
             row_gap: Val::Px(10.0),
-            padding: UiRect::all(Val::Px(20.0)),
+            column_gap: Val::Px(18.0),
+            padding: UiRect::all(Val::Px(if preview_item.is_some() { 14.0 } else { 20.0 })),
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
@@ -1459,18 +1475,30 @@ fn spawn_editor_gate(
         card.insert((QaTag((*gid).clone()), layer));
     }
     card.with_children(|c| {
-        c.spawn((
-            Text::new(heading),
-            t.header_font_px(24.0),
-            TextColor(t.brass_bright),
-        ));
-        c.spawn((
-            Text::new(body),
-            t.body_font_px(14.0),
-            TextColor(t.parchment),
-            TextLayout::justify(Justify::Center),
-        ));
-        c.spawn((
+        if let Some((_, pid, pn)) = preview_item {
+            super::wardrobe_preview::spawn(c, ctx, pid, pn, live);
+        }
+        c.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(10.0),
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            ..default()
+        })
+        .with_children(|c| {
+            c.spawn((
+                Text::new(heading),
+                t.header_font_px(24.0),
+                TextColor(t.brass_bright),
+            ));
+            c.spawn((
+                Text::new(body),
+                t.body_font_px(14.0),
+                TextColor(t.parchment),
+                TextLayout::justify(Justify::Center),
+            ));
+            c.spawn((
             Text::new(
                 "Your saved custom maps and Artificer looks stay selectable in Lobby and Title.",
             ),
@@ -1478,40 +1506,41 @@ fn spawn_editor_gate(
             TextColor(t.ash),
             TextLayout::justify(Justify::Center),
         ));
-        if let Some((_, bid, bn)) = back_item {
-            let mut btn = c.spawn((
-                Node {
-                    min_width: Val::Px(140.0),
-                    min_height: Val::Px(48.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
-                    margin: UiRect::top(Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(t.slate_panel.mix(&t.brass, 0.14)),
-                BorderColor::all(t.brass_bright),
-                BaseBorder::all(t.brass_bright),
-            ));
-            if let Some(layer) = live {
-                btn.insert((QaTag((*bid).clone()), layer));
-                if bn.enabled {
-                    btn.insert(Hit::Node((*bid).clone()));
-                }
-            }
-            btn.with_children(|b| {
-                b.spawn((
-                    Text::new(bn.label.clone()),
-                    t.body_font_px(14.0),
-                    TextColor(t.brass_bright),
-                    Bind {
-                        id: (*bid).clone(),
-                        part: Part::Label,
+            if let Some((_, bid, bn)) = back_item {
+                let mut btn = c.spawn((
+                    Node {
+                        min_width: Val::Px(140.0),
+                        min_height: Val::Px(48.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
+                        margin: UiRect::top(Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(2.0)),
+                        ..default()
                     },
+                    BackgroundColor(t.slate_panel.mix(&t.brass, 0.14)),
+                    BorderColor::all(t.brass_bright),
+                    BaseBorder::all(t.brass_bright),
                 ));
-            });
-        }
+                if let Some(layer) = live {
+                    btn.insert((QaTag((*bid).clone()), layer));
+                    if bn.enabled {
+                        btn.insert(Hit::Node((*bid).clone()));
+                    }
+                }
+                btn.with_children(|b| {
+                    b.spawn((
+                        Text::new(bn.label.clone()),
+                        t.body_font_px(14.0),
+                        TextColor(t.brass_bright),
+                        Bind {
+                            id: (*bid).clone(),
+                            part: Part::Label,
+                        },
+                    ));
+                });
+            }
+        });
     });
 }
 
@@ -5595,6 +5624,9 @@ fn widget_styled(
         Role::TextInput => text_input(p, ctx, id, n),
         Role::Select => select(p, ctx, id, n),
         Role::Slider => slider(p, ctx, id, n, live),
+        Role::Canvas if id.as_str() == "canvas.wardrobe.preview" => {
+            super::wardrobe_preview::spawn(p, ctx, id, n, live)
+        }
         Role::Canvas => canvas(p, ctx, id, n, live),
         Role::Meter => meter(p, ctx, id, n),
         Role::Error => error(p, ctx, id, n),
@@ -6559,6 +6591,9 @@ fn canvas<'a>(
         img.height = Val::Percent(88.0);
     } else {
         img.width = Val::Percent(100.0);
+    }
+    if id.as_str() == "canvas.wardrobe.grid" {
+        super::wardrobe_preview::fit_grid(&mut img, ctx, w as f32, h as f32);
     }
     let mut frame = (
         img,

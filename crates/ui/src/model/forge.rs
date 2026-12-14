@@ -582,7 +582,10 @@ impl UiModel {
 
     pub(super) fn testbox_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
         let (x, y) = match op {
-            CanvasOp::ClickAt { x, y } | CanvasOp::Paint { x, y } => (x, y),
+            CanvasOp::ClickAt { x, y }
+            | CanvasOp::Paint { x, y }
+            | CanvasOp::StrokeEnd { x, y } => (x, y),
+            CanvasOp::StrokeStart { .. } | CanvasOp::StrokeMove { .. } => return Vec::new(),
             CanvasOp::DragPath(p) => match p.last() {
                 Some(&xy) => xy,
                 None => return Vec::new(),
