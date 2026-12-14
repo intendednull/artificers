@@ -280,6 +280,35 @@ impl WorldParams {
     }
 }
 
+/// High-contrast Okabe-Ito / Tol color-blind-safe seat palettes for `mode`:
+/// `0` = Default (shipped `render.ron` `player_colors`),
+/// `1` = Deuteranopia (red-green safe: sky blue, amber-gold, magenta, cobalt, bright yellow, white),
+/// `2` = Protanopia (red-deficit safe: cobalt, yellow, sky cyan, orange-gold, lavender, white),
+/// `3` = Tritanopia (blue-yellow safe: vermilion, bluish-green, magenta, ice cyan, coral, white).
+pub fn colorblind_player_hexes(base: &[String], mode: u8) -> Vec<String> {
+    let slice: &[&str] = match mode {
+        1 => &[
+            "#56B4E9", "#E69F00", "#CC79A7", "#0072B2", "#F0E442", "#F8FAFC",
+        ],
+        2 => &[
+            "#0072B2", "#F0E442", "#56B4E9", "#E69F00", "#CC79A7", "#F8FAFC",
+        ],
+        3 => &[
+            "#D55E00", "#009E73", "#CC79A7", "#56B4E9", "#E85D75", "#F8FAFC",
+        ],
+        _ => return base.to_vec(),
+    };
+    slice.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// Resolves `colorblind_player_hexes` into Bevy sRGB `Color`s.
+pub fn colorblind_player_colors(base: &[String], mode: u8) -> Vec<Color> {
+    colorblind_player_hexes(base, mode)
+        .iter()
+        .map(|h| hex_color(h))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

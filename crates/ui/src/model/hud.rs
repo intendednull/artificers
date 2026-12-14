@@ -459,7 +459,15 @@ impl UiModel {
     }
 
     pub(super) fn sandbox_select(&mut self, option: &str) -> Vec<UiEffect> {
-        match self.cat.mat(option) {
+        let mat = self.cat.mat(option).or_else(|| {
+            (1..self.cat.material_count()).map(sim::MatId).find(|&id| {
+                self.cat
+                    .tables
+                    .mat(id)
+                    .is_some_and(|p| crate::keywords::material_display(&p.name) == option)
+            })
+        });
+        match mat {
             Some(m) => {
                 self.hud.paint_mat = m.0;
                 vec![UiEffect::Sandbox(SandboxOp::PaintMaterial(m))]
@@ -932,7 +940,9 @@ impl UiModel {
                     .filter(|n| !n.is_empty())
                     .unwrap_or("")
             };
-            let label = if base_name.is_empty() || (sandbox && base_name == "Sandbox") {
+            let label = if base_name.is_empty()
+                || (sandbox && matches!(base_name, "Sandbox" | "Trial Lab"))
+            {
                 if wz.is_local {
                     "Artificer (You)".to_owned()
                 } else {
@@ -999,7 +1009,14 @@ impl UiModel {
                 .map_or(String::new(), |p| p.name.clone());
             v.put(
                 ids::SELECT_SANDBOX_PAINT_MAT,
-                UiNode::new(Role::Select, "Live Paint Material").val(mat),
+                UiNode::new(Role::Select, "Live Paint Material")
+                    .val(mat)
+                    .tip_full(
+                        "Live Paint Material",
+                        "Choose a material, then Shift+Click or Shift+Drag on the arena to paint cells live without casting.",
+                        ["Shift+Click / Shift+Drag"],
+                        std::iter::empty::<&str>(),
+                    ),
             );
             v.put(
                 ids::BTN_SANDBOX_SPAWN_DUMMY,
@@ -1717,6 +1734,50 @@ mod tests {
             )),
             "refresh must preserve current no_cooldowns toggle"
         );
+    }
+
+    #[test]
+    fn trial_lab_roster_normalizes_trial_lab_name_and_material_display_spaces_pascal_case() {
+        let cat = Arc::new(Catalog::stub());
+        let mut m = UiModel::new(cat, 1);
+        m.update(UiAction::Click(ids::BTN_TITLE_SANDBOX.id()));
+        m.update(UiAction::HudFacts(Box::new(HudFacts {
+            phase: Some(TurnPhase::Sandbox),
+            round: 1,
+            artificers: vec![HudArtificer {
+                id: ArtificerId(0),
+                team: TeamId(0),
+                hp: 120,
+                hover: 100,
+                stain: None,
+                danger: false,
+                name: "Trial Lab".into(),
+                seat: Some(SeatId(0)),
+                is_local: true,
+                is_active: true,
+            }],
+            ..HudFacts::default()
+        })));
+        let s = m.view();
+        assert_eq!(
+            s.nodes[&ids::HUD_ARTIFICER_HP.at(0).unwrap()].label,
+            "Artificer (You)"
+        );
+        assert!(
+            s.nodes[&ids::SELECT_SANDBOX_PAINT_MAT.id()]
+                .tooltip
+                .is_some()
+        );
+        for (raw, expected) in [
+            ("BouncyShroom", "Bouncy Shroom"),
+            ("ArcaneFlux", "Arcane Flux"),
+            ("HexOoze", "Hex Ooze"),
+            ("ToxicGas", "Toxic Gas"),
+            ("OilVapor", "Oil Vapor"),
+            ("Stone", "Stone"),
+        ] {
+            assert_eq!(crate::keywords::material_display(raw), expected);
+        }
     }
 
     #[test]

@@ -207,6 +207,13 @@ pub fn material_title(name: &str) -> &'static str {
     }
 }
 
+/// Human-friendly display name for any material (`"BouncyShroom"` -> `"Bouncy Shroom"`,
+/// single-word names like `"Stone"` returned unchanged).
+pub fn material_display(name: &str) -> &str {
+    let t = material_title(name);
+    if t.is_empty() { name } else { t }
+}
+
 /// Plain-English 1-line effect and related keyword keys for a Spellcraft rune id.
 pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
     match id {

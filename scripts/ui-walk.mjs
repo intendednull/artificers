@@ -1158,9 +1158,53 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     if (!labSnap.nodes['toggle.sandbox.no_cooldowns']?.selected) {
       throw new Error('Trial Lab toggle.sandbox.no_cooldowns did not default to selected=true');
     }
+    const labRosterLabel = labSnap.nodes['hud.artificer.0.hp']?.label;
+    if (labRosterLabel !== 'Artificer (You)') {
+      throw new Error(`Trial Lab hud.artificer.0.hp expected "Artificer (You)", got ${JSON.stringify(labRosterLabel)}`);
+    }
     const labState = await evaluate(`window.__runebreak_game.state()`);
     if (!labState.sandbox || labState.no_cooldowns !== true) {
       throw new Error(`expected real sandbox with no_cooldowns=true, got ${JSON.stringify(labState)}`);
+    }
+
+    // 1b. Trial Lab Live Paint Material via real Shift+Click & Shift+Drag (QA-Chaos-Spellbooks P1 #2):
+    //     must paint Gunpowder cells into the live sim WITHOUT firing the equipped spell.
+    await mouseClick(center((await node('select.sandbox.paint_mat')).bounds));
+    const paintOpts = await ui('options', 'select.sandbox.paint_mat');
+    const gpOpt = paintOpts.find((o) => o.label === 'Gunpowder' && o.rect);
+    if (!gpOpt) throw new Error(`Gunpowder option missing or unlaid out in select.sandbox.paint_mat`);
+    await mouseClick(center(gpOpt.rect));
+    await synced();
+    const beforePaint = await evaluate(`window.__runebreak_game.state()`);
+    const worldBounds = (await node('canvas.hud.world')).bounds;
+    const pStart = { x: worldBounds.x + worldBounds.w * 0.44, y: worldBounds.y + worldBounds.h * 0.34 };
+    const pMid = { x: worldBounds.x + worldBounds.w * 0.50, y: worldBounds.y + worldBounds.h * 0.34 };
+    const pEnd = { x: worldBounds.x + worldBounds.w * 0.56, y: worldBounds.y + worldBounds.h * 0.34 };
+    mods |= 8;
+    await keyEvent('rawKeyDown', 'ShiftLeft');
+    await mouseClick(pStart);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pStart.x, y: pStart.y, modifiers: mods });
+    await synced();
+    await mouse('mousePressed', pStart);
+    await synced();
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pMid.x, y: pMid.y, button: 'left', buttons: 1, modifiers: mods });
+    await synced();
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pEnd.x, y: pEnd.y, button: 'left', buttons: 1, modifiers: mods });
+    await synced();
+    await mouse('mouseReleased', pEnd);
+    await keyEvent('keyUp', 'ShiftLeft');
+    mods &= ~8;
+    await synced();
+    const afterPaint = await waitGame(
+      (s) => (s.paint_ops ?? 0) > (beforePaint.paint_ops ?? 0),
+      'Trial Lab Shift+Click/Drag live paint',
+      6000,
+    );
+    if ((afterPaint.cast_seq ?? 0) !== (beforePaint.cast_seq ?? 0)) {
+      throw new Error(`Trial Lab Shift+Paint fired a spell (cast_seq ${beforePaint.cast_seq} -> ${afterPaint.cast_seq})`);
+    }
+    if ((afterPaint.paint_mat_cells ?? 0) <= (beforePaint.paint_mat_cells ?? 0)) {
+      throw new Error(`Trial Lab Shift+Paint did not add Gunpowder cells (${beforePaint.paint_mat_cells} -> ${afterPaint.paint_mat_cells})`);
     }
 
     const slotKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyE', 'KeyR'];
@@ -1271,6 +1315,26 @@ if (!mobile && files.some((f) => basename(f) === 'suite_f_real_match.json')) {
     const afterExit = await evaluate(`window.__runebreak_game.state()`);
     if (afterExit.running) {
       throw new Error(`Trial Lab sim kept running after exit: ${JSON.stringify(afterExit)}`);
+    }
+
+    // 2b. Double-click bleed-through guard on Title -> World Canvas (QA-Edge-Recovery P2-1):
+    //     rapid 15ms double-click must NOT paint a stray dot or trigger modal.confirm_discard on Exit.
+    const wcBtnPos = center((await node('btn.title.world_canvas')).bounds);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: wcBtnPos.x, y: wcBtnPos.y });
+    await synced();
+    await mouse('mousePressed', wcBtnPos);
+    await mouse('mouseReleased', wcBtnPos);
+    await sleep(15);
+    await mouse('mousePressed', wcBtnPos);
+    await mouse('mouseReleased', wcBtnPos);
+    const wcSnap = await waitLive((s) => s.active_screen === 'screen.world_canvas', 'World Canvas after double-click', 8000);
+    if (wcSnap.nodes['btn.canvas.undo']?.enabled) {
+      throw new Error('rapid double-click on btn.title.world_canvas bled onto canvas.canvas.level (Undo enabled)');
+    }
+    await mouseClick(center((await node('btn.canvas.exit')).bounds));
+    const backTitle = await waitLive((s) => s.active_screen === 'screen.title', 'direct Exit from World Canvas', 8000);
+    if (backTitle.open_modals.length > 0) {
+      throw new Error(`World Canvas Exit opened unexpected modal after double-click: ${JSON.stringify(backTitle.open_modals)}`);
     }
 
     // 3. Quick Duel opponent wand isolation: on Easy Bot's turn, sweeping mouse left <-> right

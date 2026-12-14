@@ -7,6 +7,7 @@ file.) Judge everything under AGENTS rule 12. Owner: PM; QA units and fix units 
 State as of main `5c21a63` (2026-12-12).
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **Spellcraft, v22** — tapping Bouncy after Spark Bolt invalidated the spell. Watch the automatic insertion point, especially after a trigger. Explicit drag order remains literal.
 
 | Item | Fixed in | Re-verify by |
 | :--- | :--- | :--- |
@@ -32,7 +33,7 @@ State as of main `5c21a63` (2026-12-12).
   a 4-player relay room with bots freezes the bots into 1 s no-op turns (bot AI doesn't migrate to the new room
   admin) and drops the departing host to the title after ~10 s with no post-match modal or toast; Q5-2 confirms the
   post-match stats gap below (alchemical, self and Lava Tide damage read 0); Q5-3 desktop Spellforge clips row 5 of
-  the `All` module cards past y = 720 and the testbox is a static mock (re-check after SB-3's Spellcraft); Q5-4
+  the `All` module cards past y = 720 and the testbox was a static mock (v22 confirmed, watch real preview and reset via ui_view::testbox); Q5-4
   World Canvas spawn pedestals have a 1 CSS px vertical sweet spot (needs surface snap + headroom ghost); Q5-5
   Wardrobe presets render as 4×3 checkerboards and saved Wardrobe edits don't reach live matches (the
   missing live preview part is fixed by `canvas.wardrobe.preview`, Suite E + G; presets and in-match skins

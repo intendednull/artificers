@@ -7,7 +7,7 @@ import bevy_sprite_render::mesh2d::{vertex_output::VertexOutput, view_bindings::
 struct PostParams {
     frame_rect: vec4<f32>,      // xy target size (cells), zw grid cell of texel (0,0)
     light: vec4<f32>,       // x margin (cells), y downsample, zw light buffer size
-    grid: vec4<f32>,        // xy grid size, z feature bits
+    grid: vec4<f32>,        // xy grid size, z feature bits, w colorblind mode (0..=3)
     shade: vec4<f32>,       // x light gain, y bloom strength, z vignette, w grain
     rain: vec4<f32>,        // x drop chance per lane cycle, y speed cells/s, z slant (tan), w splash alpha
     rain_color: vec4<f32>,  // linear rgb
@@ -84,6 +84,39 @@ fn rain_at(c: vec2<i32>, t: f32) -> f32 {
     return max(fg, bg);
 }
 
+// High-contrast LMS daltonization remap (1 = Deuteranopia, 2 = Protanopia, 3 = Tritanopia).
+fn apply_colorblind(c: vec3<f32>, mode: u32) -> vec3<f32> {
+    let rgb = max(c, vec3(0.0));
+    let l = 17.8824 * rgb.r + 43.5161 * rgb.g + 4.11935 * rgb.b;
+    let m = 3.45565 * rgb.r + 27.1554 * rgb.g + 3.86714 * rgb.b;
+    let s = 0.0299566 * rgb.r + 0.184309 * rgb.g + 1.46709 * rgb.b;
+    var ls = l;
+    var ms = m;
+    var ss = s;
+    if (mode == 1u) {
+        ms = 0.494207 * l + 1.24827 * s;
+    } else if (mode == 2u) {
+        ls = 2.02344 * m - 2.52581 * s;
+    } else if (mode == 3u) {
+        ss = -0.395913 * l + 0.801109 * m;
+    } else {
+        return rgb;
+    }
+    let sr = 0.0809444 * ls - 0.130504 * ms + 0.116721 * ss;
+    let sg = -0.0102485 * ls + 0.0540193 * ms - 0.113615 * ss;
+    let sb = -0.000365297 * ls - 0.00412161 * ms + 0.693511 * ss;
+    let err = rgb - vec3(sr, sg, sb);
+    var shift = vec3(0.0);
+    if (mode == 1u) {
+        shift = vec3(0.15 * err.g, 0.70 * err.r + 0.25 * err.g, 0.85 * err.r - 0.95 * err.g);
+    } else if (mode == 2u) {
+        shift = vec3(0.0, 0.75 * err.r, 0.85 * err.r + 0.25 * err.g);
+    } else {
+        shift = vec3(0.85 * err.b, -0.55 * err.b, 0.25 * err.r);
+    }
+    return max(rgb + shift, vec3(0.0));
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let feats = u32(params.grid.z);
@@ -126,6 +159,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Per cell, re-rolled 12 times a second: pixel-sized grain, not screen noise.
         let g = hash2(cell.x + i32(floor(t * 12.0)) * 7919, cell.y) - 0.5;
         col *= 1.0 + g * params.shade.w * 2.0;
+    }
+    let cb_mode = u32(params.grid.w);
+    if (cb_mode != 0u) {
+        col = apply_colorblind(col, cb_mode);
     }
     return vec4(max(col, vec3(0.0)), 1.0);
 }

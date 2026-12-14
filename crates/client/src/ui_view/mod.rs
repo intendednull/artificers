@@ -17,6 +17,7 @@ pub mod input;
 pub mod joystick;
 pub mod layout;
 pub mod party;
+mod testbox;
 pub mod theme;
 pub mod tooltip;
 pub mod view;
@@ -27,7 +28,7 @@ use std::collections::BTreeMap;
 use bevy::camera::ClearColorConfig;
 use bevy::input::InputSystems;
 use bevy::prelude::*;
-use bevy::ui::{ComputedNode, UiGlobalTransform, UiScale, UiSystems};
+use bevy::ui::{ComputedNode, Outline, UiGlobalTransform, UiScale, UiSystems};
 use bevy::window::PrimaryWindow;
 use ui::{QaId, Role, UiAction};
 
@@ -67,6 +68,7 @@ impl Plugin for UiViewPlugin {
                     tooltip::update,
                     joystick::update,
                     audio_out,
+                    visuals_out,
                 )
                     .chain()
                     .after(crate::play::ForwardInput)
@@ -266,6 +268,7 @@ fn clock(
 
 #[allow(clippy::too_many_arguments)]
 fn sync(
+    time: Res<Time>,
     mut commands: Commands,
     window: Single<&Window, With<PrimaryWindow>>,
     theme: Res<Theme>,
@@ -281,7 +284,28 @@ fn sync(
 ) {
     let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
-        let snap = c.shell.snapshot();
+        let mut snap = c.shell.snapshot();
+        let op = c.shell.sim.preview_op.take();
+        let mut preview_created = false;
+        if c.mode == crate::play::Mode::Real && snap.active_screen.as_str() == "screen.spellcraft" {
+            if snap.open_modals.is_empty() {
+                let dt = if c.manual_clock {
+                    0.0
+                } else {
+                    time.delta_secs()
+                };
+                preview_created =
+                    canvases
+                        .testbox
+                        .update(&c.shell.model, op, dt, &theme, &mut images);
+                if let Some(node) = snap.nodes.get_mut(&ui::ids::CANVAS_CRAFT_TESTBOX.id()) {
+                    node.label = "Practice".into();
+                    node.value = Some(canvases.testbox.status().into());
+                }
+            }
+        } else if canvases.testbox.image().is_some() {
+            canvases.testbox = default();
+        }
         // Always derive the dimmed backdrop directly from the latest model state so match-ending
         // HP (`0 HP` on KO) and post-match timer state never freeze on a stale pre-modal frame.
         let behind = (!snap.open_modals.is_empty()).then(|| c.shell.model.view_screen());
@@ -290,7 +314,8 @@ fn sync(
             .iter()
             .any(|m| m.as_str() == "modal.post_match");
         let sudden_death = crate::play::sudden_death_active();
-        let new_image = canvases.update(&c.shell.model, &c.shell.sim, &snap, &theme, &mut images)
+        let new_image = preview_created
+            | canvases.update(&c.shell.model, &c.shell.sim, &snap, &theme, &mut images)
             | anvil_textures.update(&c.shell.model, &snap, &mut images);
         let model = &c.shell.model;
         let hud = model.hud_facts();
@@ -425,6 +450,106 @@ fn audio_out(
         if settings.0 != want {
             settings.0 = want;
         }
+    });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VisualSettingsSnap {
+    bloom: bool,
+    rain: bool,
+    shake: u8,
+    film_grain: bool,
+    scale: u8,
+    colorblind: u8,
+    outline: u8,
+    reduced_flash: bool,
+}
+
+impl VisualSettingsSnap {
+    fn from_settings(s: &ui::docs::Settings) -> Self {
+        Self {
+            bloom: s.bloom,
+            rain: s.rain,
+            shake: s.shake,
+            film_grain: s.film_grain,
+            scale: s.scale,
+            colorblind: s.colorblind,
+            outline: s.outline,
+            reduced_flash: s.reduced_flash,
+        }
+    }
+}
+
+/// Applies all 8 Settings → Visuals & Accessibility fields to the live `Config`.
+/// On the initial frame (`initial == true`), explicit launch overrides (`?fx=0`, `?light=0`) are
+/// preserved; any subsequent user change in Settings always takes effect immediately.
+pub(crate) fn apply_visual_settings_to_config(
+    s: &ui::docs::Settings,
+    cfg: &mut crate::config::Config,
+    initial: bool,
+) {
+    if initial && cfg.fx_override {
+        return;
+    }
+    if !(initial && cfg.light_override) {
+        cfg.fx.light = s.bloom;
+    }
+    cfg.fx.rain = s.rain;
+    cfg.fx.shake = s.shake_scale();
+    cfg.fx.grain = s.film_grain;
+    cfg.int_scale = s.int_scale();
+    cfg.fx.colorblind = s.colorblind.min(3);
+    cfg.fx.outline_width = s.outline.clamp(1, 2);
+    cfg.fx.reduced_flash = s.reduced_flash;
+}
+
+/// Pushes the 8 Settings → Visuals & Accessibility controls into live `Config` & `Theme`, and
+/// mirrors live `Config` back to `Core::runtime_visuals` for inspection (P1-1).
+fn visuals_out(
+    mut cfg: ResMut<crate::config::Config>,
+    mut theme: ResMut<Theme>,
+    data: Option<Res<crate::scene::GameData>>,
+    mut last: Local<Option<VisualSettingsSnap>>,
+    mut last_cb: Local<Option<u8>>,
+) {
+    core::with(|c| {
+        let s = c.shell.model.settings().clone();
+        let cur = VisualSettingsSnap::from_settings(&s);
+        let initial = last.is_none();
+        if *last != Some(cur) {
+            apply_visual_settings_to_config(&s, &mut cfg, initial);
+            *last = Some(cur);
+        }
+        let cb = cfg.fx.colorblind.min(3);
+        if *last_cb != Some(cb) {
+            if let Some(d) = data.as_deref() {
+                theme.player_colors =
+                    crate::palette::colorblind_player_colors(&d.present.render.player_colors, cb);
+            } else {
+                let fallback: Vec<String> = [
+                    "#3EEAD8", "#F5AD3B", "#E85D75", "#8CE854", "#C084FC", "#F8FAFC",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+                theme.player_colors = crate::palette::colorblind_player_colors(&fallback, cb);
+            }
+            if last_cb.is_some() {
+                c.generation += 1;
+                c.synced = false;
+            }
+            *last_cb = Some(cb);
+        }
+        c.runtime_visuals = core::RuntimeVisuals {
+            bloom: cfg.fx.light,
+            rain: cfg.fx.rain,
+            shake: cfg.fx.shake,
+            film_grain: cfg.fx.grain,
+            int_scale: cfg.int_scale,
+            colorblind: cfg.fx.colorblind,
+            outline_width: cfg.fx.outline_width,
+            reduced_flash: cfg.fx.reduced_flash,
+        };
     });
 }
 
@@ -597,31 +722,65 @@ fn measure(
     });
 }
 
-/// Brass-bright border on the hovered actionable widget.
+/// Brass-bright border on hovered widgets and crisp cyan/gold focus ring on keyboard-focused widgets.
+#[allow(clippy::type_complexity)]
 fn hover_style(
+    mut commands: Commands,
     window: Single<&Window, With<PrimaryWindow>>,
     hit_list: Res<HitList>,
-    mut q: Query<(&Hit, &BaseBorder, &mut BorderColor)>,
+    mut q: Query<(
+        Entity,
+        Option<&QaTag>,
+        Option<&Hit>,
+        Option<&BaseBorder>,
+        Option<&mut BorderColor>,
+        Option<&mut Outline>,
+    )>,
     theme: Res<Theme>,
 ) {
     let under = window
         .cursor_position()
         .and_then(|p| hit_list.at(p).map(|(_, h)| h.clone()));
-    for (hit, base, mut border) in &mut q {
-        let hovered = Some(hit) == under.as_ref() && !matches!(hit, Hit::Scrim | Hit::Blocker);
-        let want = if hovered {
-            theme.brass_bright
-        } else {
-            base.all
-        };
-        let left = base.left.unwrap_or(want);
-        if border.top != want || border.left != left {
-            *border = BorderColor {
-                left,
-                top: want,
-                right: want,
-                bottom: want,
+    let focused_id = core::with(|c| c.focus.clone());
+    for (entity, tag, hit, base, border, outline) in &mut q {
+        let focused = focused_id
+            .as_ref()
+            .is_some_and(|fid| tag.is_some_and(|t| &t.0 == fid));
+        let hovered = hit
+            .is_some_and(|h| Some(h) == under.as_ref() && !matches!(h, Hit::Scrim | Hit::Blocker));
+        if focused {
+            let want_outline = Outline::new(Val::Px(2.0), Val::Px(2.0), theme.cyan);
+            if let Some(mut out) = outline {
+                if *out != want_outline {
+                    *out = want_outline;
+                }
+            } else {
+                commands.entity(entity).insert(want_outline);
+            }
+        } else if let Some(mut out) = outline
+            && out.color != Color::NONE
+        {
+            out.color = Color::NONE;
+        }
+        if let (Some(base), Some(mut border)) = (base, border) {
+            let want = if focused || hovered {
+                theme.brass_bright
+            } else {
+                base.all
             };
+            let left = if focused {
+                theme.brass_bright
+            } else {
+                base.left.unwrap_or(want)
+            };
+            if border.top != want || border.left != left {
+                *border = BorderColor {
+                    left,
+                    top: want,
+                    right: want,
+                    bottom: want,
+                };
+            }
         }
     }
 }
@@ -657,5 +816,45 @@ export function install(name, call) {
         });
         install(super::core::BRIDGE_GLOBAL, &call);
         call.forget();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visual_settings_sync_all_eight_controls_into_config() {
+        let mut cfg = crate::config::Config::defaults();
+        let s = ui::docs::Settings {
+            bloom: false,
+            rain: false,
+            shake: 0,
+            film_grain: false,
+            scale: 1,
+            colorblind: 2,
+            outline: 2,
+            reduced_flash: true,
+            ..ui::docs::Settings::default()
+        };
+        apply_visual_settings_to_config(&s, &mut cfg, true);
+        assert!(!cfg.fx.light);
+        assert!(!cfg.fx.rain);
+        assert_eq!(cfg.fx.shake, 0.0);
+        assert!(!cfg.fx.grain);
+        assert!(!cfg.int_scale);
+        assert_eq!(cfg.fx.colorblind, 2);
+        assert_eq!(cfg.fx.outline_width, 2);
+        assert!(cfg.fx.reduced_flash);
+
+        // Explicit `?fx=0` launch override is preserved on initial sync, while later user edits apply.
+        let mut overridden = crate::config::Config::defaults();
+        overridden.fx = crate::config::Fx::OFF;
+        overridden.fx_override = true;
+        apply_visual_settings_to_config(&ui::docs::Settings::default(), &mut overridden, true);
+        assert!(!overridden.fx.light);
+        apply_visual_settings_to_config(&ui::docs::Settings::default(), &mut overridden, false);
+        assert!(overridden.fx.light);
+        assert_eq!(overridden.fx.shake, 1.0);
     }
 }

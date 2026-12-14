@@ -199,9 +199,15 @@ async function runScenario({ viewport, relayOrigin, keepDir, verbose }) {
     }
     log(`both seats ready (${expectedLayout}, host png=${hEyes0.pngBytes}B, guest png=${gEyes0.pngBytes}B)`);
 
-    // 1. Host creates room via real input.
+    // 1. Host creates room via real input (first verify punctuation `.` / `#` / `-` survive typeChar intact).
     await host.send({ op: 'click', id: 'btn.title.create_room' });
     await host.send({ op: 'wait', until: { modal: 'modal.lobby_create' }, timeout_ms: 10_000 });
+    await host.send({ op: 'type', id: 'input.create.player_name', text: 'Dr.Pyra#1-A' });
+    const punctUi = await host.readUi();
+    const typedPunct = punctUi.nodes['input.create.player_name']?.value ?? '';
+    if (typedPunct !== 'Dr.Pyra#1-A') {
+      throw new Error(`punctuation typing corrupted input (expected "Dr.Pyra#1-A", got ${JSON.stringify(typedPunct)})`);
+    }
     await host.send({ op: 'type', id: 'input.create.player_name', text: 'Morgana' });
     await host.send({ op: 'click', id: 'btn.create.confirm' });
     await host.send({ op: 'wait', until: { screen: 'screen.lobby_room', node: 'badge.lobby.room_code' }, timeout_ms: 25_000 });
@@ -280,10 +286,23 @@ async function runScenario({ viewport, relayOrigin, keepDir, verbose }) {
       const turnIdx = turns[active.name];
       const goRight = turnIdx % 2 === 0;
 
-      // Real move.
+      // Real move (classic hold pads when visible, otherwise default CompactTouch floating joystick).
+      const activeUi = active === host ? hUi : gUi;
       if (isTouch) {
         const padId = goRight ? 'hold.hud.touch.right' : 'hold.hud.touch.left';
-        await active.send({ op: 'hold', id: padId, ms: 420 });
+        if (activeUi.nodes[padId]) {
+          await active.send({ op: 'hold', id: padId, ms: 420 });
+        } else {
+          const jx = Math.round(W * 0.16);
+          const jy = Math.round(H * 0.64);
+          await active.send({
+            op: 'drag',
+            from: [jx, jy],
+            to: [jx + (goRight ? 36 : -36), jy],
+            steps: 8,
+            step_ms: 45,
+          });
+        }
       } else {
         const moveKey = goRight ? 'KeyD' : 'KeyA';
         await active.send({ op: 'hold', key: moveKey, ms: 420 });
@@ -320,10 +339,23 @@ async function runScenario({ viewport, relayOrigin, keepDir, verbose }) {
       throw new Error(`expected >= 2 turns each, got ${JSON.stringify(turns)}`);
     }
 
-    // 5. Finish match cleanly to modal.post_match via real Pause -> Forfeit -> Confirm clicks if still playing.
-    await Promise.all([host.send({ op: 'look' }), guest.send({ op: 'look' })]);
-    const gCheck = await guest.readUi();
-    if (!gCheck.header.modals.includes('modal.post_match')) {
+    // 5. Wait for the last turn's retreat/chaos to settle (or natural post-match), then forfeit cleanly.
+    const settleDeadline = Date.now() + 25_000;
+    let gCheck = null;
+    while (Date.now() < settleDeadline) {
+      await Promise.all([host.send({ op: 'look' }), guest.send({ op: 'look' })]);
+      const [hNow, gNow] = await Promise.all([host.readUi(), guest.readUi()]);
+      gCheck = gNow;
+      if (
+        hNow.header.modals.includes('modal.post_match') ||
+        gNow.header.modals.includes('modal.post_match') ||
+        (hNow.header.turn_phase === 'action' && gNow.header.turn_phase === 'action')
+      ) {
+        break;
+      }
+      await guest.send({ op: 'wait', ms: 300 });
+    }
+    if (!gCheck?.header.modals.includes('modal.post_match')) {
       log('guest forfeits via real pause menu clicks to reach post-match');
       await guest.send({ op: 'click', id: 'btn.hud.pause' });
       await guest.send({ op: 'wait', until: { modal: 'modal.pause' }, timeout_ms: 8_000 });
