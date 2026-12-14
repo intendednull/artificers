@@ -17,6 +17,7 @@ mod forge;
 mod hud;
 mod lobby;
 pub mod party;
+mod profile;
 mod replay;
 mod wardrobe;
 
@@ -47,6 +48,8 @@ pub use wardrobe::WardrobeState;
 
 /// Storage keys (tech §10.1 persistence).
 pub mod keys {
+    pub const PORTABLE_SETTINGS: &str = "portable_settings";
+    pub const DISPLAY_NAME: &str = "display_name";
     pub const SETTINGS: &str = "settings";
     /// Device-local mobile touch control preference (`Joystick` | `Buttons`); never synced in profiles.
     pub const TOUCH_CONTROLS: &str = "touch_controls";
@@ -202,6 +205,7 @@ pub struct UiModel {
     capturing: Option<(KeyAction, u8)>,
     settings_tab: u8,
     profile_name: String,
+    profile: profile::Panel,
     toasts: Vec<(QaId, String, u32)>,
     pending: Option<(Pending, u32)>,
     /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
@@ -267,6 +271,7 @@ impl UiModel {
             keybinds: KeyBinds::defaults(),
             capturing: None,
             settings_tab: 0,
+            profile: profile::Panel::new(profile_seed),
             profile_name: format!("Artificer-{:04}", profile_seed % 10_000),
             toasts: Vec::new(),
             pending: None,
@@ -300,12 +305,14 @@ impl UiModel {
     /// Effects to run once at startup: load persisted settings and documents.
     pub fn boot(&self) -> Vec<UiEffect> {
         let mut keys = vec![
+            keys::DISPLAY_NAME.to_owned(),
             keys::SETTINGS.to_owned(),
             keys::AUDIO.to_owned(),
             keys::VISUALS.to_owned(),
             keys::TOUCH_CONTROLS.to_owned(),
             keys::KEYBINDS.to_owned(),
             keys::SKIN.to_owned(),
+            keys::PORTABLE_SETTINGS.to_owned(),
         ];
         keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
         keys.extend((0..3).map(|i| format!("{}{i}", keys::LOOKS_PREFIX)));
@@ -572,6 +579,7 @@ impl UiModel {
                 Vec::new()
             }
             UiAction::P2p(ev) => self.p2p_event(ev),
+            UiAction::Profile(event) => self.profile_event(event),
             UiAction::Saved { .. } => Vec::new(),
             UiAction::Loaded { key, bytes } => {
                 self.loaded(&key, bytes.as_deref());
@@ -913,8 +921,10 @@ impl UiModel {
                 self.screen = Screen::WorldCanvas;
                 Vec::new()
             }
-            "btn.title.wardrobe" | "badge.title.profile_preview" => {
-                self.open_wardrobe(Screen::Title)
+            "btn.title.wardrobe" => self.open_wardrobe(Screen::Title),
+            "badge.title.profile_preview" => {
+                self.open(Modal::Settings);
+                self.profile_click(&ids::TAB_SETTINGS_PROFILE.id())
             }
             "btn.title.sandbox" => self.start_sandbox(),
             "btn.title.settings" => {
@@ -952,6 +962,7 @@ impl UiModel {
             {
                 self.lobby_type(id, text)
             }
+            "input.profile.display_name" => self.profile.edit(text),
             "input.craft.book_name" => self.forge_rename(text),
             "input.wardrobe.hex" | "input.wardrobe.epitaph" => self.wardrobe_type(id, text),
             s if s.starts_with("input.party.") => self.party_type(id, text),
@@ -1146,7 +1157,24 @@ impl UiModel {
 
     fn loaded(&mut self, key: &str, bytes: Option<&[u8]>) {
         let Some(bytes) = bytes else { return };
-        if key == keys::SETTINGS {
+        if key == keys::PORTABLE_SETTINGS {
+            if let Some(s) = content::profile::SyncedSettings::from_bytes(bytes) {
+                // Only the seven declared settings can ever come from an imported file.
+                self.settings.master = s.master;
+                self.settings.ambience = s.ambience;
+                self.settings.sfx = s.sfx;
+                self.settings.muted = s.muted;
+                self.settings.outline = s.outline;
+                self.settings.colorblind = s.colorblind;
+                self.settings.reduced_flash = s.reduced_flash;
+            }
+        } else if key == keys::DISPLAY_NAME {
+            if let Ok(name) = core::str::from_utf8(bytes)
+                && content::profile::valid_display_name(name.trim())
+            {
+                self.set_name(name.trim());
+            }
+        } else if key == keys::SETTINGS {
             if let Some(s) = Settings::from_bytes(bytes) {
                 self.settings = s;
             }
@@ -1301,6 +1329,17 @@ impl UiModel {
     }
 
     fn settings_click(&mut self, id: &QaId) -> Vec<UiEffect> {
+        if id.as_str().starts_with("btn.profile.") || id.as_str() == "tab.settings.profile" {
+            return self.profile_click(id);
+        }
+        if self.settings_tab == 4
+            && (id.as_str().starts_with("tab.settings.") || id.as_str() == "btn.settings.close")
+        {
+            self.settings_tab = 0;
+            let mut effects = vec![UiEffect::Profile(crate::ProfileOp::Cancel)];
+            effects.extend(self.settings_click(id));
+            return effects;
+        }
         if let Some((action, slot)) = parse_bind_qa_id(id.as_str()) {
             self.start_rebind(action, slot);
             return Vec::new();
@@ -1746,6 +1785,7 @@ impl UiModel {
         v.put(
             ids::BADGE_TITLE_PROFILE_PREVIEW,
             UiNode::new(Role::Readout, self.profile_name.clone())
+                .tip("Open Profile to change your name or back up creations.")
                 .on(self.layout == crate::LayoutMode::Desktop)
                 .val(format!(
                     "{} · {} · v{}",
@@ -1779,6 +1819,12 @@ impl UiModel {
             v.put(
                 id,
                 UiNode::new(Role::Tab, label).sel(usize::from(self.settings_tab) == i),
+            );
+        }
+        if self.screen == Screen::Title {
+            v.put(
+                ids::TAB_SETTINGS_PROFILE,
+                UiNode::new(Role::Tab, "Profile").sel(self.settings_tab == 4),
             );
         }
         let toggle =
@@ -1835,6 +1881,7 @@ impl UiModel {
                     toggle("Reduced Flash", s.reduced_flash),
                 );
             }
+            4 => self.view_profile(v),
             // Controls: keyboard/mouse rebinding on Desktop (Keys-1); touch movement mode on CompactTouch.
             _ => {
                 if self.layout == crate::LayoutMode::CompactTouch {

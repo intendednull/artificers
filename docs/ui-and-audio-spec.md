@@ -167,7 +167,7 @@ Every interactive screen, tab, modal, button, input, hold pad, and HUD state exp
 2. **Bridge, DOM & Storage Names (`artificer-spec.md` §12):**
    - QA bridge: **`window.__runebreak_ui`** (WASM) / `UiSnapshot` struct (headless Rust) carrying `active_screen`, `open_modals`, `layout` (`desktop` | `compact_touch`), and `visible_nodes`.
    - DOM shell elements (outside `UiQaId` registry; asserted by DOM selector): **`canvas#runebreak`**, **`#runebreak-portrait-gate`**, **`#runebreak-kb-bar`**, and `data-qa="overlay.shell.context_lost"`.
-   - Browser storage (`runebreak.fly.dev`): IndexedDB database **`runebreak`** (`kv` store for `.runebreak` profile + `replays` store for `.rbreplay` library); `localStorage` keys **`runebreak.seat.v1`**, **`runebreak.device.v1`**, **`runebreak.keys.v1`**, **`runebreak.audio.v1`**, and (Phase C) **`runebreak.sync.v1`**.
+   - **Browser storage** uses IndexedDB database `artificer-workshop` with `profile.v1` and `profile.rev` in `kv`. Existing local storage keeps seat tokens and device preferences separate. Match replays have an explicit file export.
 3. **Layout Modes & Scopes (`mobile-spec.md` §7.1):**
    - `LayoutMode::{Desktop, CompactTouch}`, `Scope::{Both, Desktop, CompactTouch}`, `Role::Hold` (`UiAction::Hold { id, down }`), and `MIN_TOUCH_TARGET = 44` CSS px enforced by `UI-8` in `CompactTouch`.
    - `UI-2` coverage is checked per layout against `Scope` (`Both + Desktop` on Desktop; `Both + CompactTouch` on Mobile); `UI-7` (headless equals browser) holds per layout.
@@ -233,7 +233,7 @@ flowchart TD
 | `btn.title.settings` | Button | `,` | Opens `modal.settings` | — |
 | `btn.title.quit` | Button (Native only) | — | Flushes pending writes and exits desktop app (`native-spec.md` §6; absent on Web) | — |
 | `btn.global.mute` | Toggle | `M` | Toggles global audio mute across all screens | Updates `muted` / `unmuted` |
-| `badge.title.profile_preview` | Button / Readout | — | Shows Artificer miniature (`16×20`), display name + active Runic Feat title, active Spellbook, and version; opens `modal.settings` on `tab.settings.profile` (`profiles-spec.md` §6.2) | — |
+| `badge.title.profile_preview` | Button / Readout | — | Desktop shows the player name, first custom book and version. Click to open `modal.settings` on `tab.settings.profile`. Use Settings on phones. | — |
 
 ---
 
@@ -388,7 +388,8 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
 - **Video (`tab.settings.video`):** `toggle.settings.bloom`, `toggle.settings.rain` (Ruins Mist), `toggle.settings.screen_shake`, `toggle.settings.film_grain`, `select.settings.scale`, plus Native-only **`select.settings.window_mode`** (`Windowed` 1280×720 default / `Borderless Fullscreen`; `F11` & `Alt+Enter` toggle) and **`toggle.settings.vsync`** (default on).
 - **Accessibility (`tab.settings.a11y`):** `select.settings.colorblind`, `slider.settings.outline_width`, `toggle.settings.reduced_flash`.
 - **Controls (`tab.settings.controls`, `seats-and-keys-spec.md` §2):** Device-local keybind overrides (`runebreak.keys.v1`; never synced). Defaults: `A/D` (`←/→`) move, `W/Space` hover, `S/↓` down, **`1–7`** spells (`E` and `R` also select spells 6 and 7), **`Q`** Swift, Left-Click cast/drop, Right-Click cancel/pan, `Enter` pass, `F` center camera, `M/Tab` overview, `L/I` cast log / pin inspect. Reserved non-bindable: `Escape`, `Ctrl`/`Alt`/`Meta`, `F1–F12`. IDs: `btn.controls.bind.<action>.<0|1>`, `btn.controls.reset_defaults`, `err.controls.conflict`.
-- **Profile (`tab.settings.profile`, `profiles-spec.md` §6):** `input.profile.display_name`, `select.profile.title` (earned **Runic Feats** titles: `the Initiate`, `Chain Artificer`, `Rune-Igniter`, `Storm-Bound`, `Alkahest Scribe`, `the Unquenched`, `Tide-Walker`, `Codex Author`), `readout.profile.summary`, `list.profile.feats`, `btn.profile.export` / `import` (`.runebreak` `RBPF` → `modal.profile_import` Merge / Replace All), Native-only **`btn.profile.open_data_folder`**, and optional Phase C **`panel.profile.sync_card`** (anonymous `rbk1-` Cloud Sync, QR/link `modal.profile_sync_link`, `modal.profile_sign_out`, `modal.profile_delete_cloud`, `modal.profile_sync_conflict`).
+- **Profile (`tab.settings.profile`)** offers `input.profile.display_name`, `btn.profile.save_name`, `readout.profile.summary` and `readout.profile.help`. Open `btn.profile.export` or `btn.profile.import` for a local backup. After the file picker the same panel shows a preview with `btn.profile.merge`, `btn.profile.replace` and `btn.profile.cancel`. Replacement requires `btn.profile.confirm_replace` on a second screen. `btn.profile.library` opens extra copies with `btn.profile.prev`, `btn.profile.next` and `btn.profile.restore`. Storage failures use `toast.profile.notice`. See [guest saves](playtest/guest-saves-2026-12-14.md).
+- The deferred profile additions include `select.profile.title`, `list.profile.feats`, `btn.profile.open_data_folder` for native builds and `panel.profile.sync_card` for optional sync.
 - `btn.settings.close` (`Esc`).
 
 #### C. `modal.post_match` (Match Summary & Cast Log)

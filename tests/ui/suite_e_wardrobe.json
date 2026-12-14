@@ -143,6 +143,9 @@
     {"wait": {"settled": true}},
     {"expect": {"no_leaks": true}},
     {"do": "click", "id": "badge.title.profile_preview"},
+    {"expect": {"modals": ["modal.settings"], "node": "tab.settings.profile", "selected": true}},
+    {"do": "click", "id": "btn.settings.close"},
+    {"do": "click", "id": "btn.title.wardrobe"},
     {"expect": {"screen": "screen.pixel_wardrobe", "node": "input.wardrobe.epitaph", "value": "Forgot about the oil. Again, and"}},
     {"do": "key", "key": "Escape"},
     {"expect": {"screen": "screen.title"}}

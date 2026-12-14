@@ -1,0 +1,972 @@
+//! Local saves and portable backups. The document never goes through the
+//! relay. Only the versioned profile codec may cross the file boundary.
+use content::profile::{self as file, ContentStamp, FieldEntry, Item, ItemKind, Profile};
+use std::collections::{BTreeMap, BTreeSet};
+use ui::docs::{LevelDoc, Settings, SkinDoc};
+use ui::model::keys;
+use ui::shell::{MemStorage, Storage};
+use ui::{ProfileEvent as Event, ProfileOp as Op};
+
+type Id = [u8; 16];
+type Slot = (ItemKind, u8);
+
+fn now() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64
+    }
+}
+
+// These ids are labels for merging copies, never credentials.
+fn mint() -> Id {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut id = [0; 16];
+        web::random_label(&mut id);
+        id
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        ((u128::from(now()) << 64) | u128::from(NEXT.fetch_add(1, Ordering::Relaxed))).to_be_bytes()
+    }
+}
+
+fn describe(doc: &Profile) -> String {
+    let c = doc.item_counts();
+    let part = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    format!(
+        "{} · {} · {}",
+        part(c.spellbooks, "book"),
+        part(c.skins, "outfit"),
+        part(c.maps, "map")
+    )
+}
+
+fn set_field(doc: &mut Profile, key: u16, bytes: Vec<u8>, at: u64) -> bool {
+    if let Some(field) = doc.fields.iter_mut().find(|v| v.key == key) {
+        if field.bytes == bytes {
+            return false;
+        }
+        field.bytes = bytes;
+        field.updated = at;
+    } else {
+        doc.fields.push(FieldEntry {
+            key,
+            bytes,
+            updated: at,
+        });
+    }
+    true
+}
+
+fn slot_of(key: &str) -> Option<Slot> {
+    if key == keys::SKIN {
+        return Some((ItemKind::Skin, 0));
+    }
+    for (prefix, kind, max) in [
+        (keys::BOOK_PREFIX, ItemKind::Spellbook, 3),
+        (keys::LOOKS_PREFIX, ItemKind::Spellbook, 3),
+        (keys::MAP_PREFIX, ItemKind::Map, 8),
+    ] {
+        if let Some(n) = key
+            .strip_prefix(prefix)
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|i| *i < max)
+        {
+            return Some((kind, n));
+        }
+    }
+    None
+}
+
+fn settings_field(s: &Settings) -> Vec<u8> {
+    file::SyncedSettings {
+        master: s.master,
+        sfx: s.sfx,
+        ambience: s.ambience,
+        muted: s.muted,
+        colorblind: s.colorblind,
+        outline: s.outline,
+        reduced_flash: s.reduced_flash,
+    }
+    .to_bytes()
+}
+
+/// Index the small editable subset of a library. Invalidated content stays
+/// archived, never silently replaces an editable entry. Saved maps in the
+/// current UI are a dense list. Spellbook slots are independently addressable.
+fn assign(doc: &mut Profile, attention: &BTreeSet<Id>) {
+    let equipped = doc.equipped_skin();
+    let mut order: Vec<_> = doc.items.iter_mut().filter(|item| !item.deleted).collect();
+    order.sort_by_key(|i| {
+        (
+            i.slot.unwrap_or(u8::MAX),
+            std::cmp::Reverse(i.updated),
+            i.id,
+        )
+    });
+    let mut used = [false; 3];
+    let mut maps = 0;
+    for item in &mut order {
+        if attention.contains(&item.id) {
+            item.slot = None;
+            continue;
+        }
+        item.slot = match item.kind {
+            ItemKind::Skin => (Some(item.id) == equipped).then_some(0),
+            ItemKind::Map if maps < 8 => {
+                maps += 1;
+                Some(maps - 1)
+            }
+            ItemKind::Map => None,
+            ItemKind::Spellbook => item
+                .slot
+                .filter(|&slot| slot < 3 && !std::mem::replace(&mut used[usize::from(slot)], true)),
+        };
+    }
+    for item in order {
+        if item.kind == ItemKind::Spellbook
+            && item.slot.is_none()
+            && !attention.contains(&item.id)
+            && let Some(empty) = used.iter().position(|u| !*u)
+        {
+            item.slot = Some(empty as u8);
+            used[empty] = true;
+        }
+    }
+}
+
+/// A three-way merge may change which id backs a visible slot while a player
+/// is painting. Remember exactly which item was shown. A later edit made
+/// against that stale view must keep the intervening version as an extra.
+#[derive(Clone, Debug)]
+pub struct Workshop {
+    doc: Profile,
+    attention: BTreeSet<Id>,
+    bindings: BTreeMap<Slot, (Id, u64)>,
+    import: Option<(Profile, BTreeSet<Id>)>,
+    browsing: Option<Id>,
+    state: &'static str,
+    writable: bool,
+    #[cfg(target_arch = "wasm32")]
+    notice: Option<&'static str>,
+    #[cfg(target_arch = "wasm32")]
+    session_warned: bool,
+    #[cfg(target_arch = "wasm32")]
+    merged: bool,
+}
+
+fn tables() -> std::sync::Arc<sim::Tables> {
+    crate::play::real_catalog().tables.clone()
+}
+
+fn read_backup(bytes: &[u8], at: u64) -> Result<(Profile, file::ImportReport), String> {
+    let (file::Decoded::Profile(doc), report) =
+        file::decode(bytes, &tables(), at).map_err(|e| match e {
+            file::ProfileError::NotAProfile => "Choose a full profile backup.".to_string(),
+            _ => e.to_string(),
+        })?
+    else {
+        return Err("Choose a profile backup instead of a single creation.".into());
+    };
+    Ok((doc, report))
+}
+
+fn strict(bytes: &[u8], at: u64) -> Result<(Profile, BTreeSet<Id>), String> {
+    let (doc, report) = read_backup(bytes, at)?;
+    if !report.skipped.is_empty() || !report.cleared_provenance.is_empty() {
+        return Err("Some stored entries could not be read.".into());
+    }
+    Ok((doc, report.needs_attention.into_iter().collect()))
+}
+
+const MEMORY: &str = "Session only · save a backup";
+const BLOCKED: &str = "Stored copy unreadable · session only";
+const SAVED: &str = "Saved in this browser";
+const MISSING: &str = "Storage full · save a backup";
+
+impl Workshop {
+    fn fresh() -> Self {
+        Self {
+            doc: Profile {
+                profile_id: mint(),
+                stamp: ContentStamp::current(&tables()),
+                ..Profile::default()
+            },
+            bindings: BTreeMap::new(),
+            attention: BTreeSet::new(),
+            import: None,
+            browsing: None,
+            state: MEMORY,
+            writable: false,
+            #[cfg(target_arch = "wasm32")]
+            notice: None,
+            #[cfg(target_arch = "wasm32")]
+            session_warned: false,
+            #[cfg(target_arch = "wasm32")]
+            merged: false,
+        }
+    }
+
+    fn load(bytes: Option<&[u8]>) -> Self {
+        let mut w = Self::fresh();
+        if let Some(bytes) = bytes {
+            if !bytes.is_empty() {
+                let Ok((doc, attention)) = strict(bytes, now()) else {
+                    w.state = BLOCKED;
+                    return w;
+                };
+                w.doc = doc;
+                w.attention = attention;
+                assign(&mut w.doc, &w.attention);
+                w.state = SAVED;
+            } else {
+                w.state = "On this browser"
+            }
+            w.writable = true;
+        }
+        w
+    }
+
+    /// A fresh QA reset deliberately gets a temporary store. Only the first
+    /// real boot in this page can acquire the browser save.
+    pub fn start() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let raw = web::take_boot();
+            let bytes = if raw.is_null() || raw.is_undefined() {
+                None
+            } else {
+                Some(js_sys::Uint8Array::new(&raw).to_vec())
+            };
+            let mut doc = Self::load(bytes.as_deref());
+            // Test resets are intentionally temporary. Ordinary browser
+            // failures signal null and should warn on the first creation.
+            doc.session_warned = raw.is_undefined();
+            doc
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::load(None)
+        }
+    }
+
+    pub fn guest_seed(&self) -> u32 {
+        let [a, b, c, d, ..] = self.doc.profile_id;
+        u32::from_le_bytes([a, b, c, d])
+    }
+
+    pub fn populate(&mut self, store: &mut MemStorage) {
+        store.0.retain(|key, _| {
+            slot_of(key).is_none() && key != keys::DISPLAY_NAME && key != keys::PORTABLE_SETTINGS
+        });
+        if let Some(name) = self.doc.display_name() {
+            store.save(keys::DISPLAY_NAME, name.as_bytes());
+        }
+        if let Some(s) = self.doc.synced_settings() {
+            store.save(keys::PORTABLE_SETTINGS, &s.to_bytes());
+        }
+        self.bindings.clear();
+        for i in &self.doc.items {
+            let Some(n) = i.slot.filter(|_| !i.deleted) else {
+                continue;
+            };
+            match i.kind {
+                ItemKind::Spellbook => {
+                    if let Ok(doc) = content::decode_spellbook_doc(&i.bytes, &tables()) {
+                        store.save(
+                            &format!("{}{n}", keys::BOOK_PREFIX),
+                            &proto::encode(&doc.book),
+                        );
+                        if let Some(looks) = doc.looks
+                            && let Ok(blob) = looks.to_blob()
+                        {
+                            store.save(&format!("{}{n}", keys::LOOKS_PREFIX), &blob);
+                        }
+                    }
+                }
+                ItemKind::Map => {
+                    if let Ok(level) = content::LevelData::from_blob(&i.bytes) {
+                        store.save(
+                            &format!("{}{n}", keys::MAP_PREFIX),
+                            &LevelDoc::from_level_data(&level).to_bytes(),
+                        );
+                    }
+                }
+                ItemKind::Skin => store.save(keys::SKIN, &i.bytes),
+            }
+            self.bindings
+                .insert((i.kind, n), (i.id, file::item_content_hash(i)));
+        }
+    }
+
+    fn make_item(store: &MemStorage, (kind, n): Slot) -> Option<(String, Vec<u8>)> {
+        match kind {
+            ItemKind::Spellbook => {
+                let book = if let Some(raw) = store.load(&format!("{}{n}", keys::BOOK_PREFIX)) {
+                    let book = proto::decode::<sim::Spellbook>(&raw).ok()?;
+                    sim::validate_spellbook(&tables(), &book).ok()?;
+                    book
+                } else {
+                    // Anvil can be saved before the first edit to this book.
+                    let mut book = tables().default_spellbook.clone();
+                    book.name = format!("Codex {}", n + 1);
+                    book
+                };
+                let looks = store
+                    .load(&format!("{}{n}", keys::LOOKS_PREFIX))
+                    .map(|raw| content::decode_looks_blob(&raw))
+                    .transpose()
+                    .ok()?;
+                let name = book.name.clone();
+                Some((
+                    name,
+                    content::encode_spellbook_doc(&content::SpellbookDoc { book, looks }).ok()?,
+                ))
+            }
+            ItemKind::Map => {
+                let doc = LevelDoc::from_bytes(&store.load(&format!("{}{n}", keys::MAP_PREFIX))?)?;
+                let arena = doc.to_level_data();
+                Some((
+                    arena.meta.title.chars().take(file::ITEM_NAME_MAX).collect(),
+                    arena.to_blob().ok()?,
+                ))
+            }
+            ItemKind::Skin => {
+                let skin = SkinDoc::from_bytes(&store.load(keys::SKIN)?)?;
+                Some(("Outfit".into(), skin.match_skin()?.to_canonical().ok()?))
+            }
+        }
+    }
+
+    fn put(&mut self, slot: Slot, name: String, bytes: Vec<u8>, at: u64) -> bool {
+        let (kind, n) = slot;
+        let active = self
+            .doc
+            .items
+            .iter_mut()
+            .find(|i| i.kind == kind && !i.deleted && i.slot == Some(n));
+        let mut id = None;
+        if let Some(old) = active {
+            if old.bytes == bytes {
+                return false;
+            }
+            if self.bindings.get(&slot) == Some(&(old.id, file::item_content_hash(old))) {
+                id = Some(old.id);
+            } else {
+                old.slot = None;
+            }
+        }
+        let id = id.unwrap_or_else(mint);
+        self.doc.items.retain(|i| i.id != id);
+        let item = Item {
+            id,
+            kind,
+            slot: Some(n),
+            name,
+            updated: at,
+            deleted: false,
+            stamp: ContentStamp::current(&tables()),
+            provenance: None,
+            bytes,
+        };
+        self.bindings
+            .insert(slot, (id, file::item_content_hash(&item)));
+        self.doc.items.push(item);
+        if kind == ItemKind::Skin {
+            set_field(&mut self.doc, file::FIELD_EQUIPPED_SKIN, id.to_vec(), at);
+        }
+        true
+    }
+
+    pub fn record(&mut self, store: &mut MemStorage, key: &str, bytes: &[u8]) {
+        let at = now();
+        let slot = slot_of(key);
+        let changed = if let Some(slot) = slot {
+            let Some((name, raw)) = Self::make_item(store, slot) else {
+                self.state = "Creation could not be saved";
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.notice = Some(self.state);
+                }
+                return;
+            };
+            self.put(slot, name, raw, at)
+        } else if key == keys::DISPLAY_NAME {
+            core::str::from_utf8(bytes).is_ok_and(file::valid_display_name)
+                && set_field(&mut self.doc, file::FIELD_DISPLAY_NAME, bytes.to_vec(), at)
+        } else if key == keys::SETTINGS {
+            let Some(settings) = Settings::from_bytes(bytes) else {
+                return;
+            };
+            let value = settings_field(&settings);
+            store.save(keys::PORTABLE_SETTINGS, &value);
+            set_field(&mut self.doc, file::FIELD_SYNCED_SETTINGS, value, at)
+        } else {
+            false
+        };
+        if changed {
+            self.queue(at, slot.is_some());
+        }
+    }
+
+    fn queue(&mut self, at: u64, creation: bool) {
+        self.doc.written_ms = at;
+        self.doc.stamp = ContentStamp::current(&tables());
+        if !self.writable {
+            #[cfg(target_arch = "wasm32")]
+            if creation && !self.session_warned {
+                self.session_warned = true;
+                self.notice = Some("Session only · back up in Settings → Profile");
+            }
+            return;
+        }
+        let Ok(bytes) = file::encode(&self.doc, at) else {
+            self.state = MISSING;
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.notice = Some("Profile full · new edits are temporary");
+            }
+            return;
+        };
+        self.state = "Saving…";
+        #[cfg(target_arch = "wasm32")]
+        web::save_profile(&bytes, creation);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (bytes, creation);
+    }
+
+    fn extras(&self) -> impl Iterator<Item = &Item> {
+        self.doc
+            .items
+            .iter()
+            .filter(|i| !i.deleted && i.slot.is_none() && !self.attention.contains(&i.id))
+    }
+
+    fn status(&self) -> Event {
+        let mut counts = describe(&self.doc);
+        if !self.attention.is_empty() {
+            counts.push_str(&format!(" · {} inactive", self.attention.len()));
+        }
+        Event::Status {
+            state: self.state.into(),
+            counts,
+            spare: self.extras().next().is_some(),
+            files: cfg!(target_arch = "wasm32"),
+        }
+    }
+
+    fn browse(&mut self, delta: i8) -> Event {
+        let mut ids = self.extras().collect::<Vec<_>>();
+        ids.sort_by_key(|i| (i.kind, i.id));
+        if ids.is_empty() {
+            return Event::Message("No extra copies.".into());
+        }
+        let old = ids
+            .iter()
+            .position(|i| Some(i.id) == self.browsing)
+            .unwrap_or(0);
+        let index = (old as isize + isize::from(delta)).rem_euclid(ids.len() as isize) as usize;
+        let item = ids[index];
+        let action = match item.kind {
+            ItemKind::Spellbook => "Swap into Book 1",
+            ItemKind::Skin => "Equip outfit",
+            ItemKind::Map => "Swap into Map 1",
+        };
+        let entry = format!("{} / {}  ·  {}", index + 1, ids.len(), item.name);
+        let id = item.id;
+        drop(ids);
+        self.browsing = Some(id);
+        Event::Library {
+            entry,
+            action: action.into(),
+        }
+    }
+
+    fn restore(&mut self, at: u64) -> Result<(), String> {
+        let id = self.browsing.take().ok_or("Choose a copy first.")?;
+        let kind = self
+            .extras()
+            .find(|i| i.id == id)
+            .ok_or("Choose a copy again.")?
+            .kind;
+        for i in self
+            .doc
+            .items
+            .iter_mut()
+            .filter(|i| i.kind == kind && !i.deleted)
+        {
+            if i.id == id {
+                i.slot = Some(0);
+                i.updated = at;
+            } else if i.slot == Some(0) {
+                i.slot = None;
+                i.updated = at;
+            }
+        }
+        if kind == ItemKind::Skin {
+            set_field(&mut self.doc, file::FIELD_EQUIPPED_SKIN, id.to_vec(), at);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn preview(&mut self, bytes: &[u8], at: u64) -> Result<Event, String> {
+        self.import = None;
+        let (doc, report) = read_backup(bytes, at)?;
+        let mut summary = format!("{} · {} skipped", describe(&doc), report.skipped.len());
+        if !report.needs_attention.is_empty() {
+            summary.push_str(&format!(" · {} inactive", report.needs_attention.len()));
+        }
+        if !report.cleared_looks.is_empty() {
+            summary.push_str(&format!(" · {} art reset", report.cleared_looks.len()));
+        }
+        if !report.cleared_provenance.is_empty() {
+            summary.push_str(&format!(
+                " · {} credits removed",
+                report.cleared_provenance.len()
+            ));
+        }
+        self.import = Some((doc, report.needs_attention.into_iter().collect()));
+        Ok(Event::Preview(summary))
+    }
+
+    fn apply(&mut self, replace: bool, at: u64) -> Result<String, String> {
+        let (incoming, attention) = self.import.as_ref().ok_or("Choose a backup again.")?;
+        let (mut result, skipped) = if replace {
+            (incoming.clone(), 0)
+        } else {
+            let (merged, report) = file::merge_with_mode(
+                &self.doc,
+                incoming,
+                None,
+                file::MergeMode::FileImport,
+                at,
+                &mut mint,
+            );
+            (merged, report.skipped_over_cap.len())
+        };
+        // Check the *merged* size and all entries before replacing any local
+        // state. Re-decoding also follows inactive items across conflict copies.
+        let bytes = file::encode(&result, at)
+            .map_err(|_| "Combined profile exceeds the limit. No changes made.")?;
+        let (_, invalid) = strict(&bytes, at)?;
+        self.attention = if replace { attention.clone() } else { invalid };
+        assign(&mut result, &self.attention);
+        self.doc = result;
+        self.import = None;
+        Ok(if skipped > 0 {
+            format!("Merged · {skipped} over the library limit.")
+        } else if replace {
+            "Backup restored.".into()
+        } else {
+            "Merged. Both versions of conflicting creations are kept.".into()
+        })
+    }
+
+    fn handle(&mut self, op: Op) -> Result<Vec<Event>, String> {
+        let at = now();
+        Ok(match op {
+            Op::Inspect => vec![self.status()],
+            Op::Cancel => {
+                self.import = None;
+                self.browsing = None;
+                #[cfg(target_arch = "wasm32")]
+                web::cancel_profile_picker();
+                vec![]
+            }
+            Op::Browse(delta) => vec![self.browse(delta)],
+            Op::Export => {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let bytes = file::encode(&self.doc, at)
+                        .map_err(|_| "Profile exceeds the 4 MiB backup limit.")?;
+                    web::export_profile(
+                        &bytes,
+                        self.doc.display_name().unwrap_or("Guest"),
+                        file::PROFILE_FILE_EXT,
+                    );
+                }
+                vec![]
+            }
+            Op::Pick => {
+                self.import = None;
+                #[cfg(target_arch = "wasm32")]
+                web::pick_profile(file::PROFILE_MAX_BYTES as u32);
+                vec![]
+            }
+            Op::Merge | Op::Replace | Op::Restore => {
+                let text = if op == Op::Restore {
+                    self.restore(at)?;
+                    "Equipped. The previous copy is in the library.".into()
+                } else {
+                    self.apply(op == Op::Replace, at)?
+                };
+                self.queue(at, true);
+                vec![Event::Reload, Event::Message(text)]
+            }
+        })
+    }
+
+    pub fn operate(&mut self, op: Op) -> Vec<Event> {
+        self.handle(op).unwrap_or_else(|e| vec![Event::Message(e)])
+    }
+
+    /// The JS writer has paused on a revision mismatch. Never retry with
+    /// undecoded data or a partial document from a newer client.
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn reconcile(&mut self, base: &[u8], remote: &[u8], at: u64) -> Result<Vec<u8>, String> {
+        let base = if base.is_empty() {
+            Profile::default()
+        } else {
+            strict(base, at)?.0
+        };
+        let (other, _) = strict(remote, at)?;
+        let (mut merged, _) = file::merge(
+            &self.doc,
+            &other,
+            Some(&file::Base::from_profile(&base)),
+            at,
+            &mut mint,
+        );
+        // Initial saves from two brand-new tabs must converge on one id.
+        merged.profile_id = other.profile_id;
+        merged.stamp = ContentStamp::current(&tables());
+        merged.written_ms = at;
+        let data = file::encode(&merged, at).map_err(|_| MISSING)?;
+        let (_, invalid) = strict(&data, at)?;
+        assign(&mut merged, &invalid);
+        let bytes = file::encode(&merged, at).map_err(|_| MISSING)?;
+        self.attention = invalid;
+        self.doc = merged;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.merged = true;
+        }
+        Ok(bytes)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn poll(&mut self) -> Option<Event> {
+        use wasm_bindgen::JsCast;
+        if let Some(text) = self.notice.take() {
+            return Some(Event::Notice(text.into()));
+        }
+        match web::profile_signal() {
+            0 => return None,
+            1 => {
+                self.state = if self.merged {
+                    "Tabs merged · reload to refresh"
+                } else {
+                    SAVED
+                }
+            }
+            2 => {
+                self.writable = false;
+                self.state = "Save failed · download a backup";
+                self.notice = Some("Save failed · back up in Settings → Profile");
+            }
+            3 => {
+                let base = web::previous_profile();
+                let remote = web::newer_profile();
+                match self.reconcile(&base, &remote, now()) {
+                    Ok(bytes) => web::retry_profile(&bytes),
+                    Err(_) => {
+                        self.writable = false;
+                        self.state = "Tab conflict · save a backup";
+                        self.notice = Some(self.state);
+                    }
+                }
+            }
+            _ => {
+                let value = web::take_profile_result();
+                if let Some(bytes) = value.dyn_ref::<js_sys::Uint8Array>() {
+                    return Some(
+                        self.preview(&bytes.to_vec(), now())
+                            .unwrap_or_else(Event::Message),
+                    );
+                }
+                return value.as_string().map(Event::Message);
+            }
+        }
+        Some(self.status())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen(module = "/src/profile_store.js")]
+    extern "C" {
+        pub fn random_label(dst: &mut [u8]);
+        pub fn take_boot() -> JsValue;
+        pub fn save_profile(data: &[u8], creation: bool);
+        pub fn export_profile(data: &[u8], name: &str, ext: &str);
+        pub fn pick_profile(limit: u32);
+        pub fn cancel_profile_picker();
+        pub fn profile_signal() -> u8;
+        pub fn take_profile_result() -> JsValue;
+        pub fn previous_profile() -> Vec<u8>;
+        pub fn newer_profile() -> Vec<u8>;
+        pub fn retry_profile(data: &[u8]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn save(w: &mut Workshop, s: &mut MemStorage, key: &str, value: &[u8]) {
+        s.save(key, value);
+        w.record(s, key, value);
+    }
+
+    fn book(name: &str) -> Vec<u8> {
+        let mut book = tables().default_spellbook.clone();
+        book.name = name.to_string();
+        proto::encode(&book)
+    }
+
+    fn backup(w: &Workshop) -> Vec<u8> {
+        file::encode(&w.doc, now()).unwrap()
+    }
+
+    fn load(bytes: &[u8]) -> (Workshop, MemStorage) {
+        let mut w = Workshop::load(Some(bytes));
+        assert!(w.writable, "saved profile unreadable: {}", w.state);
+        let mut mem = MemStorage::default();
+        w.populate(&mut mem);
+        (w, mem)
+    }
+
+    #[test]
+    fn portable_data_round_trip_excludes_device_keys_and_reconnect_state() {
+        let (mut w, mut s) = load(&[]);
+        let look = crate::play::real_catalog().skins[1].1.clone();
+        let mut outfit = look;
+        outfit.epitaph = "My own note".into();
+        let map = crate::play::real_catalog().arenas[0].1.clone();
+        assert!(map.validate_tables(&tables()).is_empty());
+        save(&mut w, &mut s, "map.0", &map.to_bytes());
+        save(&mut w, &mut s, "book.2", &book("Tempest"));
+        save(&mut w, &mut s, keys::SKIN, &outfit.to_bytes());
+        save(&mut w, &mut s, keys::DISPLAY_NAME, b"Vesper");
+        let config = Settings {
+            ui: 42,
+            master: 32,
+            music: 73,
+            muted: true,
+            rain: false,
+            colorblind: 2,
+            reduced_flash: true,
+            ..Settings::default()
+        };
+        save(&mut w, &mut s, keys::SETTINGS, &config.to_bytes());
+        let complete = backup(&w);
+        for key in [
+            keys::TOUCH_CONTROLS,
+            keys::KEYBINDS,
+            keys::AUDIO,
+            keys::VISUALS,
+            "seat",
+            "device",
+            "room",
+            "book.3",
+            "map.8",
+        ] {
+            save(&mut w, &mut s, key, b"local fixture");
+        }
+        assert_eq!(complete, backup(&w));
+        let (w, reloaded) = load(&complete);
+        assert_eq!(w.doc.synced_settings().unwrap().master, 32);
+        assert_eq!(w.doc.synced_settings().unwrap().colorblind, 2);
+        assert_eq!(reloaded.load(keys::DISPLAY_NAME), Some(b"Vesper".to_vec()));
+        assert_eq!(reloaded.load(keys::SKIN), Some(outfit.to_bytes()));
+        assert_eq!(reloaded.load("book.2"), Some(book("Tempest")));
+        assert_eq!(reloaded.load("book.0"), None);
+        let restored = LevelDoc::from_bytes(&reloaded.load("map.0").unwrap()).unwrap();
+        assert_eq!(restored.to_level_blob(), map.to_level_blob());
+        for key in [
+            keys::AUDIO,
+            keys::SETTINGS,
+            keys::VISUALS,
+            keys::TOUCH_CONTROLS,
+            keys::KEYBINDS,
+            "seat",
+        ] {
+            assert!(reloaded.load(key).is_none());
+        }
+    }
+
+    #[test]
+    fn separate_tabs_do_not_lose_the_same_recipe_or_an_in_flight_edit() {
+        let (mut one, mut a) = load(&[]);
+        save(&mut one, &mut a, "book.0", &book("First"));
+        let base = backup(&one);
+        let (mut two, mut b) = load(&base);
+        save(&mut one, &mut a, "book.0", &book("Tide"));
+        save(&mut two, &mut b, "book.0", &book("Cinder"));
+        let result = two.reconcile(&base, &backup(&one), now()).unwrap();
+        let (mut three, mut mem) = load(&result);
+        let names = three
+            .doc
+            .items
+            .iter()
+            .filter(|i| !i.deleted)
+            .map(|i| {
+                content::decode_spellbook_doc(&i.bytes, &tables())
+                    .unwrap()
+                    .book
+                    .name
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            names,
+            BTreeSet::from(["Cinder".to_owned(), "Tide".to_owned()])
+        );
+        assert_eq!(
+            three
+                .doc
+                .items
+                .iter()
+                .filter(|i| i.name.ends_with(" (copy)"))
+                .count(),
+            1
+        );
+        assert!(mem.load("book.1").is_some());
+        let (mut stale, mut old) = load(&result);
+        save(&mut three, &mut mem, "book.0", &book("Foreground"));
+        save(&mut stale, &mut old, keys::DISPLAY_NAME, b"Reed");
+        stale.reconcile(&result, &backup(&three), now()).unwrap();
+        // That other tab has updated the profile but our editor still holds
+        // the old book. Saving it may not destroy the intervening edit.
+        save(&mut stale, &mut old, "book.0", &book("Old draft"));
+        let (merged, again) = load(&backup(&stale));
+        assert_eq!(merged.doc.display_name(), Some("Reed"));
+        assert_eq!(again.load("book.0"), Some(book("Old draft")));
+        assert_eq!(merged.doc.item_counts().spellbooks, 3);
+        assert!(
+            merged
+                .doc
+                .items
+                .iter()
+                .any(|i| !i.deleted && i.name == "Foreground")
+        );
+    }
+
+    #[test]
+    fn first_two_tabs_with_no_base_preserve_unrelated_creations() {
+        let (mut tab1, mut first) = load(&[]);
+        let (mut tab2, mut second) = load(&[]);
+        save(&mut tab1, &mut first, "book.0", &book("Ignition"));
+        save(
+            &mut tab2,
+            &mut second,
+            keys::SKIN,
+            &SkinDoc::preset(0).to_bytes(),
+        );
+        let bytes = tab2.reconcile(&[], &backup(&tab1), now()).unwrap();
+        let (doc, s) = load(&bytes);
+        assert_eq!(doc.doc.profile_id, tab1.doc.profile_id);
+        assert!(s.load(keys::SKIN).is_some());
+        assert_eq!(s.load("book.0"), Some(book("Ignition")));
+    }
+
+    #[test]
+    fn malformed_storage_is_never_replaced_and_preview_is_reversible() {
+        assert!(!Workshop::load(None).writable);
+        assert!(!Workshop::load(Some(b"broken")).writable);
+        let (mut local, mut s) = load(&[]);
+        save(&mut local, &mut s, "book.1", &book("Existing"));
+        let original = backup(&local);
+        let (mut other, mut t) = load(&[]);
+        save(&mut other, &mut t, "book.0", &book("Backup"));
+        let file = backup(&other);
+        assert!(matches!(
+            local.preview(&file, now()).unwrap(),
+            Event::Preview(_)
+        ));
+        assert_eq!(backup(&local), original);
+        local.operate(Op::Cancel);
+        assert!(local.apply(true, now()).is_err());
+        assert_eq!(backup(&local), original);
+        local.preview(&file, now()).unwrap();
+        let mut broken = file.clone();
+        *broken.last_mut().unwrap() ^= 1;
+        assert!(local.preview(&broken, now()).is_err());
+        assert!(local.apply(true, now()).is_err());
+        assert!(local.reconcile(&[], &broken, now()).is_err());
+        assert_eq!(backup(&local), original);
+        local.preview(&file, now()).unwrap();
+        local.apply(false, now()).unwrap();
+        assert_eq!(local.doc.item_counts().spellbooks, 2);
+        local.preview(&file, now()).unwrap();
+        local.apply(true, now()).unwrap();
+        local.populate(&mut s);
+        assert_eq!(s.load("book.0"), Some(book("Backup")));
+        assert!(s.load("book.1").is_none());
+    }
+
+    #[test]
+    fn art_survives_a_conflict_copy_and_swapping_with_a_full_bookcase() {
+        let (mut a, mut s) = load(&[]);
+        for n in 0..3 {
+            save(
+                &mut a,
+                &mut s,
+                &format!("book.{n}"),
+                &book(&format!("Book {n}")),
+            );
+        }
+        let base = backup(&a);
+        let (mut b, mut t) = load(&base);
+        let mut looks = content::ItemLooks::default_templates();
+        looks.items[0] = content::ItemLook::template(content::ItemKind::Brooch);
+        let paint = looks.to_blob().unwrap();
+        save(&mut b, &mut t, "looks.0", &paint);
+        save(&mut a, &mut s, "book.0", &book("A new name"));
+        let data = b.reconcile(&base, &backup(&a), now()).unwrap();
+        let (mut w, mut mem) = load(&data);
+        assert_eq!(w.extras().count(), 1);
+        let original = mem.load("book.0");
+        for n in 0..2 {
+            assert_eq!(
+                mem.load("looks.0") == Some(paint.clone()),
+                mem.load("book.0") == Some(book("Book 0"))
+            );
+            assert!(matches!(w.browse(n), Event::Library { .. }));
+            w.restore(now()).unwrap();
+            w.populate(&mut mem);
+            assert_eq!(w.extras().count(), 1);
+        }
+        assert_eq!(mem.load("book.0"), original);
+        assert_eq!(w.doc.item_counts().spellbooks, 4);
+    }
+
+    #[test]
+    fn extra_outfit_changes_equipped_art_and_survives_reload() {
+        let (mut w, mut s) = load(&[]);
+        let (mut o, mut t) = load(&[]);
+        let outfits = &crate::play::real_catalog().skins;
+        save(&mut w, &mut s, keys::SKIN, &outfits[0].1.to_bytes());
+        save(&mut o, &mut t, keys::SKIN, &outfits[1].1.to_bytes());
+        w.preview(&backup(&o), now()).unwrap();
+        w.apply(false, now()).unwrap();
+        w.populate(&mut s);
+        assert_eq!(s.load(keys::SKIN), Some(outfits[0].1.to_bytes()));
+        w.browse(0);
+        w.restore(now()).unwrap();
+        let (restored, mem) = load(&backup(&w));
+        assert_eq!(restored.extras().count(), 1);
+        assert_eq!(mem.load(keys::SKIN), Some(outfits[1].1.to_bytes()));
+    }
+}

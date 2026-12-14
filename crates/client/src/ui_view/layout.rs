@@ -719,7 +719,7 @@ pub fn place_modal(id: &QaId) -> Placement {
         ("tabs", 0)
     } else if s == "readout.settings.credits" {
         ("footer", 0)
-    } else if s.starts_with("btn.") && FOOTER.contains(&last) {
+    } else if s.starts_with("btn.") && !s.starts_with("btn.profile.") && FOOTER.contains(&last) {
         ("footer", 1)
     } else {
         // Body order: read-outs first, then inputs, controls, errors last.

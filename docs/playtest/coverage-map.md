@@ -9,6 +9,7 @@ Owner: PM; every QA unit updates it in its report commit. State as of main `34a8
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Local saves and backup files | Client profile_store tests, A/E/G and `ui-walk.mjs --profile` | Full reload, two tabs, backup preview, merge and confirmed replacement, device data isolation and unavailable storage. [Details](guest-saves-2026-12-14.md). Hardware file picker checks remain. |
 | Determinism, native vs wasm (INV-2) | `ci.sh` seeds 1/7/42 hash trails; golden corpus `tests/replays/*.json` (3 matches: 2× duel, 1× 3-player) | Corpus re-recorded once per SIM_VERSION bump |
 | Sim invariants under bots | `harness` bot matches; C4 100-match soak (`cargo test -p harness --test c4_soak -- --ignored`) | Soak is manual, not in CI |
 | Cellular automaton / chain reactions | `tests/ca/**` fixtures; `content` C4 tests incl. the 64×64 gunpowder block | |

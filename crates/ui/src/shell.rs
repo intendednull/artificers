@@ -66,6 +66,7 @@ pub trait Storage {
     fn save(&mut self, key: &str, bytes: &[u8]);
     fn load(&self, key: &str) -> Option<Vec<u8>>;
     fn delete(&mut self, key: &str);
+    fn profile(&mut self, op: crate::ProfileOp) -> Vec<UiAction>;
 }
 
 /// The sim side: matches, sandbox, testbox, editor physics.
@@ -337,6 +338,26 @@ impl Storage for MemStorage {
     }
     fn delete(&mut self, key: &str) {
         self.0.remove(key);
+    }
+    fn profile(&mut self, op: crate::ProfileOp) -> Vec<UiAction> {
+        use crate::{ProfileEvent as E, ProfileOp as P};
+        // The scripted shell exercises all choices without a file dialog or disk.
+        vec![UiAction::Profile(match op {
+            P::Inspect => E::Status {
+                state: "Practice profile".into(),
+                counts: "1 book · 1 outfit · 2 maps".into(),
+                spare: true,
+                files: true,
+            },
+            P::Pick => E::Preview("1 book · 1 outfit · 1 map · 0 skipped".into()),
+            P::Browse(_) => E::Library {
+                entry: "1 / 2   ·   Aqueduct".into(),
+                action: "Swap into Map 1".into(),
+            },
+            P::Export => E::Notice("Backup ready".into()),
+            P::Merge | P::Replace | P::Restore => E::Message("Loaded".into()),
+            P::Cancel => return vec![],
+        })]
     }
 }
 
@@ -1399,6 +1420,7 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
             }
             UiEffect::Testbox(op) => q.extend(self.sim.testbox(&op)),
             UiEffect::LevelPhysics { running } => self.sim.level_physics(running),
+            UiEffect::Profile(op) => q.extend(self.storage.profile(op)),
             UiEffect::Storage(op) => match op {
                 StorageOp::Save { key, bytes } => {
                     self.storage.save(&key, &bytes);
