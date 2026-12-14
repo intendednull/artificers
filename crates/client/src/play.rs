@@ -1446,7 +1446,11 @@ impl Net {
     ) {
         // Upload before announcing the canonical hash. Preserve the existing gameplay mask.
         let hash = skin
-            .and_then(|s| s.to_canonical().ok())
+            .and_then(|mut artwork| {
+                // The full document stays local for Wardrobe and explicit exports.
+                artwork.epitaph.clear();
+                artwork.to_canonical().ok()
+            })
             .and_then(|bytes| self.session.upload_blob(bytes).ok());
         self.op(&LobbyOp::SetSkin {
             seat,
@@ -4196,10 +4200,9 @@ mod tests {
         pump_relay(&mut room, &mut [&mut host, &mut guest], 12);
         host.session.set_level(level_table()[0].1.clone()).unwrap();
         let mut storage = ClientStorage::default();
-        storage.save(
-            ui::model::keys::SKIN,
-            &ui::docs::SkinDoc::preset(2).to_bytes(),
-        );
+        let mut doc = ui::docs::SkinDoc::preset(2);
+        doc.epitaph = "Local words only".into();
+        storage.save(ui::model::keys::SKIN, &doc.to_bytes());
         guest.saved_skin = storage.skin.clone();
         guest.equip_saved_skin();
         let bad = host.session.upload_blob(vec![2, 0]).unwrap();
@@ -4217,10 +4220,16 @@ mod tests {
         pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
         host.session.lobby_op(LobbyOp::Start).unwrap();
         pump_relay(&mut room, &mut [&mut host, &mut guest], 16);
-        assert!(storage.skin.get().is_some());
+        assert_eq!(storage.load(ui::model::keys::SKIN), Some(doc.to_bytes()));
+        let mut artwork = storage.skin.get().unwrap();
+        assert_eq!(artwork.epitaph, doc.epitaph);
+        artwork.epitaph.clear();
+        let expected = artwork.to_canonical().unwrap();
         for peer in [&mut host, &mut guest] {
+            let hash = peer.session.lobby().unwrap().seats[1].skin.unwrap();
+            assert_eq!(peer.session.blobs().get(hash), Some(expected.as_slice()));
             peer.begin_match();
-            assert_eq!(peer.skins, vec![None, storage.skin.get()]);
+            assert_eq!(peer.skins, vec![None, Some(artwork.clone())]);
         }
     }
 
