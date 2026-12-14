@@ -780,26 +780,20 @@ impl UiModel {
         Vec::new()
     }
 
-    /// Why the host cannot start yet, if they cannot.
-    fn cannot_start(&self, r: &RoomState) -> Option<String> {
+    /// Ordinary preparation is shown on the seats and Ready toggle, outside the error channel.
+    fn start_error(r: &RoomState) -> Option<String> {
         let seats = &r.lobby.seats;
-        if seats.len() < 2 {
-            return Some("Needs at least 2 artificers".into());
-        }
-        if let Some(s) = seats.iter().find(|s| !s.ready) {
-            if s.kind == SeatKind::Bot(BotKind::LlmHarness) && s.owner.is_none() {
-                return Some(format!("{} is not ready (unclaimed)", s.name));
-            }
-            return Some(format!("{} is not ready", s.name));
-        }
-        if r.lobby.level.is_none() {
-            return Some("Choose a map".into());
-        }
         if let Some(s) = seats.iter().find(|s| s.level_ack == LevelAck::Bad) {
             return Some(format!("{} cannot load this map", s.name));
         }
-        if seats.iter().any(|s| s.level_ack == LevelAck::Pending) {
-            return Some("Map still syncing to peers".into());
+        if let Some(s) = seats
+            .iter()
+            .find(|s| !s.ready && s.kind == SeatKind::Bot(BotKind::LlmHarness) && s.owner.is_none())
+        {
+            return Some(format!("{} is not ready (unclaimed)", s.name));
+        }
+        if r.lobby.level.is_none() {
+            return Some("Choose a map".into());
         }
         None
     }
@@ -992,12 +986,11 @@ impl UiModel {
                     .on(mine)
                     .val(book_label),
             );
+            let status = if s.ready { "Ready" } else { "Preparing" };
             v.fam(
                 ids::BADGE_LOBBY_READY,
                 i,
-                UiNode::new(Role::Badge, "Ready")
-                    .sel(s.ready)
-                    .val(if s.ready { "Ready" } else { "Not Ready" }),
+                UiNode::new(Role::Badge, status).sel(s.ready).val(status),
             );
             if admin && !mine {
                 v.fam(ids::BTN_LOBBY_KICK, i, UiNode::new(Role::Button, "Kick"));
@@ -1141,7 +1134,8 @@ impl UiModel {
             UiNode::new(Role::Toggle, "Ready")
                 .on(book_ok && r.seat.is_some())
                 .sel(ready)
-                .val(if ready { "Ready" } else { "Not Ready" }),
+                .val(if ready { "Ready" } else { "Mark Ready" })
+                .tip("Choose your spellbook, then mark Ready. Select again to make changes."),
         );
         if !book_ok {
             v.error(
@@ -1150,11 +1144,14 @@ impl UiModel {
             );
         }
         if admin {
-            let reason = self.cannot_start(r);
+            let reason = Self::start_error(r);
+            let prepared =
+                seats.len() >= 2 && seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok);
             v.put(
                 ids::BTN_LOBBY_START_MATCH,
                 UiNode::new(Role::Button, "Start Match")
-                    .on(reason.is_none() && self.pending.is_none()),
+                    .on(prepared && reason.is_none() && self.pending.is_none())
+                    .tip("Start with at least two artificers once everyone is Ready and the map has loaded."),
             );
             if let Some(reason) = reason
                 && !self.errs.contains_key(&ids::ERR_LOBBY_CANNOT_START.id())
@@ -1355,6 +1352,39 @@ mod tests {
                 .value
                 .as_deref(),
             Some("rbp1-answer-7")
+        );
+    }
+
+    #[test]
+    fn quick_duel_prompts_ready_but_keeps_map_and_room_errors() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        let s = sh.snapshot();
+        let error = ids::ERR_LOBBY_CANNOT_START.id();
+        assert!(!s.nodes.contains_key(&error));
+        assert_eq!(
+            s.nodes[&ids::BTN_LOBBY_TOGGLE_READY.id()].value.as_deref(),
+            Some("Mark Ready")
+        );
+        assert!(!s.nodes[&ids::BTN_LOBBY_START_MATCH.id()].enabled);
+
+        let mut lobby = sh.model.room.as_ref().unwrap().lobby.clone();
+        lobby.seats[0].level_ack = LevelAck::Bad;
+        sh.act(UiAction::LobbyChanged(Box::new(lobby)));
+        assert!(
+            sh.snapshot().nodes[&error]
+                .error_text
+                .as_deref()
+                .unwrap()
+                .contains("cannot load")
+        );
+        sh.act(UiAction::JoinFailed(proto::ErrorCode::CannotStart));
+        assert!(
+            sh.snapshot().nodes[&error]
+                .error_text
+                .as_deref()
+                .unwrap()
+                .contains("refused")
         );
     }
 
