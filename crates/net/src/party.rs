@@ -921,6 +921,15 @@ impl<T: Transport> PartySession<T> {
     }
 
     fn lost(&mut self, now: u64) {
+        if self.welcomed
+            && self
+                .welcomed_at
+                .is_some_and(|at| now.saturating_sub(at) >= STABLE_WELCOME_MS)
+        {
+            self.attempts = 0;
+            self.lost_at = None;
+            self.rapid_welcome_drops = 0;
+        }
         let short_lived_welcome = self.welcomed
             && !self.draining
             && self

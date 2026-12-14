@@ -18,10 +18,11 @@ use std::cell::RefCell;
 use bevy::prelude::*;
 use net::{
     DEFAULT_HIDDEN_IDLE_MS, PartyCredentials, PartyEvent, PartyFailure, PartySession,
-    PartySessionConfig, PartySessionState,
+    PartySessionConfig, PartySessionState, Transport, TransportEvent,
 };
 use proto::{
-    ActivityKind, MemberToken, PartyCode, PartyErrorCode, PartySecret, normalize_party_code,
+    ActivityKind, MemberToken, PARTY_PROTO_VERSION, PartyClientMsg, PartyCode, PartyErrorCode,
+    PartySecret, PartyServerMsg, decode_party_server, encode, normalize_party_code,
     valid_party_name, verify_party_secret,
 };
 use serde_json::{Value, json};
@@ -42,6 +43,10 @@ pub const MIN_HIDDEN_IDLE_MS: u64 = 200;
 
 /// Maximum buffered UI events between frames.
 const MAX_PENDING_EVENTS: usize = 64;
+
+/// Hard upper bound (ms) for a best-effort `Leave` to an abandoned party during an invite-link
+/// switch before closing and dropping the background socket silently.
+const BEST_EFFORT_LEAVE_TIMEOUT_MS: u64 = 3_000;
 
 // ---------------------------------------------------------------------------------------------
 // Credential storage codec (pure, tested on native + wasm32; NEVER logs secrets or tokens)
@@ -303,9 +308,68 @@ fn native_post_party(base: &str, path: &str) -> Result<String, String> {
 // ---------------------------------------------------------------------------------------------
 // PartyRuntime (thread-local real PartySession driver)
 
+/// Fire-and-forget socket that reconnects to an abandoned party with the old [`MemberToken`]
+/// (never [`PartySecret`], so an expired party is never cold-revived) solely to send `Leave`
+/// when an invite link switches this tab to a different party.
+struct PendingLeave {
+    t: AnyTransport,
+    code: PartyCode,
+    token: MemberToken,
+    name: String,
+    started_at: u64,
+    hello_sent: bool,
+}
+
+impl PendingLeave {
+    /// Drives the background `Hello -> Welcome -> Leave` exchange.
+    /// Returns `true` when finished (left, refused, closed, or timed out) and ready to drop.
+    fn pump(&mut self, now: u64) -> bool {
+        if now.saturating_sub(self.started_at) >= BEST_EFFORT_LEAVE_TIMEOUT_MS {
+            self.t.close();
+            return true;
+        }
+        for _ in 0..32 {
+            match self.t.poll() {
+                None => return false,
+                Some(TransportEvent::Open) => {
+                    if !self.hello_sent {
+                        self.hello_sent = true;
+                        let hello = PartyClientMsg::Hello {
+                            proto: PARTY_PROTO_VERSION,
+                            code: self.code.clone(),
+                            token: Some(self.token.clone()),
+                            secret: None,
+                            name: self.name.clone(),
+                        };
+                        if self.t.send(&encode(&hello)).is_err() {
+                            self.t.close();
+                            return true;
+                        }
+                    }
+                }
+                Some(TransportEvent::Message(bytes)) => match decode_party_server(&bytes) {
+                    Ok(PartyServerMsg::Welcome { .. }) => {
+                        let _ = self.t.send(&encode(&PartyClientMsg::Leave));
+                        self.t.close();
+                        return true;
+                    }
+                    Ok(PartyServerMsg::Error { .. } | PartyServerMsg::Kicked) | Err(_) => {
+                        self.t.close();
+                        return true;
+                    }
+                    Ok(_) => {}
+                },
+                Some(TransportEvent::Closed(_)) => return true,
+            }
+        }
+        false
+    }
+}
+
 struct PartyRuntime {
     creating_name: Option<String>,
     session: Option<PartySession<AnyTransport>>,
+    pending_leave: Option<PendingLeave>,
     pending_events: Vec<PartyUiEvent>,
     last_now: u64,
     hidden_since: Option<u64>,
@@ -319,6 +383,7 @@ impl PartyRuntime {
         PartyRuntime {
             creating_name: None,
             session: None,
+            pending_leave: None,
             pending_events: Vec::new(),
             last_now: 0,
             hidden_since: None,
@@ -417,10 +482,77 @@ impl PartyRuntime {
         self.sync_telemetry();
     }
 
+    fn start_best_effort_leave(&mut self, creds: PartyCredentials, name: String, raw_now: u64) {
+        if let Some(mut prev) = self.pending_leave.take() {
+            prev.t.close();
+        }
+        let now = self.monotonic_now(raw_now);
+        let t = with_party_endpoint(|e| e.connect(&creds.code));
+        let mut leave = PendingLeave {
+            t,
+            code: creds.code,
+            token: creds.token,
+            name,
+            started_at: now,
+            hello_sent: false,
+        };
+        if !leave.pump(now) {
+            self.pending_leave = Some(leave);
+        }
+    }
+
+    fn pump_pending_leave(&mut self, now: u64) {
+        if let Some(pl) = &mut self.pending_leave
+            && pl.pump(now)
+        {
+            self.pending_leave = None;
+        }
+    }
+
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+    fn boot_join(
+        &mut self,
+        invite: Option<PartyCode>,
+        stored: Option<PartyCredentials>,
+        name: String,
+        raw_now: u64,
+    ) {
+        if let Some(code) = invite {
+            let (tok, sec) = match stored {
+                Some(creds) if creds.code == code => (Some(creds.token), Some(creds.secret)),
+                Some(old_creds) => {
+                    // Best-effort Leave to the abandoned party before new credentials overwrite
+                    // sessionStorage so the old party immediately drops the slot and migrates
+                    // leadership instead of keeping an offline ghost for 10 minutes. Runs in
+                    // parallel and never delays or breaks joining the new party.
+                    web::storage_clear();
+                    self.start_best_effort_leave(old_creds, name.clone(), raw_now);
+                    (None, None)
+                }
+                None => (None, None),
+            };
+            self.start_session(code, name, tok, sec, raw_now);
+            return;
+        }
+
+        if let Some(creds) = stored {
+            self.start_session(
+                creds.code,
+                name,
+                Some(creds.token),
+                Some(creds.secret),
+                raw_now,
+            );
+        }
+    }
+
     fn leave(&mut self) {
         self.creating_name = None;
         if let Some(mut s) = self.session.take() {
             s.leave();
+        }
+        if let Some(mut pl) = self.pending_leave.take() {
+            pl.t.close();
         }
         web::storage_clear();
         web::set_worker_active(false);
@@ -490,6 +622,8 @@ impl PartyRuntime {
                 }
             }
         }
+
+        self.pump_pending_leave(now);
 
         if let Some(s) = &mut self.session {
             s.pump(now);
@@ -562,6 +696,9 @@ impl PartyRuntime {
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     fn on_pagehide(&mut self, raw_now: u64) {
         let now = self.monotonic_now(raw_now);
+        if let Some(mut pl) = self.pending_leave.take() {
+            pl.t.close();
+        }
         if let Some(s) = &mut self.session {
             s.on_hidden(now.saturating_sub(self.hidden_idle_ms));
             s.pump(now);
@@ -737,27 +874,9 @@ pub fn boot_auto_join(default_name: &str) {
     } else {
         "Artificer".to_owned()
     };
-
-    if let Some(code) = web::take_url_invite() {
-        let (tok, sec) = match web::storage_load(now) {
-            Some(creds) if creds.code == code => (Some(creds.token), Some(creds.secret)),
-            _ => (None, None),
-        };
-        PARTY.with(|p| p.borrow_mut().start_session(code, name, tok, sec, now));
-        return;
-    }
-
-    if let Some(creds) = web::storage_load(now) {
-        PARTY.with(|p| {
-            p.borrow_mut().start_session(
-                creds.code,
-                name,
-                Some(creds.token),
-                Some(creds.secret),
-                now,
-            );
-        });
-    }
+    let invite = web::take_url_invite();
+    let stored = web::storage_load(now);
+    PARTY.with(|p| p.borrow_mut().boot_join(invite, stored, name, now));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -786,8 +905,8 @@ fn setup_party(_main: bevy::ecs::system::NonSendMarker) {
 /// Pumps the real party socket even if the UI clock is manual (e.g. during E2E tests or pauses)
 /// and forwards any events buffered while the tab was hidden into `UiModel`.
 ///
-/// Defers initial URL-invite / `sessionStorage` auto-join until the 2nd `Update` frame (after
-/// Bevy's first-frame shader/pipeline compilation finishes) so the WebSocket connect handshake
+/// Defers initial URL-invite / `sessionStorage` auto-join until the 5th `Update` frame (after
+/// Bevy's cold-start shader/pipeline compilation settles) so the WebSocket connect handshake
 /// never races a cold-start main-thread stall. (URL secret scrubbing already happened synchronously
 /// in `web/index.html` `<head>` before WASM downloaded.)
 fn pump_party_into_ui(
@@ -1260,5 +1379,333 @@ mod tests {
         assert_eq!(rt.session.as_ref().unwrap().member_id(), Some(orig_id));
         assert_eq!(rt.rejoins, 2);
         assert_eq!(host.borrow().welcomed_connections(), 1);
+    }
+
+    #[test]
+    fn invite_link_party_switch_sends_leave_to_old_party() {
+        use std::collections::BTreeMap;
+
+        type SharedHost = Rc<RefCell<PartyHost<Loopback>>>;
+        type HostMap = Rc<RefCell<BTreeMap<PartyCode, SharedHost>>>;
+
+        struct MultiPartyEp {
+            hosts: HostMap,
+        }
+        impl PartyEndpoint for MultiPartyEp {
+            fn create(&mut self) {}
+            fn poll_create(&mut self) -> Option<Result<(PartyCode, PartySecret), String>> {
+                None
+            }
+            fn connect(&mut self, code: &PartyCode) -> AnyTransport {
+                let (c, s) = Loopback::pair();
+                if let Some(h) = self.hosts.borrow().get(code) {
+                    h.borrow_mut().accept(s);
+                }
+                AnyTransport(Box::new(c))
+            }
+        }
+
+        let make_host = |seed: u8| {
+            let secret = PartySecret([seed; 16]);
+            let cfg = PartyConfig::from_secret(secret);
+            let code = cfg.code.clone();
+            let mut n = seed;
+            let host = Rc::new(RefCell::new(PartyHost::<Loopback>::new(
+                cfg,
+                Box::new(move || {
+                    n = n.wrapping_add(1);
+                    [n; 16]
+                }),
+            )));
+            (code, host)
+        };
+
+        let (old_code, old_host) = make_host(0x31);
+        let (new_code, new_host) = make_host(0x42);
+        let hosts = Rc::new(RefCell::new(BTreeMap::from([
+            (old_code.clone(), Rc::clone(&old_host)),
+            (new_code.clone(), Rc::clone(&new_host)),
+        ])));
+        set_party_endpoint(Box::new(MultiPartyEp {
+            hosts: Rc::clone(&hosts),
+        }));
+
+        // Alice (leader) and Bob both join the old party.
+        let mut alice_old = PartyRuntime::new();
+        alice_old.start_session(old_code.clone(), "Alice".into(), None, None, 1_000);
+        let h_bob = Rc::clone(&old_host);
+        let mut bob = PartySession::new(
+            PartySessionConfig::new(old_code.clone(), "Bob"),
+            Box::new(move |_c| {
+                let (c, s) = Loopback::pair();
+                h_bob.borrow_mut().accept(s);
+                c
+            }),
+        );
+        for t in (1_000..=1_100).step_by(20) {
+            let _ = alice_old.pump(t);
+            bob.pump(t);
+            old_host.borrow_mut().pump(t);
+        }
+        assert_eq!(old_host.borrow().party().member_count(), 2);
+        let alice_old_creds = alice_old
+            .session
+            .as_ref()
+            .unwrap()
+            .credentials()
+            .expect("alice welcomed in old party");
+        let alice_old_id = alice_old.session.as_ref().unwrap().member_id().unwrap();
+        let bob_id = bob.member_id().unwrap();
+        assert_eq!(old_host.borrow().party().state().leader, alice_old_id);
+
+        // Simulate tab navigating to `#p=<new_code>`: old socket closes via pagehide (Alice becomes
+        // Away in old_host, still occupying a member slot and holding leader for 10 min grace).
+        alice_old.on_pagehide(1_200);
+        old_host.borrow_mut().pump(1_200);
+        assert_eq!(old_host.borrow().party().member_count(), 2);
+        assert_eq!(old_host.borrow().party().state().leader, alice_old_id);
+
+        // New page boots with invite for `new_code` while `sessionStorage` holds `alice_old_creds`.
+        let mut rt = PartyRuntime::new();
+        rt.boot_join(
+            Some(new_code.clone()),
+            Some(alice_old_creds),
+            "Alice".into(),
+            1_300,
+        );
+        for t in (1_300..=1_400).step_by(20) {
+            let _ = rt.pump(t);
+            old_host.borrow_mut().pump(t);
+            new_host.borrow_mut().pump(t);
+            bob.pump(t);
+        }
+
+        // Alice joined the new party cleanly AND old_host immediately dropped her + migrated leader.
+        assert_eq!(
+            rt.session.as_ref().unwrap().state(),
+            &PartySessionState::Connected
+        );
+        assert_eq!(rt.session.as_ref().unwrap().code(), &new_code);
+        assert!(
+            rt.pending_leave.is_none(),
+            "pending_leave should finish and drop"
+        );
+        assert_eq!(new_host.borrow().party().member_count(), 1);
+        assert_eq!(
+            old_host.borrow().party().member_count(),
+            1,
+            "old party must immediately drop the departing member instead of keeping a ghost"
+        );
+        assert_eq!(
+            old_host.borrow().party().state().leader,
+            bob_id,
+            "leadership in old party must migrate immediately upon best-effort Leave"
+        );
+    }
+
+    #[test]
+    fn invite_link_party_switch_does_not_delay_when_old_party_unreachable_or_gone() {
+        use std::cell::Cell;
+
+        struct BlackholeTransport {
+            closed: Rc<Cell<bool>>,
+        }
+        impl Transport for BlackholeTransport {
+            fn send(&mut self, _bytes: &[u8]) -> Result<(), net::SendError> {
+                Ok(())
+            }
+            fn poll(&mut self) -> Option<TransportEvent> {
+                None
+            }
+            fn close(&mut self) {
+                self.closed.set(true);
+            }
+        }
+
+        struct RefusingOldTransport {
+            opened: bool,
+            refused: bool,
+            expected_token: MemberToken,
+            saw_hello_without_secret: Rc<Cell<bool>>,
+        }
+        impl Transport for RefusingOldTransport {
+            fn send(&mut self, bytes: &[u8]) -> Result<(), net::SendError> {
+                if let Ok(PartyClientMsg::Hello { token, secret, .. }) =
+                    proto::decode_party_client(bytes)
+                {
+                    assert_eq!(token.as_ref(), Some(&self.expected_token));
+                    assert!(
+                        secret.is_none(),
+                        "best-effort Leave must never send PartySecret (must not cold-revive)"
+                    );
+                    self.saw_hello_without_secret.set(true);
+                    self.refused = true;
+                }
+                Ok(())
+            }
+            fn poll(&mut self) -> Option<TransportEvent> {
+                if !self.opened {
+                    self.opened = true;
+                    return Some(TransportEvent::Open);
+                }
+                if self.refused {
+                    self.refused = false;
+                    return Some(TransportEvent::Message(encode(&PartyServerMsg::Error {
+                        code: PartyErrorCode::PartyNotFound,
+                    })));
+                }
+                None
+            }
+            fn close(&mut self) {}
+        }
+
+        enum OldMode {
+            Blackhole(Rc<Cell<bool>>),
+            RefuseNotFound {
+                expected_token: MemberToken,
+                saw_hello_without_secret: Rc<Cell<bool>>,
+            },
+        }
+        struct SwitchEp {
+            old_code: PartyCode,
+            old_mode: OldMode,
+            new_host: Rc<RefCell<PartyHost<Loopback>>>,
+        }
+        impl PartyEndpoint for SwitchEp {
+            fn create(&mut self) {}
+            fn poll_create(&mut self) -> Option<Result<(PartyCode, PartySecret), String>> {
+                None
+            }
+            fn connect(&mut self, code: &PartyCode) -> AnyTransport {
+                if *code == self.old_code {
+                    match &self.old_mode {
+                        OldMode::Blackhole(closed) => AnyTransport(Box::new(BlackholeTransport {
+                            closed: Rc::clone(closed),
+                        })),
+                        OldMode::RefuseNotFound {
+                            expected_token,
+                            saw_hello_without_secret,
+                        } => AnyTransport(Box::new(RefusingOldTransport {
+                            opened: false,
+                            refused: false,
+                            expected_token: expected_token.clone(),
+                            saw_hello_without_secret: Rc::clone(saw_hello_without_secret),
+                        })),
+                    }
+                } else {
+                    let (c, s) = Loopback::pair();
+                    self.new_host.borrow_mut().accept(s);
+                    AnyTransport(Box::new(c))
+                }
+            }
+        }
+
+        let old_secret = PartySecret([0x51; 16]);
+        let old_code = derive_party_code(&old_secret);
+        let old_creds = PartyCredentials {
+            code: old_code.clone(),
+            token: MemberToken([0xAB; 16]),
+            secret: old_secret,
+        };
+
+        let make_new_host = |seed: u8| {
+            let cfg = PartyConfig::from_secret(PartySecret([seed; 16]));
+            let code = cfg.code.clone();
+            let mut n = seed;
+            let host = Rc::new(RefCell::new(PartyHost::<Loopback>::new(
+                cfg,
+                Box::new(move || {
+                    n = n.wrapping_add(1);
+                    [n; 16]
+                }),
+            )));
+            (code, host)
+        };
+
+        // Case (a): old party/relay is completely unreachable (blackhole socket never opens).
+        let (new_code_a, new_host_a) = make_new_host(0x61);
+        let bh_closed = Rc::new(Cell::new(false));
+        set_party_endpoint(Box::new(SwitchEp {
+            old_code: old_code.clone(),
+            old_mode: OldMode::Blackhole(Rc::clone(&bh_closed)),
+            new_host: Rc::clone(&new_host_a),
+        }));
+        let mut rt = PartyRuntime::new();
+        rt.boot_join(
+            Some(new_code_a.clone()),
+            Some(old_creds.clone()),
+            "Alice".into(),
+            1_000,
+        );
+        for t in (1_000..=1_100).step_by(20) {
+            let _ = rt.pump(t);
+            new_host_a.borrow_mut().pump(t);
+        }
+        // New party connects within 100ms — zero delay from the hanging old socket!
+        assert_eq!(
+            rt.session.as_ref().unwrap().state(),
+            &PartySessionState::Connected
+        );
+        assert_eq!(rt.session.as_ref().unwrap().code(), &new_code_a);
+        let evs = rt.drain_ui_events();
+        assert!(
+            evs.iter()
+                .any(|a| matches!(a, UiAction::Party(PartyUiEvent::Welcome { .. }))),
+            "expected Welcome, got {evs:?}"
+        );
+        assert!(
+            !evs.iter().any(|a| matches!(
+                a,
+                UiAction::Party(PartyUiEvent::Error(_) | PartyUiEvent::Failed(_))
+            )),
+            "unreachable old party must not emit UI errors: {evs:?}"
+        );
+        assert!(rt.pending_leave.is_some());
+        // Once BEST_EFFORT_LEAVE_TIMEOUT_MS elapses, the hanging background socket closes cleanly.
+        let _ = rt.pump(1_000 + BEST_EFFORT_LEAVE_TIMEOUT_MS);
+        assert!(rt.pending_leave.is_none());
+        assert!(bh_closed.get());
+        assert_eq!(
+            rt.session.as_ref().unwrap().state(),
+            &PartySessionState::Connected
+        );
+
+        // Case (b): old party is gone (`PartyNotFound`) — never sends secret, never emits error.
+        let (new_code_b, new_host_b) = make_new_host(0x72);
+        let saw_hello = Rc::new(Cell::new(false));
+        set_party_endpoint(Box::new(SwitchEp {
+            old_code,
+            old_mode: OldMode::RefuseNotFound {
+                expected_token: old_creds.token.clone(),
+                saw_hello_without_secret: Rc::clone(&saw_hello),
+            },
+            new_host: Rc::clone(&new_host_b),
+        }));
+        let mut rt2 = PartyRuntime::new();
+        rt2.boot_join(
+            Some(new_code_b.clone()),
+            Some(old_creds),
+            "Alice".into(),
+            2_000,
+        );
+        for t in (2_000..=2_100).step_by(20) {
+            let _ = rt2.pump(t);
+            new_host_b.borrow_mut().pump(t);
+        }
+        assert!(saw_hello.get());
+        assert!(rt2.pending_leave.is_none());
+        assert_eq!(
+            rt2.session.as_ref().unwrap().state(),
+            &PartySessionState::Connected
+        );
+        assert_eq!(rt2.session.as_ref().unwrap().code(), &new_code_b);
+        let evs2 = rt2.drain_ui_events();
+        assert!(
+            !evs2.iter().any(|a| matches!(
+                a,
+                UiAction::Party(PartyUiEvent::Error(_) | PartyUiEvent::Failed(_))
+            )),
+            "gone old party must not emit UI errors: {evs2:?}"
+        );
     }
 }

@@ -168,3 +168,78 @@ fn relay_draining_closes_do_not_trigger_replaced_by_another_tab() {
         );
     }
 }
+
+#[test]
+fn stable_welcome_resets_before_lost_on_slow_tab() {
+    let cfg = PartyConfig::from_secret(PartySecret([11u8; 16]));
+    let code = cfg.code.clone();
+    let host = Rc::new(RefCell::new(PartyHost::<Loopback>::new(
+        cfg,
+        entropy_gen(5),
+    )));
+
+    let h = Rc::clone(&host);
+    let mut s_cfg = PartySessionConfig::new(code, "Ada");
+    let give_up_ms = s_cfg.give_up_ms;
+    s_cfg.backoff_ms = vec![0, 50, 100];
+    let mut tab = PartySession::new(
+        s_cfg,
+        Box::new(move |_c| {
+            let (client, server) = Loopback::pair();
+            h.borrow_mut().accept(server);
+            client
+        }),
+    );
+
+    let mut t = 0u64;
+    // Initial connect + Welcome.
+    for _ in 0..10 {
+        t += 20;
+        tab.pump(t);
+        host.borrow_mut().pump(t);
+    }
+    assert_eq!(tab.state(), &PartySessionState::Connected);
+
+    // Trigger two rapid drops (< 3 s) so `lost_at` is set and `rapid_welcome_drops == 2`.
+    for _ in 0..2 {
+        host.borrow_mut().close_all();
+        for _ in 0..20 {
+            t += 20;
+            tab.pump(t);
+            host.borrow_mut().pump(t);
+            if tab.state() == &PartySessionState::Connected {
+                break;
+            }
+        }
+        assert_eq!(tab.state(), &PartySessionState::Connected);
+    }
+
+    // Slow tab: no client `pump()` at all until well past both `STABLE_WELCOME_MS` (3 s) and
+    // `give_up_ms`, and the socket closes before the tab pumps again.
+    host.borrow_mut().close_all();
+    t += give_up_ms + 5_000;
+    tab.pump(t);
+    assert_eq!(
+        tab.state(),
+        &PartySessionState::Reconnecting,
+        "stable welcome must reset lost_at/attempts/rapid_welcome_drops at top of lost()"
+    );
+
+    // Pumping forward reconnects cleanly instead of giving up early.
+    for _ in 0..20 {
+        t += 20;
+        tab.pump(t);
+        host.borrow_mut().pump(t);
+        if tab.state() == &PartySessionState::Connected {
+            break;
+        }
+    }
+    assert_eq!(tab.state(), &PartySessionState::Connected);
+
+    // One more rapid drop (< 3 s) must NOT trip ReplacedByAnotherTab because the stable welcome
+    // reset `rapid_welcome_drops` to 0.
+    host.borrow_mut().close_all();
+    t += 50;
+    tab.pump(t);
+    assert_eq!(tab.state(), &PartySessionState::Reconnecting);
+}
