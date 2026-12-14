@@ -898,6 +898,22 @@ fn shipped_spellbooks_round_trip_through_share_codes() {
 }
 
 #[test]
+fn share_codes_preserve_apex_openers_and_light_final_spells() {
+    let t = tables();
+    // Both storage arrays carry the same seven slots through the public share codec.
+    let mut mixed = t.default_spellbook.clone();
+    mixed.ultimates[1] = mixed.spells[0].clone();
+    mixed.spells[0] = SpellRef(vec![ModuleRef {
+        module: t.modules.iter().position(|m| m.id == "meteor_orb").unwrap() as u8,
+        material: None,
+    }]);
+    let decoded = decode_spellbook_code(&spellbook_code(&mixed), &t).unwrap();
+    assert_eq!(decoded, mixed);
+    let costs = sim::validate_spellbook(&t, &decoded).unwrap();
+    assert_eq!((costs[0].pts, costs[6].pts), (9, 3));
+}
+
+#[test]
 fn bad_spellbook_codes_are_refused() {
     let t = tables();
     let mut book = t.default_spellbook.clone();
@@ -951,22 +967,6 @@ fn bad_spellbook_codes_are_refused() {
         decode_spellbook_code(&spellbook_code(&book), &t),
         Err(SpellbookCodeError::Malformed)
     );
-    // An ultimate_only module placed in a standard slot is refused with Invalid.
-    let mut ult_in_std = t.default_spellbook.clone();
-    let apex_idx = t
-        .modules
-        .iter()
-        .position(|m| m.ultimate_only && m.id == "meteor_orb")
-        .expect("meteor_orb exists") as u8;
-    ult_in_std.spells[0] = SpellRef(vec![ModuleRef {
-        module: apex_idx,
-        material: None,
-    }]);
-    assert!(matches!(
-        decode_spellbook_code(&spellbook_code(&ult_in_std), &t),
-        Err(SpellbookCodeError::Invalid(ref errs))
-            if errs.contains(&sim::SpellbookError::UltimateOnlyInStandardSlot { slot: 0, pos: 0 })
-    ));
     let mut over = t.default_spellbook.clone();
     over.spells[0] = SpellRef(vec![ModuleRef {
         module: 200,

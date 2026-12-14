@@ -239,8 +239,8 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_18() {
-    assert_eq!(SIM_VERSION, 18);
+fn sim_version_is_19() {
+    assert_eq!(SIM_VERSION, 19);
 }
 
 // ========================================================================= Rank 1: CT-3 Homing
@@ -621,19 +621,20 @@ fn rank2_toxic_gas_applies_choking_and_choke_damage() {
 fn rank3_and_rank6_all_4_starter_books_validate_and_match_ladders() {
     let t = tables();
 
-    // Vial: 27/35 std (0/0/1/2/3), Ults 12 (4CD), 15 (4CD), zero HexOoze / short_fuse in U2.
     let vial = shipped_book(&t, "Vial");
-    let v_costs = validate_spellbook(&t, &vial).expect("Vial valid");
-    let v_std: u16 = v_costs[..5].iter().map(|c| c.pts).sum();
-    assert_eq!(v_std, 27);
-    assert_eq!(
-        [0, 1, 2, 3, 4].map(|i| spell_cooldown(v_costs[i].pts, false)),
-        [0, 0, 1, 2, 3]
-    );
-    assert_eq!(v_costs[5].pts, 12);
-    assert_eq!(spell_cooldown(v_costs[5].pts, true), 4);
-    assert_eq!(v_costs[6].pts, 15);
-    assert_eq!(spell_cooldown(v_costs[6].pts, true), 4);
+    let volta = shipped_book(&t, "Volta");
+    let geo = shipped_book(&t, "Geoclast");
+    let ignis = shipped_book(&t, "Ignis");
+    for (book, weights, waits) in [
+        (&vial, [3, 3, 5, 7, 9, 12, 15], [0, 0, 1, 2, 3, 4, 4]),
+        (&volta, [4, 3, 4, 8, 10, 13, 14], [0, 0, 0, 2, 3, 4, 4]),
+        (&geo, [3, 3, 6, 7, 9, 9, 12], [0, 0, 1, 2, 3, 3, 4]),
+        (&ignis, [3, 3, 5, 5, 9, 14, 12], [0, 0, 1, 1, 3, 4, 4]),
+    ] {
+        let costs = validate_spellbook(&t, book).unwrap();
+        assert_eq!(costs.map(|c| c.pts), weights, "{}", book.name);
+        assert_eq!(costs.map(|c| spell_cooldown(c.pts)), waits, "{}", book.name);
+    }
     let hex_ooze = mat(&t, "HexOoze");
     let short_fuse = module(&t, "short_fuse");
     assert!(
@@ -641,38 +642,8 @@ fn rank3_and_rank6_all_4_starter_books_validate_and_match_ladders() {
             .0
             .iter()
             .all(|m| m.material != Some(hex_ooze) && m.module != short_fuse),
-        "Vial U2 must not contain inert HexOoze or mid-air short_fuse"
+        "Vial S7 must not contain inert HexOoze or mid-air short_fuse"
     );
-
-    // Volta: 29/35 std (0/0/0/2/3), Ults 13 (4CD), 14 (4CD).
-    let volta = shipped_book(&t, "Volta");
-    let vo_costs = validate_spellbook(&t, &volta).expect("Volta valid");
-    let vo_std: u16 = vo_costs[..5].iter().map(|c| c.pts).sum();
-    assert_eq!(vo_std, 29);
-    assert_eq!(
-        [0, 1, 2, 3, 4].map(|i| spell_cooldown(vo_costs[i].pts, false)),
-        [0, 0, 0, 2, 3]
-    );
-    assert_eq!(vo_costs[5].pts, 13);
-    assert_eq!(spell_cooldown(vo_costs[5].pts, true), 4);
-    assert_eq!(vo_costs[6].pts, 14);
-    assert_eq!(spell_cooldown(vo_costs[6].pts, true), 4);
-
-    // Geoclast: 28/35 std (0/0/1/2/3), Ults 9 (3CD), 12 (4CD).
-    let geo = shipped_book(&t, "Geoclast");
-    let g_costs = validate_spellbook(&t, &geo).expect("Geoclast valid");
-    let g_std: u16 = g_costs[..5].iter().map(|c| c.pts).sum();
-    assert_eq!(g_std, 28);
-    assert_eq!(
-        [0, 1, 2, 3, 4].map(|i| spell_cooldown(g_costs[i].pts, false)),
-        [0, 0, 1, 2, 3]
-    );
-    assert_eq!(g_costs[5].pts, 9);
-    assert_eq!(g_costs[6].pts, 12);
-
-    // Ignis still validates cleanly.
-    let ignis = shipped_book(&t, "Ignis");
-    validate_spellbook(&t, &ignis).expect("Ignis valid");
 
     // Verify Volta S5 Thunderhead airbursts cleanly on a 512 px S-map even at shallow 25° aim.
     let mut lv = flat_level(&t, W, H, vec![(100, 239)]);
