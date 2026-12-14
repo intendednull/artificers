@@ -264,6 +264,11 @@ pub fn structure_key(
             );
         }
     }
+    let catching_up = snap
+        .nodes
+        .get(&ui::ids::HUD_BANNER_TURN.id())
+        .and_then(|n| n.value.as_deref())
+        == Some("Catching up...");
     for (id, n) in &snap.nodes {
         let _ = write!(
             k,
@@ -274,13 +279,13 @@ pub fn structure_key(
             u8::from(n.error_text.is_some())
         );
         // Values that change the shape or styling of a widget, not just its text.
+        // Skip `hud.phase` structural churn while catching up on historical ticks.
         if matches!(
             n.role,
             Role::Slider | Role::Toggle | Role::Slot | Role::Screen | Role::Modal
-        ) || matches!(
-            id.as_str(),
-            "hud.phase" | "hud.banner.turn" | "hud.toast.callout"
-        ) || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
+        ) || matches!(id.as_str(), "hud.banner.turn" | "hud.toast.callout")
+            || (!catching_up && id.as_str() == "hud.phase")
+            || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".stain")
         {
             let _ = write!(k, "={:?}{}", n.value, n.label);
         } else if id.as_str() == "hud.net.transport" {
@@ -3619,11 +3624,14 @@ fn spawn_hud_top_pill(
         .nodes
         .get(&ui::ids::HUD_PHASE.id())
         .and_then(|n| n.value.as_deref());
-    let is_retreat = phase_raw == Some("retreat");
-    let is_chaos = phase_raw == Some("chaos_resolution");
+    let is_catching_up = ctx.hud.catching_up;
+    let is_retreat = !is_catching_up && phase_raw == Some("retreat");
+    let is_chaos = !is_catching_up && phase_raw == Some("chaos_resolution");
     let is_sandbox = phase_raw == Some("sandbox");
 
-    let (border_px, border_col, bg_col) = if is_retreat {
+    let (border_px, border_col, bg_col) = if is_catching_up {
+        (1.5, t.cyan, t.slate_bg.mix(&t.cyan, 0.14).with_alpha(0.94))
+    } else if is_retreat {
         (
             2.0,
             t.amber,
@@ -3749,6 +3757,16 @@ fn spawn_hud_top_pill(
                                     part: Part::Value,
                                 },
                             ));
+                        } else if is_catching_up {
+                            c.spawn((
+                                Text::new(value_text(banner_id, banner_node)),
+                                body_font.clone(),
+                                TextColor(t.cyan),
+                                Bind {
+                                    id: banner_id.clone(),
+                                    part: Part::Value,
+                                },
+                            ));
                         } else {
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
@@ -3781,7 +3799,10 @@ fn spawn_hud_top_pill(
                             ));
                         });
                     }
-                } else if !is_sandbox && let Some((timer_id, timer_node)) = find("hud.timer.turn") {
+                } else if !is_sandbox
+                    && !is_catching_up
+                    && let Some((timer_id, timer_node)) = find("hud.timer.turn")
+                {
                     let timer_raw = timer_node.value.as_deref().unwrap_or("");
                     let hide_timer = ctx.match_over && timer_raw != "∞";
                     if !hide_timer {
@@ -6211,13 +6232,14 @@ fn text_input<'a>(
     outer
 }
 
-/// Input text as drawn: long codes are elided from the left; the focused one shows a caret.
+/// Input text as drawn: long codes are elided from the left with pure ASCII `"..."` (never
+/// `U+2026`, which renders as tofu in `FiraMono-subset` / `PixelifySans`); focused shows a caret.
 pub fn input_text(value: &str, focused: bool) -> String {
     const MAX: usize = 44;
     let n = value.chars().count();
     let mut s: String = if n > MAX {
-        let tail: String = value.chars().skip(n - (MAX - 1)).collect();
-        format!("…{tail}")
+        let tail: String = value.chars().skip(n - (MAX - 3)).collect();
+        format!("...{tail}")
     } else {
         value.to_owned()
     };
@@ -7219,10 +7241,24 @@ mod tests {
     #[test]
     fn input_elides_and_carets() {
         assert_eq!(input_text("abc", true), "abc_");
-        let long = "x".repeat(100);
+        assert_eq!(input_text("abc", false), "abc");
+        let exact = "a".repeat(44);
+        assert_eq!(input_text(&exact, false), exact);
+
+        let long = format!("rbp1-invite-{}", "x".repeat(90));
         let s = input_text(&long, false);
         assert_eq!(s.chars().count(), 44);
-        assert!(s.starts_with('…'));
+        assert!(s.starts_with("..."), "expected ASCII ellipsis: {s:?}");
+        assert!(
+            !s.contains('…'),
+            "must never emit U+2026 tofu ellipsis: {s:?}"
+        );
+        assert!(s.ends_with(&"x".repeat(41)));
+
+        let focused = input_text(&long, true);
+        assert_eq!(focused.chars().count(), 45);
+        assert!(focused.starts_with("...") && focused.ends_with('_'));
+        assert!(!focused.contains('…'));
     }
 
     #[test]

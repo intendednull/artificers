@@ -327,9 +327,16 @@ fn follow_match(
         let records = std::mem::take(&mut n.records);
         let local_team = n.local_team();
         let local_seat = n.local_human_seat();
+        let catching_up = n.catching_up();
         let sim = n.m.as_ref().and(n.sim())?;
         match source {
-            WorldSource::Match(v) if v.generation == generation => v.sync(sim, local_seat),
+            // While fast-forwarding queued catch-up ticks, skip expensive intermediate world cell
+            // diffing & WebGL chunk uploads; the final caught-up frame syncs the whole board once.
+            WorldSource::Match(v) if v.generation == generation => {
+                if !catching_up {
+                    v.sync(sim, local_seat);
+                }
+            }
             _ => {
                 *source = WorldSource::Match(Box::new(crate::scene::MatchView::new(
                     generation,

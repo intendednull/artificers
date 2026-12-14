@@ -523,6 +523,12 @@ impl UiModel {
             }
             UiAction::LobbyChanged(lobby) => self.lobby_changed(*lobby),
             UiAction::JoinFailed(code) => self.join_failed(code),
+            UiAction::RoomReplacedInAnotherTab => {
+                self.pending = None;
+                let out = self.go_title();
+                self.toast(ids::TOAST_LOBBY_HOST_LEFT, "Room is open in another tab");
+                out
+            }
             UiAction::CreateFailed => self.create_failed(),
             UiAction::Transport(t) => {
                 if let Some(r) = &mut self.room {
